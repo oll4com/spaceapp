@@ -667,4 +667,8 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
     const pane = await getPaneById(store, params.id);
     return paneWorkingTimeResponseSchema.parse(await paneWorkingTime.read(pane));
   });
+  app.get("/api/panes/:id/timeline", defaultRouteRateLimitOptions, async (request) => {
+    const params = parseQuery(idParamSchema, request.params);
+    return { paneId: params.id, tasks: await paneWorkingTime.timeline(await getPaneById(store, params.id)) };
+  });
 }

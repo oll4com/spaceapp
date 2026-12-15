@@ -5074,6 +5074,8 @@ export const apiProviderAccountSchema = z
     models: z.array(z.string()).optional(),
     /** A provider-wide balance from its own billing (Azure's shared sponsorship credit), never the row's own estimated balance. */
     sharedBalance: gatewaySharedCreditSchema.optional(),
+    /** The Gateway accounts behind a pooled provider row (Azure OpenAI: one per resource); names and states only, never a balance of their own. */
+    pooledAccounts: z.array(z.object({ label: z.string().min(1).max(200), status: z.enum(["CONNECTED", "EXHAUSTED", "ERROR"]) }).strict()).optional(),
     sampledAt: isoDateTimeSchema.nullable()
   })
   .strict();

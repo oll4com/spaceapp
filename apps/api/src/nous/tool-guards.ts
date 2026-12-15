@@ -111,6 +111,11 @@ export function taskHoldsPane(task: TaskItem, at: number): boolean {
   if (Date.parse(task.schedule.nextRunAt ?? "") - at < TASK_SOON_MS) return true;
   return Boolean(task.schedule.lastRunAt && !task.schedule.nextRunAt);
 }
+/** Operator 15/12 (C; Nik closed 15 times in 7 days): a recurring task's pane is kept open, not saved, closed and reopened, while it runs again within this. */
+export const RECURRING_KEEP_MS = 6 * 60 * 60_000;
+/** The close's task hold (closeouts, space_close_pane): taskHoldsPane, or a recurring task due within RECURRING_KEEP_MS. Load's parking keeps taskHoldsPane (operator 28/11). */
+export const taskKeepsPaneOpen = (task: TaskItem, at: number): boolean => taskHoldsPane(task, at) || Boolean(task.status !== "DONE" && task.status !== "ARCHIVED"
+  && task.schedule && task.schedule.recurrence?.kind !== "ONCE" && Date.parse(task.schedule.nextRunAt ?? "") - at < RECURRING_KEEP_MS);
 /** Technical bound (one tool answer, under NOUS_TOOL_RESULT_MAX_CHARS): a space_conversation page; the answer names the next offset. */
 export const NOUS_CONVERSATION_PAGE_CHARS = 30_000;
 /** Notes a space_notes page holds (one tool answer). */

@@ -9,6 +9,9 @@ import type { NewNousPaneSummaryRow, NousPaneCheck, NousPaneSummariesRepository,
 import { redactMemoryText } from "@space/runtime";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import { nextPlanStep, paneLabel } from "./digest.js";
+import { CLOSEOUT_NEXT } from "./save-request.js";
+import { NOUS_GATEWAY_PACE_HOLD } from "./space-provider.js";
+import type { RoomCloseout } from "./tool-deps.js";
 import type { NousCopilotItem } from "./tools.js";
 
 /**
@@ -53,6 +56,8 @@ export interface PaneBoardDeps {
   /** Nous is on and its model works here ("Work on my behalf"). */
   active(owner: string): Promise<boolean>;
   collect(owner: string): Promise<PaneBoardSnapshot>;
+  /** The standing orders' read of every open pane (standing-orders.ts `roomCloseouts`, one collect); absent: no closeout on the board. */
+  closeouts?(owner: string): Promise<RoomCloseout[]>;
   /** The cheap model's run; absent where it cannot run (dev has no Claude Code worker). */
   run?: PaneSummaryRunner;
   /** NOUS_PANE_BOARD_UPDATED, ids only. */
@@ -363,7 +368,8 @@ export function createPaneBoard(deps: PaneBoardDeps) {
       } catch (error) {
         miss(owner);
         const message = error instanceof Error ? error.message : String(error);
-        if (NOUS_QUOTA_EXHAUSTED.test(message)) quotaUntil.set(owner, now() + PANE_BOARD_QUOTA_HOLD_MS);
+        // 15/12 stable: 33 of 41 failed runs in 24 h were Space Gateway's pace hold (429), retried every 5 min; it holds like a quota refusal.
+        if (NOUS_QUOTA_EXHAUSTED.test(message) || NOUS_GATEWAY_PACE_HOLD.test(message)) quotaUntil.set(owner, now() + PANE_BOARD_QUOTA_HOLD_MS);
         deps.log?.warn({ owner, traceId, panes: batch.length, err: message }, "Pane board summary run failed; Space's own lines stand in.");
         await storeFallbacks(owner, batch, lastAny);
         return { called: true, summarized: 0, paused: "UNAVAILABLE", error: message };
@@ -400,7 +406,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
   /** The board: rooms with their panes, each with its stored line, or Space's own line where the stored one is stale and paused. */
   async function board(owner: string): Promise<NousPaneBoard> {
     const settings = await deps.settings(owner);
-    const [snapshot, latest, calls] = await Promise.all([deps.collect(owner), deps.repository.latest(owner), callsToday(owner)]);
+    const [snapshot, latest, calls, closeoutRows] = await Promise.all([deps.collect(owner), deps.repository.latest(owner), callsToday(owner), deps.closeouts?.(owner).catch(() => []) ?? []]);
     const paused = await pausedFor(owner, settings, calls);
     const at = now();
     const lastModel = new Map(latest.model.map((row) => [row.paneId, row]));
@@ -409,6 +415,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
     for (const { room } of [...snapshot.rooms].sort((a, b) => a.room.order - b.room.order || a.room.name.localeCompare(b.room.name))) {
       if (!HIDDEN_ROOMS.has(room.kind)) rooms.set(room.id, { roomId: room.id, name: room.name, panes: [] });
     }
+    const closeouts = new Map(closeoutRows.map((entry) => [entry.pane.id, { skip: entry.skip, next: entry.skip ? CLOSEOUT_NEXT[entry.skip] : null }] as const));
     for (const input of boardPanes(snapshot, { showClosed: settings.showClosed })) {
       if (!settings.showFinished && input.state === "done") continue;
       const stored = lastAny.get(input.pane.id);
@@ -419,6 +426,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
         model: input.model, state: input.state,
         plan: input.plan ? { id: input.plan.id, title: clip(input.plan.title ?? input.plan.text.replace(/\s+/g, " "), 120), progress: input.plan.progressPercentage, nextStep: nextPlanStep(input.plan) } : null,
         keptOpenForTask: keptOpenBy(input, snapshot.tasks ?? []),
+        ...(closeouts.has(input.pane.id) ? { closeout: closeouts.get(input.pane.id)! } : {}),
         summary,
         report: input.report ? { at: input.report.at, status: input.report.status, summary: input.report.summary, planId: input.report.planId } : null,
         prompt: panePrompt(input),

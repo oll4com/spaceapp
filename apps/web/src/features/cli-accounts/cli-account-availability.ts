@@ -326,6 +326,18 @@ export function cliAccountPool(runtimeId: CliAccountMenuRuntimeId, quota: Shared
   });
 }
 
+// The Azure OpenAI resources Space Gateway pools (Codex provider menu): shown, not pickable, as the `azure` profile cannot pin a request to one resource.
+// They share one sponsorship credit, so a member carries a state and no balance of its own.
+export function cliAccountAzurePool(runtimeId: CliAccountMenuRuntimeId, quota: SharedQuotaCache | null): CliAccountPoolMember[] | null {
+  const members = runtimeId === "cli:codex" ? quota?.api?.data.find((row) => row.providerId === "azure_openai")?.pooledAccounts : undefined;
+  if (!members?.length) return null;
+  const note = "Space Gateway spreads Azure OpenAI requests across these resources; one cannot be chosen separately";
+  return members.map(({ label, status }) => ({ id: `azure:${label}`, name: label, plan: "Azure",
+    availability: status === "CONNECTED" ? { tone: "ready" as const, percent: null, color: cliAccountAvailabilityColor(100), label: "In pool", description: note, detail: "Pooled by Space Gateway", windows: [] }
+      : status === "EXHAUSTED" ? { ...blocked("No credit", `Not available now · ${note}`), detail: "Pooled by Space Gateway" }
+      : { tone: "pending" as const, percent: null, color: CLI_ACCOUNT_PENDING_COLOR, label: "Unknown", description: `Key needs attention in Space Gateway · ${note}`, detail: "Pooled by Space Gateway", windows: [] } }));
+}
+
 // A pane on a known model group is judged by that group's quota; otherwise by the best group.
 function antigravityEntry(account: AntigravityUsageAccount, clock: number, modelGroup: AntigravityModelGroup | null): { entry: QuotaEntry; scope: string } {
   const group = modelGroup ? antigravityAccountGroup(account, modelGroup) : undefined;

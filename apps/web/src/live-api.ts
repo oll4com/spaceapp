@@ -3220,6 +3220,10 @@ export const api = {
     request<{ paneId: string; cumulativeWorkingMs: number; isWorking: boolean; state: string }>(
       `/api/panes/${encodeURIComponent(paneId)}/working-time`
     ),
+  paneTimeline: (paneId: string) =>
+    request<{ paneId: string; tasks: Array<{ title: string; status: string; startedAt: string | null; completedAt: string | null; durationMs: number | null }> }>(
+      `/api/panes/${encodeURIComponent(paneId)}/timeline`
+    ),
   createCliSession: (
     paneId: string,
     input: {

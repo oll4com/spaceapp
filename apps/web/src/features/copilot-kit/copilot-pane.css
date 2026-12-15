@@ -432,12 +432,12 @@
   .jc-form-grid, .jc-caps { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* A split rail narrower than its six labelled tabs shows icons only (labels stay for assistive tech and tooltips). */
-@container (max-width: 500px) {
+/* A split rail narrower than its labelled tabs puts each label under its icon (the phone bar style): every copilot keeps icon + label. */
+@container (max-width: 820px) {
   .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tabs { justify-content: space-between; }
-  :is(.jc-pane, .jc-launch) .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tab { flex: 1 1 0; justify-content: center; min-width: 0; padding: 0 4px; }
-  .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
-  .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-badge { position: absolute; top: -3px; right: 2px; }
+  :is(.jc-pane, .jc-launch) .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tab { flex: 1 1 0; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; height: auto; padding: 5px 2px 4px; font-size: 10.5px; }
+  .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-badge { position: absolute; top: 1px; right: 50%; transform: translateX(24px); }
 }
 
 /* ---- light mode -------------------------------------------------------- */
@@ -585,9 +585,6 @@
 .jc-pane[data-layout="stacked"] .jc-run-pill { grid-area: 2 / 2 / 3 / 4; justify-self: start; gap: 5px; min-width: 0; max-width: 100%; padding-inline: 7px; overflow: hidden; }
 .jc-pane[data-layout="stacked"] .jc-run-ring { width: 16px; height: 16px; flex: 0 0 auto; }
 .jc-pane[data-layout="stacked"] .jc-run-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A 390px phone leaves about 300px for the bar: the run state is already the Start / Pause / Resume
-   button, so the pill keeps the ring, the queue count and the needs-you badge. */
-.jc-pane[data-layout="stacked"] .jc-run-label { display: none; }
 .jc-pane[data-layout="stacked"] .jc-agent-chip { gap: 6px; padding-right: 8px; }
 /* The counters get a row of their own: beside the run controls they squeezed the pill to its ring and pushed the
    pause switch out of the pane. */
@@ -651,71 +648,91 @@
 .jc-pane[data-layout="stacked"] .jc-step { padding: 6px 2px; font-size: 11px; }
 
 /* ---- rail controls ----------------------------------------------------- */
-/* Inside the rail, buttons, chips, tags, fields and cards speak the mailbox's language: tonal pills, a filled
-   accent primary, quiet fields that ring in the accent on focus, soft cards. The command bar and the launch
-   dialog keep theirs. */
-.jc-rail .jc-button { min-height: 34px; padding: 6px 14px; gap: 7px; border: 0; border-radius: 17px; background: var(--jc-tint); font-weight: 600; line-height: 1.2;
+/* In the rail and every main surface, buttons, chips, tags, fields and cards speak the mailbox's language: tonal pills,
+   a filled accent primary, quiet fields that ring in the accent on focus, soft cards (operator 15/12: one look in every copilot).
+   The launch dialog keeps its own. */
+:is(.jc-rail, .jc-main) .jc-button { min-height: 34px; padding: 6px 14px; gap: 7px; border: 0; border-radius: 17px; background: var(--jc-tint); font-weight: 600; line-height: 1.2;
   transition: background-color 140ms ease-out, box-shadow 140ms ease-out; }
-.jc-rail .jc-button svg { width: 15px; height: 15px; }
-.jc-rail .jc-button:hover:not(:disabled) { background: var(--jc-tint-strong); }
-.jc-rail :is(.jc-button, .jc-icon-button, .jc-chip, .jc-step):focus-visible { outline: 2px solid var(--jc-accent); outline-offset: 1px; }
-.jc-rail .jc-button.primary { background: var(--jc-accent); color: var(--jc-on-accent); }
-.jc-rail .jc-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--jc-accent) 88%, #ffffff); box-shadow: 0 4px 14px color-mix(in srgb, var(--jc-accent) 30%, transparent); }
-.jc-rail .jc-button.ghost { background: transparent; color: var(--jc-accent); }
-.jc-rail .jc-button.ghost:hover:not(:disabled) { background: var(--jc-tint); }
-.jc-rail .jc-button.danger { color: var(--jc-bad); }
-.jc-rail .jc-button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--jc-bad) 14%, transparent); }
-.jc-rail .jc-button.selected { background: color-mix(in srgb, var(--jc-accent) 20%, transparent); }
-.jc-rail .jc-icon-button { justify-content: center; width: 30px; height: 30px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--jc-muted); }
-.jc-rail .jc-icon-button svg { width: 15px; height: 15px; }
-.jc-rail .jc-icon-button:hover:not(:disabled) { background: var(--jc-tint); color: var(--jc-text); }
-.jc-rail .jc-icon-button.selected { background: color-mix(in srgb, var(--jc-accent) 20%, transparent); color: var(--jc-accent); }
+:is(.jc-rail, .jc-main) .jc-button svg { width: 15px; height: 15px; }
+:is(.jc-rail, .jc-main) .jc-button:hover:not(:disabled) { background: var(--jc-tint-strong); }
+:is(.jc-rail, .jc-main) :is(.jc-button, .jc-icon-button, .jc-chip, .jc-step):focus-visible { outline: 2px solid var(--jc-accent); outline-offset: 1px; }
+:is(.jc-rail, .jc-main) .jc-button.primary { background: var(--jc-accent); color: var(--jc-on-accent); }
+:is(.jc-rail, .jc-main) .jc-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--jc-accent) 88%, #ffffff); box-shadow: 0 4px 14px color-mix(in srgb, var(--jc-accent) 30%, transparent); }
+:is(.jc-rail, .jc-main) .jc-button.ghost { background: transparent; color: var(--jc-accent); }
+:is(.jc-rail, .jc-main) .jc-button.ghost:hover:not(:disabled) { background: var(--jc-tint); }
+:is(.jc-rail, .jc-main) .jc-button.danger { color: var(--jc-bad); }
+:is(.jc-rail, .jc-main) .jc-button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--jc-bad) 14%, transparent); }
+:is(.jc-rail, .jc-main) .jc-button.selected { background: color-mix(in srgb, var(--jc-accent) 20%, transparent); }
+:is(.jc-rail, .jc-main) .jc-icon-button { justify-content: center; width: 30px; height: 30px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--jc-muted); }
+:is(.jc-rail, .jc-main) .jc-icon-button svg { width: 15px; height: 15px; }
+:is(.jc-rail, .jc-main) .jc-icon-button:hover:not(:disabled) { background: var(--jc-tint); color: var(--jc-text); }
+:is(.jc-rail, .jc-main) .jc-icon-button.selected { background: color-mix(in srgb, var(--jc-accent) 20%, transparent); color: var(--jc-accent); }
 
 /* Chips like the mailbox's labels; a radio group of chips is a segmented control. */
-.jc-rail .jc-chips { gap: 6px; }
-.jc-rail .jc-chip { height: 30px; padding: 0 12px; gap: 6px; border: 1px solid var(--jc-border); border-radius: 15px; background: transparent; color: var(--jc-text); font-size: 12.5px;
+:is(.jc-rail, .jc-main) .jc-chips { gap: 6px; }
+:is(.jc-rail, .jc-main) .jc-chip { height: 30px; padding: 0 12px; gap: 6px; border: 1px solid var(--jc-border); border-radius: 15px; background: transparent; color: var(--jc-text); font-size: 12.5px;
   transition: background-color 140ms ease-out; }
-.jc-rail .jc-chip:hover:not(:disabled) { background: var(--jc-tint); }
-.jc-rail .jc-chip.selected { border-color: transparent; background: color-mix(in srgb, var(--jc-accent) 22%, transparent); font-weight: 600; }
-.jc-rail .jc-chips[role="radiogroup"] { align-self: flex-start; display: inline-flex; gap: 2px; padding: 3px; border: 0; border-radius: 18px; background: var(--jc-tint); }
-.jc-rail .jc-chips[role="radiogroup"] .jc-chip { height: 28px; border: 0; border-radius: 14px; color: var(--jc-muted); }
-.jc-rail .jc-chips[role="radiogroup"] .jc-chip:hover:not(:disabled) { color: var(--jc-text); }
-.jc-rail .jc-chips[role="radiogroup"] .jc-chip.selected { background: color-mix(in srgb, var(--jc-accent) 26%, var(--jc-bg)); color: var(--jc-text); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
+:is(.jc-rail, .jc-main) .jc-chip:hover:not(:disabled) { background: var(--jc-tint); }
+:is(.jc-rail, .jc-main) .jc-chip.selected { border-color: transparent; background: color-mix(in srgb, var(--jc-accent) 22%, transparent); font-weight: 600; }
+:is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] { align-self: flex-start; display: inline-flex; gap: 2px; padding: 3px; border: 0; border-radius: 18px; background: var(--jc-tint); }
+:is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] .jc-chip { height: 28px; border: 0; border-radius: 14px; color: var(--jc-muted); }
+:is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] .jc-chip:hover:not(:disabled) { color: var(--jc-text); }
+:is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] .jc-chip.selected { background: color-mix(in srgb, var(--jc-accent) 26%, var(--jc-bg)); color: var(--jc-text); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
 
 /* Tags are tinted capsules in their tone. */
-.jc-rail .jc-tag { min-height: 20px; padding: 1px 8px; border-color: transparent; background: var(--jc-tint); font-size: 11px; font-weight: 600; }
-.jc-rail .jc-tag:is(.accent, .kind-preference, .kind-style, .status-proposed) { background: color-mix(in srgb, var(--jc-accent) 16%, transparent); color: var(--jc-accent); }
-.jc-rail .jc-tag:is(.ok, .status-verified, .status-approved, .kind-company, .kind-site, .kind-contact) { background: color-mix(in srgb, var(--jc-ok) 15%, transparent); color: var(--jc-ok); }
-.jc-rail .jc-tag:is(.warn, .status-needs_user, .kind-lesson) { background: color-mix(in srgb, var(--jc-warn) 15%, transparent); color: var(--jc-warn); }
-.jc-rail .jc-tag:is(.status-failed, .status-rejected) { background: color-mix(in srgb, var(--jc-bad) 15%, transparent); color: var(--jc-bad); }
-.jc-rail .jc-tag:is(.status-submitted, .kind-answer, .kind-fact, .kind-template) { background: color-mix(in srgb, var(--jc-info) 15%, transparent); color: var(--jc-info); }
-.jc-rail .jc-tag.status-filling { background: rgb(167 139 250 / 0.16); }
+:is(.jc-rail, .jc-main) .jc-tag { min-height: 20px; padding: 1px 8px; border-color: transparent; background: var(--jc-tint); font-size: 11px; font-weight: 600; }
+:is(.jc-rail, .jc-main) .jc-tag:is(.accent, .kind-preference, .kind-style, .status-proposed) { background: color-mix(in srgb, var(--jc-accent) 16%, transparent); color: var(--jc-accent); }
+:is(.jc-rail, .jc-main) .jc-tag:is(.ok, .status-verified, .status-approved, .kind-company, .kind-site, .kind-contact) { background: color-mix(in srgb, var(--jc-ok) 15%, transparent); color: var(--jc-ok); }
+:is(.jc-rail, .jc-main) .jc-tag:is(.warn, .status-needs_user, .kind-lesson) { background: color-mix(in srgb, var(--jc-warn) 15%, transparent); color: var(--jc-warn); }
+:is(.jc-rail, .jc-main) .jc-tag:is(.status-failed, .status-rejected) { background: color-mix(in srgb, var(--jc-bad) 15%, transparent); color: var(--jc-bad); }
+:is(.jc-rail, .jc-main) .jc-tag:is(.status-submitted, .kind-answer, .kind-fact, .kind-template) { background: color-mix(in srgb, var(--jc-info) 15%, transparent); color: var(--jc-info); }
+:is(.jc-rail, .jc-main) .jc-tag.status-filling { background: rgb(167 139 250 / 0.16); }
 
 /* Fields: quiet tinted wells that ring in the accent on focus. */
-.jc-rail :is(.jc-field input, .jc-field select, .jc-field textarea, .jc-pending input, .jc-pending textarea, .jc-memory-edit textarea, .jc-fieldrow-edit input, .jc-queue-add textarea, .jc-queue-csv textarea) {
+:is(.jc-rail, .jc-main) :is(.jc-field input, .jc-field select, .jc-field textarea, .jc-pending input, .jc-pending textarea, .jc-memory-edit textarea, .jc-fieldrow-edit input, .jc-queue-add textarea, .jc-queue-csv textarea) {
   padding: 9px 12px; border: 1px solid transparent; border-radius: 12px; background: var(--jc-tint); color: var(--jc-text); box-shadow: none; outline: none;
   transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
-.jc-rail :is(.jc-field input, .jc-field select, .jc-field textarea, .jc-pending input, .jc-pending textarea, .jc-memory-edit textarea, .jc-fieldrow-edit input, .jc-queue-add textarea, .jc-queue-csv textarea):focus-visible,
-.jc-rail .jc-search:focus-within { border-color: color-mix(in srgb, var(--jc-accent) 65%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--jc-accent) 18%, transparent); outline: none; }
-.jc-rail .jc-search { height: 38px; padding: 0 14px; gap: 8px; border: 1px solid transparent; border-radius: 19px; background: var(--jc-tint); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
-.jc-rail .jc-search svg { width: 16px; height: 16px; }
-.jc-rail .jc-search input, .jc-rail .jc-search input:focus-visible { height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; caret-color: var(--jc-accent); }
+:is(.jc-rail, .jc-main) :is(.jc-field input, .jc-field select, .jc-field textarea, .jc-pending input, .jc-pending textarea, .jc-memory-edit textarea, .jc-fieldrow-edit input, .jc-queue-add textarea, .jc-queue-csv textarea):focus-visible,
+:is(.jc-rail, .jc-main) .jc-search:focus-within { border-color: color-mix(in srgb, var(--jc-accent) 65%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--jc-accent) 18%, transparent); outline: none; }
+:is(.jc-rail, .jc-main) .jc-search { height: 38px; padding: 0 14px; gap: 8px; border: 1px solid transparent; border-radius: 19px; background: var(--jc-tint); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
+:is(.jc-rail, .jc-main) .jc-search svg { width: 16px; height: 16px; }
+:is(.jc-rail, .jc-main) .jc-search input, .jc-rail .jc-search input:focus-visible { height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; caret-color: var(--jc-accent); }
 
 /* Cards, notes and empty states. */
-.jc-rail :is(.jc-card, .jc-teach, .jc-discover, .jc-google-access, .jc-imap, .jc-account-list, .jc-fieldrow) { border-color: transparent; border-radius: 14px; background: var(--jc-card); }
-.jc-rail .jc-caps { border-radius: 14px; }
-.jc-rail .jc-message { padding: 8px 12px; border-radius: 10px; background: var(--jc-tint); }
-.jc-rail .jc-empty { gap: 6px; margin: 2px 0; padding: 28px 20px; border: 1px dashed color-mix(in srgb, var(--jc-text) 14%, transparent); border-radius: 16px; font-size: 12.5px; line-height: 1.5; }
-.jc-rail .jc-empty strong { font-size: 14px; }
-.jc-rail .jc-actions.sticky { background: linear-gradient(transparent, var(--jc-bg) 40%); }
+:is(.jc-rail, .jc-main) :is(.jc-card, .jc-teach, .jc-discover, .jc-google-access, .jc-imap, .jc-account-list, .jc-fieldrow) { border-color: transparent; border-radius: 14px; background: var(--jc-card); }
+:is(.jc-rail, .jc-main) .jc-caps { border-radius: 14px; }
+:is(.jc-rail, .jc-main) .jc-message { padding: 8px 12px; border-radius: 10px; background: var(--jc-tint); }
+:is(.jc-rail, .jc-main) .jc-empty { gap: 6px; margin: 2px 0; padding: 28px 20px; border: 1px dashed color-mix(in srgb, var(--jc-text) 14%, transparent); border-radius: 16px; font-size: 12.5px; line-height: 1.5; }
+:is(.jc-rail, .jc-main) .jc-empty strong { font-size: 14px; }
+:is(.jc-rail, .jc-main) .jc-actions.sticky { background: linear-gradient(transparent, var(--jc-bg) 40%); }
 
 /* Setup steps: pills with a numbered disc that fills with the accent on the current step. */
-.jc-rail .jc-steps { gap: 4px; padding: 10px 12px 0; }
-.jc-rail .jc-step { height: 34px; min-height: 0; border: 0; border-radius: 17px; transition: background-color 140ms ease-out; }
-.jc-rail .jc-step:hover { background: var(--jc-tint); color: var(--jc-text); }
-.jc-rail .jc-step.selected { background: color-mix(in srgb, var(--jc-accent) 20%, transparent); color: var(--jc-text); }
-.jc-rail .jc-step-index { width: 20px; height: 20px; }
-.jc-rail .jc-step.selected .jc-step-index { background: var(--jc-accent); color: var(--jc-on-accent); }
+:is(.jc-rail, .jc-main) .jc-steps { gap: 4px; padding: 10px 12px 0; }
+:is(.jc-rail, .jc-main) .jc-step { height: 34px; min-height: 0; border: 0; border-radius: 17px; transition: background-color 140ms ease-out; }
+:is(.jc-rail, .jc-main) .jc-step:hover { background: var(--jc-tint); color: var(--jc-text); }
+:is(.jc-rail, .jc-main) .jc-step.selected { background: color-mix(in srgb, var(--jc-accent) 20%, transparent); color: var(--jc-text); }
+:is(.jc-rail, .jc-main) .jc-step-index { width: 20px; height: 20px; }
+:is(.jc-rail, .jc-main) .jc-step.selected .jc-step-index { background: var(--jc-accent); color: var(--jc-on-accent); }
+
+/* ---- command bar, same language ---------------------------------------- */
+/* The bar's run buttons, rail toggle and status pill are tonal pills too; only the launch dialog keeps square buttons. */
+.jc-bar { background: color-mix(in srgb, var(--jc-text) 3%, var(--jc-bg)); }
+.jc-bar .jc-button { min-height: 30px; padding: 5px 14px; gap: 6px; border: 0; border-radius: 15px; background: var(--jc-tint); font-weight: 600; line-height: 1.2;
+  transition: background-color 140ms ease-out, box-shadow 140ms ease-out; }
+.jc-bar .jc-button:hover:not(:disabled) { background: var(--jc-tint-strong); }
+.jc-bar .jc-button.primary { background: var(--jc-accent); color: var(--jc-on-accent); }
+.jc-bar .jc-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--jc-accent) 88%, #ffffff); box-shadow: 0 4px 14px color-mix(in srgb, var(--jc-accent) 30%, transparent); }
+.jc-bar .jc-button.ghost { background: transparent; }
+.jc-bar .jc-button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--jc-bad) 14%, transparent); }
+.jc-bar .jc-icon-button { justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--jc-muted); }
+.jc-bar .jc-icon-button:hover:not(:disabled) { background: var(--jc-tint); color: var(--jc-text); }
+.jc-bar .jc-icon-button.selected { background: color-mix(in srgb, var(--jc-accent) 20%, transparent); color: var(--jc-accent); }
+.jc-bar :is(.jc-button, .jc-icon-button):focus-visible { outline: 2px solid var(--jc-accent); outline-offset: 1px; }
+.jc-run-pill { border-color: transparent; background: var(--jc-tint); }
+.jc-run-pill.state-running { border-color: transparent; background: color-mix(in srgb, var(--jc-accent) 14%, transparent); }
+.jc-run-pill.state-paused { border-color: transparent; background: color-mix(in srgb, var(--jc-warn) 13%, transparent); }
+/* A main surface's empty state sits inset like the rail's. */
+.jc-main .jc-empty { margin: 12px; }
 
 /* ---- crowded strips ---------------------------------------------------- */
 /* A narrow Setup puts each step's label under its disc, where it may wrap: side by side, "Google account" ran into the
@@ -723,29 +740,6 @@
 @container jc-steps (max-width: 520px) {
   :is(.jc-pane, .jc-launch) .jc-step { flex-direction: column; gap: 3px; height: auto; padding: 5px 2px; border-radius: 12px; font-size: 11px; line-height: 1.2; text-align: center; white-space: normal; }
 }
-/* A split rail fits its labelled tabs only from about 560px (five tabs, Mail), 650px (six, Job) or 820px (seven,
-   Marketing and Freelance), and the strip hid the last ones (its scrollbar is hidden): until then the selected tab keeps
-   its label and the others show their icon (the label stays for assistive tech and the tooltip). Narrower than 500px
-   every tab is an icon (rule above). */
-@container jc-rail (min-width: 501px) and (max-width: 820px) { .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tabs:has(> :nth-child(7)) .jc-rail-tab:not(.selected) .jc-rail-tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); } }
-@container jc-rail (min-width: 501px) and (max-width: 650px) { .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tabs:has(> :nth-child(6)) .jc-rail-tab:not(.selected) .jc-rail-tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); } }
-@container jc-rail (min-width: 501px) and (max-width: 560px) { .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tabs:has(> :nth-child(5)) .jc-rail-tab:not(.selected) .jc-rail-tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); } }
-/* The phone tab bar: with eight tabs under 560px (seven under 380px) labels were cut to "Platfor…" and "Bookm…".
-   Then only the selected tab shows its label; it may run under its neighbours' icons, which have none. */
-@container jc-pane (max-width: 560px) {
-  .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(8)) .jc-rail-tab:not(.selected) .jc-rail-tab-label { visibility: hidden; }
-  .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(8)) .jc-rail-tab.selected .jc-rail-tab-label { max-width: none; overflow: visible; }
-  .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(8)) .jc-rail-tab.selected:first-child .jc-rail-tab-label { align-self: flex-start; }
-  .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(8)) .jc-rail-tab.selected:last-child .jc-rail-tab-label { align-self: flex-end; }
-}
-@container jc-pane (max-width: 380px) {
-  .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(7)) .jc-rail-tab:not(.selected) .jc-rail-tab-label { visibility: hidden; }
-  .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(7)) .jc-rail-tab.selected .jc-rail-tab-label { max-width: none; overflow: visible; }
-  .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(7)) .jc-rail-tab.selected:first-child .jc-rail-tab-label { align-self: flex-start; }
-  .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(7)) .jc-rail-tab.selected:last-child .jc-rail-tab-label { align-self: flex-end; }
-}
-/* Pause and Stop side by side become icon buttons on a phone-width bar (their titles and text still name them), so
-   the run pill keeps its words. */
-@container jc-pane (max-width: 420px) {
-  .jc-pane[data-layout="stacked"] .jc-run-controls:has(> :nth-child(2)) .jc-button { justify-content: center; gap: 0; padding-inline: 8px; font-size: 0; }
-}
+/* Narrow phone bars keep every label, a size smaller (operator 15/12: icon + label in every copilot). */
+@container jc-pane (max-width: 560px) { .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(7)) .jc-rail-tab { font-size: 9.5px; } }
+

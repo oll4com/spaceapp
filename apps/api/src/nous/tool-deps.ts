@@ -285,6 +285,8 @@ export interface NousToolDeps {
   paneIdleMs?(owner: string): Promise<number>;
   /** Standing orders (standing-orders.ts): what Nous asked to save and closed, from its own calls here. */
   closeouts?: { saveRequested(owner: string, roomId: string, paneIds: string[]): Promise<void>; closed(owner: string, paneIds: string[]): Promise<void>;
+    /** Nous handed a listed piece of work to a pane (standing-orders.ts `gave`). */
+    gave?(owner: string, key: string, paneId: string): Promise<void>;
     /** R43-1: a room's open panes with their save state and whether they may close now (standing-orders.ts `roomCloseouts`). */
     roomCloseouts?(owner: string, roomId: string): Promise<RoomCloseout[]>;
     /** Panes whose save is asked and not verified yet, with no new work since: each with why it is not asked again (standing-orders.ts `saveRepeats`). */

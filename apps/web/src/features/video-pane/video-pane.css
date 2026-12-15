@@ -12,7 +12,7 @@
 .vd-section-head h3, .vd-make h3 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: 0.01em; }
 .vd-section-head > .jc-muted { min-width: 0; font-size: 12px; }
 .vd-section-head > :is(.vd-upload, :last-child:is(button, .jc-button)) { margin-left: auto; }
-.vd-empty { margin: 0; padding: 14px; border: 1px dashed var(--jc-border); border-radius: 10px; color: var(--jc-muted); font-size: 12px; text-align: center; }
+.vd-empty { margin: 0; padding: 20px 16px; border: 1px dashed color-mix(in srgb, var(--jc-text) 14%, transparent); border-radius: 16px; color: var(--jc-muted); font-size: 12.5px; line-height: 1.5; text-align: center; }
 
 /* Tiles: one row that scrolls sideways, a 16:9 frame with its length, the name under it; sources carry a pick badge. */
 .vd-tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 152px; gap: 12px; margin: 0; padding: 2px 2px 8px; overflow-x: auto; list-style: none; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }

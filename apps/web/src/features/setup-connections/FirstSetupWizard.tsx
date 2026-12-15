@@ -99,6 +99,12 @@ function errorMessage(cause: unknown) {
   return cause instanceof Error ? cause.message : "Setup could not continue. Try again.";
 }
 
+// One tool can have several setup steps; without the step its row repeats (Mac fresh install 2026-12-15: OpenCode, Settings, Rooms twice).
+const actionSteps: Partial<Record<string, string>> = {
+  PREPARE_OPENCODE: "prepare", VERIFY_AGENT_TASK: "test task", CONNECT_PROVIDER: "connect",
+  APPLY_SETTINGS: "apply choices", ENSURE_STARTER_ROOM: "starter room", WRITE_INSTALLATION_MEMORY: "save to memory"
+};
+
 function taskFailureMessage(code: string | null, task: SnapshotView["tasks"][number]): string {
   if (code === "PROVIDER_FAILED") return "Provider check failed. Reconnect and retry this step.";
   if (code === "LEASE_EXPIRED_RECONCILE") return "This step was interrupted. Check its current state before retrying.";
@@ -602,6 +608,7 @@ export function FirstSetupWizard({ client, onOpenChange, onOpenAgentLogin, onFin
         {screen === "setting-up" && <div className="first-setup-section" aria-live="polite"><h3>Checking your Space</h3>
           <p>Only verified tasks can finish setup. You can close this window and return later.</p>
           {snapshot?.tasks.map((task) => <div key={task.id} className="first-setup-task"><span>{catalog.find((feature) => feature.id === task.featureId)?.label ?? task.featureId}
+            {actionSteps[task.actionId] && ` · ${actionSteps[task.actionId]}`}
             {task.status === "NEEDS_ATTENTION" && <small>{taskFailureMessage(task.errorCode, task)}</small>}
           </span><strong>{task.status === "NEEDS_ATTENTION" ? "Needs attention" : task.status.toLowerCase()}</strong></div>)}
           {snapshot?.run.status === "FAILED" && <p>One or more selected tools need attention. Review the task and retry after fixing its connection.</p>}

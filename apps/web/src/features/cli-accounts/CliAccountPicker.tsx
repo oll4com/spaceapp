@@ -8,6 +8,7 @@ import {
   antigravityQuotaGroups,
   cliAccountAvailability,
   cliAccountPlan,
+  cliAccountAzurePool,
   cliAccountPool,
   cliAccountForecasts,
   cliAccountForecastTitle,
@@ -108,6 +109,7 @@ function AccountPickerMenu({
   }), [balance, clock, identities, modelGroup, modelId, paneGroup, profiles, quota, runtimeId]);
   // Codex: the ChatGPT accounts Space Gateway picks from, listed for their quota; they cannot be chosen one by one.
   const pool = useMemo(() => cliAccountPool(runtimeId, quota, clock), [clock, quota, runtimeId]);
+  const azurePool = useMemo(() => (pickerKind === "provider" ? cliAccountAzurePool(runtimeId, quota) : null), [pickerKind, quota, runtimeId]);
   const forecasts = useMemo(() => (open ? cliAccountForecasts(runtimeId, quota, clock, modelGroup, balance) : []), [balance, clock, modelGroup, open, quota, runtimeId]);
   // An account Google lists without the chosen group (a Free account has no Gemini 4 Argon) is left out of that group's view;
   // a group no account reports hides no one.
@@ -374,10 +376,13 @@ function AccountPickerMenu({
                 </button>
               );
             })}
-            {pool?.length ? (
-              <div className="cli-account-pool" role="group" aria-label="Accounts Space Gateway picks from">
-                <span className="cli-account-pool-title" aria-hidden="true">{pickerKind === "provider" ? "Space Gateway · ChatGPT accounts" : "Pooled accounts"}</span>
-                {pool.map((member) => (
+            {[
+              { key: "pool", title: pickerKind === "provider" ? "Space Gateway · ChatGPT accounts" : "Pooled accounts", members: pool },
+              { key: "azure", title: "Space Gateway · Azure OpenAI accounts", members: azurePool },
+            ].map((group) => group.members?.length ? (
+              <div key={group.key} className="cli-account-pool" role="group" aria-label={group.key === "azure" ? "Azure OpenAI accounts Space Gateway picks from" : "Accounts Space Gateway picks from"}>
+                <span className="cli-account-pool-title" aria-hidden="true">{group.title}</span>
+                {group.members.map((member) => (
                   <div
                     key={member.id}
                     role="menuitem"
@@ -400,7 +405,7 @@ function AccountPickerMenu({
                   </div>
                 ))}
               </div>
-            ) : null}
+            ) : null)}
           </div>
           <div className="cli-account-menu-foot">
             <CliAccountColorLegend />

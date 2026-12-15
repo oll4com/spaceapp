@@ -2,14 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import type { Pane, VideoRequest } from "@space/contracts";
 import { api } from "../../api.js";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
+import { CopilotCommandBar } from "../copilot-kit/CopilotCommandBar.js";
 import { CopilotRail, type CopilotRailTabDefinition } from "../copilot-kit/CopilotRail.js";
 import { VIDEO_KIND } from "../copilot-kit/copilot-kind.js";
 import { useCopilotLayout } from "../copilot-kit/copilot-layout.js";
 import { copilotRuntimeOptions } from "../copilot-kit/copilot-runtimes.js";
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, readRailPreference, writeRailPreference, type RailPreference } from "../copilot-kit/rail-preference.js";
 import { useCopilotAgent } from "../copilot-kit/useCopilotAgent.js";
-import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import { ClipboardList, Film, Images, Music2, PanelRight, Settings, Terminal } from "../ui-theme/app-icons.js";
+import { ClipboardList, Film, Images, Music2, Settings, Terminal } from "../ui-theme/app-icons.js";
 import { LibraryTab } from "./LibraryTab.js";
 import { MusicTab } from "./MusicTab.js";
 import { RequestsTab, VIDEO_OPEN_STATUSES } from "./RequestsTab.js";
@@ -108,25 +108,11 @@ export function VideoPane({ pane, isVisible, terminal }: VideoPaneProps) {
   return (
     <div ref={paneRef} className="jc-pane vd-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"} data-studio={studioShown ? "visible" : "hidden"}
       style={{ "--jc-rail-width": `${rail.width}px` } as React.CSSProperties}>
-      <header className="jc-bar" aria-label={t("Video command bar")} data-layout={layout}>
-        <div className="jc-bar-row primary">
-          <AgentChip kind={VIDEO_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />
-          <div className={`jc-run-pill state-${paused ? "paused" : open.length ? "running" : "idle"}`} role="status" aria-live="polite">
-            <span className="jc-run-label">{paused ? t("Paused") : open.length ? t(open.length === 1 ? "{count} request" : "{count} requests", { count: open.length }) : t("No requests")} · {data.settings?.settings.requestAutonomy === "APPROVAL" ? t("Needs my approval") : t("Delivers automatically")}</span>
-            {needsYou ? <span className="jc-run-needs" title={t("Approvals or questions waiting for you")}>{t(needsYou === 1 ? "{count} needs you" : "{count} need you", { count: needsYou })}</span> : null}
-          </div>
-        </div>
-        <div className="jc-bar-row secondary">
-          <div className="jc-bar-toggles">
-            <SpaceToggle compact className="jc-toggle" label={t("Paused")} checked={paused} onChange={(checked) => void togglePaused(checked)} />
-            {layout === "split" ? (
-              <button type="button" className={`jc-icon-button${railOpen ? " selected" : ""}`} aria-pressed={railOpen} aria-label={railOpen ? t("Collapse the video rail") : t("Expand the video rail")} title={railOpen ? t("Collapse rail") : t("Expand rail")} onClick={toggleRail}>
-                <PanelRight aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </header>
+      <CopilotCommandBar ariaLabel={t("Video command bar")} layout={layout}
+        agent={<AgentChip kind={VIDEO_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
+        status={{ tone: paused ? "paused" : open.length ? "running" : "idle", label: `${paused ? t("Paused") : open.length ? t(open.length === 1 ? "{count} request" : "{count} requests", { count: open.length }) : t("No requests")} · ${data.settings?.settings.requestAutonomy === "APPROVAL" ? t("Needs my approval") : t("Delivers automatically")}`, needsYou, needsTitle: t("Approvals or questions waiting for you") }}
+        run={{ state: paused ? "PAUSED" : "RUNNING", noStop: true, onRun: (action) => void togglePaused(action === "pause"), titles: { start: t("Start: the editor takes new requests again"), pause: t("Pause: the editor takes no new request") } }}
+        rail={{ open: railOpen, collapseLabel: t("Collapse the video rail"), expandLabel: t("Expand the video rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">
         <section className="jc-main vd-main" aria-label={t("Studio")} data-active={studioShown ? "true" : "false"} aria-hidden={studioShown ? undefined : "true"}>

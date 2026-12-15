@@ -17,7 +17,6 @@
   .dz-pane .dz-preview-column > :not(.dz-also-make:not(.dz-edit), .dz-variants) { order: -1; }
 }
 /* The kit hides the run label when stacked because its other panes keep a ring and a count; here the label is all the pill holds. */
-.jc-pane.dz-pane[data-layout="stacked"] .jc-run-label { display: inline; }
 /* The form scrolls sideways once a child is wider than it: an example brief wraps inside its chip instead. */
 .dz-pane .dz-examples .jc-chip { max-width: 100%; border-radius: 12px; white-space: normal; text-align: left; }
 .dz-controls textarea { resize: vertical; }

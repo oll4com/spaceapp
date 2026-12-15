@@ -21,6 +21,7 @@ import { registerDotMemoryRoutes } from "./dot-memory.js";
 import { createDotScheduleService, registerDotScheduleRoutes } from "./dot-schedules.js";
 import { assertBrowserPaneCompatible, getPaneById } from "./pane-guards.js";
 import { recordAudit } from "./request-audit.js";
+import { auditPaneClose } from "./pane-end-log.js";
 import type { createRoomPaneCommands } from "./room-pane-commands.js";
 import { GitControlError } from "./source-control/errors.js";
 import type { SpaceAgentAdapter } from "./space-agent.js";
@@ -115,7 +116,8 @@ export function registerDotServices(app: FastifyInstance, deps: DotServicesWirin
       },
       closePane: async (paneId: string) => {
         // A browser pane that lost a creation race never started a browser.
-        await store.updatePane(paneId, { isClosed: true, status: "CLOSED" }, makeSpaceId("trace"));
+        const traceId = makeSpaceId("trace");
+        await auditPaneClose(store, await store.updatePane(paneId, { isClosed: true, status: "CLOSED" }, traceId), "DOT", traceId);
       },
       openBrowser: async (paneId: string, url: string | null, holder: { agentSessionId: string; roomId: string }) => {
         const pane = await getPaneById(store, paneId);
@@ -226,7 +228,7 @@ export function registerDotServices(app: FastifyInstance, deps: DotServicesWirin
       return { sessionId: session.binding.sessionId };
     },
     createGoal: (owner, dotId, input) => dotGoalService.create(owner, dotId, input, null),
-    closePane: async (paneId) => { await store.updatePane(paneId, { isClosed: true, status: "CLOSED" }, makeSpaceId("trace")); },
+    closePane: async (paneId) => { const traceId = makeSpaceId("trace"); await auditPaneClose(store, await store.updatePane(paneId, { isClosed: true, status: "CLOSED" }, traceId), "DOT", traceId); },
     report: async ({ paneId, sessionId, ownerUserId, content, requestKey }) => {
       await spaceAgentAdapter.sendMessage({ pane: await getPaneById(store, paneId), sessionId, content, operatorUserId: ownerUserId,
         clientRequestId: requestKey, traceId: makeSpaceId("trace") });

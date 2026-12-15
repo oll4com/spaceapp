@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nousSettingsSchema, type ClipboardItem, type NousDecision, type NousGlobalHold, type Pane, type Room, type SpaceNotification, type TaskItem } from "@space/contracts";
-import { InMemoryNousFollowupsRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, type NousPaneCheck, type NousPaneSummaryRow, type PaneReport } from "@space/db";
+import { InMemoryNousFollowupsRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, InMemoryNousPaneWatchRepository, type NousPaneCheck, type NousPaneSummaryRow, type PaneReport } from "@space/db";
 import type { DashboardAgentsSample } from "../src/room-routes.js";
 import type { BoardPaneInput } from "../src/nous/pane-board.js";
 import { closeoutSince, closeoutSkipReason, createStandingOrders, parkedPane, questionOpen, keptOpenForTask, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SWEEP_PANE_TITLE, paneBoundToWork, paneHasPendingTask, panePendingWorktrees, savesToMemory, verifyMemorySave, worktreeHasPendingDeliverables, WORKTREE_CLEAN_TTL_MS, type CloseoutBrowser, type StandingOrdersDeps, type SweepRequest } from "../src/nous/standing-orders.js";
+import { createPaneChangeLog, paneParts } from "../src/nous/pane-change-log.js";
 import { createPaneSaves } from "../src/nous/last-answer.js";
 import { taskRunPanes } from "../src/nous/pane-later-holds.js";
 import { nousUtilization } from "../src/nous/utilization.js";
@@ -113,19 +114,31 @@ describe("finished panes (close-out candidates)", () => {
     expect(closeoutSkipReason(input(andy, "done", { check: check("OK_WORKING") }), base)).toBeNull();
     expect(closeoutSkipReason(input(andy, "done", { notifications: [{ id: "n1" } as SpaceNotification] }), base)).toBe("waiting-operator");
     expect(closeoutSkipReason(input(andy, "done", { decisions: [{ id: "d1" } as NousDecision] }), base)).toBe("waiting-operator");
+    // E (operator 15/12): an operator card unanswered 4+ h hands the pane to Nous to close (its cards move to Needs you); a decision beside it still holds it.
+    const ask = (age: number, patch: Partial<SpaceNotification> = {}) => ({ id: "n2", source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", paneId: andy.id, roomId: andy.roomId,
+      dedupeKey: `agent:needs-you:${andy.id}`, updatedAt: iso(T0 - age), ...patch } as SpaceNotification);
+    expect(closeoutSkipReason(input(andy, "done", { notifications: [ask(3 * 60 * MIN)] }), base)).toBe("waiting-operator");
+    expect(closeoutSkipReason(input(andy, "done", { notifications: [ask(5 * 60 * MIN)] }), base)).toBe("operator-park");
+    expect(closeoutSkipReason(input(andy, "done", { notifications: [ask(5 * 60 * MIN)], decisions: [{ id: "d1" } as NousDecision] }), base)).toBe("waiting-operator");
+    // Live 15/12 (Google Cloud billing, Unblock relay: CLI at "Waiting for input" 6 h): a waiting CLI parks too; without an old card it stays busy.
+    expect(closeoutSkipReason(input(andy, "waiting", { notifications: [ask(5 * 60 * MIN)] }), base)).toBe("operator-park");
+    expect(closeoutSkipReason(input(andy, "waiting", { notifications: [ask(3 * 60 * MIN)] }), base)).toBe("busy");
+    // A copilot's alert is no carried ask: it keeps the pane (live 15/12: Security Copilot 9's SECURITY_CRITICAL, 18 h old).
+    expect(closeoutSkipReason(input(andy, "done", { notifications: [ask(5 * 60 * MIN, { source: "SECURITY_COPILOT", kind: "SECURITY_CRITICAL", dedupeKey: null })] }), base)).toBe("waiting-operator");
     // Only Nous's own card waits: Nous re-checks it once pane and card are both 30 minutes old; another notification beside it still waits.
     expect(closeoutSkipReason(input(andy, "done", { notifications: [card(iso(T0 - 31 * MIN))] }), base)).toBe("card-check");
     expect(closeoutSkipReason(input(andy, "done", { notifications: [card(iso(T0 - 10 * MIN))] }), base)).toBe("waiting-operator");
     expect(closeoutSkipReason(input(andy, "done", { notifications: [card(iso(T0 - 31 * MIN))] }), { ...base, since: () => iso(T0 - 10 * MIN) })).toBe("waiting-operator");
     expect(closeoutSkipReason(input(andy, "done", { notifications: [card(iso(T0 - 31 * MIN)), { id: "n1" } as SpaceNotification] }), base)).toBe("waiting-operator");
     expect(closeoutSkipReason(input(andy, "done", { notifications: [card(iso(T0 - 31 * MIN))], check: check("WAITING_OPERATOR", iso(T0 + 60 * MIN)) }), base)).toBe("keep-open");
-    // A task pane closes too (the scheduler reopens it), unless its task runs within the hour (operator order 2026-10-24).
+    // A task pane closes too (the scheduler reopens it), unless its task runs within the hour (operator order 2026-10-24), a recurring one within 6 h (operator 15/12, C).
     expect(closeoutSkipReason(input(andy, "done"), { ...base, tasks: [task(andy.id)] })).toBeNull();
     expect(closeoutSkipReason(input(andy, "done"), { ...base, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 30 * MIN) })] })).toBe("task");
-    expect(closeoutSkipReason(input(andy, "done"), { ...base, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 3 * 60 * MIN) })] })).toBeNull();
+    expect(closeoutSkipReason(input(andy, "done"), { ...base, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 3 * 60 * MIN) })] })).toBe("task");
+    expect(closeoutSkipReason(input(andy, "done"), { ...base, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 7 * 60 * MIN) })] })).toBeNull();
     // Step log 12/12 (idle panes RED 00-10h): Nous's mark keeping a pane for its scheduled task holds nothing, the scheduler reopens it; another reason still holds.
     const kept = (note: string, verdict: NousPaneCheck["verdict"] = "KEEP_OPEN") => ({ check: { ...check(verdict, iso(T0 + 23 * 60 * MIN)), note } });
-    const daily = [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 3 * 60 * MIN) })];
+    const daily = [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 7 * 60 * MIN) })];
     expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task \"disk2 growth watch\"; reopens at next run.")), { ...base, tasks: daily })).toBeNull();
     expect(closeoutSkipReason(input(andy, "done", kept("Idle, bound to spaceapp-mcp task; nothing new.", "WAITING_DATE")), { ...base, tasks: daily })).toBeNull();
     expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task.")), { ...base, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 30 * MIN) })] })).toBe("task");
@@ -145,7 +158,8 @@ describe("finished panes (close-out candidates)", () => {
     // REVIEW 15/12: a WAITING_DATE mark on a finished pane whose verified save covers its last work passes to the close; unsaved, KEEP_OPEN or WAITING_OPERATOR still hold.
     const saved = { ...base, saved: (id: string) => id === andy.id };
     expect(closeoutSkipReason(input(andy, "done", kept("Idle; disk cleanup done.", "WAITING_DATE")), saved)).toBeNull();
-    expect(closeoutSkipReason(input(andy, "done", kept("Idle; disk cleanup done.", "WAITING_DATE")), base)).toBe("keep-open");
+    // Pane Watch step 6: unsaved, a mark 23 h away holds no more either; the save is asked first, as for any finished pane.
+    expect(closeoutSkipReason(input(andy, "done", kept("Idle; disk cleanup done.", "WAITING_DATE")), base)).toBeNull();
     expect(closeoutSkipReason(input(andy, "done", kept("Kept for step 3.")), saved)).toBe("keep-open");
     expect(closeoutSkipReason(input(andy, "done", kept("Waits on the operator.", "WAITING_OPERATOR")), saved)).toBe("keep-open");
     // Copilot-style panes run a CLI and close the same way.
@@ -163,6 +177,7 @@ describe("finished panes (close-out candidates)", () => {
     expect(closeoutSkipReason(input(andy, "done"), { ...base, executions: [{ planId: "clipboard:x", paneId: andy.id }] })).toBe("managed");
     expect(closeoutSkipReason(input(andy, "done", { plan: plan("clipboard:a", andy.id, 60, iso(T0 - 5 * 3_600_000), ["COMPLETED", "PENDING"]) }), base)).toBe("plan-open");
     expect(closeoutSkipReason(input(andy, "done", { plan: plan("clipboard:a", andy.id, 100, iso(T0 - 5 * 3_600_000), ["COMPLETED"]) }), base)).toBeNull();
+    expect(closeoutSkipReason(input(andy, "done", { plan: plan("clipboard:a", andy.id, 70, iso(T0 - 5 * 3_600_000), []) }), base)).toBe("plan-open");
     // The board's wait holds while the pane is fresh; a pane finished 30 minutes goes back to Nous to re-check it.
     expect(closeoutSkipReason(input(andy, "done"), { ...base, summaries: [summary("OPERATOR", iso(T0 - 5 * MIN))] })).toBe("board-check");
     expect(closeoutSkipReason(input(andy, "done"), { ...base, since: () => iso(T0 - 10 * MIN), summaries: [summary("OPERATOR", iso(T0 - 5 * MIN))] })).toBe("board-waits");
@@ -176,6 +191,8 @@ describe("finished panes (close-out candidates)", () => {
     const reason = (extra: Partial<BoardPaneInput> = {}, ctx: Partial<typeof base> & { pendingWorktrees?: Set<string> } = {}) => closeoutSkipReason(input(andy, "done", extra), { ...base, ...ctx });
     // keep-open: an OK_WORKING verdict clears it.
     expect([reason({ check: check("KEEP_OPEN", iso(T0 + 60 * MIN)) }), reason({ check: check("OK_WORKING") })]).toEqual(["keep-open", null]);
+    // Pane Watch step 6: a dated wait 12+ h away keeps no CLI pane open (it saves, closes, a follow-up reopens it); a nearer one still does.
+    expect([reason({ check: check("WAITING_DATE", iso(T0 + 13 * 60 * MIN)) }), reason({ check: check("WAITING_DATE", iso(T0 + 2 * 60 * MIN)) })]).toEqual([null, "keep-open"]);
     // card-check: the card resolved frees it; still the operator's, WAITING_OPERATOR with a next check holds it as Nous's own mark.
     const own = [card(iso(T0 - 31 * MIN))];
     expect([reason({ notifications: own }), reason(), reason({ notifications: own, check: check("WAITING_OPERATOR", iso(T0 + 60 * MIN)) })]).toEqual(["card-check", null, "keep-open"]);
@@ -229,8 +246,8 @@ describe("finished panes (close-out candidates)", () => {
 function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?: TaskItem[]; reports?: PaneReport[]; summaries?: NousPaneSummaryRow[]; checks?: NousPaneCheck[]; notifications?: SpaceNotification[]; standing?: StandingOrdersDeps["standing"]; away?: boolean; planMap?: StandingOrdersDeps["planMap"];
   browsers?: Map<string, CloseoutBrowser> | null; utilizationLow?: StandingOrdersDeps["utilizationLow"]; reviewLoad?: (owner: string) => Promise<string | null>;
   spend?: Awaited<ReturnType<NonNullable<StandingOrdersDeps["spend"]>>>; requests?: StandingOrdersDeps["requests"]; executions?: Array<{ planId: string; paneId: string }>;
-  closePane?: StandingOrdersDeps["closePane"]; paneWorking?: StandingOrdersDeps["paneWorking"]; saveMemory?: StandingOrdersDeps["saveMemory"]; lastWorkReport?: StandingOrdersDeps["lastWorkReport"]; saveTurn?: StandingOrdersDeps["saveTurn"]; paneSaves?: StandingOrdersDeps["paneSaves"]; prompts?: ReadonlySet<string> | null; parked?: ClipboardItem[];
-  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"]; elsewhere?: Set<string>; parkedStore?: StandingOrdersDeps["parkedStore"] } = {}) {
+  closePane?: StandingOrdersDeps["closePane"]; paneWorking?: StandingOrdersDeps["paneWorking"]; lastWorkReport?: StandingOrdersDeps["lastWorkReport"]; saveTurn?: StandingOrdersDeps["saveTurn"]; paneSaves?: StandingOrdersDeps["paneSaves"]; prompts?: ReadonlySet<string> | null; parked?: ClipboardItem[];
+  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"]; elsewhere?: Set<string>; parkedStore?: StandingOrdersDeps["parkedStore"]; watch?: StandingOrdersDeps["watch"] } = {}) {
   let clock = T0;
   const closeouts = new InMemoryNousPaneCloseoutsRepository();
   const marks = new InMemoryNousPlanMarksRepository();
@@ -248,7 +265,7 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
     collect,
     reportsSince: async (_owner, paneId, since) => state.reports.filter((entry) => entry.paneId === paneId && entry.at >= since),
     ...(options.planMap ? { planMap: options.planMap } : {}), ...(options.parked ? { parked: async () => options.parked! } : {}), ...(options.parkedStore ? { parkedStore: options.parkedStore } : {}), ...(options.closePane ? { closePane: options.closePane } : {}),
-    ...(options.saveMemory ? { saveMemory: options.saveMemory } : {}), ...(options.paneWorking ? { paneWorking: options.paneWorking } : {}),
+    ...(options.paneWorking ? { paneWorking: options.paneWorking } : {}), ...(options.watch ? { watch: options.watch } : {}),
     ...(options.lastWorkReport ? { lastWorkReport: options.lastWorkReport } : {}), ...(options.saveTurn ? { saveTurn: options.saveTurn } : {}),
     ...(options.paneSaves ? { paneSaves: options.paneSaves } : {}),
     ...(options.dispatch ? { dispatch: options.dispatch } : {}), ...(options.datedHolds ? { datedHolds: options.datedHolds } : {}),
@@ -348,6 +365,9 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
     expect(awaitsOperator(turn("Deployed on dev.\nNot checked: the stable instance."), false)).toBeNull();
     expect(awaitsOperator(turn("Which route do you want, A or B?\nI didn't run the full suite."), false)).toContain("Which route");
     expect(awaitsOperator(turn("Deployed on dev.\nI didn't promote it; want me to?"), false)).toContain("asks the operator");
+    // Operator 15/12: a direct ask above a caveat footer still waits on the operator.
+    expect(awaitsOperator(turn("Προτείνω να κάνω τώρα τα A και B και να μου πεις τι θέλεις για τα C, D και E.\n\nΔεν έλεγξα αν τα 829 κλεισίματα ήταν proof rooms."), false)).toContain("asks the operator");
+    expect(awaitsOperator(turn("Tell me which option you want.\nNot checked: the stable instance."), false)).toContain("asks the operator");
   });
 
   it("tells whose prompt a pane answered last: Space's or the operator's", () => {
@@ -858,6 +878,31 @@ describe("the standing orders tick", () => {
     expect(blind.finished()).not.toContain("Main/Web");
   });
 
+  it("Pane Watch step 3: past 8 h the same line comes back only when the pane changed since Nous last checked it", async () => {
+    const audit = vi.fn(async () => {});
+    const f = fixture({ watch: createPaneChangeLog({ repository: new InMemoryNousPaneWatchRepository(), audit }) });
+    await f.orders.tickOwner(owner);
+    expect(f.finished()).toContain("Main/Andy");
+    expect(audit).toHaveBeenCalledTimes(1);
+    // Nous read the pane after that line; nothing changed since: 8 h later the line stays out.
+    f.state.checks = [{ ...check("OK_WORKING"), checkedAt: iso(T0 + MIN) }];
+    f.advance(8 * 60 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(f.finished()).not.toContain("Main/Andy");
+    // A new report on the pane is a change: the line comes back on the next tick.
+    f.state.reports = [report(andy.id, iso(T0 + 8 * 60 * MIN), "Answered the reviewer")];
+    f.advance(MIN);
+    await f.orders.tickOwner(owner);
+    expect(f.finished()).toContain("Main/Andy");
+    // Step 6: a far dated wait asks the save and tells Nous how the pane comes back.
+    const far = fixture({ checks: [{ ...check("WAITING_DATE", iso(T0 + 20 * 60 * MIN)), checkedAt: iso(T0 - 40 * MIN) }] });
+    await far.orders.tickOwner(owner);
+    expect(far.finished()).toMatch(/Main\/Andy .* waits until .*space_nous_followup for then reopens it .* save not asked yet/);
+    // A heartbeat is not a change: the report part stays as it was.
+    const before = paneParts(input(andy, "done", { report: f.state.reports[0]! }));
+    expect(paneParts(input(andy, "done", { report: { ...f.state.reports[0]!, id: "report:beat", status: "HEARTBEAT" } }), before)).toEqual(before);
+  });
+
   it("asks Nous to re-check its own old card on a finished pane, and stays quiet once Nous records that the operator still owes it", async () => {
     const f = fixture({ notifications: [card("2026-10-19T13:32:00.000Z")] });
     expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 1, stalledPlans: 0, turn: "STARTED" });
@@ -1068,29 +1113,8 @@ describe("the standing orders tick", () => {
     expect(closePane).not.toHaveBeenCalled();
   });
 
-  it("2026-11-26 REVIEW (19 idle panes, Gemini panes refuse prompts): a finished pane on a pool with no room is saved by Space and closed, never asked a save it cannot run", async () => {
+  it("plan clipboard:CTVaL1V3kAFM step 8: a prompt typed after the tick's snapshot, or a turn that runs now, keeps the pane open on Space's own close", async () => {
     const closePane = vi.fn<NonNullable<StandingOrdersDeps["closePane"]>>(async () => true);
-    const saveMemory = vi.fn<NonNullable<StandingOrdersDeps["saveMemory"]>>(async () => "space_memory:aa11bb22cc33");
-    const f = fixture({ closePane, saveMemory, spend: { mode: "NORMAL", avoid: [], refused: ["claude"] }, reports: [report(andy.id, iso(T0 - 40 * MIN), "Fixed the export.")] });
-    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, turn: null });
-    expect(saveMemory).toHaveBeenCalledWith(owner, "Andy closed by Space: claude had no room", expect.stringContaining("TURN_END: Fixed the export."));
-    expect(closePane).toHaveBeenCalledWith(owner, room.id, andy.id);
-    expect((await f.closeouts.list(owner))[0]).toMatchObject({ state: "CLOSED", verifiedMemoryId: "space_memory:aa11bb22cc33", reason: "saved and closed by Space: its claude pool had no room" });
-    // Its pool has room: the save is asked of the pane as before, and Space saves nothing itself.
-    const roomy = fixture({ closePane, saveMemory, spend: { mode: "NORMAL", avoid: [], refused: ["codex"] } });
-    saveMemory.mockClear();
-    await roomy.orders.tickOwner(owner);
-    expect(saveMemory).not.toHaveBeenCalled();
-    expect(roomy.finished()).toContain(`save not asked yet → send it exactly "${NOUS_SAVE_TEXT}"`);
-    // Open work (its newest report is progress): no save and no close, whatever the pool.
-    const open = fixture({ closePane, saveMemory, spend: { mode: "NORMAL", avoid: [], refused: ["claude"] }, lastWorkReport: async () => ({ status: "PROGRESS", at: iso(T0 - 40 * MIN), summary: "halfway" }) });
-    await open.orders.tickOwner(owner);
-    expect(saveMemory).not.toHaveBeenCalled();
-  });
-
-  it("plan clipboard:CTVaL1V3kAFM step 8: a prompt typed after the tick's snapshot, or a turn that runs now, keeps the pane open on both of Space's own closes", async () => {
-    const closePane = vi.fn<NonNullable<StandingOrdersDeps["closePane"]>>(async () => true);
-    const saveMemory = vi.fn<NonNullable<StandingOrdersDeps["saveMemory"]>>(async () => "space_memory:aa11bb22cc33");
     const state = { working: true, typed: false };
     // lastWorkReport is read between the snapshot and the close: the prompt lands there.
     const deps = (pane: Pane) => ({ closePane, paneWorking: async () => state.working,
@@ -1108,18 +1132,6 @@ describe("the standing orders tick", () => {
     expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, stalledPlans: 0, turn: null });
     expect(closePane).not.toHaveBeenCalled();
     expect((await f.closeouts.list(owner))[0]).toMatchObject({ state: "VERIFIED" });
-    // The close of a finished pane on a pool with no room.
-    const fay = cli("pane:fay8step", "Fay");
-    const g = fixture({ ...deps(fay), saveMemory, spend: { mode: "NORMAL", avoid: [], refused: ["claude"] }, panes: [{ pane: fay, state: "done", since: iso(T0 - 31 * MIN) }],
-      reports: [report(fay.id, iso(T0 - 40 * MIN), "Fixed the export.")] });
-    g.advance(5 * MIN);
-    await g.orders.tickOwner(owner);
-    expect(closePane).not.toHaveBeenCalled();
-    // Nothing changed since the snapshot: both close as before.
-    state.typed = false;
-    const h = fixture({ ...deps(andy), saveMemory, spend: { mode: "NORMAL", avoid: [], refused: ["claude"] }, reports: [report(andy.id, iso(T0 - 40 * MIN), "Fixed the export.")] });
-    await h.orders.tickOwner(owner);
-    expect(closePane).toHaveBeenCalledWith(owner, room.id, andy.id);
   });
 
   it("closes a pane whose save it verified itself, with no turn; a refused close, or work after the save, goes back to Nous (plan qH5emwVaV6yO step 10)", async () => {
@@ -1906,6 +1918,35 @@ describe("2026-11-25 REVIEW: protect task-bound panes and pending deliverables f
     expect(dispatch.mock.calls).toEqual([[owner, room.id, cody.id, "Fix one", "queue:1"]]);
   });
 
+  it("operator 15/12: with no dispatch Space hands out nothing; each waiting piece is a Nous item until Nous gives it to a pane", async () => {
+    let clock = T0;
+    const notice = vi.fn<StandingOrdersDeps["notice"]>(async () => {});
+    const details = { [andy.id]: { status: "idle", since: iso(T0 - 50 * MIN), source: "native", modelId: "claude-opus-5-5" } };
+    const orders = createStandingOrders({
+      closeouts: new InMemoryNousPaneCloseoutsRepository(), marks: new InMemoryNousPlanMarksRepository(),
+      settings: async () => nousSettingsSchema.parse({ enabled: true, standingOrders: { dailyReview: false, closeFinishedPanes: false } }),
+      owners: async () => [owner],
+      collect: async () => ({
+        rooms: [{ room, sample: { data: [andy], sampledAt: iso(T0), activity: { [andy.id]: "idle" } as never, details: details as never } }],
+        reports: [], notifications: [], decisions: [], copilotItems: [], plans: [], checks: [], tasks: [], executions: [], summaries: [], pendingWorktrees: new Set<string>()
+      }),
+      requests: { zone: async () => "UTC", open: async () => [], progress: async () => {} },
+      utilizationLow: async () => "Utilization stayed under the 90% target for 15 min.",
+      backlog: async () => [{ key: "queue:1", text: "Fix one" }],
+      reportsSince: async () => [], standing: async () => "STARTED", notice, now: () => clock
+    });
+    const workKeys = () => (notice.mock.calls.at(-1)?.[3] ?? []).map((item) => item.key).filter((key) => key.startsWith("work:"));
+    await orders.tickOwner(owner);
+    expect(workKeys()).toEqual(["work:queue:1"]);
+    expect(String(notice.mock.calls.at(-1)?.[2])).toContain("[queue:1] (code: Opus, Fable or Astra only) Fix one");
+    const calls = notice.mock.calls.length;
+    await orders.gave(owner, "queue:1", andy.id);
+    clock += 3 * 3_600_000;
+    await orders.tickOwner(owner);
+    expect(notice.mock.calls.length).toBeGreaterThan(calls);
+    expect(notice.mock.calls.slice(calls).flatMap((call) => call[3] ?? []).filter((item) => item.key.startsWith("work:"))).toEqual([]);
+  });
+
   it("submits SpaceApp backlog lines to the Engineer Copilot while a lead exists, and keeps the pane hand-out without one (plan Gi_zzOto4H1X S7)", async () => {
     const run = async (engineer: StandingOrdersDeps["engineer"]) => {
       const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
@@ -2106,6 +2147,16 @@ describe("28/11 Work/Dana, Bruno/Hugo: the save and close guards agree after a p
     expect(questionOpen(input(hugo, "idle", { report: blocked(T0 - 40 * MIN) }), ctx)).toBe(false);
     expect(questionOpen(input(hugo, "idle", { report: blocked(T0 - 10 * MIN) }), ctx)).toBe(true);
     expect(questionOpen(input(hugo, "idle", { report: blocked(T0 - 40 * MIN), decisions: [{ id: "nous_decision:x" }] as never }), ctx)).toBe(true);
+  });
+
+  it("operator 15/12 (C): a recurring task due within 6 h keeps its pane from closing, yet Load does not count it parked; a one-off does neither", () => {
+    const jack = cli("pane:taskrec1", "Jack");
+    const due = (kind: "INTERVAL" | "ONCE", hours: number) => [task(jack.id, { recurrence: kind === "ONCE" ? { kind, at: iso(T0 + hours * 60 * MIN) } : { kind, minutes: 180 }, timeZone: "UTC", nextRunAt: iso(T0 + hours * 60 * MIN), lastRunAt: null, lastOutcome: null })];
+    const ctx = (tasks: TaskItem[]) => ({ since: () => iso(T0 - 40 * MIN), summaries: [], now: T0, tasks, executions: [], finishedAfterMs: 30 * MIN });
+    expect(closeoutSkipReason(input(jack, "done"), ctx(due("INTERVAL", 3)))).toBe("task");
+    expect(parkedPane(input(jack, "idle"), ctx(due("INTERVAL", 3)))).toBe(false);
+    expect(closeoutSkipReason(input(jack, "done"), ctx(due("INTERVAL", 7)))).not.toBe("task");
+    expect(closeoutSkipReason(input(jack, "done"), ctx(due("ONCE", 3)))).not.toBe("task");
   });
 
   it("operator 28/11: a pane is parked while its question waits on the operator or a task holds it; a free pane is not", () => {

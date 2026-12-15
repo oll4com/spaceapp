@@ -12,8 +12,8 @@ import { BRIEF_MODES, CODE_WORK } from "./tool-guards.js";
 import { freeZenGuard, freeZenPane } from "./free-zen-guard.js";
 import { GLM_HELPER_MODEL, glmPane } from "./glm-helper.js";
 // tools.ts takes the open and close guards through here (its line budget).
-export { freeZenOpenRefusal, openCodeLimitStranded } from "./free-zen-guard.js";
-export { GLM_HELPER_MODEL, glmOpening, withGlmModel } from "./glm-helper.js";
+export { freeZenOpenRefusal, modelPanesOpen, openCodeLimitStranded } from "./free-zen-guard.js";
+export { GLM_HELPER_MODEL, openPaneModel, withPaneModel } from "./glm-helper.js";
 export { CLAUDE_PANE_EFFORT_NOTE } from "./pane-effort.js";
 
 /** A pane on a GLM model takes no code work (CODE_MODEL_RULE, operator 7/12 nous_msg:09ea03ad), as a Flash or Antigravity pane. */

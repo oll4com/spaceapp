@@ -164,6 +164,7 @@
 .mc-load-more { margin: 12px auto; display: flex; }
 .mc-empty { margin: 40px 16px; }
 .mc-empty svg { width: 28px; height: 28px; color: var(--jc-muted); }
+.jc-main .jc-empty.mc-empty { margin: 40px 16px; border: 0; }
 /* Loading skeleton: avatar plus two lines, a calm pulse. */
 .mc-skeleton { display: grid; gap: 4px; padding: 8px 12px; }
 .mc-skeleton-row { display: grid; grid-template-columns: 40px 1fr; grid-template-rows: 12px 10px; column-gap: 12px; row-gap: 8px; padding: 10px 0; }
@@ -253,17 +254,10 @@
 .mc-pane .mc-client .mc-cc-toggle:hover { background: var(--mc-row-hover); color: var(--jc-text); }
 .mc-pane .mc-client .mc-composer-body { flex: 1 1 auto; border-radius: 0; box-shadow: none; min-height: 240px; padding: 14px; border: 0; background: transparent; color: var(--jc-text); font: inherit; font-size: 14px; line-height: 1.55; resize: none; outline: none; caret-color: var(--jc-accent); }
 .mc-no-accounts { position: absolute; inset: 0; display: grid; place-content: center; gap: 8px; background: var(--jc-bg); }
+/* A whole-surface empty state, not a card: the shared .jc-main .jc-empty margin and dashed border would frame the mailbox. */
+.jc-main .jc-empty.mc-no-accounts { margin: 0; border: 0; border-radius: 0; }
 .mc-no-accounts .jc-button { justify-self: center; }
 
-/* Phones: one command-bar row (agent, Start, accounts, pause) so the mailbox gets the screen. */
-.mc-pane[data-layout="stacked"] .jc-bar { grid-template-columns: minmax(0, 1fr) auto auto auto; grid-template-rows: auto; padding: 6px 8px; }
-.mc-pane[data-layout="stacked"] .jc-agent { grid-area: 1 / 1; }
-.mc-pane[data-layout="stacked"] .jc-run-controls { grid-area: 1 / 2; }
-.mc-pane[data-layout="stacked"] .jc-run-pill { grid-area: 1 / 3; }
-.mc-pane[data-layout="stacked"] .jc-bar-toggles { grid-area: 1 / 4; }
-.mc-pane[data-layout="stacked"] .jc-counters { display: none; }
-.mc-pane[data-layout="stacked"] .jc-run-controls .jc-button { width: 36px; height: 36px; min-height: 0; padding: 0; justify-content: center; border-radius: 50%; }
-.mc-pane[data-layout="stacked"] .jc-run-controls .jc-button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .mc-review-subject { margin: 0; }
 .mc-review-text { box-sizing: border-box; width: 100%; min-height: 140px; resize: vertical; font: inherit; }
 /* Activity: the view switch on the left, the mail check on the right, its result under them. */

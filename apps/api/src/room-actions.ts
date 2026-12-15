@@ -26,6 +26,7 @@ import { isCliRuntimeTerminalLaunchable } from "./cli-runtimes.js";
 import { executeDurableRoomControl, RetryableRoomControlError, UnconfirmedRoomControlError } from "./room-control-execution.js";
 import { resolveMissionControlTarget, missionControlGuard, activeMissionStatuses, type RoomMissionControlTarget } from "./room-mission-control.js";
 import type { DecisionsService } from "./decisions-service.js";
+import { auditPaneClose, paneEndActorFromTrace } from "./pane-end-log.js";
 
 function actionType(request: SpaceAgentRoomActionRequest): RoomAgentActionType {
   switch (request.action.type) {
@@ -1652,6 +1653,7 @@ export function createRoomActionExecutor(options: {
           }
         }
         const closed = await store.updatePane(pane.id, { isClosed: true, status: "CLOSED" }, traceId);
+        await auditPaneClose(store, closed, paneEndActorFromTrace(traceId) ?? "ROOM_AGENT", traceId);
         return { paneId: closed.id, isClosed: closed.isClosed };
       }
       case "reopen_pane": {

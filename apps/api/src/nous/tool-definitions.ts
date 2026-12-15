@@ -164,6 +164,7 @@ export const schemas = {
     when: z.enum(["after_turn", "now", "calm"]).optional().describe("after_turn (default): after the pane's current turn. now: at once. calm: once the server's load allows (held until then)."),
     priority: z.enum(["normal", "light", "urgent"]).optional().describe("With calm: normal waits for CALM, light also goes when BUSY, urgent at once."),
     replace: z.boolean().optional().describe("To a brief-taking pane: this brief replaces your brief still waiting there (see space_copilot_brief)."),
+    work: z.string().trim().min(1).max(300).optional().describe("The [key] of the 'Work waiting for a pane' item this text hands out, so it is not listed again while this pane holds it."),
     alsoTo: z.boolean().optional().describe("Send even though another pane got the same work (a plan step, nous_msg id or repo path) from you in the last 30 minutes and has not reported done or failed since.") }),
   space_clear_pane_draft: z.object({ room: roomRef, pane: paneRef }),
   space_answer_pane: z.object({
@@ -173,13 +174,14 @@ export const schemas = {
     submit: z.boolean().optional().describe("Press Enter after the answer (default true)."),
     decline: z.boolean().optional().describe("Decline the prompt with Escape.")
   }),
-  space_open_panes: z.object({ room: roomRef, panes: z.array(z.preprocess(paneTypeFromRuntime, z.object({ type: paneTypeIdSchema, count: z.number().int().min(1).default(1) }))).min(1) }), // 1-2/12: 14 calls refused for a missing count; one pane is meant
+  space_open_panes: z.object({ room: roomRef, panes: z.array(z.preprocess(paneTypeFromRuntime, z.object({ type: paneTypeIdSchema, count: z.number().int().min(1).default(1) }))).min(1),
+    modelId: z.string().trim().min(1).max(200).optional().describe("Type opencode only: the model each new OpenCode pane starts on, set before its first run; only a paid gateway model: space-gateway-azure/*, space-gateway-bedrock/* or space-gateway-zai/* (code: space-gateway-azure/gpt-6.2-astra or space-gateway-bedrock/claude-opus-4-6).") }), // 1-2/12: 14 calls refused for a missing count; one pane is meant
   space_stop_pane: z.object({ room: roomRef, pane: paneRef }),
   space_restart_pane: z.object({ room: roomRef, panes: z.array(paneRef).min(1) }),
   space_close_pane: z.object({ room: roomRef, panes: z.array(paneRef).min(1),
     moved: z.string().trim().min(1).max(300).optional().describe("Where this pane's work moved (the pane, plan or request now carrying it), when its provider has no room so it cannot run \"save to memory\": Space saves its newest report to Space Memory and closes it without its own save turn. Panes whose pool has room are not affected, unless it names the pane now carrying the work (pane:<id>) and that pane reported started, progress or done."),
     operatorMessageId: nousMessageIdSchema.optional().describe("With force: the operator's own message ordering this close, when it came in an earlier turn (space_conversation); for a pane the operator opened or prompted it must name the pane or its room."),
-    force: z.boolean().optional().describe("Close although the pane still works or has open work. Past a pane not finished with its memory save verified, or one waiting for quota, only on the operator's own close order: this turn's, or the message operatorMessageId names (operator 26/11, 28/11); a pane whose provider has no room needs no save. A pane an unanswered needs-you request or browser handoff waits on stays open regardless: close its card first with space_resolve_notification and a `reason` when it waits on no one now.") }),
+    force: z.boolean().optional().describe("Close although the pane still works, has open work, is not finished with its memory save verified, or waits for quota: only on the operator's own close order (operator 15/12: never on Nous's own judgment alone): this turn's, or the message operatorMessageId names (operator 26/11, 28/11); a pane whose provider has no room needs no save. A pane an unanswered needs-you request or browser handoff waits on stays open regardless: close its card first with space_resolve_notification and a `reason` when it waits on no one now.") }),
   space_create_room: z.object({ name: z.string().trim().min(1).max(120).describe("The new room's name.") }),
   space_rename_room: z.object({ room: roomRef, name: z.string().trim().min(1).max(120).describe("The room's new name.") }),
   space_room_status: z.object({ room: roomRef }),
@@ -657,7 +659,7 @@ const descriptions: Record<NousToolName, string> = {
   space_rename_room: "Rename one of the operator's rooms.",
   space_room_status: "Read one room in depth: every pane with its live activity, model and task, active plans, the Room Agent's recent monitor events, each pane's worktree, changed files and merge-queue ticket, overlaps and release trains.",
   space_inspect: "Space Control's inspect in a room as the operator: room state, pane ids and layout, pane output, models, tasks, rooms, audit (section STATE, CONTENT, MODELS, TASKS, ROOMS, AUDIT, ...).",
-  space_execute: "Space Control's execute in a room as the operator: open panes ({kind:\"resource\",operation:\"panes.open\",input:{counts:{\"<type>\":n}}}; no model there: set it after with space_set_pane_model), prompt, stop, close, reopen or restart panes by id, set models, arrange the layout, native commands; "
+  space_execute: "Space Control's execute in a room as the operator: open panes ({kind:\"resource\",operation:\"panes.open\",input:{counts:{\"<type>\":n}}}; a model for the new panes: input.modelId, as space_open_panes' modelId, in a call of its own), prompt, stop, close, reopen or restart panes by id, set models, arrange the layout, native commands; "
     + "read a browser or copilot pane's page text with {kind:\"resource\",operation:\"browser.content\",id:\"<paneId>\"} (refused while a Vault fill holds the page). "
     // 23/11 REVIEW (panes.move "needs id", 22/11 15:20Z): the move's form, so the call carries the pane id.
     + "move a pane to another room with {kind:\"resource\",operation:\"panes.move\",id:\"<paneId>\",input:{targetRoomId:\"<roomId>\"}} (id is required; a closed pane needs no move). "

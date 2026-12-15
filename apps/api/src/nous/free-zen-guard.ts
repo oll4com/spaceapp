@@ -10,8 +10,13 @@ import type { NousToolOutcome } from "./tool-deps.js";
  * Bob, Cody, Dana and Emma (room Bruno) as OpenCode panes, which start on OpenCode's own default (the free-model picker's opencode/big-pickle),
  * and goal pieces went to them until "Free usage limit reached". Space opens no OpenCode pane and hands no work to one on a free Zen model.
  */
-export const FREE_ZEN_NEXT = "Use a Claude Code pane (type claude; code: claude-opus-5-5) or an Antigravity pane (type gemini; non-code only, CODE_MODEL_RULE), "
-  + `or ${GLM_HELPER_NEXT}; never OpenCode's free Zen models such as big-pickle (operator 3/12, nous_msg:711db3e3).`;
+export const FREE_ZEN_NEXT = "Use a Claude Code pane (type claude; code: claude-opus-5-5) or an Antigravity pane (type gemini; non-code only, CODE_MODEL_RULE); "
+  // Operator 15/12 (nous_msg:1b5e9399): while Claude Max has no room, code goes to the paid Azure/Bedrock gateway models, not to Claude.
+  + "for code while Claude Max has no room, an OpenCode pane on a paid gateway model (space_open_panes type opencode with modelId space-gateway-azure/gpt-6.2-astra "
+  + `or space-gateway-bedrock/claude-opus-4-6); or ${GLM_HELPER_NEXT}; never OpenCode's free Zen models such as big-pickle (operator 3/12, nous_msg:711db3e3).`;
+
+/** The paid Space Gateway models a new OpenCode pane may open on (operator 15/12): Azure, Bedrock and Z.ai. */
+export const PAID_OPEN_MODEL = /^space-gateway-(?:azure|bedrock|zai)\/[\w.:-]+$/;
 
 /** An OpenCode pane on a free Zen model; one with no model yet runs OpenCode's own default, which the free-model picker sets to a free one. */
 export const freeZenPane = (pane: Pick<Pane, "terminalRuntimeId" | "modelId">): boolean =>
@@ -23,10 +28,22 @@ export function freeZenGuard(panes: Pane[]): { held: Pane[]; text: string } | nu
   return held.length ? { held, text: `Not sent to ${held.map((pane) => `${paneLabel(pane)} (OpenCode on ${pane.modelId ?? "its free default model"})`).join(", ")}: ${FREE_ZEN_NEXT}` } : null;
 }
 
-/** space_open_panes / Space Control panes.open: a new OpenCode pane starts on OpenCode's free default, so none is opened, except where Space sets GLM on it (`glm`). */
-export function freeZenOpenRefusal(types: string[], glm = false): NousToolOutcome | null {
-  return !glm && types.some((type) => runtimeOfType(type) === "cli:opencode") ? { ok: false, refused: true, display: "No OpenCode pane",
-    result: `A new OpenCode pane starts on OpenCode's free Zen model (big-pickle), so Space opens none. ${FREE_ZEN_NEXT} Nothing was opened.` } : null;
+/** space_open_panes / Space Control panes.open: a new OpenCode pane starts on OpenCode's free default, so one opens only on a paid gateway `modelId` or where Space sets GLM on it (`glm`). */
+export function freeZenOpenRefusal(types: string[], glm = false, modelId?: string): NousToolOutcome | null {
+  if (!types.some((type) => runtimeOfType(type) === "cli:opencode")) return null;
+  if (modelId) return PAID_OPEN_MODEL.test(modelId) ? null : { ok: false, refused: true, display: "No OpenCode pane on that model",
+    result: `${modelId} is not a paid Space Gateway model: a new OpenCode pane opens only on space-gateway-azure/*, space-gateway-bedrock/* or space-gateway-zai/*. ${FREE_ZEN_NEXT} Nothing was opened.` };
+  return glm ? null : { ok: false, refused: true, display: "No OpenCode pane",
+    result: `A new OpenCode pane starts on OpenCode's free Zen model (big-pickle), so Space opens none without a paid modelId. ${FREE_ZEN_NEXT} Nothing was opened.` };
+}
+
+/** Operator 15/12: Space Control panes.open with input.modelId is space_open_panes with that model (its paid-model check and model set), alone in its call. */
+export function modelPanesOpen(room: string, actions: Array<Record<string, unknown>>): NousToolOutcome | { room: string; panes: Array<{ type: string; count: number }>; modelId: string } | null {
+  const action = actions.find((entry) => entry.kind === "resource" && entry.operation === "panes.open" && typeof (entry.input as { modelId?: unknown } | undefined)?.modelId === "string");
+  if (!action) return null;
+  if (actions.length !== 1) return { ok: false, display: "panes.open with a model runs alone", result: "Send panes.open with input.modelId in a space_execute call of its own. Nothing was done." };
+  const input = action.input as { counts?: Record<string, number>; modelId: string };
+  return { room, panes: Object.entries(input.counts ?? {}).map(([type, count]) => ({ type, count })), modelId: input.modelId };
 }
 
 /** "Free usage limit reached", "Free usage exceeded", 429s, quota and balance stops of an OpenCode run (its screen or the run-failed report). */

@@ -21,6 +21,7 @@ export const HISTORY_ROUTES: Record<string, HistoryList[]> = {
   "/api/nous/messages": ["messages"],
   "/api/nous/messages/operator-index": ["messages"],
   "/api/nous/decisions": ["decisions"],
+  "/api/nous/pane-watch/:paneId": ["entries"],
   "/api/nous/goals/:id/events": ["events"],
   "/api/nous/turns": [{ list: "turns", at: "startedAt" }],
   "/api/nous/turns/:turnId/trace": ["steps"],

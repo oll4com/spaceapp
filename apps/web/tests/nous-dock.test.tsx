@@ -1869,7 +1869,7 @@ describe("Nous dock", () => {
     const row = (paneId: string, name: string) => ({ paneId, roomId: "room:bruno0001", name, mode: "TERMINAL", runtimeId: "cli:claude", model: null, state: "idle", plan: null,
       summary: { line: `${name} is idle`, waitsOn: "NONE", needsOperator: false, until: null, detail: null, source: "FALLBACK", model: null, generatedAt: at },
       report: null, prompt: null, notifications: [], decisionIds: [], copilotItems: [] });
-    serve({ panes: [card("pane:andy0001", "Andy", { checkedAt: at, verdict: "OPERATOR_TEST", note: "The operator's login test" }), card("pane:bob00001", "Bob", { overdue: true })],
+    serve({ panes: [card("pane:andy0001", "Andy", { checkedAt: at, changedAt: at, verdict: "OPERATOR_TEST", note: "The operator's login test" }), card("pane:bob00001", "Bob", { overdue: true, changedAt: at })],
       board: { rooms: [{ roomId: "room:bruno0001", name: "Bruno", panes: [row("pane:andy0001", "Andy"), row("pane:bob00001", "Bob")] }], paused: null, callsToday: 0, settings: {}, generatedAt: at } });
     render(<NousDock canRun />);
     fireEvent.click(await screen.findByRole("button", { name: "Panes" }));
@@ -1878,6 +1878,9 @@ describe("Nous dock", () => {
     await waitFor(() => expect(within(andy).getByText(`Nous checked ${formatUserTime(at)} · Your test pane: The operator's login test`)).toBeTruthy());
     expect(within(bob).getByText("Nous never checked it")).toBeTruthy();
     expect(within(bob).getByText("Due now")).toBeTruthy();
+    // Pane Watch step 10: a change after Nous's check (or with no check) is marked; one at the check time is not.
+    expect(within(bob).getByText(`Changed ${formatUserTime(at)}, after Nous's check`)).toBeTruthy();
+    expect(within(andy).queryByText(/after Nous's check/)).toBeNull();
     const focused: NousFocusDetail[] = [];
     const onFocus = (event: Event) => focused.push((event as CustomEvent<NousFocusDetail>).detail);
     window.addEventListener(NOUS_FOCUS_EVENT, onFocus);

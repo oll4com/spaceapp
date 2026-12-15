@@ -102,6 +102,7 @@ export * from "./nous-changes-repository.js";
 export * from "./nous-eval-cases-repository.js";
 export * from "./nous-lesson-stats-repository.js";
 export * from "./nous-pane-checks-repository.js";
+export * from "./nous-pane-watch-repository.js";
 export * from "./nous-pane-closeouts-repository.js";
 export * from "./nous-goals-repository.js";
 export * from "./nous-pane-summaries-repository.js";
