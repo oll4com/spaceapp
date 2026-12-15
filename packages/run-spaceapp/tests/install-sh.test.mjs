@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -168,4 +168,64 @@ test("install.ps1 installs Node.js only when missing, then runs the launcher, an
   assert.match(ps, /npx\.cmd --yes run-spaceapp@latest install/);
   assert.ok(ps.indexOf("Test-Node)) {") < ps.indexOf("winget install"));
   assert.match(readFileSync(join(repoRoot, "scripts/public-export.mjs"), "utf8"), /"install\.ps1"/);
+});
+
+// macOS: no node, no sha256sum, no nproc, no docker on PATH; uname/sysctl are stubs and curl serves a fake nodejs.org release.
+function macSandbox({ tamperNode = false, arch = "arm64" } = {}) {
+  const box = sandbox();
+  const root = join(box.home, "..");
+  const served = join(root, "served");
+  const bin = join(root, "bin");
+  const version = "22.1.0";
+  const name = `node-v${version}-darwin-${arch}`;
+  mkdirSync(join(root, "nodepkg", name, "bin"), { recursive: true });
+  writeFileSync(join(root, "nodepkg", name, "bin", "node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+  chmodSync(join(root, "nodepkg", name, "bin", "node"), 0o755);
+  assert.equal(spawnSync("tar", ["-czf", join(served, `${name}.tar.gz`), "-C", join(root, "nodepkg"), name]).status, 0);
+  const sum = spawnSync("sha256sum", [join(served, `${name}.tar.gz`)], { encoding: "utf8" }).stdout.split(" ")[0];
+  writeFileSync(join(served, "SHASUMS256.txt"), `${tamperNode ? "0".repeat(64) : sum}  ${name}.tar.gz\n`);
+  // The manifest names the Node.js version through a linux entry (its file is only hashed).
+  writeFileSync(join(root, "linux-node.tgz"), "x");
+  const keys = generateKeyPairSync("ed25519");
+  const manifest = buildManifest([
+    { kind: "launcher", name: "run-spaceapp", version: "9.9.9", file: join(served, "run-spaceapp-9.9.9.tgz") },
+    { kind: "node", name: `linux-${arch}`, version, file: join(root, "linux-node.tgz") }
+  ]);
+  writeFileSync(join(served, "launcher-manifest.txt"), manifest);
+  writeFileSync(join(served, "launcher-manifest.txt.sig"), `${signManifest(manifest, keys.privateKey.export({ type: "pkcs8", format: "pem" }))}\n`);
+  const script = readFileSync(join(root, "install.sh"), "utf8").replace(/PUBKEY='[^']*'/, `PUBKEY='${keys.publicKey.export({ type: "spki", format: "pem" }).trim()}'`);
+  writeFileSync(join(root, "install.sh"), script);
+  for (const tool of ["node", "sha256sum", "nproc", "docker", "openssl", "base64"]) rmSync(join(bin, tool), { force: true });
+  const stubs = {
+    uname: `#!/bin/sh\n[ "$1" = -s ] && echo Darwin || echo ${arch === "x64" ? "x86_64" : arch}\n`,
+    sysctl: '#!/bin/sh\ncase "$2" in hw.ncpu) echo 8;; hw.memsize) echo 17179869184;; esac\n',
+    shasum: `#!/bin/sh\nexec "${which("sha256sum")}" "$3"\n`
+  };
+  for (const [tool, body] of Object.entries(stubs)) {
+    rmSync(join(bin, tool), { force: true });
+    writeFileSync(join(bin, tool), body);
+    chmodSync(join(bin, tool), 0o755);
+  }
+  const run = () => spawnSync(join(bin, "setsid"), ["-w", join(bin, "sh"), join(root, "install.sh")], {
+    encoding: "utf8", env: { PATH: bin, HOME: box.home, SPACEAPP_HOME: join(box.home, "spaceapp") }
+  });
+  return { run, home: box.home };
+}
+
+for (const arch of ["arm64", "x64"]) {
+  test(`install.sh on macOS ${arch} downloads Node.js checked against SHASUMS256.txt and runs the signed launcher`, linuxOnly, () => {
+    const box = macSandbox({ arch });
+    const result = box.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(existsSync(join(box.home, ".local", "share", "spaceapp", "node", "bin", "node")));
+    assert.match(result.stdout, /SpaceApp install on macOS/);
+    assert.match(result.stdout, /run-spaceapp 9\.9\.9 verified against the signed manifest/);
+    assert.match(result.stdout, new RegExp(`Claim code:  ${"T".repeat(43)}`));
+  });
+}
+
+test("install.sh on macOS refuses a Node.js tarball whose hash differs from SHASUMS256.txt", linuxOnly, () => {
+  const result = macSandbox({ tamperNode: true }).run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /checksum mismatch for node\.tgz/);
 });
