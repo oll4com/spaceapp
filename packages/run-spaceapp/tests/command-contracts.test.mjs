@@ -117,7 +117,6 @@ test("init and the default update target the pinned runtime image version", asyn
     new RegExp(`^SPACEAPP_IMAGE_TAG=${RUNTIME_VERSION}$`, "m")
   );
   assert.deepEqual(calls.filter(spec => !spec.timeoutMs).map((spec) => spec.args.at(-1)), [
-    "--version", "version", "info",
     "pull",
     "--force-recreate"
   ]);
@@ -320,7 +319,6 @@ test("update and rollback persist version state only after both Docker operation
     { version: RUNTIME_VERSION, previousVersion: "0.1.6" }
   );
   assert.deepEqual(calls.filter(spec => !spec.timeoutMs).map((spec) => spec.args.at(-1)), [
-    "--version", "version", "info",
     "pull",
     "postgres",
     "spaceapp-browser",
@@ -532,4 +530,59 @@ test("factory-reset asks a separate confirmation when the safety backup fails, a
   assert.equal(await run(["factory-reset"], { ...purgeFails.options, stdin: ttyStdin("FACTORY-RESET") }), 3);
   assert.doesNotMatch(purgeFails.stdout.value(), /factory reset complete/);
   await stat(join(purgeFails.root, "config.json"));
+});
+
+// A stopped Docker Desktop engine makes `docker info` hang forever; every probe must carry a timeout (17 min in silence on win-12).
+const hangingDockerInfo = (calls = []) => async (spec, io) => {
+  calls.push(spec);
+  if (spec.command === "docker" && spec.args.length === 1 && spec.args[0] === "info") {
+    return Number.isFinite(spec.timeoutMs) ? 124 : new Promise(() => {});
+  }
+  if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+  return 0;
+};
+
+test("install stops with an error when docker info hangs", { timeout: 10_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-hanging-install-"));
+  const stderr = capture();
+  const calls = [];
+  assert.equal(await run(["install", "--no-open"], {
+    env: { SPACEAPP_HOME: root, SPACEAPP_PREREQUISITES_BOOTSTRAPPED: "1" },
+    platform: "linux",
+    stdin: ttyStdin("", "", "", "", "", ""),
+    stdout: capture().stream,
+    stderr: stderr.stream,
+    inspectResources: async () => ({ cpuCount: 4, totalMemoryBytes: 8 * 1024 ** 3, freeDiskBytes: 15 * 1024 ** 3 }),
+    prepareDockerPath: async () => null,
+    request: async () => { throw new Error("offline"); },
+    sleep: async () => {},
+    execute: hangingDockerInfo(calls)
+  }), 1);
+  assert.ok(calls.some((spec) => spec.args[0] === "info" && spec.timeoutMs === 15_000));
+  assert.equal(calls.some((spec) => spec.args.includes("pull")), false);
+});
+
+test("update stops with an error when docker info hangs", { timeout: 10_000 }, async () => {
+  const calls = [];
+  const { options } = await installation({ execute: hangingDockerInfo(calls) });
+  const stderr = capture();
+  assert.equal(await run(["update", "0.1.6"], {
+    ...options,
+    env: { ...options.env, SPACEAPP_PREREQUISITES_BOOTSTRAPPED: "1" },
+    stdin: ttyStdin("DOWNGRADE", "y"),
+    stderr: stderr.stream
+  }), 1);
+  assert.ok(calls.some((spec) => spec.args[0] === "info" && spec.timeoutMs === 15_000));
+  assert.equal(calls.some((spec) => spec.args.includes("pull")), false);
+});
+
+test("doctor reports a hanging docker info as a timeout with the next step", { timeout: 10_000 }, async () => {
+  const { options } = await installation({ platform: "win32", execute: hangingDockerInfo() });
+  const stdout = capture();
+  const stderr = capture();
+  assert.equal(await run(["doctor"], { ...options, stdout: stdout.stream, stderr: stderr.stream }), 1);
+  assert.match(stdout.value(), /PASS Docker CLI: available/);
+  assert.match(stderr.value(), /FAIL Docker Engine: did not answer within 15 s/);
+  assert.match(stderr.value(), /Open Docker Desktop/);
+  assert.match(stderr.value(), /https:\/\/spaceapp\.dev\/docs\/docker-cannot-start\//);
 });

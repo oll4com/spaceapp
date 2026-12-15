@@ -579,3 +579,46 @@ test("a database readiness failure cancels the upgrade before pausing writers or
   assert.equal(calls.some(c => c.args.includes("pg_dump") || c.args.includes("stop")), false);
   assert.equal(await readFile(join(root, "config.json"), "utf8"), before);
 });
+
+test("install prompts: Apply defaults to Yes after the questions, explain companions and RunOnce, no host-root off Linux", async () => {
+  for (const platform of ["darwin", "win32"]) {
+    const root = await mkdtemp(join(tmpdir(), `spaceapp-wizard-prompts-${platform}-`));
+    const stdout = capture();
+    let ensureCalls = 0;
+    assert.equal(await run(["install", "--no-open"], {
+      env: { SPACEAPP_HOME: root },
+      platform,
+      stdout: stdout.stream,
+      stderr: capture().stream,
+      stdin: ttyStdin("", "", "", "", "", ""),
+      inspectResources: async () => eightGigabyteClassLinuxGuest,
+      ensureDocker: async () => { ensureCalls += 1; return { code: 1, reexecuted: false }; },
+      prepareDockerPath: async () => null,
+      execute: async () => 0
+    }), 1);
+    assert.equal(ensureCalls, 1, `${platform}: Enter applies the plan`);
+    assert.match(stdout.value(), /Apply this plan\? \[Y\/n\]/);
+    assert.doesNotMatch(stdout.value(), /Which access mode\?|host-root/);
+    assert.match(stdout.value(), /Access mode: isolated/);
+    assert.match(stdout.value(), /Companions are two optional helper containers/);
+    if (platform === "win32") assert.match(stdout.value(), /finish this same setup by itself after you sign in again/);
+  }
+});
+
+test("--non-interactive never applies a plan without an explicit confirm answer", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-wizard-noninteractive-"));
+  const stdout = capture();
+  assert.equal(await run(["install", "--no-open", "--non-interactive"], {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdout: stdout.stream,
+    stderr: capture().stream,
+    stdin: ttyStdin(),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
+    ensureDocker: async () => { throw new Error("must not run"); },
+    prepareDockerPath: async () => null,
+    execute: async () => 0
+  }), 0);
+  assert.match(stdout.value(), /Apply this plan\? \[y\/N\] n \(non-interactive default\)/);
+  assert.match(stdout.value(), /Cancelled\. No changes were made/);
+});

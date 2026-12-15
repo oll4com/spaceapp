@@ -4,6 +4,7 @@ import { Readable, Writable } from "node:stream";
 import test from "node:test";
 import {
   DOCKER_REPOSITORY_KEY_FINGERPRINTS,
+  dockerDesktopFailureHelp,
   downloadFile,
   ensureDockerAvailable,
   openPgpFingerprint,
@@ -1126,4 +1127,26 @@ test("Linux without root and without sudo says so instead of failing silently", 
   assert.equal(result.code, 127);
   assert.match(stderr.value(), /step failed \(exit 127\): sudo install -m 0755 -d \/etc\/apt\/keyrings/);
   assert.match(stderr.value(), /sudo not found: run as root or install sudo/);
+});
+
+test("a Docker Desktop engine that never starts names Docker's most recent cause, the next step and the docs page", async () => {
+  const { mkdtemp, mkdir, utimes } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const local = await mkdtemp(join(tmpdir(), "spaceapp-docker-logs-"));
+  const host = join(local, "Docker", "log", "host");
+  await mkdir(host, { recursive: true });
+  await writeFile(join(host, "old.log"), "error: WSL 2 is not installed\n");
+  await utimes(join(host, "old.log"), new Date(1_000), new Date(1_000));
+  await writeFile(join(host, "com.docker.backend.exe.log"), "starting\nWindows hypervisor is disabled at startup\n");
+
+  const help = await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: local } });
+  assert.match(help, /Windows hypervisor is turned off/);
+  assert.match(help, /bcdedit \/set hypervisorlaunchtype auto/);
+  assert.match(help, /nested virtualization/);
+  assert.match(help, /https:\/\/spaceapp\.dev\/docs\/docker-cannot-start\//);
+
+  const unknown = await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: join(local, "missing") } });
+  assert.match(unknown, /did not say why/);
+  assert.match(unknown, /docker-cannot-start/);
 });
