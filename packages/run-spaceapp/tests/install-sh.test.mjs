@@ -160,3 +160,12 @@ test("the manifest rejects unknown entries and a missing launcher", () => {
   assert.throws(() => buildManifest([{ kind: "node", name: "linux-x64", version: "22.0.0", file: join(repoRoot, "install.sh") }]), /launcher entry/);
   assert.throws(() => buildManifest([{ kind: "evil", name: "x", version: "1.0.0", file: join(repoRoot, "install.sh") }]), /unknown manifest entry/);
 });
+
+test("install.ps1 installs Node.js only when missing, then runs the launcher, and is exported with install.sh", () => {
+  const ps = readFileSync(join(repoRoot, "install.ps1"), "utf8");
+  assert.match(ps, /winget install --id OpenJS\.NodeJS\.LTS/);
+  assert.match(ps, /\[version\]'20\.11\.0'/);
+  assert.match(ps, /npx --yes run-spaceapp@latest install/);
+  assert.ok(ps.indexOf("Test-Node)) {") < ps.indexOf("winget install"));
+  assert.match(readFileSync(join(repoRoot, "scripts/public-export.mjs"), "utf8"), /"install\.ps1"/);
+});
