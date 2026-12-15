@@ -165,7 +165,7 @@ test("install.ps1 installs Node.js only when missing, then runs the launcher, an
   const ps = readFileSync(join(repoRoot, "install.ps1"), "utf8");
   assert.match(ps, /winget install --id OpenJS\.NodeJS\.LTS/);
   assert.match(ps, /\[version\]'20\.11\.0'/);
-  assert.match(ps, /npx --yes run-spaceapp@latest install/);
+  assert.match(ps, /npx\.cmd --yes run-spaceapp@latest install/);
   assert.ok(ps.indexOf("Test-Node)) {") < ps.indexOf("winget install"));
   assert.match(readFileSync(join(repoRoot, "scripts/public-export.mjs"), "utf8"), /"install\.ps1"/);
 });

@@ -22,5 +22,6 @@ if (-not (Test-Node)) {
   if (-not (Test-Node)) { throw 'Node.js was installed but is not on PATH yet. Open a new PowerShell window and run this command again.' }
 }
 
-npx --yes run-spaceapp@latest install @args
+# npx.cmd: PowerShell's execution policy blocks npx.ps1 on a clean Windows.
+npx.cmd --yes run-spaceapp@latest install @args
 exit $LASTEXITCODE
