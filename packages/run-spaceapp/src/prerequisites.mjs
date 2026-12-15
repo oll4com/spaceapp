@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import process from "node:process";
@@ -13,6 +13,28 @@ import { UNIVERSAL_INSTALL_COMMAND } from "./package-info.mjs";
 
 const DOCKER_TERMS_URL = "https://www.docker.com/legal/docker-subscription-service-agreement/";
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1_000;
+// A stopped Docker Desktop engine makes `docker info` hang forever (17 min in silence on a Windows VM without Hyper-V).
+export const DOCKER_PROBE_TIMEOUT_MS = 15_000;
+export const DOCKER_CANNOT_START_DOCS_URL = "https://spaceapp.dev/docs/docker-cannot-start/";
+// Docker Desktop's own words for an engine that cannot start; the most recent match in its host logs names the cause.
+const DOCKER_ENGINE_CAUSES = Object.freeze([
+  {
+    pattern: /hypervisor is disabled|hypervisorlaunchtype/i,
+    cause: "the Windows hypervisor is turned off at startup",
+    next: "In an administrator PowerShell run \"bcdedit /set hypervisorlaunchtype auto\", then restart Windows. " +
+      "If this Windows is a virtual machine, enable nested virtualization on its host first, or Windows may not boot."
+  },
+  {
+    pattern: /virtuali[sz]ation support (?:was not|wasn't|not) detected|virtuali[sz]ation is (?:not enabled|disabled)|nested virtuali[sz]ation/i,
+    cause: "hardware virtualization is not available: it is off in the BIOS/UEFI, or this is a virtual machine whose host does not pass it through (nested virtualization)",
+    next: "Turn on Intel VT-x or AMD-V (SVM) in the BIOS/UEFI, or enable nested virtualization for this VM on its host, then restart."
+  },
+  {
+    pattern: /WSL ?2? (?:is )?not installed|WSL needs updating|wsl --update/i,
+    cause: "WSL2 is missing or out of date",
+    next: "In an administrator PowerShell run \"wsl --install\" (or \"wsl --update\"), then restart Windows."
+  }
+]);
 const WINDOWS_DOCKER_DOWNLOADS = Object.freeze({
   x64: "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe",
   arm64: "https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe"
@@ -421,6 +443,7 @@ async function ensureWindowsDocker({
   stderr.write(
     `Docker Desktop did not become ready after 10 minutes. Open Docker Desktop and complete its first-run setup (select "Skip" on "Welcome to Docker" or sign in), restart Windows if requested, then run "${UNIVERSAL_INSTALL_COMMAND}" again.\n`
   );
+  stderr.write(await dockerDesktopFailureHelp({ platform: "win32", env }));
   return { code: 1, reexecuted: false };
 }
 
@@ -551,6 +574,7 @@ async function ensureMacDocker({
   stderr.write(
     `Docker Desktop did not become ready after 10 minutes. Complete any Docker Desktop prompt, then run "${UNIVERSAL_INSTALL_COMMAND}" again.\n`
   );
+  stderr.write(await dockerDesktopFailureHelp({ platform: "darwin", env }));
   return { code: 1, reexecuted: false };
 }
 
@@ -674,8 +698,8 @@ async function confirmQuestion({ stdin, stdout, question }) {
 
 async function dockerCliAndComposeAreAvailable(execute) {
   for (const spec of [
-    { command: "docker", args: ["--version"] },
-    { command: "docker", args: ["compose", "version"] }
+    { command: "docker", args: ["--version"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS },
+    { command: "docker", args: ["compose", "version"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS }
   ]) {
     if (await execute(spec, { stdout: null, stderr: null }) !== 0) {
       return false;
@@ -686,9 +710,9 @@ async function dockerCliAndComposeAreAvailable(execute) {
 
 async function dockerIsReady(execute) {
   for (const spec of [
-    { command: "docker", args: ["--version"] },
-    { command: "docker", args: ["compose", "version"] },
-    { command: "docker", args: ["info"] }
+    { command: "docker", args: ["--version"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS },
+    { command: "docker", args: ["compose", "version"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS },
+    { command: "docker", args: ["info"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS }
   ]) {
     if (await execute(spec, { stdout: null, stderr: null }) !== 0) {
       return false;
@@ -1117,8 +1141,10 @@ function windowsBatchQuote(value) {
   return `"${String(value)}"`;
 }
 
-async function waitForDocker({ execute, sleep, attempts = 90 }) {
-  for (let attempt = 0; attempt <= attempts; attempt += 1) {
+async function waitForDocker({ execute, sleep, attempts = 90, now = Date.now }) {
+  // Probes can each take up to their timeout, so the promised wait (attempts x 2 s) is also a wall-clock deadline.
+  const deadline = now() + attempts * 2_000;
+  for (let attempt = 0; attempt <= attempts && (attempt === 0 || now() < deadline); attempt += 1) {
     if (await dockerIsReady(execute)) {
       return true;
     }
@@ -1127,6 +1153,31 @@ async function waitForDocker({ execute, sleep, attempts = 90 }) {
     }
   }
   return false;
+}
+
+/** Plain-words cause, next step and docs link for a Docker Desktop engine that did not start, read from its host logs. */
+export async function dockerDesktopFailureHelp({ platform = process.platform, env = process.env } = {}) {
+  const logDirectory = platform === "win32"
+    ? env.LOCALAPPDATA && join(env.LOCALAPPDATA, "Docker", "log", "host")
+    : platform === "darwin" && env.HOME
+      ? join(env.HOME, "Library", "Containers", "com.docker.docker", "Data", "log", "host")
+      : null;
+  const names = logDirectory ? await readdir(logDirectory).catch(() => []) : [];
+  const logs = await Promise.all(names.filter((name) => name.endsWith(".log")).map(async (name) => ({
+    mtime: (await stat(join(logDirectory, name)).catch(() => null))?.mtimeMs ?? 0,
+    text: await readFile(join(logDirectory, name), "utf8").catch(() => "")
+  })));
+  // Oldest file first, so the last match in the joined text is Docker's most recent complaint.
+  const text = logs.sort((a, b) => a.mtime - b.mtime).map((log) => log.text).join("\n");
+  let found = null;
+  for (const entry of DOCKER_ENGINE_CAUSES) {
+    const at = Math.max(-1, ...[...text.matchAll(new RegExp(entry.pattern.source, "gi"))].map((match) => match.index));
+    if (at >= 0 && (!found || at > found.at)) found = { ...entry, at };
+  }
+  if (!found) {
+    return `Docker Desktop did not say why its engine stopped. Open Docker Desktop and read its message. Help: ${DOCKER_CANNOT_START_DOCS_URL}\n`;
+  }
+  return `Docker Desktop reports that ${found.cause}.\nNext step: ${found.next}\nHelp: ${DOCKER_CANNOT_START_DOCS_URL}\n`;
 }
 
 function windowsDockerPaths(env) {
