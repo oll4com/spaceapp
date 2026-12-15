@@ -16,7 +16,7 @@ const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1_000;
 // A stopped Docker Desktop engine makes `docker info` hang forever (17 min in silence on a Windows VM without Hyper-V).
 export const DOCKER_PROBE_TIMEOUT_MS = 15_000;
 export const DOCKER_CANNOT_START_DOCS_URL = "https://spaceapp.dev/docs/docker-cannot-start/";
-// Docker also prints generic WSL lines ("virtualization is not enabled") after its hypervisor diagnosis; only the diagnosis fields name the cause.
+// Docker also prints generic WSL lines ("virtualization is not enabled", "Failed to detect nested virtualization support") after its hypervisor diagnosis; only the diagnosis fields name the cause.
 // Docker Desktop's own words for an engine that cannot start; the most recent match in its host logs names the cause.
 const DOCKER_ENGINE_CAUSES = Object.freeze([
   {
@@ -26,7 +26,7 @@ const DOCKER_ENGINE_CAUSES = Object.freeze([
       "If this Windows is a virtual machine, enable nested virtualization on its host first, or Windows may not boot."
   },
   {
-    pattern: /virtuali[sz]ation support (?:was not|wasn't|not) detected|virtualizationFirmwareEnabled:false|nested virtuali[sz]ation/i,
+    pattern: /virtuali[sz]ation support (?:was not|wasn't|not) detected|virtualizationFirmwareEnabled:false/i,
     cause: "hardware virtualization is not available: it is off in the BIOS/UEFI, or this is a virtual machine whose host does not pass it through (nested virtualization)",
     next: "Turn on Intel VT-x or AMD-V (SVM) in the BIOS/UEFI, or enable nested virtualization for this VM on its host, then restart."
   },
