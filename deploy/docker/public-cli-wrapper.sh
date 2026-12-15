@@ -79,6 +79,13 @@ case "$runtime_name" in
     command_name="copilot"
     export COPILOT_HOME="$state_root"
     ;;
+  qoder)
+    command_name="qodercli"
+    ;;
+  droid)
+    command_name="droid"
+    export FACTORY_DROID_AUTO_UPDATE_ENABLED=false
+    ;;
   *)
     echo "Unsupported SpaceApp CLI wrapper." >&2
     exit 64
@@ -92,6 +99,12 @@ fi
 ensure_runtime_dirs() {
   mkdir -p "$HOME" "$TMPDIR" "$credential_root"
   chmod 0700 "$HOME" "$TMPDIR" "$credential_root"
+  # The image pins Gemini and run-spaceapp releases update it: its in-place self-update cannot succeed here and showed
+  # "Automatic update failed" in the pane (1.2.7 macOS lab). Merge the setting; the user's other settings stay.
+  if [ "$runtime_name" = gemini ]; then
+    node -e 'const fs=require("fs"),p=process.argv[1];let s={};try{s=JSON.parse(fs.readFileSync(p,"utf8"))}catch{}
+if(s.general?.enableAutoUpdate!==false){s.general={...s.general,enableAutoUpdate:false};fs.mkdirSync(require("path").dirname(p),{recursive:true});fs.writeFileSync(p,JSON.stringify(s,null,2)+"\n")}' "$state_root/.gemini/settings.json" || true
+  fi
 }
 
 credential_ready() {

@@ -13,7 +13,10 @@ export const providers=Object.freeze({
   autohand:{package:'autohand-cli@0.9.3',bin:'autohand'},
   copilot:{package:'@github/copilot@1.0.78',bin:'copilot'},
   deepseek:{package:'run-deepseek-cli@0.1.1',bin:'deepseek-cli'},
-  claude:{package:'@anthropic-ai/claude-code@2.1.301',bin:'claude',allowScripts:true}
+  claude:{package:'@anthropic-ai/claude-code@2.1.301',bin:'claude',allowScripts:true},
+  // Both put their native binary in place in a postinstall, like Claude Code; exactly these pinned versions are approved.
+  qoder:{package:'@qoder-ai/qodercli@1.1.112',bin:'qodercli',allowScripts:true},
+  droid:{package:'@factory/cli@1.33.0',bin:'droid',allowScripts:true}
 });
 // The pinned Cursor agent build: an archive with any other bytes is refused before it is unpacked (review INT5-C-F14).
 export const CURSOR_ARCHIVE_SHA256=Object.freeze({

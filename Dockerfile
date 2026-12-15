@@ -92,7 +92,7 @@ COPY --from=build --chown=spaceapp:spaceapp /app/deploy/space-harness-pane-env.m
 COPY --chown=spaceapp:spaceapp deploy/docker ./deploy/docker
 RUN chmod 0755 deploy/docker/core-entrypoint.sh deploy/docker/browser-entrypoint.sh deploy/docker/cli-entrypoint.sh \
     && install -m 0755 deploy/docker/public-cli-wrapper.sh /usr/local/bin/spaceapp-cli-wrapper \
-    && for name in codex claude gemini opencode qwen kimi grok deepseek autohand cursor copilot; do \
+    && for name in codex claude gemini opencode qwen kimi grok deepseek autohand cursor copilot qoder droid; do \
          ln -s /usr/local/bin/spaceapp-cli-wrapper "/usr/local/bin/${name}-vscode-parity"; \
        done
 

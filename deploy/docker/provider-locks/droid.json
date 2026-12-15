@@ -1,0 +1,153 @@
+{
+  "name": "droid",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "@factory/cli": "1.33.0"
+      }
+    },
+    "node_modules/@factory/cli": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli/-/cli-1.33.0.tgz",
+      "integrity": "sha512-kldzA+vNyL+KzEUsTzLZK3sWgovF4KMwJQBFJkkTSuRyaMp/589/Zw/LbgMDOMEzwT9sR2OrpJtX3npoplaeZQ==",
+      "hasInstallScript": true,
+      "license": "UNLICENSED",
+      "bin": {
+        "droid": "bin/droid"
+      },
+      "engines": {
+        "node": ">=20.0.0"
+      },
+      "optionalDependencies": {
+        "@factory/cli-darwin-arm64": "1.33.0",
+        "@factory/cli-darwin-x64": "1.33.0",
+        "@factory/cli-darwin-x64-baseline": "1.33.0",
+        "@factory/cli-linux-arm64": "1.33.0",
+        "@factory/cli-linux-x64": "1.33.0",
+        "@factory/cli-linux-x64-baseline": "1.33.0",
+        "@factory/cli-win32-arm64": "1.33.0",
+        "@factory/cli-win32-x64": "1.33.0",
+        "@factory/cli-win32-x64-baseline": "1.33.0"
+      }
+    },
+    "node_modules/@factory/cli-darwin-arm64": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-darwin-arm64/-/cli-darwin-arm64-1.33.0.tgz",
+      "integrity": "sha512-yqvVUU4DPzNn6veJQ016Ku+NydMm0b6+cdp0m9t+/7NCl0t9f7VP4EU1FCXUrzEJtfLQou/8tSWiNM86bsPhtA==",
+      "cpu": [
+        "arm64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    },
+    "node_modules/@factory/cli-darwin-x64": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-darwin-x64/-/cli-darwin-x64-1.33.0.tgz",
+      "integrity": "sha512-0hgmjEKwpkN0A+a/LlJYnVvKj86cNgrRihkW8Xe9vM1pQWQKbXMAT21jhYiwCEoxPXN6PMg1DoT7EVBuFW38ig==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    },
+    "node_modules/@factory/cli-darwin-x64-baseline": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-darwin-x64-baseline/-/cli-darwin-x64-baseline-1.33.0.tgz",
+      "integrity": "sha512-LMBbrYrmWF09Avh6dtuquIdsF7NnHt194en3MqFp8/aStbJMkV1DNUIH9pmPbzrIn3p0SdZ5gEbAWQQ44uhlig==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    },
+    "node_modules/@factory/cli-linux-arm64": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-linux-arm64/-/cli-linux-arm64-1.33.0.tgz",
+      "integrity": "sha512-cZrpvRzH4GrtXWwQfpmxJHzDgGdl5zVGKkN45gCo16t8KFv9P93Vhw/UNMctEV1cRTRUMUHG4pU06M6DxHIMmw==",
+      "cpu": [
+        "arm64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/@factory/cli-linux-x64": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-linux-x64/-/cli-linux-x64-1.33.0.tgz",
+      "integrity": "sha512-rcNsYFpka7vaolpjq4y71KcblOykMODccwb+NyyxZCX7aFGYpfLZQRhBOJJyHqfEpx4bF5P/2z2xoCcczP6F4Q==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/@factory/cli-linux-x64-baseline": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-linux-x64-baseline/-/cli-linux-x64-baseline-1.33.0.tgz",
+      "integrity": "sha512-RaCDEVOrdMQPsokEQtfF4NPLWpenqmKfz3b8cXevca4FvyQgJ2jSzTyzuZsGvbZEQPLzXCE2XZ+CqIsr7eq0JQ==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/@factory/cli-win32-arm64": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-win32-arm64/-/cli-win32-arm64-1.33.0.tgz",
+      "integrity": "sha512-lFGfytxq66D9wSXts7U0vUtAUSv0HV17L8C1ZUajhRx2fdqVvQnkS/Z4W2FkFx21c3csR9XL82LRSFDMSEhYtQ==",
+      "cpu": [
+        "arm64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "win32"
+      ]
+    },
+    "node_modules/@factory/cli-win32-x64": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-win32-x64/-/cli-win32-x64-1.33.0.tgz",
+      "integrity": "sha512-xKjjLG/l/5gjaOR9KQulWCc9RbKdDDOtC60mr2GIMSccllF5DMyJ9KXR1TlhzZ/76twdzyJWIH9MnaQHtvGqrw==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "win32"
+      ]
+    },
+    "node_modules/@factory/cli-win32-x64-baseline": {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-win32-x64-baseline/-/cli-win32-x64-baseline-1.33.0.tgz",
+      "integrity": "sha512-5mWshvKGvjdv4no7B8pbQGA32Rd2DvDX5qFV2inaze/2sGztHNn2JJIhKo1rg+EImByGzLJMQrbDPXI8le++ig==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "win32"
+      ]
+    }
+  }
+}
