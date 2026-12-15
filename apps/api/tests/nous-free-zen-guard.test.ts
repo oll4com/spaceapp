@@ -112,4 +112,32 @@ describe("free Zen models (never big-pickle)", () => {
       .toMatchObject({ refused: true, result: expect.stringContaining("non-code work only") });
     expect(await g.tools.execute("space_send_to_pane", { room: "Bruno", panes: ["Gus"], text: "Summarize today's Hacker News posts on AI agents in 5 lines" }, ctx)).toMatchObject({ ok: true });
   });
+
+  it("opens an OpenCode pane straight on a paid Azure/Bedrock modelId (operator 15/12), never on a free Zen or other model", async () => {
+    const felix = pane("pane:felix001", "Felix", "cli:opencode", null);
+    const f = tools([felix]);
+    f.roomTool.mockImplementation(async (name: string) => ({ ok: true, display: name, result: name === "open_panes" ? "Opened 1 pane: Felix (pane:felix001). They connect in a few seconds." : `ran ${name}` }));
+    for (const modelId of ["space-gateway-azure/gpt-6.2-astra", "space-gateway-bedrock/claude-opus-4-6"]) {
+      f.roomTool.mockClear();
+      expect(await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 1 }], modelId }, ctx))
+        .toMatchObject({ ok: true, result: expect.stringContaining(`Model ${modelId}`) });
+      expect(f.roomTool).toHaveBeenCalledWith("set_pane_model", expect.objectContaining({ pane: "pane:felix001", modelId }), expect.anything());
+    }
+    // Space Control panes.open with input.modelId takes the same path.
+    f.roomTool.mockClear();
+    expect(await f.tools.execute("space_execute", { room: "Bruno", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { opencode: 1 }, modelId: "space-gateway-azure/gpt-6.2-astra" } }] }, ctx))
+      .toMatchObject({ ok: true });
+    expect(f.roomTool).toHaveBeenCalledWith("set_pane_model", expect.objectContaining({ modelId: "space-gateway-azure/gpt-6.2-astra" }), expect.anything());
+    f.roomTool.mockClear();
+    for (const modelId of ["opencode/big-pickle", "big-pickle", "space-gateway-free/x-free", "space-gateway-claude/claude-opus-5-5"]) {
+      expect(await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 1 }], modelId }, ctx))
+        .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("not a paid Space Gateway model") });
+      expect(await f.tools.execute("space_execute", { room: "Bruno", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { opencode: 1 }, modelId } }] }, ctx))
+        .toMatchObject({ refused: true });
+    }
+    expect(f.roomTool).not.toHaveBeenCalled();
+    // The refusal without a model names the paid route for code.
+    expect((await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 1 }] }, ctx)).result)
+      .toMatch(/space-gateway-azure\/gpt-6\.2-astra.*space-gateway-bedrock\/claude-opus-4-6/);
+  });
 });

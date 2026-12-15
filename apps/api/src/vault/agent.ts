@@ -7,7 +7,7 @@ import {
   newVaultHandle, sealToVaultPublicKey, vaultAgentAuditRequestSchema, vaultAgentAuditResultSchema, vaultAgentCardFillRequestSchema, vaultAgentEmptyRequestSchema, vaultAgentFillRequestSchema, canonicalVaultOrigin, isVaultCardRole,
   vaultAgentGenerateRequestSchema, vaultAgentListRequestSchema, vaultDirtiedBySchema, vaultAgentListResultSchema, vaultAgentResultSchema, vaultAgentSaveRequestSchema, vaultAgentSaveSite, vaultAgentStatusResultSchema, vaultLoginPageProblem, vaultOriginCovers,
   vaultAgentTotpRequestSchema, vaultBase64url, vaultAgentKeyRequestSchema, vaultAgentKeyTakeResultSchema, vaultAgentKeyListRequestSchema, vaultAgentKeyListResultSchema,
-  vaultAgentKeySaveRequestSchema, vaultAgentKeySaveResultSchema, vaultAgentOtpSaveRequestSchema, vaultPasswordPolicyForField, vaultPolicyConstraints, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN,
+  vaultAgentKeySaveRequestSchema, vaultAgentKeySaveResultSchema, vaultAgentOtpSaveRequestSchema, vaultPasswordPolicyForField, vaultPolicyConstraints, VAULT_ADB_FRAME, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, VAULT_ADB_PANE,
   type Pane, type VaultGeneratePolicy, type VaultAgentResult, type VaultAuditEvent, type VaultHostFillResult, type VaultHostTarget
 } from "@space/contracts";
 import { connectorSealContext, type ConnectorCrypto } from "../dot-connectors.js";
@@ -19,7 +19,6 @@ import { VAULT_BLIND_FENCE, vaultFlowStep, type VaultFlowBrowser, type VaultProt
 import { cliVaultPathPrefix, type VaultStore } from "./routes.js";
 import { handOverPendingLogin, queueWipedKeyItems } from "./handover.js";
 import { runVaultSignup } from "./signup.js";
-import { VAULT_ADB_FRAME, VAULT_ADB_PANE } from "./adb-fill.js";
 import { markOriginRefused, markSignin, namedAccounts, resetHold, resetRefusal, VAULT_OTP_SWAP_REASON, VAULT_RESET_REASON } from "../signin-readback.js";
 import { SpaceConflictError } from "@space/runtime";
 

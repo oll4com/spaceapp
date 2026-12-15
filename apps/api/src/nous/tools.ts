@@ -65,11 +65,11 @@ import { spaceTypedTexts } from "../cli-prompt-submit.js";
 import { classifyNousOutgoing, classifyNousPrompt } from "./guardrails.js";
 import { findApprovedResend, hotfixAskProblem } from "./release-redeliver.js";
 import { copilotsOnlyRefusal } from "./pane-placement.js";
-import { busyHandOff, busyPaneGuard, CLAUDE_PANE_EFFORT_NOTE, toPlanOwner, freeZenOpenRefusal, TOOL_COPILOT_MODES, GLM_HELPER_MODEL, glmOpening, openCodeLimitStranded, withGlmModel, workingGuard } from "./busy-pane-guard.js";
+import { busyHandOff, busyPaneGuard, CLAUDE_PANE_EFFORT_NOTE, toPlanOwner, freeZenOpenRefusal, TOOL_COPILOT_MODES, modelPanesOpen, openCodeLimitStranded, openPaneModel, withPaneModel, workingGuard } from "./busy-pane-guard.js";
 import { oneHold } from "./one-hold.js"; import { closeAsksSave } from "./close-asks-save.js";
 export { queuedPromptsReader } from "./busy-pane-guard.js";
 import { answerWithoutCliHold, approvalAnsweredSince, noAiCliPane } from "./approved-pane-delivery.js";
-import { autoWaitReport, awaitsOperator, type CloseoutSkip, NOUS_SAVE_NO_ROOM, NOUS_SAVE_REQUEST, NOUS_SAVE_RETRY_TEXT, nousMemoryOnly, reportSettled, staleAutoQuestion } from "./save-request.js";
+import { autoWaitReport, awaitsOperator, type CloseoutSkip, NOUS_SAVE_NO_ROOM, NOUS_SAVE_REQUEST, NOUS_SAVE_RETRY_TEXT, noteSent, nousMemoryOnly, reportSettled, staleAutoQuestion } from "./save-request.js";
 import { PREDICTION_AGAINST_RECOMMENDATION, predictedAnswer, predictionAgainstRecommendation, textPrediction } from "./predictions.js";
 import { SECURITY_OWN_HOST_KINDS } from "../security-copilot/service.js";
 import { MONITORING_OWN_HOST_KINDS } from "../monitoring-copilot/service.js";
@@ -478,7 +478,7 @@ export function createNousTools(deps: NousToolDeps) {
       }
       if (sent.ok) noteQueueSend(ctx.owner, args.text, panes.map(paneLabel).join(", "), panes, sent.result);
       // Standing orders: "save to memory" sent to a pane is its save request; Space verifies the save from the pane's reports.
-      if (sent.ok && deps.closeouts?.saveRequested && NOUS_SAVE_REQUEST.test(args.text)) await deps.closeouts.saveRequested(ctx.owner, room.id, panes.map((pane) => pane.id)).catch(() => undefined);
+      if (sent.ok) await noteSent(deps.closeouts, ctx.owner, room.id, panes.map((pane) => pane.id), args.text, args.work);
       const busyNote = (busy.length ? `${busy.map(paneLabel).join(", ")} ${busy.length === 1 ? "was" : "were"} busy: the text goes after the current turn (stop the pane first to interrupt it). ` : "")
         // Operator 31/10 «το πολύ 3 λεπτά»: a text queued behind a busy pane is the moment to take a new pane for an operator request.
         + ((busy.length || parseResults(sent.result).some((result) => result.status === "PENDING")) && !panes.every((pane) => TOOL_COPILOT_MODES.has(pane.mode)) ? "If it serves an operator request, open a new pane for it instead: never wait for a busy agent more than 3 minutes. " : "");
@@ -714,9 +714,8 @@ export function createNousTools(deps: NousToolDeps) {
       const { room, problem } = await findRoom(ctx.owner, args.room);
       if (!room) return fail(`Could not find ${args.room}`, problem!);
       const copilotsOnly = copilotsOnlyRefusal(room, args.panes.map((entry) => entry.type)); if (copilotsOnly) return hold(`Not opened in ${room.name}`, copilotsOnly);
-      const glm = await glmOpening(args.panes.map((entry) => entry.type), () => deps.providerRooms?.(ctx.owner)), noRoom = freeZenOpenRefusal(args.panes.map((entry) => entry.type), glm) ?? await noRoomGuard(ctx.owner, args.panes.map((entry) => quotaPool(runtimeOfType(entry.type))), "No pane was opened.");
-      if (noRoom) return noRoom;
-      const open = async () => withGlmModel(glm, fromRoom(await deps.roomTool("open_panes", { panes: args.panes }, roomCtx(ctx, room.id))), (pane) => execute("space_set_pane_model", { room: room.id, pane, modelId: GLM_HELPER_MODEL }, ctx));
+      const types = args.panes.map((entry) => entry.type), { glm, model } = await openPaneModel(types, args.modelId, () => deps.providerRooms?.(ctx.owner)), noRoom = freeZenOpenRefusal(types, glm, args.modelId) ?? await noRoomGuard(ctx.owner, args.panes.map((entry) => quotaPool(runtimeOfType(entry.type), (runtimeOfType(entry.type) === "cli:opencode" && model) || undefined)), "No pane was opened."); if (noRoom) return noRoom;
+      const open = async () => withPaneModel(model, fromRoom(await deps.roomTool("open_panes", { panes: args.panes }, roomCtx(ctx, room.id))), (pane) => execute("space_set_pane_model", { room: room.id, pane, modelId: model! }, ctx));
       const raw = await open(); if (raw.ok && args.panes.some((entry) => runtimeOfType(entry.type) === "cli:claude")) memoryNote(ctx, CLAUDE_PANE_EFFORT_NOTE);
       const first = raw.ok ? raw : geminiQuotaHold(raw, await deps.providerRooms?.(ctx.owner).catch(() => []) ?? []);
       const cap = first.ok ? null : Number(/is capped at (\d+) active panes/.exec(first.result)?.[1] ?? NaN);
@@ -887,7 +886,7 @@ export function createNousTools(deps: NousToolDeps) {
       // Operator 28/11 15:17 BKK (nous_msg:6ccf8a58): their close is never refused for an unverified save: this turn's close order passes without force too.
       const ordered = args.force === true ? await operatorOrderedCloseBy(ctx, args.operatorMessageId, panes) : operatorOrderedClose(ctx);
       const unsaved: Pane[] = [], askSave: Pane[] = [];
-      const waiting = await quotaGuard(ctx.owner, room.id, kept.map((pane) => pane.id), ordered) ?? await needsYouGuard(ctx.owner, ids) ?? (args.force ? null : await workingGuard(deps, panes, "close") ?? await openWorkGuard(ctx.owner, room.id, kept))
+      const waiting = await quotaGuard(ctx.owner, room.id, kept.map((pane) => pane.id), ordered) ?? await needsYouGuard(ctx.owner, ids) ?? (args.force && ordered ? null : await workingGuard(deps, panes, "close") ?? await openWorkGuard(ctx.owner, room.id, kept))
         ?? await closeReadyGuard(ctx.owner, room.id, kept, ordered, unsaved, askSave)
         ?? await saveBeforeClose(ctx, room.id, panes.filter((pane) => stranded.has(pane.id)), args.moved) ?? await saveBeforeClose(ctx, room.id, unsaved);
       if (waiting) return await closeAsksSave(askSave, ids, (ids, text) => handlers.space_send_to_pane({ room: room.id, panes: ids, text }, ctx), (rest) => handlers.space_close_pane({ ...args, room: room.id, panes: rest }, ctx)) ?? waiting;
@@ -972,6 +971,7 @@ export function createNousTools(deps: NousToolDeps) {
       return note ? { ...inspected, result: `${note}${inspected.result}` } : inspected;
     },
     async space_execute(args, ctx) {
+      const modelOpen = modelPanesOpen(args.room, args.actions as Array<Record<string, unknown>>); if (modelOpen) return "panes" in modelOpen ? execute("space_open_panes", modelOpen, ctx) : modelOpen;
       const { room, problem } = await findRoom(ctx.owner, args.room);
       if (!room) return fail(`Could not find ${args.room}`, problem!);
       const roomPanes = await deps.listPanes(room.id);
@@ -1066,8 +1066,8 @@ export function createNousTools(deps: NousToolDeps) {
       const unsaved: Pane[] = [];
       const waitingOnClose = (await Promise.all(closes.map((action) => operatorPanesGuard(roomPanes.filter((pane) => paneIdsOf([action]).includes(pane.id)), ctx, room, action.force === true ? action.operatorMessageId : undefined)))).find(Boolean)
         ?? await taskGuard(ctx.owner, paneIdsOf(closes)) ?? await quotaGuard(ctx.owner, room.id, guarded) ?? await needsYouGuard(ctx.owner, paneIdsOf(closes))
-        ?? await workingGuard(deps, roomPanes.filter((pane) => paneIdsOf(closes.filter((action) => action.force !== true)).includes(pane.id)), "close")
-        ?? await openWorkGuard(ctx.owner, room.id, roomPanes.filter((pane) => paneIdsOf(closes.filter((action) => action.force !== true)).includes(pane.id)))
+        ?? await workingGuard(deps, roomPanes.filter((pane) => paneIdsOf(closes.filter((action, index) => action.force !== true || !ordered[index])).includes(pane.id)), "close")
+        ?? await openWorkGuard(ctx.owner, room.id, roomPanes.filter((pane) => paneIdsOf(closes.filter((action, index) => action.force !== true || !ordered[index])).includes(pane.id)))
         ?? await closeReadyGuard(ctx.owner, room.id, roomPanes.filter((pane) => guarded.includes(pane.id)), false, unsaved);
       if (waitingOnClose) return waitingOnClose;
       // nous_msg:f0d48b42: a prompt, a model or a new pane onto a pool with no room is refused as space_send_to_pane's, set_pane_model's and open_panes'.
@@ -1164,9 +1164,9 @@ export function createNousTools(deps: NousToolDeps) {
       }
       // A finished pane with no room on its provider closes on its newest report, saved now that every check passed (a dry run saves none).
       const closing = paneIdsOf(calm.actions.filter((action) => action.kind === "pane" && action.operation === "close" && action.dryRun !== true));
-      const unsavedHold = await saveBeforeClose(ctx, room.id, unsaved.filter((pane) => closing.includes(pane.id)));
-      if (unsavedHold) return unsavedHold;
+      const unsavedHold = await saveBeforeClose(ctx, room.id, unsaved.filter((pane) => closing.includes(pane.id))); if (unsavedHold) return unsavedHold;
       const receipt = fromRoom(await deps.roomTool("space_control", { tool: "space_execute", arguments: { actions: calm.actions } }, roomCtx(ctx, room.id, confirmed)));
+      if (receipt.ok && closing.length) await deps.closeouts?.closed(ctx.owner, closing).catch(() => undefined);
       const results = parseResults(receipt.result);
       // A dry run is a check that ran nothing, so the answer is the call that runs it (R25-3).
       if (!receipt.ok && results.length && results.every((entry) => entry.evidence?.dryRun === true && entry.status !== "FAILED")) {

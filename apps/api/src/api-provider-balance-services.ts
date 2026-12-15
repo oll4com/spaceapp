@@ -1067,10 +1067,13 @@ const GATEWAY_POOL_LABELS: Partial<Record<GatewayProvider, string>> = GATEWAY_FR
  * from the accounts Space Gateway serves. Its Pause/Resume is the switch: a paused or deactivated account stays out, a resumed one comes back by itself.
  * With the free-token ledger (nous_msg:d9b67550) each row says what was granted, what is spent and what is left, the same line Nous reads.
  */
-export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null }>, sampledAt: string, ledger: GatewayFreeLedger | null = null): ApiProviderAccount[] {
+export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null; label?: string }>, sampledAt: string, ledger: GatewayFreeLedger | null = null): ApiProviderAccount[] {
   const states = new Map<GatewayProvider, Array<GatewayAccount["status"]>>();
   const reasons = new Map<GatewayProvider, string>();
-  for (const { provider, status, statusReason } of accounts) {
+  // Azure OpenAI keeps one row (one shared credit); its resources are listed on it for the Codex menu, which cannot pick one (no per-account pinning).
+  const azure: NonNullable<ApiProviderAccount["pooledAccounts"]> = [];
+  for (const { provider, status, statusReason, label } of accounts) {
+    if (provider === "AZURE_OPENAI" && label && status !== "PAUSED" && status !== "DEACTIVATED") azure.push({ label, status: status === "ACTIVE" || status === "RATE_LIMITED" ? "CONNECTED" : status === "QUOTA_EXCEEDED" ? "EXHAUSTED" : "ERROR" });
     // OpenRouter's own row is its paid key's balance (the OpenRouter card); its free models are the ledger's row.
     if (GATEWAY_POOL_LABELS[provider] && provider !== "OPENROUTER" && status !== "PAUSED" && status !== "DEACTIVATED") states.set(provider, [...states.get(provider) ?? [], status]);
     if (statusReason && status !== "ACTIVE" && !reasons.has(provider)) reasons.set(provider, statusReason.slice(0, 200));
@@ -1100,7 +1103,8 @@ export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount,
       : ended ?? (spent ? ` · out of credits${said}` : ` · its key needs replacing in Space Gateway${said}`);
     return { id: `gateway-${provider.toLowerCase()}`, providerId: provider.toLowerCase(), label: GATEWAY_POOL_LABELS[provider]!,
       status: serving ? (row?.left === 0 || stopped ? "EXHAUSTED" : "CONNECTED") : spent ? "EXHAUSTED" : "ERROR", ...meter,
-      detail: (row ? `${gatewayFreeLedgerLine(row)}${state}` : `Space Gateway key pool${state}`).slice(0, 500), sampledAt };
+      detail: (row ? `${gatewayFreeLedgerLine(row)}${state}` : `Space Gateway key pool${state}`).slice(0, 500),
+      ...(provider === "AZURE_OPENAI" && azure.length > 1 ? { pooledAccounts: azure } : {}), sampledAt };
   });
 }
 
@@ -1127,7 +1131,7 @@ export function createApiProviderAccountProvider(
       configured: () => Promise<boolean>;
     };
     /** Space Gateway's accounts; its key pools join the list (gatewayPoolProviderAccounts). */
-    gatewayAccounts?: () => Promise<Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null }>>;
+    gatewayAccounts?: () => Promise<Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null; label?: string }>>;
     /** The free-token ledger the pool rows show (granted, spent, left). */
     freeLedger?: () => Promise<GatewayFreeLedger>;
   } = {}
@@ -1213,7 +1217,7 @@ export function createApiProviderAccountProvider(
         }
 
         // A Gateway read that fails lists no pools this time (the gateway's own pages show why); the other rows stay.
-        let gateway: Array<Pick<GatewayAccount, "provider" | "status">> = [];
+        let gateway: Array<Pick<GatewayAccount, "provider" | "status"> & { label?: string }> = [];
         if (options.gatewayAccounts) {
           queries.push(Promise.all([options.gatewayAccounts(), options.freeLedger?.().catch(() => null) ?? null]).then(([accounts, ledger]) => { gateway = accounts;
             return gatewayPoolProviderAccounts(accounts, now().toISOString(), ledger); }, () => []));

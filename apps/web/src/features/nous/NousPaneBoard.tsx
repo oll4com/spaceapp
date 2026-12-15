@@ -214,6 +214,7 @@ function BoardPaneRow({ pane, roomName, check, decisions, renderDecision, onSent
       {check ? (
         <p className="nous-muted nous-board-check">
           <span>{check.checkedAt ? `Nous checked ${formatUserTime(check.checkedAt)}` : "Nous never checked it"}{check.verdict ? ` · ${VERDICTS[check.verdict] ?? check.verdict}` : ""}{check.note ? `: ${check.note}` : ""}</span>
+          {check.changedAt && (!check.checkedAt || check.changedAt > check.checkedAt) ? <span className="is-changed">Changed {formatUserTime(check.changedAt)}, after Nous's check</span> : null}
           <span className={check.overdue ? "is-overdue" : undefined}>{check.overdue ? "Due now" : `Next ${formatUserTime(check.nextCheckAt ?? check.dueAt)}`}</span>
         </p>
       ) : null}

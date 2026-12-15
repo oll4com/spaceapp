@@ -263,6 +263,8 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
   useEffect(() => {
     if (!isDockActive) return;
     const refresh = () => void loadItems();
+    // Operator 15/12: a dock shown again read its cached list for up to 5 s (a plan at 0% until clicked); read it at once.
+    refresh();
     const poll = window.setInterval(refresh, 5_000);
     return () => window.clearInterval(poll);
   }, [isDockActive, loadItems]);

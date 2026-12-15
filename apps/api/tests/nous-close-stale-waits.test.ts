@@ -41,7 +41,7 @@ describe("a stale waiting / needs-decision / blocked pane is finished (operator 
     const unsaved = tools({ status: "NEEDS_DECISION", at: ago(45) });
     // 7/12: before the save the close asks it ("save not asked" refused 46 closes 5-7/12) and closes nothing.
     const asked = await close(unsaved.run);
-    expect(asked.result).toMatch(/Asked .* to "save to memory": Space closes it once its save is verified/);
+    expect(asked.result).toMatch(/Asked .* to "save to memory": close it \(space_close_pane\) once its save is verified/);
     expect(unsaved.roomTool).not.toHaveBeenCalledWith("close_pane", expect.anything(), expect.anything());
     const saved = tools({ status: "NEEDS_DECISION", at: ago(45) }, { closeouts: closeouts(entry({ save: "save verified mem:1", closable: true })) });
     const res = await close(saved.run);

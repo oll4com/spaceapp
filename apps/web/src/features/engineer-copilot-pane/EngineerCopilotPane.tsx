@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import type { Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
+import { CopilotCommandBar } from "../copilot-kit/CopilotCommandBar.js";
 import { CopilotNotice } from "../copilot-kit/CopilotNotice.js";
 import { CopilotRail, type CopilotRailTabDefinition } from "../copilot-kit/CopilotRail.js";
 import { ENGINEER_COPILOT_KIND } from "../copilot-kit/copilot-kind.js";
@@ -11,7 +12,7 @@ import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, readRailPreference,
 import { useCopilotAgent } from "../copilot-kit/useCopilotAgent.js";
 import { onPaneTarget } from "../notifications/pane-target.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
-import { Activity, Brain, PanelRight, Play, Settings, Square, Terminal, Wrench } from "../ui-theme/app-icons.js";
+import { Activity, Brain, Settings, Terminal, Wrench } from "../ui-theme/app-icons.js";
 import { ActivityTab } from "./ActivityTab.js";
 import { MemoryTab } from "./MemoryTab.js";
 import { ProjectsView } from "./ProjectsView.js";
@@ -113,42 +114,24 @@ export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopil
   return (
     <div ref={paneRef} className="jc-pane ec-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"}
       style={{ "--jc-rail-width": `${rail.width}px` } as React.CSSProperties}>
-      <header className="jc-bar" aria-label={t("Engineer Copilot command bar")} data-layout={layout}>
-        <div className="jc-bar-row primary">
-          <AgentChip kind={ENGINEER_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />
-          <div className={`jc-run-pill state-${paused ? "paused" : running ? "running" : "idle"}`} role="status" aria-live="polite">
-            <span className="jc-run-label">{!state ? t("Loading") : paused ? t("Paused") : t("{running} running · {waiting} waiting", { running, waiting })}</span>
-            {needsYou ? <button type="button" className="jc-run-needs" aria-expanded={needsOpen} aria-controls={`ec-needs-${pane.id}`} title={t("Show the questions and decisions waiting for you")}
-              onClick={() => setNeedsOpen((open) => !open)}>{needsYou === 1 ? t("{count} needs you", { count: needsYou }) : t("{count} need you", { count: needsYou })}</button> : null}
-          </div>
-          {needsOpen && needsYou ? (
-            <ul id={`ec-needs-${pane.id}`} className="jc-list ec-needs-list" aria-label={t("Waiting for you")} onKeyDown={(event) => { if (event.key === "Escape") setNeedsOpen(false); }}>
-              {needsItems.map((item) => (
-                <li key={item.id}><button type="button" className="ec-needs-item" onClick={() => goTo(item)}>
-                  <span className="jc-pill" data-kind={item.kind.toLowerCase()}>{t(NEEDS_KIND_LABEL[item.kind])}</span> <span className="ec-title">{item.title}</span>
-                </button></li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-        <div className="jc-bar-row secondary">
-          {/* Start/Stop flip Paused: the pool opens no new worker while stopped; running projects go on. */}
-          <div className="jc-run-controls" role="group" aria-label={t("Run controls")}>
-            {paused ? (
-              <button type="button" className="jc-button primary" disabled={!state} onClick={() => void togglePaused(false)} title={t("Start: workers open for ready projects again within a minute")}><Play aria-hidden="true" /> {t("Start")}</button>
-            ) : (
-              <button type="button" className="jc-button ghost danger" disabled={!state} onClick={() => void togglePaused(true)} title={t("Stop: no new worker opens and the lead is not asked to triage; running projects and their tickets go on")}><Square aria-hidden="true" /> {t("Stop")}</button>
-            )}
-          </div>
-          <div className="jc-bar-toggles">
-            {layout === "split" ? (
-              <button type="button" className={`jc-icon-button${railOpen ? " selected" : ""}`} aria-pressed={railOpen} aria-label={railOpen ? t("Collapse the Engineer Copilot rail") : t("Expand the Engineer Copilot rail")} title={railOpen ? t("Collapse rail") : t("Expand rail")} onClick={toggleRail}>
-                <PanelRight aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </header>
+      <CopilotCommandBar ariaLabel={t("Engineer Copilot command bar")} layout={layout}
+        agent={<AgentChip kind={ENGINEER_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
+        status={{ tone: paused ? "paused" : running ? "running" : "idle", label: !state ? t("Loading") : paused ? t("Paused") : t("{running} running · {waiting} waiting", { running, waiting }),
+          needsYou, needsTitle: t("Show the questions and decisions waiting for you"), onNeedsYou: () => setNeedsOpen((open) => !open), needsExpanded: needsOpen, needsControls: `ec-needs-${pane.id}` }}
+        /* Start/Pause flip Paused: the pool opens no new worker while paused; running projects go on. */
+        run={{ state: paused ? "PAUSED" : "RUNNING", busy: !state, noStop: true, onRun: (action) => void togglePaused(action === "pause"),
+          titles: { start: t("Start: workers open for ready projects again within a minute"), pause: t("Pause: no new worker opens and the lead is not asked to triage; running projects and their tickets go on") } }}
+        rail={{ open: railOpen, collapseLabel: t("Collapse the Engineer Copilot rail"), expandLabel: t("Expand the Engineer Copilot rail"), onToggle: toggleRail }}>
+        {needsOpen && needsYou ? (
+          <ul id={`ec-needs-${pane.id}`} className="jc-list ec-needs-list" aria-label={t("Waiting for you")} onKeyDown={(event) => { if (event.key === "Escape") setNeedsOpen(false); }}>
+            {needsItems.map((item) => (
+              <li key={item.id}><button type="button" className="ec-needs-item" onClick={() => goTo(item)}>
+                <span className="jc-pill" data-kind={item.kind.toLowerCase()}>{t(NEEDS_KIND_LABEL[item.kind])}</span> <span className="ec-title">{item.title}</span>
+              </button></li>
+            ))}
+          </ul>
+        ) : null}
+      </CopilotCommandBar>
       <CopilotNotice text={notice || data.error} loaded={Boolean(state)} />
       <div className="jc-body">
         <section className="jc-main ec-main" aria-label={t("Projects")} data-active={boardShown ? "true" : "false"} aria-hidden={boardShown ? undefined : "true"}>

@@ -17,8 +17,10 @@ export function createPaneQuotaGuard(deps: Pick<NousToolDeps, "providerRooms" | 
       + `would only stop. ${withRoomText(rooms)} ${nothing}`);
     // The room catalog refuses every gemini pane then, so no emergency passes it (queue 5/12: 4 of 151 opens failed on it).
     const unopenable = rooms.filter((room) => !providerHasPaneQuota(room) && keys.has(room.key)).map((room) => room.name).join(", ");
+    // engproj:6rLu8JS_Sxj9 (15/12, Bob opened 06:56Z then its first prompt refused): an open pane's prompt meets a quota that ran out after the open, not a refused open.
     if (unopenable) return hold(`${unopenable}: ${NO_PANE_QUOTA}`, `Space's provider advice marks ${unopenable} "avoid (${NO_PANE_QUOTA})": the gemini pane open check finds `
-      + `no Google account with Gemini quota, so the open would be refused. ${withRoomText(rooms, "cli:gemini")} ${nothing}`);
+      + `no Google account with Gemini quota, so ${targets?.length ? "the pane's Gemini quota ran out after it opened and the work would only stop. "
+        + "A pane you opened for this work and that has no other work: close it with space_close_pane rather than leave it idle." : "the open would be refused."} ${withRoomText(rooms, "cli:gemini")} ${nothing}`);
     // Work whose panes are all under an active pace-cap emergency (or an all-work one) passes both holds on a pool whose best account has some of both windows, unthrottled; 0% stays refused; new panes need all-work.
     const emergency = await deps.paceCapEmergency?.active(owner).catch(() => null) ?? null;
     const covered = Boolean(emergency && (emergency.all || (targets?.length && targets.every((id) => emergency.panes.includes(id)))));

@@ -55,6 +55,14 @@ export interface PaneWorkingTimeResponse {
   state: string;
 }
 
+export interface PaneTimelineEntry {
+  title: string;
+  status: NativeTaskExecution["status"];
+  startedAt: string | null;
+  completedAt: string | null;
+  durationMs: number | null;
+}
+
 const maxCachedPanes = 1024;
 
 /**
@@ -140,6 +148,12 @@ export function createPaneWorkingTime<S extends PaneWorkingTimeCliSession>(deps:
   return {
     async read(pane: Pane): Promise<PaneWorkingTimeResponse> {
       return paneWorkingTimeResponse(pane, await observe(pane), now());
+    },
+    /** Every turn the pane's native history holds, oldest first (opened from the badge). */
+    async timeline(pane: Pane): Promise<PaneTimelineEntry[]> {
+      return ((await observe(pane))?.tasks ?? []).map(({ title, status, timing }) => ({
+        title, status, startedAt: timing.startedAt, completedAt: timing.completedAt, durationMs: timing.durationMs
+      }));
     }
   };
 }

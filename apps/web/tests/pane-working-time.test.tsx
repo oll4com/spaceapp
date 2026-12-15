@@ -130,7 +130,7 @@ describe("PaneWorkingTimeBadge component", () => {
       />
     );
 
-    const badge = screen.getByRole("status");
+    const badge = screen.getByRole("button", { name: /Active working time/ });
     expect(badge).toBeTruthy();
     expect(badge.className).toContain("pane-working-time-badge");
     expect(badge.className).toContain("is-idle");
@@ -149,7 +149,7 @@ describe("PaneWorkingTimeBadge component", () => {
       />
     );
 
-    const badge = screen.getByRole("status");
+    const badge = screen.getByRole("button", { name: /Active working time/ });
     expect(badge).toBeTruthy();
     expect(badge.className).toContain("is-active");
     expect(badge.getAttribute("data-category-color")).toBe("purple");
@@ -309,7 +309,7 @@ describe("SpaceApp Themed Working Time Badge", () => {
       />
     );
 
-    const badge = screen.getByRole("status");
+    const badge = screen.getByRole("button", { name: /Active working time/ });
     expect(badge).toBeTruthy();
 
     const icon = badge.querySelector(".pane-working-time-icon svg");
@@ -349,7 +349,7 @@ describe("SpaceApp Themed Working Time Badge", () => {
       />
     );
 
-    let badge = screen.getByRole("status");
+    let badge = screen.getByRole("button", { name: /Active working time/ });
     expect(badge.getAttribute("data-category-color")).toBe("cyan");
 
     rerender(
@@ -360,22 +360,30 @@ describe("SpaceApp Themed Working Time Badge", () => {
       />
     );
 
-    badge = screen.getByRole("status");
+    badge = screen.getByRole("button", { name: /Active working time/ });
     expect(badge.getAttribute("data-category-color")).toBe("orange");
   });
 
-  it("handles user click interaction cleanly", async () => {
+  it("opens the pane's timeline on click: every turn, newest first", async () => {
     const { fireEvent } = await import("@testing-library/react");
-    render(
-      <PaneWorkingTimeBadge
-        paneId="pane-test-click"
-        isWorking={false}
-      />
-    );
+    const { installSpaceRuntime } = await import("../src/runtime/SpaceRuntime.js");
+    const { liveRuntime } = await import("../src/live/live-runtime.js");
+    installSpaceRuntime(liveRuntime);
+    const paneTimeline = vi.spyOn(liveRuntime.api, "paneTimeline").mockResolvedValue({ paneId: "pane-test-click", tasks: [
+      { title: "first prompt", status: "COMPLETED", startedAt: "2026-12-15T08:00:00.000Z", completedAt: "2026-12-15T08:20:00.000Z", durationMs: 1_200_000 },
+      { title: "second prompt", status: "RUNNING", startedAt: "2026-12-15T09:00:00.000Z", completedAt: null, durationMs: null }
+    ] });
+    render(<PaneWorkingTimeBadge paneId="pane-test-click" isWorking={false} />);
 
-    const badge = screen.getByRole("status");
+    const badge = screen.getByRole("button", { name: /Active working time/ });
+    expect(badge.getAttribute("popovertarget")).toBe(document.querySelector(".pane-timeline-popover")?.id);
     fireEvent.click(badge);
-    expect(badge).toBeTruthy();
+    expect(paneTimeline).toHaveBeenCalledWith("pane-test-click");
+    await screen.findByText("first prompt");
+    const items = [...document.querySelectorAll(".pane-timeline-list li")].map((item) => item.textContent);
+    expect(items[0]).toContain("second prompt");
+    expect(items[0]).toContain("Running");
+    expect(items[1]).toContain("20m");
   });
 });
 

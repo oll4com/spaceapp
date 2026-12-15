@@ -417,6 +417,7 @@ const CLI_RECONNECT_DELAYS_MS = [250, 1000, 2000, 5000, 10000] as const;
 const CLI_RECONNECT_JITTER_MS = 100;
 const CLI_TURN_ACTIVITY_POLL_MS = 900;
 const CLI_FALLBACK_RUN_IDLE_MS = 8_000;
+const CLI_FALLBACK_RUN_CONFIRM_MS = 1_000;
 const CLI_MODEL_SETTINGS_REFRESH_DELAY_MS = 400;
 // A fresh OpenCode pane can take a few seconds before the CLI's own model is
 // readable (native footer / runtime server); keep re-reading long enough that
@@ -2210,9 +2211,8 @@ export const TerminalPane = memo(function TerminalPane({
       const wasRunning = terminalScreenRunningRef.current;
       terminalScreenRunningRef.current = isRunning;
       setTerminalScreenRunning(isRunning);
-      if (wasRunning && !isRunning && fallbackRunRef.current) {
-        finishFallbackRun(fallbackRunRef.current.runKey);
-      }
+      // One idle scan can be a half-drawn frame, so the idle timer confirms before END.
+      if (wasRunning && !isRunning && fallbackRunRef.current) resetFallbackRunIdleTimer(CLI_FALLBACK_RUN_CONFIRM_MS);
     }
   }, []);
 
@@ -2289,11 +2289,13 @@ export const TerminalPane = memo(function TerminalPane({
       roomId: pane.roomId,
       paneId: pane.id,
       runKey: run.runKey,
-      status
+      // A socket reconnect or unmount mid-turn is not a finished turn: no END while the screen still runs.
+      // shortcut: that turn then shows no END when it really ends; re-arm the watcher after reconnect if that is reported.
+      status: status === "COMPLETED" && terminalScreenRunningRef.current ? "FAILED" : status
     });
   }
 
-  function resetFallbackRunIdleTimer() {
+  function resetFallbackRunIdleTimer(delayMs = CLI_FALLBACK_RUN_IDLE_MS) {
     const run = fallbackRunRef.current;
     if (!run) return;
     if (fallbackRunIdleTimerRef.current !== null) {
@@ -2307,7 +2309,7 @@ export const TerminalPane = memo(function TerminalPane({
         return;
       }
       finishFallbackRun(run.runKey);
-    }, CLI_FALLBACK_RUN_IDLE_MS);
+    }, delayMs);
   }
 
   function armFallbackRunWatcher(runKey: string) {

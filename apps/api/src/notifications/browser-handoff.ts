@@ -3,6 +3,7 @@ import { SpaceNotFoundError, type SpaceEventBus, type SpaceStore } from "@space/
 import { allNotifications, NOUS_PANE_NOTICE_PREFIX } from "../nous/pane-notices.js";
 import { PaneCloseRefusedError } from "../pane-guards.js";
 import { createPlanNeedsYou } from "../nous/plan-needs-you.js";
+import { parkedForOperator } from "../nous/save-request.js";
 import { agentNeedsYouKey } from "../pane-reports.js";
 import { needsYouPageOnly } from "../needs-you-browser-page.js";
 import type { NotificationService } from "./service.js";
@@ -203,13 +204,14 @@ export async function handoffActive(store: HandoffStore, paneId: string): Promis
  * Operator 15/11 nous_msg:9f70dbbe («έκλεισες panes που περίμεναν εμένα»: 9 Needs you items became 5): no pane closes while an unanswered
  * Needs you item or a held browser handoff waits on it, whoever closes it (Nous, a pane agent, the Room Agent, a sweep). Only the operator's
  * own close forces it (`operatorForce`), and then its items move to the plan or room (plan-needs-you.ts `carry`), never resolve.
+ * Operator 15/12 (E): its own card unanswered 4+ h no longer holds it; the close carries the card and the answer reopens the pane.
  */
 export const operatorWaitCloseGuard = (deps: { store: HandoffStore; roomOwner(roomId: string): Promise<string | null>;
-  list(owner: string, query: NotificationListQuery): Promise<SpaceNotification[]> }) => async (pane: Pane): Promise<void> => {
+  list(owner: string, query: NotificationListQuery): Promise<SpaceNotification[]>; now?: () => number }) => async (pane: Pane): Promise<void> => {
   const owner = await deps.roomOwner(pane.roomId);
   // Goal 7365014c 22/11: protect a browser pane holding the page for another pane's open Needs you card (payload.browserPage.paneId).
   const items = owner ? (await allNotifications(deps.list, owner, { status: "NEEDS_YOU" }))
-    .filter((card) => card.paneId === pane.id || needsYouBrowserPage(card)?.paneId === pane.id) : [];
+    .filter((card) => (card.paneId === pane.id && !parkedForOperator([card], (deps.now ?? Date.now)())) || needsYouBrowserPage(card)?.paneId === pane.id) : [];
   const handoff = await handoffActive(deps.store, pane.id);
   if (!items.length && !handoff) return;
   const what = [...items.map((item) => `"${item.title}" [${item.id}]`), ...(handoff ? ["a browser handoff the operator holds or was asked for"] : [])];

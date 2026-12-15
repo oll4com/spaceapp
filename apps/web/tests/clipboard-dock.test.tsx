@@ -239,8 +239,8 @@ describe("ClipboardDock", () => {
   it("shows a newly saved agent note while the dock stays open", async () => {
     vi.useFakeTimers();
     let listLoads = 0;
-    // The first list load is empty; plan counts (pageSize 1) are not list loads.
-    mocks.clipboardItems.mockImplementation(async (query: { pageSize: number }) => query.pageSize === 1 || listLoads++ > 0
+    // The mount's two list loads (first render, and the active dock's read at once, operator 15/12) are empty; plan counts (pageSize 1) are not list loads.
+    mocks.clipboardItems.mockImplementation(async (query: { pageSize: number }) => query.pageSize === 1 || listLoads++ > 1
       ? { data: [item], pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 } }
       : { data: [], pagination: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 } });
 
@@ -248,6 +248,7 @@ describe("ClipboardDock", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(151);
     });
+    expect(listLoads).toBe(2);
     expect(screen.queryByText(item.text)).toBeNull();
 
     await act(async () => {

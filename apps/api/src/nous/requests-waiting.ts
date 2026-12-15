@@ -136,8 +136,8 @@ export function requestMovedLine(request: WaitingRequest, waits: RequestWaits, t
 }
 
 /**
- * Each minute, per request whose queued text has waited 3 minutes behind a busy pane: Space moves that text to a new pane itself (`move`:
- * operator 16/11 05:42Z «δεν θα περιμενει ποτε!!! αμεσως νεο pane»; FutureGrid waited 80 min behind Dino/Cody while only Nous was told), then
+ * Each minute, per request whose queued text has waited 3 minutes behind a busy pane: with `move` Space moves it to a new pane (operator 16/11);
+ * the wiring passes no `move` since operator 15/12 (Nous judges every act), so the line asks Nous. Then
  * ONE urgent inbox line (soonMs, not the inbox batch) says where it went, or why it could not move and asks Nous to open the pane.
  * shortcut: remembered in memory, so an API restart may bring one more line for a request still waiting; persist it if that shows.
  */

@@ -32,6 +32,7 @@
   flex-shrink: 1;
   min-width: 0;
   cursor: pointer;
+  font-family: inherit;
   background: var(--timer-bg);
   border: 1px solid var(--timer-border);
   color: var(--timer-color);
@@ -285,3 +286,10 @@
 @media (prefers-reduced-motion: reduce) {
   .pane-working-time-pulse { animation: none; }
 }
+
+/* Timeline popover: reuses the task-title popover look; its display:flex must not show it while closed. */
+.pane-timeline-popover:not(:popover-open) { display: none; }
+.space-shell .pane-timeline-popover { width: min(440px, calc(100vw - 32px)); }
+.pane-timeline-list .task-title-line { opacity: 1; }
+.pane-timeline-meta { display: block; font-size: .75rem; opacity: .7; font-variant-numeric: tabular-nums; }
+.pane-timeline-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: .8125rem; white-space: pre-wrap; }

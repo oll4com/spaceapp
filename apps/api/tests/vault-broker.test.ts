@@ -133,6 +133,8 @@ describe("space-vault-broker", () => {
     expect((await post(vault.core, "/v1/use", useRequest(vault, certificate, handle, { origin: "https://evil.example" }))).body).toEqual({ error: "NOT_DELEGATED" });
     expect((await post(vault.core, "/v1/use", useRequest(vault, certificate, handle, { origin: "https://sso.login.example" }))).status).toBe(200);
     expect((await post(vault.core, "/v1/use", useRequest(vault, certificate, handle, { submit: true }))).body).toEqual({ error: "NOT_DELEGATED" });
+    // The Android lab device serves only the lab Google account's items (engproj:ZjgnMFaryS6-): any other delegated login is refused there.
+    expect((await post(vault.core, "/v1/use", useRequest(vault, certificate, handle, { paneId: "android-lab", frameId: "adb", targetId: "emulator-5554", pageId: "emulator-5554" }))).body).toEqual({ error: "NOT_DELEGATED" });
     const host = await generateVaultTransportKey();
     const use = await post(vault.core, "/v1/use", useRequest(vault, certificate, handle));
     expect(use.status).toBe(200);

@@ -820,8 +820,8 @@ describe("Nous's world", () => {
       expect((await f.tools.execute("space_execute", { room: "Main", actions: close }, ctx)).ok).toBe(false);
     }
     expect(f.roomTool).not.toHaveBeenCalled();
-    // Its next run hours away: the pane closes, and the scheduler reopens it then (operator order 2026-10-24).
-    f.deps.tasks.list = async () => [task(at(180))];
+    // Its next run over 6 h away: the pane closes, and the scheduler reopens it then (operator order 2026-10-24; operator 15/12 C: a recurring one due within 6 h stays open).
+    f.deps.tasks.list = async () => [task(at(7 * 60))];
     expect((await f.tools.execute("space_close_pane", { room: "Main", panes: ["Andy"] }, ctx)).ok).toBe(true);
     expect(f.roomTool).toHaveBeenCalledWith("close_pane", { panes: ["pane:andy0001"] }, expect.anything());
   });

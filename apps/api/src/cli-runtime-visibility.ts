@@ -19,6 +19,7 @@ import {
 import type { CliRuntimePaneRestore } from "./cli-runtime-pane-restore.js";
 import type { RuntimeProcessSweepResult } from "./cli-runtime-process-sweeper.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { auditPaneClose } from "./pane-end-log.js";
 
 interface CliRuntimeImpact {
   sessionIds: string[];
@@ -272,6 +273,7 @@ export class CliRuntimeVisibilityPolicy {
           traceId
         );
         closedPaneIds.push(paneId);
+        await auditPaneClose(this.options.store, pane, "RUNTIME_DISABLED", traceId);
         const paneEvent = await this.options.store.getLatestEvent(pane.roomId);
         if (paneEvent) this.options.publishEvent?.(paneEvent);
       } catch {
@@ -288,6 +290,7 @@ export class CliRuntimeVisibilityPolicy {
           traceId
         );
         closedChatPaneIds.push(paneId);
+        await auditPaneClose(this.options.store, pane, "RUNTIME_DISABLED", traceId);
         const paneEvent = await this.options.store.getLatestEvent(pane.roomId);
         if (paneEvent) this.options.publishEvent?.(paneEvent);
       } catch {

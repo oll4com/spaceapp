@@ -6,7 +6,8 @@ import type { NousPaneBoardSettings, Pane, Room, SpaceNotification } from "@spac
 import { nousPaneBoardSettingsSchema } from "@space/contracts";
 import { InMemoryNousPaneSummariesRepository, type PaneReport } from "@space/db";
 import { describe, expect, it, vi } from "vitest";
-import { boardPanes, createPaneBoard, fallbackSummary, panePrompt, parseSummaryAnswer, summaryPrompt, type PaneBoardSnapshot } from "../src/nous/pane-board.js";
+import { boardPanes, createPaneBoard, fallbackSummary, panePrompt, parseSummaryAnswer, summaryPrompt, type PaneBoardDeps, type PaneBoardSnapshot } from "../src/nous/pane-board.js";
+import { CLOSEOUT_NEXT } from "../src/nous/save-request.js";
 
 const owner = "user:operator";
 const room = (id: string, name: string, order: number, kind = "WORKSPACE") => ({ id, name, kind, order, ownerUserId: owner, archivedAt: null }) as unknown as Room;
@@ -35,7 +36,7 @@ function world() {
   return { snapshot, andy, bob, carl };
 }
 
-function setup(options: { settings?: Partial<NousPaneBoardSettings>; answer?: (prompt: string) => string; run?: boolean; active?: boolean } = {}) {
+function setup(options: { settings?: Partial<NousPaneBoardSettings>; answer?: (prompt: string) => string; run?: boolean; active?: boolean; closeouts?: PaneBoardDeps["closeouts"] } = {}) {
   const { snapshot, andy, bob, carl } = world();
   let now = Date.parse("2026-10-19T10:05:00.000Z");
   const repository = new InMemoryNousPaneSummariesRepository();
@@ -52,6 +53,7 @@ function setup(options: { settings?: Partial<NousPaneBoardSettings>; answer?: (p
     active: async () => options.active ?? true,
     collect: async () => snapshot,
     ...(options.run === false ? {} : { run }),
+    ...(options.closeouts ? { closeouts: options.closeouts } : {}),
     publish: (_owner, _room, paneId) => published.push(paneId),
     log: { warn: () => undefined }
   });
@@ -59,6 +61,18 @@ function setup(options: { settings?: Partial<NousPaneBoardSettings>; answer?: (p
 }
 
 describe("Nous pane board summaries", () => {
+  it("operator 15/12 (B): shows each pane's closeout skip and the act that moves it, from one standing-orders read", async () => {
+    const closeouts = vi.fn<NonNullable<PaneBoardDeps["closeouts"]>>(async () => []);
+    const { board, andy, bob } = setup({ run: false, closeouts });
+    closeouts.mockResolvedValue([{ pane: andy, state: "working", since: null, idleMinutes: null, save: "", closable: false, skip: "busy" },
+      { pane: bob, state: "waiting", since: null, idleMinutes: 3, save: "", closable: true, skip: null }]);
+    const panes = (await board.board(owner)).rooms.flatMap((entry) => entry.panes);
+    expect(closeouts).toHaveBeenCalledTimes(1);
+    expect(panes.find((entry) => entry.paneId === andy.id)?.closeout).toEqual({ skip: "busy", next: CLOSEOUT_NEXT.busy });
+    expect(panes.find((entry) => entry.paneId === bob.id)?.closeout).toEqual({ skip: null, next: null });
+    expect(panes.find((entry) => entry.paneId === "pane:carl0001")?.closeout).toBeUndefined();
+  });
+
   it("summarizes every pane in one call, then makes no call while nothing changes", async () => {
     const { board, run, prompts, advance, published } = setup();
     expect(await board.tick(owner)).toEqual({ called: true, summarized: 3, paused: null });
@@ -142,10 +156,13 @@ describe("Nous pane board summaries", () => {
     expect(view.callsToday).toBe(2);
   });
 
-  it("after a quota refusal makes no call for 30 minutes (Space's lines stand in), but Refresh still runs", async () => {
+  it.each([
+    ["a quota refusal", "Claude Code has no available tokens/quota right now: the account quota is exhausted."],
+    ["Space Gateway's pace hold", "API Error: Request rejected (429)   Space Gateway is holding background work: every account used today's share of its week"]
+  ])("after %s makes no call for 30 minutes (Space's lines stand in), but Refresh still runs", async (_kind, refusal) => {
     let quota = true;
     const { board, run, snapshot, andy, advance } = setup({ answer: (prompt) => {
-      if (quota) throw new Error("Claude Code has no available tokens/quota right now: the account quota is exhausted.");
+      if (quota) throw new Error(refusal);
       return JSON.stringify([...prompt.matchAll(/"paneId":"(pane:[^"]+)"/g)].map((match) => ({ paneId: match[1], line: "model line", waitsOn: "NONE", needsOperator: false })));
     } });
     expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: "UNAVAILABLE" }));

@@ -1049,6 +1049,8 @@ export const nousOverviewSchema = z.object({
     paneId: z.string(), roomId: z.string(), room: z.string(), pane: z.string(), state: z.string().nullable(),
     checkedAt: z.string().nullable(), verdict: z.enum(["OK_WORKING", "WAITING_OPERATOR", "WAITING_DATE", "NEEDS_ACTION", "BLOCKED", "OPERATOR_TEST", "KEEP_OPEN"]).nullable(),
     note: z.string().nullable(), nextCheckAt: z.string().nullable(), dueAt: z.string(), overdue: z.boolean(),
+    /** Pane Watch step 10 (plan clipboard:JDehxybeEgwv): when the pane last changed (report, state, cards, plan, work); after checkedAt = changed since Nous's check. */
+    changedAt: z.string().nullable().optional(),
     /** The pane's newest report (plan clipboard:ot6-jLKOWDNC); its summary is the pane's own words. */
     report: z.object({ at: z.string(), status: z.string(), source: z.enum(["AGENT", "AUTO"]), summary: z.string() }).strict().nullable().optional()
   }).strict()).optional()

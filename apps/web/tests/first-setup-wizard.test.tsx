@@ -95,6 +95,17 @@ describe("first setup wizard", () => {
     await waitFor(() => expect(api.completeSetupClientRuntimeCheck).toHaveBeenCalled());
     expect(api.retrySetupRun).not.toHaveBeenCalled();
   });
+  it("names each setup step so a tool with several steps does not repeat its row", async () => {
+    const api = client(); const failed = { ...run, status: "FAILED" as const };
+    const tasks = ["PREPARE_OPENCODE", "VERIFY_AGENT_TASK"].map((actionId) =>
+      ({ id: `task:${actionId}`, featureId: "agent:opencode" as const, actionId, status: "READY", errorCode: null }));
+    api.getSetupDraft = vi.fn(async () => ({ ...initialDraft, id: "draft:setup-proof", revision: 0 }));
+    api.getCurrentSetup = vi.fn(async () => ({ run: failed, plan, tasks }));
+    api.getSetupRun = vi.fn(async () => ({ run: failed, plan, tasks }));
+    render(<FirstSetupWizard client={api} onOpenChange={vi.fn()} />);
+    expect(await screen.findByText(/OpenCode · prepare/)).toBeTruthy();
+    expect(screen.getByText(/OpenCode · test task/)).toBeTruthy();
+  });
   it("shows explicit capture permission only for selected Screen capture", async () => {
     const api = client();
     api.beginSetupCaptureCheck = vi.fn(); api.completeSetupCaptureCheck = vi.fn(); api.cancelSetupCaptureCheck = vi.fn();

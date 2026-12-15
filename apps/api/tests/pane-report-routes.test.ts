@@ -119,14 +119,15 @@ describe("R27-1: a pane records a test VM, CT or snapshot it created", () => {
 describe("a pane's started, progress or done report binds the open plan it names to that pane (operator 1/12)", () => {
   it("rebinds an open plan from another pane, skips asks, closed and already bound plans", async () => {
     const app = Fastify();
-    const plans: Record<string, { id: string; source: string; isCompleted: boolean; executionStatus: string; paneId: string | null }> = {
+    const plans: Record<string, { id: string; source: string; isCompleted: boolean; executionStatus: string; paneId: string | null; progressPercentage?: number; steps?: Array<{ order: number }> }> = {
       "clipboard:openPlan01": { id: "clipboard:openPlan01", source: "PLAN", isCompleted: false, executionStatus: "IN_PROGRESS", paneId: "pane:dana" },
-      "clipboard:closedPlan1": { id: "clipboard:closedPlan1", source: "PLAN", isCompleted: true, executionStatus: "COMPLETED", paneId: "pane:dana" }
+      "clipboard:closedPlan1": { id: "clipboard:closedPlan1", source: "PLAN", isCompleted: true, executionStatus: "COMPLETED", paneId: "pane:dana" },
+      "clipboard:stepsPlan1": { id: "clipboard:stepsPlan1", source: "PLAN", isCompleted: false, executionStatus: "PLANNED", paneId: "pane:jack", progressPercentage: 0, steps: [{ order: 1 }, { order: 2 }, { order: 3 }] }
     };
     const updates: unknown[][] = [];
     const store = { getRoom: async () => ({ id: "room:a", ownerUserId: "user:o" }), getPane: async () => ({ id: "pane:jack", roomId: "room:a", paneName: "Jack", title: "t" }),
       getClipboardItem: async (_owner: string, id: string) => plans[id] ?? null,
-      updateClipboardItemProgress: async (owner: string, id: string, input: { paneId: string }) => { updates.push([owner, id, input]); plans[id]!.paneId = input.paneId; return plans[id]; } };
+      updateClipboardItemProgress: async (owner: string, id: string, input: { paneId?: string }) => { updates.push([owner, id, input]); if (input.paneId) plans[id]!.paneId = input.paneId; return plans[id]; } };
     registerPaneReportRoutes(app, { store: store as never, routeOptions: {},
       requireBridge: async () => ({ claims: { roomId: "room:a", paneId: "pane:jack", cliSessionId: "cli_session:j" } }) as never, parseBody: (schema, body) => schema.parse(body),
       reports: () => ({ report: async (_room: unknown, _pane: unknown, input: { status: string }) => ({ id: "r", at: "now", status: input.status, summary: "s" }) }) as never });
@@ -137,9 +138,21 @@ describe("a pane's started, progress or done report binds the open plan it names
       await vi.waitFor(() => expect(updates).toEqual([]));
       await post({ status: "started", summary: "s", plan: "clipboard:openPlan01", step: 11 });
       await vi.waitFor(() => expect(updates).toEqual([["user:o", "clipboard:openPlan01", { paneId: "pane:jack", roomId: "room:a", paneTitle: "Jack" }]]));
+      // Operator 15/12: the reported step and percent reach the plan too; a report never closes it (100 → 99).
       await post({ status: "progress", summary: "s", plan: "clipboard:openPlan01", step: 11, percent: 80 });
+      await vi.waitFor(() => expect(updates.at(-1)).toEqual(["user:o", "clipboard:openPlan01", { progressPercentage: 80 }]));
+      await post({ status: "done", summary: "s", plan: "clipboard:openPlan01", percent: 100 });
+      await vi.waitFor(() => expect(updates.at(-1)).toEqual(["user:o", "clipboard:openPlan01", { progressPercentage: 99 }]));
+      // A plan with steps: the step finished (or started), and a PLANNED plan goes IN_PROGRESS; an unknown step is left out.
+      await post({ status: "progress", summary: "s", plan: "clipboard:stepsPlan1", step: 2, percent: 40 });
+      await vi.waitFor(() => expect(updates.at(-1)).toEqual(["user:o", "clipboard:stepsPlan1", { stepUpdate: { stepIdOrOrder: 2, status: "COMPLETED" }, executionStatus: "IN_PROGRESS" }]));
+      await post({ status: "started", summary: "s", plan: "clipboard:stepsPlan1", step: 3 });
+      await vi.waitFor(() => expect(updates.at(-1)).toEqual(["user:o", "clipboard:stepsPlan1", { stepUpdate: { stepIdOrOrder: 3, status: "IN_PROGRESS" }, executionStatus: "IN_PROGRESS" }]));
+      const count = updates.length;
+      plans["clipboard:stepsPlan1"]!.executionStatus = "IN_PROGRESS";
+      await post({ status: "progress", summary: "s", plan: "clipboard:stepsPlan1", step: 9 });
       await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(updates).toHaveLength(1);
+      expect(updates).toHaveLength(count);
     } finally {
       await app.close();
     }

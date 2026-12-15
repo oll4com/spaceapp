@@ -1427,7 +1427,7 @@ export interface SpaceStore {
   findLatestAuditEvent?(input: { action: string; targetType: string; targetId: string }): MaybePromise<AuditEvent | null>;
   /** Audit events of these actions since a time, newest first (Nous reads the operator's pane moves, R10-2). Optional like the above. */
   /** No limit: every matching event of the window. */
-  listAuditEventsSince?(input: { actions: string[]; since: string; limit?: number }): MaybePromise<AuditEvent[]>;
+  listAuditEventsSince?(input: { actions: string[]; since: string; limit?: number; targetId?: string }): MaybePromise<AuditEvent[]>;
   /**
    * Durable records that carry one Space trace id (the API request id):
    * events (for example TURN_QUEUED/TURN_FAILED with payload.reasonCode),
@@ -8180,8 +8180,10 @@ export class InMemorySpaceStore implements SpaceStore {
     return { items: all.slice(input.offset, input.offset + input.limit), total: all.length };
   }
 
-  listAuditEventsSince(input: { actions: string[]; since: string; limit?: number }): AuditEvent[] {
-    return this.listAuditEvents().filter((event) => input.actions.includes(event.action) && event.createdAt > input.since).slice(0, input.limit);
+  listAuditEventsSince(input: { actions: string[]; since: string; limit?: number; targetId?: string }): AuditEvent[] {
+    if (!input.actions.length && !input.targetId) return [];
+    return this.listAuditEvents().filter((event) => (!input.actions.length || input.actions.includes(event.action)) && event.createdAt > input.since
+      && (!input.targetId || event.targetId === input.targetId)).slice(0, input.limit);
   }
 
   listTraceRecords(traceId: string, options: ListTraceRecordsOptions = {}): TraceRecords {

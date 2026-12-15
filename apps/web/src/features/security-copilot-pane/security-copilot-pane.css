@@ -23,7 +23,6 @@
 .sc-finding-detail { display: grid; gap: 6px; padding-top: 6px; border-top: 1px solid var(--jc-border); }
 .sc-finding-detail p { margin: 0; overflow-wrap: anywhere; }
 .sc-refs { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; }
-.sc-autonomy { font-size: 11px; }
 
 .sc-activity, .sc-hosts, .sc-memory { display: grid; gap: 10px; align-content: start; padding: 12px; overflow: auto; }
 .sc-review { border-color: color-mix(in srgb, var(--warning, #f5a524) 55%, var(--jc-border)); }

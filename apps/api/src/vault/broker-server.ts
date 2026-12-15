@@ -11,7 +11,8 @@ import {
   vaultSignupGrantCertificateSchema, vaultSignupGrantOperatorMessage, vaultSignupGrantRequestSchema, VAULT_SIGNUP_GRANT_LIMITS,
   vaultSignupSite, vaultUnlockChallengeMessage, vaultUseCapabilitySchema, verifyVaultCertificate, verifyVaultMessage, wipeVaultBytes, VAULT_FIELD_ROLES,
   VAULT_BROKER_API_MAX_BYTES, VAULT_CARD_ROLES, VAULT_DELEGATION_TECHNICAL_MAX_ITEMS, isVaultCardRole, vaultDelegationClaimsSchema,
-  VaultCryptoError, canonicalVaultOrigin, vaultOriginCovers, vaultLinkSyncSchema, vaultOperatorRequestMessage, type VaultLinkSync, type VaultUseClaims
+  VaultCryptoError, canonicalVaultOrigin, vaultOriginCovers, vaultLinkSyncSchema, vaultOperatorRequestMessage, type VaultLinkSync, type VaultUseClaims,
+  VAULT_ADB_FRAME, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, VAULT_ADB_PANE
 } from "@space/contracts";
 
 // The Vault fill broker (ADR-012), the only process that holds the ARK. It runs as the space-vault user from a root-owned
@@ -322,6 +323,9 @@ export async function createVaultBroker(options: { ark: Uint8Array; stateDir: st
       if (delegation.ownerUserId !== input.ownerUserId || delegation.vaultId !== input.vaultId) throw new VaultBrokerRefusal("CERTIFICATE_REFUSED");
       if (delegation.generation < (floors[floorKey(input)] ?? 0)) throw new VaultBrokerRefusal("GENERATION_RETIRED");
       const item = delegation.items.find((entry) => entry.handle === input.handle);
+      // A device fill (the Android lab emulator, which agents drive) serves only the lab Google account's items, there only.
+      if ((input.paneId === VAULT_ADB_PANE || input.frameId === VAULT_ADB_FRAME) && (!VAULT_ADB_HANDLES.includes(input.handle) || input.origin !== VAULT_ADB_ORIGIN
+        || input.paneId !== VAULT_ADB_PANE || input.frameId !== VAULT_ADB_FRAME || input.generate)) throw new VaultBrokerRefusal("NOT_DELEGATED");
       // A card (plan clipboard:qf0P640vyLp2) fills at the checkout the pane is on: any exact https origin with no lookalike or IP
       // warning, never submitted or generated (the agent presses Pay); a login only at its own origins.
       const site = canonicalVaultOrigin(input.origin);

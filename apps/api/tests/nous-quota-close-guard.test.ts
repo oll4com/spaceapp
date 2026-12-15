@@ -84,9 +84,13 @@ describe("working pane close guard", () => {
     expect(await f.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Andy"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining('No "save to memory" while it works') });
     expect(f.roomTool).not.toHaveBeenCalled();
     expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"] }, ctx)).toMatchObject({ ok: true });
-    expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Andy"], force: true }, ctx)).toMatchObject({ ok: true });
+    // Operator 15/12 (F): force alone is Nous's judgment and passes no working or open-work guard; the operator's close order does.
+    expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Andy"], force: true }, ctx)).toMatchObject({ refused: true });
+    expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Andy"], force: true }, closeAndy)).toMatchObject({ ok: true });
   });
 });
+
+const closeAndy = { ...ctx, turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:2", person: true, content: "close Andy" } } } as never;
 
 /** 2026-11-15 REVIEW (operator corrections: panes closed with work left): a pane whose newest own report is not done or failed keeps its work. */
 describe("open work close guard", () => {
@@ -105,7 +109,9 @@ describe("open work close guard", () => {
     expect(await f.tools.execute("space_execute", { room: "Felix", actions: [{ kind: "pane", operation: "close", target: { paneIds: ["pane:andy0001"] } }] }, ctx)).toMatchObject({ refused: true });
     expect(f.roomTool).not.toHaveBeenCalled();
     expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"] }, ctx)).toMatchObject({ ok: true });
-    expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Andy"], force: true }, ctx)).toMatchObject({ ok: true });
+    // Operator 15/12 (F): force alone is Nous's judgment and passes no working or open-work guard; the operator's close order does.
+    expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Andy"], force: true }, ctx)).toMatchObject({ refused: true });
+    expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Andy"], force: true }, closeAndy)).toMatchObject({ ok: true });
     const moved = tools({ ...base, quotaWaits: async () => [{ paneId: "pane:andy0001", label: "Andy", since, resetsAt: null, handedOver: true }] });
     expect(await moved.tools.execute("space_close_pane", { room: "Felix", panes: ["Andy"] }, ctx)).toMatchObject({ ok: true });
   });
@@ -269,7 +275,7 @@ describe("every reason a pane is kept open names its next step", () => {
 
   it("the step is a tool Nous has, or a clear wait", () => {
     const names = new Set(nousToolDefinitions({ copilots: true }).map((tool) => tool.name));
-    expect(reasons).toHaveLength(19);
+    expect(reasons).toHaveLength(20);
     for (const reason of reasons) {
       const named = CLOSEOUT_NEXT[reason].match(/space_[a-z_]+/g) ?? [];
       for (const name of named) expect(names.has(name), `${reason}: ${name}`).toBe(true);
@@ -284,7 +290,7 @@ describe("every reason a pane is kept open names its next step", () => {
       const savePasses = reason === "fresh" || reason === "board-check";
       // 7/12: a finished pane whose only hold is the unasked save gets "save to memory" from the close itself; Space closes it once verified.
       expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"], force: true }, ctx), reason).toMatchObject(savePasses
-        ? { ok: true, result: expect.stringContaining('Asked Bob to "save to memory": Space closes it once its save is verified') }
+        ? { ok: true, result: expect.stringContaining('Asked Bob to "save to memory": close it (space_close_pane) once its save is verified') }
         : { refused: true, result: expect.stringContaining(`Bob: kept open (${reason}: ${CLOSEOUT_NEXT[reason]})`) });
       if (savePasses) expect(f.roomTool, reason).not.toHaveBeenCalledWith("close_pane", expect.anything(), expect.anything());
       const save = await f.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx);

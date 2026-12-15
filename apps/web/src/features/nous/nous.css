@@ -962,6 +962,7 @@
 .nous-board-detail { padding-left: 0.1rem; }
 .nous-board-check { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 0.75rem; font-variant-numeric: tabular-nums; }
 .nous-board-check .is-overdue { color: var(--dock-danger, #e5484d); font-weight: 600; }
+.nous-board-check .is-changed { color: var(--dock-accent, #3e63dd); font-weight: 600; }
 .nous-pane-badge { padding: 0 0.4rem; border-radius: 999px; background: var(--dock-warning-soft); color: var(--dock-warning); font-size: 0.68rem; font-weight: 600; }
 .nous-board-items { display: grid; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
 .nous-board-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.45rem; width: 100%; padding: 0.35rem 0.5rem; border: 1px solid var(--dock-border); border-radius: 8px; background: var(--dock-soft); color: var(--dock-text); font: inherit; font-size: 0.78rem; text-align: left; overflow-wrap: anywhere; }

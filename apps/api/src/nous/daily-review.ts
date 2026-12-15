@@ -51,6 +51,8 @@ export interface DailyReviewInput {
   sentry?: string[];
   /** RSI (plan clipboard:CCIzkVBIbPpG steps 5 and 12): what the change ledger measured (`renderRsiReview`). */
   rsi?: string[];
+  /** Pane Watch step 11 (plan clipboard:JDehxybeEgwv): the window's pane changes, closes and parked panes past their date (`paneWatchReviewLines`). */
+  paneWatch?: string[];
 }
 
 /**
@@ -308,7 +310,7 @@ export function operatorAsksByDay(records: SpaceNotification[], decisions: NousD
 }
 
 /** The review turn's text: the figures Space can count, then the orders. */
-export function renderDailyReview({ facts, decisions, cards = [], rails, ledger, waits, dbFailures, mailFailures, handoffs, needsYou: needsYouRecords, requests, deferrals, asks, cardHolds, sentry, rsi, since, day, hour }: DailyReviewInput): string {
+export function renderDailyReview({ facts, decisions, cards = [], rails, ledger, waits, dbFailures, mailFailures, handoffs, needsYou: needsYouRecords, requests, deferrals, asks, cardHolds, sentry, rsi, paneWatch, since, day, hour }: DailyReviewInput): string {
   const window = facts.filter((turn) => turn.startedAt >= since && turn.reason !== "REVIEW");
   const byReason = new Map<string, { turns: number; failed: number }>();
   for (const turn of window) {
@@ -407,6 +409,8 @@ export function renderDailyReview({ facts, decisions, cards = [], rails, ledger,
     ...(mailFailures === undefined ? [] : ["## Failed mail reads by cause (space_mail_read)", ...mailFailureLines(mailFailures)]),
     ...(sentry === undefined ? [] : ["## Sentry: new issues per release deployed since then (a release with new issues is a cause to fix; the Monitoring Copilot's cards name them)", ...sentry]),
     ...(deferrals === undefined ? [] : ["## Deferrals today (goal 35813e48: nothing left for tomorrow that can run today; DATE waits on plans and goals and follow-ups, over an hour ahead)", ...deferralLines(deferrals, since)]),
+    ...(paneWatch === undefined ? [] : ["## Pane Watch and pane closes (operator 15/12: fix what your tools can fix now, a forgotten check, a parked pane past its date, a wrong verdict; "
+      + "the close and Pane Watch code is locked like Warm: a code cause goes to queue.md (order 4) and a decision for the operator, never a change)", ...paneWatch]),
     ...(rsi?.length ? ["## Self-improvement, measured (the change ledger: each shipped fix and each lesson, a week before against a week after, counted by Space)", ...rsi] : []),
     "## Orders",
     "1. Read space_nous_progress (your scorecard) and space_nous_decisions (approved actions that failed).",

@@ -27,14 +27,24 @@ export interface PaneReportRouteDependencies {
   workEnded?(paneId: string): Promise<void>;
 }
 
-/** Binds an open plan to the pane reporting work on it; a closed, missing or managed plan stays as it is. */
-export async function bindReportedPlan(store: PaneReportRouteDependencies["store"], owner: string, planId: string, pane: Pane): Promise<void> {
+/** Binds an open plan to the pane reporting work on it and records the reported step and percent on it; a closed, missing or managed plan stays as it is. */
+export async function bindReportedPlan(store: PaneReportRouteDependencies["store"], owner: string, planId: string, pane: Pane, report: { status: string; step?: number; percent?: number } = { status: "progress" }): Promise<void> {
   const plan = await store.getClipboardItem(owner, planId);
-  if (!plan || plan.source !== "PLAN" || plan.isCompleted || plan.executionStatus === "COMPLETED" || plan.paneId === pane.id) return;
+  if (!plan || plan.source !== "PLAN" || plan.isCompleted || plan.executionStatus === "COMPLETED") return;
+  // Operator 15/12: a pane's --step/--percent reached Nous only, the plan stayed PLANNED at 0% while its steps were done.
+  const steps = plan.steps ?? [], step = report.step !== undefined && steps.some((entry) => entry.order === report.step) ? report.step : undefined;
+  const update = {
+    ...(plan.paneId !== pane.id ? { paneId: pane.id, roomId: pane.roomId, paneTitle: pane.paneName ?? pane.title } : {}),
+    // A report never closes a plan: closing stays an explicit plan-progress 100 or the operator's act.
+    ...(report.percent !== undefined && !steps.length && report.percent !== plan.progressPercentage ? { progressPercentage: Math.min(report.percent, 99) } : {}),
+    ...(step !== undefined ? { stepUpdate: { stepIdOrOrder: step, status: report.status === "started" ? "IN_PROGRESS" as const : "COMPLETED" as const } } : {}),
+    ...(plan.executionStatus === "PLANNED" ? { executionStatus: "IN_PROGRESS" as const } : {})
+  };
+  if (!Object.keys(update).length) return;
   try {
-    await store.updateClipboardItemProgress(owner, planId, { paneId: pane.id, roomId: pane.roomId, paneTitle: pane.paneName ?? pane.title });
+    await store.updateClipboardItemProgress(owner, planId, update);
   } catch (error) {
-    if (!(error instanceof SpaceConflictError)) throw error; // a managed plan keeps its execution's pane
+    if (!(error instanceof SpaceConflictError)) throw error; // a managed plan keeps its execution's pane and progress
   }
 }
 
@@ -49,7 +59,7 @@ export function registerPaneReportRoutes(app: FastifyInstance, deps: PaneReportR
     const report = await reports.report(room, pane, input);
     // A pane shows the plan it works on (operator 1/12: Jack ran plan lIJvTm_bz0ck's steps while its badge showed a parked plan at 0%).
     if (input.plan && room.ownerUserId && ["started", "progress", "done"].includes(input.status)) {
-      void bindReportedPlan(deps.store, room.ownerUserId, input.plan, pane).catch((error: unknown) => request.log.warn({ err: error, paneId: pane.id }, "Reported plan could not be bound to its pane."));
+      void bindReportedPlan(deps.store, room.ownerUserId, input.plan, pane, input).catch((error: unknown) => request.log.warn({ err: error, paneId: pane.id }, "Reported plan could not be bound to its pane."));
     }
     // W47 step 3 (Idle open browsers): not awaited, the agent's report never waits on a Browser Host stop.
     if (input.status === "done" || input.status === "failed") void deps.workEnded?.(pane.id).catch((error: unknown) => request.log.warn({ err: error, paneId: pane.id }, "Own browsers could not be released."));

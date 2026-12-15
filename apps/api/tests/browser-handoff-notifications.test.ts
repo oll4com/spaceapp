@@ -286,6 +286,9 @@ describe("browser handoff notifications", () => {
     await repository.raise({ ownerUserId: owner, roomId: room.id, paneId: cli.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: "Approve the invoice", body: "", link: {},
       dedupeKey: `agent:needs-you:${cli.id}`, payload: {}, telegram: null });
     await expect(guard(cli)).rejects.toThrow(/stays open: it waits for the operator \("Approve the invoice"/);
+    // E (operator 15/12): unanswered 4+ h, its own card no longer holds the pane (the close carries it).
+    const later = operatorWaitCloseGuard({ store, roomOwner: async () => owner, list: (o, q) => notifications.list(o, q), now: () => Date.now() + 4 * 60 * 60_000 + 1000 });
+    await expect(later(cli)).resolves.toBeUndefined();
     // Goal 7365014c 22/11: a browser pane holding the page for a CLI pane's open Needs you card cannot be closed out from under it.
     const browser = store.createPane({ roomId: room.id, title: "CLI Browser", mode: "BROWSER" });
     const otherBrowser = store.createPane({ roomId: room.id, title: "Idle Browser", mode: "BROWSER" });
@@ -294,6 +297,7 @@ describe("browser handoff notifications", () => {
       title: "Nik needs you", body: "Solve AWS WAF in Kate", link: { roomId: room.id, paneId: nik.id }, dedupeKey: `agent:needs-you:${nik.id}`,
       payload: { browserPage: { roomId: room.id, paneId: browser.id, target: "tab:page:1" }, ask: goNow("Solve AWS WAF") }, telegram: null });
     await expect(guard(browser)).rejects.toMatchObject({ code: "PANE_WAITS_FOR_OPERATOR", details: { handoff: false, needsYou: [{ id: wafCard.id, title: "Nik needs you" }] } });
+    await expect(later(browser)).rejects.toMatchObject({ code: "PANE_WAITS_FOR_OPERATOR" });
     await expect(guard(otherBrowser)).resolves.toBeUndefined();
     await notifications.resolve(owner, `agent:needs-you:${nik.id}`);
     await expect(guard(browser)).resolves.toBeUndefined();

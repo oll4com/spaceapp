@@ -33,6 +33,9 @@ describe.skipIf(unavailable !== null)(`Audit events since a time on PostgreSQL${
     expect(moves.map((move) => move.targetId)).toEqual(["pane:cody", "pane:dana"]);
     expect(moves[1]!.metadata).toEqual({ sourceRoomId: "room:bruno", sourcePaneName: "Dana" });
     expect(await store.listAuditEventsSince({ actions: ["pane.move"], since: before, limit: 1 })).toHaveLength(1);
+    // Pane Watch step 4: one pane's every action (its timeline); no actions and no target lists nothing.
+    expect((await store.listAuditEventsSince({ actions: [], since: before, targetId: "pane:dana" })).map((event) => event.action).sort()).toEqual(["pane.move", "pane.update"]);
+    expect(await store.listAuditEventsSince({ actions: [], since: before })).toEqual([]);
   });
 
   it("reads every audit page fresh and counts the total again once a minute (CPU plan 3.2)", async () => {

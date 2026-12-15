@@ -108,13 +108,13 @@ describe("EngineerCopilotPane", () => {
     await waitFor(() => expect(apiMock.updateEngineerCopilotSettings).toHaveBeenCalledWith(pane.id, { paused: false, parallelLimit: 40, autoTriageSmall: true }));
   });
 
-  it("Stop and Start flip Paused, the need-you list's question opens Activity, and a question names its project", async () => {
+  it("Pause and Start flip Paused, the need-you list's question opens Activity, and a question names its project", async () => {
     render(<EngineerCopilotPane pane={pane} isVisible terminal={<div />} />);
     fireEvent.click(await screen.findByRole("tab", { name: /Setup/ }));
     fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
     fireEvent.click(within(screen.getByRole("list", { name: "Waiting for you" })).getByRole("button", { name: /^Question/ }));
     expect(await screen.findByText("A worker asks, for Queue verify bound")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     await waitFor(() => expect(apiMock.updateEngineerCopilotSettings).toHaveBeenLastCalledWith(pane.id, expect.objectContaining({ paused: true })));
     fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     await waitFor(() => expect(apiMock.updateEngineerCopilotSettings).toHaveBeenLastCalledWith(pane.id, expect.objectContaining({ paused: false })));

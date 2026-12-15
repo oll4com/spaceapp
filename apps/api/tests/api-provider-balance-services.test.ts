@@ -135,6 +135,15 @@ describe("api provider balance services", () => {
     expect((await list()).data.filter((row) => row.id.startsWith("gateway-")).map((row) => row.label)).toEqual(["AMD Token Lab"]);
   });
 
+  it("names each pooled Azure OpenAI resource on the one Azure row, only when there are two or more (operator 15/12)", () => {
+    const at = "2026-12-15T09:00:00.000Z";
+    const two = gatewayPoolProviderAccounts([{ provider: "AZURE_OPENAI", status: "ACTIVE", label: "space-oll4-aoai" }, { provider: "AZURE_OPENAI", status: "QUOTA_EXCEEDED", label: "space-pir-aoai" },
+      { provider: "AZURE_OPENAI", status: "PAUSED", label: "space-old-aoai" }], at);
+    expect(two).toHaveLength(1);
+    expect(two[0]).toMatchObject({ providerId: "azure_openai", pooledAccounts: [{ label: "space-oll4-aoai", status: "CONNECTED" }, { label: "space-pir-aoai", status: "EXHAUSTED" }] });
+    expect(gatewayPoolProviderAccounts([{ provider: "AZURE_OPENAI", status: "ACTIVE", label: "space-oll4-aoai" }], at)[0]).not.toHaveProperty("pooledAccounts");
+  });
+
   it("lists the OpenAI key as out of credit while none of Space Gateway's OpenAI accounts serves (nous_msg:71a41c2e)", () => {
     // Its own check only lists the models, which a key with no credit still can: it said "Configured" with the gateway QUOTA_EXCEEDED.
     const openai: ApiProviderAccount = { id: "openai", providerId: "openai", label: "OpenAI", status: "CONNECTED", balance: "Configured", currency: null, sampledAt: null };

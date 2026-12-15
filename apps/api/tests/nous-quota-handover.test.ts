@@ -83,6 +83,21 @@ describe("no-room guard", () => {
     expect(run).toHaveBeenCalledTimes(4);
   });
 
+  it("engproj:6rLu8JS_Sxj9 (15/12): a prompt to a gemini pane whose quota ran out after it opened says so and names the close, never a refused open", async () => {
+    let paneQuota = true;
+    const pools = () => [room("claude", "Claude Max", 0), room("codex", "Codex", 0), room("gemini", "Gemini (Antigravity)", 100, { paneQuota })];
+    const bob = pane("pane:bob00001", "Bob", "cli:gemini", { modelId: "gemini-4-hydrogen" });
+    const f = tools({ providerRooms: async () => pools(), listPanes: async () => [bob] });
+    expect(await f.tools.execute("space_open_panes", { room: "Felix", panes: [{ type: "gemini", count: 1 }] }, ctx)).toMatchObject({ ok: true });
+    paneQuota = false;
+    const sent = await f.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "start" }, ctx);
+    expect(sent).toMatchObject({ refused: true, display: "Gemini (Antigravity): no Google quota for gemini panes" });
+    expect(sent.result).toContain("ran out after it opened");
+    expect(sent.result).toContain("space_close_pane");
+    expect(sent.result).not.toContain("the open would be refused");
+    expect((await f.tools.execute("space_open_panes", { room: "Felix", panes: [{ type: "gemini", count: 1 }] }, ctx)).result).toContain("the open would be refused");
+  });
+
   it("audit r2 6/12 (13 'Gemini has room now' refusals after 19:40Z): a code wait or a ruled-out Gemini never moves to Gemini", async () => {
     const pools = [room("claude", "Claude Max", 0), room("codex", "Codex", 0), room("gemini", "Gemini (Antigravity)", 100, { paneQuota: true })];
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
