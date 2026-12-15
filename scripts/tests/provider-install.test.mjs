@@ -8,10 +8,13 @@ import { CURSOR_ARCHIVE_SHA256, installProvider, providers, vendorManifest, veri
 // npm 11 warns about install scripts that package.json allowScripts does not cover and is moving to blocking them
 // (1.1.6 rehearsal: an allow-scripts warning on Claude Code's first install). Claude Code's postinstall puts its native
 // binary in place, so only it is approved, for exactly its pinned version.
-test("only Claude Code's pinned install script is approved", () => {
-  assert.equal(providers.claude.allowScripts, true);
-  assert.match(providers.claude.package, /^@anthropic-ai\/claude-code@\d+\.\d+\.\d+$/);
-  for (const [name, entry] of Object.entries(providers)) if (name !== "claude") assert.equal(entry.allowScripts, undefined, name);
+test("only Claude Code, Qoder and Droid pinned install scripts are approved", () => {
+  const approved = ["claude", "qoder", "droid"];
+  for (const name of approved) {
+    assert.equal(providers[name].allowScripts, true, name);
+    assert.match(providers[name].package, /^(@[\w-]+\/)?[\w.-]+@\d+\.\d+\.\d+$/, name);
+  }
+  for (const [name, entry] of Object.entries(providers)) if (!approved.includes(name)) assert.equal(entry.allowScripts, undefined, name);
 });
 
 test("each npm provider installs from a lockfile resolved from its pinned vendor project (review INT5-C-F14)", async () => {
@@ -52,4 +55,16 @@ test("the Cursor agent archive is pinned by checksum and refused with other byte
     globalThis.fetch = realFetch;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("every optional npm provider has a wrapper command and a case in the public wrapper", async () => {
+  const dockerfile = await readFile(new URL("../../Dockerfile", import.meta.url), "utf8");
+  const wrapper = await readFile(new URL("../../deploy/docker/public-cli-wrapper.sh", import.meta.url), "utf8");
+  const linked = dockerfile.match(/for name in ([a-z ]+); do/)[1].split(" ");
+  for (const [name, entry] of Object.entries(providers)) {
+    assert.ok(linked.includes(name), `${name} has no ${name}-vscode-parity link in the Dockerfile`);
+    assert.match(wrapper, new RegExp(`^  ${name}\\)$`, "m"), name);
+    assert.match(wrapper, new RegExp(`command_name="[^"]*${entry.bin}"`), name);
+  }
+  assert.match(wrapper, /enableAutoUpdate:false/);
 });
