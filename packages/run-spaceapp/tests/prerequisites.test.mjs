@@ -1130,7 +1130,7 @@ test("Linux without root and without sudo says so instead of failing silently", 
 });
 
 test("a Docker Desktop engine that never starts names Docker's most recent cause, the next step and the docs page", async () => {
-  const { mkdtemp, mkdir, utimes } = await import("node:fs/promises");
+  const { mkdtemp, mkdir, rm, utimes } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const local = await mkdtemp(join(tmpdir(), "spaceapp-docker-logs-"));
@@ -1145,6 +1145,20 @@ test("a Docker Desktop engine that never starts names Docker's most recent cause
   assert.match(help, /bcdedit \/set hypervisorlaunchtype auto/);
   assert.match(help, /nested virtualization/);
   assert.match(help, /https:\/\/spaceapp\.dev\/docs\/docker-cannot-start\//);
+
+  // Lines copied from Docker Desktop 4.101 host logs (VM251: Windows 11, no nested virtualization).
+  await writeFile(join(host, "com.docker.backend.exe.log"),
+    "[2026-12-01T07:17:32.580Z][wslexec][E] wsl.exe --version failed (stderr: \"The Windows Subsystem for Linux is not installed.\")\n");
+  assert.match(await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: local } }), /WSL2 is missing/);
+  await writeFile(join(host, "com.docker.backend.exe.log"),
+    "[2026-12-15T03:51:25Z][wsl] hypervisor diagnosis evidence: map[hypervisorLaunchType:off hypervisorPresent:false virtualMachineHost:true virtualizationFirmwareEnabled:true wslError:HCS_E_HYPERV_NOT_INSTALLED]\n" +
+    "WSL2 is unable to start since virtualization is not enabled on this machine.\n[W] no virtualization found: starting engine\n");
+  assert.match(await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: local } }), /hypervisor is turned off/);
+  await writeFile(join(host, "com.docker.backend.exe.log"), "evidence: map[hypervisorLaunchType:off hypervisorPresent:false virtualizationFirmwareEnabled:false]\n");
+  assert.match(await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: local } }), /hardware virtualization is not available/);
+  await rm(join(host, "old.log"));
+  await writeFile(join(host, "com.docker.backend.exe.log"), "evidence: map[hypervisorLaunchType:auto hypervisorPresent:true]\n");
+  assert.match(await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: local } }), /did not say why/);
 
   const unknown = await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: join(local, "missing") } });
   assert.match(unknown, /did not say why/);
