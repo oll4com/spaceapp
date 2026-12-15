@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { MailCopilotEvent, Pane } from "@space/contracts";
-import { mailCopilotQuestionAskSchema } from "@space/contracts";
+import type { MailCopilotEvent, Pane, SpaceNotification } from "@space/contracts";
+import { mailCopilotQuestionAskSchema, needsYouBriefGaps } from "@space/contracts";
 import { notifyMailCopilotEvent, reaskLostNeedsUser } from "../src/mail-copilot/notify.js";
 import { jobApplyNeedsYouAsk } from "../src/job-apply/service.js";
 import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
@@ -42,6 +42,20 @@ describe("Mail Copilot's needs-you questions", () => {
       .toMatchObject({ answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:1" } });
     expect(await askOf(event("NEEDS_USER", { ask: "Sign the bank's form?" }, "The bank asks for a signed form")))
       .toEqual({ question: "Sign the bank's form?", options: ["Yes", "No", "I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", account: "op@example.com", threadId: "t1" } });
+  });
+
+  it("a send review and a rule proposal state why and one effect per option; the agent's own why wins (15/12 review: 40 such cards reached the operator without)", async () => {
+    for (const [type, payload] of [["REVIEW_REQUESTED", { reviewId: "mailrev:1", draft: { account: "op@example.com", to: ["someone@example.invalid"], subject: "Hi", text: "Hello" } }], ["RULE_PROPOSED", { ruleId: "mailrule:1" }]] as const) {
+      const raise = vi.fn(async (value: SpaceNotification) => value as never);
+      await notifyMailCopilotEvent(event(type, payload), { roomId: pane.roomId, pane, owner: "user:operator", notifications: { raise, resolve: vi.fn(async () => 0) } });
+      const card = raise.mock.calls[0]![0];
+      // The builder (needs-you-brief.ts) takes `payload.why` and the stated effects; subject and origin it fills itself.
+      const brief = { ...(card.payload.brief as object), subject: "A mail to a client", why: card.payload.why, origin: { source: "MAIL_COPILOT", pane: "Mail", triggers: [] } };
+      expect(needsYouBriefGaps({ ...card, payload: { ...card.payload, brief } })).toEqual([]);
+    }
+    const raise = vi.fn(async (value: SpaceNotification) => value as never);
+    await notifyMailCopilotEvent(event("RULE_PROPOSED", { ruleId: "mailrule:2", stated: { why: "Only you decide what is filed away for good." } }), { roomId: pane.roomId, pane, owner: "user:operator", notifications: { raise, resolve: vi.fn(async () => 0) } });
+    expect(raise.mock.calls[0]![0].payload.why).toBe("Only you decide what is filed away for good.");
   });
 
   it("a NEEDS_USER asks its ask with its details as the body and no INFO twin; with no ask the report is all (operator 30/11 nous_msg:0e4208da, 12/12 stage 5)", async () => {

@@ -148,6 +148,7 @@ it("returns the newest turns' ends and final answers, and keeps an auto-compacte
   // 31/10 Cleo/Andy: Space Gateway's pool 429 has no quotaLimits; its wait is read from its words.
   const pool = claudeTaskTimeline([...lines, prompt("2026-10-31T07:06:51.000Z", "Mail Copilot run started"),
     said("2026-10-31T07:09:55.579Z", "m4", "API Error: Request rejected (429) · All 5 Claude accounts in Space Gateway reached their usage limit. The first one is back in 2h 5m (at 11:15).", { isApiErrorMessage: true, error: "rate_limit" })], false, observedAt);
+  expect(pool.poolHold).toMatchObject({ taskId: "prompt-2026-10-31T07:06:51.000Z", stoppedAt: "2026-10-31T07:09:55.579Z" });
   expect(pool.rateLimit).toEqual({ at: "2026-10-31T07:09:55.579Z", resetsAt: "2026-10-31T09:14:55.579Z" });
 });
 

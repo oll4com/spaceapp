@@ -220,7 +220,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       `Schedule: ${row.schedule.timeZone} days ${row.schedule.days.join(",")} ${row.schedule.fromHour}:00-${row.schedule.toHour}:00${row.schedule.startAt ? ` from ${row.schedule.startAt}` : ""}; pacing ${row.pacing.perMinute}/min, ${row.pacing.perDay}/day`,
       ...(flagged.length ? [`Flagged: ${flagged.map((list) => `${list.name} is ${list.consentBasis} (at most ${consentDailyCap(list.consentBasis)} a day)`).join("; ")}`] : []),
       ...(deps.unsubscribeBase ? [] : ["Unsubscribe: mailto only (no public one-click endpoint yet)"]),
-      ...(row.track ? ["Open tracking: on (a 1x1 pixel per recipient, added at send time; links are not wrapped)"] : []),
+      ...(row.track || audience.recipients.length === 1 ? ["Tracking: on (a 1x1 pixel and a personal link per recipient for every https link, added at send time)"] : []),
       `Checks: ${checks.length ? checks.map((check) => `${check.kind} ${check.status}${check.score === null ? "" : ` ${check.score}`}`).join(", ") : "none run"}`,
       ...(allowance ? [`Seed FAIL let through to review by ${allowance.by}: ${allowance.reason}`] : []),
       `Fingerprint: ${row.fingerprint?.slice(0, 12)}`].join("\n");
@@ -277,7 +277,8 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     // Tracking is added only now, after the render hash matched: the pixel and the wrapped links sit outside what the operator approved (submit refuses `track` without a relay).
     let pixel: string | undefined;
     let tracked: ReturnType<typeof trackLinks> | null = null;
-    const relay = row.track ? relayFor(sender) : null;
+    // a single-recipient campaign is always tracked (operator 14/12): one click gives its reader's IP and city even when images stay off
+    const relay = row.track || row.audience?.eligible === 1 ? relayFor(sender) : null;
     if (relay) {
       const token = campaignOpenToken(deps.unsubscribeKey, row.id, contact.id);
       tracked = wrap(rendered.html, sender, relay, row.id, contact.id);

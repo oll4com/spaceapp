@@ -29,7 +29,7 @@ it.skipIf(postgresUnavailable)("deletes interior rooms without immediate unique-
     await pool.query(`INSERT INTO rooms(id,name,room_order) SELECT 'room:order-'||(7-n),'Synthetic '||n,n FROM generate_series(7,0,-1) n`);
     await pool.query(`CREATE TABLE panes (id text PRIMARY KEY, room_id text NOT NULL)`);
     await pool.query(`INSERT INTO panes VALUES ('pane:a','room:order-2')`);
-    await pool.query(`CREATE TABLE artifacts (id text PRIMARY KEY, room_id text REFERENCES rooms(id) ON DELETE SET NULL, pane_id text REFERENCES panes(id) ON DELETE SET NULL, expires_at timestamptz, pinned_at timestamptz, deleted_at timestamptz)`);
+    await pool.query(`CREATE TABLE artifacts (id text PRIMARY KEY, room_id text REFERENCES rooms(id) ON DELETE SET NULL, pane_id text REFERENCES panes(id) ON DELETE SET NULL, metadata jsonb NOT NULL DEFAULT '{}', expires_at timestamptz, pinned_at timestamptz, deleted_at timestamptz)`);
     // 4/12 (room Alex failed 3 times, "artifacts_pane_id_fkey"): as on stable, the room's artifacts SET NULL fires before its panes' cascade.
     await pool.query(`ALTER TABLE panes ADD FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE`);
     await pool.query(`INSERT INTO artifacts(id,room_id,pane_id) VALUES ('a:pane','room:order-2','pane:a')`);

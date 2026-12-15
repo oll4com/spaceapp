@@ -77,9 +77,9 @@ describe("U1: every operator message gets an answer", () => {
     await vi.waitFor(() => expect(prompts).toHaveLength(2));
     await service.idle(owner);
 
-    expect(prompts[0]).toMatch(/# Operator messages to answer \(oldest first; your final message answers each one\)\n1\. .+ GMT\+7, (?:morning|afternoon|evening|night): πρώτο\n\n---/);
+    expect(prompts[0]).toMatch(/# Operator messages to answer \(oldest first; your final message answers each one\)\n1\. .+ GMT\+7, (?:morning|afternoon|evening|night): πρώτο\nThe operator's messages that come while you work .+Space mark [0-9a-f]{8}\b.+\n\n---/);
     const second = prompts[1]!.slice(prompts[1]!.indexOf("# Operator messages to answer"));
-    expect(second).toMatch(/^# Operator messages to answer .+\n1\. .+: δεύτερο\n2\. .+: τρίτο\n\n---\n\nAnswer every operator message listed/);
+    expect(second).toMatch(/^# Operator messages to answer .+\n1\. .+: δεύτερο\n2\. .+: τρίτο\nThe operator's messages that come while you work .+\n\n---\n\nAnswer every operator message listed/);
     expect(second).not.toContain("πρώτο");
     expect(interim).toBe("SENT");
     const answers = (await repository.listMessages(owner, 20)).filter((message) => message.kind === "ANSWER");

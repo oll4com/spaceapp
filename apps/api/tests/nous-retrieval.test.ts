@@ -132,3 +132,12 @@ describe("relevance for turns that do not answer the operator (token study 1/11)
     expect(planMapParts("## Plan map\nnothing open", 6)).toEqual([{ name: "Plan map", text: "## Plan map\nnothing open", rank: 6 }]);
   });
 });
+
+describe("Names in either script (correction nous_msg:fc7a3f15, 14/12: a Greek surname missed it in a Latin mail address)", () => {
+  it("finds a Latin-script or joined name from the Greek spelling, and the reverse, and keeps whole ids", () => {
+    const docs = ["Στείλε το GTA και στο MariaKosta18@example.invalid ξεχωριστά", "Η κ. Ειρήνη Κώστα πήρε την παραγγελία", "nous_msg:fc7a3f1500264d508ea62f75 τίποτα"];
+    expect(rankByWords(docs, (doc) => doc, "για την κωστα").map(({ doc }) => doc)).toEqual([docs[0], docs[1]]);
+    expect(rankByWords(docs, (doc) => doc, "Eirini").map(({ doc }) => doc)).toEqual([docs[1]]);
+    expect(rankByWords(docs, (doc) => doc, "fc7a3f1500264d508ea62f75").map(({ doc }) => doc)).toEqual([docs[2]]);
+  });
+});

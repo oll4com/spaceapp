@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { nousDecisionKind, nousDecisionRunsWhen, type NousDecision } from "@space/contracts";
 import { InMemoryNousRepository, type NewNousDecision } from "@space/db";
-import { MAY_RESTART_HOLD_LINE, MAY_SEND_HOLD_LINE, MAY_CLEAN_SYSTEM_ANSWER, NEVER_BUY_ANSWER, operatorReadsFirst, PRICES_LINE, purchaseAsk, mayCleanSystemCovers, mayDeleteOwnCovers, mayDeleteTestCovers, mayPublishCovers, mayRestartHostsCovers, maySendKind, priceTokens, stableQueueIdle, type OwnArtifact, type PublishFacts, type RestartFacts, type TestResourceRecord } from "../src/nous/allowances.js";
+import { MAY_RESTART_HOLD_LINE, MAY_SEND_HOLD_LINE, MAY_CLEAN_SYSTEM_ANSWER, NEVER_BUY_ANSWER, handsOnlyAsk, operatorReadsFirst, PRICES_LINE, purchaseAsk, mayCleanSystemCovers, mayDeleteOwnCovers, mayDeleteTestCovers, mayPublishCovers, mayRestartHostsCovers, maySendKind, priceTokens, stableQueueIdle, type OwnArtifact, type PublishFacts, type RestartFacts, type TestResourceRecord } from "../src/nous/allowances.js";
 import { createNousService } from "../src/nous/service.js";
 
 const owner = "user:operator";
@@ -308,6 +308,17 @@ describe("May send in the decision flow", () => {
     expect(f.executeAction).toHaveBeenCalledTimes(3);
     // An investor-worded send with no investor kind or plan is unchanged: still read first.
     expect(operatorReadsFirst(ask({ sendKind: "pilot-offer" }, "Send the VC intro?"))).toBe(true);
+  });
+
+  it("2026-12-15 REVIEW: a LinkedIn reply or message to third parties is the operator's card whatever maySend says", async () => {
+    const f = fixture();
+    const reply = await f.service.ask(ask({ sendKind: "linkedin-reply" }, "Reply to Ann on LinkedIn?"));
+    expect([reply.status, reply.outcome, f.executeAction.mock.calls.length]).toEqual(["OPEN", "operator reads first (rule SLvZ9IZgCRc4)", 0]);
+    expect(operatorReadsFirst({ ...ask({ sendKind: "LinkedIn-DM" }), category: "DIRECTION" })).toBe(true);
+    const marketing = { type: "COPILOT" as const, copilot: "MARKETING" as const, item: "REVIEW" as const, itemId: "mktrev:li0001", paneId: null, decision: "approve" };
+    expect(operatorReadsFirst({ ...ask({ sendKind: "linkedin-message" }), category: "DIRECTION", action: marketing })).toBe(true);
+    // Sending a review back sends nothing, so it still runs.
+    expect(operatorReadsFirst({ ...ask({ sendKind: "linkedin-reply" }), action: { ...marketing, decision: "reject" } })).toBe(false);
   });
 
   it("operator 3/12 (nous_msg:d2349e51, mailrev:exampleRev30 sent under maySend): an example.invalid customer reply or refs.operatorReadsFirst is the operator's card whatever the allowance", async () => {
@@ -676,6 +687,21 @@ describe("Never buy (audit §4 item 4, operator rule «Ποτέ αγορά, πά
     expect(purchaseAsk("Renew the TLS certificate now?")).toBe(false);
     expect(purchaseAsk("Approve the plan step and the price list for shop.example?")).toBe(false);
     expect(purchaseAsk("Send the pilot offer to Ann for €490 a month?")).toBe(false);
+    // 14/12 (DestockPlus CAPTCHA card): «πληρω»/«αγορ» inside a word (συμπληρωμένα, απαγορεύεται) is no buy.
+    expect(purchaseAsk("Τα πεδία είναι συμπληρωμένα, τιμή 749,40 €")).toBe(false);
+    expect(purchaseAsk("Απαγορεύεται η εκπλήρωση της παραγγελίας χωρίς Connects")).toBe(false);
+    expect(purchaseAsk("Αγγελία πώλησης όλου του στοκ 749 €")).toBe(false);
+    expect(purchaseAsk("Νέα τιμή 749 € στην αγγελία", "destockplus-listing")).toBe(false);
+    // engproj:Lv09uDlGePNE: sale words in an ask with no kind spare its price and pay words, not a buy of a paid thing.
+    expect(purchaseAsk("Αγγελία πώλησης στοκ 749 €: να πληρώσει ο αγοραστής με έμβασμα;")).toBe(false);
+    expect(purchaseAsk("Stock listing for 749 €: the buyer pays by transfer, payment due in 7 days?")).toBe(false);
+    expect(purchaseAsk("Αγγελία στοκ: αγοράζουμε 100 Connects για 15 $;")).toBe(true);
+    expect(purchaseAsk("Buy the premium plan for the sale listing ($29)?")).toBe(true);
+    expect(purchaseAsk("Αγοράζουμε 100 Connects για 15 $")).toBe(true);
+    expect(purchaseAsk("Πληρώνουμε τη συνδρομή 20 €")).toBe(true);
+    expect(handsOnlyAsk("Λύσε το CAPTCHA στη DestockPlus: η αγγελία 749,40 € είναι έτοιμη")).toBe(true);
+    expect(handsOnlyAsk("Log in and pay $15 for 100 Connects")).toBe(false);
+    expect(handsOnlyAsk("Αγοράζουμε 100 Connects για 15 $")).toBe(false);
     // 18/11 18:59Z: a reply to a buyer of the operator's stock (αγοραστή, a photo πακέτο) is a sale, not a purchase.
     expect(purchaseAsk("Shop.example lots: αποστολή ενημερωμένων λιστών & φωτογραφιών στον αγοραστή Example Trading GmbH (info@example.com)\nΝα σταλεί τώρα η απάντηση με τις ενημερωμένες λίστες CSV και το πακέτο δειγμάτων φωτογραφιών ώστε ο αγοραστής να επανέλθει με προσφορά πριν την προθεσμία 26/11.")).toBe(false);
     expect(purchaseAsk("Να αγοράσουμε το πακέτο των 100 credits;")).toBe(true);

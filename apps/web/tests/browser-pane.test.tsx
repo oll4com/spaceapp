@@ -311,6 +311,12 @@ describe("BrowserPane", () => {
     render(<BrowserPane pane={browserPane()} agentNumber={4} mobile />);
     await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalledWith("pane:browser-proof", expect.objectContaining({ viewport: "mobile" })));
   });
+  it.each([[400, "mobile" as const], [900, "desktop" as const]])("starts a new session in a %ipx pane in the %s view", async (width, expected) => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width, height: 600, right: width, bottom: 600, x: 0, y: 0, toJSON: () => undefined } as DOMRect);
+    apiMock.startBrowserSession.mockResolvedValue(sessionResponse({ viewport: expected }));
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalledWith("pane:browser-proof", expect.objectContaining({ viewport: expected })));
+  });
   // F6 (13/11): a browser closed by its last tab, Stop or the reaper stays closed when the pane loads again; ERROR starts again.
   it.each([false, true])("keeps a closed browser closed when the pane loads (mobile: %s)", async (mobile) => {
     apiMock.browserSession.mockResolvedValue(sessionResponse({ status: "CLOSED", isActive: false, pages: [], activePageId: null }));

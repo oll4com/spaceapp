@@ -1046,6 +1046,11 @@ describe("scheduled tasks", () => {
     expect(prompt).toContain(`Space task ${long.id}`);
     // The rest is never lost (31/10): the prompt ends with the command that prints the whole task.
     expect(prompt.endsWith(`… (the whole task: node /opt/spaceapp/scripts/space-task.mjs show ${long.id})`)).toBe(true);
+    // Operator 14/12: the language chosen in Settings goes with every typed task and is never cut.
+    const greek = scheduledTaskPrompt(long, "el");
+    expect(greek.length).toBeLessThanOrEqual(2000);
+    expect(greek).toMatch(/Work, answer and report on this task in Greek, the operator's language \(Settings → Language\);[^]*code as they are\.$/);
+    expect(scheduledTaskPrompt(first)).not.toContain("operator's language");
   });
 });
 

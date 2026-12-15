@@ -60,10 +60,11 @@ export async function createCliRenderProofFixture(store:SpaceStore,pane:Pane,tra
     }
   });
 }
-export async function startCliRenderProofFixture(store:SpaceStore,roomId:string,socketPath:string,host?:CliHostGateway,mode?:"COMPOSER") {
+export async function startCliRenderProofFixture(store:SpaceStore,roomId:string,socketPath:string,host?:CliHostGateway,mode?:"COMPOSER" | "FULLSCREEN_SWITCH") {
   const room=await store.getRoom(roomId),panes=await store.listPanes(roomId);
   if(room.kind!=="AGENT_PROOF"||room.description!==cliRenderProofDescription||![1,3].includes(panes.length))throw new SpaceConflictError("CLI render fixture scope changed.");
   if(mode==="COMPOSER"&&(panes.length!==1||panes[0]!.terminalRuntimeId!=="cli:codex"))throw new SpaceConflictError("Composer proof requires one fixed Codex fixture.");
+  if (mode === "FULLSCREEN_SWITCH" && (panes.length !== 3 || panes.some((p,i) => p.mode !== "TERMINAL" || p.isClosed || p.isMinimized || p.terminalRuntimeId !== cliRenderProofRuntimeIds[i]))) throw new SpaceConflictError("Fullscreen switch requires the fixed three-terminal fixture.");
   const sessions=await Promise.all(panes.map(pane=>store.getActivePaneCliSession(pane.id)));
   if(sessions.some((session,index)=>!session||session.status!=="RUNNING"||session.cwd!=="/tmp"||!isCliRenderProofRuntimeId(session.runtimeId)||session.runtimeId!==panes[index]!.terminalRuntimeId))throw new SpaceConflictError("CLI render fixture session unavailable.");
   return withHost(socketPath,host,async client=>{
@@ -71,7 +72,9 @@ export async function startCliRenderProofFixture(store:SpaceStore,roomId:string,
     for(const session of sessions) {
       if(!session||!await client.inspect(identity(session)))throw new SpaceConflictError("Fixture expired; it cannot be respawned by this control.");
       const attached=await client.attach({identity:identity(session),afterSequence:Number.MAX_SAFE_INTEGER});
-      try{await client.input(identity(session),attached.attachmentId,mode==="COMPOSER"?"SPACE_LOCAL_COMPOSER_START\n":"SPACE_RENDER_START\n","hidden",`cli-render:${mode==="COMPOSER"?"composer:":""}${session.sessionId}`);started.push({sessionId:session.sessionId,runtimeId:session.runtimeId});}
+      const stimulus = mode === "FULLSCREEN_SWITCH" ? `SPACE_SWITCH_${cliRenderProofRuntimeIds.indexOf(session.runtimeId as CliRenderProofRuntimeId)}\n`
+        : mode === "COMPOSER" ? "SPACE_LOCAL_COMPOSER_START\n" : "SPACE_RENDER_START\n";
+      try{await client.input(identity(session),attached.attachmentId,stimulus,"hidden",`cli-render:${mode ? mode.toLowerCase()+":" : ""}${session.sessionId}`);started.push({sessionId:session.sessionId,runtimeId:session.runtimeId});}
       finally{await client.detach(identity(session),attached.attachmentId);}
     }
     return {started:true,sessions:started};

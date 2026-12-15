@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   NOTIFICATION_SOURCE_LABELS, eventSchema, needsYouBack, needsYouBackOwed, needsYouHistory, needsYouBackState, notificationChannelEnabled, notificationRaiseInputSchema, resolveNotificationSettings,
-  type Event, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NeedsYouTranslation, type NotificationStreamPayload, type PushDevice, type PushDeviceRegistration, type PushLevel, type SpaceNotification, type UiLanguage, type UserSettings, heldForNous, isHandRequest, heldUnderAllowance, isNousApproval, isNousFirstCard, needsOperatorHands, needsOperatorHandsText, NEEDS_YOU_TOPIC_KINDS, sameNeedsYouTopic, needsYou, needsYouAsk, needsYouCardTexts, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYouTranslation, needsYouMail, agentLanguageOf, agentFilesNamedIn, cutAtBoundary, type AgentFileRef } from "@space/contracts";
+  type Event, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NeedsYouTranslation, type NotificationStreamPayload, type PushDevice, type PushDeviceRegistration, type PushLevel, type SpaceNotification, type UiLanguage, type UserSettings, heldForNous, isHandRequest, heldUnderAllowance, isNousApproval, isNousFirstCard, needsOperatorHands, needsOperatorHandsText, NEEDS_YOU_TOPIC_KINDS, sameNeedsYouTopic, needsYou, needsYouAsk, needsYouCardTexts, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYouTranslation, needsYouMail, agentLanguageOf, agentFilesNamedIn, cutAtBoundary, type AgentFileRef, type NeedsYouApprovalRate } from "@space/contracts";
 import type { SpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
@@ -50,6 +50,8 @@ export interface NotificationServiceDeps {
     needsHands?(card: { title: string; body: string | null; payload: Record<string, unknown> }): boolean;
     /** Goal 7365014c-d: answers a new needs-you card of a kind the operator always answers the same way; its ACKED record, or null. */
     autoAnswer?(notification: SpaceNotification): Promise<SpaceNotification | null>;
+    /** Operator 14/12: the operator's acceptance rate of a review card's kind (pane-board-routes `approvalRate`), or null for any other card. */
+    approvalRate?(card: NotificationRaiseInput): Promise<NeedsYouApprovalRate | null>;
     /** R16-9: the option a needs-you card without a recommended one takes from the operator's base rate of its kind, or null. */
     recommend?(card: { ownerUserId: string; source: NotificationSource; kind: string; options: string[] }): Promise<{ option: string; answers: number } | null>;
     /** 23/11 REVIEW: the option of another producer's card that follows the operator's principle rule its recommended pick goes against, or null. */
@@ -351,6 +353,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (fix) parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\nRecommended "${fix.option}" by your rule [${fix.rule.id}] "${fix.rule.title.slice(0, 80)}".`),
           payload: { ...parsed.payload, ask: { ...picked, recommended: fix.option } } };
       }
+      // Operator 14/12: a review card shows the operator's acceptance rate of its kind; at the Settings threshold autoAnswer approves it.
+      const rate = needsYou(parsed) ? await deps.nous?.approvalRate?.(parsed).catch(() => null) : null;
+      if (rate) parsed = { ...parsed, payload: { ...parsed.payload, approvalRate: rate } };
       // Read before the raise: a refresh of the answered record would replace its answer. Before the refresh too, which then drops its hold.
       // Operator 2/12 (nous_msg:48a2da9a): only an agent's pane waits on its next step; a copilot's next question after an answer on its pane is still Nous's first.
       // Operator 5/12 (nous_msg:d8ba6f30, card 72025: PR text asked 7 min after a 2FA answer reached him as a focus): only a next ask that needs his hands skips Nous.

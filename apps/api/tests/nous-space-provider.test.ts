@@ -319,6 +319,27 @@ describe("Space provider router", () => {
     expect(router.cooling("CLAUDE")).toBeNull();
   });
 
+  it("rests a route whose model answered HTTP 404 3 times in a row for 30 min, doubling, and clears the run once it answers; a 503 keeps its minute (Argon 404, 13-14/12)", async () => {
+    let time = Date.parse("2026-12-14T00:00:00Z");
+    const router = createSpaceRouter({ now: () => time, routes: async () => ROUTES.slice(0, 2) });
+    let dead: boolean | "outage" = true;
+    const call = async (attempt: { route: string; id: string }) => attempt.route === "CLAUDE" && dead
+      ? { text: dead === true ? "Gemini returned HTTP 404: this model is unavailable right now." : "Gemini returned HTTP 503.", isError: true } : ok(attempt);
+    const rest = () => Date.parse(router.cooling("CLAUDE")!.until) - time;
+    for (const expected of [60_000, 60_000, 30 * 60_000, 60 * 60_000]) {
+      await router.run({ model: "auto", effort: "high" }, call);
+      expect(rest()).toBe(expected);
+      time += expected;
+    }
+    dead = false;
+    expect((await router.run({ model: "auto", effort: "high" }, call)).attempt.route).toBe("CLAUDE");
+    dead = true;
+    await router.run({ model: "auto", effort: "high" }, call);
+    expect(rest()).toBe(60_000);
+    dead = "outage";
+    for (let i = 0; i < 4; i++) { time += 60_000; await router.run({ model: "auto", effort: "high" }, call); expect(rest()).toBe(60_000); }
+  });
+
   it("asks a route that said 'try again in 9s' once more after the wait when every other route is spent; a longer wait or a turn that acted is not (stable 10/12)", async () => {
     let time = Date.parse("2026-12-10T05:21:00Z");
     const waits: number[] = [];

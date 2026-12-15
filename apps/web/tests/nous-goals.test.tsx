@@ -84,10 +84,10 @@ describe("Nous goals in the dock", () => {
   beforeEach(() => installSpaceRuntime(liveRuntime));
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  it("shows the active count on the Goals tab only, and opens the Goals view with every goal's state", async () => {
+  it("shows no count on the Goals tab (operator 15/12), and opens the Goals view with every goal's state", async () => {
     const calls = serve();
     render(<NousDock canRun />);
-    const button = await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: /^Goals\s*2$/ });
+    const button = await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: "Goals" });
     const tools = screen.getByRole("button", { name: "Attach files" }).closest(".nous-composer-tools") as HTMLElement;
     expect(within(tools).queryByRole("button", { name: /Goals/ })).toBeNull();
     fireEvent.click(button);
@@ -139,7 +139,7 @@ describe("Nous goals in the dock", () => {
   it("keeps the Goals view, the open cards and their work histories after a remount, and forgets goals that are gone", async () => {
     serve();
     render(<NousDock canRun />);
-    fireEvent.click(await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: /^Goals\s*2$/ }));
+    fireEvent.click(await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: "Goals" }));
     const first = expand(await screen.findByRole("article", { name: "Sell 100 SpaceApp licences by December" }));
     fireEvent.click(within(first).getByText("Work history"));
     await waitFor(() => expect((within(first).getByText("Work history · 4").closest("details") as HTMLDetailsElement).open).toBe(true));
@@ -166,7 +166,7 @@ describe("Nous goals in the dock", () => {
     window.addEventListener(NOUS_FOCUS_EVENT, onFocus);
     try {
       render(<NousDock canRun />);
-      fireEvent.click(await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: /^Goals\s*2$/ }));
+      fireEvent.click(await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: "Goals" }));
       const card = expand(await screen.findByRole("article", { name: "Sell 100 SpaceApp licences by December" }));
       // Nothing is read until the history is opened.
       expect(calls.some((call) => call.url.startsWith("/api/nous/goals/") && call.url.includes("/history"))).toBe(false);
@@ -206,7 +206,7 @@ describe("Nous goals in the dock", () => {
   it("shows only a goal's first line in its collapsed row", async () => {
     serve({ view: { ...view(), goals: [goal("nous_goal:multi0000001", "Ship the installer\nThen write the release notes")] } });
     render(<NousDock canRun />);
-    fireEvent.click(await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: /^Goals\s*2$/ }));
+    fireEvent.click(await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: "Goals" }));
     const card = await screen.findByRole("article", { name: "Ship the installer\nThen write the release notes" });
     expect(within(card).getByText("Ship the installer")).toBeTruthy();
     expect(within(card).queryByText(/Then write the release notes/)).toBeNull();
@@ -217,7 +217,7 @@ describe("Nous goals in the dock", () => {
   it("adds, edits, reorders, pauses, drops and deletes goals from the view, each through its own request", async () => {
     const calls = serve();
     render(<NousDock canRun />);
-    fireEvent.click(await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: /^Goals\s*2$/ }));
+    fireEvent.click(await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: "Goals" }));
     const box = await screen.findByRole("textbox", { name: "New goal" });
     fireEvent.change(box, { target: { value: "Reach 1,000 GitHub stars" } });
     fireEvent.click(screen.getByRole("button", { name: "Add goal" }));

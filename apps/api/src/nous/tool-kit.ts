@@ -25,8 +25,9 @@ import { paneLabel } from "./digest.js";
 import { isBrowserPane, isCliPane } from "../pane-guards.js";
 import { createPaneWaits } from "./pane-waits.js";
 import { TICKET_IN_WORDS } from "./followups.js";
-import { workingGuard } from "./busy-pane-guard.js";
-import { claimLock, quotedOperatorKeys } from "./work-claims.js";
+import { ownWorkPanes, workingGuard } from "./busy-pane-guard.js";
+import { claimLock, quotedOperatorKeys, requestDoneElsewhere } from "./work-claims.js";
+import { openRequestsOf } from "./request-done.js";
 import { CLOSEOUT_NEXT, noRoomCloses, NOUS_SAVE_YOURSELF, workOpen } from "./save-request.js";
 import { answersSameQuestion, cardStems, foldText, sameCardSubject, holdsFact, holdsFactInLine, NOUS_PLAN_NOTICE_PREFIX, OPERATOR_DEVICE_TEST, cannotWorkRules, principleConflicts, ruleRecommendation } from "./pane-notices.js";
 import { closeoutKeepsOpen } from "./pane-later-holds.js";
@@ -56,6 +57,8 @@ export function createToolKit(deps: NousToolDeps) {
   const sent = new Map<string, Array<{ text: string; at: number }>>();
   /** `${owner}\n${name}` → the pane Nous last reached by that name in the room it named (findPaneToRead's tie-break). */
   const namedBefore = new Map<string, string>();
+  /** Pane id → the other pane id its name reached before (a name freed by a close and given to this pane). */
+  const reusedName = new Map<string, string>();
   const rememberSent = (paneId: string, text: string) =>
     sent.set(paneId, [...(sent.get(paneId) ?? []).filter((entry) => Date.now() - entry.at < 86_400_000), { text, at: Date.now() }]);
   const hold = (display: string, result: string): NousToolOutcome => ({ ...fail(display, result), refused: true });
@@ -95,10 +98,21 @@ export function createToolKit(deps: NousToolDeps) {
       + `${paneAsk!.payload.heldForNous ? "was held for you" : "waited for a reply to the operator's question back"}; it shows in Needs you now with your note first. Their answer goes to that pane and reaches you; nothing else was raised.` };
     if (paneAsk) return hold("The pane's own card is open", `Card ${paneAsk.id} ("${clipText(paneAsk.title, 80)}") from the pane's agent already asks the operator; their answer `
       + "goes to that pane. Tell the pane what to add, or wait for the answer (it reaches you); nothing was raised.");
-    let others: Array<{ id: string; title: string; items: Array<{ text: string; keys: string[] }> }> | null = null;
+    let others: Array<{ id: string; title: string; closed?: string; items: Array<{ text: string; keys: string[] }> }> | null = null;
+    const answeredHold = (twin: NonNullable<Awaited<ReturnType<typeof sameSubjectCard>>>) => hold("A card asked this in the last 2 hours", `Card ${twin.card.id} ("${clipText(twin.card.title, 80)}", ${twin.card.closed}) asked `
+      + `"${clipText(twin.text, 120)}"${twin.same ? ` (the same ${twin.same})` : ""}. Act on its answer or outcome; nothing was raised. `
+      + `Only if this is another subject or that answer no longer holds, raise the item again with ruleDiffers naming that card (${twin.card.id}) and saying how.`);
     for (const item of items) {
-      if (item.code || item.ruleDiffers) continue;
+      if (item.code) continue;
       const asked = item.question ?? item.text;
+      if (item.ruleDiffers) {
+        // 14/12 11:42Z (Finn): a ruleDiffers written for a memory hold also passed this one, and a card re-asked what the operator had answered 4 min before.
+        const id8 = (id: string) => id.slice(id.indexOf(":") + 1, id.indexOf(":") + 9);
+        others ??= await otherCards(owner, paneId, plan);
+        const twin = await sameSubjectCard(`${item.text} ${asked}`, subjectKeys(item), others.filter((card) => card.closed && !item.ruleDiffers!.includes(id8(card.id))));
+        if (twin) return answeredHold(twin);
+        continue;
+      }
       // Plan clipboard:USQ6ktIIN_1D last step (goal 7365014c): a draft's send that an ON maySend covers is Nous's decision, never a hands card.
       const words = [item.text, item.question ?? "", ...(item.steps ?? [])].join(" ");
       if (DRAFT_DISPATCH.test(words) && (DRAFT_WORD.test(words) || item.target?.startsWith("thread:")) && !DRAFT_HANDS.test(words) && !PREVIEW_ONLY.test(words)
@@ -139,9 +153,7 @@ export function createToolKit(deps: NousToolDeps) {
       // R66 (4/11: five subjects reached the operator on two cards from two panes): an open card on another pane already asking it is updated, not repeated.
       others ??= await otherCards(owner, paneId, plan);
       const twin = await sameSubjectCard(said, subjectKeys(item), others);
-      if (twin?.card.closed) return hold("A card asked this in the last 2 hours", `Card ${twin.card.id} ("${clipText(twin.card.title, 80)}", ${twin.card.closed}) asked `
-        + `"${clipText(twin.text, 120)}"${twin.same ? ` (the same ${twin.same})` : ""}. Act on its answer or outcome; nothing was raised. `
-        + "Only if this is another subject or that answer no longer holds, raise the item again with ruleDiffers saying how.");
+      if (twin?.card.closed) return answeredHold(twin);
       if (twin) return hold(...copilotCardHold(twin) ?? ["An open card already asks this", `Card ${twin.card.id} ("${clipText(twin.card.title, 80)}") already asks "${clipText(twin.text, 120)}"`
         + `${twin.same ? ` (the same ${twin.same})` : ""}. Update that card `
         + "(space_notify_operator on its pane with its whole list) or resolve it when it is done; nothing was raised. Only if this is another subject, raise the item again with ruleDiffers saying how."]);
@@ -196,8 +208,10 @@ export function createToolKit(deps: NousToolDeps) {
         .map((item) => ({ text: [item.text, item.question].filter((part) => typeof part === "string" && part).join(" "), keys: subjectKeys(item) })).filter((item) => item.text);
       return { id: card.id, title: card.title, source: card.source, ...(index < all.length - closed.length ? {} : { closed: `${card.status.toLowerCase()} at ${(card.resolvedAt ?? card.ackedAt ?? card.updatedAt).slice(11, 16)} UTC` }),
         // Space's own plan card has no items: its question is what was asked.
-        items: items.length ? items : [{ text: card.source === "AGENT" && card.body ? `${card.title} ${card.body}`
-          : typeof (card.payload.ask as { question?: unknown } | undefined)?.question === "string" ? (card.payload.ask as { question: string }).question : card.title, keys: [] }] };
+        items: (items.length ? items : [{ text: card.source === "AGENT" && card.body ? `${card.title} ${card.body}`
+          : typeof (card.payload.ask as { question?: unknown } | undefined)?.question === "string" ? (card.payload.ask as { question: string }).question : card.title, keys: [] as string[] }])
+          // An item whose ref is this very card asks what it asked (14/12 Finn: ref notification:01610605, answered 4 min before).
+          .map((item) => ({ ...item, keys: [...item.keys, `ref ${card.id}`] })) };
     });
   }
   /** R66: bge-m3 vectors of card texts, kept by text (an open card's items are read again on every new card). */
@@ -553,6 +567,11 @@ export function createToolKit(deps: NousToolDeps) {
     // 7/12: the operator's card answer always reaches the pane that raised the card; another pane's work never holds it.
     const duplicate = alsoTo || ctx.answering ? null : await duplicateSend(ctx.owner, targets);
     if (duplicate) return { ...none, held: duplicate };
+    const done = alsoTo || ctx.answering || !deps.listNotes || !deps.paneDoneReport ? null
+      : await requestDoneElsewhere(targets, openRequestsOf(await deps.listNotes(ctx.owner).catch(() => [])), (paneId, since) => deps.paneDoneReport!(ctx.owner, paneId, since));
+    if (done) return { ...none, held: { display: "Its own pane already reported it done", result: `Not sent: ${clipText(done.replace(/\s+/g, " "), 400)}. `
+      + "That report is the newest word on this request; an older pane's words, or the request's first text, do not undo it. Read it (space_pane_reports) and record "
+      + "what the request waits on now (space_nous_outcome PENDING, space_nous_followup) or its Done; if a step it does not cover really remains, call again with alsoTo: true naming that step." } };
     const added = noteWorkSends(ctx.owner, targets);
     return { held: null, release: () => workSends.set(ctx.owner, (workSends.get(ctx.owner) ?? []).filter((entry) => !added.includes(entry))) };
   });
@@ -668,7 +687,10 @@ export function createToolKit(deps: NousToolDeps) {
     const rooms = await deps.rooms(owner);
     const key = norm(ref);
     // 12/11 (1 failed call): a room id written without its "room:" prefix is that room.
-    const room = rooms.find((entry) => entry.id === ref || entry.id === `room:${ref}`) ?? rooms.find((entry) => norm(entry.name) === key) ?? null;
+    // Daily Nous errors 13/12 (×4 "Mail Operations (copilots only)"): the world's room heading adds a note in parentheses; the name before it is the room.
+    const bare = norm(ref.replace(/\s*\([^()]*\)\s*$/, ""));
+    const room = rooms.find((entry) => entry.id === ref || entry.id === `room:${ref}`) ?? rooms.find((entry) => norm(entry.name) === key)
+      ?? rooms.find((entry) => norm(entry.name) === bare) ?? null;
     if (room) return { room, problem: null };
     // R84 (8/11: 25 calls in 7 days named rooms the operator had deleted, read from older plans and reports): each room now with its open panes.
     const now = await Promise.all(rooms.map(async (entry) => `${entry.name} (${entry.id}; open panes: ${(await openPanes(entry.id).catch(() => [] as Pane[])).map(paneLabel).join(", ") || "none"})`));
@@ -795,7 +817,9 @@ export function createToolKit(deps: NousToolDeps) {
   async function findPane(room: Room, ref: string): Promise<{ pane: Pane | null; problem: string | null; elsewhere?: Array<{ room: Room; pane: Pane }> }> {
     const panes = await openPanes(room.id);
     const pane = matchPane(panes, ref);
-    if (pane && paneIdIn(ref) === null) namedBefore.set(`${room.ownerUserId}\n${norm(ref)}`, pane.id);
+    const key = `${room.ownerUserId}\n${norm(ref)}`, was = namedBefore.get(key);
+    // 14/12 08:18Z: the name Nous reached another pane by before now names this one (lessons-close-by-name-wrong-pane).
+    if (pane && paneIdIn(ref) === null) { if (was && was !== pane.id) reusedName.set(pane.id, was); namedBefore.set(key, pane.id); }
     if (pane) return { pane, problem: null };
     // Stable 2026-10-21: Nous and its helpers looked for Cody in Clara again and again while Cody was in Cleo; say where it is open.
     const elsewhere: Array<{ room: Room; pane: Pane }> = [];
@@ -846,6 +870,14 @@ export function createToolKit(deps: NousToolDeps) {
     const pick = pickElsewhere(room, ref, found.elsewhere ?? []);
     return pick ? { room: pick.room, pane: pick.pane, problem: null, note: `(No pane "${ref}" in ${room.name}: read ${paneLabel(pick.pane)} in ${pick.room.name}${pick.tail}; name that room next time.) ` }
       : { room, pane: null, problem: found.problem, note: "" };
+  }
+
+  /** Review 14/12: the open-requests list names a deleted pane with its newest report (pane:WCiwYv3crDLp), so a pane no room holds keeps its own reports readable by id. */
+  async function goneReports(owner: string, ref: string, problem: string | null, limit: number): Promise<string | null> {
+    const id = paneIdIn(ref);
+    if (!id || !deps.paneReports || !problem?.startsWith(`No room of yours holds a pane ${id}`)) return null;
+    const text = await deps.paneReports(owner, { id, paneName: null, title: id }, limit).catch(() => "");
+    return text.startsWith(`${id}'s reports`) ? `(${id} is deleted: no room holds it, so it cannot be reopened or sent to. Its reports as they were:) ${text}` : null;
   }
 
   /** One resolver for every {room, pane|panes} tool: when the named room lacks the panes and exactly one other owner room has them all, the call goes there and says so; with several, findPane lists them. */
@@ -998,7 +1030,9 @@ export function createToolKit(deps: NousToolDeps) {
     const held = theirs.filter(({ pane }) => !names(room.name) && !names(paneLabel(pane)) && !typeNamed(pane));
     return held.length ? hold("The operator's pane stays open", `${held.map(({ pane, why }) => `${paneLabel(pane)} (${why})`).join("; ")}: the operator works there. Only the operator closes it, or asks you to `
       + "in their own message: this turn's, or an earlier one that names the pane or its room as written, passed as operatorMessageId with force (a pane they never prompted: also its type, \"close all codex panes\"); "
-      + "do not close it, list it as finished or ask it to save. Nothing was closed.") : null;
+      + "do not close it, list it as finished or ask it to save. Nothing was closed. "
+      // 14/12 Telegram (Cody/Finn): "να μείνει το ένα από τα 2" names an owner, not a close; refused here, it still left two owners.
+      + "An order to keep one of two panes on a task assigns the work, it closes nothing: send the task only to the pane that keeps it and tell the other to stop it; the operator closes the other pane themselves.") : null;
   }
   const closesAfterTask = new Map<string, string>();
   async function closeAfterTask(owner: string, panes: Pane[], due: TaskItem[]): Promise<NousToolOutcome | null> {
@@ -1047,10 +1081,10 @@ export function createToolKit(deps: NousToolDeps) {
 
   const paneSince = async (pane: Pane) => await deps.paneSince?.(pane.roomId, pane.id).catch(() => null) ?? null;
   /** An idle gap in the operator's thread is no permission for unrelated work (nous_msg:3a665da35aa3487ebba95a9d). */
-  async function operatorWorkGuard(panes: Pane[], ctx: NousToolContext): Promise<{ held: Pane[]; text: string } | null> {
+  async function operatorWorkGuard(panes: Pane[], ctx: NousToolContext, text = ""): Promise<{ held: Pane[]; text: string } | null> {
     if (ctx.answering || (ctx.turn?.reason === "OPERATOR" && ctx.turn.operatorMessage?.person)) return null;
-    const theirs = panes.map((pane) => ({ pane, why: operatorPromptReason(pane.id) }))
-      .filter(({ why }) => why);
+    const marked = panes.filter((pane) => operatorPromptReason(pane.id)), own = marked.length && text ? await ownWorkPanes(deps, marked, text, ctx) : new Set<string>();
+    const theirs = marked.filter((pane) => !own.has(pane.id)).map((pane) => ({ pane, why: operatorPromptReason(pane.id) }));
     return theirs.length ? { held: theirs.map(({ pane }) => pane), text: `Not sent to ${theirs.map(({ pane, why }) => `${paneLabel(pane)} (${why})`).join("; ")}: the operator works there, `
       + "so it takes no unrelated work from you even while idle; only a turn of their own message or an answer to its question sends there. "
       + "Send this work to another idle pane of the same room, or open a new pane for it with space_open_panes." } : null;
@@ -1350,11 +1384,11 @@ export function createToolKit(deps: NousToolDeps) {
     mailCodeHold, checkoutHold, paneSends, workTargets, duplicateSend, noteWorkSends, claimWork, queueKey, queueInFlight, noteQueueSend,
     forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailAccountFor, mailLimited, mailFailed, capNote,
     findRoom, matchPane, openPanes, closedPane, fullDecisionId, closedNamed, paneTextTarget, noBrowserWhy, reopensWithTask,
-    routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, paneRoom,
+    routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, goneReports, paneRoom,
     operatorAskStays, needsYouGuard, dueTasks, taskGuard, operatorOrderedClose, operatorOrderedCloseBy, operatorPanesGuard,
     closeAfterTask, quotaGuard, maxRefusals, noRoomGuard, livePools, paneSince, operatorWorkGuard, openWorkGuard, saveToMemoryGuard,
     closeReadyGuard, saveBeforeClose, actionPaneRefs, findLink, boundClosed, roomCtx, fromRoom, cliUp, readStarting, readAfterReopen,
     reopenPanes, CLI_STARTING, NOT_READY, notReadyPanes, withSessionPanes, sendFailureText, briefGuard, askHint, planMapText, planList,
-    readPane
+    readPane, reusedName
   };
 }

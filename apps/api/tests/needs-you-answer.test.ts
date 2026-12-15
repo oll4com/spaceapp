@@ -2,7 +2,7 @@
 // its ask routes the answer (a pane's next prompt, a copilot's question or decision, Mail Copilot's Send to AI, Nous, or a plain acknowledgement).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { eventSchema, makeNeedsYouAsk, needsYouAnswerKind, type ClipboardItem, type NeedsYouAsk, type NousMessage, type Pane, type Room } from "@space/contracts";
+import { eventSchema, makeNeedsYouAsk, needsYouAnswerKind, type SpaceNotification, type ClipboardItem, type NeedsYouAsk, type NousMessage, type Pane, type Room } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, SpaceConflictError, SpaceEventBus, SpaceNotFoundError } from "@space/runtime";
 import { ZodError } from "zod";
@@ -20,14 +20,16 @@ describe("answering a needs-you record from its card", () => {
   const apps: FastifyInstance[] = [];
   afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
 
-  async function fixture(person = true, phone = false, recommend?: () => Promise<{ option: string; answers: number } | null>) {
+  async function fixture(person = true, phone = false, recommend?: () => Promise<{ option: string; answers: number } | null>, learn = false) {
+    const rows: Array<{ source: string; kind: string; answer: string }> = [];
     const late: { answers?: ReturnType<typeof registerNousPaneBoardRoutes> } = {};
     const always: Array<{ key: string; label: string }> = [];
     const clock = { quiet: false, neverBuy: false };
     const warn = vi.fn<(meta: Record<string, unknown>, message: string) => void>();
     const notifications = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never, log: { warn },
       recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }),
-      nous: { held: async () => false, raised: () => {}, ...(recommend ? { recommend } : {}), autoAnswer: async (record) => (await late.answers!.autoAnswer(record))?.notification ?? null } });
+      nous: { held: async () => false, raised: () => {}, ...(recommend ? { recommend } : {}), autoAnswer: async (record) => (await late.answers!.autoAnswer(record))?.notification ?? null,
+        ...(learn ? { approvalRate: (card: SpaceNotification) => late.answers!.approvalRate(card) } : {}) } });
     const deps = {
       answerPrompt: vi.fn<PaneBoardRouteDeps["answerPrompt"]>(),
       answerCopilot: vi.fn<PaneBoardRouteDeps["answerCopilot"]>(async () => "Answered; the copilot continues with it."),
@@ -37,7 +39,9 @@ describe("answering a needs-you record from its card", () => {
       decideCopilot: vi.fn<PaneBoardRouteDeps["decideCopilot"]>(async () => "The mail copilot's review was approved."),
       requestMailFix: vi.fn<NonNullable<PaneBoardRouteDeps["requestMailFix"]>>(async () => {}),
       briefCopilot: vi.fn<NonNullable<PaneBoardRouteDeps["briefCopilot"]>>(async () => "The Freelance Copilot has the brief."),
-      ledger: vi.fn<NonNullable<PaneBoardRouteDeps["ledger"]>>(async () => {}),
+      ledger: vi.fn<NonNullable<PaneBoardRouteDeps["ledger"]>>(async (_owner, row) => { rows.push(row); }),
+      ...(learn ? { ledgerAnswers: async (_owner: string, source: string, kinds: string[]) => rows.filter((row) => row.source === source && kinds.includes(row.kind)).map((row) => row.answer),
+        learnedApprovePercent: async () => 60 } : {}),
       inbox: vi.fn<NonNullable<PaneBoardRouteDeps["inbox"]>>(async () => {}),
       unblockPlan: vi.fn<NonNullable<PaneBoardRouteDeps["unblockPlan"]>>(async () => true),
       planWait: vi.fn<NonNullable<PaneBoardRouteDeps["planWait"]>>(async () => null)
@@ -58,6 +62,31 @@ describe("answering a needs-you record from its card", () => {
     const answer = (id: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) => app.inject({ method: "POST", url: `/api/notifications/${id}/answer`, payload, headers });
     return { notifications, deps, raise, answer, always, clock, warn };
   }
+
+  it("operator 14/12: each answer moves a review kind's acceptance rate on its waiting cards, and at the threshold Space approves them", async () => {
+    const f = await fixture(true, false, undefined, true);
+    const review = (n: number) => f.raise({ question: `Send reply ${n}?`, options: ["Approve", "Decline"], recommended: "Approve",
+      answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: `mailrev:abc00010${n}` } }, "REVIEW_REQUESTED", "MAIL_COPILOT");
+    const rate = async (id: string) => (await f.notifications.get(owner, id))?.payload.approvalRate;
+    const ids = await Promise.all([1, 2, 3, 4, 5, 6].map(review));
+    expect(await rate(ids[5]!)).toEqual({ approved: 0, answers: 0, percent: 0, threshold: 60 });
+    // approved / (answers + 1): a Decline and an Approve are 33 %, one more Approve 50 %.
+    for (const [index, option] of [[0, "Decline"], [1, "Approve"]] as const) expect((await f.answer(ids[index]!, { option })).statusCode).toBe(200);
+    await vi.waitFor(async () => expect(await rate(ids[5]!)).toMatchObject({ approved: 1, answers: 2, percent: 33 }));
+    expect((await f.answer(ids[2]!, { option: "Approve" })).statusCode).toBe(200);
+    await vi.waitFor(async () => expect(await rate(ids[5]!)).toMatchObject({ approved: 2, answers: 3, percent: 50 }));
+    // 3 of 4: 60 % reaches the threshold, so the two still waiting are approved for the operator.
+    expect((await f.answer(ids[3]!, { option: "Approve" })).statusCode).toBe(200);
+    await vi.waitFor(async () => expect((await f.notifications.get(owner, ids[5]!))?.payload.answer).toMatchObject({ text: "Approve", by: "LEARNED" }));
+    expect((await f.notifications.get(owner, ids[4]!))?.payload.answer).toMatchObject({ by: "LEARNED" });
+    expect(f.deps.decideCopilot).toHaveBeenCalledWith(owner, expect.objectContaining({ itemId: "mailrev:abc000106", decision: "approve" }));
+    // A new card of the kind is approved at raise, before anyone is alerted; another copilot's kind is not.
+    const next = await review(7);
+    expect((await f.notifications.get(owner, next))).toMatchObject({ status: "ACKED", payload: { answer: { by: "LEARNED" }, approvalRate: { percent: 60 } } });
+    const other = await f.raise({ question: "Post it?", options: ["Approve", "Decline"], recommended: "Approve",
+      answer: { kind: "COPILOT_DECISION", copilot: "FREELANCE", item: "REVIEW", itemId: "frrev:abc000001" } }, "REVIEW_REQUESTED", "FREELANCE_COPILOT");
+    expect((await f.notifications.get(owner, other))?.status).toBe("OPEN");
+  });
 
   it("from a paired phone, answers bound for a pane or a copilot question go to Nous and type nothing (Nous Pro 1b-4b, review P1-1)", async () => {
     const f = await fixture(true, true);

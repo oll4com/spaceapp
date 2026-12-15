@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  NOUS_BEDROCK_DAILY_TOKENS, NOUS_LOW_SPEND_KINDS, quotaResetCreditsText, NOUS_PROVIDER_NAMES, nousProvider, nousCheaperModel, nousModelLabel, nousSettingsWithProvider, NOUS_TURN_KINDS, nousLowSpendSettingsSchema, nousModelsSettingsSchema, nousPaneBoardSettingsSchema, nousGoalsSettingsSchema, nousStandingOrdersSettingsSchema,
+  NOUS_BEDROCK_DAILY_TOKENS, NOUS_LEARNED_APPROVE_PERCENT, NOUS_LOW_SPEND_KINDS, quotaResetCreditsText, NOUS_PROVIDER_NAMES, nousProvider, nousCheaperModel, nousModelLabel, nousSettingsWithProvider, NOUS_TURN_KINDS, nousLowSpendSettingsSchema, nousModelsSettingsSchema, nousPaneBoardSettingsSchema, nousGoalsSettingsSchema, nousStandingOrdersSettingsSchema,
   type NousProvider, type NousProviderOption, type NousProviderModel, type NousAway, type NousAwayGrant, type NousLowSpendSettings, type NousModelChoice, type NousModelsSettings, type NousPaneBoardSettings, type NousSettings, type NousGoalsSettings, type NousStandingOrdersSettings, type NousTurnKind
 } from "@space/contracts";
 import { api } from "../../api.js";
@@ -38,6 +38,9 @@ export function NousSettingsToggles({ settings, onChange, className }: {
       <SpaceToggle className={className} label="May send to third parties" ariaLabel="Nous may send to third parties"
         help="A send to a third party goes out as soon as Nous asks, without asking you, as long as the files it sends are the ones it named."
         checked={Boolean(settings?.maySend)} disabled={!settings} onChange={(maySend) => onChange({ maySend })} />
+      {settings ? <PaneBoardNumber label="Approve reviews I accept this often (%)" min={50} max={100} value={settings.learnedApprovePercent ?? NOUS_LEARNED_APPROVE_PERCENT}
+        help="Each copilot review card shows how often you approved its kind (approved ÷ (answers + 1), last 30 days). From this rate, with Nous on, such reviews are approved for you, the waiting ones too. 100: never."
+        onSave={(learnedApprovePercent) => onChange({ learnedApprovePercent })} /> : null}
       <SpaceToggle className={className} label="May delete what Nous created" ariaLabel="Nous may delete what it created"
         help="Agent Files Nous added itself (a copy kept in its own folder first) and test VMs, containers and snapshots an agent recorded creating go when Nous asks to delete them. Your files, VMs and every other record stay yours."
         checked={Boolean(settings?.mayDeleteOwn)} disabled={!settings} onChange={(mayDeleteOwn) => onChange({ mayDeleteOwn })} />

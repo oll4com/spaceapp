@@ -1,25 +1,27 @@
 import { screenSharedMemory, sharedMemorySeed, type SharedMemoryContent, type SharedMemoryEntry, type SharedMemoryPolicy } from "@space/contracts";
 import type { NousSharedMemoryRepository, SharedMemoryPatch } from "@space/db";
-import { rankByWords } from "./retrieval.js";
+import { fitWhole, NOUS_RETRIEVED_SECTION_CHARS, rankByWords } from "./retrieval.js";
 
 /** Technical bound (tool result size): one space_shared_memory_read page; nextOffset names the next one. */
 export const SHARED_MEMORY_PAGE_CHARS = 6_000;
 const activeEntries = (entries: SharedMemoryEntry[]) => entries.filter((row) => row.status === "ACTIVE" && !row.deleted && screenSharedMemory(row).ok)
   .sort((a, b) => Number(b.seedKey === "identity") - Number(a.seedKey === "identity") || a.id.localeCompare(b.id));
 /**
- * The world's section, every active entry: identity, the shipped SEED entries, then the rest by relevance to the turn's text (rankByWords),
- * then the others. No cap of its own (No Arbitrary Limits): the prompt's fitter leaves the whole section out and names space_shared_memory_read
- * when the turn is over its budget. 4/11 Bruno/Kate: a 6,000-character cap in id order hid 17 of 33 active entries, five SEED rules among them.
- * Each entry is a "### " block so relevantParts keeps a background turn's relevant ones (7/12: the whole 55.7k section was left out of 373/381 cut turns, read 0 times).
+ * The world's section: identity, then every active entry (SEED ones too) by relevance to the turn's text (rankByWords), then the SEED entries,
+ * then the others, whole within NOUS_RETRIEVED_SECTION_CHARS (model context, as the notes); the rest are named with space_shared_memory_read.
+ * 14/12 (operator yes): 381 entries (~129k) at rank 3 left the whole section out of every cut turn; 4/11 Bruno/Kate: never an id-order cap.
+ * Each entry is a "### " block so relevantParts keeps a background turn's relevant ones.
  */
 export function renderSharedMemory(entries: SharedMemoryEntry[], query = ""): string {
   const active = activeEntries(entries);
-  const seeds = active.filter((entry) => entry.seedKey !== null);
-  const rest = active.filter((entry) => entry.seedKey === null);
-  const relevant = rankByWords(rest, (entry) => `${entry.title} ${entry.body} ${entry.tags.join(" ")}`, query).map(({ doc }) => doc);
-  const ordered = [...seeds, ...relevant, ...rest.filter((entry) => !relevant.includes(entry))];
+  const identity = active.filter((entry) => entry.seedKey === "identity");
+  const others = active.filter((entry) => entry.seedKey !== "identity");
+  const relevant = rankByWords(others, (entry) => `${entry.title} ${entry.body} ${entry.tags.join(" ")}`, query).map(({ doc }) => doc);
+  const rest = others.filter((entry) => !relevant.includes(entry));
+  const ordered = [...identity, ...relevant, ...rest.filter((entry) => entry.seedKey !== null), ...rest.filter((entry) => entry.seedKey === null)];
   return "# Shared Nous memory\nGeneric team reference knowledge. Current operator instructions and permission gates take precedence.\n"
-    + ordered.map((entry) => `\n### [${entry.id}] ${entry.title}\n${entry.body}\n`).join("");
+    + fitWhole(ordered.map((entry) => ({ whole: `\n### [${entry.id}] ${entry.title}\n${entry.body}\n`, name: `[${entry.id}] ${entry.title}` })),
+      "space_shared_memory_read {offset} pages every entry", NOUS_RETRIEVED_SECTION_CHARS).join("");
 }
 export function assertSharedContent(input: SharedMemoryContent): void {
   const result = screenSharedMemory(input);

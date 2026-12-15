@@ -63,7 +63,7 @@ describe("Nous's helpers (space_subagents)", () => {
     expect(helperTools).toEqual(expect.arrayContaining(["space_world", "space_read_pane", "space_send_to_pane", "space_answer_pane", "space_pane_checked",
       "space_plan_update", "space_pane_reports", "space_mail_read", "space_files_read",
       // The workbench's reads (plan clipboard:GZNzxm7FNwjM).
-      "space_web_read", "space_web_search", "space_net_check", "space_git", "space_queue_status", "space_nous_decisions", "space_nous_turn_costs"]));
+      "space_web_read", "space_web_search", "space_net_check", "space_self_check", "space_git", "space_queue_status", "space_nous_decisions", "space_nous_turn_costs"]));
     // Every excluded name is a real tool (no typo leaves a tool open).
     const names = new Set(all.map((tool) => tool.name));
     expect([...NOUS_SUBAGENT_EXCLUDED].filter((name) => !names.has(name) && !name.startsWith("space_vault_"))).toEqual([]);

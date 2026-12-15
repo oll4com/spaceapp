@@ -1131,3 +1131,14 @@ describe("Workspace Quick access, memory and keyboard", () => {
     expect(onAction).toHaveBeenCalledWith(list[4], screen.getByRole("button", { name: "Workspace" }));
   });
 });
+
+it("closes the Workspace menu when an action opens a full-screen view", () => {
+  const memory = action("memory-workspace", "Open memory workspace");
+  const onAction = vi.fn();
+  render(<DesktopNavigation actions={[memory]} adminMode={false} canAdmin={false} onModeChange={vi.fn()} onAction={onAction} />);
+  fireEvent.click(screen.getByRole("button", { name: "Workspace" }));
+  const menu = screen.getByRole("dialog");
+  fireEvent.change(within(menu).getByRole("textbox", { name: "Find an action" }), { target: { value: "memory" } });
+  fireEvent.click(screen.getByRole("button", { name: "Open memory workspace" }));
+  expect(menu.isConnected).toBe(false);
+});

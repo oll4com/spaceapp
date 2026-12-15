@@ -1497,7 +1497,24 @@ describe("Nous's gates", () => {
         .toMatchObject({ refused: true, display: "A card asked this in the last 2 hours", result: expect.stringContaining("Card notification:npm00001 (\"Dana needs you\", resolved at 09:12 UTC)") });
       expect(Date.now() - (closedSince.mock.calls[0] as unknown as [string, number])[1]).toBeGreaterThanOrEqual(2 * 3_600_000);
       expect(notify).not.toHaveBeenCalled();
-      expect((await card("Dana", { text: "Approve the npm 2FA link for the run-spaceapp 1.2.0 publish", ruleDiffers: "The first link expired before it was used" })).ok).toBe(true);
+      // 14/12 Finn: a ruleDiffers that does not name the answered card was written for another hold, so it does not pass this one.
+      expect(await card("Dana", { text: "Approve the npm 2FA link for the run-spaceapp 1.2.0 publish", ruleDiffers: "The first link expired before it was used" }))
+        .toMatchObject({ refused: true, display: "A card asked this in the last 2 hours", result: expect.stringContaining("ruleDiffers naming that card (notification:npm00001)") });
+      expect((await card("Dana", { text: "Approve the npm 2FA link for the run-spaceapp 1.2.0 publish", ruleDiffers: "npm00001's link expired before it was used" })).ok).toBe(true);
+      expect(notify).toHaveBeenCalledTimes(1);
+    });
+
+    it("(4b2) an item whose ref is a card the operator answered is that card's ask whatever its words, and a ruleDiffers for another hold does not pass it (14/12 11:42Z Finn)", async () => {
+      // Finn's own card «tap Yes on your phone» was answered «Done, all good» at 11:38; Nous re-raised it at 11:42 with ref to it and a ruleDiffers about a memory.
+      const closedSince = async () => [{ id: "notification:01610605f2c1480f9d42b1e6", source: "AGENT", paneId: "pane:max00001", title: "Google Antigravity walkthrough, lab account",
+        body: "Antigravity Windows: tap Yes on your phone for the Google sign-in now", status: "ACKED", ackedAt: "2026-12-14T11:38:13.000Z", updatedAt: "2026-12-14T11:38:13.000Z", payload: {} }];
+      const { card, notify } = setup({ closedSince });
+      const item = { text: "Πάτα Ναι στην ειδοποίηση σύνδεσης", ref: "notification:01610605f2c1480f9d42b1e6", target: "url:https://accounts.google.com/",
+        ruleDiffers: "Προηγ. απάντηση 76aa7296 αφορά 0.2.13 Cleo/Iris" };
+      expect(await card("Max", item)).toMatchObject({ refused: true, display: "A card asked this in the last 2 hours",
+        result: expect.stringContaining("(the same ref notification:01610605f2c1480f9d42b1e6)") });
+      expect(notify).not.toHaveBeenCalled();
+      expect((await card("Max", { ...item, ruleDiffers: "01610605: the operator said it did not arrive" })).ok).toBe(true);
     });
 
     it("(4c) a plan's card meets the same hold: Space's plan card the operator answered asked it (14/11 nous_msg:f8a4d2df); its own open card is no twin", async () => {

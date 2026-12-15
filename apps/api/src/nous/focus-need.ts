@@ -1,6 +1,6 @@
-import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, needsYouBackOwed, sameNeedsYouTopic, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { type BrowserHandoffRequest, NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, needsYouBackOwed, sameNeedsYouTopic, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import { OPERATOR_ORDER_ID } from "../signin-readback.js";
-import type { ChallengeAttempt } from "../browser-challenge-attempt.js";
+import { CHALLENGE_FENCED, type ChallengeAttempt } from "../browser-challenge-attempt.js";
 import { neededSolvers } from "../browser-solver-first.js";
 export { CHALLENGE_ATTEMPT_ACTION, pageAddress, type ChallengeAttempt } from "../browser-challenge-attempt.js";
 import { BOT_CHECK_ASK, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_PAYMENT_ASK, DATA_ASK, documentAskMissing, FOCUS_REFUSED, handsKind, noQuestionRefusal, ORDER_ITEM, stepsOrTimingRefusal } from "./tools.js";
@@ -19,6 +19,8 @@ export interface FocusNeedDeps {
   latestAttempt(paneId: string): Promise<ChallengeAttempt | null>;
   /** The pane's agent needs-you cards (every status). */
   agentCards(owner: string, paneId: string): Promise<SpaceNotification[]>;
+  /** Whether an open REQUESTED CAPTCHA browser handoff waits on this pane (a fenced tab refuses the solvers before they run). */
+  captchaHandoff?(paneId: string): Promise<boolean>;
   /** How many payment cards the owner's Vault lets agents fill; null when it cannot be told (no Vault, agent access off). */
   vaultCards?(owner: string): Promise<number | null>;
   now?: () => number;
@@ -42,6 +44,9 @@ const BANK_APPROVAL = /3-?d ?secure|\b3ds\b|bank(?:ing)?(?: |')?app|in the \S+ a
 /** The agent filled the Vault card (or the fill was refused, which it names). */
 const VAULT_CARD_TRIED = /card[- _]?fill|fill\S*[^.\n|]*\bvault|vault[^.\n|]*\bfill|CARD_NEEDS_HOST_RESTART|CARD_NEEDS_HTTPS|NOT_DELEGATED|ORIGIN_MISMATCH/i;
 
+/** The agent's open CAPTCHA handoff on this pane. shortcut: matched by browser pane, not tab (a handoff records no tab); a card on the CLI pane relies on the FENCED run record. */
+export const openCaptchaHandoff = (handoffs: BrowserHandoffRequest[], paneId: string, now = Date.now()) => handoffs.some((handoff) => handoff.paneId === paneId
+  && handoff.status === "REQUESTED" && handoff.reason.startsWith("CAPTCHA:") && Date.parse(handoff.expiresAt) > now);
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 const hostOf = (url: string | null | undefined) => { try { return new URL(url ?? "").hostname.replace(/^www\./, ""); } catch { return null; } };
 
@@ -72,7 +77,8 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
   const fetchFirst = card ? null : documentAskMissing(text, checked);
   if (fetchFirst) return REFUSED(fetchFirst);
   // (a) A CAPTCHA goes to the operator once the internal solver tried this page and could not pass it.
-  if (!card && BOT_CHECK_ASK.test(text) && !DATA_ASK.test(text)) {
+  // 14/12 DestockPlus: a Vault/handoff fence refuses the solver before it runs; its open CAPTCHA handoff is the proof instead.
+  if (!card && BOT_CHECK_ASK.test(text) && !DATA_ASK.test(text) && !(input.paneId && await deps.captchaHandoff?.(input.paneId))) {
     // shortcut: a card on no pane has no solver run to read; it passes as before.
     const attempt = input.paneId ? await deps.latestAttempt(input.paneId) : null;
     const target = input.link?.target ?? null;
@@ -82,7 +88,8 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
     if (input.paneId && !samePage) return REFUSED(`no internal solver ran on this page in the last 30 minutes. Run ${SOLVERS} on it first; raise the card only if it cannot pass`);
     // nous_msg:2b5890bf: the check's own solver (hCaptcha, reCAPTCHA, Cloudflare, Yidun), not any. shortcut: only the newest run is read; a later other solver hides it.
     const own = neededSolvers([], text);
-    if (input.paneId && own.length && !own.some((solver) => solver.label === attempt?.solver)) return REFUSED(`run ${own[0]!.tool} on this page first; raise the card only if it cannot pass`);
+    // FENCED: the fence refused every solver on this tab, the check's own one too.
+    if (input.paneId && own.length && attempt?.status !== CHALLENGE_FENCED && !own.some((solver) => solver.label === attempt?.solver)) return REFUSED(`run ${own[0]!.tool} on this page first; raise the card only if it cannot pass`);
     if (attempt && samePage && SOLVED.has(attempt.status)) return REFUSED(`the solver answered ${attempt.status} on this page. Look at the page and go on`);
     if (attempt && samePage && IN_LOOP.has(attempt.status) && !checked.some((line) => SOLVER_FAILED.test(line))) {
       return REFUSED(`the solver answered ${attempt.status}: its next step is yours (choose the tiles, read the text, inspect again). Finish its loop; if it still cannot pass, say "solver failed: …" in \`checked\``);

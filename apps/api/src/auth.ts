@@ -133,8 +133,8 @@ export function getAuthConfig(env: NodeJS.ProcessEnv): AuthConfig {
     operatorPasswordHash: env.SPACE_OPERATOR_PASSWORD_HASH,
     // Only an explicit development or test run: stable and dev leave NODE_ENV unset and are public (finding S1, 11/11).
     devLogin: (env.NODE_ENV === "development" || env.NODE_ENV === "test") && env.SPACE_DEV_LOGIN === "true",
-    // NODE_ENV is unset on stable and dev, so the cookies of the https instances had no Secure flag (hardening step 11).
-    secureCookies: env.NODE_ENV === "production" ? true : "auto",
+    // Secure exactly on https: a production install opened at http://localhost lost a Secure cookie in Safari (plan RSGA3 step 3).
+    secureCookies: "auto",
     googleClientId,
     googleClientSecret,
     googleRedirectUri: env.SPACE_GOOGLE_REDIRECT_URI || env.GOOGLE_REDIRECT_URI || undefined

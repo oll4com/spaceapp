@@ -37,7 +37,7 @@ const stepsField = { steps: z.array(z.string().trim().min(3).max(300)).min(1).ma
 const filesField = { files: z.array(z.string().trim().regex(/^artifact:[A-Za-z0-9_-]{6,80}$/)).min(1).max(20).optional()
   .describe("The Agent Files this item is about (artifact:<id>): the card shows each as a chip that opens it.") };
 const ruleDiffers = z.string().trim().min(3).max(200).optional()
-  .describe("Only when Space answered that an operator rule, a memory, its records or an open card already answers this item (R65, R66): how this case differs, or why that does not answer it (shown on the card).");
+  .describe("Only when Space answered that an operator rule, a memory, its records or an open card already answers this item (R65, R66): how this case differs, or why that does not answer it (shown on the card). A card answered in the last 2 hours passes only when this names that card.");
 const triedStored = z.string().trim().min(3).max(200).optional()
   .describe("A sign-in item at a site where the Vault holds a login or Space signed in before (R66): the stored method the pane tried and why it failed (shown on the card).");
 const askFields = {

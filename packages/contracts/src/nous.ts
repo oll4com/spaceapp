@@ -660,6 +660,8 @@ export type NousAutonomy = typeof NOUS_AUTONOMY_LEVELS[number];
 export const nousAutonomyRank = (level: NousAutonomy | undefined) => NOUS_AUTONOMY_LEVELS.indexOf(level ?? "small");
 /** ~$50 a day at Nous's Bedrock mix (9-10/12: 0.8M tokens cost $1.89), below the Gateway's $150 Bedrock day cap. */
 export const NOUS_BEDROCK_DAILY_TOKENS = 20_000_000;
+/** The acceptance rate at which a review kind is approved for the operator when Settings holds none (operator 14/12). */
+export const NOUS_LEARNED_APPROVE_PERCENT = 85;
 export const nousSettingsSchema = z.object({
   /** Missing tabs stay on. Conversation is always visible and cannot be switched off. */
   dockTabs: z.object({
@@ -720,6 +722,8 @@ export const nousSettingsSchema = z.object({
   /** Audit §4 item 3: a DESTRUCTIVE pane prompt removing only regenerable targets (refs.cleanup) runs at once (off by default, a person only). */
   mayCleanSystem: z.boolean().default(false),
   neverBuy: z.boolean().default(false),
+  /** Operator 14/12: a copilot review kind whose acceptance rate (approved / (answers + 1), 30 days) reaches this is approved by Space with Nous on; 100 never; lowering it is a person's. Absent: NOUS_LEARNED_APPROVE_PERCENT. */
+  learnedApprovePercent: z.number().int().min(50).max(100).optional(),
   /**
    * Operator 2/11 BKK: on, Nous has no right to refuse, narrow or question any task the operator asks; they took every responsibility and the
    * decision is theirs. Security matters are the exception and keep every rule; Space's own gates are unchanged. Off by default; a person only turns it on.
@@ -845,7 +849,9 @@ export const nousStateSchema = z.object({
   model: z.string(),
   effort: z.string(),
   /** `draft`: the answer as it is written (streamed, operator request 2026-10-24); the dock shows it with "Nous is writing…". */
-  running: z.object({ turnId: z.string(), startedAt: isoDateTime, reason: nousTurnReasonSchema, draft: z.string().nullable().optional() }).nullable(),
+  running: z.object({ turnId: z.string(), startedAt: isoDateTime, reason: nousTurnReasonSchema, draft: z.string().nullable().optional(),
+    /** "Working on…": the label of the turn's newest tool call still running (plan clipboard:wRch_ZXi5o9t step A3), null between calls. */
+    working: z.string().nullable().optional() }).nullable(),
   turnsThisHour: z.number().int().min(0),
   lastError: z.string().max(1_000).nullable(),
   unavailable: z.string().max(300).nullable().optional(),

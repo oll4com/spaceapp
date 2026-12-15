@@ -714,10 +714,15 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
             return { done: false as const, kind: "FOLLOW_UP" as const, lead: followUp, messages: (await repository.listMessages(owner, { leadId: followUp.id })).reverse(),
               memories: await service.recallMemory(owner, { kinds: ["TEMPLATE", "CHANNEL_RULE", "LESSON"], channel: followUp.channel }) };
           }
-          await service.stopRun(owner, pane.id, "Run finished");
-          return { done: true as const, reason: "QUEUE_EMPTY" as const };
+          // 13/12 report audit: flrun:UgHKZ4nOUQY3 finished 0.1 s after taking a hunt brief, whose outcome then fell outside every run (Mail's twin, 11/12).
+          const held = (await repository.listEvents(owner, { types: ["BRIEF", "MAIL"], status: ["TAKEN"] }))
+            .some((event) => event.payload.takenByPaneId === pane.id && Date.parse(now()) - Date.parse(String(event.payload.takenAt)) < TAKEN_STALE_MS);
+          if (!held) {
+            await service.stopRun(owner, pane.id, "Run finished");
+            return { done: true as const, reason: "QUEUE_EMPTY" as const };
+          }
         }
-        if (Date.now() >= deadline) return { done: false as const, waiting: true as const, reason: run.status === "PAUSED" ? "PAUSED" as const : "SETTINGS_PAUSED" as const };
+        if (Date.now() >= deadline) return { done: false as const, waiting: true as const, reason: run.status === "PAUSED" ? "PAUSED" as const : settings.paused ? "SETTINGS_PAUSED" as const : "EMPTY" as const };
         await sleep(Math.min(NEXT_POLL_MS, Math.max(0, deadline - Date.now())));
       }
     },

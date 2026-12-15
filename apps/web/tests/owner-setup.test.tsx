@@ -170,6 +170,15 @@ describe("first-owner setup", { timeout: 60_000 }, () => {
     expect(screen.getByText(/factory-reset/i)).toBeTruthy();
   });
 
+  it("fills the setup token from the launcher link fragment and removes it from the address bar", () => {
+    const token = "T".repeat(43);
+    window.history.replaceState(null, "", `/#setup-token=${token}`);
+    render(<OwnerSetupScreen expiresAt={null} onClaim={vi.fn(async () => undefined)} />);
+
+    expect((screen.getByLabelText("One-time setup token") as HTMLInputElement).value).toBe(token);
+    expect(window.location.hash).toBe("");
+  });
+
   it("shows the owner a first-run checklist before the setup claim", () => {
     render(<OwnerSetupScreen expiresAt={null} onClaim={vi.fn(async () => undefined)} />);
 

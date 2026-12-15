@@ -11,6 +11,7 @@ import type { MemoryPoint3D } from "./memory-3d.js";
 import { MemoryCalendarView } from "./MemoryCalendarView.js";
 import { MemoryReviewView } from "./MemoryReviewView.js";
 import "./memory-atlas.css";
+import { memoryErrorText } from "./memory-errors.js";
 
 const DesktopMemoryGraph = lazy(() => import("./DesktopMemoryGraph.js"));
 
@@ -77,7 +78,7 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
     // Search covers the entire archive; removing the month picker must not hide old memories.
     void api.memoryGraphOverview({ q: query || undefined, month: "all", relationMode: "RELATIONS" })
       .then(payload => { if (active) setGraph(payload); })
-      .catch(caught => { if (active) setError(caught instanceof Error ? caught.message : "Memory could not be loaded."); })
+      .catch(caught => { if (active) setError(memoryErrorText(caught, "Memory could not be loaded.")); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [workspaceMode, query, closeDetail]);
@@ -91,7 +92,7 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
     setDetailLoading(true);
     void api.memoryGraphNode(nodeId)
       .then(payload => { if (request === detailRequest.current) setDetail(payload); })
-      .catch(caught => { if (request === detailRequest.current) setDetailError(caught instanceof Error ? caught.message : "This memory could not be opened."); })
+      .catch(caught => { if (request === detailRequest.current) setDetailError(memoryErrorText(caught, "This memory could not be opened.")); })
       .finally(() => { if (request === detailRequest.current) setDetailLoading(false); });
   }, []);
 

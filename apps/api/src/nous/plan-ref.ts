@@ -14,13 +14,17 @@ export async function planByRef(id: string, openPlans: () => Promise<ClipboardIt
 }
 
 /** "No plan clipboard:1c084e1f" was a Needs-you card's id: an id that is no plan says what it is and which tool reads it. */
-export function idKindNote(id: string, cards: Array<{ id: string; title: string }>, tasks: Array<{ id: string; title: string }>): string {
-  const bare = id.replace(/^clipboard:/i, "");
+// 14/12 07:26Z: "No plan clipboard:9Spu7v5ChOXV" was the Engineer project engproj:9Spu7v5ChOXV, so it names those too.
+export function idKindNote(id: string, cards: Array<{ id: string; title: string }>, tasks: Array<{ id: string; title: string }>,
+  projects: Array<{ id: string; title: string; status: string; planId?: string | null }> = []): string {
+  const bare = id.replace(/^(?:clipboard|engproj):/i, "");
   if (bare.length < 6) return "";
   const card = cards.find((item) => item.id.replace(/^notification:/, "").startsWith(bare));
   const task = card ? null : tasks.find((item) => item.id.replace(/^task:/, "").startsWith(bare));
+  const project = card || task ? null : projects.find((item) => item.id.replace(/^engproj:/, "").startsWith(bare));
   return card ? `It is the notification ${card.id} ("${clipText(card.title, 80)}"): read it with space_notifications; its plan, if any, is in its target. `
-    : task ? `It is the task ${task.id} ("${clipText(task.title, 80)}"): read it with space_tasks, change it with space_task_update. ` : "";
+    : task ? `It is the task ${task.id} ("${clipText(task.title, 80)}"): read it with space_tasks, change it with space_task_update. `
+      : project ? `It is the Engineer Copilot project ${project.id} ("${clipText(project.title, 80)}", ${project.status}): follow it with space_copilot_items${project.planId ? `; its plan is ${project.planId}` : ", it has no plan"}. ` : "";
 }
 
 /** A closed plan one slip off is named in the error, not read: planByRef fits only open plans, since writes go through it too. */

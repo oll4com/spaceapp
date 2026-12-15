@@ -1111,6 +1111,8 @@ export function buildCliEnvironment(config: SpaceApiConfig, context: CliEnvironm
     // The descriptor names the variable its wrapper reads; its sudoers keeps it (cli-adapter-runtime-contract.test.ts).
     env[runtimeDescriptor.accountProfileEnv] = context.accountProfileId;
   }
+  // OpenCode edits files and runs commands without asking by default; a new public install asks first (walkthrough 2026-12). Set OPENCODE_PERMISSION in the install to change it.
+  if (context.runtimeId === "cli:opencode" && config.publicDistribution && !process.env.OPENCODE_PERMISSION) env.OPENCODE_PERMISSION = JSON.stringify({ edit: "ask", bash: "ask" });
   if (context.runtimeId === "cli:claude") {
     // A pane in the operator's own folder gets no session AGENTS.md (only managed session folders do); the wrapper appends this instead.
     if (context.purpose !== "LOGIN" && !(context.cwd && pathInside(config.cliWorkspaceRoot, context.cwd))) {

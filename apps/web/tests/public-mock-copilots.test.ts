@@ -37,14 +37,19 @@ describe("public mock Copilots room", () => {
     await expect(api.createCouncilRun({ question: "A new question" })).rejects.toMatchObject({ code: "DEMO_LOCAL_ONLY" });
   });
 
-  it("leaves out what the public release does not have: Freelance Copilot, room sharing, Nous", async () => {
+  it("leaves out what the public release does not have: Freelance Copilot and room sharing; Nous answers from canned data", async () => {
     expect(PUBLIC_MOCK_MODULES).not.toContain("freelance-copilot");
     expect(PUBLIC_MOCK_MODULES).toEqual(expect.arrayContaining(["mail-copilot", "job-copilot", "marketing-copilot"]));
     const api = store().api;
     await expect(api.roomShares(COPILOTS_ROOM_ID)).rejects.toMatchObject({ status: 404 });
-    await expect(api.nous()).rejects.toMatchObject({ status: 404 });
+    const { state } = await api.nous();
+    expect(state.settings.enabled).toBe(true);
+    await api.sendNousMessage("Hello");
+    const { messages } = await api.nousMessages();
+    expect(messages.map((m) => m.createdAt)).toEqual([...messages.map((m) => m.createdAt)].sort());
+    expect(messages.at(-1)).toMatchObject({ kind: "ANSWER", content: expect.stringContaining("handled locally") });
     installMockStorage();
-    expect(JSON.parse(window.localStorage.getItem("space:docks-hidden:v1") ?? "[]")).toContain("nous");
+    expect(JSON.parse(window.localStorage.getItem("space:docks-hidden:v1") ?? "[]")).not.toContain("nous");
   });
 
   // ARCH-003: ?modules= turns the mock's modules off for a real-browser view of a pane whose module is off; it never turns one on.

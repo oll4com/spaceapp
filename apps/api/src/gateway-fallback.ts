@@ -1,5 +1,6 @@
 /** One route on Space Gateway's chat completions: `/v1` is the Codex pool, `/pools/<provider>/v1` a key pool. */
-export type GatewayRoute = { path: string; model: string; body?: Record<string, unknown> };
+/** `timeoutMs` overrides the caller's for this route (a reasoning model asked last needs longer than the free pools before it). */
+export type GatewayRoute = { path: string; model: string; body?: Record<string, unknown>; timeoutMs?: number };
 /** What the first route with room answered (Groq's search adds `executed_tools`), with the model and usage its gateway answer reported. */
 export type GatewayMessage = { content?: unknown; executed_tools?: unknown; model?: unknown; usage?: unknown };
 
@@ -41,7 +42,7 @@ export function createGatewayFallback(fetchImpl?: typeof fetch) {
     // Every route resting: all are asked as before, so a pool back early still answers.
     for (const route of open.length ? open : routes) {
       const isCodex = route.path === "/v1";
-      const signal = AbortSignal.timeout(input.timeoutMs);
+      const signal = AbortSignal.timeout(route.timeoutMs ?? input.timeoutMs);
       const response = await (fetchImpl ?? fetch)(`${input.root}${route.path}/chat/completions`, {
         method: "POST", headers: input.headers, signal: input.signal ? AbortSignal.any([input.signal, signal]) : signal,
         body: JSON.stringify({ model: route.model, ...(isCodex ? { store: false } : {}), ...input.body, ...route.body })

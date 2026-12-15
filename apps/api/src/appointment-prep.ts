@@ -71,7 +71,8 @@ export function appointmentPrepFiles(deps: { store: Pick<SpaceStore, "listRooms"
   return {
     async has(artifactId) {
       const artifact = await Promise.resolve(deps.store.getArtifact(artifactId)).catch(() => null);
-      return Boolean(artifact && !artifact.deletedAt);
+      // 14/12: a deleted room's files keep their row with no room, readable by no one (Nous failed 5 reads), so the appointment gets a new one.
+      return Boolean(artifact && !artifact.deletedAt && artifact.roomId);
     },
     async create(owner, item) {
       const room = (await deps.store.listRooms(owner)).filter((each) => each.kind === "WORKSPACE" && !each.archivedAt).sort((a, b) => a.order - b.order)[0];

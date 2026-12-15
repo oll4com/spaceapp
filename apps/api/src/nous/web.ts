@@ -7,6 +7,8 @@ import { redactMemoryText } from "@space/runtime";
 import { readBufferText } from "../attachment-readers.js";
 import { htmlToText } from "../mail-html-text.js";
 import { fetchPublicUrl, isPublicAddress, PublicUrlRedirectError, PublicUrlRefusedError } from "../public-url-fetch.js";
+import { createNousSelfCheck, ownSpaceHostRefusal, type NousSelfCheckOptions } from "./self-check.js";
+import { WEB_READ_NO_HOST, WEB_READ_SITE_DOWN } from "./tool-holds.js";
 export { readThroughSharpSearch } from "./sharp-search-read.js";
 
 /**
@@ -77,6 +79,8 @@ export interface NousWebDeps {
   pageTimeoutMs?: number;
   checkTimeoutMs?: number;
   wait?: (ms: number) => Promise<void>;
+  /** Loopback self-check targets and own split-DNS hostnames (goal 401b115b). */
+  self?: NousSelfCheckOptions;
 }
 const TIMED_OUT = /abort|timed? ?out/i;
 
@@ -88,6 +92,14 @@ const redirected = (asked: string, error: PublicUrlRedirectError) => `GET ${aske
   + `last HTTP ${error.chain.at(-1)!.status}:\n${error.chain.map((hop, index) => `${index + 1}. ${hop.url} → HTTP ${hop.status}${hop.setCookie ? " (sets a cookie; none is sent back)" : ""}`).join("\n")}\n`
   + `next: ${error.next}\nThe site itself redirects ${error.loop ? "in a circle" : "on and on"}: its settings need fixing (e.g. HTTPS forced on an origin reached over HTTP); no page text to read.`;
 
+export function webReadHold(error: unknown): string | null {
+  // 18/11: a binary page is what the page is; 7/12 (findbusiness.gr ×4): a site down for both readers is the site's state. Neither is a failed read.
+  const message = error instanceof Error ? error.message : String(error);
+  if (/, not a text page\.$/.test(message) || WEB_READ_SITE_DOWN.test(message)) return WEB_READ_SITE_DOWN.test(message) ? message : `${message} Read another page, or a text version of it.`;
+  const missing = WEB_READ_NO_HOST.exec(message)?.[1];
+  return missing ? `The domain ${missing} does not exist: public DNS has no such host, so no page was read. Use an address named in Space Memory, a doc or a mail.` : null;
+}
+
 export function createNousWeb(deps: NousWebDeps = {}) {
   const now = deps.now ?? Date.now;
   const allow = deps.allowAddress ?? isPublicAddress;
@@ -95,6 +107,14 @@ export function createNousWeb(deps: NousWebDeps = {}) {
   const resolveHost: Resolve = deps.resolve ?? ((host) => lookup(host, { all: true }));
   const ports = deps.ports ?? NOUS_NET_PORTS;
   const pages = new Map<string, Page>();
+  const selfCheck = createNousSelfCheck(deps.self);
+  const rethrowOwnHost = (raw: string, error: unknown): never => {
+    if (error instanceof PublicUrlRefusedError) {
+      const own = ownSpaceHostRefusal(raw, deps.self?.ownHosts);
+      if (own) throw new PublicUrlRefusedError(own);
+    }
+    throw error;
+  };
   // R74 (2026-11-05 REVIEW: 10 of 10 searches on 4/11 refused 429 by Space Gateway, 5 within 28 s): until the gateway's retry time a
   // search is answered at once, with no new call.
   let searchQuotaUntil = 0;
@@ -188,7 +208,10 @@ export function createNousWeb(deps: NousWebDeps = {}) {
     /** space_web_read: a public page as text, 11,500 characters a call; the page is kept 10 minutes for the next slices. */
     async read(args: z.infer<typeof nousWebReadArgsSchema>): Promise<string> {
       const url = /^https?:\/\//i.test(args.url) ? args.url : `https://${args.url.replace(/^\/+/, "")}`;
-      const found = await page(url).catch((error: unknown) => { if (error instanceof PublicUrlRedirectError) return redirected(url, error); throw error; });
+      const found = await page(url).catch((error: unknown) => {
+        if (error instanceof PublicUrlRedirectError) return redirected(url, error);
+        return rethrowOwnHost(url, error);
+      });
       if (typeof found === "string") return found;
       const start = Math.min(args.offset ?? 0, found.text.length);
       const part = found.text.slice(start, start + NOUS_WEB_SLICE);
@@ -250,10 +273,13 @@ export function createNousWeb(deps: NousWebDeps = {}) {
       // Daily Nous errors 20/11 ("getaddrinfo ENOTFOUND kuponista.pages.dev"): a name that does not resolve is the check's finding, not a failed call.
       return checkOnce(args).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
-        if (!/\bENOTFOUND\b| does not resolve\.$/.test(message)) throw error;
-        return `${args.check} ${args.host} → the name does not resolve from public-host (${message}): no such host in public DNS, or it is not published yet.`;
+        if (/\bENOTFOUND\b| does not resolve\.$/.test(message)) return `${args.check} ${args.host} → the name does not resolve from public-host (${message}): no such host in public DNS, or it is not published yet.`;
+        return rethrowOwnHost(args.host, error);
       });
-    }
+    },
+
+    /** space_self_check: read-only loopback check of Space's own unauthenticated endpoints. */
+    selfCheck
   };
 
   async function checkOnce(args: z.infer<typeof nousNetCheckArgsSchema>): Promise<string> {

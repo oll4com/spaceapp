@@ -138,7 +138,7 @@ function reasoningLabel(reasoningKey: string | null): string | null {
 const modelSelectionUnavailableReason =
   "The selected model and reasoning configuration is not advertised by the current model catalog.";
 
-function closedRuntimeGate(config: SpaceApiConfig): string | null {
+export function closedRuntimeGate(config: SpaceApiConfig): string | null {
   if (!config.agentPaneEnabled) return "SPACE_AGENT_PANE_ENABLED must be true before native pane agents can run.";
   if (!config.enableCodexTurns) return "SPACE_ENABLE_CODEX_TURNS must be true before native pane agents can run.";
   if (!config.codexAppServerEnabled) return "SPACE_CODEX_APP_SERVER_ENABLED must be true before native pane agents can run.";

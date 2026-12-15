@@ -44,7 +44,7 @@ import { createGatewayCodexResetCreditsService, createGatewayCodexUsageProvider 
 import { internalTokenHeader, isAllowedAppDiagnosticsAutomationMutation, isCliBrowserBridgeRequest, isInternalApiRequest, publicPaths, requiresCsrf } from "./api-request-classes.js";
 import { marketingPaneCloseGuard } from "./marketing-copilot/wiring.js";
 import { operatorWaitCloseGuard } from "./notifications/browser-handoff.js";
-import { collectStorageReadiness } from "./storage-readiness.js";
+import { PUBLIC_APP_DATA_PATH, collectStorageReadiness } from "./storage-readiness.js";
 import { createCliSessionAccounts } from "./cli-session-account-profile.js";
 import { gatewayKeyJoiner, gatewayVaultKeyReconciler, type GatewayAdminService } from "./gateway/gateway-service.js";
 import { apiLoggerOptions } from "./request-logging.js";
@@ -197,6 +197,7 @@ import { createClaudeLiveTurnsReader } from "./claude-live-turns.js";
 import { createControlPaneReaders } from "./space-control-pane-readers.js";
 import { createClaudeNativeRefRecorder, expireClaudeNativeTurns } from "./claude-native-turns.js";
 import { switchClaudePaneAccount, type ClaudeAccountSwitchDeps } from "./claude-account-switch.js";
+import { wireProviderRecovery } from "./nous/provider-recovery-wiring.js";
 import { claudeLimitMoveDeps, createClaudeDirectPins, controlPaceHolds, createClaudeLimitMove } from "./claude-limit-move.js";
 import { createCliPaneReopener } from "./cli-pane-reopen.js";
 import { createCliRuntimePaneRestorer } from "./cli-runtime-pane-restore.js";
@@ -620,7 +621,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     try { observability.observeWorkerReadiness(readiness); } catch { /* metrics never fail readiness */ }
     return readiness;
   };
-  const storageReadinessChecker = options.storageReadinessChecker ?? collectStorageReadiness;
+  const storageReadinessChecker = options.storageReadinessChecker ?? (() => collectStorageReadiness(config.publicDistribution ? { requireDedicatedVolume: false, appDataPath: PUBLIC_APP_DATA_PATH } : {}));
   const spaceCapabilityInventoryCollector = options.spaceCapabilityInventoryCollector ?? collectDefaultSpaceCapabilityInventory;
   const canonicalMemory =
     options.canonicalMemory ??
@@ -1107,7 +1108,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     filter: { q: paneId, from: new Date(Date.now() - 3_600_000).toISOString() } }), paneId);
   const { roomCliSession, roomCliObservationCache, inspectRoomCli, commandRoomCli } = createRoomCliControl({ store, reportWatchdog: (event) => roomWatchdog.report(event), cliTerminalManager, cliRuntimeRegistryCache,
     assertPaneCliRuntimeEnabled, readPaneCliModelSettings, readPaneOpenCodeModelSettings, resolveOpenCodeServerControl, readPaneNativeModelSettings, loadNativeCliModels,
-    antigravityUsageProvider, recordClaudeNativeRef, gatewayQuotaStop: readGatewayQuotaStop });
+    antigravityUsageProvider, recordClaudeNativeRef, gatewayQuotaStop: readGatewayQuotaStop, readOpenCodeSessionRef: publicCredentialHost ? (session: PaneCliSession) => publicCredentialHost.openCodeSession(session.sessionId) : undefined });
   const assertNoManagedModelMutation = (paneId: string) => assertUnmanagedPlanPane(store, paneId);
   const claudeAccountSwitchDeps: ClaudeAccountSwitchDeps = { store, inspect: (target) => inspectRoomCli(target, { fresh: true }), now: nowIso, interrupt: (id, traceId) => cliTerminalManager.interrupt(id, undefined, traceId),
     resume: (target, input, trace) => resumePaneCliTask(target, input, trace, undefined, true), ensureReady: (target, trace, selection) => cliTerminalManager.ensurePaneControlReady(target, trace, selection) };
@@ -1364,7 +1365,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const nousRef: { current: NousWiring | null } = { current: null };
   const notificationService = createNotificationService({
     repository: notificationsRepository, eventBus, translate: createCardTranslator({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile }),
-    nous: { held: async (owner) => Boolean(await nousRef.current?.active(owner)), raised: (notification) => nousRef.current?.notification(notification), holdsCopilotQuestions: async (owner) => Boolean(await nousRef.current?.holdsCopilotQuestions(owner)), coversApproval: async (owner) => Boolean(await nousRef.current?.coversApproval(owner)), needsHands: heldNeedsHands, autoAnswer: async (record) => await nousRef.current?.autoAnswer(record) ?? null, recommend: async (card) => await nousRef.current?.recommend(card) ?? null, principlePick: async (card) => await nousRef.current?.principlePick(card) ?? null, annotate: async (owner, text) => await nousRef.current?.fileMentions.annotate(owner, text) ?? text, agentFiles: async (owner) => await nousRef.current?.fileMentions.files(owner) ?? [] },
+    nous: { held: async (owner) => Boolean(await nousRef.current?.active(owner)), raised: (notification) => nousRef.current?.notification(notification), holdsCopilotQuestions: async (owner) => Boolean(await nousRef.current?.holdsCopilotQuestions(owner)), coversApproval: async (owner) => Boolean(await nousRef.current?.coversApproval(owner)), needsHands: heldNeedsHands, autoAnswer: async (record) => await nousRef.current?.autoAnswer(record) ?? null, approvalRate: async (card) => await nousRef.current?.approvalRate(card) ?? null, recommend: async (card) => await nousRef.current?.recommend(card) ?? null, principlePick: async (card) => await nousRef.current?.principlePick(card) ?? null, annotate: async (owner, text) => await nousRef.current?.fileMentions.annotate(owner, text) ?? text, agentFiles: async (owner) => await nousRef.current?.fileMentions.files(owner) ?? [] },
     userSettings: (userId) => Promise.resolve(store.getUserSettings(userId)),
     recordRoomEvent: (input) => Promise.resolve(store.recordRoomEvent(input)),
     push: options.notificationPush !== undefined ? options.notificationPush : await loadFcmServiceAccount(config.fcmServiceAccountFile).then((account) => account && createFcmSender(account)),
@@ -1938,8 +1939,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     },
     log: (event, detail) => app.log.info({ event, ...detail }, "CLI account Auto")
   });
-  // Operator order 2026-10-20: Claude panes at their account's usage limit move to Space Gateway and continue (claude-limit-move.ts).
-  const claudeLimitMove = createClaudeLimitMove(claudeLimitMoveDeps({ store, monitor: roomAgentMonitorRepository, pinnedDirect: (paneId) => claudeDirectPins.has(paneId),
+  const poolRecovery = wireProviderRecovery({ app, watch: config.instanceJobs.nous && !options.store, repository: gatewayRepositoryFor, store, records: controlRepository, gateway: gatewayAdminService, nous: nousRef, notifications: notificationService, controller: roomPaneController, command: commandRoomCli, log: (event, detail) => app.log.info({ event, ...detail }, "Provider recovery") });
+  const claudeLimitMove = createClaudeLimitMove(claudeLimitMoveDeps({ store, poolRecovery, monitor: roomAgentMonitorRepository, pinnedDirect: (paneId) => claudeDirectPins.has(paneId),
     inspect: (pane, fresh) => roomPaneController.inspect(pane, { fresh }), paneReports: () => nousRef.current?.paneReports, onEvent: roomAgentMonitorOnEvent, paceHolds: controlPaceHolds(controlRepository, async (paneId, heldAt) => (await gatewayAdminService?.getSettings().catch(() => null))?.paceCapEnabled === false || (await nousRef.current?.paceExempt(paneId, heldAt) ?? false)),
     gatewayProfileReady: async () => Boolean((await gatewayCliAccounts.gatewayProfile("cli:claude"))?.ready), gatewayAccounts: () => resolveGatewayAdminService().listAccounts(),
     switchAccount: async (pane, session, profile, options) => { const done = await switchClaudePaneAccount(claudeAccountSwitchDeps, pane, session, profile, makeSpaceId("trace"), options); roomCliObservationCache.delete(pane.id); return done; },
@@ -1978,8 +1979,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       } }
   });
 
-  // The conversation routes: the agent pane, voice, Live, the Research Council, Nous (set on nousRef), voice attachments, turns, events (conversation-routes-wiring.ts).
-  registerConversationRoutes(app, { config, store, eventBus, auth, options, nousRef, publicSites: publicSites.service, browserSessionManager, cliTerminalManager, cliRuntimeVisibility, roomPaneController,
+  registerConversationRoutes(app, { config, poolRecovery, store, eventBus, auth, options, nousRef, publicSites: publicSites.service, browserSessionManager, cliTerminalManager, cliRuntimeVisibility, roomPaneController,
     commandRoomCli, assertRoomAccess, readDashboardAgents, roomAgentService, roomAgentTools, roomCoordination, roomAgentMonitorRepository, controlRepository, controlInvoke,
     railCli, vault, paneBrowserAccounts, browserControlActivity, cliUpdateAllRunner, telegramPersistence, telegramSecrets, youtubePlaybackStore, connectorServiceRef, notificationService, claudeUsageProvider,
     canonicalMemory, apiProviderAccountsProvider, healthMonitor, systemServicesProvider, systemAnalyticsService, gatewayAdminService, jobApplyRepository, jobApplyService,

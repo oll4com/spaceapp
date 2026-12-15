@@ -35,12 +35,12 @@ const { registerAdminPlatformRoutes } = await import("../src/admin-platform-rout
 
 afterEach(() => { Object.assign(captured, { order: [], deps: {}, audits: [], executorDeps: undefined }); });
 
-function wire(input: { modules?: string[]; models?: unknown[] } = {}) {
+function wire(input: { modules?: string[]; models?: unknown[]; box?: boolean } = {}) {
   const gets: Record<string, () => Promise<unknown>> = {};
   const app = { get: (path: string, _options: unknown, handler: () => Promise<unknown>) => { captured.order.push(`GET ${path}`); gets[path] = handler; } };
   const store = { listModels: async () => input.models ?? [] };
   const deps = {
-    store, config: { optionalModules: new Set(input.modules ?? []), browserEvidenceArtifactRoot: "/artifacts" }, eventBus: { bus: true },
+    store, config: { optionalModules: new Set(input.modules ?? []), browserEvidenceArtifactRoot: "/artifacts", ...(input.box ? { nousCloudGatewayUrl: "https://gateway.example.test", nousCloudGatewayKeyFile: "/box/key" } : {}) }, eventBus: { bus: true },
     options: { maintenanceAutopilot: { autopilot: true }, cliRecoveryLoginOpener: vi.fn(), agentFileDocxNormalizer: vi.fn() },
     telegramIntegrationManager: { telegram: true }, notificationService: { notifications: true }, cliRuntimeRegistryCache: { runtimes: true },
     publicCredentialHost: { credentialHost: true }, dotMemoryRepository: { dotMemory: true }, defaultRouteRateLimitOptions: { config: { rateLimit: 1 } }
@@ -60,6 +60,10 @@ describe("admin and platform routes wiring", () => {
     wire({ modules: ["telegram"] });
     expect(captured.order).toEqual([...withoutTelegram.slice(0, 7), "telegram", ...withoutTelegram.slice(7)]);
     expect(captured.deps.telegram).toMatchObject({ manager: { telegram: true } });
+    // A Nous Cloud box runs no optional modules but pairs its own bot from the app (plan wRch_ZXi5o9t Γ1).
+    captured.order = [];
+    wire({ box: true });
+    expect(captured.order).toContain("telegram");
   });
 
   it("returns the MCP tool executor, gives it to the MCP routes and lets the streaming bot reach it lazily", async () => {

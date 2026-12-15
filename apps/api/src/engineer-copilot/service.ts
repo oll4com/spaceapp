@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  ENGINEER_ACTIVE_STATUSES, ENGINEER_COPILOT_PANE_MODE, ENGINEER_LEASE_MS, engineerAreaConflict, engineerAreaSchema, engineerAreasOverlap, engineerMemoryKindSchema, engineerProjectSubmitSchema, resolveEngineerCopilotPaneMetadata,
+  ENGINEER_ACTIVE_STATUSES, ENGINEER_COPILOT_PANE_MODE, ENGINEER_LEASE_MS, engineerAreaConflict, engineerAreaSchema, engineerAreasOverlap, engineerCopilotPaneMetadataSchema, engineerMemoryKindSchema, engineerProjectSubmitSchema, resolveEngineerCopilotPaneMetadata,
   type EngineerCopilotPaneMetadata, type EngineerCopilotPaneSettings, type EngineerEventType, type EngineerProject, type EngineerProjectStatus, type Pane
 } from "@space/contracts";
 import type { EngineerCopilotRepository, EngineerEventFilter, EngineerMemoryQuery, EngineerMovePatch, EngineerTriagePatch } from "@space/db";
@@ -162,6 +162,18 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
       if (!renewed) throw new SpaceConflictError(`This pane no longer holds Engineer project ${id}: stop and report.`);
       if (step) await event(owner, id, pane.id, "HEARTBEAT", step);
       return { project: renewed };
+    },
+    /**
+     * 13/12 engproj:WcKqrCAp-Kwo: a quota handover moved a worker's task to another pane but left the project on the closed one, so the
+     * successor's space_engineer_next was refused and the lease expired into a fresh worker. The project moves first (one conditional write),
+     * then the successor becomes its worker; the pool never sees a pane tagged for a project another pane holds.
+     */
+    async handOver(owner: string, id: string, fromPaneId: string, toPaneId: string) {
+      const moved = await repository.transferPane(owner, id, fromPaneId, toPaneId, ENGINEER_LEASE_MS);
+      if (!moved) throw new SpaceConflictError(`Engineer project ${id} is not held by ${fromPaneId}: no handover.`);
+      await store.updateEngineerCopilotMetadata(toPaneId, engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: id }));
+      await event(owner, id, toPaneId, "STARTED", `Worker ${toPaneId} took over from ${fromPaneId} (quota handover).`);
+      return { project: moved };
     },
     async report(owner: string, pane: Pane, input: z.infer<typeof engineerReportSchema>) {
       const id = workerProject(pane);

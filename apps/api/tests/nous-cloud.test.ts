@@ -87,6 +87,16 @@ describe("Nous Cloud telemetry", () => {
     expect(calls).toEqual([{ url: "https://oll4.com/beta/api/cloud-stats?days=3", key: "k".repeat(64) }]);
     expect(JSON.stringify(report)).not.toContain("k".repeat(64));
     await expect(readNousCloud(3, fake, join(dir, "missing"))).rejects.toThrow("not configured");
+    // A passing 503 is tried once more (14/12 05:26Z); a second one, or a 401, still fails.
+    const answers = (statuses: number[]) => (async () => {
+      const status = statuses.shift() ?? 200;
+      return status === 200 ? new Response(JSON.stringify(raw)) : new Response("", { status });
+    }) as typeof fetch;
+    expect((await readNousCloud(3, answers([503]), join(dir, "key"), 0)).days).toBe(3);
+    await expect(readNousCloud(3, answers([503, 503]), join(dir, "key"), 0)).rejects.toThrow("answered 503");
+    const once = [401, 200];
+    await expect(readNousCloud(3, answers(once), join(dir, "key"), 0)).rejects.toThrow("answered 401");
+    expect(once).toEqual([200]);
 
     const app = Fastify();
     app.decorateRequest("user", null);

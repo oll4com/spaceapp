@@ -1,3 +1,4 @@
+import type { NousProviderRoom } from "./tokens.js";
 import { type NousCopilot, type Pane } from "@space/contracts";
 import { mailFixOnPane } from "./copilot-questions.js";
 import { pendingNousBriefOf, type CopilotBriefEvent, type NousCopilotDeps, type NousCopilotItem } from "./tools.js";
@@ -33,12 +34,13 @@ async function engineerItems(engineer: EngineerService, owner: string): Promise<
   ];
 }
 /** What the copilots wait on, and Nous's answers to their questions (never their reviews: those reach third parties). */
-export function copilotDeps(options: Pick<NousWiringOptions, "copilots" | "invoke" | "store" | "railCli">, ownerPanes: (owner: string, mode: Pane["mode"]) => Promise<Pane[]>): NousCopilotDeps | undefined {
+export function copilotDeps(options: Pick<NousWiringOptions, "copilots" | "invoke" | "store" | "railCli">, ownerPanes: (owner: string, mode: Pane["mode"]) => Promise<Pane[]>,
+  providerRooms?: (owner: string) => Promise<NousProviderRoom[]>): NousCopilotDeps | undefined {
   const { mail, marketing, freelance, job, design, appStudio, video, security, monitoring, engineer } = options.copilots;
   if (!mail && !marketing && !freelance && !job && !design && !appStudio && !video && !security && !monitoring && !engineer) return undefined;
   const brief = (payload: Record<string, unknown>) => oneLine(String(payload.question ?? payload.summary ?? payload.reasoning ?? ""));
   return {
-    ...(options.invoke ? { control: createCopilotControl({ invoke: options.invoke, store: options.store, ...options.railCli }) } : {}), ...(mail ? { mailFix: mailFixOnPane(mail, ownerPanes) } : {}),
+    ...(options.invoke ? { control: createCopilotControl({ invoke: options.invoke, store: options.store, ...options.railCli, providerRooms }) } : {}), ...(mail ? { mailFix: mailFixOnPane(mail, ownerPanes) } : {}),
     async items(owner) {
       // Every copilot's read at once, kept in this order (stable 4/11: one after another they took 1-1.8 s of each pane board call).
       const parts: Array<Promise<NousCopilotItem[]>> = [];
@@ -241,7 +243,7 @@ export function copilotDeps(options: Pick<NousWiringOptions, "copilots" | "invok
       }
       throw new Error("Only Marketing, Freelance Copilot, App Studio, Security Copilot, Monitoring Copilot, Design and Video panes take briefs; Mail and Job Copilots take answers to their questions.");
     },
-    ...(engineer ? { async releaseProject(owner: string, projectId: string, reason: string) {
+    ...(engineer ? { engineerProjects: (owner: string) => engineer.projects(owner), async releaseProject(owner: string, projectId: string, reason: string) {
       const project = await engineer.setStatus(owner, projectId, "READY", { role: "LEAD", paneId: null, warmAllowance: true }, reason);
       return `Released ${project.id} to READY (Nous, warm approved): ${oneLine(project.title, 120)}`;
     } } : {})

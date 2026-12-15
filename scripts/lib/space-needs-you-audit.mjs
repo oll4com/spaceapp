@@ -44,7 +44,7 @@ export const browserPhrase = (card) => Object.entries(BROWSER_PHRASES).find(([, 
 export const needsYouTitle = (card) => inQuestionOrTitle(card, /needs you( \(.*\))?$/i);
 export const longTitle = (card) => titleOf(card).length >= 198;
 // Greek words in the title next to the English words of the card's fixed phrases. "Checked first:" is not one (stage 8): it is the body's marker, which the face folds under a heading in the interface language.
-export const mixedLanguage = (card) => /[α-ωά-ώ]{4,}/i.test(titleOf(card)) && /\b(it still waits|what should happen|needs you)\b/i.test(titleOf(card) + card.last.body);
+export const mixedLanguage = (card) => /[ά-ώ]{4,}/i.test(titleOf(card)) && /\b(it still waits|what should happen|needs you)\b/i.test(titleOf(card) + card.last.body);
 export const FOREIGN_SCRIPT = /[֐-׿؀-ۿЀ-ӿ一-鿿぀-ヿ가-힯]/;
 export const foreignTranslation = (card) => Boolean(payloadOf(card).translated) && FOREIGN_SCRIPT.test(JSON.stringify(payloadOf(card).translated));
 export const closedWithoutAnswer = (card) => !card.answer && card.last.status === "RESOLVED";

@@ -48,7 +48,7 @@ import { VAULT_BROKER_HOST_SOCKET_PATH, createSocketVaultBroker, sealedFillBroke
 import { readVaultTarget, runSealedFill, vaultPageFrames, type SealedFillPage } from "./vault/sealed-fill.js";
 import { maskQrCodes } from "./browser-qr-mask.js";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, makeSpaceId, nowIso, redactMemoryText, type SpaceStore } from "@space/runtime";
-import { WEBAUTHN_BRIDGE_MS, bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, type WebAuthnBridgeInput, type WebAuthnPending } from "./browser-webauthn.js";
+import { WEBAUTHN_BRIDGE_MS, bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, withWebAuthnNote, type WebAuthnBridgeInput, type WebAuthnPending } from "./browser-webauthn.js";
 import { BrowserControlHeldError } from "./browser-errors.js";
 import type { SpaceApiConfig } from "./config.js";
 import { challengeFitScript } from "./challenge-fit.js";
@@ -4828,7 +4828,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       const fresh = await store.getPaneBrowserSession(session.sessionId);
       const pages = new Set(runtime.pageSessions.values());
       const passkey = [...runtime.webAuthnPending ?? []].find(([key]) => pages.has(key.split(":")[0]!))?.[1];
-      if (passkey) text = text ? `${webAuthnAgentNote(passkey)}\n\n${text}` : webAuthnAgentNote(passkey);
+      text = withWebAuthnNote(input.type, text, passkey);
       return browserToolActionResultSchema.parse({ session: fresh ?? session, frame, text });
     },
     captureFrame,

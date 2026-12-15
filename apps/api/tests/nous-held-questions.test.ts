@@ -5,6 +5,7 @@ import { createNousService, toolSubjects, type NousRunner, type NousServiceDeps 
 import { heldCardLine, heldQuestionItem, heldQuestionRecall, renderHeldQuestions } from "../src/nous/copilot-questions.js";
 import { itemActed, type NousTurnAct, type NousTurnItem } from "../src/nous/turn-items.js";
 import { askLines } from "../src/nous/daily-review.js";
+import { NOUS_RETRIEVED_SECTION_CHARS } from "../src/nous/retrieval.js";
 
 // Plan clipboard:7L5KyWp3kQsP step 1 (goal ee5a573e): no copilot question held for Nous is lost by a Nous turn.
 const owner = "user:operator";
@@ -194,6 +195,16 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
     const text = renderHeldQuestions([{ card: first }, { card: second }], at);
     expect(text.split("Never give a GPA").length).toBe(2);
     expect(text).toContain("memory holds: space_memory:grades0001 (whole above); 1 more match");
+  });
+
+  it("shows every held card but prints their memory whole only within the section's budget, naming the rest by id (live 14/12)", () => {
+    const entry = (n: number) => `space_memory:big${n} "Rule ${n}" → ${"x".repeat(5_000)}`;
+    const cards = Array.from({ length: 10 }, (_, i) => ({ card: { ...card, id: `notification:many${i}`, payload: { ...card.payload, recall: [entry(i * 2), entry(i * 2 + 1)] } } as SpaceNotification }));
+    const text = renderHeldQuestions(cards, at);
+    expect(cards.every(({ card: held }) => text.includes(held.id))).toBe(true);
+    expect(text.split("x".repeat(5_000)).length - 1).toBe(3);
+    expect(text).toContain("space_memory:big19 (space_memory_recall reads it)");
+    expect(text.length).toBeLessThan(NOUS_RETRIEVED_SECTION_CHARS + 10_000);
   });
 
   it("counts in the daily REVIEW the held questions answered within their hour against those escalated, and agents' cards without checked (step 5)", () => {

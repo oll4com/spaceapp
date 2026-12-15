@@ -555,6 +555,8 @@ export interface PostgresPoolOptions {
 export const DEFAULT_SPACE_PG_SOCKET_PATH = "/run/space-postgres/socket/.s.PGSQL.5432";
 /** The loopback port Space's Postgres container publishes (docker-compose.yml): only a URL naming it is that server. */
 const SPACE_PG_PUBLISHED_PORT = "54329";
+// Same as APP_STUDIO_APK_FOLDER (apps/api/src/app-studio/service.ts): the folder the Nous app updater reads.
+const NOUS_APK_RELEASE_FOLDER = "Apps/Android";
 
 export function isSocketAccessible(socketPath = DEFAULT_SPACE_PG_SOCKET_PATH): boolean {
   try {
@@ -7449,13 +7451,20 @@ export class PostgresSpaceStore implements SpaceStore {
       await client.query("SELECT pg_advisory_xact_lock(hashtext('rooms_order_lock'))");
       const room = await this.getRoomForUpdate(client, roomId);
       // The FK leaves the room's files with room_id NULL, reachable by no user (12.5 GB on 1/12); the expiry sweep removes them after a 7-day grace, pinned ones stay.
-      const expiring = await client.query<{ id: string }>(
-        "SELECT id FROM artifacts WHERE room_id = $1 AND expires_at IS NULL AND pinned_at IS NULL AND deleted_at IS NULL",
-        [roomId]
+      const files = await client.query<{ id: string; release: boolean; expirable: boolean }>(
+        `SELECT id, COALESCE(metadata->>'folder' = $2, false) AS release, (expires_at IS NULL AND pinned_at IS NULL) AS expirable
+         FROM artifacts WHERE room_id = $1 AND deleted_at IS NULL`,
+        [roomId, NOUS_APK_RELEASE_FOLDER]
       );
       await client.query("DELETE FROM rooms WHERE id = $1", [roomId]);
+      // The Nous app updater reads Apps/Android: release APKs move to the owner's first room instead of expiring (13/12: 0.7.0 vanished with its build room).
+      const keeper = (await client.query<{ id: string }>("SELECT id FROM rooms WHERE owner_user_id = $1 ORDER BY room_order ASC, created_at ASC LIMIT 1",
+        [room.ownerUserId])).rows[0]?.id;
+      const kept = keeper ? files.rows.filter((row) => row.release).map((row) => row.id) : [];
+      if (kept.length) await client.query("UPDATE artifacts SET room_id = $2 WHERE id = ANY($1::text[])", [kept, keeper]);
       // After the delete (4/12: room Alex failed 3 times): a row updated earlier in this transaction makes the FK SET NULL re-check its pane_id, whose pane the cascade already removed.
-      await client.query("UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE id = ANY($1::text[])", [expiring.rows.map((row) => row.id)]);
+      await client.query("UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE id = ANY($1::text[])",
+        [files.rows.filter((row) => row.expirable && !kept.includes(row.id)).map((row) => row.id)]);
       await client.query(
         `
           WITH ordered AS (

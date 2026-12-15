@@ -50,6 +50,12 @@ async function fixtureProcess(manifest,line,composerText,composerImageName) {
   };
   process.stdin.on('data',data=>{
     input=(input+data.toString()).slice(-128);
+    const probe = !started && input.match(/(?:^|\n)SPACE_SWITCH_([012])\n/);
+    if (probe) {
+      started = true;
+      void write('\x1b[2J\x1b[H' + Array.from({length:80}, (_,i) => `SPACE_SWITCH_OK_${probe[1]} row ${i}\r\n`).join('')).catch(() => process.exit(2));
+      return;
+    }
     if(!started&&/(?:^|\n)SPACE_LOCAL_COMPOSER_START\n/.test(input)){
       started=true;renderComplete=true;
       // Exercise the normal Codex input-readiness gate, including after reload.

@@ -332,9 +332,10 @@ describe("quota handover", () => {
     expect(f.roomTool).not.toHaveBeenCalled();
   });
 
-  function harness(opts: { rooms?: NousProviderRoom[]; code?: boolean; idle?: boolean; cap?: number; resetsAt?: string; busy?: QuotaHandoverDeps["busy"]; runtime?: string; modelId?: string; rule?: string; id?: string; summary?: string } = {}) {
-    const bob = pane(opts.id ?? "pane:bob00001", "Bob", opts.runtime ?? "cli:codex", { cwd: "/opt/spaceapp/var/worktrees/space/wt-x", taskMetadata: { description: "Fix the parser", steps: ["read", "fix"], planId: "clipboard:plan1" } } as never);
-    const andy = pane("pane:andy0001", "Andy", "cli:claude");
+  function harness(opts: { rooms?: NousProviderRoom[]; code?: boolean; idle?: boolean; cap?: number; resetsAt?: string; busy?: QuotaHandoverDeps["busy"]; runtime?: string; modelId?: string; rule?: string; id?: string; summary?: string; worker?: string; andyWorker?: string; engineerHandover?: QuotaHandoverDeps["engineerHandover"] } = {}) {
+    const workerOf = (projectId?: string) => projectId ? { engineerCopilotMetadata: { version: 1, role: "WORKER", projectId } } : {};
+    const bob = pane(opts.id ?? "pane:bob00001", "Bob", opts.runtime ?? "cli:codex", { cwd: "/opt/spaceapp/var/worktrees/space/wt-x", taskMetadata: { description: "Fix the parser", steps: ["read", "fix"], planId: "clipboard:plan1" }, ...workerOf(opts.worker) } as never);
+    const andy = pane("pane:andy0001", "Andy", "cli:claude", workerOf(opts.andyWorker) as never);
     const panes: Pane[] = [bob, ...(opts.idle ? [andy] : [])];
     const details: Record<string, unknown> = { [bob.id]: { status: "waiting", reason: "Usage limit", since, modelId: opts.modelId ?? "gpt-6-sol", resetsAt: opts.resetsAt ?? null, rule: opts.rule }, [andy.id]: { status: "idle" } };
     const records = new Map<string, { version: number; value: QuotaHandoverRecord }>();
@@ -355,7 +356,8 @@ describe("quota handover", () => {
       listPanes: async () => [...panes], execute, reports: async () => "Bob reported: parser half done", notice,
       record: { get: async (id) => records.get(id) ?? null,
         write: async (_pane, value, expected) => { if ((records.get(_pane.id)?.version ?? 0) !== expected) return false; records.set(_pane.id, { version: expected + 1, value }); return true; } },
-      isCode: () => opts.code ?? true, busy: opts.busy, ...(opts.summary !== undefined ? { summary: async () => opts.summary! } : {})
+      isCode: () => opts.code ?? true, busy: opts.busy, ...(opts.summary !== undefined ? { summary: async () => opts.summary! } : {}),
+      ...(opts.engineerHandover ? { engineerHandover: opts.engineerHandover } : {})
     });
     return { handover, execute, notice, records, bob, closedUnder };
   }
@@ -450,6 +452,39 @@ describe("quota handover", () => {
     expect(h.notice).toHaveBeenCalledWith(owner, "quota-handover:pane:bob00001", expect.stringContaining("closed Bob first to make room"));
   });
 
+  // 13/12 engproj:WcKqrCAp-Kwo: Bob's project stayed on his closed pane, so Finn's space_engineer_next was refused until the lease expired into a fresh worker.
+  it("moves an Engineer worker's project to the pane it opens, before the task text, and back when the send is refused", async () => {
+    const moves: string[] = [];
+    const engineerHandover = vi.fn(async (_owner: string, project: string, from: string, to: string) => { moves.push(`${project} ${from}->${to}`); });
+    const h = harness({ idle: true, worker: "engproj:abc", engineerHandover });
+    const execute = h.execute.getMockImplementation()!;
+    h.execute.mockImplementation(async (owner: string, tool: string, args?: unknown) => {
+      if (tool === "space_send_to_pane") moves.push("send");
+      return (execute as (...a: unknown[]) => Promise<{ ok: boolean; result: string }>)(owner, tool, args);
+    });
+    await h.handover.tick();
+    // Never the idle Andy: a refused send would leave a reused pane tagged as the project's worker.
+    expect(h.execute.mock.calls.map((call) => call[1])).toEqual(["space_open_panes", "space_set_pane_model", "space_send_to_pane", "space_close_pane"]);
+    expect(moves).toEqual(["engproj:abc pane:bob00001->pane:new00001", "send"]);
+    expect(String((h.execute.mock.calls[2]![2] as { text: string }).text)).toContain("Engineer Copilot project engproj:abc is now this pane's");
+
+    const refused = harness({ worker: "engproj:abc", engineerHandover });
+    moves.length = 0;
+    const open = refused.execute.getMockImplementation()! as (...a: unknown[]) => Promise<{ ok: boolean; result: string }>;
+    refused.execute.mockImplementation(async (_owner: string, tool: string) => tool === "space_open_panes" ? open(_owner, tool)
+      : { ok: tool !== "space_send_to_pane", result: tool === "space_send_to_pane" ? "send refused" : `ran ${tool}` });
+    await refused.handover.tick();
+    expect(moves).toEqual(["engproj:abc pane:bob00001->pane:new00001", "engproj:abc pane:new00001->pane:bob00001"]);
+    expect(refused.notice).toHaveBeenCalledWith(owner, "quota-handover:pane:bob00001", expect.stringContaining("send refused"));
+  });
+
+  it("never reuses an idle Engineer worker (pane:CQMfRHZjeBGk 13/12: a fresh worker at its prompt took a handover before its kickoff)", async () => {
+    const h = harness({ idle: true, andyWorker: "engproj:other" });
+    await h.handover.tick();
+    expect(h.execute.mock.calls.map((call) => call[1])).toEqual(["space_open_panes", "space_set_pane_model", "space_send_to_pane", "space_close_pane"]);
+    expect(h.execute.mock.calls[2]![2]).toMatchObject({ panes: ["pane:new00001"] });
+  });
+
   it("reuses an idle pane of the target CLI instead of opening one", async () => {
     const h = harness({ idle: true });
     await h.handover.tick();
@@ -477,6 +512,21 @@ describe("quota handover", () => {
     expect(h.execute.mock.calls.map((call) => call[1])).toEqual(["space_open_panes", "space_set_pane_model", "space_send_to_pane", "space_close_pane"]);
     expect(h.execute.mock.calls[1]![2]).toMatchObject({ pane: "pane:new00001" });
     expect(String(busy.mock.calls[0]![3])).toContain("parser half done");
+  });
+
+  // 14/12 Emma: the Engineer lead's CLI went to Gemini on Claude's limit; it moves only along the code routes (Opus, then Astra; operator 5/12).
+  it("switches the Engineer Copilot lead's CLI to Astra, never Gemini, when Claude has no room", async () => {
+    const lead = pane("pane:emma0001", "Emma", "cli:claude", { mode: "ENGINEER_COPILOT" });
+    const switched: string[] = [];
+    await createQuotaHandover({
+      owners: async () => [owner], rooms: async () => [felix], now: () => Date.parse("2026-11-14T12:30:00.000Z"),
+      providerRooms: async () => [room("claude", "Claude Max", 0), room("gemini", "Gemini (Antigravity)", 80), room("codex", "Codex", 50)],
+      readActivity: async () => ({ data: [lead], activity: {}, details: { [lead.id]: { status: "waiting", reason: "Usage limit", since } }, sampledAt: since } as never),
+      listPanes: async () => [lead], execute: vi.fn(async () => ({ ok: true, result: "ran" })), reports: async () => "", notice: vi.fn(async () => {}),
+      switchRuntime: async (_owner, target, runtimeId) => { switched.push(`${target.id}→${runtimeId}`); },
+      record: { get: async () => null, write: async () => true }
+    }).tick();
+    expect(switched).toEqual(["pane:emma0001→cli:codex"]);
   });
 
   // 2/12 Dino/Bob (nous_msg:453d1250): the Mail Copilot sat 14 h at the Claude pool's limit with payment failures waiting; it keeps its pane, its CLI moves.
@@ -558,6 +608,18 @@ describe("quota handover", () => {
     expect(h.execute).not.toHaveBeenCalled();
     expect(h.notice).toHaveBeenCalledTimes(1);
     expect(h.records.get("pane:bob00001")?.value.status).toBe("NO_ROOM");
+  });
+
+  // 15/12 audit: provider-recovery's POOL_WAIT and this NO_ROOM rewrote one record every minute (Iris v166), each NO_ROOM a new Nous line.
+  it("keeps provider-recovery's POOL_WAIT of the same wait and says no room once", async () => {
+    const h = harness({ rooms: [room("codex", "Codex", 0), room("claude", "Claude Max", 3)] });
+    const pool = () => h.records.set(h.bob.id, { version: (h.records.get(h.bob.id)?.version ?? 0) + 1, value: { status: "POOL_WAIT", since, at: new Date(Date.parse(since) + 60_000).toISOString() } });
+    pool();
+    await h.handover.tick();
+    pool();
+    await h.handover.tick();
+    expect(h.notice).toHaveBeenCalledTimes(1);
+    expect(h.records.get(h.bob.id)?.value.status).toBe("POOL_WAIT");
   });
 
   it("does nothing while the pane's own pool still has room", async () => {

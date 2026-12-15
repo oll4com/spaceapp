@@ -340,6 +340,7 @@ export const PaneCard = memo(function PaneCard({
   isMoveDialogOpen,
   isVisibleInShell,
   isPresentationInteractive = true,
+  fullscreenStaging = false,
   isFloatingYouTube = false,
   onToggleYouTubeFloating,
   isTerminalOutputVisible,
@@ -416,6 +417,7 @@ export const PaneCard = memo(function PaneCard({
   isVisibleInShell: boolean;
   /** The containing room layer is exposed to assistive technology. */
   isPresentationInteractive?: boolean;
+  fullscreenStaging?: boolean;
   isFloatingYouTube?: boolean;
   onToggleYouTubeFloating?: () => void;
   isTerminalOutputVisible: boolean;
@@ -2155,6 +2157,8 @@ export const PaneCard = memo(function PaneCard({
       data-drop-position={dragOverPaneId === pane.id && draggedPaneId !== pane.id ? (dragOverPosition ?? "before") : undefined}
       data-completion-state={completionState}
       data-minimized={pane.isMinimized ? "true" : "false"}
+      data-fullscreen-staging={fullscreenStaging || undefined}
+      inert={fullscreenStaging || undefined}
       data-shell-visible={isVisibleInShell ? "true" : "false"}
       aria-hidden={isPresentationInteractive && !isVisibleInShell ? true : undefined}
       aria-label={`${title} agent ${agentNumber}`}
