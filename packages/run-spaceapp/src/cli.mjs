@@ -53,6 +53,8 @@ import {
 } from "./index.mjs";
 import { captureProbe, inspectStoragePlan, storageChecks } from "./storage.mjs";
 import {
+  DOCKER_PROBE_TIMEOUT_MS,
+  dockerDesktopFailureHelp,
   ensureDockerAvailable,
   prepareDockerCliPath,
   UUID_PATTERN,
@@ -89,6 +91,7 @@ const APPLICATION_READY_MAX_ATTEMPTS = APPLICATION_READY_WAIT_MS / APPLICATION_R
 const APPLICATION_READY_PROGRESS_ATTEMPTS = 30_000 / APPLICATION_READY_POLL_MS;
 const APPLICATION_READY_LOG_INTERVAL_SECONDS = 120;
 const SETUP_STATUS_TIMEOUT_MS = 10_000;
+const COMMAND_TIMED_OUT = 124;
 const trustedCommands = new Set([
   "codesign",
   "docker",
@@ -196,12 +199,13 @@ async function promptChoice(stdin, stdout, question, options, { defaultIndex = 0
   }
 }
 
-async function finalConfirmation(stdin, stdout, lines) {
+async function finalConfirmation(stdin, stdout, lines, { defaultYes = false } = {}) {
   stdout.write("SpaceApp setup plan:\n");
   for (const line of lines) {
     stdout.write(`  - ${line}\n`);
   }
-  const approved = await promptYesNo(stdin, stdout, "Apply this plan?", { defaultYes: false, answerKey: "confirm" });
+  // --non-interactive never takes a Yes default: applying needs an explicit confirm answer.
+  const approved = await promptYesNo(stdin, stdout, "Apply this plan?", { defaultYes: defaultYes && stdin?._spaceappPromptController?.nonInteractive !== true, answerKey: "confirm" });
   if (!approved) {
     stdout.write("Cancelled. No changes were made.\n");
   }
@@ -856,6 +860,7 @@ async function installSteps(args, {
     stdout,
     stderr,
     execute,
+    sleep,
     installArgs: {
       root, requestedProfile, requestedAccessMode, noOpen, autoConfirm: true, companionsEnabled, ref, noWebRelay,
       localImages: globalFlags.localImages, logFile: globalFlags.logFile, json: globalFlags.json,
@@ -1216,11 +1221,13 @@ async function planInteractiveSetup({
       { label: "light (2 GB class: workflows + one managed browser)", value: "light" },
       { label: "standard (legacy compatibility)", value: "standard" }
     ], { defaultIndex: Math.max(0, ["auto", "small", "medium", "large", "light", "standard"].indexOf(parsed.requestedProfile)), answerKey: "profile" });
-    const accessChoice = await promptChoice(stdin, stdout, "Which access mode?", [
+    // host-root exists only on Linux, so Windows and macOS have no access question (an explicit --access host-root still fails later).
+    const accessChoice = platform !== "linux" ? parsed.requestedAccessMode ?? "isolated" : await promptChoice(stdin, stdout, "Which access mode?", [
       { label: "isolated (recommended; no host access)", value: "isolated" },
       { label: "host-root (Linux only; CLI sessions can read and modify the whole host)", value: "host-root" }
     ], { defaultIndex: parsed.requestedAccessMode === "host-root" ? 1 : 0, answerKey: "access" });
-    const companionsChoice = await promptYesNo(stdin, stdout, "Enable companion integrations (Claude Code, browser companions)?", { defaultYes: parsed.companionsEnabled, answerKey: "companions" });
+    stdout.write("Companions are two optional helper containers: codex-lb (pools Codex/ChatGPT accounts) and Headroom (compresses context sent to OpenAI-compatible APIs); most setups leave them off.\n");
+    const companionsChoice = await promptYesNo(stdin, stdout, "Enable companion services (codex-lb, Headroom)?", { defaultYes: parsed.companionsEnabled, answerKey: "companions" });
     stdout.write(
       "Anonymous telemetry sends spaceapp.dev a random install ID with the OS and its version, CPUs, RAM, profile,\n" +
       "install progress, screen size, browser, language and country (no IP is stored), whether the owner, a CLI and\n" +
@@ -1250,7 +1257,7 @@ async function planInteractiveSetup({
       `Docker installation: ${dockerChoice ? "automatic if missing" : "not included"}`,
       `Open browser afterwards: ${openBrowserChoice ? "yes" : "no"}`,
       "Future refreshes preserve data, workspaces, credentials, secrets, and persistent Docker volumes."
-    ]);
+    ], { defaultYes: true });
     if (!approved) {
       return { exit: 0 };
     }
@@ -1393,6 +1400,7 @@ async function detectDockerAvailable({ execute }) {
 }
 
 async function offerUnattendedContinuation(root, runtimeVersion, stdin, stdout, actions) {
+  stdout.write("If Windows must restart for Docker, Yes lets SpaceApp finish this same setup by itself after you sign in again.\n");
   const answer = await promptYesNo(
     stdin,
     stdout,
@@ -2470,7 +2478,7 @@ async function updateCommand(args, { root, config, version, platform, stdin, std
       return 0;
     }
   }
-  const prerequisites = await ensureDocker({ platform, arch, env, stdin, stdout, stderr, execute,
+  const prerequisites = await ensureDocker({ platform, arch, env, stdin, stdout, stderr, execute, sleep,
     installArgs: { root, requestedProfile: config.profile, noOpen: true, autoConfirm: true } });
   if (prerequisites.reexecuted || prerequisites.code !== 0) return prerequisites.code;
   const resources = await inspectResources(root);
@@ -2543,52 +2551,33 @@ async function doctor({
     ...resourceChecks.filter((check) => !storagePlan || check.name !== "Free disk"),
     ...(storagePlan ? storageChecks(storagePlan, detectedResources) : [])
   ];
-  const dockerResults = [];
-  for (const probe of [
-    { name: "Docker CLI", command: "docker", args: ["--version"] },
-    { name: "Docker Compose", command: "docker", args: ["compose", "version"] },
-    { name: "Docker Engine", command: "docker", args: ["info"] }
-  ]) {
+  // Each result prints as soon as it is known, so a slow Docker probe never leaves the terminal silent.
+  const report = (check) => (check.ok ? stdout : stderr).write(`${check.ok ? "PASS" : "FAIL"} ${check.name}: ${check.detail}\n`);
+  checks.forEach(report);
+  const dockerCheck = async (name, args, failureDetail) => {
     const code = dockerReady
       ? 0
-      : await execute(probe, { stdin, stdout: null, stderr: null });
-    dockerResults.push({ ...probe, code });
-  }
-  const [dockerCli, dockerCompose, dockerEngine] = dockerResults;
-  checks.push({
-    name: dockerCli.name,
-    ok: dockerCli.code === 0,
-    detail: dockerCli.code === 0
-      ? "available"
-      : dockerCli.code === 127
-        ? "not found on PATH"
-        : `unavailable (exit ${dockerCli.code})`
-  });
-  checks.push({
-    name: dockerCompose.name,
-    ok: dockerCompose.code === 0,
-    detail: dockerCompose.code === 0
-      ? "available"
-      : dockerCli.code !== 0
-        ? "not available because Docker CLI is missing"
-        : `plugin unavailable (exit ${dockerCompose.code})`
-  });
-  checks.push({
-    name: dockerEngine.name,
-    ok: dockerEngine.code === 0,
-    detail: dockerEngine.code === 0
-      ? "available"
-      : dockerCli.code === 0
-        ? "installed but not running or inaccessible"
-        : "not reachable because Docker CLI is missing"
-  });
-  for (const check of checks) {
-    (check.ok ? stdout : stderr).write(`${check.ok ? "PASS" : "FAIL"} ${check.name}: ${check.detail}\n`);
-  }
+      : await execute({ name, command: "docker", args, timeoutMs: DOCKER_PROBE_TIMEOUT_MS }, { stdin, stdout: null, stderr: null });
+    const check = {
+      name,
+      ok: code === 0,
+      detail: code === 0 ? "available" : code === COMMAND_TIMED_OUT ? `did not answer within ${DOCKER_PROBE_TIMEOUT_MS / 1_000} s` : failureDetail(code)
+    };
+    checks.push(check);
+    report(check);
+    return { code };
+  };
+  const dockerCli = await dockerCheck("Docker CLI", ["--version"],
+    (code) => code === 127 ? "not found on PATH" : `unavailable (exit ${code})`);
+  const dockerCompose = await dockerCheck("Docker Compose", ["compose", "version"],
+    (code) => dockerCli.code !== 0 ? "not available because Docker CLI is missing" : `plugin unavailable (exit ${code})`);
+  const dockerEngine = await dockerCheck("Docker Engine", ["info"],
+    () => dockerCli.code === 0 ? "installed but not running or inaccessible" : "not reachable because Docker CLI is missing");
   if (dockerCli.code !== 0 || dockerCompose.code !== 0) {
     stderr.write(`${dockerInstallHelp(platform)}\n`);
   } else if (dockerEngine.code !== 0) {
     stderr.write(`${dockerEngineHelp(platform)}\n`);
+    if (platform === "win32" || platform === "darwin") stderr.write(await dockerDesktopFailureHelp({ platform }));
   }
   // INT5-C-F3: where the sandbox ladder ends at --no-sandbox, the running app's health says so; information only, no exit code.
   const running = request && dockerEngine.code === 0 ? await loadConfig(root).catch(() => null) : null;
@@ -2759,7 +2748,8 @@ export function executeCommand(spec, { stdin, stdout, stderr, input } = {}) {
     });
     if (!background && child.stdout && stdout) child.stdout.pipe(stdout, { end: false });
     if (!background && child.stderr && stderr) child.stderr.pipe(stderr, { end: false });
-    if (Number.isFinite(spec.timeoutMs) && spec.timeoutMs > 0) commandTimer = setTimeout(() => child.kill(), spec.timeoutMs);
+    let timedOut = false;
+    if (Number.isFinite(spec.timeoutMs) && spec.timeoutMs > 0) commandTimer = setTimeout(() => { timedOut = true; child.kill(); }, spec.timeoutMs);
     child.once("error", (error) => {
       clearTimeout(launchTimer);
       clearTimeout(commandTimer);
@@ -2772,7 +2762,8 @@ export function executeCommand(spec, { stdin, stdout, stderr, input } = {}) {
     child.once("close", (code, signal) => {
       clearTimeout(launchTimer);
       clearTimeout(commandTimer);
-      resolve(code ?? (signal ? 1 : 0));
+      // 124 = timed out, as with GNU timeout(1).
+      resolve(timedOut ? COMMAND_TIMED_OUT : code ?? (signal ? 1 : 0));
     });
     if(background)launchTimer=setTimeout(()=>{child.unref();resolve(0);},750);
     if (input !== undefined && !background) {

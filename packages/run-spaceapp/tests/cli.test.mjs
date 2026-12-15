@@ -131,7 +131,9 @@ function ttyStdin(...answers) {
 }
 
 const FRESH_APPROVALS = ["", "", "", "", "", "y"];
-const FRESH_APPROVALS_WINDOWS = ["", "", "", "", "", "y", ""];
+// Windows and macOS have no access-mode question; Windows adds the RunOnce question after the plan.
+const FRESH_APPROVALS_WINDOWS = ["", "", "", "", "y", ""];
+const FRESH_APPROVALS_MAC = ["", "", "", "", "y"];
 // Stops a test from reaching the live install-ping endpoint (2026-12-01 leaks), whatever its telemetry answer.
 const offlineRequest = async (url) => { throw new Error(`offline test: no request to ${url}`); };
 
@@ -650,9 +652,6 @@ test("install accepts the usable memory reported by an 8 GB-class Linux guest", 
       argument.endsWith("compose.host-access.yml") ? "compose.host-access.yml" : argument
     )
   ]), [
-    ["docker", "docker", "--version"].slice(1),
-    ["docker", "compose", "version"],
-    ["docker", "info"],
     ["docker", "compose.host-access.yml", "pull"],
     ["docker", "-d", "--remove-orphans"],
     ["docker", "scripts/rotate-owner-setup-token.mjs", "--stdin"],
@@ -737,7 +736,7 @@ test("host-root install is rejected on non-Linux hosts before Docker or installa
         platform,
         stdout: capture().stream,
         stderr: capture().stream,
-        stdin: ttyStdin(...(platform === "win32" ? FRESH_APPROVALS_WINDOWS : FRESH_APPROVALS)),
+        stdin: ttyStdin(...(platform === "win32" ? FRESH_APPROVALS_WINDOWS : FRESH_APPROVALS_MAC)),
         prepareDockerPath: async () => {
           calls.prepareDockerPath += 1;
         },
@@ -1438,7 +1437,7 @@ test("install honors an explicit standard profile and uses the native browser op
       platform,
       stdout: capture().stream,
       stderr: capture().stream,
-      stdin: ttyStdin(...(platform === "win32" ? FRESH_APPROVALS_WINDOWS : FRESH_APPROVALS)),
+      stdin: ttyStdin(...(platform === "win32" ? FRESH_APPROVALS_WINDOWS : FRESH_APPROVALS_MAC)),
       inspectResources: async () => eightGigabyteClassLinuxGuest,
       request: readyUnclaimedRequest,
       sleep: async () => {},
