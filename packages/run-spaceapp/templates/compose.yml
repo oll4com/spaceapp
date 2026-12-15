@@ -58,6 +58,8 @@ services:
       SPACE_BROWSER_HOST_TRANSPORT: unix
       SPACE_BROWSER_HOST_SOCKET: /run/spaceapp-browser/browser-host.sock
       SPACE_BROWSER_SESSIONS_DEFAULT_URL: about:blank
+      # First setup's Browser check opens the API's /healthz from the browser container, where 127.0.0.1 is not the API (Mac lab 2026-12-15).
+      SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: http://spaceapp-core:4911
     ports:
       - "${SPACEAPP_BIND_HOST}:${SPACEAPP_PORT}:4911"
     volumes:
@@ -189,6 +191,8 @@ services:
       SPACE_BROWSER_SESSIONS_ENABLED: "true"
       SPACE_BROWSER_HOST_SOCKET: /run/spaceapp-browser/browser-host.sock
       SPACE_BROWSER_SESSIONS_DEFAULT_URL: about:blank
+      # First setup's Browser check opens the API's /healthz from the browser container, where 127.0.0.1 is not the API (Mac lab 2026-12-15).
+      SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: http://spaceapp-core:4911
     # Its profiles and recordings only, never the rest of the data volume (memory, other artifacts).
     volumes:
       - spaceapp-browser-socket:/run/spaceapp-browser
