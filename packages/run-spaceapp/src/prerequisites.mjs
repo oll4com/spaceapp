@@ -15,6 +15,8 @@ const DOCKER_TERMS_URL = "https://www.docker.com/legal/docker-subscription-servi
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1_000;
 // A stopped Docker Desktop engine makes `docker info` hang forever (17 min in silence on a Windows VM without Hyper-V).
 export const DOCKER_PROBE_TIMEOUT_MS = 15_000;
+const DOCKER_POLL_MS = 2_000;
+const DESKTOP_WAIT_MS = 10 * 60_000;
 export const DOCKER_CANNOT_START_DOCS_URL = "https://spaceapp.dev/docs/docker-cannot-start/";
 // Docker also prints generic WSL lines ("virtualization is not enabled", "Failed to detect nested virtualization support") after its hypervisor diagnosis; only the diagnosis fields name the cause.
 // Docker Desktop's own words for an engine that cannot start; the most recent match in its host logs names the cause.
@@ -423,8 +425,9 @@ async function ensureWindowsDocker({
     "If Docker shows \"Welcome to Docker\", select \"Skip\" in the top-right (or sign in), and accept any remaining Docker prompt.\n" +
     "Keep this terminal open; SpaceApp will continue automatically when Docker is ready (up to 10 minutes).\n"
   );
+  const deadline = Date.now() + DESKTOP_WAIT_MS;
   await execute(
-    { command: "docker", args: ["desktop", "start", "--detach"] },
+    { command: "docker", args: ["desktop", "start", "--detach"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS },
     { stdin, stdout: null, stderr: null }
   );
   const launchCode = await launch({
@@ -437,7 +440,7 @@ async function ensureWindowsDocker({
     stderr.write("Docker Desktop is installed, but SpaceApp could not start it.\n");
     return { code: launchCode, reexecuted: false };
   }
-  if (await waitForDocker({ execute, sleep, attempts: 300 })) {
+  if (await waitForDocker({ execute, sleep, deadline })) {
     stdout.write("Docker Desktop is ready.\n");
     return { code: 0, reexecuted: false };
   }
@@ -563,12 +566,14 @@ async function ensureMacDocker({
   }
 
   await prepareDockerCliPath({ platform: "darwin", env, pathExists });
+  stdout.write("Waiting up to 10 minutes for Docker Desktop. Complete any prompts in Docker Desktop.\n");
+  const deadline = Date.now() + DESKTOP_WAIT_MS;
   const launchCode = await launch({ operation: "open-docker-desktop" });
   if (launchCode !== 0) {
     stderr.write("Docker Desktop is installed, but SpaceApp could not start it.\n");
     return { code: launchCode, reexecuted: false };
   }
-  if (await waitForDocker({ execute, sleep, attempts: 300 })) {
+  if (await waitForDocker({ execute, sleep, deadline })) {
     stdout.write("Docker Desktop is ready.\n");
     return { code: 0, reexecuted: false };
   }
@@ -625,7 +630,7 @@ async function ensureLinuxDocker({
     );
     return { code: startCode, reexecuted: false };
   }
-  if (await waitForDocker({ execute, sleep, attempts: 15 })) {
+  if (await waitForDocker({ execute, sleep, deadline: Date.now() + 30_000 })) {
     stdout.write("Docker Engine is ready.\n");
     return { code: 0, reexecuted: false };
   }
@@ -697,29 +702,18 @@ async function confirmQuestion({ stdin, stdout, question }) {
   }
 }
 
-async function dockerCliAndComposeAreAvailable(execute) {
-  for (const spec of [
-    { command: "docker", args: ["--version"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS },
-    { command: "docker", args: ["compose", "version"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS }
-  ]) {
-    if (await execute(spec, { stdout: null, stderr: null }) !== 0) {
-      return false;
-    }
-  }
-  return true;
+async function dockerCliAndComposeAreAvailable(execute, deadline = Infinity) {
+  return await dockerProbe(execute, ["--version"], deadline) && dockerProbe(execute, ["compose", "version"], deadline);
 }
 
-async function dockerIsReady(execute) {
-  for (const spec of [
-    { command: "docker", args: ["--version"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS },
-    { command: "docker", args: ["compose", "version"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS },
-    { command: "docker", args: ["info"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS }
-  ]) {
-    if (await execute(spec, { stdout: null, stderr: null }) !== 0) {
-      return false;
-    }
-  }
-  return true;
+async function dockerProbe(execute, args, deadline) {
+  const timeoutMs = Math.min(DOCKER_PROBE_TIMEOUT_MS, deadline - Date.now());
+  if (timeoutMs <= 0) return false;
+  return await execute({ command: "docker", args, timeoutMs }, { stdout: null, stderr: null }) === 0;
+}
+
+async function dockerIsReady(execute, deadline = Infinity) {
+  return await dockerCliAndComposeAreAvailable(execute, deadline) && dockerProbe(execute, ["info"], deadline);
 }
 
 async function installLinuxDockerEngine({
@@ -1142,16 +1136,14 @@ function windowsBatchQuote(value) {
   return `"${String(value)}"`;
 }
 
-async function waitForDocker({ execute, sleep, attempts = 90, now = Date.now }) {
-  // Probes can each take up to their timeout, so the promised wait (attempts x 2 s) is also a wall-clock deadline.
-  const deadline = now() + attempts * 2_000;
-  for (let attempt = 0; attempt <= attempts && (attempt === 0 || now() < deadline); attempt += 1) {
-    if (await dockerIsReady(execute)) {
-      return true;
-    }
-    if (attempt < attempts) {
-      await sleep(2_000);
-    }
+async function waitForDocker({ execute, sleep, deadline }) {
+  // Count probe time and Desktop startup against the same budget as the polling delays.
+  const attempts = Math.ceil((deadline - Date.now()) / DOCKER_POLL_MS);
+  for (let attempt = 0; attempt <= attempts; attempt++) {
+    if (await dockerIsReady(execute, deadline)) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0 || attempt === attempts) break;
+    await sleep(Math.min(DOCKER_POLL_MS, remaining));
   }
   return false;
 }
@@ -1172,7 +1164,8 @@ export async function dockerDesktopFailureHelp({ platform = process.platform, en
   const text = logs.sort((a, b) => a.mtime - b.mtime).map((log) => log.text).join("\n");
   let found = null;
   for (const entry of DOCKER_ENGINE_CAUSES) {
-    const at = Math.max(-1, ...[...text.matchAll(new RegExp(entry.pattern.source, "gi"))].map((match) => match.index));
+    let at = -1;
+    for (const match of text.matchAll(new RegExp(entry.pattern.source, "gi"))) at = match.index;
     if (at >= 0 && (!found || at > found.at)) found = { ...entry, at };
   }
   if (!found) {

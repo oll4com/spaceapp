@@ -1405,7 +1405,7 @@ async function applyApprovedConfigRepairs(root, rawExisting) {
 
 async function detectDockerAvailable({ execute }) {
   try {
-    return await execute({ command: "docker", args: ["--version"] }, { stdin: null, stdout: null, stderr: null });
+    return await execute({ command: "docker", args: ["--version"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS }, { stdin: null, stdout: null, stderr: null });
   } catch {
     return 127;
   }
