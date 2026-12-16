@@ -448,6 +448,32 @@ test("Windows explains first-run Docker onboarding and continues when the user f
   assert.equal(stderr.value(), "");
 });
 
+test("Windows shares the printed ten minutes between Desktop start, slow probes and sleeps", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const timeouts = [];
+  const stderr = capture();
+  const result = await ensureDockerAvailable({
+    platform: "win32", arch: "x64", env: { ProgramFiles: "C:\\Program Files" },
+    stdout: capture().stream, stderr: stderr.stream,
+    pathExists: async () => true,
+    launch: async () => 0,
+    sleep: async (ms) => t.mock.timers.tick(ms),
+    execute: async (spec) => {
+      if (spec.command !== "docker") return spec.operation === "windows-restart-pending" ? 1 : 0;
+      if (spec.args[0] === "desktop") assert.equal(spec.timeoutMs, 15_000);
+      else if (!timeouts.length) return spec.args[0] === "info" ? 1 : 0;
+      assert.ok(spec.timeoutMs > 0 && spec.timeoutMs <= 15_000);
+      timeouts.push(spec.timeoutMs);
+      t.mock.timers.tick(spec.timeoutMs);
+      return spec.args[0] === "info" || spec.args[0] === "desktop" ? 124 : 0;
+    }
+  });
+  assert.equal(result.code, 1);
+  assert.match(stderr.value(), /did not become ready after 10 minutes/);
+  assert.equal(Date.now(), 600_000);
+  assert.ok(timeouts.at(-1) < 15_000);
+});
+
 test("Windows bounds the first-run Docker onboarding wait at ten minutes", async () => {
   const stderr = capture();
   let sleepCalls = 0;

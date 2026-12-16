@@ -585,6 +585,7 @@ test("install prompts: Apply defaults to Yes after the questions, explain compan
     const root = await mkdtemp(join(tmpdir(), `spaceapp-wizard-prompts-${platform}-`));
     const stdout = capture();
     let ensureCalls = 0;
+    const probes = [];
     assert.equal(await run(["install", "--no-open"], {
       env: { SPACEAPP_HOME: root },
       platform,
@@ -594,8 +595,9 @@ test("install prompts: Apply defaults to Yes after the questions, explain compan
       inspectResources: async () => eightGigabyteClassLinuxGuest,
       ensureDocker: async () => { ensureCalls += 1; return { code: 1, reexecuted: false }; },
       prepareDockerPath: async () => null,
-      execute: async () => 0
+      execute: async (spec) => { probes.push(spec); return 0; }
     }), 1);
+    if (platform === "win32") assert.equal(probes.find(spec => spec.args[0] === "--version")?.timeoutMs, 15_000);
     assert.equal(ensureCalls, 1, `${platform}: Enter applies the plan`);
     assert.match(stdout.value(), /Apply this plan\? \[Y\/n\]/);
     assert.doesNotMatch(stdout.value(), /Which access mode\?|host-root/);
