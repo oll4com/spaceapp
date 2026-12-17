@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
-import { Readable, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import test from "node:test";
 import {
   DOCKER_REPOSITORY_KEY_FINGERPRINTS,
@@ -15,6 +15,7 @@ import {
   windowsResumeScript,
   windowsPowerShellArgs
 } from "../src/prerequisites.mjs";
+import { PromptController } from "../src/prompt-controller.mjs";
 
 // Docker's real public repository keys; a test "download" writes one to the requested path.
 const keyDownload = (fixture) => async (_url, destination) =>
@@ -589,6 +590,36 @@ test("Windows with installed WSL and a pending restart schedules resume before D
   );
   assert.match(stdout.value(), /Restart Windows when ready/i);
   assert.equal(stderr.value(), "");
+});
+
+test("--non-interactive declines the Windows restart question instead of waiting on the console (rc3 lab 17/12)", async () => {
+  const stdout = capture();
+  const stdin = new PassThrough(); // never answers: the old readline path would hang here
+  stdin._spaceappPromptController = new PromptController({ stdin, stdout: stdout.stream, nonInteractive: true });
+  const calls = [];
+  const result = await ensureDockerAvailable({
+    platform: "win32",
+    arch: "x64",
+    env: { LOCALAPPDATA: "C:\\Users\\Admin\\AppData\\Local" },
+    stdin,
+    stdout: stdout.stream,
+    stderr: capture().stream,
+    execute: async (spec) => {
+      calls.push(spec);
+      return spec.command === "docker" ? 127 : 0;
+    },
+    download: async () => {},
+    launch: async () => 0,
+    pathExists: async () => false,
+    sleep: async () => {},
+    installArgs: { root: "C:\\SpaceApp", requestedProfile: "light", noOpen: false, autoConfirm: true },
+    scheduleResume: async () => 0
+  });
+
+  assert.deepEqual(result, { code: 0, reexecuted: true });
+  assert.match(stdout.value(), /\[y\/N\] n \(non-interactive default\)/);
+  assert.match(stdout.value(), /Restart Windows when ready/i);
+  assert.equal(calls.some((spec) => spec.command === "shutdown.exe"), false);
 });
 
 test("macOS Intel and Apple Silicon verify Docker Desktop quietly and use a clear administrator prompt", async () => {
