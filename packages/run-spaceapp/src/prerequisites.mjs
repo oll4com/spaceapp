@@ -691,6 +691,9 @@ async function confirmWindowsRestart({ stdin, stdout, question }) {
 }
 
 async function confirmQuestion({ stdin, stdout, question }) {
+  // --non-interactive answers No instead of waiting on the console (Windows rc3 lab 17/12: the restart question blocked).
+  const controller = stdin?._spaceappPromptController;
+  if (controller?.nonInteractive === true) return /^(?:y|yes)$/i.test(await controller.readLine(question, { defaultValue: "n" }));
   const readline = createInterface({ input: stdin, output: stdout, terminal: Boolean(stdin.isTTY) });
   try {
     const answer = await readline.question(question);
