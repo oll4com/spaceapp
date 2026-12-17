@@ -483,6 +483,17 @@ describe("Nous's copilot items carry when each was put up for review", () => {
   });
 });
 
+describe("Nous's Mail items skip a deleted pane's review (operator 17/12, Temu mailrev:ce0KerYWNOWI)", () => {
+  it("lists a review of an open Mail pane or of no pane, never one whose pane is gone (no rail shows it, so the operator cannot decide it)", async () => {
+    const { copilotDeps } = await import("../src/nous/wiring.js");
+    const item = (id: string, paneId?: string | null) => ({ kind: "REVIEW", id, message: id, payload: {}, ...(paneId === undefined ? {} : { paneId }) });
+    const mail = { pendingItems: vi.fn(async () => [item("mailrev:open00001", "pane:mail0001"), item("mailrev:gone00001", "pane:Tn8TfHe--Kgz"), item("mailrev:none00001", null), item("mailrev:old000001")]),
+      listRules: vi.fn(async () => []) };
+    const deps = copilotDeps({ copilots: { mail } as never, store: {} as never }, async (_owner, mode) => mode === "MAIL_COPILOT" ? [{ id: "pane:mail0001", mode } as never] : [])!;
+    expect((await deps.items(owner)).map((listed) => listed.id)).toEqual(["mailrev:open00001", "mailrev:none00001", "mailrev:old000001"]);
+  });
+});
+
 describe("Nous reads Job and Mail Copilot panes (space_copilot_state)", () => {
   it("returns a Job Copilot pane's run, events and applications and a Mail Copilot pane's run, events, actions and habits", async () => {
     const { copilotDeps } = await import("../src/nous/wiring.js");

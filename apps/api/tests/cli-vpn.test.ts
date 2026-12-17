@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
-import type { AgentRuntime, CliEgressRouteId, CliToggleRuntimeId, CliVpnConnection, PaneCliSession } from "@space/contracts";
+import { cliServerEgressProfileIds, type AgentRuntime, type CliEgressRouteId, type CliToggleRuntimeId, type CliVpnConnection, type PaneCliSession } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { createCsrfToken, signSession } from "../src/auth.js";
 import { buildCliProcessLaunch } from "../src/cli-terminal.js";
-import type { CliVpnBroker } from "../src/cli-vpn.js";
+import { CliVpnBrokerClient, type CliVpnBroker } from "../src/cli-vpn.js";
 import { getApiConfig } from "../src/config.js";
 import type { DeepSeekHarnessServiceController } from "../src/service-restarts.js";
 
@@ -412,6 +412,38 @@ describe("CLI VPN API", () => {
       expect.objectContaining({ action: "cli.egress.profile.replace", targetId: "thailand" }),
       expect.objectContaining({ action: "cli.egress.profile.verify", targetId: "thailand" })
     ]));
+  });
+
+  it("passes each server route through the admin API, broker decoder and runtime status", async () => {
+    const servers = cliServerEgressProfileIds;
+    let selectedRoute = "direct";
+    const profiles = Object.fromEntries(["greece", "thailand", "mullvad", "nord", ...servers].map((id, index) => [
+      id, connection({ egressIpv4: `192.0.2.${index + 1}` })
+    ]));
+    const execute = vi.fn(async (_command: string, args: string[]) => {
+      const [, , action, id] = args;
+      if (action === "verify-profile" || action === "replace-profile") return JSON.stringify(id && profiles[id]);
+      if (action === "set-global-route" && id) selectedRoute = id;
+      return JSON.stringify({
+        selectedRoute, profiles, directEgressIpv4: "192.0.2.1", removedProfiles: ["mullvad"], disabledProfiles: ["nord"], runtimes: [],
+        ...(action === "egress-status" ? { connection: profiles[selectedRoute] ?? profiles.greece } : {})
+      });
+    });
+    const { app } = await setup({ vpnBroker: new CliVpnBrokerClient(execute) });
+    const headers = authHeaders("ADMIN");
+    for (const id of servers) {
+      const url = `/api/cli/egress/profiles/${id}`;
+      const replaced = await app.inject({ method: "PUT", url, headers, payload: { config: "x".repeat(80) } });
+      expect(replaced.statusCode).toBe(200);
+      const verified = await app.inject({ method: "POST", url: `${url}/verify`, headers, payload: {} });
+      expect(verified.json().egressIpv4).toBe(profiles[id]?.egressIpv4);
+      const routed = await app.inject({ method: "PUT", url: "/api/cli/egress/route", headers, payload: { routeId: id } });
+      expect(routed.statusCode).toBe(200);
+      expect(routed.json().status).toMatchObject({ selectedRoute: id, profiles: { [id]: profiles[id] }, disabledProfiles: ["nord"] });
+    }
+    const badRoute = await app.inject({ method: "PUT", url: "/api/cli/egress/route", headers, payload: { routeId: "unlisted" } });
+    expect(badRoute.statusCode).toBe(422);
+    expect(execute.mock.calls.filter(([, args]) => args[2] === "set-global-route").map(([, args]) => args[3])).toEqual(servers);
   });
 
   it("reports removed VPN profiles so the UI drops them from the menus", async () => {

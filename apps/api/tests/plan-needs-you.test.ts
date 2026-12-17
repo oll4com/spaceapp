@@ -179,12 +179,14 @@ describe("Plan Needs you", () => {
   it("fix 2: a closing pane's open cards move to its plan's item instead of vanishing", async () => {
     const f = fixture([plan("clipboard:planAAAA", { paneId: "pane:p1", waitsOn: null })]);
     await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:p1", source: "AGENT", kind: "NEEDS_HANDS", severity: "ATTENTION", title: "Pay the invoice",
-      body: "The Hetzner invoice needs your card", link: { roomId: "room:r1", paneId: "pane:p1" }, dedupeKey: agentNeedsYouKey("pane:p1"), telegram: null, payload: {} });
+      body: "The Hetzner invoice needs your card", link: { roomId: "room:r1", paneId: "pane:p1", target: "url:https://accounts.hetzner.example/invoice" }, dedupeKey: agentNeedsYouKey("pane:p1"), telegram: null, payload: {} });
     expect(await f.needs.carry(owner, "pane:p1")).toBe(1);
     await f.service.resolve(owner, agentNeedsYouKey("pane:p1"), "its pane is gone");
     const left = await f.waiting();
     expect(left).toHaveLength(1);
     expect(left[0]).toMatchObject({ dedupeKey: planNoticeKey("clipboard:planAAAA"), paneId: null, title: "Pay the invoice", payload: { planId: "clipboard:planAAAA", derived: false } });
+    // Operator-approved 17/12: the moved card keeps the page it opens, so Go still lands on it.
+    expect(left[0]!.link).toMatchObject({ roomId: "room:r1", target: "url:https://accounts.hetzner.example/invoice" });
     // A carried card stays while the plan is open, whatever its waitsOn says.
     expect(await f.needs.sync(owner)).toEqual({ raised: 0, resolved: 0, missing: [] });
   });

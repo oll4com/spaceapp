@@ -41,6 +41,9 @@ const SAME_TASK = /^\s*(?:please\s+)?(?:continue|resume|go on with)\s+(?:your\s+
 // Matched without accents: Greek capitals drop the tonos ("ΜΟΝΟ" for "μόνο").
 // A text naming its task identity but starting other work ("new unrelated task <id>", "do not continue <id>") is not its own task; matched without accents.
 const NOT_OWN = /(?<!\p{L})(?:(?:new|another|unrelated|different|νεο|νεου|νεα|ασχετο|αλλο)\s+(?:\p{L}+\s+)?(?:task|εργο|εργου)|(?:don['’]t|do not|never|μην|μη)\s+(?:continue|resume|συνεχισεις|συνεχισετε))(?!\p{L})/iu;
+/** Operator 17/12: only other work stays off a busy pane. New work opens as such or names a plan, task, project or goal id (its own ids passed before); a queue command goes to idle panes only (R31-1). */
+const NEW_WORK = /^\s*(?:space-queue|implement|code work|new (?:task|work|job|project)|unrelated|take over|υλοποιησ|αναλαβε|αναληψη|νε(?:ο|α|ου)\s+(?:εργο|εργασια|δουλεια|task|project|βημα))(?!\p{L})/iu;
+const OTHER_WORK_ID = /(?<![\w-])(?:clipboard|task|engproj|nous_goal):[A-Za-z0-9_-]{6,}|native:cli:[\w:-]+|(?<!\p{L})(?:[Pp]lan|[Ππ]λανο|[Ππ]λανου|[Tt]ask|[Gg]oal|[Pp]roject)\s+[A-Za-z0-9_-]*(?:\d|_|[a-z][A-Z])[A-Za-z0-9_-]*/u;
 const BARE_RESUME = /^\s*(?:please\s+)?(?:continue|resume|go on|συνεχεια|συνεχισε)(?!\p{L})[^.!?\n:]*[.!]?\s*$/iu;
 const SAME_TASK_GREEK = /^\s*(?:παρακαλω\s+)?(?:συνεχεια|συνεχισε)\s+(?:μονο\s+)?(?:του\s+(?:τρεχοντος|ιδιου|υπαρχοντος)|το\s+(?:τρεχον|ιδιο|υπαρχον))\s+(?:task|εργου|εργο)(?![\p{L}\p{N}_])/iu;
 
@@ -149,6 +152,9 @@ export function busyPaneReason(facts: BusyPaneFacts, text: string): string | nul
   if (own || (named && !NOT_OWN.test(folded) && !(facts.queued && BARE_RESUME.test(identities.reduce((rest, id) => rest.split(id).join(""), folded))))) return null;
   // A continuation behind a queued prompt adds nothing (3/12 review: no second continuation queued).
   if (!facts.queued && (continuation || CONTINUE.test(text) || facts.overlap?.some((name) => namesWhole(text, name)))) return null;
+  // Operator 17/12 (the 5/12 rule was only about other work): an answer, rule change or follow-up on its project queues behind its turn; 14-17/12 46 such texts opened new panes.
+  const foreign = [...properNames(folded)].some((name) => !(facts.topic ?? "").toLowerCase().includes(name));
+  if (!NOT_OWN.test(folded) && !NEW_WORK.test(folded) && !OTHER_WORK_ID.test(folded) && !workRefs(text).length && !foreign && !(facts.queued && BARE_RESUME.test(folded))) return null;
   return [...new Set(reasons), ...(identities.length ? [`same-task continuation identifiers: ${identities.join(", ")}`] : [])].join("; ");
 }
 

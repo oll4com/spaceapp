@@ -99,6 +99,9 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
         labelsLoaded.current = true;
         setStarred(loaded.messages.some((message) => message.starred || message.labelIds.includes("STARRED")));
         setInInbox(loaded.messages.some((message) => message.labelIds.includes("INBOX")));
+        // Opening a mail here reads it too (17/12); a read-only Gmail account refuses, which only goes to the console.
+        if (loaded.messages.some((message) => message.unread)) void api.modifyMailThread(paneId, mail.threadId, { account: mail.account, action: "read" })
+          .catch((caught: unknown) => console.warn("[mail-pane] mark read failed", { account: mail.account, threadId: mail.threadId, message: caught instanceof Error ? caught.message : String(caught) }));
       }
       const sent = loaded.messages.findLast((message) => message.from.address.toLowerCase() === mail.account.toLowerCase());
       setExpanded((current) => current.size ? current : new Set([loaded.messages.at(-1)?.messageId, sent?.messageId].filter((id): id is string => Boolean(id))));

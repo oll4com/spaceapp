@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { SpaceFeatureDisabledError } from "@space/runtime";
+import { SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
+import { roomBrowserPaneRefusal } from "@space/contracts";
+import { isRoomFullRefusal, roomFullBrowserError } from "../src/browser-room-full.js";
 import { tellBrowserRefused } from "../src/cli-browser-bridge-routes.js";
 
 describe("an agent browser the host refused", () => {
@@ -13,5 +15,27 @@ describe("an agent browser the host refused", () => {
     await tellBrowserRefused(new Error("BROWSER_ROUTE: another pane uses this browser account on another network route"), { store, notice }, claims, "pane:browser");
     await tellBrowserRefused(new Error("boom"), { store, notice }, claims, "pane:browser");
     expect(notice).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an agent browser a full room refused (operator goal 17/12)", () => {
+  const store = { getRoom: async (id: string) => ({ id, name: "Alex", ownerUserId: "user:owner" }) as never };
+  const claims = { roomId: "room:x", paneId: "pane:cli" };
+
+  it("knows the store's full-room refusals and nothing else", () => {
+    expect(isRoomFullRefusal(new SpaceConflictError("Room room:x is capped at 16 active panes."))).toBe(true);
+    expect(isRoomFullRefusal(new SpaceConflictError(roomBrowserPaneRefusal("room:x", 4, 1, 4)!))).toBe(true);
+    expect(isRoomFullRefusal(new Error("Room room:x is capped at 16 active panes."))).toBe(false);
+    expect(isRoomFullRefusal(new SpaceConflictError("Pane pane:b is the browser of another agent's TERMINAL pane"))).toBe(false);
+  });
+
+  it("tells the agent its ways out and Nous to free a slot, once per CLI pane", async () => {
+    const notice = vi.fn(async () => undefined);
+    const error = await roomFullBrowserError(new SpaceConflictError("Room room:x is capped at 16 active panes."), { store, notice }, claims);
+    expect(error).toBeInstanceOf(SpaceConflictError);
+    expect(error.message).toMatch(/capped at 16 active panes\. No browser pane was opened\. .*targetPaneId.*slot.*Nous was told/);
+    expect(notice).toHaveBeenCalledWith("user:owner", "browser-room-full:pane:cli", expect.stringContaining("in Alex could not open a browser"));
+    // No Nous on this runtime: the agent still gets the message.
+    await expect(roomFullBrowserError(new SpaceConflictError("x"), { store }, claims)).resolves.toBeInstanceOf(SpaceConflictError);
   });
 });

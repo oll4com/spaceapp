@@ -7,7 +7,8 @@ import type { NeedsYouPlace } from "../needs-you-browser-page.js";
  * run out at 11:09. What an open hands card's place looks like now, from what Space already holds; no model call, nothing stored.
  */
 export interface AskLiveFacts {
-  paneOpen: boolean;
+  /** null: the pane (or its room) was deleted, so nothing can reopen it. */
+  paneOpen: boolean | null;
   /** A card about a page: whether a browser holds it or its address can be opened again; null for a card about no page. */
   pageOpen: boolean | null;
   /** The newest browser handoff on the card's page that had not run out when the card asked. */
@@ -20,6 +21,7 @@ export interface AskLiveFacts {
 const FINISHED = new Set<PaneReport["status"]>(["DONE", "FAILED"]);
 
 export function askLive(facts: AskLiveFacts, now = Date.now()): InboxAskLive {
+  if (facts.paneOpen === null) return { state: "PANE_GONE", line: "The pane was deleted." };
   if (!facts.paneOpen) return { state: "PANE_CLOSED", line: "The pane was closed." };
   const handoff = facts.handoff;
   const held = handoff?.status === "REQUESTED" || handoff?.status === "ACCEPTED";
@@ -40,7 +42,8 @@ const askedAt = (card: SpaceNotification) => typeof card.payload.alertAt === "st
 
 export interface AskLiveDeps {
   notifications: { get(owner: string, id: string): Promise<SpaceNotification | null> };
-  paneOpen(paneId: string): Promise<boolean>;
+  /** null: the pane no longer exists. */
+  paneOpen(paneId: string): Promise<boolean | null>;
   /** needs-you-browser-page.ts `createNeedsYouPlaceReads`: the card's page against the live browsers, read only. */
   places(owner: string): (card: SpaceNotification) => Promise<NeedsYouPlace>;
   /** A room's browser handoffs, newest first. */
@@ -49,6 +52,8 @@ export interface AskLiveDeps {
   reports(owner: string): Promise<PaneReport[]>;
   now?: () => number;
 }
+
+const CLOSED_PANE = "nous:closed-pane:";
 
 /** The live state of each open hands card among `refs` (notification ids); a card that is not one, or whose facts cannot be read, gets none. */
 export function createAskLive(deps: AskLiveDeps) {
@@ -65,7 +70,9 @@ export function createAskLive(deps: AskLiveDeps) {
         if (!card || !needsYou(card) || needsYouPlace(card) !== "PANE") return;
         if (!card.paneId || !card.roomId) {
           // A closed pane's carried card (17/11) is still the operator's; a plan's card never had a pane.
-          if (card.dedupeKey?.startsWith("nous:closed-pane:")) live.set(ref, askLive({ paneOpen: false, pageOpen: null, handoff: null, report: null }));
+          // Operator 17/12: a deleted pane's card offered "Reopen the pane", which could only fail.
+          const closed = card.dedupeKey?.startsWith(CLOSED_PANE) ? card.dedupeKey.slice(CLOSED_PANE.length) : null;
+          if (closed) live.set(ref, askLive({ paneOpen: (await deps.paneOpen(closed)) === null ? null : false, pageOpen: null, handoff: null, report: null }));
           return;
         }
         const asked = Date.parse(askedAt(card));

@@ -122,6 +122,16 @@ function NousCosts({ data }: { data: TokenUsageBreakdown }) {
     </div>
     <p className="nous-cost-key"><span>Input {fmt(input)}</span><span>Output {fmt(output)}</span></p>
     {rows.length ? <Bars title="By Nous activity" total={total} rows={rows.map(row => ({...row, name: row.label, note: row.detail}))} /> : <p>No Nous requests recorded for this period.</p>}
+    {data.efficiency?.length ? <>
+      {/* Plan clipboard:TSRt6U3FDZof step 10: the daily review's background turn figures, per period. */}
+      <h4>Efficiency</h4>
+      <ul className="nous-token-risers" aria-label="Efficiency">
+        {data.efficiency.map((row) => <li key={row.reason}>
+          <span>{row.reason === "INBOX" ? "Inbox turns" : "Standing orders"}</span>
+          <span>{row.turns.toLocaleString("en-US")} turns · {usd(row.costUsd / row.turns)} a turn · {Math.round(100 * row.chained / row.turns)}% started under 60 s after the last turn · {(row.toolCalls / row.turns).toFixed(1)} tool calls a turn · {row.overTen} over 10</span>
+        </li>)}
+      </ul>
+    </> : null}
     <footer className="nous-load-footer">Space Gateway · {data.timeZone} · Updated {formatUserTime(data.until)}</footer>
   </>;
 }

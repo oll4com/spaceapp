@@ -10,7 +10,7 @@ import { RemainingBar, TrendChart } from "./gateway-charts.js";
 import { errorText, type SpaceGatewayClient } from "./gateway-client.js";
 import { PoolModels } from "./PoolModels.js";
 import {
-  accountName, accountStatusLabel, accountStatusTone, formatAgo, formatCostPrecise, formatCountdown, formatDateTime, formatPercent, formatTokens,
+  accountName, accountStatusLabel, accountStatusTone, chipStatus, formatAgo, formatCostPrecise, formatCountdown, formatDateTime, formatPercent, formatTokens,
   gatewayAccountAvailability, planLabel, providerLabel
 } from "./space-gateway-model.js";
 
@@ -155,7 +155,7 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
           {needsSignIn(account)
             ? <button type="button" className={`space-gateway-chip tone-${accountStatusTone(account.status)} is-action`} aria-expanded={signingIn}
               title="Sign this account in again" onClick={() => setSigningIn(true)}>{accountStatusLabel(account.status)}</button>
-            : <span className={`space-gateway-chip tone-${accountStatusTone(account.status)}`}>{accountStatusLabel(account.status)}</span>}
+            : <span className={`space-gateway-chip tone-${accountStatusTone(chipStatus(account))}`}>{accountStatusLabel(chipStatus(account))}</span>}
         </div>
       </header>
       {account.statusReason ? <p className="space-gateway-account-reason">{account.statusReason}</p> : null}
@@ -406,10 +406,12 @@ export function GatewayAccountsTab({ client, settings, initialAccountId, initial
                     if ((event.target as HTMLElement).closest("[data-sign-in]")) setSignInRequest({ id: account.id, at: Date.now() });
                   }}>
                   <span className="gw-list-title"><strong>{accountName(account)}</strong>
-                    <span className={`space-gateway-chip tone-${accountStatusTone(account.status)}${needsSignIn(account) ? " is-action" : ""}`}
+                    <span className={`space-gateway-chip tone-${accountStatusTone(chipStatus(account))}${needsSignIn(account) ? " is-action" : ""}`}
                       data-sign-in={needsSignIn(account) ? "" : undefined} title={needsSignIn(account) ? "Sign this account in again" : undefined}>
-                      {accountStatusLabel(account.status)}</span></span>
+                      {accountStatusLabel(chipStatus(account))}</span></span>
                   <span className="space-gateway-note">{providerLabel(account.provider)} · {planLabel(account.planType)}{account.email ? ` · ${hideEmails ? "Email hidden" : account.email}` : ""}</span>
+                  {/* 17/12: an Active account Google refuses ("Verify your account") says so in the list too. */}
+                  {account.status === "ACTIVE" && account.statusReason ? <span className="space-gateway-account-reason">{account.statusReason}</span> : null}
                   <UsageWindows account={account} windows={windows} now={now} compact />
                 </button>
                 <AccountSwitch account={account} compact disabled={switching === account.id} onChange={(enabled) => void setEnabled(account, enabled)} />

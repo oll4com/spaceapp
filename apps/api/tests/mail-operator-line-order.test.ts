@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { grantsPaneMail, operatorLineOrders } from "../src/mail-copilot/operator-line-order.js";
+import { grantsPaneMail, holdsPaneMail, operatorLineOrders } from "../src/mail-copilot/operator-line-order.js";
 import { noteOperatorPaneInput, OPERATOR_ORDER_MS, operatorLinesSince } from "../src/queue-operator-grants.js";
 import { noteSpacePrompt } from "../src/space-prompts.js";
 
@@ -41,3 +41,12 @@ describe("a mail the operator ordered in a CLI pane needs no second approval", (
   });
 });
 
+
+// Operator 17/12: no approval by default; only a fresh line asking to see the mail first, or to stop, holds it.
+describe("a pane's mail needs approval only when the operator asked for it", () => {
+  it("holds on a stop or see-first line, never on a plain order or on no line", () => {
+    expect(holdsPaneMail([])).toBe(false);
+    for (const line of ["στειλε το εμαιλ στην google", "δεν θελω εγγρισεις στα εμαιλ!!", "δεν χρειαζεται να εγγρινω τιποτας στειλε το εμαιλ!!"]) expect(holdsPaneMail([line])).toBe(false);
+    for (const line of ["δειξε μου το mail πριν το στειλεις", "θελω να το εγκρινω", "μην στελνεις τιποτα", "let me review it before you send"]) expect(holdsPaneMail([line])).toBe(true);
+  });
+});

@@ -5,6 +5,7 @@ import { DOT_SCHEDULE_GRACE_MS, dotScheduleRecurrenceSchema, isValidTimeZone, ne
 import { agentRunLedgerSchema, agentRunEvaluationSchema, agentRunMeasuredUsageSchema, agentRunCostSchema } from "./agent-run-ledger.js";
 import { autoRouteShadowSchema } from "./auto-routing.js";
 import { taskAcceptanceSchema } from "./task-acceptance.js";
+import { cliEgressRouteIds, cliVpnProfileIds } from "./cli-egress-catalog.js";
 import { cliAdapterContractSchema } from "./cli-adapter.js";
 import { z } from "zod";
 import { planParkedSchema, planWaitsOnSchema } from "./plan-map.js";
@@ -2135,8 +2136,20 @@ export const replaceCliVpnProfileInputSchema = z
   })
   .strict();
 
-export const cliEgressRouteIdSchema = z.enum(["direct", "greece", "thailand", "mullvad", "nord"]);
-export const cliVpnProfileIdSchema = z.enum(["greece", "thailand", "mullvad", "nord"]);
+export const cliEgressRouteIdSchema = z.enum(cliEgressRouteIds);
+export const cliVpnProfileIdSchema = z.enum(cliVpnProfileIds);
+
+// Optional server entries keep older brokers and saved responses readable during rollout.
+export const cliVpnProfilesSchema = z.object({
+  greece: cliVpnConnectionSchema,
+  thailand: cliVpnConnectionSchema,
+  mullvad: cliVpnConnectionSchema,
+  nord: cliVpnConnectionSchema,
+  azure: cliVpnConnectionSchema.optional(),
+  upcloud: cliVpnConnectionSchema.optional(),
+  "civo-host2": cliVpnConnectionSchema.optional(),
+  hetzner: cliVpnConnectionSchema.optional()
+}).strict();
 
 export const cliEgressRuntimeStatusSchema = z
   .object({
@@ -2152,13 +2165,9 @@ export const cliGlobalEgressStatusSchema = z
     supported: z.boolean(),
     selectedRoute: cliEgressRouteIdSchema,
     directEgressIpv4: cliVpnIpAddressSchema.nullable(),
-    removedProfiles: z.array(cliVpnProfileIdSchema).max(4),
-    profiles: z.object({
-      greece: cliVpnConnectionSchema,
-      thailand: cliVpnConnectionSchema,
-      mullvad: cliVpnConnectionSchema,
-      nord: cliVpnConnectionSchema
-    }).strict(),
+    removedProfiles: z.array(cliVpnProfileIdSchema),
+    disabledProfiles: z.array(cliVpnProfileIdSchema).optional(),
+    profiles: cliVpnProfilesSchema,
     applications: z.array(cliEgressRuntimeStatusSchema).max(cliToggleRuntimeIds.length),
     checkedAt: isoDateTimeSchema
   })
@@ -5074,8 +5083,8 @@ export const apiProviderAccountSchema = z
     models: z.array(z.string()).optional(),
     /** A provider-wide balance from its own billing (Azure's shared sponsorship credit), never the row's own estimated balance. */
     sharedBalance: gatewaySharedCreditSchema.optional(),
-    /** The Gateway accounts behind a pooled provider row (Azure OpenAI: one per resource); a balance, when present, is from that member’s billing profile. */
-    pooledAccounts: z.array(z.object({ label: z.string().min(1).max(200), status: z.enum(["CONNECTED", "EXHAUSTED", "ERROR"]), credit: gatewaySharedCreditSchema.optional() }).strict()).optional(),
+    /** The Gateway accounts behind a pooled provider row (Azure OpenAI: one per resource, paused ones included); a balance, when present, is from that member’s billing profile. */
+    pooledAccounts: z.array(z.object({ label: z.string().min(1).max(200), accountId: z.string().regex(/^gw_account:[0-9a-f]{32}$/).optional(), status: z.enum(["CONNECTED", "EXHAUSTED", "ERROR", "PAUSED"]), credit: gatewaySharedCreditSchema.optional() }).strict()).optional(),
     sampledAt: isoDateTimeSchema.nullable()
   })
   .strict();

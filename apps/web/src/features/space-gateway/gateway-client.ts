@@ -7,6 +7,10 @@ import type {
 } from "@space/contracts";
 import { api } from "../../api.js";
 import { announceGatewaySettings } from "./gateway-settings-events.js";
+import { fetchSharedQuotaMetrics } from "../desktop-widgets/shared-quota-cache.js";
+
+// Operator 17/12: switching a provider account on or off refreshes Resources and the Codex provider menu at once.
+const requote = <T>(result: T): T => { void fetchSharedQuotaMetrics(true).catch(() => undefined); return result; };
 
 type Connected = { status: "CONNECTED"; account: { id: string; label: string } };
 
@@ -70,8 +74,8 @@ export const defaultGatewayClient: SpaceGatewayClient = {
   health: () => api.gatewayHealth(),
   accounts: () => api.gatewayAccounts(),
   accountDetail: (accountId) => api.gatewayAccountDetail(accountId),
-  setAccountPaused: (accountId, paused) => api.setGatewayAccountPaused(accountId, paused),
-  updateAccount: (accountId, patch) => api.updateGatewayAccount(accountId, patch),
+  setAccountPaused: (accountId, paused) => api.setGatewayAccountPaused(accountId, paused).then(requote),
+  updateAccount: (accountId, patch) => api.updateGatewayAccount(accountId, patch).then((account) => (patch.paused === undefined ? account : requote(account))),
   exportAccount: (accountId) => api.exportGatewayAccount(accountId),
   keys: () => api.gatewayApiKeys(),
   keyDetail: (keyId) => api.gatewayApiKeyDetail(keyId),
@@ -96,7 +100,7 @@ export const defaultGatewayClient: SpaceGatewayClient = {
   completeClaudeSignIn: (flowId, code) => api.completeGatewayClaudeSignIn(flowId, code),
   refreshUsage: (accountId) => api.refreshGatewayAccountUsage(accountId),
   testAccount: (accountId) => api.testGatewayAccount(accountId),
-  deleteAccount: (accountId) => api.deleteGatewayAccount(accountId),
+  deleteAccount: (accountId) => api.deleteGatewayAccount(accountId).then(requote),
   useResetCredit: (accountId, idempotencyKey) => api.useGatewayResetCredit(accountId, idempotencyKey),
   report: (from, to) => api.gatewayReport(from, to),
   compressionStats: (hours) => api.gatewayCompressionStats(hours),

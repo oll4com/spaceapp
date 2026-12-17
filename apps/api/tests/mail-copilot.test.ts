@@ -591,6 +591,14 @@ describe("restore guard (plan clipboard:7CXNVWatGSsd C8: the operator restored a
     expect(moved("t-order")).toBe(true);
   });
 
+  it("tells the agent with the item that a restored shape stays in the inbox, before it tries (53 refused archives a day, 17/12)", async () => {
+    const { service, restore, owner } = setup();
+    for (const action of ["UNARCHIVE", "NOT_SPAM"]) await restore(action, "Νέα παραγγελία 1652345 για το κατάστημά σας!");
+    const item = (threadId: string) => ({ accountEmail: "me@gmail.com", threadId }) as never;
+    expect((await service.itemContext(owner, null as never, item("t-order"))).keepInInbox).toMatch(/Leave it in the inbox .*skroutz\.gr .*back 2 times/s);
+    expect((await service.itemContext(owner, null as never, item("t-news"))).keepInInbox).toBeUndefined();
+  });
+
   it("counts a restored shape for the subjects it starts with (C16: two restored '…backup failed' let '…backup failed: interrupted by signal' be archived)", async () => {
     const mail = (threadId: string, subject: string) => ({ id: `m-${threadId}`, threadId, from: "PVE <info@example.invalid>", subject, minutesAgo: 5, labelIds: ["INBOX"], plain: "vzdump" });
     const gmail = fakeGmail("token-me", [mail("t-signal", "vzdump backup status (pve): backup failed: interrupted by signal"), mail("t-ok", "vzdump backup status (pve): backup successful"), mail("t-longer", "vzdump backup status (pve): backup failedover")]);

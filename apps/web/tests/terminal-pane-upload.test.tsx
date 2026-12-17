@@ -920,6 +920,8 @@ describe("TerminalPane uploads and paste", () => {
       window.localStorage.setItem(key, "work");
       apiMock.cliRuntimes.mockResolvedValueOnce({ data: [claudeRuntime()], checkedAt: "2026-10-25T00:00:00.000Z" });
       apiMock.listCliAccountProfiles.mockResolvedValue({ profiles, gatewayProfile: { profileId: "space-gateway", ready: true } });
+      // An old pane whose CLI ran before (it has a task) stays without a CLI until the operator starts one.
+      apiMock.recoveryCliTask.mockResolvedValue({ threads: [{ taskId: "cli_task:earlier" }], total: 1, page: 1, pageSize: 1 } as never);
       renderClaude(cliPane({ terminalRuntimeId: "cli:claude", fresh: false }));
       const trigger = await screen.findByRole("button", { name: "Claude account for Codex CLI" });
       await waitFor(() => expect(trigger.getAttribute("title")).toMatch(/^Claude account: Space Gateway/));
@@ -8116,6 +8118,42 @@ describe("TerminalPane uploads and paste", () => {
     );
     expect(apiMock.recoveryCliTask).toHaveBeenCalledWith("pane:cli-upload");
     expect(apiMock.createCliSession).not.toHaveBeenCalled();
+  });
+
+  it("starts a CLI when an old pane opens with no session and no task", async () => {
+    render(<TerminalPane pane={cliPane({ fresh: false })} terminalFontSize={12} />);
+
+    await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledTimes(1));
+    expect(apiMock.recoveryCliTask).toHaveBeenCalledWith("pane:cli-upload");
+  });
+
+  it("leaves an old pane with a task (or an unknown recovery) for Reconnect instead of starting a CLI", async () => {
+    apiMock.recoveryCliTask.mockRejectedValueOnce(new Error("offline"));
+    render(<TerminalPane pane={cliPane({ fresh: false })} terminalFontSize={12} />);
+
+    await waitFor(() => expect(apiMock.recoveryCliTask).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByLabelText("CLI pane Codex CLI").getAttribute("data-terminal-loading")).toBe("false"));
+    expect(apiMock.createCliSession).not.toHaveBeenCalled();
+  });
+
+  it("starts a CLI when Reconnect finds an old pane with no session and nothing to resume", async () => {
+    apiMock.recoveryCliTask.mockRejectedValueOnce(new Error("offline"));
+    render(<TerminalPane pane={cliPane({ fresh: false })} terminalFontSize={12} />);
+
+    await waitFor(() => expect(apiMock.activeCliSession).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByLabelText("CLI pane Codex CLI").getAttribute("data-terminal-loading")).toBe("false"));
+    expect(apiMock.createCliSession).not.toHaveBeenCalled();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("space:terminal-pane-action", {
+          detail: { paneId: "pane:cli-upload", action: "reconnect" }
+        })
+      );
+    });
+
+    await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledTimes(1));
+    expect(apiMock.resumeCliSession).not.toHaveBeenCalled();
+    expect(screen.queryByText("No resumable CLI task was found for this pane.")).toBeNull();
   });
 
   it("does not reconnect after a terminal status marks the session closed", async () => {

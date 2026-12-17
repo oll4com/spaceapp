@@ -1,6 +1,7 @@
 import { withCdpConflict } from "./browser-cdp-conflict.js";
 import { browserTabTurns, tabTurnRelease } from "./browser-tab-turn.js";
 import { isSlotBrowser, startBrowserSlot } from "./browser-slot.js";
+import { isRoomFullRefusal, roomFullBrowserError } from "./browser-room-full.js";
 import { browserFailureMetadata, siteOf } from "./browser-usage-log.js";
 import { registerSiteSigninAgentRoutes, siteSigninFor, signinHandoffRecipe } from "./site-signins.js";
 import { canMoveTab, checkSiteAccount, moveTabToWantedAccount, runsIn, signinTarget, siteAccountLine, tabGoogleAccounts } from "./site-signin-account.js";
@@ -44,7 +45,7 @@ import {
   persistAgentFile, verifyCliAgentFilesToken
 } from "./cli-agent-files.js";
 import {
-  cliBrowserBridgeEnabled, cliBrowserBridgeTokenHeader, verifyCliBrowserBridgeToken
+  agentTokenSecret, cliBrowserBridgeEnabled, cliBrowserBridgeTokenHeader, verifyCliBrowserBridgeToken
 } from "./cli-browser-bridge.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
 import type { PaneBrowserAccountControl } from "./pane-browser-routes.js";
@@ -79,6 +80,7 @@ import { submitIfLead, type EngineerIntake } from "./engineer-copilot/intake.js"
 import type { MonitoringCopilotService } from "./monitoring-copilot/service.js";
 import { registerFreelanceCopilotAgentRoutes } from "./freelance-copilot/agent-routes.js";
 import { registerTaskAgentRoutes } from "./task-agent-routes.js";
+import { issueTaskMailReadToken, taskIdOfMailReadToken, taskMailReadOwner } from "./task-mail-read-token.js";
 import { registerAppointmentAgentRoutes } from "./appointments.js";
 import { registerMcpAppGrants } from "./mcp-app-grants.js";
 import { registerPublicSitesRoutes } from "./public-sites-routes.js";
@@ -299,7 +301,12 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       parseBody,
       parseQuery,
       audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "mail_copilot", targetId, metadata }),
-      operatorLines: (paneId) => operatorLinesSince(paneId)
+      operatorLines: (paneId) => operatorLinesSince(paneId),
+      taskMailReadOwner: async (token) => {
+        const secret = agentTokenSecret(config);
+        const taskId = taskIdOfMailReadToken(token);
+        return secret && taskId ? taskMailReadOwner(secret, token, await store.taskWebhookAuth(taskId)) : null;
+      }
     });
   }
   if (deps.marketingCopilotService) {
@@ -404,6 +411,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
   if (deps.vault) registerVaultAgentBridge(app, deps.vault, { store, requireBridge: requireCliBrowserBridgeContext });
   registerTaskAgentRoutes(app, {
     store,
+    mailReadToken: (taskId, webhookTokenHash) => { const secret = agentTokenSecret(config); return secret ? issueTaskMailReadToken(secret, taskId, webhookTokenHash) : null; },
     routeOptions: defaultRouteRateLimitOptions,
     requireBridge: requireCliBrowserBridgeContext,
     parseBody,
@@ -610,12 +618,15 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     const bridge = await requireCliBrowserBridgeContext(request, reply);
     if (!bridge) return undefined;
     const input = parseBody(spaceCliBrowserSessionStartRequestSchema, request.body ?? {});
+    const roomFull = async (error: unknown): Promise<never> => {
+      throw isRoomFullRefusal(error) ? await roomFullBrowserError(error, { store, notice: async (owner, key, line) => deps.nous?.current?.service?.notice(owner, key, line) }, bridge.claims) : error;
+    };
     if (input.slot && !input.targetPaneId) {
       const actor = { holderType: "AGENT" as const, holderId: `cli:${bridge.claims.cliSessionId}` };
       const slot = await startBrowserSlot({ store, manager: browserSessionManager, driverOf: (paneId) => controlActivity?.agentFor(paneId)?.paneId ?? null,
         flowHolder: (paneId) => deps.vault?.protection.flowHold(paneId)?.holder ?? null },
       { roomId: bridge.claims.roomId, cliPaneId: bridge.claims.paneId, actor, isolate: input.isolate === true, targetUrl: input.targetUrl ?? null,
-        viewport: input.viewport, streamMode: input.streamMode, traceId: request.requestIdForSpace });
+        viewport: input.viewport, streamMode: input.streamMode, traceId: request.requestIdForSpace }).catch(roomFull);
       controlActivity?.noteAgent(slot.paneId, bridge.claims.paneId);
       // Operator 14/12: each placement and why, so TABS_BEFORE_NEW_BROWSER can be tuned from real use (space-browser-usage-report).
       await recordAudit(store, request, { action: "pane.cli.browser_slot", targetType: "pane", targetId: slot.paneId,
@@ -639,14 +650,14 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     } else {
       // newPane: never an idle browser, which subagents starting together would all be handed.
       const idle = input.newPane ? null : await deps.idleBrowser?.(bridge.claims.roomId).catch(() => null);
-      browserPane = panes.find((pane) => pane.id === idle) ?? await store.createPane(
+      browserPane = panes.find((pane) => pane.id === idle) ?? await Promise.resolve().then(() => store.createPane(
         {
           roomId: bridge.claims.roomId,
           title: "CLI Browser",
           mode: "BROWSER"
         },
         request.requestIdForSpace
-      );
+      )).catch(roomFull);
     }
 
     const response = await browserSessionManager.startOrRestore({

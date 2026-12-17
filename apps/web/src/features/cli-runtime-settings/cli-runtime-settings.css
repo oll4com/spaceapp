@@ -63,3 +63,9 @@
 .cli-vpn-settings-card > .dock-kit-state {
   min-height: 6rem;
 }
+
+/* Give the server name and its exit IP the full width of a narrow CLI dock. */
+.settings-flat-card .settings-flat-vpn > .cli-egress-route-select.settings-flat-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+}

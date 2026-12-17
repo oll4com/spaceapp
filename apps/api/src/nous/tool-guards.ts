@@ -52,7 +52,7 @@ export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknow
 /** The public-address gate of web reads and network checks (a security refusal, never a failed check). */
 export const PUBLIC_ADDRESS_GATE = /private or local address|Private and local addresses|This address is not fetched|URLs with credentials|PTR takes a public IP address/;
 // Designed refusals, not mistakes: private or mode-700 files, the workspace boundary, and guards whose answer names the next call (nearest real paths, branches, the repo holding it) (R84).
-export const NAMES_NEXT_CALL = /^Repositories: stable, dev\b|^Invalid git (?:log )?grep \(|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|\nNo path at \S+ shares its words; |\nNearest branches and tags to |\nNo branch, tag or commit .+ in this repository: | names several objects: call again with a longer id|^Only copilot panes \(| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$|^Not moved out of the inbox: the operator brought mail from /;
+export const NAMES_NEXT_CALL = /^Repositories: stable, dev\b|^grep needs grep: |^Invalid git (?:log )?grep \(|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|\nNo path at \S+ shares its words; |\nNearest branches and tags to |\nNo branch, tag or commit .+ in this repository: | names several objects: call again with a longer id|^Only copilot panes \(| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$|^Not moved out of the inbox: the operator brought mail from /;
 export const SECRET_OR_PRIVATE_GATE = /looks like a secret \(keys, tokens|is private to the agent that wrote it|a folder the agent that made it keeps private|^Only files under .* can be read\.|leads outside the agent workspace/;
 // Guards that keep an answer off a changed question or a running turn, and input off a CLI not ready or stopped, are no mistakes; the answer names the pane's state.
 export const PANE_READY_GATE = /question changed since it was inspected|has not opened its input yet|is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)/;
@@ -222,7 +222,9 @@ const argStem = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
 // 3/12: waitsOn {type, reason}, space_nous_outcome items {messageId, request|note, status|how|result}; 6/12 21:17Z space_lessons {q};
 // 4-11/12: space_net_check {kind, target} ×3, space_nous_followup {when: ISO} ×4). Keys are argStem forms.
 const ARG_ALIASES: Record<string, string> = { minutes: "inMinutes", type: "kind", reason: "what", status: "outcome", how: "outcome", result: "outcome",
-  request: "summary", note: "summary", messageid: "id", q: "query", kind: "check", target: "host", when: "at" };
+  request: "summary", note: "summary", messageid: "id", q: "query", kind: "check", target: "host", when: "at",
+  // Daily Nous errors 17/12 03:38Z (space_git grep {pattern}): git grep's own word for the text is space_git's grep.
+  pattern: "grep" };
 
 // REV1129-001: a bare prefix filled reason→reasoningEffort, siteAccountEmail→site, answerKind→answer; only these endings name the same argument.
 function namesArg(stray: string, key: string): boolean {

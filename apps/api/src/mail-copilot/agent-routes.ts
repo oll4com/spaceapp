@@ -9,7 +9,10 @@ import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { gmailCallScope } from "./gmail-client.js";
 import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 import { agentThread, type MailCopilotService } from "./service.js";
-import { operatorLineOrders } from "./operator-line-order.js";
+import { holdsPaneMail, operatorLineOrders } from "./operator-line-order.js";
+import { cliBrowserBridgeTokenHeader } from "../cli-browser-bridge.js";
+import { isTaskMailReadToken } from "../task-mail-read-token.js";
+import { sendApiError } from "../http-errors.js";
 
 // Agent-facing routes of the Mail Copilot pane, reached with the pane-scoped CLI bridge token. The owner is the
 // room owner; the agent gets mail as text, memories, work items and decisions, never a token.
@@ -30,6 +33,8 @@ export interface MailCopilotAgentRouteDependencies {
   audit(request: FastifyRequest, action: string, targetId: string | null, metadata?: Record<string, unknown>): Promise<void>;
   /** What the operator in person typed into this pane lately (operatorLinesSince); a review whose recipients they all named goes out at once. */
   operatorLines?(paneId: string): string[];
+  /** The owner a trigger check's read-only mail token (spt_mr., task-mail-read-token.ts) reads for, or null when it no longer holds. */
+  taskMailReadOwner?(token: string): Promise<string | null>;
 }
 
 const emailSchema = z.string().trim().toLowerCase().email().max(320);
@@ -51,7 +56,14 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
    * review) also serve any other CLI pane of the owner, through the owner's open Mail Copilot pane (its own room first). The draft waits there
    * as a review and goes out only when approved; delete too (4/12); send, organize, the run loop and memory stay the Mail Copilot's own.
    */
-  async function context(request: FastifyRequest, reply: FastifyReply, shared = false): Promise<{ owner: string; pane: Pane; asker?: Pane } | null> {
+  async function context(request: FastifyRequest, reply: FastifyReply, shared: boolean | "read" = false): Promise<{ owner: string; pane: Pane; asker?: Pane } | null> {
+    const header = request.headers[cliBrowserBridgeTokenHeader];
+    if (typeof header === "string" && isTaskMailReadToken(header)) {
+      // A trigger check (space-task-triggers.mjs): accounts, search and thread read only; draft, send, delete, review and organize refuse it.
+      const owner = shared === "read" ? await deps.taskMailReadOwner?.(header) ?? null : null;
+      if (!owner) { await sendApiError(reply, 401, "TASK_MAIL_TOKEN_INVALID", "This trigger mail token only reads mail (accounts, search, thread), and only while its task is open on that trigger."); return null; }
+      return { owner, pane: await ownerMailPane(owner, []) };
+    }
     const bridge = await deps.requireBridge(request, reply);
     if (!bridge) return null;
     const room = await deps.store.getRoom(bridge.claims.roomId);
@@ -59,10 +71,14 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     const pane = await deps.store.getPane(bridge.claims.paneId);
     if (pane.mode === "MAIL_COPILOT") return { owner: room.ownerUserId, pane };
     if (!shared) throw new SpaceConflictError("Mail Copilot tools belong to the CLI session of a Mail Copilot pane; other panes may read mail (space_mail_accounts, space_mail_search, space_mail_thread_read), delete a mail or draft (space_mail_delete) and hand a mail over with space_mail_review_request.");
-    const rooms = [room, ...(await deps.store.listRooms(room.ownerUserId)).filter((other) => other.id !== room.id && other.kind !== "AGENT_PROOF")];
+    return { owner: room.ownerUserId, pane: await ownerMailPane(room.ownerUserId, [room]), asker: pane };
+  }
+  /** The owner's open Mail Copilot pane, the given rooms first. */
+  async function ownerMailPane(owner: string, first: Array<{ id: string }>): Promise<Pane> {
+    const rooms = [...first, ...(await deps.store.listRooms(owner)).filter((other) => !first.some((room) => room.id === other.id) && other.kind !== "AGENT_PROOF")];
     for (const candidate of rooms) {
       const mail = (await deps.store.listPanes(candidate.id)).find((other) => other.mode === "MAIL_COPILOT" && !other.isClosed);
-      if (mail) return { owner: room.ownerUserId, pane: mail, asker: pane };
+      if (mail) return mail;
     }
     throw new SpaceConflictError("No Mail Copilot pane is open: open one (a Mail pane) and hand the mail to it; never use Gmail web in a browser pane.");
   }
@@ -83,7 +99,7 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
   });
 
   app.get(route("accounts"), routeOptions, async (request, reply) => {
-    const bridge = await context(request, reply, true);
+    const bridge = await context(request, reply, "read");
     if (!bridge) return reply;
     // inbox: Gmail's own INBOX thread count per account (no paging), so no agent counts pages by hand (5/12 nous_msg:ef603fae).
     const [accounts, inbox] = await Promise.all([service.accounts(bridge.owner, bridge.pane), service.inboxCounts(bridge.owner, bridge.pane)]);
@@ -96,12 +112,12 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     return { labels: await service.labels(bridge.owner, bridge.pane, query.account) };
   });
   app.post(route("threads"), routeOptions, async (request, reply) => {
-    const bridge = await context(request, reply, true);
+    const bridge = await context(request, reply, "read");
     if (!bridge) return reply;
     return service.threads(bridge.owner, bridge.pane, parseBody(mailThreadsQuerySchema, request.body ?? {}));
   });
   app.get(route("threads/:threadId"), routeOptions, async (request, reply) => {
-    const bridge = await context(request, reply, true);
+    const bridge = await context(request, reply, "read");
     if (!bridge) return reply;
     const params = parseQuery(threadParamsSchema, request.params);
     const query = parseQuery(z.object({ account: emailSchema }).strict(), request.query ?? {});
@@ -231,10 +247,14 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     // The operator reads which pane asked on the review card.
     const review = await service.requestReview(bridge.owner, bridge.pane, bridge.asker ? { ...input, summary: `[${bridge.asker.title}] ${input.summary}` } : input);
     const { to, cc = [], bcc = [] } = input.draft;
-    if (!bridge.asker || !operatorLineOrders(deps.operatorLines?.(bridge.asker.id) ?? [], [...to, ...cc, ...bcc])) return review;
-    // Every gate requestReview ran (memories, commitments, sender) still held; only the second approval is the operator's own line.
-    const decided = await service.decideReview(bridge.owner, bridge.pane, { reviewId: review.reviewId, decision: "approve", note: `Your order in ${bridge.asker.title}` });
-    return { ...review, sent: decided.sent, approvedBy: "operator-line" };
+    if (!bridge.asker) return review;
+    const lines = deps.operatorLines?.(bridge.asker.id) ?? [];
+    // Operator 17/12: no second approval by default; a fresh hold line, or mail the operator reads first (example.invalid, payments, a memory rule) unless their line named it, stays a review.
+    const ordered = operatorLineOrders(lines, [...to, ...cc, ...bcc]);
+    if (holdsPaneMail(lines) || (review.operatorReads && !ordered)) return review;
+    // Every gate requestReview ran (memories, commitments, sender) still held.
+    const decided = await service.decideReview(bridge.owner, bridge.pane, { reviewId: review.reviewId, decision: "approve", note: ordered ? `Your order in ${bridge.asker.title}` : `Sent from ${bridge.asker.title} (no approval needed)` });
+    return { ...review, sent: decided.sent, approvedBy: ordered ? "operator-line" : "auto" };
   });
   app.post(route("calendar/respond"), routeOptions, async (request, reply) => {
     const bridge = await context(request, reply);

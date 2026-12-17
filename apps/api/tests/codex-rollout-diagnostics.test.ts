@@ -124,6 +124,8 @@ describe("Codex rollout diagnostics", () => {
     const start = JSON.stringify({ type: "turn_context", payload: { turn_id: "turn:cut" } });
     expect(inspectCurrentCodexCliTurnActivity([start, ended("server_overloaded")].join("\n"))).toEqual({ status: "COMPLETED", turnId: "turn:cut", apiError: true });
     expect(inspectCurrentCodexCliTurnActivity([start, ended("cyber_policy")].join("\n"))).toEqual({ status: "COMPLETED", turnId: "turn:cut" });
+    // Alex/Max 16/12: Azure's "created the deployment within the last 5 minutes" 404 in Codex's object form.
+    expect(inspectCurrentCodexCliTurnActivity([start, ended({ http_connection_failed: { http_status_code: 404 } } as never)].join("\n"))).toEqual({ status: "COMPLETED", turnId: "turn:cut", apiError: true });
     const next = JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: "turn:next" } });
     expect(inspectCurrentCodexCliTurnActivity([start, ended("server_overloaded"), next].join("\n"))).toEqual({ status: "RUNNING", turnId: "turn:next" });
   });

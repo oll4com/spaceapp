@@ -28,6 +28,18 @@ describe("resetHold", () => {
     // A fill before the reset does not count for it.
     expect(readBackMissing(owner, site, reset(t0 + 5))).toBe("FILL");
   });
+
+  it("operator 17/12: a recorded failure after the last success and reset counts as tried, so the sign-in goes to the operator", () => {
+    const owner = "user:failed-stored";
+    const t0 = Date.now() - 60_000;
+    const failed = (failure: number, success: number | null) => ({ ...reset(t0), lastFailureAt: new Date(failure).toISOString(),
+      lastSuccessAt: success === null ? null : new Date(success).toISOString() }) as unknown as SiteSignin;
+    expect(readBackMissing(owner, site, failed(t0 + 2, t0 + 1))).toBeNull();
+    expect(readBackMissing(owner, site, failed(t0 + 2, null))).toBeNull();
+    // A failure before the last success or before the last reset does not count.
+    expect(readBackMissing(owner, site, failed(t0 + 1, t0 + 2))).toBe("FILL");
+    expect(readBackMissing(owner, site, failed(t0 - 1, null))).toBe("FILL");
+  });
 });
 
 // 8/12 Iris (engproj:TDUgvyWKiNQf): a Vault fill refused for its origin was the stored login tried. Synthetic values only.

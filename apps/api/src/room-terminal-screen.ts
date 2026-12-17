@@ -210,6 +210,10 @@ function claudeFooterLines(screen: string): string[] {
 
 export function roomTerminalMode(runtimeId: string, screen: string, advertisedModes: string[] = []): string | null {
   if (runtimeId === "cli:opencode") {
+    // OpenCode 2's sidebar sits right of its footer's "ctrl+p commands" (rc3 Windows 17/12): read the main column only.
+    const rows = screen.split(/\r?\n/);
+    const end = rows.findLast((line) => /ctrl\+p commands/i.test(line))?.toLowerCase().lastIndexOf("ctrl+p commands") ?? -1;
+    if (end >= 0) screen = rows.map((line) => line.slice(0, end + "ctrl+p commands".length)).join("\n");
     // Narrow panes wrap the mode independently from the model/provider
     // columns (e.g. "Buil" then "d"). Require the complete empty composer
     // frame and shortcut footer; server idle alone never proves readiness.

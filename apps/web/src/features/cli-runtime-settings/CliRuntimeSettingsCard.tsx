@@ -1,5 +1,6 @@
 import {
   cliRuntimeDisablePreviewSchema,
+  cliVpnProfileIds,
   type CliAccountProfileDetailsResponse,
   type CliAccountIdentitiesResponse,
   type CliRuntimeDisablePreview,
@@ -46,10 +47,12 @@ import { readStoredSuppressNotifications } from "../../notifications-settings.js
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
 import { DockNotice, DockState } from "../dock-kit/DockKit.js";
+import { CliEgressRouteSelect } from "./CliEgressRouteSelect.js";
+import { cliEgressRouteLabel, cliVpnProfileLabel } from "./cli-egress-options.js";
 import "./cli-runtime-settings.css";
 
 const VPN_PROFILE_MANAGER_STORAGE_KEY = "space.cliVpnProfileManager.profileId";
-const VPN_PROFILE_IDS = ["greece", "thailand", "mullvad", "nord"] as const;
+const VPN_PROFILE_IDS = cliVpnProfileIds;
 
 function managedVpnProfileStorage(): Storage | null {
   try {
@@ -178,18 +181,6 @@ function applyRuntimeVpnResult(
   };
 }
 
-const cliEgressRoutes: ReadonlyArray<{ id: CliEgressRouteId; label: string }> = [
-  { id: "direct", label: "Direct · Germany" },
-  { id: "greece", label: "VPN · Greece" },
-  { id: "thailand", label: "VPN · Thailand" },
-  { id: "mullvad", label: "VPN · Mullvad" },
-  { id: "nord", label: "VPN · NordVPN" }
-];
-
-function cliEgressRouteLabel(routeId: CliEgressRouteId): string {
-  return cliEgressRoutes.find((route) => route.id === routeId)?.label ?? routeId;
-}
-
 /** Readable connection states instead of raw codes such as NOT_CONFIGURED. */
 function cliVpnStatusLabel(status: string): string {
   switch (status) {
@@ -200,10 +191,6 @@ function cliVpnStatusLabel(status: string): string {
     case "BLOCKED": return "Blocked";
     default: return status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, " ");
   }
-}
-
-function cliVpnProfileLabel(profileId: CliVpnProfileId): string {
-  return profileId === "greece" ? "Greece WireGuard" : profileId === "thailand" ? "Thailand WireGuard" : profileId === "mullvad" ? "Mullvad WireGuard" : "NordVPN WireGuard";
 }
 
 function DisableRuntimeDialog({
@@ -512,7 +499,7 @@ export function CliRuntimeSettingsCard({
   useEffect(() => {
     const removed = response?.egress?.removedProfiles ?? [];
     if (!removed.includes(vpnProfileId)) return;
-    const fallback = (["greece", "thailand", "mullvad", "nord"] as const).find((profileId) => !removed.includes(profileId)) ?? "greece";
+    const fallback = VPN_PROFILE_IDS.find((profileId) => !removed.includes(profileId)) ?? "greece";
     setVpnProfileId(fallback);
     writeManagedVpnProfileId(fallback);
     setRemoveConfirmationProfileId(null);
@@ -874,15 +861,14 @@ export function CliRuntimeSettingsCard({
   if (!canManage) return null;
   const selectedRoute = response?.egress?.selectedRoute ?? "direct";
   const removedProfiles = response?.egress?.removedProfiles ?? [];
-  const availableProfileIds = (["greece", "thailand", "mullvad", "nord"] as const).filter((profileId) => !removedProfiles.includes(profileId));
-  const availableEgressRoutes = cliEgressRoutes.filter((route) => route.id === "direct" || !removedProfiles.includes(route.id));
+  const availableProfileIds = VPN_PROFILE_IDS.filter((profileId) => !removedProfiles.includes(profileId));
   const vpnControlsPending = vpnProfilePending || Boolean(pendingEgressRoute) || Boolean(pendingVpnRuntimeId);
   const selectedRouteStatus = selectedRoute === "direct"
     ? "DIRECT"
-    : response?.egress?.profiles[selectedRoute].status ?? "NOT_CONFIGURED";
+    : response?.egress?.profiles[selectedRoute]?.status ?? "NOT_CONFIGURED";
   const selectedEgressIp = selectedRoute === "direct"
     ? response?.egress?.directEgressIpv4
-    : response?.egress?.profiles[selectedRoute].egressIpv4;
+    : response?.egress?.profiles[selectedRoute]?.egressIpv4;
   const managedProfile = response?.egress?.profiles[vpnProfileId];
   const managedProfileLabel = cliVpnProfileLabel(vpnProfileId);
   const managedProfileIsActive = selectedRoute === vpnProfileId;
@@ -966,22 +952,14 @@ export function CliRuntimeSettingsCard({
             <div><dt>Leak guard</dt><dd>Protected</dd></div>
           </dl>
           <label className="settings-flat-row cli-egress-route-select">
-            <SettingsLabel label="Route" help="The network route used by every CLI whose VPN switch is on. Only connected routes can be chosen.">
+            <SettingsLabel label="Route" help="The network route used by every CLI whose VPN switch is on. Each connected route shows its verified exit IP. Import and verify a server’s WireGuard profile before choosing it.">
               {pendingEgressRoute ? `Applying ${cliEgressRouteLabel(pendingEgressRoute)}…` : null}
             </SettingsLabel>
-            <select
-              id="cli-egress-route"
-              name="cli-egress-route"
-              aria-label="VPN route for enabled CLIs"
-              value={selectedRoute}
+            <CliEgressRouteSelect
+              egress={response.egress}
               disabled={vpnControlsPending}
-              onChange={(event) => void updateGlobalRoute(event.target.value as CliEgressRouteId)}
-            >
-              {availableEgressRoutes.map(({ id, label }) => {
-                const connection = id === "direct" ? null : response.egress?.profiles[id];
-                return <option key={id} value={id} disabled={id !== "direct" && connection?.status !== "CONNECTED"}>{label}</option>;
-              })}
-            </select>
+              onChange={(routeId) => void updateGlobalRoute(routeId)}
+            />
           </label>
           <div className="cli-egress-profile-manager" aria-label="VPN profile manager">
             {availableProfileIds.length === 0 ? (

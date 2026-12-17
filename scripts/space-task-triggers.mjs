@@ -8,12 +8,14 @@
 //   node space-task-triggers.mjs          one tick: the checks that are due
 //   node space-task-triggers.mjs list     each trigger with its last check and run
 // Every check is one JSON line in <dir>/triggers.log (result quiet | unchanged | fired | pending | error).
+// A check reads the owner's mail, read-only, with its task's mail token: `space-capability call` for space_mailcopilot space_mail_accounts,
+// space_mail_search and space_mail_thread_read (space-task-trigger-bin/ comes first on its PATH; SPACE_TASK_MAIL_TOKEN, SPACE_MAIL_COPILOT_ENDPOINT).
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const triggersDir = (env = process.env) => env.SPACE_TASK_TRIGGERS_DIR || join(homedir(), ".config", "space-task-triggers");
 export const CHECK_TIMEOUT_MS = 120_000;
@@ -50,10 +52,19 @@ function log(dir, entry) {
   appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
 }
 
+const triggerBin = fileURLToPath(new URL("./space-task-trigger-bin", import.meta.url));
+
+/** The check's environment: the runner's, plus its task's read-only mail token (never a pane's bridge token) when the trigger has one. */
+export function checkEnv(trigger, env = process.env) {
+  const out = { ...env, PATH: `${triggerBin}:${env.PATH ?? "/usr/local/bin:/usr/bin:/bin"}` };
+  delete out.SPACE_BROWSER_ACTION_TOKEN;
+  return trigger.mailToken && trigger.mailEndpoint ? { ...out, SPACE_TASK_MAIL_TOKEN: trigger.mailToken, SPACE_MAIL_COPILOT_ENDPOINT: trigger.mailEndpoint } : out;
+}
+
 /** quiet (exit 1), reason (exit 0) or error (anything else), with the whole output. */
-export function runCheck(command, timeoutMs = CHECK_TIMEOUT_MS) {
+export function runCheck(command, timeoutMs = CHECK_TIMEOUT_MS, env = process.env) {
   return new Promise((resolve) => {
-    execFile("bash", ["-c", command], { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("bash", ["-c", command], { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env }, (error, stdout, stderr) => {
       if (!error) return resolve({ kind: "reason", exitCode: 0, output: String(stdout).trim() });
       if (error.code === 1 && !error.killed) return resolve({ kind: "quiet", exitCode: 1, output: "" });
       const why = error.killed ? `timed out after ${timeoutMs / 1000} s` : `exit ${error.code ?? error.message}`;
@@ -64,7 +75,7 @@ export function runCheck(command, timeoutMs = CHECK_TIMEOUT_MS) {
 
 export async function checkOne(dir, trigger, nowMs = Date.now(), fetchImpl = fetch) {
   const started = Date.now();
-  const check = await runCheck(trigger.command);
+  const check = await runCheck(trigger.command, CHECK_TIMEOUT_MS, checkEnv(trigger));
   const hash = createHash("sha256").update(check.output).digest("hex");
   const entry = { at: new Date(nowMs).toISOString(), task: trigger.taskId, title: trigger.title, exitCode: check.exitCode, ms: Date.now() - started };
   let result = "quiet";

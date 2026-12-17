@@ -51,5 +51,7 @@ export interface TaskScheduleRunnerDeps {
   notify?(ownerUserId: string, input: { title: string; body: string; key: string }): Promise<void>;
   /** A workflow MAIL step: a review request in the owner's Mail Copilot (space_mail_review_request's path); nothing is sent before the operator approves it. */
   mailReview?(ownerUserId: string, input: { draft: { account: string; to: string[]; subject: string; text: string }; summary: string }): Promise<{ reviewId: string }>;
+  /** Owner → the day of their last agent task review, kept on disk so an API restart does not review again (16/12 stable: 6 reviews, 2 Nous turns each). */
+  reviewMarks?: { read(): Promise<Record<string, string>>; write(entries: Record<string, string>): Promise<void> };
   now?: () => number;
 }

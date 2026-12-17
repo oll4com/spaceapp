@@ -184,9 +184,11 @@ export async function main(argv, env = process.env) {
     // A second trigger call keeps the schedule the task had before its first.
     const previous = readTrigger(dir, id)?.previousSchedule
       ?? (task.trigger === "SCHEDULE" && task.schedule?.recurrence && task.schedule.recurrence.kind !== "ONCE" ? { recurrence: task.schedule.recurrence, timeZone: task.schedule.timeZone } : null);
-    const { token, path } = await call(env, `/${encodeURIComponent(id)}/webhook-token`, { method: "POST" });
-    const url = `${endpoint(env).url.replace(/\/api\/cli\/task-items$/, "")}${path}`;
-    writeTrigger(dir, { taskId: id, title: task.title, command: options.check.trim(), everyMinutes, url, token, previousSchedule: previous });
+    const { token, mailToken, path } = await call(env, `/${encodeURIComponent(id)}/webhook-token`, { method: "POST" });
+    const base = endpoint(env).url.replace(/\/api\/cli\/task-items$/, "");
+    // mailToken: the check's own read-only mail token (task-mail-read-token.ts), never this pane's bridge token.
+    writeTrigger(dir, { taskId: id, title: task.title, command: options.check.trim(), everyMinutes, url: `${base}${path}`, token,
+      ...(mailToken ? { mailToken, mailEndpoint: `${base}/api/cli/mail-copilot` } : {}), previousSchedule: previous });
     return `${id} now runs only when its check finds a new reason; the check runs every ${everyMinutes} min (timer: space-task-triggers.timer).\nSee it: node ${new URL("./space-task-triggers.mjs", import.meta.url).pathname} list`;
   }
   if (command === "untrigger") {

@@ -212,6 +212,59 @@ export function countApiProviders(accounts: ApiProviderAccount[]): AvailabilityC
 }
 
 const usd = (value: string | null | undefined) => (value && /^-?\$/.test(value) ? value : null);
+const usdAmount = (value: string | null | undefined) => {
+  const amount = Number(usd(value)?.replace(/[$,]/g, ""));
+  return usd(value) && Number.isFinite(amount) ? amount : null;
+};
+
+/** An API provider's size: its balance, else its budget, else this month's spend. */
+export const apiProviderSize = (account: ApiProviderAccount) => usdAmount(account.balance) ?? usdAmount(account.limit) ?? usdAmount(account.usage) ?? 0;
+
+/** Largest accounts first (operator 17/12); equal sizes keep the server's order. */
+export const sortApiProvidersBySize = (accounts: ApiProviderAccount[]) => [...accounts].sort((a, b) => apiProviderSize(b) - apiProviderSize(a));
+
+/** The section header's sum of every reported balance. */
+export function ApiProviderTotal({ accounts }: { accounts: ApiProviderAccount[] }) {
+  const total = accounts.reduce((sum, account) => sum + Math.max(0, usdAmount(account.balance) ?? 0), 0);
+  return total > 0 ? <span className="api-provider-total"><b>{formatCreditUsd(total)}</b> total balance</span> : null;
+}
+
+const pooledAccountStates: Record<NonNullable<ApiProviderAccount["pooledAccounts"]>[number]["status"], string> = {
+  CONNECTED: "Connected",
+  EXHAUSTED: "Exhausted",
+  ERROR: "Error",
+  PAUSED: "Paused",
+};
+
+const formatCreditReadAt = (readAt: string) => {
+  const parsed = Date.parse(readAt);
+  return Number.isNaN(parsed) ? readAt : `${new Date(parsed).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+};
+
+const formatCreditUsd = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function PooledAccountCredits({ accounts }: { accounts: NonNullable<ApiProviderAccount["pooledAccounts"]> }) {
+  return (
+    <div className="api-provider-accounts">
+      <span className="api-provider-accounts-title">Accounts</span>
+      <ul>
+        {accounts.map((member) => (
+          <li key={member.label} className={`api-provider-account is-${member.status.toLowerCase()}`}>
+            <div className="api-provider-account-head">
+              <strong className="api-provider-account-name">{member.label}</strong>
+              <span className="api-provider-account-state">{pooledAccountStates[member.status]}</span>
+            </div>
+            {member.credit ? (
+              <small title={member.credit.scope}>
+                {formatCreditUsd(member.credit.left)} left of {formatCreditUsd(member.credit.granted)} ({Math.min(100, Math.max(0, Math.round((member.credit.left / member.credit.granted) * 100)))}%) · read {formatCreditReadAt(member.credit.readAt)}{member.credit.stale ? " · stale, last known" : ""}
+              </small>
+            ) : <small>Balance not reported</small>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** API providers in the Accounts & quotas card look: the balance up front, a meter when the provider reports its credit share. */
 export function ApiProviderCard({ account, atReset }: { account: ApiProviderAccount; atReset?: AtResetRender }) {
@@ -230,13 +283,14 @@ export function ApiProviderCard({ account, atReset }: { account: ApiProviderAcco
       </div>
       {headline ? (
         <div className="api-provider-value">
-          <strong>{headline}</strong>
           <small>{balance ? "Balance" : "Spent this month"}</small>
+          <strong>{headline}</strong>
         </div>
       ) : null}
       {remaining != null ? (
         <QuotaCell label={`Of ${limit}`} remaining={remaining} resetAt={null} threshold={ACCOUNT_LOW_CREDIT_PERCENT} clock={0} />
       ) : null}
+      {account.pooledAccounts && account.pooledAccounts.length > 1 ? <PooledAccountCredits accounts={account.pooledAccounts} /> : null}
       {/* Operator 17/11 (nous_msg:35d3e36f8d414784bde8e43f): the Claude API budget is typed by hand; Anthropic reports no balance. */}
       {account.providerId === "anthropic" && limit ? (
         <small className="api-provider-note">Budget set by you in Space Gateway › Settings › Anthropic billing; Anthropic does not report top-ups</small>

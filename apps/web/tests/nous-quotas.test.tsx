@@ -40,7 +40,8 @@ describe("Nous Quotas view (operator 2026-10-29, plan clipboard:4pyungpPsrfD)", 
       processes: [{ key: "mode:APP_STUDIO", label: "App Studio", kind: "copilot", detail: "1 pane", ...figures(200, 40_000_000, 100_000, 30) },
         { key: "nous:INBOX", label: "Nous · inbox turns", kind: "nous", detail: null, ...figures(100, 20_000_000, 100_000, 10) }],
       providers: [{ key: "CLAUDE", ...figures(300, 60_000_000, 200_000, 40) }],
-      days: [{ day: "2026-11-05", providers: { CLAUDE: 60_200_000 } }], risers: [{ key: "nous:INBOX", label: "Nous · inbox turns", kind: "nous", tokens: 20_100_000, before: 5_000_000 }] }));
+      days: [{ day: "2026-11-05", providers: { CLAUDE: 60_200_000 } }], risers: [{ key: "nous:INBOX", label: "Nous · inbox turns", kind: "nous", tokens: 20_100_000, before: 5_000_000 }],
+      efficiency: [{ reason: "INBOX", turns: 40, costUsd: 10, chained: 4, toolCalls: 360, overTen: 9 }] }));
     mocks.codex.mockResolvedValue(page([
       { id: "codex-a", label: "alpha@example.test", fiveHourRemainingPercent: 80, weeklyRemainingPercent: 70, fiveHourResetAt: at(100), weeklyResetAt: at(5000), sampledAt },
       { id: "codex-b", label: "beta@example.test", fiveHourRemainingPercent: 0, weeklyRemainingPercent: 60, fiveHourResetAt: at(30), weeklyResetAt: at(5000), sampledAt },
@@ -186,5 +187,9 @@ describe("Nous Quotas view (operator 2026-10-29, plan clipboard:4pyungpPsrfD)", 
       expect(view.querySelector(".nous-load-percent")?.textContent).toBe("20.1M");
       expect(within(view).queryByText("App Studio")).toBeNull();
     }
+    // Plan clipboard:TSRt6U3FDZof step 10: the background turn figures, in English.
+    const efficiency = within(view).getByRole("list", { name: "Efficiency" });
+    expect(within(efficiency).getByText("Inbox turns")).toBeTruthy();
+    expect(within(efficiency).getByText("40 turns · $0.25 a turn · 10% started under 60 s after the last turn · 9.0 tool calls a turn · 9 over 10")).toBeTruthy();
   });
 });

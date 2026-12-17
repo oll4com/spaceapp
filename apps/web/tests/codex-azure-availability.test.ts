@@ -24,11 +24,11 @@ describe("Codex provider picker: Azure OpenAI", () => {
 describe("a new Codex pane's provider", () => {
   it("follows the last chosen Azure even when Add panes gave the pane a model (12/12: such panes opened on Space Gateway)", () => {
     const source = readFileSync(resolve(__dirname, "../src/features/terminal-pane/TerminalPane.tsx"), "utf8");
-    expect(source).toMatch(/DEFAULT_CLI_RUNTIME_ID && \(!pane\.modelId \|\| \(readLastCliAccountProfileId\("cli:codex"\) === CODEX_AZURE_PROFILE_ID/);
+    expect(source).toMatch(/DEFAULT_CLI_RUNTIME_ID && \(!pane\.modelId \|\| \(\(readLastCliAccountProfileId\("cli:codex"\) === CODEX_AZURE_PROFILE_ID \|\| isCodexPinnedProfileId\(/);
     expect(source, "an optimistic pane's null start must not wipe the Azure choice").toContain('if (!started && azure && !pane.id.startsWith("pane:optimistic-")) {');
   });
 
-  it("lists every pooled Azure resource as a non-pickable member, with its own billing reading when available", () => {
+  it("lists every pooled Azure resource, with its own billing reading when available", () => {
     const quota = (row: ApiProviderAccount) => ({ codex: null, agy: null, claude: null, fetchedAt: 0, api: { data: [row], pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 } } }) as never;
     const pooled = { ...azure, pooledAccounts: [{ label: "space-oll4-aoai", status: "CONNECTED", credit: { left: 3100, granted: 5000, currency: "USD", readAt: "2026-12-16T00:00:00Z", source: "Billing", scope: "Subscription", stale: false } }, { label: "space-pir-aoai", status: "EXHAUSTED" }] } as ApiProviderAccount;
     const members = cliAccountAzurePool("cli:codex", quota(pooled))!;
@@ -38,6 +38,10 @@ describe("a new Codex pane's provider", () => {
     expect(pick([pooled])).toMatchObject({ label: "Account credits", percent: null });
     const second = { ...pooled.pooledAccounts![0]!, label: "other", credit: { ...pooled.pooledAccounts![0]!.credit!, left: 5000, stale: true } };
     expect(cliAccountAzurePool("cli:codex", quota({ ...pooled, pooledAccounts: [second] }))?.[0]?.availability).toMatchObject({ label: "$5,000.00 left", detail: expect.stringContaining("Last known") });
+    // A paused account stays on the Resources card but is not one the pool menu picks from, and the active one keeps its credit.
+    const paused = { ...azure, pooledAccounts: [{ label: "space-old-aoai", status: "PAUSED" as const }, pooled.pooledAccounts![0]!] } as ApiProviderAccount;
+    expect(cliAccountAzurePool("cli:codex", quota(paused))?.map((member) => member.name)).toEqual(["space-oll4-aoai"]);
+    expect(pick([paused])).toMatchObject({ label: "$3,100.00 left", percent: 62 });
     expect(cliAccountAzurePool("cli:codex", quota(azure))).toBeNull();
     expect(cliAccountAzurePool("cli:claude", quota(pooled))).toBeNull();
   });

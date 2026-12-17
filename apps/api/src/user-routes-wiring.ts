@@ -5,7 +5,9 @@ import type { MailCampaignsService } from "./mail-campaigns/service.js";
 import { loadClaudeNativeTurns } from "./claude-native-turns.js";
 import { isClaudeDirectParityRuntime } from "./cli-parity.js";
 import type { MailCopilotGoogleAccess } from "./mail-copilot/service.js";
-import { chosenAgentLanguageOf, controlExecuteSchema, mailComposeInputSchema, type Pane } from "@space/contracts";
+import { chosenAgentLanguageOf, controlExecuteSchema, mailComposeInputSchema, SPACE_INSTALL_ROOT, type Pane } from "@space/contracts";
+import { dirname, join } from "node:path";
+import { jsonFileStore } from "./nous/json-file-store.js";
 import type { MailCopilotService } from "./mail-copilot/service.js";
 import { PostgresSpaceStore } from "@space/db";
 import { makeSpaceId, type GoogleAccount, type SpaceStore } from "@space/runtime";
@@ -88,6 +90,7 @@ type UserToolRoutesDeps = Pick<Deps<typeof registerAgentSessionThreadRoutes>, "c
     store: SpaceStore; config: SpaceApiConfig; options: { gatewayAdminService?: GatewayAdminService; workflowTaskFaults?: (workflowIds: string[]) => Promise<WorkflowTaskFault[]> }; nousRef: { current: NousWiring | null };
     gatewayRepositoryFor: () => Parameters<typeof createGatewayAdminService>[0]["repository"];
     picker?: Deps<typeof registerGatewayAdminRoutes>["picker"];
+    onGatewayAccountsChanged?: Deps<typeof registerGatewayAdminRoutes>["onAccountsChanged"];
     gatewayVaultKey?: Deps<typeof registerGatewayAdminRoutes>["vaultKey"];
     /** Ε10: a routine's turn that ended wakes the phone. */
     notificationService: Pick<NotificationService, "raise">;
@@ -185,7 +188,7 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   }
   registerAzureSponsorshipRoute(app, gatewayRepositoryFor);
   registerGatewayAdminRoutes(app, {
-    service: gatewayAdminService, picker: deps.picker, routeOptions: defaultRouteRateLimitOptions, vaultKey: gatewayVaultKey,
+    service: gatewayAdminService, picker: deps.picker, onAccountsChanged: deps.onGatewayAccountsChanged, routeOptions: defaultRouteRateLimitOptions, vaultKey: gatewayVaultKey,
     recordAudit: (request, input) => recordAudit(store, request, input)
   });
 
@@ -229,6 +232,7 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
       answer: (pane, input, requestId) => (notePanePrompted(pane.roomId), commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, requestId ?? makeSpaceId("trace"))), reopen: reopenClosedPane, openPane: openTaskPane, setModel: setTaskPaneModel,
       brief: async (pane, owner, text) => { if (!taskBrief.current) throw new Error("The copilots are not available here."); return taskBrief.current(pane, owner, text); }, notice: async (owner, key, line, onDone, items, alone) => { await nousRef.current?.service.notice(owner, key, line, onDone, ...(items || alone ? [{ ...(items ? { items } : {}), ...(alone ? { alone } : {}) }] : [])); }, routines: managedBox(config),
       // Plan clipboard:ProxdWUf5jYV step 3: an approval task's prepared action is a Nous decision; its approved PANE_TEXT types the go-ahead.
+      reviewMarks: jsonFileStore<string>(join(dirname(config.browserEvidenceArtifactRoot ?? `${SPACE_INSTALL_ROOT}/var/artifacts`), "task-schedules"), "task-review.json"),
       ask: async (input) => { if (!nousRef.current) throw new Error("Nous is not running here."); return nousRef.current.service.ask(input); },
       decision: async (owner, id) => (await nousRef.current?.service.decisions(owner))?.find((item) => item.id === id) ?? null,
       // Plan clipboard:coWUp-NOwDb6 step 6: a workflow's NOTIFY step (Telegram too) and MAIL step (only ever a review in the owner's open Mail Copilot pane).

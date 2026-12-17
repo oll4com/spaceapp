@@ -96,7 +96,7 @@ import {
 } from "./cli-parity.js";
 import { buildSpaceAgentBootstrapPrompt } from "./agent-bootstrap.js";
 import { findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
-import { codexAzureProfileId } from "./codex-azure-profile.js";
+import { codexAzureProfileId, codexProfileArgs, isCodexAzureProfile } from "./codex-azure-profile.js";
 import { findCliRunLifecycleAdapter } from "./cli-run-lifecycle-adapters.js";
 import { isCliRenderProofSession } from "./cli-render-proof-fixture.js";
 import { opencodeNativeSessionIdPattern } from "./opencode-native-session.js";
@@ -1323,7 +1323,7 @@ export function buildCliSpawnArgs(
     return [...runtimeDescriptor.nativeResumeArgs];
   }
   if (runtime.id === "cli:codex" || runtime.commandName === "codex") {
-    const profile = session?.accountProfileId === "space-gateway-azure" ? ["--profile", "azure"] : [];
+    const profile = codexProfileArgs(session?.accountProfileId);
     // A public install pins Codex in its image, so Codex's own "Update available" menu only blocks a pane's start
     // (Codex 0.145.0, 1.1.6 lab); updates come with SpaceApp releases there.
     const pinned = options.publicDistribution ? ["--config", "check_for_update_on_startup=false"] : [];
@@ -3643,7 +3643,7 @@ export class CliTerminalManager {
     const settings = await this.withCodexResumeSettings(session);
     // A thread forked onto the other provider (the pane's provider switch) runs the session's model: the thread's is not served there.
     const crossProvider = settings.codexResumeModelProvider !== undefined &&
-      (settings.codexResumeModelProvider === codexAzureProfileId) !== (session.accountProfileId === codexAzureProfileId);
+      (settings.codexResumeModelProvider === codexAzureProfileId) !== isCodexAzureProfile(session.accountProfileId);
     return {
       ...(crossProvider ? session : settings),
       codexThreadId: null,

@@ -61,6 +61,8 @@ export interface NousToolContext {
   modelChoice?: NousSelectedModel;
   /** space_answer_pane's own send: an answer closes the pane's open question, so the open-question guard lets it through. */
   answering?: boolean;
+  /** Space typing the operator's own Needs you answer (pane board): a room they kept Nous out of is still theirs to answer in. */
+  operator?: boolean;
   /** A deferred OpenCode send is only for the verified pane, never a replacement. */
   heldOpenCode?: { paneId: string; sessionId: string; model: import("./held-dispatch.js").HeldModel };
   /** The standing hand-out's backlog piece key, so the step log names the piece a send carried (or was refused). */
@@ -128,6 +130,8 @@ export interface NousToolDeps {
   world(owner: string, reason?: NousTurnReason | "HELPER", modelChoice?: NousSelectedModel, section?: string): Promise<string>;
   /** The owner's live rooms (not archived, no recovery rooms). */
   rooms(owner: string): Promise<Room[]>;
+  /** `rooms` with the ones the operator kept Nous out of: only for the operator's own card answers (`NousToolContext.operator`). */
+  operatorRooms?(owner: string): Promise<Room[]>;
   /** Creates the owner's first room (Space Control needs a room as the request's context, so it cannot). */
   createRoom?(owner: string, name: string, traceId: string): Promise<unknown>;
   /** Every pane of the room, closed ones too (the closed-pane paths of round 9 item 2, 45d and R10-7 need them). */
@@ -272,6 +276,8 @@ export interface NousToolDeps {
   paneSince?(roomId: string, paneId: string): Promise<string | null>;
   /** Each provider pool's room now (tokens.ts nousProviderRooms): a quota-reset wait on a pool with room is refused (2026-11-06 REVIEW). */
   providerRooms?(owner: string): Promise<NousProviderRoom[]>;
+  /** Moves a pane's CLI to another runtime (copilot-control.ts switchPaneRuntime): a copilot opened while Claude has no room (copilot-open-quota.ts). */
+  switchRuntime?(owner: string, pane: Pane, runtimeId: string): Promise<void>;
   /** R21-appstudio-kick (c): "N briefs waiting since HH:MM UTC" while a brief-taking pane sits idle at its prompt (copilot-brief-watch.ts), else null. */
   briefsWaiting?(paneId: string): string | null;
   /** A copilot pane's run is not paused or stopped and has a brief open (pane-later-holds.ts copilotRunWorks). */

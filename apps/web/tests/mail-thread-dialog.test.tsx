@@ -33,6 +33,16 @@ describe("MailThreadDialog actions", () => {
   });
   afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+  it("marks an unread mail read when it opens here, and leaves a read one alone (17/12)", async () => {
+    const { unmount } = render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
+    await screen.findByText("Please find the invoice.");
+    expect(apiMock.modifyMailThread).not.toHaveBeenCalled();
+    unmount();
+    apiMock.mailThread.mockResolvedValue({ thread: { account: "me@gmail.com", threadId: "t1", subject: "Invoice", messages: [{ ...message, unread: true }] } });
+    render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
+    await waitFor(() => expect(apiMock.modifyMailThread).toHaveBeenCalledWith("pane:mail00001", "t1", { account: "me@gmail.com", action: "read" }));
+  });
+
   it("maximizes, restores and remembers the choice", async () => {
     const { unmount } = render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
     await screen.findByText("Please find the invoice.");

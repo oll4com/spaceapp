@@ -59,6 +59,11 @@ select optgroup {
   background-color: var(--modern-surface-raised, #1b1d1e);
   color: var(--modern-text, #f4efe5);
 }
+/* The rule above hides the browser's grey for disabled options; an unavailable choice must look inactive (operator 17/12). */
+select option:disabled {
+  background-color: var(--modern-surface-raised, #1b1d1e);
+  color: var(--modern-muted, #7d7a73);
+}
 [data-color-mode="light"] select { color-scheme: light; }
 
 /* One frame per search (operator 5/11, nous_msg:777c05f4): these wrappers draw the frame and its focus (:focus-within), so their input

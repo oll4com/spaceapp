@@ -107,6 +107,8 @@ export const PANE_HEARTBEAT_MS = 10 * 60_000;
 const HANDS_NEEDS = /https?:\/\/\S+|\bsign[- ]?in\b|\blog[- ]?in\b|\b2fa\b|\bmfa\b|\botp\b|captcha|passkey|authenticator|σύνδεσ|συνδεθ/i;
 // shortcut: words, not meaning; hands work a site does (verify, upload, press…). A question ("?") is typed on the card, never refused here.
 const ON_A_PAGE = /\b(?:verif\w*|upload\w*|submit\w*|dashboard|account|portal|settings|click|press|tick|button|page|site|payouts?)\b|(?<!\p{L})(?:ανέβασ|πάτα|σελίδ|λογαριασμ|επαλήθευσ|κουμπ)/iu;
+// A browser that stopped at a sign-in, a check or a form; Greek too (σύνδεση, είσοδος, φόρμα, επαλήθευση ανθρώπου).
+const SIGN_IN_STOP = /\bsign[- ]?in\b|\blog[- ]?in\b|captcha|\bbrowser\b|(?<!\p{L})(?:σύνδεσ|συνδεθ|φόρμα εισόδου|επαλήθευση ανθρώπου)/iu;
 // Work done away from any page (his phone, an SMS, in person, by post) has no page to open.
 const OFF_SPACE_WORK = /\b(?:phone|sms|sim|mobile|in person|on paper|post office|by post)\b|(?<!\p{L})(?:τηλέφων|κινητ|αυτοπροσώπως|ταχυδρομ)/iu;
 export const PAGELESS_HANDS_RULE = "A needs-you for the operator's hands goes with its page: open it in this pane's browser, fill every field you can (Vault, Space Memory, mail), "
@@ -249,7 +251,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
   const beats = new Map<string, number>();
   const pendingFailures = new Set<string>();
 
-  async function paneOf(event: RoomAgentEvent): Promise<{ room: Room; pane: Pane } | null> {
+  async function paneOf(event: Pick<RoomAgentEvent, "roomId" | "paneId">): Promise<{ room: Room; pane: Pane } | null> {
     const [room, pane] = await Promise.all([deps.store.getRoom(event.roomId), deps.store.getPane(event.paneId!)]);
     return pane.mode === "TERMINAL" && !pane.isClosed && pane.roomId === room.id ? { room, pane } : null;
   }
@@ -314,7 +316,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
         summary: questionSummary(body, reason), body });
     },
     /** A waiting pane's question and its options as its screen shows them now; null when the pane or the question is gone. */
-    async questionText(event: RoomAgentEvent): Promise<string | null> {
+    async questionText(event: Pick<RoomAgentEvent, "roomId" | "paneId">): Promise<string | null> {
       // null: provably no question (no pane, deleted, closed, not a terminal, none on screen); a failed read throws, so the sweep does not close a live one.
       const found = event.paneId ? await paneOf(event).catch((error: unknown) => { if (error instanceof SpaceNotFoundError) return null; throw error; }) : null;
       return found ? questionBody(cleanText(tailOf(await deps.screen(found.pane), Infinity), Infinity)) : null;
@@ -369,7 +371,11 @@ export function createPaneReports(deps: PaneReportsDeps) {
         if (unread) throw Object.assign(new Error(`${unread.replace("artifact:<id>", "--files \"artifact:<id> | ...\"")} Nothing reported.`), { statusCode: 422 });
         // Operator 7/12 (Finn's KYC card named Stripe and Apify, no page): a hands ask goes with its page open and filled, or names its answers.
         const asked = `${input.summary}\n${input.needs ?? ""}`;
-        if (!clearsAsk && input.status === "needs-you" && !input.options?.length && !input.target && !/https:\/\//.test(asked) && !asked.includes("?") && ON_A_PAGE.test(asked) && !OFF_SPACE_WORK.test(asked)) {
+        // Operator 17/12 (Dana's Instant Gaming card: "browser stopped at the sign-in" only in --why, a Greek question, no page): a sign-in or
+        // browser stop anywhere in the ask goes with its page even when worded as a question, so the card always opens a browser.
+        const signIn = SIGN_IN_STOP.test(`${asked}\n${input.why ?? ""}`);
+        if (!clearsAsk && input.status === "needs-you" && !input.options?.length && !input.target && !/https:\/\//.test(`${asked}\n${input.why ?? ""}`)
+          && (signIn || (!asked.includes("?") && ON_A_PAGE.test(asked))) && !OFF_SPACE_WORK.test(asked)) {
           throw Object.assign(new Error(`${PAGELESS_HANDS_RULE} Nothing reported.`), { statusCode: 422 });
         }
         // 2026-11-25 REVIEW: never raise a Needs you / "Start now?" card for an already-completed plan or a closed/gone tab.

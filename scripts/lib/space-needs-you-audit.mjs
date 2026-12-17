@@ -26,11 +26,17 @@ export function groupCards(lines) {
 export const reachedOperator = (cards) => cards.filter((card) => card.reached);
 export const cardGroup = (card) => `${card.last.source}/${card.last.kind}`;
 
+// Stage 10: since 12/12 a card states its subject and why in payload.brief (contracts needsYouBriefSchema); a subject taken from the body (SUBJECT_FROM_BODY) is not stated.
+const briefOf = (card) => payloadOf(card).brief ?? {};
 export function statedSubject(card) {
   const payload = payloadOf(card);
+  if (text(briefOf(card).subject) && !briefOf(card).gaps?.includes("SUBJECT_FROM_BODY")) return true;
   return (Array.isArray(payload.items) ? payload.items : [payload.ask]).some((item) => text(item?.about));
 }
-export const statedWhatOrWhy = (card) => Boolean(payloadOf(card).what || payloadOf(card).why);
+export const statedWhatOrWhy = (card) => Boolean(payloadOf(card).what || payloadOf(card).why || text(briefOf(card).why));
+// The gaps that refuse or hold a card (contracts NEEDS_YOU_BLOCKING_GAPS); target 0 among the cards that reached the operator.
+export const BLOCKING_GAPS = ["SUBJECT", "SUBJECT_IS_QUESTION", "WHY"];
+export const incompleteBrief = (card) => Boolean(payloadOf(card).brief) && BLOCKING_GAPS.some((gap) => briefOf(card).gaps?.includes(gap));
 export const shortQuestion = (card) => questionOf(card).split(/\s+/).length <= 6;
 export const startNowQuestion = (card) => inQuestionOrTitle(card, /^start now\?$/i);
 // The four constant phrases of browserHandoffQuestion (apps/api/src/notifications/browser-handoff.ts) with a site.
@@ -51,15 +57,17 @@ export const closedWithoutAnswer = (card) => !card.answer && card.last.status ==
 // The reason is the literal word the resolver falls back to when nobody wrote one.
 export const closedWithReason = (card) => closedWithoutAnswer(card) && Boolean(text(payloadOf(card).resolvedReason)) && payloadOf(card).resolvedReason.trim().toLowerCase() !== "resolved";
 
-/** Subjects (link.target, else dedupeKey, else the card) raised more than once, over all cards. */
+/** Subjects (link.target, else dedupeKey, else the card) raised more than once, over all cards; and how many later raises carry payload.history (stage 7). */
 export function repeatedSubjects(cards) {
   const groups = new Map();
   for (const card of cards) {
     const key = card.last.link?.target || card.last.dedupeKey || card.id;
-    groups.set(key, (groups.get(key) ?? 0) + 1);
+    groups.set(key, [...(groups.get(key) ?? []), card]);
   }
-  const repeated = [...groups.values()].filter((n) => n > 1);
-  return { subjects: groups.size, repeated: repeated.length, cardsInRepeated: repeated.reduce((a, b) => a + b, 0), most: Math.max(0, ...repeated) };
+  const repeated = [...groups.values()].filter((list) => list.length > 1);
+  const later = repeated.flatMap((list) => [...list].sort((a, b) => a.first.localeCompare(b.first)).slice(1));
+  return { subjects: groups.size, repeated: repeated.length, cardsInRepeated: repeated.reduce((a, list) => a + list.length, 0), most: Math.max(0, ...repeated.map((list) => list.length)),
+    laterRaises: later.length, laterWithHistory: later.filter((card) => payloadOf(card).history?.length > 0).length };
 }
 
 export const PROBLEM_ANSWER = /δεν (εμφαν|μου εμφαν|ναοιγ|ανοιγ|ανοίγ|ξερω|ξέρω|εχω|έχω καμ)|λευκ|ξανα|ξανά|problem|NOT_FOUND|κλεισει|κλείσει|γιατι|γιατί/i;
@@ -77,7 +85,7 @@ export function eventsPerCard(cards) {
   return { median: counts[counts.length >> 1] ?? 0, max: counts.at(-1) ?? 0 };
 }
 
-const COUNTED = { statedSubject, statedWhatOrWhy, shortQuestion, startNowQuestion, browserPhrase, needsYouTitle, longTitle, mixedLanguage, foreignTranslation, closedWithoutAnswer, closedWithReason };
+const COUNTED = { statedSubject, statedWhatOrWhy, incompleteBrief, shortQuestion, startNowQuestion, browserPhrase, needsYouTitle, longTitle, mixedLanguage, foreignTranslation, closedWithoutAnswer, closedWithReason };
 /** The numbers of every measurement: totals, and per source/kind over the cards that reached the operator. */
 export function auditReport(lines) {
   const cards = groupCards(lines);

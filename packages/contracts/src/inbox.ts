@@ -21,7 +21,7 @@ export type InboxTab = "NEEDS" | "DONE" | "UPDATES" | "REQUESTS";
  * Operator 27/11 (plan clipboard:va__qa_eBMYr §3; an agent's sign-in card offered "Go now" for 69 minutes after its browser handoff ran out): what a
  * hands ask's place looks like at this read, from what Space already holds (the pane, the live browsers, the handoff, the pane's reports). Never stored.
  */
-export type InboxAskLiveState = "READY" | "EXPIRED" | "PAGE_GONE" | "PANE_CLOSED" | "MOVED_ON";
+export type InboxAskLiveState = "READY" | "EXPIRED" | "PAGE_GONE" | "PANE_CLOSED" | "PANE_GONE" | "MOVED_ON";
 export interface InboxAskLive {
   state: InboxAskLiveState;
   /** One plain English line; MOVED_ON: the agent's own later report. A client says the state in its own language. */
