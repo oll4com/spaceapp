@@ -488,7 +488,9 @@ export function inspectCurrentCodexCliTurnActivity(content: string): CodexCliTur
       continue;
     }
     if (eventType === "task_complete" || eventType === "turn_aborted") {
-      apiError = eventType === "task_complete" && CODEX_TRANSIENT_ERRORS.has(stringField(asRecord(payload?.error), "codex_error_info") ?? "");
+      // 16/12 Alex/Max: Codex now writes the error as {"http_connection_failed":{"http_status_code":404}}, not the bare string; the key is the kind.
+      const info = asRecord(payload?.error)?.codex_error_info;
+      apiError = eventType === "task_complete" && CODEX_TRANSIENT_ERRORS.has(typeof info === "string" ? info : Object.keys(asRecord(info) ?? {})[0] ?? "");
       usageLimit = eventType === "task_complete" && codexQuotaError(asRecord(payload?.error));
     }
     if ((eventType === "task_complete" || eventType === "turn_aborted") && turnId && (!eventTurnId || eventTurnId === turnId)) {

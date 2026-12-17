@@ -51,7 +51,6 @@ describe("3 December review: same-task continuation", () => {
   });
 
   it.each([
-    "Continue your existing Daily Nous errors task. Read the new review evidence and fix the reproducible causes.",
     "Continue your existing task, plan clipboard:1NF6u6gcCwtj step 4. Read the new review evidence and fix the reproducible causes.",
     "Continue your existing task, goal nous_goal:401b115bbcb24a84b231a02e. Read the review evidence and fix the reproducible causes.",
     `Continue your existing task, goal ${goal}x. Read the review evidence and fix the reproducible causes.`,

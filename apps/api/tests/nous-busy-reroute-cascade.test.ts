@@ -11,7 +11,7 @@ const deps = (state: string, modelId: string | null) => ({
   plans: { list: vi.fn(async () => []) }, tasks: { list: vi.fn(async () => []) },
   paneLastWorkReport: vi.fn(async () => null), paneLastReport: vi.fn(async () => null),
 }) as unknown as NousToolDeps;
-const NEW = "Summarise the Bruno research notes and report.";
+const NEW = "New task: summarise the Bruno research notes and report.";
 const ok = (result: string): NousToolOutcome => ({ ok: true, display: "Sent", result });
 const hold = (display: string, result: string): NousToolOutcome => ({ ok: false, display, result, refused: true });
 

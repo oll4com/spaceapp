@@ -128,7 +128,7 @@ describe("Nous goals: /goal and the goal turn", () => {
     expect((await f.goalsRepository.listEvents(owner, [(await f.goals.list(owner))[0]!.id], 5))[0]).toMatchObject({ kind: "TURN", text: "Goal: still at it." });
   }, 15_000); // The inbox runs 5 s after the standing turn; its waitFor allows 8 s, past vitest's 5 s default.
 
-  it("a parallel background turn acts on a pane another background turn is acting on at once (R20-tok-5 removed, operator 1/11 14:52-14:53 BKK); toolSubjects still names panes and plans for hold A", async () => {
+  it("a background turn beside a goal turn that told a pane leaves that pane to it, acts on others, and the operator turn is never held (operator 17/12; 1/11 14:52 BKK); toolSubjects still names panes and plans for hold A", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const results: string[] = [];
@@ -152,7 +152,10 @@ describe("Nous goals: /goal and the goal turn", () => {
     await vi.waitFor(() => expect(results).toHaveLength(1));
     expect(await f.service.standing(owner, "STANDING", "# Standing orders")).toBe("STARTED");
     await vi.waitFor(() => expect(results).toHaveLength(3));
-    expect(results.slice(0, 3)).toEqual(Array(3).fill("result of space_send_to_pane"));
+    expect(results[0]).toBe("result of space_send_to_pane");
+    // The standing call names Andy, whom the live goal turn already told: held whole; Bob alone runs.
+    expect(results[1]).toMatch(/^Not done: your goal turn \S+, still running beside this one, already acted on pane alex\/andy with space_send_to_pane \(«Next step»\)/);
+    expect(results[2]).toBe("result of space_send_to_pane");
     await f.service.send(owner, "πες στον Andy να απαντήσει", { person: true });
     await vi.waitFor(() => expect(results).toHaveLength(4));
     // The operator's own turn dispatched with no reply yet, so the result carries the space_reply_now nudge.

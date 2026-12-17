@@ -1,6 +1,7 @@
 import { explicitNpmApproval, fastChannelOnly, npmRequestAnswer, operatorNpmRequest, releaseChannelIssue } from "./release-channel.js";
 import { OPERATOR_ORDERS_RULE, SITE_SIGNIN_RULE, operatorLanguageRule } from "../agent-bootstrap.js";
 import { operatorAsksLine } from "./operator-asks.js";
+import { declinedMailReview, refusalHoldMs } from "./decision-checks.js";
 import { callKey, sameReadAnswer } from "./repeat-read.js";
 import { expectedReplyLanguage, replyLanguageRefusal } from "./reply-language.js";
 import { NOUS_MEMORY_AUTHORITY_RULE } from "./memory-authority.js";
@@ -48,6 +49,7 @@ import { helperPileText } from "./helper-pile.js";
 import { isLeft, loadLeftItems, saveLeftItems, type LeftItems } from "./left-items.js";
 import { NOUS_ITEM_HOLDS, QUESTION_ACT_LINE, REVIEW_ACT_LINE, dispatches, renderItemsHold, unhandledItems, type NousTurnAct, type NousTurnItem } from "./turn-items.js";
 import { createNousStepLog, type NousStepLog } from "./step-log.js";
+import { otherTurnAct } from "./turn-overlap.js";
 import { heldCardLine, heldQuestionItem, renderHeldQuestions, type HeldCopilotQuestion } from "./copilot-questions.js";
 import { MAY_DELETE_OWN_ANSWER, MAY_PUBLISH_ANSWER, MAY_RESTART_HOLD_LINE, MAY_RESTART_HOSTS_ANSWER, mayRestartHostsCovers, restartHostOf, type RestartFacts, type RestartHost, MAY_SEND_ANSWER, MAY_SEND_HOLD_LINE, deleteOwnTargets, mayDeleteOwnCovers, mayDeleteTestCovers, testDeleteTargets, type TestResourceRecord, mayPublishCovers, mayPublishProduct,
   MAY_SEND_NOT_COVERED, maySendKind, RULE_DIFFERS_LINE, OPERATOR_READS_FIRST, operatorReadsFirst, operatorReadsAccount, OPERATOR_READS_ACCOUNT_REASON, NEVER_BUY_ANSWER, neutralizePricesLine, purchaseAsk, MAY_CLEAN_SYSTEM_ANSWER, mayCleanSystemCovers, cleanupTargets, priceTokens, pricesLine, sendActionText, type OwnArtifact, type PublishFacts } from "./allowances.js";
@@ -618,6 +620,8 @@ export interface NousLimits {
   modelPauseMs: number;
   /** An operator message that came during an operator turn rides on that turn's next tool answer; one still not taken after this starts its own turn beside it. */
   deliverMs: number;
+  /** An urgent batch waits this long from the last turn's end (plan clipboard:TSRt6U3FDZof step 3). */
+  urgentAfterTurnMs: number;
 }
 // Operator 5/11 20:44 BKK (nous_msg:ffec6f53f5674ba2a86a507b, newer than 31/10's «Τέρμα τα αυθαίρετα όρια»): inbox turns batch events instead of
 // one turn per event, so NORMAL waits 10 minutes from a batch's first line too (it was 5 s: ~360 INBOX turns a day). An urgent line (soonMs) still
@@ -626,6 +630,9 @@ export interface NousLimits {
 export const NOUS_RECALL_WAIT_MS = 1_500;
 /** An urgent inbox line (notice's soonMs, every caller passes 5 s) that came during a turn runs this soon after it. */
 const URGENT_INBOX_MS = 5_000;
+// Plan clipboard:TSRt6U3FDZof step 3 (operator 17/12, Space Memory 6c187f22): 413 of 1026 INBOX turns started <15 s after the last one ended, so
+// an urgent batch waits this long from the last turn's end and the next urgent lines fold into it; an asap line (a wait that expires) does not.
+const URGENT_AFTER_TURN_MS = 60_000;
 const defaultLimits: NousLimits = { turnMs: 20 * 60_000, inboxDebounceMs: 10 * 60_000, lowSpendDebounceMs: 10 * 60_000, recallMs: NOUS_RECALL_WAIT_MS, retryMs: 60_000, gatewayProbeMs: 60_000,
   // The dialogue rows read for the conversation; NOUS_HISTORY_MAX_CHARS (the model's context) decides how many the turn sees.
   // 4/11 (goal 401b115b): a message that came during an operator turn waited for its end, 3-14 min (00:11-01:37 UTC); a tool call answers within
@@ -633,7 +640,7 @@ const defaultLimits: NousLimits = { turnMs: 20 * 60_000, inboxDebounceMs: 10 * 6
   // waited the whole 30 s (the turn sat in one model step or a long tool), and a beside turn answers ~10 s after it starts, so 10 s.
   // Operator 6/12 (nous_msg:b09cb0bd, after 29/11 b3d6e17d «Το είδα, το δουλεύω… δεν θέλω να το βλέπω»): no canned acknowledgement in any mode;
   // a retry's waitingSince lay in the past, so it posted one at 0 ms on every failed retry.
-  historyMessages: 500, modelPauseMs: 10 * 60_000, deliverMs: 10_000 };
+  historyMessages: 500, modelPauseMs: 10 * 60_000, deliverMs: 10_000, urgentAfterTurnMs: URGENT_AFTER_TURN_MS };
 /** Technical bound (model context): the conversation before the turn, beside the world and the retrieved sections. */
 export const NOUS_HISTORY_MAX_CHARS = 60_000;
 /** Score 13/11: past this since the operator wrote with no space_reply_now yet, an operator turn's first call is held once (replyHeld). */
@@ -734,6 +741,8 @@ export interface NousServiceDeps {
   notifications: Pick<NotificationService, "raise" | "resolve"> & Partial<Pick<NotificationService, "list">>;
   /** Runs a decision's action on the operator's yes; returns what happened in one line. */
   executeAction(decision: NousDecision): Promise<string>;
+  /** Rule review (rule-review.ts): the answer to a batch's decision applies or keeps its findings; returns what happened. */
+  ruleReview?: { answerDecision(owner: string, findingIds: string[], status: string, text: string | null): Promise<string> };
   /** The instance runs Nous on its own (job "nous"): turning it on starts a first review at once. */
   autonomous?: boolean;
   /** Why no turn can run here now (null when one can): the dock says it, and no turn of Nous's own starts meanwhile. */
@@ -816,7 +825,7 @@ export function turnOutcome({ id, pane: _pane, tickets: _tickets, release: _rele
 /** Technical bound: a routine or watch line runs again after this many failed turns at most, then is dropped (the step log's turn.end shows each failure). */
 const OWN_LINE_TRIES = 3;
 /** `alone` (operator 15/12, plan clipboard:_p1MG-4fQgwy): the line runs as its own INBOX turn, outside maxTurnsPerHour, and its unmoved items get one re-run, not NOUS_ITEM_HOLDS. */
-interface InboxLine { line: string; at?: number; tries?: number; routine?: boolean; alone?: boolean; onDone?: (answer: string) => Promise<void>; onDiscard?: () => Promise<void>; items?: NousTurnItem[] }
+interface InboxLine { line: string; at?: number; tries?: number; routine?: boolean; alone?: boolean; asap?: boolean; onDone?: (answer: string) => Promise<void>; onDiscard?: () => Promise<void>; items?: NousTurnItem[] }
 /** A standing orders turn waiting for its slot (a running turn, a pause) or its one retry. */
 interface QueuedStanding { reason: "STANDING" | "HEARTBEAT" | "REVIEW"; text: string; attempt: 1 | 2; notBefore: number; items?: NousTurnItem[] }
 /** A turn in flight. `replyTo`: the operator messages an OPERATOR turn answers (the dock quotes them above its answers). */
@@ -901,6 +910,8 @@ interface OwnerRuntime {
   inbox: Map<string, InboxLine>;
   /** R20-tok-2: when the oldest waiting line came (0: an urgent one waits), so lines that came during a turn finish their batch window. */
   inboxSince: number;
+  /** When the last turn ended: an urgent batch waits urgentAfterTurnMs from it. */
+  endedAt: number;
   inboxMode: NousSpendMode | null;
   queuedStanding: QueuedStanding | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -1199,7 +1210,7 @@ export function createNousService(deps: NousServiceDeps) {
   const served = (decision: NousDecision): NousDecision => { const runsWhen = nousDecisionRunsWhen(decision); return runsWhen ? { ...decision, runsWhen: restartWaits.get(decision.id) ?? runsWhen } : decision; };
   const runtime = (owner: string): OwnerRuntime => {
     let entry = runtimes.get(owner);
-    if (!entry) { entry = { running: null, runningOperator: null, runningGoal: null, goalTimer: null, pending: false, sentAt: 0, besides: new Set(), undelivered: new Map(), deliverTimer: null, inbox: new Map(), inboxSince: 0, inboxMode: null, queuedStanding: null, timer: null, retryTimer: null, retries: 0, turns: [], pausedUntil: 0, hold: null, lastError: null, escalate: new Map(), briefing: null, characterSwitches: [], questions: new Map(), refusals: new Map(), left: new Map(), itemHolds: new Map() }; runtimes.set(owner, entry); }
+    if (!entry) { entry = { running: null, runningOperator: null, runningGoal: null, goalTimer: null, pending: false, sentAt: 0, besides: new Set(), undelivered: new Map(), deliverTimer: null, inbox: new Map(), inboxSince: 0, endedAt: 0, inboxMode: null, queuedStanding: null, timer: null, retryTimer: null, retries: 0, turns: [], pausedUntil: 0, hold: null, lastError: null, escalate: new Map(), briefing: null, characterSwitches: [], questions: new Map(), refusals: new Map(), left: new Map(), itemHolds: new Map() }; runtimes.set(owner, entry); }
     return entry;
   };
   /** The turns in flight, the operator's first, the goal loop's last. */
@@ -1879,6 +1890,7 @@ export function createNousService(deps: NousServiceDeps) {
       }
       // Score 13/11 (11 of 70 slow first answers in 7 days sat in this wait): an operator turn that failed before any answer tries again at once.
       if (retry && !extra.standing) retryLater(owner, entry, reason === "OPERATOR" && !live.acts.some((act) => act.ok && act.name === "space_reply_now"));
+      entry.endedAt = now();
       void next(owner);
     }
   }
@@ -1932,7 +1944,7 @@ export function createNousService(deps: NousServiceDeps) {
     // R20-tok-2: lines that came during the turn run when their batch window ends (a pane's next report folds in), not 5 s later.
     const window = entry.inboxMode && entry.inboxMode !== "NORMAL" ? Math.max(limits.inboxDebounceMs, limits.lowSpendDebounceMs) : limits.inboxDebounceMs;
     // R41: the floor is the inbox debounce, not a fixed 5 s a test's limits could not shorten; an urgent batch (inboxSince 0) keeps its seconds.
-    if (entry.inbox.size) schedule(owner, Math.max(entry.inboxSince === 0 ? Math.min(URGENT_INBOX_MS, limits.inboxDebounceMs) : limits.inboxDebounceMs, entry.inboxSince + window - now()));
+    if (entry.inbox.size) schedule(owner, Math.max(entry.inboxSince === 0 ? urgentMs(entry, URGENT_INBOX_MS) : limits.inboxDebounceMs, entry.inboxSince + window - now()));
   }
 
   const newTurnId = () => `nous_turn:${randomUUID().replace(/-/g, "").slice(0, 24)}`;
@@ -2085,6 +2097,11 @@ export function createNousService(deps: NousServiceDeps) {
       .catch((error) => warn({ err: error }, "Nous decision notification failed."));
   }
 
+  /** An urgent batch's wait: soonMs, or until urgentAfterTurnMs after the last turn's end; never past the inbox debounce (R41). */
+  function urgentMs(entry: OwnerRuntime, soonMs: number): number {
+    const gap = [...entry.inbox.values()].some((line) => line.asap) ? 0 : entry.endedAt + limits.urgentAfterTurnMs - now();
+    return Math.min(limits.inboxDebounceMs, Math.max(soonMs, gap));
+  }
   /** An alone line runs within seconds, ahead of a longer batch timer. */
   function scheduleSoon(owner: string) {
     const entry = runtime(owner);
@@ -2349,6 +2366,7 @@ export function createNousService(deps: NousServiceDeps) {
       if (running && wrongLanguage) running.languageHeld = true;
       const autonomyHeld = nousAutonomyRefusal((await deps.settings(owner)).autonomy, helper ? "HELPER" : turn?.reason, name);
       const holdForReply = late || (unanswered !== undefined && name === "space_subagents" && !args.runId);
+      const overlap = running ? otherTurnAct(running, liveTurns(runtimes.get(owner)), toolSubjects(name, args)) : null;
       if (running && late) running.replyHeld = true;
       const outcome: NousToolOutcome = open.length ? { ok: false, refused: true, display: `Held: ${open.length} copilot question${open.length === 1 ? "" : "s"} held for you without an act`,
         result: `Not recorded yet: ${open.length === 1 ? "this copilot question waits" : "these copilot questions wait"} for you, not the operator. For questions: ${QUESTION_ACT_LINE}. For reviews: ${REVIEW_ACT_LINE}. `
@@ -2364,6 +2382,7 @@ export function createNousService(deps: NousServiceDeps) {
               ? [`\n"${clip(request.summary, 120)}" is the open request of ${request.id}, so it covers that message, not these.`] : []).join("") }
         : wrongLanguage ? { ok: false, refused: true, display: "Held: an answer not in the operator's language", result: wrongLanguage }
         : autonomyHeld ? { ok: false, refused: true, display: "Held: the person's autonomy level", result: autonomyHeld }
+        : overlap ? { ok: false, refused: true, display: "Held: another turn of yours acts on this", result: overlap }
         : repeated ? { ...repeated.outcome, display: `${repeated.outcome.display} (done by the earlier attempt; not run again)` }
         : withMemoryNote(sameReadAnswer(helper ? running?.helperReads : running?.calls, name, helper ? `${helper.subagentId} ${key}` : key, await deps.tools.execute(name, args, { owner, turnId, callId, traceId: nousTraceId(turnId), modelChoice, ...(turn ? { turn } : {}) }), args),
           // Operator 10/12 (space_memory:7e946cdd): no rules, only memory; an unproven claim or a late answer rides on the result, the call runs.
@@ -2550,7 +2569,7 @@ export function createNousService(deps: NousServiceDeps) {
     },
 
     /** Something happened that Nous should look at; one line per key (a newer line replaces the older one). `onDone` runs after the turn that carried it completed. */
-    async notice(owner: string, key: string, line: string, onDone?: (answer: string) => Promise<void>, options: { soonMs?: number; onDiscard?: () => Promise<void>; routine?: boolean; items?: NousTurnItem[]; alone?: boolean } = {}): Promise<void> {
+    async notice(owner: string, key: string, line: string, onDone?: (answer: string) => Promise<void>, options: { soonMs?: number; onDiscard?: () => Promise<void>; routine?: boolean; items?: NousTurnItem[]; alone?: boolean; asap?: boolean } = {}): Promise<void> {
       if (!(await deps.settings(owner)).enabled) { await options.onDiscard?.(); return; }
       const entry = runtime(owner);
       // Goal 5acd171d (22/11: 45 of 89 "I left" answers repeated items already left, each re-push a turn and two held re-runs): an item left
@@ -2566,7 +2585,7 @@ export function createNousService(deps: NousServiceDeps) {
       if (!entry.inbox.size || options.soonMs !== undefined) entry.inboxSince = options.soonMs !== undefined ? 0 : now();
       // Technical bound: a stored message's NOUS_MESSAGE_MAX_CHARS; a cut line says whose text it is (20/11: a bare "…" was read as the operator's message cut).
       const flat = line.replace(/\s+/g, " ").trim(), cut = ` [Space cut this inbox line at ${NOUS_MESSAGE_MAX_CHARS} chars; it is Space's own text, not the operator's]`;
-      entry.inbox.set(key, { line: flat.length > NOUS_MESSAGE_MAX_CHARS ? `${flat.slice(0, NOUS_MESSAGE_MAX_CHARS - cut.length)}${cut}` : flat, at: now(), ...(options.routine ? { routine: true } : {}), ...(options.alone ? { alone: true } : {}), ...(onDone ? { onDone } : {}), ...(options.onDiscard ? { onDiscard: options.onDiscard } : {}),
+      entry.inbox.set(key, { line: flat.length > NOUS_MESSAGE_MAX_CHARS ? `${flat.slice(0, NOUS_MESSAGE_MAX_CHARS - cut.length)}${cut}` : flat, at: now(), ...(options.routine ? { routine: true } : {}), ...(options.alone ? { alone: true } : {}), ...(options.asap ? { asap: true } : {}), ...(onDone ? { onDone } : {}), ...(options.onDiscard ? { onDiscard: options.onDiscard } : {}),
         ...(options.items?.length ? { items: options.items } : {}) });
       step(owner, "line", { key, line: flat, ...(options.routine ? { routine: true } : {}), ...(options.alone ? { alone: true } : {}), ...(options.soonMs !== undefined ? { soonMs: options.soonMs } : {}), must: itemsOf(options.items) });
       // Item 29: a wait that expires by itself (Claude Code denies its removal prompt after 2 minutes) cannot sit out the 3-minute
@@ -2574,7 +2593,7 @@ export function createNousService(deps: NousServiceDeps) {
       if (!entry.running && options.alone) { scheduleSoon(owner); return; }
       if (!entry.running && options.soonMs !== undefined) {
         if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
-        schedule(owner, Math.min(options.soonMs, limits.inboxDebounceMs));
+        schedule(owner, urgentMs(entry, options.soonMs));
         return;
       }
       if (!entry.running) {
@@ -3018,11 +3037,22 @@ export function createNousService(deps: NousServiceDeps) {
         outcome = await applyMemoryReview(proposals, (tool, args) => deps.tools.execute(tool, args, { owner, turnId: id, callId: `call:${randomUUID()}`, traceId: nousTraceId(id) })).catch((error: unknown) => `Failed: ${error instanceof Error ? error.message : String(error)}`);
         await deps.repository.setDecisionOutcome(owner, id, outcome);
       }
+      const ruleFindings = answered.refs.ruleReview?.findingIds;
+      if (ruleFindings && deps.ruleReview) {
+        outcome = await deps.ruleReview.answerDecision(owner, ruleFindings, status, input.text ?? null).catch((error: unknown) => `Failed: ${error instanceof Error ? error.message : String(error)}`);
+        await deps.repository.setDecisionOutcome(owner, id, outcome);
+      }
       if (status === "APPROVED" && answered.action) {
         outcome = await deps.executeAction(answered).catch((error: unknown) => `Failed: ${error instanceof Error ? error.message : String(error)}`);
         await deps.repository.setDecisionOutcome(owner, id, outcome);
         // R20-fail-1 (b) (c1825440 failed unread for 10 h: a DECISION turn queued behind a running one became an operator turn): one inbox line now.
         if (outcome.startsWith("Failed")) await api.notice(owner, `decision-failed:${id}`, `Approved decision ${id} "${clip(answered.title, 120)}" FAILED: ${clip(outcome.replace(/^Failed:\s*/, ""), 200)}; act now (a working action, or tell the operator what to do by hand).`, undefined, { soonMs: 5_000 });
+      }
+      const draft = status !== "APPROVED" && refusalHoldMs(answered) > 0 ? declinedMailReview(answered) : null;
+      if (draft) {
+        outcome = await deps.executeAction({ ...answered, action: { ...draft, note: `The operator declined Nous decision ${id}.` } })
+          .then((ran) => ran || `Rejected the Mail Copilot draft ${draft.itemId}.`, (error: unknown) => `Failed to reject the Mail Copilot draft ${draft.itemId}: ${error instanceof Error ? error.message : String(error)}`);
+        await deps.repository.setDecisionOutcome(owner, id, outcome);
       }
       await deps.notifications.resolve(owner, `nous:decision:${id}`).catch(() => {});
       // Slice 22 (15/11 12:32Z): a linked SpaceApp's decision of the same title was taken for this one; the id and "this SpaceApp" tell them apart.

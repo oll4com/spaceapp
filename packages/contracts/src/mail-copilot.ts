@@ -659,6 +659,8 @@ export const mailCopilotPendingItemSchema = z.object({
   id: z.string().min(1).max(200),
   kind: z.enum(["QUESTION", "REVIEW"]),
   eventId: mailEventIdSchema,
+  /** The pane that asked (null: none). */
+  paneId: z.string().max(200).nullable().optional(),
   accountEmail: z.string().max(320).nullable(),
   threadId: z.string().max(200).nullable(),
   message: z.string(),

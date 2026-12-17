@@ -52,7 +52,8 @@ describe("CodexModelPicker provider availability", () => {
       const { container } = render(<CodexModelPicker compact groupNativeProviders showLabel settings={settings} onSwitch={onSwitch} />);
       await act(async () => fireEvent.click(screen.getByRole("button", { name: /change model/i })));
       expect(container.innerHTML).not.toMatch(/API credits/i);
-      const option = screen.getByRole("option", { name: /Claude — No available/ });
+      const option = screen.getByRole("option", { name: "Claude" });
+      expect(option.getAttribute("title")).toBe("No available accounts or quota");
       const providers = screen.getByRole("combobox", { name: "Provider" });
       const models = screen.getByRole("combobox", { name: "Model" });
       expect(option).toHaveProperty("disabled", true);
@@ -93,7 +94,9 @@ describe("CodexModelPicker provider availability", () => {
       const onSwitch = vi.fn(async (modelId: string, reasoningEffort: string) => ({ current: { modelId, reasoningEffort }, message: null }));
       render(<CodexModelPicker compact settings={settings} providers={providers} onSwitch={onSwitch} />);
       fireEvent.click(screen.getByRole("button", { name: /change model/i }));
-      expect(await screen.findByRole("option", { name: /space-gateway-zai — No models/ })).toHaveProperty("disabled", true);
+      // Both providers start disabled while the availability response is pending.
+      await waitFor(() => expect(screen.getByRole("option", { name: "space-gateway-nvidia" })).toHaveProperty("disabled", false));
+      expect(screen.getByRole("option", { name: "space-gateway-zai" })).toHaveProperty("disabled", true);
       fireEvent.change(screen.getByRole("combobox", { name: "Provider" }), { target: { value: "opencode:space-gateway-nvidia" } });
       expect(screen.getByRole("option", { name: models[0]!.id })).toHaveProperty("disabled", true);
       const select = screen.getByRole("combobox", { name: "Model" });
@@ -225,15 +228,34 @@ it("keeps the Gateway picker open while the live catalog resolves without a conf
     fireEvent.click(screen.getByRole("button", { name: "Select model and reasoning" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByText("Loading Gateway models…")).toBeTruthy();
-    finish(Response.json({status:"managed", models:[
+    const refreshed = "2026-12-17T01:43:00.000Z";
+    finish(Response.json({status:"managed", lastRefreshedAt:refreshed, lastAttemptAt:refreshed, models:[
       {...settings.models[0],id:"future",displayName:"GPT-6.10 Sol"},
       {...settings.models[0],id:"live-only",displayName:"Discovered now"},
       {...settings.models[0],id:"earlier",displayName:"GPT-6.3 Astra"}
     ]}));
     expect(await screen.findByRole("option", {name:"Discovered now"})).toBeTruthy();
+    expect(screen.getByText(/Last refreshed:/).querySelector("time")?.dateTime).toBe(refreshed);
+    expect(screen.queryByText(/Last attempt:/)).toBeNull();
     expect(screen.getAllByRole("option").map(option => option.textContent))
       .toEqual(["Select model", "Discovered now", "GPT-6.3 Astra", "GPT-6.10 Sol"]);
     expect(screen.queryByRole("option", {name:settings.models[0]!.displayName})).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("shows the cached catalog date and a later attempt separately, even when no model is eligible", async () => {
+  const at = "2026-12-17T01:40:00.000Z", previous = "2026-12-16T01:44:00.000Z";
+  const original = globalThis.fetch;
+  vi.stubGlobal("fetch", (url:RequestInfo|URL, init?:RequestInit) => String(url).includes("codex-pane-catalog")
+    ? Promise.resolve(Response.json({status:"managed", models:[], lastAttemptAt:at, lastRefreshedAt:previous})) : original(url, init));
+  try {
+    const settings = {...baseSettings(), codexProvider:"space-gateway", codexAzureConfigured:true};
+    render(<CodexModelPicker compact settings={settings} onSwitch={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", {name:/change model and reasoning/i}));
+    await screen.findByText("No eligible Gateway models");
+    const footer = screen.getByText(/Last refreshed:/);
+    expect(footer.textContent).toContain("Last attempt:");
+    expect(Array.from(footer.querySelectorAll("time"), t=>t.dateTime)).toEqual([previous,at]);
   } finally { vi.unstubAllGlobals(); }
 });
 
@@ -268,7 +290,7 @@ describe("CLI quick model picker", () => {
     const onSwitch = vi.fn(async (modelId: string, reasoningEffort: string) => ({ current: { modelId, reasoningEffort }, message: null }));
     render(<CodexModelPicker compact settings={settings} providers={providers} onSwitch={onSwitch} />);
     fireEvent.click(screen.getByRole("button", { name: /change model/i }));
-    expect(screen.getByRole("option", { name: /Sign in required/ })).toHaveProperty("disabled", true);
+    expect(screen.getByTitle("Sign in required")).toHaveProperty("disabled", true);
     fireEvent.change(screen.getByRole("combobox", { name: "Provider" }), { target: { value: "two" } });
     expect(onSwitch).not.toHaveBeenCalled();
     expect(screen.queryByRole("slider")).toBeNull();

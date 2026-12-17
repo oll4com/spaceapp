@@ -6,7 +6,7 @@ const dedupeKey = "gateway:down";
 
 /**
  * Tells the admins (and so Nous) when Space Gateway has not answered its health check for a minute, and clears the card
- * once it answers again. 2026-10-19: the gateway was stopped during a disk stall and stayed down 31 minutes unnoticed.
+ * once it has answered for `upAfterMs`. 2026-10-19: the gateway was stopped during a disk stall and stayed down 31 minutes unnoticed.
  */
 export function createGatewayDownWatch(input: {
   probe: () => Promise<boolean>;
@@ -17,9 +17,11 @@ export function createGatewayDownWatch(input: {
   now?: () => number;
   intervalMs?: number;
   downAfterMs?: number;
+  upAfterMs?: number;
 }) {
   const now = input.now ?? Date.now;
   let downSince: number | null = null;
+  let upSince: number | null = null;
   let alerted = false;
   let timer: NodeJS.Timeout | null = null;
 
@@ -27,12 +29,16 @@ export function createGatewayDownWatch(input: {
     const up = await input.probe().catch(() => false);
     if (up) {
       downSince = null;
-      if (alerted) {
-        alerted = false;
-        for (const owner of await input.admins()) await input.resolve(owner, dedupeKey);
-      }
+      if (!alerted) return;
+      upSince ??= now();
+      // 2026-12-16 the gateway flapped 6 times in 47 min and each blip closed and reopened the card: 30 cards for 5 admins.
+      if (now() - upSince < (input.upAfterMs ?? 300_000)) return;
+      alerted = false;
+      upSince = null;
+      for (const owner of await input.admins()) await input.resolve(owner, dedupeKey);
       return;
     }
+    upSince = null;
     downSince ??= now();
     if (alerted || now() - downSince < (input.downAfterMs ?? 60_000)) return;
     alerted = true;

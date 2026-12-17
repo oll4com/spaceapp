@@ -361,6 +361,12 @@ describe("CLI browser CDP proxy", () => {
         payload: { targetPaneId: slots[0]!.paneId, pageId: slots[0]!.pageId, command: { type: "PAGE_READOUT" } } })).statusCode).toBe(404);
       expect((await failures()).map((event) => event.metadata).find((row) => row?.route === "commands")).toMatchObject({ route: "commands", cliSessionId: "cli_session:ended0001", code: "CLI_SESSION_NOT_FOUND",
         statusCode: 404, request: { commandType: "PAGE_READOUT" }, pageId: slots[0]!.pageId });
+      // Operator goal 17/12: a full room refuses a fresh browser with the agent's ways out, not a bare cap error.
+      store.createPane = () => { throw new SpaceConflictError(`Room ${jobPane.roomId} is capped at 3 active panes.`); };
+      const full = await app.inject({ method: "POST", url: "/api/cli/browser/session", headers, payload: { newPane: true } });
+      store.createPane = createPane;
+      expect(full.statusCode).toBe(409);
+      expect(full.body).toMatch(/capped at 3 active panes\. No browser pane was opened\. .*targetPaneId/);
     } finally {
       await app.close();
       await chrome.close();

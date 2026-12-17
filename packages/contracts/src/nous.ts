@@ -583,7 +583,9 @@ export const nousDecisionSchema = z.object({
   options: z.array(z.string().min(1).max(200)).max(6),
   recommendation: z.string().max(2_000).nullable(),
   /** memoryReview: only Space writes it (memory-review.ts), never the ask tool; the yes saves them all, an answer with their numbers those. */
-  refs: nousDecisionRefsSchema.extend({ memoryReview: nousMemoryReviewProposalsSchema.optional() }),
+  refs: nousDecisionRefsSchema.extend({ memoryReview: nousMemoryReviewProposalsSchema.optional(),
+    /** Rule review (apps/api/src/nous/rule-review.ts): the findings this decision asks about, numbered in its body. */
+    ruleReview: z.object({ findingIds: z.array(z.string().min(1).max(80)).min(1) }).strict().optional() }),
   action: nousDecisionActionSchema.nullable(),
   status: nousDecisionStatusSchema,
   answer: z.string().max(2_000).nullable(),
@@ -669,7 +671,9 @@ export const nousSettingsSchema = z.object({
     panes: z.boolean().optional(), plans: z.boolean().optional(), goals: z.boolean().optional(), startup: z.boolean().optional(), investors: z.boolean().optional(), contacts: z.boolean().optional(), affiliate: z.boolean().optional(), funding: z.boolean().optional(), jobs: z.boolean().optional(), crypto: z.boolean().optional(), marketing: z.boolean().optional(), quotas: z.boolean().optional(), shared: z.boolean().optional(), requests: z.boolean().optional(),
     load: z.boolean().optional(), score: z.boolean().optional(), taskRuns: z.boolean().optional(),
     // The Nous app's own tabs (nous_msg:b4fb69589b394a6aa4679dc2, app 0.2.34): its Settings › Tabs saves them here; the web dock has neither tab.
-    appointments: z.boolean().optional(), signature: z.boolean().optional()
+    appointments: z.boolean().optional(), signature: z.boolean().optional(),
+    // Operator 17/12: the operator's rules and the rule review's findings (NousRules.tsx).
+    rules: z.boolean().optional()
   }).strict().optional(),
   /**
    * The Nous app's Media › YouTube chips (operator 15/11 nous_msg:e90fdeaf): unset shows the app's built-in presets; once saved, this list

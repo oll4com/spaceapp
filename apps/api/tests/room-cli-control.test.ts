@@ -26,10 +26,10 @@ function fixture(screens: string[], stored: Record<string, unknown> = pane, term
     } as never,
     cliRuntimeRegistryCache: { read: vi.fn() } as never,
     assertPaneCliRuntimeEnabled: async () => undefined,
-    readPaneCliModelSettings: vi.fn(),
+    readPaneCliModelSettings: vi.fn(async () => null),
     readPaneOpenCodeModelSettings: vi.fn(),
     resolveOpenCodeServerControl: vi.fn(),
-    readPaneNativeModelSettings: vi.fn(),
+    readPaneNativeModelSettings: vi.fn(async () => null),
     loadNativeCliModels: vi.fn() as never,
     antigravityUsageProvider: vi.fn(),
     recordClaudeNativeRef: vi.fn() as never
@@ -48,6 +48,13 @@ describe("room CLI control", () => {
       const f = fixture([current!]); await expect(f.control.commandRoomCli(pane as never, ask(text!), "quota:test", claim)).rejects.toThrow(); expect(f.sent).toEqual([]);
     }
     const f = fixture([screen]); await expect(f.control.commandRoomCli(pane as never, ask("continue"), "quota:test", async () => { throw new Error("turn changed"); })).rejects.toThrow(); expect(f.sent).toEqual([]);
+  });
+  it("an Azure Codex pane's 429 is no usage limit, so the Room Agent can continue it at its prompt (17/12 Bruno/Hugo)", async () => {
+    const screen = "■ exceeded retry limit, last status: 429 Too Many Requests. Try again at 2026-12-16 15:30:47 UTC.\n\n› Ask Codex to do anything\n";
+    expect((await fixture([screen]).control.inspectRoomCli(pane as never, { fresh: true })).usageLimited).toBe(true);
+    Object.assign(session, { accountProfileId: "space-gateway-azure" });
+    try { expect((await fixture([screen]).control.inspectRoomCli(pane as never, { fresh: true })).usageLimited).toBe(false); }
+    finally { delete (session as Record<string, unknown>).accountProfileId; }
   });
   it("records a public install's OpenCode pane session as its nativeTaskRef, read once from the CLI container", async () => {
     const openCodePane = { ...pane, terminalRuntimeId: "cli:opencode" };
@@ -76,6 +83,34 @@ describe("room CLI control", () => {
     expect((await control.inspectRoomCli(openCodePane as never, { fresh: true })).nativeTaskRef).toBe("ses_abc123");
     expect(readOpenCodeSessionRef).toHaveBeenCalledTimes(1);
     expect(updates).toEqual([["rev:one", { nativeTaskRef: "ses_abc123" }, "trace:opencode-native-ref"]]);
+  });
+
+  it("a public install's OpenCode pane is ready at its empty composer, sidebar and all, and never while it works or holds a draft (rc3 Windows 17/12)", async () => {
+    const main = (text: string, side = "") => `${text.padEnd(96)}      ${side}`.trimEnd();
+    const screen = (above: string, footer = "15.9K (8%)  ctrl+p commands") => [
+      main("  ┃  Create a file named hello.md with one line that describes this project.", "⬖ Getting started"),
+      main("     Build · Big Pickle · 9.3s · 21.0 tok/s", "OpenCode includes free models so"),
+      main(above, "Connect provider        /connect"),
+      main("  ┃  Build · Big Pickle OpenCode"),
+      `  ╹${"▀".repeat(93)}`,
+      `  /workspaces/room-9nO_uCJUQYaW${" ".repeat(38)}${footer}   /workspaces/room-9nO_uCJUQYaW`
+    ].join("\n");
+    const inspect = async (text: string) => createRoomCliControl({
+      store: { getActivePaneCliSession: async () => ({ ...session, runtimeId: "cli:opencode" }) } as never,
+      cliTerminalManager: { observeRoomScreen: async () => ({ text }) } as never,
+      cliRuntimeRegistryCache: { read: vi.fn() } as never,
+      assertPaneCliRuntimeEnabled: async () => undefined,
+      readPaneCliModelSettings: vi.fn(),
+      readPaneOpenCodeModelSettings: vi.fn(),
+      resolveOpenCodeServerControl: async () => { throw new Error("no control file in the core container"); },
+      readPaneNativeModelSettings: vi.fn(),
+      loadNativeCliModels: vi.fn() as never,
+      antigravityUsageProvider: vi.fn(),
+      recordClaudeNativeRef: vi.fn() as never
+    }).inspectRoomCli({ ...pane, terminalRuntimeId: "cli:opencode" } as never, { fresh: true });
+    expect((await inspect(screen("  ┃"))).state).toBe("IDLE");
+    expect((await inspect(screen("  ┃  half-typed draft"))).state).toBe("UNKNOWN");
+    expect((await inspect(screen("  ┃", "⬝⬝⬝■ esc interrupt  ctrl+p commands"))).state).toBe("RUNNING");
   });
 
   it("acts only on an open AI terminal's current session", async () => {

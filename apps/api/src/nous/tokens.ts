@@ -219,7 +219,10 @@ export function nousProviderRooms(accounts: GatewayAccount[] | null, api: ApiPro
     // 22/11: Google omits an unused Antigravity bucket's reset, read as 0% used; without a reset it is no sample and no room.
     const real = (window: Window) => sampled(window) && (!pool.group || window.resetAt !== null);
     const left = members.flatMap((member): Array<{ name: string; status: string; left: number }> => {
-      const used = windows(member).filter(real).map((window) => nousWindowUsed(window, now)).filter((value) => value !== null);
+      // Operator 17/12 (06:29Z Nik moved to Antigravity, every Gemini week spent): buckets last read 6-9/12, all resets past by more than the shortest window, read 0% used; no reading since is no room.
+      const read = windows(member).filter(real);
+      if (read.length && read.every((window) => window.resetAt && Date.parse(window.resetAt) + Math.min(...read.map((entry) => entry.windowMinutes!)) * 60_000 <= now)) return [];
+      const used = read.map((window) => nousWindowUsed(window, now)).filter((value) => value !== null);
       return member.status === "QUOTA_EXCEEDED" ? [{ name: member.name, status: member.status, left: 0 }] : used.length ? [{ name: member.name, status: member.status, left: 100 - Math.max(...used) }] : [];
     });
     const best = left.reduce<(typeof left)[number] | null>((top, entry) => !top || entry.left > top.left ? entry : top, null);

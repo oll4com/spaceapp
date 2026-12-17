@@ -13,6 +13,7 @@ import { compressionDetail, compressionRows, compressionSignalRows } from "../..
 import { costUsd } from "../../pricing/pricing.js";
 import { StickyStore } from "../../accounts/sticky-store.js";
 import { clientRequestId, hashKey, header, readBounded, stickyScope } from "../../proxy-util.js";
+import { accountScope } from "../account-pin.js";
 import { requestOrigin } from "../../client-detect.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
 import { PACE_CAP, paceCapApplies, selectAccount, USAGE_LIMIT_REACHED, permanentFailureCodes, type UpstreamError } from "../../router/balancer.js";
@@ -335,7 +336,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     let upstreamTransport: "http" | "websocket" = "http";
     const previousResponseId = typeof policy.body.previous_response_id === "string" ? policy.body.previous_response_id : null;
     const ownerAccountId = previousResponseId ? await responseOwners.get(hashKey(`codex-response:${previousResponseId}`)) ?? null : null;
-    const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
+    const scope = accountScope(key, request);
     const tried = new Set<string>();
     const controller = new AbortController();
     request.raw.once("close", () => { if (!reply.raw.writableEnded) controller.abort(); });
@@ -564,7 +565,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     let upstreamBody = JSON.stringify(body);
     const stickyRaw = typeof body.prompt_cache_key === "string" ? body.prompt_cache_key : header(request, "session_id") ?? header(request, "x-codex-session-id");
     const stickyHash = stickyRaw ? hashKey(`codex:${stickyScope(request)}${stickyRaw}`) : null;
-    const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
+    const scope = accountScope(key, request);
     const tried = new Set<string>();
     const log = (fields: Partial<GatewayRequestLogInsert> & Pick<GatewayRequestLogInsert, "status" | "errorCode">) => options.logs.add({
       requestId, requestedAt: new Date(startedAt).toISOString(), provider: "CODEX", accountId: null, apiKeyId: key.id, model: policy.model ?? "unknown",

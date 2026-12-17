@@ -11,6 +11,7 @@ import { requestOrigin } from "../../client-detect.js";
 import { gatewayErrors } from "../../errors.js";
 import { applyRequestPolicy, checkKeyLimits, PolicyRejection, type PolicyResult } from "../../policy.js";
 import { hashKey, header } from "../../proxy-util.js";
+import { accountScope } from "../account-pin.js";
 import { PACE_CAP, paceCapApplies, USAGE_LIMIT_REACHED } from "../../router/balancer.js";
 import type { GatewayRouteHelpers } from "../../server.js";
 import { ChatRequestError, normalizeResponsesRequest } from "./chat.js";
@@ -304,7 +305,7 @@ class CodexWebSocketSession {
       compressionDetail: compressed.detail
     });
 
-    const scope = this.key.accountScopeEnabled ? new Set(this.key.accountIds) : null;
+    const scope = accountScope(this.key, this.request);
     const tried = new Set<string>();
     let lastFailure: UpstreamFailure | null = null;
     let transportDown = false;

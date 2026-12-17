@@ -11,6 +11,7 @@ import { NEVER_BUY_ANSWER } from "../src/nous/allowances.js";
 import { registerNousPaneBoardRoutes, type PaneBoardRouteDeps } from "../src/nous/pane-board-routes.js";
 import { createPlanNeedsYou } from "../src/nous/plan-needs-you.js";
 import { parseBody, parseQuery } from "../src/route-parsing.js";
+import { roomQuestionAsk } from "../src/room-agent-event-routing.js";
 
 const owner = "user:operator";
 const room = { id: "room:alpha0001", name: "Alpha" } as Room;
@@ -32,6 +33,7 @@ describe("answering a needs-you record from its card", () => {
         ...(learn ? { approvalRate: (card: SpaceNotification) => late.answers!.approvalRate(card) } : {}) } });
     const deps = {
       answerPrompt: vi.fn<PaneBoardRouteDeps["answerPrompt"]>(),
+      paneQuestion: vi.fn<NonNullable<PaneBoardRouteDeps["paneQuestion"]>>(async () => null),
       answerCopilot: vi.fn<PaneBoardRouteDeps["answerCopilot"]>(async () => "Answered; the copilot continues with it."),
       send: vi.fn<PaneBoardRouteDeps["send"]>(async () => ({}) as NousMessage),
       sendToPane: vi.fn<PaneBoardRouteDeps["sendToPane"]>(async () => ({ ok: true, display: "Sent to Andy", result: "ok" })),
@@ -86,6 +88,30 @@ describe("answering a needs-you record from its card", () => {
     const other = await f.raise({ question: "Post it?", options: ["Approve", "Decline"], recommended: "Approve",
       answer: { kind: "COPILOT_DECISION", copilot: "FREELANCE", item: "REVIEW", itemId: "frrev:abc000001" } }, "REVIEW_REQUESTED", "FREELANCE_COPILOT");
     expect((await f.notifications.get(owner, other))?.status).toBe("OPEN");
+  });
+
+  it("operator 17/12 (Jack, card b7670189): a pane's menu pick is typed as its key while the screen still asks it, else it goes to Nous", async () => {
+    const f = await fixture();
+    const screen = "Step 5: close it?\n1. Close it (Recommended) — nothing changes\n2. Build it anyway\n3. Type something else";
+    const card = async () => (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "ROOM_AGENT", kind: "QUESTION", severity: "ATTENTION",
+      title: "Andy works on tokens", body: screen, link: { roomId: room.id, paneId: pane.id }, dedupeKey: `test:${makeSpaceId("k")}`, payload: { ask: roomQuestionAsk(screen) } })).id;
+    expect(roomQuestionAsk(screen)).toMatchObject({ options: ["Close it", "Build it anyway"], recommended: "Close it" });
+    f.deps.paneQuestion.mockResolvedValue(screen);
+    f.deps.answerPrompt.mockResolvedValue({ ok: true, display: "Answered Andy", result: "typed" });
+    expect((await f.answer(await card(), { option: "Build it anyway" })).json()).toMatchObject({ routed: "PANE" });
+    expect(f.deps.answerPrompt).toHaveBeenLastCalledWith(owner, room, pane, "2");
+    expect(f.deps.send).toHaveBeenLastCalledWith(owner, expect.stringContaining("Space typed 2 into the pane's menu"), expect.anything());
+    // The screen moved on: nothing is typed, Nous gets the answer as before.
+    f.deps.answerPrompt.mockClear();
+    const moved = await card();
+    f.deps.paneQuestion.mockResolvedValue("Another question?\n1. Yes\n2. No");
+    expect((await f.answer(moved, { option: "Close it" })).json()).toMatchObject({ routed: "NOUS" });
+    expect(f.deps.answerPrompt).not.toHaveBeenCalled();
+    // A prompt the guardrails refuse is not typed: Nous gets it with the reason.
+    f.deps.paneQuestion.mockResolvedValue(screen);
+    f.deps.answerPrompt.mockResolvedValue({ ok: false, refused: true, display: "Refused", result: "a release needs its check" });
+    expect((await f.answer(await card(), { option: "Close it" })).json()).toMatchObject({ routed: "NOUS" });
+    expect(f.deps.send).toHaveBeenLastCalledWith(owner, expect.stringContaining("Space did not type it: a release needs its check"), expect.anything());
   });
 
   it("from a paired phone, answers bound for a pane or a copilot question go to Nous and type nothing (Nous Pro 1b-4b, review P1-1)", async () => {

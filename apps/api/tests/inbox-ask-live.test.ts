@@ -21,6 +21,23 @@ describe("a hands card's live state", () => {
     expect(askLive({ ...open, pageOpen: false, report: { at: "2026-11-27T04:30:00.000Z", status: "PROGRESS", summary: "Signed in with the saved login (nous_msg:abc12345)" } }, now))
       .toEqual({ state: "MOVED_ON", line: "Signed in with the saved login", at: "2026-11-27T04:30:00.000Z" });
     expect(askLive({ ...open, paneOpen: false, report: { at: "2026-11-27T04:30:00.000Z", status: "DONE", summary: "x" } }, now).state).toBe("PANE_CLOSED");
+    expect(askLive({ ...open, paneOpen: null }, now)).toEqual({ state: "PANE_GONE", line: "The pane was deleted." });
+  });
+
+  // Operator 17/12: Jack's carried card for a deleted pane in a deleted room offered "Reopen the pane", which could only fail.
+  it("tells a closed pane's carried card whether its pane still exists", async () => {
+    const carried = { id: "notification:carried", ownerUserId: "user:operator", source: "NOUS", kind: "SIGN_IN", severity: "ATTENTION", status: "OPEN", roomId: null, paneId: null,
+      title: "Jack works on it", body: "", link: { roomId: "room:gone" }, dedupeKey: "nous:closed-pane:pane:jack", createdAt: "2026-12-12T11:48:11.230Z",
+      payload: { ask: { question: "Tell me when done", answer: { kind: "NOUS" } } } } as unknown as SpaceNotification;
+    const state = async (open: boolean | null) => {
+      const asked: string[] = [];
+      const read = createAskLive({ notifications: { get: async () => carried }, paneOpen: async (id) => { asked.push(id); return open; },
+        places: () => async () => ({ page: false, place: null, url: null }), handoffs: async () => [], reports: async () => [] });
+      return { state: (await read("user:operator", [carried.id])).get(carried.id)?.state, asked };
+    };
+    expect(await state(null)).toEqual({ state: "PANE_GONE", asked: ["pane:jack"] });
+    expect((await state(false)).state).toBe("PANE_CLOSED");
+    expect((await state(true)).state).toBe("PANE_CLOSED");
   });
 
   // The card of 27/11: Jack (a CLI) asked at 03:39 for a sign-in in the room's browser pane, whose handoff ran out at 04:09.

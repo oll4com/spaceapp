@@ -489,6 +489,18 @@ describe("dashboard native activity", () => {
     expect(detail).toMatchObject({ status: "waiting", reason: "Usage limit", resetsAt: new Date(now + (153 * 60 + 22) * 60_000).toISOString() });
     expect(waitsForQuota(detail)).toBe(true);
   });
+  it("reads Codex's wrapped \"Try again at <UTC>\" 429 as the usage limit's reset (Alex/Andy 16/12: no reset, so resume() never told it to continue)", async () => {
+    const read = createCliDashboardActivityReader({
+      screenText: async () => "■ exceeded retry limit, last status: 429 Too Many\nRequests, request id: req_x. Try again at\n2026-12-16 15:29:46 UTC.\n\n› Ask Codex to do anything",
+      codexTurn: async () => ({ status: "COMPLETED", usageLimit: true, lastActivityAtMs: Date.parse("2026-12-16T15:29:00.000Z") }), openCode: vi.fn(), claude: vi.fn(), geminiTurns: vi.fn()
+    }, () => Date.parse("2026-12-16T15:29:10.000Z"));
+    const detail = await read({ sessionId: "cli_session:andy", runtimeId: "cli:codex", paneId: "pane:andy" } as never);
+    expect(detail).toMatchObject({ status: "waiting", reason: "Usage limit", resetsAt: "2026-12-16T15:29:46.000Z" });
+    // 17/12: the same 429 on the Azure profile is Azure's TPM throttle, continued as an API error, never a wait on the Codex accounts' quota.
+    const azure = await read({ sessionId: "cli_session:hugo", runtimeId: "cli:codex", paneId: "pane:hugo", accountProfileId: "space-gateway-azure" } as never);
+    expect(azure).toMatchObject({ status: "waiting", reason: "API error" });
+    expect(waitsForQuota(azure)).toBe(false);
+  });
   it("shows Done for screen-only CLIs once a watched turn goes quiet, and when each state began", async () => {
     let clock = Date.parse("2026-10-12T08:00:00.000Z");
     let screen = "> Type your message";

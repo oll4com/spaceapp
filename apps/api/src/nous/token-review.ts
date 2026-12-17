@@ -1,4 +1,4 @@
-import type { NousTurnFacts } from "@space/contracts";
+import type { NousTurnFacts, TokenUsageEfficiency } from "@space/contracts";
 import type { GatewaySavingsDailyRow, GatewayUsageHistoryPoint } from "@space/db";
 import { lostAtResetText, type NousLostRow } from "./lost-tokens.js";
 import { NOUS_SCORE_WEIGHTS } from "./score.js";
@@ -29,6 +29,24 @@ const sum = <T>(rows: T[], key: (row: T) => string, cost: (row: T) => number) =>
   for (const row of rows) { const entry = out.get(key(row)) ?? { cost: 0, count: 0 }; entry.cost += cost(row); entry.count += 1; out.set(key(row), entry); }
   return out;
 };
+
+// Plan clipboard:TSRt6U3FDZof steps 9-10: what a background turn costs and how many chained on the last one's end (steps 3 and 8 move these).
+const BACKGROUND = new Set<string>(["INBOX", "STANDING", "HEARTBEAT", "DECISION", "REVIEW"]);
+export function backgroundTurnStats(rows: Array<Pick<NousTurnFacts, "reason" | "startedAt" | "endedAt" | "costUsd" | "tools">>, since = "", until = "\uffff"): TokenUsageEfficiency[] {
+  const ran = rows.filter((turn) => BACKGROUND.has(turn.reason) && turn.endedAt).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  return (["INBOX", "STANDING"] as const).map((reason) => {
+    const own = ran.map((turn, index) => ({ turn, index })).filter(({ turn }) => turn.reason === reason && turn.startedAt >= since && turn.startedAt < until);
+    const calls = own.map(({ turn }) => Object.values(turn.tools ?? {}).reduce((total, tool) => total + tool.calls, 0));
+    return { reason, turns: own.length, costUsd: own.reduce((total, { turn }) => total + (turn.costUsd ?? 0), 0),
+      chained: own.filter(({ turn, index }) => index > 0 && Date.parse(turn.startedAt) - Date.parse(ran[index - 1]!.endedAt) < 60_000).length,
+      toolCalls: calls.reduce((a, b) => a + b, 0), overTen: calls.filter((count) => count > 10).length };
+  }).filter((row) => row.turns > 0);
+}
+function backgroundLine(rows: NousTurnFacts[]): string {
+  const stats = backgroundTurnStats(rows);
+  return stats.map((row) => `${row.reason} ${row.turns} turns, ${usd(row.costUsd / row.turns)} a turn, ${row.chained} started <60 s after the last background turn ended, `
+    + `${(row.toolCalls / row.turns).toFixed(1)} tool calls a turn, ${row.overTen} over 10`).join("; ") || "no INBOX or STANDING turns";
+}
 
 export function renderTokenReview({ facts, projects, accounts, names, since, day, lost }: TokenReviewInput): string {
   const before = new Date(Date.parse(since) - 86_400_000).toISOString();
@@ -74,6 +92,7 @@ export function renderTokenReview({ facts, projects, accounts, names, since, day
     "## Tokens (plan clipboard:ctqx7SPqkWR2 step 6: every token useful, no 5-hour window at 100% while the weeks have room)",
     `- Nous by turn kind, last 24 h (total ${total(now)}, the 24 h before ${total(then)}): ${kindLine.join("; ") || "no turns"}`,
     `- Goals by cost: ${goalLine.join("; ") || "no goal turns"}`,
+    `- Background turns, last 24 h: ${backgroundLine(now)} (the 24 h before: ${backgroundLine(then)})`,
     `- The 10 most expensive gateway projects on ${day} UTC against ${previous}: ${projectLine.join("; ") || "no gateway rollup"}`,
     `- 5-hour peaks, last 24 h: ${peaks.join("; ") || "no subscription account"}`,
     ...(lost ? [`- Lost at weekly resets (room a week left unused when it reset; UTC), last 24 h: ${lostAtResetText(lost.filter((row) => row.resetAt >= since), (at) => `${at.slice(5, 10)} ${at.slice(11, 16)}`)}`

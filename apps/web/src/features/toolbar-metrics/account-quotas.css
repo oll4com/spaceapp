@@ -399,16 +399,45 @@
 }
 
 
-/* API providers: the balance up front, the provider's details as chips. */
+/* API providers: a grid of cards, largest first, the balance up front and the provider's details as chips. */
+.toolbar-metric-list.api-provider-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: 0.45rem;
+  align-items: start;
+}
+
+.toolbar-metric-list.api-provider-grid > .api-provider-card {
+  border-top: 1px solid #262c2e;
+  border-left: 3px solid var(--availability-color);
+  border-radius: 8px;
+  padding: 0.6rem 0.65rem;
+  gap: 0.45rem;
+}
+
+.api-provider-total {
+  margin-left: auto;
+  padding: 0.12rem 0.5rem;
+  border: 1px solid #262e30;
+  border-radius: 999px;
+  background: #181d1e;
+  font-size: 0.66rem;
+  color: #9aa5a3;
+  white-space: nowrap;
+}
+
+.api-provider-total b {
+  color: #f1ece2;
+  font-variant-numeric: tabular-nums;
+}
+
 .api-provider-value {
-  display: flex;
-  align-items: baseline;
-  gap: 0.4rem;
+  display: grid;
+  gap: 0.1rem;
   min-width: 0;
 }
 
 :is(.toolbar-metric-list, .account-quota-list) .api-provider-value strong {
-  font-size: 1.15rem;
+  font-size: 1.4rem;
   font-weight: 700;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
@@ -431,6 +460,80 @@
   color: #8b9592;
   font-size: 0.72rem;
   line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.api-provider-accounts {
+  display: grid;
+  gap: 0.28rem;
+  min-width: 0;
+}
+
+.api-provider-accounts-title {
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #7f8a88;
+}
+
+.api-provider-accounts ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.api-provider-account {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid #262e30;
+  border-radius: 5px;
+  background: #181d1e;
+}
+
+.api-provider-account-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+:is(.toolbar-metric-list, .account-quota-list) .api-provider-account-name {
+  min-width: 0;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #d3dad8;
+  overflow-wrap: anywhere;
+}
+
+.api-provider-account-state {
+  flex: none;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #7f8a88;
+}
+
+.api-provider-account.is-connected .api-provider-account-state {
+  color: #4ade80;
+}
+
+.api-provider-account.is-exhausted .api-provider-account-state,
+.api-provider-account.is-error .api-provider-account-state {
+  color: #ff7582;
+}
+
+.api-provider-account small {
+  font-size: 0.64rem;
+  line-height: 1.3;
+  color: #9aa5a3;
   overflow-wrap: anywhere;
 }
 
@@ -472,4 +575,31 @@
   border-color: #dde5eb;
   background: #f4f7f9;
   color: #4b5b68;
+}
+
+:is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"], body[data-color-mode="light"], html[data-color-mode="light"]) .api-provider-account {
+  border-color: #dde5eb;
+  background: #f4f7f9;
+}
+
+:is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"], body[data-color-mode="light"], html[data-color-mode="light"]) :is(.toolbar-metric-list, .account-quota-list) .api-provider-account-name {
+  color: #17232d;
+}
+
+:is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"], body[data-color-mode="light"], html[data-color-mode="light"]) .api-provider-account small {
+  color: #4b5b68;
+}
+
+:is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"], body[data-color-mode="light"], html[data-color-mode="light"]) .toolbar-metric-list.api-provider-grid > .api-provider-card {
+  border-top-color: #d2dce4;
+}
+
+:is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"], body[data-color-mode="light"], html[data-color-mode="light"]) .api-provider-total {
+  border-color: #d2dce4;
+  background: #f4f7fa;
+  color: #52606d;
+}
+
+:is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"], body[data-color-mode="light"], html[data-color-mode="light"]) .api-provider-total b {
+  color: #17232d;
 }

@@ -1073,9 +1073,11 @@ export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount,
   const states = new Map<GatewayProvider, Array<GatewayAccount["status"]>>();
   const reasons = new Map<GatewayProvider, string>();
   // The Codex profile routes through one pool, even when its resources spend different grants.
+  // The Accounts & quotas card lists every account, paused ones included, so nothing spending a credit reading is hidden.
   const azure: NonNullable<ApiProviderAccount["pooledAccounts"]> = [];
   for (const { provider, status, statusReason, label, id } of accounts) {
-    if (provider === "AZURE_OPENAI" && label && status !== "PAUSED" && status !== "DEACTIVATED") azure.push({ label, ...(id && credits.has(id) ? { credit: credits.get(id) } : {}), status: status === "ACTIVE" || status === "RATE_LIMITED" ? "CONNECTED" : status === "QUOTA_EXCEEDED" ? "EXHAUSTED" : "ERROR" });
+    if (provider === "AZURE_OPENAI" && label && status !== "DEACTIVATED") azure.push({ label, ...(id && /^gw_account:[0-9a-f]{32}$/.test(id) ? { accountId: id } : {}), ...(id && credits.has(id) ? { credit: credits.get(id) } : {}),
+      status: status === "PAUSED" ? "PAUSED" : status === "ACTIVE" || status === "RATE_LIMITED" ? "CONNECTED" : status === "QUOTA_EXCEEDED" ? "EXHAUSTED" : "ERROR" });
     // OpenRouter's own row is its paid key's balance (the OpenRouter card); its free models are the ledger's row.
     if (GATEWAY_POOL_LABELS[provider] && provider !== "OPENROUTER" && status !== "PAUSED" && status !== "DEACTIVATED") states.set(provider, [...states.get(provider) ?? [], status]);
     if (statusReason && status !== "ACTIVE" && !reasons.has(provider)) reasons.set(provider, statusReason.slice(0, 200));
@@ -1103,8 +1105,13 @@ export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount,
     const stopped = usd && row.left !== null && row.left <= row.granted!.amount! * 0.1;
     const state = serving ? (stopped ? " · at Space Gateway's 90% stop: it sends nothing more there" : "")
       : ended ?? (spent ? ` · out of credits${said}` : ` · its key needs replacing in Space Gateway${said}`);
+    // Operator 17/12: the Azure headline sums the non-paused accounts' billing readings, one per billing scope (as codexProviderForecasts).
+    const live = provider === "AZURE_OPENAI" ? [...new Map(azure.flatMap((member) => member.status !== "PAUSED" && member.credit ? [[member.credit.scope, member.credit] as const] : [])).values()] : [];
+    const left = live.reduce((sum, credit) => sum + credit.left, 0), granted = live.reduce((sum, credit) => sum + credit.granted, 0);
+    const pooled = granted > 0 ? { balance: money(left), currency: "USD", usage: money(Math.max(0, granted - left)), limit: money(granted),
+      remainingPercent: Math.max(0, Math.min(100, Math.round((left / granted) * 1000) / 10)) } : {};
     return { id: `gateway-${provider.toLowerCase()}`, providerId: provider.toLowerCase(), label: GATEWAY_POOL_LABELS[provider]!,
-      status: serving ? (row?.left === 0 || stopped ? "EXHAUSTED" : "CONNECTED") : spent ? "EXHAUSTED" : "ERROR", ...meter,
+      status: serving ? (row?.left === 0 || stopped ? "EXHAUSTED" : "CONNECTED") : spent ? "EXHAUSTED" : "ERROR", ...meter, ...pooled,
       detail: (row ? `${gatewayFreeLedgerLine(row)}${state}` : `Space Gateway key pool${state}`).slice(0, 500),
       ...(provider === "AZURE_OPENAI" && azure.length > 0 ? { pooledAccounts: azure } : {}), sampledAt };
   });
@@ -1137,12 +1144,14 @@ export function createApiProviderAccountProvider(
     /** The free-token ledger the pool rows show (granted, spent, left). */
     freeLedger?: () => Promise<GatewayFreeLedger>;
   } = {}
-): (() => Promise<ApiProviderAccountList>) & { peek: () => ApiProviderAccountList | null } {
+): (() => Promise<ApiProviderAccountList>) & { peek: () => ApiProviderAccountList | null; invalidate: () => void } {
   const now = options.now ?? (() => new Date());
   const { anthropic } = options;
 
   let cached: { value: ApiProviderAccountList; collectedAtMs: number } | null = null;
   let inFlight: Promise<ApiProviderAccountList> | null = null;
+  // A provider account switched on or off: reads wait for a sample taken after the change, not one already in flight.
+  let fresh: Promise<ApiProviderAccountList> | null = null;
 
   function refresh(): Promise<ApiProviderAccountList> {
     if (inFlight) {
@@ -1275,8 +1284,10 @@ export function createApiProviderAccountProvider(
   // quota views never wait for their remote balance calls.
   // `peek` reads the last sample only, never a provider (Nous's provider advice, plan clipboard:mjpENip0ilmC: no new remote polling).
   return Object.assign(async (): Promise<ApiProviderAccountList> => {
+    if (fresh) return fresh;
     if (!cached) return refresh();
     if (now().getTime() - cached.collectedAtMs >= CACHE_TTL_MS) void refresh();
     return cached.value;
-  }, { peek: (): ApiProviderAccountList | null => cached?.value ?? null });
+  }, { peek: (): ApiProviderAccountList | null => cached?.value ?? null,
+    invalidate: () => { const after = (inFlight ?? Promise.resolve()).catch(() => null).then(() => refresh()); fresh = after.finally(() => { if (fresh === after) fresh = null; }); } });
 }

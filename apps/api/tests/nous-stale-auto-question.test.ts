@@ -156,7 +156,7 @@ describe("8/12 Max: an AUTO needs-decision or blocked report holds new work only
     const roomTool = vi.fn(async () => ({ ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" }));
     return makeTools({ roomTool, inspectPane: async () => ({ text: "", state, sessionId: "cli_session:1", tasks: [] } as never),
       paneLastReport: async () => report, paneLastWorkReport: async () => null, paneNeeds: async () => [] })
-      .execute("space_send_to_pane", { room: room.name, panes: ["Cody"], text: "Next job application" }, ctx);
+      .execute("space_send_to_pane", { room: room.name, panes: ["Cody"], text: "New task: next job application" }, ctx);
   };
   const decision: PaneReport = { ...autoQuestion, id: "report:d1", at: new Date().toISOString(), status: "NEEDS_DECISION", summary: "Chrome of pane Max lost its DevTools connection" };
 

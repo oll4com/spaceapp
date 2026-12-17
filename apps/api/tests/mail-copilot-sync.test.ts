@@ -828,7 +828,8 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect((await repository.listEvents(owner, { types: ["MAIL_RECEIVED"] })).find((item) => item.messageId === "ads")!.status).toBeNull();
     const cards = await repository.listEvents(owner, { types: ["NEEDS_USER"] });
     expect(cards.map((card) => card.threadId).sort()).toEqual(["t-aade", "t-gcp", "t-pay", "t-plus", "t-temu", "t-vzd"]);
-    expect(cards.find((card) => card.threadId === "t-temu")!.payload).toMatchObject({ mustSurface: "a marketplace order", ask: expect.stringContaining("Will you handle it") });
+    expect(cards.find((card) => card.threadId === "t-temu")!.payload).toMatchObject({ mustSurface: "a marketplace order", ask: expect.stringContaining("Will you handle it"), stated: { why: expect.stringContaining("a marketplace order to you at once") } });
+    expect(cards.find((card) => card.threadId === "t-temu")!.message).not.toMatch(/^Needs you/);
     expect(lines.map((entry) => entry.key.split(":").at(-1)).sort()).toEqual([...surfaced].sort());
     expect(lines.every((entry) => entry.urgent)).toBe(true);
     expect(lines.find((entry) => entry.key.endsWith(":pay"))!.line).toContain("(a payment or billing failure)");

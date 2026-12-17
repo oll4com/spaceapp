@@ -32,6 +32,8 @@ function fakeImap(password: string) {
           bodyStructure: { type: "text/plain", size: message.plain.length } };
       },
       download: async (uid: string) => ({ meta: {}, content: Readable.from([Buffer.from(messages.find((entry) => entry.uid === Number(uid))!.plain)]) }),
+      messageFlagsAdd: async (uid: string) => { messages.find((entry) => entry.uid === Number(uid))!.seen = true; return true; },
+      messageFlagsRemove: async (uid: string) => { messages.find((entry) => entry.uid === Number(uid))!.seen = false; return true; },
       logout: async () => undefined
     };
     return client as unknown as ImapFlow;
@@ -98,6 +100,13 @@ describe("Mail Copilot IMAP mailboxes (plan clipboard:c9d6Ld3lwEvJ)", () => {
     expect(JSON.stringify(await client.thread("7-1", "full"))).toContain(Buffer.from("Can you send the price list?").toString("base64url"));
     expect((await client.listThreads({ q: "from:client@example.invalid", maxResults: 10 })).ids).toEqual(["7-1"]);
     await expect(client.modifyThread("7-1", { addLabelIds: [], removeLabelIds: ["INBOX"] })).rejects.toThrow(/only reads/);
+    // 17/12: read state is the one write, so opening IMAP mail lowers the inbox count (708 of 776 unread were IMAP).
+    await expect(client.modifyThread("7-1", { addLabelIds: ["STARRED"], removeLabelIds: ["UNREAD"] })).rejects.toThrow(/only reads/);
+    expect((await service.accounts(owner, pane))[0]!.unread).toBe(1);
+    await service.modify(owner, pane, "7-1", { account: "work@example.invalid", action: "read" });
+    expect((await service.accounts(owner, pane))[0]!.unread).toBe(0);
+    await service.modify(owner, pane, "7-1", { account: "work@example.invalid", action: "unread" });
+    expect((await service.accounts(owner, pane))[0]!.unread).toBe(1);
     await expect(client.message("6-1", "metadata")).rejects.toThrow(/no longer in the mailbox/);
     expect(await service.disconnectImap(owner, "WORK@example.invalid")).toBe(true);
     expect(await service.accounts(owner, pane)).toEqual([]);

@@ -218,7 +218,9 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
   app.get("/api/mail-copilot/accounts", routeOptions, async (request) => {
     const query = parseQuery(paneQuery.strict(), request.query ?? {});
     const { owner, pane } = await ownerAndPane(request, query.paneId);
-    return { accounts: await service.accounts(owner, pane) };
+    const accounts = await service.accounts(owner, pane);
+    request.log.info({ paneId: query.paneId ?? null, accounts: accounts.map((account) => ({ email: account.email, access: account.access, unread: account.unread, error: account.error })) }, "mail pane accounts");
+    return { accounts };
   });
 
   // Read-only IMAP mailboxes (plan clipboard:c9d6Ld3lwEvJ): the password goes in once, sealed, and never comes back.
@@ -241,7 +243,10 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
   app.get("/api/mail-copilot/labels", routeOptions, async (request) => {
     const query = parseQuery(paneQuery.extend({ account: z.union([z.literal("all"), emailSchema]).default("all") }).strict(), request.query ?? {});
     const { owner, pane } = await ownerAndPane(request, query.paneId);
-    return { labels: await service.labels(owner, pane, query.account) };
+    const labels = await service.labels(owner, pane, query.account);
+    // 17/12 "the count never moves": every badge read is in the log with what Gmail and IMAP answered.
+    request.log.info({ paneId: query.paneId ?? null, account: query.account, inboxUnread: labels.find((label) => label.id === "INBOX")?.unread ?? null }, "mail pane labels");
+    return { labels };
   });
 
   app.get("/api/mail-copilot/threads", routeOptions, async (request) => {
@@ -264,7 +269,12 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
     const body = parseBody(mailThreadActionSchema.extend({ paneId: paneIdSchema.optional() }).strict(), request.body ?? {});
     const { paneId, ...input } = body;
     const { owner, pane } = await ownerAndPane(request, paneId);
-    const result = await service.modify(owner, pane, params.threadId, input);
+    const fields = { paneId: paneId ?? null, account: input.account, threadId: params.threadId, action: input.action };
+    const result = await service.modify(owner, pane, params.threadId, input).catch((error: unknown) => {
+      request.log.warn({ ...fields, err: error }, "mail pane action failed");
+      throw error;
+    });
+    request.log.info(fields, "mail pane action");
     await deps.audit(request, "mail_copilot.thread.modify", params.threadId, { account: input.account, action: input.action, paneId: paneId ?? null });
     return { ok: true, ...result };
   });

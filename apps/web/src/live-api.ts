@@ -284,6 +284,9 @@ import type {
   NousContactsListing,
   NousJobReport,
   NousCryptoReport,
+  NousRuleAnswer,
+  NousRuleFinding,
+  NousRulesView,
   NousMarketingReport,
   NousGoalHistoryPage,
   NousStandingApproval,
@@ -1988,6 +1991,9 @@ export const api = {
   /** Job applications and Crypto (operator 3/11 22:33 BKK): every application with its company's mails; the crypto team's final table. */
   nousJobReport: () => request<{ report: NousJobReport }>("/api/nous/job-report", { cache: "no-store" }),
   nousCryptoReport: () => request<{ report: NousCryptoReport }>("/api/nous/crypto-report", { cache: "no-store" }),
+  nousRules: () => request<NousRulesView>("/api/nous/rules", { cache: "no-store" }),
+  nousRuleReview: () => request<{ started: boolean }>("/api/nous/rules/review", { method: "POST", body: "{}" }),
+  answerNousRuleFinding: (id: string, input: NousRuleAnswer) => request<{ finding: NousRuleFinding }>(`/api/nous/rules/findings/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(input) }),
   /** Marketing (operator 5/11 10:42 BKK): every post, platform and stats source with their scores. */
   nousMarketingReport: () => request<{ report: NousMarketingReport }>("/api/nous/marketing-report", { cache: "no-store" }),
   /** Operator 2/11 15:08 BKK: Nous is on with "May send", so the copilots' reviews and Mail campaigns are Nous's (panes show "Nous reviewing"). */

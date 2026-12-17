@@ -377,6 +377,28 @@ describe("quota handover", () => {
     return { handover, execute, notice, records, bob, closedUnder };
   }
 
+  it("Pane Watch: a recovered 429 claims its quota record once across ticks; a fresh 429 without progress never loops", async () => {
+    const h = harness({ rooms: [room("codex", "Codex", 40)], busy: async () => false });
+    const resume = () => h.handover.watched429(owner, h.bob, 7, since, Date.parse(since), async () => true);
+    await Promise.all([resume(), resume()]);
+    await resume();
+    await h.handover.watched429(owner, h.bob, 9, new Date(Date.now() + 1000).toISOString(), Date.parse(since), async () => true);
+    expect(h.execute).toHaveBeenCalledExactlyOnceWith(owner, "space_execute", { room: felix.id, actions: [
+      { kind: "pane", operation: "continue", target: { paneIds: [h.bob.id], state: "OPEN" }, text: "continue", when: "NOW" }
+    ] });
+  });
+
+  it("Pane Watch: a turn that started during the claim, a busy pane and an unavailable pool receive nothing", async () => {
+    for (const [busy, left] of [[true, 40], [false, 0], [false, 40]] as const) {
+      const h = harness({ rooms: [room("codex", "Codex", left)], busy: async () => busy });
+      let ready = true;
+      await h.handover.watched429(owner, h.bob, 7, since, Date.parse(since), async () => { const was = ready; ready = false; return was; });
+      expect(h.execute).not.toHaveBeenCalled();
+      if (busy || !left) expect(h.records.size).toBe(0);
+      else expect(h.records.get(h.bob.id)?.value.status).toBe("RESUME_ATTEMPT");
+    }
+  });
+
   it("opens a Claude pane, sets Opus, sends the task with its plan, cwd and report, closes the exhausted pane, once", async () => {
     const h = harness();
     await h.handover.tick();

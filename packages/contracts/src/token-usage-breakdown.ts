@@ -41,6 +41,19 @@ export interface TokenUsageRiser {
   before: number;
 }
 
+/** Plan clipboard:TSRt6U3FDZof step 10: one background turn kind over the period, from the recorded turn rows (the daily review's own figures). */
+export interface TokenUsageEfficiency {
+  reason: "INBOX" | "STANDING";
+  turns: number;
+  /** Claude Code's recorded cost of those turns. */
+  costUsd: number;
+  /** Turns that started under 60 s after the last background turn ended. */
+  chained: number;
+  toolCalls: number;
+  /** Turns with more than 10 tool calls. */
+  overTen: number;
+}
+
 export interface TokenUsageBreakdown {
   period: TokenUsagePeriod;
   /** Set when the read was narrowed to one Space Gateway provider ("CLAUDE", "DEEPSEEK", ...): every figure below is that provider's. */
@@ -60,6 +73,7 @@ export interface TokenUsageBreakdown {
   days: Array<{ day: string; providers: Record<string, number> }>;
   /** Up to ten processes that grew most against the period before. */
   risers: TokenUsageRiser[];
+  efficiency?: TokenUsageEfficiency[];
 }
 
 export const tokenUsageTotal = (figures: Pick<TokenUsageFigures, "inputTokens" | "outputTokens">) => figures.inputTokens + figures.outputTokens;

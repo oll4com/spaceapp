@@ -1,6 +1,6 @@
 import { mayCreateCliSessionDirectory } from "./project-paths.js";
 import { assertUnmanagedPlanPane } from "./plan-execution-mutations.js";
-import { assertCodexAzureReady, codexAzureProfileId } from "./codex-azure-profile.js";
+import { assertCodexAzureReady, isCodexAzureProfile, isCodexProviderProfile } from "./codex-azure-profile.js";
 import { carryCodexModel, readCodexProviderCatalog } from "./codex-provider-model.js";
 import { resolvePaneCodexThreadId } from "./pane-codex-thread.js";
 import { WORKTREES_ROOT, WorktreeService } from "./worktrees/worktree-service.js";
@@ -457,8 +457,9 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
         status: runtime.status
       });
     }
-    const codexAzure = runtime.id === "cli:codex" && input.accountProfileId === codexAzureProfileId;
-    if (!codexAzure && !isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId !== undefined && input.accountProfileId !== null) {
+    const codexProvider = runtime.id === "cli:codex" && isCodexProviderProfile(input.accountProfileId);
+    const codexAzure = codexProvider && isCodexAzureProfile(input.accountProfileId);
+    if (!codexProvider && !isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId !== undefined && input.accountProfileId !== null) {
       throw new SpaceConflictError(`Runtime ${runtime.id} does not support account profiles.`);
     }
     if (isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId) {
@@ -468,7 +469,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
       const profile = await store.getCliAccountProfile(runtime.id, input.accountProfileId);
       if (!profile) throw new SpaceNotFoundError(`CLI account profile ${runtime.id}/${input.accountProfileId} was not found.`);
     }
-    const requestedAccountProfileId = (codexAzure || isCliAccountProfileRuntimeId(runtime.id)) && input.accountProfileId !== "main"
+    const requestedAccountProfileId = (codexProvider || isCliAccountProfileRuntimeId(runtime.id)) && input.accountProfileId !== "main"
       ? input.accountProfileId ?? null
       : null;
     // The operator's own pick of another Claude account in the pane (its account picker restarts the CLI): a direct one is kept.

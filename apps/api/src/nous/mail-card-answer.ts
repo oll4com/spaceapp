@@ -4,6 +4,9 @@ type MailFix = { account: string; threadId: string; note: string };
 // A NousToolOutcome, kept structural so this file imports no tool deps (dependency cycles).
 type Outcome = { ok: boolean; refused?: boolean; display: string; result: string };
 
+/** mailFixOnPane's answer when the card's Mail Copilot pane is closed. */
+export const MAIL_PANE_CLOSED = /^Mail Copilot pane \S+ is closed: answer its card with one of its options\./;
+
 export const MAIL_CARD_HINT = " A Mail Copilot Needs you card (held for you or not) is answered with question set to its notification:<id>.";
 
 /** A waiting Mail Copilot needs-you card: it asks on the card itself (MAIL_FIX), never as a copilot question copilot_answer lists. */
@@ -23,7 +26,11 @@ export async function mailCardAnswer(id: string, answer: string, act: { get(id: 
   const yesNo = MAIL_FLAG_YES_NO.some((each) => each === option);
   if (!option || yesNo) {
     if (!target.account || !target.threadId || !act.fix) return { ok: false, display: "Not answered", result: `${id} cannot take words here (no mail thread or no Mail Copilot): answer with one of its options (${(ask.options ?? []).join(" | ")}). Nothing answered.` };
-    await act.fix(card.paneId!, { account: target.account, threadId: target.threadId, note: option ? mailFlagFixNote(ask.question, option) : answer });
+    // Slice 25 (17/12 12:03Z): words for a closed Mail Copilot have no one to do them; the card stays open and its options are the next call.
+    try { await act.fix(card.paneId!, { account: target.account, threadId: target.threadId, note: option ? mailFlagFixNote(ask.question, option) : answer }); } catch (error) {
+      if (!MAIL_PANE_CLOSED.test(String((error as Error)?.message))) throw error;
+      return { ok: false, refused: true, display: "Not answered", result: `${(error as Error).message} Its options: ${(ask.options ?? []).join(" | ") || "none"}. Nothing answered; the card stays open.` };
+    }
   }
   await act.resolve(card.id, `Nous answered: ${answer}`);
   return { ok: true, display: "Answered the mail copilot's card", result: option && !yesNo ? `${id} ("${card.title}") answered "${option}"; the card is closed.`

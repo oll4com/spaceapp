@@ -66,6 +66,7 @@ import { promptSection, type PromptPart } from "./retrieval.js";
 import { createRequestWaitAlerts, operatorWaitOf, operatorWaitsFrom, promptsComing, queuedTexts, renderRequestsWaiting, waitingRequestsOf, type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "./requests-waiting.js";
 import { createStuckPanes } from "./stuck-panes.js";
 import { createHostSwap, createServerLoad, paneRootsFrom, renderServerLoad, type NousLoadState } from "./server-load.js";
+import { watch429 } from "./watched-429.js";
 import { confirmedOpenCodeModel } from "./held-opencode.js";
 import { createHeldDispatch, heldModelRunning, type HeldModel } from "./held-dispatch.js";
 import { deliverHeldPane } from "./unavailable-send-target.js";
@@ -94,7 +95,7 @@ import { createNousPaneWatch, paneCheckedText, paneRoundLine, paneWatchEntries, 
 import { createPaneChangeLog } from "./pane-change-log.js"; import { PANE_WATCH_REVIEW_ACTIONS, paneTimeline, paneTimelineLines, paneWatchChanges, paneWatchReviewLines, parkedByNous, parkedPastDate, parkedPastDateLine } from "./pane-timeline.js";
 import { nousScorecard, NOUS_SCORECARD_WINDOW_DAYS } from "./progress.js";
 import { createPaneLastAnswer, createPaneSaves, createPaneSaveTurn } from "./last-answer.js";
-import { alwaysApproveCounts, createNousService, type NousService } from "./service.js"; import { wireMemoryReview } from "./memory-review.js";
+import { alwaysApproveCounts, createNousService, type NousService } from "./service.js"; import { wireMemoryReview } from "./memory-review.js"; import { wireRuleReview } from "./rule-review.js";
 import type { NousSelectedModel } from "./model-choice.js";
 import { createNousProviderRouting } from "./provider-routing.js";
 import { createNousSubagents, NOUS_HELPER_SLOTS_SCALE } from "./subagents.js";
@@ -152,7 +153,7 @@ import { askedReportFiles, createPaneReports, endAlreadyReported, PANE_HEARTBEAT
 
 /** Rooms and CLI panes by state for the dock's live stats; a room whose panes could not be read counts as a room only. */
 /** R20-tok-4: what a goal turn's lean world tells Nous it left out. */
-export const NOUS_GOAL_WORLD_NOTE = "This goal turn sees its goal, the operator's rules and the plan map only. Rooms, panes, notifications, decisions, tasks, release trains and your notes: call space_world when the goal needs them.";
+export const NOUS_GOAL_WORLD_NOTE = "This goal turn sees its goal, the operator's rules, the rooms and panes and the plan map only. Notifications, decisions, tasks, release trains and your notes: call space_world when the goal needs them.";
 
 /** DEV3D-007: the one room filter of Nous's reads (archived, CLI recovery and "Keep Nous out" rooms stay out); every list goes through it. */
 /** Starts `job` unless one for `key` still runs, and never waits for it: a read never stalls on a write it only triggers. */
@@ -844,8 +845,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     const lead: PromptPart[] = [{ name: "Tokens", text: tokenText, rank: null }, { name: "Operator's time", text: clock ?? "", rank: null }];
     if (lean) {
       const sections: PromptPart[] = [...lead, { name: "Operator facts and rules", text: operatorFacts, rank: 9, readWith: "space_memory_recall {\"query\": …} finds any of them by its words" },
-        // Token audit 30/11 (goal 5acd171d): every goal turn carried all parked plans (12.8k chars); it keeps those about its goal, as an inbox turn does.
-        ...planMapParts(renderPlanMap(map, zone), 6), { name: "Parked plans", text: parkedText, rank: 6, entries: true }, { name: "What this goal turn sees", text: NOUS_GOAL_WORLD_NOTE, rank: null }];
+        // Token audit 30/11 (goal 5acd171d): parked plans about its goal only. Operator 17/12: it sees who does what before it sends or opens a pane.
+        ...worldSections.filter((part) => part.name === "Rooms and panes"), ...planMapParts(renderPlanMap(map, zone), 6), { name: "Parked plans", text: parkedText, rank: 6, entries: true }, { name: "What this goal turn sees", text: NOUS_GOAL_WORLD_NOTE, rank: null }];
       logSteps();
       return { text: sections.map((part) => part.text).filter(Boolean).join("\n\n"), overview, sections };
     }
@@ -1447,7 +1448,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     publicInstall: options.config.publicDistribution === true,
     subagents,
     ...(tokenUsage ? { tokenUsage } : {}),
-    providerRooms: async (owner) => { const state = await tokens(owner); return nousProviderRooms(state.accounts, state.api ?? null, Date.now(), state.geminiPanes); },
+    providerRooms: async (owner) => { const state = await tokens(owner); return nousProviderRooms(state.accounts, state.api ?? null, Date.now(), state.geminiPanes); }, ...(options.invoke ? { switchRuntime: switchPaneRuntime(options.invoke) } : {}),
     paceCapEmergency: { ...paceCapEmergency, sends: Boolean(options.priorityPanesJob && options.ops?.gatewayAdmin?.gatewayAdmin) },
     tokenState: async (owner, reason, modelChoice) => {
       const [text, utilization, emergency, zone] = await Promise.all([tokens(owner).then(async (state) => renderNousTokens(state, ownerWorkingTimeZone(await store.getUserSettings(owner)), Date.now(), { settings: await settings(owner), reason, choice: modelChoice })),
@@ -1498,7 +1499,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     ...(options.config.browserEvidenceEnabled && options.config.browserEvidenceChromePath ? { urlLook: createUrlLook({ chromePath: options.config.browserEvidenceChromePath }) } : {}),
     lastScreenshot: async (paneId) => (await store.listArtifactsPage({ paneId, kind: "SCREENSHOT", page: 1, pageSize: 1, sortOrder: "desc" })).data[0] ?? null,
     world: async (owner, reason, modelChoice, section) => { const read = await world(owner, reason, modelChoice); return section ? promptSection(read.sections, section) : read.text; },
-    rooms: liveRooms,
+    rooms: liveRooms, operatorRooms: async (owner) => (await store.listRooms(owner)).filter((room) => nousSeesRoom({ ...room, nousExcluded: false })),
     createRoom: async (owner, name, traceId) => store.createRoom({ name, initialPaneCount: 0 }, traceId, owner),
     // R10-7: closed panes too (the tools filter them); the store's default left them out, so no closed-pane path ever ran on stable.
     listPanes: async (roomId) => store.listPanes(roomId, true),
@@ -1636,7 +1637,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   };
   const telegram = options.telegram ? createNousTelegram({ ...options.telegram, owner: telegramOwner, service: { send: (owner, text, sendOptions) => late.service!.send(owner, text, sendOptions),
     answer: (owner, id, input, answerOptions) => late.service!.answer(owner, id, input, answerOptions) }, decision: (owner, id) => repository.getDecision(owner, id), appOnly: managedBox(options.config), log: app.log }) : null;
-  const service = late.service = createNousService({
+  const ruleReview = wireRuleReview(app, { memoryMonthly, memory, repository, store, ownRoot, late, routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), assertPerson: (request) => assertPerson(options, request) }); const service = late.service = createNousService({ ...(ruleReview ? { ruleReview } : {}), // rule review: operator 17/12
     gatewayCost: options.ops?.gatewayAdmin?.turnRequestLogs ? async (turnId, since, until) => turnCallsCost(await options.ops!.gatewayAdmin!.turnRequestLogs!(turnId, since, until)) : undefined,
     repository, runner, tools, world, settings, cloudBox: managedBox(options.config), cloudBrowser: options.config.browserSessionsEnabled === true, welcomeLanguage: async (owner, browserLanguages) => agentWritingLanguageOf(await store.getUserSettings(owner), browserLanguages), annotate: (owner, text) => fileMentions.annotate(owner, text), linkAttachments: (owner, messageId, ids) => late.attachments?.link(owner, messageId, ids) ?? Promise.resolve(),
     ...namedRefChecks((owner, id) => options.notifications.get(owner, id)),
@@ -1830,9 +1831,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     return used;
   }
   const standing = late.standing = createStandingOrders({
+    afterWatch: watch429({ store, admin: options.ops?.gatewayAdmin, inspect: options.inspectPane, queued: async owner => promptsComing(await queueRecords(owner), owner),
+      latest: sendChecks.paneLastReport, resume: async (...args) => quotaHandover?.watched429(...args), warn: error => app.log.warn({ err: error }, "Pane Watch recovery skipped.") }),
     closeouts, watch: paneChanges, marks: planMarks, settings, needsHands: (text) => Boolean(handsKind(text)), raiseCard: async (card) => (await options.notifications.list(card.ownerUserId, notificationListQuerySchema.parse({ dedupeKey: card.dedupeKey, limit: 1 })))[0]?.payload.spaceRaisedWait === card.payload.spaceRaisedWait ? false : options.notifications.raise(card, { realert: true }),
-    datedHolds: (owner) => followups.held(owner),
-    lowToken: async (owner) => (await tokens(owner)).mode !== "NORMAL",
+    datedHolds: (owner) => followups.held(owner), lowToken: async (owner) => (await tokens(owner)).mode !== "NORMAL",
     // B (plan clipboard:ZWJJdBgHm64Z): LOW keeps nudging stalled plans on the pools the Provider advice does not avoid.
     spend: async (owner) => {
       const state = await tokens(owner);
@@ -2084,10 +2086,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const quotaHandover = handoverRecords ? createQuotaHandover({ poolRecovery: options.poolRecovery,
     owners: async () => { const owners = [...new Set((await store.listRooms()).map(ownerOf))]; const on = await Promise.all(owners.map(enabled)); return owners.filter((_, index) => on[index]); },
     rooms: async (owner) => (await liveRooms(owner)).filter((room) => room.kind !== "AGENT_PROOF"),
-    readActivity: options.readActivity,
-    providerRooms: async (owner) => { const state = await tokens(owner); return nousProviderRooms(state.accounts, state.api ?? null, Date.now(), state.geminiPanes); },
-    listPanes: async (roomId) => store.listPanes(roomId, true),
-    execute: async (owner, tool, args) => { const done = await tools.execute(tool, args, { owner, turnId: HANDOVER_TURN, callId: makeSpaceId("call"), traceId: makeSpaceId("trace") });
+    readActivity: options.readActivity, providerRooms: async (owner) => { const state = await tokens(owner); return nousProviderRooms(state.accounts, state.api ?? null, Date.now(), state.geminiPanes); },
+    listPanes: async (roomId) => store.listPanes(roomId, true), execute: async (owner, tool, args) => { const done = await tools.execute(tool, args, { owner, turnId: HANDOVER_TURN, callId: makeSpaceId("call"), traceId: makeSpaceId("trace") });
       return { ok: done.ok, result: done.result }; },
     reports: async (owner, pane) => paneReportsText(paneLabel(pane), await paneReports.list(owner, pane.id), await ownerClock(owner)),
     record: handoverRecords, ...(options.activeSessionPids ? { summary: paneHandoverSummary(options.config, { store, activeSessionPids: options.activeSessionPids }) } : {}),
@@ -2238,7 +2238,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         .catch((error) => app.log.warn({ err: error }, "Nous copilot question sweep failed."));
       void (async () => {
         for (const owner of new Set([...(await store.listRooms()).map(ownerOf), "user:operator"])) {
-          if ((await settings(owner)).enabled) { void memoryReview.tick(owner).catch((error) => warn(error, "Nous memory review failed.")); await requestDone.tick(owner); await requestWaitAlerts(owner).catch((error) => warn(error, "Nous request wait check failed.")); await tokens(owner); await service.goalTick(owner); }
+          if ((await settings(owner)).enabled) { void memoryReview.tick(owner).catch((error) => warn(error, "Nous memory review failed.")); void ruleReview?.tick(owner).catch((error) => warn(error, "Nous rule review failed.")); await requestDone.tick(owner); await requestWaitAlerts(owner).catch((error) => warn(error, "Nous request wait check failed.")); await tokens(owner); await service.goalTick(owner); }
         }
         // One shared-memory curation task per team/day, addressed only to an enabled team administrator's Nous.
         for (const admin of (await store.listUsersWithRoomCounts?.() ?? []).filter((user) => user.role === "ADMIN" && !user.disabled).sort((a, b) => a.id.localeCompare(b.id))) {
@@ -2550,7 +2550,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       return ownerOf(room) === owner && !room.archivedAt ? { room, pane } : null;
     },
     answerPrompt: (owner, room, pane, answer) => tools.execute("space_answer_pane", { room: room.id, pane: pane.id, answer },
-      { owner, turnId: "pane-board", callId: makeSpaceId("call"), traceId: makeSpaceId("trace") }),
+      { owner, turnId: "pane-board", callId: makeSpaceId("call"), traceId: makeSpaceId("trace"), operator: true }), paneQuestion: (room, pane) => paneReports.questionText({ roomId: room.id, paneId: pane.id }),
     async answerCopilot(owner, input) {
       if (!copilots) throw new Error("The copilots are not available here.");
       return copilots.answerQuestion(owner, { ...input, by: "USER" });
@@ -2562,7 +2562,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     planWait: (owner, record) => planNeedsYou.waitOf(owner, record),
     // The operator's answer on a pane's card answers its open question, so the open-question guard lets it through.
     sendToPane: (owner, room, pane, text) => tools.execute("space_send_to_pane", { room: room.id, panes: [pane.id], text },
-      { owner, turnId: "needs-you", callId: makeSpaceId("call"), traceId: makeSpaceId("trace"), answering: true }),
+      { owner, turnId: "needs-you", callId: makeSpaceId("call"), traceId: makeSpaceId("trace"), answering: true, operator: true }),
     typeCode: async (_owner, _room, pane, text) => options.pressKeys
       ? typeCodeNow({ inspect: options.inspectPane, pressKeys: options.pressKeys }, pane, text, makeSpaceId("trace")) : "typing into panes is unavailable here",
     decideCopilot: (owner, action) => executeAction({ id: `needs-you:${action.itemId}`, ownerUserId: owner, action } as NousDecision),
@@ -2599,7 +2599,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     parseBody: options.parseBody, parseQuery: options.parseQuery, repository: inboxRepository, inbox, notifications: options.notifications, followUp: followUp.route,
     answerNeedsYou: (request, id, input) => needsYouAnswers.operatorAnswer(request, id, input), answerDecision: (owner, id, input) => service.answer(owner, id, input),
     dismissDecision: (owner, id) => service.dismiss(owner, id), timeZone: async (owner) => ownerWorkingTimeZone(await store.getUserSettings(owner)),
-    askLive: createAskLive({ notifications: options.notifications, paneOpen: async (paneId) => { try { return !(await store.getPane(paneId)).isClosed; } catch (error) { if (error instanceof SpaceNotFoundError) return false; throw error; } },
+    askLive: createAskLive({ notifications: options.notifications, paneOpen: async (paneId) => { try { return !(await store.getPane(paneId)).isClosed; } catch (error) { if (error instanceof SpaceNotFoundError) return null; throw error; } },
       places: createNeedsYouPlaceReads({ store, ...(options.browserAgents ? { agents: options.browserAgents } : {}) }),
       handoffs: async (roomId) => store.listBrowserHandoffRequests(roomId), reports: (owner) => paneReports.latest(owner) }) });
   // A click on a workspace path in any of Space's texts: its Agent File (the one with its content, or filed now), opened as the preview.
@@ -2703,7 +2703,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
           + (overlap ? ". Coordinate it now: send ONE text with space_send_to_pane to the pane that should yield, naming who owns which shared file and the merge order"
             + " (the first submits; the other runs `git merge dev` after that ticket deploys, then submits). That send records this notice as answered." : ""),
           // R20-tok-3: a turn end with nothing new to say (its report repeats the last one, or none) is routine.
-          undefined, expires || overlap || said?.status === "BLOCKED" ? { soonMs: 5_000 } : event.kind === "FINISHED" && (!said || await endTold(owner, event.paneId)) ? { routine: true } : {});
+          undefined, expires ? { soonMs: 5_000, asap: true } : overlap || said?.status === "BLOCKED" ? { soonMs: 5_000 } : event.kind === "FINISHED" && (!said || await endTold(owner, event.paneId)) ? { routine: true } : {});
       })().catch((error) => warn(error, "Nous could not take a monitor event."));
     },
     notification(item) {

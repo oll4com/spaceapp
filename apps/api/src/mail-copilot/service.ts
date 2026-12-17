@@ -815,7 +815,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       remedy: `add ${unsendable} under Gmail's "Send mail as" for ${input.account}, or send from ${unsendable}'s own route.` } : null };
   }
   /** An earlier review of this very mail (account, thread, answered message, recipients, subject, text) still open or sent; a rejected one may be raised again. */
-  async function sameReview(owner: string, draft: MailComposeInput): Promise<{ reviewId: string; sentAt: string | null } | null> {
+  async function sameReview(owner: string, draft: MailComposeInput): Promise<{ reviewId: string; sentAt: string | null; operatorReads?: string } | null> {
     const key = (value: MailComposeInput) => JSON.stringify([value.account.toLowerCase(), value.threadId ?? null, value.to.map((address) => address.toLowerCase()).sort(),
       value.inReplyToMessageId ?? null, value.subject.trim(), value.text.replace(/\s+/g, " ").trim()]);
     const events = await repository.listEvents(owner, { accountEmail: draft.account, types: ["REVIEW_REQUESTED", "REVIEW_DECIDED"] });
@@ -823,7 +823,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     for (const event of events) {
       if (event.type !== "REVIEW_REQUESTED" || !event.payload.draft || key(event.payload.draft as MailComposeInput) !== key(draft)) continue;
       const decision = decided.get(event.payload.reviewId);
-      if (!decision) return { reviewId: String(event.payload.reviewId), sentAt: null };
+      if (!decision) return { reviewId: String(event.payload.reviewId), sentAt: null, ...(event.payload.operatorReads ? { operatorReads: String(event.payload.operatorReads) } : {}) };
       if (decision.payload.sent) return { reviewId: String(event.payload.reviewId), sentAt: decision.createdAt };
     }
     return null;
@@ -876,16 +876,21 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   }
   /** The agent's archive, trash or move of a shape the operator restored RESTORE_GUARD_MIN+ times (any account, LEARN_WINDOW_MS) is refused; it only blocks. */
   async function refuseRestoredShape(owner: string, client: GmailClient, account: string, threadId: string): Promise<void> {
+    const refusal = await restoredShape(owner, client, account, threadId);
+    if (refusal) throw new SpaceConflictError(`Not moved out of the inbox: ${refusal}. Leave it in the inbox; report needs_user if it waits on the operator. Nothing was changed.`);
+  }
+  /** Why the operator keeps this thread's shape in the inbox, or null; itemContext tells the agent before it tries. */
+  async function restoredShape(owner: string, client: GmailClient, account: string, threadId: string): Promise<string | null> {
     const list = await client.thread(threadId, "metadata").then((thread) => (thread.messages as GmailJson[] | undefined) ?? [], () => []);
     const message = correspondent(list, await mine(owner, account));
-    if (!message) return;
+    if (!message) return null;
     const facts = ruleSubject(message), address = senderAddress(facts.from), key = mailSubjectKey(facts.subject);
-    if (!address.includes("@") || !key) return;
+    if (!address.includes("@") || !key) return null;
     const domain = senderDomain(address), since = new Date(Date.parse(now()) - LEARN_WINDOW_MS).toISOString();
     const restores = (await repository.listActions(owner, { fromDomain: domain, actions: RESTORES, actors: ["OPERATOR"], since })).filter((row) => restoredShapeCovers(row.subjectKey, key));
-    if (restores.length < RESTORE_GUARD_MIN) return;
-    throw new SpaceConflictError(`Not moved out of the inbox: the operator brought mail from ${domain} shaped "${key}" back ${restores.length} times `
-      + `(${restores.map((row) => `${row.action} ${row.occurredAt.slice(0, 10)}`).join(", ")}). Leave it in the inbox; report needs_user if it waits on the operator. Nothing was changed.`);
+    if (restores.length < RESTORE_GUARD_MIN) return null;
+    return `the operator brought mail from ${domain} shaped "${key}" back ${restores.length} times `
+      + `(${restores.map((row) => `${row.action} ${row.occurredAt.slice(0, 10)}`).join(", ")})`;
   }
   /** One row of the per-account action log; a failed write never fails the action itself. */
   async function logAction(owner: string, input: { accountEmail: string; threadId: string; messageId?: string | null; action: MailOperatorAction; labelIds?: string[]; facts: Pick<MailRuleSubject, "from" | "subject"> | null;
@@ -1485,7 +1490,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const events = await repository.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED", "REVIEW_REQUESTED", "REVIEW_DECIDED"] });
       const done = new Set(events.filter((event) => event.type === "ANSWERED" || event.type === "REVIEW_DECIDED").map((event) => String(event.payload.questionId ?? event.payload.reviewId ?? "")));
       return events.filter((event) => (event.type === "QUESTION" && !done.has(String(event.payload.questionId))) || (event.type === "REVIEW_REQUESTED" && !done.has(String(event.payload.reviewId))))
-        .map((event) => ({ id: String(event.type === "QUESTION" ? event.payload.questionId : event.payload.reviewId), kind: event.type === "QUESTION" ? "QUESTION" as const : "REVIEW" as const, eventId: event.id,
+        .map((event) => ({ id: String(event.type === "QUESTION" ? event.payload.questionId : event.payload.reviewId), kind: event.type === "QUESTION" ? "QUESTION" as const : "REVIEW" as const, eventId: event.id, paneId: event.paneId,
           accountEmail: event.accountEmail, threadId: event.threadId, message: event.message, payload: event.payload, createdAt: event.createdAt }));
     },
     async runView(owner: string, paneId: string): Promise<MailCopilotRunView> {
@@ -1699,7 +1704,10 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const memories = newest ? await this.recallMemory(owner, { query: newest.subject, contactEmail: newest.from.address, domain: senderDomain(newest.from.address) }) : [];
       // How the operator handled this sender and this kind of mail before, on this account: the copilot's main guide.
       const habits = newest ? await habitsFor(owner, item.accountEmail, { from: newest.from.address, subject: newest.subject }).catch(() => null) : null;
-      return { thread: thread ? agentThread(thread) : null, memories, habits };
+      // 53 refused archives a day (17/12): the agent learns the restore guard before it tries, not from the refusal.
+      const keepInInbox = thread ? await restoredShape(owner, await clientFor(owner, item.accountEmail), item.accountEmail, item.threadId).catch(() => null) : null;
+      return { thread: thread ? agentThread(thread) : null, memories, habits,
+        ...(keepInInbox ? { keepInInbox: `Leave it in the inbox (archive, trash and move are refused): ${keepInInbox}. Report needs_user if it waits on the operator, else skipped.` } : {}) };
     },
     async reportItem(owner: string, pane: Pane, input: { eventId: string; outcome: "replied" | "drafted" | "archived" | "labeled" | "skipped" | "needs_user" | "learned" | "fixed"; summary: string; memoryIds: string[]; ask?: string; stated?: NeedsYouStated }) {
       const item = await repository.getEvent(owner, input.eventId);
@@ -1834,7 +1842,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       // After every gate. Operator 3/12 (Pharos, mailrev:exampleRev37 approved in the Mail pane, then mailrev:exampleRev29 sent the same mail again 81 s later): the same mail is one review.
       const same = await sameReview(owner, input.draft);
       if (same?.sentAt) throw new SpaceConflictError(`This mail already went out at ${same.sentAt} (${same.reviewId}, approved). No new review was raised and nothing was sent again.`);
-      if (same) return { reviewId: same.reviewId };
+      if (same) return { reviewId: same.reviewId, ...(same.operatorReads ? { operatorReads: same.operatorReads } : {}) };
       // R12-4: a reply an approved REPLY rule covers (the recipient as its sender, the subject without "Re:") recommends Approve on the card.
       const facts = { from: input.draft.to[0] ?? "", subject: input.draft.subject.replace(/^(?:re|aw|απ)\s*:\s*/iu, ""), labelIds: [], hasAttachment: false };
       const vouched = (await repository.listRules(owner, { status: ["APPROVED"], accountEmail: input.draft.account }))
@@ -1854,7 +1862,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           reasoning: [paymentLine(input.paymentCheck), overrides, input.reasoning].filter(Boolean).join("\n") || null,
           ...(input.paymentCheck ? { paymentCheck: input.paymentCheck } : {}), ...(order ? { operatorOrder: order } : {}), ...(vouched ? { vouched } : {}) } });
       await supersedeReplaced(owner, pane, input.draft, `${input.summary}\n${input.reasoning ?? ""}`, reviewId);
-      return { reviewId, ...(overrides ? { overrides } : {}) };
+      return { reviewId, ...(overrides ? { overrides } : {}), ...(operatorReads ? { operatorReads } : {}) };
     },
     /** An answer to a calendar invitation waits for the operator like a reply (Nous 12/11): the server answers only once it is approved. */
     async requestRsvp(owner: string, pane: Pane, input: MailCopilotRsvpRequest) {
@@ -2074,8 +2082,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           if (surface && !skroutz && !(await repository.listEvents(owner, { accountEmail: email, threadId, types: ["NEEDS_USER"], since: new Date(Date.parse(now()) - SURFACE_REPEAT_MS).toISOString() }))
             .some((event) => event.payload.mustSurface === surface)) {
             await record(owner, { paneId: pane.id, type: "NEEDS_USER", accountEmail: email, threadId, messageId: id,
-              message: `Needs you: ${facts.subject || "(no subject)"} from ${from.name || from.address} (${surface}, ${email})`,
-              payload: { mustSurface: surface, ask: `"${facts.subject || "(no subject)"}" from ${from.name || from.address} in ${email} is ${surface}. Will you handle it, or tell the copilot what to do?` } });
+              // Stage 10 (plan clipboard:wPbwNNNHg2q7, stable 16/12): Space's own ask states its why, and no English "Needs you:" sits before a Greek subject.
+              message: `${facts.subject || "(no subject)"} from ${from.name || from.address} (${surface}, ${email})`,
+              payload: { mustSurface: surface, stated: { why: `Space brings ${surface} to you at once from any sender (operator 2/12); only you decide what happens with it.` }, ask: `"${facts.subject || "(no subject)"}" from ${from.name || from.address} in ${email} is ${surface}. Will you handle it, or tell the copilot what to do?` } });
           }
           const address = from.address.toLowerCase();
           const system = systemMailVerdict(facts.subject, snippet);

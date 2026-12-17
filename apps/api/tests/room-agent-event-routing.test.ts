@@ -158,10 +158,12 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     expect(updateEvent).toHaveBeenCalledTimes(1);
     expect(raise).toHaveBeenCalledTimes(1);
     expect(raise.mock.calls[0]![0]).toMatchObject({ source: "ROOM_AGENT", kind: "QUESTION", severity: "ATTENTION", paneId: "pane:nous000001",
-      dedupeKey: "room-agent-event:room_agent_event:ev000001", body: expect.stringContaining("Nous did not answer it within 10 minutes") });
+      dedupeKey: "room-agent-event:room_agent_event:ev000001", payload: { why: expect.stringContaining("unanswered for 10 minutes") } });
+    // Stage 10: the hold's line is the card's why, never an English "Needs you:" line in its body.
+    expect(raise.mock.calls[0]![0].body).not.toMatch(/Needs you/);
     // Operator 21/11 18:06 BKK: the card carries the question and its options, to be answered from the phone.
     // Operator 30/11 00:06: what the pane works on first, the question as the card's own question with the menu as options.
-    expect(raise.mock.calls[0]![0]).toMatchObject({ body: expect.stringMatching(/^About: Bob works on "Deploy the API"\n\nShip it\?\n1\. Yes \(Recommended\) — Now\.\n2\. No — Later\.\n\nNeeds you/),
+    expect(raise.mock.calls[0]![0]).toMatchObject({ body: expect.stringMatching(/^About: Bob works on "Deploy the API"\n\nShip it\?\n1\. Yes \(Recommended\) — Now\.\n2\. No — Later\./),
       payload: { ask: { question: "Ship it?", options: ["Yes", "No"], recommended: "Yes", answer: { kind: "NOUS" } } } });
     expect(enqueueTelegramNotice).toHaveBeenCalledTimes(1);
     expect(hasWaitingEvents({ messages: [meta(stored[0]!.createdAt)] } as unknown as RoomAgentSession)).toBe(false);
@@ -176,6 +178,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     await routing.route(question);
     await settle();
     expect(raise).toHaveBeenCalledTimes(1);
+    expect(raise.mock.calls[0]![0]).toMatchObject({ payload: { why: expect.stringContaining("not taking this room's questions") } });
     stored[0] = { ...question, createdAt: minutesAgo(11) };
     await routing.sweep(["room:nous000001"]);
     await settle();
@@ -208,7 +211,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     await routing.sweep(["room:nous000001"]);
     await settle();
     expect(raise).toHaveBeenCalledTimes(1);
-    expect(raise.mock.calls[0]![0]).toMatchObject({ kind: "QUESTION", body: expect.stringMatching(/\n\nShip it\?\n1\. Yes\n2\. No\n\n/) });
+    expect(raise.mock.calls[0]![0]).toMatchObject({ kind: "QUESTION", body: expect.stringMatching(/\n\nShip it\?\n1\. Yes\n2\. No$/) });
 
     // (c) The question is gone after the card: the event closes and its card is resolved.
     screen.text = "   ";
@@ -281,7 +284,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
       await open.routing.route(done);
       await settle();
       expect(open.raise).toHaveBeenCalledTimes(1);
-      expect(open.raise.mock.calls[0]![0]).toMatchObject({ body: 'About: Bob works on "Deploy the API"\n\nDeploy to dev now?\n1. Yes (Recommended)\n2. No\n\nNeeds you' });
+      expect(open.raise.mock.calls[0]![0]).toMatchObject({ body: 'About: Bob works on "Deploy the API"\n\nDeploy to dev now?\n1. Yes (Recommended)\n2. No' });
       expect(open.enqueueTelegramNotice).toHaveBeenCalledTimes(1);
     });
   });

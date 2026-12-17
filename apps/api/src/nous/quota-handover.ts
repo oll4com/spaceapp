@@ -441,6 +441,24 @@ export function createQuotaHandover(deps: QuotaHandoverDeps) {
   }
 
   return {
+    async watched429(owner: string, pane: Pane, watchVersion: number, stop: string, progress: number, stillReady: () => Promise<boolean>) {
+      if (running || !deps.busy || await deps.busy(owner, pane.roomId, pane, "continue")) return;
+      const previous = await deps.record.get(pane.id), version = previous?.version ?? 0;
+      // A repeat 429 without new work, an ambiguous attempt after a crash and a handover are not new work.
+      if (previous && (previous.value.status !== "RESUMED" || Date.parse(previous.value.at) >= Date.parse(stop) || !(progress > Date.parse(previous.value.at)))) return;
+      const key = quotaPool(pane.terminalRuntimeId ?? "cli:codex", pane.modelId);
+      if (key && !hasRoom((await deps.providerRooms(owner)).find(pool => pool.key === key))) return;
+      if (running || !await stillReady()) return;
+      const claim = { status: "RESUME_ATTEMPT" as const, since: stop, at: new Date(now()).toISOString() };
+      if (!await deps.record.write(pane, claim, version)) return;
+      const result = await stillReady() ? await deps.execute(owner, "space_execute", { room: pane.roomId, actions: [
+        { kind: "pane", operation: "continue", text: "continue", target: { paneIds: [pane.id], state: "OPEN" }, when: "NOW" }
+      ] }) : null;
+      if (result?.ok) await deps.record.write(pane, { ...claim, status: "RESUMED" }, version + 1);
+      await deps.notice(owner, `quota-handover:${pane.id}`, `Pane Watch v${watchVersion}, ${paneLabel(pane)}: ${result?.ok
+        ? "continuation requested after a recovered 429; wait for new activity, not just an empty prompt."
+        : "continuation unconfirmed or no longer safe; inspect before any retry."}`);
+    },
     /** One pass over every room of every owner whose Nous works on their behalf; a pass still running skips this one. */
     wake(owner: string, pool: string): Promise<void> { requested.set(`${owner}:${pool}`, [owner, pool]); return this.tick(owner, pool); },
     async tick(recoveredOwner?: string, recoveredPool?: string): Promise<void> {

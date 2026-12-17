@@ -50,7 +50,7 @@ import { CliAccountPicker } from "../cli-accounts/CliAccountPicker.js";
 import { CodexAccountPicker } from "../cli-accounts/CodexAccountPicker.js";
 import { cliAccountProfileForPane, lateListAccountProfileId, NEW_PANE_WINDOW_MS } from "../cli-accounts/cli-account-default.js";
 import { hasCliAccountProfiles, readLastCliAccountProfileId, readLastCodexModel, takeNewPaneAccount, writeLastCliAccountProfileId, writeLastCodexModel } from "../cli-accounts/cli-account-memory.js";
-import { CODEX_AZURE_PROFILE_ID, CODEX_GATEWAY_PROFILE_ID } from "../cli-accounts/cli-account-availability.js";
+import { CODEX_AZURE_PROFILE_ID, CODEX_GATEWAY_PROFILE_ID, codexModelProvider, isCodexPinnedProfileId } from "../cli-accounts/cli-account-availability.js";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { IDisposable, Terminal as XtermTerminal } from "@xterm/xterm";
@@ -6342,13 +6342,14 @@ export const TerminalPane = memo(function TerminalPane({
           if ((runtimeId === "cli:copilot" || runtimeId === "cli:cursor" || runtimeId === "cli:kimi") && readLastAutoAccountMode(runtimeId) && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT") {
             setAutoAccountMode(true);
             await requestCliSession({ accountMode: "AUTO" });
-          } else if (selectedRuntime?.id === DEFAULT_CLI_RUNTIME_ID && (!pane.modelId || (readLastCliAccountProfileId("cli:codex") === CODEX_AZURE_PROFILE_ID
+          } else if (selectedRuntime?.id === DEFAULT_CLI_RUNTIME_ID && (!pane.modelId || ((readLastCliAccountProfileId("cli:codex") === CODEX_AZURE_PROFILE_ID || isCodexPinnedProfileId(readLastCliAccountProfileId("cli:codex")))
             && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT"))) {
             // A new Codex pane opens on the provider and model this device last chose, even when Add panes gave it a model (12/12: those opened on Space Gateway);
             // an Azure that no longer starts falls back to Space Gateway. An optimistic pane starts nothing (null): 12/12 that null wiped the Azure choice before the real pane came.
-            const azure = readLastCliAccountProfileId("cli:codex") === CODEX_AZURE_PROFILE_ID;
-            const started = await requestCliSession({ ...(azure ? { accountProfileId: CODEX_AZURE_PROFILE_ID } : {}),
-              ...readLastCodexModel(azure ? CODEX_AZURE_PROFILE_ID : CODEX_GATEWAY_PROFILE_ID) });
+            const last = readLastCliAccountProfileId("cli:codex");
+            const azure = last === CODEX_AZURE_PROFILE_ID || isCodexPinnedProfileId(last) ? last : null;
+            const started = await requestCliSession({ ...(azure ? { accountProfileId: azure } : {}),
+              ...readLastCodexModel(codexModelProvider(azure ?? CODEX_GATEWAY_PROFILE_ID)) });
             if (!started && azure && !pane.id.startsWith("pane:optimistic-")) {
               writeLastCliAccountProfileId("cli:codex", CODEX_GATEWAY_PROFILE_ID);
               await requestCliSession({ ...readLastCodexModel(CODEX_GATEWAY_PROFILE_ID) });
@@ -6356,6 +6357,9 @@ export const TerminalPane = memo(function TerminalPane({
           } else {
             await requestCliSession({ accountProfileId: await newPaneAccountProfileId() });
           }
+        } else if ((await api.recoveryCliTask(pane.id).catch(() => null))?.threads.length === 0) {
+          // Operator-approved 17/12 («Ναι σε όλα»): an old pane that never ran a CLI (no session, no task) starts one instead of staying empty.
+          await requestCliSession({ accountProfileId: await newPaneAccountProfileId() });
         } else {
           reportTerminalBootstrapped();
           settleTerminalPrefill();
@@ -6398,6 +6402,12 @@ export const TerminalPane = memo(function TerminalPane({
         nextSession = active;
       } else {
         const taskId = recoveryTaskId ?? rememberedTaskId;
+        if (!taskId && !active && selectedRuntime) {
+          // A pane that never ran a CLI has nothing to resume (17/12 Ops/Cody stayed empty): Reconnect starts one.
+          setPending(false);
+          await requestCliSession({ accountProfileId: await newPaneAccountProfileId() });
+          return;
+        }
         if (!taskId) {
           throw new SpaceApiError("No resumable CLI task was found for this pane.", {
             status: 404,
@@ -9183,7 +9193,8 @@ export const TerminalPane = memo(function TerminalPane({
             paneTitle={pane.title}
             azureConfigured={modelSettings ? modelSettings.codexAzureConfigured : null}
             // Without live model settings the session's own provider keeps the picker usable (12/12: a pane stuck on Azure had both pickers off).
-            providerId={modelSettings?.codexProvider ?? (sessionResponse?.session.isActive
+            // A pinned ChatGPT account or Azure resource is the session's profile; Codex itself only names the provider.
+            providerId={isCodexPinnedProfileId(sessionResponse?.session.accountProfileId) ? sessionResponse!.session.accountProfileId! : modelSettings?.codexProvider ?? (sessionResponse?.session.isActive
               ? sessionResponse.session.accountProfileId === CODEX_AZURE_PROFILE_ID ? CODEX_AZURE_PROFILE_ID : CODEX_GATEWAY_PROFILE_ID : undefined)}
             disabled={pending || observerOnly || !terminalControlUsable || hasManagedPlan ||
               Boolean(modelSettings && modelSettings.sessionId !== sessionResponse?.session.sessionId)}
@@ -9194,8 +9205,8 @@ export const TerminalPane = memo(function TerminalPane({
               if (modelSettings?.codexProvider && modelSettings.current) writeLastCodexModel(modelSettings.codexProvider, modelSettings.current);
               writeLastCliAccountProfileId("cli:codex", id);
               void requestCliSession({ expectedSessionId: sessionId, accountProfileId: id === CODEX_GATEWAY_PROFILE_ID ? null : id,
-                ...readLastCodexModel(id), forceRestart: true }).then((started) => {
-                if (started?.session.modelId) writeLastCodexModel(id, { modelId: started.session.modelId, reasoningEffort: started.session.reasoningEffort });
+                ...readLastCodexModel(codexModelProvider(id)), forceRestart: true }).then((started) => {
+                if (started?.session.modelId) writeLastCodexModel(codexModelProvider(id), { modelId: started.session.modelId, reasoningEffort: started.session.reasoningEffort });
               });
             }}
           />

@@ -6489,7 +6489,7 @@ describe("Space API CLI runtimes", () => {
     const store = new InMemorySpaceStore();
     const room = store.createRoom({ name: "Claude Legacy", initialPaneCount: 0 }, "trace:claude-legacy");
     const pane = store.createPane(
-      { roomId: room.id, title: "Claude Code CLI", mode: "TERMINAL", cwd: workspaceRoot },
+      { roomId: room.id, title: "Claude Code CLI", mode: "TERMINAL", terminalRuntimeId: "cli:claude", cwd: workspaceRoot },
       "trace:claude-legacy"
     );
     const legacySession = store.createPaneCliSession(
@@ -6546,7 +6546,7 @@ describe("Space API CLI runtimes", () => {
     const store = new InMemorySpaceStore();
     const room = store.createRoom({ name: "Getting Started", initialPaneCount: 0 }, "trace:public-room");
     // The starter pane asks for /etc; the room has only the default project (/opt/spaceapp here, none in the public export).
-    const pane = store.createPane({ roomId: room.id, title: "Claude Code CLI", mode: "TERMINAL", cwd: "/etc" }, "trace:public-room");
+    const pane = store.createPane({ roomId: room.id, title: "Claude Code CLI", mode: "TERMINAL", terminalRuntimeId: "cli:claude", cwd: "/etc" }, "trace:public-room");
     const { app, cookie, csrfToken } = await authedApp({
       store,
       config: getApiConfig({

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { gatewayProviderSchema, TOKEN_USAGE_PERIODS, tokenUsageRange, tokenUsageTotal, type NousTurnFacts, type TokenUsageBreakdown, type TokenUsageFigures,
   type TokenUsagePeriod, type TokenUsageProcess } from "@space/contracts";
 import type { GatewayProjectDayUsage } from "@space/db";
+import { backgroundTurnStats } from "./token-review.js";
 
 /**
  * Token usage by process and provider (operator 5/11 17:26 BKK, plan clipboard:qH5emwVaV6yO): one read of Space Gateway's request logs per
@@ -11,7 +12,7 @@ import type { GatewayProjectDayUsage } from "@space/db";
  */
 export interface TokenUsageSources {
   projectUsage(since: string, until: string, timeZone: string, minutesOf?: string): Promise<GatewayProjectDayUsage[]>;
-  turns(owner: string, since: string): Promise<Array<Pick<NousTurnFacts, "reason" | "startedAt" | "endedAt">>>;
+  turns(owner: string, since: string): Promise<Array<Pick<NousTurnFacts, "reason" | "startedAt" | "endedAt"> & Partial<Pick<NousTurnFacts, "costUsd" | "tools">>>>;
   /** A pane's room, title and mode; null when the pane is gone. */
   pane(paneId: string): Promise<{ room: string | null; title: string; mode: string } | null>;
   /** Gateway API keys by id, naming untagged requests ("key:<id>") by the key they came with. */
@@ -159,7 +160,9 @@ export async function tokenUsageBreakdown(sources: TokenUsageSources, owner: str
   const list = (map: Map<string, TokenUsageFigures>) => byTotal([...map.entries()].map(([key, figures]) => ({ key, ...figures })));
   return { period, ...(provider === undefined ? {} : { provider }), timeZone, ...range, totals, previousTotals, processes,
     providers: list(providers), models: list(models),
-    days: [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, byProvider]) => ({ day, providers: byProvider })), risers };
+    days: [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, byProvider]) => ({ day, providers: byProvider })), risers,
+    // The turn rows are not per provider: a narrowed read leaves them out.
+    ...(provider === undefined ? { efficiency: backgroundTurnStats(turns.map((turn) => ({ costUsd: null, tools: {}, ...turn })), range.since, range.until) } : {}) };
 }
 
 /** Nous's world lines: the top consumers today and over 7 days, by process and by provider. */

@@ -217,7 +217,7 @@ export interface CreateAppOptions extends FirstSetupAppOptions, CliAccountProfil
   cancelWorkflow?: (workflowId: string) => Promise<void>;
   antigravityUsageProvider?: () => Promise<AntigravityUsageAccountList>;
   claudeUsageProvider?: () => Promise<ClaudeUsageAccountList>;
-  apiProviderAccountsProvider?: () => Promise<ApiProviderAccountList>;
+  apiProviderAccountsProvider?: (() => Promise<ApiProviderAccountList>) & { invalidate?: () => void };
   toolbarUsageProvider?: () => Promise<CodexUsageAccountList>;
   codexResetCreditsService?: CodexResetCreditsService;
   toolbarCliSessionStatsProvider?: InvalidatableProvider<CliSessionStats> | (() => Promise<CliSessionStats>);
