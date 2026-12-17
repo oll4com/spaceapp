@@ -82,6 +82,15 @@ test("Windows resume keeps --no-web-relay, so a LAN-only choice survives the res
   assert.doesNotMatch(windowsResumeScript(options), /--no-web-relay/);
 });
 
+test("Windows resume keeps --local-images and the approved plan, so RunOnce neither pulls nor asks again (rc3 lab 17/12)", () => {
+  const options = { executable: "C:\\node.exe", entrypoint: "C:\\spaceapp.mjs", localImages: true, answersPath: "C:\\SpaceApp\\resume-answers.json" };
+  assert.match(windowsResumeScript(options), / install --profile auto --local-images --answers "C:\\SpaceApp\\resume-answers\.json"/);
+  assert.match(windowsResumeScript({ ...options, unattended: true }), / --local-images --non-interactive --answers /);
+  assert.match(windowsResumeScript(options), /del \/f \/q "C:\\SpaceApp\\resume-answers\.json"/);
+  assert.doesNotMatch(windowsResumeScript({ executable: "C:\\node.exe", entrypoint: "C:\\spaceapp.mjs" }), /--local-images|--answers/);
+  assert.throws(() => windowsResumeScript({ ...options, answersPath: "C:\\50%\\a.json" }), /answers path/);
+});
+
 test("Windows resume uses the same pinned launcher entrypoint and validated install options", () => {
   const script = windowsResumeScript({
     executable: "C:\\Program Files\\nodejs\\node.exe",

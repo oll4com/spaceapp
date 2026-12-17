@@ -1042,7 +1042,11 @@ export function windowsResumeScript({
   requestedProfile = "auto",
   requestedAccessMode,
   noOpen = false,
-  noWebRelay = false
+  noWebRelay = false,
+  localImages = false,
+  companionsEnabled = false,
+  answersPath = null,
+  unattended = false
 } = {}) {
   if (!["auto", "small", "medium", "large", "light", "standard"].includes(requestedProfile)) {
     throw new Error("Invalid SpaceApp profile for Windows resume.");
@@ -1050,7 +1054,7 @@ export function windowsResumeScript({
   if (typeof noOpen !== "boolean") {
     throw new Error("Invalid SpaceApp browser option for Windows resume.");
   }
-  for (const [name, value] of [["executable", executable], ["entrypoint", entrypoint]]) {
+  for (const [name, value] of [["executable", executable], ["entrypoint", entrypoint], ...(answersPath ? [["answers path", answersPath]] : [])]) {
     if (
       typeof value !== "string" ||
       !win32.isAbsolute(value) ||
@@ -1067,13 +1071,18 @@ export function windowsResumeScript({
     requestedProfile,
     ...installAccessArgs(requestedAccessMode, "Windows resume"),
     ...(noOpen ? ["--no-open"] : []),
-    ...(noWebRelay === true ? ["--no-web-relay"] : [])
+    ...(noWebRelay === true ? ["--no-web-relay"] : []),
+    // The run's other choices too, else RunOnce pulls images a --local-images install loaded and asks the plan again (rc3 Windows 17/12).
+    ...(companionsEnabled === true ? ["--with-companions"] : []),
+    ...(localImages === true ? ["--local-images"] : []),
+    ...(answersPath ? [...(unattended === true ? ["--non-interactive"] : []), "--answers", windowsBatchQuote(answersPath)] : [])
   ].join(" ");
   return [
     "@echo off",
     "setlocal",
     command,
     'set "SPACEAPP_RESUME_EXIT=%ERRORLEVEL%"',
+    ...(answersPath ? [`if "%SPACEAPP_RESUME_EXIT%"=="0" del /f /q ${windowsBatchQuote(answersPath)}`] : []),
     'if "%SPACEAPP_RESUME_EXIT%"=="0" del /f /q "%~f0"',
     'if not "%SPACEAPP_RESUME_EXIT%"=="0" echo SpaceApp setup needs attention. Review the error above, then run this file again.',
     "exit /b %SPACEAPP_RESUME_EXIT%",
@@ -1087,6 +1096,9 @@ async function scheduleWindowsInstallResume({
   requestedAccessMode,
   noOpen = false,
   noWebRelay = false,
+  localImages = false,
+  companionsEnabled = false,
+  presetAnswers = null,
   execute,
   stdin,
   stdout,
@@ -1102,9 +1114,15 @@ async function scheduleWindowsInstallResume({
   }
   const resumePath = win32.join(root, "resume-install.cmd");
   await mkdir(root, { recursive: true, mode: 0o700 });
+  // As Linux re-entry: an approved unattended run stays unattended, an interactive one keeps the plan its owner approved.
+  const controller = stdin?._spaceappPromptController;
+  const unattended = controller?.nonInteractive === true && controller.answers?.confirm === true;
+  const answers = unattended ? controller.answers : presetAnswers;
+  const answersPath = answers ? win32.join(root, "resume-answers.json") : null;
+  if (answersPath) await writeFile(answersPath, JSON.stringify(answers), { encoding: "utf8", mode: 0o600 });
   await writeFile(
     resumePath,
-    windowsResumeScript({ requestedProfile, requestedAccessMode, noOpen, noWebRelay }),
+    windowsResumeScript({ requestedProfile, requestedAccessMode, noOpen, noWebRelay, localImages, companionsEnabled, answersPath, unattended }),
     { encoding: "utf8", mode: 0o600 }
   );
   const code = await execute(
