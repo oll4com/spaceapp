@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { approvalWithoutFile, artifactIdsIn, needsYouAsksData, needsYouBackOwed, needsYouDataFields, needsYouStatedFields, COPILOT_QUESTION_SOURCES, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
+import { approvalWithoutFile, artifactIdsIn, needsYou, needsYouAsksData, needsYouBackOwed, needsYouDataFields, needsYouStatedFields, COPILOT_QUESTION_SOURCES, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
 import { isBrowserPane } from "../pane-guards.js";
 import { heldForNousNote } from "./copilot-questions.js";
 import { entryRefusal, heldBriefCompleted, statedPayload } from "../notifications/needs-you-gate.js";
@@ -779,15 +779,17 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       const copilots = (await allNotifications(deps.notifications.list, owner, { status: "NEEDS_YOU" })).filter((item) => COPILOT_QUESTION_SOURCES.includes(item.source));
       return [...await openCards(owner), ...(await allNotifications(deps.notifications.list, owner, { status: "WAITING", source: "AGENT" })).filter((item) => agentAsk(item) && live(item)), ...copilots];
     },
-    /** 13/11 REVIEW (one npm 2FA link on 3 cards): Nous's pane cards and agents' needs-you cards raised since `since` that are closed now, for the same check. */
+    /** 13/11 REVIEW (one npm 2FA link on 3 cards): Nous's pane cards, agents' needs-you cards and copilots' needs-you cards raised since `since` that are closed now, for the same check. */
     async closedSince(owner: string, since: number): Promise<SpaceNotification[]> {
       const out: SpaceNotification[] = [];
-      for (const source of ["NOUS", "AGENT"] as const) {
+      // 15/12 Piraeus 30 EUR (Finn): the operator answered the Mail Copilot's card «Ignore it» and Nous asked it again 4 min later; a copilot's answered card asked it too.
+      for (const source of ["NOUS", "AGENT", ...COPILOT_QUESTION_SOURCES] as const) {
         for (let before: string | undefined; ;) {
           const page = await deps.notifications.list(owner, { status: "ALL", source, limit: 200, ...(before ? { before } : {}) });
           const fresh = page.filter((item) => Date.parse(item.createdAt) >= since);
           // 17/11 (card 1e91952e resolved unread by its pane's done): a card closed with no read and no answer never reached the operator, so it asks nothing.
-          out.push(...fresh.filter((item) => !live(item) && (item.readAt || item.payload.answer) && (agentAsk(item) || (item.source === "NOUS" && nousKey(item.dedupeKey)))));
+          out.push(...fresh.filter((item) => !live(item) && (item.readAt || item.payload.answer) && (agentAsk(item) || (item.source === "NOUS" && nousKey(item.dedupeKey))
+            || (COPILOT_QUESTION_SOURCES.includes(item.source) && needsYou(item)))));
           if (page.length < 200 || fresh.length < page.length) break;
           before = page.at(-1)!.createdAt;
         }

@@ -821,7 +821,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     const stuckItems: NousTurnItem[] = stuck.map((entry) => ({ key: `stuck:${entry.paneId}`, kind: "STUCK", pane: entry.paneId, paneName: entry.label, line: `${entry.label} (${entry.paneId}) · ${entry.line}` })), waitItems = await waits.due(owner, panes, at);
     const idle = idlePaneItems({ scored: deps.idleScored?.(owner) ?? [], panes, now: at, promptedAt: ctx.promptedAt ?? (() => -Infinity),
       listedAt: (paneId) => lastIdle.get(`${owner}\u0000${paneId}`) ?? -Infinity, operatorHold: (input) => ctx.operatorPane?.(input.pane) ?? null });
-    if (idle.section) warn({ owner, idle: idle.items.map((item) => item.paneName) }, `Nous idle panes past 60 min with no act: ${idle.section.split("\n")[0]}`);
+    if (idle.items.length) /* listed panes only, not every tick (stable 16-17/12: ~180 warns/24h, idle: []) */ warn({ owner, idle: idle.items.map((item) => item.paneName) }, `Nous idle panes past 60 min with no act: ${idle.section.split("\n")[0]}`);
     let turn: StandingResult | null = null;
     // The daily self-review (operator decision 2026-10-24): once per local day at or after the chosen hour, as a turn of its own.
     if (orders.dailyReview && deps.review) {

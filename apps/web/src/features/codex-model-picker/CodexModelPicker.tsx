@@ -1,9 +1,12 @@
+import type { ModelMenuState } from "./ModelCatalogDisclosure.js";
+import { useManagedCodexCatalog } from "../cli-accounts/use-managed-codex-catalog.js";
 import { BrainCircuit, Check, ChevronLeft } from "../ui-theme/app-icons.js";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { AgentPaneModelProvider, PaneCliModelSettings } from "@space/contracts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { azureModelOptions, reasoningEffortSchema, type AgentPaneModelProvider, type PaneCliModelSettings } from "@space/contracts";
 
 type Selection = { modelId: string; reasoningEffort: string; providerId: string | null; scope?: string };
 
+const NO_PROVIDERS: AgentPaneModelProvider[] = [];
 const MODEL_POPOVER_MAX_HEIGHT_PX = 31 * 16;
 const QUICK_MODEL_RESULT_LIMIT = 20;
 const QUICK_MODEL_SEARCH_THRESHOLD = 8;
@@ -15,8 +18,12 @@ const MODEL_POPOVER_BOUNDARY_INSET_PX = 8;
 import { reasoningEffortLabel, reasoningEffortBadge, reasoningEffortColor } from "./reasoning-effort.js";
 export { reasoningEffortLabel, reasoningEffortBadge, reasoningEffortColor };
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
-import { modelProviderAvailability } from "../cli-accounts/cli-account-availability.js";
-import { fetchSharedQuotaMetrics, peekSharedQuotaMetrics, subscribeSharedQuota } from "../desktop-widgets/shared-quota-cache.js";
+import { CATALOG_REFRESH_MS, providerAvailability, usePickerAvailability } from "./provider-availability.js";
+
+// Older CLI catalogs include the billing method in both provider and model names.
+function pickerLabel(name: string) {
+  return name.replace(/\s*\(\s*API\s+credits\s*\)|\s+API\s+credits$/gi, "").trim();
+}
 
 // "DeepSeek V4 Flash (free)" -> "DeepSeek V4 Flash"; "opencode/deepseek-v4" -> "deepseek-v4".
 export function shortModelName(name: string): string {
@@ -26,8 +33,31 @@ export function shortModelName(name: string): string {
     : withoutQualifier;
 }
 
+const effortOrder: readonly string[] = reasoningEffortSchema.options;
+const effortRank = (value: string) => {
+  const index = effortOrder.indexOf(value.toLowerCase());
+  return index < 0 ? effortOrder.length : index;
+};
+
+function modelReasoningOptions(model?: PaneCliModelSettings["models"][number] | null): Array<{ reasoningEffort: string; description?: string }> {
+  if (!model) return [];
+  const options = model.reasoningOptions ?? model.supportedReasoningEfforts.map(reasoningEffort => ({ reasoningEffort }));
+  return [...options].sort((a, b) => effortRank(a.reasoningEffort) - effortRank(b.reasoningEffort));
+}
+
+const modelNameOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+function compareGatewayModels(a: PaneCliModelSettings["models"][number], b: PaneCliModelSettings["models"][number]) {
+  // Unversioned aliases precede numbered releases; compare versions before variant names.
+  const version = /\d+(?:\.\d+)*/;
+  return modelNameOrder.compare(a.displayName.match(version)?.[0] ?? "", b.displayName.match(version)?.[0] ?? "")
+    || modelNameOrder.compare(a.displayName, b.displayName)
+    || modelNameOrder.compare(a.id, b.id);
+}
+
 export interface CodexModelPickerProps {
   settings: PaneCliModelSettings;
+  menuState?: ModelMenuState;
   compact?: boolean;
   groupNativeProviders?: boolean;
   providers?: AgentPaneModelProvider[];
@@ -51,8 +81,9 @@ export interface CodexModelPickerProps {
 }
 
 export function CodexModelPicker({
-  settings,
-  providers = [],
+  settings: nativeSettings,
+  menuState,
+  providers = NO_PROVIDERS,
   compact = false,
   groupNativeProviders = false,
   disabled = false,
@@ -63,7 +94,20 @@ export function CodexModelPicker({
   showLabel = false,
   onSwitch
 }: CodexModelPickerProps) {
-  const [open, setOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const {open, setOpen} = menuState ?? {open: localOpen, setOpen: setLocalOpen};
+  const usesManagedCatalog = nativeSettings.codexProvider === "space-gateway" && nativeSettings.codexAzureConfigured === true;
+  const managed = open && usesManagedCatalog;
+  const catalog = useManagedCodexCatalog(managed);
+  const sourceModels = managed && catalog?.status !== "legacy" ? catalog?.models : nativeSettings.models;
+  const models = useMemo(() => {
+    if (!sourceModels) return [];
+    // Already-open Azure panes can still return the CLI's old billing-labelled catalog.
+    if (nativeSettings.codexProvider !== "space-gateway-azure" && nativeSettings.codexProvider !== "space-gateway") return sourceModels;
+    const enabled = [...sourceModels];
+    return (nativeSettings.codexProvider === "space-gateway-azure" ? azureModelOptions(enabled) : enabled).sort(compareGatewayModels);
+  }, [nativeSettings.codexProvider, sourceModels]);
+  const settings = { ...nativeSettings, models };
   const [expanded, setExpanded] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -93,15 +137,6 @@ export function CodexModelPicker({
   const keyboardModelBrowseRef = useRef(false);
   const pendingKeyboardModelRef = useRef<string | null>(null);
   const pendingKeyboardModelTimerRef = useRef<number | null>(null);
-  // What each provider has left (the Codex pool, API balances); read only while the menu is open.
-  const [quota, setQuota] = useState(peekSharedQuotaMetrics);
-  useEffect(() => {
-    if (!open) return undefined;
-    setQuota(peekSharedQuotaMetrics());
-    void fetchSharedQuotaMetrics().catch(() => undefined);
-    return subscribeSharedQuota(setQuota);
-  }, [open]);
-  const providerRoom = (providerId: string) => modelProviderAvailability(providerId, quota, Math.floor(Date.now() / 60_000) * 60_000);
   const hasProviders = providers.length > 1;
   const currentSettings = settings.current;
   const currentProviderId = providers.find((provider) => provider.isCurrent)?.providerId ?? null;
@@ -122,31 +157,48 @@ export function CodexModelPicker({
 
   // Group the upstream catalog independently from the runtime used to execute it.
   // Keep the original runtime/model pair in every option for selection routing.
-  const catalogProviders = providers.length ? providers : [{
-    providerId: "", providerName: "Models", models: settings.models, statusReason: null
-  }];
-  const providerGroups = catalogProviders.flatMap(provider => {
-    if (!(provider.providerId === "opencode" || (!providers.length && groupNativeProviders)) || !provider.models.length) {
-      return [{ key: provider.providerId, label: provider.providerName, provider, models: provider.models }];
-    }
-    const groups = new Map<string, { key: string; label: string; provider: typeof provider; models: typeof provider.models }>();
-    for (const model of provider.models) {
-      const nativeProviderId = model.id.split("/")[0]!;
-      const key = `${provider.providerId}:${nativeProviderId}`;
-      const group = groups.get(key) ?? {
-        key, label: model.description || nativeProviderId, provider, models: []
-      };
-      group.models.push(model);
-      groups.set(key, group);
-    }
-    return [...groups.values()];
-  });
+  const currentUpstream = effectiveCurrent?.modelId.includes("/") ? effectiveCurrent.modelId.split("/")[0] : null;
+  const groupedCatalog = useMemo(() => {
+    if (!open && !switching) return [];
+    const catalogProviders = providers.length ? providers : [{
+      providerId: "", providerName: "Models", models, statusReason: null, isInactive: false
+    }];
+    return catalogProviders.flatMap(provider => {
+      const grouped = provider.providerId === "opencode" || (!providers.length && groupNativeProviders);
+      const currentId = !hasProviders || provider.providerId === confirmedProviderId ? currentUpstream : null;
+      if (!grouped || (!provider.models.length && !currentId)) {
+        return [{ key: provider.providerId, id: provider.providerId, label: provider.providerName, provider, models: provider.models }];
+      }
+      const groups = new Map<string, typeof provider.models>();
+      for (const model of provider.models) {
+        const id = model.id.split("/")[0]!;
+        const group = groups.get(id) ?? [];
+        group.push(model);
+        groups.set(id, group);
+      }
+      // A refresh may drop the current upstream's last model. Keep it visible until it returns.
+      if (currentId && !groups.has(currentId)) groups.set(currentId, []);
+      return [...groups].map(([id, entries]) => ({
+        key: `${provider.providerId}:${id}`, id, label: entries[0]?.description || id, provider, models: entries
+      }));
+    });
+  }, [providers, models, groupNativeProviders, hasProviders, confirmedProviderId, currentUpstream, open, switching]);
+  const { quota, gateway } = usePickerAvailability(open, groupedCatalog.some(group => group.id.startsWith("space-gateway-")));
+  const providerGroups = useMemo(() => groupedCatalog.map(group => ({
+    ...group, ...providerAvailability(group.id, group.models, group.provider, quota, gateway)
+  })), [groupedCatalog, quota, gateway]);
+  function canSelect(modelId: string, providerId: string | null) {
+    return providerGroups.some(group => !group.reason && (providerId === null || group.provider.providerId === providerId)
+      && !group.unavailable.has(modelId) && group.models.some(model => model.id === modelId));
+  }
   const displayedCurrent = compact ? draft ?? effectiveCurrent : effectiveCurrent;
   const displayedProviderId = compact ? draft?.providerId ?? confirmedProviderId : confirmedProviderId;
   const confirmedGroup = providerGroups.find(group =>
     (!hasProviders || group.provider.providerId === displayedProviderId) &&
     group.models.some(model => model.id === displayedCurrent?.modelId));
-  const quickGroup = providerGroups.find(group => group.key === quickProviderKey) ?? confirmedGroup ?? providerGroups[0];
+  const currentGroup = confirmedGroup ?? providerGroups.find(group => (!hasProviders || group.provider.providerId === displayedProviderId)
+    && group.id === currentUpstream && !group.models.length);
+  const quickGroup = providerGroups.find(group => group.key === quickProviderKey) ?? currentGroup ?? providerGroups[0];
   const quickModels = quickGroup?.models ?? [];
   const quickShowsCurrent = Boolean(quickGroup && quickGroup.key === confirmedGroup?.key);
   // A native catalog can advertise hundreds of models (Reasonix currently
@@ -155,9 +207,9 @@ export function CodexModelPicker({
   const quickQuery = quickSearch.trim().toLowerCase();
   const quickSearchMatches = quickQuery
     ? quickModels.filter(model =>
-        model.displayName.toLowerCase().includes(quickQuery) || model.id.toLowerCase().includes(quickQuery))
+        pickerLabel(model.displayName).toLowerCase().includes(quickQuery) || model.id.toLowerCase().includes(quickQuery))
     : quickModels;
-  const quickVisibleModels = quickQuery
+  const quickVisibleModels = settings.codexProvider === "space-gateway" || settings.codexProvider === "space-gateway-azure" ? quickSearchMatches : quickQuery
     ? quickSearchMatches.slice(0, QUICK_MODEL_RESULT_LIMIT)
     : quickModels.slice(0, QUICK_MODEL_RESULT_LIMIT);
   const quickHiddenModelCount = quickModels.length - quickVisibleModels.length;
@@ -222,8 +274,17 @@ export function CodexModelPicker({
 
   const currentModelId = currentSettings?.modelId;
   const currentReasoningEffort = currentSettings?.reasoningEffort;
-  const latestRef = useRef({ compact, currentSettings, closeAndCollapse, resetSteps });
-  latestRef.current = { compact, currentSettings, closeAndCollapse, resetSteps };
+  const latestRef = useRef({ compact, currentSettings, closeAndCollapse, resetSteps, refreshCatalog, canSelect });
+  latestRef.current = { compact, currentSettings, closeAndCollapse, resetSteps, refreshCatalog, canSelect };
+
+  const refreshProviders = Boolean(onRefreshCatalog) && (groupNativeProviders || providers.length > 0);
+  useEffect(() => {
+    if (!open || !refreshProviders) return;
+    const timer = window.setInterval(() => {
+      if (!switchingRef.current) void latestRef.current.refreshCatalog();
+    }, CATALOG_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [open, refreshProviders]);
 
   useEffect(() => {
     const { compact: isCompact, currentSettings: latestSettings } = latestRef.current;
@@ -317,10 +378,9 @@ export function CodexModelPicker({
     };
   }, [open]);
 
-  // Providers that can actually be selected, even when the current provider reported
-  // no catalog at all: the picker must still open so the user can switch away.
-  const hasSelectableProviderModels = providers.some(provider => provider.models.length > 0);
-  if (!currentSettings && (!allowSelectionWithoutCurrent || (settings.models.length === 0 && !hasSelectableProviderModels))) {
+  // An empty provider list can recover while the menu is open.
+  const hasCatalog = settings.models.length > 0 || providers.length > 0 || usesManagedCatalog || refreshProviders;
+  if (!currentSettings && (!allowSelectionWithoutCurrent || !hasCatalog)) {
     return (
       <div className="terminal-model-picker">
         <button
@@ -340,34 +400,27 @@ export function CodexModelPicker({
   const draftedModel = drafted
     ? pickerModels.find((model) => model.id === drafted.modelId) ?? selectedModel
     : selectedModel;
-  const reasoningOptions: Array<{ reasoningEffort: string; description?: string }> =
-    draftedModel?.reasoningOptions ?? draftedModel?.supportedReasoningEfforts.map((reasoningEffort) => ({ reasoningEffort })) ?? [];
+  const reasoningOptions = modelReasoningOptions(draftedModel);
   const displayedModels = hasProviders
     ? providers.find(provider => provider.providerId === displayedProviderId)?.models ?? settings.models
     : settings.models;
   const currentModelOption = displayedCurrent
     ? displayedModels.find((model) => model.id === displayedCurrent.modelId) ?? null
     : null;
-  const activeReasoningOptions: Array<{ reasoningEffort: string; description?: string }> =
-    currentModelOption?.reasoningOptions ?? currentModelOption?.supportedReasoningEfforts.map((reasoningEffort) => ({ reasoningEffort })) ?? [];
+  const activeReasoningOptions = modelReasoningOptions(currentModelOption);
   const hasReasoningOptions = currentModelOption === null || activeReasoningOptions.length > 0;
+  const currentName = pickerLabel(selectedModel?.displayName ?? current?.modelId ?? "");
   const chipLabel = current
     ? hasReasoningOptions
-      ? `${selectedModel?.displayName ?? current.modelId} · ${reasoningEffortLabel(current.reasoningEffort)}`
-      : (selectedModel?.displayName ?? current.modelId)
+      ? `${currentName} · ${reasoningEffortLabel(current.reasoningEffort)}`
+      : currentName
     : "Select model";
   // The compact chip names the model itself, so the current model is visible without a hover tooltip.
-  const chipModelName = current ? shortModelName(selectedModel?.displayName ?? current.modelId) : null;
+  const chipModelName = current ? shortModelName(currentName) : null;
   const showChipLabel = compact && showLabel && Boolean(chipModelName);
   const chipTitle = disabled && disabledReason
     ? `${current ? chipLabel : "Select model and reasoning"} — ${disabledReason}`
     : current ? chipLabel : "Select model and reasoning";
-
-  function modelReasoningOptions(
-    model: NonNullable<PaneCliModelSettings["models"][number]>
-  ): Array<{ reasoningEffort: string; description?: string }> {
-    return model.reasoningOptions ?? model.supportedReasoningEfforts.map((reasoningEffort) => ({ reasoningEffort })) ?? [];
-  }
 
   // Keep the confirmed reasoning effort when the new model supports it instead of resetting to its default.
   // Read the confirmed value, not the draft, so browsing through models never drifts the effort.
@@ -387,7 +440,10 @@ export function CodexModelPicker({
   function flushKeyboardModel() {
     const modelId = pendingKeyboardModelRef.current;
     clearPendingKeyboardModel();
-    if (modelId) applyQuickModel(modelId);
+    if (!modelId) return;
+    const providerId = hasProviders ? quickGroup?.provider.providerId ?? null : null;
+    if (latestRef.current.canSelect(modelId, providerId)) applyQuickModel(modelId);
+    else setDraft(null);
   }
 
   function selectProvider(providerId: string) {
@@ -442,6 +498,7 @@ export function CodexModelPicker({
         queuedSelectionRef.current = null;
         try {
           if (next.scope !== selectionScopeRef.current) throw new Error("The active stage or pane context changed. Select the current stage explicitly.");
+          if (!latestRef.current.canSelect(next.modelId, next.providerId)) throw new Error("This model is no longer available.");
           const outcome = await onSwitch(next.modelId, next.reasoningEffort, next.providerId);
           if (!mountedRef.current) return;
           if (next.scope !== selectionScopeRef.current) throw new Error("The active stage or pane context changed. Its previous response was discarded.");
@@ -471,7 +528,7 @@ export function CodexModelPicker({
   }
 
   async function apply(modelId: string, effort: string, providerId: string | null) {
-    if (disabled) return;
+    if (disabled || !latestRef.current.canSelect(modelId, providerId)) return;
     if (compact) return applyCompact({ modelId, reasoningEffort: effort, providerId, scope: selectionScope });
     if (switching) return;
     const selection = { modelId, reasoningEffort: effort, providerId };
@@ -556,12 +613,17 @@ export function CodexModelPicker({
                   <span>Provider</span>
                   <select className="terminal-quick-model-select" aria-label="Provider"
                     value={quickGroup?.key ?? ""} disabled={disabled}
-                    onChange={event => setQuickProviderKey(event.target.value)}>
-                    {providerGroups.map(group => {
-                      const room = providerRoom(group.key === group.provider.providerId ? group.key : group.key.slice(group.provider.providerId.length + 1));
-                      return <option key={group.key} value={group.key} title={room?.description}
-                        disabled={!group.models.length}>{group.label}{!group.models.length ? ` — ${group.provider.statusReason ?? "No models available"}` : ""}</option>;
-                    })}
+                    onChange={event => {
+                      const target = providerGroups.find(group => group.key === event.target.value);
+                      if (!target || target.reason) return;
+                      clearPendingKeyboardModel();
+                      setQuickSearch("");
+                      setQuickProviderKey(target.key);
+                    }}>
+                    {providerGroups.map(group => (
+                      <option key={group.key} value={group.key} title={group.reason ?? group.room.description}
+                        disabled={Boolean(group.reason)}>{pickerLabel(group.label)}{group.reason ? ` — ${group.reason}` : ""}</option>
+                    ))}
                   </select>
                 </label>
               ) : null}
@@ -580,7 +642,7 @@ export function CodexModelPicker({
                 className="terminal-quick-model-select"
                 aria-label="Model"
                 value={quickShowsCurrent ? displayedCurrent?.modelId ?? "" : ""}
-                disabled={disabled || !quickVisibleModels.length}
+                disabled={disabled || Boolean(quickGroup?.reason) || !quickVisibleModels.length}
                 onPointerDown={() => { keyboardModelBrowseRef.current = false; }}
                 onKeyDown={(event) => {
                   if (["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) keyboardModelBrowseRef.current = true;
@@ -589,6 +651,7 @@ export function CodexModelPicker({
                 onBlur={flushKeyboardModel}
                 onChange={(event) => {
                   const modelId = event.target.value;
+                  if (quickGroup?.reason || quickGroup?.unavailable.has(modelId)) return;
                   if (!keyboardModelBrowseRef.current) {
                     applyQuickModel(modelId);
                     return;
@@ -601,11 +664,11 @@ export function CodexModelPicker({
                   pendingKeyboardModelTimerRef.current = window.setTimeout(flushKeyboardModel, KEYBOARD_MODEL_SETTLE_MS);
                 }}
               >
-                {!quickShowsCurrent ? <option value="" disabled>{quickQuery && !quickSearchMatches.length ? "No matching model" : "Select model"}</option> : null}
-                {quickCurrentOutsideList && quickCurrentModel ? <option value={quickCurrentModel.id}>{quickCurrentModel.displayName}</option> : null}
-                {quickVisibleModels.map(model => <option key={model.id} value={model.id}>{model.displayName}</option>)}
+                {!quickShowsCurrent ? <option value="" disabled>{!quickModels.length ? "No models available" : quickQuery && !quickSearchMatches.length ? "No matching model" : "Select model"}</option> : null}
+                {quickCurrentOutsideList && quickCurrentModel ? <option value={quickCurrentModel.id} disabled={quickGroup?.unavailable.has(quickCurrentModel.id)}>{pickerLabel(quickCurrentModel.displayName)}</option> : null}
+                {quickVisibleModels.map(model => <option key={model.id} value={model.id} disabled={quickGroup?.unavailable.has(model.id)}>{pickerLabel(model.displayName)}</option>)}
               </select>
-              {quickQuery && quickSearchMatches.length > QUICK_MODEL_RESULT_LIMIT ? (
+              {quickQuery && quickVisibleModels.length < quickSearchMatches.length ? (
                 <div role="status" className="terminal-quick-model-count">
                   Showing {QUICK_MODEL_RESULT_LIMIT} of {quickSearchMatches.length} matches — keep typing to narrow.
                 </div>
@@ -614,6 +677,8 @@ export function CodexModelPicker({
                   Showing {quickVisibleModels.length} of {quickModels.length} models — search to find the rest.
                 </div>
               ) : null}
+              {managed && !catalog ? <div role="status">Loading Gateway models…</div> : managed && catalog?.status === "unavailable" ? <div role="status">Gateway catalog unavailable</div> : managed && catalog?.status === "managed" && !catalog.models.length ? <div role="status">No eligible Gateway models</div> : null}
+              {!managed && providerGroups.length === 1 && quickGroup?.reason ? <div role="status">{quickGroup.reason}</div> : null}
               {refreshing && !quickModels.length ? <div role="status">Refreshing models…</div> : null}
               {switching ? <div role="status">Applying selection…</div> : null}
               {activeReasoningOptions.length > 0 && displayedCurrent && quickShowsCurrent ? (
@@ -639,7 +704,7 @@ export function CodexModelPicker({
                     max={Math.max(0, activeReasoningOptions.length - 1)}
                     step={1}
                     value={Math.max(0, activeReasoningOptions.findIndex((option) => option.reasoningEffort === (draft?.reasoningEffort ?? displayedCurrent!.reasoningEffort)))}
-                    disabled={disabled || activeReasoningOptions.length < 2}
+                    disabled={disabled || activeReasoningOptions.length < 2 || !canSelect(displayedCurrent.modelId, displayedProviderId)}
                     onChange={(event) => {
                       const effort = activeReasoningOptions[Number(event.target.value)]?.reasoningEffort;
                       if (effort) setDraft({ ...displayedCurrent, reasoningEffort: effort, providerId: displayedProviderId });
@@ -675,7 +740,9 @@ export function CodexModelPicker({
               <div className="terminal-model-options" role="radiogroup" aria-label="Model provider">
                 {providers.map((provider) => {
                   const selected = provider.providerId === (activeProvider?.providerId ?? currentProviderId);
-                  const room = providerRoom(provider.providerId);
+                  const groups = providerGroups.filter(group => group.provider.providerId === provider.providerId);
+                  const room = groups.length === 1 ? groups[0]?.room : null;
+                  const reason = groups.every(group => group.reason) ? groups[0]?.reason : null;
                   return (
                     <button
                       key={provider.providerId}
@@ -683,15 +750,15 @@ export function CodexModelPicker({
                       role="radio"
                       aria-checked={selected}
                       className={selected ? "is-selected" : ""}
-                      disabled={disabled || switching || provider.isInactive === true || provider.models.length === 0}
-                      title={provider.statusReason ?? room?.description}
+                      disabled={disabled || switching || Boolean(reason)}
+                      title={reason ?? room?.description}
                       onClick={() => selectProvider(provider.providerId)}
                     >
                       <span className="terminal-model-provider-label">
-                        <span>{provider.providerName}{provider.isInactive ? " · unavailable" : ""}</span>
+                        <span>{pickerLabel(provider.providerName)}{provider.isInactive ? " · unavailable" : ""}</span>
                         {room ? <small className="terminal-model-provider-room" style={{ color: room.color }}>{room.label}</small> : null}
-                        {(provider.isInactive || provider.models.length === 0) && provider.statusReason ? (
-                          <small className="terminal-model-provider-reason">{provider.statusReason}</small>
+                        {reason ? (
+                          <small className="terminal-model-provider-reason">{reason}</small>
                         ) : null}
                       </span>
                       {selected ? <Check className="terminal-model-selection-check" size={16} strokeWidth={2.5} aria-hidden="true" /> : null}
@@ -714,7 +781,7 @@ export function CodexModelPicker({
                   </button>
                 ) : null}
                 <div>
-                  <strong>{activeProvider?.providerName ?? "Model"}</strong>
+                  <strong>{pickerLabel(activeProvider?.providerName ?? "Model")}</strong>
                   <small>
                     {settings.controlMode === "OPENCODE"
                       ? "Applies to subsequent turns in this session"
@@ -741,13 +808,13 @@ export function CodexModelPicker({
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      aria-label={model.displayName}
+                      aria-label={pickerLabel(model.displayName)}
                       aria-description={effortLabel ? `Reasoning effort: ${effortLabel}` : undefined}
                       className={selected ? "is-selected" : ""}
-                      disabled={disabled || switching}
+                      disabled={disabled || switching || !canSelect(model.id, activeProvider?.providerId ?? currentProviderId)}
                       onClick={() => selectModel(model.id, modelEffort)}
                     >
-                      <span className="terminal-model-option-name">{model.displayName}</span>
+                      <span className="terminal-model-option-name">{pickerLabel(model.displayName)}</span>
                       {effortLabel ? (
                         <span
                           className="terminal-model-option-effort-badge"
@@ -775,7 +842,7 @@ export function CodexModelPicker({
                   <ChevronLeft size={16} strokeWidth={2.5} aria-hidden="true" />
                 </button>
                 <div>
-                  <strong>{draftedModel?.displayName ?? "Reasoning"}</strong>
+                  <strong>{pickerLabel(draftedModel?.displayName ?? "Reasoning")}</strong>
                   <small>Choose reasoning effort for this model</small>
                 </div>
                 <span className="terminal-model-transport">Live</span>
@@ -794,7 +861,7 @@ export function CodexModelPicker({
                           aria-label={option.reasoningEffort}
                           aria-checked={selected}
                           className={selected ? "is-selected" : ""}
-                          disabled={disabled || switching}
+                          disabled={disabled || switching || !canSelect(draftedModel?.id ?? "", drafted?.providerId ?? null)}
                           onClick={() => void apply(
                             draftedModel?.id ?? drafted?.modelId ?? "",
                             option.reasoningEffort,

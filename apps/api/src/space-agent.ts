@@ -786,6 +786,8 @@ export function createSpaceAgentAdapter(options: {
   config: SpaceApiConfig;
   codexTurnStarter: TurnStarter;
   codexAgentControl?: SpaceAgentControl | null;
+  readCodexChatCatalog?: SpaceAgentControl['listModels'];
+  openCodeChatAdapter?: ChatProviderAdapter;
   openCodeControlResolver?: OpenCodeControlResolver | null;
   openCodeSessionControlResolver?: OpenCodeSessionControlResolver | null;
   cliChatProviderAdapters?: ChatProviderAdapter[];
@@ -854,7 +856,7 @@ export function createSpaceAgentAdapter(options: {
       })
     ];
     if (openCodeControlResolver) {
-      providers.push(opencodeChatProviderAdapter(openCodeControlResolver));
+      providers.push(options.openCodeChatAdapter ?? opencodeChatProviderAdapter(openCodeControlResolver));
     }
     if (options.cliChatProviderAdapters?.length) {
       providers.push(...options.cliChatProviderAdapters);
@@ -866,7 +868,7 @@ export function createSpaceAgentAdapter(options: {
     let pending: Promise<SpaceAgentModelCatalogResult> | null = null;
     return () => {
       pending ??= codexAgentControl
-        ? codexAgentControl.listModels()
+        ? (options.readCodexChatCatalog?.() ?? codexAgentControl.listModels())
             .then((catalog) => ({ catalog: catalog.filter((model) => model.id !== "gpt-5.2"), error: null }))
             .catch(() => ({ catalog: [], error: "Codex model catalog is unavailable." }))
         : Promise.resolve({ catalog: [], error: "Codex model catalog control is unavailable." });

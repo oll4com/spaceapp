@@ -45,6 +45,7 @@ import { NousContacts } from "./NousContacts.js";
 import { NousMarketing } from "./NousMarketing.js";
 import { useNousHistory } from "./nous-history.js";
 import { keepSame } from "./keep-same.js";
+import { NousTokenUsage } from "./NousTokenUsage.js";
 import { NousQuotas } from "./NousQuotas.js";
 import { NousLoad } from "./NousLoad.js";
 import { NousScore } from "./NousScore.js";
@@ -60,7 +61,7 @@ import "./nous.css";
 import "./NousTurnTrace.css";
 import { setClientView } from "../../client-context.js";
 
-type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox";
+type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox";
 const FAST_POLL_MS = 3_000;
 const NOUS_VOICE_OWNER = "nous-dock";
 const SLOW_POLL_MS = 20_000;
@@ -75,10 +76,10 @@ const REASON_LABELS: Record<NonNullable<NousState["running"]>["reason"], string>
   OPERATOR: "Answering you", INBOX: "Reading news from the rooms", DECISION: "Acting on your answer", HEARTBEAT: "Checking every room", STANDING: "Standing orders: finished panes and stalled plans",
   REVIEW: "Daily self-review", GOAL: "Working on your goals"
 };
-const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox" };
+const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox" };
 // The maximized rail groups the views (operator 3/11, after the Nous app's grouped tabs): what is his, the work, the system.
 const RAIL_SECTIONS: Array<[string, Tab[]]> = [["Me", ["conversation", "inbox", "shared"]],
-  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing"]], ["System", ["quotas", "load", "score", "taskRuns", "trace"]]];
+  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing"]], ["System", ["quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
 const isTab = (value: unknown): value is Tab => typeof value === "string" && Object.hasOwn(VIEW_TITLES, value);
 // A tab stored on the removed oll4.com funding page (operator 7/11, nous_msg:e9c06cd838de45f4bccda467) opens Startup programs, where its programs went.
 // Needs you, Done, Updates, Requests and Decisions went into the one Inbox (plan clipboard:aE7U1J_gU9OV): a tab stored on one of them opens it.
@@ -247,7 +248,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const dockTabs = state?.settings.dockTabs;
   const stateLoaded = state !== null;
   useEffect(() => {
-    if (tab !== "conversation" && tab !== "inbox" && (tab === "trace" ? stateLoaded && !isAdmin : dockTabs?.[tab] === false || (tab === "taskRuns" && stateLoaded && !isAdmin))) {
+    if (tab !== "conversation" && tab !== "inbox" && (tab === "trace" || tab === "tokens" ? stateLoaded && !isAdmin : dockTabs?.[tab] === false || (tab === "taskRuns" && stateLoaded && !isAdmin))) {
       setPlanView(null);
       setTab("conversation");
     }
@@ -375,7 +376,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     const first = (list?.children.length ?? 0) - readTrailRef.current - ats.length;
     // Before the server's mark arrives nothing is marked: a guess would move the shared mark for every client.
     if (!list || !band || !list.clientHeight || first < 0 || readRef.current === undefined) return;
-    // A row whose contents the browser still skips (nous.css content-visibility) shows a 5rem placeholder, not the row (dev 30/11).
+    // Only painted content can advance the read band.
     const box = (index: number) => { const row = list.children[first + index]!, { top, bottom } = row.getBoundingClientRect();
       return { top, bottom, skipped: row.children.length > 0 && ![...row.children].some((child) => child.checkVisibility?.({ contentVisibilityAuto: true }) ?? true) }; };
     const view = list.getBoundingClientRect();
@@ -407,7 +408,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
       if (visible && !shown) stickRef.current = true;
       shown = visible;
       if (stickRef.current) toLatest();
-      // Operator 30/11: rows above a jump's row take their real height once near the view (nous.css content-visibility), so it is held at the top.
+      // Keep the jump target aligned if content above it resizes, for example when an image loads.
       const held = !stickRef.current && jumpTopRef.current !== null ? listEl.querySelector("[data-jumped]") : null;
       const shift = held ? held.getBoundingClientRect().top - listEl.getBoundingClientRect().top : 0;
       if (Math.abs(shift) >= 1) { listEl.scrollTop += shift; jumpTopRef.current = listEl.scrollTop; }
@@ -679,6 +680,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     { id: "jobs", label: "Job applications", icon: Briefcase }, { id: "crypto", label: "Crypto", icon: TrendingUp },
     // Operator 5/11 10:42 BKK (plan clipboard:netzt-nNvtBL): every marketing post, platform and stats source, scored.
     { id: "marketing", label: "Marketing", icon: Megaphone },
+    ...(isAdmin ? [{ id: "tokens" as const, label: "Token costs", icon: TrendingUp }] : []),
     { id: "quotas", label: "Quotas", icon: Gauge }, { id: "load", label: "Load", icon: ChartSpline },
     // Operator 3/11 23:11 BKK (plan clipboard:1NF6u6gcCwtj): Nous's performance score, which open plans and requests pull down.
     { id: "score", label: "Score", icon: Star },
@@ -687,7 +689,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     // Plan clipboard:coWUp-NOwDb6 step 4: a turn's steps from the step log, ADMIN only as its route.
     ...(isAdmin ? [{ id: "trace" as const, label: "Turn trace", icon: ScrollText }] : [])
   ];
-  const shownTabs = tabs.filter(({ id }) => id === "conversation" || id === "inbox" || id === "trace" || state?.settings.dockTabs?.[id] !== false).map((option) => ({ ...option, label: t(option.label) }));
+  const shownTabs = tabs.filter(({ id }) => id === "conversation" || id === "inbox" || id === "trace" || id === "tokens" || state?.settings.dockTabs?.[id] !== false).map((option) => ({ ...option, label: t(option.label) }));
   const goTo = (next: Tab) => { setPlanView(null); setTab(next); };
   const openLinkedProgram = (page: NousProgramPage, id: string) => { setProgramFocus({ id, at: Date.now() }); if (isTab(page)) goTo(page); };
   const openLoad = shownTabs.some((option) => option.id === "load") ? () => goTo("load") : undefined;
@@ -793,6 +795,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     <NousMarketing active={isActive && canRun} />
   ) : tab === "goals" ? (
     <NousGoals active={isActive && canRun} overview={overview} onChanged={() => void refresh().catch(() => undefined)} onOpenPlan={openPlan} />
+  ) : tab === "tokens" && isAdmin ? (
+    <NousTokenUsage active={isActive} nousOnly />
   ) : tab === "quotas" ? (
     <NousQuotas active={isActive} isAdmin={isAdmin} />
   ) : tab === "load" ? (

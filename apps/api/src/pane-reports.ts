@@ -7,6 +7,8 @@ import { briefLinesNote, entryRefusal, statedBrief, statedPayload } from "./noti
 import { withCheckedBlock } from "./nous/pane-notices.js";
 import { typedCodeItem } from "./nous/code-ask-card.js";
 import { waitsOnOperatorClaim } from "./nous/pane-watch.js";
+import type { DashboardActivityDetail } from "./agents-dashboard.js";
+import { failedGatewayModel, gatewayBlockSummary } from "./nous/gateway-no-accounts.js";
 
 /**
  * Pane reports to Nous (operator request 2026-10-17, plan clipboard:ot6-jLKOWDNC): every CLI pane's progress, so Nous has the
@@ -142,6 +144,7 @@ const SCREEN_TAIL_LINES = 60;
 
 export interface PaneReportsDeps {
   repository: PaneReportsRepository;
+  paneActivity?(pane: Pane): Promise<DashboardActivityDetail | undefined>;
   store: Pick<SpaceStore, "getRoom" | "getPane" | "getArtifact">;
   /** A Claude Code or Codex pane's last answer from its transcript (nous/last-answer.ts), null for other CLIs; live: a running turn's newest text. */
   lastAnswer(pane: Pane, options?: { live?: boolean }): Promise<string | null>;
@@ -244,6 +247,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
   /** Per pane: when its agent reported in the last hour. */
   /** Per pane: the last heartbeat attempt, so a silent pane's transcript is read once per interval. */
   const beats = new Map<string, number>();
+  const pendingFailures = new Set<string>();
 
   async function paneOf(event: RoomAgentEvent): Promise<{ room: Room; pane: Pane } | null> {
     const [room, pane] = await Promise.all([deps.store.getRoom(event.roomId), deps.store.getPane(event.paneId!)]);
@@ -315,8 +319,17 @@ export function createPaneReports(deps: PaneReportsDeps) {
       const found = event.paneId ? await paneOf(event).catch((error: unknown) => { if (error instanceof SpaceNotFoundError) return null; throw error; }) : null;
       return found ? questionBody(cleanText(tailOf(await deps.screen(found.pane), Infinity), Infinity)) : null;
     },
-    /** The report a new monitor event means: a finished turn's answer or a waiting pane's question. */
-    fromEvent: (event: RoomAgentEvent): Promise<PaneReport | null> => event.kind === "WAITING" ? reports.question(event) : reports.turnEnd(event),
+    async fromEvent(event: RoomAgentEvent): Promise<PaneReport | null> {
+      if (event.kind === "WAITING") return reports.question(event);
+      if (event.kind !== "ERROR") return reports.turnEnd(event);
+      if (event.status !== "OPEN" || !event.paneId || !deps.paneActivity) return null;
+      const found = await paneOf(event);
+      if (found?.pane.terminalRuntimeId !== "cli:opencode") return null;
+      const { room, pane } = found;
+      const detail = await deps.paneActivity(pane);
+      if (detail?.reason !== "Run failed" || !detail.since || !failedGatewayModel(detail, pane.modelId)) return null;
+      return reports.runFailed(room, pane, { ...detail, since: detail.since }, null);
+    },
     /**
      * A working pane silent for 10 minutes: its newest text (a Claude Code turn's latest message, else the screen tail) as a
      * light AUTO HEARTBEAT, so a long turn is never a black box. Unchanged text is no news: the pane stays silent.
@@ -454,9 +467,22 @@ export function createPaneReports(deps: PaneReportsDeps) {
      * 2026-10-30 REVIEW (Crypto: four OpenCode panes in "Run failed" 2.6 h with only ERROR lines): a run that failed 30 minutes ago and
      * is still the pane's state is one AUTO BLOCKED report with the run's error, so Nous switches its model or restarts it.
      */
-    async runFailed(room: Room, pane: Pane, failure: { since: string; error?: string | undefined }, previous: PaneReport | null): Promise<PaneReport | null> {
+    async runFailed(room: Room, pane: Pane, failure: { since: string; error?: string | undefined; modelId?: string | null | undefined }, previous: PaneReport | null): Promise<PaneReport | null> {
       const minutes = Math.floor((now() - Date.parse(failure.since)) / 60_000);
-      if (!(minutes >= PANE_RUN_FAILED_MINUTES) || (previous?.status === "BLOCKED" && previous.at >= failure.since)) return null;
+      if (previous?.status === "BLOCKED" && previous.at >= failure.since) return null;
+      const model = pane.terminalRuntimeId === "cli:opencode" && failedGatewayModel(failure, pane.modelId);
+      if (model) {
+        // The monitor and the heartbeat can observe the same failure concurrently.
+        const key = `${pane.id}:${failure.since}`;
+        if (pendingFailures.has(key)) return null;
+        pendingFailures.add(key);
+        try {
+          const [latest] = await deps.repository.list(ownerOf(room), pane.id, 1);
+          if (latest && latest.at >= failure.since) return null;
+          return await reports.note(room, pane, "BLOCKED", gatewayBlockSummary(model));
+        } finally { pendingFailures.delete(key); }
+      }
+      if (!(minutes >= PANE_RUN_FAILED_MINUTES)) return null;
       return reports.note(room, pane, "BLOCKED", `Run failed ${minutes} min ago${failure.error ? `: ${failure.error}` : ""}; switch its model or restart it.`);
     },
     /** Space's own word on a pane, e.g. its automatic move to Space Gateway at a usage limit (claude-limit-move.ts). */

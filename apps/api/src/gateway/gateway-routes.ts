@@ -1,3 +1,4 @@
+import type { DailyPickerCatalog } from "../daily-picker-catalog.js";
 import type {} from "../request-context.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
@@ -56,6 +57,7 @@ function toFilter(query: z.output<typeof logFilterQuerySchema>): GatewayRequestL
 /** Space Gateway administration. Administrators only; every change is audited. */
 export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
   service: GatewayAdminService;
+  picker?: DailyPickerCatalog;
   recordAudit: AuditRecorder;
   routeOptions: Pick<RouteShorthandOptions, "config">;
   /** A kept Vault key, read by the server (the Vault agent's key-take: agent access on, audited); the caller never sees it. */
@@ -68,6 +70,28 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
     void sendApiError(reply, 403, "ADMIN_REQUIRED", "Administrator permissions are required.");
     return false;
   };
+
+  app.get("/api/admin/gateway/codex-pane-catalog", routeOptions, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return reply;
+    reply.header("cache-control","no-store");
+    return options.picker?.managed() ?? { status: "unavailable", models: [] };
+  });
+
+  app.post("/api/admin/gateway/picker-refresh", writeOptions, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return reply;
+    if (!options.picker) return reply.code(503).send({ error: "Picker cache unavailable." });
+    if (!options.picker.scheduled) return reply.code(409).send({ error: "The daily picker runs only on its owning instance." });
+    const summary = await options.picker.refresh();
+    await recordAudit(request, { action: "admin.gateway.picker.refresh", targetType: "gateway_settings", targetId: "space-gateway", metadata: { ...summary } });
+    return summary;
+  });
+
+  app.get("/api/admin/gateway/pane-provider-availability", routeOptions, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return reply;
+    reply.header("cache-control", "no-store");
+    const rows = await service.paneProviderAvailability();
+    return options.picker?.availability(rows) ?? rows;
+  });
 
   app.get("/api/admin/gateway/status", routeOptions, async (request, reply) => {
     if (!requireAdmin(request, reply)) return reply;
@@ -463,6 +487,7 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
     const patch = gatewaySettingsUpdateRequestSchema.parse(request.body);
     try {
       const settings = await service.updateSettings(patch);
+      options.picker?.update(settings.disabledModels);
       await recordAudit(request, { action: "admin.gateway.settings.update", targetType: "gateway_settings", targetId: "space-gateway", metadata: { ...patch } });
       return settings;
     } catch (error) {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PromptVariable } from "@space/contracts";
-import { Download, Hash, Pencil, Plus, Search, Trash2, Upload, X } from "../ui-theme/app-icons.js";
+import { Download, Hash, Plus, Search, Upload, X } from "../ui-theme/app-icons.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
 import {
   cleanPromptVariableName,
@@ -10,6 +10,7 @@ import {
   usePromptVariables,
   type PromptVariablesImport
 } from "./prompt-variables-store.js";
+import { PromptVariableRow } from "./PromptVariableRow.js";
 import "./prompt-variables-menu.css";
 
 export interface PromptVariablesMenuProps {
@@ -316,6 +317,13 @@ export function PromptVariablesMenu({
     setIsCreating(true);
   }
 
+  function handleInsert(variable: PromptVariable) {
+    onInsertVariable?.(variable);
+    setOpen(false);
+    setPosition(null);
+    resetForm();
+  }
+
   function handleStartEdit(variable: PromptVariable) {
     setEditingId(variable.id);
     setIsCreating(false);
@@ -446,6 +454,8 @@ export function PromptVariablesMenu({
         ? createPortal(
             <div
               ref={panelRef}
+              // React capture follows the portal back to the CLI; edits here belong to the browser.
+              data-local-cli-composer=""
               id={id}
               className="terminal-plans-popover terminal-variables-popover"
               role="dialog"
@@ -659,93 +669,13 @@ export function PromptVariablesMenu({
               >
                 {filtered.length > 0 ? (
                   filtered.map((variable) => (
-                    <div
+                    <PromptVariableRow
                       key={variable.id}
-                      role="listitem"
-                      className="terminal-variable-card"
-                      onClick={() => {
-                        if (onInsertVariable) {
-                          onInsertVariable(variable);
-                          setOpen(false);
-                          setPosition(null);
-                          resetForm();
-                        }
-                      }}
-                      title={
-                        onInsertVariable
-                          ? `Click to insert #${variable.name} into prompt`
-                          : undefined
-                      }
-                    >
-                      <div className="terminal-variable-card-header">
-                        <div className="terminal-variable-card-identity">
-                          <span className="terminal-variable-tag">#{variable.name}</span>
-                          {variable.category ? (
-                            <span className="terminal-variable-category">
-                              {variable.category}
-                            </span>
-                          ) : null}
-                          {variable.label ? (
-                            <span className="terminal-variable-label" title={variable.label}>
-                              {variable.label}
-                            </span>
-                          ) : null}
-                        </div>
-
-                        <div className="terminal-variable-card-actions">
-                          {onInsertVariable ? (
-                            <button
-                              type="button"
-                              className="terminal-variable-insert-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onInsertVariable(variable);
-                                setOpen(false);
-                                setPosition(null);
-                                resetForm();
-                              }}
-                              title={`Insert #${variable.name}`}
-                            >
-                              Insert
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="terminal-variable-icon-btn"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleStartEdit(variable);
-                            }}
-                            aria-label={`Edit #${variable.name}`}
-                            title="Edit variable"
-                          >
-                            <Pencil aria-hidden="true" style={{ width: 12, height: 12 }} />
-                          </button>
-                          <button
-                            type="button"
-                            className="terminal-variable-icon-btn is-delete"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDelete(variable);
-                            }}
-                            aria-label={`Delete #${variable.name}`}
-                            title="Delete variable"
-                          >
-                            <Trash2 aria-hidden="true" style={{ width: 12, height: 12 }} />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="terminal-variable-snippet">
-                        <code data-sensitive-masked="manual">{variable.value}</code>
-                      </div>
-
-                      {variable.description ? (
-                        <div className="terminal-variable-footer" title={variable.description}>
-                          <span>{variable.description}</span>
-                        </div>
-                      ) : null}
-                    </div>
+                      variable={variable}
+                      onInsert={onInsertVariable ? handleInsert : undefined}
+                      onEdit={handleStartEdit}
+                      onDelete={handleDelete}
+                    />
                   ))
                 ) : (
                   <div className="terminal-variables-empty-state">

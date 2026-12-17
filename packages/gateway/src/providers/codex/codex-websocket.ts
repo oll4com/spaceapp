@@ -264,9 +264,10 @@ class CodexWebSocketSession {
     const requestId = trace?.requestId ?? this.request.id;
     if (trace) this.helpers.logModelRequest(this.request, trace);
     delete body.type;
+    const settings = await options.settings();
     let policy: PolicyResult;
     try {
-      policy = applyRequestPolicy(await this.shared.withSpeedDefault(normalizeResponsesRequest(body, { openAiStyle: this.route === "v1" })), this.key);
+      policy = applyRequestPolicy(await this.shared.withSpeedDefault(normalizeResponsesRequest(body, { openAiStyle: this.route === "v1" })), this.key, settings);
       checkKeyLimits(this.key, policy.model, new Date(startedAt).toISOString());
     } catch (error) {
       if (error instanceof PolicyRejection) {
@@ -277,7 +278,6 @@ class CodexWebSocketSession {
       if (error instanceof ChatRequestError) { this.sendError(400, error.message, "invalid_request_error", "invalid_request"); return; }
       throw error;
     }
-    const settings = await options.settings();
     const session = this.route === "codex" ? header(this.request, "session_id") ?? header(this.request, "x-codex-session-id") ?? header(this.request, "x-codex-conversation-id") : null;
     const promptCacheKey = typeof policy.body.prompt_cache_key === "string" ? policy.body.prompt_cache_key : null;
     // The raw-block registry needs the conversation, not the turn: the session or the prompt cache key.

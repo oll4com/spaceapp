@@ -296,6 +296,13 @@ function subscriptionWindows(account: ClaudeUsageAccount | CodexUsageAccount): C
   ];
 }
 
+export function managedGatewayAvailability(models: number | null): CliAccountAvailability {
+  const detail = "Enabled ChatGPT accounts and eligible Azure deployments";
+  if (models === null) return {tone:"pending",percent:null,color:CLI_ACCOUNT_PENDING_COLOR,label:"Unknown",description:"Live catalog unavailable",detail,windows:[]};
+  if (!models) return {...blocked("No eligible models", "No model can be served now"),detail};
+  return {tone:"ready",percent:null,color:cliAccountAvailabilityColor(100),label:`${models} ${models === 1 ? "model" : "models"} available`,description:detail,detail,windows:[]};
+}
+
 // The gateway is as available as the best ChatGPT account in its pool.
 function codexGatewayAvailability(codex: CodexUsageAccountList | null, clock: number): CliAccountAvailability {
   if (!codex) {
@@ -327,15 +334,18 @@ export function cliAccountPool(runtimeId: CliAccountMenuRuntimeId, quota: Shared
 }
 
 // The Azure OpenAI resources Space Gateway pools (Codex provider menu): shown, not pickable, as the `azure` profile cannot pin a request to one resource.
-// They share one sponsorship credit, so a member carries a state and no balance of its own.
 export function cliAccountAzurePool(runtimeId: CliAccountMenuRuntimeId, quota: SharedQuotaCache | null): CliAccountPoolMember[] | null {
   const members = runtimeId === "cli:codex" ? quota?.api?.data.find((row) => row.providerId === "azure_openai")?.pooledAccounts : undefined;
   if (!members?.length) return null;
-  const note = "Space Gateway spreads Azure OpenAI requests across these resources; one cannot be chosen separately";
-  return members.map(({ label, status }) => ({ id: `azure:${label}`, name: label, plan: "Azure",
-    availability: status === "CONNECTED" ? { tone: "ready" as const, percent: null, color: cliAccountAvailabilityColor(100), label: "In pool", description: note, detail: "Pooled by Space Gateway", windows: [] }
-      : status === "EXHAUSTED" ? { ...blocked("No credit", `Not available now · ${note}`), detail: "Pooled by Space Gateway" }
-      : { tone: "pending" as const, percent: null, color: CLI_ACCOUNT_PENDING_COLOR, label: "Unknown", description: `Key needs attention in Space Gateway · ${note}`, detail: "Pooled by Space Gateway", windows: [] } }));
+  return members.map(({ label, status, credit }) => {
+    const state = status === "CONNECTED" ? "In pool" : status === "EXHAUSTED" ? "Quota exhausted" : "Key needs attention";
+    const tone = status === "CONNECTED" ? "ready" : status === "EXHAUSTED" ? "blocked" : "pending";
+    const percent = credit ? Math.min(100, Math.max(0, 100 * credit.left / credit.granted)) : null;
+    const detail = credit ? `${state} · ${percentText(percent!)} of ${usdText(credit.granted)} · ${credit.stale ? "Last known" : "As of"} ${credit.readAt.slice(0, 10)}` : `${state} · Balance not reported`;
+    return { id: `azure:${label}`, name: label, plan: "Azure", availability: { tone, percent,
+      color: tone === "blocked" ? CLI_ACCOUNT_BLOCKED_COLOR : tone === "pending" ? CLI_ACCOUNT_PENDING_COLOR : cliAccountAvailabilityColor(percent ?? 100),
+      label: credit ? `${usdText(credit.left)} left` : state, detail, description: `${detail}. Space Gateway chooses the Azure resource for each request.`, windows: [] } };
+  });
 }
 
 // A pane on a known model group is judged by that group's quota; otherwise by the best group.
@@ -469,6 +479,14 @@ export function cliAccountAvailability(input: {
     // The credit Resources shows (operator 12/12): Space Gateway's Azure OpenAI row, paid per token from the shared sponsorship credit.
     const azure = quota?.api?.data.find((candidate) => candidate.providerId === "azure_openai");
     if (!azure) return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Azure credits", description: "Azure OpenAI deployments", windows: [] };
+    if (azure.pooledAccounts?.length) {
+      const one = azure.pooledAccounts.length === 1 ? azure.pooledAccounts[0]?.credit : undefined;
+      const percent = one ? Math.min(100, Math.max(0, 100 * one.left / one.granted)) : null;
+      const detail = azure.status === "EXHAUSTED" ? "Gateway stop reached" : "See billing credit by account below";
+      return { tone: azure.status === "CONNECTED" ? "ready" : azure.status === "EXHAUSTED" ? "blocked" : "pending", percent,
+        color: azure.status === "CONNECTED" ? cliAccountAvailabilityColor(percent ?? 100) : CLI_ACCOUNT_PENDING_COLOR,
+        label: one ? `${usdText(one.left)} left` : "Account credits", detail, description: detail, windows: [] };
+    }
     const credit = apiProviderAvailability(azure);
     const left = [azure.remainingPercent == null ? null : `${percentText(azure.remainingPercent)} left`, azure.limit ? `of ${azure.limit}` : null].filter(Boolean).join(" ");
     // EXHAUSTED with credit left is Space Gateway's own Azure stop (12/12: $193.68 of its $200, so it sends nothing): keep the balance, name the stop.

@@ -249,6 +249,23 @@ function BedrockReserveSection({ settings, client, onSaved }: { settings: Gatewa
   );
 }
 
+function DisabledModelsSection({ settings, client, onSaved }: { settings: GatewaySettings; client: SpaceGatewayClient; onSaved: (settings: GatewaySettings) => void }) {
+  const [text, setText] = useState(settings.disabledModels.join(", "));
+  const { saving, message, save } = useSettingsSaver(client, onSaved);
+  const disabledModels = [...new Set(text.toLowerCase().split(/[\s,]+/).filter(Boolean))];
+  return (
+    <form className="gw-card" aria-label="Disabled models" onSubmit={event => { event.preventDefault(); void save({ disabledModels }); }}>
+      <header><h3>Disabled models</h3></header>
+      <label className="space-gateway-field">Model IDs
+        <input value={text} onChange={event => setText(event.target.value)} />
+        <span>Separate IDs with commas. A model stays blocked across Gateway providers, including dated releases, until you remove it. Daily checks cannot restore it.</span>
+      </label>
+      <SaveMessage message={message} />
+      <button type="submit" className="space-gateway-button primary" disabled={saving}>Save disabled models</button>
+    </form>
+  );
+}
+
 /** Each switch saves at once; an off provider stays listed, disabled, in the Live pane and keeps its keys. */
 function LiveProvidersSection({ settings, client, onSaved }: { settings: GatewaySettings; client: SpaceGatewayClient; onSaved: (settings: GatewaySettings) => void }) {
   const { saving, message, save } = useSettingsSaver(client, onSaved);
@@ -287,6 +304,7 @@ export function GatewaySettingsTab({ settings, status, client, onSaved }: {
       <PoliciesSection settings={settings} client={client} onSaved={onSaved} />
       <LanSection settings={settings} status={status} client={client} onSaved={onSaved} />
       <AnthropicBillingSection settings={settings} client={client} onSaved={onSaved} />
+      <DisabledModelsSection key={JSON.stringify(settings.disabledModels)} settings={settings} client={client} onSaved={onSaved} />
       <LiveProvidersSection settings={settings} client={client} onSaved={onSaved} />
       <section className="gw-card" aria-label="Sign-in">
         <header><h3>Sign-in</h3></header>
@@ -360,6 +378,7 @@ function ProviderOrderEditor({ value, onChange }: { value: GatewayProviderOrder;
     <div className="gw-priority" role="group" aria-label="Provider order">
       <span className="gw-priority-title">Provider order (the Space provider)</span>
       <span className="space-gateway-note">Nous (Space selected in Settings → Nous) and every client of /pools/space use this order. An auto model runs on the first provider that is on and has room (for a client, among those speaking its protocol); when it is out of quota or unavailable, the next one takes over with its matching model. A named model stays on its provider. Accounts inside each provider still follow the account routing above.</span>
+      <p className="space-gateway-note"><strong>Codex pilot (new clients only)</strong> · Responses base URL: <code>/pools/space/codex/v1</code>. Keeps the requested model, follows the enabled Codex and Azure routes, and prefers the Azure account with the largest verified share left. Existing panes keep their provider.</p>
       <ol className="gw-priority-list">
         {value.map((entry, index) => {
           const label = providerRouteLabels[entry.route];

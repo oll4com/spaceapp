@@ -301,7 +301,7 @@ export async function scanImages(alias, ids, paths = trivyPaths()) {
         if (!published) await exportImage(alias, id, file);
         const source = published ? ["--image-src", "remote", "--platform", "linux/amd64", `${ref.split(":").slice(0, -1).join(":")}@${id}`] : ["--input", file];
         const report = JSON.parse(await run(paths.binary, ["image", ...source, "--scanners", "vuln", "--ignore-unfixed", "--format", "json", "--quiet",
-          "--cache-dir", paths.cache, "--cache-backend", "memory", "--skip-java-db-update", "--timeout", "15m"], { timeoutMs: 20 * 60_000, env: { ...process.env, TMPDIR: dir } }));
+          "--cache-dir", paths.cache, "--cache-backend", "memory", "--timeout", "15m"], { timeoutMs: 20 * 60_000, env: { ...process.env, TMPDIR: dir } }));
         images.push({ id, vulns: parseTrivyReport(report) });
       } catch (error) {
         failed.push({ id, reason: error instanceof SyntaxError ? "trivy answered no report" : error.message });

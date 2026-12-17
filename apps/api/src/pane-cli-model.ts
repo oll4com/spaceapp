@@ -1,3 +1,5 @@
+import type { DailyPickerCatalog } from "./daily-picker-catalog.js";
+import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { CodexAppServerSocketControlService, CodexAppServerSocketModelOption } from "@space/codex-app-server";
@@ -37,10 +39,16 @@ export function createPaneCliModel(options: {
   findCodexModelControlThreads?: typeof findCodexWriterThreads;
   /** Where the last good native catalogs survive a restart (createNativeCliModelCatalog `keptPath`). */
   nativeModelCatalogPath?: string;
+  picker?: DailyPickerCatalog;
 }) {
   const { store, cliTerminalManager, cliRuntimeRegistryCache, codexSessionSocketProbe, codexSocketControlFactory, findCodexThreadRuntimeSettings } = options;
-  const loadAzureCatalog = createCodexAzureCatalog();
-  const loadNativeCliModels = createNativeCliModelCatalog({ keptPath: options.nativeModelCatalogPath });
+  const loadAzureCatalog = createCodexAzureCatalog(undefined, options.picker?.disabled);
+  const local = createStaleWhileRevalidateCache<CodexAppServerSocketModelOption[]>({ freshMs: options.picker?.scheduled === false ? 86_400_000 : Infinity, errorTtlMs: 15_000 });
+  const refreshCodexCatalog = async (session: PaneCliSession) => {
+    const path = codexPrivateAppServerSocketPath(session);
+    if (await codexSessionSocketProbe(path)) return local.refresh(session.sessionId, () => codexSocketControlFactory(path).listModels());
+  };
+  const loadNativeCliModels = options.picker?.native ?? createNativeCliModelCatalog({ keptPath: options.nativeModelCatalogPath });
   /** `mark` names each step's finish for the status route's slow-step log (cliRouteSteps). */
   const readScreenNativeModelSettings = async (session: PaneCliSession, mark?: (step: string) => void, signal?: AbortSignal): Promise<PaneCliModelSettings> => {
     // Stale snapshot: an expired 10 s cache made every status read wait ~3.5 s for runtime discovery (stable 12/11, 37 reads/hour).
@@ -129,7 +137,7 @@ export function createPaneCliModel(options: {
     }
     return { before, current, updated };
   };
-  const readPaneCliModelSettings = async (pane: Pane, session: PaneCliSession, traceId: string) => {
+  const readPaneCliModelSettings = async (pane: Pane, session: PaneCliSession, traceId: string, verify = false) => {
     if (!isCodexDirectParityRuntime(session.runtimeId)) {
       throw new SpaceConflictError("Model switching is available only for Codex CLI panes.");
     }
@@ -145,7 +153,7 @@ export function createPaneCliModel(options: {
     const directControl = codexSocketControlFactory(socketPath);
     let models: CodexAppServerSocketModelOption[];
     try {
-      models = await directControl.listModels();
+      models = await (verify ? local.refresh : local.get)(refreshedSession.sessionId, () => directControl.listModels());
     } catch {
       throw new SpaceFeatureDisabledError(
         "CODEX_SESSION_CONTROL_UNAVAILABLE",
@@ -154,6 +162,8 @@ export function createPaneCliModel(options: {
     }
     if (refreshedSession.accountProfileId === codexAzureProfileId && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
       models = await loadAzureCatalog(models);
+    } else if (options.picker && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
+      models = models.filter(model => options.picker!.visible(model.id));
     }
     if (!models.length) {
       throw new SpaceFeatureDisabledError("CODEX_MODEL_CATALOG_UNAVAILABLE", "Codex did not advertise any selectable models.");
@@ -239,5 +249,5 @@ export function createPaneCliModel(options: {
       session: refreshedSession
     };
   };
-  return { loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings };
+  return { refreshCodexCatalog, loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings };
 }

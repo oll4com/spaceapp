@@ -84,8 +84,14 @@ export interface GatewayApiKeyInsert {
 type GatewayRequestLogOptional = "planType" | "requestedServiceTier" | "upstreamTransport" | "errorMessage" | "stickyKeySource" | "cacheCreationTokens"
   | "clientName" | "project" | "compressionTokensBefore" | "compressionTokensAfter" | "source" | "cacheBust" | "compressionDetail" | "upstreamRequestId";
 export type GatewayRequestLogInsert = Omit<GatewayRequestLog, "id" | GatewayRequestLogOptional> & Partial<Pick<GatewayRequestLog, GatewayRequestLogOptional>>
-  /** The Nous turn from `x-space-turn-id` (a correlation id, never auth); stored in turn_id, read back with `turnRequestLogs`. */
-  & { turnId?: string | null };
+  & {
+    /** The Nous turn from `x-space-turn-id` (a correlation id, never auth); stored in turn_id, read back with `turnRequestLogs`. */
+    turnId?: string | null;
+    azureResponseModel?: string | null;
+    codexThreadHash?: string | null;
+    azureResourceName?: string | null;
+    azureToolCallHashes?: string[] | null;
+  };
 
 export interface GatewayClaudeLogKey {
   upstreamRequestId: string | null;
@@ -501,7 +507,7 @@ export const defaultGatewaySettings: Omit<GatewaySettings, "updatedAt"> = {
   lanHost: null,
   lanPort: null,
   lanAllowedSources: [],
-  disabledLiveProviders: [],
+  disabledModels: [], disabledLiveProviders: [],
   nousCloudNewKeyLimits: [{ limitType: "COST_USD", limitWindow: "DAILY", maxValue: 5_000_000, modelFilter: null }],
   nousCloudPolicy: {},
   bedrockDailyCapUsd: 150,
@@ -543,6 +549,7 @@ const settingsColumns: Record<keyof Omit<GatewaySettings, "updatedAt">, string> 
   lanHost: "lan_host",
   lanPort: "lan_port",
   lanAllowedSources: "lan_allowed_sources",
+  disabledModels: "disabled_models",
   disabledLiveProviders: "disabled_live_providers",
   nousCloudNewKeyLimits: "nous_cloud_new_key_limits",
   nousCloudPolicy: "nous_cloud_policy",
@@ -618,6 +625,7 @@ function settingsRecord(row: Record<string, unknown>): GatewaySettings {
     lanPort: num(row.lan_port),
     lanAllowedSources: (row.lan_allowed_sources as string[] | null | undefined) ?? [],
     // A database without migration 0429 yet reads as every provider on.
+    disabledModels: (row.disabled_models as string[] | undefined) ?? [],
     disabledLiveProviders: (row.disabled_live_providers as string[] | null | undefined) ?? [],
     // A database without migration 0430 yet reads as the default US$5 a day.
     nousCloudNewKeyLimits: newKeyLimitsOf(row.nous_cloud_new_key_limits),
@@ -1185,7 +1193,8 @@ export class PostgresGatewayRepository implements GatewayRepository {
       "requested_service_tier", "service_tier", "transport", "upstream_transport", "status", "error_code", "error_message", "latency_ms",
       "first_token_ms", "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens", "cost_usd", "compression_tokens_saved",
       "sticky_key_source", "sticky_kind", "sticky_key_hash", "cache_creation_tokens", "client_name", "project", "compression_tokens_before",
-      "compression_tokens_after", "source", "cache_bust", "compression_detail", "upstream_request_id", "turn_id"];
+      "compression_tokens_after", "source", "cache_bust", "compression_detail", "upstream_request_id", "turn_id", "azure_response_model", "codex_thread_hash",
+      "azure_resource_name", "azure_tool_call_hashes"];
     const values: unknown[] = [];
     const tuples = rows.map((row) => {
       const tuple = [row.requestId, row.requestedAt, row.provider, row.accountId, row.apiKeyId, row.model, row.planType ?? null,
@@ -1194,7 +1203,8 @@ export class PostgresGatewayRepository implements GatewayRepository {
         row.outputTokens, row.reasoningTokens, row.costUsd, row.compressionTokensSaved, row.stickyKeySource ?? null, row.stickyKind,
         row.stickyKeyHash, row.cacheCreationTokens ?? null, row.clientName?.slice(0, 80) ?? null, row.project?.slice(0, 200) ?? null,
         row.compressionTokensBefore ?? null, row.compressionTokensAfter ?? null, row.source ?? null, row.cacheBust ?? null,
-        row.compressionDetail ? JSON.stringify(row.compressionDetail) : null, row.upstreamRequestId ?? null, row.turnId ?? null];
+        row.compressionDetail ? JSON.stringify(row.compressionDetail) : null, row.upstreamRequestId ?? null, row.turnId ?? null,
+        row.azureResponseModel ?? null, row.codexThreadHash ?? null, row.azureResourceName ?? null, row.azureToolCallHashes ?? null];
       const placeholders = tuple.map((value) => { values.push(value); return `$${values.length}`; });
       return `(${placeholders.join(",")})`;
     });
@@ -1630,7 +1640,7 @@ export class InMemoryGatewayRepository implements GatewayRepository {
   async saveModelCheck(check: GatewayModelCheck) { this.modelChecks.set(`${check.provider}\u0000${check.model}`, { ...check }); }
 
   async getSettings() {
-    return { ...this.settings, planPriority: [...this.settings.planPriority], lanAllowedSources: [...this.settings.lanAllowedSources],
+    return { ...this.settings, disabledModels: [...this.settings.disabledModels], planPriority: [...this.settings.planPriority], lanAllowedSources: [...this.settings.lanAllowedSources],
       compressionProviders: copyProviders(this.settings.compressionProviders), providerOrder: this.settings.providerOrder.map((entry) => ({ ...entry })),
       nousCloudNewKeyLimits: this.settings.nousCloudNewKeyLimits.map((limit) => ({ ...limit })), nousCloudPolicy: structuredClone(this.settings.nousCloudPolicy) };
   }

@@ -481,6 +481,21 @@ describe("pane reports", () => {
     expect(tailSummary("## Plan\n- step one\n- step two\n- step three")).toBe("step two step three");
   });
 
+  it("gives the monitor a single immediate BLOCKED report for OpenCode no_accounts, including the failed provider and model", async () => {
+    const repository = new InMemoryPaneReportsRepository();
+    const dana = pane("pane:dana0001", "Dana", { terminalRuntimeId: "cli:opencode", modelId: "space-gateway-bedrock/claude-sonnet-4-6" });
+    const detail = openCodeDashboardActivity([{ info: { role: "assistant", time: { created: now - 2000, completed: now - 500 },
+      providerID: "space-gateway-bedrock", modelID: "claude-sonnet-4-6", error: { name: "APIError", data: { message: "No accounts are available in Space Gateway." } } } }])!;
+    const reports = createPaneReports({ repository, now: () => now, paneActivity: async () => detail, lastAnswer: async () => null, screen: async () => null,
+      store: { getRoom: async () => bruno, getPane: async () => dana } as never });
+    const event = finished(dana.id, { kind: "ERROR", title: "Dana stopped with an error" });
+    const blocked = await reports.fromEvent(event);
+    expect(blocked).toMatchObject({ status: "BLOCKED", source: "AUTO", summary: expect.stringContaining("no_accounts for space-gateway-bedrock/claude-sonnet-4-6") });
+    expect(await reports.fromEvent(event)).toBeNull();
+    expect(await reports.runFailed(bruno, dana, { ...detail, since: detail.since! }, blocked)).toBeNull();
+    expect(await repository.list(owner, dana.id)).toHaveLength(1);
+  });
+
   it("reports an OpenCode run that failed 30 minutes ago as BLOCKED with its error, once (2026-10-30 REVIEW: Crypto panes 2.6 h in Run failed)", async () => {
     const repository = new InMemoryPaneReportsRepository();
     let clockMs = now;

@@ -1,3 +1,4 @@
+import { useManagedCodexCatalog } from "./use-managed-codex-catalog.js";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { CliAccountProfile } from "@space/contracts";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
@@ -7,6 +8,7 @@ import {
   antigravityModelGroup,
   antigravityQuotaGroups,
   cliAccountAvailability,
+  managedGatewayAvailability,
   cliAccountPlan,
   cliAccountAzurePool,
   cliAccountPool,
@@ -73,6 +75,7 @@ function AccountPickerMenu({
   auto,
 }: CliAccountPickerProps) {
   const [open, setOpen] = useState(false);
+  const managed = useManagedCodexCatalog(open && runtimeId === "cli:codex" && pickerKind === "provider");
   const [menuMaxHeight, setMenuMaxHeight] = useState<number | null>(null);
   const [menuMaxWidth, setMenuMaxWidth] = useState<number | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
@@ -104,9 +107,9 @@ function AccountPickerMenu({
       plan: cliAccountPlan(runtimeId, profile.profileId, quota, balance),
       // Space Gateway keeps this Google account out (operator 30/11: paused accounts showed full quota with no sign).
       gatewayStatus: runtimeId === "cli:gemini" ? quota?.agy?.outOfRotation?.find((candidate) => candidate.id === profile.profileId)?.gatewayStatus ?? null : null,
-      availability: cliAccountAvailability({ runtimeId, profileId: profile.profileId, quota, identity, clock, modelGroup, modelId: paneGroup === modelGroup ? modelId : null, balance }),
+      availability: managed && managed.status !== "legacy" && profile.profileId === "space-gateway" ? managedGatewayAvailability(managed.status === "managed" ? managed.models.length : null) : cliAccountAvailability({ runtimeId, profileId: profile.profileId, quota, identity, clock, modelGroup, modelId: paneGroup === modelGroup ? modelId : null, balance }),
     };
-  }), [balance, clock, identities, modelGroup, modelId, paneGroup, profiles, quota, runtimeId]);
+  }), [managed, balance, clock, identities, modelGroup, modelId, paneGroup, profiles, quota, runtimeId]);
   // Codex: the ChatGPT accounts Space Gateway picks from, listed for their quota; they cannot be chosen one by one.
   const pool = useMemo(() => cliAccountPool(runtimeId, quota, clock), [clock, quota, runtimeId]);
   const azurePool = useMemo(() => (pickerKind === "provider" ? cliAccountAzurePool(runtimeId, quota) : null), [pickerKind, quota, runtimeId]);
@@ -280,10 +283,10 @@ function AccountPickerMenu({
                 data-known={forecast.percent !== null}
                 data-checking={forecast.checking === true}
                 style={{ color: forecast.color }}
-                title={`${pickerKind === "provider" ? "Space Gateway: " : ""}${cliAccountForecastTitle(forecast)}`}
+                title={`${pickerKind === "provider" ? "ChatGPT: " : ""}${cliAccountForecastTitle(forecast)}`}
               >
                 <strong>{forecast.checking ? "Checking…" : forecast.percent === null ? "Unknown" : `${Math.round(forecast.now ?? 0)}% now`}</strong>
-                <small>{pickerKind === "provider" ? "Space Gateway · " : ""}{forecast.scope ? `${forecast.scope} ` : ""}{forecast.percent === null ? "" : `${Math.round(forecast.percent)}% `}free {forecast.resetWhen}{forecast.credits ? ` · ${forecast.credits}` : ""}</small>
+                <small>{pickerKind === "provider" ? "ChatGPT · " : ""}{forecast.scope ? `${forecast.scope} ` : ""}{forecast.percent === null ? "" : `${Math.round(forecast.percent)}% `}free {forecast.resetWhen}{forecast.credits ? ` · ${forecast.credits}` : ""}</small>
               </span>
             ))}
           </div>

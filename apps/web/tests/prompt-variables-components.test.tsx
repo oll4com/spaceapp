@@ -242,6 +242,19 @@ describe("PromptVariablesMenu", () => {
     expect(screen.queryByRole("dialog", { name: "Prompt Variables" })).toBeNull();
   });
 
+  it("keeps the full multiline definition behind its preview and separates editing from insertion", () => {
+    const variable = { ...mockVariables[0]!, value: "  first line\nsecond line  " };
+    writePromptVariables([variable]);
+    const insert = vi.fn();
+    render(<PromptVariablesMenu open onInsertVariable={insert} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit #pc_thai" }));
+    expect((screen.getByLabelText("Definition / Injected Prompt") as HTMLTextAreaElement).value).toBe(variable.value);
+    expect(insert).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByText("first line second line"));
+    expect(insert).toHaveBeenCalledExactlyOnceWith(variable);
+  });
+
   it("filters variables by search query inside the popover", () => {
     render(
       <div className="pane-card" style={{ width: 800, height: 600 }}>

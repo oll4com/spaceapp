@@ -38,6 +38,14 @@ export function paneRunKeyForEvent(event: SpaceEvent): string | null {
   return null;
 }
 
+// The server stores a marker for every CLI turn but follows only Codex's: it ends the others at once
+// (CODEX_CLI_RUNTIME_EXCLUDED, apps/worker/src/codex-cli-completion.ts), so their pane reports their run itself.
+function untrackedServerTurnEvent(event: SpaceEvent): boolean {
+  if (event.payload.sourceType !== "TERMINAL") return false;
+  const runtimeId = payloadString(event, "runtimeId");
+  return (runtimeId !== null && runtimeId !== "cli:codex") || event.payload.safeErrorCode === "CODEX_CLI_RUNTIME_EXCLUDED";
+}
+
 function applyLifecycleEvent(
   panes: Record<string, PaneCompletionEntry>,
   event: SpaceEvent,
@@ -45,6 +53,7 @@ function applyLifecycleEvent(
 ): void {
   if (!event.paneId) return;
   if (event.type !== "TURN_STARTED" && event.type !== "TURN_COMPLETED" && event.type !== "TURN_FAILED") return;
+  if (untrackedServerTurnEvent(event)) return;
   const runKey = paneRunKeyForEvent(event);
   if (!runKey) return;
   const current = panes[event.paneId] ?? {

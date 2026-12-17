@@ -22,7 +22,7 @@ async function setup(allowedModels: string[] = []) {
   const server = createGatewayServer({ repository, version: "t", credentialKeyPresent: () => true,
     routes: (app, helpers) => registerCodexModelRoutes(app, helpers, { pool, fetchImpl: fetchImpl as unknown as typeof fetch, defaultClientVersion: "0.150.1" }) });
   const get = (url: string) => server.app.inject({ url, headers: { authorization: `Bearer ${plainKey}`, "user-agent": "codex_cli_rs/0.150.1" } });
-  return { get, fetchImpl };
+  return { get, fetchImpl, repository, pool, id };
 }
 
 describe("model catalog", () => {
@@ -45,6 +45,22 @@ describe("model catalog", () => {
     expect((await get("/v1/models")).json().data.map((model: { id: string }) => model.id)).toEqual(["for-0.167.2"]);
   });
 
+  it("a cached account-only model disappears immediately at either quota window, or pause, and returns after quota is restored", async () => {
+    const { get, repository, pool, id, fetchImpl } = await setup();
+    fetchImpl.mockImplementation(async () => new Response(JSON.stringify({models:[{slug:"gpt-6.3-astra"}]})));
+    const url = "/v1/models?space_pilot_catalog=1&client_version=0.175.0";
+    const list = async () => (await get(url)).json().models.map((m:{slug:string}) => m.slug);
+    expect(await list()).toEqual(["gpt-6.3-astra"]);
+    for (const window of ["PRIMARY","SECONDARY"] as const) {
+      const reading = {window, usedPercent:100, resetAt:new Date(Date.now()+3600000).toISOString(), windowMinutes:300};
+      await repository.saveUsageWindows(id,[reading]); pool.invalidate();
+      expect(await list()).toEqual([]);
+      await repository.saveUsageWindows(id,[{...reading,usedPercent:10}]); pool.invalidate();
+      expect(await list()).toEqual(["gpt-6.3-astra"]);
+    }
+    await repository.setAccountStatus(id,"PAUSED",null); pool.invalidate(); expect(await list()).toEqual([]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
   it("shows keys only their allowed models", async () => {
     const { get } = await setup(["gpt-5.5"]);
     expect((await get("/v1/models")).json().data).toEqual([{ id: "gpt-5.5", object: "model", created: 0, owned_by: "openai" }]);

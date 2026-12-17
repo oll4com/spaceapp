@@ -36,6 +36,7 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "memory-embedding-smoke": ["POST /api/admin/memory/embedding-smoke"],
   "memory-embedding-status": ["GET /api/admin/memory/embedding-status"],
   "memory-search": ["GET /api/memory"],
+  "gateway-picker-refresh": ["POST /api/admin/gateway/picker-refresh"],
   "gateway-status": ["GET /api/admin/gateway/status"],
   "gateway-keys": ["GET /api/admin/gateway/keys"],
   "gateway-accounts": ["GET /api/admin/gateway/accounts"],

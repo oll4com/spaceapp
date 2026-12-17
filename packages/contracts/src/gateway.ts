@@ -206,7 +206,16 @@ export const gatewayResetGrantSchema = z.object({
   kind: z.enum(["session", "weekly", "fable", "full"]), left: z.number().int().min(0), endsAt: isoSchema.nullable()
 }).strict();
 export type GatewayResetGrant = z.infer<typeof gatewayResetGrantSchema>;
+/**
+ * A provider-wide balance read from the provider's own billing, beside a pool's own estimate (nous_msg:d6183c9a): Azure's sponsorship credit
+ * is shared by every Azure service on the billing profile, so it is never the pool's own "left". stale: the reading missed its daily refresh.
+ */
+export const gatewaySharedCreditSchema = z.object({ left: z.number(), granted: z.number().positive(), currency: z.string().max(10), readAt: z.string().max(40),
+  scope: z.string().max(200), source: z.string().max(200), stale: z.boolean() }).strict();
+export type GatewaySharedCredit = z.infer<typeof gatewaySharedCreditSchema>;
+
 export const gatewayAccountSchema = z.object({
+  azureCredit: gatewaySharedCreditSchema.optional(),
   id: gatewayIdSchema,
   provider: gatewayProviderSchema,
   label: z.string().min(1).max(120),
@@ -419,6 +428,7 @@ export const gatewaySettingsSchema = z.object({
   lanHost: z.string().trim().min(7).max(45).nullable(),
   lanPort: z.number().int().min(1024).max(65535).nullable(),
   lanAllowedSources: z.array(z.string().trim().min(7).max(49)).max(20),
+  disabledModels: z.array(z.string().trim().min(1).regex(/^\S+$/)),
   /** Live voice providers turned off here (LIVE_AUDIO_PROVIDERS ids): the Live pane shows them disabled and the API refuses their sessions. */
   disabledLiveProviders: z.array(z.string().trim().min(1).max(40)).max(40),
   /** The limits a new Nous Cloud account key starts with (nousapp.dev admin › Limits); existing keys keep theirs. */
@@ -1049,6 +1059,15 @@ export const gatewayPoolModelsSchema = z.object({
   fetchedAt: isoSchema
 }).strict();
 export type GatewayPoolModels = z.infer<typeof gatewayPoolModelsSchema>;
+
+// Keyed by the provider id used in native CLI catalogs. Omitted lists leave discovery to the CLI.
+export const gatewayPaneAvailabilitySchema = z.record(z.string(), z.object({
+  available: z.boolean(),
+  allowedModels: z.array(z.string()).optional(),
+  disabledModels: z.array(z.string()).optional(),
+  unavailableModels: z.array(z.string()).optional()
+}));
+export type GatewayPaneAvailability = z.infer<typeof gatewayPaneAvailabilitySchema>;
 /**
  * Startup programs whose granted credits a Space Gateway pool spends: their Nous › Startup programs rows show that pool's supported models.
  * shortcut: keyed by the data panes' program ids; becomes a program field once Nous renames ids or a program spends more than one pool.
@@ -1096,13 +1115,6 @@ export const GATEWAY_FREE_TIERS: Partial<Record<GatewayProvider, string>> = {
   OPENROUTER: "only the :free models (no credit spent)", ZAI: "free GLM Flash models; paid GLM on the startup credit", SILICONFLOW: "free models only (needs a non-negative balance)",
   OVH: "anonymous access: 2 requests a minute", MISTRAL: "La Plateforme free tier: every model, rate limited (about 1 request a second)"
 };
-/**
- * A provider-wide balance read from the provider's own billing, beside a pool's own estimate (nous_msg:d6183c9a): Azure's sponsorship credit
- * is shared by every Azure service on the billing profile, so it is never the pool's own "left". stale: the reading missed its daily refresh.
- */
-export const gatewaySharedCreditSchema = z.object({ left: z.number(), granted: z.number().positive(), currency: z.string().max(10), readAt: z.string().max(40),
-  scope: z.string().max(200), source: z.string().max(200), stale: z.boolean() }).strict();
-export type GatewaySharedCredit = z.infer<typeof gatewaySharedCreditSchema>;
 export const gatewayFreeLedgerRowSchema = z.object({
   provider: gatewayProviderSchema,
   label: z.string().max(120),

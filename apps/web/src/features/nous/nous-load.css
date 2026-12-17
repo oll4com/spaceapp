@@ -108,3 +108,10 @@
 .nous-load-linked-head { display: flex; justify-content: space-between; gap: 0.5rem; }
 .nous-load-linked-head small, .nous-load-linked-parts { color: var(--dock-muted); }
 .nous-load-linked-parts { font-size: 0.68rem; }
+
+.nous-cost-summary { display:flex; align-items:center; flex-wrap:wrap; gap:1rem; padding:1.2rem; border-radius:1rem; background:linear-gradient(125deg, #49c4b118, #a391ed16); }
+.nous-cost-summary p { margin:.2rem 0; }
+.nous-cost-ring { width:5rem; aspect-ratio:1; border-radius:50%; background:GrayText; mask:radial-gradient(circle, transparent 49%, black 51%); }
+.nous-cost-key { display:flex; flex-wrap:wrap; gap:1rem; }
+.nous-cost-key span::before { content:''; display:inline-block; width:.65em; height:.65em; margin-right:.4em; border-radius:50%; background:#49c4b1; }
+.nous-cost-key span:last-child::before { background:#a391ed; }

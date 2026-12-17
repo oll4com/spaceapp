@@ -151,6 +151,22 @@ describe("Nous's cards to the operator", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it("15/12 Piraeus 30 EUR (Finn): a Mail Copilot card the operator answered «Ignore it» holds Nous's own card asking it again", async () => {
+    const f = fixture();
+    const mail = await f.service.raise({ ownerUserId: owner, roomId: room.id, paneId: andy.id, source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION",
+      title: "Να καλυφθεί η οφειλή 30,00 EUR στον λογαριασμό Πειραιώς;", body: "Piraeus Alerts: νέα οφειλή 30,00 EUR", link: { roomId: room.id, paneId: andy.id },
+      dedupeKey: "mail-copilot:mailevt:piraeus", payload: {}, telegram: null });
+    await f.service.setStatus(owner, mail.id, "ACKED", { answer: { text: "Ignore it", at: new Date().toISOString(), routed: "ACK" } });
+    expect((await f.notices.closedSince(owner, Date.now() - 3_600_000)).map((card) => card.id)).toEqual([mail.id]);
+    const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
+    const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [andy, bob], paneNotices: { notify, open: f.notices.open, closedSince: f.notices.closedSince } } as unknown as NousToolDeps);
+    const out = await tools.execute("space_notify_operator", { room: "Freelance", pane: "Andy", title: "Πειραιώς: οφειλή 30 EUR", checked: ["Mail: Piraeus Alerts thread"],
+      items: [{ ref: mail.id, text: "Πειραιώς: οφειλή 30 EUR", question: "Πλήρωσε 30 EUR στο e-banking Πειραιώς;", about: ABOUT, why: WHY, options: ["Πλήρωσα", "Αγνόησε"], effects: EFFECTS, recommended: "Πλήρωσα" }] },
+      { owner, turnId: "nous_turn:pir", callId: "toolu_pir", traceId: "trace:pir" });
+    expect(out).toMatchObject({ ok: false, refused: true, display: "A card asked this in the last 2 hours" });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it("17/11 (card 1e91952e): a card resolved with no read and no answer never reached the operator, so closedSince leaves it out and the raise goes through", async () => {
     const f = fixture();
     const raise = (pane: typeof andy) => f.service.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",

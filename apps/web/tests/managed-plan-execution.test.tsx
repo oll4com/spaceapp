@@ -227,21 +227,28 @@ describe("pane managed integration", () => {
     const api = backend(); const client = new ManagedPlanClient(api, "pane:1", "session:1");
     const legacy = vi.fn();
     if (!success) api.startPlanExecution.mockRejectedValueOnce(new Error("Native control unavailable"));
-    const request = routePanePlanSelection("cli:codex", () => client.start(plan), legacy);
+    const request = routePanePlanSelection("cli:codex", () => client.start(plan), legacy, plan);
     if (success) await request; else await expect(request).rejects.toThrow("Native control unavailable");
     expect(legacy).not.toHaveBeenCalled(); expect(api.startPlanExecution).toHaveBeenCalledTimes(1);
   });
-  it.each(["cli:opencode", "cli:claude", undefined])("retains legacy selection for %s", async runtime => {
-    const start = vi.fn(); const legacy = vi.fn(); await routePanePlanSelection(runtime, start, legacy);
+  it.each(["cli:opencode", undefined])("retains legacy selection for %s even with an executable stage", async runtime => {
+    const start = vi.fn(); const legacy = vi.fn(); await routePanePlanSelection(runtime, start, legacy, plan);
     expect(start).not.toHaveBeenCalled(); expect(legacy).toHaveBeenCalledTimes(1);
   });
-  // Plan clipboard:t_7CKCjc3C7r: Claude starts staged plans as managed executions; a plain plan keeps today's send.
-  it("starts a staged plan as a managed execution on Claude and keeps the plain send for a stageless one", async () => {
-    const plain = { ...plan, text: "1. Fix the voice prewarm\n2. Verify" } as ClipboardItem;
-    for (const [runtime, selected, managed] of [["cli:claude", plan, true], ["cli:claude", plain, false], ["cli:codex", plain, true], ["cli:opencode", plan, false]] as const) {
-      const start = vi.fn(); const legacy = vi.fn(); await routePanePlanSelection(runtime, start, legacy, selected);
-      expect([start.mock.calls.length, legacy.mock.calls.length], `${runtime} ${selected.text}`).toEqual(managed ? [1, 0] : [0, 1]);
-    }
+  it.each(["cli:codex", "cli:claude"])("starts executable stages on %s and sends plain plans as prompts", async runtime => {
+    const plain = { ...plan, text: "1. Fix the voice prewarm\n2. Verify" };
+    const start = vi.fn(); const legacy = vi.fn();
+    await routePanePlanSelection(runtime, start, legacy, plan);
+    expect(start).toHaveBeenCalledTimes(1); expect(legacy).not.toHaveBeenCalled();
+    await routePanePlanSelection(runtime, start, legacy, plain);
+    expect(start).toHaveBeenCalledTimes(1); expect(legacy).toHaveBeenCalledTimes(1);
+  });
+  it("does not silently send a partly configured managed Codex plan as a prompt", async () => {
+    const mixed = { ...plan, text: `${plan.text}\n# Stage 2: Verify\nVerify work` };
+    const api = backend(); const client = new ManagedPlanClient(api, "pane:1", "session:1");
+    const legacy = vi.fn();
+    await expect(routePanePlanSelection("cli:codex", () => client.start(mixed), legacy, mixed)).rejects.toThrow(/Stage 2/);
+    expect(api.startPlanExecution).not.toHaveBeenCalled(); expect(legacy).not.toHaveBeenCalled();
   });
   it("routes the pane picker through the exact active stage, then permits ordinary settings after completion", async () => {
     const api = backend(); const client = new ManagedPlanClient(api, "pane:1", "session:1"); await client.refresh();

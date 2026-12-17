@@ -1,17 +1,19 @@
 import { initNodeSentry, captureSentryException, flushSentry } from "@space/contracts/sentry-node";
 import { access, readFile } from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { PostgresGatewayRepository } from "@space/db";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 import { AccountPool } from "./accounts/account-pool.js";
 import { StickyStore } from "./accounts/sticky-store.js";
 import { registerAccountAdminRoutes } from "./admin/account-admin.js";
+import { azureCodexCapabilitiesClient, azureRoomClient } from "./azure-credit-room-client.js";
 import { readAzureCredit } from "./azure-credit-reading.js";
 import { antigravityAccountActions, registerAntigravitySignInRoutes } from "./admin/antigravity-sign-in.js";
 import { apiKeyAccountActions, googleAiEntry, openAiApiAccountActions, registerApiKeyAccountRoutes } from "./admin/api-key-accounts.js";
 import { ModelChecks, startModelProbe } from "./providers/key-pools/model-checks.js";
 import { keyPoolProviders, registerKeyPoolRoutes } from "./providers/key-pools/key-pools.js";
+import { managedCodex } from "./providers/space/managed-codex.js";
 import { registerSpacePoolRoutes } from "./providers/space/space-pool.js";
 import { claudeAccountActions, registerClaudeSignInRoutes } from "./admin/claude-sign-in.js";
 import { registerCodexSignInRoutes } from "./admin/codex-sign-in.js";
@@ -118,22 +120,24 @@ async function main() {
   const codexPool = new AccountPool({ provider: "CODEX", repository, cipher: () => cipher, refresher: createCodexRefresher() });
   const claudePool = new AccountPool({ provider: "CLAUDE", repository, cipher: () => cipher, refresher: createClaudeRefresher() });
   const antigravityPool = new AccountPool({ provider: "ANTIGRAVITY", repository, cipher: () => cipher, refresher: createAntigravityRefresher() });
-  const openAiApiPool = new AccountPool({ provider: "OPENAI_API", repository, cipher: () => cipher, refresher: apiKeyRefresher });
-  const openRouterPool = new AccountPool({ provider: "OPENROUTER", repository, cipher: () => cipher, refresher: apiKeyRefresher });
-  const deepSeekPool = new AccountPool({ provider: "DEEPSEEK", repository, cipher: () => cipher, refresher: apiKeyRefresher });
-  const googleAiPool = new AccountPool({ provider: "GOOGLE_AI", repository, cipher: () => cipher, refresher: apiKeyRefresher });
-  // The free key pools (operator 5/11 14:34 BKK) and the granted credits of Adaption Labs and AMD Token Lab (6/11), wired like OpenRouter and DeepSeek.
-  const freePools = Object.fromEntries((["nvidia", "groq", "cloudflare", "adaption", "amd", "inception", "jina", "mixedbread", "agentrouter", "freeai", "azure", "zai", "siliconflow", "ovh", "mistral", "bedrock", "vertex", "local", "ollama", "lmstudio"] as const).map((slug) => [slug,
-    new AccountPool({ provider: keyPoolProviders[slug].provider, repository, cipher: () => cipher, refresher: apiKeyRefresher })])) as Record<"groq" | "nvidia" | "cloudflare" | "adaption" | "amd" | "inception" | "jina" | "mixedbread" | "agentrouter" | "freeai" | "azure" | "zai" | "siliconflow" | "ovh" | "mistral" | "bedrock" | "vertex" | "local" | "ollama" | "lmstudio", AccountPool>;
+  const keyPools = Object.fromEntries(Object.entries(keyPoolProviders).map(([slug, entry]) => [slug,
+    new AccountPool({ provider: entry.provider, repository, cipher: () => cipher, refresher: apiKeyRefresher })])) as Record<keyof typeof keyPoolProviders, AccountPool>;
+  const { openai: openAiApiPool, openrouter: openRouterPool, deepseek: deepSeekPool, gemini: googleAiPool, ...freePools } = keyPools;
   const freeByProvider = Object.entries(freePools).map(([slug, pool]) => ({ entry: keyPoolProviders[slug as keyof typeof freePools], pool }));
   // Their dead models (410/404), loaded before the routes serve and probed daily (model-checks.ts).
   const modelChecks = new ModelChecks(repository);
   await modelChecks.load().catch((error: unknown) => process.stderr.write(`space-gateway model checks failed to load: ${error instanceof Error ? error.message : "unknown"}\n`));
+  const scheduledExternally = Boolean(!config.ngw && config.internalToken && existsSync("/etc/systemd/system/space-nous-model-ranking.timer"));
+  const modelProbe = startModelProbe({ targets: freeByProvider,
+    checks: modelChecks, scheduledExternally, disabledModels: async () => (await settings()).disabledModels,
+    onError: () => process.stderr.write("space-gateway model probe failed\n") });
+  if (!scheduledExternally) setTimeout(() => void modelProbe.runOnce(), 5 * 60_000).unref();
   const localEmbeddings = new LocalEmbeddings();
   const onStickyError = (error: unknown) =>
     process.stderr.write(`space-gateway sticky binding storage failed: ${error instanceof Error ? error.message : "unknown"}\n`);
   const promptCacheTtl = () => promptCacheTtlMs;
   const sticky = {
+    azureCodexThreads: new StickyStore({ repository, provider: "AZURE_OPENAI", kind: "STICKY_THREAD", onError: onStickyError }),
     codexThreads: new StickyStore({ repository, provider: "CODEX", kind: "STICKY_THREAD", onError: onStickyError, ttlMs: promptCacheTtl }),
     codexContinuations: new StickyStore({ repository, provider: "CODEX", kind: "CONTINUATION", onError: onStickyError }),
     claudeSessions: new StickyStore({ repository, provider: "CLAUDE", kind: "PROMPT_CACHE", onError: onStickyError, ttlMs: promptCacheTtl }),
@@ -164,7 +168,7 @@ async function main() {
   const webSockets = new CodexWebSocketRegistry();
   let anthropicBilling: AnthropicBillingSync | null = null;
   const server = createGatewayServer({
-    repository, version: await readVersion(), credentialKeyPresent: () => credentialKeyPresent, logger: false, lan: config.lan, tenancy, internalToken: config.internalToken,
+    repository, settings, version: await readVersion(), credentialKeyPresent: () => credentialKeyPresent, logger: false, lan: config.lan, tenancy, internalToken: config.internalToken,
     requestLog: (record) => { process.stdout.write(`${JSON.stringify(record)}\n`); },
     live: {
       inFlightByAccount: () => Object.assign({}, codexPool.inFlight(), claudePool.inFlight(), antigravityPool.inFlight(), openAiApiPool.inFlight(),
@@ -189,7 +193,7 @@ async function main() {
       const claude = registerClaudeProxyRoutes(app, helpers, { pool: claudePool, logs, settings, settleKeyUsage, compression, sticky: sticky.claudeSessions,
         recovery: { repository, pollMs: config.usagePollIntervalMs }, apiBudget: createApiBudgetPacer({ repository, settings }), internalToken: config.internalToken, priorityPanes,
         overflow: (request, reply) => claudeOverflow?.(request, reply) ?? Promise.resolve(false) });
-      clientVersion = registerCodexModelRoutes(app, helpers, { pool: codexPool, anthropicModels: claude.models }).clientVersion;
+      clientVersion = registerCodexModelRoutes(app, helpers, { pool: codexPool, settings, priorityPanes, anthropicModels: claude.models }).clientVersion;
       registerWeeklyRemainingRoute(app, helpers, { pool: codexPool });
       registerCodexAccountUsageRoute(app, { pool: codexPool, internalToken: config.internalToken });
       registerCodexSignInRoutes(app, { repository, pool: codexPool, cipher: () => cipher, internalToken: config.internalToken,
@@ -205,14 +209,16 @@ async function main() {
         cipher: () => cipher, internalToken: config.internalToken });
       const selfHost = config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host.includes(":") ? `[${config.host}]` : config.host;
       registerSpacePoolRoutes(app, { settings, selfBaseUrl: `http://${selfHost}:${config.port}`, internalToken: config.internalToken,
+        managedCodex: config.ngw || !config.internalToken ? undefined : managedCodex(repository, sticky.azureCodexThreads, {threads:sticky.codexThreads,continuations:sticky.codexContinuations}, () => clientVersion()),
         isDead: () => false });
       const images = registerImageRoutes(app, helpers, { antigravityPool, codexPool, repository, logs, settings, settleKeyUsage, modelPlans });
-      ({ claudeOverflow } = registerKeyPoolRoutes(app, helpers, { pools: { openai: openAiApiPool, openrouter: openRouterPool, deepseek: deepSeekPool, gemini: googleAiPool, ...freePools }, logs, settings,
-        settleKeyUsage, checks: modelChecks, internalToken: config.internalToken, geminiProChat: images.geminiProChat,
+      ({ claudeOverflow } = registerKeyPoolRoutes(app, helpers, { pools: keyPools, logs, settings,
+        managedAzure: sticky.azureCodexThreads, settleKeyUsage, checks: modelChecks, dailyProbe: modelProbe.runOnce, internalToken: config.internalToken, geminiProChat: images.geminiProChat,
         nousPoolKey: async () => (await repository.listApiKeys()).find((key) => key.name === "nous-free-pools"),
         // The Claude credit pools' spend since their grant began, from the gateway's daily sums.
         creditSpent: async (provider, sinceDay) => (await repository.providerDailyUsage(sinceDay)).filter((row) => row.provider === provider).reduce((sum, row) => sum + row.costUsd, 0),
-        sharedCredit: readAzureCredit }));
+        azureCodexCapabilities: config.ngw ? undefined : azureCodexCapabilitiesClient(process.env),
+        azureRoom: config.ngw ? undefined : azureRoomClient(process.env), sharedCredit: readAzureCredit }));
       registerAntigravityProxyRoutes(app, { pool: antigravityPool, repository, logs, settings, sticky: sticky.antigravitySessions, compression, settleKeyUsage,
         tenant: tenancy ? helpers : antigravityKeyTenant(helpers) });
       // Make AI (plan clipboard:F1nJVLcoWdd- step 4): off until SPACE_GATEWAY_MAKE_MODEL names the relay's model; never in NGW_MODE.
@@ -283,10 +289,6 @@ async function main() {
   const warmup = startWarmupRunner({ repository, pool: codexPool, modelPlans, logs, settings,
     onError: (error) => process.stderr.write(`space-gateway limit warm-up failed: ${error instanceof Error ? error.message : "unknown"}\n`) });
 
-  const modelProbe = startModelProbe({ targets: freeByProvider.filter(({ entry }) => entry.hidesDeadModels), checks: modelChecks,
-    onError: (error) => process.stderr.write(`space-gateway model probe failed: ${error instanceof Error ? error.message : "unknown"}\n`) });
-  setTimeout(() => void modelProbe.runOnce(), 5 * 60_000).unref();
-
   const retention = setInterval(() => {
     void (async () => {
       await checkKey();
@@ -305,6 +307,7 @@ async function main() {
     clearInterval(retention);
     for (const poller of usagePollers) poller.stop();
     warmup.stop();
+    modelProbe.stop();
     anthropicBilling?.stop();
     const deadline = setTimeout(() => {
       process.stderr.write("space-gateway drain timeout reached; closing remaining connections\n");

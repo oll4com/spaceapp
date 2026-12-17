@@ -5,12 +5,14 @@ import {
   defaultKeyboardAutocorrectSettings,
   isComposerLayoutIconVisible,
   isComposerSuggestionBarVisible,
+  isLayoutDirectionEnabled,
   KEYBOARD_AUTOCORRECT_SETTINGS_STORAGE_KEY,
   KEYBOARD_AUTOCORRECT_SETTINGS_UPDATED_EVENT,
   playLayoutSuggestionBeep,
   readKeyboardAutocorrectSettings,
   writeKeyboardAutocorrectSettings
 } from "../src/features/keyboard-autocorrect/keyboard-autocorrect-settings.js";
+import { announceAgentLanguage, announceUiLanguage } from "../src/features/ui-language/ui-language.js";
 
 describe("Keyboard autocorrect settings", () => {
   beforeEach(() => {
@@ -127,5 +129,17 @@ describe("Keyboard autocorrect settings", () => {
       enabled: false,
       showSuggestionBar: false
     })).toBe(false);
+  });
+
+  it("offers Greek layout fixes only when the interface or the agents use Greek", () => {
+    announceUiLanguage("en"); announceAgentLanguage("en");
+    expect(isLayoutDirectionEnabled(defaultKeyboardAutocorrectSettings.supportedLanguages, "toGreek")).toBe(false);
+    expect(isLayoutDirectionEnabled(defaultKeyboardAutocorrectSettings.supportedLanguages, "toQwerty")).toBe(true);
+    announceAgentLanguage("el");
+    expect(isLayoutDirectionEnabled(defaultKeyboardAutocorrectSettings.supportedLanguages, "toGreek")).toBe(true);
+    expect(isLayoutDirectionEnabled(["en"], "toGreek")).toBe(false);
+    announceAgentLanguage("en"); announceUiLanguage("el");
+    expect(isLayoutDirectionEnabled(defaultKeyboardAutocorrectSettings.supportedLanguages, "toGreek")).toBe(true);
+    announceUiLanguage("en");
   });
 });

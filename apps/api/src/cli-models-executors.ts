@@ -1,17 +1,18 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { nativeCliCatalogBufferBytes } from "./cli-native-model-picker.js";
+import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import { spawn } from "./safe-child-process.js";
 import { SPACE_AGENT_USER, SPACE_INSTALL_ROOT } from "@space/contracts";
 
 /**
  * Model catalogs of the CLIs a Chat pane and the Chess benchmark list: each runtime's `models` command through the CLI
- * VPN broker (DeepSeek through its parity wrapper), cached 10 minutes, retried once, kept on disk as the last good
+ * VPN broker (DeepSeek through its parity wrapper), cached until the daily check, retried once, kept on disk as the last good
  * answer for when the command fails. One executor per runtime for the app that creates them.
  */
-export function createCliModelsExecutors() {
+export function createCliModelsExecutors(stateDir = `${SPACE_INSTALL_ROOT}/var`, scheduled = true) {
   const createCliModelsExecutor = (runtimeId: string) => {
-    const modelsFile = `${SPACE_INSTALL_ROOT}/var/${runtimeId.replace("cli:", "")}-models.last-good.json`;
-    let modelsCache: { raw: string; at: number } | null = null;
+    const modelsFile = `${stateDir}/${runtimeId.replace("cli:", "")}-models.last-good.json`;
+    const cache = createStaleWhileRevalidateCache<string>({ freshMs: scheduled ? Infinity : 86_400_000, errorTtlMs: 15_000 });
     const readModelsFile = async (): Promise<string | null> => {
       try {
         const parsed = JSON.parse(await readFile(modelsFile, "utf8")) as { models?: unknown };
@@ -71,14 +72,12 @@ export function createCliModelsExecutors() {
         resolve(stdout);
       });
     });
-    return async (): Promise<string> => {
-      if (modelsCache && Date.now() - modelsCache.at < 10 * 60_000) return modelsCache.raw;
+    const refresh = async (): Promise<string> => {
       let lastError: unknown = null;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const stdout = await runModels();
           if (!stdout.trim()) throw new Error(`Empty ${runtimeId} model catalog.`);
-          modelsCache = { raw: stdout, at: Date.now() };
           try {
             await writeFile(modelsFile, JSON.stringify({ models: stdout, at: new Date().toISOString() }), "utf8");
           } catch {
@@ -90,14 +89,19 @@ export function createCliModelsExecutors() {
           await new Promise((resolve) => setTimeout(resolve, 1_000));
         }
       }
-      if (modelsCache) return modelsCache.raw;
-      const persisted = await readModelsFile();
-      if (persisted) return persisted;
       throw new Error(lastError instanceof Error ? lastError.message : `${runtimeId} model catalog is unavailable.`);
+    };
+    return async (daily = false) => {
+      if (daily) return cache.refresh(runtimeId, refresh);
+      if (!cache.peek(runtimeId)) {
+        const kept = await readModelsFile();
+        if (kept) cache.seed(runtimeId, kept);
+      }
+      return (scheduled ? cache.peek(runtimeId) : null) ?? cache.get(runtimeId, refresh);
     };
   };
   // One cached catalog per runtime, shared by Chat panes and the Chess benchmark.
-  const cliModelsExecutors = new Map<string, () => Promise<string>>();
+  const cliModelsExecutors = new Map<string, ReturnType<typeof createCliModelsExecutor>>();
   const cliModelsExecutor = (runtimeId: string) => {
     let executor = cliModelsExecutors.get(runtimeId);
     if (!executor) {

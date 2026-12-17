@@ -141,7 +141,7 @@ describe("api provider balance services", () => {
       { provider: "AZURE_OPENAI", status: "PAUSED", label: "space-old-aoai" }], at);
     expect(two).toHaveLength(1);
     expect(two[0]).toMatchObject({ providerId: "azure_openai", pooledAccounts: [{ label: "space-oll4-aoai", status: "CONNECTED" }, { label: "space-pir-aoai", status: "EXHAUSTED" }] });
-    expect(gatewayPoolProviderAccounts([{ provider: "AZURE_OPENAI", status: "ACTIVE", label: "space-oll4-aoai" }], at)[0]).not.toHaveProperty("pooledAccounts");
+    expect(gatewayPoolProviderAccounts([{ provider: "AZURE_OPENAI", status: "ACTIVE", label: "space-oll4-aoai" }], at)[0]?.pooledAccounts).toEqual([{ label: "space-oll4-aoai", status: "CONNECTED" }]);
   });
 
   it("lists the OpenAI key as out of credit while none of Space Gateway's OpenAI accounts serves (nous_msg:71a41c2e)", () => {

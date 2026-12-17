@@ -1,9 +1,12 @@
+import { gatewayModelDisabled } from "@space/contracts";
+import { isManagedProfile, trustedCatalogRead } from "./providers/space/managed-codex.js";
+import { exactRequest } from "./providers/space/codex-pilot.js";
 import { captureSentryException, createSentryTrace, type SentryTrace } from "@space/contracts/sentry-node";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import type { GatewayRepository, GatewayApiKeyRecord } from "@space/db";
 import { hashGatewayApiKey, readPresentedApiKey } from "./api-keys.js";
-import { gatewayErrors } from "./errors.js";
+import { gatewayError, gatewayErrors } from "./errors.js";
 import { isLoopback, lanDecision, type LanAccess } from "./lan-access.js";
 import { requestProvider, trackKeyRequest } from "./policy.js";
 import { sameToken } from "./admin/codex-sign-in.js";
@@ -44,6 +47,7 @@ export interface GatewayRouteHelpers {
 
 export interface GatewayServerOptions {
   repository: GatewayRepository;
+  settings?: GatewayRepository["getSettings"];
   /** Provider routes (Codex, Claude, ...) registered ahead of the codex-lb-compatible catch-all. */
   routes?: (app: FastifyInstance, helpers: GatewayRouteHelpers) => void;
   version: string;
@@ -103,6 +107,13 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
   });
   app.addHook("onError", async (request, _reply, error) => {
     if (!error.statusCode || error.statusCode >= 500) captureSentryException(error, sentryTraces.get(request));
+  });
+  // A reply already on the wire can never be answered again: Fastify's fallback error handler writes its headers a
+  // second time and the ERR_HTTP_HEADERS_SENT it throws escapes as an unhandled rejection, which ends the worker
+  // (16/12: one broken stream restarted space-gateway every 60 s). Close that one reply instead of the process.
+  app.setErrorHandler((error, _request, reply) => {
+    if (!reply.raw.headersSent) return reply.send(error);
+    if (!reply.raw.writableEnded) reply.raw.destroy();
   });
   const keyRequestsPerMinute = options.keyRequestsPerMinute ?? 1200;
   const keyWindows = new Map<string, { startedAt: number; count: number }>();
@@ -179,16 +190,35 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     if (draining) return reply.code(503).header("connection", "close").header("retry-after", "1").send(gatewayErrors.draining());
     if (options.tenancy) return options.tenancy.authenticate(request, reply);
     const presented = readPresentedApiKey(request.headers);
-    if (!presented) return reply.code(401).send(gatewayErrors.missingApiKey());
+    const catalogOnly = !presented && trustedCatalogRead(request, options.internalToken ?? null);
+    if (!presented && !catalogOnly) return reply.code(401).send(gatewayErrors.missingApiKey());
     let key: GatewayApiKeyRecord | null;
     try {
-      key = await findApiKey(hashGatewayApiKey(presented));
+      if (catalogOnly) {
+        delete request.headers["x-space-internal-token"]; delete request.headers["x-space-codex-catalog"];
+        const matches = (await options.repository.listApiKeys()).filter(k => isManagedProfile(k,now().getTime()));
+        if (matches.length !== 1) return reply.code(503).send(gatewayErrors.unavailable());
+        key = matches[0]!;
+      } else key = await findApiKey(hashGatewayApiKey(presented!));
     } catch {
       return reply.code(503).send(gatewayErrors.unavailable());
     }
     if (!key) return reply.code(401).send(gatewayErrors.invalidApiKey());
     if (!key.isActive) return reply.code(401).send(gatewayErrors.inactiveApiKey());
     if (key.expiresAt && Date.parse(key.expiresAt) <= now().getTime()) return reply.code(401).send(gatewayErrors.expiredApiKey());
+    const effectiveModel = key.enforcedModel ?? (request.body as {model?:unknown} | undefined)?.model;
+    if (request.method === "POST" && typeof effectiveModel === "string" && gatewayModelDisabled(effectiveModel,
+        (await (options.settings?.() ?? options.repository.getSettings())).disabledModels)) {
+      return reply.code(403).send(gatewayError("model_not_allowed", "This model is disabled in Space Gateway.", "invalid_request_error"));
+    }
+    if (exactRequest(request)) {
+      const body = request.body as { model?: unknown; reasoning?: { effort?: unknown } } | null;
+      if (key.enforcedModel && key.enforcedModel !== body?.model) return reply.code(403).send(gatewayError("model_not_allowed", "This key enforces a different model.", "invalid_request_error"));
+      const effort = body?.reasoning?.effort;
+      if ((key.enforcedReasoningEffort && effort !== key.enforcedReasoningEffort) || (typeof effort === "string" && key.allowedReasoningEfforts.length && !key.allowedReasoningEfforts.includes(effort as never))) {
+        return reply.code(403).send(gatewayError("reasoning_effort_not_allowed", "This key cannot serve the requested reasoning effort.", "invalid_request_error"));
+      }
+    }
     if (key.allowedProviders?.length) {
       const keyOnly = request.headers["x-space-gateway-route"] === "CLAUDE_API_KEY" && isLoopback(request.socket.remoteAddress)
         && sameToken(String(request.headers["x-space-internal-token"] ?? "") || null, options.internalToken ?? null);

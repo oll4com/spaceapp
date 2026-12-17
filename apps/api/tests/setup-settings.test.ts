@@ -70,6 +70,13 @@ describe("first setup preference application", () => {
     expect(patch.desktopWidgets?.clock).toEqual({ id: "clock", x: 44, y: 88, enabled: false, custom: "retained" });
   });
 
+  it("starts a widget it turns on as a header pill and leaves an already open widget as it was", () => {
+    const current = { ...defaultUserSettings, desktopWidgets: { clock: { id: "clock", x: 44, y: 88, enabled: true } } };
+    const patch = planSetupSettings([...minimal, "widget:clock", "widget:countdown-timer"], current);
+    expect(patch.desktopWidgets?.["countdown-timer"]).toMatchObject({ enabled: true, minimized: true, dockPosition: "header" });
+    expect(patch.desktopWidgets?.clock).toEqual({ id: "clock", x: 44, y: 88, enabled: true });
+  });
+
   // Review 2026-10-21 #5: the tested Live connection becomes the normal Live default; nothing else of Live changes.
   it("makes the tested Live provider, model and voice the Live default only when Live is in the plan", () => {
     const draft = { id: "draft:1", ownerId: "user:owner", protocolVersion: 2 as const, revision: 3, persona: "creator" as const,

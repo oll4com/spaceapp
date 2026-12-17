@@ -27,6 +27,9 @@ export async function openPaneModel(types: string[], modelId: string | undefined
   return { glm, model: openCode ? modelId ?? (glm ? GLM_HELPER_MODEL : null) : null };
 }
 
+/** The paid Space Gateway models a new OpenCode pane may open on (operator 15/12): Azure, Bedrock and Z.ai. */
+export const PAID_OPEN_MODEL = /^space-gateway-(?:azure|bedrock|zai)\/[\w.:-]+$/;
+
 /** A new OpenCode pane starts on big-pickle: each one opened gets `model` (GLM or the caller's paid modelId), held until its CLI starts; freeZenGuard holds work until then. */
 export async function withPaneModel<T extends { ok: boolean; result: string }>(model: string | null, outcome: T, setModel: (pane: string) => Promise<{ result: string }>): Promise<T> {
   if (!model || !outcome.ok) return outcome;

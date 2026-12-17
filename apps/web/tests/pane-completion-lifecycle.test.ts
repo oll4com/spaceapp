@@ -31,6 +31,25 @@ function lifecycleEvent(input: {
 }
 
 describe("pane completion lifecycle", () => {
+  it("shows END for a Claude turn the server marked untracked right after it started", () => {
+    const server = (id: string, type: "TURN_STARTED" | "TURN_FAILED", payload: Record<string, unknown>): SpaceEvent => ({
+      ...lifecycleEvent({ id, type, runId: "x", createdAt: "2026-08-10T06:00:01.000Z" }),
+      payload: { sourceType: "TERMINAL", clientTurnMarker: "m1", ...payload }
+    });
+    const client = (id: string, type: "TURN_STARTED" | "TURN_COMPLETED", createdAt: string): SpaceEvent => ({
+      ...lifecycleEvent({ id, type, runId: "x", createdAt }), payload: { clientTurnMarker: "m1", sourceType: "PANE_RUNTIME" }
+    });
+    let state = hydratePaneCompletionRoom(createPaneCompletionLifecycleState(), "room:test", []);
+    state = applyPaneCompletionEvents(state, [client("c:start", "TURN_STARTED", "2026-08-10T06:00:00.000Z")]);
+    state = applyPaneCompletionEvents(state, [
+      server("s:start", "TURN_STARTED", { runtimeId: "cli:claude" }),
+      { ...server("s:failed", "TURN_FAILED", { safeErrorCode: "CODEX_CLI_RUNTIME_EXCLUDED" }), createdAt: "2026-08-10T06:00:02.000Z" }
+    ]);
+    expect(state.panes["pane:test"]?.activeRunKey).toBe("client-marker:m1");
+    state = applyPaneCompletionEvents(state, [client("c:done", "TURN_COMPLETED", "2026-08-10T06:01:00.000Z")]);
+    expect(pendingPaneCompletionEventId(state, "pane:test")).toBe("c:done");
+  });
+
   it("treats historical completions as a baseline and keeps END hidden for a newer running run", () => {
     const state = hydratePaneCompletionRoom(createPaneCompletionLifecycleState(), "room:test", [
       lifecycleEvent({ id: "completed:old", type: "TURN_COMPLETED", runId: "old", createdAt: "2026-08-10T06:00:01.000Z" }),

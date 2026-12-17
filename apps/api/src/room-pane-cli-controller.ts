@@ -80,7 +80,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
         await assertNoManagedModelMutation(pane.id);
         if (isOpenCodeDirectParityRuntime(session.runtimeId)) {
           await resolveOpenCodeServerControl(session);
-          const before = await readPaneOpenCodeModelSettings(pane, session, traceId);
+          const before = await readPaneOpenCodeModelSettings(pane, session, traceId, true);
           const modelId = action.modelId ?? before.settings.current?.modelId;
           const model = before.settings.models.find((entry) => entry.id === modelId);
           const ref = modelId ? parseOpenCodeCompositeModelId(modelId) : null;
@@ -93,7 +93,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
         } else if (isCodexDirectParityRuntime(session.runtimeId)) {
           await applyUnmanagedCodexModelSettings(store,pane.id,{
             inspect: async () => {
-              const before = await readPaneCliModelSettings(pane, session, traceId);
+              const before = await readPaneCliModelSettings(pane, session, traceId, true);
               const modelId = action.modelId ?? before.settings.current?.modelId;
               const model = before.settings.models.find((entry) => entry.id === modelId);
               const reasoning = action.reasoningEffort ?? before.settings.current?.reasoningEffort ?? model?.defaultReasoningEffort;

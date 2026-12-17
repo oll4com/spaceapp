@@ -1,16 +1,3 @@
-// Responses validation enumerates these per underlying model, not per deployment name (verified 2026-12-10).
-const levels = new Map<string, string[]>();
-for (const [models, efforts] of [
-  ['gpt-4o gpt-4.1 gpt-4.1-mini gpt-4.1-nano', ''],
-  ['gpt-5 gpt-5-mini gpt-5-nano', 'minimal low medium high'],
-  ['gpt-5.1', 'none low medium high'],
-  ['gpt-5.2 gpt-5.3-codex gpt-5.4 gpt-5.4-mini gpt-5.4-nano gpt-5.5', 'none low medium high xhigh'],
-  ['gpt-5.6-luna gpt-5.6-sol gpt-5.6-terra gpt-6-luna gpt-6-sol gpt-6.1-terra', 'none low medium high xhigh max'],
-  ['gpt-6-astra gpt-6.1-sol gpt-6.2-astra gpt-6.2-sol', 'low medium high xhigh max'],
-  ['gpt-5.4-pro', 'medium high xhigh'], ['gpt-chat-latest', 'medium'],
-  ['gpt-5.1-codex-mini', 'low medium high'], ['gpt-5.1-codex-max', 'low medium high xhigh'],
-] as const) for (const model of models.split(' ')) levels.set(model, efforts ? efforts.split(' ') : []);
-
 /** A model-specific rejection lists supported efforts; an invalid enum lists API-wide values instead. */
 export function azureResponseCapability(error: { code?: unknown; param?: unknown; message?: unknown } | null): string[] | 'unsupported' | undefined {
   if (typeof error?.message !== 'string') return;
@@ -39,8 +26,7 @@ function fitEffort(reasoning: unknown, supported: string[]) {
 }
 
 /** Codex sends a reasoning object even for models with no reasoning control; OpenCode sends effort 'none' that gpt-6.2-astra refuses (10/12). */
-export function azureResponsesBody(body: Record<string, unknown>, deployment: string, observed?: string[]) {
-  const supported = observed ?? levels.get(deployment);
+export function azureResponsesBody(body: Record<string, unknown>, supported?: string[]) {
   if (!supported) return body;
   if (!supported.length) {
     if (!Object.hasOwn(body, 'reasoning')) return body;
@@ -62,17 +48,42 @@ export function azureResponsesBody(body: Record<string, unknown>, deployment: st
   return copy;
 }
 
+/** The same deployment name can point to a different model after a redeploy. */
+export function azureVerifiedCapability(row: Record<string, unknown>, probe?: AzureCodexCapability) {
+  if (!probe || probe.model !== (row.model ?? row.id) || (probe.version !== undefined && probe.version !== row.version)) return;
+  return probe.efforts;
+}
+
 export function azureCodexCatalog(deployments: Record<string, unknown>[], observed: (slug: string) => string[] | 'unsupported' | undefined) {
-  return deployments.flatMap(({ id, model }, priority) => {
+  return deployments.flatMap(({ id }, priority) => {
     if (typeof id !== 'string') return [];
-    const name = typeof model === 'string' ? model : id;
-    const capability = observed(id) ?? levels.get(name) ?? (/^gpt-audio(?:-|$)/.test(name) ? 'unsupported' : []);
+    const capability = observed(id) ?? [];
     if (capability === 'unsupported') return [];
-    return [{ slug: id, display_name: id, description: 'Azure OpenAI deployment (Azure credits)',
+    return [azureCodexRow(id, priority, capability)];
+  });
+}
+
+export type AzureCodexCapability = { model: string; version?: string; efforts: string[] };
+
+export function azureDeploymentIdentity(row: Record<string, unknown>) {
+  return typeof row.model === 'string' ? { model:row.model, version:typeof row.version === 'string' ? row.version : undefined } : null;
+}
+
+/** Price-feed flags are not a complete list; a probe for another version or alias is not evidence either. */
+export function azurePickerEfforts(row: { model: string; version?: string; observed?: string[] | 'unsupported'; metadata: { reasoning?: boolean; efforts: string[] } }, probe?: AzureCodexCapability) {
+  if (row.observed === 'unsupported') return [];
+  const verified = probe && row.model === probe.model && (probe.version === undefined || row.version === probe.version) ? probe.efforts : undefined;
+  if (verified?.length === 0) return [];
+  return row.observed ?? verified ?? (row.metadata.reasoning === false ? [] : row.metadata.efforts);
+}
+
+export function azureCodexRow(id: string, priority: number, efforts: string[]) {
+  const position = (effort: string) => rank(effort) < 0 ? order.length : rank(effort);
+  const capability = [...new Set(efforts)].sort((a, b) => position(a) - position(b));
+  return { slug: id, display_name: id, description: 'Azure OpenAI deployment',
       default_reasoning_level: capability.includes('medium') ? 'medium' : capability[0] ?? null,
       supported_reasoning_levels: capability.map(effort => ({ effort, description: effort })),
       shell_type: 'shell_command', visibility: 'list', supported_in_api: true, priority,
       support_verbosity: false, truncation_policy: { mode: 'tokens', limit: 10_000 }, experimental_supported_tools: [],
-      base_instructions: 'You are Codex, a coding assistant working with the user in a shared workspace.', use_responses_lite: false }];
-  });
+      base_instructions: 'You are Codex, a coding assistant working with the user in a shared workspace.', use_responses_lite: false };
 }

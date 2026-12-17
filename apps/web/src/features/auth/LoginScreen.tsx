@@ -357,7 +357,7 @@ export function LoginScreen({
             textAlign: "left"
           }}
         >
-          <div style={{ fontWeight: 600, marginBottom: "0.35rem", color: "var(--room-text, #e2e8f0)" }}>
+          <div style={{ fontWeight: 600, marginBottom: "0.35rem" }}>
             Self-hosted installation help:
           </div>
           <div style={{ marginBottom: "0.35rem" }}>

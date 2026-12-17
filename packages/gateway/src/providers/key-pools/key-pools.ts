@@ -1,5 +1,9 @@
+import { managedAzureThread, type ManagedCodex } from "../space/managed-codex.js";
+import { azurePilotCost, createAzureMetadataSource, pilotDeployment, type PilotDeployment } from "./azure-pilot-inventory.js";
+import type { AzureRoom } from "../../azure-account-credits.js";
+import { exactRequest, hasPrivateContext, keyHasRoomForModel, pilotCatalog } from "../space/codex-pilot.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { GATEWAY_FREE_GRANTS, GATEWAY_KEYLESS_KEY, GATEWAY_POOL_FREE_MODELS, NOUS_AZURE_MODEL, type GatewayFreeGrant, type GatewayProvider, type GatewaySettings } from "@space/contracts";
+import { gatewayModelDisabled, gatewayPoolModelFree, GATEWAY_FREE_GRANTS, GATEWAY_KEYLESS_KEY, GATEWAY_POOL_FREE_MODELS, NOUS_AZURE_MODEL, type GatewayFreeGrant, type GatewayProvider, type GatewaySettings } from "@space/contracts";
 import type { GatewayAccountRecord, GatewayApiKeyRecord } from "@space/db";
 import type { AccountPool } from "../../accounts/account-pool.js";
 import { CODE_CLIENTS, detectClient, requestOrigin } from "../../client-detect.js";
@@ -7,8 +11,8 @@ import { gatewayError, gatewayErrors } from "../../errors.js";
 import { claudeCostUsd, costUsd, priceForModel, type ModelPrice } from "../../pricing/pricing.js";
 import { ClaudeStreamInspector, claudeResponseUsage, type ClaudeUsageTokens } from "../claude/stream.js";
 import { isClaudeCodeRequest } from "../claude/api-key.js";
-import { checkKeyLimits, PolicyRejection } from "../../policy.js";
-import { readBounded } from "../../proxy-util.js";
+import { assertModelAllowed, checkKeyLimits, PolicyRejection } from "../../policy.js";
+import { hashKey, header, readBounded } from "../../proxy-util.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
 import { selectAccount } from "../../router/balancer.js";
 import { parseRetryAfter } from "../../router/retry.js";
@@ -16,7 +20,10 @@ import { GOOGLE_AI_KEY_PATTERN } from "../google-ai/embeddings.js";
 import { LOCAL_CHAT, LOCAL_CHAT_PORT, localChatServer } from "../local/chat.js";
 import type { GatewayRouteHelpers } from "../../server.js";
 import type { ModelChecks } from "./model-checks.js";
-import { azureCodexCatalog, azureResponseCapability, azureResponsesBody } from "./azure-codex-catalog.js";
+import { AzureToolEvidence, azureModelField } from "./azure-tool-evidence.js";
+import { azureDeploymentPages, azureDeploymentReady } from "./azure-deployment-pages.js";
+import { azureCodexRefusal, requestedAzureCapability } from "./azure-codex-refusal.js";
+import { azureCodexCatalog, azureCodexRow, type AzureCodexCapability, azureDeploymentIdentity, azurePickerEfforts, azureResponseCapability, azureResponsesBody, azureVerifiedCapability } from "./azure-codex-catalog.js";
 import { ChatRequestError, ChatStreamTranslator, chatToResponses, responseToChatCompletion } from "../codex/chat.js";
 import { userServerRefusal, userServerUrlFrom } from "./user-server.js";
 import { createAdminGuard } from "../../admin/codex-sign-in.js";
@@ -189,7 +196,7 @@ export const keyPoolProviders: Record<"openai" | "openrouter" | "deepseek" | "gr
     creditUntil: "2027-08-04T04:44:00Z", cooldownSeconds: 60, spendsGrant: true,
     checkUrl: "https://{account}.openai.azure.com/openai/v1/models",
     models: { url: "https://{account}.openai.azure.com/openai/deployments?api-version=2022-12-01",
-      ids: (payload) => stringsOf(rows(field(payload, "data")), "id")?.filter(azureDeploymentAllowed) ?? null },
+      ids: (payload) => stringsOf(rows(field(payload, "data"))?.filter(azureDeploymentReady) ?? null, "id")?.filter(azureDeploymentAllowed) ?? null },
     keyFrom: azureKeyFrom },
   // shortcut: Z.AI's key shape (`<id>.<secret>`) is not pinned, so the check decides; pin it once a key is seen.
   zai: { provider: "ZAI", label: "Z.AI", baseUrl: "https://api.z.ai/api/paas/v4", keyPattern: /^[A-Za-z0-9_.-]{20,300}$/,
@@ -249,7 +256,7 @@ export function poolUpstream(url: string, apiKey: string): { url: string; token:
 }
 
 /** A pool's model ids as its catalog lists them through one key (the daily probe and the supported-models list), or the HTTP status. */
-export async function catalogIds(entry: KeyPoolProvider, apiKey: string, fetchImpl: typeof fetch, baseUrl = entry.baseUrl): Promise<{ ids: string[] } | { status: number }> {
+export async function catalogIds(entry: KeyPoolProvider, apiKey: string, fetchImpl: typeof fetch, baseUrl = entry.baseUrl, disabledModels: string[] = [], onAzure?: (rows: Record<string, unknown>[]) => void): Promise<{ ids: string[] } | { status: number }> {
   if (entry.fixedModels) return { ids: [...entry.fixedModels] };
   const catalog = poolUpstream(entry.models?.url ?? `${baseUrl}/models`, apiKey);
   const refused = await refusedServer(entry, catalog.url);
@@ -259,6 +266,15 @@ export async function catalogIds(entry: KeyPoolProvider, apiKey: string, fetchIm
   if (!listed.ok) return { status: listed.status };
   let payload: unknown = null;
   try { payload = JSON.parse(await readBounded(listed, 16 * 1024 * 1024)); } catch { /* not JSON: no ids */ }
+  if (entry.provider === "AZURE_OPENAI") {
+    const {data} = await azureDeploymentPages(payload, catalog.url, async page => {
+      const response = await fetchImpl(page, {headers: keyHeaders(entry, catalog.token), redirect: "error", signal: AbortSignal.timeout(20_000)});
+      if (!response.ok) throw new Error("Incomplete Azure deployment list.");
+      return JSON.parse(await readBounded(response, 16 * 1024 * 1024));
+    });
+    onAzure?.(data);
+    payload = {data:data.filter(row => !gatewayModelDisabled(row.model, disabledModels))};
+  }
   const ids = entry.models ? entry.models.ids(payload) : stringsOf(rows(field(payload, "data")), "id");
   // A pool without a card: its free models first (Z.AI's own list leaves them out), then the paid ones it lists.
   const free = GATEWAY_POOL_FREE_MODELS[entry.provider] ?? [];
@@ -406,24 +422,120 @@ const OVERFLOW_REST_MS = 10 * 60_000;
 /** The Bedrock model a Claude Code request overflows to: Haiku and Sonnet calls on Sonnet, the rest (code work) on Opus. */
 export const bedrockOverflowModel = (model: string) => (/sonnet|haiku/i.test(model) ? "claude-sonnet-5-5" : "claude-opus-5-5");
 
-export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRouteHelpers, options: {
-  pools: Partial<Record<KeyPoolSlug, AccountPool>>; logs: RequestLogWriter; settings: () => Promise<GatewaySettings>;
-  fetchImpl?: typeof fetch; now?: () => number; maxAccountAttempts?: number; baseUrls?: Partial<Record<KeyPoolSlug, string>>;
-  settleKeyUsage?: (keyId: string, usage: { inputTokens: number; outputTokens: number; costMicros: number; model: string | null; at: string }) => Promise<void>;
-  checks?: ModelChecks; internalToken?: string | null;
-  nousPoolKey?: () => Promise<GatewayApiKeyRecord | undefined>;
-  /** Gemini Pro's chat on the Antigravity pool (images-route.ts); without it the GOOGLE_AI pool refuses Pro. */
-  geminiProChat?: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+interface PoolCreditOptions {
+  now?: () => number;
+  settings: () => Promise<GatewaySettings>;
   /** The credit grants (GATEWAY_FREE_GRANTS) and what a provider has spent since a day (the gateway's daily sums); without them a credit pool refuses. */
   grants?: Partial<Record<GatewayProvider, GatewayFreeGrant>>; creditSpent?: (provider: GatewayProvider, sinceDay: string) => Promise<number>;
   /** The newest billing reading of a shared credit (GatewayFreeGrant.sharedUsd: Azure's, readAzureCredit); without one the pool keeps its own amount stop. */
   sharedCredit?: () => Promise<{ day: string; leftUsd: number } | null>;
+}
+
+export function createPoolCreditPolicy(options: PoolCreditOptions) {
+  const now = options.now ?? Date.now;
+  /** Whether a no-card pool's grant may pay this paid model now (before its cutoff and priced); the credit itself is checked apart. */
+  const paidGrantOpen = (entry: KeyPoolProvider, model: string) =>
+    Boolean(entry.paidOnGrant && now() < Date.parse(entry.paidOnGrant.until) && priceForModel(model, entry.paidOnGrant.prices));
+
+  /** Why a credit pool may not spend now (code and message), or null. */
+  async function creditRefusal(entry: KeyPoolProvider): Promise<[string, string] | null> {
+    const grant = (options.grants ?? GATEWAY_FREE_GRANTS)[entry.provider];
+    if (!grant?.amount || grant.unit !== "usd" || !options.creditSpent) {
+      return ["credit_not_recorded", `${entry.label} has no credit recorded in Space Gateway; a card would pay, so it sends nothing there.`];
+    }
+    if (grant.validUntil && new Date(now()).toISOString().slice(0, 10) > grant.validUntil) {
+      return ["credit_expired", `${entry.label}'s credit ended on ${grant.validUntil}; past it a card pays, so Space Gateway stopped using it.`];
+    }
+    const reading = grant.sharedUsd ? await options.sharedCredit?.().catch(() => null) : null;
+    if (grant.sharedUsd && reading && now() - Date.parse(reading.day) <= SHARED_READING_MAX_AGE_MS) {
+      // Billing lags a day or more: the pool's own spend since the reading's day comes off again, so it errs early.
+      const left = reading.leftUsd - await options.creditSpent(entry.provider, reading.day);
+      return left <= grant.sharedUsd * (1 - CREDIT_STOP) ? ["credit_spent", `${entry.label}'s shared $${grant.sharedUsd} credit has about $${left.toFixed(2)} left; Space Gateway stops at ${CREDIT_STOP * 100}% spent so the card is never charged.`] : null;
+    }
+    const spent = await options.creditSpent(entry.provider, grant.since);
+    if (spent >= grant.amount * CREDIT_STOP) {
+      return ["credit_spent", grant.sharedUsd
+        ? `${entry.label} has spent about $${spent.toFixed(2)} of Space Gateway's own $${grant.amount} stop, used while no billing reading of the shared $${grant.sharedUsd} credit is under ${SHARED_READING_MAX_AGE_MS / 86_400_000} days old; Space Gateway stops at ${CREDIT_STOP * 100}% so the card is never charged.`
+        : `${entry.label} has spent about $${spent.toFixed(2)} of its $${grant.amount} credit; Space Gateway stops at ${CREDIT_STOP * 100}% so the card is never charged.`];
+    }
+    if (entry.provider !== "BEDROCK") return null;
+    const cap = (await options.settings()).bedrockDailyCapUsd;
+    const today = await options.creditSpent(entry.provider, new Date(now()).toISOString().slice(0, 10));
+    return today >= cap * CREDIT_STOP
+      ? ["daily_cap_reached", `${entry.label} has spent about $${today.toFixed(2)} today of its $${cap} daily cap; Space Gateway stops at ${CREDIT_STOP * 100}% until tomorrow (UTC).`] : null;
+  }
+  return { paidGrantOpen, creditRefusal };
+}
+
+export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRouteHelpers, options: PoolCreditOptions & {
+  pools: Partial<Record<KeyPoolSlug, AccountPool>>; logs: RequestLogWriter;
+  fetchImpl?: typeof fetch; maxAccountAttempts?: number; baseUrls?: Partial<Record<KeyPoolSlug, string>>;
+  settleKeyUsage?: (keyId: string, usage: { inputTokens: number; outputTokens: number; costMicros: number; model: string | null; at: string }) => Promise<void>;
+  managedAzure?: ManagedCodex["azure"];
+  dailyProbe?: (inventories: Map<GatewayProvider, string[]>) => Promise<void>;
+  checks?: ModelChecks; internalToken?: string | null;
+  nousPoolKey?: () => Promise<GatewayApiKeyRecord | undefined>;
+  /** Gemini Pro's chat on the Antigravity pool (images-route.ts); without it the GOOGLE_AI pool refuses Pro. */
+  geminiProChat?: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  azureCodexCapabilities?: () => Promise<Map<string, AzureCodexCapability>>;
+  azureRoom?: (ids: string[], now: number) => Promise<Map<string, AzureRoom>>;
 }) {
+  const { paidGrantOpen, creditRefusal } = createPoolCreditPolicy(options);
   const fetchImpl = options.fetchImpl ?? fetch;
-  const hidden = (entry: KeyPoolProvider, model: string) => Boolean(entry.hidesDeadModels && options.checks?.isDead(entry.provider, model));
+  const hidden = (entry: KeyPoolProvider, model: string, settings: GatewaySettings) => gatewayModelDisabled(model, settings.disabledModels) || Boolean(entry.hidesDeadModels && options.checks?.isDead(entry.provider, model));
   const now = options.now ?? Date.now;
   const maxAttempts = options.maxAccountAttempts ?? 3;
+  const azureMetadata = createAzureMetadataSource(fetchImpl, now);
+  const INVENTORY_REUSE_MS = 30_000; // A fresh list is fetched on menu open; a following turn can reuse it.
+  type PilotEntry = PilotDeployment & { observed?: string[] | "unsupported"; observedAt?: number };
+  const observation = (row?: PilotEntry) => row && ((Array.isArray(row.observed) && row.observed.length > 0) ||
+    (row.observedAt !== undefined && now() - row.observedAt < INVENTORY_REUSE_MS)) ? row.observed : undefined;
+  type AccountInventory = Map<string, PilotEntry>;
+  const verified = new Map<string, { at: number; resource: string; rows: AccountInventory }>();
+  async function pilotInventory(account: GatewayAccountRecord, pool: AccountPool, binding: AzureRoom, fresh: boolean): Promise<AccountInventory> {
+    const credential = (await pool.credentials(account)).accessToken;
+    const resource = credential.split(":", 1)[0]?.toLowerCase();
+    if (!resource || (binding.resource && binding.resource !== resource)) return new Map();
+    const saved = verified.get(account.id);
+    // A Responses call immediately following its live list can reuse that same verified resource inventory.
+    if (!fresh && saved?.resource === resource && now() - saved.at < INVENTORY_REUSE_MS) return saved.rows;
+    const metadata = await azureMetadata();
+    const entry = keyPoolProviders.azure, {url, token} = poolUpstream(entry.models!.url, credential);
+    const load = async (page: string) => {
+      const response = await fetchImpl(page, { headers: keyHeaders(entry, token), redirect: "error", signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) throw new Error("Azure resource inventory unavailable");
+      return JSON.parse(await readBounded(response, 16 * 1024 * 1024));
+    };
+    try {
+      const inventory: AccountInventory = new Map();
+      const {data} = await azureDeploymentPages(await load(url), url, load);
+      for (const row of data) {
+        if (typeof row.id !== "string" || !azureDeploymentAllowed(row.id)) continue;
+        const deployment = pilotDeployment(row, metadata);
+        if (!deployment) continue;
+        const old = saved?.resource === resource ? saved.rows.get(row.id) : undefined;
+        // A single upstream refusal is not a permanent property of a deployment version.
+        inventory.set(row.id, old?.model === deployment.model && old.version === deployment.version
+          ? { ...deployment, observed: observation(old), observedAt: old.observedAt } : deployment);
+      }
+      verified.set(account.id, {resource, at: now(), rows: inventory});
+      return inventory;
+    } catch { verified.delete(account.id); return new Map(); }
+  }
   const azureEfforts = new Map<string, string[]>();
+  const identities = new Map<string, Map<string, Record<string, unknown>>>();
+  function rememberDeployments(account: string, data: Record<string, unknown>[]) {
+    const seen = new Map<string, Record<string, unknown>>();
+    for (const row of data) {
+      if (typeof row.id !== 'string') continue;
+      const previous = identities.get(account)?.get(row.id);
+      if (previous && (previous.model !== row.model || previous.version !== row.version)) azureEfforts.delete(`${account}:${row.id}`);
+      seen.set(row.id, { id: row.id, model: row.model, version: row.version });
+    }
+    identities.set(account, seen);
+  }
+  const directProbes = async () => options.azureCodexCapabilities?.().catch(() => undefined);
+
   /** Gateway key + project → until when Claude Code's Bedrock reserve is not tried for it (claudeOverflow). */
   const overflowRests = new Map<string, number>();
   const nextSlot = new Map<GatewayProvider, number>();
@@ -435,8 +547,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     if (at > now()) await new Promise((resolve) => setTimeout(resolve, at - now()));
   }
 
-  function poolFor(request: FastifyRequest, reply: FastifyReply): { slug: KeyPoolSlug; entry: KeyPoolProvider; pool: AccountPool; baseUrl: string } | null {
-    const slug = (request.params as { provider?: string }).provider as KeyPoolSlug;
+  function poolFor(request: FastifyRequest, reply: FastifyReply, fixed?: KeyPoolSlug): { slug: KeyPoolSlug; entry: KeyPoolProvider; pool: AccountPool; baseUrl: string } | null {
+    const slug = fixed ?? (request.params as { provider?: string }).provider as KeyPoolSlug;
     const entry = keyPoolProviders[slug];
     const pool = entry ? options.pools[slug] : undefined;
     if (!entry || !pool) {
@@ -447,8 +559,18 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
   }
 
   /** The next key: round robin over usable keys in the gateway key's scope (or one key, for single-account routing). */
-  async function nextAccount(pool: AccountPool, settings: GatewaySettings, scope: Set<string> | null, tried: Set<string>) {
+  async function nextAccount(pool: AccountPool, settings: GatewaySettings, scope: Set<string> | null, tried: Set<string>, room?: Map<string, AzureRoom>) {
     const accounts = (await pool.accounts()).filter((account) => (!scope || scope.has(account.id)) && !tried.has(account.id));
+    if (room) {
+      for (const account of accounts.filter(a => room.has(a.id)).sort((a, b) => room.get(b.id)!.fraction - room.get(a.id)!.fraction)) {
+        const state = pool.toBalancerState(account);
+        if (state.status === "REAUTH_REQUIRED") continue;
+        const eligible = selectAccount([state], { now: now() / 1000, allowBackoffFallback: false });
+        pool.absorb(state);
+        if (eligible.account) return account;
+      }
+      return undefined;
+    }
     const states = accounts.map((account) => pool.toBalancerState(account));
     const result = selectAccount(states, { now: now() / 1000, routingStrategy: settings.routingStrategy === "SINGLE_ACCOUNT" ? "SINGLE_ACCOUNT" : "ROUND_ROBIN" });
     for (const state of states) pool.absorb(state);
@@ -490,43 +612,11 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     return false;
   }
 
-  /** Whether a no-card pool's grant may pay this paid model now (before its cutoff and priced); the credit itself is checked apart. */
-  const paidGrantOpen = (entry: KeyPoolProvider, model: string) =>
-    Boolean(entry.paidOnGrant && now() < Date.parse(entry.paidOnGrant.until) && priceForModel(model, entry.paidOnGrant.prices));
-
-  /** Why a credit pool may not spend now (code and message), or null. */
-  async function creditRefusal(entry: KeyPoolProvider): Promise<[string, string] | null> {
-    const grant = (options.grants ?? GATEWAY_FREE_GRANTS)[entry.provider];
-    if (!grant?.amount || grant.unit !== "usd" || !options.creditSpent) {
-      return ["credit_not_recorded", `${entry.label} has no credit recorded in Space Gateway; a card would pay, so it sends nothing there.`];
-    }
-    if (grant.validUntil && new Date(now()).toISOString().slice(0, 10) > grant.validUntil) {
-      return ["credit_expired", `${entry.label}'s credit ended on ${grant.validUntil}; past it a card pays, so Space Gateway stopped using it.`];
-    }
-    const reading = grant.sharedUsd ? await options.sharedCredit?.().catch(() => null) : null;
-    if (grant.sharedUsd && reading && now() - Date.parse(reading.day) <= SHARED_READING_MAX_AGE_MS) {
-      // Billing lags a day or more: the pool's own spend since the reading's day comes off again, so it errs early.
-      const left = reading.leftUsd - await options.creditSpent(entry.provider, reading.day);
-      return left <= grant.sharedUsd * (1 - CREDIT_STOP) ? ["credit_spent", `${entry.label}'s shared $${grant.sharedUsd} credit has about $${left.toFixed(2)} left; Space Gateway stops at ${CREDIT_STOP * 100}% spent so the card is never charged.`] : null;
-    }
-    const spent = await options.creditSpent(entry.provider, grant.since);
-    if (spent >= grant.amount * CREDIT_STOP) {
-      return ["credit_spent", grant.sharedUsd
-        ? `${entry.label} has spent about $${spent.toFixed(2)} of Space Gateway's own $${grant.amount} stop, used while no billing reading of the shared $${grant.sharedUsd} credit is under ${SHARED_READING_MAX_AGE_MS / 86_400_000} days old; Space Gateway stops at ${CREDIT_STOP * 100}% so the card is never charged.`
-        : `${entry.label} has spent about $${spent.toFixed(2)} of its $${grant.amount} credit; Space Gateway stops at ${CREDIT_STOP * 100}% so the card is never charged.`];
-    }
-    if (entry.provider !== "BEDROCK") return null;
-    const cap = (await options.settings()).bedrockDailyCapUsd;
-    const today = await options.creditSpent(entry.provider, new Date(now()).toISOString().slice(0, 10));
-    return today >= cap * CREDIT_STOP
-      ? ["daily_cap_reached", `${entry.label} has spent about $${today.toFixed(2)} today of its $${cap} daily cap; Space Gateway stops at ${CREDIT_STOP * 100}% until tomorrow (UTC).`] : null;
-  }
-
   /** `overflow`: the Claude route hands an already authenticated Claude Code request to this pool (claudeOverflow). */
-  async function forward(request: FastifyRequest, reply: FastifyReply, path: "chat/completions" | "responses" | "embeddings" | "rerank" | "messages", overflow?: KeyPoolSlug) {
+  async function forward(request: FastifyRequest, reply: FastifyReply, path: "chat/completions" | "responses" | "embeddings" | "rerank" | "messages", overflow?: KeyPoolSlug, pilot = false) {
     if (!overflow && !(await helpers.authenticate(request, reply))) return reply;
     const target = overflow ? { slug: overflow, entry: keyPoolProviders[overflow], pool: options.pools[overflow]!,
-      baseUrl: (options.baseUrls?.[overflow] ?? keyPoolProviders[overflow].baseUrl).replace(/\/+$/, "") } : poolFor(request, reply);
+      baseUrl: (options.baseUrls?.[overflow] ?? keyPoolProviders[overflow].baseUrl).replace(/\/+$/, "") } : poolFor(request, reply, pilot ? "azure" : undefined);
     if (!target) return reply;
     const { entry, pool } = target;
     let baseUrl = target.baseUrl;
@@ -559,6 +649,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : null;
     if (!model) return reply.code(400).send(gatewayError("invalid_request", "Missing required field: model.", "invalid_request_error"));
     const isAzure = entry.provider === "AZURE_OPENAI";
+    if (pilot && !exactRequest(request)) return reply.code(400).send(gatewayError("invalid_request", "The sponsored route requires exact-model policy."));
+    if (pilot && ((body.service_tier != null && !["auto", "default"].includes(String(body.service_tier))) || body.speed != null)) return reply.code(400).send(gatewayError("invalid_request", "Credit routing requires standard speed."));
     if (isAzure && !azureDeploymentAllowed(model)) {
       return reply.code(403).send(gatewayError("model_not_allowed", "Space uses Azure Global deployments only; select the model without the -eu suffix.", "invalid_request_error"));
     }
@@ -582,7 +674,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     if (entry.fixedModels && (!entry.fixedModels.includes(model) || body.speed !== undefined)) {
       return reply.code(400).send(gatewayError("model_not_listed", `${entry.label} sends only ${entry.fixedModels.join(", ")}, at standard speed.`, "invalid_request_error"));
     }
-    if (entry.spendsGrant) {
+    if (entry.spendsGrant && !pilot) {
       const refused = await creditRefusal(entry);
       if (refused) return reply.code(402).send(gatewayError(refused[0], refused[1]));
     }
@@ -594,22 +686,32 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       return reply.code(403).send(gatewayError("model_not_free", `${entry.label} has no card behind it, so Space Gateway sends it only its free models: ${free.join(", ")}.`, "invalid_request_error"));
     }
     try {
-      if (key.allowedModels.length > 0 && !key.allowedModels.includes(model)) {
-        throw new PolicyRejection(403, gatewayError("model_not_allowed", `This API key does not have access to model '${model}'`, "invalid_request_error"));
-      }
+      assertModelAllowed(key, model);
       checkKeyLimits(key, model, new Date(startedAt).toISOString());
     } catch (error) {
       if (error instanceof PolicyRejection) return reply.code(error.statusCode).send(error.envelope);
       throw error;
     }
     const settings = await options.settings();
+    if (pilot && !settings.providerOrder.some(r => r.route === "AZURE_OPENAI" && r.enabled)) return reply.code(403).send(gatewayError("route_disabled", "Azure OpenAI is off in the Gateway provider order."));
     const requestId = request.id;
     const streaming = body.stream === true;
     const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
+    const managedHash = pilot ? managedAzureThread(request, options.internalToken) : undefined;
+    const owner = managedHash && await options.managedAzure?.get(managedHash);
+    const boundScope = owner ? new Set(!scope || scope.has(owner) ? [owner] : []) : scope;
+    if (pilot && hasPrivateContext(body) && !owner) return reply.code(managedHash ? 409 : 400).send(gatewayError("provider_bound_context", "No verified Azure owner for this continuation."));
     const tried = new Set<string>();
-    const solIndex = isAzure && (path === "responses" || path === "chat/completions") && detectClient(request.headers) === "OpenCode"
+    const room = pilot ? await options.azureRoom?.((await pool.accounts()).map(a => a.id), startedAt).catch(() => undefined) : undefined;
+    if (pilot && !room?.size) return reply.code(402).send(gatewayError("azure_credit_unavailable", "No Azure account has verified sponsorship credit available for automatic routing."));
+    let servedDeployment: PilotEntry | undefined;
+    let refusedDeployment: PilotEntry | undefined;
+    let confirmedOnResource = false;
+    const solIndex = isAzure && !pilot && (path === "responses" || path === "chat/completions") && detectClient(request.headers) === "OpenCode"
       ? AZURE_GLOBAL_SOL.indexOf(model) : -1;
     const globalSol = solIndex >= 0;
+    const direct = isAzure && !pilot && (request.query as { space_effort_probe?: string })?.space_effort_probe !== "1"
+      ? await directProbes() : undefined;
     const azureDeployments = [model];
     // Stored references may point to a response owned by the original deployment; only replay self-contained input.
     const input = upstreamBody.input;
@@ -620,7 +722,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         if (key.allowedModels.length && !key.allowedModels.includes(fallback)) continue;
         try {
           checkKeyLimits(key, fallback, new Date(startedAt).toISOString());
-          azureDeployments.push(fallback);
+          if (!gatewayModelDisabled(fallback, settings.disabledModels)) azureDeployments.push(fallback);
         } catch (error) {
           if (!(error instanceof PolicyRejection)) throw error;
         }
@@ -628,17 +730,26 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     }
     // The model the upstream is sent, logged and priced (Bedrock sends a held 5.5 model's fallback, which costs more).
     let sent = model;
+    let azureResponseModel: string | null = null;
+    let azureTool: AzureToolEvidence | undefined;
+    const origin = requestOrigin(request);
+    const thread = isAzure && origin.clientName === "Codex CLI" && origin.project?.startsWith("pane:")
+      ? header(request, "session_id") ?? header(request, "x-codex-session-id") ?? (typeof body.prompt_cache_key === "string" ? body.prompt_cache_key : null)
+      : null;
+    const codexThreadHash = thread ? hashKey(JSON.stringify([origin.project, thread])) : null;
+    let sentEffort: string | null = null;
     const log = (account: GatewayAccountRecord | null, status: "success" | "error", errorCode: string | null, usage: PoolUsage | null,
-      firstTokenAt: number | null) => {
+      firstTokenAt: number | null, errorMessage?: string) => {
       // The provider's own figure first; OpenAI models fall back to the OpenAI list prices. Unknown stays unknown.
-      const cost = usage?.costUsd ?? (entry.provider === "OPENAI_API" ? costUsd(usage, model, null) : entry.provider === "AZURE_OPENAI" ? azureCostUsd(usage, sent)
+      const cost = usage?.costUsd ?? (entry.provider === "OPENAI_API" ? costUsd(usage, model, null) : entry.provider === "AZURE_OPENAI" ? (pilot ? azurePilotCost(usage, servedDeployment?.metadata) : azureCostUsd(usage, sent))
         : entry.paidOnGrant ? costUsd(usage, model, null, entry.paidOnGrant.prices) : null);
       options.logs.add({
         requestId, requestedAt: new Date(startedAt).toISOString(), provider: entry.provider, accountId: account?.id ?? null, apiKeyId: key.id, model: sent,
-        reasoningEffort: null, serviceTier: null, transport: "http", upstreamTransport: "http", status, errorCode, latencyMs: now() - startedAt,
+        reasoningEffort: sentEffort, serviceTier: null, transport: "http", upstreamTransport: "http", status, errorCode, errorMessage, latencyMs: now() - startedAt,
         firstTokenMs: firstTokenAt === null ? null : firstTokenAt - startedAt, inputTokens: usage?.inputTokens ?? null,
         cachedInputTokens: usage?.cachedInputTokens ?? null, outputTokens: usage?.outputTokens ?? null, reasoningTokens: null, costUsd: cost,
-        compressionTokensSaved: null, stickyKind: null, stickyKeyHash: null, ...requestOrigin(request)
+        compressionTokensSaved: null, stickyKind: null, stickyKeyHash: null, ...origin, azureResponseModel, codexThreadHash,
+        ...(status === "success" ? azureTool?.logFields() : undefined)
       });
       if (usage && options.settleKeyUsage) {
         void options.settleKeyUsage(key.id, { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, costMicros: Math.round((cost ?? 0) * 1e6), model: globalSol ? sent : model,
@@ -646,15 +757,16 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       }
     };
     const controller = new AbortController();
-    request.raw.once("close", () => { if (!reply.raw.writableEnded) controller.abort(); });
+    (pilot ? reply.raw : request.raw).once("close", () => { if (!reply.raw.writableEnded) controller.abort(); });
     // A chat answer tells whether the model lives (only 410, 404 and 200 count; the store writes only a change).
     const note = (status: number, reason: string | null) => {
       if (path === "chat/completions" && entry.hidesDeadModels) void options.checks?.record(entry.provider, model, status, reason?.slice(0, 300) ?? null).catch(() => undefined);
     };
-    type Failure = { status: number; text: string; retryHeaders?: Headers };
+    type Failure = { status: number; text: string; retryHeaders?: Headers; azureRefusal?: {account: GatewayAccountRecord; detail: string} };
     let last: Failure | null = null;
     let azureLimit: Failure | null = null;
     let deploymentIndex = 0;
+    let effortRejected = false;
     let retryAccount: GatewayAccountRecord | undefined;
     const nextAzureDeployment = (account: GatewayAccountRecord) => {
       if (deploymentIndex + 1 < azureDeployments.length) {
@@ -662,8 +774,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         retryAccount = account;
       }
     };
-    for (let accountAttempts = 0; retryAccount || accountAttempts < maxAttempts;) {
-      const account = retryAccount ?? await nextAccount(pool, settings, scope, tried);
+    for (let accountAttempts = 0; retryAccount || accountAttempts < (room?.size ?? maxAttempts);) {
+      const account = retryAccount ?? await nextAccount(pool, settings, boundScope, tried, room);
       if (entry.provider === "BEDROCK") sent = bedrockModel(model);
       if (!account) break;
       if (!retryAccount) {
@@ -681,10 +793,29 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         }
       }
       tried.add(account.id);
+      if (pilot) {
+        servedDeployment = (await pilotInventory(account, pool, room!.get(account.id)!, false).catch(() => undefined))?.get(model);
+        if (!servedDeployment || gatewayModelDisabled(servedDeployment.model, settings.disabledModels) || (refusedDeployment && (servedDeployment.model !== refusedDeployment.model || servedDeployment.version !== refusedDeployment.version))) continue;
+        const observed = observation(servedDeployment);
+        if (observed === "unsupported") continue;
+        const effort = (body.reasoning as {effort?: string} | null)?.effort;
+        if (effort && (observed ? !observed.includes(effort) : servedDeployment.metadata.reasoning === false)) { effortRejected = true; continue; }
+      }
       pool.markSelected(account.id, reply.raw);
       let upstream: Response;
       try {
         const apiKey = (await pool.credentials(account)).accessToken;
+        let deployment = isAzure && !pilot ? identities.get(account.id)?.get(sent) : undefined;
+        // After a cold start an alias must be resolved on this account before applying exclusions, even for a raw probe.
+        if (isAzure && !pilot && !deployment && settings.disabledModels.length) {
+          await catalogIds(entry, apiKey, fetchImpl, baseUrl, settings.disabledModels, rows => rememberDeployments(account.id, rows));
+          deployment = identities.get(account.id)?.get(sent);
+          if (!deployment) continue;
+        }
+        if (gatewayModelDisabled(deployment?.model, settings.disabledModels)) return reply.code(403).send(gatewayError("model_not_allowed", "This model is disabled in Space Gateway."));
+        const snapshot = direct?.get(sent);
+        const bound = room?.get(account.id)?.resource;
+        if (bound && bound !== apiKey.split(":", 1)[0]?.toLowerCase()) continue;
         const built = entry.messages ? await entry.messages({ apiKey, body, streaming, headers: request.headers, fetchImpl }) : null;
         const { url, token } = poolUpstream(`${baseUrl}/${viaResponses ? "responses" : path}`, apiKey);
         const refused = await refusedServer(entry, url);
@@ -697,8 +828,13 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         const headerWait = new AbortController();
         const headerTimer = entry.userServer ? setTimeout(() => headerWait.abort(), 120_000) : null;
         const outgoing = sent === model ? upstreamBody : { ...upstreamBody, model: sent };
-        const responseBody = isAzure && (path === "responses" || viaResponses)
-          ? azureResponsesBody(outgoing, sent, azureEfforts.get(`${account.id}:${sent}`)) : outgoing;
+        const rawProbe = (request.query as {space_effort_probe?: string} | undefined)?.space_effort_probe === "1";
+        const responseBody = !pilot && !rawProbe && isAzure && (path === "responses" || viaResponses)
+          ? azureResponsesBody(outgoing, azureEfforts.get(`${account.id}:${sent}`) ?? (deployment && snapshot?.efforts.length ? azureVerifiedCapability(deployment, snapshot) : undefined)) : outgoing;
+        if (isAzure) {
+          const effort = (responseBody.reasoning as {effort?: unknown} | null)?.effort;
+          sentEffort = typeof effort === "string" && /^[a-z][a-z0-9_-]{0,19}$/.test(effort) ? effort : null;
+        }
         upstream = await fetchImpl(built?.url ?? url, {
           method: "POST", body: built?.body ?? JSON.stringify(responseBody), redirect: redirectFor(entry),
           signal: entry.userServer ? AbortSignal.any([controller.signal, headerWait.signal]) : controller.signal,
@@ -718,6 +854,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         }
         pool.markTransientError(account.id);
         last = { status: 502, text: JSON.stringify(gatewayError("upstream_unavailable", `${entry.label} is unreachable.`)) };
+        if (pilot) break;
         continue;
       }
       if (!upstream.ok) {
@@ -725,10 +862,27 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         let azureError: Parameters<typeof azureResponseCapability>[0] & { type?: unknown } | undefined;
         if (isAzure) {
           try { azureError = JSON.parse(text)?.error; } catch { /* Azure may return a non-JSON rejection. */ }
-          if (path === "responses" && upstream.status === 400) {
-            const capability = azureResponseCapability(azureError ?? null);
-            if (Array.isArray(capability)) azureEfforts.set(`${account.id}:${sent}`, capability);
+        }
+        const azureValidation = isAzure && path === "responses" && upstream.status === 400;
+        const incompatible = azureValidation ? azureCodexRefusal(azureError) : null;
+        const unchangedRetry = incompatible && pilot && upstreamBody === body && !controller.signal.aborted && requestedAzureCapability(body, incompatible.param);
+        if (unchangedRetry) {
+          refusedDeployment = servedDeployment;
+          // Confirm an intermittent pre-output rejection once on its original resource before caching a negative or trying a peer.
+          if (!confirmedOnResource && incompatible.confirmOnResource) {
+            confirmedOnResource = true;
+            retryAccount = await nextAccount(pool, settings, new Set([account.id]), new Set(), room);
+            if (retryAccount) {
+              last = { status: upstream.status, text, azureRefusal: { account, detail: incompatible.detail } };
+              continue;
+            }
           }
+        }
+        if (azureValidation) {
+          const capability = azureResponseCapability(azureError ?? null);
+          const known = servedDeployment ?? verified.get(account.id)?.rows.get(sent);
+          if (known && capability !== undefined) { known.observed = capability; known.observedAt = now(); }
+          if (!pilot && Array.isArray(capability)) azureEfforts.set(`${account.id}:${sent}`, capability);
         }
         const stripped = upstream.status === 400 && isForeignReasoningError(azureError?.code, azureError?.message) ? withoutEncryptedReasoning(upstreamBody) : null;
         if (stripped) {
@@ -742,6 +896,11 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         if (isAzure && last.status === 429) last.retryHeaders = upstream.headers;
         note(last.status, last.text);
         if (refused) break;
+        if (incompatible) {
+          last.azureRefusal = { account, detail: incompatible.detail };
+          if (unchangedRetry && !owner && !hasPrivateContext(body)) continue;
+          break;
+        }
         // Bedrock's 403 about a model (5.5 at quota 0) leaves the key in rotation; a held model retries once on its fallback with the same key.
         const modelRefusal = entry.provider === "BEDROCK" && upstream.status === 403 ? bedrockModelRefused(model, text) : null;
         if (modelRefusal === "fallback") { tried.delete(account.id); continue; }
@@ -759,7 +918,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           continue;
         }
         // A 410 (an end-of-life model) and other request errors are the model's or the request's, never the key's: passed through as is.
-        if (await recordFailure(entry, pool, account, upstream.status, text, upstream.headers.get("retry-after"))) continue;
+        if (await recordFailure(entry, pool, account, upstream.status, text, upstream.headers.get("retry-after")) && !(pilot && upstream.status >= 500)) continue;
         break;
       }
       const contentType = upstream.headers.get("content-type") ?? "application/json";
@@ -782,12 +941,16 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       void pool.markSuccess(account.id).catch(() => undefined);
       void pool.touch(account.id, new Date(startedAt).toISOString()).catch(() => undefined);
       note(200, null);
+      if (codexThreadHash && path === "responses") azureTool = new AzureToolEvidence(codexThreadHash, upstream);
       const reportedModel = globalSol ? sent : model;
+      if (managedHash) options.managedAzure?.set(managedHash,account.id);
       if (!reader) {
         let text = await upstream.text();
         let usage: PoolUsage | null = null;
         try {
           const payload: unknown = JSON.parse(text);
+          if (isAzure) azureResponseModel = azureModelField(payload);
+          azureTool?.complete(payload);
           usage = entry.messages ? claudePoolUsage(claudeResponseUsage(payload), sent) : readPoolUsage(payload);
           if (viaResponses) text = JSON.stringify(responseToChatCompletion(payload as Record<string, unknown>, reportedModel, Math.floor(startedAt / 1000)));
         } catch { /* passed through as is */ }
@@ -820,10 +983,15 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           const lines = pending.split("\n");
           pending = lines.pop() ?? "";
           for (const line of lines) {
-            if (!line.startsWith("data:") || !/usage|insufficient_quota|credit_balance_exhausted|rate_limit_exceeded/.test(line)) continue;
+            if (!line.startsWith("data:")) continue;
+            if (!/usage|insufficient_quota|credit_balance_exhausted|rate_limit_exceeded/.test(line)
+              && !(isAzure && line.includes('"model"'))
+              && !(azureTool && /"(?:response\.(?:created|output_item\.done|completed|failed|incomplete)|error)"/.test(line))) continue;
             try {
               type StreamError = { code?: unknown; type?: unknown; message?: unknown };
               const event = JSON.parse(line.slice(5).trim()) as { error?: StreamError; response?: { error?: StreamError } };
+              azureTool?.event(event);
+              if (isAzure) azureResponseModel = azureModelField(event.response) ?? azureModelField(event) ?? azureResponseModel;
               usage = readPoolUsage(event) ?? usage;
               // OpenAI answers 200 and fails the stream for a key without credit (29/10, every Nous turn on the OpenAI pool):
               // event "error" {error: {code: credit_balance_exhausted}}, then response.failed {response: {error: {type: insufficient_quota}}}.
@@ -850,7 +1018,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       log(account, failed ? "error" : "success", failed, usage, firstTokenAt);
       return reply;
     }
-    log(null, "error", last ? `http_${last.status}` : "no_accounts", null, null);
+    log(last?.azureRefusal?.account ?? null, "error", last ? `http_${last.status}` : effortRejected ? "unsupported_effort" : "no_accounts", null, null, last?.azureRefusal?.detail);
     if (last) {
       for (const name of ["retry-after", "retry-after-ms"]) {
         const value = last.retryHeaders?.get(name);
@@ -858,10 +1026,12 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       }
       return reply.code(last.status).header("content-type", "application/json").header("x-request-id", requestId).send(last.text);
     }
+    if (effortRejected) return reply.code(400).send(gatewayError("unsupported_effort", "No eligible deployment accepts the requested reasoning effort."));
     return reply.code(503).send(gatewayErrors.noAccounts());
   }
 
   app.post("/pools/:provider/v1/chat/completions", (request, reply) => forward(request, reply, "chat/completions"));
+  app.post("/pools/azure/v1/sponsored/responses", (request, reply) => forward(request, reply, "responses", undefined, true));
   app.post("/pools/:provider/v1/responses", (request, reply) => forward(request, reply, "responses"));
   // Embeddings and rerank (Jina AI, 7/11; OpenAI-shaped embeddings on the other pools too).
   app.post("/pools/:provider/v1/embeddings", (request, reply) => forward(request, reply, "embeddings"));
@@ -907,9 +1077,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     const key = request.gatewayApiKey!;
     const startedAt = now();
     try {
-      if (key.allowedModels.length > 0 && !key.allowedModels.includes(model)) {
-        throw new PolicyRejection(403, gatewayError("model_not_allowed", `This API key does not have access to model '${model}'`, "invalid_request_error"));
-      }
+      assertModelAllowed(key, model);
       checkKeyLimits(key, model, new Date(startedAt).toISOString());
     } catch (error) {
       if (error instanceof PolicyRejection) return reply.code(error.statusCode).send(error.envelope);
@@ -959,34 +1127,76 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
   const guard = createAdminGuard(options.internalToken ?? null);
   app.post("/__space-gateway/admin/pool-models", async (request, reply) => {
     if (!(await guard(request, reply))) return reply;
+    const settings = await options.settings();
+    const inventories = new Map<GatewayProvider, string[]>();
     const asked = (request.body as { providers?: unknown } | null)?.providers;
     const slugs = (Object.keys(keyPoolProviders) as KeyPoolSlug[]).filter((slug) => options.pools[slug] && (!Array.isArray(asked) || asked.includes(keyPoolProviders[slug].provider)));
     const data = await Promise.all(slugs.map(async (slug) => {
       const entry = keyPoolProviders[slug], pool = options.pools[slug]!;
-      const account = (await pool.accounts()).find((candidate) => candidate.status === "ACTIVE");
+      const accounts = await pool.accounts().catch(() => null);
+      if (!accounts) return { provider: entry.provider, models: null, error: "Account inventory unavailable." };
+      const account = accounts.find(candidate => candidate.status === "ACTIVE");
       if (!account) return { provider: entry.provider, models: null, error: "No active key." };
-      const listed = await catalogIds(entry, (await pool.credentials(account)).accessToken, fetchImpl, (options.baseUrls?.[slug] ?? entry.baseUrl).replace(/\/+$/, ""))
+      const listed = await pool.credentials(account).then(({accessToken}) => catalogIds(entry, accessToken, fetchImpl, (options.baseUrls?.[slug] ?? entry.baseUrl).replace(/\/+$/, ""), settings.disabledModels, rows => rememberDeployments(account.id, rows)))
         .catch(() => ({ status: 0 }));
-      return "ids" in listed ? { provider: entry.provider, models: listed.ids.filter((id) => !hidden(entry, id)), error: null }
+      if ("ids" in listed) inventories.set(entry.provider, listed.ids);
+      return "ids" in listed ? { provider: entry.provider, models: listed.ids.filter((id) => !hidden(entry, id, settings)), error: null }
         : { provider: entry.provider, models: null, error: listed.status ? `${entry.label} answered HTTP ${listed.status} to its model list.` : `${entry.label} could not be reached.` };
     }));
+    if ((request.body as {daily?: unknown})?.daily === true) void options.dailyProbe?.(inventories).catch(() => app.log.warn("Daily pool checks deferred."));
     return { data, fetchedAt: new Date(now()).toISOString() };
   });
   async function poolModels(request: FastifyRequest, reply: FastifyReply, target: NonNullable<ReturnType<typeof poolFor>>, key: GatewayApiKeyRecord, codex: boolean, requiredModel?: string) {
     const settings = await options.settings();
     const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
     const tried = new Set<string>();
-    let listed = false;
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const account = await nextAccount(target.pool, settings, scope, tried);
+    const aggregateAzure = target.entry.provider === "AZURE_OPENAI" && !requiredModel;
+    const sponsored = aggregateAzure && pilotCatalog(request);
+    const resources = aggregateAzure ? new Set((await target.pool.accounts()).filter(a => (!scope || scope.has(a.id)) && a.status !== "PAUSED" && a.status !== "DEACTIVATED").map(a => a.id)) : null;
+    if (sponsored) {
+      const [balances, probes] = await Promise.all([
+        options.azureRoom?.((await target.pool.accounts()).map(a => a.id), now()).catch(() => undefined),
+        codex ? options.azureCodexCapabilities?.().catch(() => undefined) : undefined
+      ]);
+      const inventory = new Map<string, {row: PilotEntry; efforts: string[]}>();
+      while (balances && !isClaudeCodeRequest(request.headers) && (!target.entry.creditUntil || now() < Date.parse(target.entry.creditUntil))) {
+        const account = await nextAccount(target.pool, settings, resources, tried, balances);
+        if (!account) break;
+        tried.add(account.id);
+        const listed = await pilotInventory(account, target.pool, balances.get(account.id)!, true).catch(() => undefined);
+        for (const [id, candidate] of listed ?? []) {
+          if (hidden(target.entry, id, settings) || gatewayModelDisabled(candidate.model, settings.disabledModels) || candidate.observed === "unsupported" || (key.enforcedModel && key.enforcedModel !== id) || (key.allowedModels.length && !key.allowedModels.includes(id)) || !keyHasRoomForModel(key, id, now())) continue;
+          if (inventory.has(id)) continue;
+          const probe = probes?.get(id);
+          // During a redeploy partial price flags are not an alternative to an exact capability observation.
+          if (codex && options.azureCodexCapabilities && !candidate.observed && !azureVerifiedCapability(candidate, probe)) continue;
+          const efforts = azurePickerEfforts(candidate, probe);
+          if (codex && !efforts.length) continue;
+          inventory.set(id, {row:candidate, efforts});
+        }
+      }
+      const entries = [...inventory].sort(([a], [b]) => a.localeCompare(b));
+      const limits = (row: PilotEntry) => ({ ...(row.metadata.input ? {max_input_tokens: row.metadata.input} : {}), ...(row.metadata.output ? {max_output_tokens: row.metadata.output} : {}) });
+      reply.header("cache-control", "no-store");
+      return codex ? { models: entries.map(([id, {row, efforts}], i) => ({ ...azureCodexRow(id, i, efforts), ...limits(row) })) }
+        : { object: "list", data: entries.map(([id, {row}]) => ({ id, object: "model", owned_by: target.entry.label, ...limits(row) })) };
+    }
+    const probes = target.entry.provider === "AZURE_OPENAI" && codex ? await directProbes() : undefined;
+    const capability = (account: string, row: Record<string, unknown>) => azureEfforts.get(`${account}:${row.id}`) ?? azureVerifiedCapability(row, probes?.get(String(row.id)));
+    const inventory = new Map<string, { row: Record<string, unknown>; levels: string[] | 'unsupported' | undefined; identity: ReturnType<typeof azureDeploymentIdentity> }>();
+    let listed = false, resourceLists = 0;
+    for (let attempt = 0; attempt < (resources?.size ?? maxAttempts); attempt += 1) {
+      const account = await nextAccount(target.pool, settings, resources ?? scope, tried);
       if (!account) break;
       tried.add(account.id);
-      if (target.entry.fixedModels) return { object: "list", data: target.entry.fixedModels.map((id) => ({ id, object: "model", owned_by: target.entry.label })) };
+      if (target.entry.fixedModels) return { object: "list", data: target.entry.fixedModels.filter(id => !hidden(target.entry, id, settings)).map((id) => ({ id, object: "model", owned_by: target.entry.label })) };
       try {
         const catalog = target.entry.models;
-        const { url, token } = poolUpstream(catalog?.url ?? `${target.baseUrl}/models`, (await target.pool.credentials(account)).accessToken);
-        const upstream = await fetchImpl(url, { headers: { ...keyHeaders(target.entry, token), accept: "application/json", ...clientAgent(target.entry, request) },
-          signal: AbortSignal.timeout(20_000) });
+        const credential = (await target.pool.credentials(account)).accessToken;
+        const { url, token } = poolUpstream(catalog?.url ?? `${target.baseUrl}/models`, credential);
+        const fetchPage = (page: string) => fetchImpl(page, { headers: { ...keyHeaders(target.entry, token), accept: "application/json", ...clientAgent(target.entry, request) },
+          ...(aggregateAzure ? { redirect: "error" as const } : {}), signal: AbortSignal.timeout(20_000) });
+        const upstream = await fetchPage(url);
         const text = await readBounded(upstream, 16 * 1024 * 1024);
         const free = GATEWAY_POOL_FREE_MODELS[target.entry.provider];
         if (upstream.ok && free) {
@@ -995,13 +1205,13 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           if (target.entry.paidOnGrant && now() < Date.parse(target.entry.paidOnGrant.until) && !(await creditRefusal(target.entry))) {
             try { paid = (stringsOf(rows(field(JSON.parse(text), "data")), "id") ?? []).filter((id) => !free.includes(id) && paidGrantOpen(target.entry, id)); } catch { /* not JSON: free only */ }
           }
-          return { object: "list", data: [...free, ...paid].map((id) => ({ id, object: "model", owned_by: target.entry.label })) };
+          return { object: "list", data: [...free, ...paid].filter(id => !hidden(target.entry, id, settings)).map((id) => ({ id, object: "model", owned_by: target.entry.label })) };
         }
         if (upstream.ok && !catalog) {
           let list: { data?: unknown } | null = null;
-          if (target.entry.hidesDeadModels) try { list = JSON.parse(text) as { data?: unknown }; } catch { /* passed through as is */ }
+          try { list = JSON.parse(text) as { data?: unknown }; } catch { /* passed through as is */ }
           if (list && Array.isArray(list.data)) {
-            return { ...list, data: list.data.filter((row: { id?: unknown }) => !(typeof row?.id === "string" && hidden(target.entry, row.id))) };
+            return { ...list, data: list.data.filter((row: { id?: unknown }) => !(typeof row?.id === "string" && hidden(target.entry, row.id, settings))) };
           }
           return reply.code(200).header("content-type", upstream.headers.get("content-type") ?? "application/json").send(text);
         }
@@ -1010,20 +1220,47 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           let ids: string[] | null = null;
           let payload: unknown;
           let windows: Record<string, number> = {};
-          try { payload = JSON.parse(text); ids = catalog!.ids(payload); windows = catalog!.windows?.(payload) ?? {}; } catch { /* not JSON */ }
+          try {
+            payload = JSON.parse(text);
+            if (aggregateAzure) payload = await azureDeploymentPages(payload, url, async page => {
+              const response = await fetchPage(page);
+              if (!response.ok) throw new Error("Incomplete Azure deployment list.");
+              return JSON.parse(await readBounded(response, 16 * 1024 * 1024));
+            });
+            if (aggregateAzure) rememberDeployments(account.id, rows(field(payload, "data")) ?? []);
+            ids = catalog!.ids(payload); windows = catalog!.windows?.(payload) ?? {};
+          } catch { /* No authoritative inventory. */ }
           if (!ids) return reply.code(502).send(gatewayError("upstream_invalid", `${target.entry.label} answered its model catalog in an unknown shape.`));
-          let visible = ids.filter((id) => !hidden(target.entry, id));
+          let visible = ids.filter((id) => !hidden(target.entry, id, settings));
           if (target.entry.provider === "AZURE_OPENAI") {
             const allowed = key.allowedModels;
             const enforced = key.enforcedModel;
             visible = visible.filter(id => (!enforced || enforced === id) && (!allowed.length || allowed.includes(id)));
           }
+          if (aggregateAzure) {
+            const permitted = new Set(visible);
+            for (const row of rows(field(payload, "data")) ?? []) {
+              if (typeof row.id !== "string") continue;
+              if (!permitted.has(row.id) || gatewayModelDisabled(row.model, settings.disabledModels) || !azureDeploymentReady(row)) continue;
+              const levels = capability(account.id, row);
+              const previous = inventory.get(row.id);
+              const identity = azureDeploymentIdentity(row);
+              if (!previous) inventory.set(row.id, { row, levels, identity });
+              else {
+                if (JSON.stringify(previous.levels) !== JSON.stringify(levels)) previous.levels = undefined;
+                if (previous.identity?.model !== identity?.model || previous.identity?.version !== identity?.version) previous.identity = null;
+              }
+            }
+            resourceLists++;
+            continue;
+          }
           if (target.entry.provider === "AZURE_OPENAI" && codex) {
             listed = true;
             if (requiredModel && !visible.includes(requiredModel)) continue;
             const permitted = new Set(visible);
-            const deployments = (rows(field(payload, "data")) ?? []).filter(row => typeof row.id === "string" && permitted.has(row.id));
-            return { models: azureCodexCatalog(deployments, id => azureEfforts.get(`${account.id}:${id}`)) };
+            const deployments = (rows(field(payload, "data")) ?? []).filter(row => typeof row.id === "string" && permitted.has(row.id) && !gatewayModelDisabled(row.model, settings.disabledModels) && azureDeploymentReady(row));
+            const levels = new Map(deployments.map(row => [row.id, capability(account.id, row)]));
+            return { models: azureCodexCatalog(deployments, id => levels.get(id)) };
           }
           return { object: "list", data: visible.map((id) => ({ id, object: "model", owned_by: target.entry.label, ...(windows[id] ? { context_window: windows[id] } : {}) })) };
         }
@@ -1036,15 +1273,40 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         target.pool.markTransientError(account.id);
       }
     }
+    if (resources && resourceLists > 0) {
+      // An incomplete pool must not make the refresher delete deployments from an unreachable resource.
+      if (resourceLists !== resources.size) return reply.code(503).send(gatewayError("catalog_incomplete", "Could not list every scoped Azure resource."));
+      const sorted = [...inventory.entries()].sort(([a], [b]) => a.localeCompare(b));
+      if (codex) return { models: azureCodexCatalog(sorted.map(([, { row }]) => row), id => inventory.get(id)?.levels) };
+      return { object: "list", space_azure_inventory_complete: resourceLists === resources.size, space_azure_raw_effort_probe: true, data: sorted.map(([id, { levels, identity }]) => ({ id, object: "model", owned_by: target.entry.label, space_azure_responses: levels, space_azure_identity: identity })) };
+    }
     if (listed) return { models: [] };
     return reply.code(503).send(gatewayErrors.noAccounts());
   }
 
   // The provider's model catalog through any usable key, so clients can list models from the pool URL.
-  app.get<{ Querystring: { client_version?: string } }>("/pools/:provider/v1/models", async (request, reply) => {
+  app.get<{ Querystring: { client_version?: string; space_picker?: string } }>("/pools/:provider/v1/models", async (request, reply) => {
     if (!(await helpers.authenticate(request, reply))) return reply;
     const target = poolFor(request, reply);
-    return target ? poolModels(request, reply, target, request.gatewayApiKey!, Boolean(request.query.client_version)) : reply;
+    if (!target) return reply;
+    const key = request.gatewayApiKey!, { entry } = target;
+    if (request.query.space_picker !== "1") return poolModels(request, reply, target, key, Boolean(request.query.client_version));
+    // A mixed or paid list is not an opt-in. Only free/granted models or an explicit key model scope may be auto-added.
+    const azure = entry.provider === "AZURE_OPENAI";
+    const result = await poolModels(request, reply, target, key, azure);
+    if (reply.sent) return reply;
+    const listed = rows(field(result, azure ? "models" : "data"));
+    if (!listed) return reply.code(502).send(gatewayError("upstream_invalid", "No provider model list."));
+    const data = listed.flatMap(row => {
+      const id = azure ? row.slug : row.id;
+      if (typeof id !== "string" || (key.enforcedModel && key.enforcedModel !== id) || (key.allowedModels.length && !key.allowedModels.includes(id)) || !keyHasRoomForModel(key, id, now())) return [];
+      const eligible = entry.provider !== "GOOGLE_AI" && (entry.hidesDeadModels || entry.spendsGrant || paidGrantOpen(entry, id) ||
+        gatewayPoolModelFree(entry.provider, id) === true || key.enforcedModel === id || key.allowedModels.includes(id));
+      const efforts = azure ? rows(row.supported_reasoning_levels)?.map(level => level.effort) :
+        field(row.reasoning, "supported_efforts") ?? field(row.reasoning, "supportedEfforts") ?? row.reasoning_effort_levels;
+      return [{id, eligible: !!eligible, output_modalities: row.output_modalities, reasoning_effort_levels: efforts}];
+    });
+    return {space_picker: true, data};
   });
 
   // Nous's API gets the catalog through the runner's scope; the runner alone needs the bearer key.

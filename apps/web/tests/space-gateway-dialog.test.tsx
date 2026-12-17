@@ -18,7 +18,7 @@ const settings: GatewaySettings = {
   displayAccountWindows: "BOTH", displayBurnProjection: true,
   upstreamStreamTransport: "DEFAULT", promptCacheTtlSeconds: 1800, importWithoutOverwrite: true, warmupEnabled: false, warmupWindows: "BOTH",
   warmupModel: "auto", warmupPrompt: "Say OK.", warmupCooldownSeconds: 3600, warmupMinAvailablePercent: 100, claudeApiKeyFallback: false, anthropicMonthlyBudgetUsd: null, anthropicCreditsUsd: null, lanMode: "ENV", lanHost: null, lanPort: null,
-  lanAllowedSources: [], disabledLiveProviders: [], nousCloudNewKeyLimits: [], nousCloudPolicy: {}, bedrockDailyCapUsd: 150, paceCapEnabled: true, updatedAt: "2026-10-11T10:00:00.000Z"
+  lanAllowedSources: [], disabledModels: [], disabledLiveProviders: [], nousCloudNewKeyLimits: [], nousCloudPolicy: {}, bedrockDailyCapUsd: 150, paceCapEnabled: true, updatedAt: "2026-10-11T10:00:00.000Z"
 };
 
 const status: GatewayStatus = {
@@ -197,6 +197,17 @@ function client(overrides: Partial<SpaceGatewayClient> = {}): SpaceGatewayClient
 afterEach(() => cleanup());
 
 describe("SpaceGatewayDialog", () => {
+  it("shows each Azure account's own dated sponsorship balance, never another profile's grant or weekly windows", async () => {
+    const credit = {left:1200,granted:5000,currency:"USD",readAt:"2026-12-16T03:00:00Z",stale:false,scope:"Billing profile",source:"Azure Billing"};
+    const accounts = [1200,5000,null].map((left,i) => ({...account, provider:"AZURE_OPENAI" as const, label:`Resource ${i}`, id:`gw_account:${String(i+1).repeat(32)}`,
+      ...(left === null ? {} : {azureCredit:{...credit,left,stale:i===0}})}));
+    render(<SpaceGatewayDialog client={client({accounts:async () => ({data:accounts})})} initialTab="accounts" onClose={() => undefined} />);
+    const list = await screen.findByRole("list",{name:"Accounts"});
+    const button = (i:number) => within(list).getByRole("button",{name:new RegExp(`Resource ${i}`)}).textContent;
+    expect(button(0)).toContain("$1,200.00 USD left"); expect(button(0)).toContain("stale");
+    expect(button(1)).toContain("$5,000.00 USD left"); expect(button(1)).not.toContain("Weekly");
+    expect(button(2)).toContain("No verified billing balance");
+  });
   it("shows the dashboard: service, key figures, cost leaders, capacity, live accounts and latency", async () => {
     const api = client();
     render(<SpaceGatewayDialog client={api} onClose={() => undefined} />);
@@ -442,6 +453,19 @@ describe("SpaceGatewayDialog", () => {
     expect(api.deleteKey).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(api.deleteKey).toHaveBeenCalledWith(key.id));
+  });
+
+  it("saves manual exclusions separately from provider switches, and allows clearing them", async () => {
+    const api = client();
+    render(<SpaceGatewayDialog client={api} initialTab="settings" onClose={() => undefined} />);
+    const form = await screen.findByRole("form", {name:"Disabled models"});
+    fireEvent.change(within(form).getByRole("textbox"), {target:{value:"Example, example, model-x"}});
+    fireEvent.submit(form);
+    await waitFor(() => expect(api.updateSettings).toHaveBeenLastCalledWith({ disabledModels: ["example", "model-x"] }));
+    const updated = await screen.findByDisplayValue("example, model-x");
+    fireEvent.change(updated, {target:{value:""}});
+    fireEvent.submit(updated.closest("form")!);
+    await waitFor(() => expect(api.updateSettings).toHaveBeenLastCalledWith({ disabledModels: [] }));
   });
 
   it("turns a Live voice provider off from Settings without removing it", async () => {

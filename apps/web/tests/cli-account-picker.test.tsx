@@ -985,6 +985,17 @@ describe("CodexAccountPicker", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "ChatGPT account for Kate" })).toBeNull());
   });
 
+  it("shows available Gateway models even with no ChatGPT accounts, without attributing ChatGPT quota to Azure", async () => {
+    mocks.codex.mockResolvedValue(page([], "space-gateway"));
+    const fetch = vi.spyOn(globalThis,"fetch").mockImplementation(async () => new Response(JSON.stringify({status:"managed",models:[{id:"api-model"}]})));
+    try {
+      render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" />);
+      fireEvent.click(screen.getByRole("button",{name:"Codex provider for Kate"}));
+      expect(await screen.findByText("1 model available")).toBeTruthy();
+      expect(screen.getByRole("menuitemradio",{name:/Azure OpenAI/})).toBeTruthy();
+    } finally { fetch.mockRestore(); }
+  });
+
   it("waits for confirmed native settings before allowing a provider change", () => {
     const select = vi.fn();
     render(<CodexAccountPicker paneTitle="Kate" azureConfigured={null} onSelect={select} />);
@@ -1001,9 +1012,8 @@ describe("CodexAccountPicker", () => {
     const { rerender } = render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" onSelect={select} />);
     const trigger = screen.getByRole("button", { name: "Codex provider for Kate" });
     fireEvent.click(trigger);
-    await screen.findByText("No pooled accounts");
-    expect(screen.getByText("Switching continues this conversation")).toBeTruthy();
-    expect(screen.getByTitle(/^Space Gateway: .*unknown/i)).toBeTruthy();
+    expect(await screen.findByText("Switching continues this conversation")).toBeTruthy();
+    expect(screen.getByTitle(/^ChatGPT: .*unknown/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }));
     expect(select).toHaveBeenCalledWith("space-gateway-azure");
     rerender(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway-azure" onSelect={select} />);

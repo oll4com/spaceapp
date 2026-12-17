@@ -1,11 +1,7 @@
-import { readFileSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
-import { paneCliModelSettingsSchema, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
-import { z } from "zod";
 import { parseCliModelsTsv } from "./chat-providers.js";
 import { execFileInProcessGroup } from "./process-group-exec.js";
-import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
+import type { PaneCliModelSettings, PaneCliSession } from "@space/contracts";
+import { createPickerCatalogCache } from "./picker-catalog-cache.js";
 import { loadOmpNativeModel, recordOmpNativeModel, type OmpModelStore } from "./omp-native-model.js";
 import { SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 
@@ -199,6 +195,7 @@ function cursorFooter(screen: string): string | null {
 
 export function nativeCliReasoningLevels(commandPath: string, model: Model): string[] {
   if (commandPath.endsWith('/deepseek-vscode-parity')) return ['auto', ...model.supportedReasoningEfforts.filter(e => e !== 'none')];
+  if (/(?:kimi|grok|hermes)-vscode-parity$/.test(commandPath) && model.supportedReasoningEfforts.some(e => e !== 'none')) return [...model.supportedReasoningEfforts];
   if (commandPath.endsWith('/kimi-vscode-parity') && /^kimi-code\/k3(?:-256k)?$/.test(model.id)) return ['low', 'high', 'max'];
   if (commandPath.endsWith('/grok-vscode-parity')) return ['low', 'medium', 'high', 'xhigh'];
   if (commandPath.endsWith('/hermes-vscode-parity')) return ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
@@ -531,7 +528,6 @@ async function switchCursorReasoning(input: Parameters<typeof switchNativeCliRea
  * available; `force` bypasses the cache for explicit refreshes.
  */
 export const NATIVE_CLI_MODEL_CATALOG_FRESH_MS = 15 * 60_000;
-const nativeCliModelCatalogFailureTtlMs = 15_000;
 const nativeCliModelCatalogTimeoutMs = 35_000;
 
 export type NativeCliModelCatalogRunner = (
@@ -542,31 +538,11 @@ export type NativeCliModelCatalogRunner = (
 
 /** Only model metadata leaves the existing credential-owning CLI wrappers. */
 /** `keptPath`: last good catalogs across API restarts, so a pane's first model read after one answers at once (goal e803a663, 6/12). */
-export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatalogRunner; now?: () => number; keptPath?: string } = {}) {
+export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatalogRunner; now?: () => number; keptPath?: string; cache?: ReturnType<typeof createPickerCatalogCache>; scheduled?: boolean } = {}) {
   // Timeouts terminate the wrapper's whole process group, not only the shell.
   const run = options.run ?? execFileInProcessGroup;
-  const cache = createStaleWhileRevalidateCache<Model[]>({
-    freshMs: NATIVE_CLI_MODEL_CATALOG_FRESH_MS,
-    errorTtlMs: nativeCliModelCatalogFailureTtlMs,
-    maxEntries: 64,
-    now: options.now
-  });
-  const kept = readKeptCatalogs(options.keptPath);
-  for (const [key, models] of kept) cache.seed(key, models);
-  let keeping = Promise.resolve();
-  const keep = (key: string, models: Model[]) => {
-    const { keptPath } = options;
-    if (!keptPath) return;
-    kept.set(key, models);
-    const text = JSON.stringify(Object.fromEntries(kept));
-    // A lost write only costs the next restart one wait, so it never fails the read.
-    keeping = keeping.then(async () => {
-      await mkdir(dirname(keptPath), { recursive: true });
-      await writeFile(`${keptPath}.tmp`, text, { mode: 0o600 });
-      await rename(`${keptPath}.tmp`, keptPath);
-    }).catch(() => undefined);
-  };
-  const load = async (commandPath: string, accountProfileId: string | null, key: string): Promise<Model[]> => {
+  const cache = options.cache ?? createPickerCatalogCache({ ...options, freshMs: NATIVE_CLI_MODEL_CATALOG_FRESH_MS });
+  const load = async (commandPath: string, accountProfileId: string | null): Promise<Model[]> => {
     try {
       const { stdout } = await run(commandPath, ["models"], {
         timeout: nativeCliModelCatalogTimeoutMs, maxBuffer: nativeCliCatalogBufferBytes,
@@ -579,7 +555,6 @@ export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatal
       // does not establish support for an interactive CLI command.
       const models = nativeCliCatalogModels(commandPath, stdout);
       if (!models.length) throw new Error("empty catalog");
-      keep(key, models);
       return models;
     } catch {
       throw new SpaceFeatureDisabledError("CLI_MODEL_CATALOG_UNAVAILABLE", "The CLI model catalog is unavailable. Try again shortly.");
@@ -590,22 +565,10 @@ export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatal
     accountProfileId: string | null = null,
     loadOptions: { force?: boolean } = {}
   ): Promise<Model[]> => {
-    const key = `${commandPath}:${accountProfileId ?? ""}`;
-    return cache.get(key, () => load(commandPath, accountProfileId, key), loadOptions);
+    const key = `${commandPath}:${accountProfileId === "main" ? "" : accountProfileId ?? ""}`;
+    return cache.load(key, () => load(commandPath, accountProfileId), loadOptions.force ? "daily" : options.cache && options.scheduled !== false ? "cold" : "normal");
   };
 }
-
-/** A missing, unreadable or malformed file keeps nothing: those keys wait for one load, as before. */
-function readKeptCatalogs(path: string | undefined): Map<string, Model[]> {
-  const kept = new Map<string, Model[]>();
-  if (!path) return kept;
-  try {
-    const parsed = keptCatalogsSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
-    if (parsed.success) for (const [key, models] of Object.entries(parsed.data)) if (models.length) kept.set(key, models);
-  } catch { /* no kept catalogs */ }
-  return kept;
-}
-const keptCatalogsSchema = z.record(z.string(), paneCliModelSettingsSchema.shape.models);
 
 const isVersion = (part: string) => /^\d+(?:\.\d+)*$/.test(part);
 const geminiFamilyOf = (id: string) => id.split("-").filter(part => !isVersion(part)).join("-");

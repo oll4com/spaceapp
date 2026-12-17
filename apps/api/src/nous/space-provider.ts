@@ -103,7 +103,8 @@ export function classifySpaceFailure(message: string): SpaceFailureKind {
   if (/\b40[13]\b|unauthori[sz]ed|authentication|invalid (?:x-)?api.?key|forbidden|sign in again|reauth/i.test(message)) return "auth";
   if (NOUS_QUOTA_EXHAUSTED.test(message) || /quota|allowance|budget|insufficient_quota|\b402\b|out of credits/i.test(message)) return "quota";
   if (/rate.?limit|\b429\b|too many requests|overloaded|\b529\b/i.test(message)) return "throttle";
-  if (NOUS_GATEWAY_UNREACHABLE.test(message) || /\b50[0234]\b|unavailable|could not be reached|response was interrupted|ECONNRESET|socket hang up|not support this model|selected vpn|handshake_failed|vpn_not_ready/i.test(message)) return "unavailable";
+  // Daily Nous errors 16/12 08:38-10:07Z (19 turns): undici's "fetch failed" is a connection that never got an answer, like ECONNRESET.
+  if (NOUS_GATEWAY_UNREACHABLE.test(message) || /\b50[0234]\b|unavailable|could not be reached|response was interrupted|ECONNRESET|socket hang up|fetch failed|not support this model|selected vpn|handshake_failed|vpn_not_ready/i.test(message)) return "unavailable";
   // Daily Nous errors 18/11 (Claude on Antigravity HTTP 400 ×4, an empty Gemini answer, OpenCode asking for a tool outside Nous): the route's
   // own fault, which the next route does not share, fails over instead of ending the turn.
   if (/returned HTTP 40[04]\b|returned an empty answer|returned no answer content|requested a tool outside Nous/i.test(message)) return "unavailable";

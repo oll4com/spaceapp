@@ -1,3 +1,4 @@
+import { gatewayModelDisabled } from "@space/contracts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { codexDirectParityCodexHome } from "./cli-parity.js";
@@ -8,11 +9,11 @@ export type CatalogModel = { slug: string; efforts: string[]; defaultEffort: str
 type Choice = { modelId: string; reasoningEffort: string | null };
 
 /** Models Codex lists for a provider: Azure's snapshot, or the Space Gateway catalog Codex caches. Unreadable gives none. */
-export async function readCodexProviderCatalog(accountProfileId: string | null): Promise<CatalogModel[]> {
+export async function readCodexProviderCatalog(accountProfileId: string | null, disabled?: string[]): Promise<CatalogModel[]> {
   const file = accountProfileId === codexAzureProfileId ? codexAzureCatalogFile : join(codexDirectParityCodexHome, "models_cache.json");
   try {
     const raw = JSON.parse(await readFile(file, "utf8")) as { models?: Array<Record<string, unknown>> };
-    return (raw.models ?? []).flatMap((row) => typeof row.slug === "string" && row.visibility !== "hide" ? [{
+    return (raw.models ?? []).flatMap((row) => typeof row.slug === "string" && !gatewayModelDisabled(row.slug, disabled) && !gatewayModelDisabled((row.space_azure_identity as {model?:unknown})?.model, disabled) && row.visibility !== "hide" ? [{
       slug: row.slug,
       efforts: Array.isArray(row.supported_reasoning_levels) ? row.supported_reasoning_levels.flatMap((level) => typeof level?.effort === "string" ? [level.effort] : []) : [],
       defaultEffort: typeof row.default_reasoning_level === "string" ? row.default_reasoning_level : null

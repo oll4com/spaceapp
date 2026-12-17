@@ -1,3 +1,4 @@
+import { createFullscreenCodexTail } from "./fullscreen-codex-tail.js";
 import { registerFullscreenPaint } from "./fullscreen-buffered-paint.js";
 import { useManagedPlanExecution } from "./use-managed-plan-execution.js";
 import { LocalCliComposer } from "./LocalCliComposer.js";
@@ -19,7 +20,7 @@ import { CliShortcutsMenu, cliTranscriptCommand } from "./CliShortcutsMenu.js";
 import { CliPlansMenu } from "./CliPlansMenu.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
 import { cliShortcutCommandsForRuntime, resolveCliModeShortcut, OSK_CLI_COMMANDS, OSK_ESC_COMMAND, OSK_ENTER_COMMAND, type OskCliCommand } from "../osk-keyboard/cli-shortcuts.js";
-import { ArrowUp, BrainCircuit, ChevronLeft, ChevronRight, Clipboard, Copy, File as FileIcon, Github, Hash, Images, Keyboard, Loader2, Maximize2, NotebookPen, Square, Terminal as TerminalIcon, Trash2, X } from "../ui-theme/app-icons.js";
+import { ArrowUp, ChevronLeft, ChevronRight, Clipboard, Copy, File as FileIcon, Github, Hash, Images, Keyboard, Loader2, Maximize2, NotebookPen, Square, Terminal as TerminalIcon, Trash2, X } from "../ui-theme/app-icons.js";
 import { useTouchContextMenu } from "../ui-theme/use-touch-context-menu.js";
 import { detectKeyboardLayoutMismatch, toggleKeyboardLayout, type LayoutMismatchDetection } from "../agent-pane/greek-layout-converter.js";
 import { createTerminalResizeTrace } from "./terminal-resize-trace.js";
@@ -28,7 +29,8 @@ import {
   isComposerLayoutIconVisible,
   isComposerSuggestionBarVisible,
   playLayoutSuggestionBeep,
-  useKeyboardAutocorrectSettings
+  useKeyboardAutocorrectSettings,
+  isLayoutDirectionEnabled
 } from "../keyboard-autocorrect/keyboard-autocorrect-settings.js";
 import { PromptVariableAutocomplete } from "../prompt-variables/PromptVariableAutocomplete.js";
 import { PromptVariablesMenu } from "../prompt-variables/PromptVariablesMenu.js";
@@ -150,7 +152,7 @@ import {
 
 export { isNonMutatingTerminalProtocolResponse };
 
-import { reasoningEffortBadge, reasoningEffortLabel } from "../codex-model-picker/reasoning-effort.js";
+import { ModelCatalogDisclosure } from "../codex-model-picker/ModelCatalogDisclosure.js";
 import { AgentFileLinkLayer, AgentFileLinkStore } from "./AgentFileLinks.js";
 
 const LazyCodexModelPicker = lazy(() =>
@@ -1946,8 +1948,7 @@ export const TerminalPane = memo(function TerminalPane({
       return;
     }
     const detection = detectKeyboardLayoutMismatch(text);
-    const isLangSupported = (detection.direction === "toGreek" && autocorrectSettings.supportedLanguages.includes("el")) ||
-      (detection.direction === "toQwerty" && autocorrectSettings.supportedLanguages.includes("en"));
+    const isLangSupported = isLayoutDirectionEnabled(autocorrectSettings.supportedLanguages, detection.direction);
     if (detection.hasMismatch && detection.confidence >= 0.85 && isLangSupported) {
       setTerminalLayoutSuggestion(detection);
     } else {
@@ -2423,6 +2424,7 @@ export const TerminalPane = memo(function TerminalPane({
   isVisibleRef.current = isVisible;
   const wasAtBottomRef = useRef(true);
   const isWritingChunkRef = useRef(false);
+  const fullscreenCodexTailRef = useRef<ReturnType<typeof createFullscreenCodexTail> | null>(null);
   const terminalInstanceIdRef = useRef(`term-instance:${crypto.randomUUID()}`);
   const terminalGeometryCoordinatorRef = useRef<ReturnType<typeof createTerminalGeometryCoordinator> | null>(null);
   const terminalOutputCoordinatorRef = useRef<ReturnType<typeof createTerminalOutputCoordinator> | null>(null);
@@ -4090,6 +4092,7 @@ export const TerminalPane = memo(function TerminalPane({
         const totalY = nextTouchY - touchStartY;
         if (Math.hypot(totalX, totalY) < 8 || Math.abs(totalX) > Math.abs(totalY)) return;
         verticalGesture = true;
+        fullscreenCodexTailRef.current?.cancel();
       }
       const deltaY = lastTouchY - nextTouchY;
       lastTouchY = nextTouchY;
@@ -4341,8 +4344,18 @@ export const TerminalPane = memo(function TerminalPane({
       }
     });
     terminalOutputCoordinatorRef.current = outputCoordinator;
+    const arrowTail = terminalSessionResponse.session.runtimeId === DEFAULT_CLI_RUNTIME_ID
+      ? createFullscreenCodexTail(terminalHost, () => {
+          const buffer = terminal?.buffer.active;
+          return !!buffer && wasAtBottomRef.current && buffer.viewportY === buffer.baseY;
+        }, () => {
+          terminal?.scrollToBottom();
+          wasAtBottomRef.current = true;
+          syncTerminalViewportEvidence(terminalHost, terminal);
+        }) : null;
+    fullscreenCodexTailRef.current = arrowTail;
     const unregisterFullscreenPaint = registerFullscreenPaint(pane.id,
-      () => fullscreenLayoutRef.current && initialReplayBuffered ? terminal : null, outputCoordinator.afterBufferedTail);
+      () => fullscreenLayoutRef.current && initialReplayBuffered ? terminal : null, outputCoordinator.afterBufferedTail, arrowTail?.prepare);
     const geometryCoordinator = createTerminalGeometryCoordinator({
       onTrace: resizeTrace.trace,
       ownerDocument: terminalHost.ownerDocument,
@@ -4506,6 +4519,8 @@ export const TerminalPane = memo(function TerminalPane({
     });
     terminalGeometryCoordinatorRef.current = geometryCoordinator;
     const syncOutputVisibility = async () => {
+      arrowTail?.visibility(isVisibleRef.current);
+      const restoreArrowTail = arrowTail?.restore;
       const eligible =
         !disposed &&
         initialReplayBuffered &&
@@ -4557,6 +4572,7 @@ export const TerminalPane = memo(function TerminalPane({
             });
           }
         }
+        restoreArrowTail?.();
         // Initial page refreshes can reveal a live pane with a stale xterm
         // canvas even though no host resize event was emitted. Repair that first
         // reveal; a resident terminal keeps its geometry and only needs fitting
@@ -5792,6 +5808,8 @@ export const TerminalPane = memo(function TerminalPane({
 
     return () => {
       disposed = true;
+      arrowTail?.cancel();
+      fullscreenCodexTailRef.current = null;
       unregisterFullscreenPaint();
       terminalTextareaRef.current = null;
       finishFallbackRun();
@@ -7006,6 +7024,7 @@ export const TerminalPane = memo(function TerminalPane({
   async function runCliShortcut(command: OskCliCommand) {
     if (shortcutPendingRef.current) return;
     if (command.id === "scroll_top" || command.action === "scroll_top") {
+      fullscreenCodexTailRef.current?.cancel();
       const terminal = terminalRef.current;
       if (terminal) {
         terminal.scrollToTop();
@@ -7171,7 +7190,7 @@ export const TerminalPane = memo(function TerminalPane({
     const session = sessionResponseRef.current?.session;
     const planTitle = plan.title?.trim();
 
-    // Routing returns before every legacy path for Codex, including failed starts.
+    // A managed start must never also submit the plan as a prompt, even on failure.
     await routePanePlanSelection(session?.runtimeId, async () => {
       try {
         await managedPlan.start(plan);
@@ -7318,7 +7337,7 @@ export const TerminalPane = memo(function TerminalPane({
     }
   }
 
-  // Only the non-managed path clears typed text before sending; Codex (and Claude for a staged plan) starts a managed plan instead.
+  // The preview must warn about clearing the draft only for a plain send.
   function planSendClearsDraft(plan: ClipboardItem): boolean {
     return !startsManagedPlan(sessionResponseRef.current?.session.runtimeId, plan) && Boolean(terminalPromptDraftRef.current.text.trim());
   }
@@ -9329,49 +9348,40 @@ export const TerminalPane = memo(function TerminalPane({
                 <VoiceInputButton label={pane.title.replace(/^Terminal\b/i, "CLI")} active={voiceOwned && voiceInput.status === "recording"} disabled={voiceDisabled} onClick={toggleTerminalVoiceCapture} onPrewarm={voiceInput.prewarm} />
               ) : null}
               {voiceInput.settings.terminalVoiceButton && voiceInput.settings.engine === "relay" ? <VoiceModelQuickPick /> : null}
-              {isCliModelSettingsSession && voiceInput.settings.terminalModelPicker ? modelSettings ? (
-                <Suspense fallback={modelPickerLoadingFallback}>
-                  <LazyCodexModelPicker
-                    key={modelSettings.sessionId}
-                    compact
-                    allowSelectionWithoutCurrent
-                    groupNativeProviders={selectedRuntime?.id === OPENCODE_CLI_RUNTIME_ID || selectedRuntime?.id === "cli:omp"}
-                    settings={modelSettings}
-                    selectionScope={hasManagedPlan && managedPlan.execution ? JSON.stringify([pane.id, modelSettings.sessionId, managedPlan.execution.id, managedPlan.execution.snapshot.stages[managedPlan.execution.activeStageIndex]?.id]) : undefined}
-                    showLabel
-                    disabled={terminalStatus !== "attached" || !terminalControlUsable ||
-                      (!hasManagedPlan && modelSettings.controlMode === "NATIVE" && (isTurnRunning || Boolean(terminalPromptDraft.trim())))}
-                    disabledReason={terminalStatus !== "attached"
-                      ? "Available once the CLI is attached."
-                      : !terminalControlUsable
-                        ? "Another window controls this CLI."
-                        : !hasManagedPlan && modelSettings.controlMode === "NATIVE" && isTurnRunning
-                          ? "Available when the current turn finishes."
-                          : !hasManagedPlan && modelSettings.controlMode === "NATIVE" && terminalPromptDraft.trim()
-                            ? "Send or clear the typed prompt to change the model."
-                            : null}
-                    onRefreshCatalog={async () => {
-                      const sessionId = sessionResponseRef.current?.session.sessionId;
-                      if (sessionId) await refreshModelSettings(sessionId);
-                    }}
-                    onSwitch={(modelId, effort, providerId) => handleModelSwitch(modelId, effort, providerId, false, managedModelClickScope)}
-                  />
-                </Suspense>
-              ) : (
-                <div className="terminal-model-picker">
-                  <button type="button"
-                    className={`terminal-model-chip${pane.reasoningEffort ? " has-reasoning" : ""}`}
-                    data-effort={pane.reasoningEffort ? pane.reasoningEffort.toLowerCase() : undefined}
-                    aria-label={modelSettingsError ? "Retry model settings" : "Loading models"}
-                    title={modelSettingsError ?? (pane.reasoningEffort ? `Loading models… (${reasoningEffortLabel(pane.reasoningEffort)})` : "Loading models…")}
-                    disabled={!modelSettingsError || terminalStatus !== "attached"}
-                    onClick={() => {
-                      const sessionId = sessionResponseRef.current?.session.sessionId;
-                      if (sessionId) { setModelSettingsError(null); void refreshModelSettings(sessionId); }
-                    }}>
-                    <BrainCircuit aria-hidden="true" />
-                  </button>
-                </div>
+              {isCliModelSettingsSession && voiceInput.settings.terminalModelPicker ? (
+                <ModelCatalogDisclosure key={sessionResponse?.session.sessionId} attached={terminalStatus === "attached"} error={modelSettingsError} effort={pane.reasoningEffort ?? null}
+                  retry={async () => { const id = sessionResponseRef.current?.session.sessionId; if (id) await refreshModelSettings(id); }}>
+                  {modelSettings ? menuState => (
+                    <Suspense fallback={modelPickerLoadingFallback}>
+                      <LazyCodexModelPicker
+                        key={modelSettings.sessionId}
+                        menuState={menuState}
+                        compact
+                        allowSelectionWithoutCurrent
+                        groupNativeProviders={selectedRuntime?.id === OPENCODE_CLI_RUNTIME_ID || selectedRuntime?.id === "cli:omp"}
+                        settings={modelSettings}
+                        selectionScope={hasManagedPlan && managedPlan.execution ? JSON.stringify([pane.id, modelSettings.sessionId, managedPlan.execution.id, managedPlan.execution.snapshot.stages[managedPlan.execution.activeStageIndex]?.id]) : undefined}
+                        showLabel
+                        disabled={terminalStatus !== "attached" || !terminalControlUsable ||
+                          (!hasManagedPlan && modelSettings.controlMode === "NATIVE" && (isTurnRunning || Boolean(terminalPromptDraft.trim())))}
+                        disabledReason={terminalStatus !== "attached"
+                          ? "Available once the CLI is attached."
+                          : !terminalControlUsable
+                            ? "Another window controls this CLI."
+                            : !hasManagedPlan && modelSettings.controlMode === "NATIVE" && isTurnRunning
+                              ? "Available when the current turn finishes."
+                              : !hasManagedPlan && modelSettings.controlMode === "NATIVE" && terminalPromptDraft.trim()
+                                ? "Send or clear the typed prompt to change the model."
+                                : null}
+                        onRefreshCatalog={async () => {
+                          const sessionId = sessionResponseRef.current?.session.sessionId;
+                          if (sessionId) await refreshModelSettings(sessionId);
+                        }}
+                        onSwitch={(modelId, effort, providerId) => handleModelSwitch(modelId, effort, providerId, false, managedModelClickScope)}
+                      />
+                    </Suspense>
+                  ) : null}
+                </ModelCatalogDisclosure>
               ) : null}
               {/* With the local draft open its own send sits beside the draft; this one stays only to Stop or send typed terminal text. */}
               {isFloatingTurnControlSession && voiceInput.settings.terminalTurnControl && (!localComposerOpen || turnControlState !== "idle" || stopsBackgroundAgents || turnControlStopping) ? (

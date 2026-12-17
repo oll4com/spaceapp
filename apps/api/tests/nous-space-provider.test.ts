@@ -126,6 +126,8 @@ describe("Space provider: ids, classes and efforts", () => {
     expect(classifySpaceFailure("gemini-3.8-flash-high · Gemini 3.8 Flash (Antigravity): Gemini returned HTTP 403.")).toBe("unavailable");
     expect(classifySpaceFailure("Claude: 403 Forbidden")).toBe("auth");
     expect(classifySpaceFailure("OpenCode requested a tool outside Nous.")).toBe("unavailable");
+    // 16/12 08:38Z: a connection that never answered fails over instead of ending the turn.
+    expect(classifySpaceFailure("GPT-6.2 Sol · Azure OpenAI: fetch failed")).toBe("unavailable");
     // 27/11 06:43/06:51Z: OpenCode that never started fails over instead of ending the turn.
     expect(classifySpaceFailure("Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server.")).toBe("unavailable");
     // 4/12 09:03Z: a turn script that failed to start fails over; its own request check is Space's fault and still ends the turn.

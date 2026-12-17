@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import type { CodexThreadItem } from "@space/contracts";
 import { CodexTranscript, CodexNotification, copyableCodexTranscript } from "../src/features/agent-pane/CodexTranscript.js";
 import { CodexComposer } from "../src/features/agent-pane/CodexComposer.js";
+import { announceAgentLanguage } from "../src/features/ui-language/ui-language.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { SpaceRuntimeProvider } from "../src/runtime/SpaceRuntime.js";
 import { writePromptVariables, writePromptVariablesSettings } from "../src/features/prompt-variables/prompt-variables-store.js";
@@ -755,6 +756,7 @@ describe("Codex Windows chat UI", () => {
   });
 
   it("detects wrong keyboard layout ('l;auow' -> 'λάθος'), allows Alt+G / click fix, and auto-corrects on submit", () => {
+    announceAgentLanguage("el"); // Greek layout fixes are for an owner who uses Greek
     const onPromptChange = vi.fn();
     const onSend = vi.fn();
     const { rerender } = render(
@@ -806,5 +808,6 @@ describe("Codex Windows chat UI", () => {
     fireEvent.change(textarea, { target: { value: "l;auow" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(onSend).toHaveBeenCalledWith("λάθος");
+    announceAgentLanguage("en");
   });
 });

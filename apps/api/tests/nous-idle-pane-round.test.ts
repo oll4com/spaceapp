@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import type { Pane, Room } from "@space/contracts";
+import { describe, expect, it, vi } from "vitest";
+import { nousSettingsSchema, type Pane, type Room } from "@space/contracts";
+import { InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository } from "@space/db";
+import { createStandingOrders, type StandingOrdersDeps } from "../src/nous/standing-orders.js";
 import { idlePaneItems } from "../src/nous/idle-pane-round.js";
 import { paneWatchEntries, renderPanesNotChecked } from "../src/nous/pane-watch.js";
 import { itemActed, type NousTurnAct } from "../src/nous/turn-items.js";
@@ -58,5 +60,27 @@ describe("2-3: idle past 60 min is an item the turn must act on", () => {
     const [item] = run({ operatorHold: (entry) => entry.pane.id === jack.id ? "their prompt 20 min ago" : null }).items;
     expect(item!.line).toContain("flag only");
     expect(itemActed(item!, [act("space_pane_checked", { room: "Felix", pane: "Jack", verdict: "OPERATOR_TEST" })])).toBe(true);
+  });
+});
+
+describe("the idle-panes warn is logged when panes are listed, not every tick while they wait", () => {
+  it("warns once per listing (stable 16-17/12: ~180 warns/24h with idle: [])", async () => {
+    let clock = now;
+    const warn = vi.fn();
+    const standing = vi.fn<StandingOrdersDeps["standing"]>(async () => "STARTED");
+    const owned = { ...room, ownerUserId: "user:operator", order: 1 } as unknown as Room;
+    const orders = createStandingOrders({ closeouts: new InMemoryNousPaneCloseoutsRepository(), marks: new InMemoryNousPlanMarksRepository(),
+      settings: async () => nousSettingsSchema.parse({ enabled: true, standingOrders: { dailyReview: false, closeFinishedPanes: false } }), owners: async () => ["user:operator"],
+      collect: async () => ({ rooms: [{ room: owned, sample: { data: [jack], activity: { [jack.id]: "idle" }, details: {} } as never }], reports: [], notifications: [], decisions: [],
+        copilotItems: [], plans: [], checks: [], tasks: [], executions: [], summaries: [] }),
+      reportsSince: async () => [], lowToken: async () => false, standing, notice: vi.fn(async () => {}), now: () => clock,
+      idleScored: () => [{ id: jack.id, label: "Jack", detail: "idle or finished 3 h" }], log: { warn, info: vi.fn() } as never });
+    const idleWarns = () => warn.mock.calls.filter(([, message]) => String(message).startsWith("Nous idle panes past 60 min")).length;
+    await orders.tickOwner("user:operator");
+    expect(idleWarns()).toBe(1);
+    clock += 5 * 60_000;
+    await orders.tickOwner("user:operator");
+    expect(idleWarns()).toBe(1);
+    expect(standing).toHaveBeenCalledTimes(1);
   });
 });

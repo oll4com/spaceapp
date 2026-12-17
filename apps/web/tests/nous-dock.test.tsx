@@ -1922,7 +1922,7 @@ describe("Nous dock", () => {
     const section = (name: string) => [...within(views).getByRole("group", { name }).querySelectorAll(".dock-kit-chip-label")].map((label) => label.textContent);
     expect(section("Me")).toEqual(["Conversation", "Inbox", "Shared"]);
     expect(section("Work")).toEqual(["Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing"]);
-    expect(section("System")).toEqual(["Quotas", "Load", "Score", "Task runs", "Turn trace"]);
+    expect(section("System")).toEqual(["Quotas", "Token costs", "Load", "Score", "Task runs", "Turn trace"]);
     const inbox = await within(views).findByRole("button", { name: /^Inbox\s*1$/ });
     expect(inbox.querySelector(".dock-kit-chip-count")!.classList.contains("is-attention")).toBe(true);
     const counts = screen.getByRole("group", { name: "Live counts" });

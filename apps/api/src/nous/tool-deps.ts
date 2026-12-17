@@ -61,6 +61,8 @@ export interface NousToolContext {
   modelChoice?: NousSelectedModel;
   /** space_answer_pane's own send: an answer closes the pane's open question, so the open-question guard lets it through. */
   answering?: boolean;
+  /** A deferred OpenCode send is only for the verified pane, never a replacement. */
+  heldOpenCode?: { paneId: string; sessionId: string; model: import("./held-dispatch.js").HeldModel };
   /** The standing hand-out's backlog piece key, so the step log names the piece a send carried (or was refused). */
   piece?: string;
 }
@@ -131,6 +133,7 @@ export interface NousToolDeps {
   /** Every pane of the room, closed ones too (the closed-pane paths of round 9 item 2, 45d and R10-7 need them). */
   listPanes(roomId: string): Promise<Pane[]>;
   inspectPane(pane: Pane): Promise<RoomPaneObservation>;
+  paneActivity?(pane: Pane): Promise<import("../agents-dashboard.js").DashboardActivityDetail | undefined>;
   roomTool(name: string, args: Record<string, unknown>, ctx: RoomAgentToolContext): Promise<RoomAgentToolOutcome>;
   plans: {
     list(owner: string, includeCompleted: boolean): Promise<ClipboardItem[]>;

@@ -150,7 +150,8 @@ function BrowserCopilotPane(props: ComponentProps<typeof LazyMarketingCopilotPan
 
 export const agentPaneLoadingFallback = <div className="pane-copy" role="status">Loading chat pane…</div>;
 
-export const browserPaneLoadingFallback = <div className="pane-copy" role="status">Loading browser pane…</div>;
+// One fallback serves Browser, Files, VNC, YouTube, Harness and Live panes; File Manager said "browser" (Mac fresh install 2026-12-15).
+export const browserPaneLoadingFallback = <div className="pane-copy" role="status">Loading pane…</div>;
 
 export const terminalPaneLoadingFallback = <div className="pane-copy" role="status">Loading CLI pane…</div>;
 

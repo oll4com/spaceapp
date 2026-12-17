@@ -33,6 +33,8 @@ export interface RoomPaneObservation {
   paceHold?: { taskId: string; at: string | null; resumesAt: string } | null;
   configuredModelId?: string | null;
   effectiveModelId?: string | null;
+  /** A saved default or a stale footer is not confirmation of an asynchronous OpenCode switch. */
+  openCodeServerModel?: { modelId: string; reasoningEffort: string };
   modelVerificationStatus?: "VERIFIED" | "UNVERIFIED" | "UNKNOWN";
   accountProfileId?: string | null;
   accountEmail?: string | null;

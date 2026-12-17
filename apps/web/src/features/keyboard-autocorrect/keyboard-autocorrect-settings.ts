@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { saveUserSettingImmediate } from "../user-settings/user-settings-save-queue.js";
+import { agentLanguageNow, uiLanguageNow } from "../ui-language/ui-language.js";
 
 export const KEYBOARD_AUTOCORRECT_SETTINGS_STORAGE_KEY = "space.keyboardAutocorrect.settings";
 export const KEYBOARD_AUTOCORRECT_SETTINGS_UPDATED_EVENT = "space:keyboard-autocorrect-settings-updated";
@@ -25,6 +26,15 @@ export const defaultKeyboardAutocorrectSettings: KeyboardAutocorrectSettings = {
   soundEnabled: true,
   supportedLanguages: ["el", "en"]
 };
+
+/**
+ * Whether a layout suggestion in this direction may show. Greek fixes need Greek in the interface or the agents' language:
+ * an English-only public install was offered "ςριττεν" for "written" (Mac fresh install 2026-12-15).
+ */
+export function isLayoutDirectionEnabled(supportedLanguages: string[], direction: string): boolean {
+  if (direction === "toGreek") return supportedLanguages.includes("el") && (uiLanguageNow() === "el" || agentLanguageNow() === "el");
+  return direction === "toQwerty" && supportedLanguages.includes("en");
+}
 
 /**
  * Returns true if the composer layout toggle icon should be visible in toolbars.
