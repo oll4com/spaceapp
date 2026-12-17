@@ -3,14 +3,14 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { codexDirectParityCodexHome } from "./cli-parity.js";
 import { codexAzureCatalogFile } from "./codex-azure-catalog.js";
-import { codexAzureProfileId } from "./codex-azure-profile.js";
+import { isCodexAzureProfile } from "./codex-azure-profile.js";
 
 export type CatalogModel = { slug: string; efforts: string[]; defaultEffort: string | null };
 type Choice = { modelId: string; reasoningEffort: string | null };
 
 /** Models Codex lists for a provider: Azure's snapshot, or the Space Gateway catalog Codex caches. Unreadable gives none. */
 export async function readCodexProviderCatalog(accountProfileId: string | null, disabled?: string[]): Promise<CatalogModel[]> {
-  const file = accountProfileId === codexAzureProfileId ? codexAzureCatalogFile : join(codexDirectParityCodexHome, "models_cache.json");
+  const file = isCodexAzureProfile(accountProfileId) ? codexAzureCatalogFile : join(codexDirectParityCodexHome, "models_cache.json");
   try {
     const raw = JSON.parse(await readFile(file, "utf8")) as { models?: Array<Record<string, unknown>> };
     return (raw.models ?? []).flatMap((row) => typeof row.slug === "string" && !gatewayModelDisabled(row.slug, disabled) && !gatewayModelDisabled((row.space_azure_identity as {model?:unknown})?.model, disabled) && row.visibility !== "hide" ? [{

@@ -1,4 +1,4 @@
-import { nousAnswerIntent, type ClipboardItem, type NousDecision, type NousMessage, type SpaceNotification } from "@space/contracts";
+import { nousAnswerIntent, type ClipboardItem, type NousDecision, type NousDecisionAction, type NousMessage, type SpaceNotification } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
 import { cardStems, foldText, titleWords } from "./pane-notices.js";
 export { resetAskHold } from "./failed-signin-reset-ask.js";
@@ -46,6 +46,28 @@ export function manualForAutomaticHold(card: { pick: string; context: string }):
   return ["Held once: the operator asked for it to be automatic", "The ask says automatic, and this recommendation has the operator type an address, "
     + "password or IMAP login. Recommend the route that reuses what they already signed in to (the app's own Google sign-in, an existing connector), "
     + "or say in the body why no automatic route exists. Then ask again (in this turn it passes). Nothing asked."];
+}
+
+// Operator 17/12 (Temu/Will Zhu: declined 16/12, «μην κανεις τιποτα και μην μου ξναβγαλεις αυτην την εκκρεμοτητα!!», asked again 33 min later): a written answer that forbids is a no, as Decline.
+const FORBIDS = /(?<!\p{L})(?:μην?|ποτε|σταματα|never|don'?t|do not|stop)(?!\p{L})/u;
+/** How long the operator's no holds its subject after their answer: a written «μην …» with no end, a bare Decline a day (a newer version or draft may follow), else 0. */
+export function refusalHoldMs(decision: Pick<NousDecision, "status" | "answer">): number {
+  if (decision.status !== "ANSWERED" && decision.status !== "DECLINED") return 0;
+  if (FORBIDS.test(foldText(decision.answer ?? ""))) return Number.POSITIVE_INFINITY;
+  // A Decline with words ("No: not before 18:00") is answered by acting on them, as before.
+  return decision.status === "DECLINED" && !decision.answer?.trim() ? 24 * 3_600_000 : 0;
+}
+
+export const REFUSED_SUBJECT = "That is their no to this subject, whatever the action or wording: no card about it again unless the operator raises it themselves. Nothing asked.";
+/** Whether the operator's no still holds an ask on its subject; their own turn (they raised it) asks again. */
+export const refusedBy = (turn: { reason?: string; operatorMessage?: { person?: boolean } | null } | undefined, now: number) => (decision: Pick<NousDecision, "status" | "answer" | "answeredAt" | "createdAt">): boolean =>
+  !(turn?.reason === "OPERATOR" && turn.operatorMessage?.person === true) && now - Date.parse(decision.answeredAt ?? decision.createdAt) < refusalHoldMs(decision);
+
+/** Operator 17/12 (Temu mailrev:ce0KerYWNOWI stayed open after two declines and «μην …», so Nous asked again): the Mail review a refused decision names is rejected. */
+export function declinedMailReview(decision: Pick<NousDecision, "action" | "refs">): Extract<NousDecisionAction, { type: "COPILOT" }> | null {
+  const action = decision.action?.type === "COPILOT" && decision.action.copilot === "MAIL" && decision.action.item === "REVIEW" ? decision.action : null;
+  const itemId = action?.itemId ?? (decision.refs.copilotItem?.startsWith("mailrev:") ? decision.refs.copilotItem : null);
+  return itemId && action?.decision !== "reject" ? { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId, paneId: action?.paneId ?? null, decision: "reject" } : null;
 }
 
 // Card answers and Space's own lines are written as OPERATOR rows but quote Nous's question, so their words are not the operator's.

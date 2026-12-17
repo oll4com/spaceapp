@@ -58,6 +58,8 @@ function toFilter(query: z.output<typeof logFilterQuerySchema>): GatewayRequestL
 export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
   service: GatewayAdminService;
   picker?: DailyPickerCatalog;
+  /** An account was paused, resumed or deleted: the quota views re-read Space Gateway (operator 17/12). */
+  onAccountsChanged?: () => void;
   recordAudit: AuditRecorder;
   routeOptions: Pick<RouteShorthandOptions, "config">;
   /** A kept Vault key, read by the server (the Vault agent's key-take: agent access on, audited); the caller never sees it. */
@@ -65,6 +67,10 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
 }) {
   const { service, recordAudit, routeOptions } = options;
   const writeOptions = { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } };
+  const accountsChanged = () => {
+    options.onAccountsChanged?.();
+    if (options.picker?.scheduled) void options.picker.refreshManaged().catch(() => undefined);
+  };
   const requireAdmin = (request: FastifyRequest, reply: FastifyReply) => {
     if (request.user?.role === "ADMIN") return true;
     void sendApiError(reply, 403, "ADMIN_REQUIRED", "Administrator permissions are required.");
@@ -179,6 +185,7 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
     }
     if (!account) return sendApiError(reply, 404, "GATEWAY_ACCOUNT_NOT_FOUND", "Account not found.");
     if (patch.paused !== undefined) {
+      accountsChanged();
       await recordAudit(request, { action: patch.paused ? "admin.gateway.account.pause" : "admin.gateway.account.resume", targetType: "gateway_account", targetId: accountId });
     }
     if (patch.alias !== undefined || patch.warmupEnabled !== undefined) {
@@ -341,6 +348,7 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
     if (!requireAdmin(request, reply)) return reply;
     const { accountId } = accountParamsSchema.parse(request.params);
     if (!(await service.deleteAccount(accountId))) return sendApiError(reply, 404, "GATEWAY_ACCOUNT_NOT_FOUND", "Account not found.");
+    accountsChanged();
     await recordAudit(request, { action: "admin.gateway.account.delete", targetType: "gateway_account", targetId: accountId });
     return { id: accountId, deleted: true };
   });

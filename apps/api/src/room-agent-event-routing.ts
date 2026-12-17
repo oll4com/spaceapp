@@ -18,26 +18,47 @@ export const ROOM_QUESTION_HOLD_MS = 10 * 60_000;
 export const PANE_STATE_NOTICE_FRESH_MS = 10 * 60_000;
 const NOUS_LATE = "Needs you: Nous did not answer it within 10 minutes. Answer its question in the pane.";
 const NO_QUESTION = "The pane shows no question any more (answered, closed, or no longer a CLI).";
+// Stage 10 (plan clipboard:wPbwNNNHg2q7, stable 13-17/12: 6 of 6 question cards had no why and an English "Needs you:" line under a Greek title): the hold's line is the card's why.
+const questionWhy = (decision: string | null | undefined) => decision === NOUS_LATE ? "Nous left this question unanswered for 10 minutes; the pane waits for your answer."
+  : decision?.replace(/^Needs you:?\s*/i, "").trim() || "Nous is not taking this room's questions now; the pane waits for your answer.";
 /**
  * What reaches the operator whatever Nous does: a sign-in only they can do, and a CLI's question Nous left unanswered for 10 minutes
  * (the 24/10 rule sent every question to the operator at once; the operator's goal of 27/10 has Nous look first).
  */
 const forOperator = (kind: string, createdAt?: string | null, now = Date.now()) => needsOperatorHands("ROOM_AGENT", kind)
   || (kind === "QUESTION" && now - Date.parse(createdAt ?? "") >= ROOM_QUESTION_HOLD_MS);
+function roomMenu(asked: string) {
+  const lines = asked.split("\n");
+  const first = lines.findIndex((line) => /^\d{1,2}\.\s/.test(line));
+  const question = (first < 0 ? lines : lines.slice(0, first)).join(" ").trim() || asked;
+  // Claude Code's own extras under every menu are no answers of the operator's (17/12 card b7670189 offered "Type something else").
+  const keyed = (first < 0 ? [] : lines.slice(first)).map((line) => /^(\d{1,2})\.\s+(.+?)(?:\s+—\s.*)?$/.exec(line))
+    .map((match) => ({ key: match?.[1] ?? "", text: match?.[2]?.trim() ?? "" })).filter(({ text }) => text && !/^(?:type something(?: else)?|chat about this)\.?$/i.test(text));
+  return { question, keyed };
+}
 /**
  * Operator 30/11 00:06 («δεν καταλαβαίνω τι θέλει … δεν έχει λεπτομέρειες»): a question card states the question itself, its menu as options (the
  * "(Recommended)" one marked) and, with no menu, a typed answer; the screen's whole text stays in the body under the about line.
  */
 export function roomQuestionAsk(asked: string) {
-  const lines = asked.split("\n");
-  const first = lines.findIndex((line) => /^\d{1,2}\.\s/.test(line));
-  const question = (first < 0 ? lines : lines.slice(0, first)).join(" ").trim() || asked;
-  // Claude Code's own extras under every menu are no answers of the operator's.
-  const items = (first < 0 ? [] : lines.slice(first)).map((line) => /^\d{1,2}\.\s+(.+?)(?:\s+—\s.*)?$/.exec(line)?.[1]?.trim() ?? "")
-    .filter((option) => option && !/^(?:type something|chat about this)\.?$/i.test(option));
+  const { question, keyed } = roomMenu(asked);
+  const items = keyed.map(({ text }) => text);
   const recommended = items.find((option) => /\(recommended\)/i.test(option))?.replace(/\s*\(recommended\)/i, "");
   const options = items.map((option) => option.replace(/\s*\(recommended\)/i, ""));
   return options.length ? makeNeedsYouAsk(question, { kind: "NOUS" }, options, recommended) : { ...makeNeedsYouAsk(question, { kind: "NOUS" }), answerKind: "text" as const };
+}
+
+/**
+ * Operator 17/12 (Jack, card b7670189): an option picked on a question card is the key to type while the pane's screen (`asked`) still asks the
+ * card's question with the same options; null when the screen moved on or its menu cannot be matched one to one.
+ */
+export function roomQuestionPick(asked: string, ask: { question: string; options?: string[] }, option: string): string | null {
+  const now = roomQuestionAsk(asked);
+  const { keyed } = roomMenu(asked);
+  const options = "options" in now ? now.options ?? [] : [];
+  const at = options.indexOf(option);
+  if (now.question !== ask.question || options.join("\n") !== (ask.options ?? []).join("\n") || keyed.length !== options.length || at < 0) return null;
+  return keyed[at]!.key;
 }
 
 /** A question card's about line (the pane's name and task) and the browser tab a Vault fence or handoff holds near the pane (createHeldTab). */
@@ -97,13 +118,13 @@ export function createRoomAgentEventRouting(deps: {
       if (event.severity === "ATTENTION" && (event.status === "OPEN" || event.status === "ESCALATED")) {
         if (!nous && !(PANE_STATE_NOTICE_KINDS.test(event.kind) && Date.now() - Date.parse(event.createdAt) > PANE_STATE_NOTICE_FRESH_MS)) card = await deps.notifications.raise({ ownerUserId: owner, roomId: event.roomId, paneId: event.paneId, source: "ROOM_AGENT", kind: event.kind, severity: "ATTENTION",
           // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): a question is titled by what the pane works on, not "<name> has a question for you".
-          title: event.kind === "QUESTION" && context?.about ? cutAtBoundary(context.about, NEEDS_YOU_TITLE_MAX) : event.title, body: (event.kind === "QUESTION" ? [context?.about ? `About: ${context.about}` : null, asked, event.decision ?? event.detail]
+          title: event.kind === "QUESTION" && context?.about ? cutAtBoundary(context.about, NEEDS_YOU_TITLE_MAX) : event.title, body: (event.kind === "QUESTION" ? [context?.about ? `About: ${context.about}` : null, asked, event.decision ? null : event.detail]
             // Operator 3/12 (nous_msg:9fd4c3ed): a usage limit or a pane state is a toast saying what happened, never a "Needs you" ask.
             : !NEEDS_YOU_KINDS.test(event.kind) ? [event.title, event.detail]
             // Operator 30/11 (stable card be997d8d showed only Cody's task): the card's lines say what happened, what it needs and the task.
               : [event.title, event.decision ?? `Needs you: ${roomEventNeed(event.kind)}`, event.detail]).filter(Boolean).join("\n\n"),
           link: { roomId: event.roomId, surface: "room-agent", ...(event.paneId ? { paneId: event.paneId } : {}) }, dedupeKey,
-          payload: { eventId: event.eventId, status: event.status, ...(asked && context ? { ask: roomQuestionAsk(asked) } : {}),
+          payload: { eventId: event.eventId, status: event.status, ...(asked && context ? { ask: roomQuestionAsk(asked), why: questionWhy(event.decision) } : {}),
             ...(context?.browserPage ? { browserPage: context.browserPage } : {}) }, telegram: false })
             .catch((error: unknown) => { deps.log.warn({ err: error, eventId: event.eventId }, "Room Agent notification failed."); return null; });
       } else if (event.status !== "OPEN") {

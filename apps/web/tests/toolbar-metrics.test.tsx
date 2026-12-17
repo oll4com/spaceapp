@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodexEnvironment, SystemAnalyticsModelsResponse, ToolbarModelStats } from "@space/contracts";
 import { SpaceApiError } from "../src/api.js";
-import { AccountQuotaCard } from "../src/features/toolbar-metrics/AccountQuotaCards.js";
+import { AccountQuotaCard, ApiProviderCard, sortApiProvidersBySize } from "../src/features/toolbar-metrics/AccountQuotaCards.js";
 import { cliAccountForecasts } from "../src/features/cli-accounts/cli-account-availability.js";
 import {
   formatAccountReset,
@@ -1005,8 +1005,14 @@ describe("model stats MDL badge", () => {
     render(<ToolbarMetrics environment={environment} client={client} />);
     fireEvent.mouseEnter(screen.getByRole("button", { name: "ALL 62%" }));
     const panel = await screen.findByRole("region", { name: "Account usage details" });
+    await within(panel).findByRole("tab", { name: "API Providers" });
+    // API providers live only on their own tab (operator 17/12).
+    expect(panel.querySelector('.toolbar-metric-provider-section[data-provider="api"]')).toBeNull();
     fireEvent.click(within(panel).getByRole("tab", { name: "API Providers" }));
     const claude = (await within(panel).findByText("Claude API (Anthropic)")).closest("li") as HTMLElement;
+    // Largest first: the Claude API's $363.10 spend before OpenRouter's $2.40 balance; the header sums the balances.
+    expect([...panel.querySelectorAll(".api-provider-card .account-quota-title")].map((title) => title.textContent)).toEqual(["Claude API (Anthropic)", "OpenRouter"]);
+    expect(panel.querySelector(".api-provider-total")?.textContent).toBe("$2.40 total balance");
     expect(claude.className).toContain("is-available");
     expect(within(claude).getByText("$363.10")).toBeTruthy();
     expect(within(claude).getByText("Spent this month")).toBeTruthy();
@@ -1207,4 +1213,47 @@ describe("model stats MDL badge", () => {
     expect(within(getAntigravitySection()).getByText("Claude Only Account")).toBeTruthy();
     expect(within(getAntigravitySection()).getAllByText("Claude · GPT")).toHaveLength(2);
   });
+});
+
+it("shows each Azure OpenAI account's own credit on the Azure card, paused accounts included (operator 17/12)", () => {
+  const credit = (left: number, readAt: string, stale = false) => ({ left, granted: 5000, currency: "USD" as const, readAt,
+    source: "Azure Billing balance summary", scope: "Azure subscription billing profile", stale });
+  const account = {
+    id: "gateway-azure_openai", providerId: "azure_openai", label: "Azure OpenAI", status: "CONNECTED" as const,
+    balance: "$2,763.96", currency: "USD", usage: "$2,236.04", limit: "$5,000.00", remainingPercent: 55.3, sampledAt,
+    sharedBalance: credit(2763.96, "2026-12-17T02:14:58+00:00"),
+    pooledAccounts: [
+      { label: "space-oll4-aoai", status: "PAUSED" as const, credit: credit(2763.96, "2026-12-17T02:14:58+00:00") },
+      { label: "space-pir-aoai", status: "CONNECTED" as const, credit: credit(5000, "2026-12-16T03:33:01Z") },
+    ],
+  };
+  const { container, rerender } = render(<ul><ApiProviderCard account={account} /></ul>);
+  expect(container.querySelector(".api-provider-accounts-title")?.textContent).toBe("Accounts");
+  const members = [...container.querySelectorAll(".api-provider-account")].map((member) => ({
+    label: member.querySelector(".api-provider-account-name")?.textContent,
+    state: member.querySelector(".api-provider-account-state")?.textContent,
+    credit: member.querySelector("small")?.textContent,
+  }));
+  expect(members).toEqual([
+    { label: "space-oll4-aoai", state: "Paused", credit: "$2,763.96 left of $5,000.00 (55%) · read 2026-12-17 02:14 UTC" },
+    { label: "space-pir-aoai", state: "Connected", credit: "$5,000.00 left of $5,000.00 (100%) · read 2026-12-16 03:33 UTC" },
+  ]);
+  // A lone Azure account needs no second list; the card itself already shows its credit.
+  rerender(<ul><ApiProviderCard account={{ ...account, pooledAccounts: [account.pooledAccounts[1]!] }} /></ul>);
+  expect(container.querySelector(".api-provider-accounts")).toBeNull();
+});
+
+it("orders API providers by size: balance, else budget, else this month's spend (operator 17/12)", () => {
+  const account = (id: string, money: { balance?: string | null; limit?: string | null; usage?: string | null }) =>
+    ({ id, providerId: id, label: id, status: "CONNECTED" as const, balance: null, currency: "USD", sampledAt, ...money });
+  const sorted = sortApiProvidersBySize([
+    account("jev", { balance: "$5.00" }),
+    account("vercel", { balance: "$4.68" }),
+    account("azure", { balance: "$7,763.96", limit: "$10,000.00" }),
+    account("anthropic", { usage: "$458.55" }),
+    account("budget", { limit: "$100.00" }),
+    account("none", {}),
+    account("negative", { balance: "$-3.20" }),
+  ]);
+  expect(sorted.map((item) => item.id)).toEqual(["azure", "anthropic", "budget", "jev", "vercel", "none", "negative"]);
 });

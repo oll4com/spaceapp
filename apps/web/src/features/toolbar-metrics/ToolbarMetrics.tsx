@@ -50,6 +50,8 @@ import {
   AvailabilityCountChips,
   AvailabilityFilterBar,
   countApiProviders,
+  sortApiProvidersBySize,
+  ApiProviderTotal,
   countAvailability,
   type AccountQuotaEntry,
 } from "./AccountQuotaCards.js";
@@ -993,7 +995,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
       // Claude's reset credits are the "At reset" line's own (Space Gateway's pool, each account once).
       const claudeCredits = summaryOf("claude")?.atReset.entries.find((entry) => entry.resetCredits)?.resetCredits ?? null;
       const failed = (error: string | null) => Boolean(error) && !/^(CLI_RUNTIME_DISABLED|CODEX_MASTER_DISABLED):/.test(error ?? "");
-      const apiProviders = configuredApiProviders(apiProviderAccounts.data);
+      const apiProviders = sortApiProvidersBySize(configuredApiProviders(apiProviderAccounts.data));
       const present = {
         antigravity: Boolean(summaryOf("antigravity")) || failed(antigravityAccounts.error),
         codex: isCodexEnabled && (Boolean(summaryOf("codex")) || failed(accounts.error)),
@@ -1007,7 +1009,9 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
         { key: "api" as const, label: "API", name: "API Providers" },
       ].filter((tab) => present[tab.key]);
       const providerFilter = providerTabs.some((tab) => tab.key === accountProviderFilter) ? accountProviderFilter : "all";
-      const shows = (key: keyof typeof present) => present[key] && (providerFilter === "all" || providerFilter === key);
+      // API providers live only on their own tab (operator 17/12); All still shows them when nothing else is set up.
+      const onlyApi = !present.antigravity && !present.codex && !present.claude;
+      const shows = (key: keyof typeof present) => present[key] && (providerFilter === key || (providerFilter === "all" && (key !== "api" || onlyApi)));
       const loadingAny = [accounts, antigravityAccounts, claudeAccounts, apiProviderAccounts].some((list) => list.loading && !list.data);
       const scopedEntries = providerFilter === "all"
         ? [...antigravityEntries, ...codexEntries, ...claudeEntries]
@@ -1159,13 +1163,14 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
             <header>
               <strong>API providers &amp; balances</strong>
               {apiProviders.length ? <AvailabilityCountChips counts={countApiProviders(apiProviders)} /> : null}
+              {apiProviders.length ? <ApiProviderTotal accounts={apiProviders} /> : null}
               {apiProviderAccounts.data?.isStale ? <small>Stale sample</small> : null}
             </header>
             {apiProviderAccounts.loading && !apiProviderAccounts.data ? <p className="toolbar-metric-note">Loading API provider details…</p> : null}
             {apiProviderAccounts.error ? <p className="toolbar-metric-error" role="alert">{apiProviderAccounts.error}</p> : null}
             {apiProviderAccounts.data?.error ? <p className="toolbar-metric-error">{apiProviderAccounts.data.error}</p> : null}
             {apiProviderAccounts.data ? (
-              <ul className="toolbar-metric-list">
+              <ul className="toolbar-metric-list api-provider-grid">
                 {apiProviders.map((account) => <ApiProviderCard key={account.id} account={account} atReset={accountAtReset} />)}
               </ul>
             ) : null}

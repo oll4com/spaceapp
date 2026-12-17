@@ -242,7 +242,8 @@ export function createNousFiles(deps: NousFilesDeps) {
     if (evidence && artifact && !artifact.deletedAt && !artifact.roomId && artifact.metadata.source === "BROWSER_CAPTURE_JOB" && await deps.jobEvidence?.(owner, artifact).catch(() => false)) return artifact;
     const rooms = new Set((await deps.rooms(owner)).map((room) => room.id));
     if (!artifact || artifact.deletedAt || !artifact.roomId || !rooms.has(artifact.roomId) || !(isAgentFileArtifact(artifact) || isRoomMediaArtifact(artifact))) {
-      throw new Error(`No Agent Files or Media artifact ${id} in your rooms. ${await nearArtifacts(owner, id)}`);
+      const deleted = artifact?.deletedAt ? ` It was deleted ${artifact.deletedAt.slice(0, 10)}, so nothing reads it again.` : "";
+      throw new Error(`No Agent Files or Media artifact ${id} in your rooms.${deleted} ${await nearArtifacts(owner, id)}`);
     }
     return artifact;
   }

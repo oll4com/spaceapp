@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { nousDecisionSchema, nousSettingsSchema, type NousTurnFacts } from "@space/contracts";
 import type { NewNousDecision } from "@space/db";
 import { renderNousWorldSections } from "../src/nous/digest.js";
-import { applyMemoryReview, chosenProposals, createMemoryReview, MEMORY_REVIEW_EVERY_TURNS, MEMORY_REVIEW_NO_ROOM_WAIT_MS, parseReview, type MemoryReviewDeps } from "../src/nous/memory-review.js";
+import { applyMemoryReview, chosenProposals, createMemoryReview, MEMORY_REVIEW_EVERY_TURNS, MEMORY_REVIEW_NO_ROOM_WAIT_MS, parseReview, zenFreeRoutes, type MemoryReviewDeps } from "../src/nous/memory-review.js";
 import type { NousToolContext } from "../src/nous/tool-deps.js";
 import { userSkillHandlers } from "../src/nous/user-skills.js";
 
@@ -136,5 +136,12 @@ describe("Nous memory review", () => {
 
   it("is on by default in Nous settings", () => {
     expect(nousSettingsSchema.parse({}).memoryReview).not.toBe(false);
+  });
+
+  it("falls back to OpenCode Zen's free models, never Big Pickle (operator 17/12, rule 3/12)", async () => {
+    const catalog = { data: [{ id: "big-pickle" }, { id: "flint-v1.1-free" }, { id: "gpt-5.5" }, { id: "hy4-flash-free" }] };
+    const fetchImpl = (async () => new Response(JSON.stringify(catalog))) as typeof fetch;
+    expect(await zenFreeRoutes(fetchImpl)).toEqual([{ path: "/zen/v1", model: "flint-v1.1-free" }, { path: "/zen/v1", model: "hy4-flash-free" }]);
+    expect(await zenFreeRoutes((async () => { throw new Error("down"); }) as typeof fetch)).toEqual([]);
   });
 });

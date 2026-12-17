@@ -39,7 +39,7 @@ describe("Nous memory does not rewrite operator choices", () => {
     expect(input.body).toContain("at 2026-11-01T10:00:00.000Z");
     expect(input.body).not.toContain("Agents never");
     expect(input.title).not.toContain("himself");
-    expect(input.tags).toEqual(["operator-rule", "operator-source-verified"]);
+    expect(input.tags).toEqual(["operator-rule-pending", "operator-source-verified"]); // operator 17/12: pending until the rule review writes it
     expect(input.provenance).toContain(id);
   });
 
@@ -168,7 +168,7 @@ describe("Nous memory saves the operator's answer to a decision", () => {
     expect(input.body).toContain(`Question: ${decision.title}`);
     expect(input.body).toContain(`Answer: ${answer}`);
     expect(input.body).not.toContain("Nous decided");
-    expect(input.tags).toEqual(["operator-rule", "operator-source-verified"]);
+    expect(input.tags).toEqual(["operator-rule-pending", "operator-source-verified"]); // operator 17/12: pending until the rule review writes it
     expect(input.provenance).toBe(`nous:operator-decision:${decisionId}`);
     expect(await f.tools.execute("space_note", { key: "programs-5k", text: "Operator decision: keep all.", operatorDecisionId: decisionId.slice(0, 22) }, ctx)).toMatchObject({ ok: true });
     expect(f.setNote).toHaveBeenCalledWith(owner, operatorMemoryNoteKey(decisionId), expect.stringContaining(`Answer: ${answer}`));

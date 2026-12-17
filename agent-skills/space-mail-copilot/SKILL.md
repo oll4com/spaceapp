@@ -44,6 +44,7 @@ Sessions without these MCP tools (Claude panes run native tools only) call them 
      sender (`context.memories`) and the operator's habits with this sender and this kind of mail on this
      account (`context.habits`, below). Decide it yourself (Organizing, below): archive or move it, or leave it in
      the inbox for the operator; draft or review a reply only when one is due. Then `space_mail_report`.
+     With `context.keepInInbox` the operator keeps this kind of mail in the inbox: never try to archive, trash or move it.
    - **MAIL_RECEIVED**: new mail Space saw arrive (the sync); same as a triage item.
    - **TRIAGE with `payload.folder: DRAFT`** (operator 26/11): a Gmail draft untouched 30 minutes. If it is
      finished, send it through the autonomy gate (ASSIST: `space_mail_review_request` with `attachmentsFrom` the

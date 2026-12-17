@@ -286,6 +286,28 @@ describe("decision ledger: option predictions and the copilot rails (R11-3)", ()
     await service.idle(owner);
   });
 
+  it("a no to a decision rejects the Mail review it names; a yes or a no with a condition leaves it (operator 17/12, Temu mailrev:ce0KerYWNOWI)", async () => {
+    const repository = new InMemoryNousRepository();
+    const executeAction = vi.fn(async () => "done");
+    const service = createNousService({ repository, runner: async () => ({ text: "ok", isError: false }), world: async () => ({ text: "world", overview: {} }),
+      settings: async () => ({ enabled: false, maxTurnsPerHour: 20 }), notifications: { raise: vi.fn(async () => null), resolve: vi.fn(async () => 0) }, executeAction } as unknown as NousServiceDeps);
+    const review = (itemId: string) => ({ type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId, paneId: "pane:mail0001", decision: "approve" });
+    const ask = (title: string, extra: Record<string, unknown>) => service.ask({ ownerUserId: owner, category: "EXTERNAL", title, body: "Reply to Will", options: [],
+      recommendation: "Prediction: yes (80 %)", refs: {}, action: null, ...extra } as never);
+    const bare = await ask("Temu: reply to Will", { action: review("mailrev:ce0KerYWNOWI") });
+    expect(await service.answer(owner, bare.id, { answer: "DECLINE" })).toMatchObject({ status: "DECLINED", outcome: "done" });
+    expect(executeAction).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ itemId: "mailrev:ce0KerYWNOWI", decision: "reject", paneId: "pane:mail0001" }) }));
+    // A send that names the review in its refs (66e06f02 was a MAIL_SEND), answered «μην …».
+    const words = await ask("Temu: send the WhatsApp reply", { refs: { copilotItem: "mailrev:ce0KerYWNOWI2" } });
+    await service.answer(owner, words.id, { answer: "ANSWER", text: "μην κανεις τιποτα και μην μου ξναβγαλεις αυτην την εκκρεμοτητα!!" });
+    expect(executeAction).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ itemId: "mailrev:ce0KerYWNOWI2", decision: "reject", paneId: null }) }));
+    expect(executeAction).toHaveBeenCalledTimes(2);
+    const condition = await ask("Temu: reply to Will again", { action: review("mailrev:other00001") });
+    await service.answer(owner, condition.id, { answer: "DECLINE", text: "No: change the tone first" });
+    expect(executeAction).toHaveBeenCalledTimes(2);
+    await service.idle(owner);
+  });
+
   it("appends the operator's rail answers to the ledger once each", async () => {
     // 28/10: the ledger held 43 rows while the day's answers were 48 (the rails' own answers never reached it).
     const repository = new InMemoryNousRepository();

@@ -248,6 +248,20 @@ describe("SpaceGatewayDialog", () => {
     await waitFor(() => expect(api.setAccountPaused).toHaveBeenCalledTimes(2));
   });
 
+  it("17/12: an Active account Google asks to verify says so in its list row; a limited one's reason stays in its detail", async () => {
+    const verify = "Google: Verify your account to continue. Sign in to this account at accounts.google.com and complete Google's verification.";
+    const accounts = [{ ...account, provider: "ANTIGRAVITY" as const, planType: "free", statusReason: verify },
+      { ...account, id: `gw_account:${"2".repeat(32)}`, label: "Team B", status: "RATE_LIMITED" as const, statusReason: "Too many requests upstream" }];
+    render(<SpaceGatewayDialog client={client({ accounts: async () => ({ data: accounts }) })} initialTab="accounts" onClose={() => undefined} />);
+    const list = await screen.findByRole("list", { name: "Accounts" });
+    expect(within(list).getByRole("button", { name: /Team A/ }).textContent).toContain(verify);
+    // Its chip reads "Verify needed" (warn), never "Active".
+    const chip = within(within(list).getByRole("button", { name: /Team A/ })).getByText("Verify needed");
+    expect(chip.className).toContain("tone-warn");
+    expect(within(list).getByRole("button", { name: /Team A/ }).textContent).not.toContain("Active");
+    expect(within(list).getByRole("button", { name: /Team B/ }).textContent).not.toContain("Too many requests upstream");
+  });
+
   it("shows a paused account switched off and a deactivated one locked off until it signs in again", async () => {
     const api = client({ accounts: vi.fn(async () => ({ data: [{ ...account, status: "PAUSED" as const }, { ...account, id: `gw_account:${"2".repeat(32)}`, label: "Team B", status: "DEACTIVATED" as const }] })) });
     render(<SpaceGatewayDialog client={api} initialTab="accounts" onClose={() => undefined} />);

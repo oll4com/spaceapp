@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cliToggleRuntimeIds,
+  cliEgressRouteIds,
+  cliServerEgressProfileIds,
   type AgentRuntime,
   type CliAccountProfile,
   type CreateCliAccountProfileInput,
@@ -700,19 +702,19 @@ describe("CliRuntimeSettingsCard", () => {
 
     const routeSelect = await screen.findByRole("combobox", { name: "VPN route for enabled CLIs" });
     const routeOptions = within(routeSelect).getAllByRole("option").map((option) => option.textContent);
-    expect(routeOptions).not.toContain("VPN · Thailand");
-    expect(routeOptions).toContain("Direct · Germany");
-    expect(routeOptions).toContain("VPN · Greece");
-    expect(routeOptions).toContain("VPN · Mullvad");
+    expect(within(routeSelect).queryByRole("option", { name: /VPN · Thailand/ })).toBeNull();
+    expect(routeOptions).toContain("Direct · This server · 192.0.2.16");
+    expect(routeOptions).toContain("VPN · Greece · 198.51.100.68");
+    expect(routeOptions).toContain("VPN · Mullvad · 198.51.100.91");
 
     const profileManager = screen.getByRole("combobox", { name: "VPN profile to manage" });
     const managerOptions = within(profileManager).getAllByRole("option").map((option) => option.textContent);
     expect(managerOptions).not.toContain("Thailand WireGuard");
-    expect(managerOptions).toEqual(["Greece WireGuard", "Mullvad WireGuard", "NordVPN WireGuard"]);
+    expect(managerOptions).toEqual(["Greece WireGuard", "Mullvad WireGuard", "NordVPN WireGuard", "Azure WireGuard", "UpCloud WireGuard", "Civo host2 WireGuard", "Hetzner WireGuard"]);
     expect(screen.queryByLabelText("Choose Thailand WireGuard configuration")).toBeNull();
   });
 
-  it("uses one five-choice provider selector and exposes an independent VPN switch for every CLI", async () => {
+  it("lists every supported egress route and exposes an independent VPN switch for every CLI", async () => {
     const before = settingsResponse();
     const after = settingsResponse([], "greece");
     const loadSettings = vi.fn()
@@ -732,7 +734,7 @@ describe("CliRuntimeSettingsCard", () => {
     })} />);
 
     const routeSelect = await screen.findByRole("combobox", { name: "VPN route for enabled CLIs" });
-    expect(within(routeSelect).getAllByRole("option")).toHaveLength(5);
+    expect(within(routeSelect).getAllByRole("option")).toHaveLength(cliEgressRouteIds.length);
     expect(screen.getAllByRole("switch", { name: /Use VPN for/ })).toHaveLength(16);
 
     fireEvent.change(routeSelect, { target: { value: "greece" } });
@@ -743,6 +745,59 @@ describe("CliRuntimeSettingsCard", () => {
       const row = document.querySelector<HTMLElement>(`[data-runtime-id="${runtimeId}"]`);
       expect(within(row!).getByRole("switch", { name: /Use VPN for/ })).toHaveProperty("checked", true);
     }
+  });
+
+  it.each(cliServerEgressProfileIds)("selects the verified %s server and manages its own profile", async (id) => {
+    const before = settingsResponse();
+    before.egress!.profiles[id] = vpnConnection({ egressIpv4: "192.0.2.24" });
+    const after = { ...before, egress: { ...before.egress!, selectedRoute: id } };
+    const updateCliGlobalEgress = vi.fn(async () => ({ status: after.egress, requestedRestartSessionIds: [], restartedSessionIds: [], replacementSessionIds: [], failedSessionIds: [] }));
+    const verifyCliEgressProfile = vi.fn(async () => vpnConnection());
+    render(<CliRuntimeSettingsCard canManage client={client({
+      cliRuntimeSettings: vi.fn().mockResolvedValueOnce(before).mockResolvedValue(after),
+      updateCliGlobalEgress, verifyCliEgressProfile
+    })} />);
+    const routeSelect = await screen.findByRole("combobox", { name: "VPN route for enabled CLIs" });
+    const option = within(routeSelect).getByRole("option", { name: /192\.0\.2\.24/ });
+    expect(option).toHaveProperty("disabled", false);
+    fireEvent.change(routeSelect, { target: { value: id } });
+    await waitFor(() => expect(updateCliGlobalEgress).toHaveBeenCalledWith(id));
+    await waitFor(() => expect(routeSelect).toHaveProperty("value", id));
+    fireEvent.change(screen.getByRole("combobox", { name: "VPN profile to manage" }), { target: { value: id } });
+    fireEvent.click(screen.getByRole("button", { name: /WireGuard actions/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Verify profile" }));
+    await waitFor(() => expect(verifyCliEgressProfile).toHaveBeenCalledWith(id));
+  });
+
+  it("shows unconfigured, failed and disabled routes without claiming their old IPs work", async () => {
+    const state = settingsResponse();
+    state.egress!.profiles.azure = vpnConnection({ status: "ERROR", egressIpv4: "192.0.2.200" });
+    state.egress!.profiles.hetzner = vpnConnection({ egressIpv4: "192.0.2.201" });
+    state.egress!.disabledProfiles = ["nord", "hetzner"];
+    const updateCliGlobalEgress = vi.fn();
+    render(<CliRuntimeSettingsCard canManage client={client({ cliRuntimeSettings: vi.fn(async () => state), updateCliGlobalEgress })} />);
+    const select = await screen.findByRole("combobox", { name: "VPN route for enabled CLIs" });
+    for (const name of ["Server · Azure · Unavailable", "Server · Hetzner · Disabled", "Server · UpCloud · Not set up", "VPN · NordVPN · Disabled"]) {
+      expect(within(select).getByRole("option", { name })).toHaveProperty("disabled", true);
+    }
+    expect(select.textContent).not.toContain("192.0.2.200");
+    expect(select.textContent).not.toContain("192.0.2.201");
+    fireEvent.change(select, { target: { value: "azure" } });
+    expect(updateCliGlobalEgress).not.toHaveBeenCalled();
+  });
+
+  it("removes IPs from native option text while sensitive mode is on", async () => {
+    render(<CliRuntimeSettingsCard canManage client={client()} />);
+    const select = await screen.findByRole("combobox", { name: "VPN route for enabled CLIs" });
+    expect(select.textContent).toContain("192.0.2.16");
+    try {
+      await act(async () => document.documentElement.setAttribute("data-sensitive-mode", "hidden"));
+      expect(select.textContent).not.toMatch(/\b\d+\.\d+\.\d+\.\d+\b/);
+      expect(within(select).getByRole("option", { name: "VPN · Greece · IP hidden" })).toBeTruthy();
+    } finally {
+      await act(async () => document.documentElement.removeAttribute("data-sensitive-mode"));
+    }
+    expect(select.textContent).toContain("192.0.2.16");
   });
 
   it("reports global route migration failures while keeping one shared selected route", async () => {
@@ -1171,7 +1226,7 @@ describe("CliRuntimeSettingsCard", () => {
     const profileManager = await screen.findByRole("combobox", { name: "VPN profile to manage" });
     expect(profileManager).toHaveProperty("value", "greece");
     expect(within(profileManager).getAllByRole("option").map((option) => option.textContent))
-      .toEqual(["Greece WireGuard", "Mullvad WireGuard", "NordVPN WireGuard"]);
+      .toEqual(["Greece WireGuard", "Mullvad WireGuard", "NordVPN WireGuard", "Azure WireGuard", "UpCloud WireGuard", "Civo host2 WireGuard", "Hetzner WireGuard"]);
     await waitFor(() => expect(window.localStorage.getItem("space.cliVpnProfileManager.profileId")).toBe("greece"));
   });
 

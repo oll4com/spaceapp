@@ -19,7 +19,7 @@ import { getLatestRoomEvent } from "./pane-guards.js";
 import { recordAudit } from "./request-audit.js";
 import type { UnifiedCliTaskRegistry } from "./unified-cli-task-registry.js";
 import { WorktreeService } from "./worktrees/worktree-service.js";
-import { assertCodexAzureReady, codexAzureProfileId } from "./codex-azure-profile.js";
+import { assertCodexAzureReady, isCodexAzureProfile } from "./codex-azure-profile.js";
 
 /**
  * Resumes a Space CLI task in a pane: the exact native task history when the runtime has it (a Codex thread still running in
@@ -137,7 +137,7 @@ export function createPaneCliResume(options: {
         paneId: pane.id, runtimeId: runtime.id, accountProfileId: input.accountProfileId, previousSession: active,
         sourceSession: resumeAccountSource(pane, runtime.id, sourceTask)
       });
-      if (runtime.id === "cli:codex" && accountProfileId === codexAzureProfileId) {
+      if (runtime.id === "cli:codex" && isCodexAzureProfile(accountProfileId)) {
         await assertCodexAzureReady(runtime.detectedCommandPath, !config.publicDistribution && !await options.onUserCliHost?.(pane.id));
       }
       if (active) {

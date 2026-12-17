@@ -136,8 +136,9 @@ describe("space_look", () => {
     expect(looked.images).toEqual([{ data: png.toString("base64"), mimeType: "image/png" }]);
     const other = await nous.execute("space_look", { artifactId: "artifact:otherroom" }, ctx);
     expect(other).toMatchObject({ ok: false, display: "Could not look at artifact:otherroom" });
-    expect(other.refused).toBeFalsy();
-    // Daily Nous errors 13/11 (04:23 UTC: an .apk): an artifact that is no image is refused with the reason; another room's artifact still fails.
+    // Slice 24 (17/12): an artifact not in the owner's rooms names the newest ones, a hold as in space_files_read; nothing of the other room is shown.
+    expect(other.refused).toBe(true);
+    // Daily Nous errors 13/11 (04:23 UTC: an .apk): an artifact that is no image is refused with the reason.
     expect(await nous.execute("space_look", { artifactId: "artifact:notimage1" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("not an image") });
     expect((await nous.execute("space_look", { artifactId: "artifact:missing01" }, ctx)).ok).toBe(false);
     expect(await nous.execute("space_look", {}, ctx)).toMatchObject({ ok: false, display: "Name a pane or an artifact" });

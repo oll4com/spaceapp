@@ -653,7 +653,7 @@ describe("Space provider router", () => {
       saveSettings: async (_owner, value) => value,
       notifications: { raise: vi.fn(async () => ({}) as never), resolve: vi.fn(async () => 0) } as never,
       executeAction: vi.fn(async () => "ok"),
-      limits: { retryMs: 1 }
+      limits: { retryMs: 1, urgentAfterTurnMs: 0 }
     });
     const push = { key: "utilization", kind: "UTILIZATION" as const, line: "Load 15 %: 3 CLI panes are not working.", always: true };
     const turn = async (items: typeof push[]) => { expect(await service.standing(owner, "STANDING", "# Standing orders", { items })).toBe("STARTED"); await service.idle(owner); };

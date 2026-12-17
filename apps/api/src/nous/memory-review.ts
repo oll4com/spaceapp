@@ -3,7 +3,7 @@ import { z } from "zod";
 import { listMemoryQuerySchema, NOUS_PROMPT_MAX_CHARS, NOUS_SILENT_REASONS, nousReviewMemorySchema, nousReviewSkillSchema, type ListMemoryQuery, type NousDecision, type NousSettings, type NousTurnFacts } from "@space/contracts";
 import type { NewNousDecision, NousRepository } from "@space/db";
 import { CODEX_LB_BASE_URL, getCodexApiKey } from "../asteroids-arena/providers.js";
-import { createGatewayFallback, FREE_POOLS } from "../gateway-fallback.js";
+import { createGatewayFallback, FREE_POOLS, type GatewayRoute } from "../gateway-fallback.js";
 import { gatewayRequestIdHeader } from "../gateway-request-id.js";
 import { rankByWords } from "./retrieval.js";
 import type { NousToolContext, NousToolOutcome } from "./tool-deps.js";
@@ -45,7 +45,8 @@ export type MemoryReviewDeps = {
   dialogue(owner: string, since: string): Promise<Array<{ kind: string; content: string }>>;
   /** Existing notes (skills-* among them) and Space Memory hits for `query`, to rank and skip what is already known. */
   known(owner: string, query: string): Promise<Array<{ title: string; body: string }>>;
-  ask(input: { system: string; prompt: string }): Promise<{ text: string; model: string | null; tokens: Record<string, unknown> | null; costUsd: number | null }>;
+  /** `accept`: the answer the gateway keeps (else it tries the next route); the memory review's JSON when absent. */
+  ask(input: { system: string; prompt: string; accept?: (text: string) => boolean }): Promise<{ text: string; model: string | null; tokens: Record<string, unknown> | null; costUsd: number | null }>;
   proposeShared(owner: string, content: { title: string; body: string }): Promise<void>;
   decide(input: NewNousDecision): Promise<NousDecision>;
   stepLog(owner: string, event: string, data: Record<string, unknown>): void;
@@ -183,19 +184,42 @@ export function createMemoryReview(deps: MemoryReviewDeps) {
 export const MEMORY_REVIEW_CODEX_MODEL = "gpt-5.6-luna";
 const askGateway = createGatewayFallback();
 /**
- * The review's model: tool-less chat on Space Gateway, Codex's light model then the free pools; never Claude Max and never the granted pools
+ * The review's model: tool-less chat on Space Gateway, Codex's light model then the free pools, then OpenCode Zen's free models; never Claude Max and never the granted pools
  * (gateway-fallback.ts GRANTED_POOLS: never Nous, operator rule 13/11). The review's cost shows as its MEMORY_REVIEW row's tokens.
  */
-export const gatewayReviewAsk: MemoryReviewDeps["ask"] = async ({ system, prompt }) => {
+/** Nous's cheap model in the Gateway's provider order (operator 17/12 for the rule review): Space Gateway's own light tier, alone, since the free
+ * pools passed whole batches as "fine" (17/12 dry run: gemini-3-flash-preview 0 findings on 208 rules where gpt-6.2-sol found 30+ per batch). */
+export const SPACE_LIGHT: GatewayRoute = { path: "/pools/space/v1", model: "auto-light" };
+export const gatewayReviewAsk = async ({ system, prompt, accept = (text) => parseReview(text) !== null, light = false }:
+  Parameters<MemoryReviewDeps["ask"]>[0] & { light?: boolean }): ReturnType<MemoryReviewDeps["ask"]> => {
   const key = await getCodexApiKey();
   if (!key) throw new Error("The Space Gateway key is unavailable.");
   const traceId = `trace:memory-review-${randomUUID().slice(0, 8)}`;
-  const answer = await askGateway({ root: CODEX_LB_BASE_URL, codexModel: MEMORY_REVIEW_CODEX_MODEL, pools: FREE_POOLS, timeoutMs: 120_000, accept: (content) => typeof content === "string" && parseReview(content) !== null,
-    headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...gatewayRequestIdHeader(traceId) },
-    body: { messages: [{ role: "system", content: system }, { role: "user", content: prompt }] } });
+  const body = { messages: [{ role: "system", content: system }, { role: "user", content: prompt }] };
+  const usable = (content: unknown) => typeof content === "string" && accept(content);
+  const answer = await askGateway({ root: CODEX_LB_BASE_URL, codexModel: light ? null : MEMORY_REVIEW_CODEX_MODEL, pools: light ? [SPACE_LIGHT] : FREE_POOLS, timeoutMs: light ? 300_000 : 120_000, accept: usable,
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...gatewayRequestIdHeader(traceId) }, body })
+    .catch(async (gateway: unknown) => {
+      const pools = light ? [] : await zenFreeRoutes();
+      if (!pools.length) throw gateway;
+      return askGateway({ root: ZEN_BRIDGE, pools, timeoutMs: 120_000, accept: usable, headers: ZEN_HEADERS, body })
+        .catch((zen: unknown) => { throw new Error(`${String((gateway as Error)?.message ?? gateway)} OpenCode Zen: ${String((zen as Error)?.message ?? zen)}`); });
+    });
   return { text: typeof answer.content === "string" ? answer.content : "", model: typeof answer.model === "string" ? answer.model : null,
     tokens: answer.usage && typeof answer.usage === "object" ? answer.usage as Record<string, unknown> : null, costUsd: null };
 };
+
+/** The local OpenCode Zen bridge (scripts/space-opencode-zen-bridge.mjs); it adds OpenCode's headers, so no key is sent. */
+export const ZEN_BRIDGE = "http://127.0.0.1:47048";
+// The bridge forwards upstream's `content-encoding: gzip` over a body it already decoded (17/12: Node's fetch failed Z_DATA_ERROR), so ask it plain.
+const ZEN_HEADERS = { "content-type": "application/json", "accept-encoding": "identity" };
+/** OpenCode Zen's free models, read live because they rotate (operator 17/12); never Big Pickle (operator rule 3/12, nous_msg:711db3e3). */
+export async function zenFreeRoutes(fetchImpl: typeof fetch = fetch): Promise<GatewayRoute[]> {
+  const response = await fetchImpl(`${ZEN_BRIDGE}/zen/v1/models`, { headers: ZEN_HEADERS, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  const list = response?.ok ? (await response.json().catch(() => null)) as { data?: Array<{ id?: unknown }> } | null : null;
+  return (list?.data ?? []).map((model) => model.id).filter((id): id is string => typeof id === "string" && id.endsWith("-free"))
+    .map((model) => ({ path: "/zen/v1", model }));
+}
 
 /** Wiring's one line: the review on this instance's repository, Space Memory, settings, tools (shared proposals) and service (decision, step log). */
 export function wireMemoryReview(env: { repository: NousRepository; memory: { list(query: ListMemoryQuery): Promise<Array<{ title: string; body: string }>> } | null;

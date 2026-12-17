@@ -238,7 +238,7 @@ export interface NeedsYouCardProps {
 const GENERIC = new Set<string>([NEEDS_YOU_GO_NOW, "Failed", "Need links/steps", NEEDS_YOU_LATER_TODAY, NEEDS_YOU_CHECK_AGAIN]);
 // An agent's own answer that is no "doing it now" (a skip, a no, later, already done): it stays on the card. Greek has no \b in JS.
 const STAYS_HERE = /\b(?:skip|no|not|later|decline|cancel|stop|never|already|done|instead|don't)\b|παράλειψ|όχι|αργότερα|ήδη|ακύρω|άκυρ/iu;
-const LIVE_TONE: Record<InboxAskLive["state"], string> = { READY: "", EXPIRED: " is-warn", PAGE_GONE: " is-gone", PANE_CLOSED: " is-gone", MOVED_ON: " is-info" };
+const LIVE_TONE: Record<InboxAskLive["state"], string> = { READY: "", EXPIRED: " is-warn", PAGE_GONE: " is-gone", PANE_CLOSED: " is-gone", PANE_GONE: " is-gone", MOVED_ON: " is-info" };
 interface Answer { key: string; label: string; tone?: "recommended" | "approve" | "decline"; badge?: boolean; icon?: typeof Check; effect?: string; run(): void }
 interface MenuItem { key: string; label: string; title?: string; disabled?: boolean; run(): void }
 
@@ -448,7 +448,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   };
   // nous_msg:4eed6a40 (4/12): an agent's own "I'll do it now" on a page card went into its pane and took them nowhere; it goes to the page too.
   const pageCard = hands && /^(?:url|tab):/.test(item.link?.target ?? "");
-  const goesToPage = (option: string) => pageCard && live?.state !== "PANE_CLOSED" && live?.state !== "MOVED_ON"
+  const goesToPage = (option: string) => pageCard && live?.state !== "PANE_CLOSED" && live?.state !== "PANE_GONE" && live?.state !== "MOVED_ON"
     && !GENERIC.has(option) && !STAYS_HERE.test(option);
   const goAnswer: Answer = { key: "go", label: say(goWord), tone: "recommended", badge: ask.recommended === NEEDS_YOU_GO_NOW, icon: ArrowUpRight, run: go };
   const noLongerAnswer: Answer = { key: "close", label: say("It no longer needs me"), run: () => void close() };
@@ -463,6 +463,8 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
         : { key: "tell", label: say("Tell the agent"), tone: "recommended", icon: Send, run: () => void answer({ text: "The page is no longer open: open it again and tell me when it is ready." }) };
       // Operator 8/12: a closed pane opens again from its card (any mode); closing the card without answering follows.
       case "PANE_CLOSED": return { key: "reopen", label: say("Reopen the pane"), tone: "recommended", icon: ArrowUpRight, run: go };
+      // Operator 17/12: a deleted pane cannot open again; the card closes instead.
+      case "PANE_GONE": return { key: "close", label: say("Close without answering"), tone: "recommended", run: () => void close() };
       case "MOVED_ON": return movedOnPage ? goAnswer : noLongerAnswer;
       default: return goAnswer;
     }
@@ -499,7 +501,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     ...(studio ? [{ key: "studio", label: t(studio.source === "DESIGN" ? "Open in Design" : "Open in Video"), run: () => toPane(studio.roomId, studio.paneId, studio.target) }] : []),
     ...(opens && !(studio && opensPane?.paneId === studio.paneId) ? [{ key: "opens", label: opens, run: () => opensPane && item.roomId && item.paneId ? toPane(item.roomId, item.paneId) : go() }] : []),
     // A code, a value or a review in a pane: its field or answers lead, Go waits here.
-    ...(place === "PANE" && !hands ? [{ key: "go", label: t(live?.state === "PANE_CLOSED" ? "Reopen the pane" : goWord), run: go }] : []),
+    ...(place === "PANE" && !hands && live?.state !== "PANE_GONE" ? [{ key: "go", label: t(live?.state === "PANE_CLOSED" ? "Reopen the pane" : goWord), run: go }] : []),
   ];
 
   const codeForm = (

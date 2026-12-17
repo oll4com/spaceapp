@@ -1,4 +1,4 @@
-import type { CliRuntimeSettingsResponse, CliVpnRoutingStatus } from "@space/contracts";
+import { cliEgressRouteNames, type CliRuntimeSettingsResponse, type CliVpnRoutingStatus } from "@space/contracts";
 import { api } from "./api.js";
 
 export const CLI_VPN_ROUTING_STATUS_EVENT = "space:cli-vpn-routing-status";
@@ -15,13 +15,7 @@ export interface PaneVpnRoutingPresentation {
   city?: string;
 }
 
-const routeLabels = {
-  direct: "Direct",
-  greece: "Greece",
-  thailand: "Thailand",
-  mullvad: "Mullvad",
-  nord: "NordVPN"
-} as const;
+const routeLabels = { ...cliEgressRouteNames, direct: "Direct" };
 
 function relayCityLabel(status: Pick<CliVpnRoutingStatus, "relay">): string | undefined {
   const relay = status.relay;
@@ -39,7 +33,7 @@ export function harnessPaneVpnRoutingPresentation(
   }
   const connection = egress.profiles[egress.selectedRoute];
   const routeLabel = routeLabels[egress.selectedRoute];
-  if (harness.effectiveMode !== "VPN" || !harness.isolated || connection.status !== "CONNECTED") {
+  if (harness.effectiveMode !== "VPN" || !harness.isolated || connection?.status !== "CONNECTED") {
     return {
       label: "VPN unavailable",
       title: "DeepSeek Harness VPN routing is enabled, but the protected connection is unavailable.",

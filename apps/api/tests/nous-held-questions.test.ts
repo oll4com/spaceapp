@@ -98,7 +98,7 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
     const f = fixture([async () => ({ text: "Here is your answer.", isError: false }),
       async () => ({ text: "Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.", isError: false }),
       async (input, service) => { await service.callTool(owner, input.turnId, "space_copilot_answer", answer, "toolu_answer"); return { text: "NOTHING_NEW", isError: false }; }],
-    { limits: { inboxDebounceMs: 60_000 } });
+    { limits: { inboxDebounceMs: 60_000, urgentAfterTurnMs: 0 } });
     const reasons = () => f.requests.map((request) => request.reason);
     await f.service.send(owner, "πώς πάμε;");
     await vi.waitFor(() => expect(reasons()).toEqual(["OPERATOR"]), { timeout: 8_000 });

@@ -86,6 +86,16 @@ export function createImapMailClient(input: { account: string; config: Freelance
   };
   const lastUid = (client: ImapFlow) => { const mailbox = client.mailbox; return mailbox && typeof mailbox === "object" ? Math.max(0, Number(mailbox.uidNext) - 1) : 0; };
   const readOnly = async (): Promise<never> => { throw new SpaceConflictError(`${account} is an IMAP mailbox that Space only reads; archive, label, trash, drafts and sending stay in its own webmail.`); };
+  // Operator 17/12: read state is the one write (IMAP \Seen), so opening mail lowers the inbox count (708 of 776 unread were IMAP).
+  const setSeen = async (id: string, change: { addLabelIds: string[]; removeLabelIds: string[] }): Promise<void> => {
+    const labels = [...change.addLabelIds, ...change.removeLabelIds];
+    if (!labels.length || labels.some((label) => label !== "UNREAD")) return readOnly();
+    await inbox(async (client, validity) => {
+      const uid = String(uidOf(id, validity));
+      if (change.removeLabelIds.includes("UNREAD")) await client.messageFlagsAdd(uid, ["\\Seen"], { uid: true });
+      else await client.messageFlagsRemove(uid, ["\\Seen"], { uid: true });
+    });
+  };
   async function bytes(client: ImapFlow, uid: number, part: string, maxBytes?: number): Promise<Buffer> {
     const { content } = await client.download(String(uid), part, { uid: true, ...(maxBytes ? { maxBytes } : {}) });
     const chunks: Buffer[] = [];
@@ -159,6 +169,6 @@ export function createImapMailClient(input: { account: string; config: Freelance
     }),
     attachment: (messageId, attachmentId) => inbox((client, validity) => bytes(client, uidOf(messageId, validity), attachmentId)),
     listDrafts: async () => ({ drafts: [], nextPageToken: null }),
-    modifyThread: readOnly, modifyMessage: readOnly, trashThread: readOnly, trashMessage: readOnly, send: readOnly, createDraft: readOnly, draftMessageId: readOnly, deleteDraft: readOnly
+    modifyThread: setSeen, modifyMessage: setSeen, trashThread: readOnly, trashMessage: readOnly, send: readOnly, createDraft: readOnly, draftMessageId: readOnly, deleteDraft: readOnly
   };
 }

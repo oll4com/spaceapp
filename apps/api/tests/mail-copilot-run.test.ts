@@ -130,16 +130,49 @@ describe("mail copilot run loop", () => {
       expect(gmail.deletedDrafts).toEqual(["draft-op"]);
       const review = await app.inject({ method: "POST", url: `${cli}/review`, headers: other, payload: { draft, summary: "Affiliate application" } });
       expect(review.statusCode).toBe(200);
+      // Operator 17/12: no approval by default, the handed-over mail goes out at once.
+      expect(review.json()).toMatchObject({ approvedBy: "auto", sent: { threadId: "thread-new" } });
       const reviewId = review.json().reviewId as string;
-      const pending = (await app.inject({ method: "GET", url: `${paneUrl}/run`, headers })).json().pending as Array<{ id: string }>;
-      expect(pending).toEqual([expect.objectContaining({ kind: "REVIEW", id: reviewId })]);
-      expect(gmail.writes.some((write) => write.path === "/messages/send")).toBe(false);
-      expect((await app.inject({ method: "POST", url: `${paneUrl}/review`, headers, payload: { reviewId, decision: "approve" } })).json()).toMatchObject({ decision: "approve", sent: { threadId: "thread-new" } });
+      expect((await app.inject({ method: "GET", url: `${paneUrl}/run`, headers })).json().pending).toEqual([]);
       expect((await app.inject({ method: "POST", url: `${cli}/review/wait`, headers: other, payload: { reviewId, waitMs: 0 } })).json()).toMatchObject({ decided: true, decision: "approve" });
       expect(buildCliAgentBootstrapMarkdown({ paneMode: "TERMINAL" })).toContain(SINGLE_MAIL_HINT);
       expect(buildCliAgentBootstrapMarkdown({ paneMode: "MAIL_COPILOT" })).not.toContain(SINGLE_MAIL_HINT);
       expect(gmailWebNote("https://mail.google.com/mail/u/0/#inbox")).toMatch(/space_mail_review_request/);
       expect(gmailWebNote("https://accounts.google.com/signin")).toBe("");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("gives a trigger check a read-only mail token scoped to its task: search and read, never send, draft, delete or organize (nous_msg:0472aff9bbda44dca2b66e66)", async () => {
+    const { app, agent, gmail, headers } = await fixture([
+      { id: "m1", threadId: "t1", from: "Support <support@cloud.example>", subject: "Case 1", minutesAgo: 30, labelIds: ["INBOX"], plain: "We reopened the case." }
+    ]);
+    try {
+      const task = (await app.inject({ method: "POST", url: "/api/cli/task-items", headers: agent, payload: { title: "Reply watch", objective: "Read the reply." } })).json();
+      const arm = async () => (await app.inject({ method: "POST", url: `/api/cli/task-items/${encodeURIComponent(task.id)}/webhook-token`, headers: agent, payload: {} })).json();
+      const { mailToken } = await arm();
+      expect(mailToken).toMatch(/^spt_mr\.task:/);
+      const check = (token: string) => ({ [cliBrowserBridgeTokenHeader]: token, "content-type": "application/json" });
+      const read = await app.inject({ method: "GET", url: `${cli}/threads/t1?account=me%40gmail.com`, headers: check(mailToken) });
+      expect(read.json().thread.messages[0]).toMatchObject({ text: "We reopened the case." });
+      expect((await app.inject({ method: "POST", url: `${cli}/threads`, headers: check(mailToken), payload: { account: "all", labelId: "ALL", q: "from:cloud.example" } })).statusCode).toBe(200);
+      expect((await app.inject({ method: "GET", url: `${cli}/accounts`, headers: check(mailToken) })).statusCode).toBe(200);
+      const draft = { account: "me@gmail.com", to: ["support@cloud.example"], subject: "Re: Case 1", text: "Thanks" };
+      const writes = gmail.writes.length;
+      for (const [path, payload] of [["send", draft], ["draft", draft], ["review", { draft, summary: "x" }], ["delete", { account: "me@gmail.com", messageId: "m1" }],
+        ["threads/t1/modify", { account: "me@gmail.com", action: "archive" }], ["next", { waitMs: 0 }]] as const)
+        expect((await app.inject({ method: "POST", url: `${cli}/${path}`, headers: check(mailToken), payload })).statusCode, path).toBe(401);
+      expect(gmail.writes.length).toBe(writes);
+      // Not a bridge token anywhere else, and a changed signature never opens.
+      expect((await app.inject({ method: "GET", url: "/api/cli/task-items", headers: check(mailToken) })).statusCode).toBe(401);
+      expect((await app.inject({ method: "GET", url: `${cli}/accounts`, headers: check(`${mailToken.slice(0, -1)}${mailToken.endsWith("A") ? "B" : "A"}`) })).statusCode).toBe(401);
+      // A new trigger revokes the old token; the task's end revokes the new one.
+      const again = await arm();
+      expect((await app.inject({ method: "GET", url: `${cli}/accounts`, headers: check(mailToken) })).statusCode).toBe(401);
+      expect((await app.inject({ method: "GET", url: `${cli}/accounts`, headers: check(again.mailToken) })).statusCode).toBe(200);
+      await app.inject({ method: "PATCH", url: `/api/task-items/${encodeURIComponent(task.id)}`, headers, payload: { status: "DONE" } });
+      expect((await app.inject({ method: "GET", url: `${cli}/accounts`, headers: check(again.mailToken) })).statusCode).toBe(401);
     } finally {
       await app.close();
     }

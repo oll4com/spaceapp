@@ -106,6 +106,41 @@ describe("plan re-read on token refresh", () => {
     expect(await refused.account()).toMatchObject({ planType: "free", status: "ACTIVE" });
   });
 
+  it("17/12: a free account Google asks to verify says so while Active, and its kept windows stop reading as room", async () => {
+    let verify = true, quota = 403;
+    const fetchImpl = (async (url: string) => {
+      if (String(url).includes("loadCodeAssist")) return json({ cloudaicompanionProject: "project-1", currentTier: { id: "free-tier" },
+        ...(verify ? { ineligibleTiers: [{ reasonCode: "VALIDATION_REQUIRED", validationErrorMessage: "Verify your account to continue.", tierId: "free-tier" }] } : {}) });
+      if (String(url).includes("retrieveUserQuota")) return quota === 200 ? json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 0.75 }] }] }) : json({}, quota);
+      return json({ access_token: "at-2", expires_in: 3600 });
+    }) as unknown as typeof fetch;
+    const free = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl }));
+    const { id } = await free.account();
+    // The 9/12 reading: the week spent, its reset long past (read as 0% used, "Resetting now").
+    await free.repository.saveUsageWindows(id, [{ quotaKey: "gemini", window: "PRIMARY", usedPercent: 100, resetAt: "2030-01-03T02:01:55Z", windowMinutes: 300 },
+      { quotaKey: "gemini", window: "SECONDARY", usedPercent: 100, resetAt: "2030-01-03T02:01:59Z", windowMinutes: 10080 }]);
+    const refresh = async () => { free.accounts.invalidate(); return refreshAntigravityAccountUsage({ repository: free.repository, pool: free.accounts, account: await free.account(), fetchImpl }); };
+
+    // A server fault keeps the last reading; only Google's refusal clears it.
+    quota = 503;
+    await expect(refresh()).resolves.toBeNull();
+    expect((await free.account()).quotaGroups?.[0]).toMatchObject({ primaryWindow: { usedPercent: 100 } });
+    quota = 403;
+    await expect(refresh()).resolves.toBeNull();
+    const refused = await free.account();
+    expect(refused).toMatchObject({ status: "ACTIVE", statusReason: "Google: Verify your account to continue. Sign in to this account at accounts.google.com and complete Google's verification." });
+    expect(refused.quotaGroups?.[0]).toMatchObject({ key: "gemini", primaryWindow: { usedPercent: null, resetAt: null, windowMinutes: 300 }, secondaryWindow: { usedPercent: null, resetAt: null, windowMinutes: 10080 } });
+
+    // Verified at Google: the reason goes and the quota reads again.
+    verify = false; quota = 200;
+    await refresh();
+    expect(await free.account()).toMatchObject({ status: "ACTIVE", statusReason: null, quotaGroups: [{ key: "gemini", primaryWindow: { usedPercent: 25 } }] });
+    // Another reason (an administrator's or a limit's) is never cleared by it.
+    await free.repository.recordAccountState(id, { status: "ACTIVE", statusReason: "Noted by an administrator.", blockedUntil: null });
+    await refresh();
+    expect(await free.account()).toMatchObject({ statusReason: "Noted by an administrator." });
+  });
+
   it("fails the account test when Google asks to verify the account (8/12 space_mailbox_4)", async () => {
     const fetchImpl = (async (url: string) => String(url).includes("loadCodeAssist")
       ? json({ ineligibleTiers: [{ reasonCode: "VALIDATION_REQUIRED", validationErrorMessage: "Verify your account to continue.", tierId: "free-tier" }] })

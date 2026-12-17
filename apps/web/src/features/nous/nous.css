@@ -1399,3 +1399,14 @@
 .nous-decision-draft { display: grid; gap: 0.35rem; }
 .nous-decision-draft h4 { margin: 0; font-size: 0.78rem; font-weight: 600; color: var(--dock-muted); }
 .nous-decision-draft pre { margin: 0; max-height: 18rem; overflow: auto; padding: 0.75rem 0.9rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised); font: inherit; font-size: 0.86rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Nous › Rules (operator 17/12, NousRules.tsx) */
+.nous-rules { gap: 0.6rem; }
+.nous-rules-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.nous-rule-finding { display: grid; gap: 0.35rem; padding: 0.6rem; border: 1px solid var(--dock-border); border-radius: 0.5rem; }
+.nous-rule-finding p { margin: 0; }
+.nous-rule-cited { margin: 0; padding-left: 1rem; }
+.nous-rule summary { cursor: pointer; }
+.nous-rule-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.nous-rule-actions, .nous-rule-wording { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.nous-rule-wording textarea { flex: 1 1 100%; min-height: 5rem; font: inherit; color: inherit; background: transparent; }

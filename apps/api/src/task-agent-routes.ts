@@ -22,6 +22,8 @@ export interface TaskAgentRouteDependencies {
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   audit(request: FastifyRequest, action: string, targetId: string | null, metadata?: Record<string, unknown>): Promise<void>;
+  /** A trigger check's read-only mail token for this webhook token (task-mail-read-token.ts); null without an agent token secret. */
+  mailReadToken?(taskId: string, webhookTokenHash: string): string | null;
 }
 
 export function registerTaskAgentRoutes(app: FastifyInstance, deps: TaskAgentRouteDependencies): void {
@@ -94,8 +96,9 @@ export function registerTaskAgentRoutes(app: FastifyInstance, deps: TaskAgentRou
     if (!await store.getTaskItem(bridge.owner, id)) throw new SpaceNotFoundError("Task item was not found.");
     const token = `spt_wh_${randomBytes(32).toString("base64url")}`;
     await store.updateTaskItem(bridge.owner, id, { schedule: null });
-    const item = await store.setTaskWebhookTokenHash(bridge.owner, id, hashApiToken(token));
+    const tokenHash = hashApiToken(token);
+    const item = await store.setTaskWebhookTokenHash(bridge.owner, id, tokenHash);
     await deps.audit(request, "task.agent.webhook_token", id, { paneId: bridge.claims.paneId });
-    return { token, path: TASK_WEBHOOK_PATH.replace(":id", id), item };
+    return { token, mailToken: deps.mailReadToken?.(id, tokenHash) ?? null, path: TASK_WEBHOOK_PATH.replace(":id", id), item };
   });
 }

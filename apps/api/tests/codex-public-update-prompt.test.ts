@@ -32,4 +32,14 @@ describe("Codex update check on public installs", () => {
     expect(buildCliSpawnArgs(codex, { ...azure, codexThreadId: thread }))
       .toEqual(["--profile", "azure", "resume", "--no-alt-screen", thread]);
   });
+
+  it("pins one Azure resource or ChatGPT account the provider menu chose, and ignores a malformed pin (operator 17/12)", () => {
+    const hex = "0123456789abcdef0123456789abcdef";
+    expect(buildCliSpawnArgs(codex, { accountProfileId: `space-gateway-azure-${hex}`, modelId: "gpt-5-mini", reasoningEffort: "medium", codexThreadId: null }))
+      .toEqual(["--profile", `azure@${hex}`, "--model", "gpt-5-mini", "--config", "model_reasoning_effort=medium", "--no-alt-screen"]);
+    expect(buildCliSpawnArgs(codex, { accountProfileId: `space-gateway-chatgpt-${hex}`, modelId: null, reasoningEffort: null, codexThreadId: thread }))
+      .toEqual(["--profile", `gateway@${hex}`, "resume", "--no-alt-screen", thread]);
+    expect(buildCliSpawnArgs(codex, { accountProfileId: "space-gateway-chatgpt-xyz", modelId: null, reasoningEffort: null, codexThreadId: thread }))
+      .toEqual(["resume", "--no-alt-screen", thread]);
+  });
 });

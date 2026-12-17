@@ -13,6 +13,7 @@ import { ClaudeStreamInspector, claudeResponseUsage, type ClaudeUsageTokens } fr
 import { isClaudeCodeRequest } from "../claude/api-key.js";
 import { assertModelAllowed, checkKeyLimits, PolicyRejection } from "../../policy.js";
 import { hashKey, header, readBounded } from "../../proxy-util.js";
+import { accountScope } from "../account-pin.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
 import { selectAccount } from "../../router/balancer.js";
 import { parseRetryAfter } from "../../router/retry.js";
@@ -696,7 +697,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     if (pilot && !settings.providerOrder.some(r => r.route === "AZURE_OPENAI" && r.enabled)) return reply.code(403).send(gatewayError("route_disabled", "Azure OpenAI is off in the Gateway provider order."));
     const requestId = request.id;
     const streaming = body.stream === true;
-    const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
+    const scope = accountScope(key, request);
     const managedHash = pilot ? managedAzureThread(request, options.internalToken) : undefined;
     const owner = managedHash && await options.managedAzure?.get(managedHash);
     const boundScope = owner ? new Set(!scope || scope.has(owner) ? [owner] : []) : scope;
@@ -1090,7 +1091,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       inputTokens: null, cachedInputTokens: null, outputTokens: null, reasoningTokens: null, costUsd: null, compressionTokensSaved: null, stickyKind: null,
       stickyKeyHash: null, ...requestOrigin(request) });
     const settings = await options.settings();
-    const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
+    const scope = accountScope(key, request);
     const tried = new Set<string>();
     let last: { status: number; text: string } | null = null;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -1148,7 +1149,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
   });
   async function poolModels(request: FastifyRequest, reply: FastifyReply, target: NonNullable<ReturnType<typeof poolFor>>, key: GatewayApiKeyRecord, codex: boolean, requiredModel?: string) {
     const settings = await options.settings();
-    const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
+    const scope = accountScope(key, request);
     const tried = new Set<string>();
     const aggregateAzure = target.entry.provider === "AZURE_OPENAI" && !requiredModel;
     const sponsored = aggregateAzure && pilotCatalog(request);

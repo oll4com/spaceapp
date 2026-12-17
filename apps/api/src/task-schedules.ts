@@ -492,8 +492,16 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
   // Inspecting panes can outlast the tick interval; an overlapping tick would type the same occurrence twice.
   let running = false;
   let pruned = 0;
-  // shortcut: an owner is reviewed on the first day a task of theirs falls due (an owner with none spends nothing); a restart may review twice a day.
+  // An owner is reviewed on the first day a task of theirs falls due (an owner with none spends nothing); `reviewMarks` keeps the day across restarts.
   const reviewed = new Map<string, string>();
+  async function reviewOnce(owner: string, day: string): Promise<void> {
+    reviewed.set(owner, day);
+    const marks = await deps.reviewMarks?.read().catch(() => null) ?? {};
+    if (marks[owner] === day) return;
+    // Marked before the review: a review that fails is retried the next day, never on every restart.
+    await deps.reviewMarks?.write({ ...marks, [owner]: day }).catch(() => undefined);
+    await reviewAgentTasks(deps, owner, now()).catch(() => undefined);
+  }
   /** Tasks whose occurrence outlasted TASK_OCCURRENCE_TIMEOUT_MS and still runs: never tried twice at once. */
   const inFlight = new Set<string>();
   async function tick(): Promise<Record<string, number>> {
@@ -504,7 +512,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
       // Every due task (R58: until 4/11 the oldest 20, and tasks waiting on busy panes kept those slots, so a later due task was never tried).
       for (const task of await deps.store.dueTaskSchedules(new Date(now()).toISOString())) {
         const day = new Date(now()).toISOString().slice(0, 10);
-        if (reviewed.get(task.ownerUserId) !== day) { reviewed.set(task.ownerUserId, day); await reviewAgentTasks(deps, task.ownerUserId, now()).catch(() => undefined); }
+        if (reviewed.get(task.ownerUserId) !== day) await reviewOnce(task.ownerUserId, day);
         if (inFlight.has(task.id)) { counts.WAITING! += 1; continue; }
         if (task.workflow && deps.store.activeTaskWorkflowRuns) { counts[await workflows.start(task)]! += 1; continue; }
         inFlight.add(task.id);

@@ -73,6 +73,56 @@ describe("MailClient", () => {
     await waitFor(() => expect(apiMock.updateMailCopilotView).toHaveBeenCalledWith("pane:mail00001", expect.objectContaining({ account: "work@gmail.com", labelId: "STARRED" })));
   });
 
+  it("never flashes the no-account screen while the accounts load, only when there are none", async () => {
+    let resolveAccounts: (value: { accounts: MailAccountSummary[] }) => void = () => undefined;
+    apiMock.mailAccounts.mockReturnValueOnce(new Promise((resolve) => { resolveAccounts = resolve; }));
+    render(<Harness />);
+    await waitFor(() => expect(apiMock.mailAccounts).toHaveBeenCalled());
+    expect(screen.queryByText("No Gmail account yet")).toBeNull();
+    await act(async () => resolveAccounts({ accounts: [] }));
+    expect(await screen.findByText("No Gmail account yet")).toBeTruthy();
+  });
+
+  it("lowers the inbox unread badge at once when an unread conversation is read or archived", async () => {
+    apiMock.mailThreads.mockResolvedValue({ threads: [{ ...rows[0]!, labels: [{ id: "Label_1", name: "Clients" }] }, rows[1]], nextPageToken: null, errors: [] });
+    render(<Harness />);
+    const list = await screen.findByRole("list", { name: "Inbox conversations" });
+    const badge = () => screen.getByRole("tab", { name: /Inbox/ }).querySelector(".mc-label-count")?.textContent ?? null;
+    expect(badge()).toBe("2");
+    fireEvent.click(within(list).getByRole("button", { name: "Unread: Anna: Invoice" }));
+    await waitFor(() => expect(badge()).toBe("1"));
+    expect(within(screen.getByRole("combobox", { name: "Show label" })).getByRole("option", { name: "Clients" })).toBeTruthy(); // its user label's count follows (was "Clients (1)")
+    expect(apiMock.mailLabels).toHaveBeenCalledTimes(1); // no reload: counted locally
+  });
+
+  it("marks IMAP mail read on open too (read-only mailbox, but read state is allowed: 708 of 776 unread were IMAP, 17/12)", async () => {
+    apiMock.mailAccounts.mockResolvedValue({ accounts: [accounts[0], { ...accounts[1]!, imap: true }] });
+    apiMock.mailThreads.mockResolvedValue({ threads: [rows[0], { ...rows[1]!, unread: true }], nextPageToken: null, errors: [] });
+    render(<Harness />);
+    const list = await screen.findByRole("list", { name: "Inbox conversations" });
+    fireEvent.click(within(list).getByRole("button", { name: "Unread: boss@corp.example: Standup" }));
+    await waitFor(() => expect(apiMock.modifyMailThread).toHaveBeenCalledWith("pane:mail00001", "wt1", { account: "work@gmail.com", action: "read" }));
+  });
+
+  it("marks a conversation read however it opens (Activity's Open conversation, links), and says so when Gmail refuses (17/12)", async () => {
+    let box: ReturnType<typeof useMailbox> | null = null;
+    function Probe() { box = useMailbox("pane:mail00001", true); return null; }
+    render(<Probe />);
+    await waitFor(() => expect(box!.threads).toHaveLength(2));
+    await act(async () => { await box!.openThread({ account: "me@gmail.com", threadId: "t1" }); });
+    expect(apiMock.modifyMailThread).toHaveBeenCalledWith("pane:mail00001", "t1", { account: "me@gmail.com", action: "read" });
+    expect(box!.threads.find((row) => row.threadId === "t1")!.unread).toBe(false);
+    expect(box!.labels.find((label) => label.id === "INBOX")!.unread).toBe(1);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    apiMock.modifyMailThread.mockRejectedValueOnce(new Error("Gmail said no"));
+    await act(async () => { box!.patchThread("t1", { unread: true }); });
+    await act(async () => { await box!.openThread({ account: "me@gmail.com", threadId: "t1" }); });
+    await waitFor(() => expect(box!.error).toMatch(/could not be marked read: Gmail said no/));
+    expect(box!.threads.find((row) => row.threadId === "t1")!.unread).toBe(true);
+    expect(warn).toHaveBeenCalledWith("[mail-pane] mark read failed", expect.objectContaining({ threadId: "t1", message: "Gmail said no" }));
+    warn.mockRestore();
+  });
+
   it("searches, opens a conversation (marking it read), shows the newest message expanded with attachments, and acts on it", async () => {
     render(<Harness />);
     await screen.findByRole("list", { name: "Inbox conversations" });

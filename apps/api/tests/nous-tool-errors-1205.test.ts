@@ -77,7 +77,7 @@ describe("Nous tool errors 5/12", () => {
     expect(busyPaneReason(busy, "Plan clipboard:PlanOwn12345 step 3: add the tests.")).toBeNull();
     expect(busyPaneReason(busy, `For ${taskKey}: also run the related suites.`)).toBeNull();
     expect(busyPaneReason(busy, "Operator order nous_msg:b83e0fcb: also cover the Greek words.")).toBeNull();
-    expect(busyPaneReason(busy, "Research the Q4 marketing budget and report.")).toContain("1 prompt already queued");
+    expect(busyPaneReason(busy, "New task: research the Q4 marketing budget and report.")).toContain("1 prompt already queued");
     expect(busyPaneReason(busy, `New unrelated task ${taskKey}: research the Q4 budget.`)).not.toBeNull();
     expect(busyPaneReason(busy, `Resume your existing task ${taskKey}.`)).toContain("1 prompt already queued");
   });

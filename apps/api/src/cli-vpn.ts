@@ -4,6 +4,8 @@ import {
   cliToggleRuntimeIds,
   cliEgressRouteIdSchema,
   cliVpnProfileIdSchema,
+  cliVpnProfilesSchema,
+  type CliGlobalEgressStatus,
   cliVpnConnectionSchema,
   replaceCliVpnProfileInputSchema,
   type CliEgressRouteId,
@@ -39,13 +41,9 @@ const brokerInspectionResultSchema = z
     connection: cliVpnConnectionSchema,
     selectedRoute: cliEgressRouteIdSchema,
     directEgressIpv4: z.string().regex(/^(?:\d{1,3}\.){3}\d{1,3}$/).nullable(),
-    removedProfiles: z.array(cliVpnProfileIdSchema).max(4),
-    profiles: z.object({
-      greece: cliVpnConnectionSchema,
-      thailand: cliVpnConnectionSchema,
-      mullvad: cliVpnConnectionSchema,
-      nord: cliVpnConnectionSchema
-    }).strict(),
+    removedProfiles: z.array(cliVpnProfileIdSchema),
+    disabledProfiles: z.array(cliVpnProfileIdSchema).optional(),
+    profiles: cliVpnProfilesSchema,
     runtimes: z.array(brokerRuntimeInspectionSchema).max(cliVpnManagedRuntimeIds.length)
   })
   .strict();
@@ -92,7 +90,8 @@ export interface CliVpnInspectionResult {
   selectedRoute: CliEgressRouteId;
   directEgressIpv4: string | null;
   removedProfiles: CliVpnProfileId[];
-  profiles: Record<CliVpnProfileId, CliVpnConnection>;
+  disabledProfiles?: CliVpnProfileId[];
+  profiles: CliGlobalEgressStatus["profiles"];
   runtimes: CliVpnRuntimeInspection[];
   /** When the broker answered (inspectRuntimes sets it): a cached or last settled answer keeps its own time. */
   checkedAt?: string;
@@ -102,7 +101,8 @@ export interface CliVpnGlobalRouteResult {
   selectedRoute: CliEgressRouteId;
   directEgressIpv4: string | null;
   removedProfiles: CliVpnProfileId[];
-  profiles: Record<CliVpnProfileId, CliVpnConnection>;
+  disabledProfiles?: CliVpnProfileId[];
+  profiles: CliGlobalEgressStatus["profiles"];
   runtimes: Array<{
     runtimeId: CliVpnManagedRuntimeId;
     routeId: CliEgressRouteId;

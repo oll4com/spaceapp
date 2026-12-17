@@ -140,8 +140,11 @@ export function formatCredits(value: number): string {
 }
 
 const statusLabels: Record<string, string> = {
-  ACTIVE: "Active", RATE_LIMITED: "Rate limited", QUOTA_EXCEEDED: "Quota used up", PAUSED: "Paused", REAUTH_REQUIRED: "Sign in again", DEACTIVATED: "Deactivated"
+  ACTIVE: "Active", RATE_LIMITED: "Rate limited", QUOTA_EXCEEDED: "Quota used up", PAUSED: "Paused", REAUTH_REQUIRED: "Sign in again", DEACTIVATED: "Deactivated", VERIFY_REQUIRED: "Verify needed"
 };
+// 17/12: Google refuses an Active account until it is verified (gateway verifyReason); its chip says so, not "Active".
+export const chipStatus = (account: { status: string; statusReason?: string | null }) =>
+  account.status === "ACTIVE" && account.statusReason?.includes("Verify your account") ? "VERIFY_REQUIRED" : account.status;
 export function accountStatusLabel(status: string): string { return statusLabels[status] ?? status; }
 export function accountStatusTone(status: string): "ok" | "warn" | "muted" { return status === "ACTIVE" ? "ok" : status === "PAUSED" ? "muted" : "warn"; }
 

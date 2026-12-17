@@ -105,7 +105,7 @@ export function createCliVpnApplicationsReader(options: {
         const runningSessions = sessions.filter((session) => pidBySessionId.has(session.sessionId));
         const vpnEnabled = settingByRuntime.get(runtimeId)?.vpnEnabled === true;
         const vpnRequested = vpnEnabled && inspection.selectedRoute !== "direct";
-        const routeReady = !vpnRequested || selectedConnection.status === "CONNECTED";
+        const routeReady = !vpnRequested || selectedConnection?.status === "CONNECTED";
         const runtimeUsesVpn = inspected?.mode === "vpn";
         const appliedSessionIds = vpnRequested && routeReady && runtimeUsesVpn
           ? runningSessions.filter((session) => isolatedPids.has(pidBySessionId.get(session.sessionId)!)).map((session) => session.sessionId)
@@ -130,6 +130,7 @@ export function createCliVpnApplicationsReader(options: {
           selectedRoute: inspection.selectedRoute,
           directEgressIpv4: inspection.directEgressIpv4,
           removedProfiles: inspection.removedProfiles,
+          disabledProfiles: inspection.disabledProfiles,
           profiles: inspection.profiles,
           applications: applications.map((application) => ({
             runtimeId: application.runtimeId,

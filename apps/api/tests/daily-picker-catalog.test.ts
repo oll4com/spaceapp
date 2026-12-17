@@ -18,7 +18,8 @@ it('refreshes configured providers and profiles once, persists across restarts, 
     const native = vi.fn(async (_command:string, profile?:string|null) => { if (profile === 'broken') throw new Error(); return [model('latest')]; });
     const runtime = (id:string) => ({id,detectedCommandPath:command,adapterStatus:'ENABLED',authState:'READY'});
     const serverCatalog = vi.fn();
-    const input = {keptPath,rankingPath,managed,native,serverCatalog,chat:vi.fn(),enabled:async (id:string)=>id!=='cli:claude',
+    let clock = '2026-12-17T06:30:00.000Z';
+    const input = {now:()=>Date.parse(clock), keptPath,rankingPath,managed,native,serverCatalog,chat:vi.fn(),enabled:async (id:string)=>id!=='cli:claude',
       registry:async()=>({data:['cli:gemini','cli:claude','cli:codex','cli:opencode'].map(runtime)}),
       store:{listCliAccountProfiles:()=>['main','work','broken'].map(profileId=>({profileId})),listActivePaneCliSessions:(runtimeId:string)=>[{runtimeId}]},
       gateway:()=>({poolModels,getSettings:async()=>({disabledModels:['off']})})} as unknown as Parameters<typeof createDailyPickerCatalog>[0];
@@ -34,17 +35,53 @@ it('refreshes configured providers and profiles once, persists across restarts, 
     expect(picker.visible('space-gateway-another/dead')).toBe(true);
     for (let pane = 0; pane < 3; pane++) expect(picker.managed().models).toEqual([model('future')]);
     expect(managed).toHaveBeenCalledOnce();
-    await vi.waitFor(async () => expect(JSON.parse(await readFile(keptPath,'utf8')).managed).toHaveLength(2));
+    expect(picker.managed()).toMatchObject({lastRefreshedAt:clock,lastAttemptAt:clock});
     const after = createDailyPickerCatalog(input);
-    await after.bootstrap(); expect(managed).toHaveBeenCalledOnce();
-    expect(after.managed().models).toEqual([model('future')]);
+    await after.bootstrap(); await after.refresh(); expect(managed).toHaveBeenCalledOnce();
+    expect(after.managed()).toEqual(picker.managed());
+    const lastGood = clock;
+    clock = '2026-12-18T06:30:00.000Z';
     managed.mockResolvedValueOnce({status:'unavailable',models:[]});
-    await after.refresh(); expect(after.managed().models).toHaveLength(1);
-    after.update([]); expect(after.managed().models).toHaveLength(2);
+    await after.refresh();
+    expect(after.managed()).toMatchObject({models:[model('future')],lastAttemptAt:clock,lastRefreshedAt:lastGood});
+    const restarted = createDailyPickerCatalog(input);
+    await restarted.bootstrap(); await restarted.refresh();
+    expect(restarted.managed()).toEqual(after.managed()); expect(managed).toHaveBeenCalledTimes(2);
+    restarted.update([]); expect(restarted.managed().models).toHaveLength(2);
+    clock = '2026-12-19T00:00:00.000Z';
     managed.mockResolvedValueOnce({status:'managed',models:[]});
-    await after.refresh(); expect(after.managed()).toEqual({status:'managed',models:[]});
-    await vi.waitFor(async () => expect(JSON.parse(await readFile(keptPath,'utf8')).managed).toEqual([]));
+    await restarted.refresh();
+    expect(restarted.managed()).toEqual({status:'managed',models:[],lastAttemptAt:clock,lastRefreshedAt:clock});
+    // An empty catalog does not hold the day: the next restart asks again (operator 17/12).
+    const empty = createDailyPickerCatalog(input); await empty.bootstrap();
+    expect(managed).toHaveBeenCalledTimes(4);
+    expect(empty.managed()).toMatchObject({status:'managed',models:[model('future')],lastAttemptAt:clock});
   } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+it('seeds an undated empty catalog and retries an empty failed attempt on the next restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'space-picker-'));
+  try {
+    const keptPath = join(dir, 'native.json');
+    const managed = vi.fn().mockResolvedValueOnce({status:'unavailable', models:[]})
+      .mockResolvedValueOnce({status:'managed', models:[model('ready')]});
+    const clock = '2026-12-17T23:59:59.000Z';
+    const input = {keptPath, managed, rankingPath:join(dir, 'ranking.json'), now:()=>Date.parse(clock),
+      gateway:()=>({getSettings:async()=>({disabledModels:[]})})} as unknown as Parameters<typeof createDailyPickerCatalog>[0];
+    await writeFile(keptPath, JSON.stringify({managed: [model('old')]}));
+    const old = createDailyPickerCatalog(input);
+    await old.bootstrap();
+    expect(old.managed()).toMatchObject({models:[model('old')], lastAttemptAt:null, lastRefreshedAt:null});
+    expect(managed).not.toHaveBeenCalled();
+    await writeFile(keptPath, JSON.stringify({managed: []}));
+    const first = createDailyPickerCatalog(input);
+    await expect(first.bootstrap()).rejects.toThrow('Managed catalog unavailable');
+    expect(first.managed()).toEqual({status:'unavailable', models:[], lastAttemptAt:clock, lastRefreshedAt:null});
+    const after = createDailyPickerCatalog(input);
+    await Promise.all([after.bootstrap(), after.bootstrap()]);
+    expect(managed).toHaveBeenCalledTimes(2);
+    expect(after.managed()).toMatchObject({models:[model('ready')], lastAttemptAt:clock, lastRefreshedAt:clock});
+  } finally { await rm(dir, {recursive:true, force:true}); }
 });
 
 it('serves every pane on the previous native options during a scheduled refresh and after failures', async () => {
@@ -56,4 +93,21 @@ it('serves every pane on the previous native options during a scheduled refresh 
   await expect(refresh).rejects.toThrow(); expect(await load(command,null)).toBe(first);
   await load(command,null,{force:true}); expect((await load(command,null))[0]?.id).toBe('v2');
   expect(run).toHaveBeenCalledTimes(3);
+});
+
+it('reads the managed catalog again the same day when a provider account changes state (operator 17/12)', async () => {
+  const managed = vi.fn().mockResolvedValueOnce({status:'managed',models:[model('gpt-6.1-sol')]}).mockResolvedValueOnce({status:'managed',models:[model('gpt-6.2-sol')]});
+  const picker = createDailyPickerCatalog({now:()=>Date.parse('2026-12-17T08:00:00.000Z'), managed, native:vi.fn(async () => []), serverCatalog:vi.fn(), chat:vi.fn(),
+    enabled:async()=>false, registry:async()=>({data:[]}), store:{listCliAccountProfiles:()=>[],listActivePaneCliSessions:()=>[]},
+    gateway:()=>({poolModels:async()=>({data:[]}),getSettings:async()=>({disabledModels:[]})})} as unknown as Parameters<typeof createDailyPickerCatalog>[0]);
+  await picker.refresh(); await picker.refresh();
+  expect(managed).toHaveBeenCalledOnce();
+  await picker.refreshManaged();
+  expect(managed).toHaveBeenCalledTimes(2);
+  expect(picker.managed().models).toEqual([model('gpt-6.2-sol')]);
+});
+
+it('starts the restart discovery once the API listens, since Space Gateway reads Azure credit room back from it', async () => {
+  const app = await readFile(new URL('../src/app.ts', import.meta.url), 'utf8');
+  expect(app).toMatch(/addHook\("onListen", async \(\) => \{\n\s+void picker\.bootstrap\(\)/);
 });

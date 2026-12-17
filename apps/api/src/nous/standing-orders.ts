@@ -265,6 +265,7 @@ export type StandingResult = "STARTED" | "QUEUED" | "OFF" | "PAUSED";
 
 export interface StandingOrdersDeps {
   closeouts: NousPaneCloseoutsRepository;
+  afterWatch?: import("./watched-429.js").AfterWatch;
   watch?: Pick<PaneChangeLog, "observe">; // Pane Watch (pane-change-log.ts): what changed on each open pane, each tick
   marks: NousPlanMarksRepository;
   settings(owner: string): Promise<NousSettings>;
@@ -658,13 +659,12 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
       saved: (paneId) => covers(rows.get(paneId), since(paneId)) };
   }
   async function tickOwner(owner: string, settings: NousSettings): Promise<StandingTickResult> {
-    const at = now();
-    const spend = deps.spend ? await deps.spend(owner).catch(() => null) : null;
+    const at = now(), spend = deps.spend ? await deps.spend(owner).catch(() => null) : null;
     const conserving = spend ? spend.mode !== "NORMAL" : await deps.lowToken?.(owner) ?? false;
-    const snapshot = await deps.collect(owner);
-    const orders = settings.standingOrders;
+    const snapshot = await deps.collect(owner), orders = settings.standingOrders;
     const panes = boardPanes(snapshot, { showClosed: false });
     const watched = await deps.watch?.observe(owner, panes, at).catch(() => null) ?? null;
+    if (watched && !conserving) await deps.afterWatch?.(owner, panes, watched, snapshot);
     const rows = new Map((await deps.closeouts.list(owner)).map((row) => [row.paneId, row]));
     const ctx = closeoutContext(snapshot, orders, at, rows);
     const parked = new Set(panes.filter((input) => parkedPane(input, ctx)).map((input) => input.pane.id));

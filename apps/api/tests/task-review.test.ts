@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore } from "@space/runtime";
 import { reviewAgentTasks } from "../src/task-review.js";
+import { createTaskScheduleRunner } from "../src/task-schedules.js";
 import { itemActed } from "../src/nous/turn-items.js";
 
 const owner = "user:owner";
@@ -59,5 +60,26 @@ describe("daily agent task review (operator 14/12)", () => {
     expect(itemActed(item, [act("space_send_to_pane", { pane: "Dana", text: "task:KTlSN3gryv5K" })])).toBe(false);
     expect(itemActed(item, [act("space_task_update", { id: "task:KTlSN3gryv5K", status: "ARCHIVED" })])).toBe(true);
     expect(itemActed(item, [act("space_nous_followup", { op: "add", note: "task-review:2026-12-14 all kept" })])).toBe(true);
+  });
+  it("reviews an owner once a day, across API restarts too (16/12 stable: six reviews in one day, two Nous turns each)", async () => {
+    const store = new InMemorySpaceStore();
+    store.upsertTaskItem({ ownerUserId: owner, title: "daily watch", objective: "w", status: "OPEN", source: "AGENT", paneId: null,
+      schedule: { recurrence: { kind: "DAILY", time: "07:00" }, timeZone: "UTC" } as never });
+    let marks: Record<string, string> = {};
+    const reviewMarks = { read: async () => ({ ...marks }), write: async (entries: Record<string, string>) => { marks = entries; } };
+    const notice = vi.fn(async () => undefined);
+    // The occurrence is never claimed, so the task stays due for every runner below.
+    const deps = { store: { dueTaskSchedules: (at: string) => store.dueTaskSchedules(at), claimTaskSchedule: async () => null, getPane: async () => { throw new Error("no pane"); },
+      getRoom: async () => { throw new Error("no room"); }, listTaskItems: (who: string, query: never) => store.listTaskItems(who, query), listTaskRuns: (who: string, query: never) => store.listTaskRuns(who, query),
+      updateTaskItem: (who: string, id: string, patch: never) => store.updateTaskItem(who, id, patch) }, notice, reviewMarks, inspect: vi.fn(), answer: vi.fn(), now: () => Date.now() } as never;
+    const reviews = () => notice.mock.calls.filter((call) => String((call as unknown[])[1]).startsWith("task-review:")).length;
+    vi.setSystemTime(start + 86_400_000);
+    await createTaskScheduleRunner(deps).tick();
+    await createTaskScheduleRunner(deps).tick(); // the API restarted the same day
+    expect(reviews()).toBe(1);
+    vi.setSystemTime(start + 2 * 86_400_000);
+    await createTaskScheduleRunner(deps).tick();
+    expect(reviews()).toBe(2);
+    expect(marks).toEqual({ [owner]: "2026-12-16" });
   });
 });

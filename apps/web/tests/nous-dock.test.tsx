@@ -191,7 +191,7 @@ describe("Nous dock", () => {
     const calls = serve({ persistSettings: true });
     render(<NousDock canRun isAdmin />);
     const views = await screen.findByRole("group", { name: "Nous views" });
-    const optionalTabs = within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent).filter((label) => label !== "Conversation" && label !== "Inbox" && label !== "Turn trace");
+    const optionalTabs = within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent).filter((label) => label !== "Conversation" && label !== "Inbox" && label !== "Turn trace" && label !== "Token costs");
     cleanup();
     render(<NousSettingsCard />);
     const group = await screen.findByRole("group", { name: "Dock tabs" });
@@ -219,11 +219,11 @@ describe("Nous dock", () => {
     const savedViews = await screen.findByRole("group", { name: "Nous views" });
     await waitFor(() => expect(within(savedViews).queryByRole("button", { name: "Shared" })).toBeNull());
     expect(within(savedViews).queryByRole("button", { name: "Quotas" })).toBeNull();
-    expect(within(savedViews).getAllByRole("button")).toHaveLength(15);
+    expect(within(savedViews).getAllByRole("button")).toHaveLength(16);
   });
 
   it("shows Conversation and the Inbox alone when every optional tab is off", async () => {
-    serve({ state: state({ settings: { ...state().settings, dockTabs: { needs: false, done: false, updates: false, requests: false, shared: false, overview: false, panes: false, plans: false, goals: false, startup: false, investors: false, contacts: false, affiliate: false, funding: false, jobs: false, crypto: false, marketing: false, quotas: false, load: false, score: false } } }) });
+    serve({ state: state({ settings: { ...state().settings, dockTabs: { needs: false, done: false, updates: false, requests: false, shared: false, rules: false, overview: false, panes: false, plans: false, goals: false, startup: false, investors: false, contacts: false, affiliate: false, funding: false, jobs: false, crypto: false, marketing: false, quotas: false, load: false, score: false } } }) });
     render(<NousDock canRun />);
     const views = await screen.findByRole("group", { name: "Nous views" });
     await waitFor(() => expect(within(views).getAllByRole("button")).toHaveLength(2));
@@ -1590,11 +1590,11 @@ describe("Nous dock", () => {
     expect(calls.filter((call) => call.url.startsWith("/api/nous/score"))).toHaveLength(2);
   });
 
-  it("has seventeen views (Contacts 2026-12-03; Investors 2026-12-01; Decisions joined the Inbox 2026-11-15) (one Inbox for Needs you, Done, Updates and Requests 2026-11-15; Affiliate 2026-11-14, Updates 2026-11-04, Marketing 2026-11-05, oll4.com funding gone 2026-11-07), no Tokens view (operator request 2026-10-21; Needs you 2026-10-24; Goals 2026-10-27; Quotas 2026-10-29; Shared, Requests and Load 2026-10-31; Startup programs, Job applications, Crypto and Score 2026-11-03)", async () => {
+  it("has eighteen views (Rules 2026-12-17; Contacts 2026-12-03; Investors 2026-12-01; Decisions joined the Inbox 2026-11-15) (one Inbox for Needs you, Done, Updates and Requests 2026-11-15; Affiliate 2026-11-14, Updates 2026-11-04, Marketing 2026-11-05, oll4.com funding gone 2026-11-07), no Tokens view (operator request 2026-10-21; Needs you 2026-10-24; Goals 2026-10-27; Quotas 2026-10-29; Shared, Requests and Load 2026-10-31; Startup programs, Job applications, Crypto and Score 2026-11-03)", async () => {
     const calls = serve();
     render(<NousDock canRun />);
     const views = await screen.findByRole("group", { name: "Nous views" });
-    expect(within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent)).toEqual(["Conversation", "Inbox", "Shared", "Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing", "Quotas", "Load", "Score"]);
+    expect(within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent)).toEqual(["Conversation", "Inbox", "Shared", "Rules", "Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing", "Quotas", "Load", "Score"]);
     // One line of icon tabs (operator request 2026-10-27): every tab has its icon, its name as the tooltip, and the chosen one is pressed.
     expect(within(views).getAllByRole("button").every((button) => button.querySelector("svg.dock-kit-chip-icon") && button.getAttribute("title") === button.querySelector(".dock-kit-chip-label")?.textContent)).toBe(true);
     expect(within(views).getByRole("button", { name: "Conversation" }).getAttribute("aria-pressed")).toBe("true");
@@ -1920,7 +1920,7 @@ describe("Nous dock", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open Nous fullscreen" }));
     const views = screen.getByRole("group", { name: "Nous views" });
     const section = (name: string) => [...within(views).getByRole("group", { name }).querySelectorAll(".dock-kit-chip-label")].map((label) => label.textContent);
-    expect(section("Me")).toEqual(["Conversation", "Inbox", "Shared"]);
+    expect(section("Me")).toEqual(["Conversation", "Inbox", "Shared", "Rules"]);
     expect(section("Work")).toEqual(["Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing"]);
     expect(section("System")).toEqual(["Quotas", "Token costs", "Load", "Score", "Task runs", "Turn trace"]);
     const inbox = await within(views).findByRole("button", { name: /^Inbox\s*1$/ });

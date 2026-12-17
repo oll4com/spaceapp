@@ -683,8 +683,9 @@ export function createToolKit(deps: NousToolDeps) {
       + `${done.length ? `Idle or exited, close one first (a CLI pane gets "save to memory" before): ${done.join(", ")}.` : closable.length ? "" : "None is idle or exited: close one that finished its work, or open the pane in another room."}${space}` };
   }
 
-  async function findRoom(owner: string, ref: string): Promise<{ room: Room | null; problem: string | null }> {
-    const rooms = await deps.rooms(owner);
+  async function findRoom(owner: string, ref: string, operator = false): Promise<{ room: Room | null; problem: string | null }> {
+    // Operator 17/12 (Jack's card 0073341a): their pick in a Keep Nous out room came back "No room named" and never reached the pane.
+    const rooms = operator && deps.operatorRooms ? await deps.operatorRooms(owner) : await deps.rooms(owner);
     const key = norm(ref);
     // 12/11 (1 failed call): a room id written without its "room:" prefix is that room.
     // Daily Nous errors 13/12 (×4 "Mail Operations (copilots only)"): the world's room heading adds a note in parentheses; the name before it is the room.

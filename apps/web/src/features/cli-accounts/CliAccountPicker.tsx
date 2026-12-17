@@ -10,10 +10,10 @@ import {
   cliAccountAvailability,
   managedGatewayAvailability,
   cliAccountPlan,
-  cliAccountAzurePool,
   cliAccountPool,
   cliAccountForecasts,
   cliAccountForecastTitle,
+  codexProviderForecasts,
   type CliAccountAvailability,
   type CliAccountMenuRuntimeId,
 } from "./cli-account-availability.js";
@@ -110,10 +110,9 @@ function AccountPickerMenu({
       availability: managed && managed.status !== "legacy" && profile.profileId === "space-gateway" ? managedGatewayAvailability(managed.status === "managed" ? managed.models.length : null) : cliAccountAvailability({ runtimeId, profileId: profile.profileId, quota, identity, clock, modelGroup, modelId: paneGroup === modelGroup ? modelId : null, balance }),
     };
   }), [managed, balance, clock, identities, modelGroup, modelId, paneGroup, profiles, quota, runtimeId]);
-  // Codex: the ChatGPT accounts Space Gateway picks from, listed for their quota; they cannot be chosen one by one.
-  const pool = useMemo(() => cliAccountPool(runtimeId, quota, clock), [clock, quota, runtimeId]);
-  const azurePool = useMemo(() => (pickerKind === "provider" ? cliAccountAzurePool(runtimeId, quota) : null), [pickerKind, quota, runtimeId]);
-  const forecasts = useMemo(() => (open ? cliAccountForecasts(runtimeId, quota, clock, modelGroup, balance) : []), [balance, clock, modelGroup, open, quota, runtimeId]);
+  // Codex without Azure: the ChatGPT accounts Space Gateway picks from, listed for their quota; the provider menu has a row for each.
+  const pool = useMemo(() => (pickerKind === "provider" ? null : cliAccountPool(runtimeId, quota, clock)), [clock, pickerKind, quota, runtimeId]);
+  const forecasts = useMemo(() => (!open ? [] : pickerKind === "provider" ? codexProviderForecasts(quota, clock) : cliAccountForecasts(runtimeId, quota, clock, modelGroup, balance)), [balance, clock, modelGroup, open, pickerKind, quota, runtimeId]);
   // An account Google lists without the chosen group (a Free account has no Gemini 4 Argon) is left out of that group's view;
   // a group no account reports hides no one.
   const hiddenWithout = groupOptions.some((option) => option.id === modelGroup) ? modelGroup : null;
@@ -272,7 +271,7 @@ function AccountPickerMenu({
             <span className="cli-account-menu-title">
               <strong>{providerLabel} {pickerKind}</strong>
               <small>
-                {pickerKind === "provider" ? "Switching continues this conversation" : pool ? "Space Gateway picks the account" : `${readyCount} of ${shown.length} available now`}
+                {pool ? "Space Gateway picks the account" : `${readyCount} of ${shown.length} available now`}
                 {modelGroup ? ` · ${groupOptions.find((option) => option.id === modelGroup)?.label ?? antigravityGroupLabel(modelGroup)} quota` : ""}
               </small>
             </span>
@@ -283,10 +282,10 @@ function AccountPickerMenu({
                 data-known={forecast.percent !== null}
                 data-checking={forecast.checking === true}
                 style={{ color: forecast.color }}
-                title={`${pickerKind === "provider" ? "ChatGPT: " : ""}${cliAccountForecastTitle(forecast)}`}
+                title={cliAccountForecastTitle(forecast)}
               >
                 <strong>{forecast.checking ? "Checking…" : forecast.percent === null ? "Unknown" : `${Math.round(forecast.now ?? 0)}% now`}</strong>
-                <small>{pickerKind === "provider" ? "ChatGPT · " : ""}{forecast.scope ? `${forecast.scope} ` : ""}{forecast.percent === null ? "" : `${Math.round(forecast.percent)}% `}free {forecast.resetWhen}{forecast.credits ? ` · ${forecast.credits}` : ""}</small>
+                <small>{forecast.scope ? `${forecast.scope} ` : ""}{forecast.percent === null ? "" : `${Math.round(forecast.percent)}% `}free {forecast.resetWhen}{forecast.credits ? ` · ${forecast.credits}` : ""}</small>
               </span>
             ))}
           </div>
@@ -379,13 +378,10 @@ function AccountPickerMenu({
                 </button>
               );
             })}
-            {[
-              { key: "pool", title: pickerKind === "provider" ? "Space Gateway · ChatGPT accounts" : "Pooled accounts", members: pool },
-              { key: "azure", title: "Space Gateway · Azure OpenAI accounts", members: azurePool },
-            ].map((group) => group.members?.length ? (
-              <div key={group.key} className="cli-account-pool" role="group" aria-label={group.key === "azure" ? "Azure OpenAI accounts Space Gateway picks from" : "Accounts Space Gateway picks from"}>
-                <span className="cli-account-pool-title" aria-hidden="true">{group.title}</span>
-                {group.members.map((member) => (
+            {pool?.length ? (
+              <div className="cli-account-pool" role="group" aria-label="Accounts Space Gateway picks from">
+                <span className="cli-account-pool-title" aria-hidden="true">Pooled accounts</span>
+                {pool.map((member) => (
                   <div
                     key={member.id}
                     role="menuitem"
@@ -408,7 +404,7 @@ function AccountPickerMenu({
                   </div>
                 ))}
               </div>
-            ) : null)}
+            ) : null}
           </div>
           <div className="cli-account-menu-foot">
             <CliAccountColorLegend />

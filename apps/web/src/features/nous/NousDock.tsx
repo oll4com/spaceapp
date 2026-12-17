@@ -18,7 +18,7 @@ import { useIsDockActive } from "../docks/dock-active-context.js";
 import { requestNousFocus, useLeaveDuringNousFocus } from "../nous-focus/nous-focus-events.js";
 import { NousAppointments } from "./NousAppointments.js";
 import { clearConversationMatches, findConversationText, paintConversationMatches, searchPlans } from "./nous-search.js";
-import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Rocket, ScrollText, Search, Send, Star, Target, Trash2, Users, X } from "../ui-theme/app-icons.js";
+import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, ListChecks, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Rocket, ScrollText, Search, Send, Star, Target, Trash2, Users, X } from "../ui-theme/app-icons.js";
 import { NousBrain3D } from "./NousBrain3D.js";
 import { applyCorrection, autocorrect, desktopSpell, undoCorrection, type Correction } from "./nous-autocorrect.js";
 import { NousLiveStats } from "./NousLiveStats.js";
@@ -28,6 +28,7 @@ import { useUpdatesView } from "./NousUpdates.js";
 import { INBOX_TAB_KEY, InboxThreadCard, type InboxTabChoice, isInboxTabChoice, NousInbox as InboxView, useInboxView } from "./NousInbox.js";
 import { NousInboxQueue } from "./NousInboxQueue.js";
 import { NousShared, useSharedFiles } from "./NousShared.js";
+import { NousRules } from "./NousRules.js";
 import { decisionMarkdown, needsYouMarkdown, PlanNeedsYou, useNeedsYouRequests } from "./NousNeedsYou.js";
 import { NeedsYouFiles } from "../needs-you/NeedsYouFiles.js";
 import { useNeedsYouView } from "../needs-you/needs-you-view.js";
@@ -61,7 +62,7 @@ import "./nous.css";
 import "./NousTurnTrace.css";
 import { setClientView } from "../../client-context.js";
 
-type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox";
+type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox" | "rules";
 const FAST_POLL_MS = 3_000;
 const NOUS_VOICE_OWNER = "nous-dock";
 const SLOW_POLL_MS = 20_000;
@@ -76,9 +77,9 @@ const REASON_LABELS: Record<NonNullable<NousState["running"]>["reason"], string>
   OPERATOR: "Answering you", INBOX: "Reading news from the rooms", DECISION: "Acting on your answer", HEARTBEAT: "Checking every room", STANDING: "Standing orders: finished panes and stalled plans",
   REVIEW: "Daily self-review", GOAL: "Working on your goals"
 };
-const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox" };
+const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox", rules: "Rules" };
 // The maximized rail groups the views (operator 3/11, after the Nous app's grouped tabs): what is his, the work, the system.
-const RAIL_SECTIONS: Array<[string, Tab[]]> = [["Me", ["conversation", "inbox", "shared"]],
+const RAIL_SECTIONS: Array<[string, Tab[]]> = [["Me", ["conversation", "inbox", "shared", "rules"]],
   ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing"]], ["System", ["quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
 const isTab = (value: unknown): value is Tab => typeof value === "string" && Object.hasOwn(VIEW_TITLES, value);
 // A tab stored on the removed oll4.com funding page (operator 7/11, nous_msg:e9c06cd838de45f4bccda467) opens Startup programs, where its programs went.
@@ -665,6 +666,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     { id: "conversation", label: "Conversation", icon: MessageSquare },
     { id: "inbox", label: "Inbox", icon: Bell, ...(notificationStore.inbox?.attention ? { tone: "attention" as const } : {}), ...(badge ? { count: badge } : {}) },
     { id: "shared", label: "Shared", icon: FileSymlink },
+    // Operator 17/12: the rules they gave in the chat and the rule review's findings.
+    { id: "rules", label: "Rules", icon: ListChecks },
     { id: "overview", label: "Overview", icon: Activity },
     { id: "panes", label: "Panes", icon: LayoutGrid },
     { id: "plans", label: "Plans", icon: ClipboardList }, { id: "goals", label: "Goals", icon: Target },
@@ -779,6 +782,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     <InboxView active={isActive && canRun} sources={inboxSources} focus={needsFocus} trailing={<LinkedNousDecisions />} queue={<NousInboxQueue items={state?.inboxItems ?? []} />} />
   ) : tab === "shared" ? (
     <NousShared files={shared.files} error={shared.error} onRetry={() => void shared.retry()} onRemoved={shared.removed} />
+  ) : tab === "rules" ? (
+    <NousRules active={isActive && canRun} />
   ) : tab === "startup" ? (
     <NousPrograms page="startup" active={isActive && canRun} focus={programFocus} onOpenLinked={openLinkedProgram} />
   ) : tab === "investors" ? (

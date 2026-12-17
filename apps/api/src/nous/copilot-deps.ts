@@ -50,7 +50,9 @@ export function copilotDeps(options: Pick<NousWiringOptions, "copilots" | "invok
       const perPane = (mode: Pane["mode"], read: (pane: Pane) => Promise<NousCopilotItem[]>) =>
         parts.push(ownerPanes(owner, mode).then((panes) => Promise.all(panes.map(read))).then((lists) => lists.flat()));
       if (mail) {
-        add("MAIL", mail.pendingItems(owner, null));
+        // Operator 17/12 (Temu mailrev:ce0KerYWNOWI): a deleted pane's review shows in no rail, so the operator cannot decide it; Nous asked about it for days.
+        add("MAIL", Promise.all([mail.pendingItems(owner, null), ownerPanes(owner, "MAIL_COPILOT")])
+          .then(([items, panes]) => items.filter((item) => !item.paneId || panes.some((pane) => pane.id === item.paneId))));
         add("MAIL", mail.listRules(owner, { status: ["PROPOSED"] }).then((rules) => rules.map((rule) => ({ kind: "RULE", id: rule.id, message: `Rule proposed: ${rule.name}`, payload: {} }))));
       }
       // Mail campaigns waiting for the operator: only they approve, after reading the mails in Mail Copilot → Campaigns; Nous may decline.

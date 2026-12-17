@@ -1,5 +1,6 @@
 import type { NousTurnFacts } from "@space/contracts";
 import { SPACE_DATABASE_DOWN } from "../room-agent-tools.js";
+import { MAIL_PANE_CLOSED } from "./mail-card-answer.js";
 
 type NousToolCounts = NousTurnFacts["tools"][string];
 /** A tool's error texts in one turn; rows before 8/11 kept only the first, as `error`. */
@@ -12,13 +13,24 @@ export const toolErrorSamples = (tool: NousToolCounts): string[] => tool.errors 
 /** planDependencyProblem's answers (@space/contracts plan-map.ts): the dependencies a plan update names are not open, itself or a loop. */
 export const PLAN_MAP_ANSWER = /^Plan \S+ is not an open plan\.$|^A plan cannot depend on itself\.$|^The dependency would loop: /;
 
+/** The store's answer to a step of a plan with no steps (space-store.ts); a wrong step of a plan with steps still counts (13/12). */
+export const PLAN_NO_STEP = /^The plan has no step \S+; its steps are none\./;
+
 /** web.ts's answer when a page timed out twice and the second reader got nothing. */
 export const WEB_READ_SITE_DOWN = / did not answer within [\d.]+ s, twice 5 s apart; try later or another page\.$/;
+/** PostgreSQL 0A000 when a query puts jsonb_object_keys() or another set-returning function inside CASE or COALESCE. */
+export const SET_RETURNING_IN_EXPR = /set-returning functions are not allowed in (?:CASE|COALESCE)\b/;
+/** tools.ts space_db_query: a failed read whose answer names the fix (db.ts) is a hold; slice 24 (17/12 01:59Z 0A000): PostgreSQL's hint names LATERAL. */
+export const dbReadHold = (code: string, message: string) => code === "57014" || /^(?:42(?:P01|703|702|601|883|804|501)|22P02|22007|2201B|21000)$/.test(code)
+  || (code === "0A000" && SET_RETURNING_IN_EXPR.test(message));
 // Daily Nous errors 13/12 18:36Z (demo.spaceapp.dev, app.spaceapp.dev): a guessed host that is not in DNS is the answer, not a failed read.
 export const WEB_READ_NO_HOST = /^getaddrinfo (?:ENOTFOUND|ENODATA) (\S+)$/;
 
+// Slice 24 (17/12): tools.ts holds a pane id no room holds (every tool, execute()), an artifact not in the owner's rooms (space_look, as
+// space_files_read), a stepless plan's step (16/12 ×3) and an ask whose action types into a shell with no CLI runtime: each answer names the next call.
 export function historicalToolHold(name: string, error: string): boolean {
-  if (/^Invalid arguments:|^No (?:open pane|room) named "/.test(error)) return true;
+  // Slice 24: tools.ts holds a pane id no room holds for every tool (17/12 space_look pane:-mqppn4lz4eC).
+  if (/^Invalid arguments:|^No (?:open pane|room) named "|^No room of yours holds a pane /.test(error)) return true;
   if (SPACE_DATABASE_DOWN.test(error) && !/statement timeout|\b57014\b/i.test(error)) return true;
   // tools.ts's catch holds these for every tool (PANE_READY_GATE, NAMES_NEXT_CALL).
   if (/question changed since it was inspected|has not opened its input yet|is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)|^Repositories: stable, dev\b|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|^Only copilot panes \(/.test(error)) return true;
@@ -30,19 +42,27 @@ export function historicalToolHold(name: string, error: string): boolean {
       return /\(code (?:42P01|42703|42702|42601|42883|42804|42501|22P02|2201B|21000)\)/.test(error)
         || /^space_db_query (?:only reads|reads only)/.test(error)
         // Daily Nous errors 13/12: LIKE/ILIKE joined to a regex ~ is corrected and run since 95180b27b5 (8/12 15:39Z).
-        || /operator is not unique: ~ unknown \(code 42725\)/.test(error);
+        || /operator is not unique: ~ unknown \(code 42725\)/.test(error)
+        // Daily Nous errors 17/12 slice 24: tools.ts holds a set-returning function in CASE or COALESCE; the hint names the LATERAL fix.
+        || SET_RETURNING_IN_EXPR.test(error);
     case "space_task_update":
       return /^Task item \S+ was not found\.|^No task \S+\.|^\S+ is no task id\./.test(error);
+    // Slice 25 (17/12 09:22Z ×3): an id that is a card, task or Engineer project, not a plan, is held by tools.ts (the answer names its tool).
+    case "space_plan_read": return /^No plan \S+\. (?:Did you mean [^\n]*?\? )?It is the (?:notification|task|Engineer Copilot project) /.test(error);
     case "space_pane_checked": return /^WAITING_DATE needs nextCheckInMinutes:/.test(error);
     case "space_plan_update":
       return /^Clipboard item \S+ was not found\.|^Give a status, a percentage, a step,|^Not parked\.|^No such condition\.| is not parked(?: with a condition|, so it has no condition)/.test(error)
         // 20/11: the plan map's answers; tools.ts holds them since, and a completed plan is dropped since 74f9bc2079.
         || PLAN_MAP_ANSWER.test(error)
         // Daily Nous errors 13/12: a step with leaked tool-call markup is the step inside it since 98cf2559c7 (11/12 00:38Z).
-        || /^The plan has no step "<parameter name=/.test(error);
+        || /^The plan has no step "<parameter name=/.test(error)
+        // Slice 24 (15/12 ×3): a step of a plan with no steps (its work is in its text) is held by tools.ts.
+        || PLAN_NO_STEP.test(error);
     case "space_copilot_answer":
       // Daily Nous errors 13/12: with no Mail pane the answer goes on the asking pane since aa2d2b59bc (10/12 ×2); the bare line no longer occurs.
       if (/^No Mail Copilot pane is open\.$/.test(error)) return true;
+      // Slice 25 (17/12 12:03Z): words for a card whose Mail Copilot pane is closed are held by mail-card-answer.ts with the card's options.
+      if (MAIL_PANE_CLOSED.test(error)) return true;
       return /^(?:The question|Question [^\n]+) was not found\.$|has no open question\.$|is neither the id nor the words of an open (?:MAIL|MARKETING|FREELANCE|JOB|DESIGN|APP_STUDIO|VIDEO|SECURITY|MONITORING|ENGINEER) question\./.test(error);
     case "space_answer_pane":
       return /is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)|^The pane's question changed since it was inspected;|is a copilot pane with no question and no CLI prompt waiting now/.test(error)
@@ -167,6 +187,8 @@ export function historicalToolHold(name: string, error: string): boolean {
     case "space_look":
       // Daily Nous errors 13/12: a file:// URL or local path is refused as no web page (url-look.ts) instead of looked up as host "file".
       if (/^getaddrinfo ENOTFOUND file Nothing was captured\.$/.test(error)) return true;
+      // Slice 24 (16/12 ×2, artifacts deleted 13/12): tools.ts holds an artifact not in the owner's rooms; the answer names the newest.
+      if (/^No Agent Files or Media artifact \S+ in your rooms\./.test(error)) return true;
       return /has no live browser session: nothing to look at\.$|^The Browser Host is unavailable\.$|^No Xvfb display is available for a headed browser session\.$|^BROWSER_ROUTE: another pane uses this browser account on another network route;|, not an image \(PNG, JPEG, WebP or GIF\):/.test(error);
     // 14/11: every upsert/add_mail problem checks the entry given (its fields, a twin, an operator lock) and saves nothing; tools.ts holds them all.
     case "space_programs":
@@ -175,8 +197,11 @@ export function historicalToolHold(name: string, error: string): boolean {
         || /^[a-z0-9][a-z0-9-]*: (?:a new program needs parent, program and status|locked names no field: )| is already recorded as \S+; update \S+ instead| locked by the operator; change or unlock it only with a new source/.test(error);
     // 14/11: a short id several objects share, a revision no repository has, a path not at that revision; git.ts's answer names the next call for each.
     case "space_git":
-      return /^git: (?:error: short object ID \S+ is ambiguous|fatal: ambiguous argument '[^']+': unknown revision or path not in the working tree|fatal: bad revision '|fatal: bad object |fatal: invalid object name '|fatal: no such path \S+ in |fatal: path '[^']+' (?:does not exist in|exists on disk, but not in) ')/.test(error);
+      // Slice 24 (17/12 03:38Z {pattern}): pattern is read as grep since, and a grep with no text is held (NAMES_NEXT_CALL).
+      return /^grep needs grep: /.test(error) || /^git: (?:error: short object ID \S+ is ambiguous|fatal: ambiguous argument '[^']+': unknown revision or path not in the working tree|fatal: bad revision '|fatal: bad object |fatal: invalid object name '|fatal: no such path \S+ in |fatal: path '[^']+' (?:does not exist in|exists on disk, but not in) ')/.test(error);
     case "space_ask_operator":
+      // Slice 24 (17/12 02:00Z, Iris a shell with no CLI runtime): tools.ts holds it; the answer names asking without an action or a card.
+      if (/ is a terminal Space cannot type into, so this action could not run on the operator's yes\. /.test(error)) return true;
       // 20/11: a copilot decision the item does not take is held (tools.ts) and names the ones it takes.
       if (/ is not a decision a [\w ]+ copilot's \w+ takes: use |^An approved decision cannot decide a /.test(error)) return true;
       // 22/11 09:31Z: a call without checked is held as "Invalid arguments: checked: …" since 52eb9985b4, so this answer no longer occurs.

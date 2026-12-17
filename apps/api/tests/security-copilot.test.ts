@@ -316,6 +316,24 @@ describe("Security Copilot service", () => {
     expect(await repository.getFinding(owner, finding!.id)).toMatchObject({ status: "NEW" });
   });
 
+  it("keeps a package finding FIXED after a verified upgrade until an inventory made after the fix (public-host and vm_lab_f, 10 P2 reopened from the stale inventory, 17/12)", async () => {
+    const { service, pane, owner, repository, tick } = serviceFixture();
+    await service.ingestInventory(owner, pane, inventory());
+    const [finding] = await service.findings(owner, {});
+    const host = (await repository.listHosts(owner))[0]!;
+    tick(60_000);
+    const upgrade = await service.beginAction(owner, pane, { hostId: host.id, findingIds: [finding!.id], kind: "PACKAGE_UPGRADE", summary: "dnf upgrade --advisory ALSA-2026:87375",
+      commands: "dnf -y upgrade --advisory=ALSA-2026:87375", backup: "snapshot pre-fix", rollback: "dnf history undo last" });
+    await service.finishAction(owner, pane, upgrade.actionId, { status: "VERIFIED", verification: "rpm -q shows the fixed version" });
+    // The stored inventory is from before the upgrade: a pass over it must not reopen the finding as new.
+    tick(3_600_000);
+    expect(await service.watch()).toMatchObject({ newFindings: 0 });
+    expect(await repository.getFinding(owner, finding!.id)).toMatchObject({ status: "FIXED" });
+    // An inventory made after the fix that still lists the update reopens it.
+    await service.ingestInventory(owner, pane, inventory());
+    expect(await repository.getFinding(owner, finding!.id)).toMatchObject({ status: "NEW" });
+  });
+
   it("flags a Windows build past Microsoft's end of support and matches pending Windows security updates by KB", async () => {
     const { service, pane, owner } = serviceFixture();
     const windows = (build: string, version: string, product: "windows" | "windows_server") => inventory({ alias: "qm:105", label: "public-host ora2008-migrated", reach: "QM_GUEST_EXEC",

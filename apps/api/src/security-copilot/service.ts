@@ -310,14 +310,15 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     if (inventory.images?.every((image) => image.vulns)) sources.push("IMAGE");
     const fresh: SecurityFinding[] = [];
     const keep = new Set(drafts.map((draft) => securityFindingKey(draft.advisoryId, draft.package)));
-    // A fixed image finding reopens only from a scan made after its fix: the stored scan of the image replaced by a verified
-    // CONTAINER_UPDATE stays in the inventory until the next one and re-raised a P0 on every pass (public-host secfind:KHbAoBsRHhN7, 4/11).
+    // A fixed finding reopens only from a scan or inventory made after its fix: the stored one from before a verified CONTAINER_UPDATE
+    // re-raised a P0 on every pass (public-host secfind:KHbAoBsRHhN7, 4/11), and before a verified PACKAGE_UPGRADE 10 P2 (public-host, vm_lab_f, 17/12).
     const scannedAt = new Map((inventory.images ?? []).map((image) => [`image:${image.ref}`.slice(0, 200), image.scannedAt ?? null]));
     const fixedAt = new Map((await repository.listFindings(owner, { hostId: host.id, status: ["FIXED"] }))
-      .filter((finding) => finding.advisoryId === "IMAGE" && finding.closedAt).map((finding) => [finding.package, finding.closedAt!]));
+      .filter((finding) => finding.closedAt).map((finding) => [securityFindingKey(finding.advisoryId, finding.package), finding.closedAt!]));
     for (const draft of drafts) {
-      const closed = draft.advisoryId === "IMAGE" ? fixedAt.get(draft.package) : undefined;
-      if (closed && !(Date.parse(scannedAt.get(draft.package) ?? "") > Date.parse(closed))) continue;
+      const closed = fixedAt.get(securityFindingKey(draft.advisoryId, draft.package));
+      const seenAt = draft.advisoryId === "IMAGE" ? scannedAt.get(draft.package) : host.inventoryAt;
+      if (closed && !(Date.parse(seenAt ?? "") >= Date.parse(closed))) continue;
       const result = await repository.upsertFinding({ ownerUserId: owner, hostId: host.id, ...draft });
       if (result.created || result.reopened) fresh.push(result.finding);
     }

@@ -615,7 +615,8 @@ describe("NeedsYouCard", () => {
       fireEvent.click(screen.getByRole("button", { name: "Reopen the pane" }));
       expect(seen).toHaveLength(2);
       cleanup();
-      for (const [state, label] of [["MOVED_ON", "It no longer needs me"]] as const) {
+      // Operator 17/12: a deleted pane cannot open again, so its card leads with closing.
+      for (const [state, label] of [["MOVED_ON", "It no longer needs me"], ["PANE_GONE", "Close without answering"]] as const) {
         const onDismiss = vi.fn(async () => true);
         render(<NeedsYouCard variant="row" item={hands} onDismiss={onDismiss} live={{ state, line: "pane:iris0000001 reported done" }}
           panes={new Map([["pane:iris0000001", { name: "Cody" }]])} />);

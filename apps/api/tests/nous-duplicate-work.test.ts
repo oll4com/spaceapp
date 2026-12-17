@@ -77,7 +77,7 @@ describe("duplicate work (operator 5/12)", () => {
     const facts = { running: true, queued: 0, plans: [], tasks: [], reports: [{ status: "STARTED", summary: "Skroutz/olla locks removal (nous_msg:9fcf6cc9): reading code" }] };
     expect(busyPaneReason(facts, "Your current task (nous_msg:9fcf6cc9 / fix/skroutz-olla-locks): two OVERLAP notices.")).toBeNull();
     expect(busyPaneReason(facts, "New task: nous_msg:67c072c3403149328d1889b9 build the acceptor.")).toContain("its turn is running");
-    expect(busyPaneReason({ ...facts, reports: [{ status: "DONE", summary: "nous_msg:9fcf6cc9 done" }] }, "Your current task (nous_msg:9fcf6cc9)")).toContain("its turn is running");
+    expect(busyPaneReason({ ...facts, reports: [{ status: "DONE", summary: "nous_msg:9fcf6cc9 done" }] }, "New task (nous_msg:9fcf6cc9)")).toContain("its turn is running");
   });
 
   it("case 2: the request mover leaves a request's next step with the pane working on that request", () => {

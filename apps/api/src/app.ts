@@ -1857,11 +1857,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     browserSessionManager, persistRevocation, userRoleCache, nousRef, connectorCrypto, eventBus, notificationService, sessionAccess, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, mailCopilotGoogle: options.mailCopilotGoogle, mailCopilotGmailFetch: options.mailCopilotGmailFetch, passwordResetMail: options.passwordResetMail, mailCampaigns: () => mailCampaignsService, vaultKeptKey: vaultKeptKeyReader(() => vault, connectorCrypto, "instance-link"), linkVault: () => vault, linkGateway: { service: resolveGatewayAdminService, keyByHash: (keyHash) => gatewayRepositoryFor().findApiKeyByHash(keyHash) } });
 
   app.addHook("onClose", async () => { await sharedGatewayRepository?.dispose(); });
-  const { gatewayAdminService, reopenClosedPane, taskBrief } = registerUserToolRoutes(app, { picker, store, config, options, auth, nousRef, connectorCrypto, cliTerminalManager, cliRuntimeVisibility,
+  const { gatewayAdminService, reopenClosedPane, taskBrief } = registerUserToolRoutes(app, { picker, onGatewayAccountsChanged: () => apiProviderAccountsProvider.invalidate?.(), store, config, options, auth, nousRef, connectorCrypto, cliTerminalManager, cliRuntimeVisibility,
     codexParity, unifiedCliTaskRegistry, agentSessionHistoryService, visibleCliRuntimeIds, hostStatsProvider, systemServicesProvider, installTelemetry,
     readDashboardAgents, gatewayRepositoryFor, roomPaneController, commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey: vaultKeyReader(store, () => vault), notificationService, taskMail: () => mailCopilotService });
 
-  if (!options.store && !config.publicDistribution) app.addHook("onReady", async () => {
+  // After listen: Space Gateway reads Azure credit room from this API, so discovery before the port opens lists no Azure models.
+  if (!options.store && !config.publicDistribution) app.addHook("onListen", async () => {
     void picker.bootstrap().catch(() => app.log.warn("Picker bootstrap unavailable; keeping the last catalog."));
   });
 

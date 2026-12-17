@@ -1,3 +1,4 @@
+import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import type { ModelMenuState } from "./ModelCatalogDisclosure.js";
 import { useManagedCodexCatalog } from "../cli-accounts/use-managed-codex-catalog.js";
 import { BrainCircuit, Check, ChevronLeft } from "../ui-theme/app-icons.js";
@@ -622,7 +623,7 @@ export function CodexModelPicker({
                     }}>
                     {providerGroups.map(group => (
                       <option key={group.key} value={group.key} title={group.reason ?? group.room.description}
-                        disabled={Boolean(group.reason)}>{pickerLabel(group.label)}{group.reason ? ` — ${group.reason}` : ""}</option>
+                        disabled={Boolean(group.reason)}>{pickerLabel(group.label)}</option>
                     ))}
                   </select>
                 </label>
@@ -879,6 +880,16 @@ export function CodexModelPicker({
               ) : null}
             </>
           )}
+          {managed && (catalog?.status === "managed" || (catalog?.status === "unavailable" && catalog.lastAttemptAt)) ? (
+            <small className="terminal-quick-model-count">
+              {catalog.lastRefreshedAt ? (
+                <>Last refreshed: <time dateTime={catalog.lastRefreshedAt}>{formatUserTime(catalog.lastRefreshedAt, { withDate: true })}</time></>
+              ) : "Last refresh: not recorded"}
+              {catalog.lastAttemptAt && (!catalog.lastRefreshedAt || catalog.lastAttemptAt > catalog.lastRefreshedAt) ? (
+                <> · Last attempt: <time dateTime={catalog.lastAttemptAt}>{formatUserTime(catalog.lastAttemptAt, { withDate: true })}</time></>
+              ) : null}
+            </small>
+          ) : null}
           {feedback ? (
             <div className={`terminal-model-feedback ${feedback.tone}`} role={feedback.tone === "bad" ? "alert" : "status"}>
               {feedback.message}

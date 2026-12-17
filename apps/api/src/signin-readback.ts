@@ -67,6 +67,10 @@ export function lastVaultReset(signin: SiteSignin | null): number {
 /** What is missing before the stored Vault login counts as tried: FILL it (none since the last reset), READ the page after it, or nothing. */
 export function readBackMissing(owner: string, url: string, signin: SiteSignin | null): "FILL" | "READ" | null {
   if (originRefusal(owner, url, signin)) return null;
+  // Operator 17/12 (Google billing 0101E6: the Vault password was refused, the agent was sent to try it again): a recorded FAILURE after the
+  // last success and the last reset is the stored login tried and read back; the durable record outlives the in-process marks.
+  const failedAt = Date.parse(signin?.lastFailureAt ?? "");
+  if (failedAt > Math.max(lastVaultReset(signin), Date.parse(signin?.lastSuccessAt ?? "") || 0)) return null;
   const key = markKey(owner, url);
   const mark = key ? marks.get(key) : undefined;
   if (!mark?.tried || mark.tried <= lastVaultReset(signin)) return "FILL";

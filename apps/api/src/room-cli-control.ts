@@ -19,6 +19,7 @@ import { selectRoomCliMenuRow } from "./room-cli-menu.js";
 import type { RoomCommandAction, RoomPaneObservation } from "./room-pane-control.js";
 import { claudeRoomState, roomOpenCodeTerminalState, roomPromptFingerprint, roomTerminalCommands, roomTerminalMode, roomTerminalState, styledRunsFor, type TerminalRun } from "./room-terminal-screen.js";
 import { CLAUDE_GATEWAY_PROFILE } from "./claude-limit-move.js";
+import { isCodexAzureProfile } from "./codex-azure-profile.js";
 
 type PaneModelReader = (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{ settings: Pick<PaneCliModelSettings, "models" | "current" | "currentSource" | "isTurnActive"> }>;
 
@@ -135,6 +136,9 @@ export function createRoomCliControl(options: {
             ? "IDLE"
             : "UNKNOWN";
         }
+      } else if (base.state === "UNKNOWN") {
+        // A public install's core cannot reach the CLI container's OpenCode server; its empty composer is the proof (rc3 Windows 17/12: turn 2 refused).
+        base.state = roomOpenCodeTerminalState(screen.text, false, ["build", "plan"]);
       }
     } else if (session.runtimeId === "cli:gemini") {
       const pids = await cliTerminalManager.activeSessionPids([session]).catch(() => null);
@@ -256,7 +260,8 @@ export function createRoomCliControl(options: {
     base.nativeMode = roomTerminalMode(session.runtimeId, screen.text, base.modes);
     // Report audit 10/12: a Claude pane on Space Gateway shows a pool's 'no_accounts' as an API error, never as a native limit, so its kick needs the row.
     const gatewayStop = gatewayQuotaStop && (!claudeNative || session.accountProfileId === CLAUDE_GATEWAY_PROFILE) ? await gatewayQuotaStop(pane.id).catch(() => null) : null;
-    base.usageLimited = cliUsageLimited(screen.text, claudeNative, session.startedAt) || (!claudeNative && cliUsageLimited("", { rateLimit: gatewayStop }, session.startedAt));
+    // 17/12 Bruno/Hugo, Dana: Azure's 429 is a seconds-long TPM throttle; as a limit it hid the prompt from the Room Agent's continue (agents-dashboard reads it as an API error).
+    base.usageLimited = !isCodexAzureProfile(session.accountProfileId) && (cliUsageLimited(screen.text, claudeNative, session.startedAt) || (!claudeNative && cliUsageLimited("", { rateLimit: gatewayStop }, session.startedAt)));
     base.gatewayStopAt = gatewayStop && !(session.startedAt && Date.parse(gatewayStop.at) < Date.parse(session.startedAt)) ? gatewayStop.at : null;
     if (claudeNative) { base.paceHold = claudeNative.paceHold ?? null;
       if (session.accountProfileId === CLAUDE_GATEWAY_PROFILE) base.poolHold = claudeNative.status === "waiting" || claudeNative.waitingFor ? null : claudeNative.poolHold ?? null; }

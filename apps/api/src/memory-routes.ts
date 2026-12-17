@@ -3,7 +3,7 @@ import type { FastifyInstance, RouteShorthandOptions } from "fastify";
 import {
   createImportCandidateInputSchema, createMemoryEntryInputSchema, createSkillProposalInputSchema,
   importCandidateDecisionInputSchema, importCandidateDecisionResultSchema, listImportCandidatesQuerySchema,
-  listMemoryQuerySchema, type MemoryEntry
+  listMemoryQuerySchema, pendingRuleTags, type MemoryEntry
 } from "@space/contracts";
 import {
   type CanonicalMemoryBridge, type SpaceEventBus, SpaceFeatureDisabledError, type SpaceStore
@@ -197,7 +197,9 @@ export function registerMemoryRoutes(app: FastifyInstance, options: {
     };
   });
   app.post("/api/memory", defaultRouteRateLimitOptions, async (request) => {
-    const input = parseBody(createMemoryEntryInputSchema, request.body);
+    const parsed = parseBody(createMemoryEntryInputSchema, request.body);
+    // Operator 17/12: an agent's rule waits (operator-rule-pending) until Nous's rule review writes it narrow, in the rule format.
+    const input = parsed.tags ? { ...parsed, tags: pendingRuleTags(parsed.tags) } : parsed;
     const entry = await canonicalMemory.save(input, request.requestIdForSpace);
     await memoryGraphService.invalidateCachedSnapshot();
     const [latestEmbeddingSmoke, vectorReadiness] = await Promise.all([

@@ -218,6 +218,12 @@ describe("Go now finds the card's page again at the click", () => {
       .toEqual({ roomId: df.id, paneId: paul.id, target: "url:https://example.org/apply" });
   });
 
+  it("operator 17/12: a closed pane's carried card (no pane of its own) still opens its address in the room's browser", async () => {
+    const { place, at, df, paul } = await setup([{ paneId: "paul", pages: [tab("p1", "https://github.com/", true)] }]);
+    const carried = at({ paneId: null, link: { roomId: df.id, target: "url:https://partners.example/sign-in" }, payload: { carried: [{ paneId: "pane:gone" }] } });
+    expect((await place(carried)).place).toEqual({ roomId: df.id, paneId: paul.id, target: "url:https://partners.example/sign-in" });
+  });
+
   it("the card's own pane third, only when it is a browser; a card about no page goes as before", async () => {
     const { place, at, df, hugo } = await setup([], "BROWSER");
     expect((await place(at({ payload: { pageUrl: "https://fal.ai/startup-program" } }))).place).toEqual({ roomId: df.id, paneId: hugo.id, target: "url:https://fal.ai/startup-program" });

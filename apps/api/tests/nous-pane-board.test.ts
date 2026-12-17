@@ -47,6 +47,7 @@ function setup(options: { settings?: Partial<NousPaneBoardSettings>; answer?: (p
   });
   const run = vi.fn(async (input: { model: string; prompt: string; traceId?: string }) => { prompts.push(input.prompt); return answer(input.prompt); });
   const published: Array<string | null> = [];
+  const warn = vi.fn();
   const board = createPaneBoard({
     repository, now: () => now,
     settings: async () => nousPaneBoardSettingsSchema.parse(options.settings ?? {}),
@@ -55,9 +56,9 @@ function setup(options: { settings?: Partial<NousPaneBoardSettings>; answer?: (p
     ...(options.run === false ? {} : { run }),
     ...(options.closeouts ? { closeouts: options.closeouts } : {}),
     publish: (_owner, _room, paneId) => published.push(paneId),
-    log: { warn: () => undefined }
+    log: { warn }
   });
-  return { board, run, prompts, repository, snapshot, andy, bob, carl, published, advance: (ms: number) => { now += ms; } };
+  return { board, run, prompts, repository, snapshot, andy, bob, carl, published, warn, advance: (ms: number) => { now += ms; } };
 }
 
 describe("Nous pane board summaries", () => {
@@ -161,7 +162,7 @@ describe("Nous pane board summaries", () => {
     ["Space Gateway's pace hold", "API Error: Request rejected (429)   Space Gateway is holding background work: every account used today's share of its week"]
   ])("after %s makes no call for 30 minutes (Space's lines stand in), but Refresh still runs", async (_kind, refusal) => {
     let quota = true;
-    const { board, run, snapshot, andy, advance } = setup({ answer: (prompt) => {
+    const { board, run, snapshot, andy, advance, warn } = setup({ answer: (prompt) => {
       if (quota) throw new Error(refusal);
       return JSON.stringify([...prompt.matchAll(/"paneId":"(pane:[^"]+)"/g)].map((match) => ({ paneId: match[1], line: "model line", waitsOn: "NONE", needsOperator: false })));
     } });
@@ -173,11 +174,23 @@ describe("Nous pane board summaries", () => {
     expect((await board.board(owner)).rooms[1]!.panes[0]!.summary).toEqual(expect.objectContaining({ line: "Still building.", source: "FALLBACK" }));
     expect(await board.tick(owner, { force: "ALL" })).toEqual(expect.objectContaining({ called: true }));
     expect(run).toHaveBeenCalledTimes(2);
-    quota = false;
-    advance(30 * 60_000);
-    snapshot.reports[0] = report(andy.id, "q2", "2026-10-19T10:50:00.000Z", { summary: "Built." });
-    expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: null }));
+    // 17/12: the hold's probe 35 min on is refused again, but only the hold's first refusal warns.
+    advance(36 * 60_000);
+    snapshot.reports[0] = report(andy.id, "q1b", "2026-10-19T10:45:00.000Z", { summary: "Still building, later." });
+    expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: "UNAVAILABLE" }));
     expect(run).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    quota = false;
+    advance(36 * 60_000);
+    snapshot.reports[0] = report(andy.id, "q2", "2026-10-19T11:30:00.000Z", { summary: "Built." });
+    expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: null }));
+    expect(run).toHaveBeenCalledTimes(4);
+    // A run answered, so the next hold warns again.
+    quota = true;
+    snapshot.reports[0] = report(andy.id, "q3", "2026-10-19T11:40:00.000Z", { summary: "Testing." });
+    advance(6 * 60_000);
+    await board.tick(owner);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it("makes no call without the model or with Nous off, and the board still shows every pane", async () => {

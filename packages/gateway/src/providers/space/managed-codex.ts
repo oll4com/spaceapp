@@ -22,7 +22,7 @@ export type ManagedCodex = ReturnType<typeof managedCodex>;
 export function managedCodex(repository: Pick<GatewayRepository,'findApiKeyByHash'>, azure: Pick<StickyStore,'get'|'set'>,
   native: {threads: Pick<StickyStore,'get'>; continuations: Pick<StickyStore,'get'>}, clientVersion: () => string) {
   return {azure, clientVersion, async identify(request: FastifyRequest) {
-    if (request.headers['anthropic-version'] || request.headers.upgrade || detectClient(request.headers) !== 'Codex CLI' ||
+    if (request.headers['anthropic-version'] || request.headers.upgrade || request.headers['x-space-gateway-account'] || detectClient(request.headers) !== 'Codex CLI' ||
       !/^pane:[A-Za-z0-9_-]+$/.test(String(request.headers['x-space-project'] ?? ''))) return;
     const raw = readPresentedApiKey(request.headers);
     const key = raw && await repository.findApiKeyByHash(hashGatewayApiKey(raw));

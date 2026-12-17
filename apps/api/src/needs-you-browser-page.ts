@@ -1,4 +1,4 @@
-import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_START_NOW, needsYouAsk, needsYouBrowserPage, siteSigninDomain, type NeedsYouBrowserPage, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_START_NOW, needsYouAsk, needsYouBrowserPage, needsYouLinkedPane, siteSigninDomain, type NeedsYouBrowserPage, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import type { BrowserControlActivity } from "./browser-control-activity.js";
 import { isBrowserPane } from "./pane-guards.js";
@@ -230,14 +230,16 @@ export function createNeedsYouPlaceReads(deps: PageDeps) {
 async function findPlace(deps: PageDeps, card: SpaceNotification, live: () => Promise<LiveBrowser[]>): Promise<NeedsYouPlace & { rebind: Record<string, unknown> | null }> {
   const kept = needsYouBrowserPage(card);
   const linkTarget = card.link.target;
-  if (!card.roomId || !card.paneId || !(isPageTarget(linkTarget) || kept)) return { page: false, place: null, url: null, rebind: null };
+  // Operator 17/12: a closed pane's carried card has no pane of its own; the pane it came from still finds its browser and room.
+  const paneId = card.paneId ?? needsYouLinkedPane(card);
+  if (!card.roomId || !paneId || !(isPageTarget(linkTarget) || kept)) return { page: false, place: null, url: null, rebind: null };
   // The card's own tab or address first; the browser page found on raise only when the card names neither.
   const target = isPageTarget(linkTarget) ? linkTarget : kept?.target ?? linkTarget;
   const browsers = await live();
   const stored = typeof card.payload.pageUrl === "string" && pathKey(card.payload.pageUrl) ? card.payload.pageUrl : null;
   const url = stored ?? (target?.startsWith("url:") ? target.slice(4) : null) ?? (kept?.target?.startsWith("url:") ? kept.target.slice(4) : null);
-  const own = await Promise.resolve(deps.store.getPane(card.paneId)).catch(() => null);
-  const place = pickBrowserPage(browsers, { roomId: card.roomId, paneId: card.paneId, ...(target ? { target } : {}), ...(url ? { url } : {}),
+  const own = await (async () => deps.store.getPane(paneId))().catch(() => null); // a deleted pane throws at once
+  const place = pickBrowserPage(browsers, { roomId: card.roomId, paneId, ...(target ? { target } : {}), ...(url ? { url } : {}),
     ownBrowser: Boolean(own && !own.isClosed && isBrowserPane(own)), ...(kept ? { heldPaneId: kept.paneId } : {}), text: cardText(card) }, await roomBrowserIds(deps, card.roomId));
   const seen = tabUrl(browsers, place?.target);
   const learned = !stored && seen ? { pageUrl: seen } : {};

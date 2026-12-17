@@ -996,6 +996,31 @@ describe("CodexAccountPicker", () => {
     } finally { fetch.mockRestore(); }
   });
 
+  it("lists each ChatGPT account and Azure resource as its own pick, in the Claude menu's layout (operator 17/12)", async () => {
+    const id = (digit: string) => `gw_account:${digit.repeat(32)}`;
+    mocks.codex.mockResolvedValue(page([{ ...codexAccount("kate", 90, 72, "plus"), id: id("a") }], "space-gateway"));
+    mocks.apiProviders.mockResolvedValue(page([{ id: "gateway-azure_openai", providerId: "azure_openai", label: "Azure OpenAI", status: "CONNECTED", balance: null, currency: null,
+      pooledAccounts: [{ label: "aoai-one", accountId: id("b"), status: "CONNECTED", credit: { left: 2763.96, granted: 5000, currency: "USD", readAt: sampledAt, scope: "MSfS", source: "test", stale: false } }, { label: "aoai-two", accountId: id("c"), status: "CONNECTED", credit: { left: 5000, granted: 5000, currency: "USD", readAt: sampledAt, scope: "Azure", source: "test", stale: false } },
+        { label: "aoai-off", status: "PAUSED", credit: { left: 900, granted: 1000, currency: "USD", readAt: sampledAt, scope: "Azure", source: "test", stale: false } }], sampledAt }], "api"));
+    const select = vi.fn();
+    render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" onSelect={select} />);
+    fireEvent.click(screen.getByRole("button", { name: "Codex provider for Kate" }));
+    const menu = await screen.findByRole("menu");
+    await waitFor(() => expect(within(menu).getAllByRole("menuitemradio").map((row) => row.textContent?.match(/kate|Space Gateway|aoai-one|aoai-two|Azure OpenAI/)?.[0]))
+      .toEqual(["kate", "Space Gateway", "aoai-one", "aoai-two"]));
+    expect(within(menu).queryByRole("group", { name: /Space Gateway picks from/ })).toBeNull();
+    expect(within(menu).getByText(/of 4 available now/)).toBeTruthy();
+    // The Claude menu's header: each Azure billing scope's credit is one more pool member, and the credits are summed (operator 17/12).
+    const head = within(menu).getByText(/% now$/).closest(".cli-account-menu-forecast") as HTMLElement;
+    expect(head.textContent).toMatch(/^\d+% now\d+% free (at|in) .+ · \$7,763\.96 API credits$/);
+    expect(head.title).toMatch(/1 ChatGPT account .* and 2 Azure accounts \(\$7,763\.96 API credits left of \$10,000\.00\)/);
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /aoai-two/ }));
+    expect(select).toHaveBeenCalledWith(`space-gateway-azure-${"c".repeat(32)}`);
+    fireEvent.click(screen.getByRole("button", { name: "Codex provider for Kate" }));
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitemradio", { name: /kate/ }));
+    expect(select).toHaveBeenLastCalledWith(`space-gateway-chatgpt-${"a".repeat(32)}`);
+  });
+
   it("waits for confirmed native settings before allowing a provider change", () => {
     const select = vi.fn();
     render(<CodexAccountPicker paneTitle="Kate" azureConfigured={null} onSelect={select} />);
@@ -1012,8 +1037,8 @@ describe("CodexAccountPicker", () => {
     const { rerender } = render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" onSelect={select} />);
     const trigger = screen.getByRole("button", { name: "Codex provider for Kate" });
     fireEvent.click(trigger);
-    expect(await screen.findByText("Switching continues this conversation")).toBeTruthy();
-    expect(screen.getByTitle(/^ChatGPT: .*unknown/i)).toBeTruthy();
+    expect(await screen.findByText(/of 2 available now/)).toBeTruthy();
+    expect(screen.getByTitle(/share free at reset unknown/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }));
     expect(select).toHaveBeenCalledWith("space-gateway-azure");
     rerender(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway-azure" onSelect={select} />);

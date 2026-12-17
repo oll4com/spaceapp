@@ -458,13 +458,8 @@ export function MailClient({ paneId, mailbox, signature, stacked: paneStacked }:
   const open = useCallback(async (row: MailThreadSummary) => {
     // A swipe ends with a click on the row; it must not open the conversation.
     if (swipedRef.current) { swipedRef.current = false; return; }
-    await mailbox.openThread(row);
-    // Opening marks the thread read, like any mail client; the account needs full access for that.
-    if (row.unread && accounts.find((account) => account.email === row.account)?.access === "full") {
-      mailbox.patchThread(row.threadId, { unread: false });
-      void api.modifyMailThread(paneId, row.threadId, { account: row.account, action: "read" }).catch(() => undefined);
-    }
-  }, [accounts, mailbox, paneId]);
+    await mailbox.openThread(row); // marks it read too
+  }, [mailbox]);
 
   // Sideways swipes on phones; vertical movement stays a scroll (rows use touch-action: pan-y).
   const onRowPointerDown = (row: MailThreadSummary, event: ReactPointerEvent<HTMLDivElement>) => {
@@ -753,7 +748,7 @@ export function MailClient({ paneId, mailbox, signature, stacked: paneStacked }:
           <button type="button" onClick={() => void undoLast()}>{t("Undo")}</button>
         </div>
       ) : null}
-      {!usable.length ? (
+      {!usable.length && !mailbox.loading ? ( /* only after the accounts load, so opening never flashes it */
         <div className="jc-empty mc-no-accounts"><strong>{t("No Gmail account yet")}</strong><span>{t("Allow a Google account in Setup → Accounts.")}</span>
           <a className="jc-button primary" href={mailCopilotConsentUrl()}>{t("Allow a Google account")}</a></div>
       ) : null}

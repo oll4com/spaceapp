@@ -385,9 +385,9 @@ describe("Nous low-spend mode and the Claude Max pool's weekly pace", () => {
     max("dev", 97, "2026-11-04T13:30:00Z", weeks.dev ?? 92, "2026-11-05T23:00:00Z"),
     max("crew", 57, "2026-11-04T13:20:00Z", weeks.crew ?? 60, "2026-11-08T19:00:00Z"),
     max("ops", 87, "2026-11-04T15:30:00Z", weeks.ops ?? 75, "2026-11-08T10:00:00Z"),
-    // Three Gemini (Antigravity) accounts with their windows long reset: all their room.
+    // Three Gemini (Antigravity) accounts with their windows just reset: all their room (operator 17/12: a reading older than its reset plus 5 hours is none).
     ...["agy-a", "agy-b", "agy-c"].map((id) => account(id, 0, { provider: "ANTIGRAVITY", planType: "google-ai-pro", primaryWindow: unsampled, secondaryWindow: unsampled, quotaGroups: [{ key: "gemini",
-      primaryWindow: { usedPercent: 0, resetAt: "2026-10-16T02:06:52Z", windowMinutes: 300 }, secondaryWindow: { usedPercent: 0, resetAt: "2026-10-22T21:06:53Z", windowMinutes: 10080 } }] }))
+      primaryWindow: { usedPercent: 0, resetAt: "2026-11-04T09:06:52Z", windowMinutes: 300 }, secondaryWindow: { usedPercent: 0, resetAt: "2026-11-04T08:06:53Z", windowMinutes: 10080 } }] }))
   ];
   const space = nousSettingsSchema.parse({ provider: "space", models: Object.fromEntries(NOUS_TURN_KINDS.map((kind) => [kind, { model: "auto", effort: "high" }])) });
   const tokens = (accounts: GatewayAccount[], provider: "claude" | "space") =>

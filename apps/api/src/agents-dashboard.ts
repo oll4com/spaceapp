@@ -1,6 +1,7 @@
 import { hibernatedIdleSince, isHibernatedSession, type Pane, type PaneCliSession } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import { isCliPane } from "./pane-guards.js";
+import { isCodexAzureProfile } from "./codex-azure-profile.js";
 import { geminiTurnRunning } from "./gemini-native-turns.js";
 import { gatewayNoAccounts, NO_ACCOUNTS_MESSAGE, openCodeNoAccountsScreen } from "./nous/gateway-no-accounts.js";
 
@@ -290,8 +291,10 @@ export function gatewayQuotaStop(logs: Array<{ project: string | null; requested
   return { at: last.requestedAt, resetsAt: seconds ? new Date(Date.parse(last.requestedAt) + Number(seconds) * 1000).toISOString() : null };
 }
 
-/** "Individual quota reached ... Resets in 153h22m" (Gemini CLI, Antigravity): when the limit on screen resets, else null. */
+/** "Individual quota reached ... Resets in 153h22m" (Gemini CLI, Antigravity), or Codex's "Try again at 2026-12-16 15:30:47 UTC": when the limit on screen resets, else null. */
 export function screenLimitResetsAt(screen: string, now = Date.now()): string | null {
+  const at = [...screen.matchAll(/\btry again at\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\s*UTC\b/gi)].at(-1);
+  if (at && Number.isFinite(Date.parse(`${at[1]}T${at[2]}Z`))) return new Date(`${at[1]}T${at[2]}Z`).toISOString();
   const match = [...screen.matchAll(/\bresets? in ((?:\d+\s*[dhms]\s*)+)/gi)].at(-1);
   let ms = 0;
   for (const part of match?.[1]?.matchAll(/(\d+)\s*([dhms])/gi) ?? []) ms += Number(part[1]) * { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 }[part[2]!.toLowerCase() as "d"];
@@ -396,8 +399,12 @@ export function createCliDashboardActivityReader(read: CliDashboardActivityReade
       const model = turn.modelId ? { modelId: turn.modelId } : {};
       if (turn.status === "RUNNING") return { status: "working", source: "native", ...model };
       // A turn ended on a transient server error (model at capacity) waits like Claude's: the Room Agent tells it to continue (R9-7).
-      if (turn.status === "COMPLETED") return { ...(turn.usageLimit ? { status: "waiting", reason: "Usage limit", since: at, source: "native" } as const
-        : turn.apiError ? { status: "waiting", reason: "API error", since: at, source: "native" } as const : { status: "done", since: at, source: "native" } as const), ...model };
+      // 17/12 Alex/Hugo, Andy: Azure's 429 is a TPM throttle of seconds, not the Codex accounts' quota (that read waited for their 2-day reset): continue it as an API error.
+      const azure = isCodexAzureProfile(session.accountProfileId);
+      // 16/12 Alex/Hugo, Andy, Kate: without the reset Codex prints, resume() never told them to continue (11 h idle).
+      if (turn.status === "COMPLETED") return { ...(turn.usageLimit && !azure ? { status: "waiting", reason: "Usage limit", since: at, source: "native",
+        resetsAt: screenLimitResetsAt(await read.screenText(session).catch(() => ""), now()) } as const
+        : turn.apiError || turn.usageLimit ? { status: "waiting", reason: "API error", since: at, source: "native" } as const : { status: "done", since: at, source: "native" } as const), ...model };
       if (turn.status === "ABORTED") return { status: "waiting", reason: "Interrupted", since: at, source: "native", ...model };
       return { ...await screen(), ...model };
     }
@@ -440,7 +447,7 @@ export function createCliDashboardActivityReader(read: CliDashboardActivityReade
   };
   // Claude's transcript names its own 429; another CLI "working" after a pool 429 with no answer since waits for the reset.
   const quotaStopped = async (session: PaneCliSession, detail: DashboardActivityDetail): Promise<DashboardActivityDetail> => {
-    if (detail.status !== "working" || session.runtimeId === "cli:claude" || !read.gatewayQuotaStop) return detail;
+    if (detail.status !== "working" || session.runtimeId === "cli:claude" || isCodexAzureProfile(session.accountProfileId) || !read.gatewayQuotaStop) return detail;
     const stop = await read.gatewayQuotaStop(session).catch(() => null);
     if (!stop || !cliUsageLimited("", { rateLimit: stop }, session.startedAt, now())) return detail;
     return { status: "waiting", reason: "Usage limit", since: stop.at, source: "native", resetsAt: stop.resetsAt,

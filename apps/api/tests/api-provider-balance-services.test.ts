@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApiProviderAccount, GatewayAnthropicBillingReport } from "@space/contracts";
+import type { ApiProviderAccount, GatewayAnthropicBillingReport, GatewaySharedCredit } from "@space/contracts";
 import {
   anthropicProviderAccount,
   createApiProviderAccountProvider,
@@ -135,13 +135,52 @@ describe("api provider balance services", () => {
     expect((await list()).data.filter((row) => row.id.startsWith("gateway-")).map((row) => row.label)).toEqual(["AMD Token Lab"]);
   });
 
-  it("names each pooled Azure OpenAI resource on the one Azure row, only when there are two or more (operator 15/12)", () => {
-    const at = "2026-12-15T09:00:00.000Z";
-    const two = gatewayPoolProviderAccounts([{ provider: "AZURE_OPENAI", status: "ACTIVE", label: "space-oll4-aoai" }, { provider: "AZURE_OPENAI", status: "QUOTA_EXCEEDED", label: "space-pir-aoai" },
-      { provider: "AZURE_OPENAI", status: "PAUSED", label: "space-old-aoai" }], at);
-    expect(two).toHaveLength(1);
-    expect(two[0]).toMatchObject({ providerId: "azure_openai", pooledAccounts: [{ label: "space-oll4-aoai", status: "CONNECTED" }, { label: "space-pir-aoai", status: "EXHAUSTED" }] });
+  it("lists every Azure OpenAI account with its own credit on the one Azure row, paused ones included (operators 15/12, 17/12)", () => {
+    const at = "2026-12-17T06:00:00.000Z";
+    const credit = (left: number, readAt: string): GatewaySharedCredit => ({ left, granted: 5000, currency: "USD", readAt,
+      source: "Azure Billing balance summary", scope: "Azure subscription billing profile", stale: false });
+    const credits = new Map<string, GatewaySharedCredit>([
+      ["gw_account:a", credit(2763.96, "2026-12-17T02:14:58+00:00")],
+      ["gw_account:b", credit(5000, "2026-12-16T03:33:01Z")]
+    ]);
+    const rows = gatewayPoolProviderAccounts([
+      { provider: "AZURE_OPENAI", status: "PAUSED", label: "space-oll4-aoai", id: "gw_account:a" },
+      { provider: "AZURE_OPENAI", status: "ACTIVE", label: "space-pir-aoai", id: "gw_account:b" },
+      { provider: "AZURE_OPENAI", status: "DEACTIVATED", label: "space-old-aoai" }
+    ], at, null, credits);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ providerId: "azure_openai", pooledAccounts: [
+      { label: "space-oll4-aoai", status: "PAUSED", credit: credit(2763.96, "2026-12-17T02:14:58+00:00") },
+      { label: "space-pir-aoai", status: "CONNECTED", credit: credit(5000, "2026-12-16T03:33:01Z") }
+    ] });
+    // The headline counts only accounts that serve: the paused one's credit stays on its own line.
+    expect(rows[0]).toMatchObject({ balance: "$5,000.00", limit: "$5,000.00", remainingPercent: 100 });
     expect(gatewayPoolProviderAccounts([{ provider: "AZURE_OPENAI", status: "ACTIVE", label: "space-oll4-aoai" }], at)[0]?.pooledAccounts).toEqual([{ label: "space-oll4-aoai", status: "CONNECTED" }]);
+  });
+
+  it("re-reads Space Gateway right after an account is paused or resumed, without waiting for the minute cache (operator 17/12)", async () => {
+    let status: "ACTIVE" | "PAUSED" = "ACTIVE";
+    const list = createApiProviderAccountProvider({ now: () => new Date("2026-12-17T08:00:00.000Z"), gatewayAccounts: async () => [{ provider: "AMD_TOKEN_LAB", status }] });
+    const pools = async () => (await list()).data.filter((row) => row.id.startsWith("gateway-")).map((row) => row.label);
+    expect(await pools()).toEqual(["AMD Token Lab"]);
+    status = "PAUSED";
+    expect(await pools()).toEqual(["AMD Token Lab"]);
+    list.invalidate();
+    expect(await pools()).toEqual([]);
+  });
+
+  it("sums the credit of every active Azure account into the card's balance (operator 17/12)", () => {
+    const credit = (left: number, scope: string): GatewaySharedCredit => ({ left, granted: 5000, currency: "USD", readAt: "2026-12-17T02:14:58Z",
+      source: "Azure Billing balance summary", scope, stale: false });
+    const accounts = [
+      { provider: "AZURE_OPENAI" as const, status: "ACTIVE" as const, label: "space-oll4-aoai", id: "gw_account:a" },
+      { provider: "AZURE_OPENAI" as const, status: "RATE_LIMITED" as const, label: "space-pir-aoai", id: "gw_account:b" }
+    ];
+    const [row] = gatewayPoolProviderAccounts(accounts, "2026-12-17T06:00:00.000Z", null, new Map([["gw_account:a", credit(2763.96, "INTRATRADE")], ["gw_account:b", credit(5000, "EXAMPLECO")]]));
+    expect(row).toMatchObject({ balance: "$7,763.96", limit: "$10,000.00", usage: "$2,236.04", remainingPercent: 77.6 });
+    // Two resources on one billing scope spend one grant: it counts once.
+    const [shared] = gatewayPoolProviderAccounts(accounts, "2026-12-17T06:00:00.000Z", null, new Map([["gw_account:a", credit(2763.96, "INTRATRADE")], ["gw_account:b", credit(2763.96, "INTRATRADE")]]));
+    expect(shared).toMatchObject({ balance: "$2,763.96", limit: "$5,000.00" });
   });
 
   it("lists the OpenAI key as out of credit while none of Space Gateway's OpenAI accounts serves (nous_msg:71a41c2e)", () => {

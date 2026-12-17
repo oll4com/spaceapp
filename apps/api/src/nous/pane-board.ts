@@ -369,8 +369,11 @@ export function createPaneBoard(deps: PaneBoardDeps) {
         miss(owner);
         const message = error instanceof Error ? error.message : String(error);
         // 15/12 stable: 33 of 41 failed runs in 24 h were Space Gateway's pace hold (429), retried every 5 min; it holds like a quota refusal.
-        if (NOUS_QUOTA_EXHAUSTED.test(message) || NOUS_GATEWAY_PACE_HOLD.test(message)) quotaUntil.set(owner, now() + PANE_BOARD_QUOTA_HOLD_MS);
-        deps.log?.warn({ owner, traceId, panes: batch.length, err: message }, "Pane board summary run failed; Space's own lines stand in.");
+        // 17/12 stable: an exhausted account refused every 35-min probe for 22 h (39 warns); a hold warns once, until a run answers again.
+        const held = quotaUntil.has(owner);
+        const refused = NOUS_QUOTA_EXHAUSTED.test(message) || NOUS_GATEWAY_PACE_HOLD.test(message);
+        if (refused) quotaUntil.set(owner, now() + PANE_BOARD_QUOTA_HOLD_MS);
+        if (!(held && refused)) deps.log?.warn({ owner, traceId, panes: batch.length, err: message }, "Pane board summary run failed; Space's own lines stand in.");
         await storeFallbacks(owner, batch, lastAny);
         return { called: true, summarized: 0, paused: "UNAVAILABLE", error: message };
       } finally {

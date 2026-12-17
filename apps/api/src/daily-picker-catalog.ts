@@ -1,10 +1,12 @@
 import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { cliToggleRuntimeIdSchema, gatewayModelDisabled, SPACE_INSTALL_ROOT, type GatewayPaneAvailability, type AgentRuntimeRegistry, type PaneCliModelSettings, type PaneCliSession } from '@space/contracts';
 import type { SpaceStore } from '@space/runtime';
 import { findCliRuntimeDescriptor } from './cli-runtime-descriptors.js';
 import { createNativeCliModelCatalog } from './cli-native-model-picker.js';
-import { readManagedCatalog, type ManagedCatalog } from './gateway/managed-codex-catalog.js';
+import { readManagedCatalog } from './gateway/managed-codex-catalog.js';
 import type { GatewayAdminService } from './gateway/gateway-service.js';
+import { createManagedPickerSnapshot } from './managed-picker-snapshot.js';
 import { createPickerCatalogCache } from './picker-catalog-cache.js';
 
 /** The installed ranking job is the clock. Readers never start a provider sweep. */
@@ -20,27 +22,26 @@ export function createDailyPickerCatalog(input: {
   native?: ReturnType<typeof createNativeCliModelCatalog>;
   rankingPath?: string;
   scheduled?: boolean;
+  now?: () => number;
 }) {
   const cache = createPickerCatalogCache({ keptPath:input.keptPath, freshMs: input.scheduled === false ? 86_400_000 : Infinity });
   const native = input.native ?? createNativeCliModelCatalog({ cache, scheduled:input.scheduled !== false });
   let disabled: string[] = [], inactive = new Set<string>();
   let inactiveProviders = new Set<string>();
-  let policyReady = false, legacy = false;
+  const snapshot = createManagedPickerSnapshot({
+    path: input.keptPath && join(dirname(input.keptPath), 'managed.json'),
+    previousModels: cache.peek('managed'),
+    read: input.managed ?? readManagedCatalog,
+    now: input.now
+  });
+  let policyReady = false;
   let pending: Promise<Summary> | undefined;
   type Summary = { refreshed: number; deferred: number; providers: number; managed: string };
   const visible = (id: string) => !gatewayModelDisabled(id, disabled) && !inactive.has(id) && !inactiveProviders.has(id.split("/", 1)[0]!);
   const filtered = (models: PaneCliModelSettings['models']) => models.filter(row => visible(row.id));
-  function managed(): ManagedCatalog {
-    const models = cache.peek('managed');
-    if (!policyReady) return {status:'unavailable',models:[]};
-    if (legacy) return {status:'legacy',models:[]};
-    return models ? {status:'managed',models:filtered(models)} : {status:'unavailable',models:[]};
-  }
-  async function refreshManaged() {
-    const result = await (input.managed ?? readManagedCatalog)();
-    if (result.status === 'unavailable') throw new Error('Managed catalog unavailable.');
-    legacy = result.status === 'legacy';
-    if (!legacy) await cache.load('managed', async () => result.models, 'daily');
+  function managed() {
+    const kept = snapshot.peek();
+    return policyReady ? {...kept, models:filtered(kept.models)} : {...kept, status:'unavailable' as const, models:[]};
   }
   async function policy() {
     disabled = (await input.gateway().getSettings()).disabledModels;
@@ -59,7 +60,9 @@ export function createDailyPickerCatalog(input: {
       try { await read(); result.refreshed++; } catch { result.deferred++; }
     };
     await attempt(policy);
-    await Promise.all([attempt(refreshManaged), attempt(async () => {
+    await Promise.all([snapshot.refresh().then(changed => {
+      if (changed) result.refreshed++;
+    }, () => { result.deferred++; }), attempt(async () => {
       const pools = await input.gateway().poolModels(true, true);
       result.providers = pools.data.filter(row => row.models !== null && !row.error).length;
     })]);
@@ -103,9 +106,10 @@ export function createDailyPickerCatalog(input: {
     update(ids: string[]) { disabled = ids; },
     async bootstrap() {
       await policy();
-      if (input.scheduled === false || !cache.peek('managed')) await refreshManaged();
+      if (input.scheduled === false || snapshot.peek().status === 'unavailable' || !snapshot.peek().models.length) await snapshot.refresh();
     },
-    refresh() { return pending ??= run().finally(() => { pending = undefined; }); }
+    refresh() { return pending ??= run().finally(() => { pending = undefined; }); },
+    refreshManaged: () => snapshot.refreshNow()
   };
 }
 export type DailyPickerCatalog = ReturnType<typeof createDailyPickerCatalog>;

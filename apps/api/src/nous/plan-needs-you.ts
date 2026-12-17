@@ -308,7 +308,7 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
         await notifications.raise({
           ownerUserId: owner, roomId, paneId: null, source: "NOUS", kind: "NEEDS_HANDS", severity: first!.severity === "INFO" ? "ATTENTION" : first!.severity,
           // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): titled by what it is about; its copied brief names the pane that asked (origin, "Asked by").
-          title: cutAtBoundary(needsYouBrief(first!).subject || first!.title, NEEDS_YOU_TITLE_MAX), body: body.length > 2000 ? `${body.slice(0, 1999)}…` : body, link: roomId ? { roomId } : {}, dedupeKey, telegram: null,
+          title: cutAtBoundary(needsYouBrief(first!).subject || first!.title, NEEDS_YOU_TITLE_MAX), body: body.length > 2000 ? `${body.slice(0, 1999)}…` : body, link: roomId ? { roomId, ...(first!.link.target ? { target: first!.link.target } : {}) } : {}, dedupeKey, telegram: null,
           // Carried, never `derived`: it stays until the plan closes or it is answered, whatever the plan's waitsOn says.
           payload: { ...first!.payload, ...(plan ? { planId: plan.id } : {}), ...(staleGoNow ? { recommendedDefault: true } : {}), derived: false,
             carried: [first!, ...more].map((card) => ({ paneId, dedupeKey: card.dedupeKey, id: card.id })),

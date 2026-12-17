@@ -162,6 +162,10 @@ describe("pane reports", () => {
     // Operator 7/12: hands work on a site goes with its page (filled), never a bare "go verify" card.
     await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Two identity checks (KYC)", needs: "Stripe: Setup guide > Verify your account; Apify: Payouts > Verify identity", checked: ["Stripe: sandbox"] }))
       .rejects.toThrow(/goes with its page/);
+    // Operator 17/12 (Dana's Instant Gaming card): a browser stopped at a sign-in, said only in --why and asked as a Greek question, goes with its page too.
+    await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Προμήθειες Instant Gaming", needs: "Μπορείς να μου δείξεις τις αγορές της καρτέλας Partnership;",
+      why: "Ο διαχειριζόμενος browser σταμάτησε στην επαλήθευση ανθρώπου πριν από τη φόρμα εισόδου.", checked: ["Vault: no login"] })).rejects.toThrow(/goes with its page/);
+    await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Partner report", needs: "Can you sign in?", checked: ["Vault: no login"] })).rejects.toThrow(/goes with its page/);
     await reports.report(bruno, andy, { status: "needs-you", summary: "Call the bank", needs: "Ask them to lift the card block" });
     expect(raise.mock.calls.at(-1)![0]).toMatchObject({ payload: { ask: { question: "Ask them to lift the card block", options: [NEEDS_YOU_GO_NOW, "Failed", "Need links/steps"] } } });
     // Going is the operator's own: "Always answer like this" never stores a Go now.

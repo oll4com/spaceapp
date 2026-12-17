@@ -17028,7 +17028,8 @@ export class PostgresSpaceStore implements SpaceStore {
         input.mode,
         input.providerId ?? null,
         input.modelId ?? null,
-        input.terminalRuntimeId ?? null,
+        // A TERMINAL pane without a runtime launches Codex (cli-terminal.ts); stored, so quota resume and every quotaPool() reader see it (Alex/Hugo 16/12).
+        input.terminalRuntimeId ?? (input.mode === "TERMINAL" ? "cli:codex" : null),
         input.cwd ?? null,
         order,
         JSON.stringify(split),

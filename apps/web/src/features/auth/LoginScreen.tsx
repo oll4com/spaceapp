@@ -311,6 +311,7 @@ export function LoginScreen({
             onChange={(event) => setEmail(event.target.value)}
             type="email"
             autoComplete="username"
+            required
           />
         </label>
         <label htmlFor="operator-password">
@@ -322,6 +323,7 @@ export function LoginScreen({
             onChange={(event) => setPassword(event.target.value)}
             type="password"
             autoComplete="current-password"
+            required
           />
         </label>
         {error ? <p className="form-error">{error}</p> : null}
@@ -350,8 +352,9 @@ export function LoginScreen({
             padding: "0.75rem 0.85rem",
             fontSize: "0.75rem",
             lineHeight: 1.45,
-            color: "var(--room-muted, #a7a59e)",
-            border: "1px solid var(--room-border, rgba(255, 255, 255, 0.1))",
+            // The modern light page is white: its own muted text and border, else the dark fallbacks fade out (rc3 Windows 17/12).
+            color: "var(--modern-muted, var(--room-muted, #a7a59e))",
+            border: "1px solid var(--modern-border, var(--room-border, rgba(255, 255, 255, 0.1)))",
             borderRadius: "6px",
             background: "rgba(255, 255, 255, 0.02)",
             textAlign: "left"
@@ -367,7 +370,7 @@ export function LoginScreen({
                 display: "block",
                 marginTop: "0.25rem",
                 padding: "0.25rem 0.4rem",
-                background: "rgba(0, 0, 0, 0.35)",
+                background: "#101112",
                 borderRadius: "4px",
                 fontFamily: "monospace",
                 fontSize: "0.72rem",
@@ -386,7 +389,7 @@ export function LoginScreen({
                 display: "block",
                 marginTop: "0.25rem",
                 padding: "0.25rem 0.4rem",
-                background: "rgba(0, 0, 0, 0.35)",
+                background: "#101112",
                 borderRadius: "4px",
                 fontFamily: "monospace",
                 fontSize: "0.72rem",

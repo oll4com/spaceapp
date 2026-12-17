@@ -679,6 +679,34 @@ describe("Nous's gates", () => {
     expect(ask).toHaveBeenCalledTimes(4);
   });
 
+  it("holds the operator's no to a subject over another action, «replaces» and the hour; only their own turn asks again (operator 17/12, Temu/Will Zhu)", async () => {
+    // ea84ca32 (a Mail review approve) answered «μην κανεις τιποτα και μην μου ξναβγαλεις αυτην την εκκρεμοτητα!!» 06:06Z; 66e06f02 asked it again 06:39Z as a MAIL_SEND.
+    const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new", status: "OPEN", title: input.title }));
+    const hours = (count: number) => new Date(Date.now() - count * 3_600_000).toISOString();
+    const review = { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:ce0KerYWNOWI", paneId: null, decision: "approve" };
+    const decided = (id: string, title: string, status: string, answer: string | null, at: string) => ({ id, ownerUserId: "user:operator", category: "EXTERNAL", title,
+      body: "", options: [], recommendation: null, refs: {}, action: review, status, answer, outcome: null, createdAt: at, answeredAt: at });
+    const forbid = decided("nous_decision:ea84ca32", "Temu: να απαντήσουμε στον Will Zhu για να συντονιστούμε στο WhatsApp για τον κωδικό SMS;", "ANSWERED",
+      "μην κανεις τιποτα και μην μου ξναβγαλεις αυτην την εκκρεμοτητα!!", hours(30 * 24));
+    const declined = decided("nous_decision:decl0002", "Restart the Plesk box tonight", "DECLINED", null, hours(12));
+    const tools = createNousTools({ ask, decisions: async () => [forbid, declined] } as unknown as NousToolDeps);
+    const send = { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Re: Seller account", text: "Dear Will," } };
+    const question = (title: string, extra: Record<string, unknown> = {}, turn?: unknown) => tools.execute("space_ask_operator", { category: "EXTERNAL", title, body: "The reply.",
+      recommendation: "Send. Πρόβλεψη: ναι (85%)", refs: {}, checked: ["The thread: read"], ...extra },
+    { owner: "user:operator", turnId: "nous_turn:temu", callId: "toolu_temu", traceId: "trace:temu", ...(turn ? { turn } : {}) });
+    expect(await question("Temu/Will Zhu: αποστολή απάντησης για WhatsApp συντονισμό", { action: send })).toMatchObject({ ok: false, refused: true,
+      display: "nous_decision:ea84ca32 was answered", result: expect.stringContaining("That is their no to this subject") });
+    expect(await question("Temu/Will Zhu: απάντηση για WhatsApp συντονισμό", { replaces: "nous_decision:ea84ca32" })).toMatchObject({ ok: false, display: "nous_decision:ea84ca32 was answered" });
+    // A bare Decline holds its subject a day, whatever the action.
+    expect(await question("Restart the Plesk box tonight at 23:00", { action: send })).toMatchObject({ ok: false, display: "nous_decision:decl0002 was answered" });
+    expect(ask).not.toHaveBeenCalled();
+    // The operator raising it in their own turn asks; another subject asks.
+    expect((await question("Temu/Will Zhu: αποστολή απάντησης για WhatsApp συντονισμό", { action: send },
+      { reason: "OPERATOR", operatorMessage: { id: "nous_msg:temu0001", content: "στείλε τελικά στον Will", person: true } })).ok).toBe(true);
+    expect((await question("Pick the Upwork niche")).ok).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
   it("holds a prediction against the operator's latest written answer on the subject, past the hour (Daily Nous errors 14/11, 787e0034)", async () => {
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new", status: "OPEN", title: input.title }));
     const at = new Date(Date.now() - 4 * 3_600_000).toISOString();

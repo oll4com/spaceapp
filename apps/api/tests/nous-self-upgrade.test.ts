@@ -1769,8 +1769,44 @@ describe("U4: the top tool failures of 19/10", () => {
     const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Continue.", when: "now" }, ctx);
     expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001", "pane:bob00001"], text: "Continue.", when: "after_turn" }, expect.anything());
     expect(sent).toMatchObject({ ok: true, result: expect.stringContaining("Andy was busy: the text goes after the current turn") });
-    expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Next step.", when: "now" }, ctx))
+    expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "New task: draft the Q4 newsletter.", when: "now" }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Busy-pane guard: not sent to Andy (its turn is running)") });
+  });
+
+  // Operator 17/12: a text queued behind a busy pane already waits there; "open a new pane for it instead" made the same work run twice (02:52Z Iris, then Kate).
+  describe("a text queued behind a busy pane never advises a second pane (operator 17/12)", () => {
+    const hint = /open a new pane|never wait for a busy agent|3 minutes/i;
+    it.each([
+      ["a follow-up on its own work", "Answer to your question: keep option A."],
+      ["an operator's rule change for its work", "Αλλαγή κανόνα από τον χειριστή (nous_msg:71b409654ab64d368d319483) για τη δουλειά που έχεις: πρώτα needs-decision."],
+      ["a bare continue", "continue"],
+    ])("%s: queued after the turn, no new-pane advice, no pane opened", async (_name, text) => {
+      const f = tools({}, { "pane:andy0001": "RUNNING" });
+      const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text, when: "now" }, ctx);
+      expect(sent).toMatchObject({ ok: true, result: expect.stringContaining("Andy was busy: the text goes after the current turn") });
+      expect(sent.result).not.toMatch(hint);
+      expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"], when: "after_turn" }), expect.anything());
+      expect(f.roomTool).not.toHaveBeenCalledWith("open_panes", expect.anything(), expect.anything());
+    });
+    it("one busy and one idle target: the idle one gets it now, the busy one after its turn, no advice", async () => {
+      const f = tools({}, { "pane:andy0001": "RUNNING", "pane:bob00001": "IDLE" });
+      const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Continue.", when: "now" }, ctx);
+      expect(sent.ok).toBe(true);
+      expect(sent.result).toContain("Andy was busy");
+      expect(sent.result).not.toMatch(hint);
+    });
+    it("a send Space Control answers PENDING carries no advice either", async () => {
+      const f = tools({ roomTool: vi.fn(async () => ({ ok: true, display: "Sent", result: JSON.stringify({ status: "RUNNING", results: [{ paneId: "pane:bob00001", status: "PENDING", detail: "queued" }] }) })) }, { "pane:bob00001": "IDLE" });
+      const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Bob"], text: "Continue.", when: "now" }, ctx);
+      expect(sent.ok).toBe(true);
+      expect(sent.result).not.toMatch(hint);
+    });
+    it("an idle pane gets the text now, with no busy note", async () => {
+      const f = tools({}, { "pane:bob00001": "IDLE" });
+      const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Bob"], text: "New task: draft the Q4 newsletter.", when: "now" }, ctx);
+      expect(sent.ok).toBe(true);
+      expect(sent.result).not.toMatch(/was busy|open a new pane/);
+    });
   });
 
   it("names the path and what the nearest action shape expects, never a bare \"Invalid input\" (R17-4)", async () => {
@@ -2495,7 +2531,7 @@ describe("Daily review 2026-10-21: errors that say the next step", () => {
       notifications: [], plans: [], trains: "", decisions: [], notes: [], now: "2026-10-21T09:00:00.000Z",
       tasks: [task("task:closed01", "pane:fg0i0001"), task("task:open0001", "pane:andy0001"), task("task:gone0001", "pane:gone0001"),
         task("task:gonemanl", "pane:gone0001", { source: "MANUAL" }), task("task:noroom01", "pane:fg0i0001", { roomId: "room:arch0001" })] as never });
-    const line = (id: string) => world.split("\n").find((entry) => entry.includes(`[${id}]`)) ?? "";
+    const line = (id: string) => world.split("\n").find((entry) => entry.startsWith(`- [${id}]`)) ?? "";
     expect(line("task:closed01")).toContain("pane closed: Space reopens it when the task runs (no rebind needed)");
     expect(world).not.toContain("never runs there");
     expect(line("task:open0001")).not.toMatch(/closed|gone|rebind/i);

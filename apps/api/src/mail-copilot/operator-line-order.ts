@@ -30,3 +30,10 @@ export const grantsPaneMail = (line: string): boolean => {
   const said = line.toLowerCase();
   return MAIL_WORD.test(said) && APPROVE_WORD.test(said) && !STOP_WORD.test(said);
 };
+
+/**
+ * Operator 17/12 («δεν θελω εγκρισεις στα εμαιλ, μονο αν εχω ζητησει για κατι συγκεκριμενο και αυτο προσωρινα»): a mail a CLI pane hands over
+ * goes out at once unless one of the operator's fresh lines in that pane (same OPERATOR_ORDER_MS window) stops sending or asks to see it first.
+ */
+const HOLD_WORD = /πριν (?:το |τα )?(?:στειλ|στε[ιί]λ|φυγ)|να (?:το |τα )?δω|δε[ιί]ξ[εέ]? μου|θελω να (?:το |τα )?εγκρ[ιί]ν|θ[εέ]λω να (?:το |τα )?[εέ]γγρ[ιί]ν|before (?:you )?send|let me (?:see|review|approve)|review (?:it )?first|show me first/u;
+export const holdsPaneMail = (lines: string[]): boolean => lines.some((line) => STOP_WORD.test(line.toLowerCase()) || HOLD_WORD.test(line.toLowerCase()));

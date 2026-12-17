@@ -16,7 +16,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyNousOutgoing, classifyNousPrompt } from "../src/nous/guardrails.js";
-import { renderNousWorld } from "../src/nous/digest.js";
+import { renderNousWorld, WHO_DOES_WHAT } from "../src/nous/digest.js";
 import { inNeedsYouClaim, waitsOnOperatorClaim } from "../src/nous/pane-watch.js";
 import { boxAnswer, boxDialogue, createNousService, NOUS_CLOUD_DIALOGUE_CHARS, nousHistory, NOUS_OVERVIEW_REUSE_MS, NOUS_PERSONA, NousUnavailableError, cardPromiseClaim, unprovenClaim, claimTopicWords, mailSentClaim, operatorMessagesToAnswer, paneToldClaim, operatorRefusal, riskLineSentence, heldStepSentence, knownFaultSentence, spaceRefusalSentence, fileContentClaim, noNewWorkSentence, downClaim, serverBlockedClaim, fixedClaim, closedPanesSentence, closesCover, reissueClaim, reportPromiseSentence, workClaimSentence, paneModelClaim, listingSpecClaim, deviceReadyClaim, renderDone, renderOperatorMessages, toolSubjects, withoutEchoes, type NousRunner, type NousServiceDeps } from "../src/nous/service.js";
 import { itemActed, NOUS_ITEM_HOLDS, type NousTurnAct, type NousTurnItem } from "../src/nous/turn-items.js";
@@ -350,7 +350,7 @@ describe("Nous's world", () => {
     f.deps.paneLastReport = async () => ({ status: "NEEDS_YOU", source: "AGENT", at: new Date().toISOString(), summary: "Sign in to LinkedIn", body: null });
     f.deps.paneWatch = { checked: vi.fn(async () => ({ ok: true, display: "", result: "" })) } as never;
     const tools = createNousTools(f.deps);
-    const send = () => tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Apply to the saved jobs" }, ctx);
+    const send = () => tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "New task: apply to the saved jobs" }, ctx);
     // The fixture's CLI waits at "Continue? (y/n)": the question is still on screen.
     expect(await send()).toMatchObject({ ok: false, display: "Not sent: its question is open" });
     f.deps.inspectPane = async () => ({ text: "────\n❯ \n────", state: "IDLE", sessionId: "session:1", tasks: [] } as never);
@@ -370,16 +370,16 @@ describe("Nous's world", () => {
     f.deps.queuedPrompts = async () => queued;
     const tools = createNousTools(f.deps);
     const send = (text: string, extra = {}) => tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, { ...ctx, ...extra });
-    expect(await send("Draft the Q4 newsletter.")).toMatchObject({ ok: false, refused: true, display: "Not sent: busy pane",
+    expect(await send("New task: draft the Q4 newsletter.")).toMatchObject({ ok: false, refused: true, display: "Not sent: busy pane",
       result: expect.stringMatching(/Busy-pane guard: not sent to Andy \(its turn is running; its last report is progress .*space_open_panes.*space_nous_followup/) });
     // Daily Nous errors 30/11: the same busy pane was resent 2-5 times in one turn; the second refusal says so, a new turn starts clean.
-    expect((await send("Draft the Q4 newsletter, short.")).result).toContain("Busy-pane guard: refused again this turn for Andy: it stays busy");
-    expect((await send("Draft the Q4 newsletter.", { turnId: "nous_turn:next0001" })).result).toContain("Busy-pane guard: not sent to Andy (");
-    expect(await tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:andy0001"] }, text: "Draft the Q4 newsletter.", when: "AFTER_TURN" }] }, ctx))
+    expect((await send("New task: draft the Q4 newsletter, short.")).result).toContain("Busy-pane guard: refused again this turn for Andy: it stays busy");
+    expect((await send("New task: draft the Q4 newsletter.", { turnId: "nous_turn:next0001" })).result).toContain("Busy-pane guard: not sent to Andy (");
+    expect(await tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:andy0001"] }, text: "New task: draft the Q4 newsletter.", when: "AFTER_TURN" }] }, ctx))
       .toMatchObject({ ok: false, display: "Not sent: busy pane" });
     // REV1128-019: a prompt aimed by runtime or by name reaches the same panes, so it is held too.
     for (const target of [{ runtimeId: "cli:claude" }, { paneNames: ["Andy"] }]) {
-      expect(await tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target, text: "Draft the Q4 newsletter.", when: "AFTER_TURN" }] }, ctx))
+      expect(await tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target, text: "New task: draft the Q4 newsletter.", when: "AFTER_TURN" }] }, ctx))
         .toMatchObject({ ok: false, display: "Not sent: busy pane" });
     }
     // Operator 5/12: other work opens a new pane in the room (here none shows up, so it stays held); nothing reaches the busy pane.
@@ -393,7 +393,7 @@ describe("Nous's world", () => {
     expect((await send("Plan clipboard:senPLAN00001: and the payout ratio.")).ok).toBe(true);
     expect(f.roomTool).toHaveBeenLastCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
     f.roomTool.mockClear();
-    expect(await send("Draft the Q1 newsletter.", { turnId: "nous_turn:third001" })).toMatchObject({ ok: false, result: expect.stringContaining("1 prompt already queued for after its turn") });
+    expect(await send("New task: draft the Q1 newsletter.", { turnId: "nous_turn:third001" })).toMatchObject({ ok: false, result: expect.stringContaining("1 prompt already queued for after its turn") });
     expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
     expect((await send("Yes, go ahead.", { answering: true })).ok).toBe(true);
   });
@@ -433,7 +433,7 @@ describe("Nous's world", () => {
     expect(f.roomTool).not.toHaveBeenCalledWith("open_panes", expect.anything(), expect.anything());
   });
 
-  it("holds a coordination, addition or continue for a busy pane instead of opening a new pane for it (6/12: Cleo got Bob, Dana, Hugo, Iris)", async () => {
+  it("queues a coordination, addition or continue behind a busy pane, never opening a new pane for it (6/12 Cleo; operator 17/12)", async () => {
     const f = toolFixture();
     f.deps.listPanes = async (roomId) => roomId !== "room:main0001" ? [] : [pane("pane:andy0001", roomId, "Andy")];
     f.deps.inspectPane = async () => ({ text: "Working…", state: "RUNNING", sessionId: "session:1", tasks: [] } as never);
@@ -442,9 +442,10 @@ describe("Nous's world", () => {
       "continue: poll the hz build lock until the release build finishes.", "Συντονισμός: το άλλο τρένο υποβάλλει πρώτο.",
       "Answer to your needs-decision (report 74878): yes, ship candidate (1) on dev."]) {
       f.roomTool.mockClear();
-      expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).toMatchObject({ ok: false, result: expect.stringContaining("no new pane opens for it") });
+      // Operator 17/12: a note on the pane's own work queues behind its turn.
+      expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).toMatchObject({ ok: true });
+      expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
       expect(f.roomTool).not.toHaveBeenCalledWith("open_panes", expect.anything(), expect.anything());
-      expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
     }
   });
 
@@ -478,7 +479,7 @@ describe("Nous's world", () => {
     f.deps.paneWatch = { checked: vi.fn(async () => ({ ok: true, display: "", result: "" })) } as never;
     f.deps.listConversation = async () => [{ id: "nous_msg:remark01", ownerUserId: "user:operator", turnId: null, kind: "OPERATOR", status: "DONE",
       content: "[Main · Andy] looks good so far", meta: { person: true, refs: { paneId: "pane:andy0001" } }, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }] as never;
-    const send = () => createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Draft the Q4 newsletter." }, ctx);
+    const send = () => createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "New task: draft the Q4 newsletter." }, ctx);
     expect(await send()).toMatchObject({ ok: false, display: "Not sent: busy pane" });
     f.deps.paneNeeds = async () => [{ paneId: "pane:andy0001", id: "notification:4dc6", title: "Andy needs you", source: "AGENT", kind: "NEEDS_YOU", createdAt: before }] as never;
     expect(await send()).toMatchObject({ ok: false, result: expect.stringContaining("its turn is running") });
@@ -1069,7 +1070,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
     return { app, store, room, andy, bob, execute, raise, resolve, memories, wiring, run, requests };
   }
 
-  it("R20-tok-4: a goal turn's prompt carries its goal, the rules and the plan map, not the rooms and panes; an operator turn keeps the whole world", async () => {
+  it("R20-tok-4: a goal turn's prompt carries its goal, the rules, the rooms and panes (operator 17/12) and the plan map, not the rest; an operator turn keeps the whole world", async () => {
     const f = await wired({ settings: { enabled: true } });
     try {
       // Parked plans: a goal turn keeps those about its goal and names the rest (token audit 30/11).
@@ -1086,7 +1087,9 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       expect(goal.prompt).toContain(NOUS_GOAL_WORLD_NOTE);
       expect(goal.prompt).toContain("## Plan map");
       expect(goal.prompt).toContain("Sell 100 SpaceApp licences");
-      expect(goal.prompt).not.toContain("## Rooms and panes");
+      // Operator 17/12: who does what reaches the goal turn before it sends or opens a pane; the other world sections stay out.
+      expect(goal.prompt).toContain(`## Rooms and panes\n${WHO_DOES_WHAT}`);
+      for (const heading of ["## Waiting for the operator now", "## Open tasks", "## Release trains", "## Open plans"]) expect(goal.prompt).not.toContain(heading);
       const parked = goal.prompt.slice(goal.prompt.indexOf("## Parked plans"), goal.prompt.indexOf(NOUS_GOAL_WORLD_NOTE));
       expect(parked).toContain("SpaceApp licences reseller deal");
       expect(parked).not.toContain("Hetzner backup");
@@ -2820,10 +2823,12 @@ describe("Nous's turns", () => {
         await vi.advanceTimersByTimeAsync(30_000);
         expect(f.requests).toHaveLength(2);
         expect(f.requests[1]!.prompt).toContain("Held: your INBOX turn answered NOTHING_NEW while an item below had no act");
-        // Held again; an urgent line (soonMs) does not wait for the window and carries the held line with it.
+        // Held again; an urgent line (soonMs) does not wait for the window and carries the held line with it, a minute after the last turn's end (step 3).
         await vi.advanceTimersByTimeAsync(1_000);
         await f.service.notice(owner, "decision-failed:x", "Approved decision x FAILED", undefined, { soonMs: 5_000 });
         await vi.advanceTimersByTimeAsync(5_000);
+        expect(f.requests).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(54_000);
         expect(f.requests).toHaveLength(3);
         expect(f.requests[2]!.prompt).toContain("looks finished: plan clipboard:VWt5sAXmYwgI is 100%");
       } finally { vi.useRealTimers(); }
@@ -3086,6 +3091,31 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
   });
 
+  it("plan TSRt6U3FDZof step 3: urgent lines after a turn wait a minute from its end and fold into one turn; an asap line (an expiring wait) does not", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = serviceFixture([], { limits: { inboxDebounceMs: 10 * 60_000 } });
+      await f.service.notice(owner, "decision-failed:a", "Approved decision a FAILED", undefined, { soonMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(f.requests).toHaveLength(1);
+      // Two urgent lines 10 s and 30 s after that turn's end: one turn, a minute after the end.
+      await vi.advanceTimersByTimeAsync(10_000);
+      await f.service.notice(owner, "decision-failed:b", "Approved decision b FAILED", undefined, { soonMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await f.service.notice(owner, "decision-failed:c", "Approved decision c FAILED", undefined, { soonMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(f.requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(f.requests).toHaveLength(2);
+      expect(f.requests[1]!.prompt).toContain("Approved decision b FAILED");
+      expect(f.requests[1]!.prompt).toContain("Approved decision c FAILED");
+      // A Claude permission prompt Claude Code denies in 2 minutes runs within seconds, right after a turn too.
+      await f.service.notice(owner, "monitor:pane:a:WAITING", "Room Main pane Andy: WAITING — Permission prompt", undefined, { soonMs: 5_000, asap: true });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(f.requests).toHaveLength(3);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("token audit 26/11: a Gemini route's turn is told to batch independent tool calls; Claude's system prompt is unchanged", async () => {
     const run = vi.fn(async () => ({ text: "ok", isError: false, costUsd: null, tokens: null }));
     const backend = { run, unavailable: async () => null } as never;
@@ -3210,7 +3240,10 @@ describe("Nous's turns", () => {
       await f.service.notice(owner, "pane-report:p1", "Pane Alex/Bob reported done.");
       await vi.advanceTimersByTimeAsync(60_000);
       expect(f.requests).toHaveLength(1);
+      // The first check is urgent: it runs a minute after the turn's end (plan clipboard:TSRt6U3FDZof step 3), not after the 60 s window from its own line.
       await vi.advanceTimersByTimeAsync(6_000);
+      expect(f.requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(54_000);
       expect(f.requests).toHaveLength(2);
       expect(f.requests[1]!.prompt).toContain("Your answer told the operator a mail went out");
       // The check-handling turn's own claim: its check waits for the window (it ran 5 s on and chained).

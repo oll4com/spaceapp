@@ -54,10 +54,9 @@ function parseBlock(block: string): ParsedBlock {
 }
 
 /** R11-2 (6): the operator-rule entries (tag operator-rule), with their text, newest first. */
-export function operatorRules(text: string): Array<{ id: string; title: string; body: string }> {
+export function operatorRules(text: string): MemoryEntryLite[] {
   // An operator order (tag operator-order, e.g. 30/11 «move VMs to Civo») binds as a rule (Daily Nous errors 01/12, decision c596bec3).
-  return memoryEntries(text).filter((entry) => entry.tags.some((tag) => /^operator-(?:rules?|orders?)$/i.test(tag)))
-    .map((entry) => ({ id: entry.id, title: entry.title, body: entry.body }));
+  return memoryEntries(text).filter((entry) => entry.tags.some((tag) => /^operator-(?:rules?|orders?)$/i.test(tag)));
 }
 
 /** The pinned entries of canonical memory text, newest first. */

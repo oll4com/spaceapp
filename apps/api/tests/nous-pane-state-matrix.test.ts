@@ -22,7 +22,7 @@ const T = Date.now();
 /** `minutes` ago (ahead when negative). */
 const at = (minutes: number) => new Date(T - minutes * MIN).toISOString();
 const room = { id: "room:main0001", name: "Main", kind: "WORKSPACE", ownerUserId: owner, archivedAt: null, order: 1 } as unknown as Room;
-const WORK = "Run the unit tests of the login form and report the result.";
+const WORK = "New task: run the unit tests of the login form and report the result.";
 
 /** The five answers of the table, and space_answer_pane (the step some refusals name). */
 type Probe = "work" | "save" | "close" | "force" | "auto" | "answer";

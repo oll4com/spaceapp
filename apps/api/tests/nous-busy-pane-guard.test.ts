@@ -7,7 +7,7 @@ import { ADDRESSED_TO_PANE, busyPaneGuard, busyPaneReason, freshPanes, glmCodeGu
 
 // Operator 28/11 22:16 BKK (nous_msg:347b005c): Finn mid-way through a SEN analysis, Jack and Kate after a quota handover got unrelated briefs queued.
 const idle: BusyPaneFacts = { running: false, queued: 0, reports: [], plans: [], tasks: [] };
-const NEW = "Research the Q4 marketing budget and report.";
+const NEW = "New task: research the Q4 marketing budget and report.";
 
 describe("busy-pane guard", () => {
   // Goal 5acd171d: 36 hand-offs of 5-6/12 spoke to the busy pane's own work in the second person and opened new panes (73.7M tokens); their openings, cut after the match.
@@ -118,7 +118,7 @@ describe("busy-pane guard", () => {
   it("recognizes Alex/Cody's Greek same-task continuation only with its whole current identifier", () => {
     const taskKey = "native:cli:codex:default:01a2417b-4123-7d90-b8ce-9a47a59dfffe";
     const busy = { ...idle, running: true, taskKey };
-    expect(busyPaneReason(busy, "Συμπλήρωση του pending-request audit.")).toContain(taskKey);
+    expect(busyPaneReason(busy, "Νέα εργασία: συμπλήρωση του pending-request audit.")).toContain(taskKey);
     const text = `Συνέχεια ΜΟΝΟ του τρέχοντος task ${taskKey}: πρόσθεσε τα ευρήματα του ίδιου pending-request audit.`;
     expect(busyPaneReason(busy, text)).toBeNull();
     expect(busyPaneReason(busy, text.normalize("NFD"))).toBeNull();
@@ -126,7 +126,6 @@ describe("busy-pane guard", () => {
     for (const refused of [
       text.replace(taskKey, "native:cli:codex:default:another-task"),
       text.replace(taskKey, taskKey + "-other"),
-      text.replace(taskKey, ""),
       `Νέο άσχετο task: ${taskKey}. ${NEW}`,
       `Συνέχεια νέου task ${taskKey}: ${NEW}`,
       `Μην συνεχίσεις το τρέχον task ${taskKey}: ${NEW}`
@@ -179,8 +178,8 @@ describe("busy-pane guard", () => {
     try {
       await monitor.scanRoom("room:bruno");
       const busy: BusyPaneFacts = { ...idle, running: true, overlap: openOverlapNames("pane:oscar001") };
-      for (const text of ["New task: read /opt/spaceapp/docs/x.md and report.", "Open a workspace with space_open_panes.", "Use wt-max-2 for this: " + NEW,
-        "Edit apps/api/src/nous/tools.tsx instead.", "Check q-20261130-021528-ed88x."]) expect(busyPaneReason(busy, text)).toBe("its turn is running");
+      for (const text of ["New task: read /opt/spaceapp/docs/x.md and report.", "New task: open a workspace with space_open_panes.", "Use wt-max-2 for this: " + NEW,
+        "New task: edit apps/api/src/nous/tools.tsx instead.", "New task: check q-20261130-021528-ed88x."]) expect(busyPaneReason(busy, text)).toBe("its turn is running");
       expect(busyPaneReason(busy, "Overlap: you own /opt/spaceapp/apps/api/src/nous/tools.ts; Max yields.")).toBeNull();
       expect(busyPaneReason(busy, "Max's ticket (q-20261130-021528-ed88) merges first.")).toBeNull();
     } finally { monitor.stop(); }
@@ -216,9 +215,10 @@ describe("busy-pane guard: an idle pane's old work report", () => {
     expect(busyPaneReason(open, own)).toBeNull();
     expect(busyPaneReason(open, NEW)).toContain("its last report is needs-decision");
     expect(busyPaneReason(open, "Continue with a new task: research the Q4 marketing budget.")).toContain("its last report is needs-decision");
-    expect(busyPaneReason({ ...open, running: true }, own)).toContain("its turn is running");
-    expect(busyPaneReason({ ...open, queued: 1 }, own)).toContain("1 prompt already queued");
-    expect((await guard(decision, own, "RUNNING"))?.held).toEqual([emma]);
+    // Operator 17/12: its own work queues behind its turn or prompt; only other work is held.
+    expect(busyPaneReason({ ...open, running: true }, own)).toBeNull();
+    expect(busyPaneReason({ ...open, queued: 1 }, own)).toBeNull();
+    expect((await guard(decision, NEW, "RUNNING"))?.held).toEqual([emma]);
   });
 });
 
@@ -290,8 +290,8 @@ describe("busy-pane guard: a continuation naming the busy pane's topic (14/12 De
     expect(busyPaneReason(hugo, "Άδειασε μία θέση στο Felix. Άνοιξε τώρα τον browser και συνέχισε το DestockPlus όπως είχε οριστεί.")).toBeNull();
     expect(busyPaneReason(hugo, "Continue the destockplus sign-up and stop at the CAPTCHA.")).toBeNull();
   });
-  it("needs both the continuation and the name; new work on the same site is not its own", () => {
-    expect(busyPaneReason(hugo, "Ανέβασε 2 αγγελίες στο DestockPlus.")).toContain("its turn is running");
+  it("holds another project or declared new work; more work on its own site queues behind it (operator 17/12)", () => {
+    expect(busyPaneReason(hugo, "Ανέβασε 2 αγγελίες στο DestockPlus.")).toBeNull();
     expect(busyPaneReason(hugo, "Συνέχισε τον έλεγχο του aggelies247.")).toContain("its turn is running");
     expect(busyPaneReason(hugo, "Νέο task: συνέχισε το DestockPlus από την αρχή.")).toContain("its turn is running");
   });
@@ -312,4 +312,13 @@ it("14/12 07:13Z: the Engineer worker's own project id is its own work, not a ne
   const ctx = { owner: "user:o", turnId: "t" } as never;
   expect(await busyPaneGuard(deps, [andy], "Για το engproj:zkg550pR0x-r: το update έγινε· κλείσε το project ως ολοκληρωμένο.", ctx, "room:eng")).toBeNull();
   expect(await busyPaneGuard(deps, [andy], NEW, ctx, "room:eng")).not.toBeNull();
+});
+
+// Operator 17/12 («ο κανόνας της 05/12 αφορούσε μόνο άλλη δουλειά»): 02:51-02:52Z three notes on Kate's and Andy's own work opened Cody and Zoe beside them.
+it("queues an answer, rule change or follow-up on a busy pane's own project behind its turn, and holds other work (17/12 Kate, Cody, Zoe)", () => {
+  const kate = { ...idle, running: true, topic: "OVH EXAMPLECO: κάρτα ••5696 Pending confirmation. Ποιο LinkedIn URL δίνουμε για το Nous στον Guillermo Baeza; Draft έτοιμο" };
+  for (const text of ["Απάντηση στο ερώτημά σου για το LinkedIn URL: δεν δίνουμε προσωπικό LinkedIn.", "Απάντηση στο ερώτημα για το Defender: επιλογή Α, κράτα το ως έχει.",
+    "Αλλαγή κανόνα από τον χειριστή (nous_msg:71b409654ab64d368d319483), για τη δουλειά OVH που έχεις: πληρωμή μόνο μετά από needs-decision."]) expect(busyPaneReason(kate, text)).toBeNull();
+  for (const text of ["Implement the following plan. Plan ID: clipboard:7ZnOYezmkbMi.", "Νέα εργασία: έλεγξε το Honeycomb.", "Πλάνο clipboard:SzUQxpr8eu8z, Honeycomb Pro500: κάνε reset.",
+    "Συνέχισε τον έλεγχο του aggelies247.", "Διερεύνησε το εύρημα (task 3-xN0995qjcx).", "space-queue promote"]) expect(busyPaneReason(kate, text)).toContain("its turn is running");
 });

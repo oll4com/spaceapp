@@ -14,7 +14,7 @@ import { findRuntime, type createAgentRuntimeRegistryCache } from "./cli-runtime
 import { codexPrivateAppServerSocketPath, type CliTerminalManager, type CodexThreadFinder } from "./cli-terminal.js";
 import { cliModelReasoningEffortSchema, canonicalCodexAdvertisedModelId } from "./codex-model-settings.js";
 import { createCodexAzureCatalog } from "./codex-azure-catalog.js";
-import { codexAzureProfileId } from "./codex-azure-profile.js";
+import { isCodexAzureProfile } from "./codex-azure-profile.js";
 import { codexStaleTurnActivity } from "./codex-rollout-diagnostics.js";
 import type { createCodexThreadSettings } from "./codex-thread-settings.js";
 import { findCodexWriterThreads } from "./codex-thread-writer.js";
@@ -160,7 +160,7 @@ export function createPaneCliModel(options: {
         "Live Codex model control is unavailable; the current CLI session was left unchanged."
       );
     }
-    if (refreshedSession.accountProfileId === codexAzureProfileId && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
+    if (isCodexAzureProfile(refreshedSession.accountProfileId) && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
       models = await loadAzureCatalog(models);
     } else if (options.picker && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
       models = models.filter(model => options.picker!.visible(model.id));
