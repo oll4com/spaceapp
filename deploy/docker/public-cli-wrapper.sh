@@ -102,8 +102,25 @@ ensure_runtime_dirs() {
   # The image pins Gemini and run-spaceapp releases update it: its in-place self-update cannot succeed here and showed
   # "Automatic update failed" in the pane (1.2.7 macOS lab). Merge the setting; the user's other settings stay.
   if [ "$runtime_name" = gemini ]; then
-    node -e 'const fs=require("fs"),p=process.argv[1];let s={};try{s=JSON.parse(fs.readFileSync(p,"utf8"))}catch{}
-if(s.general?.enableAutoUpdate!==false){s.general={...s.general,enableAutoUpdate:false};fs.mkdirSync(require("path").dirname(p),{recursive:true});fs.writeFileSync(p,JSON.stringify(s,null,2)+"\n")}' "$state_root/.gemini/settings.json" || true
+    node -e '
+      const fs = require("node:fs"), file = process.argv[1];
+      const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+      const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+      let settings = {};
+      if (existing) {
+        if (!existing.isFile()) process.exit(0);
+        try { settings = JSON.parse(fs.readFileSync(file, "utf8")); } catch { process.exit(0); }
+        if (!object(settings) || (settings.general !== undefined && !object(settings.general))) process.exit(0);
+        if (settings.general?.enableAutoUpdate === false) process.exit(0);
+      }
+      settings.general = { ...settings.general, enableAutoUpdate: false };
+      fs.mkdirSync(require("node:path").dirname(file), { recursive: true });
+      const temp = `${file}.${require("node:crypto").randomUUID()}.tmp`;
+      try {
+        fs.writeFileSync(temp, JSON.stringify(settings, null, 2) + "\n", { flag: "wx" });
+        fs.renameSync(temp, file);
+      } finally { fs.rmSync(temp, { force: true }); }
+    ' "$state_root/.gemini/settings.json" || true
   fi
 }
 
@@ -124,9 +141,15 @@ credential_ready() {
   esac
 }
 
+provider_executable() {
+  local path
+  path="$(command -v "$command_name")" && [ -f "$path" ] && [ -x "$path" ]
+}
+
 ensure_optional_provider() {
-  export PATH="/var/lib/spaceapp-cli/vendor/$runtime_name/node_modules/.bin:/var/lib/spaceapp-cli/vendor/$runtime_name:$PATH"
-  if [ "$runtime_name" != "opencode" ] && ! command -v "$command_name" >/dev/null 2>&1; then
+  local vendor="/var/lib/spaceapp-cli/vendor/$runtime_name"
+  export PATH="$vendor/node_modules/.bin:$vendor:$PATH"
+  if [ "$runtime_name" != "opencode" ] && { ! provider_executable || [ -e "$vendor/.install-incomplete" ]; }; then
     node /app/deploy/docker/provider-install.mjs "$runtime_name"
   fi
 }
@@ -256,7 +279,7 @@ if [ "$runtime_name" = "opencode" ]; then
        fi ;;
   esac
 fi
-if ! command -v "$command_name" >/dev/null 2>&1; then
+if ! provider_executable; then
   echo "$runtime_name could not be installed. Run spaceapp doctor for help." >&2
   exit 69
 fi
