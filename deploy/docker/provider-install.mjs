@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { constants, existsSync } from 'node:fs';
 import { mkdir, access, copyFile, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -35,12 +36,22 @@ export function vendorManifest(entry){
 }
 const LOCK_STALE_MS=30*60*1000;
 function execute(command,args){return new Promise((resolve,reject)=>{const child=spawn(command,args,{stdio:'inherit'});child.on('error',reject);child.on('exit',code=>code===0?resolve():reject(new Error(`Provider installation exited ${code}`)));});}
+async function executableFile(bin) {
+  try {
+    await access(bin, constants.X_OK);
+    return (await stat(bin)).isFile();
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'EACCES') return false;
+    throw error;
+  }
+}
 export async function installProvider(name,root='/var/lib/spaceapp-cli/vendor',{reinstall=false}={}) {
   const entry=providers[name];
   if(!entry)throw new Error(`Unsupported optional provider: ${name}`);
   const directory=join(root,name);
   const bin=entry.archive?join(directory,entry.bin):join(directory,'node_modules','.bin',entry.bin);
-  if(!reinstall)try {await access(bin);return bin;}catch{}
+  const incomplete=join(directory,'.install-incomplete');
+  if (!reinstall && await executableFile(bin) && !existsSync(incomplete)) return bin;
   await mkdir(directory,{recursive:true});
   const lock=join(directory,'.install-lock');
   // A lock older than any install was left by a killed install (OOM, SIGKILL); it used to block the provider for good.
@@ -64,9 +75,13 @@ export async function installProvider(name,root='/var/lib/spaceapp-cli/vendor',{
       // npm ci installs exactly the provider's lockfile, every transitive dependency with its integrity (review INT5-C-F14).
       await writeFile(join(directory,'package.json'),`${JSON.stringify(vendorManifest(entry),null,2)}\n`);
       await copyFile(new URL(`./provider-locks/${name}.json`,import.meta.url),join(directory,'package-lock.json'));
+      // npm links .bin before postinstall; a failed or interrupted install can leave an executable shim.
+      await writeFile(incomplete,'');
       await execute('npm',['ci','--prefix',directory,'--no-audit','--no-fund']);
     }
-    await access(bin);return bin;
+    if (!await executableFile(bin)) throw new Error(`${name} installation did not produce an executable ${entry.bin}.`);
+    if (!entry.archive) await rm(incomplete, {force:true});
+    return bin;
   }finally{await rm(lock,{recursive:true,force:true});}
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)) installProvider(process.argv[2],undefined,{reinstall:process.argv[3]==='--reinstall'}).catch(e=>{process.stderr.write(e.message+'\n');process.exitCode=1;});
