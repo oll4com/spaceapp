@@ -1,7 +1,7 @@
 import type { Pane } from "@space/contracts";
 import { isFreeZenModel } from "../opencode-free-model.js";
 import { paneLabel } from "./digest.js";
-import { GLM_HELPER_NEXT } from "./glm-helper.js";
+import { GLM_HELPER_NEXT, PAID_OPEN_MODEL } from "./glm-helper.js";
 import { runtimeOfType } from "./quota-handover.js";
 import type { NousToolOutcome } from "./tool-deps.js";
 
@@ -15,8 +15,7 @@ export const FREE_ZEN_NEXT = "Use a Claude Code pane (type claude; code: claude-
   + "for code while Claude Max has no room, an OpenCode pane on a paid gateway model (space_open_panes type opencode with modelId space-gateway-azure/gpt-6.2-astra "
   + `or space-gateway-bedrock/claude-opus-4-6); or ${GLM_HELPER_NEXT}; never OpenCode's free Zen models such as big-pickle (operator 3/12, nous_msg:711db3e3).`;
 
-/** The paid Space Gateway models a new OpenCode pane may open on (operator 15/12): Azure, Bedrock and Z.ai. */
-export const PAID_OPEN_MODEL = /^space-gateway-(?:azure|bedrock|zai)\/[\w.:-]+$/;
+export { PAID_OPEN_MODEL };
 
 /** An OpenCode pane on a free Zen model; one with no model yet runs OpenCode's own default, which the free-model picker sets to a free one. */
 export const freeZenPane = (pane: Pick<Pane, "terminalRuntimeId" | "modelId">): boolean =>

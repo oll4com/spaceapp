@@ -1,3 +1,6 @@
+import { missingPaneModel } from "./pane-model-catalogue.js";
+import { deferOpenCodeBrief, confirmedOpenCodeModel, heldSendReady } from "./held-opencode.js";
+import { executePaneTargets, unavailableSendTarget } from "./unavailable-send-target.js";
 import { CAPTAIN_STEPS, releaseChannelToolIssue } from "./release-channel.js";
 import { closedPromptHold, ACK_OPTION, botCheckHold, BRIEF_MODES, catalogueModel, CLI_PREVIEW_CHARS, clip, controlBatchProblem, councilRunText, DATED_FACTS, datedNotes, memoryWhen, NEWEST_FIRST_NOTE, deferralMeta, DESTRUCTIVE_WORDS, documentAskMissing, previewOnlyAsk, editDistance, effortSuffixed, failedFirst, GUARD_EXTERNAL, GUARD_RELEASE, eachPaneModel, ignoredArgsNote, instanceLine, isClosedPane, LINK_DOWN, localUntil, MAIL_READ_CACHE_MS, missingArgsShape, MOVES_BY_NAME, namedSites, NAMES_NEXT_CALL, nearestIssues, noOutcomeToReport, noQuestionRefusal, norm, NOUS_CONVERSATION_PAGE_CHARS, NOUS_LOOK_MAX_BYTES, NOUS_MEMORY_PAGE, NOUS_NOTES_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbConnectionDropped, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, OLD_MESSAGE_CHARS, OPERATOR_HOLDS_CONTROL, operatorAsk, PANE_READY_GATE, PANE_READY_NEXT, paneIdIn, parityLines, parseResults, physicalAskHold, PLAN_FREEZE, PLAN_HOLD_ORDER, PUBLIC_ADDRESS_GATE, PURE_READS, READS_CLOSED, remoteError, renamedArgs, renamedOptionalArg, REOPENS, REPORT_TITLE, RESULT_PAGES_KEEP_MS, ROOM_CAP, sameDecisionAction, SECRET_OR_PRIVATE_GATE, securityAsk, SELF_PAGED, outcomeHold, SIGN_IN_ASK, SUPPORT_ASK, timedFocusSentence, tokenModelReason, unprovenNowHold, VAULT_UNLOCK_ASK, without, withoutOwnAddresses } from "./tool-guards.js";
 import { folderFiles } from "./operator-asks.js";
@@ -243,15 +246,16 @@ export function createNousTools(deps: NousToolDeps) {
       const panes: Pane[] = [];
       for (const ref of args.panes) {
         const found = await findPane(room, ref);
-        // R36-a: a closed pane named by its id (the resolver's) reopens below and gets the text at its prompt.
+        if (ctx.heldOpenCode && found.pane?.id !== ctx.heldOpenCode.paneId) return hold("Not sent", "The held pane is no longer open.");
         const closed = found.pane || !deps.held ? null : await closedPane(room, ref);
         if (!found.pane && !closed) return fail(`Could not find ${ref}`, found.problem!);
         const privateChat = chatPrivate(found.pane ?? closed!);
         if (privateChat) return privateChat;
         panes.push(found.pane ?? closed!);
       }
-      const pools = await livePools(panes);
-      const noRoom = await noRoomGuard(ctx.owner, pools, `Nothing was sent.${NOUS_SAVE_REQUEST.test(args.text) ? ` ${NOUS_SAVE_NO_ROOM}` : ""}`, panes.map((pane) => pane.id));
+      const unavailable = await unavailableSendTarget(panes.filter((pane) => !isClosedPane(pane)), ctx.owner, deps);
+      if (unavailable) return unavailable;
+      const noRoom = await noRoomGuard(ctx.owner, await livePools(panes), `Nothing was sent.${NOUS_SAVE_REQUEST.test(args.text) ? ` ${NOUS_SAVE_NO_ROOM}` : ""}`, panes.map((pane) => pane.id));
       if (noRoom) return noRoom;
       const inFlight = await queueInFlight(ctx.owner, args.text);
       if (inFlight) return hold("A queue command is in flight", inFlight);
@@ -278,6 +282,7 @@ export function createNousTools(deps: NousToolDeps) {
       const handOff = (occupied: { held: Pane[]; text: string }, free: Pane[], label = "busy pane") => busyHandOff({ ...occupied, sent: args.text }, free, room, (type, count) => execute("space_open_panes", { room: room.id, panes: [{ type, count }] }, ctx), () => deps.listPanes(room.id), (ids) => handlers.space_send_to_pane({ ...args, room: room.id, panes: ids }, ctx), (opened) => noteWorkSends(ctx.owner, opened.map((pane) => ({ pane, text: args.text }))), (_display, result) => hold(`Not sent: ${label}`, result), async (ids) => fromRoom(await deps.roomTool("close_pane", { panes: ids }, roomCtx(ctx, room.id, true))));
       const theirs = saving ? null : await operatorWorkGuard(panes, ctx, args.text);
       if (theirs) {
+        if (ctx.heldOpenCode) return hold("Not sent", theirs.text);
         const rest = panes.filter((pane) => !theirs.held.includes(pane));
         // upgrade:2026-12-13 REVIEW (4 refused sends to Jack in an hour, resent each time): the work goes to a new pane of the same CLI, as for a busy pane.
         if (!rest.length) return await toPlanOwner(deps, await deps.listPanes(room.id), theirs, args.text, ctx, (ids) => handlers.space_send_to_pane({ ...args, room: room.id, panes: ids }, ctx)) ?? handOff(theirs, [], "the operator's pane");
@@ -329,7 +334,7 @@ export function createNousTools(deps: NousToolDeps) {
       const breaks = await sendOrderHold(ctx.owner, args.text); // before the busy hand-off, which opens a pane (8/12 02:51: Paul, for an order the operator had stopped)
       if (breaks) return hold("The text to send breaks an operator rule", breaks);
       const occupied = await busyPaneGuard(deps, panes, args.text, ctx, room.id, relayed), free = panes.filter((pane) => !occupied?.held.includes(pane));
-      if (occupied) return handOff(occupied, free);
+      if (occupied) return ctx.heldOpenCode ? hold("Not sent", occupied.text) : await deferOpenCodeBrief(deps, ctx, room, panes, args) ?? handOff(occupied, free);
       // After the pane-state refusals (queue.md 3/12 REVIEW, 4/12: a brief held once, resent unchanged, then refused busy): only a pane that can take it meets the brief checks.
       // The hold-once checks run last (just before a copilot brief, or after the no-CLI and operator's-act holds): 3/12 4 resends of an accepted account warning were then "Held back".
       const holdOnce = async () => scopeHold(ctx, args.text, panes.map((pane) => pane.id).join(",")) ?? await accountCheck(ctx.owner, args.text).then((account) => account ? hold("Check the account first", account) : null);
@@ -456,7 +461,10 @@ export function createNousTools(deps: NousToolDeps) {
           for (let tries = 10; tries > 0 && !roomComposerEmpty(await deps.inspectPane(pane).then((seen) => seen.screenText ?? seen.text ?? "", () => "")); tries--) await (deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(500);
         }
       }
-      const sent = fromRoom(await deps.roomTool("send_to_pane", { panes: panes.map((pane) => pane.id), text: saving ? args.text : await operatorWordsBrief(args.text, deps.listConversation && (() => deps.listConversation!(ctx.owner))), ...(when ? { when } : {}) }, roomCtx(ctx, room.id)));
+      const text = saving ? args.text : await operatorWordsBrief(args.text, deps.listConversation && (() => deps.listConversation!(ctx.owner)));
+      if (ctx.heldOpenCode && (busy.length || !await heldSendReady(ctx.heldOpenCode, panes[0]!, deps))) return hold("Not sent", "OpenCode no longer confirms the requested model at an idle prompt.");
+      const sent = fromRoom(await deps.roomTool("send_to_pane", { panes: panes.map((pane) => pane.id), text, ...(when ? { when } : {}) }, roomCtx(ctx, room.id)));
+      if (ctx.heldOpenCode && !sent.ok) return sent;
       // A pane closed between this read and Space Control's selection takes the closed-pane path above (reopen, text held for its prompt).
       if (!sent.ok && /No panes match this selection/.test(sent.result)) {
         const latest = await deps.listPanes(room.id).catch(() => [] as Pane[]);
@@ -976,20 +984,18 @@ export function createNousTools(deps: NousToolDeps) {
       if (!room) return fail(`Could not find ${args.room}`, problem!);
       const roomPanes = await deps.listPanes(room.id);
       // DEV3D-025: Space Control prompts and audits Chat panes too; they stay private from Nous here as in space_send_to_pane.
-      const prompted = (action: Record<string, unknown>): Pane[] => {
-        const target = action.target as { paneIds?: string[]; paneNames?: string[]; runtimeId?: string } | undefined;
-        const named = [...(target?.paneIds ?? []).flatMap((id) => roomPanes.filter((pane) => pane.id === id || pane.id === `pane:${id}`)),
-          ...(target?.paneNames ?? []).flatMap((name) => matchPane(roomPanes, name) ?? [])];
-        return target?.paneIds?.length || target?.paneNames?.length ? named : roomPanes.filter((pane) => !target?.runtimeId || pane.terminalRuntimeId === target.runtimeId);
-      };
+      const prompted = executePaneTargets(roomPanes, matchPane);
       for (const action of args.actions as Array<Record<string, unknown>>) {
         if (action.kind !== "pane" || !["prompt", "continue", "visual_audit"].includes(String(action.operation))) continue;
         const chat = prompted(action).find((pane) => pane.mode === "CHAT");
         if (chat) return chatPrivate(chat)!;
       }
       // Decision A: a prompt through Space Control meets space_send_to_pane's guard of the operator's panes.
-      const theirs = await operatorWorkGuard([...new Set((args.actions as Array<Record<string, unknown>>)
-        .filter((action) => action.kind === "pane" && ["prompt", "continue"].includes(String(action.operation))).flatMap(prompted))].filter((pane) => !pane.isClosed), ctx);
+      const targetsForText = [...new Set((args.actions as Array<Record<string, unknown>>)
+        .filter((action) => action.kind === "pane" && ["prompt", "continue"].includes(String(action.operation))).flatMap(prompted))].filter((pane) => !pane.isClosed);
+      const unavailable = await unavailableSendTarget(targetsForText, ctx.owner, deps);
+      if (unavailable) return unavailable;
+      const theirs = await operatorWorkGuard(targetsForText, ctx);
       if (theirs) return hold("Not sent: the operator's pane", `${theirs.text} Nothing was done.`);
       // Check all briefs before any batch action runs, including the stop/restart shortcuts below.
       for (const action of args.actions as Array<Record<string, unknown>>) {
@@ -1373,19 +1379,12 @@ export function createNousTools(deps: NousToolDeps) {
       if (maxRoom) return hold("Claude Max has room", `${args.modelId} bills the paid Claude API key, and Claude Max still has room (not ${POOL_LOCK_RULE}). `
         + "Open a Claude Code pane (cli:claude) for this work: it runs past the pace hold for an operator request or under space_pace_cap_emergency, "
         + `otherwise it waits for the next pace day. The API key serves panes only when Claude Max has no room (${POOL_LOCK_RULE}). Nothing changed.`);
-      if (found.pane.mode === "TERMINAL" && observed?.models?.length && !observed.models.some((model) => model.id === args.modelId)) {
-        const runtime = /^claude-/i.test(args.modelId) ? "Claude Code" : /^gpt-|^o[1-9](?:-|$)/i.test(args.modelId) ? "Codex"
-          : /^gemini-/i.test(args.modelId) ? "Gemini" : "CLI whose catalogue lists it";
-        // A refusal names the ids this CLI lists that share the asked id's words, so the next call can take one of them.
-        const words = (id: string) => id.replace(/[^a-z0-9]+/gi, " ");
-        const near = rankByWords(observed.models, (model) => words(model.id), words(args.modelId)).map(({ doc }) => doc.id);
-        return hold("Model unavailable in this CLI", `This CLI cannot list ${args.modelId}; open a ${runtime} pane. Nothing changed or queued.`
-          + (near.length ? ` Its catalogue's ids sharing those words: ${near.join(", ")}.` : ""));
-      }
+      if (found.pane.mode === "TERMINAL" && observed?.models?.length && !observed.models.some((model) => model.id === args.modelId))
+        return hold("Model unavailable in this CLI", missingPaneModel(args.modelId, observed.models));
       // 16/11 10:52Z Alex/Jack: the model the pane already runs is no change, also mid-turn (nothing held); Space Control answers the same.
-      if (!args.reasoningEffort && observed?.modelId && sameModelId(observed.modelId, args.modelId)) {
+      if (!args.reasoningEffort && observed?.modelId && sameModelId(observed.modelId, args.modelId)
+        && (found.pane.terminalRuntimeId !== "cli:opencode" || confirmedOpenCodeModel(observed, args)))
         return { ok: true, display: `${paneLabel(found.pane)} already runs ${args.modelId}`, result: `${paneLabel(found.pane)} already runs ${args.modelId}: nothing changed or held.` };
-      }
       const running = args.when === "now" && observed?.state === "RUNNING";
       const when = running ? "after_turn" : args.when;
       const notStarted = found.pane.mode === "TERMINAL" && deps.held && observed && (!observed.sessionId || observed.state === "UNKNOWN");

@@ -31,6 +31,44 @@ function setup(native: Native, order = allOn, internalToken: string | null = "in
 }
 
 describe("Space Gateway /pools/space", () => {
+  it("the opt-in Codex URL preserves the model and effort across capacity refusals, not a stored turn, ambiguous failure or key limit", async () => {
+    const model = "gpt-6.2-astra", payload = {model, input:"hello", stream:true, reasoning:{effort:"xhigh"}};
+    let refusal = json({error:{code:"usage_limit_reached"}},429);
+    const f = setup(path => path.endsWith("/models") ? models(model) : path === "/v1/responses" ? refusal.clone() : json({status:"completed"}));
+    const send = (body = {}) => f.app.inject({method:"POST",url:"/pools/space/codex/v1/responses",headers:{authorization:"Bearer test"},payload:{...payload,...body}});
+    try {
+      const r = await send(); expect(r.statusCode).toBe(200); expect(r.headers["x-space-route"]).toBe("AZURE_OPENAI");
+      expect(f.calls.filter(c => c.body).map(c => [c.path,c.body])).toEqual([["/v1/responses",payload],["/pools/azure/v1/sponsored/responses",payload]]);
+      for (const context of [{previous_response_id:"resp_test"},{input:[{type:"item_reference",id:"rs_test"}]},{input:[{type:"reasoning",encrypted_content:"test"}]}]) expect((await send(context)).statusCode).toBe(409);
+      for (const [code, status, message] of [["route_unreachable",502,""],["PACE_CAP",429,""],["rate_limit_exceeded",429,"API key DAILY cost limit exceeded"],["invalid_api_key",401,""]] as const) {
+        refusal = json({error:{code,message}},status); const before = f.calls.length;
+        expect((await send()).statusCode).toBe(status); expect(f.calls.slice(before).filter(c => c.body)).toHaveLength(1);
+      }
+      expect((await f.post("responses",payload)).statusCode).toBe(400);
+      expect((await f.app.inject({url:"/pools/space/codex/v1/models?client_version=abc%2Fdef"})).statusCode).toBe(400);
+    } finally { await f.app.close(); }
+  });
+
+  it("identifies Azure's rejected Codex capability on both explicit and managed exact-model requests", async () => {
+    const model = "future", rejection = {code:"unknown_parameter", param:"tools", message:"Invalid value: 'custom'"};
+    const f = setup(path => path.endsWith("/models") ? models(...(path === "/v1/models" ? [] : [model])) : json({error:rejection}, 400));
+    const payload = {model, tools:[{type:"custom",name:"sample"}], input:"test"};
+    try {
+      for (const r of [await f.post("responses", {...payload, model:`azure:${model}`}),
+        await f.app.inject({method:"POST", url:"/pools/space/codex/v1/responses", headers:{authorization:"Bearer test"}, payload})]) {
+        expect(r.statusCode).toBe(400);
+        expect(r.json().error).toMatchObject({code:"unknown_parameter", message:"Azure rejected the custom tool format (tools).", route:"AZURE_OPENAI", model:`azure:${model}`});
+      }
+    } finally { await f.app.close(); }
+  });
+
+  it("lists the union of currently serviceable slugs once; Azure-only extras stay, an unavailable 6.3 disappears until a serving route returns", async () => {
+    let open = true;
+    const f = setup(path => json({models:(path === "/v1/models" ? open ? ["shared","6.3"] : [] : ["shared","api-extra"]).map(slug=>({slug}))}));
+    const list = async () => (await f.app.inject({url:"/pools/space/codex/v1/models?client_version=0.175.0",headers:{authorization:"Bearer test"}})).json().models.map((m:{slug:string})=>m.slug);
+    try { expect(await list()).toEqual(["shared","6.3","api-extra"]); open=false; expect(await list()).toEqual(["shared","api-extra"]);
+      open=true; expect(await list()).toEqual(["shared","6.3","api-extra"]); } finally { await f.app.close(); }
+  });
   it("tells a spent budget, pool or credit from a provider's rate limit, the client's own key limits, an outage, unknown availability and a refused key", () => {
     expect(spaceRefusalOf(429, "DAILY_ALLOWANCE_REACHED")).toEqual({ kind: "budget", scope: "api_budget_daily" });
     expect(spaceRefusalOf(429, "MONTHLY_BUDGET_REACHED")).toEqual({ kind: "budget", scope: "api_budget_monthly" });

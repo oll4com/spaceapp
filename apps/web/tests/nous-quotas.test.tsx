@@ -17,6 +17,7 @@ vi.mock("../src/api.js", () => ({
 
 import { cliAccountForecasts } from "../src/features/cli-accounts/cli-account-availability.js";
 import { providerQuotaAtReset } from "../src/features/desktop-widgets/quota-overview.js";
+import { NousTokenUsage } from "../src/features/nous/NousTokenUsage.js";
 import { NousQuotas } from "../src/features/nous/NousQuotas.js";
 import { peekSharedQuotaMetrics, resetSharedQuotaCacheForTests } from "../src/features/desktop-widgets/shared-quota-cache.js";
 
@@ -174,5 +175,16 @@ describe("Nous Quotas view (operator 2026-10-29, plan clipboard:4pyungpPsrfD)", 
     expect(within(usage).getByText("5.0M → 20.1M")).toBeTruthy();
     fireEvent.click(within(usage).getByRole("button", { name: "Week" }));
     await waitFor(() => expect(mocks.tokenUsage).toHaveBeenLastCalledWith("week"));
+  });
+  it("counts only Nous activity in Token costs across all three periods", async () => {
+    render(<NousTokenUsage active nousOnly />);
+    const view = screen.getByRole("region", { name: "Nous token costs" });
+    for (const [label, period] of [["Today", "day"], ["7 days", "week"], ["30 days", "month"]] as const) {
+      fireEvent.click(within(view).getByRole("button", { name: label }));
+      await within(view).findByText("$10.00 recorded cost · 100 requests");
+      expect(mocks.tokenUsage).toHaveBeenLastCalledWith(period);
+      expect(view.querySelector(".nous-load-percent")?.textContent).toBe("20.1M");
+      expect(within(view).queryByText("App Studio")).toBeNull();
+    }
   });
 });

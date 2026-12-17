@@ -176,6 +176,24 @@ describe("dashboard native activity", () => {
     expect(details[panes[1]!.id]).toMatchObject({ modelId: "gpt-6-astra" });
     expect(details[panes[1]!.id]).not.toHaveProperty("requestedModelId");
   });
+  it("recognizes a current OpenCode Gateway refusal from native data or the error above its composer", async () => {
+    const session = { sessionId: "cli_session:dana", runtimeId: "cli:opencode" } as never;
+    const error = "Error: No accounts are available in Space Gateway.";
+    let screen = `${error}\nBuild · Claude Sonnet 4.6 (Amazon Bedrock) · 1m 23s\n┃ Build · Claude Sonnet 4.6 (Amazon Bedrock) low`;
+    let messages: unknown[] = [];
+    const read = createCliDashboardActivityReader({ screenText: async () => screen, openCode: async () => ({ busy: false, messages: async () => messages }),
+      codexTurn: async () => ({ status: "PENDING" }), geminiTurns: async () => null, claude: async () => null });
+    expect(await read(session)).toMatchObject({ reason: "Run failed", source: "screen", error: error.slice(7) });
+    messages = [{ info: { role: "assistant", finish: "stop", time: { created: 1, completed: 2 } } }];
+    expect(await read(session)).toMatchObject({ status: "done", source: "native" });
+    messages = [];
+    screen = `${error}\nThat was the previous error. The task is complete.\nBuild · Claude`;
+    expect(await read(session)).toMatchObject({ status: "idle" });
+    messages = [{ info: { role: "assistant", providerID: "space-gateway-azure", modelID: "gpt-test", time: { created: 3 },
+      error: { name: "APIError", data: { code: "no_accounts", message: "Service unavailable" } } } }];
+    expect(await read(session)).toMatchObject({ reason: "Run failed", source: "native", modelId: "space-gateway-azure/gpt-test", error: error.slice(7) });
+  });
+
   it("resolves Codex, Gemini, OpenCode and screen-only CLIs with native state first", async () => {
     const session = (runtimeId: string) => ({ sessionId: `cli_session:${runtimeId.slice(4)}`, runtimeId, paneId: "pane:x" }) as never;
     const screens = { RUNNING: "⠋ Working (3s · esc to interrupt)", IDLE: "› Ask anything", WAITING_FOR_INPUT: "Allow once?  Allow always?", UNKNOWN: "" };

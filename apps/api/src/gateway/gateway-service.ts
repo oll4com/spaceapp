@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
-  gatewayAccountListSchema, gatewayApiKeyCreatedResponseSchema, gatewayApiKeyListSchema, gatewayRequestLogListSchema, gatewayRequestLogFacetsSchema,
+  GATEWAY_FREE_GRANTS, gatewayAccountListSchema, gatewayApiKeyCreatedResponseSchema, gatewayApiKeyListSchema, gatewayRequestLogListSchema, gatewayRequestLogFacetsSchema,
   gatewayRequestLogSchema, gatewayCompressionStatsSchema, gatewayReportSchema, gatewaySettingsSchema, type GatewayCompressionStats, gatewayStatusSchema,
   gatewayClaudeApiKeyUseSchema, type GatewayClaudeApiKeyUse, gatewayAnthropicAdminStatusSchema, gatewayAnthropicBillingReportSchema,
   type GatewayAnthropicAdminStatus, type GatewayAnthropicBillingReport,
@@ -9,14 +9,15 @@ import {
   type GatewayProvider, type GatewayApiKeyProvider, type GatewayRequestLog, type GatewayRequestLogFacets, type GatewayRequestLogFilter, type GatewayRequestLogList,
   type GatewaySettings, type GatewaySettingsUpdateRequest, type GatewayStatus, gatewayApiKeyUpdateRequestSchema, gatewayAccountUpdateRequestSchema,
   type GatewayHeadroomHistory, type GatewayHeadroomLifetime, type GatewayHeadroomSession, type GatewayHistorySeries, gatewayFreePlanPaused, gatewayFreeKeyProviderOf,
-  gatewayPoolModelsSchema, type GatewayPoolModels, type GatewayFreeLedger
+  gatewayPoolModelsSchema, type GatewayPoolModels, type GatewayFreeLedger, type GatewayPaneAvailability
 } from "@space/contracts";
 import type { z } from "zod";
 import type { GatewayAccountRecord, GatewayApiKeyRecord, GatewayProjectDayUsage, GatewayReportRowInput, GatewayRepository, GatewaySavingsDailyRow, GatewayUsageHistoryPoint } from "@space/db";
 import { readFile } from "node:fs/promises";
+import { paneProviderAvailability } from "./pane-provider-availability.js";
 import { loadFreeLedger } from "./free-ledger.js";
 import { createPaceDayStarts } from "@space/db";
-import { anthropicAdminStatus, anthropicBillingReport, createApiBudgetPacer, generateGatewayApiKey, lanAccessFromSettings } from "@space/gateway";
+import { dailyAzureBalance, readAzureAccountCredits, readAzureCredit, anthropicAdminStatus, anthropicBillingReport, createApiBudgetPacer, generateGatewayApiKey, lanAccessFromSettings } from "@space/gateway";
 import { discoverAntigravityProfiles, extractEmailFromIdToken, type AntigravityProfileLocation } from "../antigravity-usage-services.js";
 import {
   buildAccountDetail, buildApiKeyDetail, buildGatewayDashboard, defaultHealthProbes, GatewayHealthSampler, requestLogCsv, type GatewayHealthProbes
@@ -87,6 +88,7 @@ export interface GatewayAdminService {
   /** True when the gateway answers and has at least one ACTIVE account of the provider (cheap: no usage totals). */
   serves(provider: GatewayProvider): Promise<boolean>;
   listAccounts(): Promise<{ data: GatewayAccount[] }>;
+  paneProviderAvailability(): Promise<GatewayPaneAvailability>;
   setAccountPaused(accountId: string, paused: boolean): Promise<GatewayAccount | null>;
   listApiKeys(): Promise<{ data: GatewayApiKey[] }>;
   createApiKey(input: GatewayApiKeyCreateRequest, actorUserId: string | null): Promise<GatewayApiKeyCreatedResponse>;
@@ -140,7 +142,7 @@ export interface GatewayAdminService {
   /** OpenAI, OpenRouter or DeepSeek API keys (OpenAI may use this server's key). */
   addOpenAiApiKey(input: { provider?: GatewayApiKeyProvider; apiKey?: string; useSpaceKey?: boolean; label?: string }): Promise<{ status: number; body: unknown }>;
   /** Every key pool's supported models (the gateway lists them live); kept until a key is added or `fresh` (an account's usage refresh). */
-  poolModels(fresh?: boolean): Promise<GatewayPoolModels>;
+  poolModels(fresh?: boolean, daily?: boolean): Promise<GatewayPoolModels>;
   /** The free-token ledger: per free or granted pool what was granted, spent and is left (free-ledger.ts). */
   freeLedger(): Promise<GatewayFreeLedger>;
 }
@@ -237,6 +239,7 @@ export function createGatewayAdminService(options: {
   }
 
   let poolModels: Promise<GatewayPoolModels> | null = null;
+  let lastPools: GatewayPoolModels | null = null;
   async function gatewayAdmin(path: string, body: Record<string, unknown> = {}): Promise<{ status: number; body: unknown }> {
     if (!options.internalToken) {
       return { status: 503, body: { error: { code: "gateway_admin_unavailable", message: "SPACE_INTERNAL_API_TOKEN is not configured." } } };
@@ -327,15 +330,19 @@ export function createGatewayAdminService(options: {
       return (await serviceState()).state === "RUNNING";
     },
 
+    paneProviderAvailability: () => paneProviderAvailability(repository, apiBudget.read, now().getTime()),
+
     async listAccounts() {
       const [accounts, checks] = await Promise.all([repository.listAccounts(), repository.listModelChecks().catch(() => [])]);
       const dead = checks.filter((check) => check.dead);
-      const starts = await paceDayStarts(accounts, now().getTime());
+      const at = now().getTime(), azureIds = accounts.filter(a => a.provider === "AZURE_OPENAI").map(a => a.id);
+      const [starts, credits] = await Promise.all([paceDayStarts(accounts, at), azureIds.length ? readAzureCredit().catch(() => null).then(daily =>
+        readAzureAccountCredits(azureIds, daily ? dailyAzureBalance(daily, GATEWAY_FREE_GRANTS.AZURE_OPENAI!.sharedUsd!, at) : undefined, at)) : new Map()]);
       return gatewayAccountListSchema.parse({ data: accounts.map((record) => {
         const hidden = dead.filter((check) => check.provider === record.provider)
           .map((check) => ({ model: check.model, status: check.status, reason: check.reason, since: check.deadSince }));
         const start = starts.get(record.id);
-        return { ...publicAccount(record), ...(hidden.length ? { hiddenModels: hidden } : {}), ...(start ? { paceDayStart: start } : {}) };
+        return { ...publicAccount(record), ...(credits.has(record.id) ? { azureCredit: credits.get(record.id) } : {}), ...(hidden.length ? { hiddenModels: hidden } : {}), ...(start ? { paceDayStart: start } : {}) };
       }) });
     },
 
@@ -672,15 +679,21 @@ export function createGatewayAdminService(options: {
       }
       const added = await gatewayAdmin("/__space-gateway/admin/api-key/add", { provider: input.provider ?? "OPENAI_API", apiKey, ...(input.label ? { label: input.label } : {}),
         ...(sourceRef ? { sourceRef } : {}) });
-      if (added.status < 300) poolModels = null;
+      if (added.status < 300) { poolModels = null; lastPools = null; }
       return added;
     },
 
-    async poolModels(fresh = false) {
+    async poolModels(fresh = false, daily = false) {
       if (fresh || !poolModels) {
-        poolModels = gatewayAdmin("/__space-gateway/admin/pool-models").then((result) => {
+        poolModels = gatewayAdmin("/__space-gateway/admin/pool-models", daily ? {daily:true} : {}).then((result) => {
           if (result.status !== 200) throw new Error("Space Gateway could not list its pools' models.");
-          return gatewayPoolModelsSchema.parse(result.body);
+          const list = gatewayPoolModelsSchema.parse(result.body);
+          if (daily && lastPools) {
+            const before = new Map(lastPools.data.map(row => [row.provider, row.models]));
+            for (const row of list.data) if (!row.models && row.error !== "No active key.") row.models = before.get(row.provider) ?? null;
+          }
+          lastPools = list;
+          return list;
         });
       }
       const pending = poolModels;
@@ -698,6 +711,7 @@ export function createGatewayAdminService(options: {
         if (checked.error) throw new GatewaySettingsError(checked.error);
       }
       const ordered = patch.planPriority ? [...new Set(patch.planPriority.map((plan) => plan.trim().toLowerCase()).filter(Boolean))] : undefined;
+      if (patch.disabledModels) { poolModels = null; lastPools = null; }
       return gatewaySettingsSchema.parse(await repository.updateSettings({ ...patch, ...(ordered ? { planPriority: ordered } : {}) }));
     }
   };

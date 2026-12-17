@@ -1,7 +1,7 @@
 import { GATEWAY_FREE_GRANTS, GATEWAY_FREE_TIERS, gatewayPoolModelFree, type GatewayFreeLedger, type GatewayFreeLedgerRow, type GatewayPoolModels,
-  type GatewayProvider, type GatewaySharedCredit } from "@space/contracts";
+  type GatewayProvider } from "@space/contracts";
 import type { GatewayProviderDailyUsage, GatewayRepository } from "@space/db";
-import { readAzureCredit, type AzureCreditReading } from "@space/gateway";
+import { dailyAzureBalance, readAzureCredit, type AzureCreditReading } from "@space/gateway";
 
 /**
  * The free-token ledger (operator 7/11, nous_msg:d9b67550: "what we were given, what is spent, what is left"): one row per free or granted
@@ -16,12 +16,6 @@ export const GATEWAY_FREE_POOL_NAMES: Partial<Record<GatewayProvider, string>> =
 };
 const TIER_DAYS = 30;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-
-// The MSfS check reads Azure Billing once a day; a reading past a day and a half missed one run.
-const AZURE_CREDIT_STALE_MS = 36 * 3_600_000;
-const sharedAzureCredit = (reading: AzureCreditReading, granted: number, now: number): GatewaySharedCredit => ({ left: reading.leftUsd, granted, currency: "USD", readAt: reading.readAt,
-  scope: "Azure sponsorship credit shared by every Azure service on the billing profile, not Azure OpenAI alone",
-  source: "Azure Billing balance summary (MSfS daily Azure check)", stale: !(now - Date.parse(reading.readAt) <= AZURE_CREDIT_STALE_MS) });
 
 export function buildFreeLedger(input: { accounts: Array<{ provider: GatewayProvider; status: string }>; usage: GatewayProviderDailyUsage[];
   poolModels: GatewayPoolModels | null; now: number; azureCredit?: AzureCreditReading | null }): GatewayFreeLedger {
@@ -56,7 +50,7 @@ export function buildFreeLedger(input: { accounts: Array<{ provider: GatewayProv
       leftPercent: left !== null && grant?.amount ? Math.max(0, Math.min(100, Math.round((left / grant.amount) * 1000) / 10)) : null,
       lastUsedAt: lastDay, accounts: own.filter((account) => account.status === "ACTIVE" || account.status === "RATE_LIMITED").length, models,
       note: (grant?.note ?? tier ?? "").slice(0, 300),
-      ...(provider === "AZURE_OPENAI" && grant?.sharedUsd && input.azureCredit ? { sharedCredit: sharedAzureCredit(input.azureCredit, grant.sharedUsd, input.now) } : {}) }];
+      ...(provider === "AZURE_OPENAI" && grant?.sharedUsd && input.azureCredit ? { sharedCredit: dailyAzureBalance(input.azureCredit, grant.sharedUsd, input.now) } : {}) }];
   });
   return { rows, at: new Date(input.now).toISOString() };
 }

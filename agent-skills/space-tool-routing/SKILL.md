@@ -1,14 +1,28 @@
 ---
 name: space-tool-routing
-description: Explain or inspect Space tool routing when native capabilities, fallback selection, or per-model operator overrides need diagnosis.
+description: "For ‘which model are you?’, run space-capability model once (MCP: space_current_model). Distinguish the selection from Azure response and usage evidence. Also covers Space tool routing and per-model overrides."
 metadata:
   category: DOMAIN_POLICY
 ---
 
 # Space tool routing
 
-Use this only for routing questions or changes. Ordinary image analysis, coding,
-browser verification and file work use the active runtime's own capable tools.
+When asked which model you are, run `space-capability model` once as a standalone command in
+this pane, or call `space_current_model` with `{}` via the dispatcher. Use one, not both.
+Report briefly in the user's language:
+
+- `AZURE_CONFIRMED`: give `azureUsageModel` and `azureUsageVersion`. If `requestedModel` is an
+  alias, name it separately. Azure's completed response and usage record agree for the request
+  that invoked the tool. This is not independent proof of weights or of a later response.
+- `MODEL_MISMATCH`: say what disagreed. Distinguish `selectedModel`, `requestedModel` (deployment),
+  `azureResponseModel` and the usage record. A mismatch does not establish deception.
+- `UNVERIFIED`: state what Azure reported, if anything, in the response or usage record, and
+  what check is missing. Otherwise label `modelId`/`providerId` as the selection only, `launch_setting` as just
+  a launch setting, or say unknown. A picker or a legacy result without verification is not proof.
+
+If asked later to recheck delayed usage, run `space-capability model-recheck <evidenceRef>` with
+the prior result's reference in the same thread. Label this as the **earlier** request. Never
+substitute the latest log, read other sessions or credentials, or send an inference probe.
 
 Read the current model AND runtime input capabilities. Model names do not prove
 that browser tools or image attachments are available in this session.

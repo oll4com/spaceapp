@@ -20,7 +20,7 @@ import type { RoomCommandAction, RoomPaneObservation } from "./room-pane-control
 import { claudeRoomState, roomOpenCodeTerminalState, roomPromptFingerprint, roomTerminalCommands, roomTerminalMode, roomTerminalState, styledRunsFor, type TerminalRun } from "./room-terminal-screen.js";
 import { CLAUDE_GATEWAY_PROFILE } from "./claude-limit-move.js";
 
-type PaneModelReader = (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{ settings: Pick<PaneCliModelSettings, "models" | "current" | "isTurnActive"> }>;
+type PaneModelReader = (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{ settings: Pick<PaneCliModelSettings, "models" | "current" | "currentSource" | "isTurnActive"> }>;
 
 /**
  * A room's view of an AI terminal pane and its commands: the CLI session a control may act on, the pane's observed state, tasks,
@@ -118,7 +118,9 @@ export function createRoomCliControl(options: {
         }
         const settings = await readPaneOpenCodeModelSettings(pane, session, "room-observation").catch(() => null);
         if (settings) {
-          base.models = settings.settings.models; base.modelId = settings.settings.current?.modelId ?? null;
+          const { current, currentSource } = settings.settings;
+          if (current && currentSource === "server") base.openCodeServerModel = current;
+          base.models = settings.settings.models; base.modelId = current?.modelId ?? null;
           base.configuredModelId = pane.modelId; base.effectiveModelId = base.modelId; base.modelVerificationStatus = base.modelId ? "VERIFIED" : "UNKNOWN";
         }
         const modes = await fetchOpenCodeAgentNames(control).catch(() => []);

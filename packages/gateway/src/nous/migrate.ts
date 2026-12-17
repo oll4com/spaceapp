@@ -38,7 +38,8 @@ export const SPACE_GATEWAY_MIGRATIONS = [
   "0450_nous_cloud_keys_free_pools.sql",
   "0451_gateway_bedrock_daily_cap.sql",
   "0457_gateway_pace_cap_enabled.sql",
-  "0465_azure_request_cost_backfill.sql"
+  "0465_azure_request_cost_backfill.sql",
+  "0473_gateway_azure_response_model.sql", "0474_gateway_azure_tool_evidence.sql", "0475_gateway_disabled_models.sql"
 ] as const;
 
 /** Space files that also change Space's own tables: only their gateway statements are applied (each must still match the file). */

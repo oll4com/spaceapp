@@ -30,6 +30,7 @@ import { createCodexEnvironmentStats } from "./codex-environment-stats.js";
 import type { SpaceApiConfig } from "./config.js";
 import { startMakeWebhooks } from "./make-webhooks.js";
 import type { createConnectorService } from "./dot-connectors.js";
+import { registerAzureSponsorshipRoute } from "./gateway/azure-sponsorship-route.js";
 import { registerGatewayAdminRoutes } from "./gateway/gateway-routes.js";
 import { createGatewayAdminService, type GatewayAdminService } from "./gateway/gateway-service.js";
 import { readGoogleBrowserCheck, summarizeGoogleBrowserStatus, type GoogleBrowserStatusSummary } from "./google-browser-session-check.js";
@@ -86,6 +87,7 @@ type UserToolRoutesDeps = Pick<Deps<typeof registerAgentSessionThreadRoutes>, "c
   & {
     store: SpaceStore; config: SpaceApiConfig; options: { gatewayAdminService?: GatewayAdminService; workflowTaskFaults?: (workflowIds: string[]) => Promise<WorkflowTaskFault[]> }; nousRef: { current: NousWiring | null };
     gatewayRepositoryFor: () => Parameters<typeof createGatewayAdminService>[0]["repository"];
+    picker?: Deps<typeof registerGatewayAdminRoutes>["picker"];
     gatewayVaultKey?: Deps<typeof registerGatewayAdminRoutes>["vaultKey"];
     /** Ε10: a routine's turn that ended wakes the phone. */
     notificationService: Pick<NotificationService, "raise">;
@@ -181,8 +183,9 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   if (!gatewayAdminService) {
     gatewayAdminService = createGatewayAdminService({ repository: gatewayRepositoryFor(), gatewayUrl: config.gatewayUrl, internalToken: config.gatewayAdminToken || config.internalApiToken });
   }
+  registerAzureSponsorshipRoute(app, gatewayRepositoryFor);
   registerGatewayAdminRoutes(app, {
-    service: gatewayAdminService, routeOptions: defaultRouteRateLimitOptions, vaultKey: gatewayVaultKey,
+    service: gatewayAdminService, picker: deps.picker, routeOptions: defaultRouteRateLimitOptions, vaultKey: gatewayVaultKey,
     recordAudit: (request, input) => recordAudit(store, request, input)
   });
 

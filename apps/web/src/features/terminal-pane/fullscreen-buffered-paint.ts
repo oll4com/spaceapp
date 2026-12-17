@@ -8,14 +8,17 @@ export function prepareFullscreenPaint(id: string, painted: () => void, signal: 
 }
 
 export function registerFullscreenPaint(id: string, getTerminal: () => Pick<Terminal, "rows" | "onRender" | "refresh"> | null,
-  afterBufferedTail: (parsed: () => void) => (() => void) | null) {
+  afterBufferedTail: (parsed: () => void) => (() => void) | null,
+  prepareTail?: (signal: AbortSignal) => (() => void) | undefined) {
   let release: (() => void) | undefined;
   const prepare: Prepare = (painted, signal) => {
     const terminal = getTerminal();
     if (!terminal || signal.aborted) return false;
+    const restoreTail = prepareTail?.(signal);
     let render: { dispose(): void } | undefined;
     const unsubscribe = afterBufferedTail(() => {
       // A write callback means parsed, not painted. Refresh also covers control-only writes.
+      restoreTail?.();
       render = terminal.onRender(painted);
       terminal.refresh(0, terminal.rows - 1);
     });

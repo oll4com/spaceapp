@@ -1,3 +1,5 @@
+import { createDailyPickerCatalog, type DailyPickerCatalog } from "./daily-picker-catalog.js";
+import { readCodexProviderCatalog } from "./codex-provider-model.js";
 import { assertUnmanagedPlanPane } from "./plan-execution-mutations.js";
 import { logPaneEnds, notePaneEndIntent, paneDiagnosticsCapture, paneEndActorFromTrace } from "./pane-end-log.js";
 import { validateSessionDotOwner } from "./dots-routes.js";
@@ -237,11 +239,7 @@ import {
 } from "./cli-maintenance.js";
 import { createCliUpdateAllRunner } from "./cli-maintenance.js";
 import { getApiConfig } from "./config.js";
-import {
-  cliChatProviderEnabledByRuntimeToggle,
-  cliChatRuntimeName,
-  cliRuntimeModelsChatProviderAdapter
-} from "./chat-providers.js";
+import { cliChatProviderEnabledByRuntimeToggle } from "./chat-providers.js";
 import { opencodeDirectParityRoot } from "@space/opencode-control";
 import {
   createSetupConnectionsService,
@@ -290,7 +288,7 @@ import { createRoomShareAccess } from "./room-shares.js";
 import { createCliUserHosting } from "./cli-user-hosts.js";
 export { buildSharedCliTaskContext } from "./codex-history-titles.js";
 import { isLoopbackRequest, requestIpForLog, requestRoutePath, requestSessionUser, secureTokenMatches } from "./request-helpers.js";
-import { createCliModelsExecutors } from "./cli-models-executors.js";
+import { createChatPicker } from "./chat-picker.js";
 import { createSpaceAgentAdapter } from "./space-agent.js";
 import {
   completeRoomAgentPrompt,
@@ -462,29 +460,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       clientInfo: { name: "space", title: "Space", version: config.version },
       timeoutMs: 5_000
     }));
-  const cliChatRuntimeState = async (runtimeId: string) => {
-    const registry = await cliRuntimeRegistryCache.read();
-    const runtime = findRuntime(registry, runtimeId);
-    if (!runtime || runtime.adapterStatus !== "ENABLED" || !runtime.detectedCommandPath) {
-      return { enabled: false, reason: runtime?.statusReason ?? `${runtimeId} is not available.` };
-    }
-    const quotaExhausted = runtime.authState === "READY" && /quota|billing[- ]cycle|tokens/i.test(runtime.statusReason ?? "");
-    if (quotaExhausted) {
-      return { enabled: false, reason: runtime.statusReason ?? `${runtimeId} has no available tokens/quota.` };
-    }
-    return { enabled: true, reason: null };
-  };
-  const cliModelsExecutor = createCliModelsExecutors();
-  const cliChatProviderAdapters = config.cliChatTurnsEnabled
-    ? config.cliChatTurnRuntimeIds.map((runtimeId) =>
-        cliRuntimeModelsChatProviderAdapter({
-          runtimeId,
-          providerName: cliChatRuntimeName(runtimeId),
-          executeModels: cliModelsExecutor(runtimeId),
-          resolveState: cliChatRuntimeState
-        })
-      )
-    : [];
+  const { cliChatRuntimeState, scheduledPicker, cliModelsExecutor, cliChatProviderAdapters, readCodexChatCatalog, openCodeChatAdapter, refreshChat } = createChatPicker({
+    config, registry: () => cliRuntimeRegistryCache.read(), picker: () => picker, codexAgentControl, resolveOpenCode: () => resolveChatOpenCodeCatalogControl()
+  });
   const dotsRepository = store instanceof PostgresSpaceStore && config.databaseUrl
     ? PostgresDotsRepository.fromConnectionString(config.databaseUrl) : null;
   const dotMemoryRepository = dotsRepository && config.databaseUrl ? PostgresDotMemoryRepository.fromConnectionString(config.databaseUrl, config.memoryEmbeddingModel) : null;
@@ -562,6 +540,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         return results.map((result) => ({ artifactId: result.artifactId, coverage: result.coverage, line: describeCoverage(result) }));
       },
       cliChatProviderAdapters,
+      ...(options.store ? {} : { readCodexChatCatalog, openCodeChatAdapter }),
       openCodeControlResolver: async () => resolveChatOpenCodeCatalogControl(),
       openCodeSessionControlResolver: async (spaceAgentSessionId) =>
         resolveChatPaneOpenCodeControl(spaceAgentSessionId),
@@ -1073,14 +1052,22 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     options.serviceRestartCooldownPath ?? join(config.browserEvidenceArtifactRoot, "service-restarts", "core-restart-cooldown.json");
   const { findCodexThreadRuntimeSettings, waitForCodexThreadSettings } =
     createCodexThreadSettings({ store, findCodexThreadResumeSettings: options.findCodexThreadResumeSettings });
-  const { loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings } = createPaneCliModel({ store, cliTerminalManager, publicDistribution: config.publicDistribution, onUserCliHost: cliUserHosting.onUserCliHost,
+  const picker: DailyPickerCatalog = createDailyPickerCatalog({
+    rankingPath: join(config.installRoot, "var/space-nous-model-ranking.json"), scheduled: scheduledPicker,
+    keptPath: options.store ? undefined : join(config.browserEvidenceArtifactRoot, "cli-model-catalogs", "native.json"),
+    gateway: resolveGatewayAdminService, registry: () => cliRuntimeRegistryCache.read(), store,
+    enabled: id => cliRuntimeVisibility.isEnabled(id),
+    chat: refreshChat,
+    serverCatalog: async session => session.runtimeId === 'cli:codex' ? refreshCodexCatalog(session) : refreshOpenCodeCatalog(session)
+  });
+  const { refreshCodexCatalog, loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings } = createPaneCliModel({ picker, store, cliTerminalManager, publicDistribution: config.publicDistribution, onUserCliHost: cliUserHosting.onUserCliHost,
     cliRuntimeRegistryCache, codexSessionSocketProbe, codexSocketControlFactory, findCodexThreadRuntimeSettings,
-    findCodexThreadId: options.findCodexThreadId, findCodexModelControlThreads: options.findCodexModelControlThreads, nativeModelCatalogPath: join(config.browserEvidenceArtifactRoot, "cli-model-catalogs", "native.json") });
+    findCodexThreadId: options.findCodexThreadId, findCodexModelControlThreads: options.findCodexModelControlThreads });
   const { resolveOpenCodeServerControl } = createOpenCodeServerControlResolver({ opencodeStateRoot: options.opencodeStateRoot });
   const { resolveChatOpenCodeCatalogControl, resolveChatPaneOpenCodeControl } =
     createOpenCodeChatControl({ opencodeStateRoot: options.opencodeStateRoot }, config, store);
-  const { readPaneOpenCodeModelSettings, applyOpenCodePaneSelection } =
-    createOpenCodePaneModel({ store, cliTerminalManager, resolveOpenCodeServerControl });
+  const { refreshOpenCodeCatalog, readPaneOpenCodeModelSettings, applyOpenCodePaneSelection } =
+    createOpenCodePaneModel({ picker, store, cliTerminalManager, resolveOpenCodeServerControl });
   const roomPlanInventoryProvider = options.roomPlanInventoryProvider ?? createRoomPlanInventoryProvider({
     store,
     findPlanState: (threadId) => findCodexCliPlanState({ codexHome: codexDirectParityCodexHome, threadId }),
@@ -1870,9 +1857,13 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     browserSessionManager, persistRevocation, userRoleCache, nousRef, connectorCrypto, eventBus, notificationService, sessionAccess, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, mailCopilotGoogle: options.mailCopilotGoogle, mailCopilotGmailFetch: options.mailCopilotGmailFetch, passwordResetMail: options.passwordResetMail, mailCampaigns: () => mailCampaignsService, vaultKeptKey: vaultKeptKeyReader(() => vault, connectorCrypto, "instance-link"), linkVault: () => vault, linkGateway: { service: resolveGatewayAdminService, keyByHash: (keyHash) => gatewayRepositoryFor().findApiKeyByHash(keyHash) } });
 
   app.addHook("onClose", async () => { await sharedGatewayRepository?.dispose(); });
-  const { gatewayAdminService, reopenClosedPane, taskBrief } = registerUserToolRoutes(app, { store, config, options, auth, nousRef, connectorCrypto, cliTerminalManager, cliRuntimeVisibility,
+  const { gatewayAdminService, reopenClosedPane, taskBrief } = registerUserToolRoutes(app, { picker, store, config, options, auth, nousRef, connectorCrypto, cliTerminalManager, cliRuntimeVisibility,
     codexParity, unifiedCliTaskRegistry, agentSessionHistoryService, visibleCliRuntimeIds, hostStatsProvider, systemServicesProvider, installTelemetry,
     readDashboardAgents, gatewayRepositoryFor, roomPaneController, commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey: vaultKeyReader(store, () => vault), notificationService, taskMail: () => mailCopilotService });
+
+  if (!options.store && !config.publicDistribution) app.addHook("onReady", async () => {
+    void picker.bootstrap().catch(() => app.log.warn("Picker bootstrap unavailable; keeping the last catalog."));
+  });
 
   // The room routes: room access, the room list, shares, proof rooms with their controllers, room management and its account stores (room-routes-wiring.ts).
   const { assertRoomAccess, youtubePlaybackStore, youtubeAccountStore, browserAccountStore } = registerRoomRoutes(app, { config, store, options, eventBus,
@@ -1910,7 +1901,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     vault: { get repository() { return vault.repository; } } });
   const relaunchBrowsers = paneBrowserRelaunch({ store, roomOwner, accounts: paneBrowserAccounts, log: (details, message) => app.log.warn(details, message) });
   // The browser routes: the Vault, the CLI browser bridge and CDP proxy, the census, pane browsers and their frames, agent actions, pane CLI sessions (browser-routes-wiring.ts).
-  const { vault } = registerBrowserRoutes(app, { config, auth, store, eventBus, options, browserSessionManager, cliRuntimeVisibility, browserControlActivity, nousRef, publicSites,
+  const { vault } = registerBrowserRoutes(app, { config, auth, store, eventBus,
+    options: { ...options, readCodexProviderCatalog: options.readCodexProviderCatalog ?? (id => readCodexProviderCatalog(id, picker.disabled())) }, browserSessionManager, cliRuntimeVisibility, browserControlActivity, nousRef, publicSites,
     defaultRouteRateLimitOptions, connectorCrypto, effectivePaneProfileId, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService,
     appStudioService, securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, jobApplyService, mailCopilotService, geminiAccountEmails,
     readGeminiAccountProfileDetails, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations, withYouTubeAccountLock,

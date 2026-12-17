@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { gatewayFreeLedgerLine, gatewayResetButtonLabel, gatewayResetClearedText, gatewayResetGrantsText, gatewayWeekResetCredits, type GatewayAccount, type GatewayAccountDetail, type GatewayAnthropicBillingReport, type GatewayFreeLedger, type GatewayPoolModels,
+import { gatewaySharedCreditLine, gatewayFreeLedgerLine, gatewayResetButtonLabel, gatewayResetClearedText, gatewayResetGrantsText, gatewayWeekResetCredits, type GatewayAccount, type GatewayAccountDetail, type GatewayAnthropicBillingReport, type GatewayFreeLedger, type GatewayPoolModels,
   type GatewaySettings } from "@space/contracts";
 import { matchesAvailabilityFilter, type AccountAvailabilityFilter } from "../toolbar-metrics/account-availability.js";
 import { AvailabilityFilterBar, countAvailability } from "../toolbar-metrics/AccountQuotaCards.js";
@@ -32,6 +32,7 @@ const resetOutcomes: Record<string, string> = {
 function UsageWindows({ account, windows, now, compact = false }: {
   account: GatewayAccount; windows: GatewaySettings["displayAccountWindows"]; now: number; compact?: boolean;
 }) {
+  if (account.provider === "AZURE_OPENAI") return <span className="space-gateway-note">{account.azureCredit ? gatewaySharedCreditLine(account.azureCredit) : "No verified billing balance for this account."}</span>;
   if (account.quotaGroups && account.quotaGroups.length > 0) {
     return (
       <div className="gw-quota-groups">
@@ -166,7 +167,7 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
           ))}
         </p>
       ) : null}
-      {ledgerRow ? <p className="space-gateway-note gw-free-ledger-line"><strong>Free tokens</strong> {gatewayFreeLedgerLine(ledgerRow)}</p> : null}
+      {ledgerRow && account.provider !== "AZURE_OPENAI" ? <p className="space-gateway-note gw-free-ledger-line"><strong>Free tokens</strong> {gatewayFreeLedgerLine(ledgerRow)}</p> : null}
       <PoolModels entry={pools?.data.find((pool) => pool.provider === account.provider)} />
       {needsSignIn(account) ? (
         <div className="gw-signin-needed" role="status">
@@ -389,7 +390,7 @@ export function GatewayAccountsTab({ client, settings, initialAccountId, initial
         <details className="gw-free-ledger">
           <summary>Free tokens ({ledger.rows.length} pools): granted, used and left</summary>
           <ul>{ledger.rows.map((row) => (
-            <li key={row.provider}><strong>{row.label}</strong>{row.accounts ? "" : " (no account yet)"} · {gatewayFreeLedgerLine(row)}</li>
+            <li key={row.provider}><strong>{row.label}</strong>{row.accounts ? "" : " (no account yet)"} · {row.provider === "AZURE_OPENAI" ? "See each account for its sponsorship balance." : gatewayFreeLedgerLine(row)}</li>
           ))}</ul>
         </details>
       ) : null}

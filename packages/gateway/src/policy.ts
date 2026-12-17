@@ -1,3 +1,4 @@
+import { gatewayModelDisabled } from "@space/contracts";
 import type { GatewayApiKeyRecord } from "@space/db";
 import { gatewayError, type GatewayErrorEnvelope } from "./errors.js";
 
@@ -37,11 +38,11 @@ export interface PolicyResult {
  */
 export const RETIRED_CODEX_MODELS: Record<string, string> = { "gpt-5.5": "gpt-5.6-sol", "gpt-5.4": "gpt-5.6-sol", "gpt-5.4-mini": "gpt-5.6-luna" };
 
-export function applyRequestPolicy(input: Body, key: GatewayApiKeyRecord | null, options: { fastTier?: string } = {}): PolicyResult {
+export function applyRequestPolicy(input: Body, key: GatewayApiKeyRecord | null, options: { fastTier?: string; disabledModels?: string[] } = {}): PolicyResult {
   const body: Body = { ...input };
   if (key?.enforcedModel) body.model = key.enforcedModel;
   const asked = typeof body.model === "string" && body.model.trim() ? body.model.trim() : null;
-  assertModelAllowed(key, asked);
+  assertModelAllowed(key, asked, options.disabledModels);
   const successor = asked ? RETIRED_CODEX_MODELS[asked] : undefined;
   if (successor) throw new PolicyRejection(400, gatewayError("model_retired",
     `${asked} is retired on the ChatGPT accounts; ask ${successor} by name. Space Gateway never answers with another model in its place.`, "invalid_request_error"));
@@ -97,7 +98,8 @@ export function requestProvider(path: string, anthropicVersion: boolean, keyOnly
 }
 
 /** A key with a model allowlist serves only those models; a request that names no model is not an exception. */
-export function assertModelAllowed(key: GatewayApiKeyRecord | null, model: string | null): void {
+export function assertModelAllowed(key: GatewayApiKeyRecord | null, model: string | null, disabledModels?: string[]): void {
+  if (gatewayModelDisabled(model, disabledModels)) throw new PolicyRejection(403, gatewayError("model_not_allowed", "This model is disabled in Space Gateway.", "invalid_request_error"));
   if (key && key.allowedModels.length > 0 && (model === null || !key.allowedModels.includes(model))) {
     throw new PolicyRejection(403, gatewayError("model_not_allowed", model === null ? "This API key needs a model it has access to"
       : `This API key does not have access to model '${model}'`, "invalid_request_error"));

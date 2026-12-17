@@ -28,12 +28,16 @@ describe("a new Codex pane's provider", () => {
     expect(source, "an optimistic pane's null start must not wipe the Azure choice").toContain('if (!started && azure && !pane.id.startsWith("pane:optimistic-")) {');
   });
 
-  it("lists every pooled Azure resource as a non-pickable member, with a state and no balance of its own (operator 15/12)", () => {
+  it("lists every pooled Azure resource as a non-pickable member, with its own billing reading when available", () => {
     const quota = (row: ApiProviderAccount) => ({ codex: null, agy: null, claude: null, fetchedAt: 0, api: { data: [row], pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 } } }) as never;
-    const pooled = { ...azure, pooledAccounts: [{ label: "space-oll4-aoai", status: "CONNECTED" }, { label: "space-pir-aoai", status: "EXHAUSTED" }] } as ApiProviderAccount;
+    const pooled = { ...azure, pooledAccounts: [{ label: "space-oll4-aoai", status: "CONNECTED", credit: { left: 3100, granted: 5000, currency: "USD", readAt: "2026-12-16T00:00:00Z", source: "Billing", scope: "Subscription", stale: false } }, { label: "space-pir-aoai", status: "EXHAUSTED" }] } as ApiProviderAccount;
     const members = cliAccountAzurePool("cli:codex", quota(pooled))!;
     expect(members.map((member) => [member.name, member.availability.label, member.availability.tone, member.availability.percent])).toEqual([
-      ["space-oll4-aoai", "In pool", "ready", null], ["space-pir-aoai", "No credit", "blocked", null]]);
+      ["space-oll4-aoai", "$3,100.00 left", "ready", 62], ["space-pir-aoai", "Quota exhausted", "blocked", null]]);
+    expect(members[1]?.availability.detail).toContain("Balance not reported");
+    expect(pick([pooled])).toMatchObject({ label: "Account credits", percent: null });
+    const second = { ...pooled.pooledAccounts![0]!, label: "other", credit: { ...pooled.pooledAccounts![0]!.credit!, left: 5000, stale: true } };
+    expect(cliAccountAzurePool("cli:codex", quota({ ...pooled, pooledAccounts: [second] }))?.[0]?.availability).toMatchObject({ label: "$5,000.00 left", detail: expect.stringContaining("Last known") });
     expect(cliAccountAzurePool("cli:codex", quota(azure))).toBeNull();
     expect(cliAccountAzurePool("cli:claude", quota(pooled))).toBeNull();
   });

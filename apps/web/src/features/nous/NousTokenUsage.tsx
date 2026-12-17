@@ -20,8 +20,8 @@ const SPAN: Record<TokenUsagePeriod, string> = { day: "today so far", week: "the
 const fmt = (value: number) => value >= 1e9 ? `${(value / 1e9).toFixed(2)}B` : value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(Math.round(value));
 const usd = (value: number) => `$${value >= 100 ? value.toFixed(0) : value.toFixed(2)}`;
 
-export function NousTokenUsage({ active }: { active: boolean }) {
-  const [chosen, setPeriod] = useNousUiState<TokenUsagePeriod>("tokenUsage.period", "day", isPeriod);
+export function NousTokenUsage({ active, nousOnly = false }: { active: boolean; nousOnly?: boolean }) {
+  const [chosen, setPeriod] = useNousUiState<TokenUsagePeriod>(nousOnly ? "tokenCosts.period" : "tokenUsage.period", "day", isPeriod);
   const historyDays = useHistoryPeriodDays();
   const period = rangeFits(PERIODS.find((option) => option.id === chosen)!.days, historyDays) ? chosen : "day";
   const [data, setData] = useState<TokenUsageBreakdown | null>(null);
@@ -39,11 +39,11 @@ export function NousTokenUsage({ active }: { active: boolean }) {
   const daily = useMemo(() => shown?.days.map((day) => Object.values(day.providers).reduce((sum, value) => sum + value, 0)) ?? [], [shown]);
 
   return (
-    <section className="nous-load nous-token-usage" aria-label="Token usage">
-      <h3>Token usage</h3>
+    <section className="nous-load nous-token-usage" aria-label={nousOnly ? "Nous token costs" : "Token usage"}>
+      <h3>{nousOnly ? "Nous token costs" : "Token usage"}</h3>
       <DockChips label="Token usage period" value={period} onChange={setPeriod}
-        options={PERIODS.filter((option) => rangeFits(option.days, historyDays)).map(({ id, label }) => ({ id, label }))} />
-      {!shown ? <p className="nous-muted">{error ?? "Reading token usage…"}</p> : <TokenUsageView data={shown} daily={daily} animate={active} />}
+        options={PERIODS.filter((option) => rangeFits(option.days, historyDays)).map(({ id, label }) => ({ id, label: nousOnly ? ({ day: "Today", week: "7 days", month: "30 days" })[id] : label }))} />
+      {!shown ? <p className="nous-muted">{error ?? "Reading token usage…"}</p> : nousOnly ? <NousCosts data={shown} /> : <TokenUsageView data={shown} daily={daily} animate={active} />}
     </section>
   );
 }
@@ -108,4 +108,20 @@ function BarList({ label, total, rows }: { label: string; total: number; rows: B
       })}
     </ul>
   );
+}
+
+function NousCosts({ data }: { data: TokenUsageBreakdown }) {
+  const rows = data.processes.filter(row => row.kind === "nous");
+  const sum = (field: keyof TokenUsageFigures) => rows.reduce((n, row) => n + row[field], 0);
+  const input = sum("inputTokens"), output = sum("outputTokens"), total = input + output;
+  return <>
+    <div className="nous-cost-summary">
+      <div className="nous-cost-ring" aria-hidden="true" style={{background: total ? `conic-gradient(#49c4b1 0 ${100 * input / total}%, #a391ed 0)` : undefined}} />
+      <div><strong className="nous-load-percent">{fmt(total)}</strong><p>tokens · {SPAN[data.period]}</p>
+        <small>{usd(sum("costUsd"))} recorded cost · {sum("requests").toLocaleString("en-US")} requests</small></div>
+    </div>
+    <p className="nous-cost-key"><span>Input {fmt(input)}</span><span>Output {fmt(output)}</span></p>
+    {rows.length ? <Bars title="By Nous activity" total={total} rows={rows.map(row => ({...row, name: row.label, note: row.detail}))} /> : <p>No Nous requests recorded for this period.</p>}
+    <footer className="nous-load-footer">Space Gateway · {data.timeZone} · Updated {formatUserTime(data.until)}</footer>
+  </>;
 }

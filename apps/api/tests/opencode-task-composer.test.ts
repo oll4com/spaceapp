@@ -24,4 +24,11 @@ describe("OpenCode pane composer for scheduled tasks", () => {
     expect(roomComposerEmpty(narrow)).toBe(true);
     expect(roomComposerEmpty(box("Build   GLM-5.4 Space Gateway", "half-written draft"))).toBe(false);
   });
+
+  // 17/12 audit: task:QxUqGwhZU2yO was dropped 16/12 09:43Z after 180 min as "holding a draft"; its status row showed no agent name.
+  it("reads a status row without Build/Plan, right above the box's bottom border", () => {
+    const quoted = "┃\n┃\n┃\n┃  Claude Opus 4.6 (Amazon… · low\n╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n/opt/spaceapp:main      103.7K (52%)";
+    expect(roomComposerEmpty(quoted)).toBe(true);
+    expect(roomComposerEmpty(box("Claude Opus 4.6 (Amazon… · low", "half-written draft"))).toBe(false);
+  });
 });
