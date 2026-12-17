@@ -1709,6 +1709,60 @@ describe("U4: the top tool failures of 19/10", () => {
     });
   });
 
+  it("does not resend work to OpenCode while its model is unavailable", async () => {
+    let screenText = "Build · gpt-6.2-astra";
+    const f = tools({ listPanes: async () => [{ ...pane("pane:andy0001", "Andy"), terminalRuntimeId: "cli:opencode" }],
+      inspectPane: async () => ({ state: "IDLE", screenText }) as never });
+    const send = () => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Continue.", when: "now" }, ctx);
+    expect((await send()).ok).toBe(true);
+    screenText = "Error: Model unavailable: space-gateway-azure/gpt-6.2-astra\nBuild · gpt-6.2-astra (unavailable)";
+    expect(await send()).toMatchObject({ ok: false, refused: true });
+    expect(f.roomTool).toHaveBeenCalledTimes(1);
+    screenText = "Build · gpt-6.2-astra";
+    expect((await send()).ok).toBe(true);
+  });
+
+  it("holds sends and control prompts for a failed OpenCode route until that provider and model answer again", async () => {
+    const modelId = "space-gateway-bedrock/claude-sonnet-4-6";
+    const since = "2026-12-16T08:39:40.730Z";
+    const dana = { ...pane("pane:dana0001", "Dana"), terminalRuntimeId: "cli:opencode", modelId };
+    const success = { provider: "BEDROCK", model: "claude-sonnet-4-6", status: "success", requestedAt: "2026-12-16T08:40:00Z" };
+    let latest = { ...success, status: "error" };
+    const listRequestLogs = vi.fn(async () => ({ data: [latest] }));
+    const f = tools({ listPanes: async () => [dana], ops: { gatewayAdmin: { listRequestLogs } as never },
+      inspectPane: async () => ({ state: "IDLE", modelId: dana.modelId, screenText: "Build · Claude Sonnet" }) as never,
+      paneActivity: async () => ({ status: "waiting", reason: "Run failed", error: "No accounts are available in Space Gateway.", modelId, since, source: "native" }) });
+    const send = () => f.tools.execute("space_send_to_pane", { room: "Main", panes: [dana.id], text: "Continue.", when: "now" }, ctx);
+    expect(await send()).toMatchObject({ ok: false, refused: true, result: expect.stringContaining(`Dana: Space Gateway no_accounts for ${modelId}`) });
+    expect(listRequestLogs).toHaveBeenCalledWith({ limit: 1, filter: { providers: ["BEDROCK"], models: ["claude-sonnet-4-6"], from: "2026-12-16T08:39:40.731Z" } });
+    latest = { ...success, provider: "VERTEX" };
+    const action = { kind: "pane", operation: "prompt", target: { paneNames: ["Dana"] }, text: "Continue." };
+    expect(await f.tools.execute("space_execute", { room: "Main", actions: [action] }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("no_accounts") });
+    latest = { ...success, model: "claude-opus-4-6" };
+    expect(await send()).toMatchObject({ refused: true });
+    latest = { ...success, requestedAt: since };
+    expect(await send()).toMatchObject({ refused: true });
+    expect(f.roomTool).not.toHaveBeenCalled();
+    latest = success;
+    expect((await send()).ok).toBe(true);
+    latest = { ...success, status: "error" };
+    dana.modelId = "space-gateway-azure/gpt-6.2-astra";
+    expect((await send()).ok).toBe(true);
+    expect(f.roomTool).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds an unreadable OpenCode pane with a pre-upgrade auto report and accepts a later successful turn", async () => {
+    let done = false;
+    const f = tools({ listPanes: async () => [{ ...pane("pane:dana0001", "Dana"), terminalRuntimeId: "cli:opencode", modelId: "space-gateway-bedrock/claude-sonnet-4-6" }],
+      paneActivity: async () => done ? { status: "done", source: "native" } : undefined,
+      paneLastReport: async () => ({ source: "AUTO", status: "BLOCKED", at: "2026-12-16T09:09:52Z", summary: "Run failed 30 min ago: No accounts are available in Space Gateway.; switch its model or restart it." }) });
+    const send = () => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Dana"], text: "Continue.", when: "now" }, ctx);
+    expect(await send()).toMatchObject({ refused: true, result: expect.stringContaining("no_accounts") });
+    done = true;
+    expect((await send()).ok).toBe(true);
+    expect(f.roomTool).toHaveBeenCalledTimes(1);
+  });
+
   it("sends to a busy pane after its turn instead of failing \"now\"", async () => {
     const f = tools({}, { "pane:andy0001": "RUNNING" });
     // Busy-pane guard (operator 28/11): only the pane's own task goes after its turn; a bare "continue" is its own.

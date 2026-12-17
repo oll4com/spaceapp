@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
+import type { OutgoingHttpHeaders } from "node:http";
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { CLOUD_CREDIT_ROUTES, GATEWAY_FREE_ROUTES, NOUS_AZURE_MODEL, NOUS_FREE_POOLS, NOUS_SPACE_ROUTES, nousRouteModel, nousSpaceModel, type GatewayProviderRoute, type GatewaySettings } from "@space/contracts";
+import { gatewayModelDisabled, CLOUD_CREDIT_ROUTES, GATEWAY_FREE_ROUTES, NOUS_AZURE_MODEL, NOUS_FREE_POOLS, NOUS_SPACE_ROUTES, nousRouteModel, nousSpaceModel, type GatewayProviderRoute, type GatewaySettings } from "@space/contracts";
 import { PACE_CAP } from "../../router/balancer.js";
 import { isClaudeCodeRequest } from "../claude/api-key.js";
 import { rankedFreePools } from "../../nous-model-ranking.js";
+import { createAdminGuard } from "../../admin/codex-sign-in.js";
+import { azureCodexRefusal } from "../key-pools/azure-codex-refusal.js";
+import { MANAGED_CODEX_CATALOG, type ManagedCodex } from "./managed-codex.js";
+import { CODEX_PILOT_BASE, hasPrivateContext, registerPilotCatalog } from "./codex-pilot.js";
 import { chatRequestOf, messagesResponseOf, messagesStreamOf } from "./messages-to-chat.js";
 
 /**
@@ -41,7 +46,7 @@ export const SPACE_ROUTE_PATHS: Record<GatewayProviderRoute, Partial<Record<Spac
 const isTranslated = (route: GatewayProviderRoute, protocol: SpaceProtocol) => protocol === "messages" && !SPACE_ROUTE_PATHS[route].messages && GATEWAY_FREE_ROUTES.has(route) && Boolean(SPACE_ROUTE_PATHS[route].chat);
 const pathFor = (route: GatewayProviderRoute, protocol: SpaceProtocol) => (isTranslated(route, protocol) ? SPACE_ROUTE_PATHS[route].chat : SPACE_ROUTE_PATHS[route][protocol]);
 const protocolsOf = (route: GatewayProviderRoute) => (["messages", "responses", "chat"] as const).filter((protocol) => pathFor(route, protocol));
-const FORWARDED_OUT = new Set(["host", "content-length", "connection", "transfer-encoding", "x-space-internal-token", "x-space-gateway-route", "accept-encoding"]);
+const FORWARDED_OUT = new Set(["x-space-codex-catalog", "x-space-codex-thread", "host", "content-length", "connection", "transfer-encoding", "x-space-internal-token", "x-space-gateway-route", "accept-encoding"]);
 const MODELS_TTL_MS = 5 * 60_000;
 /** OpenCode v1's output ceiling (OUTPUT_TOKEN_MAX), which v2 no longer applies to a listed limit. */
 const OPENCODE_OUTPUT_MAX = 32_000;
@@ -77,6 +82,7 @@ const NOT_ALLOWED = "provider_not_allowed";
 const errorCodeOf = (text: string) => { try { const code = (JSON.parse(text) as { error?: { code?: unknown } }).error?.code; return typeof code === "string" ? code : ""; } catch { return ""; } };
 
 export interface SpacePoolOptions {
+  managedCodex?: ManagedCodex;
   /** The daily-ranked free pools a Nous Cloud key's Auto ends on (default the ranking file, nous-model-ranking.ts). */
   freePools?: typeof rankedFreePools;
   settings: () => Promise<GatewaySettings>;
@@ -119,6 +125,7 @@ export function spaceRefusalOf(status: number, code: string, message = ""): { ki
  * shortcut: one model per route that answered 200 on 5/11 (the class is not used); pick per class from a probe when the free routes carry real auto traffic.
  */
 export const SPACE_FREE_AUTO_MODEL: Partial<Record<GatewayProviderRoute, string>> = {};
+const EXACT_CAPACITY_REFUSALS = new Set(["no_accounts", "usage_limit_reached", "no_plan_support_for_model", "DeploymentNotFound", "azure_credit_unavailable", "credit_expired"]);
 const FAILS_OVER: ReadonlySet<SpaceRefusalKind> = new Set(["budget", "quota", "throttle", "unavailable", "unknown"]);
 /** The refusals an auto request passed on its way, for the client of the route that served (no messages: header-safe ASCII). */
 const fallbackHeader = (refusals: SpaceRefusal[]) => JSON.stringify(refusals.map(({ route, model, kind, scope, code, resets_at }) => ({ route, model, kind, scope, code, resets_at })));
@@ -150,24 +157,24 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
   };
 
   /** A route's model ids for this caller (its key may narrow them); a short cache spares the native catalogs. */
-  async function routeModels(request: FastifyRequest, route: GatewayProviderRoute): Promise<{ ids: string[]; limits: Record<string, ModelLimits> } | { status: number; message: string; code?: string }> {
+  async function routeModels(request: FastifyRequest, route: GatewayProviderRoute, pilot = false): Promise<{ ids: string[]; limits: Record<string, ModelLimits> } | { status: number; message: string; code?: string }> {
     const path = SPACE_ROUTE_PATHS[route].models;
     if (!path) return { status: 404, message: "This route has no gateway-key protocol." };
     const auth = createHash("sha256").update(`${request.headers.authorization ?? ""}\0${request.headers["x-api-key"] ?? ""}`).digest("hex");
-    const cacheKey = `${route}\0${auth}`;
-    const cached = modelCache.get(cacheKey);
+    const cacheKey = `${route}\0${auth}\0${pilot}`;
+    const cached = pilot ? undefined : modelCache.get(cacheKey);
     const alive = (ids: string[]) => (options.isDead ? ids.filter((id) => !options.isDead!(route, id)) : ids);
     if (cached && now() - cached.at < MODELS_TTL_MS) return { ids: alive(cached.ids), limits: cached.limits };
     const headers = forwardHeaders(request, route);
     if (route !== "CLAUDE" && route !== "CLAUDE_OPENCODE") delete headers["anthropic-version"];
     try {
-      const response = await fetchImpl(`${base}${path}`, { method: "GET", headers, redirect: "error" });
+      const response = await fetchImpl(`${base}${path}${pilot ? "?space_pilot_catalog=1" : route === "CODEX" ? "?space_native=1" : ""}`, { method: "GET", headers, redirect: "error" });
       if (!response.ok) { const text = (await response.text()).slice(0, MAX_ERROR_BODY); return { status: response.status, message: text.slice(0, 300), code: errorCodeOf(text) }; }
       const data = (await response.json() as { data?: Array<Record<string, unknown>> }).data ?? [];
       const listed = data.filter((item): item is Record<string, unknown> & { id: string } => typeof item?.id === "string");
       const ids = listed.map((item) => item.id);
       const limits = Object.fromEntries(listed.map((item) => [item.id, limitsOf(item)]));
-      modelCache.set(cacheKey, { at: now(), ids, limits });
+      if (!pilot) modelCache.set(cacheKey, { at: now(), ids, limits });
       return { ids: alive(ids), limits };
     } catch (error) {
       return { status: 502, message: error instanceof Error ? error.message : "unreachable" };
@@ -179,15 +186,39 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
     let code = "";
     let message = text.trim().slice(0, 500);
     try {
-      const error = (JSON.parse(text) as { error?: { code?: unknown; message?: unknown; type?: unknown } }).error ?? {};
+      const error = (JSON.parse(text) as { error?: { code?: unknown; param?: unknown; message?: unknown; type?: unknown } }).error ?? {};
       code = typeof error.code === "string" ? error.code : typeof error.type === "string" ? error.type : "";
       if (typeof error.message === "string") message = error.message;
+      if (route === "AZURE_OPENAI" && response.status === 400) message = azureCodexRefusal(error)?.detail ?? message;
     } catch { /* not JSON */ }
     const seconds = Number(response.headers.get("retry-after"));
     // A reset only when the upstream says it (Retry-After); otherwise unknown, never guessed.
     const resetsAt = Number.isFinite(seconds) && seconds > 0 ? new Date(now() + seconds * 1000).toISOString() : null;
     return { route, model: model === null ? null : idOf(route, model), status: response.status, ...spaceRefusalOf(response.status, code, message), code: code || `http_${response.status}`,
       message, resets_at: resetsAt };
+  }
+
+  /**
+   * A body still arriving goes straight to the socket, after taking the reply from Fastify. A stream sent from a
+   * preHandler otherwise leaves `reply.sent` false until it ends, so Fastify also runs the native route handler that
+   * owns the same path; its second answer makes Fastify's fallback error handler write headers again, and that
+   * ERR_HTTP_HEADERS_SENT leaves the worker (16/12: every Azure turn restarting space-gateway). Hijacked, the reply is
+   * final and the client gets exactly the one answer.
+   */
+  function stream(reply: FastifyReply, body: Readable) {
+    reply.hijack();
+    try {
+      reply.raw.writeHead(reply.statusCode, reply.getHeaders() as OutgoingHttpHeaders);
+    } catch {
+      body.destroy();
+      reply.raw.destroy();
+      return reply;
+    }
+    // A client that leaves or an upstream that fails ends this one stream; neither may reach Fastify's error path.
+    reply.raw.on("close", () => body.destroy());
+    body.on("error", () => reply.raw.destroy());
+    body.pipe(reply.raw);
+    return reply;
   }
 
   async function send(reply: FastifyReply, response: Response, route: string, id: string, passed: SpaceRefusal[] = [], translated = false) {
@@ -198,22 +229,26 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
     if (requestId) reply.header("x-request-id", requestId);
     if (translated) {
       const streamed = (response.headers.get("content-type") ?? "").includes("text/event-stream");
-      if (streamed && response.body) return reply.header("content-type", "text/event-stream").send(Readable.from(messagesStreamOf(response.body, id)));
+      if (streamed && response.body) return stream(reply, Readable.from(messagesStreamOf(response.body, id)));
       return reply.header("content-type", "application/json").send(messagesResponseOf(await response.json().catch(() => null), id));
     }
-    return reply.send(response.body ? Readable.fromWeb(response.body as import("node:stream/web").ReadableStream) : "");
+    return response.body ? stream(reply, Readable.fromWeb(response.body as import("node:stream/web").ReadableStream)) : reply.send("");
   }
 
-  async function serve(request: FastifyRequest, reply: FastifyReply, protocol: SpaceProtocol) {
+  async function serve(request: FastifyRequest, reply: FastifyReply, protocol: SpaceProtocol, exact = false, thread?: {hash: string | null; pinned: boolean}) {
     const body = request.body;
     if (!body || typeof body !== "object" || Array.isArray(body)) return reply.code(400).send(spaceError(protocol, 400, "invalid_request", "A JSON body is required."));
     const asked = (body as { model?: unknown }).model;
-    const parsed = typeof asked === "string" ? nousSpaceModel(asked) : null;
+    const settings = await options.settings();
+    if (gatewayModelDisabled(asked, settings.disabledModels)) return reply.code(403).send(spaceError(protocol, 403, "model_not_allowed", "This model is disabled in Space Gateway."));
+    if (exact && (typeof asked !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(asked))) return reply.code(400).send(spaceError(protocol, 400, "invalid_request", "Use the exact deployment name on the Codex pilot."));
+    if (exact && !thread?.pinned && hasPrivateContext(body as Record<string, unknown>)) return reply.code(409).send(spaceError(protocol, 409, "provider_bound_context", "This input belongs to a provider or account. Continue on the original profile."));
+    const parsed = exact ? { auto: 3 as const } : typeof asked === "string" ? nousSpaceModel(asked) : null;
     if (!parsed) return reply.code(400).send(spaceError(protocol, 400, "model_not_found",
       "Name a Space model: <route>:<model> (claude:, codex:, opencode-claude:, openai:, openrouter:, openrouter-free:, deepseek:, groq:, nvidia:, cloudflare:, google:, adaption:, amd:, inception:, agentrouter:, freeai:, azure:, zai:, siliconflow:, ovh:, mistral:, bedrock:, vertex:, local:) or auto, auto-balanced, auto-light. GET /pools/space/v1/models lists them."));
-    const order = (await options.settings()).providerOrder;
+    const order = settings.providerOrder;
     const controller = new AbortController();
-    request.raw.once("close", () => { if (!reply.raw.writableEnded) controller.abort(); });
+    (exact ? reply.raw : request.raw).once("close", () => { if (!reply.raw.writableEnded) controller.abort(); });
 
     const attempt = async (route: GatewayProviderRoute, model: string): Promise<Response | SpaceRefusal> => {
       // Without the internal token the API-key route would quietly become the subscription route: refused instead.
@@ -221,17 +256,21 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
         message: "The Claude API-key route needs the gateway's internal token.", resets_at: null };
       const translated = isTranslated(route, protocol);
       const headers = forwardHeaders(request, route);
+      if (route === "AZURE_OPENAI" && thread?.hash && options.internalToken) {
+        headers["x-space-codex-thread"] = thread.hash; headers["x-space-internal-token"] = options.internalToken;
+      }
       if (translated) { delete headers["anthropic-version"]; delete headers["anthropic-beta"]; }
       // A translated request keeps max_tokens within the model's own output cap (its catalog row, cached), named as Azure's GPT-5 models want it.
       const listed = translated ? await routeModels(request, route) : null;
       const maxOutput = listed && "limits" in listed ? listed.limits[model]?.max_output_tokens : undefined;
       const payload = translated ? chatRequestOf({ ...body, model }, { maxOutput }) : { ...body, model };
-      const post = (sent: Record<string, unknown>) => fetchImpl(`${base}${pathFor(route, protocol)}`, { method: "POST", headers: { ...headers, "content-type": "application/json" },
+      const nativePath = exact && route === "AZURE_OPENAI" ? "/pools/azure/v1/sponsored/responses" : pathFor(route, protocol);
+      const post = (sent: Record<string, unknown>) => fetchImpl(`${base}${nativePath}${exact ? "?space_exact=1" : route === "CODEX" ? "?space_native=1" : ""}`, { method: "POST", headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify(sent), signal: controller.signal, redirect: "error" });
       try {
         const response = await post(payload);
         // Once: a model whose window the catalog does not list says it in its refusal.
-        const fitted = response.status === 400 ? fittedOutput(payload, (await response.clone().text()).slice(0, MAX_ERROR_BODY)) : null;
+        const fitted = !exact && response.status === 400 ? fittedOutput(payload, (await response.clone().text()).slice(0, MAX_ERROR_BODY)) : null;
         return fitted ? await post(fitted) : response;
       } catch (error) {
         return { route, model: idOf(route, model), status: 502, kind: "unknown", scope: null, code: "route_unreachable", message: error instanceof Error ? error.message : "unreachable", resets_at: null };
@@ -259,12 +298,13 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
 
     const refusals: SpaceRefusal[] = [];
     for (const { route, enabled } of order) {
+      if (exact && (thread?.pinned ? route !== "AZURE_OPENAI" : route !== "CODEX" && route !== "AZURE_OPENAI")) continue;
       if (!enabled || !pathFor(route, protocol) || route === "LOCAL") continue;
       // Plan clipboard:DotwYXVD2N3n step 6: what the pace cap holds is not a shortage, so the paid Claude API key never takes it.
       if (route === "CLAUDE_OPENCODE" && refusals.some((item) => item.code === PACE_CAP)) continue;
       // The cloud credits never serve Claude Code (operator 7/11, nous_msg:21ec89e5); its pool would refuse it with a 403 that ends auto.
       if (CLOUD_CREDIT_ROUTES.has(route) && isClaudeCodeRequest(request.headers)) continue;
-      const models = await routeModels(request, route);
+      const models = await routeModels(request, route, exact);
       if (!("ids" in models)) {
         if (models.code === NOT_ALLOWED) continue;
         if (spaceRefusalOf(models.status, "").kind === "auth") return reply.code(models.status).send(spaceError(protocol, models.status, "invalid_api_key", models.message, { route }));
@@ -272,7 +312,7 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
         continue;
       }
       const fixed = SPACE_FREE_AUTO_MODEL[route];
-      const model = route === "AZURE_OPENAI" ? models.ids.find((id) => id === NOUS_AZURE_MODEL)
+      const model = exact ? models.ids.find(id => id === asked) : route === "AZURE_OPENAI" ? models.ids.find((id) => id === NOUS_AZURE_MODEL)
         : fixed && models.ids.includes(fixed) ? fixed : nousRouteModel(models.ids.map((id) => ({ id })), parsed.auto)?.id;
       if (!model) { refusals.push({ route, model: null, status: 404, kind: "unavailable", scope: null, code: "no_model", message: "No model on this route for this key.", resets_at: null }); continue; }
       const outcome = await attempt(route, model);
@@ -280,6 +320,10 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
       if (outcome instanceof Response && outcome.ok) return send(reply, outcome, route, idOf(route, model), refusals, translated);
       const refused = outcome instanceof Response ? await refusal(route, model, outcome) : outcome;
       if (refused.code === NOT_ALLOWED) continue;
+      // Only definite capacity refusals may move an exact turn. A disconnect/5xx may have executed the request.
+      if (exact && (refused.code === PACE_CAP || (!EXACT_CAPACITY_REFUSALS.has(refused.code) && refused.kind !== "throttle"))) {
+        return reply.code(refused.status).send(spaceError(protocol, refused.status, refused.code, refused.message, { route, model: refused.model }));
+      }
       // Auth and request errors stop here: no other route is used to get around a refused key or a bad request. A translated free route's
       // request error is its own limit (max_tokens, Groq's 413 per-minute tokens) on a request the Claude route took, so the next route tries.
       if (!FAILS_OVER.has(refused.kind) && !(translated && refused.kind === "other")) return reply.code(refused.status).header("x-space-route", route)
@@ -307,11 +351,48 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
       { kind: "exhausted", resets_at: known[0] ?? null, attempts: refusals }));
   }
 
+  app.post(`${CODEX_PILOT_BASE}/responses`, (request, reply) => serve(request, reply, "responses", true));
+  const pilotCatalogHeaders = (request: FastifyRequest, route: GatewayProviderRoute) => {
+    if (request.routeOptions.url === MANAGED_CODEX_CATALOG) return { "x-space-codex-catalog":"1", "x-space-internal-token":options.internalToken! } as Record<string,string>;
+    const headers = forwardHeaders(request, route); delete headers["anthropic-version"]; return headers;
+  };
+  const catalog = registerPilotCatalog(app, options.settings, (request, route, query) => fetchImpl(`${base}${SPACE_ROUTE_PATHS[route].models}${query}`, {
+    headers: pilotCatalogHeaders(request, route), redirect: "error", signal: AbortSignal.timeout(20_000) }));
+  if (options.managedCodex) app.get(MANAGED_CODEX_CATALOG, async (request,reply) => {
+    if (!await createAdminGuard(options.internalToken)(request,reply)) return reply;
+    reply.header("x-space-managed-codex","1").header("x-space-azure-efforts","1");
+    return catalog(request,reply,options.managedCodex!.clientVersion());
+  });
+  if (options.managedCodex) app.addHook("preHandler", async (request, reply) => {
+    const path = request.url.split("?")[0];
+    if (!(request.method === "GET" && path === "/v1/models" || request.method === "POST" && (path === "/v1/responses" || path === "/v1/responses/compact"))) return;
+    const query = request.query as Record<string,unknown>;
+    if (query.space_native === "1" || query.space_exact === "1" || query.space_pilot_catalog === "1") return; // Native hops must never loop into the union.
+    const managed = options.managedCodex!;
+    const client = await managed.identify(request);
+    if (!client) return;
+    if (request.method === "GET") {
+      reply.header("x-space-managed-codex", "1");
+      const result = await catalog(request, reply);
+      return reply.sent ? reply : reply.send(result);
+    }
+    if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) return;
+    const pinned = Boolean(client.hash && await managed.azure.get(client.hash));
+    if (path === "/v1/responses/compact") {
+      if (pinned) return reply.code(409).send(spaceError("responses",409,"provider_bound_context","Azure context cannot be compacted by the ChatGPT provider."));
+      return;
+    }
+    if (!pinned && hasPrivateContext(request.body as Record<string, unknown>)) {
+      if (await client.nativeOwns()) return; // Continue a proven ChatGPT history through its native affinity.
+      return reply.code(409).send(spaceError("responses", 409, "provider_bound_context", "Cannot verify the owner of this provider-bound input; continue on its original profile."));
+    }
+    return serve(request, reply, "responses", true, {hash:client.hash, pinned});
+  });
   app.post(`${POOL}/messages`, (request, reply) => serve(request, reply, "messages"));
   app.post(`${POOL}/responses`, (request, reply) => serve(request, reply, "responses"));
   app.post(`${POOL}/chat/completions`, (request, reply) => serve(request, reply, "chat"));
   app.get(`${POOL}/models`, async (request, reply) => {
-    const order = (await options.settings()).providerOrder;
+    const { providerOrder: order, disabledModels } = await options.settings();
     const routes = [];
     const data = [];
     for (const { route, enabled } of order) {
@@ -322,7 +403,7 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
       if (!("ids" in models) && models.code === NOT_ALLOWED) { routes.push({ route, name: NOUS_SPACE_ROUTES[route].name, enabled, available: false, protocols, reason: "Not allowed for this key." }); continue; }
       if (!("ids" in models) && spaceRefusalOf(models.status, "").kind === "auth") return reply.code(models.status).send(spaceError("chat", models.status, "invalid_api_key", "Invalid or missing gateway key."));
       routes.push({ route, name: NOUS_SPACE_ROUTES[route].name, enabled, available: "ids" in models, protocols, reason: "ids" in models ? null : `Models unavailable (${models.status}).` });
-      if ("ids" in models) for (const id of models.ids) data.push({ id: idOf(route, id), object: "model", created: 0, owned_by: "space", route, protocols, ...models.limits[id] });
+      if ("ids" in models) for (const id of models.ids) if (!gatewayModelDisabled(idOf(route, id), disabledModels)) data.push({ id: idOf(route, id), object: "model", created: 0, owned_by: "space", route, protocols, ...models.limits[id] });
     }
     const auto = ["auto", "auto-balanced", "auto-light"].map((id) => ({ id, object: "model", created: 0, owned_by: "space", route: null, protocols: ["messages", "responses", "chat"] }));
     return { object: "list", data: [...auto, ...data], routes };

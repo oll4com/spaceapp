@@ -18,7 +18,8 @@ import {
   isComposerLayoutIconVisible,
   isComposerSuggestionBarVisible,
   playLayoutSuggestionBeep,
-  useKeyboardAutocorrectSettings
+  useKeyboardAutocorrectSettings,
+  isLayoutDirectionEnabled
 } from "../keyboard-autocorrect/keyboard-autocorrect-settings.js";
 
 export interface RoomAgentComposerVoice {
@@ -219,8 +220,7 @@ export function RoomAgentComposer({ composerRef, draft, onDraftChange, onSubmit,
           layoutCheckTimerRef.current = window.setTimeout(() => {
             layoutCheckTimerRef.current = null;
             const detection = detectKeyboardLayoutMismatch(val);
-            const isLangSupported = (detection.direction === "toGreek" && autocorrectSettings.supportedLanguages.includes("el")) ||
-              (detection.direction === "toQwerty" && autocorrectSettings.supportedLanguages.includes("en"));
+            const isLangSupported = isLayoutDirectionEnabled(autocorrectSettings.supportedLanguages, detection.direction);
             if (detection.hasMismatch && detection.confidence >= 0.85 && isLangSupported) {
               setLayoutSuggestion(detection);
             } else {

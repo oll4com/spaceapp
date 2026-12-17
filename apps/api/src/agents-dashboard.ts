@@ -2,6 +2,7 @@ import { hibernatedIdleSince, isHibernatedSession, type Pane, type PaneCliSessio
 import type { SpaceStore } from "@space/runtime";
 import { isCliPane } from "./pane-guards.js";
 import { geminiTurnRunning } from "./gemini-native-turns.js";
+import { gatewayNoAccounts, NO_ACCOUNTS_MESSAGE, openCodeNoAccountsScreen } from "./nous/gateway-no-accounts.js";
 
 export type DashboardStatus = "working" | "waiting" | "done" | "idle";
 
@@ -186,7 +187,13 @@ export function openCodeDashboardActivity(messages: unknown[]): DashboardActivit
   if (last.error) {
     const failure = record(last.error);
     const aborted = failure.name === "MessageAbortedError";
-    const message = record(failure.data).message;
+    const data = record(failure.data);
+    const message = data.message;
+    if (!aborted && [failure.code, data.code, message, data.responseBody].some(gatewayNoAccounts)) {
+      const provider = typeof last.providerID === "string" && /^space-gateway-[\w-]+$/.test(last.providerID) ? last.providerID : null;
+      return { status: "waiting", reason: "Run failed", error: NO_ACCOUNTS_MESSAGE, since: iso(time.completed ?? time.created), source: "native",
+        modelId: provider && modelId && !modelId.startsWith(`${provider}/`) ? `${provider}/${modelId}` : modelId };
+    }
     return { status: aborted ? "idle" : "waiting", reason: aborted ? "Interrupted" : "Run failed", since: iso(time.completed ?? time.created), modelId, source: "native",
       ...(aborted ? {} : { error: String(typeof message === "string" && message.trim() ? message : failure.name ?? "unknown error").replace(/\s+/g, " ").trim().slice(0, 200) }) };
   }
@@ -376,8 +383,8 @@ export function createCliDashboardActivityReader(read: CliDashboardActivityReade
   const track = createActivityTracker(now);
   const corrected = new Map<string, string>();
   const resolve = async (session: PaneCliSession): Promise<DashboardActivityDetail> => {
-    const screen = async () => {
-      const text = await read.screenText(session).catch(() => "");
+    const screen = async (observed?: string) => {
+      const text = observed ?? await read.screenText(session).catch(() => "");
       const activity = screenActivity(dashboardScreenState(text));
       const resetsAt = activity.reason === "Usage limit" ? screenLimitResetsAt(text, now()) : null;
       return resetsAt ? { ...activity, resetsAt } : activity;
@@ -397,9 +404,13 @@ export function createCliDashboardActivityReader(read: CliDashboardActivityReade
     if (session.runtimeId === "cli:opencode") {
       const server = await read.openCode(session).catch(() => null);
       if (server?.busy) return { status: "working", source: "native" };
-      const fromScreen = await screen();
-      if (fromScreen.status !== "idle" || !server) return fromScreen;
-      return openCodeDashboardActivity(await server.messages().catch(() => [])) ?? { status: "idle", source: "native" };
+      const text = await read.screenText(session).catch(() => "");
+      const fromScreen = await screen(text);
+      if (fromScreen.status !== "idle") return fromScreen;
+      const messages = await server?.messages().catch(() => []);
+      if (messages?.length) return openCodeDashboardActivity(messages) ?? { status: "idle", source: "native" };
+      if (openCodeNoAccountsScreen(text)) return { status: "waiting", reason: "Run failed", error: NO_ACCOUNTS_MESSAGE, source: "screen" };
+      return server ? { status: "idle", source: "native" } : fromScreen;
     }
     if (session.runtimeId === "cli:gemini") {
       const latest = (await read.geminiTurns(session).catch(() => null))?.at(-1);

@@ -1,11 +1,12 @@
 import { act, fireEvent, render as renderBase, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PaneCliModelSettings } from "@space/contracts";
+import { clipboardItemSchema, type PaneCliModelSettings } from "@space/contracts";
 import { StrictMode, type ReactElement } from "react";
 import {
   createTerminalBootstrapBarrier,
   TerminalPane
 } from "../src/features/terminal-pane/TerminalPane.js";
+import { prepareFullscreenPaint } from "../src/features/terminal-pane/fullscreen-buffered-paint.js";
 import { recordFullscreenGeometry } from "../src/features/terminal-pane/fullscreen-geometry.js";
 import { resetCliClientEventReporter } from "../src/cli-client-event-reporter.js";
 import { createDemoRuntime } from "../src/demo/demo-runtime.js";
@@ -74,6 +75,7 @@ const xtermMock = vi.hoisted(() => ({
     scrollLinesCalls: number[];
     scrollToTopCalls: number;
     scrollToBottomCalls: number;
+    scrollToBottom: () => void;
     refreshCalls: Array<{ start: number; end: number }>;
     writeParsedHandlers: Set<() => void>;
     deferWrites: boolean;
@@ -2728,6 +2730,70 @@ describe("TerminalPane uploads and paste", () => {
     expect(terminal.scrollToBottomCalls).toBeGreaterThan(0);
   });
 
+  it.each(["following", "idle", "reading", "wheel", "touch", "keyboard", "scrollbar", "cancelled", "not an arrow", "other runtime"] as const)(
+    "restores the Codex fullscreen arrow tail only for uninterrupted follow: %s", async (scenario) => {
+      const runtimeId = scenario === "other runtime" ? "cli:gemini" : "cli:codex";
+      const session = cliSessionResponse(undefined, "RUNNING", true, { runtimeId });
+      apiMock.activeCliSession.mockResolvedValueOnce(session);
+      apiMock.cliRuntimes.mockResolvedValueOnce({ data: [session.runtime], checkedAt: "2026-12-16T13:50:00.000Z" });
+      if (scenario === "other runtime") {
+        const url = apiMock.cliTerminalWebSocketUrl.getMockImplementation()!;
+        apiMock.cliTerminalWebSocketUrl.mockImplementation((...args) => url(...args).replace("cli%3Acodex", "cli%3Agemini"));
+      }
+      const pane = cliPane({ terminalRuntimeId: runtimeId });
+      const surface = (isVisible: boolean) => <TerminalPane pane={pane} terminalFontSize={12} isVisible={isVisible} fullscreenLayout />;
+      const view = render(surface(true));
+      await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+      const host = view.container.querySelector<HTMLElement>(".terminal-xterm")!;
+      await waitFor(() => expect(host.dataset.terminalGeometryRepaired).toBeDefined());
+      await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+      const terminal = xtermMock.instances[0]!;
+      terminal.baseY = 1025;
+      terminal.viewportY = scenario === "reading" ? 300 : 1025;
+      act(() => terminal.emitScroll());
+      view.rerender(withVoiceInput(surface(false)));
+      const switchClick = new AbortController();
+      if (scenario === "idle") {
+        expect(prepareFullscreenPaint(pane.id, () => {}, switchClick.signal)).toBe(false);
+        vi.spyOn(terminal, "scrollToBottom").mockImplementationOnce(() => {
+          terminal.viewportY = 0;
+          terminal.emitScroll();
+        });
+        view.rerender(withVoiceInput(surface(true)));
+        await waitFor(() => expect(terminal.viewportY).toBe(1025));
+        return;
+      }
+      terminal.deferWrites = true;
+      await act(async () => {
+        MockWebSocket.instances[0]!.dispatchEvent(new MessageEvent("message", {
+          data: JSON.stringify({ type: "output", stream: "stdout", data: "buffered redraw" })
+        }));
+      });
+      if (scenario !== "not an arrow") expect(prepareFullscreenPaint(pane.id, () => {}, switchClick.signal)).toBe(true);
+      if (scenario === "cancelled") switchClick.abort();
+      view.rerender(withVoiceInput(surface(true)));
+      await waitFor(() => expect(terminal.pendingWrites.length).toBeGreaterThan(0));
+      // The capture's first automatic scroll loses one row; parsing the redraw then lands at zero.
+      terminal.viewportY = scenario === "reading" ? 300 : 1024;
+      act(() => terminal.emitScroll());
+      if (scenario === "wheel") fireEvent.wheel(host, { deltaY: -80 });
+      if (scenario === "touch") {
+        fireEvent.touchStart(host, { touches: [{ clientX: 20, clientY: 50 }] });
+        fireEvent.touchMove(host, { touches: [{ clientX: 20, clientY: 100 }] });
+      }
+      if (scenario === "keyboard") fireEvent.keyDown(host, { key: "PageUp" });
+      if (scenario === "scrollbar") {
+        const bar = host.appendChild(document.createElement("div"));
+        bar.className = "scrollbar";
+        fireEvent.pointerDown(bar);
+      }
+      terminal.baseY = 1018;
+      terminal.viewportY = scenario === "reading" ? 300 : 0;
+      act(() => { terminal.emitScroll(); terminal.completeNextWrite(); });
+      expect(terminal.viewportY).toBe(scenario === "following" ? 1018 : scenario === "reading" ? 300 : 0);
+    }
+  );
+
   it("preserves manual scroll-up on passive output but returns to the prompt for focus and input", async () => {
     render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
 
@@ -3764,6 +3830,24 @@ describe("TerminalPane uploads and paste", () => {
     } finally {
       window.localStorage.removeItem("space.promptVariables.v1");
     }
+  });
+
+  it("leaves paste in the prompt variable definition to the browser without sending CLI input", async () => {
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    fireEvent.click(await screen.findByRole("button", { name: /Prompt Variables \(#\)/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "New prompt variable" }));
+    const field = screen.getByLabelText("Definition / Injected Prompt");
+    act(() => field.focus());
+    const socket = MockWebSocket.instances[0]!;
+    socket.sent.length = 0;
+    expect(fireEvent.keyDown(field, { key: "v", code: "KeyV", ctrlKey: true })).toBe(true);
+    expect(fireEvent.paste(field, {
+      clipboardData: { files: [], items: [], types: ["text/plain"], getData: () => "two\nlines" }
+    })).toBe(true);
+    expect(document.activeElement).toBe(field);
+    expect(socket.sent.some(frame => JSON.parse(frame).type === "input")).toBe(false);
+    expect(apiMock.uploadCliFiles).not.toHaveBeenCalled();
   });
 
   it("sends a prompt variable as soon as Insert is clicked in the Prompt Variables menu", async () => {
@@ -6309,6 +6393,51 @@ describe("TerminalPane uploads and paste", () => {
         .map((frame) => JSON.parse(frame) as { type?: string; data?: string })
         .filter((frame) => frame.type === "input" && /^[\r\n]+$/.test(frame.data ?? ""))
     ).toEqual([]);
+  });
+
+  it("sends a blocked plan with three instruction-only steps to Codex once from the preview", async () => {
+    const text = "# Cache work\n\nCheck cache hits, update the counters and verify the result.";
+    const plan = clipboardItemSchema.parse({
+      id: "clipboard:plan-send", source: "PLAN", title: "Cache work", text, minimumModel: "other-provider/model",
+      paneId: "pane:previous", roomId: "room:previous", executionStatus: "BLOCKED", progressPercentage: 33,
+      steps: ["Check", "Update", "Verify"].map((title, index) => ({
+        order: index + 1, title, instructions: `${title} the counters.`, status: index === 0 ? "COMPLETED" : "PENDING"
+      })),
+      occurrenceCount: 1, characterCount: text.length, createdAt: "2026-12-14T12:00:00Z", lastUsedAt: "2026-12-14T12:00:00Z"
+    });
+    const planApi = apiMock as unknown as Record<string, unknown>;
+    const updatePlanProgress = vi.fn(async () => ({}));
+    planApi.clipboardItems = vi.fn(async () => ({ data: [plan], pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 } }));
+    planApi.updatePlanProgress = updatePlanProgress;
+    try {
+      render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+      await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+      const socket = MockWebSocket.instances[0]!;
+      act(() => xtermMock.instances[0]?.emitData("draft"));
+      socket.sent.length = 0;
+      fireEvent.click(await screen.findByRole("button", { name: /Open plans/i }));
+      fireEvent.click(await screen.findByText("Cache work"));
+      expect(screen.getByText(/Send to CLI clears the text/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Send to CLI" }));
+
+      await waitFor(() => expect(socket.sent.some(frame => frame.includes(plan.id))).toBe(true));
+      expect(screen.queryByText(/Complete the plan before starting/)).toBeNull();
+      expect(updatePlanProgress).toHaveBeenCalledExactlyOnceWith(plan.id, expect.objectContaining({
+        executionStatus: "IN_PROGRESS", paneId: "pane:cli-upload", roomId: "room:cli-upload"
+      }));
+      expect(apiMock.uploadCliFiles).toHaveBeenCalledTimes(1);
+      const file = (apiMock.uploadCliFiles.mock.calls[0]?.[0] as { files: File[] }).files[0]!;
+      expect(await readFileText(file)).toContain(text);
+      const inputs = socket.sent.map(frame => JSON.parse(frame)).filter(frame => frame.type === "input");
+      expect(inputs.map(frame => frame.data)).toEqual([
+        "\u0015", expect.stringContaining("plan-cache-work.md"),
+        'Implement the following plan: [File #1] ("Cache work")\nPlan ID: clipboard:plan-send\r'
+      ]);
+    } finally {
+      delete planApi.clipboardItems;
+      delete planApi.updatePlanProgress;
+      localStorage.removeItem("space_active_plan_pane:cli-upload");
+    }
   });
 
   it("inserts a previewed plan as a file reference without Enter and keeps the typed draft", async () => {

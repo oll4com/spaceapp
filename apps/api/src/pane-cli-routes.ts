@@ -1,3 +1,4 @@
+import { readManagedCatalog } from "./gateway/managed-codex-catalog.js";
 import type {} from "./request-context.js";
 import { type CliAccountBalancer, isCliBalancedRuntimeId } from "./cli-account-balancer.js";
 import type {} from "@fastify/websocket";
@@ -307,16 +308,16 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
     pane: Pane; active: PaneCliSession; modelId: string; reasoningEffort: string; traceId: string;
     assertControl: (current: PaneCliSession) => Promise<void>;
   }) => Promise<{ before: PaneCliModelSettings; current: { modelId: string; reasoningEffort: string }; updated: PaneCliSession }>;
-  readPaneCliModelSettings: (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{
+  readPaneCliModelSettings: (pane: Pane, session: PaneCliSession, traceId: string, verify?: boolean) => Promise<{
     settings: {
       sessionId: string; threadId: string | null; current: { modelId: string; reasoningEffort: string } | null;
-      models: CodexAppServerSocketModelOption[]; controlMode: "DIRECT"; isTurnActive: boolean;
+      models: CodexAppServerSocketModelOption[]; controlMode: "DIRECT"; isTurnActive: boolean; codexProvider?: string; codexAzureConfigured?: boolean;
     };
     activity: CodexCliTurnActivity; directControl: CodexAppServerSocketControlService; primaryThreadId: string | null | undefined;
     controlCwd: string | null; session: PaneCliSession;
   }>;
   resolveOpenCodeServerControl: (session: PaneCliSession) => Promise<OpenCodeServerControl>;
-  readPaneOpenCodeModelSettings: (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{
+  readPaneOpenCodeModelSettings: (pane: Pane, session: PaneCliSession, traceId: string, verify?: boolean) => Promise<{
     settings: Omit<PaneCliModelSettings, "threadId" | "controlMode" | "currentSource"> & {
       currentSource?: OpenCodeCurrentSource; threadId: null; controlMode: "OPENCODE";
     };
@@ -452,7 +453,7 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
     }
 
     if (isOpenCodeDirectParityRuntime(active.runtimeId)) {
-      const before = await readPaneOpenCodeModelSettings(pane, active, request.requestIdForSpace);
+      const before = await readPaneOpenCodeModelSettings(pane, active, request.requestIdForSpace, true);
       const parsedRef = parseOpenCodeCompositeModelId(input.modelId);
       const advertised = before.settings.models.some((model) => model.id === input.modelId);
       if (!parsedRef || !advertised) {
@@ -528,8 +529,10 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
         throw new SpaceConflictError("The CLI session changed before the model switch could be applied.");
       }
       await assertCliHttpMutationControl(request, currentSession);
-      const before = await readPaneCliModelSettings(pane, active, request.requestIdForSpace);
-      const selectedModel = before.settings.models.find((model) => model.id === input.modelId);
+      const before = await readPaneCliModelSettings(pane, active, request.requestIdForSpace, true);
+      const routed = before.settings.codexProvider === "space-gateway" && before.settings.codexAzureConfigured ? await readManagedCatalog() : null;
+      if (routed?.status === "unavailable") throw new SpaceConflictError("Space Gateway could not verify its live model catalog.");
+      const selectedModel = (routed?.status === "managed" ? routed.models : before.settings.models).find((model) => model.id === input.modelId);
       if (!selectedModel || !selectedModel.supportedReasoningEfforts.includes(input.reasoningEffort)) {
         throw new SpaceConflictError("The selected model and reasoning effort are not advertised by this Codex runtime.");
       }

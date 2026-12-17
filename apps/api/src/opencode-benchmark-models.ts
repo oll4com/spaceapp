@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { currentOpenCodeBinary, type ChessCliModel } from "./chess/chess-cli.js";
 import { runNativeMetadataCommand } from "./task-title-native.js";
-import { SPACE_AGENT_HOME } from "@space/contracts";
+import { azureModelName, SPACE_AGENT_HOME } from "@space/contracts";
 
 export interface OpenCodeModelCatalogEntry {
   id: string;
@@ -134,9 +134,6 @@ const SPACE_GATEWAY_FALLBACK_MODELS: Record<string, ChessCliModel[]> = {
     { id: "space-gateway-freeai/mistral", name: "mistral", efforts: ["default"] },
     { id: "space-gateway-freeai/deepseek-r1-7b", name: "deepseek-r1-7b", efforts: ["low", "medium", "high"] },
     { id: "space-gateway-freeai/deepseek-r1", name: "deepseek-r1", efforts: ["low", "medium", "high"] },
-  ],
-  "space-gateway-azure": [
-    { id: "space-gateway-azure/gpt-5-mini", name: "GPT-5 Mini (Azure credits)", efforts: ["low", "medium", "high"] },
   ],
 };
 
@@ -284,6 +281,8 @@ export async function loadOpenCodeBenchmarkModels(): Promise<Map<string, ChessCl
     }
   }
 
+  const azure = result.get("space-gateway-azure");
+  if (azure) result.set("space-gateway-azure", azure.map(m => ({...m, name: azureModelName(m.id.slice("space-gateway-azure/".length), m.name)})));
   cachedCatalog = { expiresAt: now + CACHE_TTL_MS, data: result };
   return result;
 }

@@ -9,6 +9,7 @@ import { hashGatewayApiKey } from "@space/gateway";
 import { createCsrfToken, signSession } from "../src/auth.js";
 import { createApp } from "../src/app.js";
 import { getApiConfig } from "../src/config.js";
+import { paneProviderAvailability } from "../src/gateway/pane-provider-availability.js";
 import { createGatewayAdminService } from "../src/gateway/gateway-service.js";
 
 const sessionSecret = "gateway-admin-test-secret";
@@ -70,6 +71,58 @@ describe("Space Gateway admin routes", () => {
     expect(accounts.body).not.toContain("secret-envelope");
     expect(accounts.body).not.toContain("chatgpt-a");
     expect(accounts.json().data[0]).toMatchObject({ id: accountId, primaryWindow: { usedPercent: 40 } });
+  });
+
+  it("reports pane capacity per key pool and recovers expired limits without a trial request", async () => {
+    const { app, repository } = await setup();
+    const url = "/api/admin/gateway/pane-provider-availability";
+    expect((await app.inject({ url, headers: authHeaders("OPERATOR") })).statusCode).toBe(403);
+    const account = repository.accounts[0]!;
+    const future = new Date(Date.now() + 60_000).toISOString();
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const key = { ...account, provider: "CLAUDE", source: "API_KEY", status: "QUOTA_EXCEEDED", blockedUntil: future } as const;
+    repository.accounts.push({ ...account, provider: "CLAUDE" }, key,
+      { ...key, provider: "GROQ", status: "RATE_LIMITED" }, { ...key, provider: "GROQ", status: "PAUSED", blockedUntil: past },
+      { ...key, provider: "NVIDIA", status: "RATE_LIMITED", blockedUntil: past },
+      { ...key, provider: "CLOUDFLARE_AI", status: "ACTIVE", secondaryWindow: { ...account.secondaryWindow, usedPercent: 100, resetAt: future } });
+    const check = { provider: "NVIDIA", model: "vendor/model", dead: true, reason: null, status: 404, deadSince: past, checkedAt: past } as const;
+    await repository.saveModelCheck(check);
+    const request = () => app.inject({ url, headers: authHeaders("ADMIN") });
+    const response = await request();
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.json()).toMatchObject({
+      "space-gateway-claude": { available: false }, "space-gateway-cloudflare": { available: false },
+      "space-gateway-groq": { available: false }, "space-gateway-adaption": { available: false },
+      "space-gateway-nvidia": { available: true, unavailableModels: ["vendor/model"] }
+    });
+    expect(response.body).not.toContain(account.id);
+    repository.accounts.push({ ...key, blockedUntil: past }, { ...key, provider: "GROQ", status: "ACTIVE", blockedUntil: null });
+    await repository.saveModelCheck({ ...check, dead: false });
+    const recovered = (await request()).json();
+    expect(recovered["space-gateway-claude"]).toEqual({ available: true });
+    expect(recovered["space-gateway-groq"]).toEqual({ available: true });
+    expect(recovered["space-gateway-nvidia"]).toEqual({ available: true });
+  });
+
+  it("keeps free models selectable when the paid grant stops and observes the monthly Claude budget", async () => {
+    const { repository } = await setup();
+    const key = { ...repository.accounts[0]!, source: "API_KEY" } as const;
+    repository.accounts.push({ ...key, provider: "CLAUDE" }, { ...key, provider: "ZAI" }, { ...key, provider: "BEDROCK" });
+    const now = Date.parse("2026-12-16T12:00:00Z");
+    const active = await paneProviderAvailability(repository, async () => null, now);
+    expect(active["space-gateway-zai"]?.allowedModels).toContain("glm-5.4");
+    expect(active["space-gateway-bedrock"]?.available).toBe(true);
+    vi.spyOn(repository, "providerDailyUsage").mockResolvedValue((["ZAI", "BEDROCK"] as const).map(provider => ({
+      provider, day: "2026-12-16", costUsd: 300, requests: 1, inputTokens: 0, outputTokens: 0, reasoningTokens: 0
+    })));
+    const stopped = await paneProviderAvailability(repository, async () => ({ budgetUsd: 500, monthSpentUsd: 500, remainingUsd: 0,
+      todaySpentUsd: 0, allowanceTodayUsd: 0, daysLeft: 16, stop: "MONTHLY_BUDGET_REACHED" }), now);
+    expect(stopped["space-gateway-claude"]?.available).toBe(false);
+    expect(stopped["space-gateway-bedrock"]?.available).toBe(false);
+    expect(stopped["space-gateway-zai"]?.available).toBe(true);
+    expect(stopped["space-gateway-zai"]?.allowedModels).toContain("glm-4.7-flash");
+    expect(stopped["space-gateway-zai"]?.allowedModels).not.toContain("glm-5.4");
   });
 
   it("reports the Claude API key account and what went through it", async () => {

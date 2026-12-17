@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CodexModelPicker, shortModelName } from "../src/features/codex-model-picker/CodexModelPicker.js";
 import type { AgentPaneModelProvider, PaneCliModelSettings } from "@space/contracts";
@@ -35,6 +35,147 @@ function provider(partial: Partial<AgentPaneModelProvider> & { providerId: strin
 }
 
 describe("CodexModelPicker provider availability", () => {
+  it("disables a spent native provider and restores it while open without switching the current model", async () => {
+    vi.useFakeTimers();
+    const original = globalThis.fetch;
+    const availability = vi.fn().mockImplementationOnce(async () => Response.json({ "space-gateway-claude": { available: false } }))
+      .mockRejectedValueOnce(new Error("Refresh failed"))
+      .mockImplementation(async () => Response.json({ "space-gateway-claude": { available: true } }));
+    vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => String(url).endsWith("/pane-provider-availability")
+      ? availability() : original(url, init));
+    try {
+      const settings = quickSettings();
+      const claude = { ...settings.models[0]!, id: "space-gateway-claude/claude-fable-5-1", displayName: "Claude Fable 5.1 (API credits)", description: "Claude (API credits)" };
+      settings.models = [claude, { ...settings.models[1]!, id: "other/second", displayName: "Second (api credits)" }];
+      settings.current = { modelId: claude.id, reasoningEffort: "medium" };
+      const onSwitch = vi.fn();
+      const { container } = render(<CodexModelPicker compact groupNativeProviders showLabel settings={settings} onSwitch={onSwitch} />);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: /change model/i })));
+      expect(container.innerHTML).not.toMatch(/API credits/i);
+      const option = screen.getByRole("option", { name: /Claude — No available/ });
+      const providers = screen.getByRole("combobox", { name: "Provider" });
+      const models = screen.getByRole("combobox", { name: "Model" });
+      expect(option).toHaveProperty("disabled", true);
+      expect(providers).toHaveProperty("disabled", false);
+      expect(models).toHaveProperty("disabled", true);
+      expect(screen.getByRole("slider")).toHaveProperty("disabled", true);
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(option).toHaveProperty("disabled", true);
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(option).toHaveProperty("disabled", false);
+      expect(models).toHaveProperty("disabled", false);
+      expect(models).toHaveProperty("value", claude.id);
+      expect(screen.getByRole("slider")).toHaveProperty("disabled", false);
+      fireEvent.change(providers, { target: { value: ":other" } });
+      expect(screen.getByRole("option", { name: "Second" })).toHaveProperty("disabled", false);
+      expect(onSwitch).not.toHaveBeenCalled();
+      fireEvent.keyDown(document, { key: "Escape" });
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(availability).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks each full upstream model id and routes healthy Chat choices through OpenCode", async () => {
+    const original = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => String(url).endsWith("/pane-provider-availability")
+      ? Promise.resolve(Response.json({
+        "space-gateway-nvidia": { available: true, unavailableModels: ["vendor/broken"] },
+        "space-gateway-zai": { available: true, allowedModels: ["flash"] }
+      })) : original(url, init));
+    try {
+      const settings = baseSettings();
+      const models = ["space-gateway-nvidia/vendor/broken", "space-gateway-nvidia/vendor/working", "space-gateway-zai/paid"]
+        .map(id => ({ ...settings.models[0]!, id, displayName: `${id} (API credits)` }));
+      const providers = [provider({ providerId: "custom", isCurrent: true, models: settings.models }), provider({ providerId: "opencode", models })];
+      const onSwitch = vi.fn(async (modelId: string, reasoningEffort: string) => ({ current: { modelId, reasoningEffort }, message: null }));
+      render(<CodexModelPicker compact settings={settings} providers={providers} onSwitch={onSwitch} />);
+      fireEvent.click(screen.getByRole("button", { name: /change model/i }));
+      expect(await screen.findByRole("option", { name: /space-gateway-zai — No models/ })).toHaveProperty("disabled", true);
+      fireEvent.change(screen.getByRole("combobox", { name: "Provider" }), { target: { value: "opencode:space-gateway-nvidia" } });
+      expect(screen.getByRole("option", { name: models[0]!.id })).toHaveProperty("disabled", true);
+      const select = screen.getByRole("combobox", { name: "Model" });
+      fireEvent.change(select, { target: { value: models[0]!.id } });
+      expect(onSwitch).not.toHaveBeenCalled();
+      fireEvent.change(select, { target: { value: models[1]!.id } });
+      await waitFor(() => expect(onSwitch).toHaveBeenCalledExactlyOnceWith(models[1]!.id, "none", "opencode"));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("drops a keyboard preview when the provider runs out before the selection settles", async () => {
+    vi.useFakeTimers();
+    const original = globalThis.fetch;
+    let available = true;
+    vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => String(url).endsWith("/pane-provider-availability")
+      ? Promise.resolve(Response.json({ "space-gateway-groq": { available } })) : original(url, init));
+    try {
+      const settings = quickSettings();
+      settings.models = settings.models.map(model => ({ ...model, id: `space-gateway-groq/${model.id}` }));
+      settings.current = { modelId: settings.models[0]!.id, reasoningEffort: "medium" };
+      const onSwitch = vi.fn();
+      render(<CodexModelPicker compact groupNativeProviders settings={settings} onSwitch={onSwitch} />);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: /change model/i })));
+      const select = screen.getByRole("combobox", { name: "Model" });
+      await act(() => vi.advanceTimersByTimeAsync(14_900));
+      fireEvent.keyDown(select, { key: "ArrowDown" });
+      fireEvent.change(select, { target: { value: settings.models[1]!.id } });
+      expect(select).toHaveProperty("value", settings.models[1]!.id);
+      available = false;
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(select).toHaveProperty("disabled", true);
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(onSwitch).not.toHaveBeenCalled();
+      expect(select).toHaveProperty("value", settings.current.modelId);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes an empty provider catalog until a model comes back", async () => {
+    vi.useFakeTimers();
+    try {
+      const settings = { ...baseSettings(), current: null, models: [] };
+      const refresh = vi.fn(async () => undefined);
+      const props = { compact: true, allowSelectionWithoutCurrent: true, settings, onSwitch: vi.fn(), onRefreshCatalog: refresh };
+      const other = provider({ providerId: "other", isInactive: true, models: baseSettings().models });
+      const view = render(<CodexModelPicker {...props} providers={[other, provider({ providerId: "back" })]} />);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: /select model/i })));
+      expect(screen.getByRole("option", { name: /back/ })).toHaveProperty("disabled", true);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(refresh).toHaveBeenCalledTimes(2);
+      view.rerender(<CodexModelPicker {...props} providers={[other, provider({ providerId: "back", models: baseSettings().models })]} />);
+      expect(screen.getByRole("option", { name: "back" })).toHaveProperty("disabled", false);
+      expect(screen.getByRole("option", { name: /other/ })).toHaveProperty("disabled", true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps the current native provider disabled when its last catalog entry disappears", () => {
+    const settings = baseSettings();
+    const other = { ...settings.models[0]!, id: "other/k3" };
+    const props = { compact: true, groupNativeProviders: true, onSwitch: vi.fn() };
+    const view = render(<CodexModelPicker {...props} settings={{ ...settings, models: [other] }} />);
+    fireEvent.click(screen.getByRole("button", { name: /change model/i }));
+    expect(screen.getByRole("combobox", { name: "Provider" })).toHaveProperty("value", ":kimi-code");
+    expect(screen.getByRole("option", { name: /kimi-code/ })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveProperty("disabled", true);
+    view.rerender(<CodexModelPicker {...props} settings={{ ...settings, models: [other, ...settings.models] }} />);
+    expect(screen.getByRole("option", { name: "kimi-code" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveProperty("value", settings.current!.modelId);
+    expect(props.onSwitch).not.toHaveBeenCalled();
+  });
+
+  it("removes legacy credits labels from expanded and accessible names for any provider", () => {
+    const settings = quickSettings();
+    settings.models[0]!.displayName = "Luna (API credits) (preview)";
+    const { container } = render(<CodexModelPicker settings={settings} onSwitch={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /change model/i }));
+    fireEvent.click(screen.getByRole("radio", { name: "Luna (preview)" }));
+    expect(container.innerHTML).not.toMatch(/API credits/i);
+  });
+
   it("shows the provider status reason inline when a provider has no usable models", async () => {
     const providers: AgentPaneModelProvider[] = [
       provider({
@@ -71,6 +212,29 @@ describe("CodexModelPicker provider availability", () => {
     const claudeOption = screen.getByRole("radio", { name: /Claude Code/ });
     expect((claudeOption as HTMLButtonElement).disabled).toBe(true);
   });
+});
+
+it("keeps the Gateway picker open while the live catalog resolves without a confirmed model", async () => {
+  let finish!: (value: Response) => void;
+  const original = globalThis.fetch;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => String(url).includes("codex-pane-catalog") ? pending : original(url, init));
+  try {
+    const settings = { ...baseSettings(), current: null, codexProvider:"space-gateway",codexAzureConfigured:true };
+    render(<CodexModelPicker compact allowSelectionWithoutCurrent settings={settings} onSwitch={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Select model and reasoning" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByText("Loading Gateway models…")).toBeTruthy();
+    finish(Response.json({status:"managed", models:[
+      {...settings.models[0],id:"future",displayName:"GPT-6.10 Sol"},
+      {...settings.models[0],id:"live-only",displayName:"Discovered now"},
+      {...settings.models[0],id:"earlier",displayName:"GPT-6.3 Astra"}
+    ]}));
+    expect(await screen.findByRole("option", {name:"Discovered now"})).toBeTruthy();
+    expect(screen.getAllByRole("option").map(option => option.textContent))
+      .toEqual(["Select model", "Discovered now", "GPT-6.3 Astra", "GPT-6.10 Sol"]);
+    expect(screen.queryByRole("option", {name:settings.models[0]!.displayName})).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
 });
 
 function quickSettings(): PaneCliModelSettings {
@@ -137,15 +301,53 @@ describe("CLI quick model picker", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("exposes XHigh and Max above High in the Azure Astra compact slider", async () => {
+  it("orders Azure releases and variants without switching the active deployment", () => {
+    const names = ["GPT-6.2 Sol", "GPT-6.3 Astra", "GPT-6 Astra", "GPT-5.3 Codex", "GPT-6.2 Astra", "gpt-chat-latest"];
+    const models = names.map((displayName, index) => ({ ...quickSettings().models[0]!, displayName, id: `deployment-${index}` }));
+    const settings = { ...quickSettings(), codexProvider: "space-gateway-azure", models,
+      current: { modelId: "deployment-4", reasoningEffort: "medium" } };
+    const onSwitch = vi.fn();
+    render(<CodexModelPicker compact settings={settings} onSwitch={onSwitch} />);
+    fireEvent.click(screen.getByRole("button", { name: /change model and reasoning/i }));
+    expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual([
+      "gpt-chat-latest", "GPT-5.3 Codex", "GPT-6 Astra", "GPT-6.2 Astra", "GPT-6.2 Sol", "GPT-6.3 Astra"
+    ]);
+    expect(screen.getByRole("combobox")).toHaveProperty("value", "deployment-4");
+    expect(onSwitch).not.toHaveBeenCalled();
+  });
+
+  it.each(["gpt-6.3-astra", "gpt-6.2-sol"])("replaces stale effort flags with the managed ordering for %s", async id => {
+    const onSwitch = vi.fn(async (modelId:string, reasoningEffort:string) => ({current:{modelId, reasoningEffort},message:null}));
+    const row = { id, displayName:id, isDefault:true, defaultReasoningEffort:"xhigh", supportedReasoningEfforts:["xhigh"] };
+    const settings = { ...quickSettings(), codexProvider:"space-gateway", codexAzureConfigured:true,
+      current:{modelId:id,reasoningEffort:"xhigh"}, models:[row] };
+    const levels = ["max","xhigh","medium","low","high"];
+    const original = globalThis.fetch;
+    vi.stubGlobal("fetch", (url:RequestInfo|URL, init?:RequestInit) => String(url).includes("codex-pane-catalog")
+      ? Promise.resolve(Response.json({status:"managed",models:[{...row,supportedReasoningEfforts:levels,reasoningOptions:levels.map(reasoningEffort=>({reasoningEffort}))}]})) : original(url, init));
+    try {
+      render(<CodexModelPicker compact settings={settings} onSwitch={onSwitch}/>);
+      fireEvent.click(screen.getByRole("button",{name:/change model and reasoning/i}));
+      const slider = await screen.findByRole("slider", {name:"Reasoning effort"});
+      expect(slider).toHaveProperty("value","3");
+      expect(Array.from(screen.getByRole("dialog").querySelectorAll(".terminal-quick-effort-labels span"), label=>label.textContent))
+        .toEqual(["Low", "Medium", "High", "XHigh", "Max"]);
+      fireEvent.change(slider, {target:{value:"4"}});
+      fireEvent.keyUp(slider, {key:"End"});
+      await waitFor(()=>expect(onSwitch).toHaveBeenLastCalledWith(id,"max",null));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("shows one unbranded Azure option per deployment and keeps the advertised XHigh and Max efforts", async () => {
     const id = "gpt-6.2-astra";
-    const settings: PaneCliModelSettings = { ...quickSettings(), current: { modelId: id, reasoningEffort: "high" }, models: [
-      { id, displayName: "GPT-6.2 Astra (Azure credits)", isDefault: true, defaultReasoningEffort: "high",
-        supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"] }
-    ] };
+    const row = { id, displayName: "GPT-6.2 Astra (Azure credits)", isDefault: true, defaultReasoningEffort: "high",
+      supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"] };
+    const settings: PaneCliModelSettings = { ...quickSettings(), codexProvider: "space-gateway-azure", current: { modelId: id, reasoningEffort: "high" },
+      models: [row, {...row,displayName:id}] };
     const onSwitch = vi.fn(async (modelId: string, reasoningEffort: string) => ({ current: { modelId, reasoningEffort }, message: null }));
     render(<CodexModelPicker compact settings={settings} onSwitch={onSwitch} />);
     fireEvent.click(screen.getByRole("button", { name: /change model and reasoning/i }));
+    expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["GPT-6.2 Astra"]);
     const slider = screen.getByRole("slider", { name: "Reasoning effort" });
     expect(Array.from(screen.getByRole("dialog").querySelectorAll(".terminal-quick-effort-labels span"), label => label.textContent))
       .toEqual(["Low", "Medium", "High", "XHigh", "Max"]);

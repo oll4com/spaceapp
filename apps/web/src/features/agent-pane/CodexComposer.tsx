@@ -35,7 +35,8 @@ import {
   isComposerLayoutIconVisible,
   isComposerSuggestionBarVisible,
   playLayoutSuggestionBeep,
-  useKeyboardAutocorrectSettings
+  useKeyboardAutocorrectSettings,
+  isLayoutDirectionEnabled
 } from "../keyboard-autocorrect/keyboard-autocorrect-settings.js";
 
 const OSK_CHAT_MODE_COMMANDS = OSK_CLI_COMMANDS.filter(command => Boolean(command.action) || command.id === "plan_progress" || command.id === "deploy" || command.id === "promote" || command.id === "clean_worktree");
@@ -217,8 +218,7 @@ export function CodexComposer({
     const runCheck = () => {
       layoutCheckDebounceRef.current = null;
       const detection = detectKeyboardLayoutMismatch(text);
-      const isLangSupported = (detection.direction === "toGreek" && autocorrectSettings.supportedLanguages.includes("el")) ||
-        (detection.direction === "toQwerty" && autocorrectSettings.supportedLanguages.includes("en"));
+      const isLangSupported = isLayoutDirectionEnabled(autocorrectSettings.supportedLanguages, detection.direction);
 
       if (detection.hasMismatch && detection.confidence >= 0.85 && isLangSupported) {
         setLayoutSuggestion(detection);
@@ -455,8 +455,7 @@ export function CodexComposer({
     let currentValue = promptRef.current?.value ?? "";
     if (autocorrectSettings.enabled) {
       const layoutCheck = detectKeyboardLayoutMismatch(currentValue);
-      const isLangSupported = (layoutCheck.direction === "toGreek" && autocorrectSettings.supportedLanguages.includes("el")) ||
-        (layoutCheck.direction === "toQwerty" && autocorrectSettings.supportedLanguages.includes("en"));
+      const isLangSupported = isLayoutDirectionEnabled(autocorrectSettings.supportedLanguages, layoutCheck.direction);
       if (!layoutCheck.requiresConfirmation && layoutCheck.hasMismatch && layoutCheck.confidence >= 0.90 && layoutCheck.direction === "toGreek" && isLangSupported) {
         currentValue = layoutCheck.convertedText;
         if (promptRef.current) {

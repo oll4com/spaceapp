@@ -181,9 +181,8 @@
 .nous-message.is-draft .nous-queue { margin-top: 0.25rem; font-size: 0.85em; color: var(--dock-accent); }
 .nous-message.is-decision { padding: 0.4rem 0.6rem; border-left: 2px solid var(--dock-accent); color: var(--dock-muted); }
 .nous-message.is-error { padding: 0.4rem 0.6rem; border-radius: var(--dock-radius-sm); background: var(--dock-danger-soft); color: var(--dock-danger); }
-/* Desktop perf 12/11: the list was 6,370 of the page's 12,641 elements; rows far from view skip style, layout and paint. The newest 40
-   always render, so sticking to the latest message measures real heights; the clip margin keeps focus rings visible. */
-.nous-messages > :nth-last-child(n + 40) { content-visibility: auto; contain-intrinsic-block-size: auto 5rem; overflow-clip-margin: 0.4rem; }
+/* Older rows keep their laid-out height so dragging the scrollbar never changes its range. */
+.nous-messages > :nth-last-child(n + 40) { contain: content; overflow-clip-margin: 0.4rem; }
 
 .nous-tool { font-size: 0.72rem; color: var(--dock-muted); padding-left: 0.6rem; border-left: 2px solid var(--dock-border); }
 .nous-tool.is-running { color: var(--dock-accent); }

@@ -1,3 +1,4 @@
+import { gatewayModelDisabled } from "@space/contracts";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { GatewaySettings } from "@space/contracts";
@@ -603,6 +604,12 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
           method: "GET", signal: AbortSignal.timeout(15_000), headers: buildClaudeUpstreamHeaders(request.headers, credentials.accessToken, "application/json", authFor(account))
         });
         if (upstream.status >= 500) continue;
+        const disabled = (await options.settings()).disabledModels;
+        if (disabled?.length && upstream.ok) {
+          const catalog = await upstream.json() as { data?: {id:string}[] };
+          if (Array.isArray(catalog.data)) catalog.data = catalog.data.filter(row => !gatewayModelDisabled(row.id, disabled));
+          return catalog;
+        }
         return reply.code(upstream.status).header("content-type", upstream.headers.get("content-type") ?? "application/json").send(await upstream.text());
       } catch {
         // Try the next account.

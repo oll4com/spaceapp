@@ -66,7 +66,10 @@ import { promptSection, type PromptPart } from "./retrieval.js";
 import { createRequestWaitAlerts, operatorWaitOf, operatorWaitsFrom, promptsComing, queuedTexts, renderRequestsWaiting, waitingRequestsOf, type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "./requests-waiting.js";
 import { createStuckPanes } from "./stuck-panes.js";
 import { createHostSwap, createServerLoad, paneRootsFrom, renderServerLoad, type NousLoadState } from "./server-load.js";
+import { confirmedOpenCodeModel } from "./held-opencode.js";
 import { createHeldDispatch, heldModelRunning, type HeldModel } from "./held-dispatch.js";
+import { deliverHeldPane } from "./unavailable-send-target.js";
+import { gatewayNoAccounts } from "./gateway-no-accounts.js";
 import { createNousMailContext } from "./mail-context.js"; import { refuseLeavingMailPane } from "../mail-copilot/mail-pane-tasks.js";
 import { OPERATOR_READS_ACCOUNT_HELD, operatorReadsAccount, stableQueueIdle, TEST_RESOURCE_CREATED } from "./allowances.js";
 import { overtakenEvidence, type OvertakenFacts } from "./overtaken.js";
@@ -391,7 +394,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const lastWorkReport = async (owner: string, paneId: string) => (await paneReportsRepository.list(owner, paneId))
     .find((report) => report.source === "AGENT" && !["TURN_END", "TODO", "HEARTBEAT"].includes(report.status)) ?? null;
   const codePageOpen = createCodePageOpen({ store, ...(options.browserAgents ? { agents: options.browserAgents } : {}) });
-  const paneReports = createPaneReports({ repository: paneReportsRepository, store, lastAnswer: async (pane) => lastAnswer ? lastAnswer(pane) : null,
+  const paneActivity = async (pane: Pane) => (await options.readActivity(pane.roomId)).details[pane.id];
+  const paneReports = createPaneReports({ repository: paneReportsRepository, store, paneActivity, lastAnswer: async (pane) => lastAnswer ? lastAnswer(pane) : null,
     screen: async (pane) => (await options.inspectPane(pane)).text ?? null, log: { warn: (details, message) => app.log.warn(details, message) },
     notifications: pageNotifications, signinCard, asksOperator, pageLive: codePageOpen,
     planDone: async (owner, planId) => { const plan = await store.getClipboardItem(owner, planId); return Boolean(plan && !planOpen(plan)); },
@@ -1122,10 +1126,9 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   // A held model change to a busy pane waits for real delivery (PENDING is not delivered); one already in force is dropped and the stored effort set to the real one, instead of waiting forever.
   const heldModelReady = async (paneId: string, model: HeldModel) => {
     try {
-      const pane = await store.getPane(paneId);
-      const seen = await options.inspectPane(pane);
-      const running = heldModelRunning(model, seen);
-      const effort = reasoningEffortSchema.safeParse(running?.reasoningEffort);
+      const pane = await store.getPane(paneId), seen = await options.inspectPane(pane);
+      if (pane.terminalRuntimeId === "cli:opencode") return confirmedOpenCodeModel(seen, model) ? "RUNNING_IT" : seen.state === "RUNNING" ? "BUSY" : "READY";
+      const running = heldModelRunning(model, seen), effort = reasoningEffortSchema.safeParse(running?.reasoningEffort);
       if (running && effort.success && pane.reasoningEffort !== effort.data) {
         const traceId = makeSpaceId("trace");
         await store.updatePane(paneId, { reasoningEffort: effort.data }, traceId);
@@ -1135,17 +1138,15 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       return running ? "RUNNING_IT" : seen.state === "RUNNING" ? "BUSY" : "READY";
     } catch { return "READY"; }
   };
+  const sendChecks = { inspectPane: options.inspectPane, paneActivity, ...(options.ops ? { ops: options.ops } : {}),
+    paneLastReport: async (owner: string, paneId: string) => (await paneReportsRepository.list(owner, paneId, 1))[0] ?? null };
   const held = options.controlRepository && serverLoad ? createHeldDispatch({ repository: options.controlRepository, level: async () => (await serverLoad.read()).level,
     deliver: async (item) => {
       const ready = item.model ? await heldModelReady(item.paneId, item.model) : "READY";
       if (ready === "RUNNING_IT") return { ok: true, result: `${item.paneName} already runs ${item.model!.modelId}.` };
       if (ready === "BUSY") return { ok: false, result: "Wait for this CLI turn to finish before changing models." };
       const check = item.approved ? await approvedPane.heldCheck(item.owner, item.approved, item.paneId) : null; if (check) return check;
-      return options.roomTools.execute(item.model ? "set_pane_model" : item.configure ? "space_control" : "send_to_pane", item.model ? { pane: item.paneId, ...item.model, when: "after_turn" }
-      : item.configure ? { tool: "space_execute", arguments: { actions: [{ ...item.configure, target: { paneIds: [item.paneId] } }] } }
-      : { panes: [item.paneId], text: item.text, when: "after_turn" },
-      // Stable 21/11 16:14Z: the operator moved Dino/Andy to Cleo while a text waited; the hold's room said "No pane named" 3 times and the pane stayed idle.
-      { roomId: (await Promise.resolve().then(() => store.getPane(item.paneId)).catch(() => null))?.roomId ?? item.roomId, agentPaneId: "", actorId: item.owner, requestId: makeSpaceId("nous_held"), traceId: makeSpaceId("trace") });
+      return deliverHeldPane(item, store, options.roomTools, sendChecks, tools.execute);
     },
     notice: async (owner, key, line) => { await late.service?.notice(owner, key, line); }, settled: (owner, id, outcome) => approvedPane.heldSettled(owner, id, outcome) }) : null;
   const copilots = copilotDeps(options, ownerPanes, async (owner) => { const state = await tokens(owner); return nousProviderRooms(state.accounts, state.api ?? null, Date.now(), state.geminiPanes); });
@@ -1459,7 +1460,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     requestDone,
     requests: nousRequests,
     paneWatch,
-    paneLastReport: async (owner: string, paneId: string) => (await paneReportsRepository.list(owner, paneId, 1))[0] ?? null,
+    ...sendChecks,
     findReport: async (owner: string, reportId: string, where: { paneId: string | null; planId: string | null }) => (where.paneId ? await paneReportsRepository.list(owner, where.paneId)
       : where.planId ? await paneReportsRepository.listForPlans(owner, [where.planId]) : []).find((report) => report.id === reportId) ?? null,
     handoffOpen: (paneId: string) => handoffActive(store, paneId),
@@ -1492,7 +1493,6 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
           handedOver: handed?.value.status === "HANDED_OVER" && handoverCovers(handed.value, pane.id, detail.since ?? null) }; })); },
     paneDoneSince: async (owner, paneId, since) => (await paneReports.list(owner, paneId, 50)).some((report) => (report.status === "DONE" || report.status === "FAILED") && Date.parse(report.at) > since),
     paneDoneReport: async (owner, paneId, since) => { const done = (await paneReports.list(owner, paneId, 50)).find((entry) => entry.status === "DONE" && entry.at >= since); return done ? `${paneId} reported done ${done.at.slice(11, 16)} UTC: ${done.summary}` : null; },
-    ...(options.ops ? { ops: options.ops } : {}),
     ...(options.vault ? { vault: options.vault, vaultProtection: options.vault.protection } : {}),
     ...(options.browser ? { browser: options.browser } : {}),
     ...(options.config.browserEvidenceEnabled && options.config.browserEvidenceChromePath ? { urlLook: createUrlLook({ chromePath: options.config.browserEvidenceChromePath }) } : {}),
@@ -1502,9 +1502,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     createRoom: async (owner, name, traceId) => store.createRoom({ name, initialPaneCount: 0 }, traceId, owner),
     // R10-7: closed panes too (the tools filter them); the store's default left them out, so no closed-pane path ever ran on stable.
     listPanes: async (roomId) => store.listPanes(roomId, true),
-    inspectPane: options.inspectPane,
     roomTool: (name, args, ctx) => options.roomTools.execute(name, args, ctx),
-    ...(held && serverLoad ? { held: { level: async () => (await serverLoad.read()).level, hold: held.hold } } : {}),
+    ...(held && serverLoad ? { held: { level: async () => (await serverLoad.read()).level, hold: held.hold, holdPaidBrief: held.holdPaidBrief } } : {}),
     plans: {
       list: async (owner, includeCompleted) => allPages((page) => store.listClipboardItems(owner, { source: "PLAN", includeCompleted, page, pageSize: 100 })),
       get: async (owner, id) => store.getClipboardItem(owner, id),
@@ -2050,9 +2049,9 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         const sample = await options.readActivity(room.id).catch(() => null);
         if (!sample) unread = true;
         for (const pane of sample?.data ?? []) {
-          const since = sample!.details[pane.id]?.since;
-          const last = newest.get(pane.id) ?? null;
           const detail = sample!.details[pane.id];
+          const since = detail?.since;
+          const last = newest.get(pane.id) ?? null;
           const state = `${sample!.activity[pane.id] ?? ""}|${detail?.status ?? ""}|${detail?.since ?? ""}|${detail?.sessionId ?? ""}`;
           if (!pane.isClosed && detail?.sessionId) {
             open.add(pane.id);
@@ -2064,9 +2063,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
                 working: sample!.activity[pane.id] === "working" }, now);
             }
           }
-          if (!pane.isClosed && sample!.details[pane.id]?.reason === "Run failed" && since) {
-            const failed = await paneReports.runFailed(room, pane, { since, error: sample!.details[pane.id]?.error }, last).catch((error) => { warn(error, "Pane run-failed report failed."); return null; });
-            const stop = failed && gatewayStopLine(room.name, paneLabel(pane), sample!.details[pane.id]?.error,
+          if (!pane.isClosed && detail?.reason === "Run failed" && since) {
+            const failed = await paneReports.runFailed(room, pane, { ...detail, since }, last).catch((error) => { warn(error, "Pane run-failed report failed."); return null; });
+            if (failed && gatewayNoAccounts(detail.error)) { await reportNotice(owner, failed).catch(error => warn(error, "Gateway failure notice failed.")); continue; }
+            const stop = failed && gatewayStopLine(room.name, paneLabel(pane), detail.error,
               await tokens(owner).then((state) => nousProviderRooms(state.accounts, state.api ?? null, now, state.geminiPanes)).catch(() => []));
             if (stop) await late.service?.notice(owner, `gateway-stop:${pane.id}:${since}`, stop).catch((error) => warn(error, "Gateway-stop notice failed."));
           }
@@ -2278,14 +2278,14 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       for (const owner of new Set([...(await store.listRooms()).map(ownerOf), "user:operator"])) await parkedPlans.check(owner).catch((error) => app.log.warn({ err: error, owner }, "Nous parked plan check failed."));
     })().catch((error) => app.log.warn({ err: error }, "Nous parked plan check failed."));
     (parkedTimer = setInterval(parkedTick, 10 * 60_000)).unref?.();
-    // RSI change ledger (plan clipboard:CCIzkVBIbPpG step 1): queue.md is the operator's, so its rows are too; never on a box (4/12 ih1th2: no user:operator, FK error hourly).
+    // RSI change ledger (plan clipboard:CCIzkVBIbPpG step 1): queue.md is the operator's, so its rows are too; never on a box or a public install (no user:operator: FK error hourly, 4/12 ih1th2, public-host rc2 17/12).
     const changes = createNousChanges({ repository: changesRepository, queueText: () => readFile(join(ownRoot, "upgrades", "queue.md"), "utf8").catch(() => ""),
       onStable: async (id) => { const ticket = await readTicket(id); return ticket ? ticketOnStable(ticket) : ticketMergedOnMain(id, SPACE_INSTALL_ROOT); },
       turnFacts: (owner, since) => repository.listTurnFacts(owner, since), notes: (owner) => repository.listNotes(owner),
       modules: () => NOUS_PROMPT_MODULES, predictions: async (owner, from, to) => livePredictionMisses(await evalCasesRepository.list(owner, "PREDICT"), from, to), stepLog: (owner, metric, from, to) => countStepLog(join(dirname(artifactRoot), "nous-step-log"), owner, metric, from, to),
       // The switch off (plan step 12): the ledger still measures, nothing goes back to the panes by itself.
       reopen: async (line) => { if ((await settings("user:operator")).standingOrders.rsi) await appendFile(join(ownRoot, "upgrades", "queue.md"), `\n${line}\n`); } });
-    const changesTick = () => void (managedBox(options.config) ? Promise.resolve() : changes.tick("user:operator")).catch((error) => app.log.warn({ err: error }, "Nous change ledger failed."));
+    const changesTick = () => void (managedBox(options.config) || options.config.publicDistribution ? Promise.resolve() : changes.tick("user:operator")).catch((error) => app.log.warn({ err: error }, "Nous change ledger failed."));
     changesTick();
     (changesTimer = setInterval(changesTick, 3_600_000)).unref?.();
     // RSI evaluation set (plan step 2): the operator's answered decisions and cards and their corrections become cases, at start and four times a day.
@@ -2675,7 +2675,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       const endTold = async (owner: string, paneId: string | null) => Boolean(paneId) && endAlreadyReported(await paneReports.list(owner, paneId!).catch(() => []), Date.now());
       // A pane that starts waiting or finishes changes its row on the board (the dock refetches it).
       if (event.paneId) publishBoard(event.roomId, event.paneId);
-      const report = (event.kind === "FINISHED" || event.kind === "WAITING") && event.status === "OPEN" && event.paneId
+      const report = (event.kind === "FINISHED" || event.kind === "WAITING" || event.kind === "ERROR") && event.status === "OPEN" && event.paneId
         ? paneReports.fromEvent(event).catch((error: unknown) => { warn(error, "Pane report failed."); return null; }) : null;
       if (!options.autonomous || (event.kind !== "FINISHED" && event.status !== "OPEN" && event.status !== "ESCALATED")) return;
       void (async () => {
@@ -2703,7 +2703,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
           + (overlap ? ". Coordinate it now: send ONE text with space_send_to_pane to the pane that should yield, naming who owns which shared file and the merge order"
             + " (the first submits; the other runs `git merge dev` after that ticket deploys, then submits). That send records this notice as answered." : ""),
           // R20-tok-3: a turn end with nothing new to say (its report repeats the last one, or none) is routine.
-          undefined, expires || overlap ? { soonMs: 5_000 } : event.kind === "FINISHED" && (!said || await endTold(owner, event.paneId)) ? { routine: true } : {});
+          undefined, expires || overlap || said?.status === "BLOCKED" ? { soonMs: 5_000 } : event.kind === "FINISHED" && (!said || await endTold(owner, event.paneId)) ? { routine: true } : {});
       })().catch((error) => warn(error, "Nous could not take a monitor event."));
     },
     notification(item) {

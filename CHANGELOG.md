@@ -5,6 +5,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-17
+
+- ship latest sanitized Space app source @ f7c11377f3 (6986 files, sanitized);
+- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
+
+
 ## [1.3.0] - 2026-12-15
 
 - ship latest sanitized Space app source @ 45aee64c4d (6945 files, sanitized);

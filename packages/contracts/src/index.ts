@@ -21,6 +21,8 @@ export * from "./streaming.js";
 export * from "./tool-routing.js";
 export * from "./deploy-queue.js";
 export * from "./gateway.js";
+export * from "./gateway-disabled-model.js";
+export * from "./azure-model-name.js";
 export * from "./gateway-capacity.js";
 export * from "./system-health.js";
 export * from "./task-titles.js";

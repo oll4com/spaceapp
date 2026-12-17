@@ -2168,7 +2168,7 @@ function parseSocketModelOption(value: unknown): CodexAppServerSocketModelOption
   const model = asRecord(value);
   const id = stringField(model, "model") ?? stringField(model, "id");
   const displayName = boundedProviderText(model?.displayName, 160);
-  const defaultReasoningEffort = providerReasoningEffort(model?.defaultReasoningEffort);
+  const reportedDefault = providerReasoningEffort(model?.defaultReasoningEffort);
   const reasoningOptionsById = new Map<CodexReasoningEffort, { reasoningEffort: CodexReasoningEffort; description?: string }>();
   if (Array.isArray(model?.supportedReasoningEfforts)) {
     for (const option of model.supportedReasoningEfforts) {
@@ -2182,7 +2182,9 @@ function parseSocketModelOption(value: unknown): CodexAppServerSocketModelOption
     }
   }
   const reasoningOptions = [...reasoningOptionsById.values()];
-  // Native model/list uses default "none" with an empty list for a model without an effort control.
+  // Codex maps a missing catalog default to "none", including cached rows that only advertise other efforts.
+  const defaultReasoningEffort = reportedDefault === "none" && reasoningOptions.length && !reasoningOptionsById.has("none")
+    ? reasoningOptions[0]!.reasoningEffort : reportedDefault;
   const noEffort = defaultReasoningEffort === "none" && Array.isArray(model?.supportedReasoningEfforts) && !model.supportedReasoningEfforts.length;
   if (
     !id ||

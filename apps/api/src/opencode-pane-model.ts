@@ -1,5 +1,7 @@
+import type { DailyPickerCatalog } from "./daily-picker-catalog.js";
+import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import {
-  cliModelIdentifierSchema,
+  azureModelName, cliModelIdentifierSchema,
   type Pane,
   type PaneCliModelSettings,
   type PaneCliSession
@@ -25,25 +27,38 @@ import { roomTerminalState } from "./room-terminal-screen.js";
  */
 export function createOpenCodePaneModel(options: {
   store: SpaceStore;
+  picker?: DailyPickerCatalog;
   cliTerminalManager: CliTerminalManager;
   resolveOpenCodeServerControl: (session: PaneCliSession) => Promise<OpenCodeServerControl>;
 }) {
   const { store, cliTerminalManager, resolveOpenCodeServerControl } = options;
-  const readPaneOpenCodeModelSettings = async (pane: Pane, session: PaneCliSession, traceId: string) => {
+  const catalogs = createStaleWhileRevalidateCache<Awaited<ReturnType<typeof fetchOpenCodeSessionModels>>>({freshMs: options.picker?.scheduled === false ? 86_400_000 : Infinity, errorTtlMs: 15_000});
+  const catalog = (control: OpenCodeServerControl, session: PaneCliSession, daily = false) => {
+    const directory = session.cwd ?? '/etc';
+    const key = JSON.stringify([control.serverHost, control.serverPort, directory, session.accountProfileId, control.spaceSessionId]);
+    const read = async () => {
+      const rows = await fetchOpenCodeSessionModels(control, directory);
+      if (!rows.length) throw new Error('Empty OpenCode catalog.');
+      return rows;
+    };
+    return daily ? catalogs.refresh(key, read) : catalogs.get(key, read);
+  };
+  const refreshOpenCodeCatalog = async (session: PaneCliSession) => catalog(await resolveOpenCodeServerControl(session), session, true);
+  const readPaneOpenCodeModelSettings = async (pane: Pane, session: PaneCliSession, traceId: string, verify = false) => {
     const control = await resolveOpenCodeServerControl(session);
     const refreshedSession = (await store.getPaneCliSession(session.sessionId)) ?? session;
     let models: PaneCliModelSettings["models"];
     try {
-      const descriptors = await fetchOpenCodeSessionModels(control, session.cwd ?? '/etc');
+      const descriptors = await catalog(control, session, verify);
       const currentModel = await fetchOpenCodeCurrentModel(control, control.nativeSessionId);
       const currentModelId = currentModel ? `${currentModel.providerID}/${currentModel.id}` : null;
       models = descriptors.flatMap((descriptor) => {
         const optionId = `${descriptor.providerId}/${descriptor.modelId}`;
-        if (!cliModelIdentifierSchema.safeParse(optionId).success) return [];
+        if ((descriptor.providerId.startsWith("space-gateway") && options.picker && !options.picker.visible(optionId)) || !cliModelIdentifierSchema.safeParse(optionId).success) return [];
         const listedVariants = descriptor.variants.length > 0 ? descriptor.variants : [];
         return [{
           id: optionId,
-          displayName: descriptor.displayName,
+          displayName: descriptor.providerId === "space-gateway-azure" ? azureModelName(descriptor.modelId, descriptor.displayName) : descriptor.displayName,
           description: descriptor.providerName ?? descriptor.providerId,
           isDefault: optionId === currentModelId,
           defaultReasoningEffort:
@@ -162,5 +177,5 @@ export function createOpenCodePaneModel(options: {
     }
   });
 
-  return { readPaneOpenCodeModelSettings, applyOpenCodePaneSelection };
+  return { refreshOpenCodeCatalog, readPaneOpenCodeModelSettings, applyOpenCodePaneSelection };
 }

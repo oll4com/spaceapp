@@ -371,7 +371,9 @@ function openCodeComposerEmpty(tail: string): boolean {
 /** The rows of OpenCode 2's input box, top down, trimmed; none without its status row. */
 function openCodeBox(tail: string): string[] {
   const lines = tail.split("\n");
-  const status = lines.findLastIndex((line) => /^[ \t\u00a0]*┃[ \t\u00a0]+(?:Build|Plan)\b(?:[^\n]* · |[ \t\u00a0]{2,}\S)/.test(line));
+  // 16/12 a status row read "┃ Claude Opus 4.6 (Amazon… · low" (no agent name): the row right above the box's "╹▀" border is its status row too.
+  const status = lines.findLastIndex((line, at) => /^[ \t\u00a0]*┃[ \t\u00a0]+(?:Build|Plan)\b(?:[^\n]* · |[ \t\u00a0]{2,}\S)/.test(line)
+    || (/^[ \t\u00a0]*┃[ \t\u00a0]+\S/.test(line) && /^[ \t\u00a0]*╹▀/.test(lines[at + 1] ?? "")));
   const box: string[] = [];
   for (let at = status - 1; at >= 0 && /^[ \t\u00a0]*┃/.test(lines[at]!); at--) box.unshift(lines[at]!.replace(/^[ \t\u00a0]*┃/, "").trim());
   return box;
