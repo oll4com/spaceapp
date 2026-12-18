@@ -375,7 +375,17 @@ export async function run(argv, {
     execute = async (spec, io) => {
       if (spec.command === "docker" && spec.args?.includes("compose")) {
         if (spec.args.at(-1) === "pull") {
-          stdout.write("Local images only: skipping registry downloads; missing images will fail startup.\n");
+          stdout.write("Local images only: skipping registry downloads.\n");
+          // Compose's own image list, so a missing image stops here with a clear step, not as a raw "No such image" at startup (rc4 Windows 18/12 j).
+          const listed = await captureProbe(originalExecute, { ...spec, args: [...spec.args.slice(0, -1), "config", "--images"] });
+          const missing = [];
+          for (const image of new Set((listed ?? "").split(/\s+/).filter(Boolean))) {
+            if (await captureProbe(originalExecute, { command: "docker", args: ["image", "inspect", "--format", "{{.Id}}", image] }) === null) missing.push(image);
+          }
+          if (missing.length) {
+            stderr.write(`--local-images: Docker has no local copy of ${missing.join(", ")}. Load each one (docker load -i <file>) or build and tag it with that name, then run the install again.\n`);
+            return 1;
+          }
           return 0;
         }
         const index = spec.args.indexOf("up");

@@ -139,6 +139,18 @@ test('local image mode never downloads registry images and requires preloaded im
   assert.deepEqual(up.args.slice(up.args.indexOf('up'),up.args.indexOf('up')+3),['up','--pull','never']);
 });
 
+test('local image mode stops before startup and names each image Docker has not loaded (rc4 Windows 18/12 j)',async(t)=>{
+  const f=await fixture(t);
+  f.options.execute=async(spec,io)=>{ f.calls.push(spec);
+    if(spec.args?.at(-1)==='--images'){io.stdout.write('ghcr.io/oll4com/spaceapp-core:1.3.0\nghcr.io/oll4com/spaceapp-cli:1.3.0\n');return 0;}
+    if(spec.args?.[0]==='image')return spec.args.at(-1).includes('spaceapp-cli')?1:0;
+    return 0; };
+  await run(['install','--local-images','--non-interactive','--answers','{"confirm":true,"open":false}'],f.options);
+  assert.match(f.out.text(),/no local copy of ghcr\.io\/oll4com\/spaceapp-cli:1\.3\.0\. Load each one/);
+  assert.doesNotMatch(f.out.text(),/spaceapp-core:1\.3\.0\. Load/);
+  assert.ok(!f.calls.some(x=>x.command==='docker' && x.args.includes('up')));
+});
+
 test('failed upgrade retains writes made after cutover and preserves its checkpoint without database rollback',async(t)=>{
   const f=await fixture(t);await initializeInstallation(f.root,{version:'0.1.29'});
   const secret=join(f.root,'secrets','setup-token');const original=await readFile(secret,'utf8');
