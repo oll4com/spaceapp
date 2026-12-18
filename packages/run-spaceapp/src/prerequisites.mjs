@@ -1083,9 +1083,10 @@ export function windowsResumeScript({
     command,
     'set "SPACEAPP_RESUME_EXIT=%ERRORLEVEL%"',
     ...(answersPath ? [`if "%SPACEAPP_RESUME_EXIT%"=="0" del /f /q ${windowsBatchQuote(answersPath)}`] : []),
-    'if "%SPACEAPP_RESUME_EXIT%"=="0" del /f /q "%~f0"',
     'if not "%SPACEAPP_RESUME_EXIT%"=="0" echo SpaceApp setup needs attention. Review the error above, then run this file again.',
-    "exit /b %SPACEAPP_RESUME_EXIT%",
+    'if not "%SPACEAPP_RESUME_EXIT%"=="0" exit /b %SPACEAPP_RESUME_EXIT%',
+    // Self-delete last: "(goto)" leaves the script first, so cmd never reads a line from the deleted file (rc4 Windows 18/12: "The batch file cannot be found.", exit 1 on success).
+    '(goto) 2>nul & del /f /q "%~f0"',
     ""
   ].join("\r\n");
 }
