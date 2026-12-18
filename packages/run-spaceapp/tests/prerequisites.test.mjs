@@ -106,6 +106,9 @@ test("Windows resume uses the same pinned launcher entrypoint and validated inst
   );
   assert.match(script, /SPACEAPP_RESUME_EXIT/);
   assert.match(script, /del \/f \/q "%~f0"/);
+  const lines = script.trimEnd().split("\r\n");
+  assert.equal(lines.at(-1), '(goto) 2>nul & del /f /q "%~f0"', "the self-delete is the last line and leaves the script first");
+  assert.equal(lines.filter((line) => line.includes('"%~f0"')).length, 1);
   assert.doesNotMatch(script, /\bnpx(?:\.cmd)?\b/i);
   assert.throws(
     () => windowsResumeScript({
