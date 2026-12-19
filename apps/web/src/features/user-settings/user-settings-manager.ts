@@ -327,16 +327,10 @@ export async function seedInitialLocalSettingsToServer(
     }
   }
 
-  // 5. desktopWidgets
-  if (!serverSettings.desktopWidgets || Object.keys(serverSettings.desktopWidgets).length === 0) {
-    const raw = storage.getItem("space.desktop-widgets.state.v1");
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") patch.desktopWidgets = parsed;
-      } catch { /* corrupt local copy: not seeded */ }
-    }
-  }
+  // 5. desktopWidgets are not seeded: first setup starts the ones it turns on as header pills, and a browser kept from an
+  // earlier install on the same address opened them over the first pane instead (Mac rc5 install re-test 2026-12-19).
+  // Its cached copy goes too, or the widgets still render (and save back) open until setup writes the account's own.
+  storage.removeItem(WIDGETS_STATE_KEY);
 
   // 6. stickyNotes
   if (!serverSettings.stickyNotes || serverSettings.stickyNotes.length === 0) {

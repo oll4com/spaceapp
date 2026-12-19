@@ -199,7 +199,7 @@ describe("JobCopilotPane", () => {
     expect(screen.queryByText("Disabled")).toBeNull();
   });
 
-  it("shows the agent chip, run pill, counters, hosts browser and terminal, and saves the pause toggle", async () => {
+  it("shows the agent chip, run pill, counters, hosts browser and terminal, and has no Paused switch in the header", async () => {
     renderPane();
     expect(screen.getByTestId("terminal")).toBeTruthy();
     expect(screen.getByTestId("browser")).toBeTruthy();
@@ -212,9 +212,7 @@ describe("JobCopilotPane", () => {
     expect(screen.getByTitle("Waiting for you").textContent).toContain("1");
     expect(apiMock.jobApplyStats).toHaveBeenCalledWith(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(document.body.textContent).not.toContain("Enabled");
-    const paused = screen.getByRole("switch", { name: "Paused" });
-    await act(async () => { fireEvent.click(paused); });
-    await waitFor(() => expect(apiMock.updateJobApplySettings).toHaveBeenCalledWith(pane.id, expect.objectContaining({ settings: expect.objectContaining({ paused: true }) })));
+    expect(screen.queryByRole("switch", { name: "Paused" })).toBeNull();
     // The terminal stays mounted behind the queue tab and is revealed by its tab.
     const terminalPanel = screen.getByTestId("terminal").parentElement!;
     expect(terminalPanel.getAttribute("data-active")).toBe("false");
@@ -455,7 +453,7 @@ describe("JobCopilotPane", () => {
     expect(screen.getByText("Archived 2 confirmations from me@gmail.com under Job Applications").closest("li")?.className).toContain("tone-muted");
   });
 
-  it("renders the activity timeline with screenshot thumbnails and starts, pauses the run from the command bar", async () => {
+  it("renders the activity timeline with screenshot thumbnails and starts and stops the run from the command bar", async () => {
     renderPane();
     await waitFor(() => expect(screen.getByText("Run started: 2 queued")).toBeTruthy());
     expect(screen.getByText("Filled 4 fields on Application")).toBeTruthy();
@@ -476,14 +474,15 @@ describe("JobCopilotPane", () => {
     await act(async () => { fireEvent.click(start); });
     await waitFor(() => expect(apiMock.startJobApplyRun).toHaveBeenCalledWith(pane.id));
     await waitFor(() => expect(screen.getByText("Running 0/1")).toBeTruthy());
-    const paused = { ...running, status: "PAUSED" as const, run: { ...running.run, status: "PAUSED" as const } };
-    apiMock.pauseJobApplyRun.mockResolvedValue(paused);
-    apiMock.jobApplyRun.mockResolvedValue(paused);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Pause/ })); });
-    await waitFor(() => expect(apiMock.pauseJobApplyRun).toHaveBeenCalledWith(pane.id));
-    await waitFor(() => expect(screen.getByText("Paused 0/1")).toBeTruthy());
-    expect(screen.getByRole("button", { name: /Resume/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Stop/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Pause/ })).toBeNull();
+    const stopped = { ...running, status: "STOPPED" as const, run: { ...running.run, status: "STOPPED" as const } };
+    apiMock.stopJobApplyRun.mockResolvedValue(stopped);
+    apiMock.jobApplyRun.mockResolvedValue(stopped);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Stop/ })); });
+    await waitFor(() => expect(apiMock.stopJobApplyRun).toHaveBeenCalledWith(pane.id));
+    // Stop also sets Paused, so nothing starts the copilot again by itself.
+    await waitFor(() => expect(apiMock.updateJobApplySettings).toHaveBeenCalledWith(pane.id, expect.objectContaining({ settings: expect.objectContaining({ paused: true }) })));
+    expect(await screen.findByRole("button", { name: /^Start$/ })).toBeTruthy();
   });
 
   it("shows a pending question as a card and sends the operator's answer", async () => {

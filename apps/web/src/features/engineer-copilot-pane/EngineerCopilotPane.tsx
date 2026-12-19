@@ -118,9 +118,9 @@ export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopil
         agent={<AgentChip kind={ENGINEER_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
         status={{ tone: paused ? "paused" : running ? "running" : "idle", label: !state ? t("Loading") : paused ? t("Paused") : t("{running} running · {waiting} waiting", { running, waiting }),
           needsYou, needsTitle: t("Show the questions and decisions waiting for you"), onNeedsYou: () => setNeedsOpen((open) => !open), needsExpanded: needsOpen, needsControls: `ec-needs-${pane.id}` }}
-        /* Start/Pause flip Paused: the pool opens no new worker while paused; running projects go on. */
+        /* Start/Stop flip Paused: the pool opens no new worker while paused; running projects go on. */
         run={{ state: paused ? "PAUSED" : "RUNNING", busy: !state, noStop: true, onRun: (action) => void togglePaused(action === "pause"),
-          titles: { start: t("Start: workers open for ready projects again within a minute"), pause: t("Pause: no new worker opens and the lead is not asked to triage; running projects and their tickets go on") } }}
+          titles: { start: t("Start: workers open for ready projects again within a minute"), stop: t("Stop: no new worker opens and the lead is not asked to triage; running projects and their tickets go on") } }}
         rail={{ open: railOpen, collapseLabel: t("Collapse the Engineer Copilot rail"), expandLabel: t("Expand the Engineer Copilot rail"), onToggle: toggleRail }}>
         {needsOpen && needsYou ? (
           <ul id={`ec-needs-${pane.id}`} className="jc-list ec-needs-list" aria-label={t("Waiting for you")} onKeyDown={(event) => { if (event.key === "Escape") setNeedsOpen(false); }}>

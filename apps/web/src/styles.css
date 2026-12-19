@@ -16009,12 +16009,12 @@ svg.space-aurora-icon {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding: 0.75rem;
+  padding: var(--dock-pad, 0.75rem);
   display: grid;
   /* One column that never grows past the dock: wide content wraps instead of scrolling sideways. */
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 0.75rem;
+  gap: var(--dock-gap, 0.6rem);
   scrollbar-gutter: stable;
   scrollbar-width: thin;
 }
@@ -16288,7 +16288,7 @@ svg.space-aurora-icon {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--dock-gap, 0.6rem);
   overflow: hidden;
 }
 

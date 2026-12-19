@@ -132,9 +132,9 @@ export function MonitoringCopilotPane({ pane, isVisible, terminal }: MonitoringC
         agent={<AgentChip kind={MONITORING_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
         status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : collector?.reachable === false || firing?.CRITICAL ? "running" : "idle", label: runLabel,
           needsYou, needsTitle: t("Questions waiting for you") }}
-        run={{ state: run?.status ?? "IDLE", busy: runBusy || !state, startDisabled: paused, onRun: (action) => void runAction(action),
-          titles: { start: paused ? t("Turn Paused off to start") : t("Start: the agent works through the briefs and answers waiting for it"), resume: paused ? t("Turn Paused off to start") : t("Resume the run"), pause: t("Pause: no new briefs until it starts again") } }}
-        paused={{ checked: paused, disabled: !state, onChange: (checked) => void togglePaused(checked) }}
+        run={{ state: run?.status ?? "IDLE", busy: runBusy || !state, onRun: (action) => void runAction(action),
+          titles: { start: t("Start: the agent works through the briefs and answers waiting for it") } }}
+        paused={{ checked: paused, disabled: !state, onChange: togglePaused }}
         rail={{ open: railOpen, collapseLabel: t("Collapse the Monitoring Copilot rail"), expandLabel: t("Expand the Monitoring Copilot rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.state)} />
       <div className="jc-body">

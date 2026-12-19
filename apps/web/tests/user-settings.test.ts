@@ -370,6 +370,14 @@ describe("User settings client persistence & server sync", () => {
       expect(result).toBeDefined();
     });
 
+    it("never seeds widget windows from a browser kept from an earlier install (first setup owns them)", async () => {
+      localStorage.setItem("space.desktop-widgets.state.v1", JSON.stringify({ clock: { id: "clock", enabled: true, x: 900, y: 80 } }));
+      localStorage.setItem("space.terminal.fontSize", "18");
+      await seedInitialLocalSettingsToServer({ updateUserSettings: mockUpdateUserSettings as never }, { terminalFontSize: 13 }, localStorage);
+      expect(mockUpdateUserSettings).toHaveBeenCalledWith(expect.not.objectContaining({ desktopWidgets: expect.anything() }));
+      expect(localStorage.getItem("space.desktop-widgets.state.v1")).toBeNull();
+    });
+
     it("applies the account's Liquid Glass tint live, without a theme reload", () => {
       const result = syncFromServer({ liquidGlassTint: 20 }, localStorage, "user-test");
       expect(result.themeChanged).toBe(false);

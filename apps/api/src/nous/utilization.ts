@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { loadavg } from "node:os";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { NOUS_LOAD_TARGET, nousLoadRangeSchema, type Pane, type NousLoad, type NousLoadAverage, type NousLoadPart, type NousLoadPartKey, type NousLoadRange, type NousSpendMode, type NousGoal } from "@space/contracts";
+import { workUnitsWorldLine } from "./work-units.js";
+import { NOUS_LOAD_TARGET, nousLoadRangeSchema, type Pane, type NousLoad, type NousLoadAverage, type NousLoadPart, type NousLoadPartKey, type NousLoadRange, type NousSpendMode, type NousGoal, type NousWorkUnits } from "@space/contracts";
 import type { NousLoadBucket, NousRepository } from "@space/db";
 import type { HealthCollectorSample } from "../system-health-collector.js";
 import { classifyLoad, hostSwapText, type HostSwap, type HostSwapReader, type NousLoadLevel } from "./server-load.js";
@@ -113,7 +114,7 @@ const avgText = (value: number | null) => value === null ? "?" : `${Math.round(v
 export const quotaLimit = (rooms: NousProviderRoom[]): string | null => quotaLimitText(rooms, nousProviderAdvice(rooms).avoid);
 
 /** `quotas` (quotaLimit): every code pool is spent or past its pace, so the headroom is not pushed (plan clipboard:ctLH0WLP19Wf B9). */
-export function renderNousUtilization(summary: NousLoadSummary, quotas: string | null = null): string {
+export function renderNousUtilization(summary: NousLoadSummary, quotas: string | null = null, work: string | null = null): string {
   const { overall, target, averages } = summary;
   const part = (key: NousLoadPartKey) => summary.parts.find((entry) => entry.key === key)?.percent ?? null;
   const head = `Utilization ${Math.round(overall)}% (target ${target}%; avg today ${avgText(averages.today.value)}, yesterday ${avgText(averages.today.previous)}, 7 days ${avgText(averages.week.value)})`;
@@ -126,7 +127,7 @@ export function renderNousUtilization(summary: NousLoadSummary, quotas: string |
     : overall >= target ? ": at the target; keep the work going, never past OVERLOADED or a pool's room."
       : quotas ? `: under the target, and ${quotas}; Space pushes no more work until a code pool has room (Provider advice).`
       : `: headroom ${Math.round(target - overall)}% → start more parallel work now: idle panes, helpers (space_subagents), stalled plans, waiting requests${advice.length ? `; ${advice.join("; ")}` : ""}.`;
-  return `${head}${what} Parts: ${partText(summary)}.${target ? " Raise the average: it is a standing objective." : ""}`;
+  return `${head}${what} Parts: ${partText(summary)}.${target ? " Raise the average: it is a standing objective." : ""}${work ? `\n${work}` : ""}`;
 }
 
 /**
@@ -274,6 +275,8 @@ export interface NousLoadDeps {
   read?(path: string): Promise<string>;
   /** The physical host's swap, the Load tab's only server limit. */
   hostSwap?: HostSwapReader;
+  /** Work per token for the Load tab (work-units.ts, operator 19/12): the last read, null before the first. */
+  work?(owner: string): NousWorkUnits | null;
   loadavg?(): number[];
   now?(): number;
   warn?(error: unknown): void;
@@ -444,7 +447,9 @@ export function createNousLoad(deps: NousLoadDeps) {
       const value = bucketAvg(day)!, previous = bucketAvg(before);
       return `## Utilization\n${day.bucket}: average ${Math.round(value)}% of capacity in use (target ${targetOf(entry).percent}%, peak ${Math.round(day.peak)}%)`
         + `${previous === null ? "" : `, ${value >= previous ? "up" : "down"} ${Math.abs(Math.round(value - previous))} points from ${before!.bucket} (${Math.round(previous)}%)`}. `
-        + "Raising it is a standing objective: name what kept capacity idle and what you will start in parallel (queue it in nous/upgrades/queue.md when it needs code).";
+        + "Raising it is a standing objective: name what kept capacity idle and what you will start in parallel (queue it in nous/upgrades/queue.md when it needs code)."
+        // Plan clipboard:TSRt6U3FDZof step 17: load is judged with what its work cost.
+        + ((work) => work ? `\n${workUnitsWorldLine(work)}` : "")(deps.work?.(owner) ?? null);
     },
     /** GET /api/nous/load: from memory only (the stored history is read once per owner after a start). */
     async view(owner: string, range: NousLoadRange): Promise<NousLoad> {
@@ -454,7 +459,7 @@ export function createNousLoad(deps: NousLoadDeps) {
       const last = entry.last;
       const { percent: target, mode: targetMode } = targetOf(entry);
       return { at: last ? new Date(last.at).toISOString() : null, overall: last?.overall ?? null, target, targetMode, level: last?.level ?? null,
-        limit: last?.limit ?? null, host: last?.host ?? null, parts: last?.parts ?? [], range, series: series(entry, kept, range, at), averages: averages(entry, kept, at) };
+        limit: last?.limit ?? null, host: last?.host ?? null, parts: last?.parts ?? [], range, series: series(entry, kept, range, at), averages: averages(entry, kept, at), work: deps.work?.(owner) ?? null };
     }
   };
 }

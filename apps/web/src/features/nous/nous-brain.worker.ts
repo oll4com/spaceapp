@@ -23,6 +23,8 @@ self.onmessage = (event: MessageEvent<Init | Run | BrainMessage>) => {
     scene = createBrainScene(context, message.size);
     scene.apply({ type: "live", live: message.live });
     scene.draw(performance.now());
+    // The page's still frame steps aside a frame later, once this one is on screen.
+    next(() => self.postMessage({ type: "ready" }));
   } else if (message.type === "run") {
     running = message.on;
     if (!running) scene?.pause();

@@ -3,7 +3,7 @@ import { sentryReleaseLines, sentryReleasesDeployedSince, sentryToken } from "..
 import { managedBox } from "../app-version.js";
 import { approvedMailUnsendable, nousMailDeps, sendApprovedMail } from "./mail-tools.js"; import { ownAddressesOf } from "./tool-kit.js";
 import { marketingStaleHeld } from "./copilot-actions.js"; import { raisedWaitEnded } from "./unanswered-waits.js";
-import { renderTokenReview } from "./token-review.js"; import { readWorkUnits } from "./work-units.js";
+import { renderTokenReview } from "./token-review.js"; import { createWorkUnits, turboWorkLine, workUnitsWorldLine } from "./work-units.js";
 import { turnCallsCost } from "./turn-trace.js";
 import { siteSigninsFor } from "../site-signins.js";
 import { otpSwapDoneHold } from "../signin-readback.js";
@@ -388,6 +388,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     log: { warn: (details, message) => app.log.warn(details, message) } });
   // Pane reports (plan clipboard:ot6-jLKOWDNC): a turn's last answer is stored when the monitor sees the turn end, on every instance.
   const paneReportsRepository = databaseUrl ? PostgresPaneReportsRepository.fromConnectionString(databaseUrl) : new InMemoryPaneReportsRepository();
+  const workUnits = createWorkUnits({ plans: (owner) => allPages((page) => store.listClipboardItems(owner, { source: "PLAN", includeCompleted: true, page, pageSize: 100 })), outcomes: (owner, since) => paneReportsRepository.outcomesSince(owner, since), ...(options.ops?.gatewayAdmin?.tokenReview ? { costs: async (from: string) => (await options.ops!.gatewayAdmin!.tokenReview!(from, new Date().toISOString())).projects } : {}), warn: (error) => app.log.warn({ err: error }, "Nous work units: read failed.") });
   const lastAnswer = options.activeSessionPids ? createPaneLastAnswer({ store, activeSessionPids: options.activeSessionPids }) : null;
   const reportRelaunch = paneBrowserRelaunch({ store, accounts: options.paneBrowserAccounts ?? { current: null }, log: (details, message) => app.log.warn(details, message),
     roomOwner: async (roomId) => ownerOf(await Promise.resolve(store.getRoom(roomId))) });
@@ -799,7 +800,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     const requestsWaiting = renderRequestsWaiting(waits.requests, waits, waits.now, notDone);
     const worldSections = renderNousWorldSections({ rooms: samples, notifications, plans, tasks: [...running, ...open], trains, decisions, query, notes: notes.filter((note) => !archived.has(note.key) && !note.key.startsWith(REQUEST_DONE_NOTE_PREFIX) && !note.key.startsWith(NOUS_TOKEN_NOTE_PREFIX) && note.key !== NOUS_SCORE_RESET_NOTE && note.key !== LEFT_ITEMS_NOTE && note.key !== PROGRAM_DUE_NOTE),
       notesMatchedOnly: reason === "INBOX" || reason === "STANDING" || reason === "DECISION" || reason === "HEARTBEAT", notesByReference: reason === "INBOX", sectionChars: retrievedSectionChars(reason),
-      now: new Date().toISOString(), server, utilization: [utilization ? renderNousUtilization(utilization, tokenState ? quotaLimit(nousProviderRooms(tokenState.accounts, tokenState.api ?? null, Date.now())) : null) : null, scoreText(owner), score.leversText(owner), marketing?.line(owner),
+      now: new Date().toISOString(), server, utilization: [utilization ? renderNousUtilization(utilization, tokenState ? quotaLimit(nousProviderRooms(tokenState.accounts, tokenState.api ?? null, Date.now())) : null, ((view) => view && workUnitsWorldLine(view))(workUnits.view(owner))) : null, scoreText(owner), score.leversText(owner), marketing?.line(owner),
         tokenUsageLine].filter(Boolean).join("\n") || null, held: heldLine, operatorFacts, goals: goalsText, requestsWaiting, placement: placementLine(allowed?.panePlacement, samples.flatMap(({ room, sample }) => sample ? [{ room, open: sample.data.length }] : [])),
       ...(allowed ? { allowances: { promote: allowed.mayPromote, warm: allowed.mayApproveWarm, securityHotfix: allowed.maySecurityHotfix, send: allowed.maySend, deleteOwn: allowed.mayDeleteOwn, publish: allowed.mayPublish, restartHosts: allowed.mayRestartHosts, cleanSystem: allowed.mayCleanSystem } } : {}),
       paneChecked: (paneId) => paneCheckedText(watchByPane.get(paneId), clockOf), panesNotChecked: renderPanesNotChecked(watch, clockOf),
@@ -839,7 +840,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     };
     // Token policy leads; the operator's working time and zone still precede the rest of the world.
     const emergency = await paceCapEmergency.active(owner).catch(() => null);
-    const tokenText = (allowed?.turboMode ? `${nousTurboText(allowed.turboSince, zone)}\n` : "") + renderNousTokenSummary(tokenState, zone, Date.now(), allowed ? { settings: allowed, reason, choice: modelChoice } : undefined)
+    const tokenText = (allowed?.turboMode ? `${nousTurboText(allowed.turboSince, zone, turboWorkLine(workUnits.cached(owner) ?? [], allowed.turboSince))}\n` : "") + renderNousTokenSummary(tokenState, zone, Date.now(), allowed ? { settings: allowed, reason, choice: modelChoice } : undefined)
       + (emergency ? `\n${paceCapEmergencyText(emergency, zone)}` : "");
     // R20-tok-4: a goal turn reads its goal, the operator's rules and the plan map, not the whole world; space_world brings the rest when the goal needs it.
     const lead: PromptPart[] = [{ name: "Tokens", text: tokenText, rank: null }, { name: "Operator's time", text: clock ?? "", rank: null }];
@@ -1183,7 +1184,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     agentFiles: async (roomId) => Promise.resolve(store.listArtifacts({ roomId, collection: "AGENT_FILES", page: 1, pageSize: 100, sortOrder: "desc" })),
     allowed: async (owner) => ["ADMIN", "OPERATOR"].includes((await Promise.resolve(store.getControlActor(owner)).catch(() => null))?.role ?? "") });
   // The Load tab (plan clipboard:f4SH36t3fJ6c): it rides on the health sampler's 10 s read; the owner's parts are read once a minute.
-  const load = createNousLoad({ repository, hostSwap, owners: async () => [...new Set((await store.listRooms()).map(ownerOf))],
+  const load = createNousLoad({ repository, hostSwap, work: (owner) => workUnits.view(owner), owners: async () => [...new Set((await store.listRooms()).map(ownerOf))],
     zone: async (owner) => ownerWorkingTimeZone(await store.getUserSettings(owner)),
     async ownerParts(owner) {
       const [token, rooms, saved] = await Promise.all([tokens(owner), liveRooms(owner), settings(owner)]);
@@ -1366,7 +1367,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
           (await nousRequests.page(owner, { status: "NOT_DONE", limit: Number.MAX_SAFE_INTEGER })).requests),
         done: done.map((record) => ({ id: record.id, title: record.title, at: record.createdAt })),
         utilization: average === null ? null : { value: average, target: utilization!.target, what: utilization!.averages.today.value !== null ? "Today's average" : "Now" },
-        lostAtResets: (await readLost(NOUS_SCORE_PERIOD_DAYS["30d"])) ?? [],
+        lostAtResets: (await readLost(NOUS_SCORE_PERIOD_DAYS["30d"])) ?? [], work: await workUnits.days(owner),
         browsers,
         approvals: await approvalsOf(owner, decisions, since),
         scorecard: card };
@@ -1906,11 +1907,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       load: (owner) => load.reviewLine(owner),
       ...(options.ops?.gatewayAdmin?.tokenReview ? { tokens: async (owner: string, since: string) => {
         const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-        const [facts, review, rooms, ownGoals, work] = await Promise.all([repository.listTurnFacts(owner, new Date(Date.parse(since) - 86_400_000).toISOString()),
-          options.ops!.gatewayAdmin!.tokenReview!(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10), since), liveRooms(owner), goalsRepository.list(owner), readWorkUnits(day, () => allPages((page) => store.listClipboardItems(owner, { source: "PLAN", includeCompleted: true, page, pageSize: 100 })), (from) => paneReportsRepository.outcomesSince(owner, from))]);
+        const [facts, review, rooms, ownGoals, work] = await Promise.all([repository.listTurnFacts(owner, new Date(Date.parse(since) - 86_400_000).toISOString()), options.ops!.gatewayAdmin!.tokenReview!(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10), since), liveRooms(owner), goalsRepository.list(owner), workUnits.days(owner)]);
         const names = new Map<string, string>(ownGoals.map((goal) => [goal.id, goal.text.replace(/\s+/g, " ").slice(0, 80)]));
         for (const room of rooms) for (const pane of await Promise.resolve(store.listPanes(room.id, true))) names.set(pane.id, `${room.name}/${pane.paneName ?? pane.title}`);
-        return renderTokenReview({ facts, ...review, names, since, day, ...(work ? { work } : {}), ...(await readLost().then((lost) => lost ? { lost } : {})) });
+        return renderTokenReview({ facts, ...review, names, since, day, work, ...(await readLost().then((lost) => lost ? { lost } : {})) });
       } } : {}),
       requests: async (owner, since) => {
         const notes = await repository.listNotes(owner);

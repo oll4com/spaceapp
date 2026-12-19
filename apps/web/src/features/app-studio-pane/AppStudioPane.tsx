@@ -105,7 +105,7 @@ export function AppStudioPane({ pane, isVisible, terminal }: AppStudioPaneProps)
       <CopilotCommandBar ariaLabel={t("App Studio command bar")} layout={layout}
         agent={<AgentChip kind={APP_STUDIO_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
         status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : run?.pendingBriefs ? "running" : "idle", label: runLabel, needsYou: run?.openQuestions ?? 0, needsTitle: t("Questions waiting for you") }}
-        run={{ state: paused ? "PAUSED" : "RUNNING", noStop: true, onRun: (action) => void togglePaused(action === "pause"), titles: { start: t("Start: the builder takes new briefs again"), pause: t("Pause: the builder takes no new brief") } }}
+        run={{ state: paused ? "PAUSED" : "RUNNING", noStop: true, onRun: (action) => void togglePaused(action === "pause"), titles: { start: t("Start: the builder takes new briefs again"), stop: t("Stop: the builder takes no new brief") } }}
         rail={{ open: railOpen, collapseLabel: t("Collapse the App Studio rail"), expandLabel: t("Expand the App Studio rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">

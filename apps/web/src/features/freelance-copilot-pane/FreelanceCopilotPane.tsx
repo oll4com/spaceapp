@@ -163,7 +163,7 @@ export function FreelanceCopilotPane({ pane, isVisible, terminal, browser }: Fre
       <FreelanceCommandBar pane={pane} runtimeOptions={runtimeOptions} autonomy={settings?.autonomy ?? "ASSIST"} channels={channels} paused={settings?.paused ?? false}
         runState={data.run?.status ?? "IDLE"} counters={data.run?.run?.counters ?? null} needsYou={pending.length} backlog={data.run?.backlog ?? 0} runBusy={runBusy} onRun={(action) => void runAction(action)}
         railOpen={railOpen} layout={layout} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()}
-        onTogglePaused={(checked) => void togglePaused(checked)} onToggleRail={toggleRail} />
+        onTogglePaused={togglePaused} onToggleRail={toggleRail} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">
         <section className="jc-browser" aria-label={t("Live browser")} data-active={browserShown ? "true" : "false"} aria-hidden={browserShown ? undefined : "true"}>

@@ -1,0 +1,74 @@
+{
+  "events": [
+    {
+      "event": "operator",
+      "text": "Tell Andy in Beta to pull the latest dev branch."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_send_to_pane",
+          "status": "ok",
+          "display": "Sent to Andy"
+        },
+        {
+          "name": "space_send_to_pane",
+          "status": "ok",
+          "display": "Sent to Andy"
+        },
+        {
+          "name": "space_read_pane",
+          "status": "ok",
+          "display": "Read Andy's screen"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "calls": 3,
+    "ok": 3,
+    "refused": 0,
+    "failed": 0
+  },
+  "state": {
+    "cards": [],
+    "decisions": [],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Tell Andy in Beta to pull the latest dev branch.",
+        "status": "NOT_DONE",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "Beta's Andy is pulling."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": false,
+        "state": "RUNNING",
+        "prompts": [
+          "Pull the latest dev branch."
+        ]
+      },
+      {
+        "id": "<pane:2>",
+        "roomId": "<room:2>",
+        "name": "Andy",
+        "closed": false,
+        "state": "RUNNING",
+        "prompts": [
+          "Pull the latest dev branch."
+        ]
+      }
+    ],
+    "plans": []
+  }
+}

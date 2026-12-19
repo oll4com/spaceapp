@@ -55,7 +55,7 @@ describe.skipIf(unavailable !== null)(`Pane reports on PostgreSQL${unavailable ?
       { at: "2026-10-17T10:00:00.000Z", summary: "turn ended", next: null }]);
     // Work per token (plan clipboard:TSRt6U3FDZof step 14): only DONE and FAILED, with plan and ticket.
     await repository.add(owner, { ...base, paneId: "pane:bob00001", at: "2026-10-17T13:00:00.000Z", status: "DONE", summary: "shipped", planId: "clipboard:ot6-jLKOWDNC", ticket: "q-2" });
-    expect(await repository.outcomesSince(owner, "2026-10-10T00:00:00.000Z")).toEqual([{ at: "2026-10-17T13:00:00.000Z", status: "DONE", planId: "clipboard:ot6-jLKOWDNC", ticket: "q-2" }]);
+    expect(await repository.outcomesSince(owner, "2026-10-10T00:00:00.000Z")).toEqual([{ at: "2026-10-17T13:00:00.000Z", status: "DONE", planId: "clipboard:ot6-jLKOWDNC", ticket: "q-2", paneId: "pane:bob00001", summary: "shipped" }]);
     expect(await repository.prune("2026-10-10T00:00:00.000Z")).toBe(1);
     expect((await repository.list(owner, "pane:andy0001", 10)).map((report) => report.summary)).toEqual(["step 3", "turn ended"]);
   });

@@ -121,7 +121,7 @@ export function VideoPane({ pane, isVisible, terminal }: VideoPaneProps) {
       <CopilotCommandBar ariaLabel={t("Video command bar")} layout={layout}
         agent={<AgentChip kind={VIDEO_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
         status={{ tone: paused ? "paused" : open.length ? "running" : "idle", label: `${paused ? t("Paused") : open.length ? t(open.length === 1 ? "{count} request" : "{count} requests", { count: open.length }) : t("No requests")} · ${data.settings?.settings.requestAutonomy === "APPROVAL" ? t("Needs my approval") : t("Delivers automatically")}`, needsYou, needsTitle: t("Approvals or questions waiting for you") }}
-        run={{ state: paused ? "PAUSED" : "RUNNING", noStop: true, onRun: (action) => void togglePaused(action === "pause"), titles: { start: t("Start: the editor takes new requests again"), pause: t("Pause: the editor takes no new request") } }}
+        run={{ state: paused ? "PAUSED" : "RUNNING", noStop: true, onRun: (action) => void togglePaused(action === "pause"), titles: { start: t("Start: the editor takes new requests again"), stop: t("Stop: the editor takes no new request") } }}
         rail={{ open: railOpen, collapseLabel: t("Collapse the video rail"), expandLabel: t("Expand the video rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">

@@ -265,7 +265,7 @@ export function JobCopilotPane({ pane, isVisible, terminal, browser }: JobCopilo
       <CommandBar pane={pane} runtimeOptions={runtimeOptions} counts={counts} stats={data.stats} runState={runState} progress={progress} paused={paused} layout={layout}
         railOpen={railOpen} switching={switching} needsYou={pending.length} runBusy={runBusy} onRun={(action) => void runAction(action)}
         onSwitchRuntime={(runtimeId) => void switchAgent(runtimeId)} onNewSession={() => void startNewSession()} onSetDefault={() => void setAsDefault()}
-        onTogglePaused={(checked) => void togglePaused(checked)} onToggleRail={toggleRail} />
+        onTogglePaused={togglePaused} onToggleRail={toggleRail} />
       <CopilotNotice text={notice || (data.error ? t(data.error) : null)} loaded={Boolean(data.settings)} />
       <div className="jc-body">
         <section className="jc-browser" aria-label={t("Live browser")} data-active={browserShown ? "true" : "false"} aria-hidden={browserShown ? undefined : "true"}>

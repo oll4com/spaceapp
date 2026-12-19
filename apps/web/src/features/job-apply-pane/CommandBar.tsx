@@ -31,7 +31,7 @@ export interface CommandBarProps {
   onNewSession?(): void;
   /** New Job Copilot panes open with this pane's agent and account. */
   onSetDefault(): void;
-  onTogglePaused(checked: boolean): void;
+  onTogglePaused(checked: boolean): unknown;
   onToggleRail(): void;
 }
 
@@ -82,7 +82,7 @@ export function CommandBar({ pane, runtimeOptions, counts, stats = null, runStat
         start: counts.queued > 0 ? t("Start working through the queue")
           : counts.deferred ? t("Find new postings, queue them and apply (every queued posting waits for an employer limit; the next one is free on {date})", { date: counts.nextFreeAt?.slice(0, 10) ?? "" })
             : t("Find new postings, queue them and apply"),
-        pause: t("Pause after the current application"), stop: t("Stop the run; the current application keeps its state") } }}
+        stop: t("Stop the run; the current application keeps its state") } }}
       counters={
         <div className="jc-counters" aria-label={since ? t("Since {day}", { day: since }) : t("Today")}
           title={stats ? (stats.today.failed
@@ -94,7 +94,7 @@ export function CommandBar({ pane, runtimeOptions, counts, stats = null, runStat
           {shown.needsUser ? <span className="jc-counter warn" title={t("Waiting for you")}><Counted t={t} text="{count} need you" count={shown.needsUser} /></span> : null}
         </div>
       }
-      paused={{ checked: paused, title: t("Paused: the copilot opens no new posting"), onChange: onTogglePaused }}
+      paused={{ checked: paused, onChange: onTogglePaused }}
       rail={{ open: railOpen, collapseLabel: t("Collapse the copilot rail"), expandLabel: t("Expand the copilot rail"), onToggle: onToggleRail }} />
   );
 }
