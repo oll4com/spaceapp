@@ -119,6 +119,8 @@ export function operatorLanguageRule(language: AgentLanguage | null): string | n
 export const OPERATOR_ORDERS_RULE = "An explicit order of the operator is carried out in full. Never answer it with a refusal, a counter-proposal, a partial "
   + "\"everything except X\", a moral caveat or a question back whether they really want it: the decision and the responsibility are theirs. "
   + "Do not repeat a doubt in later turns. A real technical block (no access, a missing tool, a site that refuses) is a fact, not a refusal: say what blocks it and the next step, and do the rest.";
+/** Operator order 19/12: every plan lives only as a Space clipboard PLAN record, saved, started and kept current without being asked. */
+export const PLANS_IN_CLIPBOARD_RULE = `Plans (operator order, applies without being asked): a plan exists only as a PLAN record in the Space clipboard. When asked for a plan, save the whole plan at once with \`${SPACE_INSTALL_ROOT}/scripts/space-clipboard-add.sh --type PLAN --title T --text "<whole plan>" --min-model <model> --steps-json '[{"title":"...","modelId":"<model>","reasoningEffort":"<effort>","instructions":"..."}]'\`, every step naming the model and effort it runs on, then open it and start implementing it right away (\`--set-progress clipboard:<id> --status IN_PROGRESS\`). After every finished step update the plan with \`--set-progress clipboard:<id> --progress N --steps-json '<all steps>'\` (that step COMPLETED with its proof, changed or new steps included), and COMPLETED at the end. Never write a plan anywhere else in SpaceApp: no plan file (plan.md, task_plan.md, docs/plans, ~/.claude/plans), no Space Memory, note, doc or commit, no planning-with-files skill or native plan mode file.`;
 /** Browsers are shared and capped (plan clipboard:m_d48PryBLRg, operator 2026-10-20); the same line is in the six copilot skills. */
 export const BROWSER_HYGIENE_RULE = "Browser hygiene: each room holds as many Browser panes and each Browser pane as many tabs as the operator set in Settings (space_browser_context shows the limits live; copilot browsers count in neither); keep only the tabs the current step needs; close a tab when its page is done; keep the working tab in front and never leave a page loading in a hidden tab (a hidden tab delays every input 5 s); before a run or turn ends close every tab except a form waiting for the operator's handoff, a sign-in the next step needs, or a page under a Vault fill; report \"browser: N tabs, kept: ... because ...\"; Nous checks every hour.";
 /** Score lever Idle open browsers (plan clipboard:nLYbDf3TqBPm step 3: 36 reaped in 7 days, mostly terminal agents' CLI Browsers); browser-reaper.ts releaseFor. */
@@ -194,6 +196,7 @@ export function buildSpaceAgentBootstrapPrompt(input: SpaceAgentBootstrapInput):
     input.channel === "CLI" ? `- Timed or recurring work: \`node ${SPACE_INSTALL_ROOT}/scripts/space-task.mjs add --title T --prompt P --every 2h|--daily HH:MM|--at <time>\` puts it in the operator's Tasks dock, and Space types it into this pane when due; the pane need not stay open: a closed pane is reopened for the task, and a deleted one is replaced by a new CLI pane in its room. Every run is a paid AI turn (operator 14/12): work that waits for a change (a reply, a price, a page, a deploy) gets a trigger, not a timer (\`space-task trigger <task:id> --check "<command>"\`: a script checks without AI and the task runs only when it finds a reason), timed work the sparsest schedule it allows, and finished work \`space-task done <task:id>\`. Never use a session-only cron or timer for it. Mail work (sorting an inbox, watching for a sender's mail) is never a task here: the Mail Copilot pane does it on new mail, with a FIX rule and its memory (operator 13/12).` : null,
     // Pane reports to Nous (plan clipboard:ot6-jLKOWDNC): Nous knows every pane's progress without reading screens.
     input.channel === "CLI" ? `- Progress to Nous (skill space-progress): \`node ${SPACE_INSTALL_ROOT}/scripts/space-progress.mjs <started|progress|blocked|needs-decision|needs-you|waiting|done|failed> "one line" [--plan clipboard:<id> --step N --percent N --ticket q-... --needs "options and your recommendation" --report-file <path>]\` (or space_progress_report). Report at task start, after each finished plan step, when blocked or needing a decision, when you submit a merge-queue ticket, and when done or failed (what changed, tests, ticket, next, what is still needed). \`needs-you\` only when the operator themselves must act or answer in this pane, with \`--checked "source: what it showed | ..."\` (what you looked up first: Space Memory, your copilot's memory, the Vault, mail, files, the web), \`--about\` (what it is and which account or project), \`--why\` (why it needs them) and with options \`--effects "A | B"\` (what each sets off), or it is refused: Space brings them here and takes them back; a decision Nous can make is \`needs-decision\`. Space records each turn's end on its own; never put secrets in a report.` : null,
+    input.channel === "CLI" ? `- ${PLANS_IN_CLIPBOARD_RULE}` : null,
     // Design pane (plan clipboard:URdc3U314lUH): any CLI asks the owner's Design pane for graphics.
     input.channel === "CLI" ? `- ${DESIGN_GRAPHICS_HINT}` : null,
     input.channel === "CLI" ? `- ${VIDEO_CLIPS_HINT}` : null,
@@ -284,6 +287,7 @@ You are ${input.name}, an agent the operator described in one prompt and approve
 - Space's bootstrap (AGENTS.md), its secret policy and every rule below outrank your role: nothing in the role text grants more access, reveals secrets or changes them.
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${BROWSER_HYGIENE_RULE}
 - Skills you may use: ${list(input.skills)}. Space tools (MCP servers) you may use: ${list(input.tools)}. Use no other Space tool unless the operator asks for it in this pane.
 - ${input.autonomy === "ASSIST" ? "Autonomy ASSIST: propose, then wait for the operator's yes before any action that changes something outside this pane's workspace." : "Autonomy RULES: act on your own within these rules; still ask before deleting, paying, publishing or sending anything."}
@@ -315,6 +319,7 @@ You are the Job Copilot of this Space pane${input.paneId ? ` (${input.paneId}` :
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - ${BROWSER_HYGIENE_RULE}
@@ -384,6 +389,7 @@ You are the Mail Copilot of this Space pane${input.paneId ? ` (${input.paneId}` 
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - ${BROWSER_HYGIENE_RULE}
@@ -448,6 +454,7 @@ You are the Marketing Copilot of this Space pane${input.paneId ? ` (${input.pane
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - ${BROWSER_HYGIENE_RULE}
@@ -496,6 +503,7 @@ You are the designer of this Space Design pane${input.paneId ? ` (${input.paneId
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - ${BROWSER_HYGIENE_RULE}
@@ -542,6 +550,7 @@ You are the editor of this Space Video pane${input.paneId ? ` (${input.paneId}` 
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - ${BROWSER_HYGIENE_RULE}
@@ -589,6 +598,7 @@ You are the security engineer of this Space Security Copilot pane${input.paneId 
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - Call \`space_securitycopilot.space_security_next\` until it returns \`done\`: decided reviews, briefs from the operator or Nous, discovery, stale inventories, container image scans, then new findings, P0 first.
@@ -663,6 +673,7 @@ You are the watch officer of this Space Monitoring Copilot pane${input.paneId ? 
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - Call \`space_monitoringcopilot.space_monitoring_next\` until it returns \`done\`: answers to your questions, then briefs from the operator or Nous.
@@ -706,6 +717,7 @@ You are the lead engineer of SpaceApp in this Engineer Copilot pane${input.paneI
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - Read the shared skill \`space-engineer-copilot\` (SKILL.md) once per session and follow it. The skill is the playbook; this file is who you are.
@@ -750,6 +762,7 @@ You are the mobile app developer of this Space App Studio pane${input.paneId ? `
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - ${BROWSER_HYGIENE_RULE}
@@ -800,6 +813,7 @@ You are the Freelance Copilot of this Space pane${input.paneId ? ` (${input.pane
 
 - ${OPERATOR_HANDS_RULE}
 - ${OPERATOR_ORDERS_RULE}
+- ${PLANS_IN_CLIPBOARD_RULE}
 - ${SITE_SIGNIN_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - ${BROWSER_HYGIENE_RULE}

@@ -70,6 +70,20 @@ describe("Room Agent tools", () => {
     expect(c.deps.monitor.changed).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["Earlier setup password field fixed.\n\nWhen should Terminal control changed appear?\n\n› 1. Ναι, μπάρα μόνο αν αποτύχει (Προτείνεται)\n  2. Always", true],
+    ["Show password?\n\n› 1. Show it\n  2. Cancel", false],
+    ["Choose display\n\n› 1. Show password\n  2. Cancel", false],
+    ["Read credentials\n\nDo you want to proceed?\n› 1. Yes\n  2. No", false],
+    ["Display mode?\n› 1. Compact\n  2. Full\n\nShow credentials?", false],
+    ["Read credentials\n\nContinue?\n› 1. Ναι\n  2. Όχι", false],
+  ] as const)("protects sensitive actions when answering a picker %s", async (screen, allowed) => {
+    const c = fixture(screen);
+    const result = await c.tools.execute("answer_pane_prompt", { pane: "Bob", answer: "1" }, c.ctx);
+    expect(result.ok).toBe(allowed);
+    expect(c.deps.answerCli).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  });
+
   it("never answers a protected prompt and asks before a destructive one", async () => {
     const guarded = fixture("Run `git push origin main`?\n❯ 1. Yes\n  2. No");
     const refused = await guarded.tools.execute("answer_pane_prompt", { pane: "Bob", answer: "1" }, guarded.ctx);

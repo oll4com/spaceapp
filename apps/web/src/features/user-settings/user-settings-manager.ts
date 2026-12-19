@@ -332,38 +332,13 @@ export async function seedInitialLocalSettingsToServer(
   // Its cached copy goes too, or the widgets still render (and save back) open until setup writes the account's own.
   storage.removeItem(WIDGETS_STATE_KEY);
 
-  // 6. stickyNotes
-  if (!serverSettings.stickyNotes || serverSettings.stickyNotes.length === 0) {
-    const raw = storage.getItem("space.sticky-notes.windows.v1");
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) patch.stickyNotes = parsed;
-      } catch { /* corrupt local copy: not seeded */ }
-    }
-  }
+  // 6-7. stickyNotes and projectPresets: same as widgets; an earlier install's (or another account's) notes opened over the
+  // first pane and its project paths came along. The account has none yet, so the browser's copies go.
+  storage.removeItem("space.sticky-notes.windows.v1");
+  storage.removeItem("space:project_presets");
 
-  // 7. projectPresets
-  if (!serverSettings.projectPresets || serverSettings.projectPresets.length === 0) {
-    const raw = storage.getItem("space:project_presets");
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) patch.projectPresets = parsed;
-      } catch { /* corrupt local copy: not seeded */ }
-    }
-  }
-
-  // 8. roomExtraEmptySlots
-  if (!serverSettings.roomExtraEmptySlots || Object.keys(serverSettings.roomExtraEmptySlots).length === 0) {
-    const raw = storage.getItem("space.room-extra-empty-slots");
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") patch.roomExtraEmptySlots = parsed;
-      } catch { /* corrupt local copy: not seeded */ }
-    }
-  }
+  // 8, 12, 19. Room slots, the music playlist and room worktree overrides name rooms and links of the server this browser
+  // used before, so a new install or account takes none of them.
 
   // 9. worktreeDefaultEnabled
   const storedWorktree = storage.getItem("space.worktree.defaultEnabled");
@@ -382,12 +357,6 @@ export async function seedInitialLocalSettingsToServer(
   if (storedVolume && serverSettings.vibeMusicVolume === undefined) {
     const num = Number(storedVolume);
     if (!isNaN(num) && num >= 0 && num <= 1) patch.vibeMusicVolume = num;
-  }
-
-  // 12. vibeMusicPlaylistLinkId
-  const storedPlaylist = storage.getItem("space:vibe-music:playlist-link");
-  if (storedPlaylist && serverSettings.vibeMusicPlaylistLinkId === undefined) {
-    patch.vibeMusicPlaylistLinkId = storedPlaylist;
   }
 
   // 13. osk
@@ -440,21 +409,6 @@ export async function seedInitialLocalSettingsToServer(
   const storedFocus = storage.getItem("space.roomFocusMode");
   if (storedFocus === "true" && serverSettings.roomFocusMode === false) {
     patch.roomFocusMode = true;
-  }
-
-  // 19. roomWorktreeOverrides
-  if (!serverSettings.roomWorktreeOverrides || Object.keys(serverSettings.roomWorktreeOverrides).length === 0) {
-    const overrides: Record<string, boolean> = {};
-    for (let i = 0; i < storage.length; i++) {
-      const key = storage.key(i);
-      if (key && key.startsWith("space.room.") && key.endsWith(".isolatedWorktree")) {
-        const roomId = key.slice("space.room.".length, -".isolatedWorktree".length);
-        overrides[roomId] = storage.getItem(key) === "true";
-      }
-    }
-    if (Object.keys(overrides).length > 0) {
-      patch.roomWorktreeOverrides = overrides;
-    }
   }
 
   // 20. Rails & menus

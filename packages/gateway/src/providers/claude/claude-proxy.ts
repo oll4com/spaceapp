@@ -255,7 +255,8 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     const effective = effectiveCompression(settings, "CLAUDE");
     const compressionMode = requestCompressionMode(effective, key.compressionOverride, header(request, "x-space-gateway-compression"));
     const origin = requestOrigin(request);
-    const keyAllowed = !isClaudeCodeRequest(request.headers);
+    // x-space-gateway-route CLAUDE_SUBSCRIPTION: the API's background asks (space_web_search, 19/12) run on the Max accounts only, never the paid key.
+    const keyAllowed = !isClaudeCodeRequest(request.headers) && header(request, "x-space-gateway-route") !== "CLAUDE_SUBSCRIPTION";
     const internal = header(request, "x-space-internal-token");
     const keyOnly = header(request, "x-space-gateway-route") === "CLAUDE_API_KEY" && isLoopback(request.socket.remoteAddress)
       && sameToken(internal, options.internalToken ?? null);
@@ -550,7 +551,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
   /** The usable accounts for free calls: subscription accounts first, the API-key account last, only with the fallback on and never for Claude Code. */
   async function usableAccounts(scope: Set<string> | null, request: FastifyRequest): Promise<GatewayAccountRecord[]> {
     const settings = await options.settings();
-    const keyAllowed = settings.claudeApiKeyFallback && !isClaudeCodeRequest(request.headers);
+    const keyAllowed = settings.claudeApiKeyFallback && !isClaudeCodeRequest(request.headers) && header(request, "x-space-gateway-route") !== "CLAUDE_SUBSCRIPTION";
     return (await options.pool.accounts()).filter((account) => (!scope || scope.has(account.id))
       && account.status !== "PAUSED" && account.status !== "DEACTIVATED" && account.status !== "REAUTH_REQUIRED"
       && (keyAllowed || !isClaudeApiKeyAccount(account)))

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { copilotRunStartSchema } from "./copilot.js";
 import { needsYouAboutWhy } from "./notifications.js";
 import { keyCountWithin } from "./record-rules.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
@@ -361,7 +362,10 @@ export const marketingRunViewSchema = z.object({
   status: z.enum(["IDLE", "RUNNING", "PAUSED", "STOPPED"]),
   pending: z.array(marketingPendingItemSchema),
   /** Briefs not yet taken plus approved posts that are due. */
-  backlog: z.number().int().min(0)
+  backlog: z.number().int().min(0),
+  /** Operator 19/12: every run of this pane active in the last 24 hours, summed, so the header does not drop to 0 on each new run. */
+  last24h: marketingRunCountersSchema.optional(),
+  started: copilotRunStartSchema.nullable().optional()
 }).strict();
 export type MarketingRunView = z.infer<typeof marketingRunViewSchema>;
 

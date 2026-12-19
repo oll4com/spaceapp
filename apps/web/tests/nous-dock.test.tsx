@@ -234,6 +234,21 @@ describe("Nous dock", () => {
     expect(calls.filter((call) => call.url === "/api/nous/settings").map((call) => call.body)).toEqual([{ lanes: { "copilot-desk": { enabled: false } } }]);
   });
 
+  it("picks each lane's model in Settings › Nous, Sonnet 5.5 until set (Nous Lanes 5.3)", async () => {
+    const calls = serve({ persistSettings: true });
+    render(<NousSettingsCard />);
+    const steward = await screen.findByRole("combobox", { name: "Nous model for pane-steward turns" }) as HTMLSelectElement;
+    await waitFor(() => expect(steward.disabled).toBe(false));
+    expect(steward.value).toBe("claude-sonnet-5-5");
+    expect((screen.getByRole("combobox", { name: "Nous effort for pane-steward turns" }) as HTMLSelectElement).value).toBe("high");
+    expect((screen.getByRole("combobox", { name: "Nous effort for copilot-desk turns" }) as HTMLSelectElement).value).toBe("medium");
+    fireEvent.change(steward, { target: { value: "claude-opus-5-5" } });
+    await waitFor(() => expect(steward.value).toBe("claude-opus-5-5"));
+    const saved = calls.filter((call) => call.url === "/api/nous/settings").at(-1)?.body as { models: Record<string, { model: string } | undefined> };
+    expect(saved.models["pane-steward"]?.model).toBe("claude-opus-5-5");
+    expect(saved.models["copilot-desk"]).toBeUndefined();
+  });
+
   it("the hero's Lanes icon counts the lanes running now and opens the Lanes tab (operator 19/12)", async () => {
     serve({ state: state({ lanes: { on: 2, running: 1 } }) });
     render(<NousDock canRun />);

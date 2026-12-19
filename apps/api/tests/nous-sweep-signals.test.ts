@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { DeployQueueTicket } from "@space/contracts";
-import { FAILED_TICKET_GRACE_MS, sweepSignals } from "../src/nous/sweep-signals.js";
+import { FAILED_TICKET_GRACE_MS, QUEUE_WAIT_SIGNAL_MS, queueWaitSignals, sweepSignals } from "../src/nous/sweep-signals.js";
 import { sweepHandout } from "../src/nous/utilization.js";
 
 const now = Date.parse("2026-11-30T12:00:00.000Z");
@@ -20,4 +20,18 @@ it("sweeps only a failed ticket its branch never sent again (after the submitter
   // A branch resent and still in the queue is its submitter's; nothing failed and no issue → no sweep at all.
   expect(sweepSignals({ active: [ticket("q-20261130-115500-ffff", "fix/a", "QUEUED", 1)], recent }, [], now)).toEqual([]);
   expect(sweepSignals({ active: [], recent: [recent[4]!] }, [], now)).toEqual([]);
+});
+
+// 19/12: dev tickets waited 85 min (resolver timeouts, failing batches) and nothing told Nous.
+it("sweeps a queue whose oldest QUEUED ticket waits an hour, once per hour, naming the queue", () => {
+  const waiting = [ticket("q-20261130-104500-aaaa", "fix/a", "QUEUED", 70), ticket("q-20261130-113000-bbbb", "fix/b", "QUEUED", 25), ticket("q-20261130-100000-cccc", "fix/c", "VERIFYING", 5)];
+  const [signal, ...rest] = queueWaitSignals({ active: waiting }, "dev", now);
+  expect(rest).toEqual([]);
+  expect(signal!.key).toBe("sweep:queue-wait:dev:2026-11-30T12");
+  expect(signal!.text).toContain("q-20261130-104500-aaaa has waited 75 min");
+  expect(signal!.text).toContain("var/merge-queue-dev/logs");
+  expect(sweepHandout(signal!.text)).toBe(true);
+  expect(QUEUE_WAIT_SIGNAL_MS).toBe(60 * 60_000);
+  // A ticket in a batch is moving, and a queue whose oldest ticket is under the hour is fine.
+  expect(queueWaitSignals({ active: [waiting[1]!, waiting[2]!] }, "dev", now)).toEqual([]);
 });

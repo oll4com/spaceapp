@@ -34,7 +34,7 @@ import { InMemoryNousGoalsRepository, PostgresNousGoalsRepository, InMemoryNousP
 import { createNousFollowups, readTicket, ticketMergedOnMain } from "./followups.js";
 import { localDayHour, operatorAsksByDay, type NousDeferral } from "./daily-review.js";
 import { createNousGoals, goalScorePoints } from "./goals.js";
-import { createGoalHistory } from "./goal-history.js"; import { laneModel, NOUS_LANE_IDS } from "./lanes.js";
+import { createGoalHistory } from "./goal-history.js"; import { laneModel, NOUS_LANE_IDS } from "./lanes.js"; import { PANES_SHORT } from "./lanes-light.js";
 import { allNotifications, baseRateRecommendation, cardMemoryEntries, createNousPaneNotices, principleAgainst, principlePick, reportNoticeKey } from "./pane-notices.js";
 import { closePlanWaitOnAnswer, createPlanNeedsYou, operatorWait, planOpen, titleOf as planTitleOf, unblockPlanWait } from "./plan-needs-you.js";
 import { CHALLENGE_ATTEMPT_ACTION, focusNeedHold, openCaptchaHandoff, type ChallengeAttempt } from "./focus-need.js";
@@ -52,7 +52,7 @@ import { buildPlanMap, createPlanHoldsMonitor, HARD_HOLDS, planMapParts, renderC
 import { createParkedPlans, parkedSince } from "./parked-plans.js";
 import { createStandingOrders, createSweepGit, panePendingWorktreePaths, panePendingWorktrees, type CleanSweepMark, type CloseoutBrowser, type NousStandingOrders } from "./standing-orders.js"; import { copilotRoundFileStore } from "./copilot-round.js";
 import { vaultFencedTargets } from "../vault/fence-hooks.js";
-import { createCanonicalSpaceMemoryBridge, makeSpaceId, SpaceNotFoundError, type SpaceEventBus } from "@space/runtime"; import { wireSaveSecondCheck } from "./save-second-check.js";
+import { createCanonicalSpaceMemoryBridge, makeSpaceId, SpaceNotFoundError, type SpaceEventBus } from "@space/runtime"; import { wireSaveSecondCheck } from "./save-second-check.js"; import { createLeftWorkHold } from "./left-work-hold.js";
 import { cookieName, verifySession } from "../auth.js";
 import { isLiveTrain, listReleaseTrains, spaceRepoContains, type ReleaseTrainInput } from "../release-trains.js";
 import type { DashboardAgentsSample } from "../room-routes.js";
@@ -811,7 +811,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       paneStuck: (paneId) => stuckPanes.get(paneId)?.line ?? null });
     mark("sections");
     const mutedText = muted.length ? ["## Muted rooms (their finished and waiting panes do not wake you)", ...muted].join("\n") : "";
-    const text = [worldSections.map((part) => part.text).join("\n"), parkedText, closedText, cards, mutedText].filter(Boolean).join("\n\n");
+    const text = [worldSections.filter((part) => part.name !== PANES_SHORT).map((part) => part.text).join("\n"), parkedText, closedText, cards, mutedText].filter(Boolean).join("\n\n");
     const roomName = new Map(rooms.map((room) => [room.id, room.name]));
     const unreadRooms = new Set(samples.filter(({ sample }) => !sample).map(({ room }) => room.id));
     const planRow = (plan: ClipboardItem) => {
@@ -1140,8 +1140,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       return running ? "RUNNING_IT" : seen.state === "RUNNING" ? "BUSY" : "READY";
     } catch { return "READY"; }
   };
-  const sendChecks = { inspectPane: options.inspectPane, paneActivity, ...(options.ops ? { ops: options.ops } : {}),
-    paneLastReport: async (owner: string, paneId: string) => (await paneReportsRepository.list(owner, paneId, 1))[0] ?? null, saveSecondCheck: wireSaveSecondCheck({ runner: () => paneBoardRunner, reports: paneReportsRepository, audit: async (row) => store.recordAuditEvent({ ...row, traceId: makeSpaceId("trace") }), log: (metadata, message) => app.log.info(metadata, message) }) };
+  const leftWork = createLeftWorkHold(); const sendChecks = { inspectPane: options.inspectPane, paneActivity, ...(options.ops ? { ops: options.ops } : {}),
+    paneLastReport: async (owner: string, paneId: string) => (await paneReportsRepository.list(owner, paneId, 1))[0] ?? null, saveSecondCheck: wireSaveSecondCheck({ runner: () => paneBoardRunner, reports: paneReportsRepository, audit: async (row) => { leftWork.note(row.targetId, row.metadata); return store.recordAuditEvent({ ...row, traceId: makeSpaceId("trace") }); }, log: (metadata, message) => app.log.info(metadata, message) }) };
   const held = options.controlRepository && serverLoad ? createHeldDispatch({ repository: options.controlRepository, level: async () => (await serverLoad.read()).level,
     deliver: async (item) => {
       const ready = item.model ? await heldModelReady(item.paneId, item.model) : "READY";
@@ -1834,7 +1834,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const standing = late.standing = createStandingOrders({
     afterWatch: watch429({ store, admin: options.ops?.gatewayAdmin, inspect: options.inspectPane, queued: async owner => promptsComing(await queueRecords(owner), owner),
       latest: sendChecks.paneLastReport, resume: async (...args) => quotaHandover?.watched429(...args), warn: error => app.log.warn({ err: error }, "Pane Watch recovery skipped.") }),
-    closeouts, watch: paneChanges, marks: planMarks, settings, needsHands: (text) => Boolean(handsKind(text)), raiseCard: async (card) => (await options.notifications.list(card.ownerUserId, notificationListQuerySchema.parse({ dedupeKey: card.dedupeKey, limit: 1 })))[0]?.payload.spaceRaisedWait === card.payload.spaceRaisedWait ? false : options.notifications.raise(card, { realert: true }),
+    closeouts, watch: paneChanges, marks: planMarks, leftWork: leftWork.get, settings, needsHands: (text) => Boolean(handsKind(text)), raiseCard: async (card) => (await options.notifications.list(card.ownerUserId, notificationListQuerySchema.parse({ dedupeKey: card.dedupeKey, limit: 1 })))[0]?.payload.spaceRaisedWait === card.payload.spaceRaisedWait ? false : options.notifications.raise(card, { realert: true }),
     datedHolds: (owner) => followups.held(owner), lowToken: async (owner) => (await tokens(owner)).mode !== "NORMAL",
     // B (plan clipboard:ZWJJdBgHm64Z): LOW keeps nudging stalled plans on the pools the Provider advice does not avoid.
     spend: async (owner) => {
@@ -2034,7 +2034,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     if (room.kind === "AGENT_PROOF" || room.nousExcluded) return;
     const kind = report.status === "FAILED" ? "ERROR" : ["BLOCKED", "NEEDS_DECISION", "NEEDS_YOU", "WAITING"].includes(report.status) ? "WAITING" : "FINISHED";
     if (!(await enabled(owner)) || mutes.silences(owner, room.id, kind)) return;
-    await service.notice(owner, reportNoticeKey(pane.id, kind), `Room "${room.name}" pane ${paneLabel(pane)} reported ${report.status.toLowerCase().replace(/_/g, " ")} (pane data): "${oneLine(report.summary)}"`
+    await service.notice(owner, reportNoticeKey(pane.id, kind), `Room "${room.name}" pane ${paneLabel(pane)} (${pane.id}) reported ${report.status.toLowerCase().replace(/_/g, " ")} (pane data): "${oneLine(report.summary)}"`
       + `${report.needs ? ` · needs: ${oneLine(report.needs)}` : ""}${report.ticket ? ` · ticket ${report.ticket}` : ""}${offer ? ` · ${offer.line}` : ""}`, undefined, offer ? { items: [{ ...offer, paneName: paneLabel(pane) }] } : routineReport(report) ? { routine: true } : {});
   }
   const roomOwner = async (roomId: string) => ownerOf(await Promise.resolve(store.getRoom(roomId)));

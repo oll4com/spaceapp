@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { CopilotRunStart, CopilotRunStarter } from "@space/contracts";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { PanelRight, Play, Square } from "../ui-theme/app-icons.js";
 
@@ -29,7 +30,12 @@ export interface CopilotStatusProps {
   onNeedsYou?(): void;
   needsExpanded?: boolean;
   needsControls?: string;
+  /** Operator 19/12: who started or resumed the active run, and when. */
+  started?: CopilotRunStart | null;
 }
+
+const STARTED_BY: Record<CopilotRunStarter, string> = { OPERATOR: "by you {time}", SPACE_CONTROL: "by Space Control {time}", AGENT: "by an agent {time}",
+  SCHEDULE: "by the schedule {time}", NEW_MAIL: "by new mail {time}" };
 
 /** The copilot's Paused flag: the operator's Stop sets it, Start clears it (nothing starts the copilot by itself while it is set). */
 export interface CopilotPausedProps { checked: boolean; disabled?: boolean; onChange(checked: boolean): unknown }
@@ -97,6 +103,8 @@ export function CopilotCommandBar({ ariaLabel, layout, agent, status, run, pause
         <div className={`jc-run-pill state-${off ? "stopped" : status.tone}`} role="status" aria-live="polite">
           {status.lead}
           <span className="jc-run-label">{off ? t("Stopped") : status.label}</span>
+          {status.started && !off ? <span className="jc-run-queue" data-started-by={status.started.by} title={t("Who started this run, and when")}>
+            {t(STARTED_BY[status.started.by], { time: new Date(status.started.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</span> : null}
           {status.details}
           {needs ? (status.onNeedsYou
             ? <button type="button" className="jc-run-needs" aria-expanded={status.needsExpanded} aria-controls={status.needsControls} title={status.needsTitle} onClick={status.onNeedsYou}>{needsText}</button>

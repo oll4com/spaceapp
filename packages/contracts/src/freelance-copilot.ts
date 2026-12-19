@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { copilotRunStartSchema } from "./copilot.js";
 import { needsYouAboutWhy } from "./notifications.js";
 import { marketingWordingIssues } from "./marketing-copilot.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
@@ -470,7 +471,11 @@ export const freelanceRunViewSchema = z.object({
   waiting: z.string().nullable(),
   pending: z.array(freelancePendingItemSchema),
   /** Briefs and mails not yet taken plus follow-ups and approved messages that are due. */
-  backlog: z.number().int().min(0)
+  backlog: z.number().int().min(0),
+  /** Operator 19/12: every run of this pane active in the last 24 hours, summed, so the header does not drop to 0 on each new run. */
+  last24h: freelanceRunCountersSchema.optional(),
+  /** The latest start or resume of the active run; null when it predates 19/12 or no run is active. */
+  started: copilotRunStartSchema.nullable().optional()
 }).strict();
 export type FreelanceRunView = z.infer<typeof freelanceRunViewSchema>;
 

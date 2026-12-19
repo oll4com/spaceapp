@@ -35,7 +35,7 @@ describe("dock template", () => {
     expect(ids.length).toBeGreaterThan(0);
     expect(Object.keys(dockFiles).sort()).toEqual([...ids].sort());
     for (const [id, file] of Object.entries(dockFiles)) {
-      // The Rooms dock is Warm-protected room navigation; its panel keeps the template padding and gap in rooms-dock.css.
+      // The Rooms dock panel keeps the template padding and gap in rooms-dock.css.
       expect(read(file), id).toMatch(id === "rooms" ? /side-surface-room-panel/ : /\b(dock-kit-dock|dock-panel)\b/);
     }
   });
@@ -46,6 +46,7 @@ describe("dock template", () => {
     expect(kit).toMatch(/:where\(\.side-surface, \.workspace-dock-detail\) \{\s*scrollbar-color: var\(--dock-border-strong\) transparent;/);
     expect(kit).toMatch(/:where\(\.side-surface, \.workspace-dock-detail\) :where\(\*\) \{\s*scrollbar-width: thin;/);
     expect(kit).toMatch(/\.dock-kit-dock > \.dock-kit-list[^{]*\{\s*margin-inline-end: calc\(-1 \* var\(--dock-pad, 0\.75rem\)\);\s*padding-inline-end: var\(--dock-pad, 0\.75rem\);/);
+    expect(read("features/rooms-dock/rooms-dock.css")).toMatch(/\.room-list \{[^}]*margin: 0 calc\(-1 \* var\(--dock-pad, 0\.75rem\)\) 0 -0\.25rem;[^}]*scrollbar-gutter: stable;/);
     expect(read("styles.css")).toMatch(/\.dock-panel \{[^}]*padding: var\(--dock-pad, 0\.75rem\);[^}]*gap: var\(--dock-gap, 0\.6rem\);/);
   });
 

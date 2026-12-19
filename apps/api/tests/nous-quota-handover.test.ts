@@ -317,6 +317,8 @@ describe("quota handover", () => {
     expect(geminiQuotaHold({ ok: false, display: "x", result: "Room is capped at 16 active panes" }, claudeOutGeminiReady)).not.toHaveProperty("refused");
     // Claude and Codex spent: code waits for a reset, even with Gemini full of room.
     expect(handoverTarget([room("claude", "Claude Max", 2), room("gemini", "Gemini (Antigravity)", 90), room("codex", "Codex", 3)], true)).toBeNull();
+    // 19/12: an OpenCode Azure pane still opens then, so the text names its scope.
+    expect(withRoomText([room("claude", "Claude Max", 2), room("gemini", "Gemini (Antigravity)", 2), room("codex", "Codex", 3)])).toContain("paid API routes such as Azure OpenAI are not counted");
   });
 
   it("puts a pool ahead of its week pace last: Codex GPT-6 Astra takes code first, Gemini other work (operator 28/11)", () => {

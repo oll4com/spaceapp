@@ -64,6 +64,9 @@ describe("Codex on Azure OpenAI, asked explicitly", () => {
     }
     expect(await codexAzureOpen(["codex"], "gpt-6-codex", [azure(false)], async () => catalog)).toMatchObject({ refusal: expect.stringContaining("Azure models: gpt-6.2-astra") });
     expect(await codexAzureOpen(["codex"], "gpt-6.2-astra", [azure(false)], async () => ({ status: "unavailable", models: [] }))).toMatchObject({ refusal: expect.stringContaining("catalog is unavailable") });
+    // 19/12: the subscription's row of the same slug hides the Azure one; the refusal says so instead of only "it lists none".
+    const nativeOnly = { status: "managed" as const, models: [{ id: "gpt-6.2-astra", description: "Previous generation model for complex coding and professional work." }] as never };
+    expect(await codexAzureOpen(["codex"], "gpt-6.2-astra", [azure(false)], async () => nativeOnly)).toMatchObject({ refusal: expect.stringContaining("only as a Codex subscription model") });
     expect(await codexAzureOpen(["codex", "opencode"], "gpt-6.2-astra", [azure(false)], async () => catalog)).toMatchObject({ refusal: expect.stringContaining("two space_open_panes calls") });
   });
 });

@@ -37,15 +37,27 @@ function validateSetup(input: SetupClaimInput, confirmation: string): SetupField
   return errors;
 }
 
+let linkToken: string | null = null;
+
 // The launcher opens /#setup-token=<token>: fill the field and drop the fragment so the token leaves the address bar.
+// Kept for the page's life: a remount or discarded render after the fragment is gone left the field empty (Mac rc6b 19/12).
 export function readSetupTokenFragment(): string {
-  const token = new URLSearchParams(window.location.hash.slice(1)).get("setup-token") ?? "";
-  if (token) window.history.replaceState(null, "", window.location.pathname + window.location.search);
-  return token;
+  const token = new URLSearchParams(window.location.hash.slice(1)).get("setup-token");
+  if (token) {
+    linkToken = token;
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+  return linkToken ?? "";
+}
+
+export function forgetSetupTokenLink() {
+  linkToken = null;
 }
 
 export function OwnerSetupScreen({ expiresAt, onClaim }: OwnerSetupScreenProps) {
   const [token, setToken] = useState(readSetupTokenFragment);
+  // A token from the link stays out of any input: Safari still offered "Use Strong Password" over the masked field (Mac rc6 19/12).
+  const [tokenFromLink, setTokenFromLink] = useState(() => token !== "");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -79,6 +91,7 @@ export function OwnerSetupScreen({ expiresAt, onClaim }: OwnerSetupScreenProps) 
     setPending(true);
     try {
       await onClaim(input);
+      forgetSetupTokenLink();
     } catch (error) {
       setClaimError(error instanceof Error ? error.message : "Owner setup could not be completed.");
       setPending(false);
@@ -142,26 +155,33 @@ export function OwnerSetupScreen({ expiresAt, onClaim }: OwnerSetupScreenProps) 
         </label>
         {fieldErrors.email ? <p id="space-owner-email-error" className="form-field-error">{fieldErrors.email}</p> : null}
 
-        <label htmlFor="space-setup-token">
-          One-time setup token
-          <input
-            id="space-setup-token"
-            name="token"
-            value={token}
-            onChange={(event) => {
-              setToken(event.target.value);
-              clearFieldError("token");
-            }}
-            // Masked text, not a password: Safari offered "Use Strong Password" here and could replace the prefilled token (Mac rc5 2026-12-19).
-            type="text"
-            style={{ WebkitTextSecurity: "disc" } as CSSProperties}
-            autoComplete="one-time-code"
-            spellCheck={false}
-            aria-invalid={Boolean(fieldErrors.token)}
-            aria-describedby={fieldErrors.token ? "space-setup-token-error" : undefined}
-            disabled={pending}
-          />
-        </label>
+        {tokenFromLink && !fieldErrors.token ? (
+          <p className="form-help">
+            One-time setup token: filled from the install link.{" "}
+            <button type="button" style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--room-accent, #67e8f9)" }} onClick={() => setTokenFromLink(false)} disabled={pending}>Enter another token</button>
+          </p>
+        ) : (
+          <label htmlFor="space-setup-token">
+            One-time setup token
+            <input
+              id="space-setup-token"
+              name="token"
+              value={token}
+              onChange={(event) => {
+                setToken(event.target.value);
+                clearFieldError("token");
+              }}
+              // Masked text, not a password: Safari offered "Use Strong Password" here and could replace the prefilled token (Mac rc5 2026-12-19).
+              type="text"
+              style={{ WebkitTextSecurity: "disc" } as CSSProperties}
+              autoComplete="one-time-code"
+              spellCheck={false}
+              aria-invalid={Boolean(fieldErrors.token)}
+              aria-describedby={fieldErrors.token ? "space-setup-token-error" : undefined}
+              disabled={pending}
+            />
+          </label>
+        )}
         {fieldErrors.token ? <p id="space-setup-token-error" className="form-field-error">{fieldErrors.token}</p> : null}
 
         <label htmlFor="space-owner-password">

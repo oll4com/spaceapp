@@ -51,6 +51,8 @@ export interface MarketingCopilotRepository {
   takeNextBrief(owner: string, paneId: string, staleMs: number): Promise<MarketingEvent | null>;
   setEventStatus(owner: string, id: string, status: "PENDING" | "TAKEN" | "DONE"): Promise<MarketingEvent | null>;
   getActiveRun(paneId: string): Promise<MarketingRun | null>;
+  /** The pane's runs that were active at or after `since` (not stopped before it): the header's last-24-hours totals. */
+  listRunsSince(paneId: string, since: string): Promise<MarketingRun[]>;
   createRun(input: { ownerUserId: string; paneId: string }): Promise<MarketingRun>;
   updateRun(owner: string, id: string, patch: MarketingRunPatch): Promise<MarketingRun | null>;
   listRules(owner: string, status?: MarketingRule["status"][]): Promise<MarketingRule[]>;
@@ -190,6 +192,7 @@ export class InMemoryMarketingCopilotRepository implements MarketingCopilotRepos
     return { ...this.events[index]! };
   }
   async getActiveRun(paneId: string) { const row = [...this.runs.values()].find((run) => run.paneId === paneId && run.status !== "STOPPED"); return row ? { ...row } : null; }
+  async listRunsSince(paneId: string, since: string) { return [...this.runs.values()].filter((run) => run.paneId === paneId && (!run.stoppedAt || run.stoppedAt >= since)).map((run) => ({ ...run })); }
   async createRun(input: { ownerUserId: string; paneId: string }) {
     const at = this.now();
     const row: MarketingRun = { id: newId("mktrun"), ownerUserId: input.ownerUserId, paneId: input.paneId, status: "RUNNING", counters: { ...emptyCounters }, kickoffSentAt: null,
@@ -401,6 +404,9 @@ export class PostgresMarketingCopilotRepository implements MarketingCopilotRepos
   async getActiveRun(paneId: string) {
     const row = (await this.pool.query<Record<string, unknown>>(`SELECT ${select(runTable)} FROM marketing_copilot_runs WHERE pane_id=$1 AND status IN ('RUNNING','PAUSED') ORDER BY created_at DESC LIMIT 1`, [paneId])).rows[0];
     return row ? runTable.row(row) : null;
+  }
+  async listRunsSince(paneId: string, since: string) {
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(runTable)} FROM marketing_copilot_runs WHERE pane_id=$1 AND (stopped_at IS NULL OR stopped_at >= $2)`, [paneId, since])).rows.map((row) => runTable.row(row));
   }
   createRun(input: { ownerUserId: string; paneId: string }) { return this.insert(runTable, { ...input, id: newId("mktrun"), status: "RUNNING", counters: emptyCounters }); }
   updateRun(owner: string, id: string, patch: MarketingRunPatch) { return this.update(runTable, owner, id, patch); }

@@ -74,7 +74,9 @@ export function laneModel(settings: NousSettings, id: NousLaneId, provider: Nous
 }
 
 /** The lane that takes this line among the lanes that are on; null leaves it with Nous (as before lanes). */
-export function laneFor(line: { key: string; line: string }, on: ReadonlySet<NousLaneId>): NousLaneId | null {
+export function laneFor(line: { key: string; line: string }, on: ReadonlySet<NousLaneId>, items: readonly Pick<NousTurnItem, "kind">[] = []): NousLaneId | null {
+  // Step log 19/12 07:40Z: a round with review mktpost:_nFkXOmEoLNB went to the Desk, which only raised it (reviews are Nous's) and the item was lost.
+  if (items.some((item) => item.kind === "REVIEW")) return null;
   return NOUS_LANES.find((lane) => on.has(lane.id) && lane.routes(line))?.id ?? null;
 }
 

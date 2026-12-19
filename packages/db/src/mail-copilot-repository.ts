@@ -44,6 +44,8 @@ export interface MailCopilotRepository {
   countPendingItems(owner: string): Promise<number>;
   setItemStatus(owner: string, id: string, status: "PENDING" | "TAKEN" | "DONE"): Promise<MailCopilotEvent | null>;
   getActiveRun(paneId: string): Promise<MailCopilotRun | null>;
+  /** The pane's runs that were active at or after `since` (not stopped before it): the header's last-24-hours totals. */
+  listRunsSince(paneId: string, since: string): Promise<MailCopilotRun[]>;
   createRun(input: { ownerUserId: string; paneId: string; status: "RUNNING" | "PAUSED" }): Promise<MailCopilotRun>;
   updateRun(owner: string, id: string, patch: MailRunPatch): Promise<MailCopilotRun | null>;
   listRules(owner: string, filter?: { status?: MailRule["status"][]; accountEmail?: string | null }): Promise<MailRule[]>;
@@ -156,6 +158,7 @@ export class InMemoryMailCopilotRepository implements MailCopilotRepository {
     return { ...this.events[index]! };
   }
   async getActiveRun(paneId: string) { const run = [...this.runs.values()].find((entry) => entry.paneId === paneId && entry.status !== "STOPPED"); return run ? { ...run } : null; }
+  async listRunsSince(paneId: string, since: string) { return [...this.runs.values()].filter((run) => run.paneId === paneId && (!run.stoppedAt || run.stoppedAt >= since)).map((run) => ({ ...run })); }
   async createRun(input: { ownerUserId: string; paneId: string; status: "RUNNING" | "PAUSED" }) {
     const at = this.now();
     const run: MailCopilotRun = { id: newMailRunId(), ownerUserId: input.ownerUserId, paneId: input.paneId, status: input.status, counters: { ...emptyCounters }, currentEventId: null, kickoffSentAt: null,
@@ -336,6 +339,9 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
   async getActiveRun(paneId: string) {
     const row = (await this.pool.query<Record<string, unknown>>(`SELECT ${runColumns} FROM mail_copilot_runs WHERE pane_id=$1 AND status IN ('RUNNING','PAUSED') ORDER BY created_at DESC LIMIT 1`, [paneId])).rows[0];
     return row ? runRow(row) : null;
+  }
+  async listRunsSince(paneId: string, since: string) {
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${runColumns} FROM mail_copilot_runs WHERE pane_id=$1 AND (stopped_at IS NULL OR stopped_at >= $2)`, [paneId, since])).rows.map(runRow);
   }
   async createRun(input: { ownerUserId: string; paneId: string; status: "RUNNING" | "PAUSED" }) {
     const row = (await this.pool.query<Record<string, unknown>>(`INSERT INTO mail_copilot_runs(id, owner_user_id, pane_id, status, counters) VALUES ($1,$2,$3,$4,$5::jsonb) RETURNING ${runColumns}`,

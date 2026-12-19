@@ -45,7 +45,8 @@ describe('native CLI mode controls', () => {
     expect(ids('cli:muse')).not.toContain('build');
     expect(ids('cli:muse')).toContain('permissions');
     expect(ids('cli:omp')).not.toContain('permissions');
-    expect(ids('cli:codex')).toEqual(OSK_CLI_COMMANDS.map(command => command.id));
+    expect(ids('cli:codex')).toEqual(OSK_CLI_COMMANDS.map(command => command.id).filter(id => id !== 'plan_goal'));
+    expect(ids('cli:claude')).toContain('plan_goal');
     expect(cliShortcutCommandsForRuntime('cli:muse')).toBe(cliShortcutCommandsForRuntime('cli:muse'));
   });
   it('leaves Hermes planning task for the operator to complete', () => {

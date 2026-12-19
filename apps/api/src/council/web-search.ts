@@ -2,7 +2,7 @@ import { councilEvidenceSchema, type CouncilEvidence } from "@space/contracts";
 import { CODEX_LB_BASE_URL, getCodexApiKey, ProviderFailure, runWithProviderSlot } from "../asteroids-arena/providers.js";
 import { extractJsonObject } from "../asteroids-arena/protocol.js";
 import { gatewayRequestIdHeader } from "../gateway-request-id.js";
-import { createGatewayFallback, type GatewayMessage } from "../gateway-fallback.js";
+import type { GatewayMessage } from "../gateway-fallback.js";
 import { buildSearchPrompt } from "./prompts.js";
 import { clip } from "./ranking.js";
 
@@ -109,22 +109,95 @@ function searchOnce(query: string, question: string, signal: AbortSignal, traceI
   }, signal);
 }
 
-const askSearchPool = createGatewayFallback();
+/** Claude's search on Space Gateway's Messages route (19/12: answers with web_search on Max; CLAUDE_SUBSCRIPTION keeps it off the paid API key). */
+export const CLAUDE_SEARCH_MODEL = "claude-haiku-4-5";
+/** Azure OpenAI's Responses web_search on Space Gateway's Azure pool (19/12 probe: url_citation answers). */
+export const AZURE_SEARCH_MODEL = "gpt-5.4-mini";
+// shortcut: each model route gets 15 s of the caller's budget so a hung one leaves time for the next; raise it if answers come cut by it.
+const ROUTE_TIMEOUT_MS = 15_000;
+const SEARCH_SYSTEM = "Search the web, then write your answer as plain text: only the JSON object the user asks for.";
+
+type PoolSearchIo = { fetch?: typeof fetch; key?: () => Promise<string | null> };
+type SearchRoute = { name: string; run: (key: string | null, signal: AbortSignal) => Promise<CouncilEvidence[]> };
+
+/** A gateway refusal the chain names and passes over (429, 5xx, 4xx). */
+async function gatewayJson(io: PoolSearchIo, url: string, init: RequestInit): Promise<Response> {
+  const response = await (io.fetch ?? fetch)(url, init);
+  if (!response.ok) throw new Error(String(response.status));
+  return response;
+}
 
 /**
- * 2026-11-07 REVIEW (space_web_search 10 of 10 failed while every Codex week was spent to 11/11): the same search on Groq's free pool with its
- * browser_search tool (Space Gateway, the API's own key). Nous uses it only while Codex is out. Claude's subscription refused every such search with 429
- * (20/11, plan clipboard:VypZ4sl7NR04 step 4), and the other free pools cannot search, so they would answer from memory.
+ * 2026-11-07 REVIEW (space_web_search 10 of 10 failed while every Codex week was spent) and operator 19/12 («έχεις τόσους providers»): while Codex is out
+ * the search tries every route that can search, in order, in the caller's budget: Groq browser_search, Claude web_search, Azure web_search.
+ * Not asked (19/12 probes): Gemini (Space Gateway's chat route refuses google_search), DuckDuckGo (anomaly page from the third request) and
+ * Bing (without cookies it answers unrelated pages), so no route answers from memory or with wrong pages.
  */
-export async function searchWebThroughPool(query: string, question: string, signal: AbortSignal, traceId?: string): Promise<CouncilEvidence[]> {
-  const key = await getCodexApiKey();
-  if (!key) throw new ProviderFailure("error", "The Space Gateway key is unavailable.");
-  return poolSearchFindings(await askSearchPool({ root: CODEX_LB_BASE_URL, pools: [{ path: "/pools/groq/v1", model: "openai/gpt-oss-120b" }], timeoutMs: SEARCH_TIMEOUT_MS, signal,
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...gatewayRequestIdHeader(traceId) },
-    // Asked for JSON, gpt-oss called a "json" tool it was not given and Groq answered 400 tool_use_failed (20/11 probe); the system line stops that.
-    body: { reasoning_effort: "low", tools: [{ type: "browser_search" }], messages: [{ role: "system", content: "Search with browser_search, then write your answer as "
-      + "plain text: only the JSON object the user asks for. browser_search is your only tool; never call a tool named json or any other." },
-    { role: "user", content: buildSearchPrompt(query, question) }] } }));
+export function createPoolSearch(io: PoolSearchIo = {}) {
+  return async (query: string, question: string, signal: AbortSignal, traceId?: string): Promise<CouncilEvidence[]> => {
+    const prompt = buildSearchPrompt(query, question);
+    const auth = (key: string) => ({ Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...gatewayRequestIdHeader(traceId) });
+    const need = (key: string | null) => { if (!key) throw new Error("no Space Gateway key"); return key; };
+    const routes: SearchRoute[] = [
+      { name: "groq openai/gpt-oss-120b", run: async (key, routeSignal) => {
+        const payload = await (await gatewayJson(io, `${CODEX_LB_BASE_URL}/pools/groq/v1/chat/completions`, { method: "POST", signal: routeSignal, headers: auth(need(key)),
+          // Asked for JSON, gpt-oss called a "json" tool it was not given and Groq answered 400 tool_use_failed (20/11 probe); the system line stops that.
+          body: JSON.stringify({ model: "openai/gpt-oss-120b", reasoning_effort: "low", tools: [{ type: "browser_search" }], messages: [{ role: "system", content: "Search with "
+            + "browser_search, then write your answer as plain text: only the JSON object the user asks for. browser_search is your only tool; never call a tool named json or any other." },
+          { role: "user", content: prompt }] }) })).json() as { choices?: Array<{ message?: GatewayMessage }> };
+        return poolSearchFindings(payload?.choices?.[0]?.message ?? {});
+      } },
+      { name: `claude ${CLAUDE_SEARCH_MODEL}`, run: async (key, routeSignal) => claudeSearchFindings(await (await gatewayJson(io, `${CODEX_LB_BASE_URL}/v1/messages`, {
+        method: "POST", signal: routeSignal, headers: { ...auth(need(key)), "x-api-key": need(key), "anthropic-version": "2023-06-01", "x-space-gateway-route": "CLAUDE_SUBSCRIPTION" },
+        body: JSON.stringify({ model: CLAUDE_SEARCH_MODEL, max_tokens: 1500, system: SEARCH_SYSTEM, messages: [{ role: "user", content: prompt }],
+          tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 2 }] }) })).json()) },
+      { name: `azure ${AZURE_SEARCH_MODEL}`, run: async (key, routeSignal) => {
+        const message = finalMessageFromResponsesStream(await (await gatewayJson(io, `${CODEX_LB_BASE_URL}/pools/azure/v1/responses`, {
+          method: "POST", signal: routeSignal, headers: auth(need(key)),
+          body: JSON.stringify({ model: AZURE_SEARCH_MODEL, input: [{ role: "user", content: prompt }], tools: [{ type: "web_search" }], stream: true, store: false }) })).text());
+        return parseSearchFindings(message.text, message.citations);
+      } }
+    ];
+    const key = await (io.key ?? getCodexApiKey)();
+    const tried: string[] = [];
+    for (const route of routes) {
+      if (signal.aborted) break;
+      try {
+        const found = await route.run(key, AbortSignal.any([signal, AbortSignal.timeout(ROUTE_TIMEOUT_MS)]));
+        if (found.length) return found;
+        tried.push(`${route.name} empty`);
+      } catch (error) {
+        if (signal.aborted) break;
+        tried.push(`${route.name} ${(error as Error)?.name === "TimeoutError" ? "timeout" : (error as Error)?.message ?? error}`);
+      }
+    }
+    if (signal.aborted) throw signal.reason;
+    if (tried.every((line) => line.endsWith(" empty"))) return [];
+    throw new Error(`no search route answered: ${tried.join(", ")}`);
+  };
+}
+
+/** The search Nous uses while the Codex pool is out (nous/web.ts fallbackSearch). */
+export const searchWebThroughPool = createPoolSearch();
+
+type ClaudeBlock = { type?: string; text?: string; citations?: Array<{ url?: string; title?: string }>; content?: Array<{ type?: string; url?: string; title?: string }> };
+
+/** Claude's text (the JSON the prompt asks for), else its cited sentences, else the pages web_search returned. */
+export function claudeSearchFindings(payload: { content?: ClaudeBlock[] }): CouncilEvidence[] {
+  let text = "";
+  const citations: Array<{ title: string; url: string; start: number; end: number }> = [];
+  const pages: typeof citations = [];
+  for (const block of payload?.content ?? []) {
+    if (block.type === "text") {
+      text += block.text ?? "";
+      for (const cite of block.citations ?? []) if (cite.url) citations.push({ title: cite.title ?? "", url: cite.url, start: text.length, end: text.length });
+    }
+    if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
+      for (const page of block.content) if (page.type === "web_search_result" && page.url) pages.push({ title: page.title ?? "", url: page.url, start: 0, end: 0 });
+    }
+  }
+  const found = parseSearchFindings(text, citations);
+  return found.length ? found : parseSearchFindings("", pages);
 }
 
 /** Groq's answer's findings: its text (the JSON the prompt asks for, without its 【n†Lx-Ly】 source marks), else the pages browser_search opened. */

@@ -21,6 +21,7 @@ import type {
 } from "@space/contracts";
 import { PostgresSpaceStore } from "@space/db";
 import { createBrowserSessionManager } from "./browser-sessions.js";
+import { untilSchemaReady } from "./browser-host-schema-wait.js";
 import { runAdbFill } from "./vault/adb-fill.js";
 import { VAULT_BROKER_HOST_SOCKET_PATH, createSocketVaultBroker, sealedFillBroker } from "./vault/broker-client.js";
 import { getApiConfig } from "./config.js";
@@ -43,7 +44,7 @@ const adbBroker = sealedFillBroker(createSocketVaultBroker(VAULT_BROKER_HOST_SOC
 const startedAt = new Date().toISOString();
 // Read once at start: a deploy moves HEAD under a running host, and /readyz must show the commit it actually runs.
 const buildCommit = readBrowserHostBuildCommit();
-const captureRecovery = await manager.recoverCaptureJobs?.();
+const captureRecovery = await untilSchemaReady(async () => manager.recoverCaptureJobs?.());
 if (captureRecovery && (captureRecovery.failedSegments > 0 || captureRecovery.requeuedJobs.length > 0)) {
   process.stderr.write(`Browser Host capture recovery: ${JSON.stringify(captureRecovery)}\n`);
 }

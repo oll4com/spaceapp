@@ -15,7 +15,7 @@ import { createNousFiles, NOUS_FILES_ROOT } from "../src/nous/files.js";
 import { createNousGit } from "../src/nous/git.js";
 import { createNousWeb } from "../src/nous/web.js";
 import { readThroughSharpSearch } from "../src/nous/sharp-search-read.js";
-import { poolSearchFindings } from "../src/council/web-search.js";
+import { createPoolSearch, poolSearchFindings } from "../src/council/web-search.js";
 import { poolBackAt } from "../src/nous/tokens.js";
 import { decisionActionFailed, nousQueueText } from "../src/nous/workbench.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps, type NousToolOutcome } from "../src/nous/tools.js";
@@ -337,16 +337,16 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
     const first = await nous.execute("space_web_search", { query: "LinkedIn restricted account appeal form" }, ctx);
     expect(first.ok).toBe(true);
     expect(first.result).toContain("https://www.linkedin.com/help/linkedin/ask/RA");
-    expect(searcher.searchOutLine()).toBe("Web search: the Codex pool is out until 2026-11-11 05:35 UTC; space_web_search runs on the free search (Groq) meanwhile.");
+    expect(searcher.searchOutLine()).toBe("Web search: the Codex pool is out until 2026-11-11 05:35 UTC; space_web_search runs on the fallback search (Groq, Claude, Azure) meanwhile.");
     clock += 3_600_000;
     expect((await nous.execute("space_web_search", { query: "LinkedIn appeal" }, ctx)).ok).toBe(true);
     expect(search).toHaveBeenCalledTimes(1);
     expect(fallbackSearch).toHaveBeenCalledTimes(2);
-    fallbackSearch.mockRejectedValueOnce(new Error("Space Gateway found no route with room: openai/gpt-oss-120b 429."));
+    fallbackSearch.mockRejectedValueOnce(new Error("no search route answered: groq openai/gpt-oss-120b 429, claude claude-haiku-4-5 429, azure gpt-5.4-mini 503"));
     const both = await nous.execute("space_web_search", { query: "LinkedIn appeal" }, ctx);
     expect(both.ok).toBe(false);
     expect(both.result).toContain("out of quota until 2026-11-11 05:35 UTC");
-    expect(both.result).toContain("the free search failed too: Space Gateway found no route with room: openai/gpt-oss-120b 429.");
+    expect(both.result).toContain("the fallback search (Groq, Claude, Azure) failed too: no search route answered: groq openai/gpt-oss-120b 429, claude claude-haiku-4-5 429, azure gpt-5.4-mini 503.");
   });
 
   it("Daily Nous errors 21/11 (×2 at 40 s): a slow search answers with the free search's findings, else a free hold naming a shorter query", async () => {
@@ -368,6 +368,37 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
     expect(slow.result).toBe('The search took longer than 40 s; search again with fewer words (e.g. "examplevc VC fund II"), or read a page you know with space_web_read.');
     expect(await tools({ web: web({ search }) }).execute("space_web_search", { query: "examplevc fund" }, ctx)).toMatchObject({ ok: false, refused: true });
     expect((await tools({ web: web({ search: vi.fn(async () => { throw new Error("HTTP 500"); }) }) }).execute("space_web_search", { query: "examplevc fund" }, ctx)).refused).toBeFalsy();
+  });
+
+  it("Operator 19/12 (web search closed while Groq answered 503): the fallback chain asks the next route that can search, then Azure, and names every route it tried", async () => {
+    const calls: string[] = [];
+    const reply = (status: number, body: unknown) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+    const claude = { content: [{ type: "web_search_tool_result", content: [{ type: "web_search_result", url: "https://nodejs.org/en/blog/release", title: "Releases" }] },
+      { type: "text", text: "Node.js 26.15.1 came out on 17 December.", citations: [{ url: "https://nodejs.org/en/blog/release", title: "Node.js releases" }] }] };
+    let claudeStatus = 200;
+    let azureUp = true;
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      calls.push(path);
+      // The Claude route stays on the Max accounts, never the paid API key.
+      if (path === "/v1/messages") expect(init?.headers).toMatchObject({ "x-space-gateway-route": "CLAUDE_SUBSCRIPTION" });
+      if (path.startsWith("/pools/groq/")) return reply(503, { message: "no_accounts" });
+      if (path === "/v1/messages") return reply(claudeStatus, claudeStatus === 200 ? claude : { message: "rate limited" });
+      return azureUp ? reply(200, `data: ${JSON.stringify({ type: "response.output_item.done", item: { type: "message", content: [{ type: "output_text",
+        text: "26.15.1 is the newest.", annotations: [{ type: "url_citation", url: "https://nodejs.org/en/blog/release/v26.15.1", title: "Node.js 26.15.1", start_index: 0, end_index: 22 }] }] } })}\n`)
+        : reply(503, { message: "no_accounts" });
+    }) as unknown as typeof fetch;
+    const search = createPoolSearch({ fetch: fetchImpl, key: async () => "test-key" });
+    expect(await search("node release", "which version", AbortSignal.timeout(5_000))).toEqual([{ title: "Node.js releases", url: "https://nodejs.org/en/blog/release",
+      finding: "Node.js 26.15.1 came out on 17 December." }]);
+    expect(calls).toEqual(["/pools/groq/v1/chat/completions", "/v1/messages"]);
+    claudeStatus = 429;
+    expect(await search("node release", "which version", AbortSignal.timeout(5_000))).toEqual([{ title: "Node.js 26.15.1", url: "https://nodejs.org/en/blog/release/v26.15.1",
+      finding: "Node.js 26.15.1" }]);
+    expect(calls.slice(2)).toEqual(["/pools/groq/v1/chat/completions", "/v1/messages", "/pools/azure/v1/responses"]);
+    azureUp = false;
+    await expect(search("node release", "which version", AbortSignal.timeout(5_000))).rejects.toThrow(
+      "no search route answered: groq openai/gpt-oss-120b 503, claude claude-haiku-4-5 429, azure gpt-5.4-mini 503");
   });
 
   it("Groq's search answer gives the prompt's JSON findings without its source marks (plan clipboard:VypZ4sl7NR04 step 4)", () => {

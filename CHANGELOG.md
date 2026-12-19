@@ -7,54 +7,7 @@ Semantic Versioning.
 
 ## [1.3.0] - 2026-12-19
 
-- ship latest sanitized Space app source @ b91f2cb5a3 (7140 files, sanitized);
-- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
-
-
-## [1.3.0] - 2026-12-19
-
-- ship latest sanitized Space app source @ d312ea5f91 (7115 files, sanitized);
-- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
-
-## [1.3.0] - 2026-12-19
-
-- ship latest sanitized Space app source @ 9fdf8efc61 (7109 files, sanitized);
-- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
-
-
-## [1.3.0] - 2026-12-19
-
-- ship latest sanitized Space app source @ ffd0d24e42 (7105 files, sanitized);
-- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
-
-
-## [1.3.0] - 2026-12-19
-
-- ship latest sanitized Space app source @ 227c824802 (7104 files, sanitized);
-- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
-
-
-## [1.3.0] - 2026-12-17
-
-- ship latest sanitized Space app source @ 35646a246c (7009 files, sanitized);
-- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
-
-
-## [1.3.0] - 2026-12-17
-
-- ship latest sanitized Space app source @ f7c11377f3 (6986 files, sanitized);
-- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
-
-
-## [1.3.0] - 2026-12-15
-
-- ship latest sanitized Space app source @ 45aee64c4d (6945 files, sanitized);
-- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
-
-
-## [1.3.0] - 2026-12-15
-
-- ship latest sanitized Space app source @ dd84df8dcf (6935 files, sanitized);
+- ship latest sanitized Space app source @ 7dab1529c3 (7149 files, sanitized);
 - cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
 
 

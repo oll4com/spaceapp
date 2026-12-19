@@ -1,3 +1,4 @@
+import type { CopilotRunStart } from "@space/contracts";
 import type { MarketingCopilotAutonomy, MarketingRunCounters, MarketingRunView, Pane } from "@space/contracts";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
 import { MARKETING_COPILOT_KIND } from "../copilot-kit/copilot-kind.js";
@@ -9,7 +10,7 @@ import { AUTONOMY_TEXT } from "./SetupTab.js";
 const RUN_LABEL = { IDLE: "Idle", RUNNING: "Running", PAUSED: "Paused", STOPPED: "Stopped" } as const;
 
 /** Agent chip with runtime picker, run state and autonomy, the channels in use, run controls and the compact toggles. */
-export function MarketingCommandBar({ pane, runtimeOptions, autonomy, channels, paused, runState, counters, needsYou, backlog, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: {
+export function MarketingCommandBar({ pane, runtimeOptions, autonomy, started, channels, paused, runState, counters, needsYou, backlog, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: {
   pane: Pane;
   runtimeOptions: CopilotRuntimeOption[];
   autonomy: MarketingCopilotAutonomy;
@@ -17,6 +18,7 @@ export function MarketingCommandBar({ pane, runtimeOptions, autonomy, channels, 
   channels: { enabled: number; total: number };
   paused: boolean;
   runState: MarketingRunView["status"];
+  started?: CopilotRunStart | null;
   counters: MarketingRunCounters | null;
   /** Reviews, questions and proposals waiting for the operator. */
   needsYou: number;
@@ -41,10 +43,10 @@ export function MarketingCommandBar({ pane, runtimeOptions, autonomy, channels, 
       status={{ tone: runState === "RUNNING" ? "running" : runState === "PAUSED" ? "paused" : "idle", label: `${t(RUN_LABEL[runState])} · ${t(AUTONOMY_TEXT[autonomy].label)}`,
         details: <><span className="jc-run-queue" title={t("Channels the copilot may use")}>{t("{enabled}/{total} channels", { enabled: channels.enabled, total: channels.total })}</span>
           {backlog ? <span className="jc-run-queue" title={t("Briefs and due posts waiting for the copilot")}>{t("{count} queued", { count: backlog })}</span> : null}</>,
-        needsYou, needsTitle: t("Reviews, questions or proposals waiting for you") }}
+        needsYou, needsTitle: t("Reviews, questions or proposals waiting for you"), started }}
       run={{ state: runState, busy: runBusy, onRun, titles: { start: t("Work through your briefs and publish approved posts that are due") } }}
       counters={counters ? (
-        <div className="jc-counters" aria-label={t("This run")}>
+        <div className="jc-counters" aria-label={t("Last 24 hours, every run")} title={t("Last 24 hours, every run")}>
           <span className="jc-counter" title={t("Drafts written")}><strong>{counters.drafted}</strong> {t("drafted")}</span>
           <span className="jc-counter ok" title={t("Posts published")}><strong>{counters.published}</strong> {t("published")}</span>
           {counters.failed ? <span className="jc-counter warn" title={t("Publications that failed")}><strong>{counters.failed}</strong> {t("failed")}</span> : null}

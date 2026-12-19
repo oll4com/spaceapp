@@ -63,7 +63,8 @@ function agentFilesAsked(lines: string[]): boolean {
 }
 // An option that says yes approves what the screen above it shows; any other option is its own act.
 const NO_OPTION = /^(?:no|n|skip|cancel|don'?t|do not|deny|reject|decline|not now|later)\b/i;
-const YES_OPTION = /^(?:yes|y|ok|okay|proceed|continue|approve|allow|accept|confirm|go ahead|run it|do it)\b/i;
+// A bare Greek yes ("Ναι") approves too; "Ναι, <own act>" names its own act (Kate 19/12: a UI picker held for an old "password" line).
+const YES_OPTION = /^(?:yes|y|ok|okay|proceed|continue|approve|allow|accept|confirm|go ahead|run it|do it)\b|^(?:ναι|εντάξει|συνέχεια)[\s.!]*$/i;
 
 /**
  * The menu option an answer picks (its line and the description lines under it), when it names its own act rather than a yes.
@@ -97,7 +98,9 @@ export function paneAnswerScope(screen: string, answer = ""): string {
     while (start > 0 && !BLANK.test(lines[start - 1]!)) start -= 1;
   }
   const question = lines.slice(start, pick).filter((line) => !MENU_OPTION.test(line)).join("\n");
-  return `${question}\n${option}`;
+  // Text below the menu (a trailing question or note) belongs to the prompt too; other options are their own acts.
+  const below = lines.slice(pick + 1).filter((line) => !MENU_OPTION.test(line)).join("\n");
+  return `${question}\n${option}\n${below}`;
 }
 
 /**

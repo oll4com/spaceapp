@@ -1419,7 +1419,7 @@ describe("mail copilot run loop", () => {
     expect(await kickoff.cliRunning!(pane)).toBe(true);
   });
 
-  it("clears an idle Claude conversation before a new run's kickoff, never before a run's repeated kickoff (plan qH5emwVaV6yO step 9)", async () => {
+  it("compacts an idle Claude conversation before a new run's kickoff, never before a run's repeated kickoff (plan qH5emwVaV6yO step 9)", async () => {
     const typed: string[] = [];
     const terminal = { runSerializedTerminalMutation: async (_id: string, run: () => Promise<void>) => { await run(); },
       observeRoomScreenUndimmed: async () => "────\n❯ \n────", sendInput: async (_id: string, data: string, _trace: string, _turn: null, key: string) => { typed.push(data); keys.push(key); } };
@@ -1428,13 +1428,13 @@ describe("mail copilot run loop", () => {
     const kickoff = createMailCopilotKickoff({ store: { getActivePaneCliSession: async () => session } as never, terminal: terminal as never });
     const pane = { id: "pane:mail0001" } as Pane;
     await kickoff.send(pane, { id: "mailrun:run00001", kickoffSentAt: null } as MailCopilotRun);
-    expect(typed[0]).toBe("\u001b[200~/clear\u001b[201~");
+    expect(typed[0]).toBe("\u001b[200~/compact\u001b[201~");
     expect(typed.filter((data) => data.includes("Mail Copilot run mailrun:run00001"))).toHaveLength(1);
     typed.length = 0;
     await kickoff.send(pane, { id: "mailrun:run00001", kickoffSentAt: "2026-11-06T05:00:00.000Z" } as MailCopilotRun);
-    expect(typed.some((data) => data.includes("/clear"))).toBe(false);
+    expect(typed.some((data) => data.includes("/compact"))).toBe(false);
     // The host keeps an input key until the CLI exits: the keep-alive's re-kick of the same run types under its own key, never the first one's.
-    const prompts = keys.filter((key) => key.endsWith(":prompt") && !key.includes(":clear"));
+    const prompts = keys.filter((key) => key.endsWith(":prompt") && !key.includes(":compact"));
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).toMatch(/^mail-copilot:mailrun:run00001:kickoff:/);
     expect(prompts[1]).not.toBe(prompts[0]);

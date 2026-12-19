@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CopilotRunControls, type CopilotRunState } from "../src/features/copilot-kit/CopilotCommandBar.js";
+import { CopilotCommandBar, CopilotRunControls, type CopilotRunState } from "../src/features/copilot-kit/CopilotCommandBar.js";
 
 afterEach(cleanup);
 
@@ -41,6 +41,15 @@ describe("CopilotRunControls (operator 19/12: one Start or Stop in every copilot
     render(<CopilotRunControls state="RUNNING" noStop onRun={onRun} />);
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(onRun).toHaveBeenCalledWith("pause");
+  });
+
+  it("the pill says who started the run, and drops it while Stopped", () => {
+    const bar = (checked: boolean) => <CopilotCommandBar ariaLabel="bar" layout="split" agent={null} rail={{ open: false, collapseLabel: "c", expandLabel: "e", onToggle: vi.fn() }}
+      status={{ tone: "running", label: "Running", started: { by: "SPACE_CONTROL", at: "2026-12-19T10:00:00.000Z" } }} run={{ state: "RUNNING", onRun: vi.fn() }} paused={{ checked, onChange: vi.fn() }} />;
+    const view = render(bar(false));
+    expect(screen.getByRole("status").textContent).toContain("by Space Control");
+    view.rerender(bar(true));
+    expect(screen.getByRole("status").textContent).not.toContain("by Space Control");
   });
 
   it("no copilot pane renders its own command bar or run buttons", () => {

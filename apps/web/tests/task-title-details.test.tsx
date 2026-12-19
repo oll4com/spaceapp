@@ -163,6 +163,8 @@ describe("task title details", () => {
           { title: "Workspace menu layout", summary: "Improve the menu.", source: "native", at: "2026-10-12T08:00:00.000Z", fromNous: true },
           { title: "Login 500 error fix", summary: "Repair the failing login.", source: "ai", at: "2026-10-12T08:05:00.000Z", hasImages: true },
           { title: "Engineer kickoff", summary: "Fix it.", source: "ai", at: "2026-10-12T08:06:00.000Z", fromCopilot: "ENGINEER_COPILOT" },
+          { title: "Backup check", summary: "", source: "ai", at: "2026-10-12T08:07:00.000Z", sentBy: "AGENT" },
+          { title: "Menu colors", summary: "", source: "ai", at: "2026-10-12T08:08:00.000Z", sentBy: "OPERATOR" },
         ],
       },
     } as Pane;
@@ -179,13 +181,15 @@ describe("task title details", () => {
       "Sent by NousWorkspace menu layoutImprove the menu.",
       "Login 500 error fixImageRepair the failing login.",
       "Sent by the Engineer CopilotEngineer kickoffFix it.",
+      "Sent by a Task or an agentBackup check",
+      "Sent by youMenu colors",
     ]);
     // Only the line whose prompt Nous sent shows the Nous icon.
     expect(lines[0]!.querySelector('[role="img"][aria-label="Sent by Nous"]')).toBeTruthy();
     expect(lines[1]!.querySelector('[aria-label="Sent by Nous"]')).toBeNull();
     // A copilot's line shows that copilot's icon, not Nous's (operator 19/12).
     expect(lines[2]!.querySelector('[role="img"][aria-label="Sent by the Engineer Copilot"]')).toBeTruthy();
-    expect(lines[2]!.getAttribute("aria-current")).toBe("step");
+    expect(lines[4]!.getAttribute("aria-current")).toBe("step");
     expect(screen.queryByText("Fix it.", { selector: ".task-title-description" })).toBeNull();
   });
   it("does not open any popover when the pane has no title beyond its pane name or default mode label", () => {

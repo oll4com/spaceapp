@@ -400,7 +400,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
         return fail(`${paneName(pane)}'s question changed`, `${paneName(pane)}'s question changed after the operator confirmed, so it was not answered. Read the pane again.`);
       }
       if (!args.decline) {
-        const verdict = classifyPaneApproval(observed.text ?? "");
+        const verdict = classifyPaneApproval(observed.text ?? "", args.answer ?? "");
         if (verdict.level === "PROTECTED") {
           const reason = `${paneName(pane)}'s prompt touches ${verdict.reasons.join(", ")}. Only the operator approves that, in the pane itself.`;
           return { ok: false, display: `Left ${paneName(pane)}'s prompt to you (protected)`, result: reason, refused: reason };

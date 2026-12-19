@@ -3,9 +3,12 @@ import {
   effectiveMarketingAutonomy, MARKETING_CAMPAIGN_TEMPLATES, MARKETING_CHANNEL_LABELS, marketingRuleMatches, marketingUrlMatchesChannel, marketingWordingIssues, resolveMarketingCopilotPaneMetadata,
   type MarketingBookmark, type MarketingBookmarkCreate, type MarketingCampaign, type MarketingCampaignCreate, type MarketingEvent, type MarketingMetric, type MarketingEventType, type MarketingMemoryCreate, type MarketingMemoryQuery, type MarketingPendingItem,
   type MarketingAsset, type MarketingAssetInput, type MarketingPost, type MarketingPostCreate, type MarketingPostReviewDecision, type MarketingPostUpdate, type MarketingRule, type MarketingRuleProposal, type MarketingRun,
-  type MarketingRunView, type Pane
+  type MarketingRunView, type Pane,
+  marketingRunCountersSchema
 } from "@space/contracts";
-import type { NeedsYouStated } from "@space/contracts";
+import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
+import { latestRunStart } from "../copilot-run-starter.js";
+import type { CopilotRunStarter, NeedsYouStated } from "@space/contracts";
 import type { MarketingCopilotRepository, MarketingPostFilter } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText } from "@space/db";
@@ -27,7 +30,7 @@ export interface MarketingCopilotServiceOptions {
   /** The operator's messages to Nous: a review's operatorOrder is checked against them. */
   operatorMessages?: OperatorMessageRefs;
   /** Nous's inbox: a stale post goes there once (marketingPostStale). */
-  notice?(owner: string, key: string, line: string): Promise<void> | void;
+  notice?(owner: string, key: string, line: string, items?: Array<{ key: string; kind: "REVIEW"; line: string; review: string }>): Promise<void> | void;
   /** Nous Cloud Connections (social-connections.ts): publishes a post through the network's API after the same gates as a browser publish. */
   social?: { post(owner: string, input: { network: "X" | "LINKEDIN" | "REDDIT"; text: string; title: string | null; target: string | null }): Promise<string> } | null;
   now?(): string;
@@ -149,7 +152,9 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     const action = { type: "COPILOT", copilot: "MARKETING", item: "REVIEW", itemId: back.id, paneId: back.paneId, decision: "reject" };
     await options.notice?.(owner, `marketing-stale:${back.id}`, `Marketing ${label} post ${back.id} is stale: ${when}, ${post.status === "FAILED" ? `failed: ${failure ?? "no reason recorded"}` : `never published (${post.status.toLowerCase()})`}. `
       + `Text: "${back.body.replace(/\s+/g, " ").trim()}". Operator 13/11: it goes out only if you decide so. Decide with space_ask_operator category EXTERNAL, action ${JSON.stringify(action)} `
-      + `(reject), or decision "edit" with text and scheduledAt (your version, back through review), or decision "approve" with a new future scheduledAt (a retry at a fresh time).`);
+      + `(reject), or decision "edit" with text and scheduledAt (your version, back through review), or decision "approve" with a new future scheduledAt (a retry at a fresh time).`,
+      // Step log 18-19/12 (mktpost:_nFkXOmEoLNB): a words-only stale line was passed for days; as a REVIEW item it is held until an act names it.
+      [{ key: `review:${back.id}`, kind: "REVIEW", line: `Marketing review ${back.id} (stale ${label} post): reject, edit or approve with a new future time.`, review: back.id }]);
     return true;
   }
 
@@ -588,20 +593,22 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     async runView(owner: string, pane: Pane): Promise<MarketingRunView> {
       const run = await repository.getActiveRun(pane.id);
       const mine = run && run.ownerUserId === owner ? run : null;
-      return { run: mine, status: mine?.status ?? "IDLE", pending: await service.pendingItems(owner, pane.id), backlog: await service.backlog(owner, pane) };
+      return { run: mine, status: mine?.status ?? "IDLE", pending: await service.pendingItems(owner, pane.id), backlog: await service.backlog(owner, pane),
+        last24h: sumRunCounters(marketingRunCountersSchema.shape, (await repository.listRunsSince(pane.id, runTotalsSince())).filter((entry) => entry.ownerUserId === owner)),
+        started: await latestRunStart(mine?.id, () => repository.listEvents(owner, { paneId: pane.id, types: ["RUN_STARTED", "RUN_RESUMED"], limit: 1 })) };
     },
     activeRun: (paneId: string) => repository.getActiveRun(paneId),
-    async startRun(owner: string, paneId: string): Promise<{ run: MarketingRun; kickoff: boolean }> {
+    async startRun(owner: string, paneId: string, startedBy: CopilotRunStarter): Promise<{ run: MarketingRun; kickoff: boolean }> {
       const active = await repository.getActiveRun(paneId);
       if (active && active.ownerUserId !== owner) throw new SpaceConflictError("Another user's run is active in this pane.");
       if (active?.status === "RUNNING") return { run: active, kickoff: !active.kickoffSentAt };
       if (active?.status === "PAUSED") {
         const resumed = (await repository.updateRun(owner, active.id, { status: "RUNNING", lastActivityAt: now() }))!;
-        await record(owner, { paneId, runId: resumed.id, type: "RUN_RESUMED", message: "Run resumed" });
+        await record(owner, { paneId, runId: resumed.id, type: "RUN_RESUMED", message: "Run resumed", payload: { startedBy } });
         return { run: resumed, kickoff: !resumed.kickoffSentAt };
       }
       const run = await repository.createRun({ ownerUserId: owner, paneId });
-      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message: "Run started: the copilot works through your briefs and publishes approved posts that are due" });
+      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message: "Run started: the copilot works through your briefs and publishes approved posts that are due", payload: { startedBy } });
       return { run, kickoff: true };
     },
     async markKickoff(owner: string, runId: string) { await repository.updateRun(owner, runId, { kickoffSentAt: now() }); },

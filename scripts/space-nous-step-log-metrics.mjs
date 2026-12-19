@@ -8,6 +8,8 @@ const HELD = /^Held: your /;
 const REWAKE_LINE = /^(?:Woken again|Your answer )/;
 // Copilot lines: what a copilot raised for Nous (mail, engineer, freelance … items, questions, rounds, blocked sends).
 const COPILOT_KEY = /^(?:notification:[a-z]+-copilot:|[a-z]+-copilot|copilot-|mail-|important-mail|skroutz-order|freelance-|question:)/;
+// Ops lines (Nous Lanes 4.3-4.4): gateway, provider, quota and task-run lines that Phase 4 hands to the Monitoring Copilot; the count before is the baseline.
+const OPS_KEY = /^(?:task-(?:missed|no-pane|no-room|rerouted|moved|waits|approval|workflow|step|review):|gateway-stop:|gateway-held|quota-held|provider-recovered:|model-unavailable|quota-handover:|losing-week:|token-mode:|claude-direct-account:|held-delivered|utilization-low)/;
 
 const tokensOf = (end) => Object.values(end.tokens ?? {}).reduce((sum, t) => ({
   context: sum.context + (t.inputTokens ?? 0) + (t.cacheReadInputTokens ?? 0) + (t.cacheCreationInputTokens ?? 0),
@@ -43,6 +45,10 @@ export function dayMetrics(events) {
   const asked = events.filter((e) => e.step === "message" && e.kind === "OPERATOR");
   const waits = asked.filter((m) => answered.has(m.id)).map((m) => (answered.get(m.id) - Date.parse(m.at)) / 60_000).filter((min) => min >= 0).sort((a, b) => a - b);
 
+  // Nous Lanes 3.5-3.6: on Nous's own turns (not a lane's), new CLI panes against briefs to a copilot.
+  const ownTools = events.filter((e) => e.step === "tool" && e.status === "DONE" && !String(reasonOf.get(e.turnId) ?? "").startsWith("LANE"));
+  const handoff = { panesOpened: ownTools.filter((e) => e.name === "space_open_panes").length, copilotBriefs: ownTools.filter((e) => e.name === "space_copilot_brief").length };
+
   const byReason = {};
   for (const end of events.filter((e) => e.step === "turn.end")) {
     const r = (byReason[end.reason ?? "?"] ??= { turns: 0, context: 0, write: 0, out: 0, usd: 0 }); const t = tokensOf(end);
@@ -52,7 +58,7 @@ export function dayMetrics(events) {
     givenUp: events.filter((e) => e.step === "items.left").reduce((sum, e) => sum + (e.must?.length ?? 0), 0),
     idlePanes: logsIdle ? idle.size : null, idlePeak: peak,
     rewakes: held + rewakeLines.length, held, woken, toldLines: rewakeLines.length - woken,
-    copilotLines: lines.filter((e) => COPILOT_KEY.test(e.key ?? "")).length, lines: lines.length,
+    copilotLines: lines.filter((e) => COPILOT_KEY.test(e.key ?? "")).length, opsLines: lines.filter((e) => OPS_KEY.test(e.key ?? "")).length, lines: lines.length, handoff,
     operator: { asked: asked.length, answered: waits.length, medianMin: pct(waits, 0.5), p90Min: pct(waits, 0.9) }, byReason };
 }
 
@@ -68,6 +74,8 @@ export function metricsReport(day, events) {
     `  panes idle past ${IDLE_PANE_MS / 60_000}': ${m.idlePanes} (at most ${m.idlePeak} at once)`,
     `  re-wakes: ${m.rewakes} (Held ${m.held}, Woken again ${m.woken}, Your answer … ${m.toldLines})`,
     `  copilot lines: ${m.copilotLines} of ${m.lines} lines`,
+    `  ops lines: ${m.opsLines} of ${m.lines} lines`,
+    `  Nous's hand-offs: ${m.handoff.panesOpened} space_open_panes, ${m.handoff.copilotBriefs} space_copilot_brief`,
     `  operator → answer: ${m.operator.answered} of ${m.operator.asked} answered, median ${min(m.operator.medianMin)}, p90 ${min(m.operator.p90Min)}`,
     `  by reason: ${reasons || "no turn"}`].join("\n");
 }

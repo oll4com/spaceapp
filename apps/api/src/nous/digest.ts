@@ -6,6 +6,7 @@ import { renderServerLoad, type NousLoadState } from "./server-load.js";
 import { isLessonNote } from "./lessons.js";
 import { planMapParts } from "./plan-map.js";
 import { nameList, NOUS_RETRIEVED_SECTION_CHARS, rankByWords, references, type PromptPart } from "./retrieval.js";
+import { PANES_SHORT } from "./lanes-light.js";
 
 /**
  * The world as Nous sees it at the start of every turn: every room with its panes and their live state, what waits for
@@ -107,6 +108,17 @@ function roomFill(entry: NousWorld["rooms"][number]): string {
     : ` (${open} of ${cap} panes open)`;
 }
 
+/** A pane in a line: name, kind, state, plan and tasks; its report, check, account and model stay in "Rooms and panes". */
+function shortPaneLines(entry: NousWorld["rooms"][number], world: Pick<NousWorld, "plans" | "tasks">): string[] {
+  const sample = entry.sample;
+  if (!sample) return ["- (the room's panes could not be read now)"];
+  if (!sample.data.length) return ["- no open panes"];
+  return sample.data.map((pane) => {
+    const plan = world.plans.find((item) => item.paneId === pane.id), status = sample.activity[pane.id];
+    return `- ${paneLabel(pane)} · ${paneKind(pane)}${status ? ` · ${status}` : ""}${plan ? ` · plan "${oneLine(plan.title ?? plan.text, 80)}"` : ""}`
+      + world.tasks.filter((item) => item.paneId === pane.id).map((item) => ` · task [${item.id}]`).join("");
+  });
+}
 function paneLines(entry: NousWorld["rooms"][number], world: Pick<NousWorld, "plans" | "tasks" | "now" | "paneChecked" | "paneReport" | "keptOpenForTask" | "paneAccount" | "paneNoRoom" | "paneBriefs" | "paneStuck">): string[] {
   const sample = entry.sample;
   if (!sample) return ["- (the room's panes could not be read now)"];
@@ -178,6 +190,11 @@ export function renderNousWorldSections(world: NousWorld): PromptPart[] {
       `### ${entry.room.name}${entry.room.kind === "AGENT_PROOF" ? " (an agent's test room: leave it alone unless the operator asks)" : ""}${entry.room.copilotsOnly ? " (copilots only)" : ""}${roomFill(entry)}`,
       ...paneLines(entry, world)
     ]));
+  // Nous Lanes 5.1 (lanes-light.ts): who does what without the reports, for Nous's background turns while the Pane Steward keeps the panes.
+  section(PANES_SHORT, null, "space_world {\"section\": \"Rooms and panes\"}");
+  // Operator 17/12: "## Rooms and panes" with who does what never leaves; this is its one-line-a-pane form.
+  sections.push("## Rooms and panes", WHO_DOES_WHAT, "The Pane Steward keeps the panes: one line each here; space_world {\"section\": \"Rooms and panes\"} reads their reports.",
+    ...world.rooms.flatMap((entry) => [`### ${entry.room.name}${entry.room.kind === "AGENT_PROOF" ? " (an agent's test room: leave it alone unless the operator asks)" : ""}${entry.room.copilotsOnly ? " (copilots only)" : ""}`, ...shortPaneLines(entry, world)]));
   if (world.panesNotChecked) { section("Panes not checked", 5); sections.push(world.panesNotChecked); }
 
   // Engineer project bK8s_7x0U6uS (6/12): the action-critical lists are never relevance-trimmed (a turn with no matching line left them out

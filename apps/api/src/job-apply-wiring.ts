@@ -165,8 +165,8 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
       const traceId = `job-apply:${run.id}`;
       await cliTerminalManager.runSerializedTerminalMutation(session.sessionId, async () => {
         // A run with no application in progress starts a fresh Claude session (plan clipboard:qH5emwVaV6yO step 4); one application a turn (step 6:
-        // one turn looping over every application re-sent ~200k tokens a request), so each application starts fresh.
-        if (!run.currentApplicationId) await clearIdleClaudeSession(cliTerminalManager, session, traceId, traceId);
+        // one turn looping over every application re-sent ~200k tokens a request), so each application starts fresh (`forget`: /clear, not the runs' /compact; the profile hash needs its own session).
+        if (!run.currentApplicationId) await clearIdleClaudeSession(cliTerminalManager, session, traceId, traceId, { forget: true });
         // Daily Nous errors F (13/11 19:10, space_copilot_control 500): the host keeps an input key until the CLI exits, so one key per run made a
         // re-kick with the other prompt CLI_HOST_IDEMPOTENCY_CONFLICT and the same prompt a silent no-op; each kickoff gets its own key.
         await submitCliPrompt(cliTerminalManager, session.sessionId, prompt, traceId, `${traceId}:${makeSpaceId("kickoff")}`, { paneId: pane.id });

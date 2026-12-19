@@ -50,9 +50,21 @@ describe("operator 18/12: a second reading of the pane's last answer before ever
     expect(empty.records).toMatchObject([{ verdict: "NO_ANSWER" }]);
   });
 
+  it("passes a save whose left work is only the operator's or a third party's, logged as WAITS_ON_OTHERS; work with no who is the pane's", async () => {
+    const promote = setup("Deployed on dev q-1. Promote to stable is the operator's.", async ({ prompt }) => { expect(prompt).toContain('"who"'); return '{"left":"Promote to stable.","who":"OPERATOR"}'; });
+    expect(await promote.check()).toBeNull();
+    expect(promote.records).toMatchObject([{ verdict: "WAITS_ON_OTHERS", left: "Promote to stable." }]);
+    const vendor = setup("Mailed HeyGen; waiting for their reply.", async () => '{"left":"HeyGen\'s reply.","who":"OTHER"}');
+    expect(await vendor.check()).toBeNull();
+    const unnamed = setup(CODY, async () => '{"left":"Fix the tsc error."}');
+    expect(await unnamed.check()).not.toBeNull();
+    expect(unnamed.records).toMatchObject([{ verdict: "LEFT_WORK" }]);
+  });
+
   it("reads only strict JSON", () => {
-    expect(parseSaveCheck('```json\n{"left":null}\n```')).toBeNull();
-    expect(parseSaveCheck('{"left":"fix the tsc error"}')).toBe("fix the tsc error");
+    expect(parseSaveCheck('```json\n{"left":null}\n```')).toEqual({ left: null });
+    expect(parseSaveCheck('{"left":"fix the tsc error","who":"PANE"}')).toEqual({ left: "fix the tsc error", who: "PANE" });
+    expect(parseSaveCheck('{"left":"x","who":"SOMEONE"}')).toBeUndefined();
     expect(parseSaveCheck('{"left":""}')).toBeUndefined();
     expect(parseSaveCheck("nothing")).toBeUndefined();
   });
