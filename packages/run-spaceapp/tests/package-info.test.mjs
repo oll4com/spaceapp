@@ -19,3 +19,8 @@ test("host launcher metadata pins the matching runtime", async () => {
     manifest.spaceappHostRootRuntimeCompatible
   );
 });
+
+test("printed commands use npx.cmd on Windows, which PowerShell 5.1's ExecutionPolicy does not block (rc5 Windows 19/12)", () => {
+  assert.match(packageInfo.universalCommand("win32"), /^npx\.cmd --yes run-spaceapp@/);
+  for (const platform of ["linux", "darwin"]) assert.match(packageInfo.universalCommand(platform), /^npx --yes run-spaceapp@/);
+});

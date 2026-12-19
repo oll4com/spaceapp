@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough, Readable, Writable } from "node:stream";
 import test from "node:test";
 import {
+  clearWindowsInstallResume,
   DOCKER_REPOSITORY_KEY_FINGERPRINTS,
   dockerDesktopFailureHelp,
   downloadFile,
@@ -40,7 +43,8 @@ test("Windows PowerShell operations use fixed scripts and reject arbitrary comma
     "verify-docker-installer",
     "install-docker-desktop",
     "start-docker-desktop",
-    "open-spaceapp-browser"
+    "open-spaceapp-browser",
+    "unregister-spaceapp-resume"
   ];
 
   for (const operation of operations) {
@@ -1232,4 +1236,21 @@ test("a Docker Desktop engine that never starts names Docker's most recent cause
   const unknown = await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: join(local, "missing") } });
   assert.match(unknown, /did not say why/);
   assert.match(unknown, /docker-cannot-start/);
+});
+
+test("a successful install clears a RunOnce resume left by an earlier run, never the one it was started by (rc5 Windows 19/12)", async () => {
+  assert.match(windowsPowerShellArgs("unregister-spaceapp-resume")[4], /Remove-ItemProperty .*'SpaceAppResumeInstall'/);
+  for (const [result, cleared] of [[0, true], [1, false], [new Error("powershell missing"), false]]) {
+    const root = await mkdtemp(join(tmpdir(), "spaceapp-resume-clear-"));
+    await writeFile(join(root, "resume-install.cmd"), "@echo off\r\n");
+    await writeFile(join(root, "resume-answers.json"), "{}");
+    const ops = [];
+    const execute = async (spec) => { ops.push(spec.operation); if (result instanceof Error) throw result; return result; };
+    assert.equal(await clearWindowsInstallResume({ root, execute }), cleared);
+    assert.deepEqual(ops, ["unregister-spaceapp-resume"]);
+    for (const name of ["resume-install.cmd", "resume-answers.json"]) {
+      const left = await readFile(join(root, name), "utf8").then(() => true, () => false);
+      assert.equal(left, !cleared, `${name} after exit ${result}`);
+    }
+  }
 });

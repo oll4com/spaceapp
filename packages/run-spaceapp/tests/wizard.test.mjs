@@ -623,7 +623,12 @@ test("install prompts: Apply defaults to Yes after the questions, explain compan
     assert.doesNotMatch(stdout.value(), /Which access mode\?|host-root/);
     assert.match(stdout.value(), /Access mode: isolated/);
     assert.match(stdout.value(), /Companions are two optional helper containers/);
-    if (platform === "win32") assert.match(stdout.value(), /finish this same setup by itself after you sign in again/);
+    if (platform === "win32") {
+      // The approved plan stores its RunOnce continuation without a 7th question (rc5 Windows 19/12).
+      assert.match(stdout.value(), /finishes this same setup by itself after you sign in again/);
+      assert.doesNotMatch(stdout.value(), /unattended continuation/i);
+      assert.ok(await readFile(join(root, "var", "runonce-continuation.json"), "utf8"));
+    }
   }
 });
 
