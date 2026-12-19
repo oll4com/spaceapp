@@ -290,6 +290,7 @@ small.streaming-hint {
 
 .streaming-provider-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
   padding: 0.1rem 0;
@@ -305,7 +306,8 @@ small.streaming-hint {
 
 .streaming-provider-meta {
   min-width: 0;
-  flex: 1 1 auto;
+  /* Below 9rem the actions wrap to their own row instead of covering the badges. */
+  flex: 1 1 9rem;
   display: grid;
   gap: 0.2rem;
 }
@@ -333,6 +335,10 @@ small.streaming-hint {
 .streaming-provider-header-actions {
   display: flex;
   flex: 0 0 auto;
+  max-width: 100%;
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.35rem;
 }
@@ -384,18 +390,6 @@ small.streaming-hint {
   margin-top: 0.6rem;
   padding-top: 0.6rem;
   border-top: 1px solid var(--dock-border);
-}
-
-@container streaming-provider (max-width: 18rem) {
-  .streaming-provider-header {
-    flex-wrap: wrap;
-  }
-
-  .streaming-provider-header-actions {
-    width: 100%;
-    justify-content: flex-end;
-    margin-top: 0.25rem;
-  }
 }
 
 .streaming-provider-mark {

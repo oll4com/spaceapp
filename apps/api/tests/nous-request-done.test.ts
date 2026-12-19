@@ -442,6 +442,20 @@ describe("Nous Done", () => {
       expect(lines(f).at(-1)?.[1]).toMatch(/looks finished: ticket q-20261207-052957-f99a is live on stable/);
     });
 
+    it("18/12 0.7.4: a release-bound request asks the RELEASE decision on its worker's DONE project and takes no Done until the operator runs it", async () => {
+      const f = fixture(false, { pane: () => "pane:iris000001 reported done 14:39 UTC: Triage: engproj READY", projects: [{ id: "engproj:pn8mB1u2dj6n", sourceRef: m2, tickets: [] }] as never });
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Nous app 0.7.4: Turbo + all upgrades", outcome: "PENDING", pane: "pane:iris000001", id: m2, release: "NOUS_ANDROID 0.7.4" }] }, turnCtx);
+      await f.done.tick(owner);
+      const line = lines(f).at(-1)?.[1] ?? "";
+      expect(line).toMatch(/looks finished: Engineer Copilot project engproj:pn8mB1u2dj6n is DONE; it waits on NOUS_ANDROID 0\.7\.4 reaching the operator: .*ONE RELEASE decision now/);
+      expect(line).not.toMatch(/record it with space_request_done/);
+      const refused = await f.tools.execute("space_request_done", { id: m2, request: "Turbo μαζί με όλες τις αναβαθμίσεις", summary: "Το 0.7.4 είναι READY με όλες τις αλλαγές.", where: "no code" }, turnCtx);
+      expect(refused).toMatchObject({ ok: false, display: "Not Done: NOUS_ANDROID 0.7.4 has not reached the operator" });
+      expect(await f.done.openList(owner)).toHaveLength(1);
+      await f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "ok", meta: { client: { app: "NOUS_ANDROID", version: "0.7.4", form: "PHONE" } } });
+      expect(await f.tools.execute("space_request_done", { id: m2, request: "Turbo μαζί με όλες τις αναβαθμίσεις", summary: "Το 0.7.4 τρέχει στο κινητό σου.", where: "no code" }, turnCtx)).toMatchObject({ ok: true });
+    });
+
     it("W47 step 2: a request waiting on an app release looks finished once the operator writes from that release or newer", async () => {
       const f = fixture();
       await f.tools.execute("space_nous_outcome", { requests: [{ summary: "The tablet gets the Nous app 0.5.0", outcome: "PENDING", id: m2, release: "NOUS_ANDROID 0.5.0" }] }, turnCtx);
@@ -467,6 +481,30 @@ describe("Nous Done", () => {
       expect(lines(f)).toHaveLength(1);
       await later("0.5.2").tick(owner);
       expect(lines(f)).toHaveLength(2);
+    });
+
+    it("operator 19/12 (APK 0.7.4): a release request's DONE Engineer project asks for the RELEASE, and its Done waits until the operator writes from it", async () => {
+      const f = fixture(false, { projects: [{ id: "engproj:pn8mB1u2dj6n", sourceRef: m2, tickets: [] }] });
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Turbo mode in the tablet app", outcome: "PENDING", id: m2, release: "NOUS_ANDROID 0.5.0" }] }, turnCtx);
+      const [entry] = await f.done.openList(owner);
+      expect(await f.done.evidence(owner, entry!)).toBe("Engineer Copilot project engproj:pn8mB1u2dj6n is DONE");
+      await f.done.tick(owner);
+      const [[, line]] = lines(f);
+      expect(line).toMatch(/waits on NOUS_ANDROID 0\.5\.0, whose candidate looks ready: Engineer Copilot project engproj:pn8mB1u2dj6n is DONE; .*ask ONE RELEASE decision now/);
+      expect(line).not.toMatch(/record it with space_request_done/);
+      // Its act is the RELEASE decision and a PENDING with the release, which `finished` would not count.
+      expect((f.notice.mock.calls.at(-1) as unknown[])[4]).toMatchObject({ items: [{ kind: "REQUEST", finished: false, messageId: m2 }] });
+      const done = { id: m2, request: "Turbo mode in the tablet app", summary: "Turbo mode is in the 0.5.0 candidate (commit b34c548), waits on public-host proof and the release", where: "stable" as const,
+        verified: "engproj:pn8mB1u2dj6n DONE, commit b34c548 in rel/nous-0.5.0" };
+      expect(await f.done.run(owner, done)).toMatchObject({ ok: false, refused: true, held: true, display: "Not Done: its release has not reached the operator",
+        result: expect.stringContaining(`${m2} waits on NOUS_ANDROID 0.5.0`) });
+      // The close path too: the request it closed comes back open.
+      const closed = await f.tools.execute("space_open_requests", { close: [{ messageId: m2, outcome: "SELF", done: true, where: "stable", note: done.summary, verified: done.verified }] }, turnCtx);
+      expect(closed.result).toMatch(/^Closed 0\.\n.*waits on NOUS_ANDROID 0\.5\.0/);
+      expect(await f.done.openList(owner)).toHaveLength(1);
+      expect(await f.notifications.list(owner, { status: "ALL", kind: "REQUEST_DONE", limit: 5 })).toEqual([]);
+      await f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "hi", meta: { client: { app: "NOUS_ANDROID", version: "0.5.0", form: "TABLET" } } });
+      expect(await f.done.run(owner, done)).toMatchObject({ ok: true });
     });
 
     it("20/11: an outcome with a release, a pane and tickets is kept in the turn's strict facts (34 turn rows lost 16-19/11)", () => {

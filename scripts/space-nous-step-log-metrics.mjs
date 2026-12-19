@@ -1,0 +1,73 @@
+// Plan clipboard:CHtRG1NBudx_ 0.4 (Nous Lanes): one day's load numbers from the step log, the same each day, to compare before and after the lanes.
+// Read with `node scripts/space-nous-step-log.mjs --metrics [--day YYYY-MM-DD] [--days N]`; the baseline of 11-17/12 is in docs/agents/nous-step-log.md.
+
+/** A pane counts as idle past this when every tick for this long listed it as open and not working (`tick.idlePanes`, standing-orders.ts). */
+export const IDLE_PANE_MS = 60 * 60_000;
+// Re-wakes: Space woke Nous again because a turn left an item without an act ("Held: your …" is written as an INBOX row; the rest come as lines).
+const HELD = /^Held: your /;
+const REWAKE_LINE = /^(?:Woken again|Your answer )/;
+// Copilot lines: what a copilot raised for Nous (mail, engineer, freelance … items, questions, rounds, blocked sends).
+const COPILOT_KEY = /^(?:notification:[a-z]+-copilot:|[a-z]+-copilot|copilot-|mail-|important-mail|skroutz-order|freelance-|question:)/;
+
+const tokensOf = (end) => Object.values(end.tokens ?? {}).reduce((sum, t) => ({
+  context: sum.context + (t.inputTokens ?? 0) + (t.cacheReadInputTokens ?? 0) + (t.cacheCreationInputTokens ?? 0),
+  write: sum.write + (t.cacheCreationInputTokens ?? 0), out: sum.out + (t.outputTokens ?? 0) }), { context: 0, write: 0, out: 0 });
+const pct = (sorted, share) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] : null;
+
+/** The day's numbers: unseen and given-up items, panes idle past an hour, re-wakes, copilot lines, operator reply time, tokens per turn reason. */
+export function dayMetrics(events) {
+  const reasonOf = new Map(events.filter((e) => e.step === "turn.start").map((e) => [e.turnId, e.reason]));
+  // A field the log did not carry yet is null, not 0 (turn.prompt.unseen since 17/12, tick.idlePanes since 13/12).
+  const logsUnseen = events.some((e) => e.step === "turn.prompt" && Array.isArray(e.unseen));
+  const logsIdle = events.some((e) => e.step === "tick" && Array.isArray(e.idlePanes));
+  const prompts = events.filter((e) => e.step === "turn.prompt" && e.unseen?.length);
+  const unseenBy = {};
+  for (const p of prompts) unseenBy[reasonOf.get(p.turnId) ?? "?"] = (unseenBy[reasonOf.get(p.turnId) ?? "?"] ?? 0) + p.unseen.length;
+
+  const since = new Map(); const idle = new Set(); let peak = 0;
+  for (const tick of events.filter((e) => e.step === "tick" && Array.isArray(e.idlePanes))) {
+    const at = Date.parse(tick.at); const now = new Set(tick.idlePanes);
+    for (const pane of since.keys()) if (!now.has(pane)) since.delete(pane);
+    for (const pane of now) if (!since.has(pane)) since.set(pane, at);
+    const long = [...since].filter(([, from]) => at - from >= IDLE_PANE_MS).map(([pane]) => pane);
+    long.forEach((pane) => idle.add(pane)); peak = Math.max(peak, long.length);
+  }
+
+  const lines = events.filter((e) => e.step === "line");
+  const held = events.filter((e) => e.step === "message" && e.kind === "INBOX" && HELD.test(e.content ?? "")).length;
+  const rewakeLines = lines.filter((e) => REWAKE_LINE.test(e.line ?? ""));
+  const woken = rewakeLines.filter((e) => e.line.startsWith("Woken again")).length;
+
+  const answered = new Map();
+  for (const end of events.filter((e) => e.step === "turn.end" && e.answers?.length)) for (const id of end.answers) if (!answered.has(id)) answered.set(id, Date.parse(end.at));
+  const asked = events.filter((e) => e.step === "message" && e.kind === "OPERATOR");
+  const waits = asked.filter((m) => answered.has(m.id)).map((m) => (answered.get(m.id) - Date.parse(m.at)) / 60_000).filter((min) => min >= 0).sort((a, b) => a - b);
+
+  const byReason = {};
+  for (const end of events.filter((e) => e.step === "turn.end")) {
+    const r = (byReason[end.reason ?? "?"] ??= { turns: 0, context: 0, write: 0, out: 0, usd: 0 }); const t = tokensOf(end);
+    r.turns += 1; r.context += t.context; r.write += t.write; r.out += t.out; r.usd += end.costUsd ?? 0;
+  }
+  return { unseen: logsUnseen ? prompts.reduce((sum, p) => sum + p.unseen.length, 0) : null, unseenTurns: prompts.length, unseenBy,
+    givenUp: events.filter((e) => e.step === "items.left").reduce((sum, e) => sum + (e.must?.length ?? 0), 0),
+    idlePanes: logsIdle ? idle.size : null, idlePeak: peak,
+    rewakes: held + rewakeLines.length, held, woken, toldLines: rewakeLines.length - woken,
+    copilotLines: lines.filter((e) => COPILOT_KEY.test(e.key ?? "")).length, lines: lines.length,
+    operator: { asked: asked.length, answered: waits.length, medianMin: pct(waits, 0.5), p90Min: pct(waits, 0.9) }, byReason };
+}
+
+/** dayMetrics as text, one block per day. */
+export function metricsReport(day, events) {
+  const m = dayMetrics(events); const k = (n) => `${Math.round(n / 1_000)}k`; const min = (n) => n === null ? "-" : `${n.toFixed(1)}'`;
+  const reasons = Object.entries(m.byReason).sort((a, b) => b[1].usd - a[1].usd)
+    .map(([r, v]) => `${r} ${v.turns} turns ${k(v.context / v.turns)} tokens in/turn (cache write ${k(v.write / v.turns)}) $${v.usd.toFixed(2)}`).join(" · ");
+  return [`${day} metrics (Nous Lanes 0.4):`,
+    m.unseen === null ? "  unseen items: not in this day's log" : `  unseen items: ${m.unseen} in ${m.unseenTurns} turns${m.unseen ? ` (${Object.entries(m.unseenBy).map(([r, n]) => `${r} ${n}`).join(", ")})` : ""}`,
+    `  items given up (items.left): ${m.givenUp}`,
+    m.idlePanes === null ? "  idle panes: not in this day's log" :
+    `  panes idle past ${IDLE_PANE_MS / 60_000}': ${m.idlePanes} (at most ${m.idlePeak} at once)`,
+    `  re-wakes: ${m.rewakes} (Held ${m.held}, Woken again ${m.woken}, Your answer … ${m.toldLines})`,
+    `  copilot lines: ${m.copilotLines} of ${m.lines} lines`,
+    `  operator → answer: ${m.operator.answered} of ${m.operator.asked} answered, median ${min(m.operator.medianMin)}, p90 ${min(m.operator.p90Min)}`,
+    `  by reason: ${reasons || "no turn"}`].join("\n");
+}

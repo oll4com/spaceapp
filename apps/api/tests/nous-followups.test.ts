@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousFollowups, datedHolds, noteCore, ticketMergedOnMain } from "../src/nous/followups.js";
 
 // Nous's follow-ups (plan clipboard:8s0ZNiO3q5ZT S3).
@@ -88,6 +89,22 @@ describe("Nous's follow-ups", () => {
       .toMatchObject({ ok: true, display: "Set a follow-up when Andy finishes" });
     expect((await f.followups.run(owner, { op: "list" }, null)).result.split("\n")).toHaveLength(3);
     expect((await f.followups.run("user:someone", { op: "list" }, null)).result).toBe("No follow-ups.");
+  });
+
+  it("18/12 0.7.4: a fired follow-up naming work holds its turn until an act names that work; one naming none is a plain line", async () => {
+    const f = fixture();
+    await f.followups.run(owner, { op: "add", note: "Check engproj:pn8mB1u2dj6n; if ready, ask ONE RELEASE_APPROVE", inMinutes: 10 }, null);
+    await f.followups.run(owner, { op: "add", note: "Look at the deploy", inMinutes: 10 }, null);
+    f.advance(11 * 60_000);
+    expect(await f.followups.tick()).toBe(2);
+    const calls = f.notice.mock.calls as unknown as Array<[string, string, string, unknown, unknown, NousTurnItem[] | undefined]>;
+    const [named, plain] = [calls.find((call) => call[2].includes("engproj")), calls.find((call) => call[2].includes("deploy"))];
+    expect(plain?.[5]).toBeUndefined();
+    const [item] = named![5]!;
+    expect(item).toMatchObject({ key: named![1], kind: "WAIT", always: true, refs: [named![1].slice("followup:".length), "engproj:pn8mB1u2dj6n"] });
+    const act = (name: string, args: Record<string, unknown>) => ({ name, args, ok: true, subjects: [] });
+    expect(itemActed(item!, [act("space_send_to_pane", { room: "Alex", panes: ["Nik"], text: "save to memory" })])).toBe(false);
+    expect(itemActed(item!, [act("space_notify_operator", { title: "Nous app 0.7.4 (engproj:pn8mB1u2dj6n): να μπει στα Updates;" })])).toBe(true);
   });
 
   it("fires when the time comes, a ticket ends or a pane finishes, closes only once the turn that saw it completed, and never after a cancel", async () => {
@@ -376,5 +393,20 @@ describe("ticketMergedOnMain", () => {
       expect(await ticketMergedOnMain("q-20261113-162136-1eb2", root)).toBe(false);
       expect(await ticketMergedOnMain("q-20261105-134554-e18f", join(root, "missing"))).toBe(false);
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("A fired follow-up is a turn item (operator 19/12, APK 0.7.4)", () => {
+  it("carries a WAIT item naming its ids, which a NOTHING_NEW turn does not move and an act naming them does", async () => {
+    const { itemActed } = await import("../src/nous/turn-items.js");
+    const f = fixture();
+    await f.followups.run(owner, { op: "add", note: "If ready, ask ONE RELEASE_APPROVE for nous_msg:a5a9be6446624ad195e9879c", inMinutes: 90 }, null);
+    f.advance(91 * 60_000);
+    expect(await f.followups.tick()).toBe(1);
+    const [, key, line, , , items] = f.notice.mock.calls[0] as unknown as [string, string, string, unknown, unknown, Array<Record<string, unknown>>];
+    expect(items).toEqual([{ key, kind: "WAIT", line, refs: [key.slice("followup:".length), "nous_msg:a5a9be6446624ad195e9879c"] }]);
+    const item = items[0] as never;
+    expect(itemActed(item, [])).toBe(false);
+    expect(itemActed(item, [{ name: "space_ask_operator", ok: true, subjects: [], args: { title: "Release Nous 0.7.4", body: "nous_msg:a5a9be64" } }])).toBe(true);
   });
 });
