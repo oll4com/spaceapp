@@ -26,10 +26,10 @@ import {
   resolveJevConfig,
   type JevResolvedConfig
 } from "./room-decisions.js";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { pathPattern, SPACE_INSTALL_ROOT } from "@space/contracts";
 
 /** A Space install's paths (this one's and the public image's), /etc, Proxmox and "production" count as production when no classifier answers. */
-const PRODUCTION_PATH = new RegExp(`${SPACE_INSTALL_ROOT.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}|\\/opt\\/spaceapp|\\/etc\\/|pve|production`, "i");
+const PRODUCTION_PATH = new RegExp(`${pathPattern(SPACE_INSTALL_ROOT)}|\\/opt\\/spaceapp|\\/etc\\/|pve|production`, "i");
 
 /** JEV answers are unknown JSON: read a question's numeric field, or null when the model sent something else. */
 function answerNumber(answer: unknown, key: "noul" | "score"): number | null {

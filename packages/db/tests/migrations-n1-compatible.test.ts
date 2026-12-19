@@ -11,7 +11,8 @@ const LAST_RELEASED_MIGRATION = "0423_nous_changes.sql";
 /** A non-additive migration after LAST_RELEASED_MIGRATION, allowed on purpose. Each reason names why N-1 still works, or
  * the release the whole fleet already runs (the N+1 half of a change). */
 const EXEMPT: Record<string, string> = {
-  "0464_design_asset_groups.sql": "the CHECK and the partial UNIQUE index only bind group_id/group_index, which the same migration adds: N-1 never writes them, so its rows stay NULL, pass the CHECK and are outside the index"
+  "0464_design_asset_groups.sql": "the CHECK and the partial UNIQUE index only bind group_id/group_index, which the same migration adds: N-1 never writes them, so its rows stay NULL, pass the CHECK and are outside the index",
+  "0475_gateway_disabled_models.sql": "SET NOT NULL is on disabled_models, which the same migration adds with DEFAULT '{}' and fills on the one settings row: N-1 never names the column, its INSERT (settings_id only) takes the default and its UPDATEs leave it alone"
 };
 
 /** SQL without comments, string literals and dollar-quoted bodies, so only statements remain. */

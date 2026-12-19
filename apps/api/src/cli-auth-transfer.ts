@@ -1,7 +1,7 @@
 import { execFile } from "./safe-child-process.js";
 import { statSync } from "node:fs";
 import { createConnection } from "node:net";
-import { basename, dirname, join } from "node:path";
+import { basename } from "node:path";
 import { promisify } from "node:util";
 import { createNousTurnReader, type AgentRuntime, type ImportConfigResult, type NousTurnEvent, type NousTurnResult } from "@space/contracts";
 import type { CliAuthCapture } from "@space/runtime";
@@ -9,6 +9,7 @@ import { parseCredentialStatus, type CliCredentialCommandExecutor, type CliCrede
 import type { SpaceApiConfig } from "./config.js";
 import { openCodeRunAnswer } from "./room-agent-model-resolver.js";
 import { managedBox } from "./app-version.js";
+import { credentialAgentSocket } from "./windows-cli.js";
 
 const execFileAsync = promisify(execFile);
 const maxFileBytes = 64 * 1024;
@@ -72,7 +73,8 @@ export interface CredentialHost {
 function credentialAgentRequest(socketPath: string, body: Record<string, string>, options: CredentialRequestOptions = {}): Promise<CredentialActionResult> {
   return new Promise((resolve, reject) => {
     let answer = "";
-    const socket = createConnection(socketPath, () => socket.end(`${JSON.stringify(body)}\n`));
+    // A Windows pipe has no half-close: ending it there drops the answer, so the desktop agent starts on the line break instead.
+    const socket = createConnection(socketPath, () => socket[process.platform === "win32" ? "write" : "end"](`${JSON.stringify(body)}\n`));
     const onAbort = () => socket.destroy(new Error("The CLI credential agent request was aborted."));
     if (options.signal?.aborted) onAbort();
     options.signal?.addEventListener("abort", onAbort, { once: true });
@@ -150,7 +152,7 @@ export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicD
   if (!config.publicDistribution || !config.cliEnabled) return null;
   // A Nous Cloud box never runs OpenCode's free model (operator 29/11): no Room Agent/setup text, no Nous turn without the box's Gateway.
   const box = managedBox(config);
-  const socketPath = join(dirname(config.cliHostSocketPath), "credentials.sock");
+  const socketPath = credentialAgentSocket(config.cliHostSocketPath);
   const run = (commandPath: string, action: CredentialAction, input?: string, options?: CredentialRequestOptions) =>
     credentialAgentRequest(socketPath, { command: basename(commandPath), action, ...(input === undefined ? {} : { input }),
       ...(options?.argument === undefined ? {} : { argument: options.argument }) }, options);

@@ -303,6 +303,8 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "POST /api/panes/:id/browser/teach": actPerson,
   "POST /api/panes/:id/browser/control/acquire": actPerson, "POST /api/panes/:id/browser/control/heartbeat": actPerson,
   "POST /api/panes/:id/browser/control/release": actPerson,
+  // AI twin (plan clipboard:fw0GHvjEV5z_ step 9): the phone makes the owner's twin video (money and their face: the person, decide) and follows its job.
+  "POST /api/panes/:id/video/twin": { scope: "decide", person: true }, "GET /api/panes/:id/video/jobs/:jobId": read, "GET /api/panes/:id/video/settings": read,
   // Go to pane from the phone (operator 14/11 nous_msg:8596b29a): a browser the idle reaper closed starts again as it was (its tabs), nothing else set.
   "POST /api/panes/:id/browser/session": { scope: "act", person: true, body: "startAsWas" },
   // Go to pane opens a CLI pane in the Nous app as SpaceApp Android does (operator 15/11 nous_msg:8f6f7226): its screen's text, one pane at a time.
@@ -400,7 +402,7 @@ export function mobileBodyProblem(rule: MobileBodyRule, body: unknown, scopes: r
   // dockTabs only shows or hides the dock's tabs (operator nous_msg:5b21060a: the Nous app's Settings › Tabs); mediaPresets are the Media
   // tab's YouTube chips (nous_msg:e90fdeaf). The route's schema checks their values.
   // liveVoice is Nous Live's voice picker (nous_msg:7f739948).
-  if (rule === "settingsEnabledAndTabs") return Object.keys(object).every((key) => ["enabled", "dockTabs", "mediaPresets", "liveVoice", "autonomy", "characterMode"].includes(key)) ? null : "From a phone, Nous's settings take only enabled, dockTabs, mediaPresets, liveVoice, autonomy and characterMode.";
+  if (rule === "settingsEnabledAndTabs") return Object.keys(object).every((key) => ["enabled", "dockTabs", "mediaPresets", "liveVoice", "autonomy", "characterMode", "turboMode"].includes(key)) ? null : "From a phone, Nous's settings take only enabled, dockTabs, mediaPresets, liveVoice, autonomy, characterMode and turboMode.";
   // Language parity must not open the rest of the account settings to a phone.
   if (rule === "languageOnly") return Object.keys(object).every((key) => ["uiLanguage", "agentLanguage"].includes(key)) ? null : "From a phone, user settings take only uiLanguage and agentLanguage.";
   if (rule === "startAsWas") return Object.keys(object).length ? "From a phone a pane browser starts as it was; set its address by touch." : null;

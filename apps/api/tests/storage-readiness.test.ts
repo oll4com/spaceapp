@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const devices = new Map<string, number>();
@@ -5,7 +6,7 @@ vi.mock("node:fs/promises", () => ({
   stat: async (path: string) => ({ dev: devices.get(path) }),
   statfs: async () => ({ blocks: 100 * 1024 ** 2, bsize: 1024, bavail: 60 * 1024 ** 2 })
 }));
-const { PUBLIC_APP_DATA_PATH, collectStorageReadiness } = await import("../src/storage-readiness.js");
+const { PUBLIC_APP_DATA_PATH, collectStorageReadiness, publicAppDataPath } = await import("../src/storage-readiness.js");
 
 describe("collectStorageReadiness", () => {
   beforeEach(() => devices.clear());
@@ -21,6 +22,10 @@ describe("collectStorageReadiness", () => {
     const result = await collectStorageReadiness();
     expect(result.status).toBe("BLOCKED");
     expect(result.statusReason).toContain("Dedicated /opt/spaceapp/var volume is not detected");
+  });
+
+  it("a public install without the Docker volume (the desktop app) measures its own var folder", () => {
+    expect(publicAppDataPath()).toBe(existsSync(PUBLIC_APP_DATA_PATH) ? PUBLIC_APP_DATA_PATH : "/opt/spaceapp/var");
   });
 
   it("a public install on one disk passes unless free space is short", async () => {

@@ -16,7 +16,7 @@ describe("Nous turns and helpers through Space Gateway", () => {
     post.mockResolvedValue({ text: "Done.", isError: false });
     // Both a turn and a helper take this route, even if an old caller supplies a direct account.
     for (const body of [{ prompt: "Turn", maxTurns: 80, stream: true }, { prompt: "Helper", maxTurns: 40, claudeProfile: "crew" }]) {
-      expect(await runOnWorker(body, new AbortController().signal)).toEqual({ text: "Done.", isError: false, costUsd: null, tokens: null });
+      expect(await runOnWorker(body, new AbortController().signal)).toEqual({ text: "Done.", isError: false, costUsd: null, tokens: null, sessionId: null });
     }
     expect(profiles()).toEqual(["space-gateway", "space-gateway"]);
   });
@@ -26,7 +26,7 @@ describe("Nous turns and helpers through Space Gateway", () => {
     const onText = vi.fn();
     const body = { model: "claude-opus-5-5", effort: "xhigh", fallbackModel: null, prompt: "p", system: "s", shell: true,
       stream: true, maxTurns: 80, timeoutMs: 60_000, mcpUrl: "http://localhost/api/cli/nous/mcp", mcpToken: "test-token" };
-    const result = { text: "Done.", isError: false, costUsd: 0.02, tokens: { "claude-opus-5-5": { inputTokens: 10, outputTokens: 2 } } };
+    const result = { text: "Done.", isError: false, costUsd: 0.02, tokens: { "claude-opus-5-5": { inputTokens: 10, outputTokens: 2 } }, sessionId: "s-1" };
     post.mockImplementationOnce(async (_socket, _path, _body, _signal, _fetch, _timeout, emit) => {
       emit({ start: true });
       emit({ text: "Done." });

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { stat, statfs } from "node:fs/promises";
 import { storageReadinessSchema, type StorageReadiness } from "@space/contracts";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -7,6 +8,8 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
 const defaultAppDataPath = `${SPACE_INSTALL_ROOT}/var`;
 // A public install keeps its data on the spaceapp-data volume at /var/lib/spaceapp; its /opt/spaceapp/var is the container layer.
 export const PUBLIC_APP_DATA_PATH = "/var/lib/spaceapp";
+/** The Docker volume when present; the desktop app (public too, no volume) measures its own var folder. */
+export const publicAppDataPath = () => (existsSync(PUBLIC_APP_DATA_PATH) ? PUBLIC_APP_DATA_PATH : defaultAppDataPath);
 const storageMinimumRecommendedFreeBytes = 20 * 1024 * 1024 * 1024;
 
 function usedPercent(sizeBytes: number, availableBytes: number): number {

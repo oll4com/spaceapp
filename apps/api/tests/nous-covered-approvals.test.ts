@@ -58,6 +58,8 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     expect(isNousApproval({ source: "MARKETING_COPILOT", kind: "QUESTION" })).toBe(false);
     // Audit §4 item 1: a Marketing campaign proposal is Nous's too; a rule proposal stays the operator's.
     expect([isNousApproval({ source: "MARKETING_COPILOT", kind: "CAMPAIGN_PROPOSED" }), isNousApproval({ source: "MARKETING_COPILOT", kind: "RULE_PROPOSED" })]).toEqual([true, false]);
+    // Operator 18/12 («Όλοι από τον Nous»): a Mail Copilot rule proposal is Nous's.
+    expect(isNousApproval({ source: "MAIL_COPILOT", kind: "RULE_PROPOSED" })).toBe(true);
     // Held under the allowance it stays held past its hour (the hour is only Nous's re-wake).
     expect(heldForNous({ payload: { heldForNous: { until: "2026-11-02T08:00:00.000Z", allowance: "maySend" } } }, Date.parse("2026-11-03T00:00:00.000Z"))).toBe(true);
     expect(heldForNous({ payload: { heldForNous: { until: "2026-11-02T08:00:00.000Z" } } }, Date.parse("2026-11-03T00:00:00.000Z"))).toBe(false);
@@ -141,6 +143,17 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     expect(urgent.payload.heldForNous).toBeUndefined();
   });
 
+  it("holds a Mail Copilot rule proposal for Nous with the decide call, never the operator's Needs you (operator 18/12)", async () => {
+    const f = fixture();
+    const card = await f.review({ source: "MAIL_COPILOT", kind: "RULE_PROPOSED", title: "Mail Copilot needs you (Mail)", body: "Rule proposed: Archive bank.example notices",
+      dedupeKey: "mail-copilot:mailrule:3csEjhab-cxj", link: {}, telegram: null,
+      payload: { ask: { question: "Rule proposed: Archive bank.example notices", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:3csEjhab-cxj" } } } });
+    expect(card.payload.heldForNous).toMatchObject({ allowance: "maySend" });
+    expect(await f.service.pending(owner)).toMatchObject({ total: 0, byPane: {} });
+    expect(heldForNousNote(card)).toContain('"item":"RULE","itemId":"mailrule:3csEjhab-cxj"');
+    expect(heldReviewItem(card, "line")).toMatchObject({ kind: "REVIEW", review: "mailrule:3csEjhab-cxj" });
+  });
+
   it("holds a paused campaign's card for Nous, any cause, with the resume call; OFF the operator gets it (operator 3/11 18:28 BKK)", async () => {
     const f = fixture();
     const paused = (key: string) => f.review({ source: "MAIL_COPILOT", kind: "CAMPAIGN_PAUSED", title: "Mail campaign \"example.invalid kits wave 2 (EL)\" paused",
@@ -198,6 +211,7 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     expect(maySendKind(review("MAIL", "cancel", "CAMPAIGN"))).toBe("mail-review-back");
     expect(maySendKind(review("SECURITY", "approve"))).toBeNull();
     expect(maySendKind(review("MARKETING", "approve", "RULE"))).toBeNull();
+    expect([maySendKind(review("MAIL", "approve", "RULE")), maySendKind(review("MAIL", "reject", "RULE"))]).toEqual(["mail-rule", "mail-rule"]);
   });
 
   it("keeps a covered review off the pane board's operator wait", () => {

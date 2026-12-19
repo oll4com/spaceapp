@@ -12,7 +12,9 @@ import {
 
 const eventStreamQuerySchema = z.object({
   roomId: idSchema.optional(),
-  replayLimit: z.coerce.number().int().min(1).max(500).optional()
+  replayLimit: z.coerce.number().int().min(1).max(500).optional(),
+  // A malformed afterId is ignored (full replay) rather than failing the EventSource into a reconnect loop.
+  afterId: idSchema.optional().catch(undefined)
 });
 
 const listEventsQuerySchema = z

@@ -26,7 +26,7 @@ const select = <T extends string>(t: Translate, label: string, value: T, options
 
 /** Setup: the pane's defaults (formats, technique, look, captions, narration, music levels); how requests from others are delivered; the tools; the editor. */
 // Cloud voice grants the Video engine can narrate or transcribe with; the API reports each one's key as present or not.
-const VOICE_GRANTS = [["livekit", "LiveKit"], ["assemblyai", "AssemblyAI"], ["murf", "Murf"], ["cartesia", "Cartesia"], ["fish", "Fish Audio"]] as const;
+const VOICE_GRANTS = [["livekit", "LiveKit"], ["assemblyai", "AssemblyAI"], ["murf", "Murf"], ["cartesia", "Cartesia"], ["fish", "Fish Audio"], ["elevenlabs", "ElevenLabs"]] as const;
 
 export function SetupTab({ pane, settings, runtimeOptions, switching, accountRevision = 0, onSettingsChange, onSwitchAgent, onSetDefault }: {
   pane: Pane;
@@ -111,7 +111,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
           {select(t, "Transition", current.transition, VIDEO_TRANSITIONS, (transition: VideoTransition) => void patch("Transition", { transition }), busy)}
           {select(t, "Filter", current.filter, VIDEO_FILTERS, (filter: VideoFilter) => void patch("Filter", { filter }), busy)}
           {select(t, "Captions", current.captions, VIDEO_CAPTION_STYLES, (captions: VideoCaptionStyle) => void patch("Captions", { captions }), busy)}
-          {select(t, "Narration engine", current.narration.engine, VIDEO_TTS_ENGINES, setEngine, busy, { kokoro: "Kokoro (fast, 8 languages)", chatterbox: "Chatterbox (23 languages, voice cloning)", murf: "Murf (cloud, 17 languages incl. Greek, Murf credits)", cartesia: "Cartesia Sonic (cloud, needs its key)", fish: "Fish Audio (cloud, voice cloning, needs its key)", livekit: "LiveKit Inference (cloud, startup grant)" })}
+          {select(t, "Narration engine", current.narration.engine, VIDEO_TTS_ENGINES, setEngine, busy, { kokoro: "Kokoro (fast, 8 languages)", chatterbox: "Chatterbox (23 languages, voice cloning)", murf: "Murf (cloud, 17 languages incl. Greek, Murf credits)", cartesia: "Cartesia Sonic (cloud, needs its key)", fish: "Fish Audio (cloud, voice cloning, needs its key)", livekit: "LiveKit Inference (cloud, startup grant)", elevenlabs: "ElevenLabs (cloud, your cloned voice, needs its key)" })}
           {select(t, "Narration language", current.narration.language, languages, (next) => void patch("Narration", { narration: { ...current.narration, language: next } }), busy, Object.fromEntries(languages.map((tag) => [tag, languageName(tag, language)])))}
           <label className="jc-field"><span>{t("Narration voice")}</span>
             <input value={voice} maxLength={60} disabled={busy} aria-label={t("Narration voice")} onChange={(event) => setVoice(event.target.value)}
@@ -127,6 +127,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
           </div>
         </div>
       ) : null}
+
 
       {step === "requests" ? (
         <div className="jc-form">

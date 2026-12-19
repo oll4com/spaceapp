@@ -8,9 +8,9 @@ export const SETUP_FIRST_QUESTION_PROMPT = [
   "Ask me one question before anything else: \"What should we do first?\" with these options:",
   "A) Build a small script and run it, B) Research a topic for me, C) Connect my mail, D) Something else.",
   "Ask it as plain text only: do not use a structured question or option picker tool, because a stray key press would pick an option.",
-  "Wait for my typed answer. If my reply is empty or does not clearly name one option, ask again and do nothing else.",
+  "Wait for my typed answer. If my reply is empty, ask again and do nothing else; a reply that says in its own words what I want counts as D.",
   "Then do a small first job for my choice and keep it short: for A write a short script in this folder and run it,",
-  "for B ask the topic and give five points with sources, for C tell me where in Space I connect mail, for D ask what I need."
+  "for B ask the topic and give five points with sources, for C tell me where in Space I connect mail, for D do what I described, or ask what I need if I did not say."
 ].join(" ");
 
 /**

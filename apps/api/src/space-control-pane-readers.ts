@@ -138,6 +138,8 @@ export function createControlPaneReaders({
         doInspect(),
         new Promise<null>((r) => setTimeout(() => r(null), 2500))
       ]).catch(() => null);
+      // Expired entries go here, so closed panes' states do not stay for the API's life.
+      for (const [id, entry] of paneStateCache) if (entry.expires <= Date.now()) paneStateCache.delete(id);
       paneStateCache.set(pane.id, { expires: Date.now() + 15_000, data });
       return data;
     },

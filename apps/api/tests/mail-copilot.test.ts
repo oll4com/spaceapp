@@ -6,6 +6,7 @@ import { mailSubjectKey, type ConnectorCapability } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { getApiConfig } from "../src/config.js";
+import { forgetGmailLabels } from "../src/mail-copilot/gmail-labels-cache.js";
 import { buildMime, parseParticipants, parsePayload } from "../src/mail-copilot/gmail-mime.js";
 import { sanitizeMailHtml } from "../src/mail-copilot/html-sanitizer.js";
 import { agentThread, createMailCopilotService, withoutRepeatedQuote, type MailCopilotGoogleAccess } from "../src/mail-copilot/service.js";
@@ -14,6 +15,7 @@ import { InMemoryMailCopilotRepository } from "@space/db";
 vi.setConfig({ testTimeout: 30_000 });
 const temporaryRoots: string[] = [];
 afterEach(async () => {
+  forgetGmailLabels(); // each test's fake mailbox has its own labels under the same account
   await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 

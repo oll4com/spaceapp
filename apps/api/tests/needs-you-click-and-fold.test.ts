@@ -39,6 +39,21 @@ describe("Needs you: a read never closes a card; a folded card passes on (7/12)"
     expect(again[0]!.payload).not.toHaveProperty("resolvedReason");
   });
 
+  it("18/12 VM 203: a folded card that the answered Nous card asks as its item is not raised again; an unanswered close still raises it", async () => {
+    const { notifications, card } = fixture();
+    const review = await notifications.raise(card({ source: "MONITORING_COPILOT", kind: "MONITORING_REVIEW", title: "Approve other on civo-host2?", dedupeKey: "monitoring:review:monevt:a" }));
+    const nous = await notifications.raise(card({ source: "NOUS", kind: "NEEDS_HANDS", title: "VM 203 disk", dedupeKey: "nous:pane:pane:emma00001", payload: { items: [{ ref: review.id }] } }));
+    await notifications.setStatus(owner, review.id, "RESOLVED", { resolvedReason: `Duplicate: asked again on ${nous.id}` });
+    await notifications.setStatus(owner, nous.id, "ACKED", { answer: { text: "why not resize the disk?", routed: "NOUS" } });
+    expect((await notifications.list(owner, { status: "WAITING", limit: 50 }))).toEqual([]);
+
+    const review2 = await notifications.raise(card({ source: "MONITORING_COPILOT", kind: "MONITORING_REVIEW", dedupeKey: "monitoring:review:monevt:b" }));
+    const nous2 = await notifications.raise(card({ source: "NOUS", kind: "NEEDS_HANDS", dedupeKey: "nous:pane:pane:other0001", payload: { items: [{ ref: review2.id }] } }));
+    await notifications.setStatus(owner, review2.id, "RESOLVED", { resolvedReason: `Duplicate: asked again on ${nous2.id}` });
+    await notifications.setStatus(owner, nous2.id, "RESOLVED");
+    expect((await notifications.list(owner, { status: "WAITING", limit: 50 })).map((item) => item.dedupeKey)).toEqual(["monitoring:review:monevt:b"]);
+  });
+
   // Stage 7 (plan clipboard:wPbwNNNHg2q7, 12/12): a topic asked again says how it ended before; a refresh that changes nothing is no event.
   it("stage 7: a card raised again on a closed topic carries who closed the earlier one and why, and keeps it on refresh", async () => {
     // The newest closed card is the earlier one: each write a second later, so two closes never share a millisecond.

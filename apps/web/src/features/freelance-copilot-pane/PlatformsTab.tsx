@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FREELANCE_CHANNELS, FREELANCE_CHANNEL_LABELS, type FreelanceAccount, type FreelanceFunnel, type FreelanceLead, type FreelanceLeadStatus } from "@space/contracts";
 import { api } from "../../api.js";
 import { ExternalLink } from "../ui-theme/app-icons.js";
@@ -19,13 +19,15 @@ export function PlatformsTab({ paneId, leads, funnel, onChanged }: { paneId: str
     api.freelanceAccounts().then((response) => { if (!cancelled) setAccounts(response.accounts); }).catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
+  const leadsByChannel = useMemo(() => new Map(FREELANCE_CHANNELS.map((channel) => [channel,
+    leads.filter((lead) => lead.channel === channel).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status))])), [leads]);
   return (
     <div className="mk-posts" role="tabpanel" id="jc-panel-platforms" aria-labelledby="jc-tab-platforms">
       {FREELANCE_CHANNELS.map((channel) => {
         const label = FREELANCE_CHANNEL_LABELS[channel];
         const account = accounts.find((entry) => entry.channel === channel);
         const counts = funnel?.channels[channel];
-        const entries = leads.filter((lead) => lead.channel === channel).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
+        const entries = leadsByChannel.get(channel) ?? [];
         return (
           <section key={channel} className="mk-group" aria-label={label}>
             <h4>{label} <span className="jc-tag">{t(ACCOUNT_STATUS_LABEL[account?.status ?? "NOT_STARTED"])}</span>

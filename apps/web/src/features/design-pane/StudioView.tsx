@@ -510,7 +510,7 @@ export function StudioView({ pane, settings, assets, brandKits, request, onChang
           <div className="dz-preview-stick">
             <figure ref={figureRef} className="dz-preview" style={previewStyle} aria-label={t("Preview")}>
               {shown ? (shown.mimeType === "video/mp4"
-                ? <video src={api.artifactFileUrl(shown.artifactId)} controls muted playsInline />
+                ? <video src={api.artifactFileUrl(shown.artifactId)} controls muted playsInline preload="metadata" />
                 : <img src={api.artifactFileUrl(shown.artifactId)} alt={shown.label ?? t("Design at {width}×{height}", { width: shown.width, height: shown.height })} />)
                 : liveFormat && preview ? <iframe sandbox="allow-scripts" src={preview.src} title={t("Live preview")} tabIndex={-1} width={liveFormat.width} height={liveFormat.height}
                   style={{ transform: `scale(${figureWidth / liveFormat.width})` }} />

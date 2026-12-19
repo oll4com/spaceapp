@@ -7,8 +7,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemoryEngineerCopilotRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
-import { engineerCopilotPaneMetadataSchema, type EngineerProjectSubmit } from "@space/contracts";
+import { engineerCopilotPaneMetadataSchema, engineerProjectSubmitSchema, type EngineerEvent, type EngineerProject, type EngineerProjectSubmit, type Pane } from "@space/contracts";
 import { createEngineerCopilotService } from "../src/engineer-copilot/service.js";
+import { registerEngineerCopilotRoutes } from "../src/engineer-copilot/routes.js";
+import Fastify from "fastify";
 import { engineerModelAllowed } from "../src/engineer-copilot/model-pin.js";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
@@ -238,6 +240,44 @@ describe("Engineer Copilot routes", () => {
       const workerBridge = bridgeOf(worker.id);
       expect((await app.inject({ method: "POST", url: `/api/cli/engineer-copilot/projects/${encodeURIComponent(projectId)}/triage`, headers: workerBridge, payload: {} })).statusCode).toBe(409);
       expect((await app.inject({ method: "POST", url: "/api/cli/engineer-copilot/heartbeat", headers: workerBridge, payload: {} })).statusCode).toBe(409);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("Engineer Copilot state route (18/12: the whole history every 15 s froze the app)", () => {
+  it("pages the feed and finished projects, leaves HEARTBEAT out and keeps open projects and every question and answer", async () => {
+    let clock = Date.parse("2026-12-18T00:00:00.000Z");
+    const repository = new InMemoryEngineerCopilotRepository(() => new Date(clock += 1000).toISOString());
+    const service = createEngineerCopilotService({ repository, store: new InMemorySpaceStore() });
+    const pane = { id: "pane:lead00001", mode: "ENGINEER_COPILOT", engineerCopilotMetadata: null } as unknown as Pane;
+    const app = Fastify();
+    registerEngineerCopilotRoutes(app, service, { store: { getPane: async () => pane } as never, routeOptions: {}, authenticatedOwner: async () => OWNER, assertPaneAccess: async () => undefined,
+      parseBody: (schema, body) => schema.parse(body), parseQuery: (schema, query) => schema.parse(query), audit: async () => undefined });
+    const event = (type: "REPORT" | "HEARTBEAT" | "QUESTION" | "ANSWER", message: string, payload = {}) => repository.createEvent({ ownerUserId: OWNER, projectId: null, paneId: null, type, message, payload });
+    const question = await event("QUESTION", "old question");
+    await event("ANSWER", "old answer", { questionId: question.id });
+    for (let index = 0; index < 60; index += 1) { await event("REPORT", `report ${index}`); await event("HEARTBEAT", "beat"); }
+    for (let index = 0; index < 52; index += 1) {
+      const { project } = await repository.submit(OWNER, engineerProjectSubmitSchema.parse(brief(`closed ${index}`)), "QUEUED");
+      await repository.move(OWNER, project.id, "CANCELLED", {}, 0);
+    }
+    await repository.submit(OWNER, engineerProjectSubmitSchema.parse(brief("open one")), "QUEUED");
+    try {
+      const first = (await app.inject({ method: "GET", url: "/api/panes/pane%3Alead00001/engineer-copilot/state" })).json();
+      expect(first.events.filter((item: EngineerEvent) => item.type === "REPORT")).toHaveLength(50);
+      expect(first.events[0].message).toBe("report 59");
+      expect(first.events.some((item: EngineerEvent) => item.type === "HEARTBEAT")).toBe(false);
+      expect(first.events.slice(-2).map((item: EngineerEvent) => item.message)).toEqual(["old answer", "old question"]);
+      expect(first.projects.map((item: EngineerProject) => item.title)).toContain("open one");
+      expect(first.projects.filter((item: EngineerProject) => item.status === "CANCELLED")).toHaveLength(50);
+      expect(first.projects.some((item: EngineerProject) => item.title === "closed 51")).toBe(true);
+      expect(first.more).toEqual({ events: true, finished: true });
+      const all = (await app.inject({ method: "GET", url: "/api/panes/pane%3Alead00001/engineer-copilot/state?eventPages=2&finishedPages=2" })).json();
+      expect(all.events.filter((item: EngineerEvent) => item.type !== "HEARTBEAT")).toHaveLength(62);
+      expect(all.projects).toHaveLength(53);
+      expect(all.more).toEqual({ events: false, finished: false });
     } finally {
       await app.close();
     }

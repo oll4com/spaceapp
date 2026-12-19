@@ -2,6 +2,7 @@ import { sentryWebBuild } from "./vite.sentry.js";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { retainOpenTabAssets } from "./vite.asset-retention.js";
+import { chunkFingerprints } from "./vite.chunk-fingerprints.js";
 import react from "@vitejs/plugin-react";
 import { demoBundleBoundaryPlugin } from "./vite.demo-boundary.js";
 
@@ -23,7 +24,7 @@ export function manualChunkForModule(moduleId: string): string | undefined {
 export default defineConfig(async ({ command }) => {
   const sentry = await sentryWebBuild(process.env, command);
   return {
-  plugins: [react(), demoBundleBoundaryPlugin(), retainOpenTabAssets(), ...sentry.plugins],
+  plugins: [react(), demoBundleBoundaryPlugin(), retainOpenTabAssets(), chunkFingerprints(), ...sentry.plugins],
   // The icon package ships as source; the alias keeps worktrees (which share live node_modules) resolving this checkout.
   resolve: { alias: [{ find: /^@space\/icons$/, replacement: fileURLToPath(new URL("../../packages/icons/src/app-icons.tsx", import.meta.url)) }] },
   build: {

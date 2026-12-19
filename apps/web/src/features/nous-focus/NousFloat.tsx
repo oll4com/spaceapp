@@ -265,7 +265,8 @@ function TeleportView({ paneId, ready, title, language }: { paneId: string; read
     let live = true;
     const lane = async () => {
       while (live) {
-        const wait = await pollFrame(() => live).then(pause, () => 1_000);
+        // A 409 is an ended teleport the first lane reopens: the other lanes wait for it instead of asking every second (PROBLEMS Π7).
+        const wait = await pollFrame(() => live).then(pause, (cause: unknown) => cause instanceof SpaceApiError && cause.status === 409 ? 5_000 : 1_000);
         if (wait && live) await new Promise((resolve) => window.setTimeout(resolve, wait));
       }
     };

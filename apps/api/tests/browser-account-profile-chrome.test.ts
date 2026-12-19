@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { accessSync, constants, readdirSync, readFileSync } from 'node:fs';
@@ -11,8 +12,23 @@ import { mkdtempShort } from './support/short-tmp.js';
 
 // All data belongs to a disposable fixture; this is storage evidence, not Google authentication.
 // Real Chrome and Xvfb at the paths the Browser Host uses; a machine without them skips these, as browser-chrome-crash does.
-const missingBrowser = ['/usr/bin/google-chrome', '/usr/bin/Xvfb'].find((binary) => { try { accessSync(binary, constants.X_OK); return false; } catch { return true; } });
+// SpaceApp Native (Phase 5): SPACE_TEST_CHROME_PATH plus SPACE_TEST_BROWSER_DESKTOP=true runs them on Windows/macOS with real windows instead of Xvfb.
+const chromePath = process.env.SPACE_TEST_CHROME_PATH ?? '/usr/bin/google-chrome';
+const desktop = process.env.SPACE_TEST_BROWSER_DESKTOP === 'true';
+const display = { SPACE_BROWSER_SESSIONS_CHROME_PATH: chromePath, SPACE_BROWSER_SESSIONS_XVFB_ENABLED: String(!desktop), SPACE_BROWSER_SESSIONS_DESKTOP_WINDOW: String(desktop) };
+const missingBrowser = [chromePath, ...(desktop ? [] : ['/usr/bin/Xvfb'])].find((binary) => { try { accessSync(binary, constants.X_OK); return false; } catch { return true; } });
 if (missingBrowser) process.stderr.write(`[real Chrome] skipped: ${missingBrowser} is not executable\n`);
+
+/** [pid, command line] of every process: /proc on Linux, ps on macOS, CIM on Windows (a desktop run, SpaceApp Native Phase 5). */
+function processCommandLines(): Array<[number, string]> {
+  if (process.platform === 'linux') return readdirSync('/proc').filter(entry => /^\d+$/.test(entry)).flatMap((entry): Array<[number, string]> => {
+    try { return [[Number(entry), readFileSync(`/proc/${entry}/cmdline`, 'utf8')]]; } catch { return []; }
+  });
+  const out = process.platform === 'win32'
+    ? execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }'], { encoding: 'utf8', maxBuffer: 64 << 20 })
+    : execFileSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  return out.split(/\r?\n/).flatMap((row): Array<[number, string]> => { const match = /^\s*(\d+) (.*)$/.exec(row); return match ? [[Number(match[1]), match[2]!]] : []; });
+}
 
 describe.skipIf(missingBrowser)('full profile persistence in real Chrome', () => {
   const server = createServer((req, res) => {
@@ -40,7 +56,7 @@ describe.skipIf(missingBrowser)('full profile persistence in real Chrome', () =>
   // Three Browser panes in one room: above the default Browser panes per room (2).
   store.updateUserSettings(user.id, { browserPanesPerRoom: 3 });
   const panes = Array.from({ length: 3 }, (_, i) => store.createPane({ roomId: room.id, title: `Fixture ${i}`, mode: 'BROWSER' }));
-  const config = () => getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true' });
+  const config = () => getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', ...display });
   const launch = (index: number, path: string, accountId: string) => manager.startOrRestore({ pane: panes[index]!, googleAccount: { ownerUserId: user.id, accountId }, targetUrl: origin + path, includeInitialFrame: false, traceId: 'trace' });
   // A loaded CI runner once kept Chrome past the 20 s DevTools wait (release run 46112244327); a failed launch stops its Chrome, so launch once more.
   const start = (index: number, path: string, accountId = account.id) => launch(index, path, accountId).catch((error: unknown) => {
@@ -96,7 +112,7 @@ describe.skipIf(missingBrowser)('tabs in another Google account inside one pane,
   const pane = store.createPane({ roomId: room.id, title: 'Andy', mode: 'MARKETING_COPILOT' });
   const freelance = store.createPane({ roomId: room.id, title: 'Freelance', mode: 'FREELANCE_COPILOT' });
   // The Freelance pane leaves by its default route (thailand), whose proxy lives in the local env since 331040e3a7: a fixture one.
-  const config = () => getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true', SPACE_VPN_SOCKS_PROXIES: 'thailand=10.20.2.2:1080' });
+  const config = () => getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', ...display, SPACE_VPN_SOCKS_PROXIES: 'thailand=10.20.2.2:1080' });
   const inSecond = { googleAccount: { ownerUserId: user.id, accountId: second.id } };
   const toSecond = (pageId: string) => manager.startOrRestore({ pane, ...inSecond, accountTab: { pageId, profileId: second.id, label: 'b@example.test' }, traceId: 'trace' });
   const text = async () => (await manager.action(pane, { type: 'extract_text' }, 'trace')).text ?? '';
@@ -167,12 +183,10 @@ describe.skipIf(missingBrowser)('tabs in another Google account inside one pane,
     expect((await pages()).pages.find(page => page.account)!.pageId).toBe(restored);
 
     // The pane's own Chrome crashes while its tab in the other account stays open: both come back, that tab once.
-    const chromeMains = (profile: string) => readdirSync('/proc').filter(entry => /^\d+$/.test(entry)).flatMap(entry => {
-      try {
-        // Some Chrome builds (156) retitle the browser process: its cmdline is one space-joined string, not NUL-separated args.
-        const args = readFileSync(`/proc/${entry}/cmdline`, 'utf8').split(/[\0 ]/);
-        return args.includes(`--user-data-dir=${profile}`) && !args.some(arg => arg.startsWith('--type=')) ? [Number(entry)] : [];
-      } catch { return []; }
+    const chromeMains = (profile: string) => processCommandLines().flatMap(([pid, line]) => {
+      // Some Chrome builds (156) retitle the browser process: its cmdline is one space-joined string, not NUL-separated args.
+      const args = line.split(/[\0 ]/).map(arg => arg.replace(/^"|"$/g, ''));
+      return args.includes(`--user-data-dir=${profile}`) && !args.some(arg => arg.startsWith('--type=')) ? [pid] : [];
     });
     const ownProfile = googleBrowserProfilePathFor(root, user.id, first.id);
     const other = googleBrowserProfilePathFor(root, user.id, second.id);
@@ -203,7 +217,7 @@ describe.skipIf(process.env.SPACE_REAL_GOOGLE_CHECK !== '1')('real Google sessio
     const store = new InMemorySpaceStore();
     const user = store.upsertUser({ id: 'user:real-check', email: 'real-check@example.test', role: 'ADMIN' });
     const account = store.linkGoogleAccount(user.id, { sub: '000000000000000000000', email: 'nobody.real-check@example.test' });
-    const manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true' }) });
+    const manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', ...display }) });
     try {
       const { mkdir } = await import('node:fs/promises');
       const { googleBrowserProfilePathFor } = await import('../src/browser-sessions.js');
@@ -228,7 +242,7 @@ describe.skipIf(missingBrowser)('taking control of a pane whose tab another tab 
   const room = store.createRoom({ name: 'Front tab', initialPaneCount: 0 });
   const pane = store.createPane({ roomId: room.id, title: 'Browser', mode: 'BROWSER' });
   const text = async () => (await manager.action(pane, { type: 'extract_text' }, 'trace')).text;
-  beforeAll(async () => { temp = await mkdtempShort('t-'); vi.stubEnv('TMPDIR', temp); root = await mkdtemp(join(tmpdir(), 'chrome-front-')); await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`; manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true' }) }); }, 30000);
+  beforeAll(async () => { temp = await mkdtempShort('t-'); vi.stubEnv('TMPDIR', temp); root = await mkdtemp(join(tmpdir(), 'chrome-front-')); await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`; manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', ...display }) }); }, 30000);
   afterAll(async () => { await manager?.closeAll(); await new Promise<void>(r => server.close(() => r())); if (root) await rm(root, { recursive: true, force: true }); if (temp) await rm(temp, { recursive: true, force: true }); vi.unstubAllEnvs(); }, 30000);
 
   it("brings the pane's active tab to the front when control is acquired", async () => {
@@ -261,7 +275,7 @@ describe.skipIf(missingBrowser)('a navigation fragment reaches Chrome only, in r
   const room = store.createRoom({ name: 'Fragment', initialPaneCount: 0 });
   const pane = store.createPane({ roomId: room.id, title: 'Browser', mode: 'BROWSER' });
   const text = async () => (await manager.action(pane, { type: 'extract_text' }, 'trace')).text;
-  beforeAll(async () => { temp = await mkdtempShort('t-'); vi.stubEnv('TMPDIR', temp); root = await mkdtemp(join(tmpdir(), 'chrome-fragment-')); await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`; manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true' }) }); }, 30000);
+  beforeAll(async () => { temp = await mkdtempShort('t-'); vi.stubEnv('TMPDIR', temp); root = await mkdtemp(join(tmpdir(), 'chrome-fragment-')); await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`; manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', ...display }) }); }, 30000);
   afterAll(async () => { vi.restoreAllMocks(); await manager?.closeAll(); await new Promise<void>(r => server.close(() => r())); if (root) await rm(root, { recursive: true, force: true }); if (temp) await rm(temp, { recursive: true, force: true }); vi.unstubAllEnvs(); }, 30000);
 
   it('sends the fragment to Page.navigate and keeps it out of stored state, the response and logs', async () => {

@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { childProcessEnv } from "./child-process-env.js";
+import { cmdLauncherLine } from "./windows-cli.js";
 
 /**
  * What a spawn runs, through the git umask (`sh -c … "$@"`) and sudo wrappers: the program's file name and its first two
@@ -49,7 +50,10 @@ function withSafeEnv(args: unknown[], count = true): unknown[] {
   } else {
     out.splice(index, 0, { env: childProcessEnv() });
   }
-  return out;
+  // SpaceApp Native on Windows: a CLI launcher is a `.cmd`, which only cmd.exe runs (windows-cli.ts).
+  const line = process.platform === "win32" ? cmdLauncherLine(String(out[0]), Array.isArray(out[1]) ? out[1].map(String) : []) : null;
+  if (line === null) return out;
+  return ["cmd.exe", [line], { ...(out[index] as object), windowsVerbatimArguments: true }, ...out.slice(index + 1)];
 }
 
 export const spawn = ((...args: unknown[]) =>

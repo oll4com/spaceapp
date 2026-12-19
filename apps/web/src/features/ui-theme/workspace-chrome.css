@@ -2619,3 +2619,28 @@ html.space-osk-open .space-shell[data-shell-mode="mobile"] .workspace .board { p
 .space-shell[data-rail-downscaled="true"] .room-toolbar-collapsed .minimized-pane-bar-toggle .minimized-pane-bar-toggle-count {
   font-size: var(--rail-indicator-font, 9px) !important;
 }
+
+/* Pane header sizes (operator 18/12): one visible pane = the dock header's size; two or more = small. Touch keeps its 44px rule. */
+.space-shell {
+  --pane-header-control-size: 2.25rem;
+  --pane-header-icon-size: 1.1rem;
+}
+@media (min-width: 768px) and (pointer: fine) {
+  .space-shell:not([data-shell-mode="mobile"]) .pane-grid:not(.maximized):not([data-visible-pane-count="1"]) {
+    --pane-header-control-size: 1.68rem;
+    --pane-header-icon-size: 0.88rem;
+  }
+  .space-shell:not([data-shell-mode="mobile"]) .pane-card > header :is(.pane-actions button, .pane-actions-fixed > button, .pane-actions-fixed > .pane-actions-overflow > button, .pane-agent-badge),
+  .space-shell:not([data-shell-mode="mobile"]) .dock-nav-controls .icon-button {
+    width: var(--pane-header-control-size);
+    min-width: var(--pane-header-control-size);
+    height: var(--pane-header-control-size);
+    min-height: var(--pane-header-control-size);
+    flex-basis: var(--pane-header-control-size);
+  }
+  .space-shell:not([data-shell-mode="mobile"]) .pane-card > header :is(.pane-actions button, .pane-actions-fixed > button, .pane-actions-fixed > .pane-actions-overflow > button, .pane-agent-badge) :is(svg, img),
+  .space-shell:not([data-shell-mode="mobile"]) .dock-nav-controls .icon-button svg {
+    width: var(--pane-header-icon-size);
+    height: var(--pane-header-icon-size);
+  }
+}

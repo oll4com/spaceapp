@@ -9,6 +9,7 @@ import { createEngineerCopilotService } from "../src/engineer-copilot/service.js
 import { createEngineerPool, type EngineerPoolDeps } from "../src/engineer-copilot/pool.js";
 import { engineerLead } from "../src/engineer-copilot/intake.js";
 import { claudeCopilotLaunch } from "../src/cli-native-model-picker.js";
+import { isNousPrompt } from "../src/task-title-service.js";
 import type { NousProviderRoom } from "../src/nous/tokens.js";
 
 const OWNER = "user:operator";
@@ -73,6 +74,19 @@ describe("Engineer Copilot pool", () => {
     expect(f.store.listRooms(OWNER).map((room) => room.name)).toEqual(["Engineer", "Engineer Copilot 2"]);
   });
 
+  it("with Nous placement fill, fills the operator's fullest room before opening an Engineer Copilot room", async () => {
+    const f = pool();
+    f.store.updateRoom(f.room.id, { name: "Alex", copilotsOnly: true });
+    const bruno = f.store.createRoom({ name: "Bruno", initialPaneCount: 0 }, undefined, OWNER);
+    for (let i = 0; i < 13; i += 1) f.store.createPane({ roomId: bruno.id, title: `P${i}`, mode: "TERMINAL", terminalRuntimeId: "cli:claude" });
+    await f.store.updateUserSettings(OWNER, { nous: { panePlacement: "fill" } });
+    await f.submit(4);
+    const [result] = await f.make().tick();
+    expect(result!.opened).toHaveLength(4);
+    expect(f.store.listPanes(bruno.id, false)).toHaveLength(16);
+    expect(f.store.listRooms(OWNER).map((room) => room.name)).toEqual(["Alex", "Bruno", "Engineer Copilot 2"]);
+  });
+
   it("opens nothing and gives the reason while Claude and Codex have no room, and Astra only while Claude has none", async () => {
     const shut = pool([provider("claude", 0), provider("codex", 0)]);
     await shut.submit(3);
@@ -82,6 +96,21 @@ describe("Engineer Copilot pool", () => {
     await astra.submit(1);
     expect((await astra.make().tick())[0]!.opened).toHaveLength(1);
     expect(astra.started[0]).toMatchObject({ modelId: "gpt-6-astra", terminalRuntimeId: "cli:codex" });
+  });
+
+  it("colors a Nous project's worker blue and marks its kickoff as Nous's; another source's worker stays plain (operator 19/12)", async () => {
+    const f = pool();
+    await f.submit(1);
+    await f.service.submit(OWNER, { kind: "FIX", title: "Operator fix", brief: "Fix it.", source: "OPERATOR", areas: ["apps/api/src/b.ts"] });
+    const tick = f.make().tick;
+    await tick();
+    await tick();
+    const send = vi.mocked(f.deps.kickoff.send);
+    const byTitle = (title: string) => f.workers().find((pane) => pane.title.includes(title))!;
+    const kickoffOf = (pane: Pane) => send.mock.calls.find(([worker]) => worker.id === pane.id)![1];
+    const nous = byTitle("Fix 0"), operator = byTitle("Operator fix");
+    expect([nous.categoryColor, operator.categoryColor]).toEqual(["blue", null]);
+    expect([isNousPrompt(nous.id, kickoffOf(nous)), isNousPrompt(operator.id, kickoffOf(operator))]).toEqual([true, false]);
   });
 
   it("opens no second pane for a LEASED project after a restart, kicks it off once, and closes a finished project's worker", async () => {

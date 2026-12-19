@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { apiPackageVersion } from "./package-version.js";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   cliChatTurnDefaultRuntimeIds,
   DOT_WORKSPACE_ROOT,
@@ -33,6 +33,7 @@ import {
 import { parseLiveModelPolicy, type LiveModelPolicy } from "./live-model-policy.js";
 import { validateT3ApiEnv } from "./t3-env.js";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { defaultPaneHostSocket } from "@space/cli-host";
 
 export interface SpaceApiConfig {
   t3CodeEnabled: boolean;
@@ -47,7 +48,6 @@ export interface SpaceApiConfig {
   version: string;
   runtimeStore: "memory" | "postgres";
   databaseUrl: string | null;
-  databasePoolMax: number;
   databasePoolIdleTimeoutMs: number;
   databasePoolConnectionTimeoutMs: number;
   enableDbSweep: boolean;
@@ -207,6 +207,8 @@ export interface SpaceApiConfig {
   browserSessionsChromePath: string;
   browserSessionsXvfbPath: string;
   browserSessionsXvfbEnabled: boolean;
+  /** SpaceApp Native: a headed Chrome opens a window on the user's own display (no Xvfb) and uses the real GPU. */
+  browserSessionsDesktopWindow: boolean;
   browserSessionsProfileRoot: string;
   jobApplyRoot: string;
   browserSessionsDefaultUrl: string;
@@ -376,17 +378,19 @@ function parseMonitoringCollector(rawNetwork: string | undefined, rawHost: strin
 }
 
 export const optionalModuleIds = [
-  "games", "job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video", "security-copilot", "monitoring-copilot", "engineer-copilot", "mail-campaigns", "channels", "telegram", "waitlist", "desktop-updates"
+  "games", "job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video", "security-copilot", "monitoring-copilot", "engineer-copilot", "mail-campaigns", "channels", "telegram", "waitlist", "desktop-updates", "browser"
 ] as const;
 export type OptionalModuleId = (typeof optionalModuleIds)[number];
+/** Split out of the core (SpaceApp Native Phase 6.5): always on from the environment; only the desktop owner turns one off. */
+export const defaultOnModuleIds: readonly OptionalModuleId[] = ["browser"];
 
 // Modules beyond the coding workspace. Public installs start with none of them (review F14,
 // operator decision 2026-10-14); SPACE_OPTIONAL_MODULES=all, none or a comma list overrides.
 export function parseOptionalModules(raw: string | undefined, publicDistribution: boolean): ReadonlySet<OptionalModuleId> {
   const value = raw?.trim().toLowerCase() || (publicDistribution ? "none" : "all");
   if (value === "all") return new Set(optionalModuleIds);
-  if (value === "none") return new Set();
-  return new Set(optionalModuleIds.filter((id) => value.split(",").map((part) => part.trim()).includes(id)));
+  if (value === "none") return new Set(defaultOnModuleIds);
+  return new Set([...defaultOnModuleIds, ...optionalModuleIds.filter((id) => value.split(",").map((part) => part.trim()).includes(id))]);
 }
 
 // K2 design §2: SPACE_HEADLESS fixes its pairings at start; a contradicting setting refuses to start instead of being ignored.
@@ -423,7 +427,6 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     version: apiPackageVersion,
     runtimeStore,
     databaseUrl: valid.SPACE_DATABASE_URL ?? null,
-    databasePoolMax: Math.min(valid.SPACE_DATABASE_POOL_MAX ?? 10, 100),
     databasePoolIdleTimeoutMs: Math.min(valid.SPACE_DATABASE_POOL_IDLE_TIMEOUT_MS ?? 30000, 300000),
     databasePoolConnectionTimeoutMs: Math.min(valid.SPACE_DATABASE_POOL_CONNECTION_TIMEOUT_MS ?? 5000, 30000),
     enableDbSweep: valid.SPACE_ENABLE_DB_SWEEP !== "false" && valid.SPACE_ENABLE_DB_SWEEP !== "0",
@@ -468,10 +471,10 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     cliCommandPath: valid.SPACE_CLI_COMMAND_PATH ?? null,
     cliWorkspaceRoot: valid.SPACE_CLI_WORKSPACE_ROOT ?? join(artifactRoot, "cli-workspaces"),
     cliTokenTtlMs: Math.min(valid.SPACE_CLI_TOKEN_TTL_MS ?? 60000, 5 * 60 * 1000),
-    cliHostSocketPath: valid.SPACE_CLI_HOST_SOCKET ?? "/run/space-codex-pane-host/pane-host.sock",
+    cliHostSocketPath: valid.SPACE_CLI_HOST_SOCKET ?? defaultPaneHostSocket("codex"),
     cliMaxRunningSessions: valid.SPACE_CLI_MAX_RUNNING_SESSIONS ?? null,
     cliRootEnabled: valid.SPACE_CLI_ROOT_ENABLED === "true",
-    cliAdminHostSocketPath: valid.SPACE_CLI_ADMIN_HOST_SOCKET ?? "/run/space-admin-pane-host/pane-host.sock",
+    cliAdminHostSocketPath: valid.SPACE_CLI_ADMIN_HOST_SOCKET ?? defaultPaneHostSocket("admin"),
     cliHostSocketsFile: env.SPACE_CLI_HOST_SOCKETS_FILE || null,
     cliCodexDefaultModel: env.SPACE_CLI_CODEX_DEFAULT_MODEL || null,
     cliCodexDefaultReasoningEffort: env.SPACE_CLI_CODEX_DEFAULT_REASONING_EFFORT || null,
@@ -575,6 +578,7 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     browserSessionsChromePath: env.SPACE_BROWSER_SESSIONS_CHROME_PATH || env.SPACE_BROWSER_CHROME_PATH || "/usr/bin/google-chrome",
     browserSessionsXvfbPath: env.SPACE_BROWSER_SESSIONS_XVFB_PATH || "/usr/bin/Xvfb",
     browserSessionsXvfbEnabled: env.SPACE_BROWSER_SESSIONS_XVFB_ENABLED !== "false",
+    browserSessionsDesktopWindow: env.SPACE_BROWSER_SESSIONS_DESKTOP_WINDOW === "true",
     browserSessionsProfileRoot: env.SPACE_BROWSER_SESSIONS_PROFILE_ROOT || join(artifactRoot, "browser-profiles"),
     jobApplyRoot: env.SPACE_JOB_APPLY_ROOT || join(artifactRoot, "job-apply"),
     browserSessionsDefaultUrl: env.SPACE_BROWSER_SESSIONS_DEFAULT_URL || "https://www.google.com/",
@@ -586,7 +590,7 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     browserSessionsYouTubeAdBlockEnabled: env.SPACE_BROWSER_SESSIONS_YOUTUBE_AD_BLOCK_ENABLED !== "false",
     browserToolBridgeEnabled: env.SPACE_BROWSER_TOOL_BRIDGE_ENABLED === "true",
     dotToolGatewayEnabled: env.SPACE_DOT_TOOL_GATEWAY !== "disabled",
-    dotWorkspaceRoot: env.SPACE_DOT_WORKSPACE_ROOT?.startsWith("/") ? env.SPACE_DOT_WORKSPACE_ROOT : DOT_WORKSPACE_ROOT,
+    dotWorkspaceRoot: env.SPACE_DOT_WORKSPACE_ROOT && isAbsolute(env.SPACE_DOT_WORKSPACE_ROOT) ? env.SPACE_DOT_WORKSPACE_ROOT : DOT_WORKSPACE_ROOT,
     browserHostTransport: env.SPACE_BROWSER_HOST_TRANSPORT === "unix" ? "unix" : "in-process",
     browserHostSocketPath: env.SPACE_BROWSER_HOST_SOCKET || "/run/space-browser-host/browser-host.sock",
     swarmExecutionEnabled: env.SPACE_SWARM_EXECUTION_ENABLED === "true",
@@ -623,7 +627,7 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     vpnSocksProxies: parseVpnSocksProxies(env.SPACE_VPN_SOCKS_PROXIES),
     vncPresets: env.SPACE_VNC_PRESETS?.trim() ? vncPresetSchema.array().max(32).parse(JSON.parse(env.SPACE_VNC_PRESETS)) : [],
     trustedProxies: (env.SPACE_TRUSTED_PROXIES ?? "").split(",").map((address) => address.trim()).filter(Boolean),
-    optionalModules: headless ? new Set() : parseOptionalModules(env.SPACE_OPTIONAL_MODULES, env.SPACE_PUBLIC_DISTRIBUTION === "true"),
+    optionalModules: headless ? new Set(defaultOnModuleIds) : parseOptionalModules(env.SPACE_OPTIONAL_MODULES, env.SPACE_PUBLIC_DISTRIBUTION === "true"),
     harnessHealthTimeoutMs: Math.min(parsePositiveInt(env.SPACE_HARNESS_HEALTH_TIMEOUT_MS, 3000), 15000),
     harnessProxyTimeoutMs: Math.min(parsePositiveInt(env.SPACE_HARNESS_PROXY_TIMEOUT_MS, 30000), 120000),
     planStageMaxAttempts: valid.SPACE_PLAN_STAGE_MAX_ATTEMPTS ?? 20

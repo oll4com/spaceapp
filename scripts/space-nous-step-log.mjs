@@ -2,15 +2,16 @@
 // space-nous-step-log: Nous's step log (apps/api/src/nous/step-log.ts; operator 30/11) as a timeline: what came in, why Nous
 // waited, and for each turn what it had to move, every call it made and what it left.
 //
-//   node scripts/space-nous-step-log.mjs [--day YYYY-MM-DD] [--problems | --cost | --coverage] [--turn <id>] [--owner user:operator] [--root <folder>]
+//   node scripts/space-nous-step-log.mjs [--day YYYY-MM-DD] [--problems | --cost | --coverage | --metrics [--days N]] [--turn <id>] [--owner user:operator] [--root <folder>]
 //
 // --problems shows only what went wrong: turns that did not end DONE, left an item, or had a failed, held or unfinished call,
 // and the waits, pauses, holds and dropped lines between them. --cost shows $ by hour, reason and model, the turns that only read,
-// and the calls repeated within 10 minutes; --coverage says per duty (goals, panes, requests, copilots…) whether Nous acted on it. The day is UTC, like the file names.
+// and the calls repeated within 10 minutes; --coverage says per duty (goals, panes, requests, copilots…) whether Nous acted on it; --metrics the day's load numbers (space-nous-step-log-metrics.mjs), for N days ending at --day. The day is UTC, like the file names.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { metricsReport } from "./space-nous-step-log-metrics.mjs";
 import { roundChecks } from "./space-nous-step-log-rounds.mjs";
 
 export const DEFAULT_ROOT = "/opt/spaceapp/var/nous-step-log";
@@ -290,8 +291,18 @@ export function dutyChecks(events) {
 
 async function main() {
   const { values } = parseArgs({ options: { day: { type: "string" }, owner: { type: "string", default: "user:operator" }, root: { type: "string", default: DEFAULT_ROOT },
-    turn: { type: "string" }, problems: { type: "boolean", default: false }, cost: { type: "boolean", default: false }, coverage: { type: "boolean", default: false } } });
-  const file = join(values.root, encodeURIComponent(values.owner), `${values.day ?? new Date().toISOString().slice(0, 10)}.jsonl`);
+    turn: { type: "string" }, problems: { type: "boolean", default: false }, cost: { type: "boolean", default: false }, coverage: { type: "boolean", default: false },
+    metrics: { type: "boolean", default: false }, days: { type: "string", default: "1" } } });
+  const last = values.day ?? new Date().toISOString().slice(0, 10);
+  if (values.metrics) {
+    const days = Array.from({ length: Math.max(1, Number(values.days) || 1) }, (_, n) => new Date(Date.parse(last) - n * 86_400_000).toISOString().slice(0, 10)).reverse();
+    for (const day of days) {
+      const text = await readFile(join(values.root, encodeURIComponent(values.owner), `${day}.jsonl`), "utf8").catch(() => null);
+      console.log(text === null ? `${day}: no step log` : metricsReport(day, parse(text)));
+    }
+    return;
+  }
+  const file = join(values.root, encodeURIComponent(values.owner), `${last}.jsonl`);
   const text = await readFile(file, "utf8").catch(() => null);
   if (text === null) { console.error(`No step log at ${file}: Nous wrote no step that UTC day, or this instance does not run Nous.`); process.exit(1); }
   const events = parse(text);

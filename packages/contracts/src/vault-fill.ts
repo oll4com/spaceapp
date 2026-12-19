@@ -60,6 +60,16 @@ export const vaultHostOtpQrRequestSchema = z.object({
   targetId: z.string().min(1).max(128), frameId: z.string().min(1).max(128), origin: z.string().max(300), inboxPublicKey: z.string().regex(/^[A-Za-z0-9_-]{40,80}$/)
 }).strict();
 
+/**
+ * KEY_CAPTURE: the host reads one key shown as text on this pane's live page (bound like OTP_QR) by `selector`, or next to the
+ * text `near`, and answers it only sealed to the API's one-time `replyPublicKey`, in `sealedGenerated`.
+ */
+export const vaultHostKeyCaptureRequestSchema = z.object({
+  mode: z.literal("KEY_CAPTURE"), ownerUserId: z.string().min(1).max(200), vaultId: z.string().regex(/^vault:[A-Za-z0-9_-]{16,64}$/), paneId: z.string().min(1).max(200),
+  targetId: z.string().min(1).max(128), frameId: z.string().min(1).max(128), origin: z.string().max(300), replyPublicKey: z.string().regex(/^[A-Za-z0-9_-]{40,80}$/),
+  selector: z.string().min(1).max(500).optional(), near: z.string().min(1).max(200).optional()
+}).strict();
+
 export const vaultHostFillResultSchema = z.object({
   status: z.enum(VAULT_AGENT_STATUSES), reason: code.nullable(), sealedGenerated: vaultTransportEnvelopeSchema.nullable(),
   /** True once a value entered the page, whatever happened after: the API then keeps the fence (absent from hosts before 2026-10-22). */
@@ -83,7 +93,9 @@ export const vaultHostTargetSchema = z.object({
   /** True from a host that fills cards (mode CARD, payment frames included); the API sends a card fill only then. */
   cards: z.boolean().optional(),
   /** True from a host that reads a setup QR (mode OTP_QR); the API asks only then. */
-  otpQr: z.boolean().optional()
+  otpQr: z.boolean().optional(),
+  /** True from a host that reads a key off the page (mode KEY_CAPTURE); the API asks only then. */
+  keyCapture: z.boolean().optional()
 }).strict();
 export type VaultHostTarget = z.infer<typeof vaultHostTargetSchema>;
 

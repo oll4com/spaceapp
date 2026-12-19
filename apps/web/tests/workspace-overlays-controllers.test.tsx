@@ -62,13 +62,19 @@ describe("useToolbarVpn", () => {
     expect(result.current.toolbarVpnRoute).toBeNull();
   });
 
-  it("polls the routing status every 20 seconds while signed in", () => {
+  it("polls the routing status every minute while signed in, not while the tab is hidden, and at once when it shows again", () => {
     vi.useFakeTimers();
     api.cliVpnRoutingStatus.mockResolvedValue({ selectedRoute: null });
     api.cliRuntimeSettings.mockResolvedValue({ settings: [] });
     renderHook(() => useToolbarVpn({ isAuthenticated: true, onRuntimeSettings: vi.fn() }));
-    act(() => { vi.advanceTimersByTime(40_000); });
+    act(() => { vi.advanceTimersByTime(120_000); });
     expect(refreshCliVpnRoutingStatus).toHaveBeenCalledTimes(2);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); vi.advanceTimersByTime(120_000); });
+    expect(refreshCliVpnRoutingStatus).toHaveBeenCalledTimes(2);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(refreshCliVpnRoutingStatus).toHaveBeenCalledTimes(3);
   });
 
   it("rotates the city of the selected provider and reports the result", async () => {

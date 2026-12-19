@@ -98,13 +98,22 @@ async function assertSocketIsStale(socketPath: string): Promise<void> {
   });
 }
 
+/** Where a pane host listens without SPACE_CLI_HOST_SOCKET / SPACE_CLI_ADMIN_HOST_SOCKET: Windows has named pipes, not Unix sockets. */
+export function defaultPaneHostSocket(host: "codex" | "admin", platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? `\\\\.\\pipe\\space-${host}-pane-host` : `/run/space-${host}-pane-host/pane-host.sock`;
+}
+
 export async function createCliHostServer(options: {
   socketPath: string;
   socketMode?: number;
   registry: CliHostSessionRegistry;
 }): Promise<CliHostServer> {
-  await mkdir(dirname(options.socketPath), { recursive: true, mode: 0o700 });
-  await removeStaleSocket(options.socketPath);
+  // A named pipe has no file to prepare, chmod or unlink; a second host on it fails listen with EADDRINUSE.
+  const pipe = process.platform === "win32";
+  if (!pipe) {
+    await mkdir(dirname(options.socketPath), { recursive: true, mode: 0o700 });
+    await removeStaleSocket(options.socketPath);
+  }
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -124,13 +133,13 @@ export async function createCliHostServer(options: {
     server.once("listening", onListening);
     server.listen(options.socketPath);
   });
-  await chmod(options.socketPath, options.socketMode ?? 0o600);
+  if (!pipe) await chmod(options.socketPath, options.socketMode ?? 0o600);
   return {
     socketPath: options.socketPath,
     async close() {
       for (const socket of sockets) socket.destroy();
       await closeServer(server);
-      await unlink(options.socketPath).catch((error: NodeJS.ErrnoException) => {
+      if (!pipe) await unlink(options.socketPath).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
       });
     }

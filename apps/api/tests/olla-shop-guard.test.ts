@@ -53,6 +53,12 @@ describe("example.invalid shop words", () => {
     // 4/12: every reply about an order is checked against the bank, not only one naming the payment.
     expect(needsPaymentCheck(mail("info@example.invalid", "client@example.gr", "Re: Ερώτηση", "Η παραγγελία σας #160003 είναι έτοιμη."))).toBe(true);
     expect(needsPaymentCheck(mail("info@example.invalid", "client@example.gr", "Re: Ερώτηση", "Ευχαριστούμε!"))).toBe(false);
+    // engproj:7CWIHnBqBgN_: a stock offer to a wholesale buyer quoting shipping and payment terms is no customer reply.
+    const offer = "Σας προσφέρουμε 3.709 θήκες κινητών σε τιμή χονδρικής 0,05–0,10 €/τεμ. Ελάχιστη παραγγελία 500 τεμ., πληρωμή με κατάθεση πριν την αποστολή, παράδοση σε 2 ημέρες.";
+    expect(needsPaymentCheck(mail("info@example.invalid", "buyer@example.test", "Προσφορά στοκ example.invalid", offer))).toBe(false);
+    expect(needsPaymentCheck(mail("info@example.invalid", "buyer@example.test", "Re: Προσφορά", "Η παραγγελία σας #160003 από την προσφορά παραδίδεται αύριο."))).toBe(true);
+    expect(needsPaymentCheck(mail("info@example.invalid", "client@example.test", "Re: Προσφορά", "Λάβαμε την κατάθεσή σας για την προσφορά."))).toBe(true);
+    expect(needsPaymentCheck(mail("info@example.invalid", "client@example.test", "Re: Ερώτηση", "Η πληρωμή με αντικαταβολή γίνεται στην παράδοση."))).toBe(true);
     const notFound = { status: "NOT_FOUND" as const, source: "Eurobank 4/12" };
     expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160003", "Λάβαμε την κατάθεσή σας."), notFound)).toBe(true);
     expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160003", "Your payment has been received."), notFound)).toBe(true);

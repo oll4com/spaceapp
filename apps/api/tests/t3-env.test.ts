@@ -18,15 +18,19 @@ describe("T3 Env validation", () => {
   });
 
   it("feeds getApiConfig from the normalized result", () => {
-    const config = getApiConfig({ SPACE_API_PORT: " 4999 ", SPACE_DATABASE_POOL_MAX: "500", SPACE_ENABLE_DB_SWEEP: "0",
+    const config = getApiConfig({ SPACE_API_PORT: " 4999 ", SPACE_ENABLE_DB_SWEEP: "0",
       SPACE_T3CODE_ENABLED: "false", SPACE_T3CODE_PROXY_TIMEOUT_MS: "45000", SPACE_DEMO_PROJECTS_PUBLIC_ORIGIN: "https://space.test:4911" });
     expect(config.port).toBe(4999);
-    expect(config.databasePoolMax).toBe(100);
     expect(config.enableDbSweep).toBe(false);
     expect(config.t3CodeEnabled).toBe(false);
     expect(config.t3CodeProxyTimeoutMs).toBe(45_000);
     expect(config.demoProjectsPublicOrigin).toBe("https://space.test:4911");
     expect(getApiConfig({}).t3CodeEnabled).toBe(true);
+  });
+
+  it("ignores the retired SPACE_DATABASE_POOL_MAX still present in older .env files", () => {
+    expect(() => getApiConfig({ SPACE_DATABASE_POOL_MAX: "ten" })).not.toThrow();
+    expect(getApiConfig({ SPACE_DATABASE_POOL_MAX: "24" })).not.toHaveProperty("databasePoolMax");
   });
 
   it("accepts the historical flag spellings of each variable", () => {
@@ -37,7 +41,7 @@ describe("T3 Env validation", () => {
 
   it.each([
     ["SPACE_API_PORT", "0"], ["SPACE_API_PORT", "65536"], ["SPACE_API_PORT", "49.10"], ["SPACE_API_PORT", "port"],
-    ["SPACE_DATABASE_POOL_MAX", "ten"], ["SPACE_CLI_TOKEN_TTL_MS", "-5"], ["SPACE_CLI_ENABLED", "yes"],
+    ["SPACE_DATABASE_POOL_IDLE_TIMEOUT_MS", "ten"], ["SPACE_CLI_TOKEN_TTL_MS", "-5"], ["SPACE_CLI_ENABLED", "yes"],
     ["SPACE_T3CODE_ENABLED", "TRUE"], ["SPACE_ENABLE_DB_SWEEP", "off"], ["SPACE_API_HOST", "   "],
     ["SPACE_DEMO_PROJECTS_PUBLIC_ORIGIN", "not a url"], ["SPACE_DEMO_PROJECTS_PUBLIC_ORIGIN", "ftp://space.test"],
     ["SPACE_T3CODE_SOCKET", "relative.sock"], ["SPACE_RUNTIME_STORE", "invalid_store"]

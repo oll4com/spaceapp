@@ -4,6 +4,7 @@ import { nousCardSchema, nousCapabilitiesResponseSchema } from "@space/contracts
 import { NOUS_CAPABILITY_APPROVALS, NOUS_CAPABILITY_CARDS, nousCapabilities, nousTurnCard, registerNousCapabilitiesRoute } from "../src/nous/capabilities.js";
 import { NOUS_CLOUD_BROWSER_TOOLS, NOUS_CLOUD_OPERATOR_TOOLS } from "../src/nous/nous-cloud-operator.js";
 import { nousToolDefinitions } from "../src/nous/tool-definitions.js";
+import { bindPreviewCards } from "../src/nous/preview-binding.js";
 
 // Plan clipboard:lIJvTm_bz0ck step Β1: the Nous app's capability list.
 const tools = nousToolDefinitions({ copilots: true });
@@ -50,5 +51,24 @@ describe("Nous capabilities", () => {
     // An image artifact, a public URL or a pane's last stored image carries no live pane: no preview ask.
     expect(nousTurnCard("space_look", { artifactId: "artifact:x" }, { ...look, meta: undefined })).toBeNull();
     expect(nousTurnCard("space_look", {}, { ...look, ok: false })).toBeNull();
+  });
+
+  it("rebinds a preview card whose browser closed since (nous_msg:eee1d730)", async () => {
+    const pane = (id: string, isClosed: boolean, createdAt: string, roomId = "room:a", mode = "BROWSER") => ({ id, roomId, mode, isClosed, createdAt, updatedAt: "2026-12-18T04:23:25.676Z" }) as never;
+    const card = { kind: "live", tool: "space_look", title: "Looked at Cody", paneId: "pane:old", preview: true };
+    const message = (id: string, cards: unknown[]) => ({ id, meta: { cards } }) as never;
+    const panes = (live: unknown[]) => ({ pane: async (id: string) => id === "pane:old" ? pane("pane:old", true, "2026-12-18T04:02:55Z") : id === "pane:open" ? pane("pane:open", false, "2026-12-18T04:00:00Z") : null,
+      roomPanes: async () => live as never[], report: async () => "Opened the networks page" });
+    const sent = { kind: "result", tool: "space_send_to_pane", title: "Sent to Nik" };
+    // A live browser of the same room (the newest) takes its place; a CLI pane does not.
+    const [moved] = await bindPreviewCards([message("m1", [card, sent])], panes([pane("pane:cli", false, "2026-12-18T05:00:00Z", "room:a", "CLI"), pane("pane:b1", false, "2026-12-18T04:10:00Z"), pane("pane:b2", false, "2026-12-18T04:30:00Z")]));
+    expect(moved!.meta.cards).toEqual([{ ...card, paneId: "pane:b2" }, sent]);
+    expect(moved!.meta.previewBound).toEqual({ at: "2026-12-18T04:23:25.676Z" });
+    // None: the card says the pane closed, with its last report, and carries no pane to preview or take control of.
+    const [closed] = await bindPreviewCards([message("m2", [card])], panes([pane("pane:cli", false, "2026-12-18T05:00:00Z", "room:a", "CLI")]));
+    expect(closed!.meta.cards).toEqual([{ kind: "live", tool: "space_look", title: "Looked at Cody", closed: true, report: "Opened the networks page" }]);
+    // A live pane's card and a message without preview cards stay as they were.
+    const untouched = [message("m3", [{ ...card, paneId: "pane:open" }]), message("m4", [sent])];
+    expect(await bindPreviewCards(untouched, panes([]))).toEqual(untouched);
   });
 });

@@ -37,6 +37,11 @@ describe("decision ledger: option predictions and the copilot rails (R11-3)", ()
     expect(optionPredictionMatched(moonstone.options[0]!, moonstone, "ANSWERED", "στείλε μου πρώτα το κείμενο")).toBe(false);
     expect(optionPredictionMatched(moonstone.options[0]!, moonstone, "ANSWERED", "Οχι σου ζήτησα μια επιπλέον προσθήκη κανε και αυτήν")).toBe(false);
     expect(yesNoPredictionMatched("APPROVE", "ANSWERED", "send it with tracking on")).toBe(true);
+    // b736a99b (18/12): a yes on an ask with options is its recommended option; answering that option matches, another one does not.
+    const offload = { recommendation: "Α: ελέγχει και αρχειοθετεί με backup, αναστρέψιμο.\nΠρόβλεψη: ναι (70 %)", options: ["Α: αρχειοθέτηση offload με backup", "Β: επέκταση pool/νέος δίσκος", "Γ: να μείνει όπως είναι"] };
+    expect(yesNoPredictionMatched("APPROVE", "ANSWERED", "Α: αρχειοθέτηση offload με backup", offload)).toBe(true);
+    expect(yesNoPredictionMatched("APPROVE", "ANSWERED", "Β: επέκταση pool/νέος δίσκος", offload)).toBe(false);
+    expect(yesNoPredictionMatched("APPROVE", "ANSWERED", "Α: αρχειοθέτηση offload με backup")).toBe(false);
     // Daily Nous errors 26/11 (61db5eaf): rules for what the send says, in later clauses, are no hold; a "not yet" or a "not" in the sending clause still is.
     const Exampleco = "προχωρησε το αλλ με μεγαλη προσοχη ν αμην φανει πουθενα οτι υπαρχει και αλλη δικη μας εταρεια η intratrade !!! προσοχη δεν την αναφέρεις πουθενα !!! τα παντα αφορουν μονο την Exampleco!!! και μονο το nousapp";
     expect(yesNoPredictionMatched("APPROVE", "ANSWERED", Exampleco)).toBe(true);
@@ -112,6 +117,11 @@ describe("decision ledger: option predictions and the copilot rails (R11-3)", ()
     ];
     for (const [options, recommended, text] of hit) expect(cardTextMatched({ options, recommended }, text), text).toBe(true);
     for (const [options, recommended, text] of miss) expect(cardTextMatched({ options, recommended }, text), text).toBe(false);
+    // Daily Nous errors 18/12 (af7ea56c): a negative recommended option said back in the operator's words is that option; the other one is not.
+    const sms = ["Έχω τον κωδικό", "Δεν μπορώ να πάρω SMS"];
+    expect(cardTextMatched({ options: sms, recommended: sms[1] }, "λογω διακοπως και των 2 αριθμων δεν μπορώ να λαβω κανενα sms")).toBe(true);
+    expect(cardTextMatched({ options: sms, recommended: sms[1] }, "δεν μπορώ να πάρω sms;")).toBe(false);
+    expect(cardTextMatched({ options: sms, recommended: sms[0] }, "δεν έχω τον κωδικό")).toBe(false);
     // An "I'll type it" card answered with another option, a refusal or a question is no typed value.
     expect(cardTextMatched({ options: ["I'll type it", "Skip"], recommended: "I'll type it" }, "Skip")).toBe(false);
     expect(cardTextMatched({ options: ["I'll type it", "Skip"], recommended: "I'll type it" }, "όχι")).toBe(false);

@@ -227,6 +227,27 @@ describe("toolbar system action API", () => {
     await app.close();
   });
 
+  // PROBLEMS Π3 18/12: one read for the toolbar's polls; each part keeps its own route's ADMIN check and schema.
+  it("serves the toolbar's reads in one ADMIN call, a failed part as null", async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: "GET", url: "/api/toolbar/status", headers: { cookie: authHeaders("OPERATOR").cookie } })).statusCode).toBe(403);
+    const response = await app.inject({ method: "GET", url: "/api/toolbar/status", headers: { cookie: authHeaders("ADMIN").cookie } });
+    expect(response.statusCode).toBe(200);
+    const status = response.json();
+    expect(Object.keys(status).sort()).toEqual(["accounts", "antigravityAccounts", "apiProviderAccounts", "claudeAccounts", "environment",
+      "health", "models", "runtimeSettings", "sessions", "tags"]);
+    expect(status.accounts.data[0]).toMatchObject({ label: "one@example.test", weeklyRemainingPercent: 60 });
+    expect(status.sessions.summary).toEqual(cliStats.summary);
+    // A part whose tag the query names comes back left out when unchanged; a wrong tag gets the part.
+    const tagged = await app.inject({ method: "GET", url: `/api/toolbar/status?${new URLSearchParams({ ...status.tags, models: "W/\"stale\"" })}`,
+      headers: { cookie: authHeaders("ADMIN").cookie } });
+    const sent = tagged.json();
+    // health, environment and runtime settings read the live host here, so only parts the test fixes are compared.
+    expect([sent.sessions, sent.accounts, sent.claudeAccounts, typeof sent.models]).toEqual([undefined, undefined, undefined, "object"]);
+    expect(Object.keys(sent.tags).sort()).toEqual(Object.keys(status.tags).sort());
+    await app.close();
+  });
+
   it("lists Claude plan usage for every configured profile through the wrapper reader", async () => {
     const store = new InMemorySpaceStore();
     await store.createCliAccountProfile("cli:claude", { runtimeId: "cli:claude", profileId: "main", displayName: "space_owner" }, "operator:test");

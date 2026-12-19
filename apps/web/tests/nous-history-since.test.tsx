@@ -34,4 +34,15 @@ describe("Nous dock history since cursor", () => {
     await act(async () => { await result.current.latest(); });
     expect(api.nousMessages.mock.calls).toEqual([[{}], [{ since: "2026-11-10T10:00:05.000Z" }], [{}]]);
   });
+
+  it("keeps the cursor after an empty since read, so the same URL revalidates to a 304 (PROBLEMS Π4)", async () => {
+    api.nousMessages.mockReset();
+    api.nousMessages.mockResolvedValueOnce({ messages: [row("m1", "2026-11-10T10:00:00.000Z")], cursor: "2026-11-10T10:00:05.000Z", attachments: {} })
+      .mockResolvedValueOnce({ messages: [], cursor: "2026-11-10T10:00:08.000Z", attachments: {} })
+      .mockResolvedValueOnce({ messages: [row("m2", "2026-11-10T10:00:09.000Z")], cursor: "2026-11-10T10:00:11.000Z", attachments: {} })
+      .mockResolvedValueOnce({ messages: [], cursor: "2026-11-10T10:00:14.000Z", attachments: {} });
+    const { result } = renderHook(() => useNousHistory());
+    for (let read = 0; read < 4; read += 1) await act(async () => { await result.current.latest(); });
+    expect(api.nousMessages.mock.calls).toEqual([[{}], [{ since: "2026-11-10T10:00:05.000Z" }], [{ since: "2026-11-10T10:00:05.000Z" }], [{ since: "2026-11-10T10:00:11.000Z" }]]);
+  });
 });

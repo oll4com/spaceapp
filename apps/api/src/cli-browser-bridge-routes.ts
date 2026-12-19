@@ -414,6 +414,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     mailReadToken: (taskId, webhookTokenHash) => { const secret = agentTokenSecret(config); return secret ? issueTaskMailReadToken(secret, taskId, webhookTokenHash) : null; },
     routeOptions: defaultRouteRateLimitOptions,
     requireBridge: requireCliBrowserBridgeContext,
+    bridgePaneId: (request) => verifyCliBrowserBridgeToken(config, headerString(request.headers[cliBrowserBridgeTokenHeader]))?.paneId ?? null,
     parseBody,
     parseQuery,
     audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "task_item", targetId, metadata })

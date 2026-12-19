@@ -115,6 +115,7 @@ describe("Space agent bootstrap", () => {
     expect(operatorLanguageRule("en")).toMatch(/^The operator's language is English.*Write everything in English, even when a message to you is in another language/);
     expect(operatorLanguageRule("el")).toMatch(/^The operator's language is Greek.*needs-you summaries, questions, options.*wins over any tool description or earlier line that names another language/);
     expect(operatorLanguageRule("el")).toMatch(/prompts and messages you send to panes and agents/);
+    expect(operatorLanguageRule("el")).toMatch(/meant for someone other than the operator .* recipients' language/);
     expect(operatorLanguageRule("th")).toMatch(/^The operator's language is Thai.*Write everything in Thai/);
   });
 

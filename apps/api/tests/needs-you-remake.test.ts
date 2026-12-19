@@ -148,6 +148,30 @@ describe("needs-you rebuild (plan step 11)", () => {
     expect((await f.service.get(OWNER, ids.startNow!))!.payload.remade).toEqual(first);
   });
 
+  it("operator 19/12: a mail review asks what Approve does and drops the review id; a handoff code leaves a Nous title; once, then nothing", async () => {
+    const f = setup();
+    const note = "Review: Replaces mailrev:XphNFIKpHrue. The shop only asks for the next step.";
+    const review = (await f.service.raise(card("MAIL_COPILOT", "REVIEW_REQUESTED", "pane:mail", "Mail Copilot needs you (Mail 1)", note,
+      { dedupeKey: "mail-copilot:mailrev:1", link: { roomId: "room:1", paneId: "pane:mail", target: `thread:${ACCOUNT}:thread-3` },
+        payload: { ask: makeNeedsYouAsk(note, { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:1" }, ["Approve", "Decline"]),
+          review: { text: "Hello", from: ACCOUNT, to: ["shop@example.test"], cc: [], subject: "Re: Your request", attachments: [], inReplyTo: "m1" } } })))!;
+    const nous = (await f.service.raise(card("NOUS", "NEEDS_HANDS", "pane:other", "OTHER: Rotate the shop key on shop.example.test", "Rotate the shop key.",
+      { dedupeKey: "nous:pane:other", payload: { ask: makeNeedsYouAsk("Rotate the shop key on shop.example.test", { kind: "NOUS" }, ["Done", "There is a problem"]) } })))!;
+    const before = (await all(f)).length;
+    await f.inbox.rebuild(OWNER);
+    const made = (await f.service.get(OWNER, review.id))!;
+    expect(needsYouAsk(made).question).toBe("Send this reply to shop@example.test from someone@example.invalid?");
+    expect(made.body).toBe("Review: a corrected draft of an earlier one. The shop only asks for the next step.");
+    expect(made.status).toBe(review.status);
+    const titled = (await f.service.get(OWNER, nous.id))!;
+    expect(titled.title).toBe("Rotate the shop key on shop.example.test");
+    expect((titled.payload.brief as { subject: string }).subject).not.toMatch(/^OTHER:/);
+    expect((await all(f)).length).toBe(before);
+    const rewrite = vi.spyOn(f.repository, "rewrite");
+    await f.inbox.rebuild(OWNER);
+    expect(rewrite).not.toHaveBeenCalled();
+  });
+
   it("a card of today's shape or one it does not know stays as it is", async () => {
     const f = setup();
     const known = (await f.service.raise(card("AGENT", "NEEDS_YOU", "pane:other", "Cy needs you", "Pick the theme for the test shop.",

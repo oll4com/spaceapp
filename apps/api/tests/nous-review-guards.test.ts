@@ -156,7 +156,7 @@ describe("4 December review: a sourced note keeps its factual text", () => {
     const result = await f.tools.execute("space_note", { ...sourced.args }, ctx);
     expect(result).toMatchObject({ ok: true });
     expect(f.setNote).toHaveBeenCalledWith(ctx.owner, operatorMemoryNoteKey(sourced.args.operatorMessageId!), expect.stringContaining("Never archive a mail you did not read."));
-    expect(f.setNote).toHaveBeenCalledWith(ctx.owner, sourced.args.key, nousObservation(sourced.args.text));
+    expect(f.setNote).toHaveBeenCalledWith(ctx.owner, sourced.args.key, nousObservation(`${sourced.args.text} (from ${sourced.args.operatorMessageId})`));
     expect(result.result).toContain(sourced.args.key);
   });
 

@@ -619,6 +619,14 @@ describe("pane reports", () => {
       .toEqual([{ at: "2026-11-23T10:15:30.000Z", summary: "Daily Nous errors lessons ×7: no code cause", next: null }]);
   });
 
+  it("operator 18/12: operatorAsksSince counts each needs-you, not a clear (\"none\")", async () => {
+    const needsYouSince = vi.fn(async () => [{ at: "2026-12-18T10:00:00.000Z", summary: "Paste the key", needs: "the Stripe key" },
+      { at: "2026-12-18T10:05:00.000Z", summary: "cleared", needs: "none" }]);
+    const reports = createPaneReports({ repository: { needsYouSince } as never, now: () => Date.now(), lastAnswer: async () => null, screen: async () => null, store: {} as never });
+    expect(await reports.operatorAsksSince(owner, "2026-12-10T00:00:00.000Z")).toEqual([{ at: "2026-12-18T10:00:00.000Z", text: "Paste the key" }]);
+    expect(needsYouSince).toHaveBeenCalledWith(owner, "2026-12-10T00:00:00.000Z");
+  });
+
   it("2026-11-25 REVIEW: refuses Start now? / needs-you on completed plans or gone tabs, and offers Check again but predicts Go now on unverified Start now? cards", async () => {
     const raise = vi.fn(async (input: unknown) => input as never);
     let live = false;

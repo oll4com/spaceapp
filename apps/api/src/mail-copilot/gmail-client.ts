@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { GmailMailboxError, retryAfterMs } from "../job-apply/gmail-mailbox.js";
 import { gmailCallKind as callKind, gmailErrorMessage, gmailRefusal, logGmailRateLimit, noteGmailCall } from "../job-apply/gmail-organize.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
+import { cachedGmailLabels } from "./gmail-labels-cache.js";
 export { mapLimited } from "../map-limited.js";
 
 // The Gmail REST calls the mailbox needs, one client per (owner, account) access token. Every call is one
@@ -53,8 +54,8 @@ export interface GmailMetadataReader {
 
 /** The request a Gmail call serves (route, accounts it touched so far), for the slow-call log; set per Mail Copilot request in agent-routes.ts. */
 export const gmailCallScope = new AsyncLocalStorage<{ route: string; accounts: Set<string> }>();
-/** A Gmail call slower than this is logged (5/12: Mail Copilot routes took ~3.7 s while Gmail answers in ~0.2 s). */
-export const GMAIL_SLOW_CALL_MS = 1_000;
+/** A Gmail call slower than this is logged (5/12: Mail Copilot routes took ~3.7 s; 2.5 s since PROBLEMS Π10 18/12: 78 a day at 1 s, p50 1.08 s, Gmail's normal pace). */
+export const GMAIL_SLOW_CALL_MS = 2_500;
 /** A background call (no Mail Copilot route) is logged only past this: at 1 s it was 2,490 of ~3,600 stable warnings a day (6/12, median 1.04 s). */
 export const GMAIL_SLOW_BACKGROUND_CALL_MS = 5_000;
 
@@ -165,8 +166,9 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       return { emailAddress: String(body.emailAddress ?? ""), historyId: String(body.historyId ?? "") };
     },
     async labels() {
-      return ((await call("/labels")).labels as Array<{ id?: string; name?: string; type?: string }> | undefined ?? [])
+      const read = async () => ((await call("/labels")).labels as Array<{ id?: string; name?: string; type?: string }> | undefined ?? [])
         .filter((label) => label.id && label.name).map((label) => ({ id: label.id!, name: label.name!, type: label.type ?? "user" }));
+      return key ? cachedGmailLabels(key, read) : read();
     },
     async labelUnread(id) {
       // An unread badge never waits out a rate limit: the 0.4 + 0.8 + 1.6 s ladder rarely clears Gmail's per-minute quota and held /state ~3.7 s (5/12).

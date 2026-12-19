@@ -415,22 +415,32 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
    * Nous 15/11 (decision 38331): the rooms deleted on 14/11 took the last Monitoring Copilot pane, and hz's pool alerts reached no
    * one for a day. A configured collector that no pane watches is an error in the log and one card for each ADMIN (Nous's inbox),
    * closed once a pane exists again. Said on each change (and once after a restart); a failed ADMIN read tries again next pass.
+   * 18/12: the card is the fallback for the alerts themselves: it lists what fires on the collector, refreshed in place when that changes;
+   * the error is logged once per spell, not again after a restart while its card is still open.
    */
-  let unwatched: boolean | null = null;
+  let unwatched: string | null = null; // what the card last said: null unknown (after a restart), "" a pane watches
   async function sayUnwatched(none: boolean) {
     const defaults = collectorConfig.defaults;
-    if (!defaults || !options.admins || none === unwatched) return;
+    if (!defaults || !options.admins) return;
+    const firing = !none ? "" : await collector.alerts(defaults.alertmanagerUrl).then((alerts) => alerts.map((raw) => alertRecord("", raw))
+      .sort((left, right) => Number(right.severity === "CRITICAL") - Number(left.severity === "CRITICAL"))
+      .map((alert) => `- ${alert.severity} ${alertTitle(alert)}${alert.summary ? `: ${alert.summary}` : ""}`).join("\n") || "Nothing fires on it now.")
+      .catch((error: unknown) => `The collector did not answer (${clean(error instanceof Error ? error.message : String(error), 300)}).`);
+    const said = none ? `Firing on the collector:\n${firing}` : "";
+    if (said === unwatched) return;
     const admins = await options.admins().catch(() => null);
     if (!admins) return;
-    if (none) options.log?.error({ alertmanagerUrl: defaults.alertmanagerUrl, lokiUrl: defaults.lokiUrl }, "Monitoring Copilot: no pane watches the collector, its alerts reach no one");
+    const open = unwatched === null && none && (await options.notifications?.unresolvedBySource?.("MONITORING_COPILOT").catch(() => []) ?? [])
+      .some((card) => card.dedupeKey === MONITORING_UNWATCHED_KEY);
+    if (none && !unwatched && !open) options.log?.error({ alertmanagerUrl: defaults.alertmanagerUrl, lokiUrl: defaults.lokiUrl }, "Monitoring Copilot: no pane watches the collector, its alerts reach no one");
     for (const admin of admins) {
       if (!none) await resolveNotice(admin, MONITORING_UNWATCHED_KEY);
       else await options.notifications?.raise({ ownerUserId: admin, roomId: null, paneId: null, source: "MONITORING_COPILOT", kind: "MONITORING_UNWATCHED", severity: "ATTENTION",
         title: "No Monitoring Copilot pane: collector alerts reach no one",
-        body: `No Monitoring Copilot pane exists (open or closed), so Space reads no alert from ${defaults.alertmanagerUrl} or the guardian log in ${defaults.lokiUrl}. Open a Monitoring Copilot pane; a closed one is enough.`,
+        body: trimmed(`No Monitoring Copilot pane exists (open or closed), so no agent works the alerts from ${defaults.alertmanagerUrl} and Space reads no guardian log from ${defaults.lokiUrl}. Open a Monitoring Copilot pane; a closed one is enough.\n\n${said}`),
         link: {}, dedupeKey: MONITORING_UNWATCHED_KEY, payload: {}, telegram: null }).catch(() => undefined);
     }
-    unwatched = none;
+    unwatched = said;
   }
   async function watchOwner(owner: string, panes: Pane[]) {
     const pane = panes[0]!;
@@ -723,10 +733,12 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
         // R12-4: a change for the Nous brief the agent works on, or for a playbook brief of one of its alerts, recommends Approve on the card.
         const vouched = (await repository.listEvents(owner, pane.id, { types: ["BRIEF"], status: ["TAKEN"] })).some((brief) =>
           brief.payload.requester === "NOUS" || (brief.payload.requester === "WATCH" && input.alertIds.includes(String(brief.payload.alertId))));
+        // Daily Nous errors 18/12 (notification:9d81b463 «Approve other on civo-host2?» answered «I need more information»): OTHER names nothing, so the card asks the summary.
+        const asked = input.kind === "OTHER" ? `Approve on ${input.target}: ${input.summary.trim().replace(/[.?!;\s]+$/u, "")}?` : `Approve ${actionLabel(input.kind)} on ${input.target}?`;
         // ATTENTION, not URGENT: a held change waits for the operator's day like any review; the alert itself already reached them.
         await notice(owner, pane, { kind: "MONITORING_REVIEW", severity: "ATTENTION",
-          title: `Approve ${actionLabel(input.kind)} on ${input.target}?`, body: `${input.summary}. ${reason}`, dedupeKey: `monitoring:review:${review.id}`, target: `review:${review.id}`,
-          ask: makeNeedsYouAsk(`Approve ${actionLabel(input.kind)} on ${input.target}?`, { kind: "COPILOT_DECISION", copilot: "MONITORING", item: "REVIEW", itemId: review.id }, ["Approve", "Decline"],
+          title: asked, body: `${input.summary}. ${reason}`, dedupeKey: `monitoring:review:${review.id}`, target: `review:${review.id}`,
+          ask: makeNeedsYouAsk(asked, { kind: "COPILOT_DECISION", copilot: "MONITORING", item: "REVIEW", itemId: review.id }, ["Approve", "Decline"],
             vouched ? "Approve" : null) });
         return { gate: "ASK" as const, actionId: action.id, reviewId: review.id, reason, next: "Wait with space_monitoring_wait (a person decides); do not make this change before an approval." };
       }

@@ -1107,6 +1107,10 @@ function installFetchFixture(input: {
       const added = roomPayload(room.id, room.name, room.order ?? initialRooms.length, null, room.kind);
       initialRooms.push(added);
       panesByRoom.set(added.id, []);
+    },
+    updateRoom(id: string, patch: Partial<ReturnType<typeof roomPayload>>) {
+      const index = initialRooms.findIndex((room) => room.id === id);
+      if (index >= 0) initialRooms[index] = { ...initialRooms[index]!, ...patch };
     }
   };
 }

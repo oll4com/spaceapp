@@ -5,7 +5,7 @@ import { PaneCloseRefusedError } from "../pane-guards.js";
 import { createPlanNeedsYou } from "../nous/plan-needs-you.js";
 import { parkedForOperator } from "../nous/save-request.js";
 import { agentNeedsYouKey } from "../pane-reports.js";
-import { needsYouPageOnly } from "../needs-you-browser-page.js";
+import { namesSite, needsYouPageOnly, siteOf } from "../needs-you-browser-page.js";
 import type { NotificationService } from "./service.js";
 
 type HandoffStore = Pick<SpaceStore, "getPane" | "listBrowserHandoffRequests" | "getActiveBrowserHandoffRequest" | "getBrowserHandoffRequest"> & Partial<Pick<SpaceStore, "getPaneBrowserSession" | "getPaneCliSession" | "listClipboardItems">>;
@@ -41,11 +41,22 @@ export function browserHandoffTarget(session: Pick<PaneBrowserSession, "currentU
   const current = session?.currentUrl && /^https?:\/\//.test(session.currentUrl) ? session.currentUrl : null;
   const pages = (session?.pages ?? []).filter((entry) => entry.url);
   const onHost = (host: string | null | undefined) => host ? pages.find((entry) => { const own = hostOf(entry.url!); return own === host || Boolean(own?.endsWith(`.${host}`)); }) : undefined;
-  const page = (named ? pages.find((entry) => entry.url === named) ?? onHost(hostOf(named)) : undefined) ?? onHost(site?.replace(/^www\./, ""))
+  const page = (named ? pages.find((entry) => entry.url === named) ?? onHost(hostOf(named)) : undefined) ?? titleSitePage(pages, reason ?? "", current) ?? onHost(site?.replace(/^www\./, ""))
     ?? (current ? pages.find((entry) => entry.url === current) ?? onHost(hostOf(current)) : undefined);
   if (page) return needsYouTargetSchema.safeParse(`tab:${page.pageId}`).data;
   const url = named ?? current;
   return url ? needsYouTargetSchema.safeParse(`url:${url}`).data : undefined;
+}
+/**
+ * Operator 18/12 (the TrustMRR card opened the Stripe tab it was asked on): the tab of the one open site the title's lead (before its first
+ * «: ») names; a lead naming more sites, or none with a tab, keeps the asked tab (operator and Nous 18/12: no «Εδώ:» guess).
+ */
+function titleSitePage(pages: readonly { pageId: string; url: string | null }[], text: string, current: string | null) {
+  // «: » with its space, so an https:// address in the lead does not cut it.
+  const title = browserHandoffTitle(text).split(/:\s/)[0]!;
+  const sites = [...new Set(pages.map((entry) => siteOf(entry.url)).filter((entry): entry is string => Boolean(entry && (namesSite(title, entry) || title.toLowerCase().includes(entry)))))];
+  const site = sites.length === 1 ? sites[0] : null;
+  return site ? [...pages].sort((a, b) => Number(b.url === current) - Number(a.url === current)).find((entry) => siteOf(entry.url) === site) : undefined;
 }
 /** The job that waits on the handoff, in the agent's words: its reason's purpose clause ("so that …", "in order to …", "to continue …", «για να …»). */
 export const handoffPurpose = (reason: string | null | undefined): string | null =>

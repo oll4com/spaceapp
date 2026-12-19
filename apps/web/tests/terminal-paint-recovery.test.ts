@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Terminal } from "@xterm/xterm";
 import { terminalPaintIsStale, watchTerminalPaint } from "../src/features/terminal-pane/terminal-paint-recovery.js";
+import { observeTerminalHost } from "../src/features/terminal-pane/terminal-geometry-coordinator.js";
 
 const diagnostics = vi.hoisted(() => ({ enabled: false }));
 vi.mock("../src/app-diagnostics/app-diagnostics-bootstrap.js", () => ({
@@ -106,6 +107,32 @@ describe("terminal paint recovery", () => {
     expect(f.refresh).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
     watcher.dispose();
+  });
+
+  it("takes size from the shared host observer and hidden state from attributes, without reading layout", () => {
+    vi.useFakeTimers();
+    let report: ResizeObserverCallback = () => {};
+    vi.stubGlobal("ResizeObserver", class { constructor(callback: ResizeObserverCallback) { report = callback; } observe() {} unobserve() {} disconnect() {} });
+    const f = fixture();
+    const unobserve = observeTerminalHost(f.host, () => {});
+    const observed = (width: number) => report([{ target: f.host, contentRect: { width, height: 300 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+    observed(400);
+    const rect = vi.spyOn(f.host, "getBoundingClientRect");
+    const computed = vi.spyOn(window, "getComputedStyle");
+    const watcher = watchTerminalPaint(f.terminal, f.host, () => true);
+    f.eraseRow();
+    f.host.dataset.terminalInitialGeometry = "pending";
+    f.events.write(); vi.advanceTimersByTime(250);
+    delete f.host.dataset.terminalInitialGeometry;
+    observed(0);
+    f.events.write(); vi.advanceTimersByTime(250);
+    expect(f.refresh).not.toHaveBeenCalled();
+    observed(400);
+    f.events.write(); vi.advanceTimersByTime(250);
+    expect(f.refresh).toHaveBeenCalledExactlyOnceWith(0, 1);
+    expect(rect).not.toHaveBeenCalled();
+    expect(computed).not.toHaveBeenCalled();
+    watcher.dispose(); unobserve(); vi.unstubAllGlobals();
   });
 
   it("skips hidden and minimized panes and cancels pending work on disposal", () => {

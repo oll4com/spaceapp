@@ -8,6 +8,8 @@ import { spaceTypedTexts } from "./cli-prompt-submit.js";
 export const PANE_HIBERNATE_SWEEP_MS = 60_000;
 /** A shell the CLI started this long after itself is a job it runs (a background shell, a dev server), not its own startup. */
 const LATE_CHILD_S = 60;
+/** A pane whose browser detached (or an API that started) less than this ago stays awake: on 18/12 reattaches came 1-2 min after the drop. */
+export const CLIENT_DETACH_GRACE_MS = 10 * 60_000;
 // shortcut: assumes USER_HZ 100 (every Linux x86/arm build Space runs on); read getconf CLK_TCK if another kernel shows up.
 const CLOCK_TICKS = 100;
 const SHELLS = new Set(["bash", "sh", "dash", "zsh"]);
@@ -24,8 +26,8 @@ export async function hibernatablePanes(deps: {
   readDetails: (roomId: string) => Promise<Record<string, DashboardActivityDetail>>;
   /** Session ids among these whose CLI runs a background job; unknown (no /proc view, e.g. dev's private PID namespace) counts as none. */
   backgroundJobs: (sessions: PaneCliSession[]) => Promise<Set<string>>;
-  /** True while a web client has the session's terminal attached (the pane is open in front of someone). */
-  attached?: (sessionId: string) => boolean;
+  /** When a web client last had the session's terminal attached (now while one does): the pane is open in front of someone. */
+  lastClientAt?: (sessionId: string) => number;
   /** True while the pane has a needs-you request waiting on the operator (Needs you). */
   waitsOnOperator: (ownerUserId: string, paneId: string) => Promise<boolean>;
   now?: number;
@@ -51,7 +53,8 @@ export async function hibernatablePanes(deps: {
       const lastTyped = spaceTypedTexts(session.sessionId, now).at(-1)?.at ?? 0;
       if (now - Math.max(Date.parse(session.startedAt), lastTyped) < minutes * 60_000) continue;
       // 5/12 (operator option 1): wake on view woke an open pane 2 s after it slept, every idle 30 min (30-50% of sleeps, up to 23 a day per pane).
-      if (deps.attached?.(session.sessionId)) continue;
+      // 18/12: a socket drop or an API restart (expired tickets) left 8 open panes detached 30-50 s, they slept and woke ~1 min later; wait out the reconnect.
+      if (deps.lastClientAt && now - deps.lastClientAt(session.sessionId) < CLIENT_DETACH_GRACE_MS) continue;
       // 15/11 Cleo/Andy: a pane that asked the operator for a sign-in reads native "idle"; asleep, it showed "Not running" and was restarted.
       if (!await deps.waitsOnOperator(ownerUserId, pane.id)) candidates.push({ pane, session, ownerUserId, since: detail.since });
     }

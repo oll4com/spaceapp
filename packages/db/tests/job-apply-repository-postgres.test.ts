@@ -243,6 +243,29 @@ describe.skipIf(unavailable !== null)(`job apply repository on PostgreSQL${unava
     expect(await repository.updateApplication(owner, row.id, { notBefore: null })).toMatchObject({ notBefore: null });
   });
 
+  it("lists pending asks: answers from any pane settle them, a closed posting drops them, newest first", async () => {
+    const base = { ownerUserId: owner, paneId: "pane:jobs0001", company: "Acme", role: "Dev", ats: "greenhouse", status: "FILLING", notes: null, queuePosition: null };
+    const open = await repository.createApplication({ ...base, url: "https://boards.greenhouse.io/acme/jobs/61" });
+    const sent = await repository.createApplication({ ...base, url: "https://boards.greenhouse.io/acme/jobs/62", status: "SUBMITTED" });
+    const ask = async (paneId: string, applicationId: string | null, type: string, payload: Record<string, unknown>) => {
+      await repository.createEvent({ ownerUserId: owner, paneId, applicationId, runId: null, type, message: type, payload, artifactId: null });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    await ask("pane:jobs0001", open.id, "QUESTION", { questionId: "jobq:open" });
+    await ask("pane:jobs0001", open.id, "QUESTION", { questionId: "jobq:answered" });
+    await ask("pane:other", open.id, "ANSWERED", { questionId: "jobq:answered" });
+    await ask("pane:jobs0001", open.id, "REVIEW_REQUESTED", { reviewId: "jobrev:decided" });
+    await ask("pane:jobs0001", open.id, "REVIEW_DECIDED", { reviewId: "jobrev:decided" });
+    await ask("pane:jobs0001", sent.id, "QUESTION", { questionId: "jobq:sent" });
+    await ask("pane:jobs0001", null, "QUESTION", { questionId: "jobq:loose" });
+    await ask("pane:other", open.id, "REVIEW_REQUESTED", { reviewId: "jobrev:other" });
+    const closed = ["SUBMITTED", "VERIFIED", "FAILED"];
+    const ids = (events: Array<{ payload: Record<string, unknown> }>) => events.map((event) => event.payload.questionId ?? event.payload.reviewId);
+    expect(ids(await repository.listPendingAsks(owner, "pane:jobs0001", closed))).toEqual(["jobq:loose", "jobq:open"]);
+    expect(ids(await repository.listPendingAsks(owner, null, closed))).toEqual(["jobrev:other", "jobq:loose", "jobq:open"]);
+    expect(await repository.listPendingAsks("user:nobody", null, closed)).toEqual([]);
+  });
+
   it("stores mail triage events and lists the owners whose Job Copilot works with a Google account", async () => {
     expect(await repository.listGoogleProfileOwners()).toEqual([]);
     await repository.upsertProfile(owner, { googleEmail: "me@gmail.com" });

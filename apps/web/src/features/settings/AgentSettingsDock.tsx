@@ -47,6 +47,7 @@ import { HistoryPeriodSettingsCard } from "../history-period/HistoryPeriodSettin
 import { TaskTitleSettings } from "../task-titles/TaskTitleSettings.js";
 import { PaneHibernateSettingsCard } from "../pane-hibernate/PaneHibernateSettingsCard.js";
 import { BrowserIdleSettingsCard } from "./BrowserIdleSettingsCard.js";
+import { ModulesSettingsCard } from "./ModulesSettingsCard.js";
 import { UiLanguageSettingsCard } from "../ui-language/UiLanguageSettingsCard.js";
 import { WebRelaySettingsCard } from "./WebRelaySettingsCard.js";
 import { WireGuardFileSettingsCard, desktopWireGuardBridge } from "./WireGuardFileSettingsCard.js";
@@ -88,6 +89,7 @@ import type { EngineerCopilotSettingsCard } from "../engineer-copilot-pane/Engin
 import { NotificationSettingsCard } from "../notifications/NotificationSettingsCard.js";
 import { NousSettingsCard } from "../nous/NousSettingsCard.js";
 import { useSettingsSectionRequest } from "./settings-section-request.js";
+import { serverModuleOn } from "../pane-visibility/server-modules.js";
 
 // The Settings dock (and the Workspace "Advanced settings" page): a search field, then
 // sections grouped by what they change, each with plain-language help.
@@ -582,7 +584,7 @@ export function AgentSettingsDock({
           </RecoverableSurface>
         </SettingsDisclosure> : null}
 
-        {canManageTelegram ? <SettingsDisclosure hidden={!adminMode} title="Telegram notifications" description="Get a Telegram message when work finishes." scope="Installation" icon={Bell}
+        {canManageTelegram && serverModuleOn("telegram") ? <SettingsDisclosure hidden={!adminMode} title="Telegram notifications" description="Get a Telegram message when work finishes." scope="Installation" icon={Bell}
           help="Get a private Telegram message when an agent finishes a task. Create a bot in Telegram, paste its token here, then pair your chat."
           keywords="telegram bot messages phone alerts">
           <RecoverableSurface fallback={settingsCardLoadingFallback}>
@@ -592,6 +594,12 @@ export function AgentSettingsDock({
       </SettingsGroup>
 
       <SettingsGroup groupKey="maintenance" title="Maintenance" description="Backups, problem reports and updates.">
+        {isAdmin ? <SettingsDisclosure sectionKey="modules" title="Modules" description="Turn copilots, games and other parts of Space on or off." scope="Installation" icon={Plug}
+          help="Each module adds panes, routes and background work. On the desktop app, turning one on or off restarts Space in a few seconds; your panes keep running and your data stays. On a server, SPACE_OPTIONAL_MODULES sets them."
+          keywords="modules copilots games design video channels telegram optional features turn on off enable disable">
+          <ModulesSettingsCard />
+        </SettingsDisclosure> : null}
+
         <SettingsDisclosure title="Backup & migration" description="Save or restore rooms, panes and settings." scope="Installation" icon={ArrowUpDown}
           help="Download a backup file of your rooms, panes, bookmarks, plans and settings, or load one to restore them or move to another computer."
           keywords="backup restore export import move migrate file">

@@ -1,6 +1,6 @@
 import { heldUnderAllowance, NEEDS_YOU_CHECKED_HEADER, needsOperatorHandsText, needsYouFiles, type SpaceNotification } from "@space/contracts";
 import { DEVICE_APPROVAL, OPERATOR_ORDER_ID } from "../signin-readback.js";
-import { BOT_CHECK_ASK, CHECKOUT_PAYMENT_ASK, codeAsk, DATA_ASK, HOST_NAMED, MFA_ASK, noQuestionRefusal, ORDER_ITEM, PAIRING_ASK, ROOT_WORK, VAULT_ASK } from "./tool-guards.js";
+import { BOT_CHECK_ASK, CARD_FREEZE_ASK, CHECKOUT_PAYMENT_ASK, codeAsk, DATA_ASK, HOST_NAMED, MFA_ASK, noQuestionRefusal, ORDER_ITEM, PAIRING_ASK, ROOT_WORK, VAULT_ASK } from "./tool-guards.js";
 import { NOUS_PANE_NOTICE_PREFIX, NOUS_PLAN_NOTICE_PREFIX, OPERATOR_DEVICE_TEST } from "./pane-notices.js";
 import { labTestHold } from "./pane-watch.js";
 
@@ -23,7 +23,7 @@ const PRINT = /\bprint(?:ed|ing)?\b|εκτύπω|τύπωσε/iu;
 const HOST_RUN = new RegExp(String.raw`\b(?:run|execute|ssh)\b[^.\n]{0,60}?\b(?:on|into|to)\s+(?:the\s+)?(?:host\s+|server\s+)?${HOST_NAMED.source}|(?:εντολ\p{L}*|τρέξε)[^.\n]{0,60}?(?:στο|στον|στη)\s+${HOST_NAMED.source}`, "iu");
 // The operator's own number or address for a form, asked as "which": DATA_ASK takes "your phone number".
 const OWN_DATA = /\b(?:which|what)\s+(?:phone|mobile|telephone|home address|iban|tax number|vat number)\b|(?<!\p{L})(?:ποιο|ποιος|ποια)\s+(?:τηλέφωνο|κινητό|ΑΦΜ|IBAN)|αριθμ\p{L}* του κινητού/iu;
-const BANK_APP = /\bapprove\b[^.\n]{0,40}\b(?:bank(?:ing)?|in the \S+ app)\b|\bbank(?:ing)? app\b|τράπεζ|τραπεζ/i;
+const BANK_APP = /\bapprove\b[^.\n]{0,40}\b(?:bank(?:ing)?|in the \S+ app)\b|\bbank(?:ing)? app\b|\b(?:revolut|wise|n26)\b|\be-?banking\b|τράπεζ|τραπεζ/i;
 // A hand on hardware: a switch, a cable, a power button.
 const PHYSICAL = /\b(?:turn|switch|power)(?:ed|ing)? (?:on|off)\b[^.\n]{0,40}\b(?:switch(?:es)?|router|modem|ups|server|machine|pc|device)\b|\b(?:plug|unplug|insert|reseat)\b[^.\n]{0,20}\b(?:cable|usb|power|ethernet|disk|drive|sim)\b|διακόπτ|καλώδι/iu;
 // A bare code to type ("Type 482 913 on the link page"): the 13/11 Iris pairing code the operator waited for.
@@ -38,7 +38,7 @@ const HANDS: Array<[string, (text: string) => boolean]> = [
   ["a Vault change", (text) => VAULT_ASK.test(text)],
   ["a payment, card or KYC", (text) => PAYMENT.test(text) || CHECKOUT_PAYMENT_ASK.test(text)],
   ["an identity check or their own interview or test", (text) => needsOperatorHandsText(text) || TAX_ID.test(text)],
-  ["an approval on their own phone or bank app", (text) => OPERATOR_DEVICE_TEST.test(text) || BANK_APP.test(text)],
+  ["an approval on their own phone or bank app", (text) => OPERATOR_DEVICE_TEST.test(text) || BANK_APP.test(text) || CARD_FREEZE_ASK.test(text)],
   ["a signature", (text) => SIGNATURE.test(text)],
   ["a phone call or a print", (text) => PHONE_CALL.test(text) || PRINT.test(text)],
   ["a hand on hardware", (text) => PHYSICAL.test(text)],

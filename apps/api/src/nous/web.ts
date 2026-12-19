@@ -86,6 +86,8 @@ const TIMED_OUT = /abort|timed? ?out/i;
 
 interface Page { at: number; url: string; status: number; type: string; title: string; text: string; via?: string }
 const fail = (message: string) => new PublicUrlRefusedError(message);
+// 16/12 06:01Z (space_net_check host-vm_lab_i "is not a public host name." ×1): a refused internal host names where it is checked.
+const INTERNAL_HOST = " space_net_check reads public hosts only: an internal host (an ssh alias such as host-vm_lab_i, a VM, a LAN name or a private address) is checked by a pane that reaches it, with space_send_to_pane asking it to run the check there (e.g. ssh <host> uptime).";
 const clean = (text: string) => redactMemoryText(text);
 // 16/11 05:19Z (nousapp.dev while down): a site that redirects in a circle is what the check or read found, not a failed call.
 const redirected = (asked: string, error: PublicUrlRedirectError) => `GET ${asked} → ${error.loop ? "redirect loop" : `more than ${error.chain.length - 1} redirects`}, `
@@ -126,9 +128,9 @@ export function createNousWeb(deps: NousWebDeps = {}) {
   async function publicHost(raw: string): Promise<{ host: string; address: string; family: number }> {
     const host = raw.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
     const family = isIP(host);
-    if (!family && (!HOST.test(host) || LOCAL_NAME.test(host))) throw fail(`${raw} is not a public host name.`);
+    if (!family && (!HOST.test(host) || LOCAL_NAME.test(host))) throw fail(`${raw} is not a public host name.${INTERNAL_HOST}`);
     const addresses = family ? [{ address: host, family }] : await resolveHost(host).catch(() => { throw fail(`${host} does not resolve.`); });
-    if (!addresses.length || addresses.some((entry) => !allow(entry.address))) throw fail(`${host} resolves to a private or local address: only public hosts are checked.`);
+    if (!addresses.length || addresses.some((entry) => !allow(entry.address))) throw fail(`${host} resolves to a private or local address.${INTERNAL_HOST}`);
     return { host, ...addresses[0]! };
   }
 
@@ -312,7 +314,7 @@ export function createNousWeb(deps: NousWebDeps = {}) {
         });
       return lines(`PTR ${host}`, rows);
     }
-    if (!HOST.test(host) || LOCAL_NAME.test(host)) throw fail(`${raw} is not a public host name.`);
+    if (!HOST.test(host) || LOCAL_NAME.test(host)) throw fail(`${raw} is not a public host name.${INTERNAL_HOST}`);
     const answer = async (): Promise<string[]> => {
       switch (type) {
         case "A": return resolver.resolve4(host, { ttl: true }).then((rows) => rows.map((row) => `${row.address} (ttl ${row.ttl})`));

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { vaultAuditIdSchema } from "./vault.js";
+import { vaultAgentPageTarget, vaultAuditIdSchema } from "./vault.js";
 
 // Vault API key handoff (operator request 2026-10-22, plan clipboard:-qvpC_Q0rAVg): the operator pastes a key into the Vault
 // dock and gets an id to give an agent; the agent's space_vault_key_install writes the key into the file it belongs in without
@@ -59,5 +59,12 @@ export const vaultAgentKeyListResultSchema = z.object({
 /** space_vault_key_save: a password or key that reached the agent (a mail, the operator, a service), kept for agents. */
 export const vaultAgentKeySaveRequestSchema = z.object({ label: keyLabel, value: keyValue }).strict();
 export const vaultAgentKeySaveResultSchema = z.object({ status: z.literal("SAVED"), auditId: vaultAuditIdSchema.nullable(), reason: z.null(), id: vaultHandoffKeyIdSchema }).strict();
+/**
+ * space_vault_capture_key (operator 18/12, Max/Bruno: Stripe's "Your new secret key" shows once): the Browser Host reads the key
+ * off the pane's page by a CSS selector, or next to a text on the page, and it is kept like key-save; the agent never sees it.
+ */
+export const vaultAgentKeyCaptureRequestSchema = z.object({
+  label: keyLabel, selector: z.string().trim().min(1).max(500).optional(), near: z.string().trim().min(1).max(200).optional(), ...vaultAgentPageTarget
+}).strict().refine((body) => (body.selector === undefined) !== (body.near === undefined), "Pass selector or near, one of them.");
 /** The placeholder the relay replaces in the file content the agent composes. */
 export const VAULT_HANDOFF_KEY_PLACEHOLDER = "{{SPACE_VAULT_KEY}}";

@@ -24,3 +24,16 @@ export function requestedAzureCapability(body: Record<string, unknown>, param: A
   const hasCustom = (tools: unknown) => Array.isArray(tools) && tools.some(t => custom(t) || (t?.type === "namespace" && Array.isArray(t.tools) && t.tools.some(custom)));
   return hasCustom(body.tools) || (Array.isArray(body.input) && body.input.some(i => i?.type === "additional_tools" && hasCustom(i.tools)));
 }
+
+/** Azure serves hosted web search only on some deployments (16/12: gpt-6.3-astra-2026-12-11 rejected web_search_preview with a 400). */
+export const isAzureWebSearchRefusal = (error: { message?: unknown } | null | undefined) =>
+  typeof error?.message === "string" && /web_search/i.test(error.message) && /not supported|unsupported/i.test(error.message);
+
+/** The body without hosted web search tools (null: none to drop); the turn runs on, only without web search. */
+export function withoutHostedWebSearch<T extends Record<string, unknown>>(body: T): T | null {
+  const webSearch = (tool: unknown) => /^web_search/.test(String((tool as { type?: unknown } | null)?.type ?? ""));
+  if (!Array.isArray(body.tools) || !body.tools.some(webSearch)) return null;
+  const next: Record<string, unknown> = { ...body, tools: body.tools.filter((tool: unknown) => !webSearch(tool)) };
+  if (webSearch(body.tool_choice)) delete next.tool_choice; // it would name a tool no longer sent
+  return next as T;
+}

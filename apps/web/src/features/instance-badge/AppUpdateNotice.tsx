@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { loadedAssets, loadedAssetsChanged } from "./chunk-fingerprint.js";
 
 const CHECK_MS = 5 * 60_000;
 const ENTRY = /\/assets\/index-[A-Za-z0-9_-]+\.js/;
@@ -31,7 +32,11 @@ export function AppUpdateNotice({ fetcher }: { fetcher?: typeof fetch }) {
     let cancelled = false;
     const check = () => {
       if (document.visibilityState !== "visible") return;
-      void servedEntry(fetcher).then((served) => { if (!cancelled && served && served !== loaded) setUpdated(true); });
+      void servedEntry(fetcher).then(async (served) => {
+        if (cancelled || !served || served === loaded) return;
+        // Only a change to a file this tab runs needs a reload; lazy files it has not loaded come from its own build, kept on the server.
+        if (await loadedAssetsChanged(loaded, served, loadedAssets(), fetcher ?? fetch) && !cancelled) setUpdated(true);
+      });
     };
     const timer = window.setInterval(check, CHECK_MS);
     document.addEventListener("visibilitychange", check);

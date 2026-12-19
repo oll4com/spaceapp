@@ -438,4 +438,47 @@ describe("Plan Needs you", () => {
     expect(hands!.body.startsWith("Πλήρωσε το τιμολόγιο Hetzner\n\n1. Άνοιξε το τιμολόγιο\n2. Πάτα Pay\n\nWhy: Step 72")).toBe(true);
     expect(hands!.payload.ask).toMatchObject({ options: ["Done", "Do it yourself"] });
   });
+
+  it("17/12 regression: a COPILOT_DECISION card carried from a closed pane keeps its target so the operator's Approve reaches decideCopilot", async () => {
+    const f = fixture([plan("clipboard:ruleApprove1", { paneId: "pane:mailPane", waitsOn: null })]);
+    // A Mail Copilot rule-approval card with COPILOT_DECISION target on a pane that is about to close.
+    await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:mailPane", source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION",
+      title: "Αρχειοθέτηση unboxexpert.example", body: "Rule proposed: archive every mail from the sender unboxexpert.example into the archive folder",
+      link: { roomId: "room:r1", paneId: "pane:mailPane" }, dedupeKey: "mail-copilot:rule:mailrule:test123", telegram: null,
+      payload: { ask: { question: "Approve this mail rule?", options: ["Approve", "Decline"],
+        answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:test123" } } } });
+    // A second rule card of the same pane: each is carried alone (17/12: six merged rule cards, one Approve decided only the first).
+    await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:mailPane", source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION",
+      title: "Archive shop.example", body: "Label invoices from shop.example",
+      link: { roomId: "room:r1", paneId: "pane:mailPane" }, dedupeKey: "mail-copilot:rule:mailrule:other456", telegram: null,
+      payload: { ask: { question: "Approve the other rule?", options: ["Approve", "Decline"],
+        answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:other456" } } } });
+    expect(await f.needs.carry(owner, "pane:mailPane")).toBe(2);
+    expect((await f.waiting()).map((card) => card.dedupeKey).sort()).toEqual(["nous:closed-pane:pane:mailPane:mail-copilot:rule:mailrule:other456",
+      "nous:closed-pane:pane:mailPane:mail-copilot:rule:mailrule:test123"]);
+    const carried = (await f.waiting()).find((card) => card.dedupeKey === "nous:closed-pane:pane:mailPane:mail-copilot:rule:mailrule:test123");
+    expect(carried).toMatchObject({ paneId: null, payload: { carried: [{ dedupeKey: "mail-copilot:rule:mailrule:test123" }] } });
+    expect(carried!.payload.planId).toBeUndefined();
+    // A newer card that reads alike never closes a carried rule card as its duplicate.
+    await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: null, source: "NOUS", kind: "NEEDS_HANDS", severity: "ATTENTION", title: "Rule",
+      body: "Rule proposed: archive every mail from the sender unboxexpert.example into the archive folder", link: { roomId: "room:r1" },
+      dedupeKey: "nous:plan:clipboard:other", telegram: null, payload: {} });
+    await f.service.dropCarriedDuplicates!(owner);
+    expect((await f.waiting()).filter((card) => card.dedupeKey?.startsWith("nous:closed-pane:"))).toHaveLength(2);
+    // The carried card MUST keep COPILOT_DECISION so answerNeedsYou routes to decideCopilot, not Nous.
+    expect(carried!.payload.ask).toMatchObject({
+      question: "Approve this mail rule?",
+      answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:test123" },
+    });
+    // A PANE-targeted card (like Start now?) should still become NOUS since the pane is gone.
+    const f2 = fixture([plan("clipboard:paneTarget1", { paneId: "pane:pGone", waitsOn: null })]);
+    await f2.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:pGone", source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
+      title: "Pane needs you", body: "Start now?",
+      link: { roomId: "room:r1", paneId: "pane:pGone" }, dedupeKey: agentNeedsYouKey("pane:pGone"), telegram: null,
+      payload: { planId: "clipboard:paneTarget1", ask: { question: "Start now?", options: ["Go now"], recommended: "Go now", answer: { kind: "PANE" } } } });
+    expect(await f2.needs.carry(owner, "pane:pGone")).toBe(1);
+    await f2.service.resolve(owner, agentNeedsYouKey("pane:pGone"), "its pane is gone");
+    const paneCarried = (await f2.waiting()).find((card) => card.dedupeKey === planNoticeKey("clipboard:paneTarget1"));
+    expect(paneCarried!.payload.ask).toMatchObject({ answer: { kind: "NOUS" } });
+  });
 });

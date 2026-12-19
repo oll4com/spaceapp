@@ -62,11 +62,16 @@ export function appointmentSections(notes: string | null | undefined): Appointme
 
 /**
  * The Agent File id on the last PREP FILE (ΑΡΧΕΙΟ ΠΡΟΕΤΟΙΜΑΣΙΑΣ) line of the notes, also one inside another section ("WHAT YOU NEED: PREP FILE:
- * artifact:x"); the last, since Space adds a new one below one whose file is gone.
+ * artifact:x"); the last, the one Space keeps.
  */
 export function appointmentPrepFile(notes: string | null | undefined): string | null {
+  return appointmentPrepFileIds(notes).at(-1) ?? null;
+}
+
+/** Every Agent File id the notes name as a prep file, in their order. */
+export function appointmentPrepFileIds(notes: string | null | undefined): string[] {
   const plain = (notes ?? "").normalize("NFD").replace(/\p{M}/gu, "");
-  return [...plain.matchAll(/(?:PREP\s+FILE|ΑΡΧΕΙΟ\s+ΠΡΟΕΤΟΙΜΑΣΙΑΣ)[^\n]*?\b(artifact:[A-Za-z0-9_-]+)/giu)].at(-1)?.[1] ?? null;
+  return [...plain.matchAll(/(?:PREP\s+FILE|ΑΡΧΕΙΟ\s+ΠΡΟΕΤΟΙΜΑΣΙΑΣ)[^\n]*?\b(artifact:[A-Za-z0-9_-]+)/giu)].map((match) => match[1]!);
 }
 
 /** What an UPCOMING appointment still misses, by the names the refusal gives; none for DONE and CANCELLED ones. */

@@ -57,7 +57,8 @@ type State = World & {
 };
 
 const done = (minutes = 31): World["reports"] => [[minutes, "AGENT", "DONE", "Finished the export."]];
-const ASK = 'send it exactly "save to memory" (space_send_to_pane, when now)';
+// Operator 18/12: the line asks Nous to judge the pane's last answer before the save.
+const ASK = 'judge its last answer first: anything it leaves to do (findings, errors or risks to fix, a next step it names) is work, send it that work (space_send_to_pane), no save; only when nothing is left, send it exactly "save to memory" (space_send_to_pane, when now)';
 const NOT_READY = "no: 1 of 1 pane is not ready to close";
 /** 7/12: a close held only for the unasked save asks it; Space closes the pane once the save is verified. */
 const ASKED = "later: Asked Andy to save; close once verified";
@@ -90,8 +91,8 @@ const states: State[] = [
   { name: "8b an open Needs you item unanswered 5 h", state: "idle", since: 300, card: true, reports: [[300, "AGENT", "NEEDS_YOU", "Needs the bank's one-time code."]],
     answers: [QUESTION, "no: Andy is not ready to close", "yes", "yes", "close it (space_close_pane) without \"save to memory\", which it would read as its answer: the operator has not answered its card for 4+ h (operator 15/12, E); its cards move to Needs you and the answer reopens it in the same session"] },
   { name: "9 kept open by Nous", state: "done", since: 31, keepOpen: true, reports: done(), open: "unsaved", onceSaved: "yes yes no", answers: ["yes", "yes", NOT_READY, NOT_READY, "nothing"] },
-  { name: "9b waits for a date 2 h ahead", state: "done", since: 31, waitDate: 120, reports: done(), open: "unsaved", onceSaved: "yes yes no", answers: ["yes", "yes", NOT_READY, NOT_READY, "nothing"] },
-  // Pane Watch step 6 (plan clipboard:JDehxybeEgwv): a date 12+ h ahead holds a CLI pane no more; the save is asked, a follow-up reopens it.
+  // Operator 18/12 16:45Z (replaces step 6's 12 h floor): any date ahead holds a CLI pane no more; the save is asked, its close adds the reopen task.
+  { name: "9b waits for a date 2 h ahead", state: "done", since: 31, waitDate: 120, reports: done(), open: "unsaved", onceSaved: "yes yes yes", answers: ["yes", "yes", ASKED, ASKED, ASK] },
   { name: "9c waits for a date 13 h ahead", state: "done", since: 31, waitDate: 780, reports: done(), open: "unsaved", onceSaved: "yes yes yes", answers: ["yes", "yes", ASKED, ASKED, ASK] },
   { name: "10 save asked under 20 min ago", state: "done", since: 31, reports: done(), row: { state: "SAVE_REQUESTED", asked: 10 }, open: "unsaved", onceSaved: "yes yes yes",
     answers: ["yes", "no: Save already asked", NOT_READY, NOT_READY, "nothing"] },

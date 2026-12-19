@@ -9,6 +9,21 @@ export interface ClientErrorReport {
   name: string;
   locations: Array<{ file: string; line: number; column?: number }>;
   repeats: number;
+  /** A fixed class read from the message here; the message itself never leaves (PROBLEMS Π8: reports with no location said nothing). */
+  category?: ClientErrorCategory;
+}
+
+export type ClientErrorCategory = "resize-observer" | "chunk-load" | "fetch" | "react" | "cross-origin-script" | "other";
+
+export function clientErrorCategory(error: unknown): ClientErrorCategory {
+  const message = clientErrorMessage(error);
+  const name = error instanceof Error ? error.name : "";
+  if (/ResizeObserver loop/i.test(message)) return "resize-observer";
+  if (name === "ChunkLoadError" || /dynamically imported module|Importing a module script failed|Loading (CSS )?chunk|error loading dynamically/i.test(message)) return "chunk-load";
+  if (/Failed to fetch|NetworkError|Load failed|network error/i.test(message) || name === "AbortError") return "fetch";
+  if (/Minified React error|Rendered (more|fewer) hooks|hydrat/i.test(message)) return "react";
+  if (message === "Script error." || message === "Script error") return "cross-origin-script";
+  return "other";
 }
 
 /** Distinct errors reported per page load; repeats of one error are counted, not resent. */
@@ -60,7 +75,7 @@ export function clientErrorReport(
 
 function fingerprint(report: ClientErrorReport): string {
   const top = report.locations[0];
-  return `${report.kind}|${report.name}|${top ? `${top.file}:${top.line}:${top.column ?? 0}` : "-"}`;
+  return `${report.kind}|${report.name}|${report.category ?? "-"}|${top ? `${top.file}:${top.line}:${top.column ?? 0}` : "-"}`;
 }
 
 /**
@@ -85,6 +100,7 @@ export function installClientErrorReporter(options: {
   const origin = options.origin ?? window.location.origin;
   const reported = new Map<string, ClientErrorReport>();
   const report = (next: ClientErrorReport, error: unknown) => {
+    next.category = clientErrorCategory(error);
     const key = fingerprint(next);
     const known = reported.get(key);
     if (known) {

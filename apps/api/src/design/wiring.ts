@@ -119,7 +119,12 @@ export function registerDesign(app: FastifyInstance, deps: DesignWiring): Design
   registerDesignRoutes(app, service, deps);
   const queuePass = setInterval(() => void service.dispatchQueued().catch((error: unknown) => deps.log.warn({ err: error }, "Design queue pass failed")), QUEUE_PASS_MS);
   queuePass.unref();
-  app.addHook("onClose", async () => clearInterval(queuePass));
+  // Operator 18/12: a closed pane's preview HTML leaves the API's memory, as other services hear PANE_CLOSED on the bus.
+  const stopPreviewSweep = eventBus.subscribe((event) => {
+    if (event.type === "PANE_CLOSED" && event.paneId) void service.forgetPreviews(event.paneId);
+    if (event.type === "ROOM_DELETED") void service.forgetPreviews().catch((error: unknown) => deps.log.warn({ err: error }, "Design preview sweep failed"));
+  });
+  app.addHook("onClose", async () => { clearInterval(queuePass); stopPreviewSweep(); });
   return service;
 }
 

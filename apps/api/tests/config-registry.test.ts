@@ -53,9 +53,9 @@ describe("API configuration registry", () => {
   });
 
   it("reports invalid numbers and compound ranges while the runtime parser fails fast", () => {
-    const env = { SPACE_API_PORT: "bad-port", SPACE_DATABASE_POOL_MAX: "0", SPACE_DEMO_PROJECTS_PORT_START: "4999", SPACE_DEMO_PROJECTS_PORT_END: "4930" };
+    const env = { SPACE_API_PORT: "bad-port", SPACE_DATABASE_POOL_IDLE_TIMEOUT_MS: "0", SPACE_DEMO_PROJECTS_PORT_START: "4999", SPACE_DEMO_PROJECTS_PORT_END: "4930" };
     expect(validateApiConfiguration(env).map(issue => issue.key)).toEqual(expect.arrayContaining([
-      "port", "databasePoolMax", "demoProjectsPortEnd"
+      "port", "databasePoolIdleTimeoutMs", "demoProjectsPortEnd"
     ]));
     // T3 Env validation rejects the environment instead of silently falling back.
     expect(() => getApiConfig(env)).toThrow(T3EnvValidationError);

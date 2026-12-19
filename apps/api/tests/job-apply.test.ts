@@ -255,7 +255,9 @@ describe("job apply service", () => {
       "linkedin_4453887122,SE Conquer AI,,,,NO_FORM,linkedin_ea,2026-09-02 20:09:07,,"].join("\n"), null);
     const result = await service.checkWithMail("user:a");
     expect(result).toEqual({ checked: 2, confirmed: 1, unconfirmed: 1, unchecked: 0, accounts: ["me@gmail.com"], accountErrors: [] });
-    expect(decodeURIComponent(gmail.requests[0]!.replace(/\+/g, " "))).toContain("after:2026/08/22 before:2026/09/02 {from:greenhouse-mail.io");
+    // the tracker's zone-less times are read in the host's zone (as below), so the Gmail days follow it
+    const gmailDay = (local: string, days: number) => new Date(new Date(local).getTime() + days * 86_400_000).toISOString().slice(0, 10).replace(/-/g, "/");
+    expect(decodeURIComponent(gmail.requests[0]!.replace(/\+/g, " "))).toContain(`after:${gmailDay("2026-08-24 09:00:00", -2)} before:${gmailDay("2026-08-25 09:00:00", 8)} {from:greenhouse-mail.io`);
     const rows = new Map((await service.listApplications("user:a", { limit: 10 })).map((row) => [row.company, row]));
     expect(rows.get("databricks")).toMatchObject({ status: "VERIFIED", externalConfirmation: 'Gmail me@gmail.com: "Thank you for applying to Databricks!" 2026-08-24' });
     expect(rows.get("databricks")!.notes).toBe("verified | imported id: databricks_8569390002 | earlier tracker said verified | confirmation email 2026-08-24");
@@ -544,6 +546,30 @@ describe("job copilot data", () => {
     expect((await service.pendingItems("user:a", "pane:jobs0001")).map((item) => item.id)).toEqual([questionId]);
     await service.answerQuestion("user:a", application.id, { questionId: questionId!, answer: "5" }, { paneId: "pane:jobs0001" });
     expect(await service.pendingItems("user:a", "pane:jobs0001")).toEqual([]);
+  });
+
+  it("lists pending asks in one read: answers from any pane settle them, a closed posting drops them, newest first", async () => {
+    let tick = 0;
+    const repository = new InMemoryJobApplyRepository(() => new Date(Date.UTC(2026, 11, 18, 8, 0, tick++)).toISOString());
+    const { service } = await serviceFixture(undefined, { repository });
+    const base = { ownerUserId: "user:a", paneId: "pane:jobs0001", company: "Acme", role: "Dev", ats: "greenhouse", status: "FILLING", notes: null, queuePosition: null };
+    const open = await repository.createApplication({ ...base, url: "https://boards.greenhouse.io/acme/jobs/61" });
+    const sent = await repository.createApplication({ ...base, url: "https://boards.greenhouse.io/acme/jobs/62" });
+    const ask = (paneId: string, applicationId: string | null, type: string, payload: Record<string, unknown>) =>
+      repository.createEvent({ ownerUserId: "user:a", paneId, applicationId, runId: null, type, message: type, payload, artifactId: null });
+    await ask("pane:jobs0001", open.id, "QUESTION", { questionId: "jobq:open" });
+    await ask("pane:jobs0001", open.id, "QUESTION", { questionId: "jobq:answered" });
+    await ask("pane:other", open.id, "ANSWERED", { questionId: "jobq:answered" });
+    await ask("pane:jobs0001", open.id, "REVIEW_REQUESTED", { reviewId: "jobrev:decided" });
+    await ask("pane:jobs0001", open.id, "REVIEW_DECIDED", { reviewId: "jobrev:decided" });
+    await ask("pane:jobs0001", sent.id, "QUESTION", { questionId: "jobq:sent" });
+    await repository.updateApplication("user:a", sent.id, { status: "SUBMITTED" });
+    await ask("pane:jobs0001", null, "QUESTION", { questionId: "jobq:loose" });
+    await ask("pane:jobs0001", open.id, "QUESTION", { questionId: 7 });
+    await ask("pane:other", open.id, "REVIEW_REQUESTED", { reviewId: "jobrev:other" });
+    expect((await service.pendingItems("user:a", "pane:jobs0001")).map((item) => [item.kind, item.id])).toEqual([["QUESTION", "jobq:loose"], ["QUESTION", "jobq:open"]]);
+    expect((await service.pendingItems("user:a", null)).map((item) => item.id)).toEqual(["jobrev:other", "jobq:loose", "jobq:open"]);
+    expect(await service.pendingItems("user:b", null)).toEqual([]);
   });
 
   it("answers a poll that holds the tracker's version with no applications until one is added, written or removed", async () => {

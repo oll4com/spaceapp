@@ -57,6 +57,13 @@ it("keeps active content as a sandboxed attachment and rejects symlink reads", a
   expect((await app.inject(url)).statusCode).toBe(403);
 });
 
+it("lets the browser cache video files too: the Media dock re-read every tile's ranges (PROBLEMS Π6)", async () => {
+  const file = artifact("clip.mp4", "video/mp4");
+  await writeFile(join(root, "browser-evidence", "fixture", "clip.mp4"), "mp4");
+  const response = await app.inject(`/api/artifacts/${encodeURIComponent(file.id)}/file`);
+  expect(response.headers["cache-control"]).toBe("private, max-age=86400, stale-while-revalidate=604800");
+});
+
 it("lets the browser cache image files, whose bytes never change", async () => {
   const file = artifact("photo.png", "image/png");
   await writeFile(join(root, "browser-evidence", "fixture", "photo.png"), "png");

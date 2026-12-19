@@ -13,7 +13,8 @@ const ask = (refs: Partial<NousDecision["refs"]> = {}, title = "Send the pilot o
 
 function fixture(maySend = true, hashes: Array<{ ref: string; sha256: string | null; size: number | null }> | null = null,
   reviewRequiredBy?: (owner: string, action: unknown) => Promise<{ id: string; text: string } | null>, planTitle?: (owner: string, id: string) => Promise<string | null>,
-  reviewUnsendable?: (owner: string, action: unknown) => Promise<string | null>, reviewSenders?: (owner: string, action: unknown) => Promise<string[]>) {
+  reviewUnsendable?: (owner: string, action: unknown) => Promise<string | null>, reviewSenders?: (owner: string, action: unknown) => Promise<string[]>,
+  planBlockedSteps?: (owner: string, id: string) => Promise<Array<{ order: number; title: string }>>) {
   const repository = new InMemoryNousRepository();
   const raise = vi.fn(async () => ({}) as never);
   const resolve = vi.fn(async () => {});
@@ -23,7 +24,7 @@ function fixture(maySend = true, hashes: Array<{ ref: string; sha256: string | n
   const service = createNousService({ repository, runner: async () => ({ text: "", isError: false }), tools: { execute: vi.fn() } as never,
     world: async () => ({ text: "", overview: { plans: [], needsHands: [], trains: "", planMap: null } }), settings: async () => settings as never,
     saveSettings: async (_owner, value) => { settings = value as never; return value; }, notifications: { raise, resolve } as never, executeAction,
-    sendTexts: texts, ...(hashes ? { fileHashes: async () => hashes } : {}), ...(reviewRequiredBy ? { reviewRequiredBy } : {}), ...(planTitle ? { planTitle } : {}), ...(reviewUnsendable ? { reviewUnsendable } : {}), ...(reviewSenders ? { reviewSenders } : {}), timeZone: async () => "Asia/Bangkok" });
+    sendTexts: texts, ...(hashes ? { fileHashes: async () => hashes } : {}), ...(reviewRequiredBy ? { reviewRequiredBy } : {}), ...(planTitle ? { planTitle } : {}), ...(reviewUnsendable ? { reviewUnsendable } : {}), ...(reviewSenders ? { reviewSenders } : {}), ...(planBlockedSteps ? { planBlockedSteps } : {}), timeZone: async () => "Asia/Bangkok" });
   return { repository, raise, resolve, executeAction, service, texts, setSettings: (value: object) => { settings = { ...settings, ...value }; } };
 }
 
@@ -285,6 +286,24 @@ describe("May send in the decision flow", () => {
     const latsis = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Υπενθύμιση στη Latsis για γραπτή προσφορά (FCS-48897)"),
       body: "Ο Mail Copilot ετοίμασε υπενθύμιση για γραπτή προσφορά.", action: { ...mailApprove, itemId: "mailrev:latsis00001" } });
     expect(latsis.status).toBe("APPROVED");
+  });
+
+  it("18/12 lessons-pilot-outreach-allowance-hold (nous_decision:436f286a): a send whose plan step on that subject is BLOCKED stays OPEN; others go", async () => {
+    const steps: Record<string, Array<{ order: number; title: string }>> = { "clipboard:NdUqdzgGp_BR": [
+      { order: 6, title: "[Pilots] Outreach 20–30 μηνυμάτων/εβδομάδα για πληρωμένα pilots" }, { order: 7, title: "[Pilots] Εκτέλεση pilots και μετατροπή σε μηνιαίο support" }] };
+    const f = fixture(true, null, undefined, undefined, undefined, undefined, async (_owner, id) => {
+      if (id === "clipboard:broken") throw new Error("database down");
+      return steps[id] ?? [];
+    });
+    const held = await f.service.ask(ask({ sendKind: "pilot-outreach", planId: "clipboard:NdUqdzgGp_BR" } as never, "Outreach pilots: αποστολή 22 μηνυμάτων σε νέους prospects (link spaceapp.dev)"));
+    expect([held.status, held.body]).toEqual(["OPEN", expect.stringContaining('Not covered by "May send to third parties": step 6 "[Pilots] Outreach')]);
+    const unread = await f.service.ask(ask({ sendKind: "pilot-outreach", planId: "clipboard:broken" } as never, "Outreach pilots: second batch"));
+    expect([unread.status, unread.body]).toEqual(["OPEN", expect.stringContaining("could not be read")]);
+    expect(f.executeAction).not.toHaveBeenCalled();
+    // One shared word ("pilots") is no match, and a plan with no BLOCKED step still runs at once.
+    const offer = await f.service.ask(ask({ sendKind: "pilot-offer", planId: "clipboard:NdUqdzgGp_BR" } as never, "Send the pilots offer to Ann?"));
+    const other = await f.service.ask(ask({ sendKind: "pilot-offer", planId: "clipboard:clear1" } as never, "Outreach pilots: send 5 messages"));
+    expect([offer.status, other.status, f.executeAction.mock.calls.length]).toEqual(["APPROVED", "APPROVED", 2]);
   });
 
   it("operator 3/12 (nous_msg:70ea607d, 674f3489; add29f12 held): investor outreach runs under maySend; credits, programs and explicit holds still wait", async () => {

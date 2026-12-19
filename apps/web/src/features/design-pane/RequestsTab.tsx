@@ -10,7 +10,7 @@ const STATUS_LABEL: Record<DesignRequest["status"], string> = {
 const OPEN: readonly DesignRequest["status"][] = ["QUEUED", "TAKEN", "IN_PROGRESS", "NEEDS_APPROVAL"];
 
 /** Requests from other agents and panes: who asked, for what, their state; approve, answer, cancel, or open one in the Studio. */
-export function RequestsTab({ paneId, requests, onOpen, onChanged }: { paneId: string; requests: DesignRequest[]; onOpen(request: DesignRequest): void; onChanged(): void }) {
+export function RequestsTab({ paneId, requests, more, onOpen, onChanged, onMore }: { paneId: string; requests: DesignRequest[]; more?: boolean; onOpen(request: DesignRequest): void; onChanged(): void; onMore(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -63,6 +63,7 @@ export function RequestsTab({ paneId, requests, onOpen, onChanged }: { paneId: s
           );
         })}
       </ul>
+      {more ? <button type="button" className="jc-button ghost" onClick={onMore}>{t("Load earlier")}</button> : null}
       {message ? <p className="jc-message" role="status">{message}</p> : null}
     </div>
   );

@@ -26,6 +26,8 @@ export interface PaneReportsRepository {
   listForPlans(owner: string, planIds: string[]): Promise<PaneReport[]>;
   /** Every DONE or TURN_END report since `since`, oldest first, text only: the score's reviewed gate (a reused pane's next report must not hide it). */
   finishedSince(owner: string, since: string): Promise<Array<Pick<PaneReport, "at" | "summary" | "next">>>;
+  /** Every NEEDS_YOU report since `since`, oldest first: the score's Asked the operator. */
+  needsYouSince(owner: string, since: string): Promise<Array<Pick<PaneReport, "at" | "summary" | "needs">>>;
   prune(before: string): Promise<number>;
   dispose(): Promise<void>;
 }
@@ -57,6 +59,9 @@ export class InMemoryPaneReportsRepository implements PaneReportsRepository {
   async finishedSince(owner: string, since: string) {
     return this.newest(owner).filter((row) => (row.status === "DONE" || row.status === "TURN_END") && row.at >= since).reverse()
       .map(({ at, summary, next }) => ({ at, summary, next }));
+  }
+  async needsYouSince(owner: string, since: string) {
+    return this.newest(owner).filter((row) => row.status === "NEEDS_YOU" && row.at >= since).reverse().map(({ at, summary, needs }) => ({ at, summary, needs }));
   }
   async prune(before: string) {
     const kept = this.rows.filter((row) => row.at >= before);
@@ -118,6 +123,11 @@ export class PostgresPaneReportsRepository implements PaneReportsRepository {
   async finishedSince(owner: string, since: string) {
     const result = await this.pool.query<Pick<Row, "at" | "summary" | "next">>(`SELECT at, summary, next_step AS "next" FROM pane_reports
       WHERE owner_user_id = $1 AND status IN ('DONE', 'TURN_END') AND at >= $2 ORDER BY at, id`, [owner, since]);
+    return result.rows.map((row) => ({ ...row, at: new Date(row.at).toISOString() }));
+  }
+  async needsYouSince(owner: string, since: string) {
+    const result = await this.pool.query<Pick<Row, "at" | "summary" | "needs">>(`SELECT at, summary, needs FROM pane_reports
+      WHERE owner_user_id = $1 AND status = 'NEEDS_YOU' AND at >= $2 ORDER BY at, id`, [owner, since]);
     return result.rows.map((row) => ({ ...row, at: new Date(row.at).toISOString() }));
   }
   async prune(before: string) {

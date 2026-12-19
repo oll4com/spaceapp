@@ -293,6 +293,7 @@ describe("Space web shell", () => {
 
     render(<App />);
 
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "someone@example.invalid" } });
     fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "space-dev" } });
     fireEvent.click(await screen.findByRole("button", { name: "Enter" }));
 
@@ -318,6 +319,7 @@ describe("Space web shell", () => {
 
     render(<App />);
 
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "someone@example.invalid" } });
     fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "example-login-value" } });
     fireEvent.click(await screen.findByRole("button", { name: "Enter" }));
 
@@ -626,6 +628,7 @@ describe("Space web shell", () => {
 
     const password = await screen.findByLabelText("Password");
     expect(requests.some(request => request.includes("/api/rooms"))).toBe(false);
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "someone@example.invalid" } });
     fireEvent.change(password, { target: { value: "example-login-value" } });
     fireEvent.click(await screen.findByRole("button", { name: "Enter" }));
 
@@ -3124,6 +3127,10 @@ describe("Space web shell", () => {
             sampledAt: healthCheckedAt
           }
         };
+        // PROBLEMS Π3: the ADMIN rail reads these parts in one call.
+        payloads["/api/toolbar/status"] = { health: payloads["/api/admin/system-analytics/health"], sessions: payloads["/api/admin/cli-sessions"],
+          environment: payloads["/api/codex/environment"], models: null, accounts: null, claudeAccounts: null, antigravityAccounts: null,
+          apiProviderAccounts: null, runtimeSettings: null };
 
         return {
           ok: true,

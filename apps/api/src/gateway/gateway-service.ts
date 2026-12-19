@@ -9,7 +9,7 @@ import {
   type GatewayProvider, type GatewayApiKeyProvider, type GatewayRequestLog, type GatewayRequestLogFacets, type GatewayRequestLogFilter, type GatewayRequestLogList,
   type GatewaySettings, type GatewaySettingsUpdateRequest, type GatewayStatus, gatewayApiKeyUpdateRequestSchema, gatewayAccountUpdateRequestSchema,
   type GatewayHeadroomHistory, type GatewayHeadroomLifetime, type GatewayHeadroomSession, type GatewayHistorySeries, gatewayFreePlanPaused, gatewayFreeKeyProviderOf,
-  gatewayPoolModelsSchema, type GatewayPoolModels, type GatewayFreeLedger, type GatewayPaneAvailability
+  gatewayPoolModelsSchema, type GatewayPoolModels, gatewayAzureLimitsSchema, type GatewayAzureLimits, type GatewayFreeLedger, type GatewayPaneAvailability
 } from "@space/contracts";
 import type { z } from "zod";
 import type { GatewayAccountRecord, GatewayApiKeyRecord, GatewayProjectDayUsage, GatewayReportRowInput, GatewayRepository, GatewaySavingsDailyRow, GatewayUsageHistoryPoint } from "@space/db";
@@ -143,6 +143,8 @@ export interface GatewayAdminService {
   addOpenAiApiKey(input: { provider?: GatewayApiKeyProvider; apiKey?: string; useSpaceKey?: boolean; label?: string }): Promise<{ status: number; body: unknown }>;
   /** Every key pool's supported models (the gateway lists them live); kept until a key is added or `fresh` (an account's usage refresh). */
   poolModels(fresh?: boolean, daily?: boolean): Promise<GatewayPoolModels>;
+  /** Each Azure account's model limits as the gateway last saw them (live, never cached). */
+  azureLimits(): Promise<GatewayAzureLimits>;
   /** The free-token ledger: per free or granted pool what was granted, spent and is left (free-ledger.ts). */
   freeLedger(): Promise<GatewayFreeLedger>;
 }
@@ -701,6 +703,11 @@ export function createGatewayAdminService(options: {
       return pending.catch((error: unknown) => { if (poolModels === pending) poolModels = null; throw error; });
     },
 
+    async azureLimits() {
+      const result = await gatewayAdmin("/__space-gateway/admin/azure-limits", {});
+      if (result.status !== 200) throw new Error("Space Gateway could not list its Azure model limits.");
+      return gatewayAzureLimitsSchema.parse(result.body);
+    },
     async freeLedger() { return loadFreeLedger(repository, () => this.poolModels()); },
 
     async getSettings() { return gatewaySettingsSchema.parse(await repository.getSettings()); },

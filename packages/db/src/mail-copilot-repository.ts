@@ -36,6 +36,8 @@ export interface MailCopilotRepository {
   touchMemories(owner: string, ids: string[]): Promise<void>;
   createEvent(input: MailEventCreate): Promise<MailCopilotEvent>;
   listEvents(owner: string, filter: MailEventFilter): Promise<MailCopilotEvent[]>;
+  /** QUESTION and REVIEW_REQUESTED events (of the pane, or every pane for null) no ANSWERED or REVIEW_DECIDED names by id, newest first. */
+  listOpenPrompts(owner: string, paneId: string | null): Promise<MailCopilotEvent[]>;
   getEvent(owner: string, id: string): Promise<MailCopilotEvent | null>;
   /** Atomically takes the next work item for the pane: the operator's hand-offs (FIX_REQUESTED) first, then the oldest PENDING one (or one TAKEN longer than `staleMs` ago). */
   takeNextItem(owner: string, paneId: string, staleMs: number): Promise<MailCopilotEvent | null>;
@@ -127,6 +129,11 @@ export class InMemoryMailCopilotRepository implements MailCopilotRepository {
       && (!filter.accountEmail || event.accountEmail === filter.accountEmail) && (!filter.types?.length || filter.types.includes(event.type)) && (!filter.status?.length || (event.status !== null && filter.status.includes(event.status)))
       && (!filter.since || event.createdAt > filter.since))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id)).slice(0, filter.limit).map((event) => ({ ...event }));
+  }
+  async listOpenPrompts(owner: string, paneId: string | null) {
+    const events = await this.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED", "REVIEW_REQUESTED", "REVIEW_DECIDED"] });
+    const done = new Set(events.filter((event) => event.type === "ANSWERED" || event.type === "REVIEW_DECIDED").map((event) => String(event.payload.questionId ?? event.payload.reviewId ?? "")));
+    return events.filter((event) => (event.type === "QUESTION" && !done.has(String(event.payload.questionId))) || (event.type === "REVIEW_REQUESTED" && !done.has(String(event.payload.reviewId))));
   }
   async getEvent(owner: string, id: string) { const event = this.events.find((entry) => entry.id === id && entry.ownerUserId === owner); return event ? { ...event } : null; }
   async takeNextItem(owner: string, paneId: string, staleMs: number) {
@@ -296,6 +303,14 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
         AND ($5::text[] IS NULL OR type = ANY($5::text[])) AND ($6::text[] IS NULL OR status = ANY($6::text[])) AND ($7::timestamptz IS NULL OR created_at >= date_trunc('milliseconds', $7::timestamptz) + interval '1 millisecond')
       ORDER BY created_at DESC, id DESC LIMIT $8`,
       [owner, filter.paneId ?? null, filter.threadId ?? null, filter.accountEmail ?? null, filter.types?.length ? filter.types : null, filter.status?.length ? filter.status : null, filter.since ?? null, filter.limit])).rows;
+    return rows.map(eventRow);
+  }
+  async listOpenPrompts(owner: string, paneId: string | null) {
+    // The answer lookup runs in SQL so the pane's poll reads only the open prompts, not every answered one.
+    const rows = (await this.pool.query<Record<string, unknown>>(`SELECT ${eventColumns} FROM mail_copilot_events q WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
+        AND type IN ('QUESTION','REVIEW_REQUESTED') AND NOT EXISTS (SELECT 1 FROM mail_copilot_events a WHERE a.owner_user_id=$1 AND ($2::text IS NULL OR a.pane_id=$2)
+          AND a.type IN ('ANSWERED','REVIEW_DECIDED') AND coalesce(a.payload->>'questionId', a.payload->>'reviewId', '') = q.payload->>(CASE q.type WHEN 'QUESTION' THEN 'questionId' ELSE 'reviewId' END))
+      ORDER BY created_at DESC, id DESC`, [owner, paneId])).rows;
     return rows.map(eventRow);
   }
   async getEvent(owner: string, id: string) {

@@ -404,6 +404,7 @@ async function fixture(google: JobApplyGoogleAccess, gmailFetch: typeof fetch) {
   const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
   const csrf = await app.inject({ method: "GET", url: "/api/auth/csrf", headers: { cookie } });
   const headers = { cookie, "x-space-csrf-token": csrf.json().csrfToken as string };
+  await app.inject({ method: "PATCH", url: "/api/user-settings", headers, payload: { dateTime: { timeZone: "Asia/Bangkok" } } }); // the default zone is UTC since 6561e1f015
   const room = (await app.inject({ method: "POST", url: "/api/rooms", headers, payload: { name: "Jobs", initialPaneCount: 0 } })).json();
   const pane = store.createPane({ roomId: room.id, title: "Job Applications", mode: "JOB_APPLY", terminalRuntimeId: "cli:codex" });
   const cliSession = store.createPaneCliSession({ paneId: pane.id, roomId: room.id, runtimeId: "cli:codex", providerId: "codex", agentId: "codex", status: "RUNNING", purpose: "NORMAL" });

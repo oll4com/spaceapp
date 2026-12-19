@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createPaneInputSchema, defaultVideoPaneMetadata, DESIGN_FORMATS, MARKETING_CHANNEL_DEFAULT_VIDEO_FORMAT, MARKETING_CHANNELS, NOTIFICATION_SOURCES, nousCopilotSchema,
   PANE_TYPES, paneSchema, resolveDesignFormat, resolveVideoFormat, resolveVideoPaneMetadata, roomPaneBatchItemSchema, VIDEO_FORMATS, VIDEO_TTS_LANGUAGES, videoAssetSchema,
-  videoFormatRefSchema, videoPaneMetadataSchema, videoRequestCreateSchema, videoSourceSchema, videoTimelineSchema, artifactKindSchema, updateUserSettingsInputSchema, userSettingsSchema
+  videoFormatRefSchema, videoPaneMetadataSchema, videoTwinEstimate, videoRequestCreateSchema, videoSourceSchema, videoTimelineSchema, artifactKindSchema, updateUserSettingsInputSchema, userSettingsSchema
 } from "../src/index.js";
 
 describe("Video pane contracts", () => {
@@ -30,7 +30,7 @@ describe("Video pane contracts", () => {
     const metadata = defaultVideoPaneMetadata();
     expect(metadata.settings).toEqual({
       defaultFormatIds: ["youtube-short"], technique: "highlights", reframe: "FACE", transition: "auto", filter: "none", captions: "karaoke",
-      narration: { engine: "murf", voice: "af_heart", language: "en" }, music: { volumeDb: -18, duckDb: -12 }, requestAutonomy: "AUTO", paused: false,
+      narration: { engine: "murf", voice: "af_heart", language: "en" }, music: { volumeDb: -18, duckDb: -12 }, twin: { voice: null, avatarId: null, avatarEngine: "avatar_iv" }, requestAutonomy: "AUTO", paused: false,
       notifications: { needsYou: true, delivered: true, telegram: false }
     });
     expect(resolveVideoPaneMetadata(null)).toEqual(metadata);
@@ -67,9 +67,11 @@ describe("Video pane contracts", () => {
       { ...timeline, transition: "explode" }, { ...timeline, overlays: [{ artifactId: "artifact:ov123456", fromSec: 3, toSec: 1 }] }, { ...timeline, version: 2 }]) {
       expect(videoTimelineSchema.safeParse(bad).success, JSON.stringify(bad).slice(0, 80)).toBe(false);
     }
-    expect(VIDEO_TTS_LANGUAGES.el).toEqual(["murf", "chatterbox", "cartesia", "livekit"]);
-    expect(VIDEO_TTS_LANGUAGES.en).toEqual(["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"]);
-    expect(VIDEO_TTS_LANGUAGES.sw).toEqual(["chatterbox"]);
+    expect(VIDEO_TTS_LANGUAGES.el).toEqual(["murf", "chatterbox", "cartesia", "livekit", "elevenlabs"]);
+    expect(VIDEO_TTS_LANGUAGES.en).toEqual(["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"]);
+    expect(VIDEO_TTS_LANGUAGES.sw).toEqual(["chatterbox", "elevenlabs"]);
+    // 140 characters: 10 s of Avatar IV ($0.805) plus ElevenLabs ($0.0112).
+    expect(videoTwinEstimate("α".repeat(140), "avatar_iv")).toEqual({ seconds: 10, usd: 0.82 });
     expect(videoTimelineSchema.parse({ ...timeline, narration: { segments: [{ atSec: 0, text: "Καλώς ήρθατε" }], language: "el", engine: "murf", voice: "el-GR-stavros" } }).narration).toMatchObject({ engine: "murf", voice: "el-GR-stavros" });
   });
 

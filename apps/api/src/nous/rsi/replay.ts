@@ -27,7 +27,7 @@ export function scorePrediction(item: NousEvalCase, prediction: string | null): 
   const expected = item.expected as { status?: string; answer?: string | null };
   if (input.form === "CARD") return typeof expected.answer === "string" ? cardTextMatched({ recommended: prediction, options: input.options ?? [] }, expected.answer) : null;
   const yesNo = decisionPrediction({ recommendation: `Prediction: ${prediction}`, body: "" });
-  if (yesNo) return yesNoPredictionMatched(yesNo, expected.status ?? "", expected.answer ?? null);
+  if (yesNo) return yesNoPredictionMatched(yesNo, expected.status ?? "", expected.answer ?? null, { recommendation: input.recommendation ?? null, options: input.options ?? [] });
   return optionPredictionMatched(prediction, { recommendation: input.recommendation ?? null, options: input.options ?? [] }, expected.status ?? "", expected.answer ?? null);
 }
 

@@ -38,8 +38,18 @@ describe("Mail Copilot's needs-you questions", () => {
     expect(mailCopilotQuestionAskSchema.safeParse({ question: "Reply?", options: ["Yes", "No"], recommended: "Maybe" }).success).toBe(false);
     expect(await askOf(event("REVIEW_REQUESTED", { reviewId: "mailr:1" }, "Review the reply to Anna")))
       .toEqual({ question: "Review the reply to Anna", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailr:1" } });
+    // Operator 19/12: a review with its draft asks what Approve does (to whom, from where), never the agent's change note; the body says it in words.
+    const raise = vi.fn(async (value: { body: string; payload: Record<string, unknown> }) => value as never);
+    await notifyMailCopilotEvent(event("REVIEW_REQUESTED", { reviewId: "mailr:2", from: "crew@example.test",
+      draft: { account: "op@example.com", to: ["isv@example.test"], subject: "Re: Onboarding", text: "Hello", threadId: "t1", inReplyToMessageId: "m1" } },
+    "Review: Replaces mailrev:qvlhuxCZpgvT. New January date only."), { roomId: pane.roomId, pane, owner: "user:operator", notifications: { raise, resolve: vi.fn(async () => 0) } });
+    expect(raise.mock.calls[0]![0].payload.ask).toMatchObject({ question: "Send this reply to isv@example.test from crew@example.test?", options: ["Approve", "Decline"] });
+    expect(raise.mock.calls[0]![0].body).toBe("Review: a corrected draft of an earlier one. New January date only.");
     expect(await askOf(event("RULE_PROPOSED", { ruleId: "mailrule:1" }, "Archive GitHub digests")))
       .toMatchObject({ answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:1" } });
+    // Operator 18/12: a rule card says what the rule does, never the pane's last report.
+    expect(await askOf(event("RULE_PROPOSED", { ruleId: "mailrule:2", condition: { domain: "bank.example", subjectPattern: "transaction" }, action: { type: "ARCHIVE" } }, "Rule proposed: Archive bank")))
+      .toMatchObject({ about: "ARCHIVE every mail from bank.example, subject like «transaction» (in op@example.com)" });
     expect(await askOf(event("NEEDS_USER", { ask: "Sign the bank's form?" }, "The bank asks for a signed form")))
       .toEqual({ question: "Sign the bank's form?", options: ["Yes", "No", "I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", account: "op@example.com", threadId: "t1" } });
   });

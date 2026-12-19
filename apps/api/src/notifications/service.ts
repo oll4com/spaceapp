@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   NOTIFICATION_SOURCE_LABELS, eventSchema, needsYouBack, needsYouBackOwed, needsYouHistory, needsYouBackState, notificationChannelEnabled, notificationRaiseInputSchema, resolveNotificationSettings,
-  type Event, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NeedsYouTranslation, type NotificationStreamPayload, type PushDevice, type PushDeviceRegistration, type PushLevel, type SpaceNotification, type UiLanguage, type UserSettings, heldForNous, isHandRequest, heldUnderAllowance, isNousApproval, isNousFirstCard, needsOperatorHands, needsOperatorHandsText, NEEDS_YOU_TOPIC_KINDS, sameNeedsYouTopic, needsYou, needsYouAsk, needsYouCardTexts, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYouTranslation, needsYouMail, agentLanguageOf, agentFilesNamedIn, cutAtBoundary, type AgentFileRef, type NeedsYouApprovalRate } from "@space/contracts";
+  type Event, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NeedsYouTranslation, type NotificationStreamPayload, type PushDevice, type PushDeviceRegistration, type PushLevel, type SpaceNotification, type UiLanguage, type UserSettings, heldForNous, isHandRequest, heldUnderAllowance, isNousApproval, isNousFirstCard, needsOperatorHands, needsOperatorHandsText, NEEDS_YOU_TOPIC_KINDS, sameNeedsYouTopic, needsYou, needsYouAsk, needsYouCardTexts, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYouTranslation, needsYouMail, agentLanguageOf, agentFilesNamedIn, cutAtBoundary, type AgentFileRef, type NeedsYouApprovalRate, needsYouReviewKind } from "@space/contracts";
 import type { SpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
@@ -17,7 +17,7 @@ export { storeBriefLookups } from "./needs-you-brief.js";
 export { logDecisions } from "./needs-you-log.js";
 import { ownerQuietNow } from "../owner-clock.js";
 import { ollaShopCard, shopOrderIds } from "../olla-shop.js";
-import { foldedEntries, foldedOn, foldTargetOf } from "./folded-cards.js";
+import { answeredOn, decidesOneItem, foldedEntries, foldedOn, foldTargetOf } from "./folded-cards.js";
 import { CARD_TRANSLATOR_VERSION, readsEnglish, translateCard, translateMail, type CardTranslate } from "./translate.js";
 // 8/12 needs-you audit: a default never picks a dismissal, a Decline (CAMPAIGN_REVIEW recommended "Decline") or a Mail flag's Yes / No for the operator.
 const NO_DEFAULT_PICK = /^(?:ignore it|not relevant|decline|yes|no)$/i;
@@ -270,7 +270,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   async function dropCarriedDuplicates(owner: string): Promise<number> {
     const open = (await everyRecord(owner, { status: "WAITING", source: "NOUS" })).filter(needsYou);
     let closed = 0;
-    for (const carry of open.filter((item) => item.dedupeKey?.startsWith(CLOSED_PANE_KEY))) {
+    // A card carried alone decides its own item (folded-cards.ts): two rule cards read alike, yet neither is the other.
+    for (const carry of open.filter((item) => item.dedupeKey?.startsWith(CLOSED_PANE_KEY) && !decidesOneItem(item))) {
       const carried = Array.isArray(carry.payload.carried) ? carry.payload.carried as Array<{ dedupeKey?: string | null }> : [];
       const screenOnly = carried.length > 0 && carried.every((item) => item.dedupeKey?.startsWith("room-agent-event:"));
       const newer = screenOnly ? undefined : open.find((item) => item.id !== carry.id && item.createdAt > carry.createdAt && sameAsk(item, carry));
@@ -292,6 +293,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         continue;
       }
       for (const { id, ...item } of foldedOn(card)) {
+        if (answeredOn(card, id)) continue;
         await service.raise({ ownerUserId: owner, ...item, payload: { ...item.payload, unfoldedFrom: card.id }, telegram: null })
           .catch((error: unknown) => deps.log?.warn({ err: error, notificationId: id }, "A folded card could not be raised again."));
       }
@@ -329,7 +331,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       // R16-9: a needs-you card asking with options and no recommended one takes the operator's usual answer to its kind, marked as such.
       const asked = parsed.payload.ask ? needsYouAsk({ title: parsed.title, body: parsed.body, payload: parsed.payload }) : null;
       if (asked?.options?.length && !asked.recommended && needsYou(parsed)) {
-        const base = await deps.nous?.recommend?.({ ownerUserId: parsed.ownerUserId, source: parsed.source, kind: parsed.kind, options: asked.options }).catch(() => null);
+        // Daily Nous errors 18/12 (Dana's «probe» review: "Approve by your last 37 answers", kind's own rate 1 answer, 50 %): a review learns only its own kind's rate.
+        const base = needsYouReviewKind(parsed) ? null : await deps.nous?.recommend?.({ ownerUserId: parsed.ownerUserId, source: parsed.source, kind: parsed.kind, options: asked.options }).catch(() => null);
         if (base) parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\nRecommended "${base.option}" by your last ${base.answers} answers.`),
           payload: { ...parsed.payload, ask: { ...asked, recommended: base.option }, baseRate: base } };
         // Space's own plan card (`derived`) takes only his past answers, never a default (30/11, plan clipboard:_PGpeausc0_y).

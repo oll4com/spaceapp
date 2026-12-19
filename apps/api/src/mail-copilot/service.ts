@@ -31,6 +31,8 @@ import { offeredStep } from "../nous/offered-step.js";
 import { courtesyReply, needsPaymentCheck, OLLA_MAILBOX, PAID_CLAIM_NOT_FOUND, paidClaimWithoutPayment, PAYMENT_CHECK_MISSING, paymentLine, shopMailForOperator, SKROUTZ_ORDER_NOTE, skroutzOrder, type PaymentCheck } from "../olla-shop.js";
 import { OPERATOR_READS_ACCOUNT_REASON, operatorReadsAccount } from "./operator-reads.js";
 import { replyRuleUnmet } from "./reply-word-rule.js";
+import { companiesNamed } from "./company-mix.js";
+import { thirdPartyMailIssue } from "./third-party-quality.js";
 import { RESET_ASK, resetRefusal } from "../signin-readback.js";
 import type { MailImapAccountInput, NousProgram, SiteSignin } from "@space/contracts";
 
@@ -247,6 +249,11 @@ const LEARNABLE: Partial<Record<MailOperatorAction, "ARCHIVE" | "MOVE" | "LABEL"
 const REVERSES: Partial<Record<MailOperatorAction, MailOperatorAction[]>> = { UNARCHIVE: ["ARCHIVE", "MOVE"], UNTRASH: ["TRASH"], UNLABEL: ["LABEL", "MOVE"] };
 /** Restore guard (plan clipboard:7CXNVWatGSsd C8: 147 operator restores of agent archives in 30 d): a sender domain + subject shape the operator brought back this often stays in the inbox. */
 const RESTORES = ["UNARCHIVE", "UNTRASH", "NOT_SPAM"];
+/** Whether a logged Space write is what Gmail history shows as `action`; a label/unlabel of INBOX reads back as an unarchive/archive (17/12: 110 agent re-inboxings were logged as the operator's restores). */
+function spaceWroteIt(row: MailActionRecord, action: MailOperatorAction): boolean {
+  if (row.action === action || (action === "REPLY" && row.action === "FORWARD")) return true;
+  return row.labelIds.includes("INBOX") && ((row.action === "LABEL" && action === "UNARCHIVE") || (row.action === "UNLABEL" && action === "ARCHIVE"));
+}
 const RESTORE_GUARD_MIN = 2;
 /** A restored shape covers the subjects it starts with, word-bounded, as a rule's subject pattern does: "…backup failed" covers "…backup failed: interrupted by signal" (C16). */
 const restoredShapeCovers = (restored: string | null, key: string) => !!restored && key.startsWith(restored) && !/[\p{L}\p{N}]/u.test(key[restored.length] ?? "");
@@ -545,12 +552,23 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   }
   /**
    * Operator 26/11 (nous_msg:c8000184, Space Memory c162dd24): «ποτέ δεν συνδυάζουμε σε κανένα πρόγραμμα, σε κανένα email τις 2 εταιρείες μεταξύ τους» —
-   * one program could cancel both. shortcut: a fixed pair of names; move it to a mail memory kind if more companies get this rule.
+   * one program could cancel both. Names and ids come from nous_programs (company-mix.ts); a company id not recorded in its program is not seen.
    */
-  function refuseMixedCompanies(text: string): void {
-    const named = NEVER_IN_ONE_MAIL.filter((company) => new RegExp(`\\b${company}\\b`, "i").test(text));
-    if (named.length > 1) throw new SpaceConflictError(`Not raised: this mail names both ${named.join(" and ")}, and the operator's rule is never to combine `
-      + "the two companies in one mail or program (26/11, Space Memory c162dd24). Write one mail per company. Nothing was recorded.");
+  async function refuseMixedCompanies(owner: string, text: string, nothing = "Nothing was recorded."): Promise<void> {
+    const named = companiesNamed(text, await options.programs?.(owner).catch(() => []) ?? [], NEVER_IN_ONE_MAIL);
+    if (named.length > 1) throw new SpaceConflictError(`Refused: this mail names ${named.join(" and ")} (by name or by an id from their programs), and the operator's rule is `
+      + "never to combine our companies in one mail, form or program to a provider (26/11 c162dd24, 18/12): both could be banned. Write one mail per company, "
+      + `each from that company's own address. ${nothing}`);
+  }
+  /** Operator 18/12 (goal 401b115b): an agent's mail to someone outside our accounts is no test or probe and is in the recipient's language (third-party-quality.ts). */
+  async function refuseThirdPartyIssue(client: GmailClient, draft: MailComposeInput, threadText: string | null | undefined, nothing: string, checkLanguage = true): Promise<void> {
+    let issue = thirdPartyMailIssue(draft, threadText, checkLanguage);
+    // A new mail has no thread to show the recipient's language: their last mail to us does (a Greek company on a .com domain, 18/12).
+    const address = !threadText && issue ? senderAddress(draft.to[0] ?? "") : "";
+    const [last] = address ? (await client.listMessages({ q: `from:${address}`, maxResults: 1 }).catch(() => ({ ids: [] }))).ids : [];
+    const words = last ? await client.message(last, "metadata").then((message) => typeof message.snippet === "string" ? decodeEntities(message.snippet) : "", () => "") : "";
+    if (words) issue = thirdPartyMailIssue(draft, words, checkLanguage);
+    if (issue) throw new SpaceConflictError(`Refused: ${issue}. ${nothing}`);
   }
   async function refuseCommitment(owner: string, draft: MailComposeInput, scheduling = false): Promise<void> {
     // A thread that asks to arrange a call is answered with the call: that is the reply it asked for, not an outside promise.
@@ -857,7 +875,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     // The thread may sit in another mailbox than the From (founders@nousapp.example composes a reply to a thread in a connected Gmail); a foreign id just reads nothing.
     const history = await mapLimited(accounts, 4, async (account) => historyEvidence(await clientFor(owner, account.email), account.email, ours, targets, threadId).catch(() => []));
     const recorded = catalogEvidence(await options.senderHistory?.().catch(() => null) ?? null, targets);
-    return resolveSender([...programEvidence(programs, targets, threadId), ...signins.flatMap(signinEvidence), ...recorded, ...history.flat()], input.to);
+    return resolveSender([...programEvidence(programs, targets, threadId), ...signins.flatMap(signinEvidence), ...recorded, ...history.flat()], input.to, input.account);
   }
   /** Why sending this draft would fail at the send (no "Send mail as" route for its thread's corporate address), null when it would go. */
   /** The From a send of `draft` uses (replySender) and why it cannot go, null when it can. */
@@ -917,7 +935,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const recent = await repository.listActions(owner, { accountEmail: email, threadId: change.threadId, since });
       const job = jobLabelChange(change, ignored);
       if (job.added.length || job.removed.length) return logJobFiling(owner, email, client, change.threadId, job, recent);
-      const fresh = classifyThreadChange(change, ignored).filter((entry) => !recent.some((row) => row.action === entry.action || (entry.action === "REPLY" && row.action === "FORWARD")));
+      const fresh = classifyThreadChange(change, ignored).filter((entry) => !recent.some((row) => spaceWroteIt(row, entry.action)));
       if (!fresh.length) return 0;
       let facts: MailRuleSubject | null;
       let messages: GmailJson[] = [];
@@ -1354,6 +1372,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const references = header(headers, "References") || null;
       const { sender, unsendable } = await replySender(owner, client, input, original);
       if (unsendable && by !== "operator") throw new SpaceConflictError(`${unsendable.why} Nothing was sent: ${unsendable.remedy}`);
+      if (by !== "operator") await refuseMixedCompanies(owner, `${input.subject}\n${input.text}`, "Nothing was sent.");
+      if (by === "agent") await refuseThirdPartyIssue(client, input, typeof original?.snippet === "string" ? decodeEntities(original.snippet) : null, "Nothing was sent.");
       // Operator 1/12 e39715ba, 4/12 ce8cce07: example.invalid customer mail and payment/refund mail go through the operator's review, whatever the autonomy or rule.
       const shop = by === "agent" ? (operatorReadsAccount([input.account, sender.from]) ? OPERATOR_READS_ACCOUNT_REASON : shopMailForOperator(input)) : null;
       if (shop) throw new SpaceConflictError(`MAIL_NEEDS_REVIEW: ${shop}; nothing was sent. Ask with space_mail_review_request.`);
@@ -1408,6 +1428,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       // A reply draft carries the threading headers too, or Gmail starts a new thread despite the threadId.
       const original = input.inReplyToMessageId ? await client.message(input.inReplyToMessageId, "metadata").catch((error) => { throw gmailError(input.account, error); }) : null;
       const headers = (original?.payload as { headers?: unknown } | undefined)?.headers;
+      if (by === "agent") await refuseMixedCompanies(owner, `${input.subject}\n${input.text}`, "Nothing was saved.");
+      if (by === "agent") await refuseThirdPartyIssue(client, input, typeof original?.snippet === "string" ? decodeEntities(original.snippet) : null, "Nothing was saved.");
       const { sender } = await replySender(owner, client, input, original);
       if (by === "agent" && SHARED_MAIL_DOMAIN.test(sender.from.toLowerCase()) && PROGRAM_MAIL.test(`${input.subject}\n${input.text}`)) {
         throw new SpaceConflictError(`Not drafted: a credits or startup-program mail would go from ${sender.from}. Operator rule 12/11 (Space memory 966252e2): the operator reads every such mail `
@@ -1487,10 +1509,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     listEvents: (owner: string, filter: { paneId?: string; accountEmail?: string; threadId?: string; types?: string[]; since?: string; limit?: number }) => repository.listEvents(owner, filter),
     // ---- runs and the work loop ---------------------------------------------------------------
     async pendingItems(owner: string, paneId: string | null): Promise<MailCopilotPendingItem[]> {
-      const events = await repository.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED", "REVIEW_REQUESTED", "REVIEW_DECIDED"] });
-      const done = new Set(events.filter((event) => event.type === "ANSWERED" || event.type === "REVIEW_DECIDED").map((event) => String(event.payload.questionId ?? event.payload.reviewId ?? "")));
-      return events.filter((event) => (event.type === "QUESTION" && !done.has(String(event.payload.questionId))) || (event.type === "REVIEW_REQUESTED" && !done.has(String(event.payload.reviewId))))
-        .map((event) => ({ id: String(event.type === "QUESTION" ? event.payload.questionId : event.payload.reviewId), kind: event.type === "QUESTION" ? "QUESTION" as const : "REVIEW" as const, eventId: event.id, paneId: event.paneId,
+      return (await repository.listOpenPrompts(owner, paneId)).map((event) => ({ id: String(event.type === "QUESTION" ? event.payload.questionId : event.payload.reviewId), kind: event.type === "QUESTION" ? "QUESTION" as const : "REVIEW" as const, eventId: event.id, paneId: event.paneId,
           accountEmail: event.accountEmail, threadId: event.threadId, message: event.message, payload: event.payload, createdAt: event.createdAt }));
     },
     async runView(owner: string, paneId: string): Promise<MailCopilotRunView> {
@@ -1828,10 +1847,12 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         overrides = await refuseForbidden(owner, `${input.draft.subject} ${input.summary}`, input.draft.to[0], input.draft.account, scheduling || ownOnly || !input.draft.threadId, order, true,
           { text: `${input.draft.subject}\n${input.draft.text}`, files: files.length }, input.draft.threadId, inboundText);
         await refuseCommitment(owner, input.draft, scheduling);
-        refuseMixedCompanies(`${input.draft.subject}\n${input.draft.text}\n${input.summary}`);
+        await refuseMixedCompanies(owner, `${input.draft.subject}\n${input.draft.text}\n${input.summary}`, "No review was raised.");
+        // The operator's order lets a language the check misreads through (a Greek company on a .com domain); a test mail never.
+        const client = await clientFor(owner, input.draft.account);
+        await refuseThirdPartyIssue(client, input.draft, inboundText, "No review was raised.", !order);
         await refuseWorkingSigninSupport(owner, input.draft, order);
         // 23/11 Banggood, 26/11 Linkwise (decisions e9aea0da, 7763df63): approved reviews the send then refused; the same check now runs before the card.
-        const client = await clientFor(owner, input.draft.account);
         const original = input.draft.inReplyToMessageId ? await client.message(input.draft.inReplyToMessageId, "metadata").catch((error) => { throw gmailError(input.draft.account, error); }) : null;
         const { sender, unsendable, reason } = await replySender(owner, client, input.draft, original);
         if (unsendable) throw new SpaceConflictError(`${unsendable.why} No review was raised: ${unsendable.remedy}`);
@@ -2461,7 +2482,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
 }
 /** The run's closing line on the real inbox: Gmail's count per account, what the scan listed, why listed threads made no item, and the accounts not fully checked. */
 // Kept reasons that leave a thread in the inbox on purpose: an open item or review, a thread handed to the operator, an unsent draft, our own copy (C15).
-const KEPT_FOR_A_REASON = new Set(["waiting", "NEEDS_USER", "DRAFTED", "ownCopy", "skroutzOrder"]);
+// 18/12 engproj:JOujiwQwCes1: own campaign mail stays on purpose (ed8c7e5e61, seed copies) and never gets an item; NOT HANDLED sent agents hunting it daily.
+const KEPT_FOR_A_REASON = new Set(["waiting", "NEEDS_USER", "DRAFTED", "ownCopy", "skroutzOrder", "campaignMail"]);
 // 14/12 engproj:tNCLYpX2kzvV: a Skroutz hand-off is recorded TRIAGED (12/12) yet stays in the inbox by operator rule; 51/51 runs a day failed on it and re-triaged it hourly.
 const keptAs = (event: MailCopilotEvent) => event.type === "TRIAGED" && event.payload.skroutzOrder === true ? "skroutzOrder" : event.type;
 export function inboxReport(counts: Array<{ account: string; threads: number | null; error: string | null }>, scan: { failed: MailThreadsPage["errors"]; listed: Record<string, number>; kept: Record<string, number> }) {
@@ -2482,7 +2504,7 @@ export function inboxReport(counts: Array<{ account: string; threads: number | n
   const keptSum = Object.values(scan.kept).reduce((sum, count) => sum + count, 0);
   // Kept is the scan's snapshot, the count is read after it; another pane can move mail in between (audit: kept 42 vs 41 in all).
   const delta = counted.length === accounts.length && keptSum > total ? `; the inbox changed after the scan (it kept ${keptSum}, Gmail counts ${total} now)` : "";
-  const label = (type: string) => type === "waiting" ? "waiting on an open item or review" : type === "skroutzOrder" ? "Skroutz order for the API runner" : type.toLowerCase().replace("_", " ");
+  const label = (type: string) => type === "waiting" ? "waiting on an open item or review" : type === "skroutzOrder" ? "Skroutz order for the API runner" : type === "campaignMail" ? "own campaign mail" : type.toLowerCase().replace("_", " ");
   const why = Object.entries(scan.kept).sort((a, b) => b[1] - a[1]).map(([type, count]) => `${count} ${label(type)}`);
   // 7/12 engproj:Zpf7yDain9Ld: 53 INBOX threads kept by old decisions (18 skipped, archived, labeled...) passed as done; only these keep a thread for a reason.
   const loose = Object.entries(scan.kept).filter(([type]) => !KEPT_FOR_A_REASON.has(type)).sort((a, b) => b[1] - a[1]);

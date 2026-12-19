@@ -9,7 +9,8 @@ import { header, parseParticipants } from "./gmail-mime.js";
 export interface SenderEvidence { address: string; kind: "APPLICATION" | "REGISTRATION" | "CORRESPONDENCE" | "INBOUND"; source: string; at: string;
   /** CORRESPONDENCE: whom that mail of ours went to. */ to?: string[];
   /** APPLICATION: the program matched only because its page is on the recipient's domain. */ byPage?: boolean
-  /** CORRESPONDENCE: our own earlier mail in the very thread being answered. */ inThread?: boolean }
+  /** CORRESPONDENCE: our own earlier mail in the very thread being answered. */ inThread?: boolean
+  /** APPLICATION: the program's account cites an operator order for it (nous_programs.account "… operator order nous_msg:…"). */ ordered?: boolean }
 export interface SenderResolution { from: string | null; reason: string; candidates: string[] }
 
 const RANK: Record<SenderEvidence["kind"], number> = { APPLICATION: 3, REGISTRATION: 3, CORRESPONDENCE: 2, INBOUND: 1 };
@@ -26,7 +27,11 @@ export const registrationKind = (subject: string): "APPLICATION" | "REGISTRATION
     : /\b(?:verify (?:your )?email|confirm (?:your )?(?:email|registration|account)|registration (?:complete|confirmation)|account (?:created|activated))\b/i.test(subject) ? "REGISTRATION" : null;
 
 /** Strongest kind wins; within it the newest (a later registration is the changed address); the others stay named in the reason. */
-export function resolveSender(all: SenderEvidence[], recipients: string[] = []): SenderResolution {
+export function resolveSender(all: SenderEvidence[], recipients: string[] = [], account?: string): SenderResolution {
+  // Operator 18/12 (azure-foundry-quota-Exampleco): an account the operator ordered for a program reaching these recipients decides when we compose from it, free mail included;
+  // a plain free-mail account stays refused (95 programs name the sign-up Gmail, the Pharos breach of 3/12).
+  const ordered = account ? all.find((row) => row.ordered && !row.byPage && row.address === account.toLowerCase()) : undefined;
+  if (ordered) return { from: ordered.address, candidates: [ordered.address], reason: `operator order in the registry: ${ordered.source}` };
   // Temu seller mail to someone@example.invalid (8/12) was refused for partners@unboxexpert.example, the Temu affiliate programs' account: a program matched only by its
   // page's domain says nothing about a recipient we already wrote to from a corporate address, so that correspondence decides for them.
   const exact = new Set(recipients.map(addressOf));
@@ -64,7 +69,8 @@ export function programEvidence(programs: NousProgram[], targets: string[], thre
     || program.contacts.some((contact) => (contact.toLowerCase().match(EMAILS) ?? []).some((address) => reaches(address, targets)));
   return programs.filter((program) => program.account && (direct(program) || targets.includes(host(program.url))))
     .flatMap((program) => (program.account!.toLowerCase().match(EMAILS) ?? []).map((address) => ({ address, kind: "APPLICATION" as const,
-      source: `program ${program.id} (${program.program}) applied with ${program.account}`, at: program.appliedAt ?? program.createdAt, ...(direct(program) ? {} : { byPage: true }) })));
+      source: `program ${program.id} (${program.program}) applied with ${program.account}`, at: program.appliedAt ?? program.createdAt,
+      ...(/\boperator\b|nous_msg:/i.test(program.account!) ? { ordered: true } : {}), ...(direct(program) ? {} : { byPage: true }) })));
 }
 
 /** The address a stored site sign-in uses for a recipient's domain. */
@@ -121,8 +127,11 @@ export const CATALOG_KIND: Record<string, SenderEvidence["kind"]> = { REG_MAIL: 
 /** Operator 3/12 (nous_msg:b8dd0b77): our recorded history with a counterpart (Exim sends, older mail, every mailbox) that a live Gmail search can miss. */
 export function catalogEvidence(catalog: SenderCatalog | null, targets: string[], kinds = CATALOG_KIND): SenderEvidence[] {
   const domains = targets.filter((target) => !target.includes("@"));
+  // 18/12: nvidia's entry lists Microsoft support addresses, so its AWS mail decided a Microsoft From; a domain another entry owns matches only that entry.
+  const owned = new Set((catalog?.counterparts ?? []).flatMap((entry) => strings(entry.domains).map((domain) => domain.toLowerCase())));
+  const loose = targets.filter((target) => target.includes("@") || !owned.has(target));
   return (catalog?.counterparts ?? []).filter((entry) => strings(entry.domains).some((domain) => domains.some((target) => domain === target || domain.endsWith(`.${target}`)))
-    || strings(entry.counterpartAddresses).some((address) => reaches(address.toLowerCase(), targets)))
+    || strings(entry.counterpartAddresses).some((address) => reaches(address.toLowerCase(), loose)))
     .flatMap((entry) => [...(entry.evidence ?? []), ...(entry.inboundEvidence?.sample ?? []).map((row) => ({ ...row, kind: "INBOUND", address: row.to }))]
       .flatMap((row) => strings(row.address).map((address) => ({ ...row, address })))
       .filter((row) => row.kind && kinds[row.kind])

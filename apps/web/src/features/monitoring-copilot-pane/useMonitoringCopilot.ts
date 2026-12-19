@@ -22,6 +22,7 @@ export function useMonitoringCopilotData(pane: Pane, enabled: boolean): Monitori
   const [runtimes, setRuntimes] = useState<AgentRuntimeRegistry | null>(() => api.cliRuntimesSnapshot());
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
+  const lastJson = useRef("");
   // A ref, so a language change never rebuilds `refresh` (and restarts the polling that depends on it).
   const language = useUiLanguage();
   const languageRef = useRef(language);
@@ -31,7 +32,10 @@ export function useMonitoringCopilotData(pane: Pane, enabled: boolean): Monitori
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
       try {
-        setState(await api.monitoringCopilotState(pane.id));
+        const next = await api.monitoringCopilotState(pane.id);
+        // The poll and every live event refetch everything; an unchanged answer keeps the old objects, so the pane does not redraw.
+        const json = JSON.stringify(next);
+        if (json !== lastJson.current) { lastJson.current = json; setState(next); }
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "The Monitoring Copilot could not be loaded."));
@@ -62,6 +66,7 @@ export function useMonitoringCopilotData(pane: Pane, enabled: boolean): Monitori
 
   usePanePolling(() => refresh(), 30_000, enabled, true, pane.id);
 
-  const setSettings = useCallback((metadata: MonitoringCopilotPaneMetadata) => setState((current) => current ? { ...current, metadata } : current), []);
+  // Local edits bypass the poll, so the next answer must apply even if it equals the previous one.
+  const setSettings = useCallback((metadata: MonitoringCopilotPaneMetadata) => { lastJson.current = ""; setState((current) => current ? { ...current, metadata } : current); }, []);
   return useMemo(() => ({ state, runtimes, error, refresh, setSettings }), [state, runtimes, error, refresh, setSettings]);
 }

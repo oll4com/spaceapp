@@ -1439,6 +1439,8 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
                 onChange={(e) => setTimeZone(e.target.value)}
                 disabled={isLive}
               >
+                {/* the browser's own zone may be missing from the list; without it the select would show Bangkok while the session uses this zone */}
+                {!TIME_ZONE_OPTIONS.some((option) => option.value === timeZone) && <option value={timeZone}>{timeZone}</option>}
                 {TIME_ZONE_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>{t(option.label)}</option>
                 ))}

@@ -9,6 +9,7 @@ import { StickyStore } from "./accounts/sticky-store.js";
 import { registerAccountAdminRoutes } from "./admin/account-admin.js";
 import { azureCodexCapabilitiesClient, azureRoomClient } from "./azure-credit-room-client.js";
 import { readAzureCredit } from "./azure-credit-reading.js";
+import { parseAzureGate } from "./providers/key-pools/azure-usage-gate.js";
 import { antigravityAccountActions, registerAntigravitySignInRoutes } from "./admin/antigravity-sign-in.js";
 import { apiKeyAccountActions, googleAiEntry, openAiApiAccountActions, registerApiKeyAccountRoutes } from "./admin/api-key-accounts.js";
 import { ModelChecks, startModelProbe } from "./providers/key-pools/model-checks.js";
@@ -218,7 +219,16 @@ async function main() {
         // The Claude credit pools' spend since their grant began, from the gateway's daily sums.
         creditSpent: async (provider, sinceDay) => (await repository.providerDailyUsage(sinceDay)).filter((row) => row.provider === provider).reduce((sum, row) => sum + row.costUsd, 0),
         azureCodexCapabilities: config.ngw ? undefined : azureCodexCapabilitiesClient(process.env),
-        azureRoom: config.ngw ? undefined : azureRoomClient(process.env), sharedCredit: readAzureCredit }));
+        azureRoom: config.ngw ? undefined : azureRoomClient(process.env), sharedCredit: readAzureCredit,
+        azureGate: parseAzureGate(process.env.SPACE_GATEWAY_AZURE_CREDIT_GATE),
+        accountSpent: async (accountId, day) => (await repository.accountDailyUsage(day, day)).filter((row) => row.accountId === accountId).reduce((sum, row) => sum + row.costUsd, 0),
+        peakDaySpent: async (provider, accountId, sinceDay) => {
+          const rows = accountId ? (await repository.accountDailyUsage(sinceDay, new Date().toISOString().slice(0, 10))).filter((row) => row.accountId === accountId)
+            : (await repository.providerDailyUsage(sinceDay)).filter((row) => row.provider === provider);
+          const days = new Map<string, number>();
+          for (const row of rows) days.set(row.day, (days.get(row.day) ?? 0) + row.costUsd);
+          return Math.max(0, ...days.values());
+        } }));
       registerAntigravityProxyRoutes(app, { pool: antigravityPool, repository, logs, settings, sticky: sticky.antigravitySessions, compression, settleKeyUsage,
         tenant: tenancy ? helpers : antigravityKeyTenant(helpers) });
       // Make AI (plan clipboard:F1nJVLcoWdd- step 4): off until SPACE_GATEWAY_MAKE_MODEL names the relay's model; never in NGW_MODE.

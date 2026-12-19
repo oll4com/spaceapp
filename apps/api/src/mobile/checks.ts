@@ -47,7 +47,7 @@ export function createMobileChecks(deps: {
     if (!phone.scopes.includes("decide")) return refuse(403, "MOBILE_DECIDE_REQUIRED", "Answer this on a computer, or allow this phone to decide.");
     const device = (await deps.devices.list(request.user!.id)).find((row) => row.id === phone.id);
     const sig = request.headers[MOBILE_SIG_HEADER];
-    if (!device?.decidePublicSpki || typeof sig !== "string") return refuse(403, "DECIDE_SIGNATURE", "This answer needs your fingerprint on the phone.");
+    if (!device?.decidePublicSpki || typeof sig !== "string") return refuse(403, "DECIDE_SIGNATURE", "This phone cannot sign this answer: pair it again, or answer on a computer.");
     const key = createPublicKey({ key: Buffer.from(device.decidePublicSpki, "base64url"), format: "der", type: "spki" });
     // shortcut: one code for a changed item and a bad signature (the request does not carry the hash it signed); the app refreshes either way.
     if (!verify("sha256", input, { key, dsaEncoding: "der" }, Buffer.from(sig, "base64url"))) {
@@ -125,7 +125,7 @@ export function createMobileChecks(deps: {
         if (input) inputs.push(input);
       }
       // shortcut: one signature header carries one statement; a Thread with two signed decisions open is dismissed on a computer, sign a list if that ever matters.
-      if (inputs.length > 1) return refuse(409, "INBOX_SIGN_ONE", "More than one ask here needs your fingerprint; answer them one by one, or dismiss this on a computer.");
+      if (inputs.length > 1) return refuse(409, "INBOX_SIGN_ONE", "More than one ask here needs this phone's signature; answer them one by one, or dismiss this on a computer.");
       return inputs[0] ? signed(request, inputs[0]) : null;
     }
     if (rule.linkedDecisionSignature) {

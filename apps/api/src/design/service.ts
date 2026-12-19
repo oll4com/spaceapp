@@ -124,7 +124,7 @@ export function createDesignService(options: DesignServiceOptions) {
   const now = options.now ?? Date.now;
   const iso = () => new Date(now()).toISOString();
   const starting = new Map<string, Promise<boolean>>();
-  // shortcut: in memory, one document per pane until the API restarts (a closed pane's stays too); move to the DB if previews must survive a restart.
+  // In memory, one document per pane: it goes when the pane closes or its room is deleted (forgetPreviews) or the API restarts.
   const previews = new Map<string, { seq: number; doc: DesignPreview | null }>();
   const opening = new Map<string, Promise<Pane | null>>();
   const lastKickoff = new Map<string, number>();
@@ -602,6 +602,14 @@ export function createDesignService(options: DesignServiceOptions) {
       if (previews.get(pane.id)?.seq === seq) previews.set(pane.id, { seq, doc });
     },
     latestPreview: (pane: Pane): DesignPreview | null => previews.get(pane.id)?.doc ?? null,
+    /** Drops a closed pane's preview; with no id, those whose pane is gone (a deleted room takes its panes without a PANE_CLOSED). */
+    async forgetPreviews(paneId?: string): Promise<void> {
+      if (paneId) { previews.delete(paneId); return; }
+      for (const id of [...previews.keys()]) {
+        // Only a pane that is gone; a passing store error keeps the preview.
+        await Promise.resolve().then(() => store.getPane(id)).catch((error: unknown) => { if (error instanceof SpaceNotFoundError) previews.delete(id); });
+      }
+    },
     /**
      * A new version of an asset: a template asset re-renders with changed text, and one design resizes to other formats
      * ("Also make"); an image that is no template is composed onto each new format as a photo background.

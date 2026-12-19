@@ -11,12 +11,12 @@ import { NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
 import type { ApprovalSettlement } from "./approvals.js";
 import { predictionAccuracy } from "./predictions.js";
 import { titleWords } from "./pane-notices.js";
-import { cardAnswerOnly, NOUS_WEIGHTS, type NousDimension, type NousDimensionScore, type NousScorecard } from "./progress.js";
+import { NOUS_WEIGHTS, type NousDimension, type NousDimensionScore, type NousScorecard } from "./progress.js";
 import { classifySpaceFailure } from "./space-provider.js";
 import { SETTLED_DECISION_OUTCOME } from "./workbench.js";
 import { CLOSE_PARKED, scorePushItems, type PanelessPlan, type UnworkedScoreVariable } from "./score-push.js";
 import { heldToolFailures, historicalToolHold, toolErrorSamples } from "./tool-holds.js";
-import { byShortId } from "./short-id.js";
+import { correctionCounter } from "./correction-count.js";
 
 /**
  * Score (operator 3/11 23:11 BKK «θα σε βαθμολογεί αρνητικά όσο πλάνα και request μένουν ανοιχτά», plan clipboard:1NF6u6gcCwtj): Nous's
@@ -28,8 +28,8 @@ export const NOUS_SCORE_WEIGHTS = {
   /** Each open plan, its squared full-day age, and more when no open pane works on it or it is STALLED (stalled-plans.ts). */
   openPlan: -2, openPlanPerDay: -2, planAgeExponent: 2, planNoWorkingPane: -3, planStalled: -5,
   /**
-   * Each closed plan still parked (operator 13/11 nous_msg:4080b166, plan clipboard:7S_jA46vDkU9): its squared full days since it last moved
-   * (parkedSince: the park, a met condition, progress, or the date it waits for), so the first day is free. Open parked plans are under Open plans.
+   * Each parked plan, open or closed (operator 13/11 nous_msg:4080b166, plan clipboard:7S_jA46vDkU9; a park holds it open since 18/12): its squared full days since it last moved
+   * (parkedSince: the park, a met condition, progress, or the date it waits for), so the first day is free.
    */
   parkedPlanPerDay: -2,
   /**
@@ -69,6 +69,8 @@ export const NOUS_SCORE_WEIGHTS = {
    * UTC: Open plans −2,680, Daily Nous errors −2,981).
    */
   lostAtResetPerPoint: -95,
+  /** Each pane needs-you in the window (operator 18/12: «αν ζητανε απο εμενα βοηθεια … αρνητικη βαθμολογια»): Nous and the tools come first. */
+  operatorAsk: -10,
   /** Each operator correction in the turn facts, and each decision flagged could-have-decided. */
   correction: -5, couldHaveDecided: -3,
   /** Per point of the scorecard's overall above (+) or below (−) its 2026-10-17 baseline, split by dimension as its weights split it. */
@@ -154,15 +156,6 @@ const emptyDay = (day: string): NousScoreDayErrors => ({ day, calls: 0, failed: 
 const HOST_SHUTDOWNS = [["2026-11-12T05:32:30Z", "2026-11-12T05:35:30Z"], ["2026-11-12T05:41:30Z", "2026-11-12T05:46:10Z"]]
   .map(([from, to]) => [Date.parse(from!), Date.parse(to!)] as const);
 const endedInHostShutdown = (endedAt: string) => { const at = Date.parse(endedAt); return HOST_SHUTDOWNS.some(([from, to]) => at >= from && at <= to); };
-/**
- * 22/11 corrections ×39 (each read with the operator's words): three stored before the 20/11 burst hold (f190754841) break the persona's rule.
- * 66ac312a (16/11 13:58) and ccf452a2 (17/11 03:14) repeat 1a3e96a0 and 89efda83 while that work was still open; 74a2b433 (18/11 15:22) is an
- * order (move the Braintrust authenticator to the Vault), and its stale code card is charged once as 4fa67673. Only these stored rows; the hold in tools.ts covers new ones.
- * 22/11 corrections ×37 (second read): db5f61ca (17/11 03:37, «Reset password … μόνο το εμαιλ») is the third ask in 90 min for 89efda83's reset, while Dana built it.
- * 7/12 dcae3678 (08:03, «Πόσο κοστίζει αυτό που ζήτησες;; δεν με ρώτησες…») asks about the Civo IP mail the operator ordered (6/12 bc27e7ad) and approved (3e3b0e2d).
- */
-const NOT_CORRECTIONS = new Set(["nous_msg:66ac312a9c12453db20081ad", "nous_msg:ccf452a2bf474536b8d4e685", "nous_msg:74a2b4338ca74e0e92394df9", "nous_msg:db5f61cafe3847b1ad5f59f6",
-  "nous_msg:dcae367836ab4d32897b4da2"]);
 /** 29/11 17:07Z: e32de309 was the inline "Not now" button, which sent DECLINE; the operator wrote «για αύριο… σε Needs you» that minute. The button says Decline since. */
 const NOT_DECLINES = new Set(["nous_decision:e32de309ebb34f88851de5e3"]);
 
@@ -179,28 +172,9 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
     if (!days.has(day)) days.set(day, emptyDay(day));
     return days.get(day)!;
   };
-  // 13/11 (5 of 37 corrections in 2 days re-marked an operator message an earlier outcome had charged): one operator message is one correction.
-  const chargedMessages = new Set<string>();
-  const chargedByText = new Map<string, number[]>();
-  // 14/11 slice 7 (3 of 55 in 7 days, saved before or as b5d8566290 reached stable): the persona's rule tools.ts applies at outcome time,
-  // for corrections already stored: an answer from a card ("[Room · Pane] My answer to …") answers Nous's own question, never a correction.
-  const cardAnswers = new Set((input.messages ?? []).filter((message) => cardAnswerOnly(message.text ?? "")).map((message) => message.id));
-  // Slice 15 (13/11 14:22 «δεν δουλεύει ούτε απο εκεί!!!…» and 10/11 04:37 sent twice seconds apart, each given its own outcome): a message
-  // with the same text as a charged one sent within DOUBLE_SEND_MS is the same send, so the same correction. Technical bound: a double send
-  // lands in seconds; the same words minutes later are a new complaint (repeats covers those).
-  const DOUBLE_SEND_MS = 60_000;
-  const sent = new Map((input.messages ?? []).map((message) => [message.id, { text: (message.text ?? "").replace(/\s+/g, " ").trim().toLowerCase(), at: Date.parse(message.at ?? "") }]));
+  const counts = correctionCounter(input.messages);
   // Bob 14/11 (three slices chased causes already fixed on stable): each cause's latest time, so the lever shows which still recur.
   const seen = (day: NousScoreDayErrors, key: string, at: string) => { if (!(Date.parse(day.last?.[key] ?? "") >= Date.parse(at))) day.last = { ...day.last, [key]: at }; };
-  const doubleSend = (id: string) => {
-    const one = sent.get(id);
-    if (!one?.text) return false;
-    const times = chargedByText.get(one.text);
-    return Boolean(times?.some((at) => Math.abs(at - one.at) <= DOUBLE_SEND_MS));
-  };
-  // Daily Nous errors 28/11 (nous_msg:bb0df550 charged twice): an outcome naming a message by its short id is that message.
-  const messageRefs = [...sent.keys()].map((id) => ({ id }));
-  const fullId = (id: string) => sent.has(id) ? id : byShortId(messageRefs, id)?.id ?? id;
   for (const fact of [...input.facts].sort((a, b) => a.endedAt.localeCompare(b.endedAt))) {
     const day = on(fact.endedAt);
     if (!day) continue;
@@ -215,21 +189,9 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
       if (cause) day.causes = { ...day.causes, [name]: cause.split("\n")[0]!.slice(0, 120) };
     }
     for (const outcome of fact.outcomes) {
-      const ids = (outcome.messageIds ?? []).map(fullId);
-      if (!outcome.correction || (ids.length && ids.every((id) => chargedMessages.has(id) || cardAnswers.has(id) || doubleSend(id) || NOT_CORRECTIONS.has(id)))) continue;
-      // 14/11 (intratrade ×2, Nous provider ×3, load ×5, appointment links ×4 in 7 days): a complaint again about a mistake already charged is that one correction.
-      // shortcut: "not yet reported fixed" is Nous's word; compare with the Done record's time if repeats get misused.
-      const repeat = !!outcome.repeats && chargedMessages.has(fullId(outcome.repeats));
-      ids.forEach((id) => {
-        if (chargedMessages.has(id)) return;
-        chargedMessages.add(id);
-        const info = sent.get(id);
-        if (info?.text) {
-          const list = chargedByText.get(info.text);
-          if (list) list.push(info.at); else chargedByText.set(info.text, [info.at]);
-        }
-      });
-      if (!repeat) { day.corrections += 1; day.records = [...day.records ?? [], `correction ${ids[0] ?? "(no message)"}: ${outcome.summary}`]; seen(day, "corrections", fact.endedAt); }
+      const chargedId = counts(outcome);
+      if (!chargedId) continue;
+      day.corrections += 1; day.records = [...day.records ?? [], `correction ${chargedId}: ${outcome.summary}`]; seen(day, "corrections", fact.endedAt);
     }
     // Daily Nous errors 13/11 (09:36, 09:37): a turn no account had quota for waits and runs again by design; the reliability score leaves it out too.
     // Daily Nous errors 13/11 (6 of 10 on 12/11, recorded FAILED before service.ts STOPPED them): Space's own restart or database is left out too.
@@ -347,10 +309,10 @@ export interface NousScoreInput {
   plans: Array<{ id: string; title: string; createdAt: string; working: boolean; stalled: string | null; progress?: number; pane?: string | null; waits?: string | null;
     /** `held`: the plan map's wait on someone else (plan-map planHoldText: the operator, a third party, a promote, a date, another plan, the server): no pane to open for it. */
     held?: string | null;
-    /** `parkable`: the wait is recorded on the plan itself (its waitsOn, its park, an open plan it depends on), so it can be closed parked. */
+    /** `parkable`: the wait is recorded on the plan itself (its waitsOn, its park, an open plan it depends on), so it can be parked. */
     parkable?: boolean }>;
   completedPlans: Array<{ id: string; title: string; at: string }>;
-  /** Closed plans still parked: `since` its clock (parkedSince), `own` its open NOUS or AGENT conditions, `waits` the other open ones ("c1 OPERATOR: what"). */
+  /** Plans parked now, open or closed: `since` its clock (parkedSince), `own` its open NOUS or AGENT conditions, `waits` the other open ones ("c1 OPERATOR: what"). */
   parked?: Array<{ id: string; title: string; progress: number; since: string; met: number; total: number; own: string[]; waits: string[] }>;
   requests: Array<{ id: string | null; summary: string; openedAt: string }>;
   done: Array<{ id: string; title: string; at: string }>;
@@ -394,6 +356,8 @@ export interface NousScoreInput {
   waits?: string[];
   /** Every DONE or TURN_END pane report in the 7 days: one naming Response time or Daily Nous errors reviewed its cases up to then. */
   finished?: Array<{ at: string; text: string }>;
+  /** Each pane's needs-you report (a cleared one excluded): the operator asked for help. */
+  operatorAsks?: Array<{ at: string; text: string }>;
   /** The owner's score reset (NOUS_SCORE_RESET_NOTE): nothing before `at` counts, and `offset` (the score then) is taken off, so it read 0 then. */
   reset?: NousScoreReset | null;
   /** The window's length in days (NOUS_SCORE_PERIOD_DAYS); NOUS_SCORE_WINDOW_DAYS when absent. */
@@ -475,7 +439,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
   const parkedCost = (age: number) => { const days = Math.floor(Math.max(0, age) / DAY_MS); return days ? w.parkedPlanPerDay * days ** w.planAgeExponent : 0; };
   const parkedAge = (plan: { since: string }) => input.now - from(plan.since);
   const parked = (input.parked ?? []).map((plan): NousScoreItem => ({ id: plan.id, label: plan.title, points: parkedCost(parkedAge(plan)),
-    detail: `closed and parked, unmoved ${ageText(Math.max(0, parkedAge(plan)))} · ${plan.met}/${plan.total} conditions met` }));
+    detail: `parked, unmoved ${ageText(Math.max(0, parkedAge(plan)))} · ${plan.met}/${plan.total} conditions met` }));
   const panes = input.panes.map((pane): NousScoreItem => ({ id: pane.id, label: pane.title, points: w.openPane, detail: "open" }));
   // Idle open panes: past 60 min doing nothing, every started hour past it costs. A pane already under Idle open browsers is charged there only.
   const browserIdle = new Set((input.browsers?.idle ?? []).map((browser) => browser.id));
@@ -563,6 +527,8 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
     .map((plan): NousScoreItem => ({ id: plan.id, label: plan.title, points: w.planCompleted, detail: `completed ${plan.at.slice(0, 10)}` }));
   const done = input.done.filter((record) => inWindow(record.at))
     .map((record): NousScoreItem => ({ id: record.id, label: record.title, points: w.requestDone, detail: `recorded ${record.at.slice(0, 10)}` }));
+  const operatorAsks = (input.operatorAsks ?? []).filter((ask) => inWindow(ask.at))
+    .map((ask): NousScoreItem => ({ id: null, label: ask.text, points: w.operatorAsk, detail: `asked ${ask.at.slice(0, 16).replace("T", " ")} UTC` }));
   const use = input.utilization;
   const utilization: NousScoreItem[] = use ? [{ id: null, label: `${use.what} ${Math.round(use.value)}% against the ${use.target}% target`,
     points: round((use.value - use.target) * w.utilizationPerPoint), detail: `${signed((use.value - use.target) * w.utilizationPerPoint)} points (${w.utilizationPerPoint} a point)` }] : [];
@@ -659,7 +625,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
   const resetLabel = input.reset ? `At the reset ${input.reset.at.slice(0, 16).replace("T", " ")} UTC` : "";
   const tiles = [
     tile("plans", "Open plans", plans, `${plans.length} open`),
-    tile("parked", "Parked plans", parked, `${parked.length} closed and parked · the first day free, then ${w.parkedPlanPerDay}×days²`),
+    tile("parked", "Parked plans", parked, `${parked.length} parked · the first day free, then ${w.parkedPlanPerDay}×days²`),
     tile("panes", "Open panes", [...panes, ...paneDays], `${panes.length} open`
       + (paneDays.length ? ` · ${round(input.paneDays.reduce((sum, day) => sum + day.average, 0) / input.paneDays.length)} open a day on average` : "")),
     tile("idlePanes", "Idle open panes", idlePanes, `${idlePanes.length} pane${idlePanes.length === 1 ? "" : "s"} idle past 60 min`),
@@ -673,6 +639,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
     tile("dailyErrors", "Daily Nous errors", dailyErrors, `Today: ${errorCount(todaysErrors)} · ${period}: ${errorCount(totals)}`),
     tile("requests", "Open requests", requests, `${requests.length} open${stuckRequests ? ` · ${stuckRequests} stuck past 24 h, ${w.requestStuckDay} each more day` : ""}`),
     tile("approvedNotDone", "Approved but not done", approved, `${approved.length} not done · ${approved.filter((item) => item.points < 0).length} past the ${w.approvedNotDoneGraceHours} h grace`),
+    tile("operatorAsks", "Asked the operator", operatorAsks, `${operatorAsks.length} needs-you from panes in ${period}`),
     tile("completed", "Plans completed", completed, `${completed.length} in ${period}`),
     tile("done", "Requests done", done, `${done.length} in ${period}`),
     tile("utilization", "Utilization", utilization, `${use ? `${Math.round(use.value)}% · target ${use.target}%` : "no sample yet"}`),
@@ -744,6 +711,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
     lostTokens: "spend each subscription week before its reset: panes and helpers on the pools the Provider advice names",
     marketing: "brief the Marketing Copilot on its failed and no-reach posts and the days without a result",
     scorecard: "work the scorecard dimensions below their baseline (space_world Scorecard)",
+    operatorAsks: "answer panes' blocked and needs-decision reports yourself (tools, agents, code fixes) so none needs the operator",
     projects: "move its open entries (apply, follow up or close each) and brief its copilot or a code-fix pane on what keeps failing"
   };
   // shortcut: a pane counts as on a variable when a working plan's title or a working pane's report names every word of it; link plans to variables if this misses.
@@ -810,7 +778,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
   // 1071 (13/11: 20 of 34 pushes repeated the last set, four right after a follow-up named the variable): a recorded wait is not pushed again while it is open.
   const unworkedVariables = withMove.filter((entry) => unworkedVariable(entry) && !(input.waits ?? []).some((text) => names(text, entry.label))).map((entry): UnworkedScoreVariable => ({ label: entry.label, share: entry.share, points: entry.points, move: variableMoves[entry.key]! }));
   // Open past 24 h, no working pane, no recorded wait: a hold A item each (score-push.ts, plan clipboard:nLYbDf3TqBPm step 1).
-  // A wait recorded on the plan is one too, until it is closed parked (21/11: held open, it had no move and kept ageing).
+  // A wait recorded on the plan is one too, until it is parked (21/11: held open, it had no move and kept ageing).
   const paneless = input.plans.flatMap((plan, index): PanelessPlan[] => {
     const age = Math.max(0, input.now - from(plan.createdAt));
     return !plan.working && (!plan.held || plan.parkable) && age > DAY_MS

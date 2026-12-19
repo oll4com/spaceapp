@@ -101,10 +101,10 @@ export function formatReplayEvents(events: Event[]): string {
 
 export async function loadEventStreamReplay(
   store: Pick<SpaceStore, "listEvents" | "listEventsPage">,
-  query: { roomId?: string; replayLimit?: number }
+  query: { roomId?: string; replayLimit?: number; afterId?: string }
 ): Promise<Event[]> {
   if (query.replayLimit === undefined) {
-    return store.listEvents(query.roomId);
+    return eventsAfter(await store.listEvents(query.roomId), query.afterId);
   }
   const page = await store.listEventsPage({
     ...(query.roomId ? { roomId: query.roomId } : {}),
@@ -112,5 +112,11 @@ export async function loadEventStreamReplay(
     pageSize: query.replayLimit,
     sortOrder: "desc"
   });
-  return [...page.items].reverse();
+  return eventsAfter([...page.items].reverse(), query.afterId);
+}
+
+// A reopening client already holds everything up to afterId; an id outside the replay page sends the whole page as before.
+function eventsAfter(events: Event[], afterId?: string): Event[] {
+  const index = afterId ? events.findIndex((event) => event.id === afterId) : -1;
+  return index < 0 ? events : events.slice(index + 1);
 }

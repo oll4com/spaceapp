@@ -1,5 +1,5 @@
 import { releaseYes as releaseApproval } from "./release-channel.js";
-import { ACCESS_WORDS, ACCOUNT_ASK, ACCOUNT_LABEL, ACCOUNT_NAMED, ADDRESS, AGENT_CANNOT, APP_VERSION_ASK, APP_WORD, ASK_PANE_KEY, CARD_ENTRY_STEPS, CARD_ENTRY_STEPS_REFUSAL, CARD_HANDS, CARD_KEEP, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_INTERMEDIATE_STEP, CHECKOUT_PAYMENT_ASK, CHECKOUT_VERIFIED_AMOUNT_TIER, codeAsk, CODE_WORK, CREATE_ACCOUNT, DRAFT_DISPATCH, DRAFT_HANDS, DRAFT_WORD, PREVIEW_ONLY, ENROLL_ACCOUNT_ACTION, failedFirst, FILE_SUFFIXES, HANDOFF_ASK, HANDS_SITE_WORK, HOST_NAMED, isClosedPane, KEY_TAIL, MAIL_READ, namedSites, namesSite, nightSlotNote, NO_SUCH_LINK, noQuestionRefusal, norm, NOUS_DUPLICATE_SEND_MS, NOUS_MAIL_CODE_RULE, nousMailFailure, OPERATOR_ONLY, operatorAsk, PAGE_READY, paneIdIn, parseResults, PHONE_VALUE, QUOTA_POOLS, reportSaysDone, ROOM_CAP, ROOM_WAIT, ROOT_WORK, RULED_OUT_POOL, RUN_ASK, runNowProblem, scopeHoldText, signUpIdentityHold, sameWorkKey, sendWorkKeys, SIGN_IN_ASK, SIGN_IN_ITEM, stepsOrTimingRefusal, subjectKeys, taskKeepsPaneOpen, VAULT_UNLOCK_ASK, vaultFillGapRefusal, without, withoutOwnAddresses } from "./tool-guards.js";
+import { ACCESS_WORDS, ACCOUNT_ASK, ACCOUNT_LABEL, ACCOUNT_NAMED, ADDRESS, AGENT_CANNOT, APP_VERSION_ASK, APP_WORD, ASK_PANE_KEY, CARD_ENTRY_STEPS, CARD_ENTRY_STEPS_REFUSAL, CARD_FREEZE_ASK, CARD_HANDS, CARD_KEEP, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_INTERMEDIATE_STEP, CHECKOUT_PAYMENT_ASK, CHECKOUT_VERIFIED_AMOUNT_TIER, codeAsk, CODE_WORK, CREATE_ACCOUNT, DRAFT_DISPATCH, DRAFT_HANDS, DRAFT_WORD, PREVIEW_ONLY, ENROLL_ACCOUNT_ACTION, failedFirst, FILE_SUFFIXES, HANDOFF_ASK, HANDS_SITE_WORK, HOST_NAMED, isClosedPane, KEY_TAIL, MAIL_READ, namedSites, namesSite, nightSlotNote, NO_SUCH_LINK, noQuestionRefusal, norm, NOUS_DUPLICATE_SEND_MS, NOUS_MAIL_CODE_RULE, nousMailFailure, OPERATOR_ONLY, operatorAsk, PAGE_READY, paneIdIn, parseResults, PHONE_VALUE, QUOTA_POOLS, reportSaysDone, ROOM_CAP, ROOM_WAIT, ROOT_WORK, RULED_OUT_POOL, RUN_ASK, runNowProblem, scopeHoldText, signUpIdentityHold, sameWorkKey, sendWorkKeys, SIGN_IN_ASK, SIGN_IN_ITEM, stepsOrTimingRefusal, subjectKeys, taskKeepsPaneOpen, VAULT_UNLOCK_ASK, vaultFillGapRefusal, without, withoutOwnAddresses } from "./tool-guards.js";
 import { closestId } from "./closest-id.js";
 import { copilotCardHold } from "./operator-answered-ask.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome, RoomCloseout } from "./tool-deps.js";
@@ -12,7 +12,7 @@ import { sendOrderIssue } from "./send-order.js";
 import { stopOrderRefusal } from "./stop-order.js";
 import { cosine, NOUS_LESSON_SAME_CAUSE, renderLessons, type LessonMatch } from "./lessons.js";
 import { z } from "zod";
-import { nousMemoryHasMetadata, operatorSourceText } from "./memory-authority.js";
+import { namedSourceRefusal, nousMemoryHasMetadata, operatorSourceText } from "./memory-authority.js";
 import { planIsParked, type PlanWaitsOn, type ClipboardItem, type NousDecision, type NousDecisionAction, type Pane, type Room, type SpaceNotification, type TaskItem } from "@space/contracts";
 import { deferralHold, QUOTA_RESET_HOLD, RUNNING_JOB_HOLD } from "./daily-review.js";
 import { poolLocked, type NousProviderRoom } from "./tokens.js";
@@ -38,6 +38,7 @@ import { operatorCloseReason } from "./operator-pane-close.js";
 import type { MailThread } from "@space/contracts";
 import { asksPhoneNumber } from "./phone-number-question.js";
 import { heldNeedsHands, notHandsRefusal } from "./hands-only.js";
+import { renderClosedWithWork } from "./plan-map.js";
 import { cardFilesNamed } from "./approval-files.js";
 import { redactMemoryText } from "@space/runtime";
 
@@ -261,8 +262,11 @@ export function createToolKit(deps: NousToolDeps) {
     return current?.id === id && current.person && ctx.turn?.reason === "OPERATOR" ? current : null;
   }
   const operatorSource = (args: { operatorMessageId?: string; operatorDecisionId?: string }, ctx: NousToolContext) => operatorSourceText(args, ctx.owner, (id) => memorySource(id, ctx), deps.decision && (async (id) => deps.decision!(ctx.owner, await fullDecisionId(ctx.owner, id, ["ANSWERED"]))));
-  const memorySourceRequired = () => hold("Not saved: operator instructions need their source", "Nothing saved. Your own decision or refusal cannot replace the operator's request. "
-    + "Supply operatorMessageId (space_conversation) or operatorDecisionId (their answer to a decision): Space saves their actual words verbatim. Or cite nous_msg:<id> or nous_decision:<id> inline next to each thing you say they ordered, asked or answered; otherwise save only a factual observation, without a new rule or restriction on their choices.");
+  const memorySourceRequired = async (args: { operatorMessageId?: string; operatorDecisionId?: string } = {}, ctx?: NousToolContext) => hold("Not saved: operator instructions need their source", "Nothing saved. "
+    + (ctx && args.operatorMessageId ? namedSourceRefusal(args, deps.listConversation ? (await deps.listConversation(ctx.owner).catch(() => [])).find((row) => row.id === args.operatorMessageId && row.ownerUserId === ctx.owner) : null, null)
+      : ctx && args.operatorDecisionId ? namedSourceRefusal(args, null, deps.decision ? await deps.decision(ctx.owner, await fullDecisionId(ctx.owner, args.operatorDecisionId, ["ANSWERED", "APPROVED", "DECLINED", "OPEN", "CANCELLED"])).catch(() => null) : null)
+      : "Your own decision or refusal cannot replace the operator's request. "
+    + "Supply operatorMessageId (space_conversation) or operatorDecisionId (their answer to a decision): Space saves their actual words verbatim. Or cite nous_msg:<id> or nous_decision:<id> inline next to each thing you say they ordered, asked or answered; otherwise save only a factual observation, without a new rule or restriction on their choices."));
   /** Lessons about an ask, card, focus, Done record or done claim are shown whole once per turn before it runs, so the same call then passes. */
   const lessonsShown = new Map<string, number>();
   // R42: one lesson hold per turn and call subject (the tool and what it acts on), so the rewritten call after a hold passes whatever it matches.
@@ -492,7 +496,7 @@ export function createToolKit(deps: NousToolDeps) {
   /** R83-1: a payment/card-entry card or focus request refuses while an intermediate step (login, CAPTCHA, package choice) remains, or `checked` lacks both the final card form and the verified amount/tier. */
   function checkoutHold(texts: string[], steps: string[], checked: string[] | undefined): string | null {
     const allTexts = [...texts, ...steps];
-    if (!allTexts.some((t) => CHECKOUT_PAYMENT_ASK.test(t))) return null;
+    if (!allTexts.some((t) => CHECKOUT_PAYMENT_ASK.test(t)) || allTexts.some((t) => CARD_FREEZE_ASK.test(t))) return null;
     if (steps.some((step) => CHECKOUT_INTERMEDIATE_STEP.test(step))) {
       return "Not asked: premature checkout/payment card. Do not ask the operator to pass intermediate steps (login, Cloudflare/CAPTCHA, package/bundle selection) before card entry: have the pane complete them and bring the operator only when the browser is already at the final card-input form. Nothing raised.";
     }
@@ -879,6 +883,15 @@ export function createToolKit(deps: NousToolDeps) {
     if (!id || !deps.paneReports || !problem?.startsWith(`No room of yours holds a pane ${id}`)) return null;
     const text = await deps.paneReports(owner, { id, paneName: null, title: id }, limit).catch(() => "");
     return text.startsWith(`${id}'s reports`) ? `(${id} is deleted: no room holds it, so it cannot be reopened or sent to. Its reports as they were:) ${text}` : null;
+  }
+
+  /** Slice 35 (×37 REFUSED in 7 days, half a pane id with its deleted room): a pane no room holds reads as deleted; never for a room or pane the operator switched Nous off for. */
+  async function goneRoomReports(owner: string, roomRef: string, ref: string, limit: number): Promise<string | null> {
+    const id = paneIdIn(ref);
+    const all = id && deps.operatorRooms ? await deps.operatorRooms(owner).catch(() => null) : null;
+    if (!id || !all || all.some((room) => room.id === roomRef || room.id === `room:${roomRef}` || norm(room.name) === norm(roomRef))) return null;
+    for (const room of all) if ((await deps.listPanes(room.id).catch(() => [] as Pane[])).some((pane) => pane.id === id)) return null;
+    return goneReports(owner, id, `No room of yours holds a pane ${id}`, limit);
   }
 
   /** One resolver for every {room, pane|panes} tool: when the named room lacks the panes and exactly one other owner room has them all, the call goes there and says so; with several, findPane lists them. */
@@ -1346,13 +1359,14 @@ export function createToolKit(deps: NousToolDeps) {
     + `${plan.dependsOn?.length ? ` · depends on ${plan.dependsOn.join(", ")}` : ""}`
     + `${planIsParked(plan) ? ` · parked: ${plan.parked.reason} (${plan.parked.conditions.map((entry) => `${entry.id} ${entry.state} ${entry.who}: ${entry.what}`).join("; ")})` : ""}`;
   async function planList(owner: string, includeCompleted: boolean): Promise<string> {
-    const plans = await deps.plans.list(owner, includeCompleted);
-    if (!plans.length) return "No plans.";
-    return plans.map((plan) => {
+    // Every list names the closed plans with work left and their count, so a reopen never misses one (operator 18/12 nous_msg:3e844b3c).
+    const all = await deps.plans.list(owner, true);
+    const plans = includeCompleted ? all : all.filter((plan) => !plan.isCompleted);
+    return `${plans.length ? plans.map((plan) => {
       const steps = [...plan.steps].sort((left, right) => left.order - right.order).map((step) => `  ${step.order}. [${step.status}${step.progress ? ` ${step.progress}%` : ""}] ${step.title}`);
       return [`[${plan.id}] "${plan.title ?? plan.text.slice(0, 80)}" ${plan.executionStatus} ${plan.progressPercentage}%`
         + `${plan.paneId && plan.paneTitle ? ` · pane ${plan.paneTitle}` : ""}${plan.minimumModel ? ` · needs ${plan.minimumModel}` : ""}${planMapText(plan)}`, ...steps].join("\n");
-    }).join("\n");
+    }).join("\n") : "No plans."}\n\n${renderClosedWithWork(all)}`;
   }
 
   async function readPane(args: z.infer<typeof schemas.space_read_pane>, ctx: NousToolContext): Promise<NousToolOutcome> {
@@ -1387,7 +1401,7 @@ export function createToolKit(deps: NousToolDeps) {
     mailCodeHold, checkoutHold, paneSends, workTargets, duplicateSend, noteWorkSends, claimWork, queueKey, queueInFlight, noteQueueSend,
     forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailAccountFor, mailLimited, mailFailed, capNote,
     findRoom, matchPane, openPanes, closedPane, fullDecisionId, closedNamed, paneTextTarget, noBrowserWhy, reopensWithTask,
-    routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, goneReports, paneRoom,
+    routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, goneReports, goneRoomReports, paneRoom,
     operatorAskStays, needsYouGuard, dueTasks, taskGuard, operatorOrderedClose, operatorOrderedCloseBy, operatorPanesGuard,
     closeAfterTask, quotaGuard, maxRefusals, noRoomGuard, livePools, paneSince, operatorWorkGuard, openWorkGuard, saveToMemoryGuard,
     closeReadyGuard, saveBeforeClose, actionPaneRefs, findLink, boundClosed, roomCtx, fromRoom, cliUp, readStarting, readAfterReopen,

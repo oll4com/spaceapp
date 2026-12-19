@@ -133,15 +133,13 @@ export function createTextCaptchaService(connect: (endpoint: string, timeoutMs: 
         if (matches.length !== 1) return matches.length ? "MULTIPLE_CHALLENGES" : marker ? "UNSUPPORTED_CHALLENGE" : "NO_CHALLENGE";
         const candidate = matches[0]!;
         if (!candidate.ready) return "IMAGE_NOT_READY";
-        // Mask fields in the challenge frame too (an OOPIF has its own session),
+        // Mask fields in every frame, the challenge OOPIF included (the page's session reaches it),
         // and capture only its visible image from the top page. Nothing is saved.
         const { cssLayoutViewport: viewport } = await cdp.send<{ cssLayoutViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics", {}, topSession);
         const clip = { ...candidate.box, x: candidate.box.x + candidate.offset.x + viewport.pageX,
           y: candidate.box.y + candidate.offset.y + viewport.pageY, scale: 1 };
-        const capture = () => captureMaskedScreenshot(async <T>(method: string, params?: Record<string, unknown>): Promise<T> =>
-          cdp.send<T>(method, method === "Page.captureScreenshot" ? { ...params, clip } : params, topSession));
-        const image = candidate.session === topSession ? await capture() : await captureMaskedScreenshot(async <T>(method: string, params?: Record<string, unknown>): Promise<T> =>
-          method === "Page.captureScreenshot" ? { data: await capture() } as T : cdp.send<T>(method, params, candidate.session));
+        const image = await captureMaskedScreenshot(async <T>(method: string, params?: Record<string, unknown>): Promise<T> => cdp.send<T>(method, params, topSession),
+          { cdp, sessionId: topSession }, clip);
         if (!image || image.length > MCP_IMAGE_MAX_BASE64) throw new SpaceConflictError("The CAPTCHA image exceeds the MCP image transport budget or is unavailable.");
         const after = await locate();
         if (after.matches.length !== 1 || !after.matches[0]!.ready || identity(after.matches[0]!) !== identity(candidate)) return "CHALLENGE_CHANGED";

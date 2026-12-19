@@ -300,4 +300,16 @@ describe("every reason a pane is kept open names its next step", () => {
       expect(f.roomTool.mock.calls.length > 0, reason).toBe(savePasses || reason === "keep-open");
     }
   });
+
+  it("operator 18/12: a save the second reading holds is not sent, from the send or the close; a passed one goes", async () => {
+    const closeouts = { saveRequested: vi.fn(async () => {}), closed: vi.fn(async () => {}),
+      roomCloseouts: async () => [{ pane: bob, state: "done", since, idleMinutes: 40, save: "save not asked", closable: false, skip: "fresh" as const }] };
+    const left = { ok: false, refused: true, display: "Save refused by the second check", result: "Bob: the second check read its last answer as leaving work: \"fix the tsc error\"." };
+    const held = tools({ quotaWaits: async () => [], closeouts, saveSecondCheck: vi.fn(async () => left) });
+    expect(await held.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("fix the tsc error") });
+    expect(await held.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"] }, ctx)).toMatchObject({ ok: false });
+    expect(held.roomTool).not.toHaveBeenCalled();
+    const passed = tools({ quotaWaits: async () => [], closeouts, saveSecondCheck: vi.fn(async () => null) });
+    expect(await passed.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx)).toMatchObject({ ok: true });
+  });
 });

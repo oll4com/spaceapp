@@ -15,7 +15,9 @@ export const clientErrorReportSchema = z.object({
     line: z.number().int().min(1).max(10_000_000),
     column: z.number().int().min(1).max(10_000_000).optional()
   }).strict()).max(5),
-  repeats: z.number().int().min(1).max(1_000).default(1)
+  repeats: z.number().int().min(1).max(1_000).default(1),
+  // A fixed class the browser reads from the message, which itself never leaves it (PROBLEMS Π8).
+  category: z.enum(["resize-observer", "chunk-load", "fetch", "react", "cross-origin-script", "other"]).optional()
 }).strict();
 
 export type ClientErrorReport = z.infer<typeof clientErrorReportSchema>;

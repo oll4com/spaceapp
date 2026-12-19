@@ -19,9 +19,9 @@ afterEach(async () => {
   await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-// Midday in the owner's default zone (Asia/Bangkok): quiet hours (23:00-09:00 there) would hold Telegram and push, so these
-// cases failed whenever the suite ran between 16:00 and 02:00 UTC. Only Date is faked, and it advances with real time.
-const atBangkokMidday = () => vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true, now: new Date("2026-10-12T05:00:00.000Z") });
+// Midday in the default zone (UTC since 6561e1f015), outside the 23:00-09:00 quiet hours in both UTC and Asia/Bangkok.
+// Quiet hours hold Telegram and push. Only Date is faked, and it advances with real time.
+const atMidday = () => vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true, now: new Date("2026-10-12T12:00:00.000Z") });
 async function fixture(options: { telegram?: boolean; push?: FcmSender | null; seed?: (store: InMemorySpaceStore, repository: InMemorySpaceNotificationsRepository) => Promise<void> } = {}) {
   const root = await mkdtemp(join(tmpdir(), "space-notifications-"));
   temporaryRoots.push(root);
@@ -190,7 +190,7 @@ describe("Space notifications", () => {
   });
 
   it("sends a test notification and queues Telegram only for what needs the user, per the user's channels, never while notifications are suppressed", async () => {
-    atBangkokMidday();
+    atMidday();
     const { app, headers, notificationsRepository } = await fixture({ telegram: true });
     const test = (await app.inject({ method: "POST", url: "/api/notifications/test", headers })).json().notification;
     expect(test).toMatchObject({ source: "SYSTEM", kind: "TEST", severity: "ATTENTION", title: "Test notification" });
@@ -291,7 +291,7 @@ describe("Space notifications", () => {
   });
 
   it("pushes an appointment reminder as a calendar alert: its own channel, the appointment as the title, the join link and «Μπες»", async () => {
-    atBangkokMidday();
+    atMidday();
     const repository = new InMemorySpaceNotificationsRepository(undefined, true);
     const sent: Array<Record<string, string>> = [];
     const service = createNotificationService({ repository, eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
@@ -312,7 +312,7 @@ describe("Space notifications", () => {
   });
 
   it("pushes what needs the user to the owner's registered devices, per the push switches, and disables a token FCM no longer knows", async () => {
-    atBangkokMidday();
+    atMidday();
     const sent: Array<{ token: string; data: Record<string, string> }> = [];
     const push: FcmSender = { send: async (token, data) => { sent.push({ token, data }); return token.startsWith("gone") ? "INVALID_TOKEN" : "SENT"; } };
     const { app, headers, notificationsRepository } = await fixture({ push });
@@ -341,7 +341,7 @@ describe("Space notifications", () => {
   });
 
   it("stage 9 (plan clipboard:wPbwNNNHg2q7): a needs-you card's Telegram and push say its subject, where it comes from and its question", async () => {
-    atBangkokMidday();
+    atMidday();
     const repository = new InMemorySpaceNotificationsRepository(undefined, true);
     const telegram = vi.spyOn(repository, "enqueueTelegram");
     const sent: Array<Record<string, string>> = [];

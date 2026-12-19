@@ -2,7 +2,8 @@ import { createHash, X509Certificate, type KeyObject } from "node:crypto";
 import type { AppDeviceSessionRecord, AppDeviceSessionRepository } from "@space/db";
 
 // The decide key's Android Key Attestation (plan clipboard:kTV3y2lwO-99 phase 1b, ADR-013 §3, Nous Pro security review P2-6): a phone gets
-// `decide` only for a P-256 signing key that a TEE or StrongBox made for our own app, bound to biometrics on every use and to this pairing.
+// `decide` only for a P-256 signing key that a TEE or StrongBox made for our own app and bound to this pairing;
+// no fingerprint or face is required (operator 13/12, nous_msg:fe056c6f: Approve/Prove is one tap; never add it back).
 // Schema and roots from source.android.com/docs/security/features/keystore/attestation and developer.android.com
 // /privacy-and-security/security-key-attestation (read 31/10/2026). Google's status list of revoked and suspended attestation certificates
 // (android.googleapis.com/attestation/status, lowercase hex serials) is read at most daily; with no list known, decide is refused. A paired
@@ -62,7 +63,7 @@ export async function recheckDecideKeys(input: { devices: Pick<AppDeviceSessionR
   }
   return dropped;
 }
-const KM_PURPOSE_SIGN = 2, KM_ALGORITHM_EC = 3, KM_EC_CURVE_P256 = 1, KM_AUTH_FINGERPRINT = 2;
+const KM_PURPOSE_SIGN = 2, KM_ALGORITHM_EC = 3, KM_EC_CURVE_P256 = 1;
 
 interface Tlv { cls: number; constructed: boolean; tag: number; value: Buffer; end: number }
 function readTlv(buffer: Buffer, at: number): Tlv {
@@ -102,7 +103,7 @@ export type DecideKeyAttestation = { ok: true; securityLevel: "TRUSTED_ENVIRONME
 /**
  * Checks the chain (leaf first, DER as base64url) for the decide key `decidePublicSpki` (DER, base64url): every certificate valid now and
  * signed by the next, the last one a pinned Google root; the leaf's key is the decide key; the attestation names the pairing's `challenge`,
- * a TEE or StrongBox, a P-256 signing key that needs a biometric on every use, one of `signers`' packages with its signing digest, and a
+ * a TEE or StrongBox, a P-256 signing key (with or without user authentication), one of `signers`' packages with its signing digest, and a
  * locked phone with a verified boot (C6).
  */
 export function verifyDecideKeyAttestation(input: {
@@ -139,8 +140,6 @@ export function verifyDecideKeyAttestation(input: {
     const enforced = authorizations(hardware!);
     if (!children(enforced.get(1)?.value ?? Buffer.alloc(0)).some((purpose) => integer(purpose) === KM_PURPOSE_SIGN)) return refuse("PURPOSE");
     if (enforced.get(2) === undefined || integer(enforced.get(2)!) !== KM_ALGORITHM_EC || enforced.get(10) === undefined || integer(enforced.get(10)!) !== KM_EC_CURVE_P256) return refuse("ALGORITHM");
-    // A biometric on every use: no noAuthRequired, the fingerprint authenticator, and no time window.
-    if (enforced.has(503) || !enforced.get(504) || !(integer(enforced.get(504)!) & KM_AUTH_FINGERPRINT) || (enforced.get(505) && integer(enforced.get(505)!) !== 0)) return refuse("USER_AUTH");
     const applicationId = authorizations(software!).get(709) ?? enforced.get(709);
     if (!applicationId) return refuse("APPLICATION");
     const [packages, digests] = children(readTlv(applicationId.value, 0).value);

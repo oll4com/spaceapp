@@ -24,9 +24,9 @@ const PAGE_WORK = /sign[- ]?in|log[- ]?in|captcha|password|passcode|2fa|\bmfa\b|
 const pathKey = (url: string | null) => {
   try { const parsed = new URL(url ?? ""); return parsed.protocol.startsWith("http") ? `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}` : null; } catch { return null; }
 };
-const siteOf = (url: string | null) => { try { return url && /^https?:/.test(url) ? siteSigninDomain(url) : null; } catch { return null; } };
+export const siteOf = (url: string | null) => { try { return url && /^https?:/.test(url) ? siteSigninDomain(url) : null; } catch { return null; } };
 /** Whether a text names a site by its first label ("shopify" for shopify.com), 3 letters or more. */
-const namesSite = (text: string, site: string) => { const label = site.split(".")[0]!;
+export const namesSite = (text: string, site: string) => { const label = site.split(".")[0]!;
   return label.length >= 3 && new RegExp(`(?:^|[^\\p{L}\\p{N}])${label.replace(/[^a-z0-9-]/gi, "")}(?![\\p{L}\\p{N}])`, "iu").test(text); };
 
 export function pickBrowserPage(browsers: readonly LiveBrowser[], ask: BrowserPageAsk, roomBrowserPaneIds: readonly string[] = []): NeedsYouBrowserPage | null {

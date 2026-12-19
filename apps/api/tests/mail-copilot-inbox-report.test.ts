@@ -33,6 +33,14 @@ describe("Mail Copilot run report accuracy (6/12 report-vs-reality audit)", () =
     expect(inboxReport(counts, { failed: [], listed: { "info@example.invalid": 18, "space_mailbox_1@gmail.com": 5, "operator@example.invalid": 4, "space_mailbox_2@gmail.com": 26 }, kept: { NEEDS_USER: 26, waiting: 2, DRAFTED: 1, ownCopy: 4, skroutzOrder: 3 } }).needsAction).toEqual([]);
   });
 
+  it("18/12 engproj:JOujiwQwCes1: own campaign mail kept in the inbox is kept for a reason, a skipped thread still is not", () => {
+    const counts = [{ account: "a@x.com", threads: 3, error: null }];
+    const report = inboxReport(counts, { failed: [], listed: { "a@x.com": 3 }, kept: { NEEDS_USER: 2, campaignMail: 1 } });
+    expect(report.needsAction).toEqual([]);
+    expect(report.text).toContain("1 own campaign mail");
+    expect(inboxReport(counts, { failed: [], listed: { "a@x.com": 3 }, kept: { campaignMail: 1, SKIPPED: 2 } }).needsAction).toEqual(["2 INBOX threads no open item, review or decision for you accounts for (2 skipped)"]);
+  });
+
   it("summarize lists labeled so the outcomes add up to taken", () => {
     expect(summarize({ taken: 5, replied: 1, drafted: 0, archived: 1, labeled: 2, skipped: 1, needsUser: 0, fixed: 0, toNous: 1 }))
       .toBe("5 taken, 1 replied, 0 drafted, 1 archived, 2 labeled, 0 fixed, 1 skipped, 1 to Nous, 0 need you");

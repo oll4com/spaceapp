@@ -63,6 +63,8 @@ export interface NousWorld {
   notesMatchedOnly?: boolean;
   /** An inbox turn (token audit 22/11): its matches are the notes naming a record or ticket its lines name, not the notes sharing words. */
   notesByReference?: boolean;
+  /** The notes' share of the turn's prompt budget (retrievedSectionChars); NOUS_RETRIEVED_SECTION_CHARS when unset. */
+  sectionChars?: number;
 }
 
 /** "7.7 h", "25 min", "3 d" since a time, for pane lines (a bare HH:MM could not tell 2 hours idle from 26). */
@@ -163,10 +165,11 @@ export function renderNousWorldSections(world: NousWorld): PromptPart[] {
       + ` · May run guarded host restarts ${state(Boolean(world.allowances.restartHosts))} (a RELEASE PANE_TEXT asking the guarded Browser Host or pane host restart runs at once, or by itself the minute the queues are idle, no browser is held and, for the pane host, no CLI pane is in a turn; no card)`
       + ` · May clean regenerable system files ${state(Boolean(world.allowances.cleanSystem))} (a DESTRUCTIVE pane prompt freeing disk runs at once when refs.cleanup names only /tmp/space-*, /tmp/tmp.* paths, "docker image prune" or "docker builder prune", each written in the text, and the text deletes nothing else).`);
   }
-  if (world.operatorFacts) { section("Operator facts and rules", 9, "space_memory_recall {\"query\": …} finds any of them by its words"); sections.push(world.operatorFacts); }
+  // Operator 18/12 (PROBLEMS Π9: cut from 40 and 29 turns): the operator's rules and waiting requests never leave the prompt.
+  if (world.operatorFacts) { section("Operator facts and rules", null, "space_memory_recall {\"query\": …} finds any of them by its words"); sections.push(world.operatorFacts); }
   // Rank 9, not 8: at 8 the Goals tied with lessons and memory and, being the largest, left first (stable 7/12: 38 of 125 INBOX turns).
   if (world.goals) { section("Goals", 9, "space_goals", true); sections.push(world.goals); }
-  if (world.requestsWaiting) { section("Operator requests waiting", 9, "space_open_requests"); sections.push(world.requestsWaiting); }
+  if (world.requestsWaiting) { section("Operator requests waiting", null, "space_open_requests"); sections.push(world.requestsWaiting); }
 
   // Operator 17/12 (Nous opened new panes for work other panes held): who does what never leaves the prompt.
   section("Rooms and panes", null);
@@ -259,7 +262,7 @@ export function renderNousWorldSections(world: NousWorld): PromptPart[] {
   let used = 0;
   for (const note of ordered) {
     const entry = `### ${note.key}\n${note.text}`;
-    if (fits(note) && (used + entry.length <= NOUS_RETRIEVED_SECTION_CHARS || note === ordered[0])) { shown.push(entry); used += entry.length + 1; continue; }
+    if (fits(note) && (used + entry.length <= (world.sectionChars ?? NOUS_RETRIEVED_SECTION_CHARS) || note === ordered[0])) { shown.push(entry); used += entry.length + 1; continue; }
     const kind = NOUS_LOG_NOTE.exec(note.key)?.[0];
     if (kind) logs.set(kind, [...logs.get(kind) ?? [], note]);
     else named.push(note.key);

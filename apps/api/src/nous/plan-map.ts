@@ -127,7 +127,8 @@ export function buildPlanMap(input: {
   ];
   const dates: PlanMapDate[] = ordered.flatMap((node) => [
     ...(node.dueAt ? [{ planId: node.id, title: node.title, at: node.dueAt, kind: "DUE" as const, overdue: node.overdue }] : []),
-    ...(node.hold?.kind === "DATE" && node.hold.until ? [{ planId: node.id, title: node.title, at: node.hold.until, kind: "RESUMES" as const, overdue: Date.parse(node.hold.until) < now }] : [])
+    // A wait that ends when the plan is due is one date, not two (operator 18/12: Pane Watch listed Due and Resumes at the same time).
+    ...(node.hold?.kind === "DATE" && node.hold.until && Date.parse(node.hold.until) !== Date.parse(node.dueAt ?? "") ? [{ planId: node.id, title: node.title, at: node.hold.until, kind: "RESUMES" as const, overdue: Date.parse(node.hold.until) < now }] : [])
   ]).sort((left, right) => left.at.localeCompare(right.at));
   return { holds: input.holds, nodes, ordered, unblockFirst, dates };
 }
@@ -184,7 +185,7 @@ export function renderParkedPlans(plans: ClipboardItem[], zone = "UTC"): string 
   const parked = plans.filter(planIsParked).sort((left, right) => left.parked.since.localeCompare(right.parked.since));
   if (!parked.length) return null;
   return ["## Parked plans (why each is parked and what brings it back: do the NOUS and AGENT conditions, check the rest, mark them with space_plan_update condition; "
-    + "Space reopens a plan to a pane when every condition is met. A closed parked plan costs Score points every day it does not move)",
+    + "Space reopens a plan to a pane when every condition is met. A parked plan costs Score points every day it does not move)",
   ...parked.flatMap((plan) => [
     `- [${plan.id}] "${oneLine(planTitle(plan), 100)}" ${plan.isCompleted ? "closed" : "open"} at ${plan.progressPercentage}% · parked since ${planMapTime(plan.parked.since, zone)}: ${oneLine(plan.parked.reason, 200)} · ${parkedCount(plan)} met`,
     ...plan.parked.conditions.map((entry) => `  - ${entry.id} ${entry.state === "MET" ? "MET" : "OPEN"} ${entry.who}: ${oneLine(entry.what, 160)} (${checkText(entry, zone)})`
@@ -238,4 +239,15 @@ export function createPlanHoldsMonitor() {
       return lines;
     }
   };
+}
+
+/** A closed plan with work left (operator 18/12 nous_msg:3e844b3c): closed under 100%; a closed plan at 100% is done (operator 22/11), whatever its park says. */
+export const closedWithWork = (plan: ClipboardItem) => plan.source === "PLAN" && plan.isCompleted && plan.progressPercentage < 100;
+
+/** The world's and space_plans' "Closed plans with work left" section, always with its count, so a reopen order never misses one (operator 18/12). */
+export function renderClosedWithWork(plans: ClipboardItem[]): string {
+  const closed = plans.filter(closedWithWork);
+  return [`## Closed plans with work left: ${closed.length} (space_plans_reopen_all reopens every one when the operator orders it)`,
+    ...closed.map((plan) => `- [${plan.id}] "${oneLine(planTitle(plan), 100)}" ${plan.executionStatus} ${plan.progressPercentage}%`
+      + `${planIsParked(plan) ? ` · parked: ${oneLine(plan.parked.reason, 160)} · ${parkedCount(plan)} met` : ""}`)].join("\n");
 }

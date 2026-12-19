@@ -44,7 +44,7 @@ export const NUCLEI_TEMPLATES = {
   size: 10341577
 };
 // Semgrep ships as Python; its official image pinned by digest is the binary (docker run --rm, read-only mount).
-export const SEMGREP_IMAGE = "semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062";
+export const SEMGREP_IMAGE = "semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40";
 
 export const scannerDir = (name = "trivy") => name === "trivy" ? process.env.SPACE_SECURITY_SCANNER_DIR || DEFAULT_SCANNER_DIR : `/opt/spaceapp/var/toolchains/${name}`;
 const spec = (name) => {

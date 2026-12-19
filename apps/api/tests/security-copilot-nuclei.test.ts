@@ -12,7 +12,7 @@ import type { SecurityInventory } from "@space/contracts";
 import { createSecurityCopilotService } from "../src/security-copilot/service.js";
 import type { SecurityFeeds } from "../src/security-copilot/feeds.js";
 import {
-  NUCLEI_BINARY, NUCLEI_SCAN_EVERY_MS, NUCLEI_TARGETS, NUCLEI_TEMPLATES_DIR, NUCLEI_TEMPLATES_VERSION, NUCLEI_VERSION, nucleiArgs, ownOrigin, parseNucleiJsonl,
+  NUCLEI_BINARY, nucleiLastScan, NUCLEI_SCAN_EVERY_MS, NUCLEI_TARGETS, NUCLEI_TEMPLATES_DIR, NUCLEI_TEMPLATES_VERSION, NUCLEI_VERSION, nucleiArgs, ownOrigin, parseNucleiJsonl,
   runNucleiScan, type NucleiScan
 } from "../src/security-copilot/nuclei.js";
 
@@ -50,7 +50,9 @@ describe("Nuclei targets and arguments", () => {
     expect(value("-severity")).toBe("low,medium,high,critical");
     expect([value("-rl"), value("-c"), value("-bs")]).toEqual(["5", "5", "5"]);
     expect(args).toEqual(expect.arrayContaining(["-ni", "-duc", "-dut", "-dr", "-or", "-jsonl"]));
-    for (const flag of ["-dast", "-code", "-headless", "-esc", "-lfa", "-H"]) expect(args).not.toContain(flag);
+    for (const flag of ["-dast", "-code", "-headless", "-esc", "-lfa"]) expect(args).not.toContain(flag);
+    // The only header is our own User-Agent, so logs and error counts can tell the scan from real traffic (18/12).
+    expect(args.filter((_, index) => args[index - 1] === "-H")).toEqual([`User-Agent: space-security-scan/${NUCLEI_VERSION}`]);
   });
 
   it("keeps the binary and template versions the installer pins", async () => {
@@ -162,5 +164,27 @@ describe("Security Copilot web scan", () => {
     hits = false;
     await pass();
     expect(await service.findings(owner, {})).toEqual([]);
+  });
+
+  it.skipIf(noTargets)("18/12: an API restart does not scan again within the day (stable 17/12: 27 restarts, 27 scans)", async () => {
+    const stamp = nucleiLastScan(join(await temp(), "var", "last-scan.json"));
+    let clock = Date.parse("2026-12-17T06:00:00Z");
+    const scanned: string[] = [];
+    const start = () => {
+      const service = createSecurityCopilotService({ repository: new InMemorySecurityCopilotRepository(), now: () => clock, webScanStamp: stamp,
+        feeds: { state: () => ({}), kev: async () => new Map(), nvdModified: async () => [], nvdCve: async () => null, cveRecord: async () => null, osvLibraries: async () => [],
+          debianCves: async () => new Map(), internetDb: async () => ({ ports: [], vulns: [] }), news: async () => [] } as unknown as SecurityFeeds,
+        webScan: async (target) => { scanned.push(target); return { ok: true, target, at: clock, hits: [] }; },
+        store: { updateSecurityCopilotMetadata: () => { throw new Error("unused"); }, listRooms: () => [], listPanes: () => [] } as never });
+      return async () => { await service.watch(); await service.webScanState(); };
+    };
+    await start()();
+    expect(scanned).toEqual([...NUCLEI_TARGETS]);
+    clock += 3_600_000;
+    await start()();
+    expect(scanned).toHaveLength(NUCLEI_TARGETS.length);
+    clock += NUCLEI_SCAN_EVERY_MS;
+    await start()();
+    expect(scanned).toHaveLength(NUCLEI_TARGETS.length * 2);
   });
 });

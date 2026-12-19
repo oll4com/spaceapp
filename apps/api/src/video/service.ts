@@ -7,7 +7,7 @@ import {
   resolveVideoFormat, resolveVideoPaneMetadata,
   type Artifact, type CreateArtifactInput, type DesignAssetMadeBy, type DesignFormat, type Event as SpaceEvent, type Pane, type Room, type VideoAsset, type VideoAssetKind, type VideoEvent,
   type VideoEventType, type VideoJob, type VideoJobOp, type VideoPaneMetadata, type VideoPaneSettings, type VideoReframeMode, type VideoRequest, type VideoRequestCreateInput, type VideoRequester,
-  type VideoRequestStatus, type VideoSource, type VideoTechnique, type VideoTimeline, type VideoSttEngine, type VideoTtsEngine, type VideoView,
+  type VideoRequestStatus, type VideoSource, type VideoTechnique, type VideoTimeline, type VideoSttEngine, type VideoTtsEngine, type VideoTwinCreate, type VideoView,
   makeNeedsYouAsk, type NeedsYouStated
 } from "@space/contracts";
 import { withStated } from "../notifications/needs-you-gate.js";
@@ -559,6 +559,26 @@ export function createVideoService(options: VideoServiceOptions) {
             durationSec: typeof result.durationSec === "number" ? result.durationSec : null, requestId: input.requestId });
           return { asset, path: result.path, durationSec: asset.durationSec };
         });
+    },
+    /** The AI twin: the script in the owner's ElevenLabs clone, lip-synced by their HeyGen look, saved as an OUTPUT asset; either provider failing fails it. */
+    twin(owner: string, pane: Pane, input: VideoTwinCreate & { requestId?: string | null; madeBy: DesignAssetMadeBy }) {
+      const twin = settingsOf(pane).twin;
+      if (!input.heygenVideoId && (!twin.voice || !twin.avatarId)) throw new SpaceConflictError("Set the AI twin's ElevenLabs voice id and HeyGen look id in the Video pane's Setup first.");
+      return startJob(owner, pane, "twin", input.requestId, async () => ({ sources: [], text: input.text, voice: twin.voice, avatarId: twin.avatarId, avatarEngine: twin.avatarEngine,
+        aspect: input.aspect, heygenVideoId: input.heygenVideoId ?? null }),
+      async (result) => {
+        const path = String(result.path), filename = `ai-twin-${iso().slice(0, 16).replace(/[-:]/g, "").replace("T", "-")}.mp4`;
+        // The phone opens Agent Files only: the twin lands in Media / Video and the library points at it, as a YouTube download does.
+        const filed = options.saveAgentFile ? await options.saveAgentFile({ roomId: pane.roomId, paneId: pane.id, sourcePath: path, filename, folder: VIDEO_AGENT_FILES_FOLDER, mimeType: "video/mp4" }) : undefined;
+        const asset = await saveFile(owner, pane, { path, kind: "OUTPUT", label: "AI twin", description: trimmed(input.text, VIDEO_ASSET_DESCRIPTION_MAX), madeBy: input.madeBy,
+          durationSec: typeof result.durationSec === "number" ? result.durationSec : null, requestId: input.requestId, filename, artifact: filed });
+        // video:ready: ATTENTION so it reaches the phone (INFO never pushes); the paid render the operator waits for.
+        if (settingsOf(pane).notifications.delivered) await options.notifications?.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "VIDEO", kind: "VIDEO_TWIN_READY",
+          severity: "ATTENTION", title: "Your AI twin video is ready", body: `${filename} in ${filed ? `Agent Files › ${agentFilesFolderLabel(VIDEO_AGENT_FILES_FOLDER)}` : "Media"} and the Video library.`,
+          link: { roomId: pane.roomId, paneId: pane.id, ...(filed ? { surface: "agent-files" as const } : {}) }, dedupeKey: `video:twin-ready:${asset.id}`, payload: { assetId: asset.id, artifactId: asset.artifactId }, telegram: null })
+          .catch(() => undefined);
+        return { asset, heygenVideoId: result.heygenVideoId, characters: result.characters };
+      });
     },
     /** CC-BY tracks from ccMixter: title, artist, url and the attribution line the licence asks for. */
     musicSearch: (owner: string, pane: Pane, input: { query: string; limit?: number }) => runNow(owner, pane, "music_search", null, async () => ({ sources: [], query: input.query, limit: input.limit ?? 20 })),

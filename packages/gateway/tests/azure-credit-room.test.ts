@@ -17,7 +17,7 @@ it("keeps the 10% reserve and M3 guard per verified profile; stale, expired, cop
   const load = () => azureCreditRoom(ids, repository, now, dir, async () => ({ leftUsd: 5000, day: "2026-12-15", expires, readAt, m3Crossed }));
   try {
     await put(0, {source:"msfs-daily"}); await put(1, b);
-    expect([...(await load())]).toEqual([[ids[1], {fraction: .999, resource:"resource-b"}]]);
+    expect([...(await load())]).toEqual([[ids[1], {fraction: .999, resource:"resource-b", leftUsd: 4995}]]);
     spentB = 4500; expect((await load()).size).toBe(0);
     spentB = 0; m3Crossed = true;
     await put(2, b); expect((await load()).size).toBe(0); await put(2, {});
@@ -26,6 +26,6 @@ it("keeps the 10% reserve and M3 guard per verified profile; stale, expired, cop
     }
     const good = { accountDailyUsage: async () => [] };
     expect((await azureCreditRoom(ids, good, now, dir, async () => ({day:"2026-12-15", readAt, expires, leftUsd:2000, m3Crossed:true}))).size).toBe(0);
-    expect((await azureCreditRoom(ids, good, now, dir, async () => ({day:"2026-12-15", readAt, expires, leftUsd:2000, m3Crossed:false}))).get(ids[0]!)).toEqual({ fraction:.4, resource:null });
+    expect((await azureCreditRoom(ids, good, now, dir, async () => ({day:"2026-12-15", readAt, expires, leftUsd:2000, m3Crossed:false}))).get(ids[0]!)).toEqual({ fraction:.4, resource:null, leftUsd: 2000 });
   } finally { await rm(dir, {recursive:true,force:true}); }
 });

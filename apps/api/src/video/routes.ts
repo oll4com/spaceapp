@@ -2,8 +2,8 @@ import type {} from "../request-context.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  VIDEO_ASSET_DESCRIPTION_MAX, VIDEO_ASSET_KINDS, VIDEO_REQUEST_STATUSES, VIDEO_TABS, videoAssetIdSchema, videoFormatRefSchema, videoJobIdSchema, videoPaneMetadataSchema,
-  videoRequestCreateSchema, videoRequestIdSchema, youtubeDownloadSettingsSchema, type DesignAssetMadeBy, type Pane
+  VIDEO_ASSET_DESCRIPTION_MAX, VIDEO_ASSET_KINDS, VIDEO_REQUEST_OPEN_STATUSES, VIDEO_REQUEST_STATUSES, VIDEO_TABS, videoAssetIdSchema, videoFormatRefSchema, videoJobIdSchema, videoPaneMetadataSchema,
+  videoRequestCreateSchema, videoRequestIdSchema, videoTwinCreateSchema, youtubeDownloadSettingsSchema, type DesignAssetMadeBy, type Pane
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { withStagedUploads } from "../multipart-upload.js";
@@ -26,6 +26,8 @@ export interface VideoRouteDependencies {
 
 const paneIdSchema = z.string().regex(/^pane:[A-Za-z0-9_-]{6,80}$/);
 const paneParamsSchema = z.object({ id: paneIdSchema });
+// A page of the pane's requests (18/12: every request every 20 s made the pane lag); its "Load earlier" asks for more pages, other callers get every row.
+export const VIDEO_PANE_PAGE = 50;
 const requestParamsSchema = z.object({ id: paneIdSchema, requestId: videoRequestIdSchema }).strict();
 const assetParamsSchema = z.object({ id: paneIdSchema, assetId: videoAssetIdSchema }).strict();
 const jobParamsSchema = z.object({ id: paneIdSchema, jobId: videoJobIdSchema }).strict();
@@ -141,6 +143,14 @@ export function registerVideoRoutes(app: FastifyInstance, service: VideoService,
     await deps.audit(request, "video.music.fetch", (fetched.asset as { id?: string })?.id ?? null);
     return fetched;
   });
+  // The AI twin spends ElevenLabs and HeyGen money, so only the signed-in owner starts it (this route, the Nous app), never an agent tool.
+  app.post("/api/panes/:id/video/twin", routeOptions, async (request) => {
+    const { owner, pane } = await paneOf(request);
+    const input = parseBody(videoTwinCreateSchema, request.body ?? {});
+    const job = await service.twin(owner, pane, { ...input, madeBy: OPERATOR_MADE_BY });
+    await deps.audit(request, "video.twin", job.id, { paneId: pane.id, characters: input.text.length, aspect: input.aspect, resume: input.heygenVideoId ?? null });
+    return { job };
+  });
   // A track from the operator's own library (MP3 or WAV): its credits are whatever they say.
   app.post("/api/panes/:id/video/music", routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);
@@ -164,11 +174,14 @@ export function registerVideoRoutes(app: FastifyInstance, service: VideoService,
   // ---- requests ---------------------------------------------------------------------------------
   app.get("/api/panes/:id/video/requests", routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);
-    const query = parseQuery(z.object({ status: z.enum(VIDEO_REQUEST_STATUSES).optional(), limit: z.coerce.number().int().min(1).optional() }).strict(), request.query ?? {});
+    const query = parseQuery(z.object({ status: z.enum(VIDEO_REQUEST_STATUSES).optional(), limit: z.coerce.number().int().min(1).optional(), pages: z.coerce.number().int().min(1).optional() }).strict(), request.query ?? {});
     // This pane's requests and the ones no Video pane has taken yet.
     const requests = (await service.listRequests(owner, { status: query.status ? [query.status] : undefined, limit: query.limit }))
       .filter((entry) => entry.videoPaneId === pane.id || entry.videoPaneId === null);
-    return { requests };
+    if (!query.pages) return { requests };
+    // Open requests past the page still wait on the operator (badge, questions); they are older, so appending keeps newest first.
+    const page = requests.filter((entry, index) => index < query.pages! * VIDEO_PANE_PAGE || VIDEO_REQUEST_OPEN_STATUSES.includes(entry.status));
+    return { requests: page, hasMore: requests.length > page.length };
   });
   // The Studio's "Make": the operator's own request for this pane, worked by its editor.
   app.post("/api/panes/:id/video/requests", routeOptions, async (request) => {

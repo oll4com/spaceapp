@@ -1,5 +1,5 @@
 import type { NousDecisionCategory } from "@space/contracts";
-import { classifyPaneApproval } from "../room-agent-guardrails.js";
+import { classifyPaneApproval, paneAnswerScope } from "../room-agent-guardrails.js";
 
 /**
  * What Nous may not do by itself (operator decision 2026-10-17): releases, irreversible actions and anything that goes
@@ -61,7 +61,7 @@ export const withoutNegatedRelease = (text: string): string => text.replace(NEGA
 
 export interface NousCriticalVerdict { category: NousDecisionCategory; reasons: string[] }
 /** What the operator lets Nous do on its own in its settings (mayPromote, mayApproveWarm). */
-export interface NousAllowances { promote: boolean; warm: boolean; neverBuy?: boolean }
+export interface NousAllowances { promote: boolean; warm: boolean; neverBuy?: boolean; turbo?: boolean }
 const NONE: NousAllowances = { promote: false, warm: false };
 
 /** Text Nous wants to send to a pane as a prompt. */
@@ -77,7 +77,7 @@ export function classifyNousOutgoing(text: string, allow: NousAllowances = NONE)
  * the outgoing rules, so "Publish to npm? (y/n)" is the operator's too.
  */
 export function classifyNousPrompt(screen: string, allow: NousAllowances = NONE, answer = ""): NousCriticalVerdict | null {
-  const recent = screen.split("\n").slice(-40).join("\n");
+  const recent = paneAnswerScope(screen, answer);
   const checked = classifyPaneApproval(recent, answer);
   // The operator's allowances lift only their own reason: a promote without any other queue control, Warm code.
   const reasons = checked.reasons.filter((reason) => !(allow.warm && reason === "Warm and room-switch code")

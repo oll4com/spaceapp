@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { basename, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { redactMemoryText } from "@space/runtime";
-import { deniedPath } from "./files.js";
+import { deniedPath, NOUS_FILES_ROOT } from "./files.js";
 import { rankByWords } from "./retrieval.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
@@ -25,7 +25,7 @@ const WORKTREE = /^wt-[a-z0-9]+-[a-f0-9]+$/;
 
 const rev = z.string().trim().regex(REV, "a branch, tag, commit or HEAD~N (no spaces, no leading -)");
 export const nousGitArgsSchema = z.object({
-  repo: z.string().trim().min(1).max(300).describe(`"stable" (${SPACE_INSTALL_ROOT}, also "space" or "main"), "dev" (${SPACE_INSTALL_ROOT}-dev) or a Space worktree: its folder name (wt-...) or full path.`),
+  repo: z.string().trim().min(1).max(300).describe(`"stable" (${SPACE_INSTALL_ROOT}, also "space" or "main"), "dev" (${SPACE_INSTALL_ROOT}-dev) or a Space worktree: its folder name (wt-...) or full path. Not a folder under ${NOUS_FILES_ROOT}: space_files_list and space_files_read read those.`),
   op: z.enum(["log", "show", "diff", "stat", "branches", "file", "blame", "grep"])
     .describe("log: commits (newest first); show: one commit with its patch; diff/stat: what rev changed since it left base; branches; file: a file's text at rev; blame: who last changed each line; grep: the lines of the files at rev that match grep (path:line:text), to find where code lives."),
   rev: rev.optional().describe("The commit, branch or tag (default HEAD); for log also a range like dev..HEAD."),
@@ -55,7 +55,10 @@ export function createNousGit(deps: NousGitDeps = {}) {
     // R83 (8/11 05:59 UTC ×2: worktrees named snip-held-video-paste, gateway-cloud-claude-pools): the worktree that has that branch checked out.
     if (name && !WORKTREE.test(name)) name = await checkedOut(name) ?? name;
     if (!WORKTREE.test(name)) throw new Error(`Repositories: stable, dev or a Space worktree under ${worktrees} (wt-..., or the branch it has checked out); `
-      + `any branch is read with repo "stable" and rev "<branch>" (op "branches" lists them).`);
+      + `any branch is read with repo "stable" and rev "<branch>" (op "branches" lists them).`
+      // Slice 31 (×31 refused in 7 days to 17/12, helpers reading git log of ~/agent-workspace projects): name the tools that read that folder.
+      + (/^~\/agent-workspace(?:\/|$)/.test(ref) || (ref.startsWith("/") && `${resolve(ref)}/`.startsWith(`${NOUS_FILES_ROOT}/`))
+        ? `\n${ref} is in the agent workspace, which git is not read in: space_files_list {path: "${ref}"} lists its files and space_files_read {path} reads one; what was committed there is in the reports of the pane that works in it (space_pane_reports).` : ""));
     const real = await realpath(join(worktrees, name)).catch(() => { throw new Error(`No worktree ${name} under ${worktrees}.`); });
     if (real !== join(await realpath(worktrees), name)) throw new Error(`${name} is not a worktree folder.`);
     return real;

@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { registerAccountRoutes } from "./account-routes.js";
 import type { TenantAiKeys } from "./computer/ai-key.js";
 import { registerActivityLogRoutes } from "./activity-log-routes.js";
+import { registerModuleRoutes } from "./module-registry.js";
 import { registerAppDiagnosticsSettingsRoutes } from "./app-diagnostics-routes.js";
 import { registerAuthSessionRoutes } from "./auth-session-routes.js";
 import { registerDesktopReleaseRoutes } from "./desktop-release-routes.js";
@@ -33,6 +34,7 @@ type PlatformRoutesDeps = Omit<Health, "routeOptions"> & Pick<AuthSession, "auth
     /** Nous Computer account lifecycle (K4); its routes register only headless. */
     accountLifecycle?: AccountLifecycle;
     accountAiKeys?: TenantAiKeys | undefined;
+    publishEvent?: D<typeof registerAppDiagnosticsSettingsRoutes>["publishEvent"];
   };
 
 /** The platform routes after the error handler in app.ts (moved verbatim, ARCH-001 step 84): health, desktop releases, the metrics scrape and
@@ -86,9 +88,10 @@ export async function registerPlatformRoutes(app: FastifyInstance, deps: Platfor
   if (config.optionalModules.has("waitlist")) registerPublicWaitlistRoute(app, { store });
 
   registerAppDiagnosticsSettingsRoutes(app, {
-    store, appDiagnosticsService, routeOptions: defaultRouteRateLimitOptions
+    store, appDiagnosticsService, routeOptions: defaultRouteRateLimitOptions, publishEvent: deps.publishEvent
   });
 
   registerActivityLogRoutes(app, { store, activityLogService, routeOptions: defaultRouteRateLimitOptions });
+  registerModuleRoutes(app, { store, config, routeOptions: defaultRouteRateLimitOptions });
   return { setupOwnerVoiceRuntime, setupVoiceCredentials };
 }

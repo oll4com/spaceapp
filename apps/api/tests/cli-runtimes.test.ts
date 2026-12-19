@@ -160,6 +160,24 @@ describe("Space API CLI runtimes", () => {
     }
   });
 
+  it("counts a failed attach as the last client time (18/12: visible panes whose reattach failed after an API restart slept 2 min later)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-18T12:14:31.000Z") });
+    try {
+      const commandDir = await mkdtemp(join(tmpdir(), "space-cli-grace-"));
+      const manager = new CliTerminalManager({ store: new InMemorySpaceStore(), config: await enabledCliConfig(commandDir),
+        hostClient: { close: async () => undefined } } as unknown as ConstructorParameters<typeof CliTerminalManager>[0]);
+      const internals = manager as unknown as { closeWithError(socket: unknown, error: unknown, origin: { sessionId: string; paneId: string }): void };
+      const started = Date.now();
+      expect(manager.lastClientAt("cli_session:grace")).toBe(started);
+      vi.setSystemTime(started + 60_000);
+      internals.closeWithError({ readyState: 3 }, new Error("CLI WebSocket token is invalid or expired."), { sessionId: "cli_session:grace", paneId: "pane:grace" });
+      vi.setSystemTime(started + 9 * 60_000);
+      expect(manager.lastClientAt("cli_session:grace")).toBe(started + 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("redacts secrets and context markers split across adjacent transcript chunks", () => {
     const createdAt = "2026-07-21T00:00:00.000Z";
     const chunks = [
@@ -2753,6 +2771,19 @@ describe("Space API CLI runtimes", () => {
     expect(socket.close).toHaveBeenCalledWith(1008, "CLI terminal unavailable");
     internals.closeWithError(socket, new Error("CLI terminal input could not be saved."));
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed socket once: messages queued behind the failed attach stay silent (18/12: 11 lines in 11 ms)", () => {
+    const manager = new CliTerminalManager({ store: {} as never, config: {} as never,
+      discoverRuntimes: async () => agentRuntimeRegistrySchema.parse({ data: [] }) });
+    const socket = { readyState: 1, OPEN: 1, send: vi.fn(), close: vi.fn(() => { socket.readyState = 2; }) };
+    const warn = vi.fn();
+    const internals = manager as unknown as { closeWithError(socket: unknown, error: unknown, origin?: unknown): void };
+    const origin = { sessionId: "cli_session:gone", paneId: "pane:gone", log: { warn } };
+    for (let i = 0; i < 11; i += 1) internals.closeWithError(socket, new Error("CLI session cli_session:gone was not found."), origin);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(socket.send).toHaveBeenCalledTimes(1);
+    expect(socket.close).toHaveBeenCalledTimes(1);
   });
 
   it("serializes each CLI broadcast frame once for every connected socket", () => {

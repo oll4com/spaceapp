@@ -16,7 +16,7 @@ export const DATE_TIME_SETTINGS_UPDATED_EVENT = "space:date-time-settings-update
 
 /**
  * Default settings:
- * Thailand (Asia/Bangkok, UTC+7), 24-hour time format, and DD/MM/YYYY date format.
+ * UTC (Settings → Date & time → Detect picks the browser zone), 24-hour time format, and DD/MM/YYYY date format.
  */
 export const defaultDateTimeSettings: DateTimeSettings = {
   timeZone: "UTC",

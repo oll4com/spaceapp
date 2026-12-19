@@ -18,17 +18,16 @@ const check = (name: string, patch: Partial<Parameters<typeof verifyDecideKeyAtt
   verifyDecideKeyAttestation({ ...fixture.variants[name]!, challenge, roots, revoked: new Set<string>(), ...patch });
 
 describe("decide key attestation", () => {
-  it("accepts a TEE or StrongBox P-256 signing key of our app that needs a biometric on every use", () => {
+  it("accepts a TEE or StrongBox P-256 signing key of our app, with or without a fingerprint (operator 13/12: Approve is one tap)", () => {
     expect(check("tee")).toEqual({ ok: true, securityLevel: "TRUSTED_ENVIRONMENT", packageName: "com.oll4.spaceapp.nous" });
     expect(check("strongbox")).toEqual({ ok: true, securityLevel: "STRONGBOX", packageName: "com.oll4.spaceapp.nous" });
+    // These older fixture chains carry no RootOfTrust (they stop at BOOT_STATE), so the check is only that user authentication no longer refuses.
+    for (const name of ["noAuth", "password", "timeout"]) expect(check(name)).toEqual({ ok: false, reason: "BOOT_STATE" });
   });
 
-  it("refuses software keys, other uses, keys without a per-use biometric, other apps and other signers", () => {
+  it("refuses software keys, other uses, other apps and other signers", () => {
     expect(check("software")).toEqual({ ok: false, reason: "SECURITY_LEVEL" });
     expect(check("verifyOnly")).toEqual({ ok: false, reason: "PURPOSE" });
-    expect(check("noAuth")).toEqual({ ok: false, reason: "USER_AUTH" });
-    expect(check("password")).toEqual({ ok: false, reason: "USER_AUTH" });
-    expect(check("timeout")).toEqual({ ok: false, reason: "USER_AUTH" });
     expect(check("otherApp")).toEqual({ ok: false, reason: "APPLICATION" });
     expect(check("wrongDigest")).toEqual({ ok: false, reason: "APPLICATION" });
   });

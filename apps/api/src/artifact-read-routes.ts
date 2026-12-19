@@ -69,8 +69,8 @@ export function registerArtifactReadRoutes(app: FastifyInstance, options: {
       const fileStat = await handle.stat();
       const filename = artifactFilename(artifact);
       applyFileResponsePolicy(reply, artifact.mimeType, filename);
-      // An artifact's bytes never change: images (CLI photo thumbnails and viewer) reuse the browser cache.
-      if (artifact.mimeType.toLowerCase().startsWith("image/")) {
+      // An artifact's bytes never change: images (CLI photo thumbnails and viewer) and the Media dock's video tiles (PROBLEMS Π6: 153 ranges, 124 MB) reuse the browser cache.
+      if (/^(image|video|audio)\//i.test(artifact.mimeType)) {
         reply.header("cache-control", "private, max-age=86400, stale-while-revalidate=604800");
       }
       // A player scrubs a video or a track with byte ranges (the Video pane's Studio and Library).

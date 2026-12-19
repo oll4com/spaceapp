@@ -1,6 +1,7 @@
-import { agentLanguageOf, appointmentSections, fileMentionFolder, findFileMentions, ownerWorkingTimeZone, type Appointment, type AppointmentSectionKey } from "@space/contracts";
+import { agentLanguageOf, appointmentPrepFile, appointmentSections, fileMentionFolder, findFileMentions, ownerWorkingTimeZone, type Appointment, type AppointmentSectionKey } from "@space/contracts";
 import { makeSpaceId, type SpaceStore } from "@space/runtime";
-import { persistAgentFile } from "./cli-agent-files.js";
+import { readFile } from "node:fs/promises";
+import { localAgentFilePath, persistAgentFile } from "./cli-agent-files.js";
 
 // Operator 10/12 (nous_msg:3388792f0a4844e5a096f381): every appointment holds a prep file from the moment it is created, written by Space from
 // the appointment itself when its creator gives none (reference: nous/prep/20261210-outscale-prep.md, artifact:qt7gk7ezz77o).
@@ -10,11 +11,20 @@ export type AppointmentPrepSource = Pick<Appointment, "title" | "kind" | "format
 /** Whether a named prep file is there, and a new one stored for an appointment: its Agent File id and name. */
 export interface AppointmentPrep {
   has(artifactId: string): Promise<boolean>;
-  create(owner: string, item: AppointmentPrepSource): Promise<{ id: string; name: string }>;
+  /** `previous`: a file of the appointment no one can open any more (its room was deleted); its own text is filed again, else the template. */
+  create(owner: string, item: AppointmentPrepSource, previous?: string | null): Promise<{ id: string; name: string }>;
 }
 
-/** The notes with the PREP FILE line naming the stored file, last. */
-export const notesWithPrepFile = (notes: string | null | undefined, file: { id: string; name: string }) => `${(notes ?? "").trimEnd()}\nPREP FILE: ${file.name} (${file.id})`.trimStart();
+// Operator 18/12 (nous_msg:6738e850): one PREP FILE line per appointment; the line is replaced, never appended below the old ones.
+const isPrepLine = (line: string) => /^\s*(?:PREP\s+FILE|ΑΡΧΕΙΟ\s+ΠΡΟΕΤΟΙΜΑΣΙΑΣ)\s*:/iu.test(line.normalize("NFD").replace(/\p{M}/gu, ""));
+/** The notes without any PREP FILE line. */
+export const notesWithoutPrepFile = (notes: string | null | undefined) => (notes ?? "").split("\n").filter((line) => !isPrepLine(line)).join("\n").trimEnd();
+/** The notes with `line` as their one PREP FILE line, last. */
+export const notesWithPrepLine = (notes: string | null | undefined, line: string) => `${notesWithoutPrepFile(notes)}\n${line.trim()}`.trimStart();
+/** The notes with the PREP FILE line naming the stored file as their only one, last. */
+export const notesWithPrepFile = (notes: string | null | undefined, file: { id: string; name: string }) => notesWithPrepLine(notes, `PREP FILE: ${file.name} (${file.id})`);
+/** The last PREP FILE line of the notes naming `id`, else a bare one. */
+export const prepLineOf = (notes: string | null | undefined, id: string) => (notes ?? "").split("\n").filter((line) => isPrepLine(line) && line.includes(id)).at(-1) ?? `PREP FILE: ${id}`;
 
 const WORDS = {
   en: { title: "Prep", when: "When", kind: "Kind", until: "until", what: "What it is", join: "How to join", time: "Time", topic: "Topic", why: "Why it matters",
@@ -32,16 +42,18 @@ const span = (item: AppointmentPrepSource, zone: string, locale: string) =>
 export function appointmentPrepMarkdown(item: AppointmentPrepSource, ownerZone: string, language: "en" | "el"): string {
   const w = WORDS[language];
   const locale = language === "el" ? "el-GR" : "en-GB";
-  const sections = appointmentSections(item.notes);
+  // Its own earlier prep files are not briefs.
+  const notes = notesWithoutPrepFile(item.notes);
+  const sections = appointmentSections(notes);
   const text = (key: AppointmentSectionKey) => sections.filter((section) => section.key === key).map((section) => section.text).filter(Boolean).join("\n");
   const block = (heading: string, body: string, optional = false) => (body || !optional ? [`## ${heading}`, "", body || w.none, ""] : []);
   // A path with its id beside it ("x.md (artifact:y)") is one brief.
   const briefs: string[] = [];
-  const mentions = findFileMentions(item.notes ?? "");
+  const mentions = findFileMentions(notes);
   mentions.forEach((mention, index) => {
     const next = mentions[index + 1];
-    if (mention.kind === "artifact" && mentions[index - 1]?.kind === "path" && /^\s*\($/.test((item.notes ?? "").slice(mentions[index - 1]!.end, mention.start))) return;
-    const paired = mention.kind === "path" && next?.kind === "artifact" && /^\s*\($/.test((item.notes ?? "").slice(mention.end, next.start));
+    if (mention.kind === "artifact" && mentions[index - 1]?.kind === "path" && /^\s*\($/.test(notes.slice(mentions[index - 1]!.end, mention.start))) return;
+    const paired = mention.kind === "path" && next?.kind === "artifact" && /^\s*\($/.test(notes.slice(mention.end, next.start));
     briefs.push(`- ${mention.text}${paired ? ` (${next!.text})` : ""}`);
   });
   const when = [span(item, item.timeZone, locale), ...(ownerZone !== item.timeZone ? [span(item, ownerZone, locale)] : [])].join(" · ");
@@ -60,6 +72,17 @@ export function appointmentPrepMarkdown(item: AppointmentPrepSource, ownerZone: 
   ].join("\n").trimEnd() + "\n";
 }
 
+/** What the prep agent is asked (operator 18/12, nous_msg:6738e850; the target: nous/prep/20261218-huawei-cloud-prep.md and 20261218-scale-ai-prep.md). */
+export function appointmentPrepRequest(item: Pick<Appointment, "id" | "title" | "startsAt" | "timeZone" | "sourceRef" | "notes">): string {
+  const current = appointmentPrepFile(item.notes);
+  return [`Write the full prep file for appointment ${item.id} "${item.title}" (${item.startsAt}, ${item.timeZone}); its current one${current ? ` (${current})` : ""} is Space's placeholder`,
+    "or out of date. Read its source" + (item.sourceRef ? ` ${item.sourceRef}` : "") + " and every related mail thread, Space Memory on the company or program, and the role or",
+    "program page on the web. Write it in the operator's language as Markdown, like nous/prep/20261218-huawei-cloud-prep.md: at a glance (what we want out of it,",
+    "what not to agree to), how to join, the mail timeline (date, who, what), who they are and the role or program, a 30-minute agenda, questions for them,",
+    "likely questions with suggested answers, risks. Add it with space_agent_files_add (folder Documents/Prep), then space_appointment_add {id, notes} with the",
+    "same notes and one `PREP FILE: <name> (<its artifact id>)` line, changing nothing else."].join(" ");
+}
+
 const fileName = (item: AppointmentPrepSource) => {
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: item.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(item.startsAt)).replace(/-/g, "");
   const slug = item.title.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 60).replace(/-$/, "");
@@ -74,14 +97,19 @@ export function appointmentPrepFiles(deps: { store: Pick<SpaceStore, "listRooms"
       // 14/12: a deleted room's files keep their row with no room, readable by no one (Nous failed 5 reads), so the appointment gets a new one.
       return Boolean(artifact && !artifact.deletedAt && artifact.roomId);
     },
-    async create(owner, item) {
+    async create(owner, item, previous) {
       const room = (await deps.store.listRooms(owner)).filter((each) => each.kind === "WORKSPACE" && !each.archivedAt).sort((a, b) => a.order - b.order)[0];
       if (!room) throw new Error("the owner has no workspace room to keep its Agent File in");
+      // 18/12: the operator's rooms come and go; a deleted room's prep file (a hand-written one too) keeps its text in the new room.
+      const old = previous ? await Promise.resolve(deps.store.getArtifact(previous)).catch(() => null) : null;
+      const kept = old && !old.deletedAt ? await readFile(localAgentFilePath(deps.artifactRoot, old)).catch(() => null) : null;
       const settings = await Promise.resolve(deps.store.getUserSettings(owner)).catch(() => null);
-      const name = fileName(item);
+      const oldName = typeof old?.metadata?.originalFilename === "string" ? old.metadata.originalFilename : null;
+      const name = (kept?.length && oldName) || fileName(item);
+      const folder = (kept?.length && typeof old?.metadata?.folder === "string" && old.metadata.folder) || fileMentionFolder(name, item.kind);
       const record = await persistAgentFile({ store: deps.store as SpaceStore, artifactRoot: deps.artifactRoot, roomId: room.id, paneId: null, cliSessionId: null,
-        runtimeId: "space-appointments", originalFilename: name, declaredMimeType: "text/markdown", traceId: makeSpaceId("trace"), folder: fileMentionFolder(name, item.kind),
-        buffer: Buffer.from(appointmentPrepMarkdown(item, ownerWorkingTimeZone(settings), agentLanguageOf(settings) === "el" ? "el" : "en"), "utf8") });
+        runtimeId: "space-appointments", originalFilename: name, declaredMimeType: "text/markdown", traceId: makeSpaceId("trace"), folder,
+        buffer: kept?.length ? kept : Buffer.from(appointmentPrepMarkdown(item, ownerWorkingTimeZone(settings), agentLanguageOf(settings) === "el" ? "el" : "en"), "utf8") });
       deps.publish?.(record.event);
       return { id: record.artifact.id, name };
     }

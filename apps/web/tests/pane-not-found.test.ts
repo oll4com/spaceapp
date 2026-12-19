@@ -23,6 +23,6 @@ describe("reportMissingPane", () => {
     const app = readFileSync(resolve(__dirname, "../src/App.tsx"), "utf8");
     const terminal = readFileSync(resolve(__dirname, "../src/features/terminal-pane/TerminalPane.tsx"), "utf8");
     expect(app).toMatch(/if \(!isRoomNotFoundError\(error, roomId\)\) throw error;[\s\S]*?void requestRoomCatalogRefreshRef\.current\(\)\.catch\(\(\) => undefined\);\s*\} finally/);
-    expect(terminal).toMatch(/runSessionRequest\(async \(\) => \{[\s\S]*?\}\)\.catch\(\(err: unknown\) => \{[^}]*return null;/);
+    expect(terminal).toMatch(/runSessionRequest\(async \(\) => \{[\s\S]*?\}\)\.catch\(\(err: unknown\) => \{[\s\S]*?return null;\n {4}\}\);/);
   });
 });

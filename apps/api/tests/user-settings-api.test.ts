@@ -65,7 +65,7 @@ describe("User settings API", () => {
     expect(getRes.statusCode).toBe(200);
     const initial = getRes.json();
     expect(initial.uiTheme).toBe("modern");
-    expect(initial.dateTime.timeZone).toBe("Asia/Bangkok");
+    expect(initial.dateTime.timeZone).toBe("UTC"); // rc4 Windows 18/12 (m): a new user is not put in Bangkok
 
     // 2. PATCH
     const patchRes = await app.inject({
@@ -86,7 +86,7 @@ describe("User settings API", () => {
     expect(updated.uiTheme).toBe("codex");
     expect(updated.suppressNotifications).toBe(true);
     expect(updated.dateTime.timeFormat).toBe("12h");
-    expect(updated.dateTime.timeZone).toBe("Asia/Bangkok");
+    expect(updated.dateTime.timeZone).toBe("UTC");
 
     // 3. /api/auth/me includes settings
     const meRes = await app.inject({

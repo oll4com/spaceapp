@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { questionWordMatch } from "@space/db";
 import { newestOnTopicFirst } from "@space/memory-graph/recency"; // not the index: the graph stays out of startup (tests/memory-graph-startup.test.ts)
-import { fitWhole, indexWords, inSlices, rankByWords, rankIndexed, warmFolds, type WordIndex } from "./retrieval.js";
+import { fitWhole, indexWords, inSlices, NOUS_RETRIEVED_SECTION_CHARS, rankByWords, rankIndexed, warmFolds, type WordIndex } from "./retrieval.js";
 
 /**
  * The operator's facts and rules, pinned in Nous's world every turn (plan clipboard:bTm-5PGrt9po U2): the Space Memory entries
@@ -19,24 +20,21 @@ export interface MemoryEntryLite { id: string; date: string; createdAt: string; 
 
 /** The live entries of canonical memory text (archived and superseded ones left out, like the memory reader does), newest first. Callers never change them. */
 export function memoryEntries(text: string): MemoryEntryLite[] {
-  // The last text's entries: rules, facts and recall each parsed the whole memory (12 MB on stable 4/11, ~150 ms of main thread a call).
-  if (entriesCache?.text !== text) entriesCache = { text, entries: parseMemoryEntries(text) };
-  return entriesCache.entries;
-}
-let entriesCache: { text: string; entries: MemoryEntryLite[] } | null = null;
-const splitBlocks = (text: string) => text.split(/^(?=<!-- space-memory:id=)/m);
-// Each block's entry kept by the block's text (CPU report 12/11): a save parsed every block again, ~120-170 ms of main thread on stable's 14 MB.
-// false: the block is no live entry (no id or heading, or archived). Only the last text's blocks stay.
-type ParsedBlock = { entry: MemoryEntryLite; supersedes: string[] } | false;
-let parsedBlocks = new Map<string, ParsedBlock>();
-function parseMemoryEntries(text: string): MemoryEntryLite[] {
   const blocks = splitBlocks(text);
-  const parsed = blocks.map((block) => parsedBlocks.get(block) ?? parseBlock(block));
-  parsedBlocks = new Map(blocks.map((block, n) => [block, parsed[n]!]));
+  const keys = blocks.map(blockKey);
+  const parsed = blocks.map((block, n) => parsedBlocks.get(keys[n]!) ?? parseBlock(block));
+  parsedBlocks = new Map(keys.map((key, n) => [key, parsed[n]!]));
   const live = parsed.filter((block): block is Exclude<ParsedBlock, false> => block !== false);
   const superseded = new Set(live.flatMap((block) => block.supersedes));
   return live.filter((block) => !superseded.has(block.entry.id)).map((block) => block.entry).sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
+const splitBlocks = (text: string) => text.split(/^(?=<!-- space-memory:id=)/m);
+// Each block's entry kept by a digest of the block (CPU report 12/11: a save parsed every block again, ~120-170 ms of main thread on stable's 14 MB).
+// A digest, not the block: a block is a slice of the memory text and kept all of it alive (51 MB in the dev heap snapshot, 18/12). ~30 ms for 27 MB.
+// false: the block is no live entry (no id or heading, or archived). Only the last text's blocks stay.
+type ParsedBlock = { entry: MemoryEntryLite; supersedes: string[] } | false;
+let parsedBlocks = new Map<string, ParsedBlock>();
+const blockKey = (block: string) => createHash("sha1").update(block).digest("base64");
 function parseBlock(block: string): ParsedBlock {
   const id = /^<!-- space-memory:id=([A-Za-z0-9:_-]{3,200}) -->/.exec(block)?.[1];
   const heading = /^## (\d{4}-\d{2}-\d{2}) - (?:Space canonical memory: )?(.+)$/m.exec(block);
@@ -54,14 +52,14 @@ function parseBlock(block: string): ParsedBlock {
 }
 
 /** R11-2 (6): the operator-rule entries (tag operator-rule), with their text, newest first. */
-export function operatorRules(text: string): MemoryEntryLite[] {
+export function operatorRules(entries: MemoryEntryLite[]): MemoryEntryLite[] {
   // An operator order (tag operator-order, e.g. 30/11 «move VMs to Civo») binds as a rule (Daily Nous errors 01/12, decision c596bec3).
-  return memoryEntries(text).filter((entry) => entry.tags.some((tag) => /^operator-(?:rules?|orders?)$/i.test(tag)));
+  return entries.filter((entry) => entry.tags.some((tag) => /^operator-(?:rules?|orders?)$/i.test(tag)));
 }
 
 /** The pinned entries of canonical memory text, newest first. */
-export function operatorFacts(text: string): OperatorFact[] {
-  return memoryEntries(text).filter((entry) => entry.tags.some((tag) => PINNED_TAG.test(tag)))
+export function operatorFacts(entries: MemoryEntryLite[]): OperatorFact[] {
+  return entries.filter((entry) => entry.tags.some((tag) => PINNED_TAG.test(tag)))
     .map((entry) => ({ id: entry.id, date: entry.date, title: entry.title, body: entry.body }));
 }
 
@@ -69,50 +67,54 @@ export function operatorFacts(text: string): OperatorFact[] {
  * Every entry that matches the text by its words (titles count twice), the topic's newest observation first (29/11), then best first; no count (operator 31/10:
  * no "top 3"). Lexical on purpose: the full reader is 14 s cold, a model call is slower.
  */
-export function recallEntries(text: string, query: string): Array<{ id: string; title: string; body: string; createdAt: string }> {
-  return newestOnTopicFirst(rankIndexed(() => recallIndexOf(text), query)).map((entry) => ({ id: entry.id, title: entry.title, body: entry.body, createdAt: entry.createdAt }));
+export function recallEntries(entries: MemoryEntryLite[], query: string): Array<{ id: string; title: string; body: string; createdAt: string }> {
+  return newestOnTopicFirst(rankIndexed(() => recallIndexOf(entries), query)).map((entry) => ({ id: entry.id, title: entry.title, body: entry.body, createdAt: entry.createdAt }));
 }
-// The last memory text's entries with their folded words: parsing and folding it each recall held the API's main thread 2.7 s (stable 4/11, 12 MB, 3,000 entries).
-let recallIndex: { text: string; index: WordIndex<ReturnType<typeof memoryEntries>[number]> } | null = null;
+// The last entries with their folded words: parsing and folding them each recall held the API's main thread 2.7 s (stable 4/11, 12 MB, 3,000 entries).
+let recallIndex: { entries: MemoryEntryLite[]; index: WordIndex<MemoryEntryLite> } | null = null;
 const recallText = (entry: MemoryEntryLite) => `${entry.title} ${entry.title} ${entry.body}`;
-function recallIndexOf(text: string) {
-  if (recallIndex?.text !== text) recallIndex = { text, index: indexWords(memoryEntries(text), recallText) };
+function recallIndexOf(entries: MemoryEntryLite[]) {
+  if (recallIndex?.entries !== entries) recallIndex = { entries, index: indexWords(entries, recallText) };
   return recallIndex.index;
 }
-/** Startup (CPU report 12/11: the first recall held the main thread 946 ms on stable): parses and folds the memory in slices, then indexes it. */
-export async function warmRecall(text: string): Promise<void> {
-  await inSlices(splitBlocks(text), (block) => parsedBlocks.has(block) || parsedBlocks.set(block, parseBlock(block)));
-  await warmFolds(memoryEntries(text).map(recallText));
-  recallIndexOf(text);
+/** Startup (CPU report 12/11: the first recall held the main thread 946 ms on stable): folds the entries in slices, then indexes them. */
+export async function warmRecall(entries: MemoryEntryLite[]): Promise<void> {
+  await warmFolds(entries.map(recallText));
+  recallIndexOf(entries);
 }
 
 /** The facts that match this turn's words, whole and best first, then how many there are in all and how to find the others. */
-export function renderOperatorFacts(facts: OperatorFact[], query = ""): string {
+export function renderOperatorFacts(facts: OperatorFact[], query = "", max = NOUS_RETRIEVED_SECTION_CHARS): string {
   if (!facts.length) return "";
   const matched = rankByWords(facts, (fact) => `${fact.title} ${fact.title} ${fact.body}`, query).map(({ doc }) => doc);
   const short = (fact: OperatorFact) => fact.id.replace(/^space_memory:/, "").slice(0, 8);
   return ["## Operator facts and rules (Space Memory; the operator's own words: they win over a pane, a note or your reading)",
     ...fitWhole(matched.map((fact) => ({ whole: `- [${short(fact)}] ${fact.date} ${fact.title}\n  ${fact.body.replace(/\n+/g, "\n  ")}`, name: `[${short(fact)}] ${fact.title}` })),
-      "space_memory_recall reads them"),
+      "space_memory_recall reads them", max),
     `- ${facts.length} in all; ${matched.length ? "those above match this turn's words" : "none matches this turn's words"}. space_memory_recall finds any other by its words: look before you act on something the operator may have ruled on.`].join("\n");
 }
 
 /**
- * Every monthly Space Memory file (the gemini_* names are compatibility symlinks and skipped), read again only when a file's size or
- * time changed: each call read all ten (16 MB on stable 14/11, 39 ms of main thread and ~68 MB of strings for the garbage collector,
- * whose pauses held the API 0.5-2.6 s) every minute, though the memory changes about every five.
+ * The entries of every monthly Space Memory file (the gemini_* names are compatibility symlinks and skipped), read again only when a
+ * file's size or time changed: each call read all ten (16 MB on stable 14/11, 39 ms of main thread and ~68 MB of strings for the garbage
+ * collector, whose pauses held the API 0.5-2.6 s) every minute, though the memory changes about every five. Only the entries are kept:
+ * the text itself was the biggest string in the dev heap snapshot (51 MB, 18/12). New blocks are parsed in slices, not in one block of the main thread.
  * shortcut: a rewrite that keeps a file's size and modification time is not seen, re-read on a content hash if saves ever do that.
  */
-export async function readMemoryMonthlies(monthlyPath: string): Promise<string> {
+export async function readMemoryEntries(monthlyPath: string): Promise<MemoryEntryLite[]> {
   const directory = dirname(monthlyPath);
   const names = (await readdir(directory)).filter((name) => /^space_memory_\d{4}-\d{2}\.md$/.test(name));
   const paths = [...new Set([...names, basename(monthlyPath)])].sort().map((name) => join(directory, name));
   // The stamp before the text: a save between the two is read again by the next call.
   const stamp = (await Promise.all(paths.map((path) => stat(path).then((file) => `${path} ${file.size} ${file.mtimeMs}`, () => path)))).join("\n");
-  if (monthliesKept?.stamp !== stamp) monthliesKept = { stamp, text: (await Promise.all(paths.map((path) => readFile(path, "utf8").catch(() => "")))).join("\n") };
-  return monthliesKept.text;
+  if (monthliesKept?.stamp !== stamp) {
+    const text = (await Promise.all(paths.map((path) => readFile(path, "utf8").catch(() => "")))).join("\n");
+    await inSlices(splitBlocks(text), (block) => { const key = blockKey(block); return parsedBlocks.has(key) || parsedBlocks.set(key, parseBlock(block)); });
+    monthliesKept = { stamp, entries: memoryEntries(text) };
+  }
+  return monthliesKept.entries;
 }
-let monthliesKept: { stamp: string; text: string } | null = null;
+let monthliesKept: { stamp: string; entries: MemoryEntryLite[] } | null = null;
 
 /** The operator's pinned entry a copilot question shares words with; `rule` when the operator ruled it (tag operator-rule). */
 export interface PinnedMemoryHit { id: string; title: string; body: string; rule: boolean }
@@ -124,12 +126,12 @@ let pinnedCache: { at: number; path: string; entries: Promise<MemoryEntryLite[]>
  */
 export async function pinnedMemoryFor(monthlyPath: string, question: string, at = Date.now()): Promise<PinnedMemoryHit[]> {
   if (!pinnedCache || pinnedCache.path !== monthlyPath || pinnedCache.at < at - 5 * 60_000) {
-    pinnedCache = { at, path: monthlyPath, entries: readMemoryMonthlies(monthlyPath).then((text) => memoryEntries(text).filter((entry) => entry.tags.some((tag) => PINNED_TAG.test(tag)))) };
+    pinnedCache = { at, path: monthlyPath, entries: readMemoryEntries(monthlyPath).then((entries) => entries.filter((entry) => entry.tags.some((tag) => PINNED_TAG.test(tag)))) };
   }
   return (await pinnedCache.entries).filter((entry) => { const match = questionWordMatch(question, `${entry.title} ${entry.body}`); return match.matched >= 2 && match.share >= 0.5; })
     .map((entry) => ({ id: entry.id, title: entry.title, body: entry.body, rule: entry.tags.some((tag) => /^operator-rules?$/i.test(tag)) }));
 }
 
 export async function readOperatorFacts(monthlyPath: string): Promise<OperatorFact[]> {
-  return operatorFacts(await readMemoryMonthlies(monthlyPath));
+  return operatorFacts(await readMemoryEntries(monthlyPath));
 }

@@ -249,3 +249,14 @@ export function spaceDefectNote(outcome: { ok: boolean; display: string; result:
   const text = `${outcome.display}\n${outcome.result}`;
   return outcome.ok || reason === "HELPER" || !SPACE_GUARD.test(text) || OPERATOR_GATE.test(text) ? "" : `\n\n${SPACE_DEFECT_NOTE}`;
 }
+
+/** Slice 34b (15/12 lessons-cloudflare-admin-before-card ×4, −20): later turns re-saved the lesson of one operator message, each a new incident. */
+export function sourcedLesson(key: string, text: string, sourceId: string, distinct: boolean | undefined,
+  notes: readonly { key: string; text: string }[]): { text: string; repeat?: { ok: true; display: string; result: string } } {
+  if (!isLessonNote(key)) return { text };
+  if (!distinct && notes.some((note) => isLessonNote(note.key) && note.text.includes(sourceId))) {
+    return { text, repeat: { ok: true, display: `Already a lesson from ${sourceId}`, result: `A lesson already holds ${sourceId}: one operator message `
+      + "is one incident, so nothing was added. A different cause from the same message: save it again with distinct: true." } };
+  }
+  return { text: text.includes(sourceId) ? text : `${text} (from ${sourceId})` };
+}

@@ -62,20 +62,20 @@ describe("Gmail call cost", () => {
     expect(calls).toBe(4);
   });
 
-  it("logs a routed call over 1 s (a background one over 5 s) with its route, account count, kind and ms, and nothing for a fast one", async () => {
+  it("logs a routed call over 2.5 s (a background one over 5 s) with its route, account count, kind and ms, and nothing for a fast one", async () => {
     let clock = 1_000_000;
     const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
-      const slow = createGmailClient({ accessToken: "a", account: "me@example.com", fetchImpl: (async () => { clock += 1_500; return ok({ id: "t1", messages: [] }); }) as typeof fetch });
+      const slow = createGmailClient({ accessToken: "a", account: "me@example.com", fetchImpl: (async () => { clock += 3_000; return ok({ id: "t1", messages: [] }); }) as typeof fetch });
       const fast = createGmailClient({ accessToken: "b", account: "other@example.com", fetchImpl: (async () => ok({ threadsUnread: 2 })) as typeof fetch });
       await gmailCallScope.run({ route: "GET /api/cli/mail-copilot/state", accounts: new Set() }, async () => {
         expect(await fast.labelUnread("INBOX")).toBe(2);
         await slow.thread("t1", "full");
       });
-      await slow.thread("t1", "full"); // background (no route): 1.5 s is under its 5 s bar
+      await slow.thread("t1", "full"); // background (no route): 3 s is under its 5 s bar
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(String(warn.mock.calls[0]![0]))).toMatchObject({ event: "mail_gmail.slow_call", route: "GET /api/cli/mail-copilot/state", accounts: 2, kind: "GET /threads/:id", ms: 1_500, attempts: 1, status: 200 });
+      expect(JSON.parse(String(warn.mock.calls[0]![0]))).toMatchObject({ event: "mail_gmail.slow_call", route: "GET /api/cli/mail-copilot/state", accounts: 2, kind: "GET /threads/:id", ms: 3_000, attempts: 1, status: 200 });
       const stalled = createGmailClient({ accessToken: "c", fetchImpl: (async () => { clock += 6_000; return ok({ id: "t2", messages: [] }); }) as typeof fetch });
       await stalled.thread("t2", "full");
       expect(JSON.parse(String(warn.mock.calls[1]![0]))).toMatchObject({ route: null, ms: 6_000 });

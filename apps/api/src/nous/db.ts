@@ -278,6 +278,8 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
     }
     // Daily Nous errors 14/11 (20:16 UTC 21000, nothing else in the answer): say which forms take several rows.
     if (pgError.code === "21000") lines.push("A subquery used as one value returned several rows: compare with IN (SELECT ...) or = ANY(ARRAY(SELECT ...)), or make it one row with LIMIT 1 or an aggregate (max, count, string_agg).");
+    // Queue 18/12 REVIEW (42P10 17/12 16:16Z, nothing else in the answer): ORDER BY a position or, under DISTINCT, an expression the select list lacks.
+    if (pgError.code === "42P10") lines.push("ORDER BY names a position or column the select list does not have: add that column to the select list (with SELECT DISTINCT every ORDER BY expression must be in it), or order by an alias the select list defines (SELECT x AS y … ORDER BY y).");
     if (pgError.code === "42883" || pgError.code === "42804" || pgError.code === "42846") {
       // R13-1: the statement's own text holds the query after the wrapper; PostgreSQL's position counts from 1 in the statement.
       const inner = statement.startsWith(WRAP_HEAD) ? statement.slice(WRAP_HEAD.length, statement.lastIndexOf(WRAP_TAIL)) : statement;

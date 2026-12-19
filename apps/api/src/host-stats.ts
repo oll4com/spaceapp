@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { cpus } from "node:os";
+import { cpus, freemem, totalmem } from "node:os";
 import type { CodexEnvironment } from "@space/contracts";
 
 export type HostStats = NonNullable<CodexEnvironment["hostStats"]>;
@@ -36,6 +36,15 @@ export interface HostStatsProviderOptions {
 const defaultHostStatsTimeoutMs = 250;
 const defaultHostStatsCacheTtlMs = 10_000;
 const kib = 1024;
+
+// Φ1-3 (SpaceApp Native): /proc is Linux only; elsewhere node:os writes the same lines for the same parsers (no swap figures).
+export const readMeminfo = (): Promise<string> => process.platform === "linux" ? readFile("/proc/meminfo", "utf8")
+  : Promise.resolve(`MemTotal: ${Math.round(totalmem() / kib)} kB\nMemAvailable: ${Math.round(freemem() / kib)} kB\n`);
+export const readProcStat = (): Promise<string> => {
+  if (process.platform === "linux") return readFile("/proc/stat", "utf8");
+  const sum = (key: "user" | "nice" | "sys" | "idle" | "irq") => Math.round(cpus().reduce((total, cpu) => total + cpu.times[key], 0));
+  return Promise.resolve(`cpu ${sum("user")} ${sum("nice")} ${sum("sys")} ${sum("idle")} 0 ${sum("irq")}\n`);
+};
 
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -151,8 +160,8 @@ function emptyMemory(): Pick<HostStats, "memory" | "swap"> {
 export function createHostStatsProvider(options: HostStatsProviderOptions): HostStatsProvider {
   const timeoutMs = Math.max(Math.trunc(options.timeoutMs ?? defaultHostStatsTimeoutMs), 1);
   const cacheTtlMs = Math.max(Math.trunc(options.cacheTtlMs ?? defaultHostStatsCacheTtlMs), 0);
-  const readMeminfo = options.readMeminfo ?? (() => readFile("/proc/meminfo", "utf8"));
-  const readProcStat = options.readProcStat ?? (() => readFile("/proc/stat", "utf8"));
+  const readMeminfoText = options.readMeminfo ?? readMeminfo;
+  const readProcStatText = options.readProcStat ?? readProcStat;
   const now = options.now ?? (() => new Date());
   const coreCount = options.coreCount === undefined ? Math.max(cpus().length, 1) : options.coreCount;
   let previousCpu: ProcCpuSample | null = null;
@@ -161,8 +170,8 @@ export function createHostStatsProvider(options: HostStatsProviderOptions): Host
 
   async function collect(): Promise<HostStats> {
     const [memoryResult, cpuResult, cliResults] = await Promise.all([
-      settle(readMeminfo().then(parseMeminfo)),
-      settle(readProcStat().then(parseProcStat)),
+      settle(readMeminfoText().then(parseMeminfo)),
+      settle(readProcStatText().then(parseProcStat)),
       Promise.all(
         options.cliHosts
           .filter((host) => host.enabled)

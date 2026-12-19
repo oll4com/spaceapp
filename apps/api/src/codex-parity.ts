@@ -28,7 +28,7 @@ import { redactMemoryText } from "@space/runtime";
 import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import { childProcessEnv } from "./child-process-env.js";
 import { readSqliteRows } from "./sqlite-read.js";
-import { SPACE_AGENT_HOME, SPACE_DOCS_ROOT, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { pathPattern, SPACE_AGENT_HOME, SPACE_DOCS_ROOT, SPACE_INSTALL_ROOT } from "@space/contracts";
 
 const execFileAsync = promisify(execFile);
 const defaultCodexHome = `${SPACE_AGENT_HOME}/.codex`;
@@ -49,8 +49,8 @@ const maxEnvironmentCacheTtlMs = 60_000;
 const defaultWrapperProbeCacheTtlMs = 5 * 60_000;
 const trustedChatBootstrapContextPattern = /# AGENTS\.md instructions for\s|<environment_context(?:>|\s)/iu;
 // Paths in these patterns are written plainly (not as \/ escapes) so the public export's path rewrite reaches them.
-const canonicalBootstrapDocPattern = new RegExp(`(?:${SPACE_DOCS_ROOT}/gemini(?:_core)?\\.md|/etc/AGENTS\\.md|${SPACE_INSTALL_ROOT}/AGENTS\\.md)\\b`, "iu");
-const artifactImagePath = `${SPACE_INSTALL_ROOT}/var/artifacts/`;
+const canonicalBootstrapDocPattern = new RegExp(`(?:${pathPattern(SPACE_DOCS_ROOT)}/gemini(?:_core)?\\.md|/etc/AGENTS\\.md|${pathPattern(SPACE_INSTALL_ROOT)}/AGENTS\\.md)\\b`, "iu");
+const artifactImagePath = `${pathPattern(SPACE_INSTALL_ROOT)}/var/artifacts/`;
 const chatTransportImagesPattern = new RegExp(`(?:\\n\\n<image name=\\[Image #\\d+\\] path="${artifactImagePath}[^"<>\\r\\n]+">\\s*</image>)+\\s*$`);
 const codexImageFailureLinePattern = new RegExp(`^<image name=\\[Image #\\d+\\] path="${artifactImagePath}[^"\\r\\n]+">$`);
 const bootstrapDocReferencePattern = /\b(?:gemini(?:_core)?\.md|AGENTS\.md)\b/iu;

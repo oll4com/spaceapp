@@ -7,6 +7,7 @@ import { InMemoryNousRepository } from "@space/db";
 import type { HealthCollectorSample } from "../src/system-health-collector.js";
 import { nousIdlePools, nousPoolUtilization, type NousPoolKey } from "../src/nous/tokens.js";
 import { createNousLoad, goalPieces, localDay, nousUtilization, parsePsi, registerNousLoadRoute, registryOpen, renderNousUtilization, renderUtilizationLow, upgradeQueueOpen, upgradeQueueOpenLines, utilizationPushOn, type NousOwnerParts, type NousUtilizationInput } from "../src/nous/utilization.js";
+import { nousTurboText } from "../src/nous/turbo.js";
 
 const GiB = 1024 ** 3;
 const owner = "user:operator";
@@ -330,6 +331,13 @@ describe("utilizationPushOn", () => {
     expect(noRoom.limit).toBeNull();
     expect(utilizationPushOn(noRoom, "LOW")).toBe(true);
     expect(utilizationPushOn(noRoom, "CRITICAL")).toBe(false);
+  });
+
+  it("Turbo pushes at once and past 90 % busy panes, never on an OVERLOADED server (plan clipboard:CvoNv3ZFQFZC)", () => {
+    expect(utilizationPushOn(summary({}, 0), "NORMAL", false, true)).toBe(true);
+    expect(utilizationPushOn(summary({ panes: { working: 6, open: 6 } }), "NORMAL", false, true)).toBe(true);
+    expect(utilizationPushOn(summary({ host: { percent: 95, host: "pve", at: null, error: null } }, 0), "NORMAL", false, true)).toBe(false);
+    expect(nousTurboText("2026-12-18T13:00:00.000Z", "Asia/Bangkok")).toMatch(/^TURBO ON \(the operator's switch since 20:00\).*Never bypassed: the Vault/);
   });
 
   it("stays silent on CRITICAL, an OVERLOADED server, busy panes or a short dip", () => {

@@ -32,11 +32,14 @@ export interface SecurityMemoryQuery { query?: string | null; kinds?: SecurityMe
 export type SecurityEventCreateRecord = Omit<SecurityEvent, "id" | "createdAt" | "updatedAt">;
 export interface SecurityEventFilter { types?: SecurityEventType[]; status?: SecurityEventStatus[]; /** No limit: every matching event (a brief watch must see every waiting brief, operator 31/10). */ limit?: number }
 
+export type SecurityHostView = Omit<SecurityHost, "inventory"> & { packages: number; pendingSecurity: number; rebootRequired: boolean };
 export interface SecurityCopilotRepository {
   /** Inserts or updates the host with this alias; `inventory` replaces the stored one when given. */
   upsertHost(input: SecurityHostRecord, inventory?: SecurityInventory): Promise<SecurityHost>;
   getHost(owner: string, id: string): Promise<SecurityHost | null>;
   listHosts(owner: string): Promise<SecurityHost[]>;
+  /** The hosts without their inventory body, with its package and pending-security counts and reboot flag (the list views). */
+  listHostViews(owner: string): Promise<SecurityHostView[]>;
   /** Every owner with a host, so the watch keeps matching while no Security pane is open. */
   listOwners(): Promise<string[]>;
   /** The hosts the owner turned off (Watched off); kept on the host, so a deleted Security pane does not lose them. */
@@ -104,6 +107,9 @@ export class InMemorySecurityCopilotRepository implements SecurityCopilotReposit
   }
   async getHost(owner: string, id: string) { const row = this.hosts.get(id); return row && row.ownerUserId === owner ? copy(row) : null; }
   async listHosts(owner: string) { return [...this.hosts.values()].filter((row) => row.ownerUserId === owner).sort((a, b) => a.alias.localeCompare(b.alias)).map(copy); }
+  async listHostViews(owner: string) {
+    return (await this.listHosts(owner)).map(({ inventory, ...host }) => ({ ...host, packages: inventory?.packages.length ?? 0, pendingSecurity: inventory?.pendingSecurity.length ?? 0, rebootRequired: inventory?.rebootRequired ?? false }));
+  }
   async listOwners() { return [...new Set([...this.hosts.values()].map((row) => row.ownerUserId))]; }
   private excluded = new Set<string>();
   async listExcludedHostIds(owner: string) { return [...this.excluded].filter((id) => this.hosts.get(id)?.ownerUserId === owner); }
@@ -291,6 +297,12 @@ export class PostgresSecurityCopilotRepository implements SecurityCopilotReposit
   }
   getHost(owner: string, id: string) { return this.one(`SELECT ${HOST_COLUMNS} FROM security_copilot_hosts WHERE owner_user_id=$1 AND id=$2`, [owner, id], hostRow); }
   listHosts(owner: string) { return this.many(`SELECT ${HOST_COLUMNS} FROM security_copilot_hosts WHERE owner_user_id=$1 ORDER BY alias`, [owner], hostRow); }
+  // The inventory jsonb (megabytes across hosts) stays in the database; only its counts are read.
+  listHostViews(owner: string) {
+    return this.many(`SELECT ${HOST_COLUMNS.replace(" inventory,", "")}, coalesce(jsonb_array_length(inventory->'packages'), 0) AS packages,
+        coalesce(jsonb_array_length(inventory->'pendingSecurity'), 0) AS "pendingSecurity", coalesce((inventory->>'rebootRequired')::boolean, false) AS "rebootRequired"
+      FROM security_copilot_hosts WHERE owner_user_id=$1 ORDER BY alias`, [owner], (raw) => { const host: Partial<SecurityHost> = hostRow(raw); delete host.inventory; return host as SecurityHostView; });
+  }
   listOwners() { return this.many("SELECT DISTINCT owner_user_id FROM security_copilot_hosts", [], (raw) => String(raw.owner_user_id)); }
   listExcludedHostIds(owner: string) { return this.many("SELECT id FROM security_copilot_hosts WHERE owner_user_id=$1 AND excluded", [owner], (raw) => String(raw.id)); }
   async setExcludedHosts(owner: string, ids: string[]) {

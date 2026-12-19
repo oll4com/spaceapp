@@ -136,6 +136,7 @@ describe("room agent monitor", () => {
 
   it("maps activity changes to feed events", () => {
     expect(roomMonitorTransition(undefined, { activity: "DONE", reason: null })).toBeNull();
+    expect(roomMonitorTransition({ activity: "WORKING", reason: null }, { activity: "WAITING", reason: "Interrupted" })).toBeNull();
     expect(roomMonitorTransition(undefined, { activity: "WAITING", reason: "Permission prompt" })).toEqual({ kind: "WAITING", severity: "ATTENTION" });
     expect(roomMonitorTransition({ activity: "WORKING", reason: null }, { activity: "DONE", reason: null })).toEqual({ kind: "FINISHED", severity: "INFO" });
     expect(roomMonitorTransition({ activity: "WORKING", reason: null }, { activity: "IDLE", reason: "Not running" })).toEqual({ kind: "ERROR", severity: "ATTENTION" });

@@ -10,7 +10,7 @@
     "start": "node dist/server.js",
     "build:cell-runner": "esbuild src/computer/cell-runner-main.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/space-cell-runner.mjs \"--banner:js=// space-cell-runner $(git rev-parse --short=10 HEAD) built $(date -u +%Y-%m-%dT%H:%M:%SZ)\"",
     "build:vault-broker": "esbuild src/vault-broker-main.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/space-vault-broker.mjs \"--banner:js=// space-vault-broker $(git rev-parse --short=10 HEAD) built $(date -u +%Y-%m-%dT%H:%M:%SZ)\"",
-    "build": "tsc -p tsconfig.json && cp src/databases/sqlite-worker.py dist/databases/sqlite-worker.py && chmod +x dist/databases/sqlite-worker.py",
+    "build": "tsc -p tsconfig.json && cp src/databases/sqlite-worker.mjs dist/databases/sqlite-worker.mjs",
     "check": "tsc -p tsconfig.json --noEmit",
     "config:reference": "tsx src/config-reference.ts",
     "sender:dry-run": "tsx src/mail-copilot/sender-dry-run.ts",

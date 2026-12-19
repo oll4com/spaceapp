@@ -10,9 +10,10 @@ import { getApiConfig } from "../src/config.js";
 import { OPERATOR_ORDERS_RULE } from "../src/agent-bootstrap.js";
 import { createNotificationService } from "../src/notifications/service.js";
 import Fastify from "fastify";
+import { QuietRequestLogController } from "../src/request-log-policy.js";
 import { NOUS_LISTED_WHOLE, NOUS_MCP_ANSWER_MS, NOUS_TOOL_SCHEMA, postToWorkerWhenUp, registerNousMcpRoute, signNousToken, verifyNousToken } from "../src/nous/mcp.js";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyNousOutgoing, classifyNousPrompt } from "../src/nous/guardrails.js";
@@ -559,6 +560,21 @@ describe("Nous's world", () => {
     expect(f.roomTool).not.toHaveBeenCalled();
   });
 
+  // Slice 36, step log 11-18/12: 54 "saved already: close it" refusals, 22 followed by a refused close (plan-open, busy, keep-open).
+  it("names the close guard's hold and its next step, not \"close it\", for a saved pane whose close is held", async () => {
+    const f = toolFixture();
+    f.deps.listPanes = async (roomId) => roomId === "room:main0001" ? [pane("pane:andy0001", roomId, "Andy"), pane("pane:bob00001", roomId, "Bob")] : [];
+    const saveRepeats = vi.fn(async (_owner: string, ids: readonly string[]) => new Map(ids.map((id) => [id, "saved already (space_memory:d5361e10, 10:53 UTC): close it (space_close_pane) or give it its next work"])));
+    const roomCloseouts = vi.fn(async () => [{ pane: { id: "pane:andy0001" }, closable: false, skip: "plan-open" }, { pane: { id: "pane:bob00001" }, closable: true, skip: null }]);
+    f.deps.closeouts = { ...f.deps.closeouts!, saveRequested: async () => undefined, saveRepeats, roomCloseouts } as never;
+    const refused = await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "save to memory" }, ctx);
+    expect(refused).toMatchObject({ ok: false, refused: true, display: "Save already asked" });
+    expect(refused.result).toContain("Andy (saved already (space_memory:d5361e10, 10:53 UTC); space_close_pane holds it (plan-open): its work is not finished");
+    expect(refused.result).toContain("Send the pane the plan's next runnable step");
+    expect(refused.result).toContain("Bob (saved already (space_memory:d5361e10, 10:53 UTC): close it (space_close_pane) or give it its next work)");
+    expect(roomCloseouts).toHaveBeenCalledWith("user:operator", "room:main0001");
+  });
+
   // Goal 5acd171d (23/11: 70 work sends in 17 h re-read a finished piece's 45-120k context).
   it("starts new work fresh with /clear on an idle Claude pane whose save is verified, and never on a save, a busy pane or one not saved", async () => {
     const f = toolFixture();
@@ -1023,6 +1039,7 @@ describe("space_subagents (plan clipboard:BeaSM1Sle5du)", () => {
 });
 
 describe("Nous wired to Space (operator request 2026-10-17)", () => {
+  // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- a test fixture, not a credential
   const sessionSecret = "nous-wiring-secret-with-enough-length";
   const claudeSettings = () => nousSettingsSchema.parse({ provider: "claude", models: Object.fromEntries(NOUS_TURN_KINDS.map((kind) => [kind, { model: "claude-opus-5-5", effort: "high" }])) });
   async function wired(options: Partial<Pick<Parameters<typeof registerNous>[1], "readActivity" | "claudeUsageProvider" | "ops" | "helperRunner" | "autonomous" | "queues" | "copilots" | "browser" | "paneBrowserAccounts" | "controlRepository" | "health" | "hostSwap" | "browserAgents">> & { settings?: Partial<NousSettings>; onRun?(input: Parameters<NousRunner>[0]): Promise<void> } = {}) {
@@ -1294,6 +1311,12 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       expect(detail!.result).toContain("Nous last hour $0.00 API value");
       expect(allowedLow!.ok).toBe(true);
       expect(helperRunner).toHaveBeenCalledTimes(1);
+      // Turbo (plan clipboard:CvoNv3ZFQFZC): the world leads with TURBO ON and Low-spend reads NORMAL while the saved mode stays AUTO.
+      await f.wiring.service.saveSettings(owner, { turboMode: true });
+      const [turbo] = await f.run(["space_world", {}]);
+      expect(turbo!.result).toMatch(/^TURBO ON [^\n]+\nLow-spend mode: NORMAL/);
+      expect((await f.store.getUserSettings(owner)).nous?.lowSpend.mode).toBe("AUTO");
+      await f.wiring.service.saveSettings(owner, { turboMode: false });
       await f.wiring.service.saveSettings(owner, { lowSpend: nousLowSpendSettingsSchema.parse({ mode: "OFF" }) });
       const [normal, , allowed] = await f.run(["space_world", {}], ["space_reply_now", { text: "Checking." }], ["space_subagents", { tasks: [{ title: "check", instructions: "Check the pane." }] }]);
       expect(normal!.result).toMatch(/^Low-spend mode: NORMAL[^\n]+\(OFF\)/);
@@ -1511,6 +1534,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const mailId = /Plan (clipboard:[^ ]+) recorded/.exec(created!.result)![1]!;
       await f.run(["space_plan_create", { title: "Launch the site", text: "Site.", minimumModel: "claude-opus-5-5" }]);
       const site = f.store.listClipboardItems(owner, { source: "PLAN" }).items.find((item) => item.title === "Launch the site")!;
+      await f.store.updateUserSettings(owner, { dateTime: { timeZone: "Asia/Bangkok" } }); // the 16:00 below is Bangkok; the default is UTC
       // A due date that stays in the future: the 2026-10-30 one made these cases fail once that morning passed.
       f.store.updateClipboardItemProgress(owner, site.id, { dependsOn: [mailId], dueAt: "2099-10-30T09:00:00.000Z" });
       f.store.updateClipboardItemProgress(owner, mailId, { waitsOn: { kind: "THIRD_PARTY", what: "the hosting company", until: null } });
@@ -1566,6 +1590,56 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
     }
   });
 
+  it("reopen-all (operator 18/12 nous_msg:3e844b3c): reopens every closed plan with work left in one call, counts them, and no later turn parks or closes them without a newer order", async () => {
+    const store = new InMemorySpaceStore();
+    const plan = async (title: string, steps = 2) => store.upsertClipboardItem({ ownerUserId: ctx.owner, source: "PLAN", text: `Work: ${title}.`, title, minimumModel: "claude-opus-5-5",
+      ...(steps ? { steps: Array.from({ length: steps }, (_, index) => ({ order: index + 1, title: `Step ${index + 1}` })) as never } : {}) });
+    const park = { reason: "Waits for the vendor.", since: new Date().toISOString(), resumedAt: null,
+      conditions: [{ id: "c1", who: "THIRD_PARTY", what: "The vendor answers", check: { kind: "MANUAL" }, state: "OPEN", checkedAt: null, metAt: null, evidence: null }] };
+    // Closed parked under 100% (as the INBOX round left 3 plans on 18/12), closed under 100% with no steps, and one done at 100%.
+    const parkedClosed = await plan("Parked and closed");
+    await store.updateClipboardItemProgress(ctx.owner, parkedClosed.id, { stepUpdate: { stepIdOrOrder: 1, status: "COMPLETED" }, parked: park, executionStatus: "COMPLETED" } as never);
+    const noSteps = await plan("No steps", 0);
+    await store.updateClipboardItemProgress(ctx.owner, noSteps.id, { progressPercentage: 40, executionStatus: "COMPLETED" });
+    const done = await plan("Done", 1);
+    await store.updateClipboardItemProgress(ctx.owner, done.id, { progressPercentage: 100 });
+    const open = await plan("Open");
+    const all = async () => (await store.listClipboardItems(ctx.owner, { source: "PLAN", includeCompleted: true, pageSize: 100 })).items;
+    expect((await all()).filter((item) => item.isCompleted).map((item) => [item.title, item.progressPercentage])).toEqual(expect.arrayContaining([["Parked and closed", 50], ["No steps", 40], ["Done", 100]]));
+    // space_plans always names them, with their count.
+    const f = toolFixture();
+    const notes = new Map<string, string>();
+    let messages = [{ id: "nous_msg:reopen01", ownerUserId: ctx.owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "άνοιξε όλα τα κλειστά πλάνα", meta: { person: true },
+      createdAt: new Date(Date.now() - 60_000).toISOString(), updatedAt: new Date().toISOString() }];
+    const tools = createNousTools({ ...f.deps, plans: { list: async (_owner, includeCompleted) => (await all()).filter((item) => includeCompleted || !item.isCompleted),
+      get: async (_owner, id) => store.getClipboardItem(ctx.owner, id), update: (_owner, id, input) => store.updateClipboardItemProgress(ctx.owner, id, input) },
+      listConversation: async () => messages as never, setNote: async (_owner, key, text) => { if (text === null) notes.delete(key); else notes.set(key, text); },
+      listNotes: async () => [...notes].map(([key, text]) => ({ key, text, updatedAt: new Date().toISOString() })) });
+    const listed = await tools.execute("space_plans", {}, ctx);
+    expect(listed.result).toContain("## Closed plans with work left: 2");
+    expect(listed.result).toContain(`[${parkedClosed.id}] "Parked and closed" COMPLETED 50% · parked: Waits for the vendor.`);
+    expect(listed.result).not.toContain(`[${done.id}]`);
+    // Only the operator's own message reopens them; then every one is open and the count is checked.
+    expect(await tools.execute("space_plans_reopen_all", { order: "nous_msg:notmine01" }, ctx)).toMatchObject({ ok: false, refused: true });
+    const reopened = await tools.execute("space_plans_reopen_all", { order: "nous_msg:reopen01" }, ctx);
+    expect(reopened).toMatchObject({ ok: true, display: "Reopened 2 of 2 closed plans" });
+    expect(reopened.result).toContain("None is left closed.");
+    expect((await all()).filter((item) => !item.isCompleted).map((item) => item.title).sort()).toEqual(["No steps", "Open", "Parked and closed"]);
+    expect((await tools.execute("space_plans", {}, ctx)).result).toContain("## Closed plans with work left: 0");
+    // A later round may not park it again, nor close it with work left; other plans park as before, and park keeps a plan open.
+    const repark = await tools.execute("space_plan_update", { plan: parkedClosed.id, park: { reason: "Again", conditions: [{ who: "THIRD_PARTY", what: "The vendor" }] } }, ctx);
+    expect(repark).toMatchObject({ ok: false, display: "The operator reopened it" });
+    const closeIt = await tools.execute("space_plan_update", { plan: noSteps.id, executionStatus: "COMPLETED" }, ctx);
+    expect(closeIt).toMatchObject({ ok: false, display: "Not closed under 100%" });
+    const parkOther = await tools.execute("space_plan_update", { plan: open.id, executionStatus: "COMPLETED", park: { reason: "Waits", conditions: [{ who: "THIRD_PARTY", what: "The vendor" }] } }, ctx);
+    expect(parkOther).toMatchObject({ ok: true, result: expect.stringContaining("it stays open, parked") });
+    expect(await store.getClipboardItem(ctx.owner, open.id)).toMatchObject({ isCompleted: false, parked: { reason: "Waits" } });
+    // A newer operator message that orders it lifts the hold for that call.
+    messages = [...messages, { ...messages[0]!, id: "nous_msg:parkit01", content: "κάνε park το Parked and closed", createdAt: new Date(Date.now() + 1_000).toISOString() }];
+    expect(await tools.execute("space_plan_update", { plan: parkedClosed.id, order: "nous_msg:parkit01", park: { reason: "Again", conditions: [{ who: "THIRD_PARTY", what: "The vendor" }] } }, ctx))
+      .toMatchObject({ ok: true });
+  });
+
   it("parks a plan with resume conditions, marks one met, and refuses to close a plan with open steps unless it is parked (operator 13/11)", async () => {
     const f = await wired();
     try {
@@ -1580,7 +1654,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const [waiting] = await f.run(["space_plan_create", { title: "Pick the lighter CLIs", text: "Decisions.", minimumModel: "claude-opus-5-5" }]);
       const waitId = /Plan (clipboard:[^ ]+) recorded/.exec(waiting!.result)![1]!;
       const [setWait, held, answered] = await f.run(["space_plan_update", { plan: waitId, waitsOn: { kind: "OPERATOR", what: "Sign items A-F of the plan", ask: { question: "Do it", answer: "DONE", url: "https://example.com/", steps: ["Do it"] } } }],
-        ["space_plan_update", { plan: waitId, executionStatus: "COMPLETED" }], ["space_plan_update", { plan: waitId, executionStatus: "COMPLETED", waitsOn: null }]);
+        ["space_plan_update", { plan: waitId, executionStatus: "COMPLETED" }], ["space_plan_update", { plan: waitId, executionStatus: "COMPLETED", progressPercentage: 100, waitsOn: null }]);
       expect(setWait).toMatchObject({ ok: true });
       expect(held).toMatchObject({ ok: false, display: expect.stringContaining("It still waits on the operator") });
       expect(held!.result).toContain("Sign items A-F of the plan");
@@ -1594,7 +1668,9 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       expect(unknown).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("is parked with conditions c1, c2, not c9: name one of those.") });
       expect(met).toMatchObject({ ok: true });
       const plan = await f.store.getClipboardItem(owner, id);
-      expect(plan).toMatchObject({ isCompleted: true, parked: { reason: "Waits for the vendor's fix.", resumedAt: null,
+      // Operator 18/12 (nous_msg:3e844b3c): a park holds the plan open, never closes it.
+      expect(parked!.result).toContain("it stays open, parked");
+      expect(plan).toMatchObject({ isCompleted: false, parked: { reason: "Waits for the vendor's fix.", resumedAt: null,
         conditions: [{ id: "c1", state: "MET", evidence: "The vendor's changelog 2.1" }, { id: "c2", state: "OPEN", check: { kind: "DATE" } }] } });
       // Re-parking replaces the conditions but keeps the parked clock.
       await f.run(["space_plan_update", { plan: id, park: { reason: "Waits for the vendor.", conditions: [{ who: "THIRD_PARTY", what: "The fix" }] } }]);
@@ -2590,7 +2666,7 @@ describe("Nous's turns", () => {
     expect(prompt).toContain("Room Main pane Andy: FINISHED the Hetzner backup");
     expect(prompt).toContain("Operator: Ξεκίνα το backup του Hetzner στο Andy.");
     expect(prompt).not.toContain("chart 7 refreshed");
-    expect(prompt).toMatch(/- 4\d other messages of the dialogue \(not about this turn, or past 20,000 characters\): space_conversation/);
+    expect(prompt).toMatch(/- 4\d other messages of the dialogue \(not about this turn, or past 12,000 characters\): space_conversation/);
     expect(prompt).not.toContain("Grow SpaceApp downloads");
     expect(prompt).toMatch(/- Goals \(\d+ characters\): space_goals/);
     expect(prompt).toContain("- [task:hz] Check the Hetzner backup on Andy");
@@ -2789,6 +2865,32 @@ describe("Nous's turns", () => {
       expect(f.requests).toHaveLength(2);
       expect(await answers(f)).toEqual([]);
     }, 30_000);
+
+    // 18/12 (holds rode 119 of 158 INBOX turns): an item an earlier turn acted on, pushed again unchanged, holds no turn; changed, it holds again.
+    it("holds no NOTHING_NEW on an item an earlier turn acted on when it comes back unchanged", async () => {
+      const stepLogRoot = mkdtempSync(join(tmpdir(), "nous-acted-"));
+      const f = serviceFixture([async (input, service) => {
+        await service.callTool(owner, input.turnId, "space_request_done", { id: messageId, summary: "Lessons recalled by relevance", where: "stable" }, "toolu_done");
+        return { text: "NOTHING_NEW", isError: false };
+      }, nothing, nothing, nothing], { stepLogRoot });
+      await f.service.notice(owner, "request-open:abc", finished, undefined, { items: [requestItem] });
+      await vi.waitFor(() => expect(f.requests).toHaveLength(1), { timeout: 15_000 });
+      await f.service.idle(owner);
+      await f.service.notice(owner, "request-open:abc", finished, undefined, { items: [requestItem] });
+      await vi.waitFor(() => expect(f.requests).toHaveLength(2), { timeout: 15_000 });
+      await f.service.idle(owner);
+      // The step log's turn.end does not count it as left either (the A/B's left/turn read it so).
+      const folder = join(stepLogRoot, encodeURIComponent(owner));
+      const ends = readdirSync(folder).flatMap((file) => readFileSync(join(folder, file), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { step: string; left?: unknown[] })).filter((entry) => entry.step === "turn.end");
+      expect(ends.map((entry) => entry.left)).toEqual([[], []]);
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      expect(f.requests).toHaveLength(2);
+      const changed = `${finished} The plan reopened a step.`;
+      await f.service.notice(owner, "request-open:abc", changed, undefined, { items: [{ ...requestItem, line: changed }] });
+      await vi.waitFor(() => expect(f.requests.length).toBeGreaterThanOrEqual(4), { timeout: 15_000 });
+      expect(f.requests[3]!.prompt).toContain("Held: your INBOX turn answered NOTHING_NEW while an item below had no act");
+      await f.service.idle(owner);
+    }, 40_000);
 
     it("operator 15/12: an alone line (the task review) runs as its own turn, and an unmoved item gets one re-run, then is given up", async () => {
       const f = serviceFixture([nothing, nothing, nothing, nothing]);
@@ -4812,11 +4914,28 @@ describe("Nous's turns", () => {
     expect(nousHistory([])).toBe("");
   });
 
+  it("Turbo: an inbox line wakes Nous within seconds instead of the 10-minute batch (operator 18/12)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (const turboMode of [false, true]) {
+        const f = serviceFixture([], { limits: { inboxDebounceMs: 10 * 60_000, urgentAfterTurnMs: 0 }, settings: async () => ({ enabled: true, turboMode }) as never });
+        await f.service.notice(owner, "pane:done", "Andy reported done.");
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(f.requests).toHaveLength(turboMode ? 1 : 0);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
   it("starts a first review as soon as it is turned on, and remembers the operator's language", async () => {
     const f = serviceFixture([], {}, false);
     await f.service.saveSettings(owner, { enabled: true });
     await vi.waitFor(() => expect(f.requests).toHaveLength(1));
     expect(f.requests[0]!.prompt).toContain("Work on my behalf was just turned on");
+    await f.service.idle(owner);
+    // 18/12: Turbo on showed nothing until the next 10-minute push; it starts a turn now.
+    await f.service.saveSettings(owner, { turboMode: true });
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    expect(f.requests[1]!.prompt).toContain("Turbo was just turned on");
     await f.service.idle(owner);
     await f.service.saveSettings(owner, { enabled: true });
     await f.service.send(owner, "Τι κάνεις;");
@@ -5243,6 +5362,7 @@ describe("Nous's turns", () => {
 });
 
 describe("Nous's MCP endpoint", () => {
+  // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- a test fixture, not a credential
   const secret = "nous-mcp-secret-with-enough-length";
   async function mcp(turnRunning = true, cloudBrowser = false) {
     const app = Fastify();
@@ -5255,6 +5375,22 @@ describe("Nous's MCP endpoint", () => {
       headers: bearer ? { authorization: `Bearer ${bearer}` } : {} });
     return { app, rpc, callTool, token };
   }
+
+  it("answers the MCP client's SSE GET with 405 and no request log line (stable 17/12: 853 a day)", async () => {
+    const lines: string[] = [];
+    const app = Fastify({ logger: { level: "info", stream: { write: (line: string) => { lines.push(line); } } }, logController: new QuietRequestLogController() });
+    registerNousMcpRoute(app, { secret, service: { turnRunning: () => true, callTool: vi.fn() }, routeOptions: {}, tools: [] });
+    try {
+      const reply = await app.inject({ method: "GET", url: "/api/cli/nous/mcp" });
+      expect(reply.statusCode).toBe(405);
+      expect(reply.headers.allow).toBe("POST");
+      expect(lines.filter((line) => line.includes("request completed"))).toEqual([]);
+      expect((await app.inject({ method: "GET", url: "/api/cli/nous/missing" })).statusCode).toBe(404);
+      expect(lines.filter((line) => line.includes("request completed"))).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  });
 
   it("serves Nous's tools to its running turn only, with the turn's token", async () => {
     const { app, rpc, callTool, token } = await mcp();
@@ -5429,6 +5565,7 @@ describe("Nous and the rest of Space", () => {
 });
 
 describe("Nous API", () => {
+  // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- a test fixture, not a credential
   const sessionSecret = "nous-test-secret-with-enough-length";
   const apps: FastifyInstance[] = [];
   afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
@@ -5476,6 +5613,8 @@ describe("Nous API", () => {
       nousRunner: async () => ({ text: "Εδώ είμαι.", isError: false }) });
     apps.push(app);
     const operator = headers("user:operator");
+    // PROBLEMS Π12 19/12: Nous shares the app's Space Memory bridge and still reads the pinned rules from the monthly file.
+    expect((await app.inject({ method: "GET", url: "/api/nous/rules", headers: operator })).statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url: "/api/nous", headers: operator })).json().state).toMatchObject({ status: "OFF", model: "gpt-6-astra", effort: "high", settings: { provider: "codex" } });
     expect((await app.inject({ method: "POST", url: "/api/nous/messages", headers: operator, payload: { content: "Γεια" } })).statusCode).toBe(202);
     await vi.waitFor(async () => expect((await app.inject({ method: "GET", url: "/api/nous/messages", headers: operator })).json().messages.map((m: { kind: string }) => m.kind))
@@ -5525,7 +5664,7 @@ describe("Nous API", () => {
       criticalModels: Object.fromEntries(["inbox", "standing", "helper"].map((kind) => [kind, { model: "gpt-6-luna", effort: "medium" }])) };
     // The goal loop (2026-10-27; R20-tok-1 31/10): on by default, 10 minutes between goal turns, 30-120 minutes of back-off after 2 unchanged turns.
     const goals = { loop: true, gapSeconds: 600, backoffMinutes: 30, backoffMaxMinutes: 120, unchangedTurns: 2 };
-    expect(settings.json().settings).toEqual({ dockTabs: { funding: false }, enabled: true, provider: "codex", maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend, mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: true, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, copilotQuestionsNousFirst: true, goals });
+    expect(settings.json().settings).toEqual({ dockTabs: { funding: false }, enabled: true, provider: "codex", maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend, mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: true, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals });
     // An agent's proof session never turns an allowance on (hardening step 5).
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { mayPromote: true } })).statusCode).toBe(403);
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { maySecurityHotfix: true } })).statusCode).toBe(403);
@@ -5534,6 +5673,13 @@ describe("Nous API", () => {
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { mayDeleteOwn: true } })).statusCode).toBe(403);
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { neverRefuse: true } })).statusCode).toBe(403);
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { mayPublish: true } })).statusCode).toBe(403);
+    // Turbo (plan clipboard:CvoNv3ZFQFZC): only the operator turns it either way; the server stamps since, a PATCH cannot.
+    expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { turboMode: true } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { turboSince: "2026-12-18T00:00:00.000Z" } })).statusCode).toBe(422);
+    const turbo = (await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { turboMode: true } })).json().settings;
+    expect(turbo).toMatchObject({ turboMode: true, turboSince: expect.any(String) });
+    expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { turboMode: false } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { turboMode: false } })).json().settings.turboSince).toBeUndefined();
     // Ask Last step 7: "Copilot questions go to Nous first" is a person's switch too.
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { copilotQuestionsNousFirst: false } })).statusCode).toBe(403);
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { lowSpend: { ...lowSpend, mode: "OFF" } } })).statusCode).toBe(403);
@@ -5550,7 +5696,7 @@ describe("Nous API", () => {
     // Each toggle changes only itself: all three end up on.
     await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { mayPromote: true } });
     const all = await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { mayApproveWarm: true } });
-    expect(all.json().settings).toEqual({ dockTabs: { funding: false }, enabled: true, provider: "codex", maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend, mayPromote: true, mayApproveWarm: true, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: true, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, copilotQuestionsNousFirst: true, goals });
+    expect(all.json().settings).toEqual({ dockTabs: { funding: false }, enabled: true, provider: "codex", maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend, mayPromote: true, mayApproveWarm: true, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: true, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals });
     // Dock tabs belong to a person on stable; unrelated settings patches keep their choices.
     const dockTabs = { done: false, quotas: false };
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { dockTabs } })).statusCode).toBe(403);

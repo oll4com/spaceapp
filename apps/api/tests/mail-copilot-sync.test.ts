@@ -2,7 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { InMemorySpaceStore } from "@space/runtime";
+import { InMemorySpaceStore, SpaceConflictError } from "@space/runtime";
 import { InMemoryMailCopilotRepository } from "@space/db";
 import type { ConnectorCapability } from "@space/contracts";
 import { createApp } from "../src/app.js";
@@ -170,37 +170,28 @@ describe("mail copilot sync poller", () => {
     expect(synced).toEqual(["operator@example.invalid"]);
   });
 
-  it("30/11: the Mail Copilot always runs: an owner's newest closed pane reopens; with none left (room deleted) Nous hears it once, only an owner with a mailbox", async () => {
-    let at = Date.parse("2026-11-30T05:00:00.000Z");
-    const reopened: string[] = [], lines: string[] = [];
-    let u1Open = false;
+  it("18/12 operator: a Mail pane the operator closed stays closed: the sync neither reads nor reopens it, and ends its run", async () => {
+    const asked: Array<boolean | undefined> = [], synced: string[] = [], stopped: string[] = [];
     const service = {
-      async accounts(owner: string) { return owner === "u2" ? [{ email: "me@gmail.com", access: "full", inPane: true }] : []; },
+      async accounts() { return [{ email: "someone@example.invalid", access: "full", inPane: true }]; },
       async syncState() { return null; },
-      async syncAccount() { return { created: 0, reset: false }; }
+      async syncAccount(_owner: string, pane: { id: string }) { synced.push(pane.id); return { created: 0, reset: false }; },
+      // Report audit 18/12: a closed pane's run read RUNNING for 7 h; a pane with no run answers SpaceConflictError, which stays quiet.
+      async stopRun(_owner: string, paneId: string) { if (stopped.includes(paneId)) throw new SpaceConflictError("No run is active in this pane."); stopped.push(paneId); }
     };
+    const panes = [{ id: "pane:closed", mode: "MAIL_COPILOT", isClosed: true }, { id: "pane:open", mode: "MAIL_COPILOT", isClosed: false }];
     const store = {
-      // u1: two closed Mail panes, the newer one reopens. u2 and u3: no Mail pane at all; only u2 has a connected mailbox.
-      listRooms: async () => [{ id: "room:1", name: "Bruno", ownerUserId: "u1", archivedAt: null }, { id: "room:2", name: "Cleo", ownerUserId: "u2", archivedAt: null }, { id: "room:3", name: "Dana", ownerUserId: "u3", archivedAt: null }],
-      listPanes: async (roomId: string, includeClosed?: boolean) => roomId !== "room:1" ? [] : [{ id: "pane:old", title: "Mail Copilot 53", mode: "MAIL_COPILOT", isClosed: true, updatedAt: "2026-11-28T12:30:00.000Z" },
-        { id: "pane:new", title: "Mail Copilot 77", mode: "MAIL_COPILOT", isClosed: !u1Open, updatedAt: "2026-11-29T15:58:00.000Z" }].filter((pane) => includeClosed || !pane.isClosed)
+      listRooms: async () => [{ id: "room:1", name: "Bruno", ownerUserId: "u1", archivedAt: null }],
+      listPanes: async (_roomId: string, includeClosed?: boolean) => { asked.push(includeClosed); return panes.filter((pane) => includeClosed || !pane.isClosed); }
     };
-    const sync = createMailCopilotSync({ service: service as never, store: store as never, log: { warn: () => undefined },
-      reopen: { reopen: async (owner, pane) => { reopened.push(`${owner}:${pane.id}`); }, notice: (owner, key, line) => { lines.push(`${owner} ${key} ${line}`); }, now: () => at } });
+    const warn = vi.fn();
+    const sync = createMailCopilotSync({ service: service as never, store: store as never, log: { warn } });
     await sync.tick();
-    expect(reopened).toEqual(["u1:pane:new"]);
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/^u1 copilot-reopen:pane:new Space reopened Mail Copilot 77 in room Bruno/);
-    expect(lines[1]).toMatch(/^u2 copilot-no-pane:Mail Copilot Mail Copilot has no open pane: none exists/);
-    // Next minute: no second reopen inside 10 minutes, no repeated line.
-    at += 60_000;
     await sync.tick();
-    expect(reopened).toHaveLength(1);
-    expect(lines).toHaveLength(2);
-    u1Open = true;
-    at += 20 * 60_000;
-    await sync.tick();
-    expect(reopened).toHaveLength(1);
+    expect(asked).toEqual([true, true]);
+    expect(synced).toEqual(["pane:open", "pane:open"]);
+    expect(stopped).toEqual(["pane:closed"]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
@@ -410,6 +401,21 @@ describe("mail copilot learns from Gmail history", () => {
       await sync.tick();
       expect((await repository.listActions(owner, { actions: ["DELETE"], limit: 5 })).map((row) => row.threadId)).toEqual(["t2"]);
       expect(gmail.calls().filter((path) => path === "/history").length).toBeGreaterThan(4);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("the pane's label of INBOX is never logged as the operator's unarchive (17/12: 110 such rows blocked archives as restores)", async () => {
+    const { app, pane, headers, gmail, sync, repository, owner } = await fixture();
+    try {
+      await sync.tick();
+      gmail.receive({ id: "m1", threadId: "t1", from: "Bank <alerts@bank.example>", subject: "Transaction", labelIds: [], plain: "Paid" });
+      await sync.tick();
+      await app.inject({ method: "POST", url: "/api/mail-copilot/threads/t1/modify", headers, payload: { paneId: pane.id, account: "me@gmail.com", action: "label", labelIds: ["INBOX"] } });
+      gmail.change({ labelsAdded: [{ message: { id: "m1", threadId: "t1", labelIds: ["INBOX"] }, labelIds: ["INBOX"] }] });
+      await sync.tick();
+      expect((await repository.listActions(owner, { threadId: "t1", limit: 5 })).map((row) => [row.action, row.actor])).toEqual([["LABEL", "OPERATOR"]]);
     } finally {
       await app.close();
     }

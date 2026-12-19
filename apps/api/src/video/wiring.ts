@@ -2,7 +2,7 @@ import { autoPaneRoom } from "../nous/pane-placement.js";
 import type { FastifyInstance } from "fastify";
 import { execFile } from "../safe-child-process.js";
 import { childProcessEnv } from "../child-process-env.js";
-import { videoRequestCreateSchema, eventSchema, type Pane, type RoomPanesResult, type VideoEvent } from "@space/contracts";
+import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT, videoRequestCreateSchema, eventSchema, type Pane, type RoomPanesResult, type VideoEvent } from "@space/contracts";
 import { InMemoryVideoRepository, PostgresVideoRepository, type VideoRepository } from "@space/db";
 import { makeSpaceId, SpaceConflictError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { permanentlyDeleteLocalArtifact } from "../artifact-storage.js";
@@ -66,7 +66,10 @@ function toolsStatusReader(toolsDir: string) {
     });
     const keys = await readGrantKeys();
     const fish = Boolean((await readFile(process.env.SPACE_FISH_AUDIO_KEY_FILE || FISH_AUDIO_KEY_FILE, "utf8").catch(() => "")).trim());
-    const grants = { murf: Boolean(keys.murf), cartesia: Boolean(keys.cartesia), fish, assemblyai: Boolean(keys.assemblyai), livekit: Boolean(keys.livekit) };
+    // Kept out of readGrantKeys: that JSON is the Live pane's grant credential, and ElevenLabs only narrates here.
+    const keyFiles = process.env.SPACE_ELEVENLABS_KEY_FILE ? [process.env.SPACE_ELEVENLABS_KEY_FILE] : [`${SPACE_INSTALL_ROOT}/secrets/space-elevenlabs.key`, `${SPACE_AGENT_HOME}/.config/space/elevenlabs.key`];
+    const elevenlabs = (await Promise.all(keyFiles.map((file) => readFile(file, "utf8").catch(() => "")))).some((text) => text.trim() !== "");
+    const grants = { murf: Boolean(keys.murf), cartesia: Boolean(keys.cartesia), fish, elevenlabs, assemblyai: Boolean(keys.assemblyai), livekit: Boolean(keys.livekit) };
     cached = { at: Date.now(), value: { ...value, ...grants } };
     return cached.value;
   };

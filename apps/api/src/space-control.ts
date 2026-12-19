@@ -83,6 +83,8 @@ export function assertSecurityPolicy(spec: ControlAction): void {
     }
   }
 }
+/** A browser unseen this long no longer receives control commands; it heartbeats every CONTROL_CLIENT_HEARTBEAT_MS (web) and releases itself on blur. */
+export const CONTROL_CLIENT_LIVE_MS = 10_000;
 export function createSpaceControl(options:{store:SpaceStore;repository:ControlRepository;controller:RoomPaneController;
   phase?: 1 | 2;
   /** How long a watch or schedule tick waits for its pane's read before it tries again next tick (default 8 s, under the lock's 30 s). */
@@ -560,7 +562,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   return {accepted:Boolean(command.result)};
  }
   async function clientAction(actor:ControlActor,roomId:string,action:ControlAction){
-  const current=[...clients.entries()].filter(([,c])=>c.actorId===actor.id&&c.roomId===roomId&&c.lastSeen>Date.now()-2500);
+  const current=[...clients.entries()].filter(([,c])=>c.actorId===actor.id&&c.roomId===roomId&&c.lastSeen>Date.now()-CONTROL_CLIENT_LIVE_MS);
   if(current.length>1)throw new SpaceConflictError("Multiple active clients; focus one Space tab to target its controls.");
   if(current.length===0){
     if(action.kind==="pane"&&action.operation==="visual_audit")return {status:"UNKNOWN" as const,detail:"No eligible client is available for a visual audit.",evidence:{availability:"UNAVAILABLE",reason:"NO_CLIENT"}};
@@ -569,6 +571,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   if(action.kind==="pane"&&action.operation==="visual_audit"&&[...clientCommands.values()].some(c=>c.clientId===current[0]![0]&&c.action.kind==="pane"&&c.action.operation==="visual_audit"&&!c.result&&c.expiresAt>Date.now()))throw new SpaceConflictError("A visual audit is already pending for this client.");
   const command:ControlClientCommand={id:makeSpaceId("control_client"),actorId:actor.id,roomId,action,clientId:current[0]![0],createdAt:Date.now(),expiresAt:Date.now()+8000};
   clientCommands.set(command.id,command);
+  // The focused browser asks for its commands now instead of on its next heartbeat.
+  options.publishEvent?.({id:makeSpaceId("event"),roomId,paneId:null,turnId:null,workflowId:null,traceId:makeSpaceId("trace"),type:"CONTROL_CLIENT_COMMAND",message:"Space control command waiting",payload:{roomId},createdAt:nowIso()});
   try{
    while(Date.now()<command.expiresAt&&!command.result)await new Promise(r=>setTimeout(r,50));
    if(!command.result)return {status:"UNKNOWN" as const,detail:"Client acknowledgement was not received; the action will not be repeated.",evidence:{commandId:command.id}};
@@ -669,7 +673,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       if (spec.operation === "seek") required(spec.value, "Seek position is required.");
     }
     if (spec.kind === "resource" && spec.operation === "settings.voice") {
-      const available = [...clients.entries()].filter(([, c]) => c.actorId === actor.id && c.roomId === roomId && c.lastSeen > Date.now() - 2500);
+      const available = [...clients.entries()].filter(([, c]) => c.actorId === actor.id && c.roomId === roomId && c.lastSeen > Date.now() - CONTROL_CLIENT_LIVE_MS);
       if (available.length !== 1) throw new SpaceConflictError("Exactly one active Space client is required for voice preference preflight.");
       return [{ index, status: "COMPLETED", detail: "Voice preference schema and focused-client adapter preflight validated without mutations.", evidence: {
         dryRun: true, simulated: true, schemaValidated: true, adapterValidated: true,
@@ -677,7 +681,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       } }];
     }
     if (spec.kind === "playback" || (spec.kind === "room" && spec.operation === "activate") || (spec.kind === "pane" && spec.operation === "focus")) {
-      const available = [...clients.values()].filter(c => c.actorId === actor.id && c.roomId === roomId && c.lastSeen > Date.now() - 2500);
+      const available = [...clients.values()].filter(c => c.actorId === actor.id && c.roomId === roomId && c.lastSeen > Date.now() - CONTROL_CLIENT_LIVE_MS);
       if (available.length !== 1) throw new SpaceConflictError("Exactly one active Space client is required.");
     }
     if (spec.kind === "resource" && spec.operation === "settings.plugins") {
@@ -693,7 +697,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       } }];
     }
     if (spec.kind === "resource" && ["ui.theme", "ui.scale", "settings.appearance"].includes(spec.operation)) {
-      const available = [...clients.entries()].filter(([, c]) => c.actorId === actor.id && c.roomId === roomId && c.lastSeen > Date.now() - 2500);
+      const available = [...clients.entries()].filter(([, c]) => c.actorId === actor.id && c.roomId === roomId && c.lastSeen > Date.now() - CONTROL_CLIENT_LIVE_MS);
       if (available.length !== 1) {
         return [{ index, status: "COMPLETED", detail: "Appearance schema and adapter preflight validated without mutations.", evidence: {
           dryRun: true, simulated: true, schemaValidated: true, adapterValidated: true,
@@ -1219,11 +1223,13 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         for (const r of results) {
           if (r.status === "COMPLETED") {
             const ev = r.evidence as { output?: unknown; stdout?: unknown; result?: unknown } | undefined;
+            // The pane's screen (observation) is what the CLI shows, not this action's output: 16/12 set_pane_model flipped to FAILED on it.
+            const result = ev?.result && typeof ev.result === "object" ? { ...ev.result, observation: undefined } : ev?.result;
             const out = [
               r.detail,
               ev?.output,
               ev?.stdout,
-              ev?.result ? JSON.stringify(ev?.result) : ""
+              result ? JSON.stringify(result) : ""
             ].filter(Boolean).join("\n");
             if (out.length > 20) {
               try {

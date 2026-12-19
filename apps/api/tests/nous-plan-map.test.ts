@@ -86,15 +86,18 @@ describe("the plan map (operator request 2026-10-25)", () => {
       plan("vpn00001", "VPN route", { waitsOn: { kind: "OPERATOR", what: "the Nord password", until: null } }),
       plan("vpn00002", "VPN route two", { waitsOn: { kind: "OPERATOR", what: "The Nord  password", until: null } }),
       plan("wait0001", "Kept for Monday", { waitsOn: { kind: "DATE", what: "the Monday check", until: "2026-10-26T02:00:00.000Z" } }),
+      // Resumes when it is due: one date (DUE), not two.
+      plan("same0001", "Ends when due", { waitsOn: { kind: "DATE", what: "the window", until: "2026-10-27T02:00:00.000Z" }, dueAt: "2026-10-27T02:00:00.000Z" }),
       plan("free0001", "Free one")
     ];
     const map = build(plans, { holds: [queuePaused] });
     // A wait for a date is not a blocker; two plans waiting on the same thing are one blocker.
     expect(map.unblockFirst.map((item) => [item.kind, item.planIds.map((id) => id.slice(10)), item.unsticks])).toEqual([
-      ["SERVER", [], 7], ["THIRD_PARTY", ["mail0001"], 3], ["OPERATOR", ["vpn00001", "vpn00002"], 2], ["FINISH", ["site0001"], 2]]);
+      ["SERVER", [], 8], ["THIRD_PARTY", ["mail0001"], 3], ["OPERATOR", ["vpn00001", "vpn00002"], 2], ["FINISH", ["site0001"], 2]]);
     expect(map.dates).toEqual([
       { planId: "clipboard:mail0001", title: "Fix the mail server", at: "2026-10-24T09:00:00.000Z", kind: "DUE", overdue: true },
       { planId: "clipboard:wait0001", title: "Kept for Monday", at: "2026-10-26T02:00:00.000Z", kind: "RESUMES", overdue: false },
+      { planId: "clipboard:same0001", title: "Ends when due", at: "2026-10-27T02:00:00.000Z", kind: "DUE", overdue: false },
       { planId: "clipboard:site0001", title: "Launch the site", at: "2026-10-30T09:00:00.000Z", kind: "DUE", overdue: false }
     ]);
     const text = renderPlanMap(map, "Asia/Bangkok");

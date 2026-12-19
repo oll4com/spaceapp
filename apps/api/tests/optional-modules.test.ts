@@ -13,12 +13,12 @@ const testConnectorKey = join(tmpdir(), `space-test-connector-${process.pid}.key
 let app: Awaited<ReturnType<typeof createApp>> | undefined;
 afterEach(async () => { await app?.close(); app = undefined; });
 
-it("defaults to every module on private installs and none on public ones", () => {
+it("defaults to every module on private installs and only the default-on ones (the browser) on public ones", () => {
   expect(parseOptionalModules(undefined, false).size).toBe(optionalModuleIds.length);
-  expect(parseOptionalModules(undefined, true).size).toBe(0);
-  expect([...parseOptionalModules("waitlist, games, unknown", true)]).toEqual(["games", "waitlist"]);
+  expect([...parseOptionalModules(undefined, true)]).toEqual(["browser"]);
+  expect([...parseOptionalModules("waitlist, games, unknown", true)]).toEqual(["browser", "games", "waitlist"]);
   expect(parseOptionalModules("all", true).size).toBe(optionalModuleIds.length);
-  expect(parseOptionalModules("none", false).size).toBe(0);
+  expect([...parseOptionalModules("none", false)]).toEqual(["browser"]);
 });
 
 it("does not register optional routes on a public install unless they are enabled", async () => {

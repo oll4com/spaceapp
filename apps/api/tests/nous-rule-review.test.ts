@@ -73,11 +73,11 @@ describe("rule review", () => {
     expect(state().findings.map((item) => [item.kind, item.status, item.decisionId])).toEqual([["CONFLICT", "OPEN", "nous_decision:decid1"], ["OUTDATED", "OPEN", "nous_decision:decid1"]]);
     expect(await review.tick(owner)).toBe(false); // three runs a day
     add(rule("space_memory:later", "Busy pane: open a new pane for new work", "A busy pane gets new work in a new pane.", "2026-12-16"));
-    answerWith(JSON.stringify({ findings: [{ kind: "DUPLICATE", ruleIds: ["space_memory:later", "space_memory:busy"], problem: "Ίδιος κανόνας.", question: "Συγχώνευση;", fix: null }] }));
+    answerWith(JSON.stringify({ findings: [{ kind: "HARMFUL", ruleIds: ["space_memory:later", "space_memory:busy"], problem: "Μπλοκάρει.", question: "Αλλαγή;", fix: { title: "Busy pane: a new pane for new work", body: "Merged." } }] }));
     advance(RULE_REVIEW_EVERY_MS + 1);
     expect(await review.tick(owner, true)).toBe(true);
     expect(decisions).toHaveLength(1); // one card at a time: the card above still waits
-    expect(state().findings[0]).toMatchObject({ kind: "DUPLICATE", status: "OPEN", decisionId: null });
+    expect(state().findings[0]).toMatchObject({ kind: "HARMFUL", status: "OPEN", decisionId: null });
 
     const [, tooBroad, notARule] = state().findings;
     await review.answer(owner, tooBroad!.id, { choice: "APPLY" });
@@ -98,6 +98,25 @@ describe("rule review", () => {
     expect(await review.tick(owner)).toBe(true);
     expect(decisions).toHaveLength(2);
     expect(decisions[1]!.refs.ruleReview?.findingIds).toEqual([state().findings[0]!.id]);
+  });
+
+  it("never cards a finding without wording, and Approve closes it so no card comes back (operator 18/12: 11 Approves looped)", async () => {
+    const unclear = { kind: "UNCLEAR", ruleIds: ["space_memory:ovh"], problem: "Ποιο λάθος;", question: "Ποια ενέργεια;", fix: null };
+    const { review, add, answerWith, decisions, state, advance } = harness(JSON.stringify({ findings: [unclear] }));
+    await review.tick(owner);
+    expect(decisions).toHaveLength(0);
+    expect(state().findings[0]).toMatchObject({ kind: "UNCLEAR", status: "OPEN", decisionId: null });
+
+    // A card that already holds it (older state): Approve keeps the rules, then a new intake and a full run ask nothing again.
+    const id = state().findings[0]!.id;
+    expect(await review.answerDecision(owner, [id], "APPROVED", null)).toMatch(/^1: Kept/);
+    expect(state().findings[0]!.status).toBe("KEPT");
+    add({ ...rule("space_memory:p1", "New", "A new rule."), tags: [NOUS_RULE_PENDING_TAG] });
+    answerWith(JSON.stringify({ findings: [unclear] }));
+    advance(RULE_REVIEW_EVERY_MS + RULE_REVIEW_AGAIN_MS + 1);
+    await review.tick(owner, true);
+    expect(decisions).toHaveLength(0);
+    expect(state().findings.filter((item) => item.status === "OPEN")).toHaveLength(0);
   });
 
   it("applies the numbers the decision's answer names, keeps the others, and saves the operator's own wording verbatim", async () => {

@@ -810,6 +810,8 @@ export const PaneCard = memo(function PaneCard({
   const titleTouchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const paneHeaderRef = useRef<HTMLElement | null>(null);
   const measuredHeaderInputsRef = useRef<string | null>(null);
+  // Gaps and paddings change only with theme, shell mode or zoom; read them once per inputs (PROBLEMS Π1 18/12).
+  const headerStyleMetricsRef = useRef<{ inputs: string; headerGap: number; actionsGap: number; fixedActionsGap: number; paddingLeft: number; paddingRight: number } | null>(null);
   const [observedHeaderBoxes] = useState(() => new WeakMap<Element, { width: number; height: number }>());
   const paneBadgeRef = useRef<HTMLDivElement | null>(null);
   const paneFixedActionsRef = useRef<HTMLDivElement | null>(null);
@@ -2003,14 +2005,20 @@ export const PaneCard = memo(function PaneCard({
       }
       measuredHeaderInputsRef.current = measurementInputs;
 
-      const headerStyles = window.getComputedStyle(headerElement);
-      const actionsStyles = window.getComputedStyle(actionsElement);
-      const fixedActionsStyles = window.getComputedStyle(fixedActionsElement);
-      const headerGap = Number.parseFloat(headerStyles.columnGap || headerStyles.gap || "") || remToPx(0.5);
-      const actionsGap = Number.parseFloat(actionsStyles.columnGap || actionsStyles.gap || "") || remToPx(0.25);
-      const fixedActionsGap = Number.parseFloat(fixedActionsStyles.columnGap || fixedActionsStyles.gap || "") || remToPx(0.25);
-      const paddingLeft = Number.parseFloat(headerStyles.paddingLeft || "") || remToPx(0.55);
-      const paddingRight = Number.parseFloat(headerStyles.paddingRight || "") || remToPx(0.55);
+      if (headerStyleMetricsRef.current?.inputs !== measurementInputs) {
+        const headerStyles = window.getComputedStyle(headerElement);
+        const actionsStyles = window.getComputedStyle(actionsElement);
+        const fixedActionsStyles = window.getComputedStyle(fixedActionsElement);
+        headerStyleMetricsRef.current = {
+          inputs: measurementInputs,
+          headerGap: Number.parseFloat(headerStyles.columnGap || headerStyles.gap || "") || remToPx(0.5),
+          actionsGap: Number.parseFloat(actionsStyles.columnGap || actionsStyles.gap || "") || remToPx(0.25),
+          fixedActionsGap: Number.parseFloat(fixedActionsStyles.columnGap || fixedActionsStyles.gap || "") || remToPx(0.25),
+          paddingLeft: Number.parseFloat(headerStyles.paddingLeft || "") || remToPx(0.55),
+          paddingRight: Number.parseFloat(headerStyles.paddingRight || "") || remToPx(0.55)
+        };
+      }
+      const { headerGap, actionsGap, fixedActionsGap, paddingLeft, paddingRight } = headerStyleMetricsRef.current;
       const actionButtons = Array.from(actionsElement.children).filter((node): node is HTMLButtonElement => node instanceof HTMLButtonElement);
       const actionButtonsWidth = actionButtons.reduce((sum, button) => sum + (button.offsetWidth || remToPx(2.25)), 0);
       const actionsInlineWidth = actionButtonsWidth + Math.max(0, actionButtons.length - 1) * actionsGap;
@@ -2113,10 +2121,15 @@ export const PaneCard = memo(function PaneCard({
     resizeObserver?.observe(actionsElement);
     resizeObserver?.observe(fixedActionsElement);
     if (titleTextRef.current) resizeObserver?.observe(titleTextRef.current);
-    window.addEventListener("resize", measureHeaderLayout);
+    // Zoom changes rem-based gaps; ResizeObserver then measures any header box that moved.
+    const onWindowResize = () => {
+      headerStyleMetricsRef.current = null;
+      if (!resizeObserver) measureHeaderLayout();
+    };
+    window.addEventListener("resize", onWindowResize);
     return () => {
       resizeObserver?.disconnect();
-      window.removeEventListener("resize", measureHeaderLayout);
+      window.removeEventListener("resize", onWindowResize);
     };
   }, [
     isTerminalPane,

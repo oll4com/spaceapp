@@ -20,6 +20,8 @@
 // same R8 compat flags); signRelease(<.aab>) re-signs it with jarsigner (Play's upload signature), and
 //   node /opt/spaceapp/scripts/space-app-studio-build.mjs pepk <app id> <pepk.jar> <encryption_public_key.pem> <out.zip>
 // exports the kept key encrypted for Play App Signing, so Play signs with the certificate MOBILE_APP_SIGNERS pins.
+//   node /opt/spaceapp/scripts/space-app-studio-build.mjs sign <app id> <file.apk|.aab> [--ssh <host>]
+// re-signs an APK built elsewhere with the kept key; with --ssh the signing runs on that host (Nous Cloud on host-vm_lab_i), signFile below.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, X509Certificate } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, openAsBlob, openSync, readFileSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
@@ -56,6 +58,12 @@ export const RELEASE_KEYS = Object.freeze({
   "com.oll4.nepsis": Object.freeze({
     alias: "nepsis", keystoreKeyId: "vault_key:exampleVaultKey0000005", passwordKeyId: "vault_key:exampleVaultKey0000002", // Vault handles, not secrets; gitleaks:allow
     certSha256: "336dd4c388aa71fa7248400eeae2dbae86e2f7238cc6a94fd67bb131e9c7f612"
+  }),
+  // Nous Cloud (plan clipboard:NDDPJX6cQHS5 G4 #8, operator 18/12): RSA 4096, so its base64 is over a Vault key's 4096 characters, kept in 2 parts.
+  "com.oll4.spaceapp.nous.cloud": Object.freeze({
+    alias: "nouscloud", keystoreKeyId: Object.freeze(["vault_key:Zga8FEeER_oIP0nkpFUUWw", "vault_key:3RW1I850_kzV38gu7k03XQ"]), // gitleaks:allow
+    passwordKeyId: "vault_key:d16kkI_WkkFT719FSoAo-w", // gitleaks:allow
+    certSha256: "8981785d6e47304258d6cc81590a400362c49620668984b95ce3473b83f64e1b"
   })
 });
 export const SIGNINGS = ["debug", "release"];
@@ -273,11 +281,16 @@ async function withReleaseKey(key, env, install, use) {
   for (const stale of (await readdir(buildsDir(env))).filter((name) => name.startsWith(".release-key-"))) await rm(join(buildsDir(env), stale), { recursive: true, force: true });
   const dir = await mkdtemp(join(buildsDir(env), ".release-key-"));
   await chmod(dir, 0o700);
-  const keystoreText = join(dir, "keystore.b64"), keystore = join(dir, "keystore.p12"), password = join(dir, "password");
+  const keystore = join(dir, "keystore.p12"), password = join(dir, "password");
   try {
-    await install(key.keystoreKeyId, keystoreText, env);
+    let text = "";
+    for (const [i, id] of [key.keystoreKeyId].flat().entries()) {
+      const part = join(dir, `keystore.b64.${i}`);
+      await install(id, part, env);
+      text += (await readFile(part, "utf8")).trim();
+    }
     await install(key.passwordKeyId, password, env);
-    await writeFile(keystore, Buffer.from((await readFile(keystoreText, "utf8")).trim(), "base64"), { mode: 0o600 });
+    await writeFile(keystore, Buffer.from(text, "base64"), { mode: 0o600 });
     return await use({ dir, keystore, password, alias: key.alias });
   } finally {
     // The key goes at once, also when the Vault, the decoding or the tool failed.
@@ -355,6 +368,42 @@ export async function exportForPlay(packageName, { pepk, encryptionKey, out, pat
   if (digest !== key.certSha256) { await rm(out, { force: true }); throw new Error(ok ? `pepk's certificate is not ${packageName}'s kept certificate.` : `pepk could not export ${packageName}'s release key (its output is not kept).`); }
   await chmod(out, 0o600);
   return { out, certSha256: key.certSha256 };
+}
+
+/**
+ * `sign <app id> <file> [--ssh <host>]`: re-signs an APK or bundle built outside App Studio with the app's kept key. With --ssh the
+ * APK lives on a build host without the Vault bridge (host-vm_lab_i's Nous Cloud scripts) and is signed there (operator 18/12: all APK
+ * signing on host-vm_lab_i): the key goes over ssh's stdin into a 0700 folder the remote shell removes on exit, never on a command line.
+ */
+// apksigner's output names the key's files only in that folder; it is dropped, only `verify --print-certs` comes back.
+const REMOTE_SIGN = `set -u; umask 077; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+a="\${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/36.0.0/apksigner"
+read -r ks; read -r pw; printf %s "$ks" | base64 -d > "$d/ks.p12" && printf %s "$pw" | base64 -d > "$d/pw" || exit 3
+"$a" sign --ks "$d/ks.p12" --ks-type PKCS12 --ks-key-alias "$2" --ks-pass "file:$d/pw" --out "$1.signed" "$1" >/dev/null 2>&1 || { rm -f "$1.signed" "$1.signed.idsig"; exit 4; }
+"$a" verify --print-certs "$1.signed"`;
+const shellQuote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+
+export async function signFile(packageName, file, { ssh = null, env = process.env, sign = signRelease, install = vaultInstall, remote = null } = {}) {
+  const key = releaseKeyFor(packageName);
+  if (!/^\/[A-Za-z0-9._/-]+\.(apk|aab)$/.test(file ?? "") || (ssh !== null && !/^[A-Za-z0-9._-]+$/.test(ssh))) throw new Error("Give an absolute .apk/.aab path (letters, digits, . _ - /) and a plain ssh host name.");
+  if (!ssh) return { ...(await sign(file, packageName, { paths: toolchainPaths(DEFAULT_TOOLCHAIN_DIR), env })), file };
+  if (!file.endsWith(".apk")) throw new Error("sign --ssh signs APKs only; sign a bundle here.");
+  const run = remote ?? ((script, args, input = "") => spawnSync("ssh", [ssh, ["bash", "-c", shellQuote(script), "_", ...args].join(" ")], { env, input, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] }));
+  const printed = await withReleaseKey(key, env, install, async ({ keystore, password, alias }) => {
+    const input = `${(await readFile(keystore)).toString("base64")}\n${(await readFile(password)).toString("base64")}\n`;
+    const result = run(REMOTE_SIGN, [file, alias], input);
+    return result.status === 0 ? result.stdout ?? "" : null;
+  });
+  if (printed === null) throw new Error(`apksigner on ${ssh} could not sign ${file} (its output is not kept: it may name the key's files).`);
+  const digests = signerDigests(printed);
+  if (!digests.length || digests.some((digest) => digest !== key.certSha256)) {
+    run('rm -f "$1.signed" "$1.signed.idsig"', [file]);
+    throw new Error(`The APK signed on ${ssh} is not signed by ${packageName}'s kept certificate.`);
+  }
+  // apksigner writes the v4 signature next to --out: it follows the APK as <file>.idsig.
+  const moved = run('mv -f "$1.signed" "$1" && { [ ! -e "$1.signed.idsig" ] || mv -f "$1.signed.idsig" "$1.idsig"; } && sha256sum "$1"', [file]);
+  if (moved.status !== 0) throw new Error(`Could not move the signed APK over ${file} on ${ssh}.`);
+  return { signedWith: "release", certSha256: key.certSha256, file: `${ssh}:${file}`, sha256: (moved.stdout ?? "").split(" ")[0] };
 }
 
 /** The app id app.json names, when it names one (app.config.* may compute it; the build checks the APK's own id again). */
@@ -451,8 +500,9 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
       console.log(JSON.stringify(await buildStatus(args.find((arg) => /^apk-/.test(arg ?? "")), { waitSeconds: wait >= 0 ? Number(args[wait + 1]) || 0 : 0 }), null, 2));
     } else if (command === "run" && flag("--job") >= 0) await runJob(target, rest[flag("--job") + 1], signing, releaseBuild);
     else if (command === "run") console.log(JSON.stringify(await runBuild(target, { signing, releaseBuild, bundle: flag("--aab") >= 0, upload: flag("--no-upload") < 0, log: (line) => console.error(`space-app-studio-build: ${line}`) }), null, 2));
+    else if (command === "sign") console.log(JSON.stringify(await signFile(target, rest[0], { ssh: flag("--ssh") >= 0 ? rest[flag("--ssh") + 1] : null }), null, 2));
     else if (command === "pepk") console.log(JSON.stringify(await exportForPlay(target, { pepk: rest[0], encryptionKey: rest[1], out: rest[2] }), null, 2));
-    else throw new Error("Usage: space-app-studio-build.mjs start <app dir> [--release] [--release-build] | status [jobId] [--wait <s>] | run <app dir> [--release] [--release-build] [--no-upload [--aab]] | pepk <app id> <pepk.jar> <encryption_public_key.pem> <out.zip>");
+    else throw new Error("Usage: space-app-studio-build.mjs start <app dir> [--release] [--release-build] | status [jobId] [--wait <s>] | run <app dir> [--release] [--release-build] [--no-upload [--aab]] | pepk <app id> <pepk.jar> <encryption_public_key.pem> <out.zip> | sign <app id> <file.apk|.aab> [--ssh <host>]");
   })().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

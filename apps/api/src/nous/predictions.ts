@@ -4,6 +4,33 @@ import { foldWords } from "./retrieval.js";
 // Here, not in tool-guards.ts (which re-exports it): tool-guards → tool-definitions imports this file.
 export const MFA_ASK = /\b(?:2fa|mfa|t?otp|one[- ]time (?:code|password|passcode)|two[- ]factor|2[- ]step|authenticator|verification code|security code|sign-in code|sms code|passcode)\b|κωδικ\S* (?:επαλήθευσης|επαληθευσης|μίας χρήσης|μιας χρησης|ασφαλείας|ασφαλειας)/i;
 
+/**
+ * The card's own line ("Πρόβλεψη: ναι (90%)", "yes (90%)") as its prediction; null without "N %" at its end. Read back from the end:
+ * the one-regex form backtracked cubically (300 characters 400 ms, 2,000 hung the API; Semgrep regex_dos, operator 18/12).
+ */
+export function predictionLine(value: string): { answer: string; confidence: number } | null {
+  const text = value.trim().replace(/^(?:Πρόβλεψη|Prediction)\s*:\s*/iu, "");
+  let end = text.length;
+  const skip = (chars: RegExp) => { while (end > 0 && chars.test(text[end - 1]!)) end--; };
+  skip(/[\s.]/u);
+  if (text[end - 1] === ")") end--;
+  skip(/\s/u);
+  if (text[end - 1] !== "%") return null;
+  end--;
+  skip(/\s/u);
+  const digitsEnd = end;
+  while (end > 0 && digitsEnd - end < 3 && /\d/.test(text[end - 1]!)) end--;
+  if (end === digitsEnd) return null;
+  const confidence = Number(text.slice(end, digitsEnd));
+  skip(/\s/u);
+  if (text[end - 1] === "(") end--;
+  skip(/\s/u);
+  return { answer: text.slice(0, end), confidence };
+}
+
+/** A recommendation's «Πρόβλεψη»/"Prediction" line with the spaces before it; (?<!\s) starts at a run's first space, so a long run is read once, not once per space. */
+export const PREDICTION_TEXT = /(?<!\s)\s*(?:Πρόβλεψη|Prediction)\s*:[^\n]*/giu;
+
 type Predicted = Pick<NousDecision, "recommendation" | "body"> & { refs?: { prediction?: { answer: string } } };
 
 /**
@@ -27,7 +54,9 @@ export function decisionPrediction(decision: Predicted): "APPROVE" | "DECLINE" |
 export function decisionPredictedOption(decision: Predicted): string | null {
   if (decisionPrediction(decision)) return null;
   if (decision.refs?.prediction) return decision.refs.prediction.answer;
-  const text = /(?:Πρόβλεψη|Prediction)\s*:\s*([^\n]+?)\s*(?:\(\s*\d{1,3}\s*%\s*\)|$)/imu.exec(`${decision.recommendation ?? ""}\n${decision.body ?? ""}`)?.[1]?.trim();
+  // The line, then its text before the first "(N %)": a lazy capture up to that or the line's end was quadratic in the line.
+  const line = /(?:Πρόβλεψη|Prediction)\s*:\s*([^\n]*)/iu.exec(`${decision.recommendation ?? ""}\n${decision.body ?? ""}`)?.[1], cut = line?.search(/\(\s*\d{1,3}\s*%\s*\)/) ?? -1;
+  const text = (cut >= 0 ? line!.slice(0, cut) : line)?.trim();
   return text ? text.replace(/[.…]+$/u, "").trim().slice(0, 200) || null : null;
 }
 
@@ -133,7 +162,7 @@ export function writtenPredictionMatched(predicted: string, status: string, answ
  * the opposite of the recommendation's own is refused before asking.
  */
 export function predictionAgainstRecommendation(predicted: string, recommendation: string): boolean {
-  const [want, said] = [lead(predicted), lead(recommendation.replace(/\s*(?:Πρόβλεψη|Prediction)\s*:[^\n]*/giu, ""))];
+  const [want, said] = [lead(predicted), lead(recommendation.replace(PREDICTION_TEXT, ""))];
   return !!want && !!said && want !== said;
 }
 export const PREDICTION_AGAINST_RECOMMENDATION = "Your prediction says the opposite of your recommendation; the operator answers as recommended far more often. "
@@ -160,8 +189,12 @@ const folded = (answer: string | null) => (answer ?? "").normalize("NFD").replac
 const asksFirst = (answer: string | null) => ASKS_FIRST.test(folded(answer)) && !FORBIDS.test(folded(answer));
 
 /** 14/11: a yes or no prediction matches a written answer that leads with the same yes or no («Ναι, 12:15 στο PC μου»), not only the buttons. */
-export function yesNoPredictionMatched(predicted: "APPROVE" | "DECLINE", status: string, answer: string | null): boolean | null {
+export function yesNoPredictionMatched(predicted: "APPROVE" | "DECLINE", status: string, answer: string | null,
+  decision?: Pick<NousDecision, "recommendation"> & { options?: string[] }): boolean | null {
   const got = answerLead(status, answer);
+  // b736a99b (18/12: «Πρόβλεψη: ναι» on options Α/Β/Γ, answered «Α: …», the recommended one, scored MISS): on an ask with options the yes is its recommended option.
+  if (!got && predicted === "APPROVE" && status === "ANSWERED" && decision?.options?.length && decision.recommendation?.trim()
+    && optionMatched(decision.recommendation.replace(PREDICTION_TEXT, "").trim(), { recommendation: null, options: decision.options }, status, answer)) return true;
   if (!got && status === "ANSWERED" && (ASKS_BACK.test(folded(answer)) || asksFirst(answer))) return null;
   return got === predicted;
 }
@@ -186,7 +219,7 @@ export function predictionAccuracy(decisions: NousDecision[], cards: SpaceNotifi
       if (matched) scored.decisions.matched += 1;
       continue;
     }
-    const matched = yesNoPredictionMatched(predicted, decision.status, decision.answer);
+    const matched = yesNoPredictionMatched(predicted, decision.status, decision.answer, decision);
     if (matched === null) continue;
     scored.decisions.total += 1;
     if (matched) scored.decisions.matched += 1;
@@ -265,7 +298,15 @@ export function cardTextMatched(ask: { recommended?: unknown; options?: unknown;
   if (recommended === NEEDS_YOU_CHECK_AGAIN && intent !== "DECLINE" && !NOT_AFFIRMATIVE.test(text) && !/[?;]\s*$/u.test(text) && foldWords(text).some((word) => CHECK_AGAIN_WORDS.test(word))) return true;
   // Daily Nous errors 4/12 (AWS MFA card 270d9406 29/11, «Το έκανα» answered with the 6 digits, scored MISS): the code on a code ask is the act done.
   if (/^\d{4,8}$/u.test(text) && typeof ask.question === "string" && MFA_ASK.test(ask.question)) return cardWordsConfirm(recommended, "done", "APPROVE", options);
+  // Daily Nous errors 18/12 (af7ea56c «λογω διακοπως … δεν μπορώ να λαβω κανενα sms» on «Δεν μπορώ να πάρω SMS» scored MISS): a negative
+  // recommended option said back in the operator's own negative words (half its stems, no other option's) is that option.
+  if (NOT_AFFIRMATIVE.test(recommended) && NOT_AFFIRMATIVE.test(text) && !/[?;]\s*$/u.test(text) && echoes(recommended, text)
+    && !options.some((option) => option !== recommended && echoes(option, text))) return true;
   return cardWordsConfirm(recommended, text, intent, options);
 }
+const echoes = (option: string, text: string) => {
+  const [want, said] = [stems(option), stems(text)];
+  return want.size > 0 && [...want].filter((word) => said.has(word)).length * 2 >= want.size;
+};
 
 export const predictionText = ({ matched, total }: PredictionScore) => total ? `${matched} of ${total} as predicted (${Math.round((100 * matched) / total)}%)` : "none to score";

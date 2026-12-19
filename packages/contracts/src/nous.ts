@@ -26,6 +26,11 @@ export const NOUS_SYSTEM_MAX_CHARS = 60_000;
  * past the old 400,000 bound; the day before cost $1,124 over 569 turns on that size.
  */
 export const NOUS_PROMPT_MAX_CHARS = 150_000;
+/**
+ * Operator 17/12 (nous_msg:5d1f6715e8b94658967e2aa4, plan clipboard:TSRt6U3FDZof step 6: "90k"): the prompt budget of an INBOX, STANDING,
+ * GOAL or DECISION turn; every one sat at the 150,000 bound. Operator turns keep NOUS_PROMPT_MAX_CHARS. Guard: nous-prompt-budget.test.ts.
+ */
+export const NOUS_BACKGROUND_PROMPT_CHARS = 90_000;
 // "space" (operator 3/11 15:03 BKK, plan clipboard:52W5YTibb65k): every Space Gateway provider in one, in the Gateway's provider order.
 export const NOUS_PROVIDERS = ["space", "codex", "claude", "gemini"] as const;
 export type NousProvider = typeof NOUS_PROVIDERS[number];
@@ -198,12 +203,13 @@ export type NousModelChoice = z.infer<typeof nousModelChoiceSchema>;
  */
 export const withoutNothingNew = (text: string): string => text.replace(/^[ \t*_`]*NOTHING_NEW[.!…*_` \t]*$/gm, "").trim();
 
-export const NOUS_TURN_REASONS = ["OPERATOR", "INBOX", "DECISION", "HEARTBEAT", "STANDING", "REVIEW", "GOAL"] as const;
+/** LANE: a Nous lane's turn (plan clipboard:CHtRG1NBudx_, apps/api/src/nous/lanes.ts); its answer is never posted, like a goal turn's. */
+export const NOUS_TURN_REASONS = ["OPERATOR", "INBOX", "DECISION", "HEARTBEAT", "STANDING", "REVIEW", "GOAL", "LANE"] as const;
 export const nousTurnReasonSchema = z.enum(NOUS_TURN_REASONS);
 /** A facts row's reasons: every turn's, and MEMORY_REVIEW (plan coWUp-NOwDb6 step 3), no turn but the row of a background memory review (its cost and cursor). */
 export const NOUS_TURN_FACT_REASONS = [...NOUS_TURN_REASONS, "MEMORY_REVIEW"] as const;
 /** Background reasons: their NOTHING_NEW posts nothing (service.ts), and the memory review counts only the other turns (memory-review.ts). */
-export const NOUS_SILENT_REASONS: ReadonlySet<string> = new Set(["INBOX", "STANDING", "HEARTBEAT", "REVIEW", "MEMORY_REVIEW"]);
+export const NOUS_SILENT_REASONS: ReadonlySet<string> = new Set(["INBOX", "STANDING", "HEARTBEAT", "REVIEW", "MEMORY_REVIEW", "LANE"]);
 export type NousTurnReason = z.infer<typeof nousTurnReasonSchema>;
 /** The turn kinds the operator sets a model for; HEARTBEAT (the Away round) runs as a standing turn; goal turns' "auto" runs the balanced class (operator 8/11, nousTokenModel). */
 export const NOUS_TURN_KINDS = ["operator", "decision", "inbox", "standing", "helper", "goal"] as const;
@@ -215,8 +221,19 @@ const choice = (kind: NousTurnKind) => nousModelChoiceSchema.default(() => nousD
 export const nousModelsSettingsSchema = z.object({
   operator: choice("operator"), decision: choice("decision"), inbox: choice("inbox"), standing: choice("standing"), helper: choice("helper"),
   /** The goal loop's turns (2026-10-27); "auto" runs the balanced class (operator 8/11), never downgraded further in low-spend mode. */
-  goal: choice("goal")
+  goal: choice("goal"),
+  /** A lane's own model (Nous Lanes step 8); unset runs the lane's Sonnet 5.5 (operator 18/12), dropped when it leaves the provider. */
+  "pane-steward": nousModelChoiceSchema.optional(), "copilot-desk": nousModelChoiceSchema.optional()
 }).strict();
+/** Nous Lanes (plan clipboard:CHtRG1NBudx_): small Nous turns beside Nous, each with its own lines and tools (apps/api/src/nous/lanes.ts). */
+export const NOUS_LANE_IDS = ["pane-steward", "copilot-desk"] as const;
+export type NousLaneId = typeof NOUS_LANE_IDS[number];
+const laneSetting = z.object({ enabled: z.boolean().default(false) }).strict().optional();
+/** Every lane off (also unset) until the operator turns it on in the dock's Lanes tab. */
+export const nousLanesSettingsSchema = z.object({ "pane-steward": laneSetting, "copilot-desk": laneSetting }).strict();
+/** A lane in the dock's Lanes tab: on or off, why it waits, its turn now, its last report and the lines it holds. */
+export interface NousLaneView { id: NousLaneId; title: string; enabled: boolean; held: string | null; running: { turnId: string; startedAt: string } | null;
+  last: { at: string; done: string[] } | null; holding: string[] }
 export type NousModelsSettings = z.infer<typeof nousModelsSettingsSchema>;
 /** The turn kind of a reason: HEARTBEAT (the Away round) and REVIEW (the daily self-review) run as standing turns. */
 export function nousTurnKindOf(reason: NousTurnReason | "HELPER"): NousTurnKind {
@@ -400,7 +417,7 @@ export interface NousLinkedLoad { id: string; label: string; host: string | null
 export const nousScoreRangeSchema = z.enum(["24h", "7d", "30d"]);
 export type NousScoreRange = z.infer<typeof nousScoreRangeSchema>;
 export type NousScoreTileKey = "plans" | "panes" | "goals" | "projects" | "dailyTasks" | "response" | "dailyErrors" | "requests" | "completed" | "done" | "utilization"
-  | "corrections" | "couldHaveDecided" | "scorecard" | "marketing" | "lostTokens" | "browsers" | "idlePanes" | "approvedNotDone" | "parked" | "reset";
+  | "corrections" | "couldHaveDecided" | "scorecard" | "marketing" | "lostTokens" | "browsers" | "idlePanes" | "approvedNotDone" | "parked" | "reset" | "operatorAsks";
 /** One thing that gives or costs points (a plan, a request, a dimension); `id` is a plan, message or decision id when there is one. */
 export interface NousScoreItem { id: string | null; label: string; points: number; detail: string;
   /** Daily Nous errors' day rows: each counted correction and lesson (its message id and summary, its key and date), so a code-fix pane reads which ones cost. */
@@ -442,6 +459,8 @@ export const nousTurnFactsSchema = z.object({
   tokens: z.record(z.string(), z.unknown()).nullable().default(null),
   /** The goal a GOAL turn worked (2026-10-27), so the Goals view and space_nous_turn_costs show the cost per goal. */
   goalId: z.string().max(120).nullable().default(null),
+  /** The lane a LANE turn was (Nous Lanes, migration 0482). */
+  laneId: z.string().max(40).nullable().optional(),
   /** R11-1: a failed or timed-out turn's error, short (migration 0261), so failures are counted by cause. */
   error: z.string().max(300).nullable().default(null)
 }).strict();
@@ -673,7 +692,7 @@ export const nousSettingsSchema = z.object({
     // The Nous app's own tabs (nous_msg:b4fb69589b394a6aa4679dc2, app 0.2.34): its Settings › Tabs saves them here; the web dock has neither tab.
     appointments: z.boolean().optional(), signature: z.boolean().optional(),
     // Operator 17/12: the operator's rules and the rule review's findings (NousRules.tsx).
-    rules: z.boolean().optional()
+    rules: z.boolean().optional(), lanes: z.boolean().optional()
   }).strict().optional(),
   /**
    * The Nous app's Media › YouTube chips (operator 15/11 nous_msg:e90fdeaf): unset shows the app's built-in presets; once saved, this list
@@ -697,6 +716,10 @@ export const nousSettingsSchema = z.object({
   /** Deprecated JSON field from the first dev slice; lowSpend.mode now controls the policy. */
   lowTokenAutomatic: z.boolean().default(true),
   lowSpend: nousLowSpendSettingsSchema.default(() => nousLowSpendSettingsSchema.parse({})),
+  /** Turbo (operator 18/12, plan clipboard:CvoNv3ZFQFZC): load to the maximum over the spend, pace and quiet-hour rules (turbo.ts); a person only. */
+  turboMode: z.boolean().default(false),
+  /** When Turbo was last turned on; the server sets it. */
+  turboSince: z.string().datetime({ offset: true }).optional().catch(undefined),
   /** The operator lets Nous promote dev to stable without asking, batched (operator decision 2026-10-17, off by default). */
   mayPromote: z.boolean().default(false),
   /** The operator lets Nous approve changes to the protected Warm code (operator decision 2026-10-17, off by default). */
@@ -755,7 +778,8 @@ export const nousSettingsSchema = z.object({
   /** A copilot's question waits up to an hour for Nous before it reaches the operator (Ask Last step 7, 2026-10-27); on by default. */
   copilotQuestionsNousFirst: z.boolean().default(true),
   /** The goal loop (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1); a function default so a PATCH without it keeps the saved one. */
-  goals: nousGoalsSettingsSchema.default(() => nousGoalsSettingsSchema.parse({}))
+  goals: nousGoalsSettingsSchema.default(() => nousGoalsSettingsSchema.parse({})),
+  lanes: nousLanesSettingsSchema.optional()
 }).strict();
 export type NousSettings = z.infer<typeof nousSettingsSchema>;
 /** Legacy low-spend defaults belong to Claude; never let them move a Codex turn to another provider. */
@@ -765,6 +789,7 @@ export function nousSettingsWithProvider(settings: NousSettings): NousSettings {
   for (const kind of NOUS_TURN_KINDS) {
     if (models[kind]) models[kind] = normalizeModelChoice(models[kind]);
   }
+  for (const lane of NOUS_LANE_IDS) if (models[lane] && !nousModelMatchesProvider(models[lane].model, provider)) delete models[lane];
   const lowSpend = { ...settings.lowSpend, models: { ...settings.lowSpend.models }, criticalModels: { ...settings.lowSpend.criticalModels } };
   for (const kind of NOUS_LOW_SPEND_KINDS) {
     if (!nousModelMatchesProvider(lowSpend.models[kind].model, provider)) {
@@ -915,18 +940,21 @@ export const nousSettingsInputSchema = patchSchema(nousSettingsSchema).extend({
   standingOrders: groupPatchSchema(nousStandingOrdersSettingsSchema).optional(),
   models: groupPatchSchema(nousModelsSettingsSchema).optional(),
   goals: groupPatchSchema(nousGoalsSettingsSchema).optional(),
+  lanes: groupPatchSchema(nousLanesSettingsSchema).optional(),
   // A saved unknown value reads as Default; a PATCH with one is refused.
-  characterMode: nousCharacterModeSchema.optional()
+  characterMode: nousCharacterModeSchema.optional(),
+  turboSince: z.never().optional()
 }).strict();
 export type NousSettingsInput = z.infer<typeof nousSettingsInputSchema>;
 /** What a superior Nous sets here over Space Link (ADR-014 v2 step 9d): start and stop, turns an hour, the goal loop, the spend mode; never a grant or allowance. */
 export const nousLinkSettingsInputSchema = nousSettingsInputSchema.pick({ enabled: true, maxTurnsPerHour: true, goals: true })
   .extend({ lowSpend: z.object({ mode: z.enum(["AUTO", "ON", "OFF"]) }).strict().optional() }).strict();
-const NOUS_SETTINGS_GROUPS = ["dockTabs", "lowSpend", "paneBoard", "standingOrders", "models", "goals"] as const;
+const NOUS_SETTINGS_GROUPS = ["dockTabs", "lowSpend", "paneBoard", "standingOrders", "models", "goals", "lanes"] as const;
 /** The saved settings with a PATCH on them: a group the PATCH names keeps the fields it does not name. */
 export function mergeNousSettings(before: NousSettings, patch: NousSettingsInput): NousSettings {
   const merged: Record<string, unknown> = { ...before, ...patch };
   for (const key of NOUS_SETTINGS_GROUPS) if (patch[key]) merged[key] = { ...before[key], ...patch[key] };
+  if (patch.turboMode !== undefined && patch.turboMode !== before.turboMode) merged.turboSince = patch.turboMode ? new Date().toISOString() : undefined;
   return nousSettingsWithProvider(nousSettingsSchema.parse(merged));
 }
 

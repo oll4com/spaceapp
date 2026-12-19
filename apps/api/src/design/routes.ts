@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  designCarouselSlidesSchema, DESIGN_ASSET_DESCRIPTION_MAX, DESIGN_FONTS, DESIGN_IMAGE_ENGINES, DESIGN_NETWORKS, DESIGN_REQUEST_STATUSES, DESIGN_TABS, designAssetIdSchema, designBrandKitIdSchema, designBrandKitInputSchema, designFormatRefSchema,
+  designCarouselSlidesSchema, DESIGN_ASSET_DESCRIPTION_MAX, DESIGN_FONTS, DESIGN_IMAGE_ENGINES, DESIGN_NETWORKS, DESIGN_REQUEST_OPEN_STATUSES, DESIGN_REQUEST_STATUSES, DESIGN_TABS, designAssetIdSchema, designBrandKitIdSchema, designBrandKitInputSchema, designFormatRefSchema,
   designPaneMetadataSchema, designRequestCreateSchema, designRequestIdSchema, designTemplateIdSchema, designTemplateParamsSchema, type DesignAssetMadeBy, type Pane
 } from "@space/contracts";
 import type { DesignDocumentKind } from "@space/db";
@@ -38,6 +38,9 @@ const params = designTemplateParamsSchema;
 /** What a design shows, with its exact text; the agent routes require it on uploads. */
 export const designDescriptionSchema = z.string().trim().min(1).max(DESIGN_ASSET_DESCRIPTION_MAX);
 const OPERATOR_MADE_BY: DesignAssetMadeBy = { by: "OPERATOR", runtimeId: null, model: null };
+// A page of the pane's library and requests (18/12: 216 assets and 92 requests every 20 s made the pane lag); its "Load earlier" asks for more pages, other callers get every row.
+export const DESIGN_PANE_PAGE = 50;
+const pagesSchema = z.coerce.number().int().min(1).optional();
 
 export const designRenderBodySchema = z.object({
   templateId: designTemplateIdSchema,
@@ -194,7 +197,10 @@ export function registerDesignRoutes(app: FastifyInstance, service: DesignServic
   // ---- the library ------------------------------------------------------------------------------
   app.get("/api/panes/:id/design/assets", routeOptions, async (request) => {
     const { owner } = await paneOf(request);
-    return { assets: await service.listAssets(owner, parseQuery(designAssetQuerySchema, request.query ?? {})) };
+    const { pages, ...query } = parseQuery(designAssetQuerySchema.extend({ pages: pagesSchema }), request.query ?? {});
+    if (!pages) return { assets: await service.listAssets(owner, query) };
+    const count = pages * DESIGN_PANE_PAGE, assets = await service.listAssets(owner, { ...query, limit: count + 1 });
+    return { assets: assets.slice(0, count), hasMore: assets.length > count };
   });
   // A cropped or annotated version made in the Studio (or any image the operator adds): typed by its bytes, never its name.
   app.post("/api/panes/:id/design/assets", routeOptions, async (request) => {
@@ -255,11 +261,14 @@ export function registerDesignRoutes(app: FastifyInstance, service: DesignServic
   // ---- requests ---------------------------------------------------------------------------------
   app.get("/api/panes/:id/design/requests", routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);
-    const query = parseQuery(z.object({ status: z.enum(DESIGN_REQUEST_STATUSES).optional(), limit: z.coerce.number().int().min(1).optional() }).strict(), request.query ?? {});
+    const query = parseQuery(z.object({ status: z.enum(DESIGN_REQUEST_STATUSES).optional(), limit: z.coerce.number().int().min(1).optional(), pages: pagesSchema }).strict(), request.query ?? {});
     // This pane's requests and the ones no Design pane has taken yet.
     const requests = (await service.listRequests(owner, { status: query.status ? [query.status] : undefined, limit: query.limit }))
       .filter((entry) => entry.designPaneId === pane.id || entry.designPaneId === null);
-    return { requests };
+    if (!query.pages) return { requests };
+    // Open requests past the page still wait on the operator (badge, questions, approvals); they are older, so appending keeps newest first.
+    const page = requests.filter((entry, index) => index < query.pages! * DESIGN_PANE_PAGE || DESIGN_REQUEST_OPEN_STATUSES.includes(entry.status));
+    return { requests: page, hasMore: requests.length > page.length };
   });
   app.post("/api/panes/:id/design/requests", routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);

@@ -54,7 +54,8 @@ describe("an idle pane whose save cannot run on a pool with no room", () => {
 
   it("noRoomCloses: only finished panes, and prompted only with nothing queued", () => {
     const entry = (state: string, skip: string | null) => ({ state, closable: false, skip: skip as never });
-    expect([null, "fresh", "board-check", "prompted"].map((skip) => noRoomCloses(entry("done", skip), false))).toEqual([true, true, true, true]);
+    expect([null, "fresh", "board-check", "prompted", "unknown"].map((skip) => noRoomCloses(entry("done", skip), false))).toEqual([true, true, true, true, true]);
+    expect(noRoomCloses(entry("waiting", "unknown"), false)).toBe(false);
     expect(noRoomCloses(entry("idle", "prompted"), true)).toBe(false);
     expect(["busy", "keep-open", "pending-deliverables", "waiting-operator"].some((skip) => noRoomCloses(entry("idle", skip), false))).toBe(false);
     expect(noRoomCloses(entry("working", null), false)).toBe(false);

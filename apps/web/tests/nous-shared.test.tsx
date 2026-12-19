@@ -10,7 +10,7 @@ import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 const state: NousState = { status: "IDLE", settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false,
   mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [],
   paneBoard: nousPaneBoardSettingsSchema.parse({}), standingOrders: nousStandingOrdersSettingsSchema.parse({}), models: nousModelsSettingsSchema.parse({}), fallbackModel: "none",
-  telegramInbound: false, copilotQuestionsNousFirst: true, goals: nousGoalsSettingsSchema.parse({}) }, model: "claude-fable-5-1", effort: "max", running: null, turnsThisHour: 0,
+  telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals: nousGoalsSettingsSchema.parse({}) }, model: "claude-fable-5-1", effort: "max", running: null, turnsThisHour: 0,
   lastError: null, openDecisions: 0, inbox: 0 };
 const icons: Artifact = { id: "artifact:icons0001", roomId: "room:main0001", paneId: null, turnId: null, workflowId: null, kind: "EXPORT", mimeType: "text/markdown",
   storageUri: "space-artifact://agent-files/room:main0001/icon-options.md", sha256: "a".repeat(64), byteSize: 11,

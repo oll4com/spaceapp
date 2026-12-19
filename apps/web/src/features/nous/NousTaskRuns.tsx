@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { TaskRun, TaskRunListResponse, TaskRunStatus } from "@space/contracts";
+import type { TaskRun, TaskRunListResponse, TaskRunReason, TaskRunStatus } from "@space/contracts";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockState } from "../dock-kit/DockKit.js";
@@ -15,14 +15,23 @@ const STATUS_LABELS: Record<TaskRunStatus, string> = {
   SUCCEEDED: "Succeeded", FAILED: "Failed", WAITING: "Waiting", RUNNING: "Running", NO_REPORT: "No report", SKIPPED: "Skipped", REMINDER: "Reminder", AWAITING_APPROVAL: "Awaiting approval"
 };
 const STATUSES = Object.keys(STATUS_LABELS) as TaskRunStatus[];
-type Filter = { status: TaskRunStatus | "ALL"; taskId: string };
-const NO_FILTER: Filter = { status: "ALL", taskId: "" };
+// Operator 18/12: why a run did not succeed, so the infrastructure's failures read apart from the task's own.
+const REASON_LABELS: Record<TaskRunReason, string> = {
+  TASK_FAILED: "Task failed", INFRA_QUOTA: "Quota / provider", ROUTE: "Route / pane", NO_REPORT_TIMEOUT: "No report in 6 h", SKIPPED: "Skipped"
+};
+const REASONS = Object.keys(REASON_LABELS) as TaskRunReason[];
+// reason is optional: a filter saved before it existed still reads.
+type Filter = { status: TaskRunStatus | "ALL"; taskId: string; reason?: TaskRunReason | "" };
+const NO_FILTER: Filter = { status: "ALL", taskId: "", reason: "" };
 const isFilter = (value: unknown): value is Filter => typeof value === "object" && value !== null
-  && ((value as Filter).status === "ALL" || STATUSES.includes((value as Filter).status as TaskRunStatus)) && typeof (value as Filter).taskId === "string";
+  && ((value as Filter).status === "ALL" || STATUSES.includes((value as Filter).status as TaskRunStatus)) && typeof (value as Filter).taskId === "string"
+  && (!(value as Filter).reason || REASONS.includes((value as Filter).reason as TaskRunReason));
 const POLL_MS = 20_000;
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
-const sameFilter = (left: Filter, right: Filter) => left.status === right.status && left.taskId === right.taskId;
-const queryOf = (filter: Filter, before?: string) => ({ ...(before ? { before } : {}), ...(filter.status !== "ALL" ? { status: filter.status } : {}), ...(filter.taskId ? { taskId: filter.taskId } : {}) });
+const sameFilter = (left: Filter, right: Filter) => left.status === right.status && left.taskId === right.taskId && (left.reason || "") === (right.reason || "");
+const queryOf = (filter: Filter, before?: string) => ({ ...(before ? { before } : {}), ...(filter.status !== "ALL" ? { status: filter.status } : {}),
+  ...(filter.reason ? { reason: filter.reason } : {}), ...(filter.taskId ? { taskId: filter.taskId } : {}) });
+const timeOf = (iso: string | null) => (iso ? formatUserTime(iso, { withDate: true }) : "—");
 type RunList = Omit<TaskRunListResponse, "runs"> & { filter: Filter; runs: TaskRun[] };
 
 export function NousTaskRuns({ active }: { active: boolean }) {
@@ -73,6 +82,11 @@ export function NousTaskRuns({ active }: { active: boolean }) {
           <option value="ALL">All{all !== null ? ` (${all})` : ""}</option>
           {STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABELS[status]}{counts ? ` (${counts[status]})` : ""}</option>)}
         </select>
+        <select className="dock-kit-select nous-requests-filter" aria-label="Reason" value={filter.reason ?? ""}
+          onChange={(event) => { const reason = event.currentTarget.value as TaskRunReason | ""; setFilter((current) => ({ ...current, reason })); }}>
+          <option value="">All reasons</option>
+          {REASONS.map((reason) => <option key={reason} value={reason}>{REASON_LABELS[reason]} ({loaded?.reasonCounts?.[reason] ?? 0})</option>)}
+        </select>
         <select className="dock-kit-select nous-requests-filter" aria-label="Task" value={filter.taskId}
           onChange={(event) => { const taskId = event.currentTarget.value; setFilter((current) => ({ ...current, taskId })); }}>
           <option value="">All tasks{tasks.length ? ` (${tasks.length})` : ""}</option>
@@ -81,7 +95,7 @@ export function NousTaskRuns({ active }: { active: boolean }) {
       </div>
       {error ? <p className="nous-muted" role="alert">{error}</p> : null}
       {runs === null && !error ? <DockState kind="loading" title="Loading the task runs" /> : null}
-      {runs?.length === 0 ? (filter.status === "ALL" && !filter.taskId
+      {runs?.length === 0 ? (filter.status === "ALL" && !filter.taskId && !filter.reason
         ? <DockState kind="empty" icon={CalendarCheck} title="No task runs yet" detail="Every time a scheduled task runs from your Tasks calendar, it appears here with whether it succeeded." />
         : <DockState kind="empty" icon={CalendarCheck} title="No runs match these filters" />) : null}
       {runs?.map((run) => {
@@ -91,6 +105,7 @@ export function NousTaskRuns({ active }: { active: boolean }) {
             <div className="nous-request-meta">
               <time dateTime={run.at}>{formatUserTime(run.at, { withDate: true })}</time>
               <span className={`nous-request-status nous-task-run-status is-${run.status.toLowerCase()}`}>{STATUS_LABELS[run.status]}</span>
+              {run.reason ? <span className="nous-request-status nous-task-run-reason">{REASON_LABELS[run.reason]}</span> : null}
             </div>
             <button type="button" className="nous-task-run-task" title="Show only this task's runs"
               onClick={() => setFilter((current) => ({ ...current, taskId: run.taskId }))}>{run.taskTitle}</button>
@@ -101,6 +116,29 @@ export function NousTaskRuns({ active }: { active: boolean }) {
                 <span className="nous-muted">Pane reported{run.reportAt ? ` at ${formatUserTime(run.reportAt)}` : ""}: </span>{run.report}
               </p>
             ) : null}
+            <details className="nous-task-run-log">
+              <summary>Full log</summary>
+              <dl>
+                <dt>Due</dt><dd>{timeOf(run.dueAt)}</dd>
+                <dt>Sent</dt><dd>{timeOf(run.at)}</dd>
+                <dt>Ended</dt><dd>{timeOf(run.endedAt)}</dd>
+                <dt>CLI / model</dt><dd>{[run.runtimeId, run.modelId].filter(Boolean).join(" / ") || "—"}</dd>
+              </dl>
+              {run.input ? <><p className="nous-muted">Prompt sent</p><pre>{run.input}</pre></> : null}
+              {run.output ? <><p className="nous-muted">Report</p><pre>{run.output}</pre></> : null}
+              {run.events?.length ? (
+                <ol className="nous-task-run-events">
+                  {run.events.map((event, index) => (
+                    <li key={index}>
+                      <time dateTime={event.at}>{formatUserTime(event.at, { withDate: true })}</time>{" "}
+                      <strong>{event.from ? `${STATUS_LABELS[event.from]} → ` : ""}{STATUS_LABELS[event.status]}</strong>
+                      {event.reason ? ` (${REASON_LABELS[event.reason]})` : ""}{event.note ? ` [${event.note}]` : ""}
+                      {event.text ? <span className="nous-muted"> {event.text}</span> : null}
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
+            </details>
           </article>
         );
       })}

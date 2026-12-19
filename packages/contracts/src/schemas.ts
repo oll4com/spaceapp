@@ -221,7 +221,13 @@ export const eventTypeSchema = z.enum([
   // The visit bar's test message (operator 13/12): `{ownerUserId, notificationId}` only, never stored or replayed.
   "NOUS_FOCUS_PREVIEW",
   // «Εισερχόμενα» v2: ids only ({threadId, ownerUserId}); the stream is shared, so clients read the Thread and the badge from /api/inbox.
-  "INBOX_UPDATED"
+  "INBOX_UPDATED",
+  // A CLI pane's turn activity or model settings status changed (operator 18/12): `{paneId}` only, never stored; the pane re-reads its status.
+  "CLI_PANE_STATUS_CHANGED",
+  // A Space control command waits for the focused browser of this room (18/12): `{roomId}` only, never stored; that browser asks for it now.
+  "CONTROL_CLIENT_COMMAND",
+  // ADMIN switched Debug (CHECK3 18/12): no payload, never stored; every browser re-reads /api/app-diagnostics now.
+  "APP_DIAGNOSTICS_CHANGED"
 ]);
 
 export const roomKindSchema = z.enum(["WORKSPACE", "AGENT_PROOF", "CLI_RECOVERY"]);
@@ -8817,7 +8823,9 @@ export const dateFormatSchema = z.enum([
 export type DateFormat = z.infer<typeof dateFormatSchema>;
 
 export const dateTimeSettingsSchema = z.object({
-  timeZone: z.string().trim().min(1).max(100).default("Asia/Bangkok"),
+  timeZone: z.string().trim().min(1).max(100).default("UTC"),
+  // Set once an update changes the zone: UTC is also the default, so only this tells a chosen UTC from none (mergeDateTimeSettings).
+  timeZoneChosen: z.boolean().optional(),
   // ISO 3166 code where the phone is, by its public address on every Nous Cloud open (operator 29/11 18:36 BKK); Nous's clock line names it.
   country: z.string().trim().regex(/^[A-Z]{2}$/).optional(),
   timeFormat: z.enum(["24h", "12h"]).default("24h"),
@@ -8988,6 +8996,8 @@ export const userSettingsSchema = z.object({
   panesPerRoom: z.number().int().min(1).max(MAX_PANES_PER_ROOM).default(MAX_PANES_PER_ROOM),
   /** Open Browser panes each of the user's rooms may hold; a second lets one agent browse while another holds the first. */
   browserPanesPerRoom: z.number().int().min(1).max(MAX_BROWSER_PANES_PER_ROOM).default(2),
+  // SpaceApp Native Phase 6: the desktop's own module choice (ids from SPACE_OPTIONAL_MODULES); absent until it first chooses.
+  optionalModules: z.array(z.string()).optional(),
   /** Open tabs each Browser pane may hold; a new tab from an agent or the operator waits for one to close. */
   tabsPerBrowser: z.number().int().min(1).max(MAX_TABS_PER_BROWSER).default(MAX_TABS_PER_BROWSER),
   cliImagePreviewLimit: z.number().int().min(1).max(24).default(12),
@@ -9083,6 +9093,7 @@ export const updateUserSettingsInputSchema = z.object({
   roomLimit: z.number().int().min(1).max(MAX_ROOM_LIMIT).optional(),
   panesPerRoom: z.number().int().min(1).max(MAX_PANES_PER_ROOM).optional(),
   browserPanesPerRoom: z.number().int().min(1).max(MAX_BROWSER_PANES_PER_ROOM).optional(),
+  optionalModules: z.array(z.string()).optional(),
   tabsPerBrowser: z.number().int().min(1).max(MAX_TABS_PER_BROWSER).optional(),
   cliImagePreviewLimit: z.number().int().min(1).max(24).optional(),
   terminalFontSize: z.number().int().min(8).max(48).optional(),
@@ -9715,6 +9726,16 @@ export function ownerWorkingTimeZone(settings: { dateTime?: { timeZone?: string 
   const zone = settings?.dateTime?.timeZone;
   return zone && zone !== "system" && isValidTimeZone(zone) ? zone : "UTC";
 }
+/** The owner's zone when they chose one, else null: the default UTC is no choice (callers pick their own fallback). */
+export function ownerChosenTimeZone(settings: { dateTime?: { timeZone?: string; timeZoneChosen?: boolean } } | null | undefined): string | null {
+  const zone = ownerWorkingTimeZone(settings);
+  return zone !== "UTC" || settings?.dateTime?.timeZoneChosen ? zone : null;
+}
+/** The dateTime group after an update; an update that changes the zone marks it chosen. */
+export function mergeDateTimeSettings<T extends { timeZone?: string; timeZoneChosen?: boolean }>(current: T, input: Partial<T> | undefined): T {
+  const next = { ...current, ...(input ?? {}) };
+  return next.timeZone !== current.timeZone ? { ...next, timeZoneChosen: true } : next;
+}
 /** The owner's appointment hours with their zone resolved (the working zone when the setting names none). */
 export const ownerAppointmentHours = (settings: { dateTime?: { timeZone?: string }; appointmentHours?: unknown } | null | undefined): AppointmentHours =>
   appointmentHoursOf(settings?.appointmentHours, ownerWorkingTimeZone(settings));
@@ -9739,6 +9760,8 @@ export const taskApprovalSchema = z.enum(["NONE", "BEFORE_ACTION"]);
 export const TASK_WEBHOOK_MAX_BYTES = 16 * 1024;
 /** Plan clipboard:coWUp-NOwDb6 step 1: how a webhook call proves itself (a Bearer token, or an HMAC signature with the task's sealed secret). */
 export const taskWebhookSigningSchema = z.enum(["BEARER", "STANDARD", "GITHUB", "STRIPE"]);
+/** A CLI runtime id as panes carry it (terminalRuntimeId). */
+export const taskRuntimeIdSchema = z.string().trim().regex(/^cli:[a-z0-9][a-z0-9._-]{0,60}$/);
 export const taskItemSchema = z
   .object({
     id: idSchema,
@@ -9760,7 +9783,9 @@ export const taskItemSchema = z
     /** The last webhook call's body (data, never instructions). */
     triggerPayload: z.string().max(TASK_WEBHOOK_MAX_BYTES).nullable().default(null),
     /** Plan clipboard:coWUp-NOwDb6 step 6: null is a one-step task (its objective typed into its pane). */
-    workflow: taskWorkflowSchema.nullable().default(null)
+    workflow: taskWorkflowSchema.nullable().default(null),
+    /** Operator 18/12: the only CLI the task may run on (cli:codex); null: its pane's, or any a handover picks. */
+    runtimeId: taskRuntimeIdSchema.nullish()
   })
   .strict();
 
@@ -9800,9 +9825,10 @@ export const upsertTaskItemInputSchema = z
     paneTitle: z.string().min(1).max(160).nullable().optional(),
     /** Omitted keeps the stored schedule; null removes it. */
     schedule: taskScheduleInputSchema.nullable().optional(),
-    /** Omitted keeps the stored trigger and approval. */
+    /** Omitted keeps the stored trigger, approval and runtime. */
     trigger: taskTriggerSchema.optional(),
-    approval: taskApprovalSchema.optional()
+    approval: taskApprovalSchema.optional(),
+    runtimeId: taskRuntimeIdSchema.optional()
   })
   .strict();
 
@@ -9813,10 +9839,12 @@ export const updateTaskItemInputSchema = z
     status: taskStatusSchema.optional(),
     schedule: taskScheduleInputSchema.nullable().optional(),
     trigger: taskTriggerSchema.optional(),
-    approval: taskApprovalSchema.optional()
+    approval: taskApprovalSchema.optional(),
+    /** null: any CLI again. */
+    runtimeId: taskRuntimeIdSchema.nullable().optional()
   })
   .strict()
-  .refine(...atLeastOneOf(["title", "objective", "status", "schedule", "trigger", "approval"], "Task update must include title, objective, status, schedule, trigger, or approval."));
+  .refine(...atLeastOneOf(["title", "objective", "status", "schedule", "trigger", "approval", "runtimeId"], "Task update must include title, objective, status, schedule, trigger, approval, or runtimeId."));
 
 export const listTaskItemsQuerySchema = z
   .object({
@@ -9845,6 +9873,30 @@ export function taskRunStatusOfReport(status: string): "SUCCEEDED" | "FAILED" | 
   if (status === "FAILED" || status === "BLOCKED") return "FAILED";
   return status === "NEEDS_YOU" || status === "NEEDS_DECISION" || status === "QUESTION" ? "WAITING" : null;
 }
+/** Why a run did not succeed: its own work failed, or the infrastructure (quota, route, pane) did, or no report came (operator 18/12). */
+export const TASK_RUN_REASONS = ["TASK_FAILED", "INFRA_QUOTA", "ROUTE", "NO_REPORT_TIMEOUT", "SKIPPED"] as const;
+export const taskRunReasonSchema = z.enum(TASK_RUN_REASONS);
+/** An INFRA_QUOTA run is retried this many times (its retries are its children), each at least TASK_QUOTA_RETRY_GAP_MS after the last failure. */
+export const TASK_QUOTA_RETRIES = 3;
+export const TASK_QUOTA_RETRY_GAP_MS = 10 * 60_000;
+/** Technical: failures older than this are history, never retried (a deploy does not rerun the backfilled past; the task's next run covers it). */
+export const TASK_QUOTA_RETRY_WINDOW_MS = 12 * 3_600_000;
+export type TaskRunReason = z.infer<typeof taskRunReasonSchema>;
+const QUOTA_TEXT = /limit|quota|no.?accounts|credit|spent|rate.?limit|no room|429/i;
+/** source: the report's (AUTO: Space saw the pane's model or host fail; AGENT: the pane's own); none: Space's dispatcher decided it. */
+export function taskRunReasonOf(status: TaskRunStatus, text: string, source?: string): TaskRunReason | null {
+  if (status === "NO_REPORT") return "NO_REPORT_TIMEOUT";
+  if (status === "SKIPPED") return "SKIPPED";
+  if (status !== "FAILED") return null;
+  if (source === "AGENT") return "TASK_FAILED";
+  return QUOTA_TEXT.test(text) ? "INFRA_QUOTA" : "ROUTE";
+}
+/** One step of a run's log, written by the database on each change of its status, reason, pane, detail or report. */
+export const taskRunEventSchema = z.object({
+  at: isoDateTimeSchema, status: taskRunStatusSchema, from: taskRunStatusSchema.nullable(), reason: taskRunReasonSchema.nullable(),
+  paneId: z.string().nullable(), text: z.string().nullable(), note: z.string().nullable()
+}).strict();
+export type TaskRunEvent = z.infer<typeof taskRunEventSchema>;
 const taskRunFields = z.object({
   id: z.string().regex(/^\d+$/),
   taskId: idSchema,
@@ -9867,7 +9919,13 @@ const taskRunFields = z.object({
   parentRunId: z.string().regex(/^\d+$/).nullable().default(null),
   /** What a step got from the steps before it, and what it gave the next (a pane's report, the trigger's webhook body). */
   input: z.string().nullable().default(null),
-  output: z.string().nullable().default(null)
+  output: z.string().nullable().default(null),
+  /** The full run log (operator 18/12): why it did not succeed, the CLI and model it was sent to, when it ended, and each step. */
+  reason: taskRunReasonSchema.nullable().default(null),
+  runtimeId: z.string().nullable().default(null),
+  modelId: z.string().nullable().default(null),
+  endedAt: isoDateTimeSchema.nullable().default(null),
+  events: z.array(taskRunEventSchema).default([])
 }).strict();
 /** A workflow run carries its steps' runs, in the order they started. */
 export const taskRunSchema = taskRunFields.extend({ steps: z.array(taskRunFields).default([]) }).strict();
@@ -9875,6 +9933,7 @@ export const listTaskRunsQuerySchema = z.object({
   before: z.string().regex(/^\d+$/).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
   status: taskRunStatusSchema.optional(),
+  reason: taskRunReasonSchema.optional(),
   taskId: idSchema.optional()
 }).strict();
 export const taskRunListResponseSchema = z.object({
@@ -9882,6 +9941,8 @@ export const taskRunListResponseSchema = z.object({
   hasMore: z.boolean(),
   /** Every run of the owner (of the task when one is chosen) per status, whatever the status filter. */
   counts: z.record(taskRunStatusSchema, z.number().int().min(0)),
+  /** The same runs per reason (runs with none left out). */
+  reasonCounts: z.partialRecord(taskRunReasonSchema, z.number().int().min(0)).default({}),
   tasks: z.array(z.object({ taskId: idSchema, title: z.string(), runs: z.number().int().min(0) }).strict())
 }).strict();
 export type TaskRunStatus = z.infer<typeof taskRunStatusSchema>;

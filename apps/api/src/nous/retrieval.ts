@@ -4,7 +4,7 @@
  * accents), weighted by how rare they are among the entries, and a long entry counts its words less. An entry stays when it scores at
  * least RELATIVE_FLOOR of the best one (inclusive on purpose: the operator wants nothing relevant left out): a relevance threshold, not a count.
  */
-import { NOUS_PROMPT_MAX_CHARS, type NousMessage } from "@space/contracts";
+import { NOUS_BACKGROUND_PROMPT_CHARS, NOUS_PROMPT_MAX_CHARS, type NousMessage, type NousTurnReason } from "@space/contracts";
 import { quoteNote, reactionLine } from "./reactions.js";
 
 const STOP = new Set(("the and for with that this from not are was were his him her you your have has had its but all any can will what when then than into "
@@ -136,6 +136,16 @@ export function fitWhole(items: ReadonlyArray<{ whole: string; name: string }>, 
  */
 export const NOUS_PROMPT_BUDGET_CHARS = NOUS_PROMPT_MAX_CHARS;
 
+const BACKGROUND_REASONS: ReadonlySet<string> = new Set<NousTurnReason>(["INBOX", "STANDING", "GOAL", "DECISION", "LANE"]);
+/** A turn's prompt budget: NOUS_BACKGROUND_PROMPT_CHARS for an INBOX, STANDING, GOAL or DECISION turn (operator 17/12), else NOUS_PROMPT_BUDGET_CHARS. */
+export function promptBudgetFor(reason?: string): number {
+  return reason && BACKGROUND_REASONS.has(reason) ? NOUS_BACKGROUND_PROMPT_CHARS : NOUS_PROMPT_BUDGET_CHARS;
+}
+/** One retrieved section's bound scaled with the turn's budget, so every section shrinks alike (90,000: 12,000); the rest stay named with their tool. */
+export function retrievedSectionChars(reason?: string): number {
+  return Math.round(NOUS_RETRIEVED_SECTION_CHARS * promptBudgetFor(reason) / NOUS_PROMPT_BUDGET_CHARS);
+}
+
 /**
  * One part of a turn's prompt or world: its text, how much the turn needs it (higher stays longer; null: never left out) and the tool that
  * reads it whole when it is left out.
@@ -221,27 +231,29 @@ export function historyLines(messages: readonly NousMessage[]): Array<{ id: stri
  * turn's text (rankByWords over the others, so the message itself does not set the bar), within NOUS_RETRIEVED_SECTION_CHARS, in time order; the others are counted and read with space_conversation. 1/11: every
  * goal, inbox and standing turn carried the last 55,000 characters of the dialogue, mostly inbox lines earlier turns had handled.
  */
-export function relevantHistory(messages: readonly NousMessage[], query: string, current?: string): string {
+export function relevantHistory(messages: readonly NousMessage[], query: string, current?: string | readonly string[], max = NOUS_RETRIEVED_SECTION_CHARS): string {
   const lines = historyLines(messages);
-  const first = lines.find((line) => line.id === current);
+  const currentIds = new Set(typeof current === "string" ? [current] : current ?? []);
+  // The turn's own messages (an inbox batch can be several) are kept whole, past `max` too.
+  const firsts = lines.filter((line) => currentIds.has(line.id));
   // Round 2 (1/11): an earlier inbox line shares words with everything (room names, "reported", "finished"), so every turn carried 10-15
   // inbox messages it had handled; it is about this turn only when it names the same thing (a request, pane, plan, notification, ticket).
   const refs = new Set(references(query));
-  const others = lines.filter((line) => line !== first);
+  const others = lines.filter((line) => !firsts.includes(line));
   const inbox = (line: { text: string }) => /^(?:Inbox|Standing orders) \(/.test(line.text);
-  const order = [...(first ? [first] : []), ...rankByWords(others.filter((line) => !inbox(line)), (line) => line.text, query).map(({ doc }) => doc),
+  const order = [...firsts, ...rankByWords(others.filter((line) => !inbox(line)), (line) => line.text, query).map(({ doc }) => doc),
     ...others.filter((line) => inbox(line) && references(line.text).some((ref) => refs.has(ref)))];
   const kept: typeof lines = [];
   let used = 0;
   for (const line of order) {
-    if (kept.length && used + line.text.length > NOUS_RETRIEVED_SECTION_CHARS) continue;
+    if (kept.length && !firsts.includes(line) && used + line.text.length > max) continue;
     kept.push(line);
     used += line.text.length + 2;
   }
   const rest = lines.length - kept.length;
   const shown = lines.filter((line) => kept.includes(line)).map((line) => line.text);
   return [...(shown.length ? shown : ["(nothing in the dialogue is about this turn)"]),
-    ...(rest ? [`- ${rest} other message${rest === 1 ? "" : "s"} of the dialogue (not about this turn, or past ${NOUS_RETRIEVED_SECTION_CHARS.toLocaleString("en-US")} characters): space_conversation {"q": …} reads them`] : [])].join("\n\n");
+    ...(rest ? [`- ${rest} other message${rest === 1 ? "" : "s"} of the dialogue (not about this turn, or past ${max.toLocaleString("en-US")} characters): space_conversation {"q": …} reads them`] : [])].join("\n\n");
 }
 
 const leftLine = (part: PromptPart) => `- ${part.name} (${part.text.length} characters): ${part.readWith ?? `space_world {"section": "${part.name}"}`}`;

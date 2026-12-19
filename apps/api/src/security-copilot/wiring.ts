@@ -9,7 +9,7 @@ import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { NotificationService } from "../notifications/service.js";
 import { allowPaneQueueCommand, operatorPromptedLast } from "../queue-operator-grants.js";
 import { createFeeds, type SecurityFeeds } from "./feeds.js";
-import { runNucleiScan, type NucleiScan } from "./nuclei.js";
+import { nucleiLastScan, runNucleiScan, type NucleiScan } from "./nuclei.js";
 import { registerSecurityCopilotRoutes, type SecurityCopilotRouteDependencies } from "./routes.js";
 import { createSecurityCopilotService, SECURITY_KICKOFF, type SecurityCopilotService } from "./service.js";
 
@@ -80,6 +80,7 @@ export function registerSecurityCopilot(app: FastifyInstance, deps: SecurityCopi
   const service = createSecurityCopilotService({
     repository, store, notifications: deps.notifications, feeds: deps.feeds ?? createFeeds(),
     webScan: deps.watch ? deps.webScan ?? ((target) => runNucleiScan(target, { signal: scans.signal })) : undefined,
+    ...(deps.watch && !deps.webScan ? { webScanStamp: nucleiLastScan() } : {}),
     hotfix: { allowed: async (owner) => nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}).maySecurityHotfix, grant: allowPaneQueueCommand },
     askOwnHosts: async (owner) => nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}).askOwnHostChanges,
     kickoff: { ready: async (pane) => deps.kickoff !== undefined || (Boolean(await activeSession(pane))

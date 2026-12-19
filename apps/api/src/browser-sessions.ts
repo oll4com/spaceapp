@@ -46,7 +46,7 @@ import {
 import type { BrowserSelectState, VaultHostFillResult, VaultHostTarget } from "@space/contracts";
 import { VAULT_BROKER_HOST_SOCKET_PATH, createSocketVaultBroker, sealedFillBroker } from "./vault/broker-client.js";
 import { readVaultTarget, runSealedFill, vaultPageFrames, type SealedFillPage } from "./vault/sealed-fill.js";
-import { maskQrCodes } from "./browser-qr-mask.js";
+import { blackOutBoxes, maskQrCodes } from "./browser-qr-mask.js";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, makeSpaceId, nowIso, redactMemoryText, type SpaceStore } from "@space/runtime";
 import { WEBAUTHN_BRIDGE_MS, bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, withWebAuthnNote, type WebAuthnBridgeInput, type WebAuthnPending } from "./browser-webauthn.js";
 import { BrowserControlHeldError } from "./browser-errors.js";
@@ -74,7 +74,6 @@ import { pulseBrowserAudioMuteDeps, soundingChromeProfiles } from "./browser-aud
 interface ViewportSize {
   width: number;
   height: number;
-  deviceScaleFactor: number;
   mobile: boolean;
 }
 
@@ -88,6 +87,10 @@ export const PANE_CHROME_STORAGE_ARGS = [
   "--disable-features=Vulkan,OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationTargetPrediction,OptimizationGuideOnDeviceModel"
 ];
 
+/** The platform part of Chrome's own user agent, which headless replaces with "HeadlessChrome" (frozen values, as Chrome sends). */
+export function chromeUserAgentPlatform(platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? "Windows NT 10.0; Win64; x64" : platform === "darwin" ? "Macintosh; Intel Mac OS X 10_15_7" : "X11; Linux x86_64";
+}
 /**
  * WebGL keeps SwiftShader (sites see the same renderer), but the page itself is composited in software: SwiftShader compositing
  * cost ~11% CPU per screencast frame per second vs ~2.5% (plan clipboard:DpmApwi78Fdh step 1, docs/agents/browser-weight.md).
@@ -500,10 +503,10 @@ export function mobileUserAgentOverride(product: string, phone: boolean) {
 }
 
 const viewportSizes: Record<BrowserSessionViewport, ViewportSize> = {
-  mobile: { width: 390, height: 844, deviceScaleFactor: 2, mobile: true },
-  tablet: { width: 834, height: 1112, deviceScaleFactor: 2, mobile: true },
-  desktop: { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
-  wide: { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }
+  mobile: { width: 390, height: 844, mobile: true },
+  tablet: { width: 834, height: 1112, mobile: true },
+  desktop: { width: 1440, height: 900, mobile: false },
+  wide: { width: 1280, height: 720, mobile: false }
 };
 
 const displayBase = 100;
@@ -613,7 +616,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   });
 }
 
-interface BrowserFrameTreeNode { frame: { id: string }; childFrames?: BrowserFrameTreeNode[] }
+interface BrowserFrameTreeNode { frame: { id: string; url?: string }; childFrames?: BrowserFrameTreeNode[] }
 // The masked screenshot's style (Vault fence, 2026-10-19): every form field, text area and editable area drawn as dots,
 // including a password field a "show password" toggle turned into text. Applied for one shot, then removed.
 const VAULT_MASK_CSS = "input,textarea,select,[contenteditable]:not([contenteditable=false]),[contenteditable]:not([contenteditable=false]) *"
@@ -624,10 +627,49 @@ const PAIRING_MASK_CSS = "[data-sensitive-masked=pairing]{filter:blur(0.4rem)!im
 const maskApply = (id: string, css: string) => `(() => { let s = document.getElementById("${id}"); if (!s) { s = document.createElement("style");
   s.id = "${id}"; (document.head || document.documentElement).appendChild(s); } s.textContent = ${JSON.stringify(css)};
   return getComputedStyle(document.documentElement) !== null; })()`;
-export const VAULT_MASK_APPLY = maskApply("__space_vault_mask", VAULT_MASK_CSS + PAIRING_MASK_CSS);
-export const VAULT_MASK_REMOVE = `(() => { document.getElementById("__space_vault_mask")?.remove(); return true; })()`;
+// The fields the Vault mask must turn into dots (a hidden input draws nothing).
+const MASK_FIELDS = "input:not([type=hidden]),textarea,select,[contenteditable]:not([contenteditable=false])";
+// Card boxes are blacked out on top of the dots (17/12: a Stripe Checkout card number, expiry and CVC showed in a masked screenshot).
+const CARD_FIELDS = "[autocomplete*=\"cc-\" i],[x-autocompletetype*=\"cc-\" i]"
+  + ["card", "cvc", "cvv", "csc", "expir"].map((word) => `,[name*="${word}" i],[id*="${word}" i]`).join("");
+// A constructed sheet, not a <style>: a page CSP without 'unsafe-inline' (Stripe Checkout's, 17/12) drops a <style> and the card stayed
+// in view. true only when every field computes the dots.
+export const VAULT_MASK_APPLY = `(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(VAULT_MASK_CSS + PAIRING_MASK_CSS)});
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter((s) => s !== globalThis.__spaceVaultMask), sheet]; globalThis.__spaceVaultMask = sheet;
+  return [...document.querySelectorAll(${JSON.stringify(MASK_FIELDS)})].every((el) => getComputedStyle(el).webkitTextSecurity === "disc"); })()`;
+export const VAULT_MASK_REMOVE = `(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== globalThis.__spaceVaultMask);
+  delete globalThis.__spaceVaultMask; return true; })()`;
 export const PAIRING_MASK_APPLY = maskApply("__space_pairing_mask", PAIRING_MASK_CSS);
 const PAIRING_MASK_REMOVE = `(() => { document.getElementById("__space_pairing_mask")?.remove(); return true; })()`;
+// Payment providers' frames (Stripe, PayPal, Adyen, Braintree, Checkout.com, Square, Revolut).
+const PAYMENT_HOST = /(^|\.)(stripe\.com|stripe\.network|paypal\.com|paypalobjects\.com|adyen\.com|adyenpayments\.com|braintreegateway\.com|braintree-api\.com|checkout\.com|squareup\.com|squareupsandbox\.com|squarecdn\.com|revolut\.com)$/i;
+export const isPaymentFrameUrl = (url: string | undefined) => { try { return PAYMENT_HOST.test(new URL(url ?? "").hostname); } catch { return false; } };
+export interface MaskBoxes { boxes: Array<[number, number, number, number]>; width: number; height: number; scrollX: number; scrollY: number }
+/**
+ * The viewport boxes (CSS px) a masked shot blacks out: card fields and any field without the dots, in the page and every frame it can
+ * read; with `frames`, also every frame it cannot read (another origin) whole.
+ * shortcut: open shadow roots are not walked (the mask's sheet does not reach them either); walk them if a checkout uses one.
+ */
+export const vaultMaskBoxes = (frames: boolean) => `(() => {
+  const boxes = [];
+  const add = (r, dx, dy) => { if (r.width > 0 && r.height > 0) boxes.push([r.left + dx, r.top + dy, r.width, r.height]); };
+  const walk = (doc, dx, dy) => {
+    const view = doc.defaultView;
+    if (!view) return;
+    for (const el of doc.querySelectorAll(${JSON.stringify(MASK_FIELDS)})) {
+      if (el.matches(${JSON.stringify(CARD_FIELDS)}) || view.getComputedStyle(el).webkitTextSecurity !== "disc") add(el.getBoundingClientRect(), dx, dy);
+    }
+    for (const frame of doc.querySelectorAll("iframe,frame")) {
+      const r = frame.getBoundingClientRect(), style = view.getComputedStyle(frame);
+      let inner = null;
+      try { inner = frame.contentDocument; } catch { inner = null; }
+      if (inner) walk(inner, dx + r.left + frame.clientLeft + (parseFloat(style.paddingLeft) || 0), dy + r.top + frame.clientTop + (parseFloat(style.paddingTop) || 0));
+      else if (${frames}) add(r, dx, dy);
+    }
+  };
+  walk(document, 0, 0);
+  return { boxes, width: innerWidth, height: innerHeight, scrollX, scrollY };
+})()`;
 
 /**
  * Page.captureScreenshot with the pairing QR blurred, for capture jobs and recordings (screenshots agents ask for). The mask goes
@@ -655,31 +697,39 @@ export async function capturePairingMasked(send: <T = unknown>(method: string, p
  * the mask goes into an isolated world of every frame of this page for this one shot and is removed after it. Without the
  * mask on the page's own frame nothing is captured. With `page` (the client and the page's session) the cross-site frames
  * a card fill types into (Stripe's, in another process) are reached through their own sessions, and one left unmasked
- * refuses the shot; without it they are out of reach and the caller's page held no card.
+ * refuses the shot. Card fields are blacked out; on a page with a payment provider's frame, or one whose frames were not all
+ * masked or reached (without `page` none across sites are), every frame of another origin is blacked out whole (17/12).
+ * `clip` (page CSS px) captures that part only.
  */
 export async function captureMaskedScreenshot(send: <T = unknown>(method: string, params?: Record<string, unknown>) => Promise<T>,
-  page?: { cdp: SealedFillPage["cdp"]; sessionId: string }): Promise<string> {
-  const attached: string[] = [];
+  page?: { cdp: SealedFillPage["cdp"]; sessionId: string }, clip?: { x: number; y: number; width: number; height: number; scale: number }): Promise<string> {
+  const attached: string[] = [], missed: string[] = [];
   const masks: Array<{ contextId: number; sessionId?: string }> = [];
   const sendIn = <T,>(sessionId: string | undefined, method: string, params: Record<string, unknown>) => sessionId ? page!.cdp.send<T>(method, params, sessionId) : send<T>(method, params);
   try {
-    const frames: Array<{ frameId: string; sessionId?: string }> = [];
-    if (page) frames.push(...await vaultPageFrames(page.cdp, page.sessionId, attached));
+    const frames: Array<{ frameId: string; sessionId?: string; url?: string }> = [];
+    if (page) frames.push(...await vaultPageFrames(page.cdp, page.sessionId, attached, missed));
     else {
-      const walk = (node: BrowserFrameTreeNode) => { frames.push({ frameId: node.frame.id }); for (const child of node.childFrames ?? []) walk(child); };
+      const walk = (node: BrowserFrameTreeNode) => { frames.push({ frameId: node.frame.id, url: node.frame.url }); for (const child of node.childFrames ?? []) walk(child); };
       walk((await send<{ frameTree: BrowserFrameTreeNode }>("Page.getFrameTree")).frameTree);
     }
+    let blackOutFrames = !page || missed.length > 0 || frames.some(({ url }, index) => index > 0 && isPaymentFrameUrl(url));
     for (const [index, { frameId, sessionId }] of frames.entries()) {
       try {
         const world = await sendIn<{ executionContextId: number }>(sessionId, "Page.createIsolatedWorld", { frameId, worldName: "space-vault-mask" });
+        masks.push({ contextId: world.executionContextId, sessionId });
         const applied = await sendIn<{ result?: { value?: unknown } }>(sessionId, "Runtime.evaluate", { contextId: world.executionContextId, returnByValue: true, expression: VAULT_MASK_APPLY });
         if (applied.result?.value !== true) throw new Error("mask not applied");
-        masks.push({ contextId: world.executionContextId, sessionId });
       } catch (error) {
         if (index === 0 || (page && sessionId !== page.sessionId)) throw new SpaceConflictError(`The masked screenshot could not mask the page: ${error instanceof Error ? error.message : "unknown"}.`);
+        blackOutFrames = true;
       }
     }
-    return maskQrCodes((await send<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: false })).data);
+    const found = await sendIn<{ result?: { value?: MaskBoxes } }>(masks[0]!.sessionId, "Runtime.evaluate",
+      { contextId: masks[0]!.contextId, returnByValue: true, expression: vaultMaskBoxes(blackOutFrames) });
+    if (!Array.isArray(found.result?.value?.boxes)) throw new SpaceConflictError("The masked screenshot could not find the page's card fields.");
+    const shot = (await send<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: false, ...(clip ? { clip } : {}) })).data;
+    return maskQrCodes(blackOutBoxes(shot, found.result!.value!, clip));
   } finally {
     for (const { contextId, sessionId } of masks) await sendIn(sessionId, "Runtime.evaluate", { contextId, expression: VAULT_MASK_REMOVE }).catch(() => undefined);
     for (const sessionId of attached) await page!.cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
@@ -1864,7 +1914,8 @@ const egressLocales: Partial<Record<FreelanceEgressRoute, { timeZone: string; ac
 
 export function googleBrowserProfilePathFor(profileRoot: string, ownerUserId: string, accountId: string): string {
   if (!ownerUserId || !/^google_account:[A-Za-z0-9_-]+$/.test(accountId)) throw new SpaceConflictError("Invalid Google account profile identity.");
-  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  // Windows: two 64-char hashes put Chrome's IndexedDB files past MAX_PATH (260) and indexedDB.open fails (SpaceApp Native Phase 5, public-host).
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, process.platform === "win32" ? 16 : 64);
   return join(profileRoot, "google-accounts", hash(ownerUserId), hash(accountId));
 }
 
@@ -2509,7 +2560,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     for (const owner of await readdir(accountsRoot, { withFileTypes: true }).catch(() => [])) {
       if (!owner.isDirectory()) continue;
       for (const entry of await readdir(join(accountsRoot, owner.name), { withFileTypes: true }).catch(() => [])) {
-        const replaced = /^([a-f0-9]{64})\.replaced-\d+$/.exec(entry.name);
+        const replaced = /^([a-f0-9]{16}|[a-f0-9]{64})\.replaced-\d+$/.exec(entry.name);
         if (!entry.isDirectory() || !replaced) continue;
         const target = join(accountsRoot, owner.name, replaced[1]!);
         if (await stat(target).then(() => true, () => false)) continue;
@@ -2668,12 +2719,13 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
 
   async function setViewport(runtime: BrowserRuntime, viewport: BrowserSessionViewport, dimensions?: BrowserViewportDimensions) {
     const size = { ...viewportSizes[viewport], ...dimensions };
+    // Always 1 (operator 18/12, eBay hCaptcha cut in the Teleport): an emulated 2 gives cross-site iframes half their box, and screencast frames stay CSS-sized anyway.
     await runtime.client.send(
       "Emulation.setDeviceMetricsOverride",
       {
         width: size.width,
         height: size.height,
-        deviceScaleFactor: size.deviceScaleFactor,
+        deviceScaleFactor: 1,
         mobile: size.mobile
       },
       runtime.cdpSessionId
@@ -2899,14 +2951,16 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
   async function headlessArgs(profilePath: string, { width, height }: ViewportSize): Promise<string[] | null> {
     const account = accountRoots.some((root) => resolvePath(profilePath).startsWith(root))
       || await googleSignInCookieState(profilePath).then((state) => state.hasSignInCookies, () => true);
-    if (account && config.browserSessionsXvfbEnabled) return null;
+    // A desktop shows a headed Chrome in a real window, so it needs no Xvfb (SpaceApp Native, Phase 5).
+    const headed = config.browserSessionsXvfbEnabled || config.browserSessionsDesktopWindow;
+    if (account && headed) return null;
     const userAgent = await (chromeUserAgent ??= new Promise<string | null>((resolve) => {
       execFile(config.browserSessionsChromePath, ["--version"], { timeout: 10_000 }, (error, stdout) => {
         const major = error ? undefined : /\b(\d+)\.\d+\.\d+\.\d+\b/.exec(String(stdout))?.[1];
-        resolve(major ? `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36` : null);
+        resolve(major ? `Mozilla/5.0 (${chromeUserAgentPlatform()}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36` : null);
       });
     }));
-    if (!userAgent && config.browserSessionsXvfbEnabled) return null;
+    if (!userAgent && headed) return null;
     // Headless reports an 800x600 screen unless told the window's.
     return ["--headless=new", `--screen-info={${width}x${height}}`, ...(userAgent ? [`--user-agent=${userAgent}`] : [])];
   }
@@ -2925,7 +2979,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       : {};
     let xvfb: ChildProcessWithoutNullStreams | undefined;
     let display: number | null = null;
-    if (!headless) {
+    if (!headless && !config.browserSessionsDesktopWindow) {
       // Displays another process's X server holds stay reserved until this launch ends, so each try takes the next one.
       const heldElsewhere: number[] = [];
       try {
@@ -2967,7 +3021,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
         "--hide-crash-restore-bubble",
         "--disable-blink-features=AutomationControlled",
         ...(headless ?? []),
-        ...PANE_CHROME_GPU_ARGS,
+        ...(config.browserSessionsDesktopWindow ? [] : PANE_CHROME_GPU_ARGS),
         ...PANE_CHROME_STORAGE_ARGS,
         ...(egress?.args ?? []),
         "about:blank"

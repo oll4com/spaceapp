@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { CliEgressRouteId, CliRuntimeSettingsResponse } from "@space/contracts";
 import { api } from "../../api.js";
-import { CLI_VPN_ROUTING_STATUS_EVENT, loadCliVpnRoutingStatus, refreshCliVpnRoutingStatus } from "../../cli-vpn-routing.js";
+import { CLI_VPN_ROUTING_STATUS_EVENT, loadCliVpnRoutingStatus, publishCliVpnRoutingStatus, refreshCliVpnRoutingStatus } from "../../cli-vpn-routing.js";
 import { useAutoDismiss } from "../../use-auto-dismiss.js";
 
 // The room toolbar's VPN control: the selected CLI egress route and the
@@ -16,6 +16,9 @@ export interface ToolbarVpn {
   rotateVpnCityFromToolbar: () => Promise<void>;
 }
 
+/** The route changes only by an operator action, which publishes the new status itself (PC traffic brief 18/12: was 20 s). */
+export const TOOLBAR_VPN_POLL_MS = 60_000;
+
 export function useToolbarVpn({ isAuthenticated, onRuntimeSettings }: {
   /** `auth?.isAuthenticated` */
   isAuthenticated: boolean | undefined;
@@ -25,10 +28,13 @@ export function useToolbarVpn({ isAuthenticated, onRuntimeSettings }: {
   const [toolbarVpnRoute, setToolbarVpnRoute] = useState<CliEgressRouteId | null>(null);
   useEffect(() => {
     if (!isAuthenticated) return;
-    const interval = window.setInterval(() => {
-      void refreshCliVpnRoutingStatus().catch(() => undefined);
-    }, 20_000);
-    return () => window.clearInterval(interval);
+    const refresh = () => { if (document.visibilityState !== "hidden") void refreshCliVpnRoutingStatus().catch(() => undefined); };
+    const interval = window.setInterval(refresh, TOOLBAR_VPN_POLL_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [isAuthenticated]);
 
   useEffect(() => {
@@ -78,6 +84,8 @@ export function useToolbarVpn({ isAuthenticated, onRuntimeSettings }: {
       setVpnCityNotice(connection.relay
         ? `${providerLabel} changed to ${connection.relay.cityName}, ${connection.relay.countryName} (${connection.egressIpv4 ?? "public IP verifying"}).`
         : `${providerLabel} city changed and the new egress was verified.`);
+      // The pane cards show the egress: re-read now rather than at the next minute's poll.
+      publishCliVpnRoutingStatus();
     } catch {
       setVpnCityNotice(`${providerLabel} city could not be changed.`);
     } finally {

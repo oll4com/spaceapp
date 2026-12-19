@@ -1,4 +1,5 @@
 import { createEnv } from "@t3-oss/env-core";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 // Fail-fast, typed validation of the core API environment with the T3 Env
@@ -11,7 +12,7 @@ const integer = (min: number, max: number) =>
 // Each flag keeps exactly the spellings it historically understood.
 const flag = (...accepted: [string, ...string[]]) => z.enum(accepted);
 const strictBoolean = () => flag("true", "false");
-const absolutePath = () => text().refine((value) => value.startsWith("/"), "must be an absolute path");
+const absolutePath = () => text().refine(isAbsolute, "must be an absolute path");
 const httpOrigin = () => text().refine((value) => {
   try {
     const url = new URL(value);
@@ -29,7 +30,6 @@ export const t3ApiEnvServerSchema = {
   SPACE_API_PORT: integer(1, 65535).default(4910),
   SPACE_RUNTIME_STORE: z.enum(["memory", "postgres"]).default("memory"),
   SPACE_DATABASE_URL: postgresUrl().optional(),
-  SPACE_DATABASE_POOL_MAX: integer(1, 100_000).optional(),
   SPACE_DATABASE_POOL_IDLE_TIMEOUT_MS: integer(1, 86_400_000).optional(),
   SPACE_DATABASE_POOL_CONNECTION_TIMEOUT_MS: integer(1, 86_400_000).optional(),
   SPACE_ENABLE_DB_SWEEP: flag("true", "false", "1", "0").optional(),

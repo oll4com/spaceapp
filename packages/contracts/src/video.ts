@@ -53,8 +53,9 @@ export const videoCaptionStyleSchema = z.enum(VIDEO_CAPTION_STYLES);
 export type VideoCaptionStyle = z.infer<typeof videoCaptionStyleSchema>;
 /** Narration engines: Kokoro (Apache, fast, 8 languages) and Chatterbox (MIT, 23 languages incl. Greek, voice cloning), both local;
  * Murf (cloud Gen3 voices, 17 languages incl. Greek el-GR-stavros, paid from the Murf API credits; key in secrets/space-murf.key);
- * the startup voice grants (2026-11-08): Cartesia Sonic 3, Fish Audio S1 and LiveKit Inference (Sonic 3 through LiveKit), all cloud. */
-export const VIDEO_TTS_ENGINES = ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"] as const;
+ * the startup voice grants (2026-11-08): Cartesia Sonic 3, Fish Audio S1 and LiveKit Inference (Sonic 3 through LiveKit), all cloud;
+ * ElevenLabs (cloud, the owner's cloned voice for the AI twin, plan clipboard:fw0GHvjEV5z_; never falls back to another voice). */
+export const VIDEO_TTS_ENGINES = ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"] as const;
 export const videoTtsEngineSchema = z.enum(VIDEO_TTS_ENGINES);
 export type VideoTtsEngine = z.infer<typeof videoTtsEngineSchema>;
 /** Transcription engines: faster-whisper (local, the default) or a cloud grant (AssemblyAI, Cartesia Ink, LiveKit Inference's Deepgram Nova 3). */
@@ -62,14 +63,14 @@ export const VIDEO_STT_ENGINES = ["whisper", "assemblyai", "cartesia", "livekit"
 export const videoSttEngineSchema = z.enum(VIDEO_STT_ENGINES);
 export type VideoSttEngine = z.infer<typeof videoSttEngineSchema>;
 /** Narration languages and the engines that speak them (BCP-47 base tags); where Kokoro is missing, Murf comes first (Chatterbox is an optional install);
- * the cloud grants follow (Cartesia and LiveKit: Sonic 3's languages; Fish: S1's published ones). */
+ * the cloud grants follow (Cartesia and LiveKit: Sonic 3's languages; Fish: S1's published ones); ElevenLabs v4 speaks them all. */
 export const VIDEO_TTS_LANGUAGES: Readonly<Record<string, readonly VideoTtsEngine[]>> = Object.freeze({
-  en: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"], es: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"], fr: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"], hi: ["kokoro", "chatterbox", "murf", "cartesia", "livekit"],
-  it: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"], pt: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"], ja: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"], zh: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"],
-  de: ["murf", "chatterbox", "cartesia", "fish", "livekit"], el: ["murf", "chatterbox", "cartesia", "livekit"], ko: ["murf", "chatterbox", "cartesia", "fish", "livekit"], nl: ["murf", "chatterbox", "cartesia", "fish", "livekit"], pl: ["murf", "chatterbox", "cartesia", "fish", "livekit"],
-  bn: ["murf", "cartesia", "livekit"], hr: ["murf", "cartesia", "livekit"], sk: ["murf", "cartesia", "livekit"], ta: ["murf", "cartesia", "livekit"],
-  ar: ["chatterbox", "cartesia", "fish", "livekit"], da: ["chatterbox", "cartesia", "livekit"], fi: ["chatterbox", "cartesia", "livekit"], he: ["chatterbox", "cartesia", "livekit"], ms: ["chatterbox", "cartesia", "livekit"], no: ["chatterbox", "cartesia", "livekit"], ru: ["chatterbox", "cartesia", "fish", "livekit"], sv: ["chatterbox", "cartesia", "livekit"],
-  sw: ["chatterbox"], tr: ["chatterbox", "cartesia", "livekit"]
+  en: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"], es: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"], fr: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"], hi: ["kokoro", "chatterbox", "murf", "cartesia", "livekit", "elevenlabs"],
+  it: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"], pt: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"], ja: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"], zh: ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"],
+  de: ["murf", "chatterbox", "cartesia", "fish", "livekit", "elevenlabs"], el: ["murf", "chatterbox", "cartesia", "livekit", "elevenlabs"], ko: ["murf", "chatterbox", "cartesia", "fish", "livekit", "elevenlabs"], nl: ["murf", "chatterbox", "cartesia", "fish", "livekit", "elevenlabs"], pl: ["murf", "chatterbox", "cartesia", "fish", "livekit", "elevenlabs"],
+  bn: ["murf", "cartesia", "livekit", "elevenlabs"], hr: ["murf", "cartesia", "livekit", "elevenlabs"], sk: ["murf", "cartesia", "livekit", "elevenlabs"], ta: ["murf", "cartesia", "livekit", "elevenlabs"],
+  ar: ["chatterbox", "cartesia", "fish", "livekit", "elevenlabs"], da: ["chatterbox", "cartesia", "livekit", "elevenlabs"], fi: ["chatterbox", "cartesia", "livekit", "elevenlabs"], he: ["chatterbox", "cartesia", "livekit", "elevenlabs"], ms: ["chatterbox", "cartesia", "livekit", "elevenlabs"], no: ["chatterbox", "cartesia", "livekit", "elevenlabs"], ru: ["chatterbox", "cartesia", "fish", "livekit", "elevenlabs"], sv: ["chatterbox", "cartesia", "livekit", "elevenlabs"],
+  sw: ["chatterbox", "elevenlabs"], tr: ["chatterbox", "cartesia", "livekit", "elevenlabs"]
 });
 const languageTag = z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/);
 
@@ -157,6 +158,34 @@ export const videoTimelineSchema = z.object({
 }).strict();
 export type VideoTimeline = z.infer<typeof videoTimelineSchema>;
 
+// ---- AI twin (plan clipboard:fw0GHvjEV5z_): the owner's ElevenLabs clone lip-synced by their HeyGen Digital Twin ----------------
+/** HeyGen v3 render engines; Avatar IV is the default until the quality test (plan step 5) picks one. */
+export const VIDEO_TWIN_AVATAR_ENGINES = ["avatar_iv", "heygen-avatar-6", "avatar_v"] as const;
+export const VIDEO_TWIN_ASPECTS = ["16:9", "9:16", "1:1", "4:5"] as const;
+export const videoTwinSettingsSchema = z.object({
+  /** The owner's ElevenLabs Professional Voice Clone id; null until they made it. */
+  voice: z.string().regex(/^[A-Za-z0-9]{20}$/).nullable().default(null),
+  /** Their private HeyGen digital_twin look id. */
+  avatarId: z.string().regex(/^[\w-]{1,64}$/).nullable().default(null),
+  avatarEngine: z.enum(VIDEO_TWIN_AVATAR_ENGINES).default("avatar_iv")
+}).strict();
+export const videoTwinCreateSchema = z.object({
+  /** At most 5,000 characters, about 6 minutes of Greek; HeyGen takes 10 minutes of audio per video. */
+  text: z.string().trim().min(1).max(5000),
+  aspect: z.enum(VIDEO_TWIN_ASPECTS).default("16:9"),
+  /** Resume: the HeyGen video an interrupted twin job started (its id is in the job's progress); no second voice or render. */
+  heygenVideoId: z.string().regex(/^[\w-]{1,64}$/).optional()
+}).strict();
+export type VideoTwinCreate = z.infer<typeof videoTwinCreateSchema>;
+export type VideoTwinAvatarEngine = (typeof VIDEO_TWIN_AVATAR_ENGINES)[number];
+/** List USD per finished minute (HeyGen API rate card 3/12/2026; Avatar 6 from HeyGen's blog, unconfirmed); ElevenLabs is $0.08 per 1,000 characters. */
+export const VIDEO_TWIN_USD_PER_MIN: Readonly<Record<VideoTwinAvatarEngine, number>> = Object.freeze({ avatar_iv: 4.83, "heygen-avatar-6": 6, avatar_v: 7.2 });
+/** Length and cost before the twin runs; Greek speaks about 14 characters a second (calibrate after the first renders). */
+export function videoTwinEstimate(text: string, engine: VideoTwinAvatarEngine): { seconds: number; usd: number } {
+  const characters = text.trim().length, seconds = Math.ceil(characters / 14);
+  return { seconds, usd: Math.round(((seconds / 60) * VIDEO_TWIN_USD_PER_MIN[engine] + characters * 0.00008) * 100) / 100 };
+}
+
 // ---- pane metadata ------------------------------------------------------------------------------
 export const videoPaneSettingsSchema = z.object({
   /** Preselected in the Studio and used by requests that name no format. */
@@ -173,6 +202,7 @@ export const videoPaneSettingsSchema = z.object({
     language: languageTag.default("en")
   }).strict().default({ engine: "murf", voice: "af_heart", language: "en" }),
   music: z.object({ volumeDb: db(-40, 0).default(-18), duckDb: db(-30, 0).default(-12) }).strict().default({ volumeDb: -18, duckDb: -12 }),
+  twin: videoTwinSettingsSchema.default({ voice: null, avatarId: null, avatarEngine: "avatar_iv" }),
   /** Requests from others: AUTO delivers when the video is done, APPROVAL waits for the operator's yes (the Design pane's rule). */
   requestAutonomy: designRequestAutonomySchema.default("AUTO"),
   /** The pane takes no new request while paused; the Studio keeps working. */
@@ -313,7 +343,7 @@ export const videoAssetSchema = z.object({
 export type VideoAsset = z.infer<typeof videoAssetSchema>;
 
 // ---- jobs (engine runs; in memory, never a table) -----------------------------------------------
-export const VIDEO_JOB_OPS = ["probe", "fetch", "captions", "proxy", "transcribe", "analyze", "assemble", "tts", "music_search", "music_fetch"] as const;
+export const VIDEO_JOB_OPS = ["probe", "fetch", "captions", "proxy", "transcribe", "analyze", "assemble", "tts", "twin", "music_search", "music_fetch"] as const;
 export const videoJobOpSchema = z.enum(VIDEO_JOB_OPS);
 export type VideoJobOp = z.infer<typeof videoJobOpSchema>;
 export const VIDEO_JOB_STATUSES = ["QUEUED", "RUNNING", "DONE", "FAILED"] as const;

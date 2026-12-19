@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./child-process-env": {
+      "types": "./dist/child-process-env.d.ts",
+      "import": "./dist/child-process-env.js"
     }
   },
   "scripts": {

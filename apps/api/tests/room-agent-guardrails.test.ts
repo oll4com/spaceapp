@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { classifyNousPrompt } from "../src/nous/guardrails.js";
 import { classifyPaneApproval } from "../src/room-agent-guardrails.js";
 import { roomApprovalPromptCue, roomPromptFingerprint } from "../src/room-terminal-screen.js";
 
@@ -31,6 +32,18 @@ describe("Room Agent approval guardrails", () => {
     const verdict = classifyPaneApproval(prompt(body));
     expect(verdict.level).toBe(level);
     expect(verdict.reasons).toContain(reason);
+  });
+
+  it("Nous 18/12 Zoe: an Ask picker's own option is checked on its question, not on git commands run above it", () => {
+    const history = "• Ran git checkout -- apps/web/x.ts && git rebase dev\n  └ done\n• Ran git reset --hard origin/dev\n\n";
+    const picker = `${history}  Ask · Codex picker: τι να κάνω με το CONFLICT;\n\n› 1. ψάξε τη ρίζα\n  2. ημερήσιος κατάλογος\n  3. στείλε στον Dana\n`;
+    expect(classifyPaneApproval(picker, "1")).toEqual({ level: "SAFE", reasons: [] });
+    expect(classifyNousPrompt(picker, undefined, "2")).toBeNull();
+    // The prompt itself still counts: a destructive option, an approval of the command above, a yes, or no answer at all.
+    expect(classifyPaneApproval(picker.replace("ψάξε τη ρίζα", "git reset --hard και ξανά"), "1").level).toBe("DESTRUCTIVE");
+    expect(classifyPaneApproval(`${history}Would you like to run the following command?\n\n  $ git reset --hard\n\n› 1. Yes, proceed\n  2. Run something else`, "2").level).toBe("DESTRUCTIVE");
+    expect(classifyPaneApproval(`${history}  Συνέχεια;\n\n› 1. Yes\n  2. Όχι`, "1").level).toBe("DESTRUCTIVE");
+    expect(classifyPaneApproval(picker).level).toBe("DESTRUCTIVE");
   });
 
   it("queue 2/12: an idle pane's finished report naming Agent Files in prose is no prompt; a tool run or a question about them is", () => {

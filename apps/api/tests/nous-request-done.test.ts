@@ -151,6 +151,16 @@ describe("Nous Done", () => {
     expect(passed.outcomes).toEqual(requests);
   });
 
+  it("18/12 16:23Z loop: a request closed done with no alert (receipt, no record) passes the outcome, as space_request_done reads it already in Done", async () => {
+    const f = fixture();
+    await f.notes.setNote(owner, requestDoneReceiptKey("nous_msg:operator001"), "closed 2026-10-29T12:10:00.000Z with no alert: proof brief sent");
+    const requests = [{ summary: "Proof brief sent to Engineer Copilot pane", outcome: "SELF" as const }];
+    expect(await f.tools.execute("space_request_done", { request: requests[0]!.summary, summary: "Sent.", where: "no code", id: "nous_msg:operator001" }, ctx)).toMatchObject({ ok: true, display: "This request is already in Done" });
+    expect(await f.tools.execute("space_nous_outcome", { requests }, ctx)).toMatchObject({ ok: true });
+    // Another request of the same turn still needs its Done.
+    expect(await f.tools.execute("space_nous_outcome", { requests: [...requests, { summary: "Unrelated words here entirely", outcome: "SELF" as const }] }, ctx)).toMatchObject({ refused: true });
+  });
+
   it("matches a completed request to its Done record by plan or by request id", async () => {
     const f = fixture();
     await f.tools.execute("space_request_done", args, ctx);
@@ -160,9 +170,10 @@ describe("Nous Done", () => {
     expect(await outcome("Unrelated words here entirely", { id: "nous_msg:mercor001" })).toMatchObject({ ok: true });
     expect(await outcome("Unrelated words here entirely", { id: "nous_msg:other0001" })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining('"id":"nous_msg:other0001"') });
     expect(await outcome("Unrelated words here entirely", { plan: "clipboard:other0001" })).toMatchObject({ refused: true, result: expect.stringContaining('"plan":"clipboard:other0001"') });
-    // A record older than 24 h no longer counts.
+    // A record older than 24 h still has its receipt: space_request_done would answer "already in Done", so the outcome passes (18/12 loop).
     f.clock.now = Date.parse("2026-10-30T12:30:00.000Z");
-    expect(await outcome("Unrelated words here entirely", { plan: args.plan })).toMatchObject({ refused: true });
+    expect(await f.tools.execute("space_request_done", args, ctx)).toMatchObject({ display: "This request is already in Done" });
+    expect(await outcome("Unrelated words here entirely", { plan: args.plan })).toMatchObject({ ok: true });
   });
 
   it("keeps quiet-hours completions in the tab without push, Telegram or a morning hands alert", async () => {
@@ -947,7 +958,9 @@ describe("Nous Done", () => {
 
       expect(await f.done.reopen(owner, asked.id, "Operator follow-up in the Inbox: and the phone too")).toMatchObject({ ok: false, held: true });
       expect(await f.done.reopen(owner, asked.id, "Operator follow-up in the Inbox: and the phone too", { operator: true })).toMatchObject({ ok: true });
-      expect(await f.done.reopen(owner, asked.id, "Operator follow-up in the Inbox: again", { operator: true })).toMatchObject({ ok: false, line: expect.stringContaining("already open") });
+      // 15/12 04:10Z: an open request's reopen says since when and names the call that moves it.
+      expect(await f.done.reopen(owner, asked.id, "Operator follow-up in the Inbox: again", { operator: true })).toMatchObject({ ok: false,
+        line: expect.stringMatching(new RegExp(`^${asked.id}: already open since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC \\(«Operator follow-up in the Inbox: and the phone too»\\), so it reads In progress; nothing reopened\\. Move it instead: .*space_send_to_pane naming ${asked.id}.*space_request_done`)) });
       // The Inbox route acknowledges the Done he wrote under; the request's next Done is raised as a new record, never "already in Done".
       await f.notifications.setStatus(owner, record!.id, "ACKED", undefined, "followed up in the inbox");
       f.clock.now += 60_000;
@@ -1096,6 +1109,22 @@ describe("UI work needs its screenshot (Daily Nous errors 14/11, nous_msg:53161b
     expect(await f.done.openList(owner)).toHaveLength(1);
     expect((await f.tools.execute("space_open_requests", { close: [{ ...close, verified: "space_look https://unboxexpert.example/p/1: the gallery and price show" }] }, ctx)).result).toMatch(/^Closed 1, 1 recorded in Done\./);
     expect((await f.tools.execute("space_request_done", { ...ui, verified: "screenshot of https://unboxexpert.example/p/1: the gallery shows" }, ctx)).ok).toBe(true);
+  });
+
+  // Slice 35: ×19 REFUSED in 7 days were requests no page work finished ("AWS sign-in shows a white page", no longer needed); the hold names their close.
+  it("names the DROPPED close for a UI request no page work finished, which closes with no screenshot", async () => {
+    const f = fixture();
+    await f.notes.setNote(owner, `request-done:open:${"6".repeat(24)}`, JSON.stringify({ messageId: "nous_msg:c2cec98248d1", summary: "AWS root sign-in shows a white page",
+      turnId: "nous_turn:oper0001", openedAt: "2026-10-29T10:00:00.000Z", reportedAt: "2026-10-29T10:00:00.000Z" }));
+    await f.notes.setNote(owner, "request-done:open-backfill", "2026-10-28T00:00:00.000Z");
+    await f.notes.setNote(owner, "request-done:open-cleanup", "2026-10-28T00:00:00.000Z");
+    const held = await f.tools.execute("space_request_done", { ...args, plan: undefined, id: "nous_msg:c2cec98248d1", request: "AWS root sign-in: white page",
+      summary: "AWS rejected the Bedrock request, so the sign-in is no longer needed." }, ctx);
+    expect(held).toMatchObject({ ok: false, refused: true, display: "Done needs a screenshot" });
+    expect(held.result).toContain('space_open_requests {close: [{messageId: "nous_msg:c2cec98248d1", outcome: "DROPPED"');
+    expect((await f.tools.execute("space_open_requests", { close: [{ messageId: "nous_msg:c2cec98248d1", outcome: "DROPPED",
+      note: "AWS rejected the Bedrock request; the sign-in is no longer wanted." }] }, ctx)).ok).toBe(true);
+    expect(await f.done.openList(owner)).toHaveLength(0);
   });
 });
 

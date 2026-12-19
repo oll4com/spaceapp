@@ -99,7 +99,7 @@ describe("conversation routes wiring (ARCH-001 step 81)", () => {
     const { deps } = wire();
     expect(captured.args.embedder).toEqual([deps.config]);
     expect(captured.args.apiBase).toEqual([deps.config]);
-    expect(nous()).toMatchObject({ config: deps.config, memoryEmbedding: "lesson-embedder", vault: "vault", browser: deps.browserSessionManager,
+    expect(nous()).toMatchObject({ config: deps.config, canonicalMemory: "canonical-memory", memoryEmbedding: "lesson-embedder", vault: "vault", browser: deps.browserSessionManager,
       paneBrowserAccounts: "pane-browser-accounts", cliUpdateAllRunner: "update-all", telegram: { persistence: "telegram-persistence", secrets: "telegram-secrets" },
       autonomous: true, planControllerRunning: false, auth: deps.auth, store: deps.store, parseBody, parseQuery, routeOptions: deps.defaultRouteRateLimitOptions,
       readActivity: "read-dashboard-agents", railCli: "rail-cli", roomTools: "room-agent-tools", releaseTrain: "release-train", notifications: "notifications",

@@ -1,16 +1,12 @@
 import { NOUS_TURN_FAILED_NO_ERROR, nousDecisionRunsWhen, nousFailureCause, type NousDecision, type NousTurnFacts, type RoomAgentEvent } from "@space/contracts";
 import { redactMemoryText } from "@space/runtime";
-import { NEEDS_YOU_ASKED_BACK_NOTE } from "../notifications/needs-you-back.js";
 import { predictionText } from "./predictions.js";
 import { classifySpaceFailure } from "./space-provider.js";
+import { correctionCounter } from "./correction-count.js";
 import { heldToolFailures, historicalToolHold, toolErrorSamples } from "./tool-holds.js";
 export { toolErrorSamples };
 
-/** An operator message sent from a Needs you card or pane board: their answer to Nous's own question. */
-/** A card with no pane and no plan sends it with no "[Room · Pane]" label (pane-board-routes.ts toNous). */
-export const NOUS_CARD_ANSWER = /^(?:\[[^\]]*\]\s*)?My answer to\b/;
-/** A card answer answers Nous's own question, so it is never a correction; one that asks back (12/12 stage 4) says the card was unclear, and may be. */
-export const cardAnswerOnly = (content: string) => NOUS_CARD_ANSWER.test(content) && !content.includes(NEEDS_YOU_ASKED_BACK_NOTE);
+export { NOUS_CARD_ANSWER, cardAnswerOnly } from "./correction-count.js";
 
 /**
  * Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR, frozen 2026-10-17): six dimensions over the last 7 days against the
@@ -261,6 +257,9 @@ export function nousScorecard(input: NousScorecardInput): NousScorecard {
   const from = now - NOUS_SCORECARD_WINDOW_DAYS * DAY_MS;
   const facts = input.facts.filter((turn) => Date.parse(turn.startedAt) >= from);
   const outcomes = facts.flatMap((turn) => turn.outcomes);
+  // 19/12 (27 raw in 11-18/12, 23 in the score): a correction counts by the score's rule, one operator message once.
+  const counts = correctionCounter();
+  const counted = new Set([...facts].sort((x, y) => x.endedAt.localeCompare(y.endedAt)).flatMap((turn) => turn.outcomes).filter((item) => counts(item)));
   const measured: Partial<Record<NousDimension, { score: number; sample: number; note: string }>> = {};
 
   const self = outcomes.filter((item) => item.outcome === "SELF").length;
@@ -324,13 +323,13 @@ export function nousScorecard(input: NousScorecardInput): NousScorecard {
   const small = decisions.filter((decision) => decision.couldHaveDecided && !stale.includes(decision));
   // R37: an ask replaced by its corrected one (space_ask_operator replaces) is counted on its own line, not as stale.
   const replaced = decisions.filter((decision) => decision.status === "CANCELLED" && (decision.answer ?? "").startsWith("Replaced by "));
-  const missed = outcomes.filter((item) => item.correction && item.outcome === "OPERATOR");
+  const missed = outcomes.filter((item) => counted.has(item) && item.outcome === "OPERATOR");
   if (decisions.length + missed.length) {
     measured.escalation = { score: 100 * (decisions.length - stale.length - small.length) / (decisions.length + missed.length), sample: decisions.length + missed.length,
       note: `${decisions.length} asked, ${stale.length} stale, ${replaced.length ? `${replaced.length} replaced, ` : ""}${small.length} it could have decided, ${missed.length} missed` };
   }
 
-  const corrections = outcomes.filter((item) => item.correction && item.outcome !== "OPERATOR");
+  const corrections = outcomes.filter((item) => counted.has(item) && item.outcome !== "OPERATOR");
   let reliabilityAdjusted: NousScorecard["reliabilityAdjusted"];
   if (facts.length) {
     // Slice 9 (14/11: 453 tool mistakes here, 29 in the score): a recorded cause today's rules hold is a refusal here too (tool-holds.ts).

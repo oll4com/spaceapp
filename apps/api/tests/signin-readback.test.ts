@@ -89,6 +89,8 @@ describe("vaultSigninHold and the account the ask names", () => {
     expect(await vaultSigninHold(owner, "google.com", null, async () => 2, [])).toContain("space_vault_request_fill");
     // Agent access off (not known): passes, as before.
     expect(await vaultSigninHold(owner, "google.com", null, async () => null, ask("as info@olla.example"))).toBeNull();
+    // A card is listed for every site but is no login of it.
+    expect(await vaultSigninHold(owner, "trustmrr.example", null, async () => [{ label: "Nous Card", card: "Visa ••4242" }], [])).toBeNull();
   });
 
   it("reads named addresses in linear time on a long run of address characters (CodeQL js/polynomial-redos 1310)", () => {

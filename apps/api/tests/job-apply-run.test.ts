@@ -19,9 +19,9 @@ afterEach(async () => {
 });
 
 /** A signed-in owner, a Job Copilot pane with a RUNNING CLI session, and both the operator and the agent credentials. */
-// Midday in the owner's default zone (Asia/Bangkok): quiet hours (23:00-09:00 there) would hold Telegram and push, so these
-// cases failed whenever the suite ran between 16:00 and 02:00 UTC. Only Date is faked, and it advances with real time.
-const atBangkokMidday = () => vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true, now: new Date("2026-10-12T05:00:00.000Z") });
+// Quiet hours (23:00-09:00 in the owner's zone) would hold Telegram and push, so these cases once failed at some hours of the day.
+// 12:00Z is outside them both in UTC (the default zone since 6561e1f015) and in Asia/Bangkok. Only Date is faked, and it advances with real time.
+const atMidday = () => vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true, now: new Date("2026-10-12T12:00:00.000Z") });
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "space-job-apply-run-"));
   temporaryRoots.push(root);
@@ -451,7 +451,7 @@ describe("job copilot run supervisor", () => {
   });
 
   it("routes questions and reviews to the operator, answers become memory, and Telegram gets the needs-you moments when enabled", async () => {
-    atBangkokMidday();
+    atMidday();
     const { app, pane, headers, agent, sent, telegramPersistence, telegramSecrets } = await fixture();
     try {
       const paneUrl = `/api/panes/${encodeURIComponent(pane.id)}/job-apply`;

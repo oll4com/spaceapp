@@ -46,6 +46,17 @@ describe("coercedScalarArgs on the Nous tool schemas", () => {
     expect(real("space_notify_operator", card)).toMatchObject({ success: true, data: { items: [{ question: "Which account?" }] } });
     expect(real("space_ask_operator", { category: "EXTERNAL", title: null, body: "b" })).toMatchObject({ success: false });
   });
+  it("reads a list sent as an object (16/12 minimax: space_subagents tasks, space_close_pane panes)", () => {
+    const task = { title: "A", instructions: "B" };
+    expect(real("space_subagents", { tasks: { 0: task, 1: task } })).toMatchObject({ success: true, data: { tasks: [task, task] } });
+    expect(real("space_subagents", { tasks: { task } })).toMatchObject({ success: true, data: { tasks: [task] } });
+    expect(real("space_close_pane", { room: "Felix", panes: { paneIds: ["Iris", "Jack"] } })).toMatchObject({ success: true, data: { panes: ["Iris", "Jack"] } });
+    expect(real("space_close_pane", { room: "Felix", panes: { pane: "Iris" } })).toMatchObject({ success: true, data: { panes: ["Iris"] } });
+    // Items that do not fit are still refused, now naming the item's own fields.
+    const bad = real("space_subagents", { tasks: { name: "A", prompt: "B" } });
+    expect(bad.success).toBe(false);
+    expect(JSON.stringify(bad.error?.issues)).toContain("title");
+  });
   it("still refuses text that is not JSON of an object or array", () => {
     expect(real("space_lessons", { merge: "lessons-a lessons-b" }).success).toBe(false);
     expect(real("space_lessons", { merge: "{not json" }).success).toBe(false);

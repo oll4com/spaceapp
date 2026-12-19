@@ -11,6 +11,17 @@ import { cacheAuthBootstrap } from "../auth-bootstrap-cache.js";
 
 export const APP_DIAGNOSTICS_HINT_STORAGE_KEY = "space.appDiagnostics.enabledHint.v1";
 export const APP_DIAGNOSTICS_STATE_EVENT = "space:app-diagnostics-state";
+/** Dispatched when the server says Debug was switched (APP_DIAGNOSTICS_CHANGED on the event stream): the status is read at once. */
+export const APP_DIAGNOSTICS_CHANGED_EVENT = "space:app-diagnostics-changed";
+/** With no capture running the status is read this often; a Debug switch arrives as APP_DIAGNOSTICS_CHANGED (CHECK3 18/12: 300 reads an hour). */
+export const APP_DIAGNOSTICS_IDLE_POLL_MS = 60_000;
+
+/** Turns the stream's APP_DIAGNOSTICS_CHANGED into APP_DIAGNOSTICS_CHANGED_EVENT for the bootstrap. */
+export function forwardAppDiagnosticsChanges(source: Pick<EventSource, "addEventListener" | "removeEventListener">): () => void {
+  const listener = () => window.dispatchEvent(new Event(APP_DIAGNOSTICS_CHANGED_EVENT));
+  source.addEventListener("APP_DIAGNOSTICS_CHANGED", listener);
+  return () => source.removeEventListener("APP_DIAGNOSTICS_CHANGED", listener);
+}
 
 const appDiagnosticsBroadcastChannelName = "space.app-diagnostics.v1";
 const hintMaxAgeMs = 5 * 60_000;
@@ -283,6 +294,7 @@ export function createAppDiagnosticsBootstrap(
   let pollTimer: number | null = null;
   let started = false;
   let stopped = false;
+  let lastReadAt = 0;
 
   const emit = () => {
     window.dispatchEvent(new CustomEvent<AppDiagnosticsClientState>(
@@ -334,6 +346,8 @@ export function createAppDiagnosticsBootstrap(
     return collectorFlight;
   };
 
+  const refreshWhenShown = () => { if (document.visibilityState === "visible" && !collectorCaptureId) void bootstrap.refresh(); };
+  const refreshOnChange = () => void bootstrap.refresh();
   const bootstrap: AppDiagnosticsBootstrap = {
     start: () => {
       if (started) return { beforeMount: collectorFlight ?? Promise.resolve() };
@@ -350,11 +364,17 @@ export function createAppDiagnosticsBootstrap(
       const hint = parseHint(storage, now());
       const beforeMount = hint ? ensureCollector(hint.captureId) : Promise.resolve();
       void bootstrap.refresh();
-      pollTimer = window.setInterval(() => void bootstrap.refresh(), pollIntervalMs);
+      // A hidden tab with no capture running waits for the tab to show again (PC traffic brief 18/12); a running capture keeps checking for its end.
+      pollTimer = window.setInterval(() => {
+        if (collectorCaptureId || (document.visibilityState !== "hidden" && now().getTime() - lastReadAt >= APP_DIAGNOSTICS_IDLE_POLL_MS)) void bootstrap.refresh();
+      }, pollIntervalMs);
+      document.addEventListener("visibilitychange", refreshWhenShown);
+      window.addEventListener(APP_DIAGNOSTICS_CHANGED_EVENT, refreshOnChange);
       return { beforeMount };
     },
     refresh: async () => {
       if (stopped) return;
+      lastReadAt = now().getTime();
       try {
         const status = await fetchStatus();
         await bootstrap.applyStatus(status, true);
@@ -396,6 +416,8 @@ export function createAppDiagnosticsBootstrap(
       if (stopped) return;
       stopped = true;
       if (pollTimer !== null) window.clearInterval(pollTimer);
+      document.removeEventListener("visibilitychange", refreshWhenShown);
+      window.removeEventListener(APP_DIAGNOSTICS_CHANGED_EVENT, refreshOnChange);
       channel?.close();
       channel = null;
       stopCollector();

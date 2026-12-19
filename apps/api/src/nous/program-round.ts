@@ -16,7 +16,9 @@ export function programDueLine(programs: readonly Due[], now: number): { ids: st
     ...(overdue.length ? [`${overdue.length} program${overdue.length === 1 ? " is" : "s are"} past the date ${overdue.length === 1 ? "it was" : "they were"} to answer by, with no decision: `
       + `${overdue.map((program) => `${program.id} (${program.parent} › ${program.program}, by ${day(program.expectedReplyBy)})`).join(", ")}. Read each one's mail; `
       + "with no answer, send the follow-up its page or notes call for and write the new expectedReplyBy with space_programs upsert; with an answer, write its decision "
-      + "and the mail as its source. A decision only with the mail or page that says it."] : []),
+      + "and the mail as its source. A decision only with the mail or page that says it."
+      // Step log 16-18/12: 4, 7, then 14 due programs rode with other lines, got NOTHING_NEW three times and were given up each day.
+      + (overdue.length > 1 ? " Too many to read here: send them all to one pane in one call that names each id." : "")] : []),
     ...(reapply.length ? [`${reapply.length} program${reapply.length === 1 ? " is" : "s are"} due to apply again: `
       + `${reapply.map((program) => `${program.id} (${program.parent} › ${program.program}, from ${day(program.reapply!.when)})`).join(", ")}. Apply again (a pane with the page), `
       + "or write a later reapply.when with its reason with space_programs upsert."] : [])
@@ -37,7 +39,7 @@ const readPushed = async (notes: Notes | undefined, owner: string): Promise<Reco
 };
 
 /** Plan clipboard:ctLH0WLP19Wf B8: each import tick, a program step that fell due is pushed once that day (not every tick); a new due id pushes the whole line again. */
-export function createProgramRound(deps: { notice: (owner: string, key: string, line: string, items: NousTurnItem[]) => Promise<void>; notes?: Notes; now?: () => number }) {
+export function createProgramRound(deps: { notice: (owner: string, key: string, line: string, items: NousTurnItem[], alone: boolean) => Promise<void>; notes?: Notes; now?: () => number }) {
   const pushed = new Map<string, Promise<Record<string, string>>>();
   return async (owner: string, programs: readonly Due[]) => {
     const now = deps.now?.() ?? Date.now(), today = new Date(now).toISOString().slice(0, 10);
@@ -50,7 +52,9 @@ export function createProgramRound(deps: { notice: (owner: string, key: string, 
     for (const id of due.ids) told[id] = today;
     // Stable 30/11 23:39-23:50Z: two turns moved none of 14 items and the one that answered was not held; `always`: words alone pass none.
     await deps.notice(owner, `program-due:${today}`, due.line, due.ids.map((id) => ({ key: `program:${id}`, kind: "PLAN", refs: [id], always: true,
-      line: `Program ${id} is due: move it (space_programs upsert or add_mail naming it, or its step sent to a pane naming it).` })));
+      line: `Program ${id} is due: move it (space_programs upsert or add_mail naming it, or its step sent to a pane naming it).` })),
+      // Its own turn (the daily task review's `alone`, service.ts): mixed with other lines it was answered NOTHING_NEW (step log 18/12 00:10-00:14Z).
+      true);
     await deps.notes?.setNote(owner, PROGRAM_DUE_NOTE, JSON.stringify(told));
   };
 }

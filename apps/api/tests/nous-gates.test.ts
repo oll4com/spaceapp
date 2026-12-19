@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { controlActionSchema, eventSchema, nousAnswerIntent, nousDecisionCategorySchema, type NousDecision } from "@space/contracts";
+import { controlActionSchema, eventSchema, nousAnswerIntent, nousDecisionActionSchema, nousDecisionCategorySchema, type NousDecision } from "@space/contracts";
+import { DECISION_ACTION_EXAMPLES } from "../src/nous/decision-action-examples.js";
 import { InMemoryControlRepository, InMemoryNousRepository, InMemorySiteSigninsRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, makeSpaceId, SpaceEventBus } from "@space/runtime";
 import { createApp } from "../src/app.js";
@@ -299,7 +300,8 @@ describe("Nous's gates", () => {
       expect((await send(["drafts/a.md", "drafts/b.md"])).ok).toBe(true);
       expect((await send(["artifact:demo0001"])).ok).toBe(true);
       expect(await files.decisionFiles("user:operator", ["artifact:demo0001"])).toEqual([{ ref: "artifact:demo0001", total: null, truncated: false, binary: true,
-        text: "demo.mp4 (artifact:demo0001): a video/mp4 file of 8 bytes, not text: the operator opens it in the room's Media." }]);
+        text: "demo.mp4 (artifact:demo0001): a video/mp4 file of 0.00 MB, not text: the operator opens it in the room's Media.",
+        file: { name: "demo.mp4", mimeType: "video/mp4", size: 8, preview: "NONE" } }]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -323,7 +325,7 @@ describe("Nous's gates", () => {
         pdf.byteSize = bytes.length;
         await writeFile(join(dir, "signed.pdf"), bytes);
         expect(await files.decisionFiles("user:operator", [pdf.id])).toEqual([expect.objectContaining({ binary: true, truncated: false, total: null,
-          text: expect.stringContaining("opens it in Agent Files") })]);
+          text: expect.stringContaining("opens it in Agent Files"), file: { name: "signed.pdf", mimeType: "application/pdf", size: bytes.length, preview: "PDF" } })]);
         const result = await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the signed PDF", body: "The signed document.",
           recommendation: "Yes. Prediction: yes (80%)", refs: { files: [pdf.id] }, checked: ["Agent Files: the signed document is ready."] },
         { owner: "user:operator", turnId: "nous_turn:r65", callId: "toolu_r65", traceId: "trace:r65" });
@@ -418,6 +420,22 @@ describe("Nous's gates", () => {
     expect((await question("Renew the Hetzner box")).ok).toBe(true);
     expect((await question("Pick the Upwork niche")).ok).toBe(true);
     expect(ask).toHaveBeenCalledTimes(5);
+  });
+
+  it("asks each mail review on its own card though they share one texts file and pane (19/12 09:55 BKK: 10 of 11 held behind 9232924d)", async () => {
+    const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new", status: "OPEN", title: input.title }));
+    const texts = { files: ["/var/lib/spaceapp-user/agent-workspace/nous/mail-reviews/all-texts.md"] };
+    const review = (itemId: string) => ({ type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId, paneId: "pane:mail0001", decision: "approve" });
+    const first = { id: "nous_decision:9232924d", ownerUserId: "user:operator", category: "EXTERNAL", title: "Mail to Acme: follow-up on the onboarding meeting?", body: "", options: [],
+      recommendation: null, refs: texts, action: review("mailrev:first001"), status: "OPEN", answer: null, outcome: null, createdAt: new Date(Date.now() - 60_000).toISOString(), answeredAt: null };
+    const tools = createNousTools({ ask, decisions: async () => [first], rooms: async () => [], listPanes: async () => [] } as unknown as NousToolDeps);
+    const ctx = { owner: "user:operator", turnId: "nous_turn:mr", callId: "toolu_mr", traceId: "trace:mr" };
+    const question = (title: string, itemId: string) => tools.execute("space_ask_operator", { category: "EXTERNAL", title, body: "Send it?", recommendation: "Yes. Πρόβλεψη: ναι (85%)",
+      action: review(itemId), refs: texts, checked: ["The Mail rail: the review waits"] }, ctx);
+    expect((await question("Mail to Acme: follow-up on the onboarding meeting?", "mailrev:other001")).ok).toBe(true);
+    // The same review asked twice is still the open card's.
+    expect(await question("Mail to Acme: follow-up again?", "mailrev:first001")).toMatchObject({ ok: false, refused: true, display: "nous_decision:9232924d already decides mailrev:first001" });
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 
   it("2026-12-03 REVIEW (b0ae6c76 re-asked 7528797f's yes): an ask naming an approval of the last day for the same pane is refused, its work carried out instead", async () => {
@@ -551,6 +569,11 @@ describe("Nous's gates", () => {
     const hands = await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Solve the CAPTCHA", body: "Fill in the form and solve the CAPTCHA.", recommendation: "Yes. Πρόβλεψη: ναι (85%)", checked: ["Bob: the sign-up page is open"] }, ctx);
     expect(hands).toMatchObject({ ok: false, refused: true });
     expect(hands.result).toMatch(/a bot check comes last/);
+    // engproj:OBHjS08TRHh0: a DIRECTION decision naming hCaptcha as an example of a code change is no bot-check ask.
+    const direction = await tools.execute("space_ask_operator", { category: "DIRECTION", title: "Narrow the save second check",
+      body: "save-second-check.ts reads work only the operator or third parties do (promote to stable, hCaptcha, a HeyGen reply) as left work. Change it?",
+      recommendation: "Yes. Πρόβλεψη: ναι (85%)", checked: ["The daily review: 43/57 LEFT_WORK"] }, ctx);
+    expect(direction.result).not.toMatch(/a bot check comes last/);
   });
 
   it("R56: a copilot item whose yes failed is asked once more; a second failed yes, or an item that no longer waits, still holds", async () => {
@@ -1121,6 +1144,17 @@ describe("Nous's gates", () => {
     expect(askArgs(copilotAction).data?.action).toMatchObject({ type: "COPILOT", itemId: "mailrev:1" });
     expect(askArgs({ ...copilotAction, kind: "COPILOT" }).data?.action).toEqual({ ...copilotAction, type: "COPILOT" });
     expect(askArgs({ roomId: "room:1", paneId: "pane:1", text: "y", mode: "PROMPT" }).success).toBe(false);
+    // Step log 16/12 (5 tries for one DESTRUCTIVE ask): the refusal shows the shape of the type sent, and every example is a valid action.
+    for (const example of Object.values(DECISION_ACTION_EXAMPLES)) expect(nousDecisionActionSchema.safeParse(example).success).toBe(true);
+    const control = await tools.execute("space_ask_operator", { ...base, category: "DESTRUCTIVE", checked: ["Space Memory: none"], action: { type: "SPACE_CONTROL", roomId: "room:gates1" } }, ctx);
+    expect(control).toMatchObject({ ok: false, refused: true, result: expect.stringContaining(JSON.stringify(DECISION_ACTION_EXAMPLES.SPACE_CONTROL)) });
+    expect(control.result).not.toContain('"PANE_TEXT"');
+    expect((await tools.execute("space_ask_operator", { ...base, category: "DESTRUCTIVE", checked: ["Space Memory: none"], action: { type: "DELETE" } }, ctx)).result).toContain('"type":"PANE_TEXT"');
+    // Step log 16/12: a plan step "DONE" was refused; DONE/COMPLETE read as COMPLETED, OPEN as PENDING.
+    const step = (status: string) => schemas.space_plan_update.safeParse({ plan: "clipboard:abcdef12", step: { step: 1, status } }).data?.step?.status;
+    expect([step("DONE"), step("done"), step("Complete"), step("OPEN")]).toEqual(["COMPLETED", "COMPLETED", "COMPLETED", "PENDING"]);
+    expect(schemas.space_plan_update.safeParse({ plan: "clipboard:abcdef12", executionStatus: "DONE" }).data?.executionStatus).toBe("COMPLETED");
+    expect(schemas.space_plan_update.safeParse({ plan: "clipboard:abcdef12", step: { step: 1, status: "FINISHED-ish" } }).success).toBe(false);
     const actionless = await tools.execute("space_ask_operator", { ...base, category: "EXTERNAL" }, ctx);
     expect(actionless.ok).toBe(false);
     expect(ask).not.toHaveBeenCalled();
@@ -1636,6 +1670,11 @@ describe("Nous's gates", () => {
       expect(await card("Dana", { text: "Enter card details for payment" }, ["Verified amount: $15.00 for 80 Connects"]))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("final card-input form") });
       expect(notify).not.toHaveBeenCalled();
+      // 18/12: freezing or replacing a leaked card in the bank app is no checkout, though the text names the shop's checkout and the CVC.
+      for (const text of ["Freeze or replace the card used at shop.example checkout in your bank app: its number and CVC leaked",
+        "Πάγωσε ή αντικατέστησε στο Revolut app την κάρτα που χρησιμοποιήθηκε στο checkout του shop.example (διέρρευσε με CVC)"]) {
+        expect(await card("Dana", { text }, ["shop.example: card used there"]), text).toMatchObject({ ok: true });
+      }
       // 13/11 Cartesia card: even at the form with the amount verified, steps are refused; focus on the field with no steps passes.
       expect(await card("Dana", { text: "Enter card details for payment", steps: ["Enter card details on form"] },
         ["At the final card-input form", "Verified amount: $15.00 for 80 Connects package"]))
@@ -1643,7 +1682,7 @@ describe("Nous's gates", () => {
       expect((await card("Dana", { text: "Enter card details for payment" }, ["At the final card-input form", "Verified amount: $15.00 for 80 Connects package"])).ok).toBe(true);
       expect((await tools.execute("space_focus_pane", { room: "Alex", pane: "Dana", reason: "Enter CVV for billing",
         checked: ["At the final card-input form", "Verified total: $20/month tier"] }, ctx)).ok).toBe(true);
-      expect(notify).toHaveBeenCalledTimes(2);
+      expect(notify).toHaveBeenCalledTimes(4);
     });
 
     it("(8) holds only card entry, never a card that names a payout, a review card or a 2FA card (12-13/11: Alignerr ID check, Arize review, Upwork 2FA)", async () => {

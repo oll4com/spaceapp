@@ -9,6 +9,7 @@ import { AddAccount, CopyButton, SignInAgain } from "./gateway-add-account.js";
 import { RemainingBar, TrendChart } from "./gateway-charts.js";
 import { errorText, type SpaceGatewayClient } from "./gateway-client.js";
 import { PoolModels } from "./PoolModels.js";
+import { AzureModelLimits } from "./AzureModelLimits.js";
 import {
   accountName, accountStatusLabel, accountStatusTone, chipStatus, formatAgo, formatCostPrecise, formatCountdown, formatDateTime, formatPercent, formatTokens,
   gatewayAccountAvailability, planLabel, providerLabel
@@ -169,6 +170,7 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
       ) : null}
       {ledgerRow && account.provider !== "AZURE_OPENAI" ? <p className="space-gateway-note gw-free-ledger-line"><strong>Free tokens</strong> {gatewayFreeLedgerLine(ledgerRow)}</p> : null}
       <PoolModels entry={pools?.data.find((pool) => pool.provider === account.provider)} />
+      {account.provider === "AZURE_OPENAI" ? <AzureModelLimits client={client} accountId={account.id} /> : null}
       {needsSignIn(account) ? (
         <div className="gw-signin-needed" role="status">
           <span>Space Gateway no longer sends requests to this account. Sign it in again to bring it back.</span>

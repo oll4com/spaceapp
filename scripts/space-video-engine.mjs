@@ -24,7 +24,7 @@ export const DEFAULT_TOOLS_DIR = "/opt/spaceapp/var/models/video";
 const FFMPEG = "/usr/bin/ffmpeg", FFPROBE = "/usr/bin/ffprobe", YTDLP = "/usr/local/bin/yt-dlp", NICE = "/usr/bin/nice";
 const FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 const MARKER = ".space-video-job";
-export const TIMEOUTS_MS = { probe: 30e3, fetch: 1800e3, captions: 60e3, proxy: 600e3, transcribe: 1200e3, analyze: 900e3, assemble: 1800e3, tts: 300e3, music_search: 20e3, music_fetch: 60e3 };
+export const TIMEOUTS_MS = { probe: 30e3, fetch: 1800e3, captions: 60e3, proxy: 600e3, transcribe: 1200e3, analyze: 900e3, assemble: 1800e3, tts: 300e3, twin: 3000e3, music_search: 20e3, music_fetch: 60e3 };
 export const TRANSITIONS = ["auto", "cut", "fade", "dissolve", "fadeblack", "fadewhite", "wipeleft", "wiperight", "slideup", "slidedown", "circleopen", "smoothleft", "zoomin"];
 export const FILTERS = {
   none: "", warm: "colorbalance=rs=.08:gs=.02:bs=-.08,eq=saturation=1.1", cool: "colorbalance=rs=-.08:bs=.08,eq=saturation=1.05",
@@ -630,7 +630,7 @@ async function assembleOp(job, ctx) {
 }
 
 async function ttsOp(job, ctx) {
-  const engine = oneOf(job.engine ?? "kokoro", ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"], "engine");
+  const engine = oneOf(job.engine ?? "kokoro", ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit", "elevenlabs"], "engine");
   const text = str(job.text, 5000, "text"), voice = str(job.voice ?? "af_sarah", 40, "voice", /^[a-z0-9_-]+$/i), language = str(job.language ?? "en", 8, "language", LANG);
   const out = str(job.out ?? "narration.wav", 64, "out", /^[\w-]+\.wav$/);
   const path = join(ctx.workDir, out);
@@ -638,6 +638,7 @@ async function ttsOp(job, ctx) {
   else if (engine === "cartesia") await cartesiaSpeak(text, voice, language, path);
   else if (engine === "fish") await fishSpeak(text, voice, path);
   else if (engine === "livekit") await livekitSpeak(text, voice, language, path);
+  else if (engine === "elevenlabs") await elevenlabsSpeak(text, voice, path);
   else await worker(ctx, { op: "tts", engine, text, voice, language, out: path, modelDir: engine === "kokoro" ? ctx.tool("kokoro") : join(ctx.toolsDir, "hf-cache") }, 5, 95);
   return { path, durationSec: (await probeInfo(path)).durationSec };
 }
@@ -704,6 +705,77 @@ async function fishSpeak(text, voice, path) {
     body: JSON.stringify({ text, format: "wav", sample_rate: 24000, ...(/^[0-9a-f]{32}$/.test(voice) ? { reference_id: voice } : {}) })
   }), "Fish Audio");
   await writeFile(path, Buffer.from(await response.arrayBuffer()));
+}
+/** ElevenLabs's premade voice George, used when the job names no ElevenLabs voice id (20 letters and digits, e.g. the owner's clone). */
+const ELEVENLABS_VOICE = "JBFqnCBsd6RMkjVDRZzb";
+// The AI twin plan's step 5 compares eleven_v4 with eleven_multilingual_v2 on Greek; the env picks the other without a change.
+const ELEVENLABS_MODEL = () => process.env.SPACE_ELEVENLABS_MODEL || "eleven_v4";
+/** ElevenLabs TTS (cloud): one POST, 24 kHz PCM back, saved as WAV. */
+export async function elevenlabsSpeak(text, voice, path) {
+  const key = await grantKey("SPACE_ELEVENLABS_KEY_FILE", "space-elevenlabs.key", "elevenlabs.key", "ElevenLabs");
+  progress(5, "ElevenLabs");
+  const id = /^[A-Za-z0-9]{20}$/.test(voice) ? voice : ELEVENLABS_VOICE;
+  const answer = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${id}?output_format=pcm_24000`, {
+    method: "POST", signal: AbortSignal.timeout(TIMEOUTS_MS.tts - 5000), headers: { ...UA, "content-type": "application/json", "xi-api-key": key },
+    body: JSON.stringify({ text, model_id: ELEVENLABS_MODEL() })
+  });
+  // 18/12: the 29/9 key answered 401 missing_permissions; say what to install instead of a bare HTTP 401.
+  if (answer.status === 401 && /missing_permissions/.test(await answer.clone().text().catch(() => ""))) fail("TTS_KEY_PERMISSION: the ElevenLabs key lacks the text_to_speech permission; create a scoped key with text_to_speech (plus voices_read and user_read) and install it from the Vault");
+  const response = await okOrFail(answer, "ElevenLabs");
+  await writeFile(path, wavOf(Buffer.from(await response.arrayBuffer()), 24000));
+}
+const HEYGEN = "https://api.heygen.com";
+export const TWIN_AVATAR_ENGINES = ["avatar_iv", "heygen-avatar-6", "avatar_v"];
+export const TWIN_ASPECTS = ["16:9", "9:16", "1:1", "4:5"];
+const HEYGEN_ID = /^[\w-]{1,64}$/;
+/** One HeyGen v3 call: its `data` object, or the job fails with the status (never the key). */
+async function heygen(key, path, init = {}) {
+  const response = await okOrFail(await fetch(`${HEYGEN}${path}`, { ...init, signal: AbortSignal.timeout(120_000), headers: { ...UA, "X-Api-Key": key, ...init.headers } }), "HeyGen");
+  const { data } = await response.json();
+  return isObject(data) ? data : fail(`HeyGen ${path} answered without data`);
+}
+/**
+ * The AI twin (plan clipboard:fw0GHvjEV5z_): the owner's ElevenLabs clone speaks the script, HeyGen's Digital Twin lip-syncs it
+ * (v3 assets → videos → poll), the MP4 lands in the work dir. Either provider failing fails the job: a twin never speaks in another voice.
+ * With heygenVideoId (the id every progress line carries) a rerun after an API restart only polls: no second TTS or render.
+ */
+async function twinOp(job, ctx) {
+  const key = await grantKey("SPACE_HEYGEN_KEY_FILE", "space-heygen.key", "heygen.key", "HeyGen", "TWIN_KEY_MISSING");
+  let videoId = job.heygenVideoId == null ? null : str(job.heygenVideoId, 64, "heygenVideoId", HEYGEN_ID), characters = 0;
+  if (!videoId) {
+    const text = str(job.text, 5000, "text"), voice = str(job.voice, 20, "voice (the owner's ElevenLabs voice id)", /^[A-Za-z0-9]{20}$/);
+    const avatarId = str(job.avatarId, 64, "avatarId", HEYGEN_ID);
+    const engine = oneOf(job.avatarEngine ?? "avatar_iv", TWIN_AVATAR_ENGINES, "avatarEngine"), aspect = oneOf(job.aspect ?? "16:9", TWIN_ASPECTS, "aspect");
+    const audio = join(ctx.workDir, "twin-voice.wav");
+    await elevenlabsSpeak(text, voice, audio);
+    characters = text.length;
+    // HeyGen's usage limits allow 10 minutes of audio per video (its guides say 30; the lower one holds until a test settles it).
+    if ((await probeInfo(audio)).durationSec > 600) fail("the narration is longer than 10 minutes, HeyGen's limit per video: split the script");
+    progress(15, "Uploading the voice to HeyGen");
+    const form = new FormData();
+    form.append("file", new Blob([await readFile(audio)], { type: "audio/wav" }), "twin-voice.wav");
+    const asset = await heygen(key, "/v3/assets", { method: "POST", body: form });
+    const created = await heygen(key, "/v3/videos", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "avatar", avatar_id: avatarId,
+      audio_asset_id: str(asset.asset_id, 100, "asset_id"), engine: { type: engine }, aspect_ratio: aspect, resolution: "1080p", title: `SpaceApp twin ${basename(ctx.workDir)}` }) });
+    videoId = str(created.video_id, 64, "video_id", HEYGEN_ID);
+  }
+  const every = Number(process.env.SPACE_VIDEO_TWIN_POLL_MS) || 20_000;
+  let video = null;
+  for (let wait = every; ; wait = Math.min(wait * 1.5, every * 3)) {
+    progress(20, `HeyGen rendering ${videoId}${video ? ` (${video.status})` : ""}`);
+    // A 5xx or a timeout while polling is retried on the next round; the render goes on at HeyGen.
+    video = await heygen(key, `/v3/videos/${videoId}`).catch((error) => error.name === "TimeoutError" || /HTTP (429|5\d\d)/.test(error.message) ? { status: "retrying" } : Promise.reject(error));
+    if (video.status === "completed") break;
+    if (video.status === "failed") fail(`HeyGen could not render video ${videoId}: ${String(video.failure_code ?? "")} ${String(video.failure_message ?? "").slice(0, 300)}`.trim());
+    if (Date.now() + wait > deadline) fail(`HeyGen video ${videoId} was not ready in time; run the job again with heygenVideoId ${videoId} to keep waiting`);
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+  progress(90, `Downloading HeyGen video ${videoId}`);
+  const path = join(ctx.workDir, "twin.mp4");
+  const response = await okOrFail(await fetch(httpsUrl(video.video_url, "video_url"), { signal: AbortSignal.timeout(600_000), headers: UA }), "HeyGen download");
+  await writeFile(path, Buffer.from(await response.arrayBuffer()));
+  const info = await probeInfo(path);
+  return { path, durationSec: info.durationSec, heygenVideoId: videoId, characters };
 }
 /** LiveKit Inference TTS (Cartesia Sonic 3 through the LiveKit grant): 24 kHz PCM frames over the gateway's WebSocket, saved as WAV. */
 async function livekitSpeak(text, voice, language, path) {
@@ -905,6 +977,7 @@ export const OPS = {
   analyze: { run: analyzeOp, keys: ["sourceIndex", "technique", "reframe", "silenceDb", "minSilenceSec", "sceneThreshold", "wordsPath"] },
   assemble: { run: assembleOp, keys: ["timeline", "outputs", "wordsPath", "analysisPath"] },
   tts: { run: ttsOp, keys: ["text", "engine", "voice", "language", "out"] },
+  twin: { run: twinOp, keys: ["text", "voice", "avatarId", "avatarEngine", "aspect", "heygenVideoId"] },
   music_search: { run: musicSearchOp, keys: ["query", "limit"] },
   music_fetch: { run: musicFetchOp, keys: ["url"] }
 };

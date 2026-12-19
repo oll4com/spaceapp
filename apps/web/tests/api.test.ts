@@ -45,6 +45,9 @@ describe("Space web API request handling", () => {
       .toBe("/api/events/stream?roomId=room%3Alive&replayLimit=50");
     expect(api.eventStreamUrl({ replayLimit: 200 }))
       .toBe("/api/events/stream?replayLimit=200");
+    expect(api.eventStreamUrl({ roomId: "room:live", replayLimit: 50, afterId: "event:last-seen" }))
+      .toBe("/api/events/stream?roomId=room%3Alive&replayLimit=50&afterId=event%3Alast-seen");
+    expect(api.eventStreamUrl({ replayLimit: 200, afterId: undefined })).toBe("/api/events/stream?replayLimit=200");
   });
 
   it("uses protected durable setup check resources and a credentialed SSE cursor", async () => {

@@ -2,11 +2,12 @@
 // conservative, rate-limited pass. Targets come only from the instance URLs in defaultReleasesOptions; nothing a person or agent sends adds one.
 import { execFile } from "../safe-child-process.js";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { SPACE_INSTALL_ROOT, type SecuritySeverity } from "@space/contracts";
 import { defaultReleasesOptions } from "../instance-releases.js";
+import { SPACE_SECURITY_SCAN_AGENT } from "../request-log-policy.js";
 
 /** Pinned by scripts/space-security-scanner-setup.mjs (`--install nuclei` and `--install nuclei-templates`); a test keeps them equal. */
 export const NUCLEI_VERSION = "3.11.1";
@@ -14,6 +15,12 @@ export const NUCLEI_TEMPLATES_VERSION = "10.5.3";
 export const NUCLEI_BINARY = `${SPACE_INSTALL_ROOT}/var/toolchains/nuclei/${NUCLEI_VERSION}/nuclei`;
 export const NUCLEI_TEMPLATES_DIR = `${SPACE_INSTALL_ROOT}/var/toolchains/nuclei-templates/${NUCLEI_TEMPLATES_VERSION}`;
 export const NUCLEI_SCAN_EVERY_MS = 24 * 3_600_000;
+/** When the last daily scan started; kept on disk so an API restart does not scan again (stable 17/12: 27 restarts, 27 scans). */
+export const NUCLEI_LAST_SCAN_FILE = `${SPACE_INSTALL_ROOT}/var/security-copilot-nuclei-last-scan.json`;
+export const nucleiLastScan = (file = NUCLEI_LAST_SCAN_FILE) => ({
+  read: async () => { const at = Number((JSON.parse(await readFile(file, "utf8")) as { at?: unknown }).at); return Number.isFinite(at) ? at : 0; },
+  write: async (at: number) => { await mkdir(dirname(file), { recursive: true }); await writeFile(file, JSON.stringify({ at })); }
+});
 // Technical bound: a real scan of the dev origin took 18.5 minutes at 5 requests a second (28/11); a hung scan is stopped and retried the next day.
 const SCAN_TIMEOUT_MS = 2 * 3_600_000;
 // 29/11: a killed vitest worker left 3 real scans of stable running under init for 48 min; with PR_SET_PDEATHSIG the kernel kills the scan with its parent.
@@ -40,6 +47,8 @@ export function nucleiArgs(target: string, templatesDir = NUCLEI_TEMPLATES_DIR):
     "-severity", "low,medium,high,critical", "-etags", NUCLEI_EXCLUDED_TAGS.join(","),
     // No interactsh (no third-party callbacks), no update checks, signed templates only, no redirects off the origin.
     "-ni", "-duc", "-dut", "-dr", "-rl", "5", "-c", "5", "-bs", "5", "-timeout", "10", "-retries", "1",
+    // Our own User-Agent, so logs and error counts can tell the scan from real traffic (request-log-policy.ts).
+    "-H", `User-Agent: ${SPACE_SECURITY_SCAN_AGENT}/${NUCLEI_VERSION}`,
     "-jsonl", "-or", "-ot", "-silent", "-nc"];
 }
 

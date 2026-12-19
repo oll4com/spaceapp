@@ -4,7 +4,7 @@ import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCop
 import type { PlanExecutionEvent } from "@space/runtime";
 import { foldTerminalModes, managedPlanProjection, redactSecretText } from "@space/runtime";
 import { managedPlanExecutionSchema, isLightCodexPane, NEEDS_YOU_KINDS, roomBrowserPaneRefusal } from "@space/contracts";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, mergeDateTimeSettings } from "@space/contracts";
 import { PostgresPlanExecutionRepository } from "./plan-execution-repository.js";
 import { parsePaneRowTolerantly } from "./tolerant-pane.js";
 import { tenancyEnabled, tenantScopedPool } from "./tenant-context.js";
@@ -14,7 +14,7 @@ import { setupExecutionStateSchema, type SetupExecutionState } from "@space/cont
 import { transitionAgentRunLedger, pickNextAvailablePaneName } from "@space/contracts";
 import { splitCliHostTranscriptContent } from "@space/contracts";
 import { ownerWorkingTimeZone, resolveTaskScheduleZone, taskScheduleNextRunAt, type TaskScheduleInput } from "@space/contracts";
-import { HISTORY_PERIOD_DAYS, HISTORY_PERIOD_DEFAULT_DAYS, taskRunStatusOfReport, TASK_RUN_NO_REPORT_MS, TASK_RUN_STATUSES, type ListTaskRunsQuery, type TaskRun, type TaskRunListResponse, type TaskStepRun } from "@space/contracts";
+import { HISTORY_PERIOD_DAYS, HISTORY_PERIOD_DEFAULT_DAYS, taskRunReasonOf, taskRunStatusOfReport, TASK_RUN_NO_REPORT_MS, TASK_QUOTA_RETRIES, TASK_QUOTA_RETRY_GAP_MS, TASK_QUOTA_RETRY_WINDOW_MS, type TaskRunReason, TASK_RUN_STATUSES, type ListTaskRunsQuery, type TaskRun, type TaskRunListResponse, type TaskStepRun } from "@space/contracts";
 import type { PaneBatchClaim } from "@space/contracts";
 import type { TaskTitleState } from "@space/contracts";
 import pg from "pg";
@@ -915,6 +915,7 @@ type TaskItemRow = {
   triggerPayload: string | null;
   webhookSigning: TaskItem["webhookSigning"];
   workflow: TaskWorkflow | null;
+  runtimeId: string | null;
 };
 
 type UserLinkRow = Omit<UserLink, "createdAt" | "updatedAt"> & {
@@ -1870,7 +1871,7 @@ type PlanDependencyRow = { id: string; dependsOn: unknown; done: boolean };
 const mapPlanDependency = (row: PlanDependencyRow) => ({ id: row.id, dependsOn: Array.isArray(row.dependsOn) ? row.dependsOn as string[] : [], done: row.done });
 
 const taskScheduleColumns = `recurrence, time_zone AS "timeZone", next_run_at AS "nextRunAt", last_run_at AS "lastRunAt", last_outcome AS "lastOutcome", scheduled_since AS "scheduledSince",
-  trigger, approval, trigger_payload AS "triggerPayload", webhook_signing AS "webhookSigning", workflow`;
+  trigger, approval, trigger_payload AS "triggerPayload", webhook_signing AS "webhookSigning", workflow, runtime_id AS "runtimeId"`;
 
 /** A schedule begins to apply when its next run goes from none to some (set, restored, reopened); right-hand columns read the old row. */
 const scheduledSinceSql = (next: string, old: string) =>
@@ -3143,10 +3144,11 @@ function mapTaskItem(row: TaskItemRow): TaskItem {
   });
 }
 
-const taskStepRunColumns = `r.step_id AS "stepId", r.parent_run_id::text AS "parentRunId", r.input, r.output`;
-type TaskRunRow = Omit<TaskStepRun, "id" | "dueAt" | "at" | "reportAt"> & { id: string | number; dueAt: Date | string; at: Date | string; reportAt: Date | string | null };
+const taskStepRunColumns = `r.step_id AS "stepId", r.parent_run_id::text AS "parentRunId", r.input, r.output, r.reason, r.runtime_id AS "runtimeId", r.model_id AS "modelId",
+  r.ended_at AS "endedAt", r.events`;
+type TaskRunRow = Omit<TaskStepRun, "id" | "dueAt" | "at" | "reportAt" | "endedAt"> & { id: string | number; dueAt: Date | string; at: Date | string; reportAt: Date | string | null; endedAt: Date | string | null };
 function mapTaskRunRow(row: TaskRunRow): TaskStepRun {
-  return { ...row, id: String(row.id), dueAt: toIso(row.dueAt), at: toIso(row.at), reportAt: row.reportAt ? toIso(row.reportAt) : null };
+  return { ...row, id: String(row.id), dueAt: toIso(row.dueAt), at: toIso(row.at), reportAt: row.reportAt ? toIso(row.reportAt) : null, endedAt: row.endedAt ? toIso(row.endedAt) : null };
 }
 
 function mapUserLink(row: UserLinkRow): UserLink {
@@ -4298,10 +4300,7 @@ function mergeUserSettings(current: UserSettings, input: UpdateUserSettingsInput
   return userSettingsSchema.parse({
     ...current,
     ...input,
-    dateTime: {
-      ...current.dateTime,
-      ...(input.dateTime ?? {})
-    },
+    dateTime: mergeDateTimeSettings(current.dateTime, input.dateTime),
     voice: {
       ...current.voice,
       ...(input.voice ?? {})
@@ -5668,10 +5667,10 @@ export class PostgresSpaceStore implements SpaceStore {
         `
           INSERT INTO task_items (
             id, owner_user_id, content_hash, title, objective, status, source, room_id, pane_id, pane_title,
-            occurrence_count, character_count, created_at, last_used_at, recurrence, time_zone, next_run_at, trigger, approval
+            occurrence_count, character_count, created_at, last_used_at, recurrence, time_zone, next_run_at, trigger, approval, runtime_id
           )
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, char_length($5), clock_timestamp(), clock_timestamp(), $11::jsonb, $12, $13,
-            COALESCE($14, 'SCHEDULE'), COALESCE($15, 'NONE'))
+            COALESCE($14, 'SCHEDULE'), COALESCE($15, 'NONE'), $16)
           ON CONFLICT (owner_user_id, content_hash)
           DO UPDATE SET
             title = EXCLUDED.title,
@@ -5688,6 +5687,7 @@ export class PostgresSpaceStore implements SpaceStore {
             next_run_at = EXCLUDED.next_run_at,
             trigger = COALESCE($14, task_items.trigger),
             approval = COALESCE($15, task_items.approval),
+            runtime_id = COALESCE($16, task_items.runtime_id),
             scheduled_since = ${scheduledSinceSql("EXCLUDED.next_run_at", "task_items.")}
           RETURNING ${taskItemReturning}
         `,
@@ -5706,7 +5706,8 @@ export class PostgresSpaceStore implements SpaceStore {
           schedule?.timeZone ?? null,
           nextRunAt,
           parsed.trigger ?? null,
-          parsed.approval ?? null
+          parsed.approval ?? null,
+          parsed.runtimeId ?? null
         ]
       );
       // Only finished, unscheduled tasks are capped (newest 100); open and scheduled tasks go only by an explicit delete.
@@ -5789,7 +5790,8 @@ export class PostgresSpaceStore implements SpaceStore {
       const nextRunAt = taskScheduleNextRunAt(schedule, parsed.status ?? current.status, Date.now(), current.schedule,
         { createdAt: current.createdAt, lastRunAt: toIso(currentRow!.lastRunAt) });
       const values: unknown[] = [ownerUserId, taskItemId, schedule ? JSON.stringify(schedule.recurrence) : null, schedule?.timeZone ?? null, nextRunAt];
-      const updates = ["recurrence = $3::jsonb", "time_zone = $4", "next_run_at = $5", `scheduled_since = ${scheduledSinceSql("$5::timestamptz", "")}`];
+      // A new next run replaces a pending INFRA_QUOTA retry (retryQuotaTaskRuns).
+      const updates = ["recurrence = $3::jsonb", "time_zone = $4", "next_run_at = $5", `scheduled_since = ${scheduledSinceSql("$5::timestamptz", "")}`, "retry_run_id = NULL", "retry_next_at = NULL"];
       if (parsed.title !== undefined) {
         values.push(parsed.title);
         updates.push(`title = $${values.length}`);
@@ -5809,6 +5811,10 @@ export class PostgresSpaceStore implements SpaceStore {
         if (parsed[field] === undefined) continue;
         values.push(parsed[field]);
         updates.push(`${field} = $${values.length}`);
+      }
+      if (parsed.runtimeId !== undefined) {
+        values.push(parsed.runtimeId);
+        updates.push(`runtime_id = $${values.length}`);
       }
       updates.push("last_used_at = clock_timestamp()");
       const result = await client.query<TaskItemRow>(
@@ -5842,14 +5848,34 @@ export class PostgresSpaceStore implements SpaceStore {
   async claimTaskSchedule(taskItemId: string, expectedNextRunAt: string, update: TaskScheduleClaim): Promise<boolean> {
     const typed = update.status === "RUNNING" && update.typed !== false;
     const result = await this.pool.query(
+      // A retry (retryQuotaTaskRuns) is its first run's child and gives the regular next run back; o reads the row before the update.
       `WITH claimed AS (
-        UPDATE task_items SET next_run_at = $3, last_outcome = $4, last_run_at = CASE WHEN $6 = 'RUNNING' THEN $7::timestamptz ELSE last_run_at END
-          WHERE id = $1 AND next_run_at = $2 RETURNING owner_user_id, id, title, room_id, pane_id)
-      INSERT INTO task_runs (owner_user_id, task_id, task_title, room_id, pane_id, due_at, at, status, typed, detail)
-        SELECT owner_user_id, id, title, COALESCE($8, room_id), COALESCE($9, pane_id), $2, $7, $6, $5, $4 FROM claimed`,
-      [taskItemId, expectedNextRunAt, update.nextRunAt, update.outcome.slice(0, 500), typed, update.status, update.at, update.roomId ?? null, update.paneId ?? null]
+        UPDATE task_items t SET next_run_at = COALESCE(o.retry_next_at, $3), last_outcome = $4, last_run_at = CASE WHEN $6 = 'RUNNING' THEN $7::timestamptz ELSE t.last_run_at END,
+            retry_run_id = NULL, retry_next_at = NULL
+          FROM task_items o WHERE o.id = t.id AND t.id = $1 AND t.next_run_at = $2 RETURNING t.owner_user_id, t.id, t.title, t.room_id, t.pane_id, o.retry_run_id)
+      INSERT INTO task_runs (owner_user_id, task_id, task_title, room_id, pane_id, due_at, at, status, typed, detail, reason, input, runtime_id, model_id, parent_run_id)
+        SELECT owner_user_id, id, title, COALESCE($8, room_id), COALESCE($9, pane_id), $2, $7, $6, $5, $4, $10, $11, $12, $13, retry_run_id FROM claimed`,
+      [taskItemId, expectedNextRunAt, update.nextRunAt, update.outcome.slice(0, 500), typed, update.status, update.at, update.roomId ?? null, update.paneId ?? null,
+        taskRunReasonOf(update.status, update.outcome), update.input ?? null, update.runtimeId ?? null, update.modelId ?? null]
     );
     return (result.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Operator 18/12: a one-step run that failed on infrastructure quota (INFRA_QUOTA) runs again: its task falls due now and the dispatcher routes it to a pane
+   * with room or holds it WAITING. Each chain (first run and its retries, parent_run_id) gets TASK_QUOTA_RETRIES retries, each TASK_QUOTA_RETRY_GAP_MS after the
+   * last failure, only while no later regular run of the task started and within TASK_QUOTA_RETRY_WINDOW_MS. Never touches credits.
+   */
+  async retryQuotaTaskRuns(nowIso: string): Promise<number> {
+    const result = await this.pool.query(`WITH failed AS (
+        SELECT DISTINCT ON (r.task_id) r.task_id, r.status, r.reason, COALESCE(r.ended_at, r.at) AS ended, COALESCE(r.parent_run_id, r.id) AS root FROM task_runs r
+        WHERE r.step_id IS NULL AND COALESCE(r.ended_at, r.at) >= $2 ORDER BY r.task_id, r.id DESC),
+      due AS (SELECT f.* FROM failed f WHERE f.status = 'FAILED' AND f.reason = 'INFRA_QUOTA' AND f.ended <= $3
+        AND (SELECT count(*) FROM task_runs c WHERE c.parent_run_id = f.root AND c.step_id IS NULL) < $4)
+      UPDATE task_items t SET retry_run_id = d.root, retry_next_at = t.next_run_at, next_run_at = $1
+      FROM due d WHERE t.id = d.task_id AND t.status = 'OPEN' AND t.workflow IS NULL AND t.retry_run_id IS NULL AND (t.next_run_at IS NULL OR t.next_run_at > $1)`,
+      [nowIso, new Date(Date.parse(nowIso) - TASK_QUOTA_RETRY_WINDOW_MS).toISOString(), new Date(Date.parse(nowIso) - TASK_QUOTA_RETRY_GAP_MS).toISOString(), TASK_QUOTA_RETRIES]);
+    return result.rowCount ?? 0;
   }
 
   async listTaskRuns(ownerUserId: string, query: ListTaskRunsQuery & { since?: string }): Promise<TaskRunListResponse> {
@@ -5861,23 +5887,28 @@ export class PostgresSpaceStore implements SpaceStore {
             ${taskStepRunColumns}
           FROM task_runs r LEFT JOIN panes p ON p.id = r.pane_id LEFT JOIN rooms rm ON rm.id = COALESCE(p.room_id, r.room_id)
           WHERE r.owner_user_id = $1 AND r.parent_run_id IS NULL AND ($2::bigint IS NULL OR r.id < $2) AND ($3::text IS NULL OR r.status = $3) AND ($4::text IS NULL OR r.task_id = $4)
-            AND ($6::timestamptz IS NULL OR r.at >= $6)
+            AND ($6::timestamptz IS NULL OR r.at >= $6) AND ($7::text IS NULL OR r.reason = $7)
           ORDER BY r.id DESC LIMIT $5`,
-        [ownerUserId, query.before ?? null, query.status ?? null, query.taskId ?? null, query.limit + 1, since]),
-      this.pool.query<{ status: TaskRun["status"]; count: number }>(
-        `SELECT status, count(*)::int AS count FROM task_runs WHERE owner_user_id = $1 AND parent_run_id IS NULL AND ($2::text IS NULL OR task_id = $2) AND ($3::timestamptz IS NULL OR at >= $3)
-          GROUP BY status`, [ownerUserId, query.taskId ?? null, since]),
+        [ownerUserId, query.before ?? null, query.status ?? null, query.taskId ?? null, query.limit + 1, since, query.reason ?? null]),
+      this.pool.query<{ status: TaskRun["status"]; reason: TaskRunReason | null; count: number }>(
+        `SELECT status, reason, count(*)::int AS count FROM task_runs WHERE owner_user_id = $1 AND parent_run_id IS NULL AND ($2::text IS NULL OR task_id = $2) AND ($3::timestamptz IS NULL OR at >= $3)
+          GROUP BY status, reason`, [ownerUserId, query.taskId ?? null, since]),
       this.pool.query<{ taskId: string; title: string; runs: number }>(
         `SELECT task_id AS "taskId", (array_agg(task_title ORDER BY id DESC))[1] AS title, count(*)::int AS runs FROM task_runs
           WHERE owner_user_id = $1 AND parent_run_id IS NULL AND ($2::timestamptz IS NULL OR at >= $2) GROUP BY task_id ORDER BY max(id) DESC`, [ownerUserId, since])
     ]);
-    const counted = new Map(counts.rows.map((row) => [row.status, Number(row.count)]));
+    const tally = <K extends string>(key: (row: (typeof counts.rows)[number]) => K | null) => counts.rows.reduce((map, row) => {
+      const k = key(row);
+      return k ? map.set(k, (map.get(k) ?? 0) + Number(row.count)) : map;
+    }, new Map<K, number>());
+    const counted = tally((row) => row.status);
     const shown = page.rows.slice(0, query.limit);
     const steps = await this.taskStepRuns(shown.map((row) => String(row.id)));
     return {
       runs: shown.map((row) => ({ ...mapTaskRunRow(row), steps: steps.filter((step) => step.parentRunId === String(row.id)) })),
       hasMore: page.rows.length > query.limit,
       counts: Object.fromEntries(TASK_RUN_STATUSES.map((status) => [status, counted.get(status) ?? 0])) as TaskRunListResponse["counts"],
+      reasonCounts: Object.fromEntries(tally((row) => row.reason)),
       tasks: tasks.rows.map((row) => ({ ...row, runs: Number(row.runs) }))
     };
   }
@@ -5890,7 +5921,8 @@ export class PostgresSpaceStore implements SpaceStore {
     const result = await this.pool.query<{ runs: string }>(
       `WITH run AS (UPDATE task_runs r SET status = CASE WHEN $4 = 'WAITING' AND r.decision_id IS NULL AND r.status = 'RUNNING'
             AND EXISTS (SELECT 1 FROM task_items t WHERE t.id = r.task_id AND t.approval = 'BEFORE_ACTION') THEN 'AWAITING_APPROVAL' ELSE COALESCE($4, r.status) END,
-          report_at = $3, report = $5, output = $6
+          report_at = $3, report = $5, output = $6,
+          reason = CASE WHEN $4::text IS NULL THEN r.reason WHEN $4 = 'FAILED' THEN $7 END
         WHERE id = (SELECT id FROM task_runs WHERE owner_user_id = $1 AND pane_id = $2 AND typed AND at <= $3 ORDER BY at DESC, id DESC LIMIT 1)
           AND (CASE WHEN $4::text IS NULL THEN r.status = 'RUNNING' ELSE r.status IN ('RUNNING', 'WAITING', 'NO_REPORT') END)
         RETURNING task_id, status),
@@ -5898,7 +5930,8 @@ export class PostgresSpaceStore implements SpaceStore {
         WHERE run.status = 'SUCCEEDED' AND t.owner_user_id = $1 AND t.id = run.task_id AND t.source = 'AGENT' AND t.status = 'OPEN'
           AND t.trigger = 'SCHEDULE' AND t.recurrence->>'kind' = 'ONCE' AND t.next_run_at IS NULL)
       SELECT count(*) AS runs FROM run`,
-      [ownerUserId, report.paneId, report.at, decided, report.summary.slice(0, 500), [report.summary, report.body].filter(Boolean).join("\n\n")]
+      [ownerUserId, report.paneId, report.at, decided, report.summary.slice(0, 500), [report.summary, report.body].filter(Boolean).join("\n\n"),
+        decided ? taskRunReasonOf(decided, report.summary, report.source) : null]
     );
     return Number(result.rows[0]?.runs ?? 0) > 0;
   }
@@ -6035,9 +6068,12 @@ export class PostgresSpaceStore implements SpaceStore {
 
   async settleTaskRuns(nowIso: string): Promise<number> {
     // 11/12 automation audit: 25 runs/day ended NO_REPORT although their pane had answered (its turn end, e.g. NERO "nothing released").
-    const result = await this.pool.query(`UPDATE task_runs r SET status = CASE WHEN EXISTS (SELECT 1 FROM pane_reports p WHERE p.owner_user_id = r.owner_user_id
-        AND p.pane_id = r.pane_id AND p.at = r.report_at AND p.status = 'TURN_END') THEN 'SUCCEEDED' ELSE 'NO_REPORT' END
-      WHERE status = 'RUNNING' AND typed AND COALESCE(report_at, at) < $1`,
+    // 18/12: 67 more had answered with their result as a progress report and no turn end recorded.
+    const result = await this.pool.query(`WITH answered AS (SELECT r.id, EXISTS (SELECT 1 FROM pane_reports p WHERE p.owner_user_id = r.owner_user_id
+        AND p.pane_id = r.pane_id AND p.at = r.report_at AND p.status IN ('TURN_END', 'PROGRESS')) AS yes FROM task_runs r
+      WHERE r.status = 'RUNNING' AND r.typed AND COALESCE(r.report_at, r.at) < $1)
+      UPDATE task_runs r SET status = CASE WHEN a.yes THEN 'SUCCEEDED' ELSE 'NO_REPORT' END, reason = CASE WHEN a.yes THEN NULL ELSE 'NO_REPORT_TIMEOUT' END
+      FROM answered a WHERE r.id = a.id AND status = 'RUNNING' AND typed AND COALESCE(report_at, at) < $1`,
       [new Date(Date.parse(nowIso) - TASK_RUN_NO_REPORT_MS).toISOString()]);
     return result.rowCount ?? 0;
   }
@@ -9068,7 +9104,7 @@ export class PostgresSpaceStore implements SpaceStore {
         sourceRoomId: sourcePane.roomId,
         targetRoomId: targetPane.roomId
       };
-    });
+    }, { deadlockRetries: 2 }); // 18/12 12:17Z: concurrent CLI-row writes deadlocked (40P01) in reassignPaneRoomReferences; the work is DB-only, so a retry is safe.
   }
 
   async getAgentPaneBinding(paneId: string): Promise<AgentPaneBinding | null> {

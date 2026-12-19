@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useSpaceControlClient } from "../src/features/room-agent/space-control-client.js";
+import { CONTROL_CLIENT_HEARTBEAT_MS, forwardControlClientCommands, useSpaceControlClient } from "../src/features/room-agent/space-control-client.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 
@@ -73,4 +73,26 @@ it("rechecks focus before collecting geometry after the scheduled frame", async 
   await paint();
   expect(p.width).not.toHaveBeenCalled();
   expect(requests).toEqual([]);
+});
+it("heartbeats every 6 s and asks at once when the event stream says a command waits for its room", async () => {
+  pane("room:one");
+  renderHook(() => useSpaceControlClient("room:one", true, async () => {}, () => {}));
+  await paint();
+  expect(requests).toHaveLength(1);
+  const source = new EventTarget() as unknown as EventSource;
+  const stop = forwardControlClientCommands(source);
+  // Another room's command does not wake this client.
+  act(() => { source.dispatchEvent(new MessageEvent("CONTROL_CLIENT_COMMAND", { data: JSON.stringify({ roomId: "room:two" }) })); });
+  await paint();
+  expect(requests).toHaveLength(1);
+  act(() => { source.dispatchEvent(new MessageEvent("CONTROL_CLIENT_COMMAND", { data: JSON.stringify({ roomId: "room:one" }) })); });
+  await paint();
+  expect(requests).toHaveLength(2);
+  stop();
+  await act(async () => { await vi.advanceTimersByTimeAsync(CONTROL_CLIENT_HEARTBEAT_MS - 1); });
+  await paint();
+  expect(requests).toHaveLength(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  await paint();
+  expect(requests).toHaveLength(3);
 });

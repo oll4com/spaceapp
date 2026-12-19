@@ -120,6 +120,27 @@ describe("From-address resolution (operator 3/12, nous_msg:b8dd0b77)", () => {
     expect(catalogEvidence(catalog, counterparts(["jo@nvidia.com"])).map((row) => row.address)).toEqual(["ops@sender.example", "x@sender.example"]);
   });
 
+  // 18/12 (engproj:vwgzOzhpv_D2): AWS mail in nvidia's entry decided a Microsoft From via the Microsoft support addresses it lists.
+  it("matches an entry by a counterpart address only on a domain no other entry owns", () => {
+    const catalog = { counterparts: [
+      { id: "vendor", domains: ["vendor.example"], evidence: [{ kind: "CORRESP", address: "ops@company.example", date: "2026-12-01" }] },
+      { id: "nvidia", domains: ["nvidia.com"], counterpartAddresses: ["support@help.vendor.example", "jim@joinef.example"],
+        evidence: [{ kind: "REG_MAIL", address: "apply@company.example", date: "2026-11-13", subject: "Thank you for applying for AWS Activate Credits" }] }] };
+    expect(catalogEvidence(catalog, counterparts(["quota@vendor.example"])).map((row) => row.address)).toEqual(["ops@company.example"]);
+    expect(catalogEvidence(catalog, counterparts(["jim@joinef.example"])).map((row) => row.address)).toEqual(["apply@company.example"]);
+  });
+
+  it("sends from a free-mail account only when the registry records the operator's order for it and we compose from it", () => {
+    const program = (account: string) => ({ id: "azure-quota", program: "Azure quota", account, appliedAt: "2026-12-18T00:00:00Z", createdAt: "2026-12-18T00:00:00Z",
+      contacts: ["gate@vendor.example"], mails: [], url: null }) as unknown as NousProgram;
+    const corporate = row("ops@company.example", "CORRESPONDENCE", "2026-12-10");
+    const ordered = programEvidence([program("someone@gmail.example (operator order nous_msg:abc)")], ["vendor.example"]);
+    expect(resolveSender([...ordered, corporate], ["quota@vendor.example"], "Someone@gmail.example")).toMatchObject({ from: "someone@gmail.example", reason: expect.stringContaining("operator order") });
+    expect(resolveSender([...ordered, corporate], ["quota@vendor.example"], "other@gmail.example")).toMatchObject({ from: "ops@company.example" });
+    const plain = programEvidence([program("someone@gmail.example")], ["vendor.example"]);
+    expect(resolveSender([...plain, corporate], ["quota@vendor.example"], "someone@gmail.example")).toMatchObject({ from: "ops@company.example" });
+  });
+
   it("reads a CORRESP `to` the history builder joined into one string", () => {
     const catalog = { counterparts: [{ id: "nv", domains: ["nvidia.com"], evidence: [{ kind: "CORRESP", address: "ops@sender.example", to: "A@NVIDIA.com, b@nvidia.com" }] }] };
     expect(catalogEvidence(catalog, ["nvidia.com"])[0]?.to).toEqual(["a@nvidia.com", "b@nvidia.com"]);

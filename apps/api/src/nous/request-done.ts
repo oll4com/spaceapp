@@ -122,6 +122,9 @@ export const uiProofMissing = (work: string, proof: string): boolean => UI_WORK.
 export const UI_PROOF_HINT = "The request is UI work (a page, a view, a site): verified names the screenshot or space_look of the real page you took this turn "
   + "and what it showed (e.g. \"space_look https://…: the product page shows …\"). Take one now: space_look the browser pane that did the work, or the screenshot it took (artifactId), "
   + "with show true when the operator asked to see it; space_look {url} opens a public page without a pane where this instance has Chrome. Then record it.";
+/** Slice 35 (×19 REFUSED in 7 days, e.g. "AWS sign-in shows a white page" closed as no longer needed): a request no page work finished is not Done; its close needs no screenshot. */
+export const uiDropHint = (messageId?: string) => "No page was fixed or built (it is no longer wanted, or it ended another way)? Then it is not Done: "
+  + `space_open_requests {close: [{messageId: "${messageId ?? "nous_msg:…"}", outcome: "DROPPED", note: "why it is no longer wanted"}]} closes it with no screenshot.`;
 
 // Operator 26/11 (nous_msg:3055345176be403e8e2b169f): notification:91b298a0 reached Done at 05:39 UTC while its draft held "[CONFIRM month/year]" and
 // its summary said «Μένει να συμπληρώσεις … και να τη στείλεις από το Upwork»; the operator found it only by chance. Unfinished work is a Needs you, never Done.
@@ -534,7 +537,10 @@ export function createNousRequestDone(deps: {
     const messageId = found.includes(ref) ? ref : byShortId(found.map((id) => ({ id })), ref)?.id;
     if (!messageId) return { ok: false, line: `${ref}: no such operator message, nothing reopened` };
     const notes = await deps.notes.listNotes(owner);
-    if (openRequestsOf(notes).some((entry) => entry.messageId === messageId)) return { ok: false, line: `${messageId}: already open, nothing reopened` };
+    // 15/12 04:10Z (reopen of an open request, ×1): the answer says since when and names the call that moves it instead.
+    const open = openRequestsOf(notes).filter((entry) => entry.messageId === messageId).at(-1);
+    if (open) return { ok: false, line: `${messageId}: already open since ${open.openedAt.slice(0, 16).replace("T", " ")} UTC («${clipWords(open.summary, 200)}»), so it reads In progress; nothing reopened. `
+      + `Move it instead: send its next step to the pane doing it (space_send_to_pane naming ${messageId}), record what it waits on (space_nous_followup naming it), or record it in Done once checked (space_request_done).` };
     // Daily Nous errors 28/11 (nous_msg:e1cf06a2, 230fce7c): a 26/11 plan delivered with its Done record was reopened and told "never delivered".
     // The operator's own follow-up in the Inbox (plan g4ym6_9tFv5J) reopens a Done request: he read the Done and asks for more.
     const record = !operator && statuses?.get(messageId) === "DONE" ? (await allNotifications(deps.notifications.list, owner, { status: "ALL", source: "NOUS", kind: "REQUEST_DONE" }))
@@ -722,15 +728,21 @@ export function createNousRequestDone(deps: {
      * The completed requests of an operator turn that have no Done record of the last 24 h: none with their id or plan, and none
      * whose request and summary hold 60 % of their words (operator 31/10 00:07 BKK: everything completed goes to Done).
      */
-    async unrecorded<T extends { summary: string; id?: string; plan?: string }>(owner: string, requests: T[]): Promise<T[]> {
+    async unrecorded<T extends { summary: string; id?: string; plan?: string }>(owner: string, requests: T[], origin?: string): Promise<T[]> {
       if (!requests.length) return [];
       const records = await recent(owner);
-      return requests.filter((request) => !records.some((record) => {
+      const missing = requests.filter((request) => !records.some((record) => {
         const earlier = payloadOf(record);
         return (request.plan !== undefined && (earlier.planId === request.plan || record.dedupeKey === `nous:done:${request.plan}`))
           || (request.id !== undefined && record.dedupeKey === `nous:done:${request.id}`)
           || overlap(titleWords(request.summary), `${earlier.request ?? ""} ${earlier.summary ?? ""}`) >= 0.6;
       }));
+      // 18/12 16:23Z loop: a receipt with no record (space_open_requests "done with no alert") is writeDone's "already in Done"; same identity as the hint's call.
+      const notes = missing.length ? await marks(owner) : new Map<string, string>();
+      return missing.filter((request, index) => {
+        const identity = request.plan ?? request.id ?? (origin && (missing.length > 1 ? `${origin}-${index + 1}` : origin));
+        return !(identity && notes.get(receiptKey(identity)));
+      });
     },
 
     /**

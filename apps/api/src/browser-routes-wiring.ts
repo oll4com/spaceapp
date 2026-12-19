@@ -179,7 +179,8 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     })().catch((error: unknown) => app.log.warn({ err: error, paneId }, `A ${ended.copilot} Copilot browser could not be released.`)), BROWSER_START_GRACE_MS).unref();
   });
   app.addHook("onClose", async () => stopRunEnds());
-  paneBrowserAccounts.current = registerPaneBrowserRoutes(app, {
+  // Browser module (SpaceApp Native Phase 6.5): its pane surfaces; the session manager stays for the Vault and agents, starting nothing until used.
+  if (config.optionalModules.has("browser")) paneBrowserAccounts.current = registerPaneBrowserRoutes(app, {
     config, readGeminiAccountProfileDetails, store, browserSessionManager: operatorBrowsers, routeOptions: defaultRouteRateLimitOptions, cliBrowserCdpProxy,
     controlActivity: browserControlActivity, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations,
     withYouTubeAccountLock, youtubeAccountOwner, selectedGoogleBrowserAccount, paneGoogleAccountSelection,
@@ -209,11 +210,11 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     routeOptions: defaultRouteRateLimitOptions
   });
 
-  registerPaneBrowserFrameRoutes(app, {
+  if (config.optionalModules.has("browser")) registerPaneBrowserFrameRoutes(app, {
     store, browserSessionManager: operatorBrowsers, routeOptions: defaultRouteRateLimitOptions, youtubeSessionStarts,
     youtubeAccountOperations
   });
-  registerPaneBrowserTeleportRoutes(app, { config, store, browserSessionManager: operatorBrowsers, controlActivity: browserControlActivity, nous: nousRef,
+  if (config.optionalModules.has("browser")) registerPaneBrowserTeleportRoutes(app, { config, store, browserSessionManager: operatorBrowsers, controlActivity: browserControlActivity, nous: nousRef,
     routeOptions: defaultRouteRateLimitOptions });
 
   registerPaneCliSessionRoutes(app, {

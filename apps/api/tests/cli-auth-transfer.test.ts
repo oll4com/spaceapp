@@ -245,7 +245,7 @@ describe("Nous on a public install (operator decision 2026-10-27, B+C3)", () => 
     try {
       const events: unknown[] = [];
       expect(await host.claudeAgentTools(request, new AbortController().signal, (event) => events.push(event)))
-        .toEqual({ text: "All moving.", isError: false, turns: 2, costUsd: 0.12, tokens: null });
+        .toEqual({ text: "All moving.", isError: false, turns: 2, costUsd: 0.12, tokens: null, sessionId: null });
       expect(events).toEqual([{ start: true }, { text: "All " }, { text: "moving." }]);
       // The request names the wrapper and its action; a null fallback model is left out (the CLI container refuses an empty one).
       expect(requests[0]).toEqual({ command: "claude-vscode-parity", action: "agent-tools", input: JSON.stringify({ model: "claude-sonnet-5-5", effort: "medium", system: "You are Nous.",

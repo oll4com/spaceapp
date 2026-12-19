@@ -1,4 +1,5 @@
 import { mkdtempSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -6,7 +7,8 @@ import { appointmentOverdue, appointmentPrepFile, DEFAULT_APPOINTMENT_REMINDER_M
 import { InMemoryAppointmentsRepository, type AppointmentsRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createApp } from "../src/app.js";
-import { appointmentPrepMarkdown } from "../src/appointment-prep.js";
+import { appointmentPrepMarkdown, appointmentPrepRequest } from "../src/appointment-prep.js";
+import { localAgentFilePath } from "../src/cli-agent-files.js";
 import { appointmentReminderPlan, appointmentReminderText, appointmentsFor, createAppointmentsService, writeAppointment } from "../src/appointments.js";
 import { createCsrfToken, signSession } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
@@ -72,18 +74,29 @@ describe("appointments routes", () => {
       expect(created.json().notes).toBe(`${NOTES}\nPREP FILE: 20991104-turing-tests-prep.md (${prep})`);
       const artifact = await store.getArtifact(prep);
       expect(artifact).toMatchObject({ deletedAt: null, metadata: expect.objectContaining({ folder: "Documents/Reports" }) });
-      // A later write keeps it; notes that drop the line get a new one.
+      // A later write keeps it, notes that drop the line too (operator 18/12, nous_msg:6738e850: one prep file per appointment).
       const renamed = await app.inject({ method: "PATCH", url: `/api/appointments/${created.json().id}`, headers, payload: { title: "Turing tests (3)" } });
       expect(renamed.json().notes).toBe(created.json().notes);
       const rewritten = await app.inject({ method: "PATCH", url: `/api/appointments/${created.json().id}`, headers, payload: { notes: NOTES } });
-      expect(appointmentPrepFile(rewritten.json().notes)).toMatch(/^artifact:/);
-      expect(appointmentPrepFile(rewritten.json().notes)).not.toBe(prep);
-      // A file left with no room by its room's deletion is gone for the owner: the next write adds a new one below it.
-      const kept = appointmentPrepFile(rewritten.json().notes)!;
-      Object.assign(await store.getArtifact(kept), { roomId: null });
+      expect(rewritten.json().notes).toBe(created.json().notes);
+      // Notes naming it twice keep one line.
+      const doubled = await app.inject({ method: "PATCH", url: `/api/appointments/${created.json().id}`, headers, payload: { notes: `${created.json().notes}\nPREP FILE: artifact:other01\nPREP FILE: x (${prep})` } });
+      expect(doubled.json().notes).toBe(`${NOTES}\nPREP FILE: x (${prep})`);
+      // A file left with no room by its room's deletion is gone for the owner: its text is filed again in a room and replaces the line.
+      const text = await readFile(localAgentFilePath(artifactRoot, (await store.getArtifact(prep))!));
+      Object.assign(await store.getArtifact(prep), { roomId: null });
       const moved = await app.inject({ method: "PATCH", url: `/api/appointments/${created.json().id}`, headers, payload: { title: "Turing tests (4)" } });
-      expect(moved.json().notes).toContain(`(${kept})\nPREP FILE: `);
-      expect(appointmentPrepFile(moved.json().notes)).not.toBe(kept);
+      const refiled = appointmentPrepFile(moved.json().notes)!;
+      expect(refiled).not.toBe(prep);
+      expect(moved.json().notes).toBe(`${NOTES}\nPREP FILE: 20991104-turing-tests-prep.md (${refiled})`);
+      expect(await readFile(localAgentFilePath(artifactRoot, (await store.getArtifact(refiled))!))).toEqual(text);
+      // The same source again (upsert) keeps the one line.
+      const upserted = await app.inject({ method: "POST", url: "/api/appointments", headers,
+        payload: { title: "Sourced", startsAt: "2099-11-04T05:00:00.000Z", kind: "DEADLINE", sourceRef: "task:one-prep", notes: NOTES, ...FIXED } });
+      const upsertedAgain = await app.inject({ method: "POST", url: "/api/appointments", headers,
+        payload: { title: "Sourced (2)", startsAt: "2099-11-04T05:00:00.000Z", kind: "DEADLINE", sourceRef: "task:one-prep", notes: NOTES, ...FIXED } });
+      expect(upsertedAgain.json().notes).toBe(upserted.json().notes);
+      expect(upsertedAgain.json().notes.match(/PREP FILE/g)).toHaveLength(1);
     } finally {
       await app.close();
     }
@@ -104,7 +117,7 @@ describe("appointments routes", () => {
   it("writes the prep file from the appointment: what it is, how to join, its time in both zones, why, what to prepare, the source and its briefs", () => {
     const md = appointmentPrepMarkdown({ title: "OUTSCALE 1st Touch", kind: "CALL", format: "LIVE_HUMAN_VIDEO", timing: "FIXED", startsAt: "2026-12-10T08:30:00.000Z",
       endsAt: "2026-12-10T09:30:00.000Z", deadlineAt: null, timeZone: "Europe/Paris", location: "https://zoom.test/j/1", sourceRef: "gmail:me@x.test:1a23",
-      notes: "WHAT IT IS: Intro call\nHOW TO JOIN: Zoom, no sign-in\nWHY IT MATTERS: EUR 50,000 in credits\nWHAT YOU NEED: the deck, nous/briefs/b.md (artifact:brief01) and artifact:qanda01\nSOURCE: Gmail thread 1a23" },
+      notes: "WHAT IT IS: Intro call\nHOW TO JOIN: Zoom, no sign-in\nWHY IT MATTERS: EUR 50,000 in credits\nWHAT YOU NEED: the deck, nous/briefs/b.md (artifact:brief01) and artifact:qanda01\nSOURCE: Gmail thread 1a23\nPREP FILE: old-prep.md (artifact:oldprep1)" },
       "Asia/Bangkok", "en");
     expect(md).toContain("# Prep: OUTSCALE 1st Touch\n");
     expect(md).toContain("09:30–10:30 (Europe/Paris) · ");
@@ -117,6 +130,7 @@ describe("appointments routes", () => {
     expect(md).toContain("## Source\n\nGmail thread 1a23\n\nRecord: `gmail:me@x.test:1a23`");
     expect(md).toContain("## Briefs and files\n\n- nous/briefs/b.md (artifact:brief01)\n- artifact:qanda01");
     expect(md).not.toContain("## Topic");
+    expect(md).not.toContain("oldprep1");
     expect(appointmentPrepMarkdown({ title: "X", kind: "CALL", format: null, timing: null, startsAt: "2026-12-10T08:30:00.000Z", endsAt: null, deadlineAt: null,
       timeZone: "Asia/Bangkok", location: null, notes: null, sourceRef: null }, "Asia/Bangkok", "el")).toContain("## Γιατί αξίζει\n\nΔεν έχει γραφτεί ακόμα στο ραντεβού.");
   });
@@ -130,15 +144,39 @@ describe("appointments routes", () => {
     const base = { startsAt: "2099-01-01T05:00:00.000Z", kind: "CALL", timeZone: "UTC" } as const;
     const older = await repository.create("user:a", { ...base, title: "Older row", notes: null });
     const kept = await repository.create("user:a", { ...base, title: "Kept", notes: "PREP FILE: artifact:kept01" });
-    await repository.create("user:a", { ...base, title: "File deleted", notes: "WHAT: y\nPREP FILE: artifact:gone01" });
+    const gone = await repository.create("user:a", { ...base, title: "File deleted", notes: "WHAT: y\nPREP FILE: artifact:gone01\nPREP FILE: artifact:gone02" });
+    // Each restart used to add a line (selectry had 5, 18/12): the last live one stays alone.
+    const piled = await repository.create("user:a", { ...base, title: "Piled", notes: "WHAT: z\nPREP FILE: a (artifact:gone03)\nPREP FILE: a (artifact:kept01)\nPREP FILE: a (artifact:gone04)" });
     const done = await repository.create("user:a", { ...base, title: "Done", notes: null });
     await repository.update("user:a", done.id, { status: "DONE" });
-    expect(await service.backfillPrep()).toBe(2);
+    expect(await service.backfillPrep()).toBe(3);
     expect(made.sort()).toEqual(["File deleted", "Older row"]);
     expect((await repository.get("user:a", older.id))!.notes).toMatch(/^PREP FILE: x-prep\.md \(artifact:made0\d\)$/);
     expect((await repository.get("user:a", kept.id))!.notes).toBe("PREP FILE: artifact:kept01");
+    expect((await repository.get("user:a", gone.id))!.notes).toMatch(/^WHAT: y\nPREP FILE: x-prep\.md \(artifact:made0\d\)$/);
+    expect((await repository.get("user:a", piled.id))!.notes).toBe("WHAT: z\nPREP FILE: a (artifact:kept01)");
     expect((await repository.get("user:a", done.id))!.notes).toBeNull();
     expect(await service.backfillPrep()).toBe(0);
+  });
+
+  // Operator 18/12 (nous_msg:6738e850): an agent rewrites the placeholder, again when the time or notes change, never for its own update.
+  it("asks for the full prep on a new appointment and when its time or notes change, not for a hand-written prep or a title", async () => {
+    const asked: string[] = [];
+    let made = 0;
+    const prep = { has: async () => true, create: async () => ({ id: `artifact:tmpl0${++made}`, name: "x-prep.md" }) };
+    const service = createAppointmentsService({ store: { getUserSettings: async () => null } as never, repository: new InMemoryAppointmentsRepository(), prep,
+      writePrep: async (_owner, item) => { asked.push(item.title); } });
+    const base = { startsAt: "2099-01-01T05:00:00.000Z", kind: "CALL", timeZone: "UTC", notes: NOTES, ...FIXED } as const;
+    const item = await service.add("user:a", { ...base, title: "New" });
+    await service.add("user:a", { ...base, title: "Hand-written", notes: `${NOTES}\nPREP FILE: mine.md (artifact:hand01)` });
+    expect(asked).toEqual(["New"]);
+    await service.update("user:a", item.id, { title: "Renamed" });
+    await service.update("user:a", item.id, { notes: `${NOTES}\nPREP FILE: full.md (artifact:full01)` });
+    expect(asked).toEqual(["New"]);
+    await service.update("user:a", item.id, { startsAt: "2099-01-02T05:00:00.000Z" });
+    await service.update("user:a", item.id, { notes: `${NOTES}\nTOPIC: pricing\nPREP FILE: full.md (artifact:full01)` });
+    expect(asked).toEqual(["New", "Renamed", "Renamed"]);
+    expect(appointmentPrepRequest({ ...item, sourceRef: "gmail:a:1" })).toContain(`${item.id}`);
   });
 
   it("adds, lists upcoming and past, updates, cancels, upserts by source and reminds once per step", async () => {
@@ -224,6 +262,7 @@ describe("appointments routes", () => {
     try {
       const service = appointmentsFor(store)!;
       const owner = "user:appts";
+      await store.updateUserSettings(owner, { dateTime: { timeZone: "Asia/Bangkok" } }); // its slots are Bangkok times; the default is UTC
       const hour = 3_600_000;
       const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
       // Its chosen slot, 12:00-13:00 Bangkok yesterday (within the 11:00-20:00 hours), is over; its deadline is in 6 days.

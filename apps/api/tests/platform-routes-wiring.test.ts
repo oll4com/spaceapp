@@ -16,6 +16,7 @@ vi.mock("../src/setup-wiring.js", async (orig) => ({ ...await orig<object>(),
 vi.mock("../src/public-waitlist-routes.js", async (orig) => ({ ...await orig<object>(), registerPublicWaitlistRoute: rec("waitlist") }));
 vi.mock("../src/app-diagnostics-routes.js", async (orig) => ({ ...await orig<object>(), registerAppDiagnosticsSettingsRoutes: rec("appDiagnostics") }));
 vi.mock("../src/activity-log-routes.js", async (orig) => ({ ...await orig<object>(), registerActivityLogRoutes: rec("activityLog") }));
+vi.mock("../src/module-registry.js", async (orig) => ({ ...await orig<object>(), registerModuleRoutes: rec("modules") }));
 
 const { registerPlatformRoutes } = await import("../src/platform-routes-wiring.js");
 const { WORKER_METRICS_TARGETS } = await import("../src/metrics-scrape.js");
@@ -52,14 +53,14 @@ const arg = (name: string) => captured.args[name]![1] as Record<string, unknown>
 describe("platform routes wiring (ARCH-001 step 84)", () => {
   it("registers in app.ts's order on the same app and returns first setup's voice runtime and credentials", async () => {
     const { app, result } = await wire();
-    expect(captured.order).toEqual(["health", "desktopReleases", "metricsScrape", "get:/metrics", "authSession", "firstSetup", "waitlist", "appDiagnostics", "activityLog"]);
+    expect(captured.order).toEqual(["health", "desktopReleases", "metricsScrape", "get:/metrics", "authSession", "firstSetup", "waitlist", "appDiagnostics", "activityLog", "modules"]);
     for (const name of captured.order.filter((entry) => !entry.startsWith("get:"))) expect(captured.args[name]![0]).toBe(app);
     expect(result).toEqual({ setupOwnerVoiceRuntime: "voice-runtime", setupVoiceCredentials: "voice-credentials" });
   });
 
   it("registers desktop releases and the waitlist only with their optional modules, and scrapes the workers only on stable", async () => {
     await wire({ instance: "dev", modules: [] });
-    expect(captured.order).toEqual(["health", "metricsScrape", "get:/metrics", "authSession", "firstSetup", "appDiagnostics", "activityLog"]);
+    expect(captured.order).toEqual(["health", "metricsScrape", "get:/metrics", "authSession", "firstSetup", "appDiagnostics", "activityLog", "modules"]);
     const scrape = arg("metricsScrape");
     expect(scrape).toMatchObject({ tokenFile: "/run/space/metrics.token", targets: {} });
     expect((scrape.render as () => string)()).toBe("space_up 1\n");

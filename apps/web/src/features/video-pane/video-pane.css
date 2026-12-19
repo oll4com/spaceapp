@@ -23,6 +23,9 @@
   background: color-mix(in srgb, var(--jc-text) 6%, #000); color: var(--jc-muted); transition: border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease; }
 .vd-tile-thumb > img, .vd-tile-thumb > video { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .vd-tile-thumb > svg { width: 26px; height: 26px; }
+.vd-tile-thumb > video[controls] { pointer-events: auto; }
+.vd-tile-thumb > .vd-tile-play { display: grid; place-items: center; width: 100%; height: 100%; border: 0; background: none; color: inherit; cursor: pointer; }
+.vd-tile-thumb > .vd-tile-play svg { width: 26px; height: 26px; }
 .vd-tile-open:hover .vd-tile-thumb { border-color: color-mix(in srgb, var(--jc-accent) 55%, var(--jc-border)); }
 .vd-tile[data-current] .vd-tile-thumb { border-color: var(--jc-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--jc-accent) 45%, transparent); }
 .vd-tile-time, .vd-tile-tag { position: absolute; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }

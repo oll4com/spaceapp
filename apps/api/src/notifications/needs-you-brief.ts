@@ -85,8 +85,9 @@ export async function buildBrief(card: BriefCard, lookups: BriefLookups = {}): P
       named ? read("LOOKUP_MAIL", lookups.mail && (() => lookups.mail!(owner, named))) : null,
       planId ? read("LOOKUP_PLAN", lookups.plan && (() => lookups.plan!(owner, planId))) : null,
       target.startsWith("tab:") && pagePane ? read("LOOKUP_PAGE", lookups.tabUrl && (() => lookups.tabUrl!(pagePane, target.slice(4)))) : null,
-      // No gap: the card names no report, and most panes have none.
-      card.paneId && lookups.lastReport ? read("", () => lookups.lastReport!(owner, card.paneId!)) : null,
+      // No gap: the card names no report, and most panes have none. A copilot's card is about its own item, never its CLI's last report
+      // (stable 17/12: 14 Mail Copilot rule cards were titled with Cody's unrelated progress line "Διόρθωση προς Nous…").
+      card.paneId && lookups.lastReport && (card.source === "AGENT" || card.source === "NOUS") ? read("", () => lookups.lastReport!(owner, card.paneId!)) : null,
       Promise.all(requestIds.map((id) => read("LOOKUP_REQUEST", lookups.request && (() => lookups.request!(owner, id))))),
       Promise.all(cardIds.map((id) => read("LOOKUP_CARD", lookups.card && (() => lookups.card!(owner, id)))))
     ]);

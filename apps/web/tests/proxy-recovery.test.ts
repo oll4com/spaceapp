@@ -71,10 +71,12 @@ async function startApi(port: number, handler: http.RequestListener): Promise<Se
   return server;
 }
 
-function request(port: number, method = "GET", pathname = "/api/recovery") {
+function request(port: number, method = "GET", pathname = "/api/recovery", body?: { data: string; chunked?: boolean }) {
   const startedAt = Date.now();
+  const headers = !body ? undefined
+    : body.chunked ? { "transfer-encoding": "chunked" } : { "content-length": String(Buffer.byteLength(body.data)) };
   return new Promise<{ status: number; body: string; elapsedMs: number }>((resolve, reject) => {
-    const outgoing = http.request({ host: "127.0.0.1", port, path: pathname, method }, (incoming) => {
+    const outgoing = http.request({ host: "127.0.0.1", port, path: pathname, method, headers }, (incoming) => {
       const chunks: Buffer[] = [];
       incoming.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
       incoming.on("end", () => resolve({
@@ -84,7 +86,15 @@ function request(port: number, method = "GET", pathname = "/api/recovery") {
       }));
     });
     outgoing.on("error", reject);
-    outgoing.end();
+    outgoing.end(body?.data);
+  });
+}
+
+function readBody(incoming: http.IncomingMessage) {
+  return new Promise<string>((resolve) => {
+    const chunks: Buffer[] = [];
+    incoming.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    incoming.on("end", () => resolve(Buffer.concat(chunks).toString()));
   });
 }
 
@@ -110,6 +120,25 @@ describe("Space web API recovery proxy", () => {
     expect(response.status).toBe(200);
     expect(response.body).toContain("event: ready");
     expect(seenPath).toBe("/plugins/events");
+  });
+
+  it("offers a websocket upgrade again once a restarting API accepts connections (18/12: terminal 502s on a promote)", async () => {
+    const apiPort = await reservePort();
+    const webPort = await startWeb(apiPort, 1_000);
+    const upgraded = new Promise<number>((resolve, reject) => {
+      const outgoing = http.request({ host: "127.0.0.1", port: webPort, path: "/api/panes/pane:abc/cli/terminal", headers: { connection: "Upgrade", upgrade: "websocket" } });
+      outgoing.on("upgrade", (incoming, socket) => { socket.destroy(); resolve(incoming.statusCode ?? 0); });
+      outgoing.on("response", (incoming) => resolve(incoming.statusCode ?? 0));
+      outgoing.on("error", reject);
+      outgoing.end();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const api = await startApi(apiPort, (incoming, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end('{"ok":true}');
+    });
+    api.on("upgrade", (_incoming, socket) => socket.end("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"));
+    expect(await upgraded).toBe(101);
   });
 
   it("holds an initial GET until the API becomes ready and returns only the recovered 200", async () => {
@@ -201,6 +230,66 @@ describe("Space web API recovery proxy", () => {
     expect(response.status).toBe(502);
     expect(mutationAttempts).toBe(1);
     expect(readinessProbes).toBe(0);
+  });
+
+  it("resends a small POST body once the API accepts connections again, and only after a refused connection (18/12)", async () => {
+    const apiPort = await reservePort();
+    const webPort = await startWeb(apiPort, 1_000);
+    const pending = request(webPort, "POST", "/api/recovery", { data: '{"text":"hello"}' });
+
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const received: string[] = [];
+    await startApi(apiPort, async (incoming, response) => {
+      if (incoming.url?.startsWith("/readyz")) {
+        response.writeHead(200);
+        response.end();
+        return;
+      }
+      received.push(await readBody(incoming));
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end('{"recovered":true}');
+    });
+
+    const response = await pending;
+
+    expect(response.status).toBe(200);
+    expect(received).toEqual(['{"text":"hello"}']);
+  });
+
+  it("finishes an in-flight reply on SIGTERM before it exits (18/12: a deploy cut a created room's 201 into a 502)", async () => {
+    const apiPort = await reservePort();
+    let reached: () => void = () => {};
+    const arrived = new Promise<void>((resolve) => { reached = resolve; });
+    await startApi(apiPort, async (incoming, response) => {
+      if (incoming.url?.startsWith("/readyz")) {
+        response.writeHead(200);
+        response.end();
+        return;
+      }
+      reached();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      response.writeHead(201, { "content-type": "application/json" });
+      response.end('{"created":true}');
+    });
+    const webPort = await startWeb(apiPort, 1_000);
+    const child = cleanupProcesses.at(-1)!;
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    const pending = request(webPort, "POST", "/api/proof-rooms", { data: "{}" });
+    await arrived;
+    child.kill("SIGTERM");
+
+    expect(await pending).toMatchObject({ status: 201, body: '{"created":true}' });
+    expect(await exited).toBe(0);
+  });
+
+  it("does not hold a chunked POST body while the API refuses connections (18/12)", async () => {
+    const apiPort = await reservePort();
+    const webPort = await startWeb(apiPort, 1_000);
+
+    const response = await request(webPort, "POST", "/api/recovery", { data: "streamed", chunked: true });
+
+    expect(response.status).toBe(502);
+    expect(response.elapsedMs).toBeLessThan(900);
   });
 
   it("shares one readiness probe flight across simultaneous safe requests", async () => {

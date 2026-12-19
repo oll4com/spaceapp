@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { isAgentFileArtifact, isRoomMediaArtifact, type Artifact, type NousDecisionAction, type Room } from "@space/contracts";
 import { redactMemoryText, SpaceNotFoundError } from "@space/runtime";
 import { artifactFilename, localArtifactFilePath } from "../artifact-storage.js";
-import { agentFileMaxBytes, agentFilePreviewKind } from "../cli-agent-files.js";
+import { agentFileMaxBytes, agentFilePreviewKind, type AgentFilePreviewKind } from "../cli-agent-files.js";
 import { descriptorPath, openWorkspacePath } from "../workspace-filesystem.js";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
 
@@ -527,7 +527,7 @@ export function createNousFiles(deps: NousFilesDeps) {
         }
       }));
     },
-    async decisionFiles(owner: string, refs: string[]): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; binary?: true }>> {
+    async decisionFiles(owner: string, refs: string[]): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; binary?: true; file?: DecisionBinaryFile }>> {
       return Promise.all(refs.map(async (ref) => {
         try {
           // Daily Nous errors 14/11 (13/11 17:26: refs.files ["mailrev:exampleRev34"]): a Mail review named there shows its own draft.
@@ -543,10 +543,13 @@ export function createNousFiles(deps: NousFilesDeps) {
             // operator opens in Agent Files or the room's Media is named as what it is; a binary path stays refused.
             if (!(error as { binary?: unknown }).binary || !ref.startsWith("artifact:")) throw error;
             const artifact = await ownedArtifact(owner, ref);
-            return { binary: `${label}: a ${artifact.mimeType} file of ${artifact.byteSize.toLocaleString("en-US")} bytes, not text: `
-              + `the operator opens it in ${isAgentFileArtifact(artifact) ? "Agent Files" : "the room's Media"}.` };
+            const agentFile = isAgentFileArtifact(artifact);
+            // Operator 18/12: the card shows the file itself (preview, MB), not only this line.
+            return { binary: `${label}: a ${artifact.mimeType} file of ${megabytes(artifact.byteSize)}, not text: `
+              + `the operator opens it in ${agentFile ? "Agent Files" : "the room's Media"}.`,
+              file: { name: artifactFilename(artifact), mimeType: artifact.mimeType, size: artifact.byteSize, preview: agentFile ? agentFilePreviewKind(artifact) : "NONE" } };
           });
-          if ("binary" in part) return { ref, text: part.binary, total: null, truncated: false, binary: true as const };
+          if ("binary" in part) return { ref, text: part.binary, total: null, truncated: false, binary: true as const, file: part.file };
           return { ref, text: part.text, total: part.total, truncated: part.end < part.total };
         } catch (error) {
           return { ref, text: null, total: null, truncated: false, error: error instanceof Error ? error.message : "The file could not be read." };
@@ -556,6 +559,8 @@ export function createNousFiles(deps: NousFilesDeps) {
   };
 }
 export type NousFiles = ReturnType<typeof createNousFiles>;
+export interface DecisionBinaryFile { name: string; mimeType: string; size: number; preview: AgentFilePreviewKind }
+const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(2)} MB`;
 export interface ReviewDraftReader { reviewDraft(owner: string, id: string): Promise<{ headers: Array<[string, string]>; body: string; answers?: string } | null> }
 
 /**

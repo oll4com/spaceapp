@@ -37,7 +37,7 @@ const { registerBrowserRoutes } = await import("../src/browser-routes-wiring.js"
 
 afterEach(() => { Object.assign(captured, { order: [], args: {}, proxyCalls: [], protectedListeners: [], settled: [], settleFails: false, released: [] }); vi.useRealTimers(); });
 
-function wire(modules: string[] = ["job-copilot", "mail-copilot"], overrides: Record<string, unknown> = {}) {
+function wire(modules: string[] = ["job-copilot", "mail-copilot", "browser"], overrides: Record<string, unknown> = {}) {
   const warnings: unknown[] = [];
   const audits: unknown[] = [];
   const noted: unknown[] = [];

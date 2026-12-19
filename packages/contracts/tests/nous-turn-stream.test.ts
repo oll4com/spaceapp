@@ -16,7 +16,7 @@ describe("a Nous turn's output, read the same in the worker and from the CLI con
     }
     expect(reader.answered()).toBe(true);
     expect(events).toEqual([{ start: true }, { text: "Όλα " }, { text: "κινούνται." }]);
-    expect(reader.finish(0, "")).toEqual({ text: "Done.", isError: false, turns: 3, costUsd: 0.42, tokens: { "claude-sonnet-5-5": { inputTokens: 10 } } });
+    expect(reader.finish(0, "")).toEqual({ text: "Done.", isError: false, turns: 3, costUsd: 0.42, tokens: { "claude-sonnet-5-5": { inputTokens: 10 } }, sessionId: null });
   });
 
   it("reads a plain JSON answer, and stops one over the limit", () => {

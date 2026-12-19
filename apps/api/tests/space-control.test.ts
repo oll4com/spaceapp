@@ -565,6 +565,16 @@ describe("Space control",()=>{
   expect(result.status).toBe("COMPLETED");
   expect(c.controller.configure).toHaveBeenCalledWith(expect.objectContaining({id:c.panes[0]!.id}),expect.objectContaining({accountProfileId:"google-4"}),"request:one");
  });
+ it("a model change stays COMPLETED when the pane's screen shows error words (16/12 set_pane_model flipped to SILENT_FAILURE_DETECTED)",async()=>{
+  const c=fixture();
+  c.controller.configure.mockResolvedValueOnce({observation:{text:"Traceback (most recent call last): ECONNREFUSED 127.0.0.1:5432\nFatal error"}});
+  const evaluateSilentFailure=vi.fn(async(text:string)=>({available:true,hasSilentFailure:/Traceback|ECONNREFUSED|Fatal error/.test(text),confidence:0.95}));
+  const decisionsService={evaluateDestructive:async()=>({available:true,isDestructive:false,confidence:0,touchesProduction:false}),evaluateSilentFailure};
+  const service=createSpaceControl({...c.options,decisionsService} as never);
+  const result=await service.execute(actor,controlExecuteSchema.parse({roomId:c.room.id,requestId:"model:one",actions:[{kind:"configure",target:{paneIds:[c.panes[0]!.id]},modelId:"test-2"}]}));
+  expect(result.results[0]).toMatchObject({status:"COMPLETED",detail:"Pane control applied."});
+  expect(evaluateSilentFailure.mock.calls.flat().join("\n")).not.toContain("Traceback");
+ });
  it("captures screenshot via server capture engine when no active client is connected",async()=>{
   const c=fixture();
   const captureScreenshot=vi.fn(async()=>({roomId:c.room.id,authenticated:true,captureSource:"AUTHENTICATED_APP",artifactId:"art_shot_1",width:1280,height:800}));

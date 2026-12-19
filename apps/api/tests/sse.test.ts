@@ -125,6 +125,20 @@ describe("SSE helpers", () => {
     expect(listEvents).not.toHaveBeenCalled();
   });
 
+  it("replays only the events after afterId when it lies in the replay page, else the whole page", async () => {
+    const newestFirst = Array.from({ length: 5 }, (_, index): Event => ({ ...event, id: `event:${5 - index}` }));
+    const store = {
+      listEvents: vi.fn<SpaceStore["listEvents"]>(() => [...newestFirst].reverse()),
+      listEventsPage: vi.fn<SpaceStore["listEventsPage"]>((query) => ({ items: newestFirst.slice(0, query.pageSize), total: 5 }))
+    };
+    const ids = (events: Event[]) => events.map((item) => item.id);
+
+    expect(ids(await loadEventStreamReplay(store, { replayLimit: 5, afterId: "event:3" }))).toEqual(["event:4", "event:5"]);
+    expect(ids(await loadEventStreamReplay(store, { replayLimit: 5, afterId: "event:5" }))).toEqual([]);
+    expect(ids(await loadEventStreamReplay(store, { replayLimit: 3, afterId: "event:1" }))).toEqual(["event:3", "event:4", "event:5"]);
+    expect(ids(await loadEventStreamReplay(store, { afterId: "event:4" }))).toEqual(["event:5"]);
+  });
+
   it("collects only matching unseen events and records them as seen", () => {
     const seen = new Set(["event:test-1"]);
     const nextEvent: Event = {

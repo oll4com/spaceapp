@@ -4,8 +4,8 @@ import { api } from "../../api.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { openQuestions } from "./types.js";
 
-/** Activity: workers' open questions to answer, then every project event, newest first. */
-export function ActivityTab({ paneId, events, projects, onChanged }: { paneId: string; events: readonly EngineerEvent[]; projects: readonly EngineerProject[]; onChanged(): void }) {
+/** Activity: workers' open questions to answer, then the project events a page at a time, newest first (the server sends them sorted). */
+export function ActivityTab({ paneId, events, projects, more, onChanged, onMore }: { paneId: string; events: readonly EngineerEvent[]; projects: readonly EngineerProject[]; more?: boolean; onChanged(): void; onMore(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -42,13 +42,14 @@ export function ActivityTab({ paneId, events, projects, onChanged }: { paneId: s
       ))}
       {message ? <p className="jc-message" role="status">{message}</p> : null}
       <ul className="jc-list ec-feed" aria-label={t("Engineer Copilot activity")}>
-        {[...events].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((event) => (
+        {events.map((event) => (
           <li key={event.id} className="ec-feed-item" data-type={event.type.toLowerCase()}>
             <div className="jc-row"><strong>{event.type}</strong><span className="jc-row-meta">{new Date(event.createdAt).toLocaleString()}</span></div>
             <p className="ec-line">{event.message}</p>
           </li>
         ))}
       </ul>
+      {more ? <button type="button" className="jc-button ghost" onClick={onMore}>{t("Load earlier")}</button> : null}
       {!events.length ? <p className="jc-muted jc-empty">{t("No activity yet.")}</p> : null}
     </div>
   );

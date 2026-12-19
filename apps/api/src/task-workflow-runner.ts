@@ -140,7 +140,8 @@ export function createTaskWorkflowRunner(deps: Deps) {
       const at = iso();
       const id = await store.insertTaskStepRun!(run.id, { stepId: node.id, at, status, detail, input, ...extra });
       return { id, taskId: task.id, taskTitle: task.title, roomId: extra.roomId ?? null, roomName: null, paneId: extra.paneId ?? null, paneName: null, dueAt: run.at, at, status,
-        typed: false, detail, reportAt: null, report: null, decisionId: null, stepId: node.id, parentRunId: run.id, input, output: extra.output ?? null };
+        typed: false, detail, reportAt: null, report: null, decisionId: null, stepId: node.id, parentRunId: run.id, input, output: extra.output ?? null,
+        reason: null, runtimeId: null, modelId: null, endedAt: null, events: [] };
     };
     const instant = async (work: () => Promise<string>, done: (result: string) => { detail: string; output: string }) => {
       try { const result = await work(); return await insert("SUCCEEDED", done(result).detail, { output: done(result).output }); }

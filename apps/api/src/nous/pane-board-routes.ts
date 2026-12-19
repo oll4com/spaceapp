@@ -10,7 +10,7 @@ import type { NewNousLedgerRow } from "@space/db";
 import { redactMemoryText, SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { grantsFromOperatorLine, noteOperatorPromoteLine } from "../queue-operator-grants.js";
 import { requestNousClient } from "../request-helpers.js";
-import { roomQuestionPick } from "../room-agent-event-routing.js";
+import { roomQuestionOther, roomQuestionPick } from "../room-agent-event-routing.js";
 import { PLAN_DO_IT_YOURSELF } from "./plan-needs-you.js";
 import { paneLabel } from "./digest.js";
 import type { PaneBoardService } from "./pane-board.js";
@@ -31,7 +31,7 @@ export interface PaneBoardRouteDeps {
   /** The question a CLI pane's screen asks now (`paneReports.questionText`); null when it shows none. Absent: a question card's pick goes to Nous. */
   paneQuestion?(room: Room, pane: Pane): Promise<string | null>;
   /** Nous's space_answer_pane path: critical prompts come back refused. */
-  answerPrompt(owner: string, room: Room, pane: Pane, answer: string): Promise<NousToolOutcome>;
+  answerPrompt(owner: string, room: Room, pane: Pane, answer: string, submit?: boolean): Promise<NousToolOutcome>;
   /** The copilot's own answer path (Nous's space_copilot_answer), as the operator. */
   answerCopilot(owner: string, input: { copilot: NousCopilot; questionId: string; paneId: string; answer: string }): Promise<string>;
   /** The operator's message to Nous; it starts a Nous turn. */
@@ -287,8 +287,11 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     const wait = await deps.planWait?.(owner, record).catch(() => null) ?? null;
     let cleared = false;
     // Operator 17/12 (Jack, card b7670189): a pane's menu pick sent only to Nous waited for an act Nous promised and never made; Space types its key itself.
-    const roomKey = record.source === "ROOM_AGENT" && record.kind === "QUESTION" && found && input.option && !input.text && !by && !mobile && !back && deps.paneQuestion
-      ? roomQuestionPick(await deps.paneQuestion(found.room, found.pane).catch(() => null) ?? "", ask, input.option) : null;
+    const roomScreen = record.source === "ROOM_AGENT" && record.kind === "QUESTION" && found && !by && !mobile && !back && deps.paneQuestion && Boolean(input.option) !== Boolean(input.text?.trim())
+      ? await deps.paneQuestion(found.room, found.pane).catch(() => null) ?? "" : null;
+    const roomKey = roomScreen !== null && input.option ? roomQuestionPick(roomScreen, ask, input.option) : null;
+    // Operator 17/12 (Iris, card 4ce7c0bc): their own words went only to Nous too; Space picks the menu's "Type something" entry and types them there.
+    const roomOther = roomScreen !== null && !input.option ? roomQuestionOther(roomScreen, ask) : null;
     const target = ask.answer;
     let routed = target.kind;
     let display: string;
@@ -368,16 +371,20 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
         const said = input.option === "Done" ? "Done" : "Approved";
         return cleared ? `${said}: the plan no longer waits on you, and Nous carries on.` : `${said}: sent to Nous.`;
       });
-    } else if (found && roomKey) {
+    } else if (found && (roomKey || roomOther)) {
       const outcome = await attempt(async () => {
-        const typed = await deps.answerPrompt(owner, found.room, found.pane, roomKey);
+        // The entry's key alone (no Enter) opens its text field; the words then go in with Enter (checked on Claude Code 2.1.351, 17/12).
+        const opened = roomOther ? await deps.answerPrompt(owner, found.room, found.pane, roomOther, false) : null;
+        if (opened && !opened.ok) { if (!opened.refused) throw new Error(opened.result || opened.display); return opened; }
+        const typed = await deps.answerPrompt(owner, found.room, found.pane, roomKey ?? input.text!.replace(/\s+/g, " ").trim());
         if (!typed.ok && !typed.refused) throw new Error(typed.result || typed.display);
         return typed;
       });
       if (outcome.ok) {
         routed = "PANE";
-        await toNous(`\n(Space typed ${roomKey} into the pane's menu: it is answered, do not answer it again.)`).catch(() => undefined);
-        display = `Picked in ${paneLabel(found.pane)}: it goes on with your answer.`;
+        await toNous(roomKey ? `\n(Space typed ${roomKey} into the pane's menu: it is answered, do not answer it again.)`
+          : "\n(Space typed these words into the pane's question: it is answered, do not answer it again.)").catch(() => undefined);
+        display = roomKey ? `Picked in ${paneLabel(found.pane)}: it goes on with your answer.` : `Typed into ${paneLabel(found.pane)}'s question: it goes on with your answer.`;
       } else display = await attempt(() => toNous(`\n(Space did not type it: ${outcome.result})`));
     } else {
       if (back) routed = "NOUS";

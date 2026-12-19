@@ -8,12 +8,12 @@ const owner = "user:operator";
 const ctx = { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" };
 const start = Date.parse("2026-11-06T04:30:00Z");
 
-function setup() {
+function setup(ownerChosenTimeZone?: NousToolDeps["ownerChosenTimeZone"]) {
   let clock = start;
   const notes = new InMemoryNousRepository();
   const push = vi.fn(async () => {});
   const emergency = createPaceCapEmergency({ notes, push, now: () => clock });
-  const nous = createNousTools({ rooms: async () => [], listPanes: async () => [], paceCapEmergency: { ...emergency, sends: true } } as unknown as NousToolDeps);
+  const nous = createNousTools({ rooms: async () => [], listPanes: async () => [], paceCapEmergency: { ...emergency, sends: true }, ownerChosenTimeZone } as unknown as NousToolDeps);
   return { notes, push, emergency, nous, advance: (ms: number) => { clock += ms; }, now: () => clock };
 }
 
@@ -32,6 +32,18 @@ describe("Space Gateway pace cap emergency (space_pace_cap_emergency)", () => {
     expect(f.push).toHaveBeenCalledTimes(2);
     expect(await f.emergency.active(owner)).toBeNull();
     expect((await f.nous.execute("space_pace_cap_emergency", { action: "status" }, ctx)).result).toBe("PACE CAP EMERGENCY off.");
+  });
+
+  it("shows the until in the operator's zone setting, Asia/Bangkok when they chose none or it cannot be read", async () => {
+    const athens = await setup(async () => "Europe/Athens").nous.execute("space_pace_cap_emergency", { action: "on", panes: "all", reason: "find a server", hours: 2 }, ctx);
+    expect(athens.result).toMatch(/^PACE CAP EMERGENCY ON until 08:30 Europe\/Athens/);
+    const unread = await setup(async () => { throw new Error("settings down"); }).nous.execute("space_pace_cap_emergency", { action: "on", panes: "all", reason: "find a server", hours: 2 }, ctx);
+    expect(unread.result).toMatch(/^PACE CAP EMERGENCY ON until 13:30 Asia\/Bangkok/);
+    // UTC the operator chose stays UTC; no zone chosen (the default UTC since 6561e1f015) shows the operator's working zone.
+    const utc = await setup(async () => "UTC").nous.execute("space_pace_cap_emergency", { action: "on", panes: "all", reason: "find a server", hours: 2 }, ctx);
+    expect(utc.result).toMatch(/^PACE CAP EMERGENCY ON until 06:30 UTC/);
+    const unset = await setup(async () => null).nous.execute("space_pace_cap_emergency", { action: "on", panes: "all", reason: "find a server", hours: 2 }, ctx);
+    expect(unset.result).toMatch(/^PACE CAP EMERGENCY ON until 13:30 Asia\/Bangkok/);
   });
 
   it("opens it for all background work, 12 hours by default and a week at most, and ends by itself", async () => {

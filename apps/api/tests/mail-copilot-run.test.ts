@@ -56,6 +56,7 @@ function fakeGmail(token: string, inbox: FakeMessage[], aliases: string[] = []) 
     if (path === "/messages/send") return Response.json({ id: `sent-${writes.length}`, threadId: (body as { threadId?: string }).threadId ?? "thread-new" });
     const part = /^\/messages\/([^/]+)\/attachments\/([^/]+)$/.exec(path);
     if (part) { const file = inbox.find((entry) => entry.id === part[1])?.files?.find((entry) => entry.id === part[2]); return file ? Response.json({ data: b64(file.data) }) : Response.json({ error: { message: "nope" } }, { status: 404 }); }
+    if (path === "/messages") { const from = /^from:(\S+)$/.exec(url.searchParams.get("q") ?? "")?.[1]; return Response.json({ messages: inbox.filter((entry) => from && entry.from.toLowerCase().includes(from)).sort((a, b) => a.minutesAgo - b.minutesAgo).map(({ id }) => ({ id })) }); }
     const message = /^\/messages\/([^/]+)$/.exec(path);
     if (message) { const row = inbox.find((entry) => entry.id === message[1]); return row ? Response.json(full(row)) : Response.json({ error: { message: "nope" } }, { status: 404 }); }
     if (path === "/drafts") return Response.json({ id: "draft-1", message: { id: "draft-msg-1", threadId: "t-draft-1" } });
@@ -589,7 +590,7 @@ describe("mail copilot run loop", () => {
         payload: { draft: { account: "me@gmail.com", to: ["sales@vendor.example"], subject: "Re: Hardware program", text, threadId: "t1" }, summary: "Hardware program reply" } });
       const mixed = await review("SpaceApp is built by INTRATRADE; our sister company Exampleco also applies.");
       expect(mixed.statusCode).toBe(409);
-      expect(mixed.json().error.message).toContain("names both INTRATRADE and EXAMPLECO");
+      expect(mixed.json().error.message).toContain("names INTRATRADE and EXAMPLECO");
       expect(await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"], limit: 10 })).toEqual([]);
       expect((await review("SpaceApp is built by INTRATRADE.")).statusCode).toBe(200);
     } finally {
@@ -829,6 +830,17 @@ describe("mail copilot run loop", () => {
     // The payment gate: a NOT_FOUND bank check never rides a reply that confirms the deposit.
     await expect(service.requestReview(owner, pane, { draft: { ...draft, text: "Λάβαμε την κατάθεσή σας." }, summary: "Deposit", paymentCheck: { status: "NOT_FOUND", source: "Eurobank 4/12" } }))
       .rejects.toThrow("found no payment");
+  });
+
+  // Nous 18/12 (goal 401b115b): the domain alone read a Greek company on a .com domain as foreign; its own last mail to us shows its language.
+  it("lets the copilot's Greek new mail go to a .com recipient who wrote to us in Greek, and refuses it to one who never did", async () => {
+    const gmail = fakeGmail("token-me", [{ id: "m9", threadId: "t9", from: "Πωλήσεις <sales@greekco.test>", subject: "Προσφορά", minutesAgo: 600, labelIds: ["INBOX"], plain: "Καλησπέρα, θα θέλαμε μια προσφορά για το έργο." }]);
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository: new InMemoryMailCopilotRepository() });
+    const store = new InMemorySpaceStore();
+    const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const mail = { account: "me@gmail.com", cc: [], bcc: [], subject: "Η προσφορά μας", text: "Καλησπέρα σας, σας στέλνουμε την προσφορά για το έργο που ζητήσατε." };
+    await expect(service.draft("user:owner", pane, { ...mail, to: ["buyer@foreignco.test"] }, [], "agent")).rejects.toThrow("write it in English");
+    await expect(service.draft("user:owner", pane, { ...mail, to: ["Πωλήσεις <sales@greekco.test>"] }, [], "agent")).resolves.toMatchObject({ draftId: "draft-1" });
   });
 
   // Operator 4/12 nous_msg:ce8cce07: the copilot never sends payment mail on its own; 5/12 nous_msg:9fcf6cc9: a routine order mail goes under its autonomy,
@@ -1501,7 +1513,7 @@ describe("mail copilot run loop", () => {
     try {
       const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
       const remove = (draftId: string) => app.inject({ method: "POST", url: `${cli}/draft/delete`, headers: agent, payload: { account: "me@gmail.com", draftId } });
-      expect((await app.inject({ method: "POST", url: `${cli}/draft`, headers: agent, payload: { account: "me@gmail.com", to: ["anna@acme.com"], subject: "Test", text: "Test draft" } })).json())
+      expect((await app.inject({ method: "POST", url: `${cli}/draft`, headers: agent, payload: { account: "me@gmail.com", to: ["anna@acme.com"], subject: "Quote", text: "Quote draft" } })).json())
         .toEqual({ draftId: "draft-1", messageId: "draft-msg-1", threadId: "t-draft-1" });
       // 2/12: a new conversation's DRAFTED event carries Gmail's thread id, so watchDrafts follows it.
       expect((await repository.listEvents(owner, { types: ["DRAFTED"] }))[0]).toMatchObject({ threadId: "t-draft-1" });

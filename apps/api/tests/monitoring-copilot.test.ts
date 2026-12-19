@@ -354,7 +354,7 @@ describe("Monitoring Copilot with no pane open (Nous 2026-10-28)", () => {
     const raised: NotificationRaiseInput[] = [];
     const resolved: string[] = [];
     const errors: string[] = [];
-    const { collector } = fakeCollector();
+    const { collector, state } = fakeCollector();
     const options = { repository: new InMemoryMonitoringCopilotRepository(), collector, admins: async () => ["user:operator"], log: { error: (_details: unknown, message: string) => { errors.push(message); } },
       store: { updateMonitoringCopilotMetadata: (paneId: string, metadata: never) => store.updateMonitoringCopilotMetadata(paneId, metadata), listRooms: () => [room], listPanes: (roomId: string, includeClosed?: boolean) => store.listPanes(roomId, includeClosed) },
       notifications: { raise: async (input: unknown) => { raised.push(input as NotificationRaiseInput); return {} as never; }, resolve: async (_owner: string, key: string) => { resolved.push(key); return 1; } } };
@@ -363,6 +363,19 @@ describe("Monitoring Copilot with no pane open (Nous 2026-10-28)", () => {
     await service.watch();
     expect(errors).toEqual(["Monitoring Copilot: no pane watches the collector, its alerts reach no one"]);
     expect(raised).toEqual([expect.objectContaining({ ownerUserId: "user:operator", source: "MONITORING_COPILOT", kind: "MONITORING_UNWATCHED", severity: "ATTENTION", dedupeKey: "monitoring:unwatched" })]);
+    // 18/12: the card carries what fires on the collector, refreshed in place (same key) when that changes, never again for the same list.
+    state.alerts = [alert("0f6830bc2f489a7d", "OpenwrtHttpsProbeDown", "critical")];
+    await service.watch();
+    await service.watch();
+    expect(raised).toHaveLength(2);
+    expect(raised[1]).toMatchObject({ dedupeKey: "monitoring:unwatched", body: expect.stringContaining("- CRITICAL OpenwrtHttpsProbeDown on 192.0.2.1:9100: OpenwrtHttpsProbeDown summary") });
+    // After an API restart with the card still open, the card is refreshed but the error is not logged again.
+    const restarted = createMonitoringCopilotService({ ...options, collectorConfig: COLLECTOR,
+      notifications: { ...options.notifications, unresolvedBySource: async () => [{ dedupeKey: "monitoring:unwatched" }] as never } });
+    await restarted.watch();
+    expect(errors).toHaveLength(1);
+    expect(raised).toHaveLength(3);
+    state.alerts = [];
     const pane = store.createPane({ roomId: room.id, title: "Monitoring Copilot", mode: "MONITORING_COPILOT", terminalRuntimeId: "cli:claude" });
     store.updatePane(pane.id, { isClosed: true });
     expect(await service.watch()).toMatchObject({ owners: 1 });
@@ -617,6 +630,11 @@ describe("Monitoring Copilot self-healing gate", () => {
     await service.decideReview(owner, pane, second.reviewId, { approve: false });
     await expect(service.startApproved(owner, pane, second.actionId)).rejects.toThrow(/DECLINED/);
     expect((await service.actions(owner, {})).map((action) => action.status)).toEqual(["DECLINED", "VERIFIED"]);
+    expect(raised.at(-1)).toMatchObject({ title: "Approve service restart on vm_lab_b?" });
+    // Daily Nous errors 18/12 («Approve other on civo-host2?» answered «I need more information»): an OTHER change asks its summary.
+    await service.beginAction(owner, pane, begin([alertId], { kind: "OTHER", target: "civo-host2", summary: "Move two RDP profiles from C: to X: on VM 203." }));
+    expect(raised.at(-1)).toMatchObject({ title: "Approve on civo-host2: Move two RDP profiles from C: to X: on VM 203?",
+      payload: { ask: { question: "Approve on civo-host2: Move two RDP profiles from C: to X: on VM 203?" } } });
   });
 
   it("runs only bounded changes on Full: a firing alert, safe kinds, a backup, one at a time, four an hour; failures alert at once", async () => {

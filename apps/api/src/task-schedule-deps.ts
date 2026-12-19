@@ -15,7 +15,7 @@ import type { NousTurnItem } from "./nous/turn-items.js";
  */
 export interface TaskScheduleRunnerDeps {
   store: Pick<SpaceStore, "dueTaskSchedules" | "claimTaskSchedule" | "getPane" | "getRoom"> & Partial<Pick<SpaceStore, "settleTaskRuns" | "pruneTaskRuns" | "bindTaskItem" | "listTaskRuns" | "listTaskItems" | "updateTaskItem" | "listPanes" | "listRooms" | "awaitingApprovalTaskRuns" | "updateAwaitingTaskRun"
-    | "getTaskItem" | "activeTaskWorkflowRuns" | "insertTaskStepRun" | "updateTaskRun">>;
+    | "getTaskItem" | "activeTaskWorkflowRuns" | "insertTaskStepRun" | "updateTaskRun" | "retryQuotaTaskRuns">>;
   inspect(pane: Pane): Promise<RoomPaneObservation>;
   /** requestId (OBS-006): the id the typing is traced and logged under; a task's own is kept on its run. */
   answer(pane: Pane, input: { expectedSessionId: string; answer: string; submit: boolean; expectedPromptFingerprint: string }, requestId?: string): Promise<unknown>;

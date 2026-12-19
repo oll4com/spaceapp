@@ -8,7 +8,7 @@ import { operatorLanguageRule } from "../agent-bootstrap.js";
 import { CODEX_LB_BASE_URL, getCodexApiKey } from "../asteroids-arena/providers.js";
 import { jsonFileStore } from "./json-file-store.js";
 import { gatewayReviewAsk, type MemoryReviewDeps } from "./memory-review.js";
-import { memoryEntries, readMemoryMonthlies, type MemoryEntryLite } from "./operator-facts.js";
+import { readMemoryEntries, type MemoryEntryLite } from "./operator-facts.js";
 import { rankByWords } from "./retrieval.js";
 
 /**
@@ -230,8 +230,8 @@ export function createRuleReview(deps: RuleReviewDeps) {
       // A new rule left without a finding waits and is asked again with the next intake, not in 7 days.
       for (const id of pending) if (!found.some((item) => item.ruleIds.includes(id))) current.reviewed[id] = new Date(now() - RULE_REVIEW_AGAIN_MS + RULE_REVIEW_INTAKE_WAIT_MS).toISOString();
       for (const id of Object.keys(current.reviewed)) if (!rules.some((rule) => rule.id === id)) delete current.reviewed[id];
-      // Asked already: an open finding on these rules, or one the operator kept for the same reason.
-      const known = (item: Found) => current.findings.some((finding) => (finding.status === "OPEN" || (finding.status === "KEPT" && finding.kind === item.kind))
+      // Asked already: an open finding on these rules, or one the operator answered for the same reason (never asked twice).
+      const known = (item: Found) => current.findings.some((finding) => (finding.status === "OPEN" || finding.kind === item.kind)
         && item.ruleIds.every((id) => finding.ruleIds.includes(id)));
       const fresh = found.filter((item) => !known(item)).map((item): NousRuleFinding => ({ id: `rule_finding:${randomUUID().replace(/-/g, "").slice(0, 16)}`, at: iso(),
         ...item, status: "OPEN", outcome: null, decisionId: null }));
@@ -243,7 +243,8 @@ export function createRuleReview(deps: RuleReviewDeps) {
       current.last = { at: iso(), status: "DONE", error: null };
       // One card at a time (a first pass is ~20 batches): while one waits, new findings wait in the tab and join the next card.
       const waiting = current.findings.some((finding) => finding.status === "OPEN" && finding.decisionId);
-      return { added: fresh, ask: waiting ? [] : current.findings.filter((finding) => finding.status === "OPEN" && !finding.decisionId) };
+      // Only a finding with a proposed fix becomes a card; one without wording waits in Nous › Rules (operator 18/12: Approve looped on it).
+      return { added: fresh, ask: waiting ? [] : current.findings.filter((finding) => finding.status === "OPEN" && !finding.decisionId && (finding.fix || finding.untag)) };
     });
     const { added, ask } = result;
     const decision = ask.length ? await deps.decide(ruleReviewDecision(owner, ask)).catch((error: unknown) => {
@@ -379,8 +380,8 @@ export function createRuleReview(deps: RuleReviewDeps) {
         for (const [index, id] of findingIds.entries()) {
           const finding = state.findings.find((item) => item.id === id);
           if (!finding || finding.status !== "OPEN") continue;
-          const apply = chosen(index) && (finding.fix || finding.untag);
-          if (!apply && chosen(index)) { outcomes.push(`${index + 1}: no wording proposed, open in Nous › Rules`); continue; }
+          // Approve on a finding with no wording keeps the rules (operator 18/12): left open, it came back on every card.
+          const apply = chosen(index) && Boolean(finding.fix || finding.untag);
           outcomes.push(`${index + 1}: ${await settle(state, finding, { choice: apply ? "APPLY" : "KEEP" }).catch((error: unknown) => `Failed: ${error instanceof Error ? error.message : String(error)}`)}`);
         }
         // The card is answered: what stays open joins the next card.
@@ -435,7 +436,7 @@ export function wireRuleReview(app: FastifyInstance, env: { memoryMonthly: strin
   late: { service?: { ask(input: NewNousDecision): Promise<NousDecision>; withdraw(owner: string, id: string, reason: string): Promise<unknown>; stepLog(owner: string, event: string, data: Record<string, unknown>): void } };
   owner(request: FastifyRequest): Promise<string>; assertPerson(request: FastifyRequest): void }): RuleReview | null {
   const { memoryMonthly, memory, late } = env;
-  const review = memoryMonthly && memory ? createRuleReview({ rules: async () => memoryEntries(await readMemoryMonthlies(memoryMonthly)).filter((entry) => entry.tags.some((tag) => RULE_TAG.test(tag))),
+  const review = memoryMonthly && memory ? createRuleReview({ rules: async () => (await readMemoryEntries(memoryMonthly)).filter((entry) => entry.tags.some((tag) => RULE_TAG.test(tag))),
     messages: (owner, since) => operatorMessagesSince(env.repository, owner, since),
     language: async (owner) => operatorLanguageRule(chosenAgentLanguageOf(await env.store.getUserSettings(owner) as Parameters<typeof chosenAgentLanguageOf>[0])),
     ask: (input) => gatewayReviewAsk({ ...input, light: true }), vet: opusReviewAsk, save: (input, traceId) => memory.save({ scope: "SYSTEM", roomId: null, ...input }, traceId), decide: (input) => late.service!.ask(input),

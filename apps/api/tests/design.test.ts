@@ -7,7 +7,9 @@ import { join } from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
-import { DESIGN_TEMPLATE_IDS, type Event } from "@space/contracts";
+import { DESIGN_TEMPLATE_IDS, type DesignAsset, type DesignRequest, type Event, type Pane } from "@space/contracts";
+import Fastify from "fastify";
+import { DESIGN_PANE_PAGE, registerDesignRoutes } from "../src/design/routes.js";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
@@ -98,6 +100,16 @@ describe("Design pane routes", () => {
       const browser = store.createPane({ roomId: room.id, title: "Browser", mode: "BROWSER" });
       expect((await app.inject({ method: "PUT", url: `/api/panes/${encodeURIComponent(browser.id)}/design/preview`, headers, payload: { templateId: "quote-card", formatId: "square" } })).statusCode).toBe(409);
       expect((await app.inject({ method: "GET", url: `${url}/preview` })).statusCode).toBe(401);
+    } finally { await app.close(); }
+  });
+
+  it("drops a pane's preview when the pane closes (operator 18/12)", async () => {
+    const { app, pane, headers, url } = await fixture();
+    try {
+      expect((await app.inject({ method: "PUT", url: `${url}/preview`, headers, payload: { templateId: "quote-card", formatId: "square" } })).statusCode).toBe(200);
+      expect((await app.inject({ method: "GET", url: `${url}/preview`, headers })).statusCode).toBe(200);
+      expect((await app.inject({ method: "DELETE", url: `/api/panes/${encodeURIComponent(pane.id)}`, headers })).statusCode).toBe(200);
+      expect((await app.inject({ method: "GET", url: `${url}/preview`, headers })).statusCode).toBe(404);
     } finally { await app.close(); }
   });
 
@@ -472,6 +484,33 @@ describe("Design pane documents (Whiteboard and Page builder, plan clipboard:eom
       const browser = store.createPane({ roomId: room.id, title: "Browser", mode: "BROWSER" });
       expect((await app.inject({ method: "GET", url: `/api/panes/${encodeURIComponent(browser.id)}/design/documents/whiteboard`, headers })).statusCode).toBe(409);
       expect((await app.inject({ method: "GET", url: board })).statusCode).toBe(401);
+    } finally { await app.close(); }
+  });
+});
+
+describe("Design pane pages (18/12: the whole library and every request every 20 s made the pane lag)", () => {
+  it("pages the library and this pane's requests only when the pane asks, keeping older open requests", async () => {
+    const pane = { id: "pane:design0001", mode: "DESIGN" } as unknown as Pane;
+    const request = (id: number, status: string, designPaneId: string | null = pane.id) => ({ id: `dreq:r${id}`, status, designPaneId }) as unknown as DesignRequest;
+    // Newest first, as the repository answers: another pane's request, 55 delivered of this pane, one old request still queued.
+    const requests = [request(0, "DELIVERED", "pane:other0001"), ...Array.from({ length: 55 }, (_, index) => request(index + 1, "DELIVERED")), request(99, "QUEUED", null)];
+    const assets = Array.from({ length: 120 }, (_, index) => ({ id: `dasset:a${index}` }) as unknown as DesignAsset);
+    const service = { listRequests: async () => requests, listAssets: async (_owner: string, filter: { limit?: number }) => assets.slice(0, filter.limit) } as never;
+    const app = Fastify();
+    registerDesignRoutes(app, service, { store: { getPane: async () => pane } as never, routeOptions: {}, authenticatedOwner: async () => "user:owner", assertPaneAccess: async () => undefined,
+      parseBody: (schema, body) => schema.parse(body), parseQuery: (schema, query) => schema.parse(query), audit: async () => undefined, artifactRoot: "/nonexistent" });
+    const get = async (path: string) => (await app.inject({ method: "GET", url: `/api/panes/pane%3Adesign0001/design/${path}` })).json();
+    try {
+      expect((await get("requests")).requests).toHaveLength(56);
+      const first = await get("requests?pages=1");
+      expect(first.requests).toHaveLength(DESIGN_PANE_PAGE + 1);
+      expect(first.requests.at(-1).id).toBe("dreq:r99");
+      expect(first.requests.some((entry: DesignRequest) => entry.designPaneId === "pane:other0001")).toBe(false);
+      expect(first.hasMore).toBe(true);
+      expect(await get("requests?pages=2")).toMatchObject({ requests: { length: 56 }, hasMore: false });
+      expect((await get("assets")).assets).toHaveLength(120);
+      expect(await get("assets?pages=1")).toMatchObject({ assets: { length: DESIGN_PANE_PAGE }, hasMore: true });
+      expect(await get("assets?pages=3")).toMatchObject({ assets: { length: 120 }, hasMore: false });
     } finally { await app.close(); }
   });
 });

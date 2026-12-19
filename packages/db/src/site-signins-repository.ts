@@ -1,4 +1,5 @@
-import { siteSigninKeySchema, siteSigninRecordSchema, type SiteSignin, type SiteSigninInput } from "@space/contracts";
+import { signinCodeBlockedUntil, siteSigninKeySchema, siteSigninRecordSchema, type SiteSignin, type SiteSigninInput } from "@space/contracts";
+import { SpaceConflictError } from "@space/runtime";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 import { rollbackKeepingError } from "./rollback.js";
 
@@ -10,7 +11,9 @@ export interface SiteSigninsRepository {
 }
 /** Omitted fields preserve known facts. A submitted form is an attempt, never proof of authentication. */
 function update(old: SiteSignin | null, raw: SiteSigninInput, by: string, at: string): SiteSignin {
-  const { outcome, reason, site, accountLabel, ...changes } = siteSigninRecordSchema.parse(raw);
+  const { outcome, reason, retryAfter, site, accountLabel, ...changes } = siteSigninRecordSchema.parse(raw);
+  const blockedUntil = outcome === "CODE_REQUESTED" ? signinCodeBlockedUntil(old, at) : null;
+  if (blockedUntil) throw new SpaceConflictError(codeRefusal(old!, blockedUntil));
   const value: SiteSignin = { method: "OTHER", lastSuccessAt: null, lastSuccessBy: null, successCount: 0,
     lastFailureAt: null, lastFailureReason: null, pendingAttempt: null, history: [], ...old, ...changes, site, accountLabel, updatedAt: at };
   if (outcome === "SUCCESS" && old?.pendingAttempt && (!changes.method || changes.method === old.pendingAttempt.method)) {
@@ -19,14 +22,28 @@ function update(old: SiteSignin | null, raw: SiteSigninInput, by: string, at: st
     if (changes.vaultHandle === undefined && old.pendingAttempt.vaultHandle) value.vaultHandle = old.pendingAttempt.vaultHandle;
     if (changes.browserProfileId === undefined && old.pendingAttempt.browserProfileId) value.browserProfileId = old.pendingAttempt.browserProfileId;
   }
-  if (outcome === "SUCCESS") { value.lastSuccessAt = at; value.lastSuccessBy = by; value.successCount++; value.pendingAttempt = null; }
-  if (outcome === "FAILURE") { value.lastFailureAt = at; value.lastFailureReason = reason ?? null; value.pendingAttempt = null; }
+  if (outcome === "SUCCESS") { value.lastSuccessAt = at; value.lastSuccessBy = by; value.successCount++; value.pendingAttempt = null; value.codeRequest = null; value.cooldownUntil = null; }
+  if (outcome === "FAILURE") { value.lastFailureAt = at; value.lastFailureReason = reason ?? null; value.pendingAttempt = null; value.codeRequest = null; }
   if (outcome === "PENDING") value.pendingAttempt = { at, by, method: changes.method ?? old?.method ?? "OTHER", vaultHandle: changes.vaultHandle ?? null, browserProfileId: changes.browserProfileId ?? null, usernameLabel: changes.username ?? null };
   // A Vault attempt must not replace a proven SSO recipe until the agent confirms it worked.
   if (outcome === "PENDING" && old) { Object.assign(value, old, { updatedAt: at, pendingAttempt: value.pendingAttempt }); }
+  // The code ledger is no proof of a recipe either: it keeps the known facts.
+  if (outcome === "CODE_REQUESTED" || outcome === "COOLDOWN") {
+    // shortcut: 1 hour when the provider names no time (Microsoft's «reached your limit» names none); pass retryAfter when it does.
+    const ledger = outcome === "CODE_REQUESTED" ? { codeRequest: { at, by } }
+      : { cooldownUntil: new Date(retryAfter ? Date.parse(retryAfter) : Date.parse(at) + 3_600_000).toISOString(), lastFailureAt: at, lastFailureReason: reason ?? "the provider limited code requests" };
+    if (old) Object.assign(value, old, { updatedAt: at }); Object.assign(value, ledger);
+  }
   value.history = [...value.history.filter((event) => Date.parse(event.at) > Date.parse(at) - 180 * 86400000),
     { at, by, outcome, changes, reason: reason ?? null }].slice(-100);
   return value;
+}
+function codeRefusal(old: SiteSignin, until: string) {
+  const limited = old.cooldownUntil && Date.parse(old.cooldownUntil) >= Date.parse(until);
+  const session = old.lastSuccessAt ? ` The last sign-in (${old.lastSuccessAt}, ${old.lastSuccessBy}${old.browserProfileId ? `, browser profile ${old.browserProfileId}` : ""}) may still hold a session: reuse it.` : "";
+  return `No new sign-in code for ${old.site} (${old.accountLabel}) before ${until}: ${limited ? `the site limited code requests (${old.lastFailureReason ?? "limit"})`
+    : `one was requested at ${old.codeRequest!.at} by ${old.codeRequest!.by}; read it from the mailbox (only a message newer than that time, never a code already tried)`}.${session}`
+    + " Do not press Send code, and never ask the operator to press it; report the wait instead.";
 }
 export class InMemorySiteSigninsRepository implements SiteSigninsRepository {
   private rows = new Map<string, SiteSignin>();

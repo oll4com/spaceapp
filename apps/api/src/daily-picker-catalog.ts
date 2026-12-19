@@ -39,8 +39,15 @@ export function createDailyPickerCatalog(input: {
   type Summary = { refreshed: number; deferred: number; providers: number; managed: string };
   const visible = (id: string) => !gatewayModelDisabled(id, disabled) && !inactive.has(id) && !inactiveProviders.has(id.split("/", 1)[0]!);
   const filtered = (models: PaneCliModelSettings['models']) => models.filter(row => visible(row.id));
-  function managed() {
+  let emptyRetryAt = 0;
+  function managed(retryEmpty = true) {
     const kept = snapshot.peek();
+    // An empty list offers no model to pick, so no change ever reads the live list again (18/12: empty until 00:00Z after the plus reset); re-read at most every 5 min while shown.
+    const at = (input.now ?? Date.now)();
+    if (retryEmpty && input.scheduled !== false && kept.status === 'managed' && !kept.models.length && at >= emptyRetryAt) {
+      emptyRetryAt = at + 300_000;
+      void snapshot.refresh().catch(() => undefined);
+    }
     return policyReady ? {...kept, models:filtered(kept.models)} : {...kept, status:'unavailable' as const, models:[]};
   }
   async function policy() {
@@ -66,7 +73,7 @@ export function createDailyPickerCatalog(input: {
       const pools = await input.gateway().poolModels(true, true);
       result.providers = pools.data.filter(row => row.models !== null && !row.error).length;
     })]);
-    result.managed = managed().status;
+    result.managed = managed(false).status;
     // Wrapper runs are serialized. Only registry paths and current profile IDs can be executed, never a key read from disk.
     for (const runtime of (await input.registry()).data) {
       const id = cliToggleRuntimeIdSchema.safeParse(runtime.id);
@@ -109,7 +116,8 @@ export function createDailyPickerCatalog(input: {
       if (input.scheduled === false || snapshot.peek().status === 'unavailable' || !snapshot.peek().models.length) await snapshot.refresh();
     },
     refresh() { return pending ??= run().finally(() => { pending = undefined; }); },
-    refreshManaged: () => snapshot.refreshNow()
+    refreshManaged: () => snapshot.refreshNow(),
+    acceptManaged: (live: Parameters<typeof snapshot.accept>[0]) => snapshot.accept(live)
   };
 }
 export type DailyPickerCatalog = ReturnType<typeof createDailyPickerCatalog>;

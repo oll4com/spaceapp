@@ -370,16 +370,16 @@ describe("agents dashboard", () => {
     expect(screen.getByRole("button", { name: "Done 0" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Idle 2" })).toBeTruthy();
   });
-  it("polls faster while open, refreshes stale data on open and on demand", async () => {
+  it("polls every 30 s closed and 5 s open, refreshes stale data on open and on demand", async () => {
     vi.useFakeTimers();
     panes.mockResolvedValue({ data: [pane("agent")], activity: {} });
     const props = { rooms: [room], completions: {}, onOpenPane: vi.fn(), onClose: vi.fn() };
     const view = render(<AgentsDashboard {...props} open={false} />);
     await act(async () => {});
     expect(panes).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
     expect(panes).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(panes).toHaveBeenCalledTimes(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(7_000); });
     view.rerender(<AgentsDashboard {...props} open />);

@@ -5,7 +5,7 @@ import { managedPlanProjection } from "./plan-execution-projection.js";
 import { foldTerminalModes } from "./terminal-modes.js";
 import { InMemoryPlanExecutionRepository, type PlanExecutionRepository } from "./plan-execution-repository.js";
 import type { GoogleAccount, VerifiedGoogleIdentity } from "./google-accounts.js";
-import { roomBrowserPaneRefusal, setupExecutionStateSchema, type SetupExecutionState } from "@space/contracts";
+import { mergeDateTimeSettings, roomBrowserPaneRefusal, setupExecutionStateSchema, type SetupExecutionState } from "@space/contracts";
 import { createSetupCompletion, type CompleteSetupExecutionInput } from "./setup-execution.js";
 import { transitionAgentRunLedger, agentRunEvaluationSchema, pickNextAvailablePaneName } from "@space/contracts";
 import { splitCliHostTranscriptContent, isLightCodexPane } from "@space/contracts";
@@ -96,6 +96,7 @@ import {
   updateTaskItemInputSchema,
   upsertTaskItemInputSchema,
   taskScheduleNextRunAt,
+  taskRunReasonOf,
   taskRunStatusOfReport,
   TASK_RUN_NO_REPORT_MS,
   TASK_RUN_STATUSES,
@@ -691,9 +692,11 @@ function scheduledSince(nextRunAt: string | null, previous: TaskSchedule | null 
 
 /** paneId/roomId: the pane a RUNNING run was typed into, when not the task's own (a rerouted run). */
 /** typed: false for a workflow run (its steps are typed, plan clipboard:coWUp-NOwDb6 step 6); else a RUNNING run was typed. */
-export interface TaskScheduleClaim { nextRunAt: string | null; outcome: string; status: Extract<TaskRunStatus, "RUNNING" | "SKIPPED" | "FAILED" | "REMINDER">; at: string; paneId?: string; roomId?: string; typed?: boolean }
+export interface TaskScheduleClaim { nextRunAt: string | null; outcome: string; status: Extract<TaskRunStatus, "RUNNING" | "SKIPPED" | "FAILED" | "REMINDER">; at: string; paneId?: string; roomId?: string; typed?: boolean;
+  /** A sent run's log: the exact prompt (secrets redacted) and the CLI and model of the pane it went to. */
+  input?: string | null; runtimeId?: string | null; modelId?: string | null }
 /** A pane report as the task run log reads it (pane_reports); its summary and body are a workflow step's output. */
-export interface TaskRunReport { paneId: string; at: string; status: string; summary: string; body?: string | null }
+export interface TaskRunReport { paneId: string; at: string; status: string; summary: string; body?: string | null; source?: string }
 /** Plan clipboard:coWUp-NOwDb6 step 6: a workflow run still RUNNING (stepId: it runs that step only, with `input`) and its steps' runs. */
 export interface ActiveTaskWorkflowRun { id: string; ownerUserId: string; taskId: string; taskTitle: string; at: string; stepId: string | null; input: string | null; steps: TaskStepRun[] }
 export interface NewTaskStepRun { stepId: string; at: string; status: TaskRunStatus; detail: string; typed?: boolean; paneId?: string | null; roomId?: string | null; input?: string | null; output?: string | null }
@@ -1053,11 +1056,13 @@ export interface SpaceStore {
   /** Every scheduled task due by `nowIso`, oldest first (`limit`: at most that many). */
   dueTaskSchedules(nowIso: string, limit?: number): MaybePromise<Array<TaskItem & { ownerUserId: string }>>;
   claimTaskSchedule(taskItemId: string, expectedNextRunAt: string, update: TaskScheduleClaim): MaybePromise<boolean>;
+  /** Makes tasks whose newest run failed INFRA_QUOTA due again as that run's retry (Postgres only; the memory store keeps no retries). */
+  retryQuotaTaskRuns?(nowIso: string): MaybePromise<number>;
   /** The owner's task runs since `since` (their history period), newest first, paged by id. */
   listTaskRuns(ownerUserId: string, query: ListTaskRunsQuery & { since?: string }): MaybePromise<TaskRunListResponse>;
   /** A pane report decides (or refreshes) the newest run typed into that pane before it; false when no open run took it. */
   noteTaskRunReport(ownerUserId: string, report: TaskRunReport): MaybePromise<boolean>;
-  /** Typed runs undecided for TASK_RUN_NO_REPORT_MS end SUCCEEDED when their pane's last word was its turn end, else NO_REPORT. */
+  /** Typed runs undecided for TASK_RUN_NO_REPORT_MS end SUCCEEDED when their pane's last word was its turn end or a progress report, else NO_REPORT. */
   settleTaskRuns(nowIso: string): MaybePromise<number>;
   /** Task runs and webhook delivery ids are a class-B log: each owner's rows older than their history period (history.periodDays) go. */
   pruneTaskRuns(nowIso: string): MaybePromise<number>;
@@ -2764,7 +2769,7 @@ export class InMemorySpaceStore implements SpaceStore {
   private clipboardSequence = 0;
   private taskItems = new Map<string, InMemoryTaskItemRecord>();
   private taskRuns: Array<Omit<TaskRun, "roomName" | "paneName" | "steps"> & { ownerUserId: string }> = [];
-  /** Runs whose last report was their pane's turn end (settleTaskRuns: SUCCEEDED, not NO_REPORT). */
+  /** Runs whose last report was their pane's turn end or a progress report (settleTaskRuns: SUCCEEDED, not NO_REPORT). */
   private turnEndedRuns = new Set<string>();
   private taskSequence = 0;
   private userLinks = new Map<string, InMemoryUserLinkRecord>();
@@ -3009,10 +3014,7 @@ export class InMemorySpaceStore implements SpaceStore {
     const updated: UserSettings = userSettingsSchema.parse({
       ...current,
       ...input,
-      dateTime: {
-        ...current.dateTime,
-        ...(input.dateTime ?? {})
-      },
+      dateTime: mergeDateTimeSettings(current.dateTime, input.dateTime),
       voice: {
         ...current.voice,
         ...(input.voice ?? {})
@@ -3922,7 +3924,8 @@ export class InMemorySpaceStore implements SpaceStore {
       trigger: parsed.trigger ?? existing?.item.trigger ?? "SCHEDULE",
       approval: parsed.approval ?? existing?.item.approval ?? "NONE",
       triggerPayload: existing?.item.triggerPayload ?? null,
-      workflow: existing?.item.workflow ?? null
+      workflow: existing?.item.workflow ?? null,
+      runtimeId: parsed.runtimeId ?? existing?.item.runtimeId ?? null
     });
     this.taskSequence += 1;
     this.taskItems.set(item.id, {
@@ -3995,6 +3998,7 @@ export class InMemorySpaceStore implements SpaceStore {
       ...(parsed.status !== undefined ? { status: parsed.status } : {}),
       ...(parsed.trigger !== undefined ? { trigger: parsed.trigger } : {}),
       ...(parsed.approval !== undefined ? { approval: parsed.approval } : {}),
+      ...(parsed.runtimeId !== undefined ? { runtimeId: parsed.runtimeId } : {}),
       characterCount: parsed.objective !== undefined ? Array.from(parsed.objective).length : record.item.characterCount,
       lastUsedAt: nowIso(),
       schedule: schedule ? { ...schedule, nextRunAt, lastRunAt: pending?.lastRunAt ?? null, lastOutcome: pending?.lastOutcome ?? null,
@@ -4027,20 +4031,24 @@ export class InMemorySpaceStore implements SpaceStore {
     record.item = taskItemSchema.parse({ ...record.item, schedule: { ...schedule, nextRunAt: update.nextRunAt,
       lastOutcome: update.outcome.slice(0, 500), lastRunAt: update.status === "RUNNING" ? update.at : schedule.lastRunAt } });
     this.pushTaskRun({ ownerUserId: record.ownerUserId, taskId: record.item.id, taskTitle: record.item.title, roomId: update.roomId ?? record.item.roomId,
-      paneId: update.paneId ?? record.item.paneId, dueAt: expectedNextRunAt, at: update.at, status: update.status, typed, detail: update.outcome.slice(0, 500) });
+      paneId: update.paneId ?? record.item.paneId, dueAt: expectedNextRunAt, at: update.at, status: update.status, typed, detail: update.outcome.slice(0, 500),
+      reason: taskRunReasonOf(update.status, update.outcome), input: update.input ?? null, runtimeId: update.runtimeId ?? null, modelId: update.modelId ?? null });
     return true;
   }
 
   private pushTaskRun(run: Pick<TaskRun, "taskId" | "taskTitle" | "roomId" | "paneId" | "dueAt" | "at" | "status" | "typed" | "detail"> & Partial<TaskStepRun> & { ownerUserId: string }): string {
     const id = String((Number(this.taskRuns.at(-1)?.id ?? 0)) + 1);
-    this.taskRuns.push({ reportAt: null, report: null, decisionId: null, stepId: null, parentRunId: null, input: null, output: null, ...run, id });
+    // shortcut: the in-memory store keeps no events or ended time (the database's trigger writes them); add them here if a test needs them.
+    this.taskRuns.push({ reportAt: null, report: null, decisionId: null, stepId: null, parentRunId: null, input: null, output: null, reason: null, runtimeId: null,
+      modelId: null, endedAt: null, events: [], ...run, id });
     return id;
   }
 
   listTaskRuns(ownerUserId: string, query: ListTaskRunsQuery & { since?: string }): TaskRunListResponse {
     const mine = this.taskRuns.filter((run) => run.ownerUserId === ownerUserId && !run.parentRunId && (!query.since || run.at >= query.since)).reverse();
     const ofTask = mine.filter((run) => !query.taskId || run.taskId === query.taskId);
-    const page = ofTask.filter((run) => (!query.before || Number(run.id) < Number(query.before)) && (!query.status || run.status === query.status));
+    const page = ofTask.filter((run) => (!query.before || Number(run.id) < Number(query.before)) && (!query.status || run.status === query.status)
+      && (!query.reason || run.reason === query.reason));
     const counts = Object.fromEntries(TASK_RUN_STATUSES.map((status) => [status, ofTask.filter((run) => run.status === status).length])) as TaskRunListResponse["counts"];
     const tasks = new Map<string, { taskId: string; title: string; runs: number }>();
     for (const run of mine) {
@@ -4054,7 +4062,9 @@ export class InMemorySpaceStore implements SpaceStore {
       return { ...run, roomId: room?.id ?? run.roomId, roomName: room?.name ?? null, paneName: pane ? pane.paneName ?? pane.title : null };
     };
     const runs = page.slice(0, query.limit).map((stored) => ({ ...named(stored), steps: this.taskRuns.filter((step) => step.parentRunId === stored.id).map(named) }));
-    return { runs, hasMore: page.length > query.limit, counts, tasks: [...tasks.values()] };
+    const reasonCounts: TaskRunListResponse["reasonCounts"] = {};
+    for (const run of ofTask) if (run.reason) reasonCounts[run.reason] = (reasonCounts[run.reason] ?? 0) + 1;
+    return { runs, hasMore: page.length > query.limit, counts, reasonCounts, tasks: [...tasks.values()] };
   }
 
   noteTaskRunReport(ownerUserId: string, report: TaskRunReport): boolean {
@@ -4063,8 +4073,8 @@ export class InMemorySpaceStore implements SpaceStore {
     if (!run || !(decided ? ["RUNNING", "WAITING", "NO_REPORT"].includes(run.status) : run.status === "RUNNING")) return false;
     const prepared = decided === "WAITING" && run.status === "RUNNING" && run.decisionId === null && this.taskItems.get(run.taskId)?.item.approval === "BEFORE_ACTION";
     Object.assign(run, { status: prepared ? "AWAITING_APPROVAL" : decided ?? run.status, reportAt: report.at, report: report.summary.slice(0, 500),
-      output: [report.summary, report.body].filter(Boolean).join("\n\n") });
-    if (report.status === "TURN_END") this.turnEndedRuns.add(run.id); else this.turnEndedRuns.delete(run.id);
+      output: [report.summary, report.body].filter(Boolean).join("\n\n"), reason: decided ? taskRunReasonOf(decided, report.summary, report.source) : run.reason });
+    if (report.status === "TURN_END" || report.status === "PROGRESS") this.turnEndedRuns.add(run.id); else this.turnEndedRuns.delete(run.id);
     return true;
   }
 
@@ -4169,7 +4179,7 @@ export class InMemorySpaceStore implements SpaceStore {
   settleTaskRuns(nowIso: string): number {
     const before = Date.parse(nowIso) - TASK_RUN_NO_REPORT_MS;
     const stale = this.taskRuns.filter((run) => run.status === "RUNNING" && run.typed && Date.parse(run.reportAt ?? run.at) < before);
-    for (const run of stale) run.status = this.turnEndedRuns.has(run.id) ? "SUCCEEDED" : "NO_REPORT";
+    for (const run of stale) Object.assign(run, this.turnEndedRuns.has(run.id) ? { status: "SUCCEEDED", reason: null } : { status: "NO_REPORT", reason: "NO_REPORT_TIMEOUT" });
     return stale.length;
   }
 

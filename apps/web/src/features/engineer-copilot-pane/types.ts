@@ -1,13 +1,14 @@
 import { ENGINEER_CLOSED_STATUSES, type EngineerCopilotPaneMetadata, type EngineerEvent, type EngineerProject } from "@space/contracts";
 
 /** What /api/panes/:id/engineer-copilot/state answers (apps/api/src/engineer-copilot/routes.ts). */
-export interface EngineerCopilotState { metadata: EngineerCopilotPaneMetadata; projects: EngineerProject[]; events: EngineerEvent[] }
+export interface EngineerCopilotState { metadata: EngineerCopilotPaneMetadata; projects: EngineerProject[]; events: EngineerEvent[]; more?: { events: boolean; finished: boolean } }
 
 /** Workers' questions no ANSWER event names yet, on projects not closed (as Nous reads them in copilot-deps.ts): a DONE project's question waits on no one. */
 export function openQuestions(events: readonly EngineerEvent[], projects: readonly EngineerProject[]): EngineerEvent[] {
   const answered = new Set(events.filter((event) => event.type === "ANSWER").map((event) => event.payload.questionId));
-  const closed = new Set(projects.filter((project) => ENGINEER_CLOSED_STATUSES.includes(project.status)).map((project) => project.id));
-  return events.filter((event) => event.type === "QUESTION" && !answered.has(event.id) && !(event.projectId && closed.has(event.projectId)));
+  // Finished projects come a page at a time, open ones whole: a question waits only on a project the list holds open.
+  const open = new Set(projects.filter((project) => !ENGINEER_CLOSED_STATUSES.includes(project.status)).map((project) => project.id));
+  return events.filter((event) => event.type === "QUESTION" && !answered.has(event.id) && (!event.projectId || open.has(event.projectId)));
 }
 
 /** The lead's counts: the pane's run pill and the Nous dock's Engineer line read the same statuses. */

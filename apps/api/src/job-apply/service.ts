@@ -1280,29 +1280,13 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
     // ---- run supervisor -----------------------------------------------------
     /** Questions and reviews the operator has not answered yet, newest first. */
     async pendingItems(owner: string, paneId: string | null): Promise<JobApplyPendingItem[]> {
-      // Only question/review events: a busy pane logs hundreds of other events an hour, which pushed open questions out of the window.
-      const events = await repository.listEvents(owner, { ...(paneId ? { paneId } : {}), types: ["QUESTION", "REVIEW_REQUESTED"] });
-      // Answers from every pane: before 2026-10-16 an answer was filed under the posting's pane, not always the pane that asked.
-      const oldest = events.at(-1)?.createdAt;
-      const settled = oldest ? await repository.listEvents(owner, { types: ["ANSWERED", "REVIEW_DECIDED"], since: new Date(Date.parse(oldest) - 1).toISOString() }) : [];
-      const answered = new Set<string>();
-      for (const event of settled) {
-        if ((event.type === "ANSWERED" && typeof event.payload.questionId === "string") || (event.type === "REVIEW_DECIDED" && typeof event.payload.reviewId === "string")) {
-          answered.add(String(event.payload.questionId ?? event.payload.reviewId));
-        }
-      }
-      const items = events.flatMap((event) => {
+      // Answers from every pane (before 2026-10-16 an answer was filed under the posting's pane); a posting already sent or closed (for one, by a reset) has nothing left to answer for.
+      const events = await repository.listPendingAsks(owner, paneId, ["SUBMITTED", "VERIFIED", "FAILED"]);
+      return events.flatMap((event) => {
         const id = event.type === "QUESTION" ? event.payload.questionId : event.type === "REVIEW_REQUESTED" ? event.payload.reviewId : null;
-        if (typeof id !== "string" || answered.has(id)) return [];
+        if (typeof id !== "string") return [];
         return [{ kind: event.type === "QUESTION" ? "QUESTION" as const : "REVIEW" as const, id, applicationId: event.applicationId, message: event.message, payload: event.payload, createdAt: event.createdAt }];
       });
-      // A posting already sent or closed (for one, by a reset) has nothing left to answer for.
-      const closed = new Set<string>();
-      for (const applicationId of new Set(items.flatMap((item) => item.applicationId ? [item.applicationId] : []))) {
-        const status = (await repository.getApplication(owner, applicationId))?.status;
-        if (status === "SUBMITTED" || status === "VERIFIED" || status === "FAILED") closed.add(applicationId);
-      }
-      return items.filter((item) => !item.applicationId || !closed.has(item.applicationId));
     },
     async runView(owner: string, paneId: string): Promise<JobApplyRunView> {
       const active = await repository.getActiveRun(paneId);

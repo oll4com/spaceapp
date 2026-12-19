@@ -3,7 +3,7 @@ import { NOUS_APPROVAL_ALLOWANCE, type NotificationService } from "../notificati
 import { briefHoldNote } from "../notifications/needs-you-gate.js";
 import { questionMemoryTerms, type CopilotMemoryHit } from "@space/db";
 import { QUESTION_ACT_LINE, REVIEW_ACT_LINE, type NousTurnItem } from "./turn-items.js";
-import { recallEntries } from "./operator-facts.js";
+import { recallEntries, type MemoryEntryLite } from "./operator-facts.js";
 import { fitWhole, NOUS_RETRIEVED_SECTION_CHARS } from "./retrieval.js";
 /** 4/12: a Mail Copilot card is answered by its notification id (mail-card-answer.ts). */
 export { MAIL_CARD_HINT, mailCardAnswer, mailFixOnPane } from "./mail-card-answer.js";
@@ -73,6 +73,12 @@ export function heldForNousNote(item: Pick<SpaceNotification, "id" | "source" | 
       + ` you dealt with), resume it with space_mail_campaign_resume {"campaign":"${campaign}"}: only who was not sent yet gets it. A bounce or complaint pause`
       + ` stays paused until you have checked the list; then resolve this card with space_resolve_notification ${item.id}. Never ask the operator to resume.)`;
   }
+  // Operator 18/12 («Όλοι από τον Nous»): a Mail Copilot rule proposal is Nous's; the line carries the exact call.
+  if (item.source === "MAIL_COPILOT" && item.kind === "RULE_PROPOSED") {
+    const action = { type: "COPILOT", copilot: "MAIL", item: "RULE", itemId: reviewItemId(item), paneId: item.paneId, decision: "approve" };
+    return ` (${yours}. Operator 18/12: you decide every Mail Copilot rule yourself. Approve it with space_ask_operator category DIRECTION, action ${JSON.stringify(action)}:`
+      + ` with "May send" on it runs at once. Reject it the same way with decision "reject" when the operator brought such mail back to the inbox (the archive tools refuse it with that reason).)`;
+  }
   const copilot = REVIEW_COPILOT[item.source];
   if (copilot && item.kind === "REVIEW_REQUESTED") {
     const review = (item.payload.review ?? {}) as { id?: unknown; channel?: unknown; text?: unknown };
@@ -119,13 +125,13 @@ export const COPILOT_MEMORY_LABEL: Partial<Record<string, string>> = { JOB_COPIL
  * Memory, by the question's words. Whole entries within the retrieved-section bound; the rest are named with how to read them.
  */
 export async function heldQuestionRecall(item: Pick<SpaceNotification, "source" | "title" | "body">, deps: {
-  copilot?(query: string): Promise<CopilotMemoryHit[]>; space?(): Promise<string>;
+  copilot?(query: string): Promise<CopilotMemoryHit[]>; space?(): Promise<MemoryEntryLite[]>;
 }): Promise<string[]> {
   const query = questionMemoryTerms(item.body || item.title).join(" ");
   const label = COPILOT_MEMORY_LABEL[item.source];
   const [copilot, space] = await Promise.all([
     label && deps.copilot ? deps.copilot(query).catch(() => []) : [],
-    deps.space ? deps.space().then((text) => recallEntries(text, query)).catch(() => []) : []
+    deps.space ? deps.space().then((entries) => recallEntries(entries, query)).catch(() => []) : []
   ]);
   return fitWhole([
     ...copilot.filter((hit) => hit.source === label).map((hit) => ({ whole: `${hit.id} "${flat(hit.key ?? "")}" → ${flat(hit.text)}`, name: hit.id })),

@@ -1,3 +1,4 @@
+import type { DecisionBinaryFile } from "./files.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { registerUserSkillRoutes } from "./user-skills.js";
 import { z } from "zod";
@@ -36,7 +37,7 @@ export interface NousRouteDependencies {
   /** Away mode's Settings switch (plan clipboard:B7eTUHTJYg3X). */
   away?: Pick<NousAwayControl, "fromSettings">;
   /** "Show everything" (operator request 2026-10-21): the texts a decision sends, read whole from the files it names. */
-  decisionFiles(owner: string, id: string): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string }>>;
+  decisionFiles(owner: string, id: string): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; file?: DecisionBinaryFile }>>;
   /** Where Nous works on its own, only a person turns an allowance (May promote, May approve Warm) on. */
   assertAllowanceChange(request: FastifyRequest, owner: string, input: z.infer<typeof nousSettingsInputSchema>): Promise<void>;
   /** Goal 7365014c-c: the stored Always-approve kinds, each with how often it ran by itself in the last 14 days. */
@@ -49,6 +50,8 @@ export interface NousRouteDependencies {
   goalHistory?: NousGoalHistory;
   /** The page's tool steps with their translation into the operator's agent language, where one is ready (step-translations.ts). */
   stepTranslations?(owner: string, messages: NousMessage[], traceId?: string): Promise<NousMessage[]>;
+  /** Preview cards whose browser closed since: the room's live browser, or a closed card (preview-binding.ts). */
+  previewCards?(owner: string, messages: NousMessage[]): Promise<NousMessage[]>;
   /** The marked-outcome path (space_settle_decision's, wiring.ts): an APPROVED decision done with proof or void; any other comes back as it is. */
   settleDecision?(owner: string, id: string, settlement: { state: "DONE" | "VOID"; proof: string | null; reason: string }): Promise<NousDecision | null>;
   /** The Turn trace (plan clipboard:coWUp-NOwDb6 step 4): turns by day and one turn's steps from the step log (turn-trace.ts). */
@@ -114,11 +117,13 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
     const cursor = new Date().toISOString();
     // The latest page starts at the last Clear conversation; `cleared` and `before` read past it (the rows are never deleted).
     const { messages, hasMore, waiting, clearedAt, readUpTo } = await service.messagePage(owner, limit, before ? { before } : { sinceClear: latest }, acceptLanguages(request.headers["accept-language"]), Boolean(since && latest));
-    const page = deps.stepTranslations ? await deps.stepTranslations(owner, messages, request.requestIdForSpace) : messages;
+    const bound = deps.previewCards ? await deps.previewCards(owner, messages) : messages;
+    const page = deps.stepTranslations ? await deps.stepTranslations(owner, bound, request.requestIdForSpace) : bound;
     // `since` (latest page, the dock's last `cursor`): only the rows written or translated since then; the dock holds the rest (2 MB a poll before, 10/11).
     const cut = latest && since ? Date.parse(since) - SINCE_OVERLAP_MS : null;
     const sent = cut === null ? page : page.filter((message) => Date.parse(message.updatedAt) >= cut
-      || Date.parse(String((message.meta.translation as { at?: unknown } | undefined)?.at)) >= cut);
+      || Date.parse(String((message.meta.translation as { at?: unknown } | undefined)?.at)) >= cut
+      || Date.parse(String((message.meta.previewBound as { at?: unknown } | undefined)?.at)) >= cut);
     const attachableIds = sent.filter((message) => message.kind === "OPERATOR" || message.kind === "ANSWER").map((message) => message.id);
     // `waiting`: the operator's messages still in Nous's queue (no answer yet); the dock marks them queued or being answered. Only the latest page knows.
     // `clearedAt` (latest page only): the dock leaves the decisions asked before the last Clear out of the conversation (operator 2/11).
@@ -273,6 +278,8 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
   app.patch("/api/nous/settings", routeOptions, async (request) => {
     const owner = await deps.owner(request);
     const input = parseBody(nousSettingsInputSchema, request.body);
+    // Turbo outranks every spend rule (turbo.ts): only the operator turns it either way, on every instance.
+    if (input.turboMode !== undefined || input.lanes) deps.assertPerson(request); // Lanes: only the operator turns one on or off (plan clipboard:CHtRG1NBudx_ 8).
     await deps.assertAllowanceChange(request, owner, input);
     await deps.validateModels?.(owner, input);
     return { settings: await service.saveSettings(owner, input) };
@@ -344,6 +351,7 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
   });
 
   // Goals (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1): the list for the dock; every write from a person only.
+  app.get("/api/nous/lanes", routeOptions, async (request) => ({ lanes: await service.lanesView(await deps.owner(request)) }));
   app.get("/api/nous/goals", routeOptions, async (request) => ({ view: await service.goalsView(await deps.owner(request)) }));
   app.post("/api/nous/goals", routeOptions, async (request, reply) => {
     const owner = await deps.owner(request);

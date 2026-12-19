@@ -141,9 +141,9 @@ describe("Space responsive shell", () => {
     expect(screen.queryByRole("button", { name: "Open Alpha" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     // The Running / Needs attention filter group was replaced by account filters (4399759d7d);
-    // room attention stays visible on the room card itself.
+    // room attention is the yellow dot; the words stay only for screen readers.
     expect(screen.queryByRole("group", { name: "Filter rooms" })).toBeNull();
-    await waitFor(() => expect(within(screen.getByRole("button", { name: "Open Alpha" })).getByText("Needs attention")).toBeTruthy());
+    await waitFor(() => expect(within(screen.getByRole("button", { name: "Open Alpha" })).getByText("Needs attention").className).toBe("sr-only"));
     expect(within(screen.getByRole("button", { name: "Open Beta" })).queryByText("Needs attention")).toBeNull();
     fireEvent.change(search, { target: { value: "alpha" } });
     expect(screen.getByRole("button", { name: "Open Alpha" })).toBeTruthy();
@@ -5371,6 +5371,7 @@ describe("Space responsive shell", () => {
       (request) => request.url === "/api/codex/environment"
     ).length;
     fixture.addRoom({ id: "room:proof", name: "Agent proof · mobile", kind: "AGENT_PROOF" });
+    fixture.updateRoom("room:workspace", { updatedAt: "2026-07-20T12:00:00.000Z" });
     const globalSource = eventSources.find((source) => source.url === "/api/events/stream?replayLimit=200")!;
     const createdEvent = {
       id: "event:proof-created",
@@ -5410,6 +5411,11 @@ describe("Space responsive shell", () => {
     await waitFor(() => expect(
       fixture.requests.filter((request) => request.url === "/api/codex/environment")
     ).toHaveLength(environmentRequestCountBeforeEvent + 1));
+    await waitFor(() => expect(fixture.requests.filter(isRoomCatalogRequest)).toHaveLength(roomRequestCountBeforeEvent + 1));
+    // Operator 18/12: a catalog refresh hands the active room a new object; its stream follows the id and stays open.
+    const workspaceSources = eventSources.filter((source) => source.url.includes("roomId=room%3Aworkspace"));
+    expect(workspaceSources).toHaveLength(1);
+    expect(workspaceSources[0]!.readyState).not.toBe(2);
 
     const roomsSurface = await screen.findByLabelText("Rooms");
     // Agent Proof rooms wait in the collapsed "Test rooms" group.

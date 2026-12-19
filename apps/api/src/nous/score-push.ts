@@ -10,8 +10,8 @@
 import type { NousTurnItem } from "./turn-items.js";
 
 /** The move for an open plan whose whole wait is recorded on it: parked, Space brings it back, and its clock is its last move, not its creation. */
-export const CLOSE_PARKED = "close it parked (space_plan_update executionStatus COMPLETED with park {reason, conditions}; already parked: executionStatus COMPLETED alone): "
-  + "Space reopens it to a pane when its conditions are met, and parked it costs from its last move instead of from its creation";
+export const CLOSE_PARKED = "park it (space_plan_update park {reason, conditions}; it stays open, operator 18/12): "
+  + "Space resumes it to a pane when its conditions are met, and parked it costs from its last move instead of from its creation";
 
 /** A Score variable no working pane names: its breakdown label, share of the negative (%), points and the move that cuts it. */
 export interface UnworkedScoreVariable { label: string; share: number; points: number; move: string }

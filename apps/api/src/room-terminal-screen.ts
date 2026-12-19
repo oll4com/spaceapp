@@ -157,7 +157,7 @@ export function roomTerminalState(screen: string): "RUNNING" | "IDLE" | "WAITING
     // 2026-10-17: Nous's prompts were refused as not ready instead of waiting for the turn); a finished turn reads "✻ Cooked for 13s".
     /^\s*[\u273b\u273d\u2736\u2733\u2722\u00b7*\u25cf]\s*[A-Z][a-z]+ing\u2026/m.test(cleanScreen) ||
     /esc(?:ape)?\s+(?:to\s+)?(?:interrupt|cancel|stop)|thinking[.…]|(?:[\u2800-\u28ff•●*o-]\s*working\b|\bworking\s*(?:[(·•]\s*\d+[a-z]*|[.…]))|ctrl\+c to (?:interrupt|stop)|running\s+(?:background\s+)?(?:command|task|subagent|process)[.…]?/i.test(cleanScreen) ||
-    /(?:^|\n)\s*[•●*o-]?\s*\[(?:\d{1,2}:\d{2}:\d{2}(?:\s*[ap]m)?|task-[a-z0-9_-]+|\d+)\]\s+[^\n]+?\brunning(?:\s*\([^)]*\))?\s*$/im.test(cleanScreen)
+    /^[ \t]*(?:[•●*o-][ \t]*)?\[(?:\d{1,2}:\d{2}:\d{2}(?:\s*[ap]m)?|task-[a-z0-9_-]+|\d+)\]\s+[^\n]+?\brunning(?:\s*\([^)]*\))?\s*$/im.test(cleanScreen)
   ) return "RUNNING";
   // Idle composers seen in tmux on 2026-10-14: a prompt inside a frame (Droid "│ > Try", Grok "│ ❯"),
   // Cursor's "→ Plan, search, build anything" and Oh My Pi's "π >" input line.

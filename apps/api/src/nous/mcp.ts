@@ -118,7 +118,7 @@ const rpcSchema = z.object({ jsonrpc: z.literal("2.0"), id: z.union([z.string(),
 const callSchema = z.object({ name: z.string().max(100), arguments: z.record(z.string(), z.unknown()).optional(), _meta: z.record(z.string(), z.unknown()).optional() });
 
 export function registerNousMcpRoute(app: FastifyInstance, deps: {
-  secret: string; service: Pick<NousService, "turnRunning" | "callTool">; tools: NousToolDefinition[] | (() => Promise<NousToolDefinition[]>); routeOptions: Record<string, unknown>;
+  secret: string; service: Pick<NousService, "turnRunning" | "callTool"> & Partial<Pick<NousService, "turnLaneTools">>; tools: NousToolDefinition[] | (() => Promise<NousToolDefinition[]>); routeOptions: Record<string, unknown>;
   /** The operator's attached files: their tools answer with image blocks, which Nous's own tools cannot. */
   attachments?: Pick<NousAttachments, "tools" | "handles" | "callTool">;
   /** The turn's helpers: a helper's token works only while it and its parent turn run, with the helpers' tools only. */
@@ -142,7 +142,8 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
   };
   registerNousCapabilitiesRoute(app, { tools: async () => typeof deps.tools === "function" ? deps.tools() : deps.tools, browser: deps.cloudBrowser === true, routeOptions: deps.routeOptions });
   // Claude Code may open a server-to-client stream first; this server only answers requests.
-  app.get(NOUS_MCP_PATH, deps.routeOptions, async (_request, reply) => reply.code(405).header("allow", "POST").send());
+  // The MCP client's optional SSE GET: 405 is the spec's answer (no stream here), so it is no "request completed" line (stable 17/12: 853 a day).
+  app.get(NOUS_MCP_PATH, { ...deps.routeOptions, logLevel: "warn" }, async (_request, reply) => reply.code(405).header("allow", "POST").send());
   app.post(NOUS_MCP_PATH, deps.routeOptions, async (request, reply) => {
     const bearer = /^Bearer (.+)$/.exec(String(request.headers.authorization ?? ""))?.[1];
     const claims = verifyNousToken(deps.secret, bearer);
@@ -164,7 +165,8 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
     if (method === "ping") return answer({});
     const visibleTools = async () => {
       const tools = typeof deps.tools === "function" ? await deps.tools() : deps.tools;
-      return helper ? nousSubagentTools(tools) : tools;
+      const lane = helper ? null : deps.service.turnLaneTools?.(claims.owner, claims.turnId) ?? null;
+      return helper ? nousSubagentTools(tools) : lane ? tools.filter((tool) => lane.includes(tool.name)) : tools.filter((tool) => tool.name !== "space_lane_report");
     };
     if (method === "tools/list") {
       if (selftest) return answer({ tools: [] });

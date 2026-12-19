@@ -1,6 +1,7 @@
 import { NOUS_RESTART_HOLD_LINE, NOUS_SEND_HOLD_LINE, type NousDecision, type NousTestTarget } from "@space/contracts";
 import type { ReleaseTrain } from "../release-trains.js";
 import { operatorReadsAccount } from "../mail-copilot/operator-reads.js";
+import { titleWords } from "./pane-notices.js";
 export { operatorReadsAccount, OPERATOR_READS_ACCOUNT_HELD, OPERATOR_READS_ACCOUNT_REASON } from "../mail-copilot/operator-reads.js";
 
 /**
@@ -47,6 +48,8 @@ export function maySendKind(decision: Decision): string | null {
   const review = action.type === "COPILOT" && SEND_COPILOTS.has(action.copilot) && (action.item === "REVIEW" || (action.item === "CAMPAIGN" && (action.copilot === "MAIL" || action.copilot === "MARKETING")));
   if (review && /^(?:reject|decline|revise|cancel|complete)$/i.test(action.decision)) return decision.refs.sendKind ?? `${action.copilot.toLowerCase()}-review-back`;
   if (review && /^(?:approve|edit)$/i.test(action.decision)) return decision.refs.sendKind ?? `${action.copilot.toLowerCase()}-review`;
+  // Operator 18/12 («Όλοι από τον Nous»): a Mail Copilot rule proposal is Nous's to approve or reject, at once.
+  if (action.type === "COPILOT" && action.copilot === "MAIL" && action.item === "RULE") return decision.refs.sendKind ?? "mail-rule";
   if (decision.category !== "EXTERNAL" || !decision.refs.sendKind) return null;
   if (action.type === "PANE_TEXT" && action.mode === "PROMPT") return decision.refs.sendKind;
   // Goal 7365014c step 2 (6/11): a send Nous runs as a Space Control batch of pane prompts (credits applications) is the same pane instruction.
@@ -54,6 +57,15 @@ export function maySendKind(decision: Decision): string | null {
 }
 
 const panePrompt = (step: Record<string, unknown>) => step.kind === "pane" && step.operation === "prompt";
+
+/**
+ * 18/12 lessons-pilot-outreach-allowance-hold (nous_decision:436f286a): maySend approved 22 pilot mails at once while their plan step
+ * "[Pilots] Outreach …" was BLOCKED on an operator answer. The BLOCKED step the send's title shares 2+ subject words with keeps it the operator's.
+ */
+export function blockedStepOf(title: string, steps: Array<{ order: number; title: string }>): { order: number; title: string } | null {
+  const words = titleWords(title);
+  return steps.find((step) => [...titleWords(step.title)].filter((word) => words.has(word)).length >= 2) ?? null;
+}
 
 /**
  * Operator rule mailmem:SLvZ9IZgCRc4 (12/11, funding mail is read before it is sent) and 16/11 22:48 BKK «θελω να δω τα παντα πριν!!»

@@ -12,11 +12,11 @@ describe("SPACE_HEADLESS config", () => {
     expect(config.optionalModules.size).toBeGreaterThan(0);
   });
 
-  it("forces multi-user on and no optional modules", () => {
+  it("forces multi-user on and no optional modules beyond the default-on browser", () => {
     for (const extra of [{}, { SPACE_OPTIONAL_MODULES: "none" }, { SPACE_MULTI_USER_ENABLED: "true" }]) {
       const config = getApiConfig({ ...headless, ...extra });
       expect(config).toMatchObject({ headless: true, multiUserEnabled: true, publicDistribution: false });
-      expect(config.optionalModules.size).toBe(0);
+      expect([...config.optionalModules]).toEqual(["browser"]);
     }
   });
 

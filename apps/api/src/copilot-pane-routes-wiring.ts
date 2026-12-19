@@ -53,7 +53,7 @@ import type { registerUserToolRoutes } from "./user-routes-wiring.js";
 import type { VaultModule } from "./vault/wiring.js";
 import { registerVideo, type VideoWiring } from "./video/wiring.js";
 import { pinnedMemoryFor } from "./nous/operator-facts.js";
-import { appointmentPrepFiles } from "./appointment-prep.js";
+import { appointmentPrepFiles, appointmentPrepRequest } from "./appointment-prep.js";
 import { registerAppointments } from "./appointments.js";
 import { registerAlarms } from "./alarms.js";
 import { submitCliPrompt } from "./cli-prompt-submit.js";
@@ -118,6 +118,7 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   registerAppointments(app, { store, databaseUrl: config.databaseUrl, notifications: notificationService, routeOptions: defaultRouteRateLimitOptions,
     reminders: config.instanceJobs["appointment-reminders"], log: app.log,
     prep: appointmentPrepFiles({ store, artifactRoot: config.browserEvidenceArtifactRoot, publish: (event) => eventBus.publish(event as Parameters<typeof eventBus.publish>[0]) }),
+    writePrep: async (owner, item) => { await nousRef.current?.service.notice(owner, `appointment-prep:${item.id}`, appointmentPrepRequest(item)); },
     annotate: async (owner, text, hint) => await nousRef.current?.fileMentions.annotate(owner, text, hint) ?? text, onDone: async (owner, item) => {
       // The Job Copilot is registered below; DONE only comes once the app serves requests.
       const done = await completeAppointment({ store, notifications: notificationService,
@@ -208,7 +209,7 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
     parseQuery
   });
   // New mail: Gmail history polling for every open Mail Copilot pane (stable only, like Job Copilot's mail triage).
-  const mailCopilotSync = createMailCopilotSync({ service: mailCopilotService, store, log: app.log, reopen: { reopen: (owner, pane) => reopenClosedPane(pane, owner), notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line) } });
+  const mailCopilotSync = createMailCopilotSync({ service: mailCopilotService, store, log: app.log });
   app.addHook("onReady", async () => {
     if (config.instanceJobs["mail-copilot-sync"] && options.mailCopilotSync !== false && config.optionalModules.has("mail-copilot")) mailCopilotSync.start();
   });

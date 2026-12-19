@@ -62,6 +62,8 @@ export interface SecurityCopilotServiceOptions {
   askOwnHosts?(owner: string): Promise<boolean>;
   /** The daily Nuclei scan of one of NUCLEI_TARGETS (runNucleiScan; tests replace it); unset, no web scan runs. */
   webScan?(target: string): Promise<NucleiScan>;
+  /** When the last web scan started, kept across API restarts (nucleiLastScan); unset, only in memory. */
+  webScanStamp?: { read(): Promise<number>; write(at: number): Promise<void> };
   now?: () => number;
 }
 export type SecurityCopilotService = ReturnType<typeof createSecurityCopilotService>;
@@ -118,8 +120,12 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
   function startWebScans() {
     const scan = options.webScan;
     if (!scan || intel.webScanDone || now() - intel.webScanAt < NUCLEI_SCAN_EVERY_MS) return;
-    intel.webScanAt = now();
     intel.webScanDone = (async () => {
+      // 18/12: stable restarted 27 times on 17/12 and scanned after each; the stamp keeps the scan daily (no stamp file yet: scan now).
+      if (!intel.webScanAt) intel.webScanAt = await options.webScanStamp?.read().catch(() => 0) ?? 0;
+      if (now() - intel.webScanAt < NUCLEI_SCAN_EVERY_MS) return;
+      intel.webScanAt = now();
+      await options.webScanStamp?.write(intel.webScanAt).catch(() => undefined);
       const warnings: string[] = [];
       for (const target of NUCLEI_TARGETS) {
         const result = await scan(target).catch((error: unknown): NucleiScan => ({ ok: false, target, at: now(), warning: `The Nuclei scan of ${target} failed: ${(error as Error).message}` }));
@@ -174,14 +180,14 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
 
   // ---- open work and the kickoff ------------------------------------------------------------------
   /** Hosts the operator turned off, and every guest of a Proxmox server turned off (12/12: Hetzner closes, forget all of it). */
-  function excludedIds(pane: Pane, hosts: SecurityHost[], saved: string[]) {
+  function excludedIds(pane: Pane, hosts: Omit<SecurityHost, "inventory">[], saved: string[]) {
     const excluded = new Set([...settingsOf(pane).excludedHosts, ...saved]);
     const servers = new Set(hosts.filter((host) => excluded.has(host.id) && host.osFamily === "PROXMOX").map((host) => host.server ?? host.alias));
     for (const host of hosts) if (host.server && servers.has(host.server)) excluded.add(host.id);
     return excluded;
   }
   /** What any of the owner's Security panes turned off: never matched, not counted (12/12: hz-pve kept getting NEW findings). */
-  async function excludedFor(owner: string, hosts: SecurityHost[]) {
+  async function excludedFor(owner: string, hosts: Omit<SecurityHost, "inventory">[]) {
     const [panes, saved] = await Promise.all([ownerPanes(true), repository.listExcludedHostIds(owner)]);
     return new Set([...saved, ...panes.filter((entry) => entry.owner === owner).flatMap(({ pane }) => [...excludedIds(pane, hosts, saved)])]);
   }
@@ -446,8 +452,13 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     return { questions, reviews, briefs };
   }
   // An overview: the counts are whole; space_security_findings and space_security_actions list every finding and change.
-  async function summary(owner: string) {
-    const [all, everyHost, actions] = await Promise.all([openFindings(owner), repository.listHosts(owner), repository.listActions(owner, { limit: 10 })]);
+  // One read of the open findings and the hosts (without inventory) that /state shares between summary and hostList.
+  async function overviewData(owner: string) {
+    const [open, hosts] = await Promise.all([openFindings(owner), repository.listHostViews(owner)]);
+    return { open, hosts };
+  }
+  async function summary(owner: string, data = overviewData(owner)) {
+    const [{ open: all, hosts: everyHost }, actions] = await Promise.all([data, repository.listActions(owner, { limit: 10 })]);
     const excluded = await excludedFor(owner, everyHost);
     const findings = all.filter((finding) => !excluded.has(finding.hostId));
     const hosts = everyHost.filter((host) => !excluded.has(host.id));
@@ -456,7 +467,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       openFindings: { P0: by("P0"), P1: by("P1"), P2: by("P2"), P3: by("P3") }, top: findings.slice(0, 8).map(findingView),
       hosts: { total: hosts.length, active: hosts.filter((host) => host.status === "ACTIVE").length, inventoried: hosts.filter((host) => host.status === "ACTIVE" && host.inventoryAt).length,
         // 7/12 audit: STOPPED/UNREACHABLE hosts kept "reboot pending" from October inventories; a stopped VM boots its new kernel anyway.
-        rebootRequired: hosts.filter((host) => host.status === "ACTIVE" && host.inventory?.rebootRequired).map((host) => host.label) },
+        rebootRequired: hosts.filter((host) => host.status === "ACTIVE" && host.rebootRequired).map((host) => host.label) },
       recentActions: actions.map((action) => ({ id: action.id, kind: action.kind, summary: action.summary, gate: action.gate, status: action.status, startedAt: action.startedAt })),
       feeds: options.feeds?.state() ?? {}
     };
@@ -664,10 +675,9 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     },
     hosts: (owner: string) => repository.listHosts(owner),
     /** Hosts without their inventory body (the pane's and the agent's list view). */
-    async hostList(owner: string) {
-      const [hosts, open] = await Promise.all([repository.listHosts(owner), openFindings(owner)]);
-      return hosts.map(({ inventory, ...host }) => ({ ...host, packages: inventory?.packages.length ?? 0, pendingSecurity: inventory?.pendingSecurity.length ?? 0,
-        rebootRequired: inventory?.rebootRequired ?? false, openFindings: open.filter((finding) => finding.hostId === host.id).length }));
+    async hostList(owner: string, data = overviewData(owner)) {
+      const { open, hosts } = await data;
+      return hosts.map((host) => ({ ...host, openFindings: open.filter((finding) => finding.hostId === host.id).length }));
     },
 
     // ---- findings
@@ -839,6 +849,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     briefs: (owner: string, pane: Pane) => repository.listEvents(owner, pane.id, { types: ["BRIEF"] }),
     items,
     summary,
+    overviewData,
     runView,
     async setRun(owner: string, pane: Pane, action: "start" | "pause" | "stop") {
       assertPane(pane);

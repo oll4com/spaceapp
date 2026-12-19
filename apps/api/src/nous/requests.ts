@@ -1,5 +1,6 @@
 import { NOUS_ATTACHMENTS_MARKER, nousRequestStatusSchema, type ClipboardItem, type NousDecision, type NousMessage, type NousOperatorRequest, type NousRequestStatus, type NousTurnOutcome,
   nousDecisionRunsWhen, type RequestDonePayload, type SpaceNotification } from "@space/contracts";
+import { createHash } from "node:crypto";
 import type { NousAnswerLink, NousNote, NousRepository, NousTurnOutcomes } from "@space/db";
 import type { NotificationService } from "../notifications/service.js";
 import { titleWords } from "./pane-notices.js";
@@ -319,6 +320,7 @@ export function createNousRequests(deps: {
   const running = new Map<string, Promise<NousOperatorRequest[]>>();
   // Speed audit 21/11: memoize derived requests by exact input fingerprint so unchanged 20 s polls skip the ~820 ms synchronous derive.
   const lastDerived = new Map<string, { preFp: string; planIds: string[]; fp: string; requests: NousOperatorRequest[] }>();
+  const digest = (text: string) => createHash("sha1").update(text).digest("base64");
   /** Every operator message, newest first; `withOpen` false judges them without their open requests. */
   function derive(owner: string, withOpen = true): Promise<NousOperatorRequest[]> {
     const key = `${owner}|${withOpen}`;
@@ -340,14 +342,15 @@ export function createNousRequests(deps: {
     const links = { answers, turns, done, notes: activeNotes, openDecisions };
     const reqNotesFp = activeNotes.filter((note) => note.key.startsWith(REQUEST_DONE_NOTE_PREFIX))
       .map((note) => `${note.key}\u0000${note.updatedAt}\u0000${note.text}`).join("\u0002");
-    const preFp = [
+    // A digest, not the text: the fingerprints held every done note's text (2 × 2.9 MB in the dev heap snapshot, 18/12).
+    const preFp = digest([
       `${messages.length}:${messages[0]!.id}:${messages[0]!.createdAt}:${messages.at(-1)!.id}`,
       `${answers.length}:${answers.at(-1)?.turnId ?? ""}:${answers.at(-1)?.createdAt ?? ""}`,
       `${turns.length}:${turns.at(-1)?.turnId ?? ""}:${turns.at(-1)?.endedAt ?? ""}:${turns.reduce((sum, turn) => sum + turn.outcomes.length, 0)}`,
       `${done.length}:${done[0]?.id ?? ""}:${done[0]?.createdAt ?? ""}`,
       reqNotesFp,
       openDecisions.map((decision) => `${decision.id}:${decision.createdAt}:${decision.refs.planId ?? ""}`).join(",")
-    ].join("\u0001");
+    ].join("\u0001"));
     const cacheKey = `${owner}|${withOpen}`;
     const cached = lastDerived.get(cacheKey);
     const planIds = cached?.preFp === preFp ? cached.planIds : requestPlanIds(messages, links);
@@ -356,7 +359,7 @@ export function createNousRequests(deps: {
       const info = plans.get(id);
       return info ? `${id}:${info.progressPercentage}:${info.isCompleted}:${info.executionStatus}` : `${id}:null`;
     }).join(",");
-    const fp = `${preFp}\u0003${planFp}`;
+    const fp = digest(`${preFp}\u0003${planFp}`);
     if (cached?.fp === fp) return cached.requests;
     const derived = deriveNousRequests(messages, links, plans, messages[0]!.createdAt, !withOpen, deps.cloudBox);
     lastDerived.set(cacheKey, { preFp, planIds, fp, requests: derived });

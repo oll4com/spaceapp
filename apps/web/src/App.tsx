@@ -148,7 +148,6 @@ import {
 } from "./cli-runtime-presentation.js";
 import {
   CLI_RUNTIME_VISIBILITY_EVENT,
-  dispatchCliRuntimeVisibilityChange,
   readCliRuntimeVisibilityChange
 } from "./cli-runtime-visibility-events.js";
 import { useToolbarVpn } from "./features/toolbar-vpn/useToolbarVpn.js";
@@ -176,8 +175,9 @@ import type { CopilotLaunchChoice } from "./features/copilot-kit/CopilotLaunchDi
 import { APP_STUDIO_KIND, DESIGN_KIND, FREELANCE_COPILOT_KIND, JOB_COPILOT_KIND, MAIL_COPILOT_KIND, MARKETING_COPILOT_KIND, MONITORING_COPILOT_KIND, ENGINEER_COPILOT_KIND, SECURITY_COPILOT_KIND, VIDEO_KIND, type CopilotKind } from "./features/copilot-kit/copilot-kind.js";
 import { resolveCopilotLaunch } from "./features/copilot-kit/copilot-runtimes.js";
 import { rememberNewPaneAccount } from "./features/cli-accounts/cli-account-memory.js";
-import { forwardCopilotStreamEvents } from "./features/copilot-kit/copilot-stream.js";
-import { forwardNousPaneBoardEvents, useNousFocus } from "./features/nous-focus/NousFocus.js";
+import { streamResumeId, trackStreamEventIds, useAppEventStream } from "./app-event-stream.js";
+import { onHiddenWarmRoomPanesChanged, readAfterInFlight } from "./hidden-room-pane-events.js";
+import { useNousFocus } from "./features/nous-focus/NousFocus.js";
 import {
   AppDiagnosticsGlobalIndicators,
   useDiagnosticsState
@@ -190,7 +190,7 @@ import {
 import { GitBranch } from "./features/ui-theme/app-icons.js";
 import { SettingsDisclosure, SettingsSections } from "./features/settings/SettingsDisclosure.js";
 import { useRoomAgentAttention } from "./features/room-agent/use-room-agent-attention.js";
-import { dispatchNotificationStreamEvent, useNotificationBootstrap } from "./features/notifications/useNotifications.js";
+import { useNotificationBootstrap } from "./features/notifications/useNotifications.js";
 import { pushNotificationsEnabled, setPushNotifications } from "./features/notifications/desktop-notifications.js";
 import { notificationsBadge, useNotificationStore, type NotificationNavigator } from "./features/notifications/notification-store.js";
 import { NotificationToastHost } from "./features/notifications/NotificationToastHost.js";
@@ -531,7 +531,7 @@ const SELECTED_ROOM_ID_STORAGE_KEY = "space.selectedRoomId";
 const SELECTED_PANE_ID_STORAGE_KEY = "space.selectedPaneId";
 const MOBILE_SHELL_MAX_WIDTH = 767;
 const TABLET_SHELL_MAX_WIDTH = 1100;
-const ROOM_CLI_ACTIVITY_POLL_INTERVAL_MS = 5_000;
+const ROOM_CLI_ACTIVITY_POLL_INTERVAL_MS = 15_000; // PC traffic brief 18/12: 5 s made 530 reads an hour; this tab's CLI start/stop refreshes at once.
 const SUPPORTED_CLIP_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 type ClipImageTarget = {
@@ -1903,7 +1903,7 @@ export function App() {
 
   async function refreshHiddenRoomRuntime(roomId: string) {
     roomRuntimeLastPolledAtRef.current.set(roomId, Date.now());
-    await loadRoomPanes(roomId);
+    await readAfterInFlight(roomPaneLoadPromisesRef.current.get(roomId), () => loadRoomPanes(roomId));
   }
   loadRoomPanesRef.current = loadRoomPanes;
   loadRoomTurnsRef.current = loadRoomTurns;
@@ -2519,34 +2519,31 @@ export function App() {
 
   useEffect(() => {
     if (!auth?.isAuthenticated) return;
-    const interval = window.setInterval(() => {
-      const roomIds = selectRoomRuntimePollIds({
-        warmRoomIds: warmRoomIdsRef.current,
-        activeRoomId: selectedRoomIdRef.current,
-        lastPolledAtByRoomId: roomRuntimeLastPolledAtRef.current,
-        now: Date.now()
+    const refresh = (roomId: string) => {
+      refreshHiddenRoomRuntimeRef.current(roomId).catch((err: unknown) => {
+        if (!appMountedRef.current) return;
+        if (isRoomNotFoundError(err, roomId)) {
+          if (roomId === selectedRoomIdRef.current) {
+            recoverMissingRoom().catch((recoveryError: unknown) =>
+              setError(recoveryError instanceof Error ? recoveryError.message : "Room recovery failed")
+            );
+          } else {
+            removeRoomRuntime(roomId);
+          }
+          return;
+        }
+        if (roomId !== selectedRoomIdRef.current) return;
+        if (!isTransientUpstreamRuntimeError(err)) {
+          setError(err instanceof Error ? err.message : "Room refresh failed");
+        }
       });
-      for (const roomId of roomIds) {
-        refreshHiddenRoomRuntimeRef.current(roomId).catch((err: unknown) => {
-          if (!appMountedRef.current) return;
-          if (isRoomNotFoundError(err, roomId)) {
-            if (roomId === selectedRoomIdRef.current) {
-              recoverMissingRoom().catch((recoveryError: unknown) =>
-                setError(recoveryError instanceof Error ? recoveryError.message : "Room recovery failed")
-              );
-            } else {
-              removeRoomRuntime(roomId);
-            }
-            return;
-          }
-          if (roomId !== selectedRoomIdRef.current) return;
-          if (!isTransientUpstreamRuntimeError(err)) {
-            setError(err instanceof Error ? err.message : "Room refresh failed");
-          }
-        });
-      }
+    };
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      for (const roomId of selectRoomRuntimePollIds({ warmRoomIds: warmRoomIdsRef.current, activeRoomId: selectedRoomIdRef.current, lastPolledAtByRoomId: roomRuntimeLastPolledAtRef.current, now })) refresh(roomId);
     }, WARM_ROOM_RUNTIME_POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
+    const stopPaneEvents = onHiddenWarmRoomPanesChanged(() => ({ warmRoomIds: warmRoomIdsRef.current, activeRoomId: selectedRoomIdRef.current }), refresh);
+    return () => { window.clearInterval(interval); stopPaneEvents(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auth?.isAuthenticated]);
 
@@ -3905,7 +3902,8 @@ export function App() {
   }, [auth?.isAuthenticated, auth?.user?.automationScope]);
 
   useEffect(() => {
-    if (!activeRoom || !auth?.isAuthenticated || !activeTerminalPanesBootstrapped || isCliLauncherOpen) {
+    const roomId = activeRoom?.id; // the id only: a refreshed room object must not reopen the stream (operator 18/12)
+    if (!roomId || !auth?.isAuthenticated || !activeTerminalPanesBootstrapped || isCliLauncherOpen) {
       setActiveRoomEventStreamStatus("idle");
       return;
     }
@@ -3914,7 +3912,7 @@ export function App() {
       recordLifecycleDebugEvent({
         type: "sse_state_changed",
         scope: "App",
-        detail: `room=${activeRoom.id} state=unavailable`,
+        detail: `room=${roomId} state=unavailable`,
         notify: false
       });
       return;
@@ -3930,12 +3928,14 @@ export function App() {
     recordLifecycleDebugEvent({
       type: "sse_state_changed",
       scope: "App",
-      detail: `room=${activeRoom.id} state=connecting`,
+      detail: `room=${roomId} state=connecting`,
       notify: false
     });
-    const source = eventGateway.open(api.eventStreamUrl({ roomId: activeRoom.id, replayLimit: 50 }), { withCredentials: true });
+    const source = eventGateway.open(api.eventStreamUrl({ roomId, replayLimit: 50,
+      afterId: paneCompletionInitialReplayRoomIdsRef.current.has(roomId) ? streamResumeId(roomId) : undefined }), { withCredentials: true });
+    const stopTracking = trackStreamEventIds(source, roomId);
     let replaying = true;
-    let baselineReplay = !paneCompletionInitialReplayRoomIdsRef.current.has(activeRoom.id);
+    let baselineReplay = !paneCompletionInitialReplayRoomIdsRef.current.has(roomId);
     let replayCompletionEvents: SpaceEvent[] = [];
     const replayRefreshCategories = new Set<RoomRefreshCategory>();
     const markConnected = () => {
@@ -3944,7 +3944,7 @@ export function App() {
       recordLifecycleDebugEvent({
         type: "sse_state_changed",
         scope: "App",
-        detail: `room=${activeRoom.id} state=connected`,
+        detail: `room=${roomId} state=connected`,
         notify: false
       });
     };
@@ -3954,14 +3954,14 @@ export function App() {
       recordLifecycleDebugEvent({
         type: "sse_state_changed",
         scope: "App",
-        detail: `room=${activeRoom.id} state=disconnected`,
+        detail: `room=${roomId} state=disconnected`,
         notify: false
       });
     };
     const requestRefresh = (category: RoomRefreshCategory, reason: string) => {
-      void requestRoomRefreshRef.current(activeRoom.id, category, reason).catch((refreshError: unknown) => {
-        if (!appMountedRef.current || selectedRoomIdRef.current !== activeRoom.id) return;
-        if (isRoomNotFoundError(refreshError, activeRoom.id)) {
+      void requestRoomRefreshRef.current(roomId, category, reason).catch((refreshError: unknown) => {
+        if (!appMountedRef.current || selectedRoomIdRef.current !== roomId) return;
+        if (isRoomNotFoundError(refreshError, roomId)) {
           void recoverMissingRoom();
           return;
         }
@@ -3971,11 +3971,11 @@ export function App() {
       });
     };
     const handleSpaceEvent = (message: MessageEvent<string>) => {
-      const event = parseStreamEvent(message.data, activeRoom.id);
-      if (!event || selectedRoomIdRef.current !== activeRoom.id) return;
+      const event = parseStreamEvent(message.data, roomId);
+      if (!event || selectedRoomIdRef.current !== roomId) return;
       if (replaying && baselineReplay) replayCompletionEvents.push(event);
       appendRoomEvent(event, !replaying || !baselineReplay);
-      if (/^(PANE_|TASK_|ROOM_AGENT_|MISSION_|MODEL_)/.test(event.type)) window.dispatchEvent(new CustomEvent("space-live-context-invalidated", { detail: { roomId: activeRoom.id } }));
+      if (/^(PANE_|TASK_|ROOM_AGENT_|MISSION_|MODEL_)/.test(event.type)) window.dispatchEvent(new CustomEvent("space-live-context-invalidated", { detail: { roomId: roomId } }));
       if (event.type === "PANE_UPDATED" && event.payload.roomPaneLayoutChanged === true) {
         void requestRoomCatalogRefreshRef.current().catch(() => undefined);
       }
@@ -3991,7 +3991,7 @@ export function App() {
     };
     const handleReplayStart = () => {
       replaying = true;
-      baselineReplay = !paneCompletionInitialReplayRoomIdsRef.current.has(activeRoom.id);
+      baselineReplay = !paneCompletionInitialReplayRoomIdsRef.current.has(roomId);
       replayCompletionEvents = [];
       replayRefreshCategories.clear();
     };
@@ -4000,11 +4000,11 @@ export function App() {
         commitPaneCompletionLifecycle(
           hydratePaneCompletionReplay(
             paneCompletionLifecycleRef.current,
-            activeRoom.id,
+            roomId,
             replayCompletionEvents
           )
         );
-        paneCompletionInitialReplayRoomIdsRef.current.add(activeRoom.id);
+        paneCompletionInitialReplayRoomIdsRef.current.add(roomId);
       }
       replayCompletionEvents = [];
       replaying = false;
@@ -4032,9 +4032,10 @@ export function App() {
       for (const eventType of streamEventTypes) {
         source.removeEventListener(eventType, handleSpaceEvent as EventListener);
       }
+      stopTracking();
       source.close();
     };
-  }, [activeRoom, activeTerminalPanesBootstrapped, appendRoomEvent, auth?.isAuthenticated, isCliLauncherOpen]);
+  }, [activeRoom?.id, activeTerminalPanesBootstrapped, appendRoomEvent, auth?.isAuthenticated, isCliLauncherOpen]);
 
   useEffect(() => {
     if (!activeRoom || !auth?.isAuthenticated || !shouldUseEventStreamFallback(activeRoomEventStreamStatus)) return;
@@ -4064,77 +4065,7 @@ export function App() {
     };
   }, [activeRoom, activeRoomEventStreamStatus, auth?.isAuthenticated]);
 
-  useEffect(() => {
-    if (!auth?.isAuthenticated || !activeTerminalPanesBootstrapped || !eventGateway.supported) return;
-    const source = eventGateway.open(api.eventStreamUrl({ replayLimit: 200 }), { withCredentials: true });
-    let replaying = true;
-    let replayCreatedRoom = false;
-    let replayCapabilityStatusChanged = false;
-    const refreshRoomCatalog = () => {
-      void requestRoomCatalogRefreshRef.current().catch(() => {
-        // The catalog remains usable from its last successful snapshot during temporary failures.
-      });
-    };
-    const handleRoomCreated = (message: MessageEvent<string>) => {
-      const event = parseStreamEvent(message.data);
-      if (!event || event.type !== "ROOM_CREATED") return;
-      if (replaying) {
-        replayCreatedRoom = true;
-        return;
-      }
-      refreshRoomCatalog();
-    };
-    const handleReplayStart = () => {
-      replaying = true;
-      replayCreatedRoom = false;
-      replayCapabilityStatusChanged = false;
-    };
-    const handleReplayComplete = () => {
-      replaying = false;
-      if (replayCreatedRoom) refreshRoomCatalog();
-      if (replayCapabilityStatusChanged) dispatchCliRuntimeVisibilityChange({ source: "server" });
-      replayCreatedRoom = false;
-      replayCapabilityStatusChanged = false;
-    };
-    const handleCapabilityStatusChanged = (message: MessageEvent<string>) => {
-      const event = parseStreamEvent(message.data);
-      if (!event || event.type !== "CAPABILITY_STATUS_CHANGED") return;
-      if (replaying) {
-        replayCapabilityStatusChanged = true;
-        return;
-      }
-      dispatchCliRuntimeVisibilityChange({ source: "server" });
-    };
-    source.addEventListener("replay-start", handleReplayStart);
-    source.addEventListener("replay-complete", handleReplayComplete);
-    source.addEventListener("ROOM_CREATED", handleRoomCreated as EventListener);
-    source.addEventListener("ROOM_DELETED", refreshRoomCatalog);
-    source.addEventListener("CAPABILITY_STATUS_CHANGED", handleCapabilityStatusChanged as EventListener);
-    // Copilot activity (copilot-kit/copilot-stream.ts) and the Nous pane board's updates (nous-focus) reach the page as window events.
-    // A browser handoff reaches the operator as its notification: the needs-you flow (nous-focus) brings them to the pane and takes control.
-    const stopWindowStreams = [forwardCopilotStreamEvents(source), forwardNousPaneBoardEvents(source)];
-    // Notifications and inbox Threads travel as ids only; the store reads the owner's records and delivers the new ones.
-    const handleNotification = (message: MessageEvent<string>) => {
-      const event = parseStreamEvent(message.data);
-      if (!event || (event.type !== "NOTIFICATION_CREATED" && event.type !== "NOTIFICATION_UPDATED" && event.type !== "INBOX_UPDATED") || replaying) return;
-      dispatchNotificationStreamEvent(event.payload);
-    };
-    source.addEventListener("NOTIFICATION_CREATED", handleNotification as EventListener);
-    source.addEventListener("NOTIFICATION_UPDATED", handleNotification as EventListener);
-    source.addEventListener("INBOX_UPDATED", handleNotification as EventListener);
-    return () => {
-      source.removeEventListener("replay-start", handleReplayStart);
-      source.removeEventListener("replay-complete", handleReplayComplete);
-      source.removeEventListener("ROOM_CREATED", handleRoomCreated as EventListener);
-      source.removeEventListener("ROOM_DELETED", refreshRoomCatalog);
-      source.removeEventListener("CAPABILITY_STATUS_CHANGED", handleCapabilityStatusChanged as EventListener);
-      for (const stop of stopWindowStreams) stop();
-      source.removeEventListener("NOTIFICATION_CREATED", handleNotification as EventListener);
-      source.removeEventListener("NOTIFICATION_UPDATED", handleNotification as EventListener);
-      source.removeEventListener("INBOX_UPDATED", handleNotification as EventListener);
-      source.close();
-    };
-  }, [activeTerminalPanesBootstrapped, auth?.isAuthenticated]);
+  useAppEventStream(Boolean(auth?.isAuthenticated), activeTerminalPanesBootstrapped, requestRoomCatalogRefreshRef);
 
   useEffect(() => {
     if (!auth?.isAuthenticated) return;
@@ -4433,7 +4364,7 @@ export function App() {
     });
 
     async function refreshRoomCliActivity() {
-      if (requestPending) return;
+      if (requestPending || document.visibilityState === "hidden") return;
       requestPending = true;
       try {
         const payload = await api.roomCliActivity();
@@ -4459,12 +4390,12 @@ export function App() {
     }
 
     void refreshRoomCliActivity();
-    const interval = window.setInterval(() => {
-      void refreshRoomCliActivity();
-    }, ROOM_CLI_ACTIVITY_POLL_INTERVAL_MS);
+    const interval = window.setInterval(() => void refreshRoomCliActivity(), ROOM_CLI_ACTIVITY_POLL_INTERVAL_MS);
+    const onVisible = () => void refreshRoomCliActivity();
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       disposed = true;
-      window.clearInterval(interval);
+      window.clearInterval(interval); document.removeEventListener("visibilitychange", onVisible);
     };
   }, [isRoomsSurfaceVisible, startupReady]);
 
@@ -5225,9 +5156,11 @@ export function App() {
       if (requestPending || document.visibilityState === "hidden") return;
       requestPending = true;
       try {
+        // PROBLEMS Π3 18/12: an ADMIN shares System Health's /api/toolbar/status read instead of two more polls.
+        const status = auth.user?.role === "ADMIN" ? await api.toolbarStatus().catch(() => null) : null;
         const [environment, runtimeSettings] = await Promise.allSettled([
-          api.codexEnvironment(),
-          api.cliRuntimeSettings()
+          status?.environment ?? api.codexEnvironment(),
+          status?.runtimeSettings ?? api.cliRuntimeSettings()
         ]);
         if (disposed) return;
         if (environment.status === "fulfilled") setCodexEnvironmentSummary(environment.value);
@@ -5255,7 +5188,7 @@ export function App() {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("space:app-resumed", handleAppResumed);
     };
-  }, [auth?.isAuthenticated, startupReady]);
+  }, [auth?.isAuthenticated, auth?.user?.role, startupReady]);
   useEffect(() => {
     if (previousShellModeRef.current === null) {
       previousShellModeRef.current = shellMode;
@@ -5587,7 +5520,7 @@ export function App() {
 
   const { entries: filteredRoomEntries, isRoomListFiltered } = selectRoomEntries({
     rooms, selectedRoomId, panes, roomRuntimes, completions: paneCompletionLifecycle.panes, roomCliActivityCounts,
-    isAdminMode, userId: auth?.user?.id, dock: roomsDock, userEmailById: adminUsers.userEmailById, notificationRooms: notificationStore.inbox?.byRoom ?? notificationStore.pending.byRoom, listsEveryRoom: auth?.user?.role === "USER" });
+    isAdminMode, userId: auth?.user?.id, dock: roomsDock, userEmailById: adminUsers.userEmailById, notificationRooms: notificationStore.inbox?.byRoom ?? notificationStore.pending.byRoom, inboxThreads: notificationStore.inbox?.open, listsEveryRoom: auth?.user?.role === "USER" });
   const roomsSurfaceContent = (
     <LazyRoomsDockPanel
       dock={roomsDock}

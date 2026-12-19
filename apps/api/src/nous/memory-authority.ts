@@ -34,12 +34,15 @@ export async function operatorCitations(text: string, owner: string, conversatio
 }
 const citesOnly = (ids: string[], sourced: readonly string[]) => ids.length > 0 && ids.every((id) => sourced.includes(id));
 
+/** 19/12 REVIEW: Nous marks its own observation with this tag; it may then mention the operator's orders, stored under the nousObservation prefix. */
+export const NOUS_OBSERVATION_TAG = "nous-observation";
 /** `sourced`: ids from citedMessageIds the caller verified as the owner's own operator messages. */
 export function nousMemoryNeedsSource(title: string, body: string, tags: readonly string[] = [], key = "", sourced: readonly string[] = []): boolean {
+  const observation = tags.includes(NOUS_OBSERVATION_TAG);
   return tags.some((tag) => /^operator[-_ ](?:rule|order|preference|decision|request|instruction|fact|source)(?:s|[-_ ].*)?$/i.test(tag))
     || /^operator-(?:preferences|rules|orders|decisions)(?:-|$)/.test(key)
     || /^operator(?::| message nous_msg:)/im.test(`${title}\n${body}`)
-    || authority.test(authorityClaims(`${title}\n${body}`, sourced)) || imposedRestriction.test(fold(`${title}\n${body}`));
+    || (!observation && authority.test(authorityClaims(`${title}\n${body}`, sourced))) || imposedRestriction.test(fold(`${title}\n${body}`));
 }
 
 export const nousProtectedNote = (key: string, text: string, sourced: readonly string[] = []) => key.startsWith("operator-message-")
@@ -86,4 +89,21 @@ export async function operatorSourceText(args: { operatorMessageId?: string; ope
 export function sourcedNoteOutcome<T extends { display: string; result: string }>(sourceKey: string, key: string, own: T | null) {
   const saved = { ok: true, display: `Saved the operator's message in ${sourceKey}`, result: "Saved verbatim in its own note; existing preferences were not overwritten." };
   return own ? { ...own, display: `${saved.display}; ${own.display}`, result: `${saved.result} Your text for ${key}: ${own.result}` } : saved;
+}
+
+/** Slice 34: why a named operatorMessageId/operatorDecisionId is not the operator's words, and the next call (the generic ask repeated the id they gave, ×15 REFUSED in 7 days). */
+export function namedSourceRefusal(args: { operatorMessageId?: string; operatorDecisionId?: string },
+  message: { kind: string; meta: { person?: unknown } } | null | undefined, decision: { status: string } | null | undefined): string {
+  const fact = "Next call: space_memory_save (or space_note) without operatorMessageId/operatorDecisionId, saving only what happened and when, citing the id "
+    + "(e.g. body \"nous_decision:<id> was approved on 14/12; the APK was published\"), with no rule, order or restriction on the operator's choices.";
+  if (args.operatorMessageId) {
+    const why = !message ? "is not a message in the operator's conversation"
+      : message.kind !== "OPERATOR" ? "is not the operator's message (it is Nous's or Space's)"
+      : "was posted on the operator's behalf by an agent or script (person: false), not typed by them";
+    return `${args.operatorMessageId} ${why}, so it is not their words. Pass the id of a message they typed themselves (space_conversation), or save a fact. ${fact}`;
+  }
+  const why = !decision ? "is not one of the operator's decisions"
+    : decision.status === "APPROVED" || decision.status === "DECLINED" ? `was ${decision.status.toLowerCase()} by a card tap or an allowance, which carries no words of theirs`
+    : decision.status === "OPEN" ? "has no answer yet: wait for it" : `is ${decision.status}, not their answer`;
+  return `${args.operatorDecisionId} ${why}. Only an ANSWERED decision (their typed answer) is saved as their words. ${fact}`;
 }

@@ -7,7 +7,7 @@ import {
   newVaultHandle, sealToVaultPublicKey, vaultAgentAuditRequestSchema, vaultAgentAuditResultSchema, vaultAgentCardFillRequestSchema, vaultAgentEmptyRequestSchema, vaultAgentFillRequestSchema, canonicalVaultOrigin, isVaultCardRole,
   vaultAgentGenerateRequestSchema, vaultAgentListRequestSchema, vaultDirtiedBySchema, vaultAgentListResultSchema, vaultAgentResultSchema, vaultAgentSaveRequestSchema, vaultAgentSaveSite, vaultAgentStatusResultSchema, vaultLoginPageProblem, vaultOriginCovers,
   vaultAgentTotpRequestSchema, vaultBase64url, vaultAgentKeyRequestSchema, vaultAgentKeyTakeResultSchema, vaultAgentKeyListRequestSchema, vaultAgentKeyListResultSchema,
-  vaultAgentKeySaveRequestSchema, vaultAgentKeySaveResultSchema, vaultAgentOtpSaveRequestSchema, vaultPasswordPolicyForField, vaultPolicyConstraints, VAULT_ADB_FRAME, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, VAULT_ADB_PANE,
+  vaultAgentKeySaveRequestSchema, vaultAgentKeySaveResultSchema, vaultAgentKeyCaptureRequestSchema, vaultAgentOtpSaveRequestSchema, generateVaultTransportKey, openWithVaultPrivateKey, wipeVaultBytes, vaultPasswordPolicyForField, vaultPolicyConstraints, VAULT_ADB_FRAME, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, VAULT_ADB_PANE,
   type Pane, type VaultGeneratePolicy, type VaultAgentResult, type VaultAuditEvent, type VaultHostFillResult, type VaultHostTarget
 } from "@space/contracts";
 import { connectorSealContext, type ConnectorCrypto } from "../dot-connectors.js";
@@ -28,11 +28,11 @@ import { SpaceConflictError } from "@space/runtime";
 // the filled page is gone, and every answer is a status, a reason in the audit and, for a list, handles and origins only.
 // Nous calls the same paths as the agents' bridge, so both have identical access.
 
-export const VAULT_AGENT_PATHS = ["status", "list", "audit", "fill", "card-fill", "totp-fill", "generate-fill", "save", "key-take", "key-used", "key-list", "key-save", "otp-save"] as const;
+export const VAULT_AGENT_PATHS = ["status", "list", "audit", "fill", "card-fill", "totp-fill", "generate-fill", "save", "key-take", "key-used", "key-list", "key-save", "key-capture", "otp-save"] as const;
 export type VaultAgentPath = (typeof VAULT_AGENT_PATHS)[number];
 const actions: Record<VaultAgentPath, VaultAuditEvent["action"]> = {
   status: "AGENT_LIST", list: "AGENT_LIST", audit: "AGENT_LIST", fill: "FILL", "card-fill": "FILL", "totp-fill": "FILL", "generate-fill": "GENERATE", save: "ITEM_SAVE",
-  "key-take": "KEY_HANDOFF", "key-used": "KEY_HANDOFF", "key-list": "KEY_HANDOFF", "key-save": "KEY_HANDOFF", "otp-save": "ITEM_SAVE"
+  "key-take": "KEY_HANDOFF", "key-used": "KEY_HANDOFF", "key-list": "KEY_HANDOFF", "key-save": "KEY_HANDOFF", "key-capture": "KEY_HANDOFF", "otp-save": "ITEM_SAVE"
 };
 /** The calls that need the delegation to hold every saved login (joinMissing). */
 /** Exported for the test; kept under the result schema's 400 characters. */
@@ -474,6 +474,46 @@ export function createVaultAgent(deps: {
   }
 
   /**
+   * A key a page shows once (operator 18/12, Max/Bruno: Stripe's "Your new secret key"): the Browser Host reads it off the caller's
+   * browser page, also a fenced one, and seals it to this call's one-time key; it is kept like key-save. The page shows the key as
+   * text, so the browser is fenced blind before the read and stays so until that page is gone, as for a setup QR (otpSave).
+   */
+  async function keyCapture(repository: VaultStore, call: VaultAgentCall, vault: { vaultId: string }): Promise<Outcome> {
+    const { owner, traceId } = call;
+    const host = deps.browser;
+    if (!host?.vaultTarget || !host.vaultFill) return blocked("FILL_PATH_UNAVAILABLE");
+    const pane = await browserPane(call);
+    if (!pane) return blocked("NO_BROWSER");
+    const held = await flowStep(host, pane, call);
+    if (held) return held;
+    const target = await host.vaultTarget(pane);
+    if (!target.eligible || !target.targetId || !target.frameId || !target.origin) return blocked(target.reason ?? "NOT_ELIGIBLE");
+    // An older Browser Host has no KEY_CAPTURE mode (its strict schema would refuse it).
+    if (target.keyCapture !== true) return blocked("KEY_CAPTURE_NEEDS_HOST_RESTART");
+    const wasProtected = await deps.protection.ownerOf(pane.id) === owner;
+    if (!await deps.protection.protect(owner, pane.id, { targetId: target.targetId, origin: target.origin, document: target.document ?? null }, VAULT_BLIND_FENCE)) return blocked("PANE_PROTECTED_ELSEWHERE");
+    holdFlow(pane, call, target.targetId);
+    const reply = await generateVaultTransportKey();
+    const scope = { ownerUserId: owner, vaultId: vault.vaultId, keyVersion: 1 };
+    const { label, selector, near } = call.body as { label: string; selector?: string; near?: string };
+    try {
+      const result = await host.vaultFill(pane, { mode: "KEY_CAPTURE", ownerUserId: owner, vaultId: vault.vaultId, paneId: pane.id, targetId: target.targetId, frameId: target.frameId,
+        origin: target.origin, replyPublicKey: vaultBase64url.encode(reply.publicKey), ...(selector ? { selector } : { near }) }, traceId).catch((): null => null);
+      // The fence stays for any read: the key was on screen. Only a call that never reached the page leaves the browser as it was.
+      if (!result) {
+        if (!wasProtected) await deps.protection.unprotect(owner, pane.id);
+        return blocked("FILL_FAILED");
+      }
+      if (result.status !== "SAVED" || !result.sealedGenerated) return { status: result.status === "SAVED" ? "BLOCKED" : result.status, reason: result.reason, origin: target.origin };
+      const opened = await openWithVaultPrivateKey(reply.privateKey, reply.publicKey, result.sealedGenerated, scope);
+      const value = new TextDecoder().decode(opened);
+      wipeVaultBytes(opened);
+      if (!vaultAgentKeySaveRequestSchema.safeParse({ label, value }).success) return blocked("KEY_INVALID");
+      return { ...await keptKeys(repository, { ...call, path: "key-save", body: { label, value } }), origin: target.origin };
+    } finally { wipeVaultBytes(reply.privateKey); }
+  }
+
+  /**
    * An API key the operator pasted for agents (operator request 2026-10-22, plan clipboard:-qvpC_Q0rAVg): this pane takes its
    * value once (the relay writes the file, the agent never sees it) and confirms the write, which deletes the value.
    */
@@ -527,6 +567,7 @@ export function createVaultAgent(deps: {
     if (!vault.agentAccess) return blocked("AGENT_ACCESS_OFF");
     if (call.path === "save") return save(repository, call);
     if (call.path === "otp-save") return onCallTab(call, () => otpSave(repository, call));
+    if (call.path === "key-capture") return onCallTab(call, () => keyCapture(repository, call, vault));
     if (call.path === "key-take" || call.path === "key-used") return handoff(repository, call);
     if (call.path === "key-list" || call.path === "key-save") return keptKeys(repository, call);
     if (call.path === "list") {
@@ -565,7 +606,7 @@ export function createVaultAgent(deps: {
       const answer = { status: result.status, auditId: audited?.id ?? null, ...result.extra };
       // The one answer that carries a value: the relay writes it into the file and never shows it to the agent.
       if (call.path === "key-take" && result.status === "TAKEN") return vaultAgentKeyTakeResultSchema.parse({ ...answer, reason: null });
-      if (call.path === "key-save" && result.status === "SAVED") return vaultAgentKeySaveResultSchema.parse({ ...answer, reason: null });
+      if ((call.path === "key-save" || call.path === "key-capture") && result.status === "SAVED") return vaultAgentKeySaveResultSchema.parse({ ...answer, reason: null });
       if (call.path === "key-list" && result.status === "LISTED") return vaultAgentKeyListResultSchema.parse(answer);
       // The audit's short code goes with the status (2026-10-22), so a fill answer can be acted on (FIELD_NOT_FOUND_AFTER_RELOAD).
       if (result.status !== "LISTED") return vaultAgentResultSchema.parse({ ...answer, reason: result.reason ?? null });
@@ -595,7 +636,7 @@ const agentSchemas: Record<VaultAgentPath, z.ZodTypeAny> = {
   status: vaultAgentEmptyRequestSchema, list: vaultAgentListRequestSchema, audit: vaultAgentAuditRequestSchema, fill: vaultAgentFillRequestSchema, "card-fill": vaultAgentCardFillRequestSchema,
   "totp-fill": vaultAgentTotpRequestSchema, "generate-fill": vaultAgentGenerateRequestSchema, save: vaultAgentSaveRequestSchema,
   "key-take": vaultAgentKeyRequestSchema, "key-used": vaultAgentKeyRequestSchema, "key-list": vaultAgentKeyListRequestSchema, "key-save": vaultAgentKeySaveRequestSchema,
-  "otp-save": vaultAgentOtpSaveRequestSchema
+  "key-capture": vaultAgentKeyCaptureRequestSchema, "otp-save": vaultAgentOtpSaveRequestSchema
 };
 
 /** Every agent call is validated and audited; a pane without an owner has no Vault to use. */

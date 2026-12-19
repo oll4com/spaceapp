@@ -43,8 +43,8 @@ export function createManagedPickerSnapshot(input: {
   async function run(force = false) {
     const at = new Date(now()).toISOString();
     // An empty catalog is retried the same day (operator 17/12: a false empty list showed "No eligible models" all day).
-    if (!force && snapshot.models.length && snapshot.lastAttemptAt?.slice(0, 10) === at.slice(0, 10)) return false;
-    // Reserve the UTC day before discovery so a restart cannot repeat an interrupted attempt.
+    // Only a successful read holds the day: a failed one kept a pre-failure list all day while the live check refused its models (18/12 409).
+    if (!force && snapshot.models.length && snapshot.lastRefreshedAt?.slice(0, 10) === at.slice(0, 10)) return false;
     await save({ ...snapshot, lastAttemptAt: at });
     const result = await read();
     if (result.status === 'unavailable') throw new Error('Managed catalog unavailable.');
@@ -55,6 +55,13 @@ export function createManagedPickerSnapshot(input: {
   return {
     peek: () => snapshot,
     refresh: () => pending ??= run().finally(() => { pending = undefined; }),
+    /** A model change read the live catalog (18/12): keep it as today's list, with no further Gateway call. */
+    async accept(live: ManagedCatalog) {
+      // An empty list is kept too (every account at its limit, 18/12): the picker re-reads it every 5 min while shown, so it never stays all day (operator 17/12).
+      if (live.status !== 'managed') return;
+      const at = new Date(now()).toISOString();
+      await save({ status: 'managed', models: live.models, lastAttemptAt: at, lastRefreshedAt: at });
+    },
     /** A provider account changed state (operator 17/12): read the catalog again today, after any read in progress. */
     refreshNow() {
       const next: Promise<boolean> = (pending ?? Promise.resolve(false)).catch(() => false).then(() => run(true)).finally(() => { if (pending === next) pending = undefined; });

@@ -12,7 +12,7 @@ const activeEntries = (entries: SharedMemoryEntry[]) => entries.filter((row) => 
  * 14/12 (operator yes): 381 entries (~129k) at rank 3 left the whole section out of every cut turn; 4/11 Bruno/Kate: never an id-order cap.
  * Each entry is a "### " block so relevantParts keeps a background turn's relevant ones.
  */
-export function renderSharedMemory(entries: SharedMemoryEntry[], query = ""): string {
+export function renderSharedMemory(entries: SharedMemoryEntry[], query = "", max = NOUS_RETRIEVED_SECTION_CHARS): string {
   const active = activeEntries(entries);
   const identity = active.filter((entry) => entry.seedKey === "identity");
   const others = active.filter((entry) => entry.seedKey !== "identity");
@@ -21,7 +21,7 @@ export function renderSharedMemory(entries: SharedMemoryEntry[], query = ""): st
   const ordered = [...identity, ...relevant, ...rest.filter((entry) => entry.seedKey !== null), ...rest.filter((entry) => entry.seedKey === null)];
   return "# Shared Nous memory\nGeneric team reference knowledge. Current operator instructions and permission gates take precedence.\n"
     + fitWhole(ordered.map((entry) => ({ whole: `\n### [${entry.id}] ${entry.title}\n${entry.body}\n`, name: `[${entry.id}] ${entry.title}` })),
-      "space_shared_memory_read {offset} pages every entry", NOUS_RETRIEVED_SECTION_CHARS).join("");
+      "space_shared_memory_read {offset} pages every entry", max).join("");
 }
 export function assertSharedContent(input: SharedMemoryContent): void {
   const result = screenSharedMemory(input);
@@ -43,7 +43,7 @@ export function createSharedMemory(deps: {
   const api = {
     scope, ready,
     async list(owner: string) { await ready(owner); return repository.list(scope(owner)); },
-    async world(owner: string, query = "") { return renderSharedMemory(await api.list(owner), query); },
+    async world(owner: string, query = "", max?: number) { return renderSharedMemory(await api.list(owner), query, max); },
     async read(owner: string, offset = 0) {
       const active = activeEntries(await api.list(owner));
       const entries: Array<Pick<SharedMemoryEntry, "id" | "title" | "body" | "tags">> = [];

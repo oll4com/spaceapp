@@ -1,6 +1,12 @@
 import type { ManagedPlanExecution, StartPlanExecutionRequest, PlanExecutionControlRequest, PlanStageOverrideRequest } from "@space/contracts";
 import type { AppDeviceSession, Appointment, AppointmentInput, AppointmentList, AppointmentUpdate } from "@space/contracts";
 import type { SavedSignature, SignatureField, SignaturePlacement, SignatureRequest, SignerDetails } from "@space/contracts";
+/** Settings › Modules (SpaceApp Native Phase 6): module-registry.ts's view. */
+export interface ModulesView {
+  changeable: boolean;
+  modules: Array<{ id: string; title: string; description: string; dependsOn: string[]; services: string[]; entitlement: string; platforms: string[];
+    serverOnly: boolean; enabled: boolean; available: boolean; downloadBytes: number; downloadedBytes: number }>;
+}
 /** Settings > Mobile app (Nous Pro 1b, apps/api/src/mobile/routes.ts). */
 export interface MobileInstanceStatus { configured: boolean; fingerprint?: string; createdAt?: string; retiring?: Array<{ fingerprint: string; until: string }> }
 export interface MobilePairingOffer { offerId: string; qr: string; fingerprint: string; scopes: string[]; expiresAt: string }
@@ -46,7 +52,7 @@ import type { SecurityCopilotState, SecurityFindingView, SecurityRunView } from 
 import type { MonitoringChartWindow, MonitoringCopilotPaneMetadata, MonitoringEvent, MonitoringMemory } from "@space/contracts";
 import type { EngineerCopilotPaneMetadata, EngineerCopilotPaneSettings, EngineerEvent, EngineerMemory, EngineerProject } from "@space/contracts";
 import type { MonitoringCharts, MonitoringCopilotState, MonitoringRunView, MonitoringTargetView } from "./features/monitoring-copilot-pane/types.js";
-import type { VideoAsset, VideoAssetKind, VideoEvent, VideoJob, VideoPaneMetadata, VideoRequest, VideoRequestCreateInput, VideoRequestStatus, VideoView } from "@space/contracts";
+import type { VideoAsset, VideoAssetKind, VideoEvent, VideoJob, VideoPaneMetadata, VideoRequest, VideoRequestCreateInput, VideoRequestStatus, VideoTwinCreate, VideoView } from "@space/contracts";
 import type { SetupClientRuntimeFeatureId, SetupClientRuntimeChallenge, SetupClientRuntimeObservation } from "@space/contracts";
 import type { MaintenancePlanRequest, MaintenanceApplyRequest, MaintenanceAutopilotStatus, MaintenanceAutopilotScheduleUpdate } from "@space/contracts";
 import { singleFlightRequest } from "./single-flight-request.js";
@@ -254,6 +260,7 @@ import type {
   NousOperatorRequest,
   NousRequestStatus,
   TaskRunListResponse,
+  TaskRunReason,
   TaskRunStatus,
   NousLinkedLoad,
   NousLoad,
@@ -287,6 +294,7 @@ import type {
   NousRuleAnswer,
   NousRuleFinding,
   NousRulesView,
+  NousLaneView,
   NousMarketingReport,
   NousGoalHistoryPage,
   NousStandingApproval,
@@ -394,6 +402,7 @@ import type {
   GatewayAnthropicBillingReport,
   NousCloudReport,
   GatewayPoolModels,
+  GatewayAzureLimits,
   GatewayFreeLedger,
   CodexUsageAccountList,
   AntigravityUsageAccountList,
@@ -563,6 +572,8 @@ import type {
   FileSearchResponse,
   FileDiskUsageResponse
 } from "@space/contracts";
+/** A binary file a decision sends (nous/files.ts decisionFiles): the card shows it, its type and size. */
+export interface DecisionBinaryFile { name: string; mimeType: string; size: number; preview: "IMAGE" | "VIDEO" | "AUDIO" | "PDF" | "TEXT" | "DOCX" | "NONE" }
 /** Which signature goes on each spot: a saved one's id or "drawn" (the `png` drawn now, kept under `label` when `remember`). */
 type SignatureChoice = { png?: string; remember?: boolean; label?: string; signatureId?: string; spotSignatures?: string[] };
 import { SpaceApiError } from "./runtime/SpaceRuntime.js";
@@ -898,10 +909,11 @@ export interface CliClipboardDebugReportInput {
 let csrfToken: string | null = null;
 let csrfHeaderName = "x-space-csrf-token";
 
-export function eventStreamUrl(query?: { roomId?: string; replayLimit?: number }): string {
+export function eventStreamUrl(query?: { roomId?: string; replayLimit?: number; afterId?: string }): string {
   const params = new URLSearchParams();
   if (query?.roomId) params.set("roomId", query.roomId);
   if (query?.replayLimit !== undefined) params.set("replayLimit", String(query.replayLimit));
+  if (query?.afterId) params.set("afterId", query.afterId);
   const suffix = params.toString();
   return `/api/events/stream${suffix ? `?${suffix}` : ""}`;
 }
@@ -1480,6 +1492,24 @@ const fetchToolbarAntigravityUsageAccounts = createDeduplicatedFlight(() => requ
 const fetchToolbarClaudeUsageAccounts = createDeduplicatedFlight(() => request<ClaudeUsageAccountList>("/api/admin/claude-usage-accounts"), 15_000);
 const fetchToolbarApiProviderAccounts = createDeduplicatedFlight(() => request<ApiProviderAccountList>("/api/admin/api-provider-accounts"), 15_000);
 const fetchToolbarCliSessions = createDeduplicatedFlight(() => request<CliSessionStats>("/api/admin/cli-sessions"), 10_000);
+/** `/api/toolbar/status` (toolbar-status-routes.ts): the toolbar's ADMIN reads in one call, a part its route failed is null. */
+export type ToolbarStatus = {
+  health: SystemHealthSnapshot | null; sessions: CliSessionStats | null; models: SystemAnalyticsModelsResponse | null;
+  accounts: CodexUsageAccountList | null; claudeAccounts: ClaudeUsageAccountList | null; antigravityAccounts: AntigravityUsageAccountList | null;
+  apiProviderAccounts: ApiProviderAccountList | null; environment: CodexEnvironment | null; runtimeSettings: CliRuntimeSettingsResponse | null;
+};
+// PROBLEMS Π3 18/12: App and System Health each read it every 30 s; within 25 s they share one call. The query names the tags of the
+// parts held; the answer leaves those out when unchanged, and the held copy fills them in.
+let toolbarStatusHeld: { status: Partial<ToolbarStatus>; tags: Record<string, string> } = { status: {}, tags: {} };
+const fetchToolbarStatus = createDeduplicatedFlight(() => {
+  const query = new URLSearchParams(toolbarStatusHeld.tags).toString();
+  return request<Partial<ToolbarStatus> & { tags?: Record<string, string> }>(`/api/toolbar/status${query ? `?${query}` : ""}`).then(({ tags, ...fresh }) => {
+    const status = { ...toolbarStatusHeld.status, ...fresh } as ToolbarStatus;
+    toolbarStatusHeld = { status, tags: tags ?? {} };
+    if (status.environment) noteChatPaneReady(status.environment);
+    return status;
+  });
+}, 25_000);
 const fetchCliAccountProfiles = createKeyedDeduplicatedFlight(
   (runtimeId) => request<ListCliAccountProfilesResponse>(`/api/cli/runtimes/${encodeURIComponent(runtimeId)}/account-profiles`),
   15_000
@@ -1913,7 +1943,7 @@ export const api = {
   addAppointment: (input: AppointmentInput) => request<Appointment>("/api/appointments", { method: "POST", body: JSON.stringify(input) }),
   updateAppointment: (id: string, patch: AppointmentUpdate) => request<Appointment>(`/api/appointments/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   /** Task runs (ADMIN, plan clipboard:GA__W4qBxSPR): every run of the scheduled tasks, newest first; `before` a run id pages back; `counts` cover the chosen task's runs. */
-  taskRuns: (query: { before?: string; status?: TaskRunStatus; taskId?: string } = {}) => {
+  taskRuns: (query: { before?: string; status?: TaskRunStatus; reason?: TaskRunReason; taskId?: string } = {}) => {
     const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1]))).toString();
     return request<TaskRunListResponse>(`/api/tasks/runs${search ? `?${search}` : ""}`);
   },
@@ -1948,7 +1978,7 @@ export const api = {
     request<{ decision: NousDecision }>(`/api/nous/decisions/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify(input) }),
   /** "Show everything": the texts a decision sends, read whole from the files Nous named (operator request 2026-10-21). */
   nousDecisionFiles: (id: string) =>
-    request<{ files: Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string }> }>(`/api/nous/decisions/${encodeURIComponent(id)}/files`),
+    request<{ files: Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; file?: DecisionBinaryFile }> }>(`/api/nous/decisions/${encodeURIComponent(id)}/files`),
   nousDecisionFeedback: (id: string, couldHaveDecided: boolean) =>
     request<{ decision: NousDecision }>(`/api/nous/decisions/${encodeURIComponent(id)}/feedback`, { method: "POST", body: JSON.stringify({ couldHaveDecided }) }),
   /** Nous Goals (plan clipboard:DR51jZJEB0j1): the operator's standing objectives; every write from a person only. */
@@ -1991,7 +2021,8 @@ export const api = {
   /** Job applications and Crypto (operator 3/11 22:33 BKK): every application with its company's mails; the crypto team's final table. */
   nousJobReport: () => request<{ report: NousJobReport }>("/api/nous/job-report", { cache: "no-store" }),
   nousCryptoReport: () => request<{ report: NousCryptoReport }>("/api/nous/crypto-report", { cache: "no-store" }),
-  nousRules: () => request<NousRulesView>("/api/nous/rules", { cache: "no-store" }),
+  nousRules: () => request<NousRulesView>("/api/nous/rules", { cache: "no-cache" }),
+  nousLanes: () => request<{ lanes: NousLaneView[] }>("/api/nous/lanes", { cache: "no-cache" }),
   nousRuleReview: () => request<{ started: boolean }>("/api/nous/rules/review", { method: "POST", body: "{}" }),
   answerNousRuleFinding: (id: string, input: NousRuleAnswer) => request<{ finding: NousRuleFinding }>(`/api/nous/rules/findings/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(input) }),
   /** Marketing (operator 5/11 10:42 BKK): every post, platform and stats source with their scores. */
@@ -2186,9 +2217,10 @@ export const api = {
   workspaceAgentFile: (path: string) => request<{ artifact: Artifact }>("/api/nous/files/agent-file", { method: "POST", body: JSON.stringify({ path }) }),
   // no-cache: the browser revalidates with the ETag, so an unchanged poll is a 304 without a body.
   notificationsPending: () => request<import("@space/contracts").NotificationsPending>("/api/notifications/pending", { cache: "no-cache" }),
-  notifications: (query: { status?: "OPEN" | "ALL" | "NEEDS_YOU"; source?: string; kind?: string; limit?: number; before?: string } = {}) =>
+  notifications: (query: { status?: "OPEN" | "ALL" | "NEEDS_YOU"; source?: string; kind?: string; limit?: number; before?: string; updatedSince?: string } = {}) =>
     request<{ notifications: import("@space/contracts").SpaceNotification[] }>(`/api/notifications?${new URLSearchParams({ ...(query.status ? { status: query.status } : {}),
-      ...(query.source ? { source: query.source } : {}), ...(query.kind ? { kind: query.kind } : {}), ...(query.limit ? { limit: String(query.limit) } : {}), ...(query.before ? { before: query.before } : {}) })}`, { cache: "no-cache" }),
+      ...(query.source ? { source: query.source } : {}), ...(query.kind ? { kind: query.kind } : {}), ...(query.limit ? { limit: String(query.limit) } : {}), ...(query.before ? { before: query.before } : {}),
+      ...(query.updatedSince ? { updatedSince: query.updatedSince } : {}) })}`, { cache: "no-cache" }),
   notification: (id: string) => request<{ notification: import("@space/contracts").SpaceNotification }>(`/api/notifications/${encodeURIComponent(id)}`, { cache: "no-store" }),
   // Show everything on a needs-you card (plan clipboard:wPbwNNNHg2q7 stage 3); `cursor` reads the history's next page.
   needsYouDossier: (id: string, cursor?: string) => request<{ dossier: import("@space/contracts").NeedsYouDossier }>(`/api/notifications/${encodeURIComponent(id)}/dossier${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { cache: "no-store" }),
@@ -2322,6 +2354,7 @@ export const api = {
       }
     ),
   toolbarCliSessions: (force?: boolean) => fetchToolbarCliSessions(force),
+  toolbarStatus: () => fetchToolbarStatus(),
   toolbarModelStats: (_roomId: string, windowMinutes: number) =>
     request<ToolbarModelStats>(
       `/api/admin/toolbar-model-stats?windowMinutes=${encodeURIComponent(String(windowMinutes))}`
@@ -2375,6 +2408,7 @@ export const api = {
   gatewayAnthropicBilling: (days: number) => request<GatewayAnthropicBillingReport>(`/api/admin/gateway/anthropic-billing?days=${days}`),
   nousCloud: (days: number) => request<NousCloudReport>(`/api/admin/nous-cloud?days=${days}`),
   gatewayPoolModels: () => request<GatewayPoolModels>("/api/admin/gateway/pool-models"),
+  gatewayAzureLimits: () => request<GatewayAzureLimits>("/api/admin/gateway/azure-limits"),
   gatewayFreeLedger: () => request<GatewayFreeLedger>("/api/admin/gateway/free-ledger"),
   gatewayAccounts: () => request<GatewayAccountList>("/api/admin/gateway/accounts"),
   setGatewayAccountPaused: (accountId: string, paused: boolean) =>
@@ -3070,6 +3104,10 @@ export const api = {
     const suffix = params.toString();
     return request<Paginated<ActivityLogEvent>>(`/api/activity-log${suffix ? `?${suffix}` : ""}`);
   },
+  modules: () => request<ModulesView>("/api/admin/modules"),
+  setModule: (id: string, enabled: boolean) =>
+    request<{ restarting: boolean; modules: string[] }>(`/api/admin/modules/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  removeModuleFiles: (id: string) => request<{ removedBytes: number }>(`/api/admin/modules/${encodeURIComponent(id)}/files`, { method: "DELETE" }),
   activityLogSettings: () => request<ActivityLogSettings>("/api/activity-log/settings"),
   updateActivityLogSettings: (enabled: boolean) =>
     request<ActivityLogSettings>("/api/admin/activity-log/settings", {
@@ -4430,8 +4468,8 @@ export const api = {
   designPreviewUrl: (paneId: string) => `/api/panes/${encodeURIComponent(paneId)}/design/preview`,
   designGenerate: (paneId: string, input: { engine: "NANO_BANANA" | "NANO_BANANA_PRO" | "GPT_IMAGE"; prompt: string; formatId: string; requestId?: string | null; label?: string | null }) =>
     request<{ asset: DesignAsset; text: string | null }>(`/api/panes/${encodeURIComponent(paneId)}/design/generate`, { method: "POST", body: JSON.stringify(input) }),
-  designAssets: (paneId: string, query: { network?: DesignNetwork; formatId?: string; brandKitId?: string; requestId?: string; q?: string; favorite?: boolean; limit?: number } = {}) =>
-    request<{ assets: DesignAsset[] }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store" }),
+  designAssets: (paneId: string, query: { network?: DesignNetwork; formatId?: string; brandKitId?: string; requestId?: string; q?: string; favorite?: boolean; limit?: number; pages?: number } = {}) =>
+    request<{ assets: DesignAsset[]; hasMore?: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store" }),
   uploadDesignAsset: (paneId: string, file: Blob, fields: { formatId: string; label?: string; parentAssetId?: string; requestId?: string }) => {
     const form = new FormData();
     for (const [key, value] of Object.entries(fields)) if (value) form.append(key, value);
@@ -4449,8 +4487,8 @@ export const api = {
     request<{ asset: DesignAsset }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets/${encodeURIComponent(assetId)}`, { method: "PATCH", body: JSON.stringify({ favorite }) }),
   deleteDesignAsset: (paneId: string, assetId: string) =>
     request<{ deleted: true }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets/${encodeURIComponent(assetId)}`, { method: "DELETE" }),
-  designRequests: (paneId: string) =>
-    request<{ requests: DesignRequest[] }>(`/api/panes/${encodeURIComponent(paneId)}/design/requests`, { cache: "no-store" }),
+  designRequests: (paneId: string, pages?: number) =>
+    request<{ requests: DesignRequest[]; hasMore?: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/design/requests${pages ? `?pages=${pages}` : ""}`, { cache: "no-store" }),
   createDesignRequest: (paneId: string, input: Partial<DesignRequestCreate> & { brief: string }) =>
     request<{ request: DesignRequest }>(`/api/panes/${encodeURIComponent(paneId)}/design/requests`, { method: "POST", body: JSON.stringify(input) }),
   deliverDesignRequest: (paneId: string, requestId: string, input: { assetIds?: string[]; message?: string | null } = {}) =>
@@ -4507,9 +4545,12 @@ export const api = {
     form.append("file", file, file.name || "music");
     return request<{ asset: VideoAsset }>(`/api/panes/${encodeURIComponent(paneId)}/video/music`, { method: "POST", body: form });
   },
+  /** The AI twin: the owner's cloned voice and Digital Twin look speak the script (spends ElevenLabs and HeyGen credit). */
+  videoTwin: (paneId: string, input: { text: string; aspect: VideoTwinCreate["aspect"]; heygenVideoId?: string }) =>
+    request<{ job: VideoJob }>(`/api/panes/${encodeURIComponent(paneId)}/video/twin`, { method: "POST", body: JSON.stringify(input) }),
   videoJob: (paneId: string, jobId: string) => request<{ job: VideoJob }>(`/api/panes/${encodeURIComponent(paneId)}/video/jobs/${encodeURIComponent(jobId)}`, { cache: "no-store" }),
-  videoRequests: (paneId: string, query: { status?: VideoRequestStatus; limit?: number } = {}) =>
-    request<{ requests: VideoRequest[] }>(`/api/panes/${encodeURIComponent(paneId)}/video/requests?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store" }),
+  videoRequests: (paneId: string, query: { status?: VideoRequestStatus; limit?: number; pages?: number } = {}) =>
+    request<{ requests: VideoRequest[]; hasMore?: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/video/requests?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store" }),
   createVideoRequest: (paneId: string, input: VideoRequestCreateInput) =>
     request<VideoRequestView & { videoPaneId: string | null; runStarted: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/video/requests`, { method: "POST", body: JSON.stringify(input) }),
   videoRequest: (paneId: string, requestId: string) =>
@@ -4542,7 +4583,7 @@ export const api = {
   answerAppStudioQuestion: (paneId: string, questionId: string, answer: string) =>
     request<{ question: AppStudioEvent }>(`/api/panes/${encodeURIComponent(paneId)}/app-studio/questions/${encodeURIComponent(questionId)}/answer`, { method: "POST", body: JSON.stringify({ answer }) }),
   // Security Copilot pane: everything the pane shows in one read, settings, briefs, answers, reviews, findings, memory and "Check now".
-  securityCopilotState: (paneId: string) => request<SecurityCopilotState>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/state`, { cache: "no-store" }),
+  securityCopilotState: (paneId: string) => request<SecurityCopilotState>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/state`, { cache: "no-cache" }),
   updateSecurityCopilotSettings: (paneId: string, metadata: SecurityCopilotPaneMetadata) =>
     request<{ metadata: SecurityCopilotPaneMetadata }>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/settings`, { method: "PUT", body: JSON.stringify(metadata) }),
   createSecurityCopilotBrief: (paneId: string, text: string) =>
@@ -4563,8 +4604,10 @@ export const api = {
   checkSecurityCopilotNow: (paneId: string) =>
     request<{ owners: number; newFindings: number; kicked: number }>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/watch`, { method: "POST", body: "{}" }),
   // Engineer Copilot lead pane (apps/api/src/engineer-copilot/routes.ts): one read of settings, projects and events, then settings, cancel/release, answers and memory.
-  engineerCopilotState: (paneId: string) =>
-    request<{ metadata: EngineerCopilotPaneMetadata; projects: EngineerProject[]; events: EngineerEvent[] }>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/state`, { cache: "no-store" }),
+  // Pages: the feed's and the finished projects' pages to read (1 each by default); open projects, questions and answers come whole.
+  engineerCopilotState: (paneId: string, pages?: { eventPages: number; finishedPages: number }) =>
+    request<{ metadata: EngineerCopilotPaneMetadata; projects: EngineerProject[]; events: EngineerEvent[]; more?: { events: boolean; finished: boolean } }>(
+      `/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/state${pages ? `?eventPages=${pages.eventPages}&finishedPages=${pages.finishedPages}` : ""}`, { cache: "no-cache" }),
   updateEngineerCopilotSettings: (paneId: string, settings: EngineerCopilotPaneSettings) =>
     request<{ metadata: EngineerCopilotPaneMetadata }>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/settings`, { method: "PUT", body: JSON.stringify(settings) }),
   setEngineerProjectStatus: (paneId: string, projectId: string, status: "READY" | "QUEUED" | "CANCELLED", reason: string) =>
@@ -4575,7 +4618,7 @@ export const api = {
   deleteEngineerCopilotMemory: (paneId: string, memoryId: string) =>
     request<unknown>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/memory/${encodeURIComponent(memoryId)}`, { method: "DELETE" }),
   // Monitoring Copilot pane: everything the pane shows in one read, the collector's targets, settings, briefs, answers, memory, the run and "Check now".
-  monitoringCopilotState: (paneId: string) => request<MonitoringCopilotState>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/state`, { cache: "no-store" }),
+  monitoringCopilotState: (paneId: string) => request<MonitoringCopilotState>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/state`, { cache: "no-cache" }),
   monitoringCopilotTargets: (paneId: string) => request<{ targets: MonitoringTargetView[] }>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/targets`, { cache: "no-store" }),
   monitoringCopilotCharts: (paneId: string, window: MonitoringChartWindow) => request<MonitoringCharts>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/charts?window=${window}`, { cache: "no-store" }),
   updateMonitoringCopilotSettings: (paneId: string, metadata: MonitoringCopilotPaneMetadata) =>

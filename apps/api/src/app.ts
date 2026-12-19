@@ -46,7 +46,7 @@ import { createGatewayCodexResetCreditsService, createGatewayCodexUsageProvider 
 import { internalTokenHeader, isAllowedAppDiagnosticsAutomationMutation, isCliBrowserBridgeRequest, isInternalApiRequest, publicPaths, requiresCsrf } from "./api-request-classes.js";
 import { marketingPaneCloseGuard } from "./marketing-copilot/wiring.js";
 import { operatorWaitCloseGuard } from "./notifications/browser-handoff.js";
-import { PUBLIC_APP_DATA_PATH, collectStorageReadiness } from "./storage-readiness.js";
+import { collectStorageReadiness, publicAppDataPath } from "./storage-readiness.js";
 import { createCliSessionAccounts } from "./cli-session-account-profile.js";
 import { gatewayKeyJoiner, gatewayVaultKeyReconciler, type GatewayAdminService } from "./gateway/gateway-service.js";
 import { apiLoggerOptions } from "./request-logging.js";
@@ -194,7 +194,7 @@ import {
   readOpenCodeNativeSessionIdFromProcessTree
 } from "./opencode-native-session.js";
 import { expireGeminiNativeTurns, loadGeminiNativeTurns } from "./gemini-native-turns.js";
-import { QuietRequestLogController } from "./request-log-policy.js";
+import { isOwnSecurityScan, QuietRequestLogController } from "./request-log-policy.js";
 import { createClaudeLiveTurnsReader } from "./claude-live-turns.js";
 import { createControlPaneReaders } from "./space-control-pane-readers.js";
 import { createClaudeNativeRefRecorder, expireClaudeNativeTurns } from "./claude-native-turns.js";
@@ -308,6 +308,8 @@ import {
 import { createCodexAppServerTurnStarter, createTurnStarter } from "./turns.js";
 import { createWorkerReadinessChecker, type WorkerReadinessChecker } from "./worker-readiness.js";
 import { createDecisionsService } from "./decisions-service.js";
+import { modulesChangeable, storedModules } from "./module-registry.js";
+import { withinLicence } from "./desktop-licence.js";
 import type { CreateAppOptions } from "./app-options.js";
 export type { CreateAppOptions };
 
@@ -339,6 +341,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   });
   const auth = options.auth ?? getAuthConfig(process.env);
   const store = options.store ?? createDefaultStore(config);
+  // SpaceApp Native Phase 6: the desktop's saved module choice replaces SPACE_OPTIONAL_MODULES before any route is registered.
+  if (modulesChangeable(process.env)) config.optionalModules = await storedModules(store) ?? config.optionalModules;
+  config.optionalModules = withinLicence(config.optionalModules, process.env); // Phase 7: only what the desktop's licence allows
   // Session-level balancing: Copilot reports its quotas; Cursor reports none, so its connected accounts rank equal.
   const cliAccountBalancer = options.cliAccountBalancer ?? createCliAccountBalancer({
     // Test apps never touch the live state file.
@@ -600,7 +605,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     try { observability.observeWorkerReadiness(readiness); } catch { /* metrics never fail readiness */ }
     return readiness;
   };
-  const storageReadinessChecker = options.storageReadinessChecker ?? (() => collectStorageReadiness(config.publicDistribution ? { requireDedicatedVolume: false, appDataPath: PUBLIC_APP_DATA_PATH } : {}));
+  const storageReadinessChecker = options.storageReadinessChecker ?? (() => collectStorageReadiness(config.publicDistribution ? { requireDedicatedVolume: false, appDataPath: publicAppDataPath() } : {}));
   const spaceCapabilityInventoryCollector = options.spaceCapabilityInventoryCollector ?? collectDefaultSpaceCapabilityInventory;
   const canonicalMemory =
     options.canonicalMemory ??
@@ -1062,7 +1067,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   });
   const { refreshCodexCatalog, loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings } = createPaneCliModel({ picker, store, cliTerminalManager, publicDistribution: config.publicDistribution, onUserCliHost: cliUserHosting.onUserCliHost,
     cliRuntimeRegistryCache, codexSessionSocketProbe, codexSocketControlFactory, findCodexThreadRuntimeSettings,
-    findCodexThreadId: options.findCodexThreadId, findCodexModelControlThreads: options.findCodexModelControlThreads });
+    findCodexThreadId: options.findCodexThreadId, findCodexModelControlThreads: options.findCodexModelControlThreads, readClaudeTurns: readClaudeLiveTurns });
   const { resolveOpenCodeServerControl } = createOpenCodeServerControlResolver({ opencodeStateRoot: options.opencodeStateRoot });
   const { resolveChatOpenCodeCatalogControl, resolveChatPaneOpenCodeControl } =
     createOpenCodeChatControl({ opencodeStateRoot: options.opencodeStateRoot }, config, store);
@@ -1626,8 +1631,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   });
 
   // Count error responses by their stable code; payloads are never logged.
-  app.addHook("onSend", async (_request, reply, payload) => {
-    if (reply.statusCode >= 400) observability.observeErrorResponse(reply.statusCode, payload);
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (reply.statusCode >= 500 || (reply.statusCode >= 400 && !isOwnSecurityScan(request))) observability.observeErrorResponse(reply.statusCode, payload);
     return payload;
   });
 
@@ -1666,7 +1671,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     await roomAgentMonitorRepository.dispose();
   });
 
-  app.addHook("onReady", async () => { await registryWarm; });
   app.addHook("onReady", async () => {
     // A dev instance starts from a copy of stable's data and must not replay its schedules and watches.
     if (config.instanceJobs["space-control-ticks"]) await spaceControl.start();
@@ -1845,7 +1849,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const { setupOwnerVoiceRuntime, setupVoiceCredentials } = await registerPlatformRoutes(app, { apiStartedAt, config, appVersionReader, store, appDiagnosticsService,
     browserSessionManager, workerReadinessChecker, cliTerminalManager, defaultRouteRateLimitOptions, observability, auth, userRoleCache, options, publicCredentialHost,
     setupConnections, setupConnectionCheckRuns, streamingService, sourceControlService, visibleCliRuntimeIds, agentSessionHistoryService, firstQuestion: fanoutPrompt, healthMonitor,
-    toolbarUsageProvider, antigravityUsageProvider, apiProviderAccountsProvider, installTelemetry, activityLogService, accountLifecycle: options.accountLifecycle, accountAiKeys: options.accountAiKeys });
+    toolbarUsageProvider, antigravityUsageProvider, apiProviderAccountsProvider, installTelemetry, activityLogService, accountLifecycle: options.accountLifecycle, accountAiKeys: options.accountAiKeys,
+    publishEvent: (event) => eventBus.publish(event) });
 
   // The workspace tool routes: demo projects, T3 Code, games, Dots and Dot Home, plugins, source control, worktrees, Harness, files, databases (workspace-routes-wiring.ts).
   const { demoProjectsService } = await registerWorkspaceRoutes(app, { store, config, auth, options, appDiagnosticsService, claudeUsageProvider, cliChatRuntimeState,
@@ -1873,7 +1878,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     nousNotice: async (owner, key, line) => { await nousRef.current?.service.notice(owner, key, line, undefined, { soonMs: 5_000 }); } });
 
   // The CLI routes: egress and VPN, runtimes, agent tools, release trains, CLI accounts, pane CLI and managed plans (cli-routes-wiring.ts).
-  const { readDeepSeekHarnessMaintenanceStatus, readCliVpnApplications, openCliLogin } = registerCliRoutes(app, { store, config, options, auth, eventBus, observability,
+  const { readDeepSeekHarnessMaintenanceStatus, readCliVpnApplications, openCliLogin } = registerCliRoutes(app, { store, config, options, auth, eventBus, observability, picker,
     cliTerminalManager, cliRuntimeVisibility, cliRuntimeRegistryCache, cliUserHosting, roomShares, roomCoordination, controlRepository, controlUser,
     codexCliModeDefaultsService, codexSocketControlFactory, inspectRoomCli, readClaudeLiveTurns, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions,
     cliVpnBroker, deepSeekHarnessServiceController, cliVpnSessionPidResolver, cliVpnSessionRestarter, assertRootAdmin, assertPaneCliRuntimeEnabled,
@@ -1997,5 +2002,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   registerAdminRoutes(app, { config, store, spaceCapabilityInventoryCollector, defaultRouteRateLimitOptions, memoryGraphService, memoryConsolidationCoordinator,
     memoryMutationCoordinator, apiStartedAt, auth, observability, workerReadinessChecker, storageReadinessChecker, cliRuntimeVisibility, healthMonitor,
     systemTopologyService, serviceRestarter, serviceRestartCooldownPath });
+  // Last onReady hook: the CLI discovery (slowest probe ~3 s) overlaps the other start-up hooks instead of running before them (17/12: first, it held them and listen back 2.5-3 s per restart).
+  app.addHook("onReady", async () => { await registryWarm; });
   return app;
 }

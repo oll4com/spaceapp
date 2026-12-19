@@ -4,7 +4,7 @@ import {
   type NeedsYouBrief, type NotificationListQuery, type SpaceNotification
 } from "@space/contracts";
 import type { PaneReport } from "@space/db";
-import { ASK_KINDS, mailNeedsUserOptions, reaskQuestion, reaskWhy } from "../mail-copilot/notify.js";
+import { ASK_KINDS, mailNeedsUserOptions, mailReviewQuestion, reaskQuestion, reaskWhy, reviewBody } from "../mail-copilot/notify.js";
 import { withCheckedBlock } from "../nous/pane-notices.js";
 import { spaceWaitBody } from "../nous/unanswered-waits.js";
 import { askQuestion } from "../pane-reports.js";
@@ -33,6 +33,7 @@ const OLD_REASK = /\s*It still waits on you: what should happen with this mail\?
 const TWIN_TAIL = /\n\nWhat you need to do: [\s\S]* \(asked in its own card\)$/;
 const HANDOFF_KINDS: Array<[RegExp, string]> = [[/^Sign in\b/, "LOGIN"], [/^Enter the sign-in code\b/, "MFA"], [/^Solve the check\b/, "CAPTCHA"], [/^(?:Take over the browser|The browser needs you)\b/, "OTHER"]];
 const LIST_PAGE = 200;
+const HANDOFF_CODE = /^(?:CAPTCHA|LOGIN|MFA|OTHER):\s*/;
 /** What a card still does not say after a rebuild: what it is about or why it needs the operator (the rebuild's `incomplete`). */
 const OPEN_GAPS: readonly string[] = ["SUBJECT", "SUBJECT_IS_QUESTION", "WHY"];
 export const briefMissing = (card: Pick<SpaceNotification, "source" | "title" | "body" | "payload">): string[] => needsYouBriefGaps(card).filter((gap) => OPEN_GAPS.includes(gap));
@@ -121,6 +122,14 @@ export async function remakeNeedsYouCard(card: SpaceNotification, readers: Remak
     const summary = text.split("\n\nIt asked at ")[0]!;
     body = spaceWaitBody({ paneName: prior.origin.agent, title: prior.origin.pane }, before, summary, payload.spaceRaisedWait);
   }
+  const review = card.source === "MAIL_COPILOT" && card.kind === "REVIEW_REQUESTED" ? payload.review as { to?: unknown; from?: unknown; inReplyTo?: unknown } | undefined : undefined;
+  if (stored && Array.isArray(review?.to) && review.to.length && typeof review.from === "string") {
+    // Operator 19/12: a mail review asks what Approve does, never the agent's change note (mail-copilot/notify.ts).
+    question = mailReviewQuestion(review.to.map(String), review.from, Boolean(review.inReplyTo) || card.link.target?.startsWith("thread:") === true);
+    body = reviewBody(card.body);
+  }
+  // Operator 19/12: a handoff kind code ("OTHER: …") leaked into a Nous card's title; it is Space's word, not the operator's.
+  if (HANDOFF_CODE.test(card.title)) title = card.title.replace(HANDOFF_CODE, "");
   if (card.source === "JOB_COPILOT" && card.kind === "HANDOFF_REQUESTED") title = browserHandoffTitle(text);
   const about = card.source === "ROOM_AGENT" && card.kind === "QUESTION" ? /^About: (.+)$/m.exec(text)?.[1] : undefined;
   if (about) title = about.slice(0, 200);
@@ -129,7 +138,7 @@ export async function remakeNeedsYouCard(card: SpaceNotification, readers: Remak
   // The brief is made from the producer's title, as at raise; a generic one then gives way to the subject (withBriefTitle).
   const base = title ?? (typeof payload.raisedTitle === "string" ? payload.raisedTitle : card.title);
   // A subject the last brief only took from the body is no stated subject: kept, it would hide the SUBJECT_FROM_BODY flag.
-  const kept = prior?.gaps.includes("SUBJECT_FROM_BODY") ? { ...prior, subject: "" } : payload.brief;
+  const kept = prior?.gaps.includes("SUBJECT_FROM_BODY") ? { ...prior, subject: "" } : prior && HANDOFF_CODE.test(prior.subject) ? { ...prior, subject: prior.subject.replace(HANDOFF_CODE, "") } : payload.brief;
   const brief = await readers.brief({ ...card, title: base, body, payload: { ...payload, brief: kept, ...(ask ? { ask } : {}) } });
   const carriedTitle = !title && card.source === "NOUS" && Array.isArray(payload.carried) && brief.subject ? brief.subject.slice(0, 200) : null;
   const titled = carriedTitle ? { title: carriedTitle, payload: {} as Record<string, unknown> } : withBriefTitle({ title: base, payload: { brief } as Record<string, unknown> });

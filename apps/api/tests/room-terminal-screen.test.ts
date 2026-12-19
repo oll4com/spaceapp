@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { projectRoomTerminalRuns, projectRoomTerminalScreen, styledRunsFor } from "../src/room-terminal-screen.js";
+import { projectRoomTerminalRuns, projectRoomTerminalScreen, roomTerminalState, styledRunsFor } from "../src/room-terminal-screen.js";
 
 describe("projectRoomTerminalRuns (SpaceApp Android R9)", () => {
   it("projects SGR and truecolor cells to merged runs beside the unchanged text", async () => {
@@ -74,5 +74,15 @@ describe("OSC 8 hyperlinks in a replay", () => {
     expect(text).toBe(await projectRoomTerminalScreen([linked], 40, 3));
     expect(runs[0]).toEqual([{ text: "a " }, { text: "link ", underline: true }, { text: "red", fg: 1, underline: true },
       { text: " b " }, { text: "file", underline: true }, { text: " c" }]);
+  });
+});
+
+describe("roomTerminalState scan cost", () => {
+  it("reads a space-filled 300x80 TUI screen fast and still sees a running background job", () => {
+    const blank = `${" ".repeat(300)}\n`.repeat(80);
+    const started = performance.now();
+    expect(roomTerminalState(blank)).toBe("UNKNOWN");
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(roomTerminalState(`${blank}  • [1] npm test running\n`)).toBe("RUNNING");
   });
 });

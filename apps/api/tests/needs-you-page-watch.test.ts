@@ -66,6 +66,33 @@ describe("needs-you page watch", () => {
     watch.close();
   });
 
+  it("18/12: a CLI whose composer holds text is told once it empties, past the idle window, with one warning", async () => {
+    vi.useFakeTimers();
+    let busy = true;
+    const told: string[] = [];
+    const warned: unknown[] = [];
+    let page = { url: "https://www.braintrust.dev/sign-in/factor-two", title: "Verify" };
+    const watch = createNeedsYouPageWatch({
+      store: { getPane: async (id: string) => ({ id, roomId: "room:1", isClosed: false, paneName: "Braintrust", title: "Browser" }), getRoom: async () => ({ ownerUserId: "user:1" }) } as never,
+      pages: async () => ({ pages: [{ pageId: "p1", isActive: true, ...page }] as never }),
+      notifications: { list: async () => [card("n1", "pane:b")], addPayload: async () => null } as never,
+      tell: async (paneId) => { if (busy) throw new Error("The pane is not confirmed ready for input: its composer holds text; nothing was typed."); told.push(paneId); },
+      log: (error) => { warned.push(error); }
+    });
+    watch.use("pane:b");
+    await vi.advanceTimersByTimeAsync(NEEDS_YOU_PAGE_WATCH_POLL_MS);
+    page = { url: "https://www.braintrust.dev/app", title: "Braintrust" };
+    await vi.advanceTimersByTimeAsync(BROWSER_CONTROL_IDLE_RELEASE_MS * 2);
+    expect(told).toEqual([]);
+    expect(warned).toHaveLength(1);
+    busy = false;
+    await vi.advanceTimersByTimeAsync(NEEDS_YOU_PAGE_WATCH_POLL_MS);
+    expect(told).toEqual(["pane:cli"]);
+    await vi.advanceTimersByTimeAsync(NEEDS_YOU_PAGE_WATCH_POLL_MS * 3);
+    expect(told).toHaveLength(1);
+    watch.close();
+  });
+
   it("stops watching a page that does not move within the idle window", async () => {
     vi.useFakeTimers();
     const { watch, told, go } = setup();

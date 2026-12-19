@@ -44,6 +44,7 @@ const SETTINGS_FILES = [
   "settings/DocksSettingsCard.tsx",
   "settings/EnvironmentPresetCard.tsx",
   "settings/LoginPasswordSettingsCard.tsx",
+  "settings/ModulesSettingsCard.tsx",
   "settings/PanesSettingsCard.tsx",
   "settings/TransferSettingsCard.tsx",
   "settings/WidgetsSettingsCard.tsx",
