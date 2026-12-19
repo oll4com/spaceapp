@@ -8,7 +8,9 @@ import { loadMigrations } from "../../../packages/db/src/migrations.js";
 import { applyMigration } from "../../../packages/db/src/migration-runner.js";
 import { disposablePostgresUnavailableReason } from "../../../packages/db/tests/support/disposable-postgres.js";
 
-const postgresUnavailable = disposablePostgresUnavailableReason();
+/** Same image as the production compose file; skip on it, not the helper's default (they differ since a3c9ad5d0f). */
+const POSTGRES_IMAGE = process.env.SPACE_TEST_PG_IMAGE ?? "pgvector/pgvector:pg17-trixie@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061";
+const postgresUnavailable = disposablePostgresUnavailableReason(POSTGRES_IMAGE);
 
 // Real PostgreSQL, owned synthetic data only. Never reads production config.
 // The image must already exist locally; tests never pull or install software.
@@ -33,14 +35,14 @@ describe.skipIf(postgresUnavailable)("Hidden Room Agent PostgreSQL session lifec
     throw Error(`Owned PostgreSQL proof container did not become ready: ${failure}. ${docker(["logs", "--tail", "5", name])}`);
   };
   beforeAll(async () => {
-    docker(["image", "inspect", "pgvector/pgvector:0.8.7-pg17-trixie", "--format", "{{.Id}}"]);
+    docker(["image", "inspect", POSTGRES_IMAGE, "--format", "{{.Id}}"]);
     directory = await mkdtemp(`${tmpdir()}/space-pg-`);
     const socket = `${directory}/pg-socket`;
     await mkdir(socket, { mode: 0o777 });
     docker(["run", "--env", "POSTGRES_INITDB_ARGS=--no-sync", "--detach", "--rm", "--pull=never", "--name", name,
       "--label", "space.agent.task=ai-live-history-proof", "--network", "none",
       "--mount", `type=bind,source=${socket},target=/var/run/postgresql`,
-      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "pgvector/pgvector:0.8.7-pg17-trixie", "-c", "listen_addresses=", "-c", "fsync=off"]);
+      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", POSTGRES_IMAGE, "-c", "listen_addresses=", "-c", "fsync=off"]);
     created = true;
     url = `postgresql://postgres@localhost/postgres?host=${encodeURIComponent(socket)}`;
     await connect();

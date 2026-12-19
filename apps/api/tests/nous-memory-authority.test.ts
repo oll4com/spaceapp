@@ -43,6 +43,24 @@ describe("Nous memory does not rewrite operator choices", () => {
     expect(input.provenance).toContain(id);
   });
 
+  it("saves Nous's own tagged observation that reports an operator order, and still holds an unsourced operator instruction (19/12 REVIEW)", async () => {
+    const f = fixture();
+    const fact = "18/12 19:56Z: the operator asked for no new campaign until the page is approved; I interrupted Hugo, nothing was sent.";
+    expect(await f.tools.execute("space_memory_save", { title: "Pilot outreach paused", body: fact, tags: ["nous-observation"] }, ctx)).toMatchObject({ ok: true });
+    expect((f.save.mock.calls[0]![0] as { body: string }).body).toBe(nousObservation(fact));
+    expect(await f.tools.execute("space_note", { key: "pilot-outreach", text: fact, observation: true }, ctx)).toMatchObject({ ok: true });
+    for (const call of [
+      ["space_memory_save", { title: "Pilot outreach paused", body: fact }],
+      ["space_memory_save", { title: "Campaigns", body: fact, tags: ["nous-observation", "operator-order"] }],
+      ["space_memory_save", { title: "Operator: no campaigns", body: fact, tags: ["nous-observation"] }],
+      ["space_note", { key: "pilot-outreach", text: fact }],
+      ["space_note", { key: "operator-preferences", text: fact, observation: true }],
+      ["space_note", { key: "lessons-exams", text: "Agents do not sit graded exams in his name.", observation: true }],
+    ] as const) expect(await f.tools.execute(call[0], call[1], ctx)).toMatchObject({ ok: false, refused: true });
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.setNote).toHaveBeenCalledTimes(1);
+  });
+
   it("accepts only this owner's person-authored OPERATOR messages as sources", async () => {
     const f = fixture();
     for (const message of [
@@ -85,6 +103,25 @@ describe("Nous memory does not rewrite operator choices", () => {
       .toMatchObject({ ok: true });
     expect(f.setNote).toHaveBeenCalledWith(owner, operatorMemoryNoteKey(id), expect.stringContaining(order));
     expect(f.setNote).not.toHaveBeenCalledWith(owner, "operator-preferences", expect.anything());
+  });
+
+  it("saves one lesson per operator message: a later turn's lesson from the same message adds no incident (15/12 Cloudflare ×4)", async () => {
+    const f = fixture();
+    expect(await f.tools.execute("space_note", { key: "lessons-cloudflare-admin-before-card", text: "Asked for a Cloudflare token before reading the Vault.", operatorMessageId: id }, ctx))
+      .toMatchObject({ ok: true });
+    const saved = (f.setNote.mock.calls as unknown as Array<[string, string, string]>).find(([, key]) => key === "lessons-cloudflare-admin-before-card")![2];
+    expect(saved).toContain(`(from ${id})`);
+    f.setNote.mockClear();
+    f.listNotes.mockResolvedValue([{ key: "lessons-cloudflare-admin-before-card", text: saved, updatedAt: "2026-12-15" }]);
+    const later = { ...ctx, turnId: "nous_turn:memory0002" };
+    for (const key of ["lessons-cloudflare-admin-before-card", "lessons-cloudflare-admin-access"]) {
+      expect(await f.tools.execute("space_note", { key, text: "Requested a token while admin access was in the Vault.", operatorMessageId: id }, later))
+        .toMatchObject({ ok: true, display: `Already a lesson from ${id}` });
+    }
+    expect(f.setNote).not.toHaveBeenCalled();
+    expect(await f.tools.execute("space_note", { key: "lessons-other-cause", text: "A second cause from the same message.", operatorMessageId: id, distinct: true }, later))
+      .toMatchObject({ ok: true });
+    expect(f.setNote).toHaveBeenCalledWith(owner, "lessons-other-cause", expect.stringContaining("A second cause"));
   });
 
   it("deletes a protected note only on the current person's explicit command, never a negation or replay", async () => {
@@ -188,5 +225,20 @@ describe("Nous memory saves the operator's answer to a decision", () => {
       expect(await f.tools.execute("space_memory_save", { title: "Startup programs under 5k are kept", body: factual }, ctx)).toMatchObject({ ok: false, refused: true });
       expect(f.save).not.toHaveBeenCalled();
     }
+  });
+  // Slice 34: ×15 REFUSED in 7 days repeated "Supply operatorDecisionId" to a call that gave it (APPROVED cards, person:false relays).
+  it("says why a named source is not the operator's words and names the next call", async () => {
+    const approved = decisionFixture({ ...decision, status: "APPROVED", answer: null });
+    const out = await approved.tools.execute("space_memory_save", { title: "Release approved", body: "Approved.", operatorDecisionId: decisionId.slice(0, 22) }, ctx);
+    expect(out).toMatchObject({ ok: false, refused: true });
+    expect(out.result).toContain(`${decisionId.slice(0, 22)} was approved by a card tap`);
+    expect(out.result).toContain("Next call: space_memory_save (or space_note) without operatorMessageId/operatorDecisionId");
+    expect(out.result).not.toContain("Supply operatorMessageId");
+    const relay = await fixture().tools.execute("space_memory_save", { title: "Order", body: "Do it.", operatorMessageId: "nous_msg:relay0001" }, ctx);
+    expect(relay.result).toContain("nous_msg:relay0001 is not a message in the operator's conversation");
+    const f = fixture();
+    f.listConversation.mockResolvedValue([{ id: "nous_msg:relay0001", ownerUserId: owner, kind: "OPERATOR", content: "Εντολή του operator", meta: { person: false } }]);
+    expect((await f.tools.execute("space_note", { key: "orders", text: "Do it.", operatorMessageId: "nous_msg:relay0001" }, ctx)).result).toContain("(person: false), not typed by them");
+    expect(f.save).not.toHaveBeenCalled();
   });
 });

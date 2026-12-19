@@ -16,6 +16,7 @@ vi.mock("../src/auth-routes.js", async (orig) => ({ ...await orig<object>(), reg
 vi.mock("../src/app-signin.js", async (orig) => ({ ...await orig<object>(), registerAppSignIn: rec("appSignIn", { appSignIn: true }) }));
 vi.mock("../src/nous-cloud-routes.js", async (orig) => ({ ...await orig<object>(), registerNousCloudRoutes: rec("nousCloud") }));
 vi.mock("../src/admin-user-routes.js", async (orig) => ({ ...await orig<object>(), registerAdminUserRoutes: rec("adminUsers") }));
+vi.mock("../src/gateway/azure-sponsorship-route.js", async (orig) => ({ ...await orig<object>(), registerAzureSponsorshipRoute: rec("azureSponsorship") }));
 vi.mock("../src/gateway/gateway-routes.js", async (orig) => ({ ...await orig<object>(), registerGatewayAdminRoutes: rec("gatewayAdmin") }));
 vi.mock("../src/gateway/gateway-service.js", async (orig) => ({ ...await orig<object>(), createGatewayAdminService: (input: unknown) => { captured.gatewayCreated.push(input); return { created: true }; } }));
 vi.mock("../src/clipboard-routes.js", async (orig) => ({ ...await orig<object>(), registerClipboardRoutes: rec("clipboard") }));
@@ -159,7 +160,7 @@ function userTools(input: { gatewayAdminService?: unknown; taskSchedules?: boole
 describe("user tool routes wiring", () => {
   it("registers every route group in app.ts's order with the environment stats the thread routes read", () => {
     userTools();
-    expect(captured.order).toEqual(["gatewayAdmin", "clipboard", "clientErrors", "installTelemetry", "firstAnswer", "trace", "sharedChat", "taskItems", "linkInspect",
+    expect(captured.order).toEqual(["azureSponsorship", "gatewayAdmin", "clipboard", "clientErrors", "installTelemetry", "firstAnswer", "trace", "sharedChat", "taskItems", "linkInspect",
       "userLinks", "sessionHistory", "systemServices", "environmentStats", "sessionThreads"]);
     expect(captured.deps.sessionThreads).toMatchObject({ readCodexEnvironmentSpaceStats: "space-stats", readCodexEnvironmentHostStats: "host-stats" });
     expect(captured.deps.sharedChat).toMatchObject({ websocketRouteOptions: { config: { rateLimit: 2 } } });

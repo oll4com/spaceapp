@@ -126,7 +126,7 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomRoutesDeps) {
       const busy = await Promise.all([...pids].map(async ([sessionId, pid]) => (await runsBackgroundJob(pid)) ? sessionId : null));
       return new Set(busy.filter((sessionId): sessionId is string => sessionId !== null));
     },
-    attached: (sessionId) => cliTerminalManager.hasAttachedClient(sessionId),
+    lastClientAt: (sessionId) => cliTerminalManager.lastClientAt(sessionId),
     waitsOnOperator: async (ownerUserId, paneId) => (await deps.notifications.list(ownerUserId, { status: "NEEDS_YOU", paneId, limit: 1 })).length > 0,
     interrupt: (sessionId, transcript, reason) => cliTerminalManager.interrupt(sessionId, transcript, transcript.traceId, reason),
     makeTraceId: () => makeSpaceId("trace"),

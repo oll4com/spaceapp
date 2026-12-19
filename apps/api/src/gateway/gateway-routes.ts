@@ -314,6 +314,10 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
     return relay(reply, result);
   });
 
+  app.get("/api/admin/gateway/azure-limits", routeOptions, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return reply;
+    return service.azureLimits();
+  });
   app.get("/api/admin/gateway/pool-models", routeOptions, async (request, reply) => {
     if (!requireAdmin(request, reply)) return reply;
     return service.poolModels();

@@ -6,8 +6,8 @@ import { Download, Info, Paperclip, Star, Trash2 } from "../ui-theme/app-icons.j
 import { designAssetFileName, designFormatLabel } from "./StudioView.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
-/** The library: every asset (a pinned Media artifact) with its versions, filtered by network, format or brand kit, searched by its words, starred as a favourite. */
-export function LibraryTab({ paneId, assets, brandKits, onOpen, onChanged, onUploadFiles }: { paneId: string; assets: DesignAsset[]; brandKits: DesignBrandKit[]; onOpen(asset: DesignAsset): void; onChanged(): void; onUploadFiles(): void }) {
+/** The library: the assets (pinned Media artifacts) a page at a time with their versions, filtered by network, format or brand kit, searched by its words, starred as a favourite. */
+export function LibraryTab({ paneId, assets, brandKits, more, onOpen, onChanged, onUploadFiles, onMore }: { paneId: string; assets: DesignAsset[]; brandKits: DesignBrandKit[]; more?: boolean; onOpen(asset: DesignAsset): void; onChanged(): void; onUploadFiles(): void; onMore(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [network, setNetwork] = useState<DesignNetwork | "">("");
@@ -29,11 +29,16 @@ export function LibraryTab({ paneId, assets, brandKits, onOpen, onChanged, onUpl
         .catch((error: unknown) => { if (current) setMessage(error instanceof Error ? error.message : uiText(language, "The search failed.")); });
     }, 250);
     return () => { current = false; clearTimeout(timer); };
-    // `assets` changes after every library refresh, so a star or a removal shows in the results too.
+    // `assets` changes only when a library refresh brings something new, so a star or a removal shows in the results too.
   }, [assets, favouritesOnly, language, paneId, query]);
   const shown = useMemo(() => orderDesignAssetGroups(found ?? assets).filter((asset) => (!formatId || asset.formatId === formatId)
     && (!network || resolveDesignFormat(asset.formatId)?.network === network) && (!brandKitId || asset.brandKitId === brandKitId)), [assets, brandKitId, formatId, found, network]);
-  const versions = (asset: DesignAsset) => assets.filter((other) => other.parentAssetId === asset.id).length;
+  // Versions of every design in one pass (a filter per tile was quadratic).
+  const versions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const asset of assets) if (asset.parentAssetId) counts.set(asset.parentAssetId, (counts.get(asset.parentAssetId) ?? 0) + 1);
+    return counts;
+  }, [assets]);
   async function remove(asset: DesignAsset) {
     setMessage(null);
     try { await api.deleteDesignAsset(paneId, asset.id); setMessage(t("Removed from the library; its Media file expires in 7 days.")); onChanged(); }
@@ -74,7 +79,7 @@ export function LibraryTab({ paneId, assets, brandKits, onOpen, onChanged, onUpl
               <button type="button" className="dz-thumb" onClick={() => onOpen(asset)} title={t("Open in the Studio")}>
                 {asset.mimeType === "video/mp4" ? <span className="dz-thumb-video">MP4</span> : <img src={api.artifactFileUrl(asset.artifactId)} alt={asset.label ?? ""} loading="lazy" />}
               </button>
-              <span className="jc-row-meta">{asset.groupId ? <>{t("Carousel page {number}", { number: (asset.groupIndex ?? 0) + 1 })} · </> : null}{designFormatLabel(t, asset.formatId)} · {asset.width}×{asset.height}{versions(asset) ? ` · ${t(versions(asset) === 1 ? "{count} version" : "{count} versions", { count: versions(asset) })}` : ""}</span>
+              <span className="jc-row-meta">{asset.groupId ? <>{t("Carousel page {number}", { number: (asset.groupIndex ?? 0) + 1 })} · </> : null}{designFormatLabel(t, asset.formatId)} · {asset.width}×{asset.height}{versions.get(asset.id) ? ` · ${t(versions.get(asset.id) === 1 ? "{count} version" : "{count} versions", { count: versions.get(asset.id)! })}` : ""}</span>
               <span className="dz-library-actions">
                 <button type="button" className="jc-icon-button dz-favourite" aria-pressed={Boolean(asset.favorite)} aria-label={t("Favourite")}
                   title={t(asset.favorite ? "Remove from favourites" : "Add to favourites")} onClick={() => void toggleFavourite(asset)}><Star aria-hidden="true" /></button>
@@ -86,6 +91,7 @@ export function LibraryTab({ paneId, assets, brandKits, onOpen, onChanged, onUpl
           ))}
         </ul>
       ) : <p className="jc-muted jc-empty">{t("No designs match.")}</p>}
+      {more && !found ? <button type="button" className="jc-button ghost" onClick={onMore}>{t("Load earlier")}</button> : null}
       {message ? <p className="jc-message" role="status">{message}</p> : null}
       {details ? <FileInfoDialog artifactId={details.artifactId} filename={designAssetFileName(details)} asset={details} onClose={() => setDetails(null)} /> : null}
     </div>

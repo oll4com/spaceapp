@@ -1088,18 +1088,18 @@ export function SystemHealth({
     }
     syncRailScale(shell);
     if (!element) return;
+    // Write the shell vars and rescale only when the rail box moved: each write restyles the whole shell (PROBLEMS Π1 18/12).
+    let lastHeight = "";
+    let lastBottom = "";
     const measure = () => {
       const rect = element.getBoundingClientRect();
-      shell.style.setProperty(
-        "--resource-rail-height",
-        `${rect.height}px`
-      );
-      if (rect.bottom > 0) {
-        shell.style.setProperty(
-          "--resource-rail-bottom",
-          `${Math.round(rect.bottom)}px`
-        );
-      }
+      const height = `${rect.height}px`;
+      const bottom = rect.bottom > 0 ? `${Math.round(rect.bottom)}px` : lastBottom;
+      if (height === lastHeight && bottom === lastBottom) return;
+      lastHeight = height;
+      lastBottom = bottom;
+      shell.style.setProperty("--resource-rail-height", height);
+      if (bottom) shell.style.setProperty("--resource-rail-bottom", bottom);
       syncRailScale(shell);
     };
     measure();

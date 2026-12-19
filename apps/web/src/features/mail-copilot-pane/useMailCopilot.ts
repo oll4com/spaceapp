@@ -34,6 +34,7 @@ export function useMailCopilotData(pane: Pane, enabled: boolean): MailCopilotDat
   const languageRef = useRef(language);
   languageRef.current = language; // read at error time, so a language change never refetches
   const inFlight = useRef<Promise<void> | null>(null);
+  const lastJson = useRef("");
 
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
@@ -45,10 +46,15 @@ export function useMailCopilotData(pane: Pane, enabled: boolean): MailCopilotDat
           api.mailCopilotRun(pane.id).catch(() => null),
           api.mailCopilotEvents({ paneId: pane.id, limit: 150 }).catch(() => null)
         ]);
-        setSettings(settingsResponse.metadata);
-        if (connectors) setAccounts(connectors.accounts.filter((account) => account.provider === "GOOGLE"));
-        if (runResponse) setRun(runResponse);
-        if (eventsResponse) setEvents(eventsResponse.events);
+        // The poll and every live event refetch everything; an unchanged answer keeps the old objects, so the pane does not redraw.
+        const json = JSON.stringify([settingsResponse, connectors, runResponse, eventsResponse]);
+        if (json !== lastJson.current) {
+          lastJson.current = json;
+          setSettings(settingsResponse.metadata);
+          if (connectors) setAccounts(connectors.accounts.filter((account) => account.provider === "GOOGLE"));
+          if (runResponse) setRun(runResponse);
+          if (eventsResponse) setEvents(eventsResponse.events);
+        }
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "Mail Copilot data could not be loaded."));
@@ -80,5 +86,9 @@ export function useMailCopilotData(pane: Pane, enabled: boolean): MailCopilotDat
 
   usePanePolling(() => refresh(), 20_000, enabled, true, pane.id);
 
-  return useMemo(() => ({ settings, accounts, runtimes, run, events, loading, error, refresh, setSettings, setRun }), [settings, accounts, runtimes, run, events, loading, error, refresh]);
+  // Local edits bypass the poll, so the next answer must apply even if it equals the previous one.
+  const setLocalSettings = useCallback((next: MailCopilotPaneMetadata) => { lastJson.current = ""; setSettings(next); }, []);
+  const setLocalRun = useCallback((next: MailCopilotRunView) => { lastJson.current = ""; setRun(next); }, []);
+  return useMemo(() => ({ settings, accounts, runtimes, run, events, loading, error, refresh, setSettings: setLocalSettings, setRun: setLocalRun }),
+    [settings, accounts, runtimes, run, events, loading, error, refresh, setLocalSettings, setLocalRun]);
 }

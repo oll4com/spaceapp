@@ -7,6 +7,8 @@ import { SERVER_MODULES_EVENT, chatPaneOn, serverModuleOn } from "./server-modul
 
 // Panes that belong to an optional server module: hidden while the server has the module off.
 const PANE_SERVER_MODULE: Partial<Record<NonCliPaneType, string>> = {
+  browser: "browser",
+  youtube: "browser",
   jobs: "job-copilot",
   mail: "mail-copilot",
   marketing: "marketing-copilot",

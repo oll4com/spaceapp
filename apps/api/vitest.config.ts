@@ -18,6 +18,7 @@ export default defineConfig({
       "@space/memory-graph/recency": resolve(__dirname, "../../packages/memory-graph/src/recency.ts"),
       "@space/memory-graph": resolve(__dirname, "../../packages/memory-graph/src/index.ts"),
       "@space/opencode-control": resolve(__dirname, "../../packages/opencode-control/src/index.ts"),
+      "@space/runtime/child-process-env": resolve(__dirname, "../../packages/runtime/src/child-process-env.ts"),
       "@space/runtime": resolve(__dirname, "../../packages/runtime/src/index.ts"),
       "@space/streaming": resolve(__dirname, "../../packages/streaming/src/index.ts")
     }

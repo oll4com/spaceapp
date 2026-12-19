@@ -32,7 +32,7 @@ const standingOrders = nousStandingOrdersSettingsSchema.parse({});
 const models = nousModelsSettingsSchema.parse(Object.fromEntries(NOUS_TURN_KINDS.map((kind) => [kind, { model: "claude-fable-5-1", effort: ["operator", "decision", "goal"].includes(kind) ? "max" : "high" }])));
 const goals = nousGoalsSettingsSchema.parse({});
 const state = (patch: Partial<NousState> = {}): NousState => ({
-  status: "IDLE", settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, copilotQuestionsNousFirst: true, goals }, model: "claude-fable-5-1", effort: "max", running: null,
+  status: "IDLE", settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals }, model: "claude-fable-5-1", effort: "max", running: null,
   execution: { turnId: "nous_turn:served", model: "claude:claude-fable-5-1", effort: "max", phase: "completed" },
   turnsThisHour: 2, lastError: null, openDecisions: 1, inbox: 0, ...patch
 });
@@ -219,11 +219,11 @@ describe("Nous dock", () => {
     const savedViews = await screen.findByRole("group", { name: "Nous views" });
     await waitFor(() => expect(within(savedViews).queryByRole("button", { name: "Shared" })).toBeNull());
     expect(within(savedViews).queryByRole("button", { name: "Quotas" })).toBeNull();
-    expect(within(savedViews).getAllByRole("button")).toHaveLength(16);
+    expect(within(savedViews).getAllByRole("button")).toHaveLength(17);
   });
 
   it("shows Conversation and the Inbox alone when every optional tab is off", async () => {
-    serve({ state: state({ settings: { ...state().settings, dockTabs: { needs: false, done: false, updates: false, requests: false, shared: false, rules: false, overview: false, panes: false, plans: false, goals: false, startup: false, investors: false, contacts: false, affiliate: false, funding: false, jobs: false, crypto: false, marketing: false, quotas: false, load: false, score: false } } }) });
+    serve({ state: state({ settings: { ...state().settings, dockTabs: { needs: false, done: false, updates: false, requests: false, shared: false, rules: false, overview: false, panes: false, plans: false, goals: false, startup: false, investors: false, contacts: false, affiliate: false, funding: false, jobs: false, crypto: false, marketing: false, lanes: false, quotas: false, load: false, score: false } } }) });
     render(<NousDock canRun />);
     const views = await screen.findByRole("group", { name: "Nous views" });
     await waitFor(() => expect(within(views).getAllByRole("button")).toHaveLength(2));
@@ -360,9 +360,15 @@ describe("Nous dock", () => {
       expect(screen.getByText("Μισή απάντηση")).toBeTruthy();
       expect(screen.getByText("Nous is writing…")).toBeTruthy();
       const reads = () => calls.filter((call) => call.url === "/api/nous").length;
+      const messageReads = () => calls.filter((call) => call.url.startsWith("/api/nous/messages")).length;
       const before = reads();
+      const messagesBefore = messageReads();
       await act(async () => { await vi.advanceTimersByTimeAsync(1_600); });
       expect(reads()).toBe(before + 1);
+      // PROBLEMS Π2: the draft tick between full reads leaves the conversation and decisions alone.
+      expect(messageReads()).toBe(messagesBefore);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_600); });
+      expect(messageReads()).toBe(messagesBefore + 1);
     } finally {
       vi.useRealTimers();
     }
@@ -1065,7 +1071,7 @@ describe("Nous dock", () => {
     cleanup();
 
     const rule = { key: "SPACE_CONTROL:resource media.publish", label: "run in Space Control: resource media.publish", at };
-    const served = { state: state({ settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [rule], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, copilotQuestionsNousFirst: true, goals } }), alwaysCounts: [{ ...rule, count: 3 }] };
+    const served = { state: state({ settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [rule], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals } }), alwaysCounts: [{ ...rule, count: 3 }] };
     const settingsCalls = serve(served);
     render(<NousSettingsCard />);
     const askAgain = await screen.findByRole("button", { name: `Ask me again: ${rule.label}` });
@@ -1073,13 +1079,13 @@ describe("Nous dock", () => {
     expect(await screen.findByText(/ran 3 times for you in 14 days/)).toBeTruthy();
     // A kind approved in the dock after the card loaded is not removed with the one asked again (Record Retention Invariant).
     const newer = { key: "SPACE_CONTROL:resource media.unpublish", label: "run in Space Control: resource media.unpublish", at };
-    served.state = state({ settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [rule, newer], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, copilotQuestionsNousFirst: true, goals } });
+    served.state = state({ settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [rule, newer], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals } });
     fireEvent.click(askAgain);
     await waitFor(() => expect(settingsCalls.find((call) => call.url === "/api/nous/settings")?.body).toEqual({ alwaysApprove: [newer] }));
   });
 
   it("turns working on the operator's behalf on with its power switch and shows the plans", async () => {
-    const calls = serve({ state: state({ status: "OFF", settings: { enabled: false, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, copilotQuestionsNousFirst: true, goals } }) });
+    const calls = serve({ state: state({ status: "OFF", settings: { enabled: false, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals } }) });
     render(<NousDock canRun />);
     const power = await screen.findByRole("switch", { name: "Nous works on my behalf" });
     await waitFor(() => expect((power as HTMLInputElement).disabled).toBe(false));
@@ -1093,8 +1099,18 @@ describe("Nous dock", () => {
     expect(screen.getByText("Nous blocks the release plan.")).toBeTruthy();
   });
 
+  it("turns Turbo on beside the power switch and shows it on (plan clipboard:CvoNv3ZFQFZC)", async () => {
+    const calls = serve({ state: state() });
+    render(<NousDock canRun />);
+    const turbo = await screen.findByRole("button", { name: "Turbo off" });
+    await waitFor(() => expect((turbo as HTMLButtonElement).disabled).toBe(false));
+    expect(turbo.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(turbo);
+    await waitFor(() => expect(calls.find((call) => call.url === "/api/nous/settings")?.body).toEqual({ turboMode: true }));
+  });
+
   it("shows the same switches in Settings and saves each one alone", async () => {
-    const calls = serve({ state: state({ settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, copilotQuestionsNousFirst: true, goals } }) });
+    const calls = serve({ state: state({ settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals } }) });
     render(<NousSettingsCard />);
     const warm = await screen.findByRole("switch", { name: "Nous may approve Warm changes" });
     await waitFor(() => expect((screen.getByRole("switch", { name: "Nous works on my behalf" }) as HTMLInputElement).checked).toBe(true));
@@ -1590,11 +1606,11 @@ describe("Nous dock", () => {
     expect(calls.filter((call) => call.url.startsWith("/api/nous/score"))).toHaveLength(2);
   });
 
-  it("has eighteen views (Rules 2026-12-17; Contacts 2026-12-03; Investors 2026-12-01; Decisions joined the Inbox 2026-11-15) (one Inbox for Needs you, Done, Updates and Requests 2026-11-15; Affiliate 2026-11-14, Updates 2026-11-04, Marketing 2026-11-05, oll4.com funding gone 2026-11-07), no Tokens view (operator request 2026-10-21; Needs you 2026-10-24; Goals 2026-10-27; Quotas 2026-10-29; Shared, Requests and Load 2026-10-31; Startup programs, Job applications, Crypto and Score 2026-11-03)", async () => {
+  it("has nineteen views (Lanes 2026-12-19; Rules 2026-12-17; Contacts 2026-12-03; Investors 2026-12-01; Decisions joined the Inbox 2026-11-15) (one Inbox for Needs you, Done, Updates and Requests 2026-11-15; Affiliate 2026-11-14, Updates 2026-11-04, Marketing 2026-11-05, oll4.com funding gone 2026-11-07), no Tokens view (operator request 2026-10-21; Needs you 2026-10-24; Goals 2026-10-27; Quotas 2026-10-29; Shared, Requests and Load 2026-10-31; Startup programs, Job applications, Crypto and Score 2026-11-03)", async () => {
     const calls = serve();
     render(<NousDock canRun />);
     const views = await screen.findByRole("group", { name: "Nous views" });
-    expect(within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent)).toEqual(["Conversation", "Inbox", "Shared", "Rules", "Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing", "Quotas", "Load", "Score"]);
+    expect(within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent)).toEqual(["Conversation", "Inbox", "Shared", "Rules", "Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing", "Lanes", "Quotas", "Load", "Score"]);
     // One line of icon tabs (operator request 2026-10-27): every tab has its icon, its name as the tooltip, and the chosen one is pressed.
     expect(within(views).getAllByRole("button").every((button) => button.querySelector("svg.dock-kit-chip-icon") && button.getAttribute("title") === button.querySelector(".dock-kit-chip-label")?.textContent)).toBe(true);
     expect(within(views).getByRole("button", { name: "Conversation" }).getAttribute("aria-pressed")).toBe("true");
@@ -1637,9 +1653,12 @@ describe("Nous dock", () => {
       detail: "Sent to the CLI at 2026-10-31T10:00:10.000Z.", reportAt: null, report: null, ...extra });
     const calls = serve({ taskRuns: {
       runs: [run("3", "SUCCEEDED", "Check the Hetzner ticket", { reportAt: "2026-10-31T10:20:00.000Z", report: "No human reply." }),
-        run("2", "FAILED", "Check the Hetzner ticket", { typed: false, detail: "Failed 2026-10-31T08:00:00.000Z: the task could not be typed into the CLI (socket closed)." }),
+        run("2", "FAILED", "Check the Hetzner ticket", { typed: false, detail: "Failed 2026-10-31T08:00:00.000Z: the task could not be typed into the CLI (socket closed).",
+          reason: "INFRA_QUOTA", input: "Check the Hetzner ticket.", runtimeId: "cli:codex", modelId: "gpt-5.5", endedAt: "2026-10-31T10:30:00.000Z",
+          events: [{ at: "2026-10-31T10:00:10.000Z", status: "RUNNING", from: null, reason: null, paneId: "pane:andy00001", text: "Sent.", note: null },
+            { at: "2026-10-31T10:30:00.000Z", status: "FAILED", from: "RUNNING", reason: "INFRA_QUOTA", paneId: "pane:andy00001", text: "Report: Run failed: rate limit.", note: null }] }),
         run("1", "REMINDER", "Stretch", { taskId: "task:stretch0001", roomId: null, roomName: null, paneId: null, paneName: null, typed: false, detail: "Reminder due." })],
-      hasMore: false, counts: { RUNNING: 0, SUCCEEDED: 1, FAILED: 1, WAITING: 0, NO_REPORT: 0, SKIPPED: 0, REMINDER: 1, AWAITING_APPROVAL: 0 },
+      hasMore: false, counts: { RUNNING: 0, SUCCEEDED: 1, FAILED: 1, WAITING: 0, NO_REPORT: 0, SKIPPED: 0, REMINDER: 1, AWAITING_APPROVAL: 0 }, reasonCounts: { INFRA_QUOTA: 1 },
       tasks: [{ taskId: "task:hetzner0001", title: "Check the Hetzner ticket", runs: 2 }, { taskId: "task:stretch0001", title: "Stretch", runs: 1 }] } });
     render(<NousDock canRun />);
     expect(within(await screen.findByRole("group", { name: "Nous views" })).queryByRole("button", { name: "Task runs" })).toBeNull();
@@ -1651,11 +1670,18 @@ describe("Nous dock", () => {
     const succeeded = await screen.findByRole("article", { name: "Check the Hetzner ticket: Succeeded" });
     expect(within(succeeded).getByText("Succeeded").className).toContain("is-succeeded");
     expect(within(succeeded).getByText("Alex / Andy")).toBeTruthy();
-    expect(within(succeeded).getByText(formatUserTime("2026-10-31T10:00:10.000Z", { withDate: true }))).toBeTruthy();
+    expect(succeeded.querySelector(".nous-request-meta time")?.textContent).toBe(formatUserTime("2026-10-31T10:00:10.000Z", { withDate: true }));
     expect(within(succeeded).getByText("No human reply.")).toBeTruthy();
     const failed = screen.getByRole("article", { name: "Check the Hetzner ticket: Failed" });
     expect(within(failed).getByText("Failed").className).toContain("is-failed");
     expect(within(failed).getByText(/could not be typed into the CLI \(socket closed\)/)).toBeTruthy();
+    // Operator 18/12: the reason and the run's full log (prompt, CLI and model, each step).
+    expect(within(failed).getByText("Quota / provider")).toBeTruthy();
+    const log = within(failed).getByText("Full log").closest("details")!;
+    expect(within(log).getByText("Check the Hetzner ticket.").tagName).toBe("PRE");
+    expect(within(log).getByText("cli:codex / gpt-5.5")).toBeTruthy();
+    expect(within(log).getByText("Running → Failed")).toBeTruthy();
+    expect(within(log).getByText(/Report: Run failed: rate limit\./)).toBeTruthy();
     expect(screen.getByRole("article", { name: "Stretch: Reminder" })).toBeTruthy();
     const status = screen.getByRole("combobox", { name: "Status" }) as HTMLSelectElement;
     expect([...status.options].map((option) => option.textContent)).toEqual(["All (3)", "Succeeded (1)", "Failed (1)", "Waiting (0)", "Running (0)", "No report (0)", "Skipped (0)", "Reminder (1)", "Awaiting approval (0)"]);
@@ -1663,7 +1689,10 @@ describe("Nous dock", () => {
     fireEvent.change(status, { target: { value: "FAILED" } });
     await waitFor(() => expect(calls.some((call) => call.url === "/api/tasks/runs?status=FAILED")).toBe(true));
     fireEvent.click(within(await screen.findByRole("article", { name: "Check the Hetzner ticket: Failed" })).getByRole("button", { name: "Check the Hetzner ticket" }));
-    await waitFor(() => expect(calls.some((call) => call.url === "/api/tasks/runs?status=FAILED&taskId=task%3Ahetzner0001")).toBe(true));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/tasks/runs?status=FAILED&taskId=task%3Ahetzner0001")).toBe(true));    const reason = screen.getByRole("combobox", { name: "Reason" }) as HTMLSelectElement;
+    expect([...reason.options].map((option) => option.textContent)).toEqual(["All reasons", "Task failed (0)", "Quota / provider (1)", "Route / pane (0)", "No report in 6 h (0)", "Skipped (0)"]);
+    fireEvent.change(reason, { target: { value: "INFRA_QUOTA" } });
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/tasks/runs?status=FAILED&reason=INFRA_QUOTA&taskId=task%3Ahetzner0001")).toBe(true));
   });
 
   // Opt in under space-load-gate: JSDOM cannot measure clipping, media queries or scrolling.
@@ -1922,7 +1951,7 @@ describe("Nous dock", () => {
     const section = (name: string) => [...within(views).getByRole("group", { name }).querySelectorAll(".dock-kit-chip-label")].map((label) => label.textContent);
     expect(section("Me")).toEqual(["Conversation", "Inbox", "Shared", "Rules"]);
     expect(section("Work")).toEqual(["Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing"]);
-    expect(section("System")).toEqual(["Quotas", "Token costs", "Load", "Score", "Task runs", "Turn trace"]);
+    expect(section("System")).toEqual(["Lanes", "Quotas", "Token costs", "Load", "Score", "Task runs", "Turn trace"]);
     const inbox = await within(views).findByRole("button", { name: /^Inbox\s*1$/ });
     expect(inbox.querySelector(".dock-kit-chip-count")!.classList.contains("is-attention")).toBe(true);
     const counts = screen.getByRole("group", { name: "Live counts" });

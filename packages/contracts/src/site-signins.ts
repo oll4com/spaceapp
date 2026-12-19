@@ -37,7 +37,8 @@ export const siteSigninFieldsSchema = z.object({
   mailbox: text(500), mfa: text(200), notes: text(500)
 }).strict();
 export const siteSigninRecordSchema = siteSigninKeySchema.extend(siteSigninFieldsSchema.shape).extend({
-  outcome: z.enum(["SUCCESS", "FAILURE", "CHANGED", "PENDING"]), reason: text(500)
+  outcome: z.enum(["SUCCESS", "FAILURE", "CHANGED", "PENDING", "CODE_REQUESTED", "COOLDOWN"]), reason: text(500),
+  retryAfter: z.iso.datetime({offset: true}).nullable().optional()
 }).strict();
 export type SiteSigninInput = z.infer<typeof siteSigninRecordSchema>;
 export interface SiteSigninEvent { at: string; by: string; outcome: SiteSigninInput["outcome"]; changes: Partial<z.infer<typeof siteSigninFieldsSchema>>; reason: string | null }
@@ -46,5 +47,14 @@ export interface SiteSignin extends z.infer<typeof siteSigninFieldsSchema> {
   lastSuccessAt: string | null; lastSuccessBy: string | null; successCount: number;
   lastFailureAt: string | null; lastFailureReason: string | null;
   pendingAttempt: { at: string; by: string; method?: NonNullable<SiteSigninInput["method"]>; vaultHandle: string | null; browserProfileId: string | null; usernameLabel: string | null } | null;
+  codeRequest?: { at: string; by: string } | null; cooldownUntil?: string | null;
   updatedAt: string; history: SiteSigninEvent[];
+}
+/** Operator 18/12 (EXAMPLECO Azure): one mailed code per site and account at a time, for every pane: a resend waits this long unless the code was used or failed. */
+export const SIGNIN_CODE_COOLDOWN_MS = 10 * 60_000;
+/** Until when a new sign-in code is refused (a code in flight or the provider's limit), or null when one may be requested now. */
+export function signinCodeBlockedUntil(signin: Pick<SiteSignin, "codeRequest" | "cooldownUntil"> | null, now: string): string | null {
+  const ends = [signin?.cooldownUntil, signin?.codeRequest && new Date(Date.parse(signin.codeRequest.at) + SIGNIN_CODE_COOLDOWN_MS).toISOString()]
+    .filter((end): end is string => Boolean(end) && Date.parse(end!) > Date.parse(now));
+  return ends.sort((left, right) => Date.parse(left) - Date.parse(right)).at(-1) ?? null;
 }

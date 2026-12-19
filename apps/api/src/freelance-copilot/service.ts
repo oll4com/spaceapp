@@ -607,11 +607,10 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       const [ready, reviews, questions, rules, accounts] = await Promise.all([
         repository.listLeads(owner, { status: ["CLIENT_READY"] }),
         repository.listMessages(owner, { status: ["IN_REVIEW"] }),
-        repository.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED"] }),
+        repository.listOpenQuestions(owner, paneId),
         repository.listRules(owner, ["PROPOSED"]),
         repository.listAccounts(owner)
       ]);
-      const answered = new Set(questions.filter((event) => event.type === "ANSWERED").map((event) => String(event.payload.questionId)));
       const leads = new Map((await Promise.all([...new Set(reviews.map((message) => message.leadId))].map((id) => repository.getLead(owner, id)))).filter((lead): lead is FreelanceLead => Boolean(lead)).map((lead) => [lead.id, lead]));
       return [
         ...ready.map((lead) => ({ kind: "CLIENT_READY" as const, id: lead.id, message: `Client ready: ${lead.title}`, payload: { lead }, createdAt: lead.updatedAt })),
@@ -619,7 +618,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
           const lead = leads.get(message.leadId);
           return { kind: "REVIEW" as const, id: message.id, message: `Review the ${describe(message)}${lead ? ` for "${lead.title}"` : ""}`, payload: { message, lead: lead ?? null, wordingIssues: lead ? issuesOf(null, lead, message) : [] }, createdAt: message.updatedAt };
         }),
-        ...questions.filter((event) => event.type === "QUESTION" && !answered.has(String(event.payload.questionId))).map((event) => ({ kind: "QUESTION" as const, id: String(event.payload.questionId), message: event.message, payload: event.payload, createdAt: event.createdAt })),
+        ...questions.map((event) => ({ kind: "QUESTION" as const, id: String(event.payload.questionId), message: event.message, payload: event.payload, createdAt: event.createdAt })),
         ...rules.map((rule) => ({ kind: "RULE" as const, id: rule.id, message: `Rule proposed: ${rule.name}`, payload: { rule }, createdAt: rule.createdAt })),
         ...accounts.filter((account) => account.status === "NEEDS_OPERATOR").map((account) => ({ kind: "ACCOUNT" as const, id: account.channel, message: `${FREELANCE_CHANNEL_LABELS[account.channel]} account needs you${account.notes ? `: ${account.notes}` : ""}`, payload: { account }, createdAt: account.updatedAt }))
       ].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
@@ -740,22 +739,22 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       record(owner, { paneId: pane.id, leadId: input.leadId ?? null, type: input.needsUser ? "NEEDS_USER" : "NOTE", message: input.message, ...(input.needsUser ? { payload: askPayload(input) } : {}) }),
     // ---- funnel and digest ---------------------------------------------------------------------
     async funnel(owner: string): Promise<FreelanceFunnel> {
-      const [leads, sent] = await Promise.all([repository.listLeads(owner, {}), repository.listMessages(owner, { status: ["SENT"] })]);
+      // WON leads are read whole so revenue sums the same numbers in the same order as before.
+      const [counts, won] = await Promise.all([repository.funnelCounts(owner), repository.listLeads(owner, { status: ["WON"] })]);
       const channels: FreelanceFunnel["channels"] = {};
       for (const id of FREELANCE_CHANNELS) channels[id] = { leads: 0, proposed: 0, talking: 0, clientReady: 0, won: 0, lost: 0, sent: 0 };
-      for (const lead of leads) {
-        const row = channels[lead.channel]!;
-        row.leads += 1;
-        if (["PROPOSED", "TALKING", "CLIENT_READY", "WON", "LOST"].includes(lead.status)) row.proposed += 1;
-        if (["TALKING", "CLIENT_READY", "WON"].includes(lead.status)) row.talking += 1;
-        if (lead.status === "CLIENT_READY") row.clientReady += 1;
-        if (lead.status === "WON") row.won += 1;
-        if (lead.status === "LOST") row.lost += 1;
+      for (const { channel, status, count } of counts.leads) {
+        const row = channels[channel]!;
+        row.leads += count;
+        if (["PROPOSED", "TALKING", "CLIENT_READY", "WON", "LOST"].includes(status)) row.proposed += count;
+        if (["TALKING", "CLIENT_READY", "WON"].includes(status)) row.talking += count;
+        if (status === "CLIENT_READY") row.clientReady += count;
+        if (status === "WON") row.won += count;
+        if (status === "LOST") row.lost += count;
       }
-      for (const message of sent) if (message.direction === "OUT") channels[message.channel]!.sent += 1;
-      const firstSentAt = sent.filter((message) => message.direction === "OUT").map((message) => message.sentAt ?? message.updatedAt).sort()[0] ?? null;
+      for (const { channel, count } of counts.sent) channels[channel]!.sent += count;
       return { channels, connectsToday: await repository.sumConnects(owner, ago(DAY_MS)), connectsMonth: await repository.sumConnects(owner, ago(30 * DAY_MS)),
-        revenue: leads.filter((lead) => lead.status === "WON").reduce((sum, lead) => sum + (lead.contractValue ?? 0), 0), firstSentAt };
+        revenue: won.reduce((sum, lead) => sum + (lead.contractValue ?? 0), 0), firstSentAt: counts.firstSentAt };
     },
     /** Once a week: the funnel in one Activity line, with the six-week stop rule when no contract came yet. */
     async weeklyDigest(owner: string, pane: Pane) {

@@ -98,7 +98,22 @@ export function verifyControlLayout(roomId:string,layout:ControlLayout|null,orde
  }).map(e=>e.dataset.spacePaneId!);
  return actual.join("|")===order.join("|");
 }
-export function useSpaceControlClient(roomId:string|null,enabled:boolean,activateRoom:(id:string)=>Promise<void>,focusPane:(id:string)=>void,pollIntervalMs=2500){
+/** Heartbeat of the focused tab: under the server's 8 s command expiry, so a command arrives even without the event stream. */
+export const CONTROL_CLIENT_HEARTBEAT_MS = 6_000;
+/** Window event carrying a CONTROL_CLIENT_COMMAND from the event stream: `{ roomId }`. */
+export const CONTROL_CLIENT_COMMAND_EVENT = "space-control-client-command";
+
+export function forwardControlClientCommands(source: Pick<EventSource, "addEventListener" | "removeEventListener">): () => void {
+  const listener = (message: MessageEvent<string>) => {
+    let roomId: unknown;
+    try { roomId = (JSON.parse(message.data) as { roomId?: unknown } | null)?.roomId; } catch { return; }
+    if (typeof roomId === "string") window.dispatchEvent(new CustomEvent(CONTROL_CLIENT_COMMAND_EVENT, { detail: { roomId } }));
+  };
+  source.addEventListener("CONTROL_CLIENT_COMMAND", listener as EventListener);
+  return () => source.removeEventListener("CONTROL_CLIENT_COMMAND", listener as EventListener);
+}
+
+export function useSpaceControlClient(roomId:string|null,enabled:boolean,activateRoom:(id:string)=>Promise<void>,focusPane:(id:string)=>void,pollIntervalMs=CONTROL_CLIENT_HEARTBEAT_MS){
  const id=useRef(`control-client:${crypto.randomUUID()}`);
  const callbacks=useRef({activateRoom,focusPane});callbacks.current={activateRoom,focusPane};
  const applied=useRef(new Map<string,{promise:Promise<ControlResult>;settled:boolean}>());
@@ -180,8 +195,10 @@ export function useSpaceControlClient(roomId:string|null,enabled:boolean,activat
    finally{running=false;}
   };
   void poll();const timer=setInterval(()=>void poll(),pollIntervalMs);
-  window.addEventListener("blur",release);
-  return ()=>{disposed=true;pollAbort.abort();clearInterval(timer);window.removeEventListener("blur",release);release();};
+  const onCommand=(event:Event)=>{if((event as CustomEvent<{roomId?:unknown}>).detail?.roomId===roomId)void poll();};
+  const onFocus=()=>void poll();
+  window.addEventListener("blur",release);window.addEventListener("focus",onFocus);window.addEventListener(CONTROL_CLIENT_COMMAND_EVENT,onCommand);
+  return ()=>{disposed=true;pollAbort.abort();clearInterval(timer);window.removeEventListener("blur",release);window.removeEventListener("focus",onFocus);window.removeEventListener(CONTROL_CLIENT_COMMAND_EVENT,onCommand);release();};
  },[roomId,enabled,pollIntervalMs]);
  return layouts;
 }

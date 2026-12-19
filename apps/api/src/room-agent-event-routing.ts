@@ -32,9 +32,10 @@ function roomMenu(asked: string) {
   const first = lines.findIndex((line) => /^\d{1,2}\.\s/.test(line));
   const question = (first < 0 ? lines : lines.slice(0, first)).join(" ").trim() || asked;
   // Claude Code's own extras under every menu are no answers of the operator's (17/12 card b7670189 offered "Type something else").
-  const keyed = (first < 0 ? [] : lines.slice(first)).map((line) => /^(\d{1,2})\.\s+(.+?)(?:\s+—\s.*)?$/.exec(line))
-    .map((match) => ({ key: match?.[1] ?? "", text: match?.[2]?.trim() ?? "" })).filter(({ text }) => text && !/^(?:type something(?: else)?|chat about this)\.?$/i.test(text));
-  return { question, keyed };
+  const all = (first < 0 ? [] : lines.slice(first)).map((line) => /^(\d{1,2})\.\s+(.+?)(?:\s+—\s.*)?$/.exec(line))
+    .map((match) => ({ key: match?.[1] ?? "", text: match?.[2]?.trim() ?? "" }));
+  const keyed = all.filter(({ text }) => text && !/^(?:type something(?: else)?|chat about this)\.?$/i.test(text));
+  return { question, keyed, other: all.find(({ text }) => /^type something(?: else)?\.?$/i.test(text))?.key ?? null };
 }
 /**
  * Operator 30/11 00:06 («δεν καταλαβαίνω τι θέλει … δεν έχει λεπτομέρειες»): a question card states the question itself, its menu as options (the
@@ -59,6 +60,13 @@ export function roomQuestionPick(asked: string, ask: { question: string; options
   const at = options.indexOf(option);
   if (now.question !== ask.question || options.join("\n") !== (ask.options ?? []).join("\n") || keyed.length !== options.length || at < 0) return null;
   return keyed[at]!.key;
+}
+
+/** Operator 17/12 (Iris, card 4ce7c0bc): their own words on the card go into the menu's "Type something" entry; its key while the screen still asks it. */
+export function roomQuestionOther(asked: string, ask: { question: string; options?: string[] }): string | null {
+  const now = roomQuestionAsk(asked);
+  const options = "options" in now ? now.options ?? [] : [];
+  return now.question === ask.question && options.join("\n") === (ask.options ?? []).join("\n") ? roomMenu(asked).other : null;
 }
 
 /** A question card's about line (the pane's name and task) and the browser tab a Vault fence or handoff holds near the pane (createHeldTab). */

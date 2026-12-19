@@ -18,7 +18,7 @@ import { useIsDockActive } from "../docks/dock-active-context.js";
 import { requestNousFocus, useLeaveDuringNousFocus } from "../nous-focus/nous-focus-events.js";
 import { NousAppointments } from "./NousAppointments.js";
 import { clearConversationMatches, findConversationText, paintConversationMatches, searchPlans } from "./nous-search.js";
-import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, ListChecks, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Rocket, ScrollText, Search, Send, Star, Target, Trash2, Users, X } from "../ui-theme/app-icons.js";
+import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, FastForward, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, ListChecks, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Rocket, Route, ScrollText, Search, Send, Star, Target, Trash2, Users, X } from "../ui-theme/app-icons.js";
 import { NousBrain3D } from "./NousBrain3D.js";
 import { applyCorrection, autocorrect, desktopSpell, undoCorrection, type Correction } from "./nous-autocorrect.js";
 import { NousLiveStats } from "./NousLiveStats.js";
@@ -29,6 +29,7 @@ import { INBOX_TAB_KEY, InboxThreadCard, type InboxTabChoice, isInboxTabChoice, 
 import { NousInboxQueue } from "./NousInboxQueue.js";
 import { NousShared, useSharedFiles } from "./NousShared.js";
 import { NousRules } from "./NousRules.js";
+import { NousLanes } from "./NousLanes.js";
 import { decisionMarkdown, needsYouMarkdown, PlanNeedsYou, useNeedsYouRequests } from "./NousNeedsYou.js";
 import { NeedsYouFiles } from "../needs-you/NeedsYouFiles.js";
 import { useNeedsYouView } from "../needs-you/needs-you-view.js";
@@ -57,12 +58,13 @@ import { useOptionalVoiceInput } from "../voice-input/VoiceInputProvider.js";
 import { VoiceInputButton } from "../voice-input/VoiceInputButton.js";
 import { isFlag, isIdOrNull, useNousUiIds, useNousUiState } from "./nous-ui-state.js";
 import { useAgentLanguage, useUiLanguage, uiText } from "../ui-language/ui-language.js";
+import { NousDecisionFileCard } from "./NousDecisionFileCard.js";
 import { clipboardFiles, NousMessageFiles, NousPendingFiles, operatorText, usePendingFiles } from "./NousFiles.js";
 import "./nous.css";
 import "./NousTurnTrace.css";
 import { setClientView } from "../../client-context.js";
 
-type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox" | "rules";
+type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox" | "rules" | "lanes";
 const FAST_POLL_MS = 3_000;
 const NOUS_VOICE_OWNER = "nous-dock";
 const SLOW_POLL_MS = 20_000;
@@ -75,12 +77,12 @@ const STATUS_LABELS: Record<NousState["status"], string> = {
 };
 const REASON_LABELS: Record<NonNullable<NousState["running"]>["reason"], string> = {
   OPERATOR: "Answering you", INBOX: "Reading news from the rooms", DECISION: "Acting on your answer", HEARTBEAT: "Checking every room", STANDING: "Standing orders: finished panes and stalled plans",
-  REVIEW: "Daily self-review", GOAL: "Working on your goals"
+  REVIEW: "Daily self-review", GOAL: "Working on your goals", LANE: "A lane at work"
 };
-const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox", rules: "Rules" };
+const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox", rules: "Rules", lanes: "Lanes" };
 // The maximized rail groups the views (operator 3/11, after the Nous app's grouped tabs): what is his, the work, the system.
 const RAIL_SECTIONS: Array<[string, Tab[]]> = [["Me", ["conversation", "inbox", "shared", "rules"]],
-  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing"]], ["System", ["quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
+  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing"]], ["System", ["lanes", "quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
 const isTab = (value: unknown): value is Tab => typeof value === "string" && Object.hasOwn(VIEW_TITLES, value);
 // A tab stored on the removed oll4.com funding page (operator 7/11, nous_msg:e9c06cd838de45f4bccda467) opens Startup programs, where its programs went.
 // Needs you, Done, Updates, Requests and Decisions went into the one Inbox (plan clipboard:aE7U1J_gU9OV): a tab stored on one of them opens it.
@@ -269,16 +271,26 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   // The poll cadence depends on whether a draft exists, never on its text: a growing draft must not restart the timer each read.
   const draftLive = writing !== null;
   const fullscreen = isFullscreen || planView !== null;
+  const lastFullRead = useRef(0);
   useEffect(() => {
     if (!isActive || !canRun) return;
     let cancelled = false;
     let timer: number | null = null;
+    let reading = false;
+    // PROBLEMS Π2 18/12: the draft lives in the state, so between full reads a draft tick reads only /api/nous; a hidden page reads at the slow cadence.
+    const readState = async () => setState(keepSame<NousState | null>((await api.nous()).state));
     const tick = async () => {
-      try { await refresh(); } catch (err) { if (!cancelled) setError(messageOf(err, "Nous could not be reached.")); }
-      if (!cancelled) timer = window.setTimeout(() => void tick(), draftLive ? DRAFT_POLL_MS : thinking ? FAST_POLL_MS : SLOW_POLL_MS);
+      const stateOnly = draftLive && Date.now() - lastFullRead.current < FAST_POLL_MS;
+      if (!stateOnly) lastFullRead.current = Date.now();
+      reading = true;
+      try { await (stateOnly ? readState() : refresh()); } catch (err) { if (!cancelled) setError(messageOf(err, "Nous could not be reached.")); }
+      reading = false;
+      if (!cancelled) timer = window.setTimeout(() => void tick(), document.hidden ? SLOW_POLL_MS : draftLive ? DRAFT_POLL_MS : thinking ? FAST_POLL_MS : SLOW_POLL_MS);
     };
+    const onVisible = () => { if (document.hidden || cancelled || reading) return; if (timer !== null) window.clearTimeout(timer); void tick(); };
+    document.addEventListener("visibilitychange", onVisible);
     void tick();
-    return () => { cancelled = true; if (timer !== null) window.clearTimeout(timer); };
+    return () => { cancelled = true; document.removeEventListener("visibilitychange", onVisible); if (timer !== null) window.clearTimeout(timer); };
   }, [isActive, canRun, refresh, thinking, draftLive]);
 
   useEffect(() => {
@@ -654,6 +666,15 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
       <span className="nous-power-track" aria-hidden="true"><span className="nous-power-text">{t(enabled ? "On" : "Off")}</span><span className="nous-power-thumb" /></span>
     </label>
   );
+  // Turbo (operator 18/12, plan clipboard:CvoNv3ZFQFZC) beside the power switch: on, Nous pushes the load to the maximum over every spend rule.
+  const turboOn = Boolean(state?.settings.turboMode);
+  const turbo = (
+    <button type="button" className={`nous-turbo${turboOn ? " is-on" : ""}`} aria-pressed={turboOn} disabled={!state}
+      title={t("Turbo: Nous pushes the load to the maximum over the spend, pace and quiet-hour rules; never past the Vault, sign-ins or the release gates.")}
+      onClick={() => void act(() => api.updateNousSettings({ turboMode: !turboOn }), "The setting could not be saved.")}>
+      <FastForward size={16} aria-hidden="true" /><span>{t(turboOn ? "Turbo on" : "Turbo off")}</span>
+    </button>
+  );
   // Why it cannot run (dev, or Claude Code not connected on a self-hosted install) takes the last problem's place.
   const lastError = state?.unavailable ? <p className="nous-muted nous-last-error">{state.unavailable}</p>
     // Operator 8/12 (nous_msg:4ef125f0): the per-provider dump stays behind a click.
@@ -684,7 +705,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     // Operator 5/11 10:42 BKK (plan clipboard:netzt-nNvtBL): every marketing post, platform and stats source, scored.
     { id: "marketing", label: "Marketing", icon: Megaphone },
     ...(isAdmin ? [{ id: "tokens" as const, label: "Token costs", icon: TrendingUp }] : []),
-    { id: "quotas", label: "Quotas", icon: Gauge }, { id: "load", label: "Load", icon: ChartSpline },
+    // Nous Lanes (plan clipboard:CHtRG1NBudx_ 8): each lane, on or off, its turn and the lines it holds.
+    { id: "lanes", label: "Lanes", icon: Route }, { id: "quotas", label: "Quotas", icon: Gauge }, { id: "load", label: "Load", icon: ChartSpline },
     // Operator 3/11 23:11 BKK (plan clipboard:1NF6u6gcCwtj): Nous's performance score, which open plans and requests pull down.
     { id: "score", label: "Score", icon: Star },
     // Every run of the scheduled tasks (plan clipboard:GA__W4qBxSPR): ADMIN only, as its route.
@@ -784,6 +806,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     <NousShared files={shared.files} error={shared.error} onRetry={() => void shared.retry()} onRemoved={shared.removed} />
   ) : tab === "rules" ? (
     <NousRules active={isActive && canRun} />
+  ) : tab === "lanes" ? (
+    <NousLanes active={isActive && canRun} />
   ) : tab === "startup" ? (
     <NousPrograms page="startup" active={isActive && canRun} focus={programFocus} onOpenLinked={openLinkedProgram} />
   ) : tab === "investors" ? (
@@ -850,7 +874,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
           <div className="nous-rail-identity">
             <div className="nous-rail-brain"><NousBrain3D size={64} animate={isActive} thinking={thinking} firing /></div>
             <div className="nous-rail-name"><h2>Nous</h2><p className="nous-tagline">{t("The mind of SpaceApp")}</p></div>
-            {power}
+            {power}{turbo}
             <p className="nous-tagline nous-rail-model">{modelLink}</p>
             <div className="nous-rail-state">
               {statusLine}
@@ -905,7 +929,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
           <NousRemoteMark active={isActive && canRun} />
         </div>
         {/* The dock's buttons sit under the switch so the views get a full row of their own in a narrow dock. */}
-        <div className="nous-hero-side">{power}<div className="nous-hero-actions">{actions}</div></div>
+        <div className="nous-hero-side">{power}{turbo}<div className="nous-hero-actions">{actions}</div></div>
       </header>
       {lastError}
       {/* Under 21rem no tab has room for its name (nous.css): the open view is named under the bar; the pressed tab already says it to a screen reader. */}
@@ -1264,8 +1288,9 @@ function NousDecisionEverything({ decision, answers, onClose }: { decision: Nous
           {failed ? <p className="nous-muted" role="alert">{failed}</p> : (named.length > 0 || review) && files === null ? <DockState kind="loading" title={t("Reading the files")} /> : null}
           {files?.map((file) => (
             <article key={file.ref} className="nous-everything-file" aria-label={file.ref}>
-              <h5>{file.ref}{file.truncated ? ` · the first ${file.text?.length.toLocaleString()} of ${file.total?.toLocaleString()} characters` : ""}</h5>
-              {file.text === null ? <p className="nous-muted" role="alert">{file.error ?? "The file could not be read."}</p> : <pre>{file.text}</pre>}
+              {file.file ? null : <h5>{file.ref}{file.truncated ? ` · the first ${file.text?.length.toLocaleString()} of ${file.total?.toLocaleString()} characters` : ""}</h5>}
+              {file.text === null ? <p className="nous-muted" role="alert">{file.error ?? "The file could not be read."}</p>
+                : file.file ? <NousDecisionFileCard fileRef={file.ref} file={file.file} /> : <pre>{file.text}</pre>}
             </article>
           ))}
         </section>

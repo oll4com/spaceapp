@@ -7,6 +7,9 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
 /** The web quick action's exact text: the CLI runs <install root>/bin/space-memory-save on it (bootstrap "Memory parity"). */
 export const NOUS_SAVE_TEXT = "save to memory";
 export const NOUS_SAVE_RETRY_TEXT = `Run ${SPACE_INSTALL_ROOT}/bin/space-memory-save with a title, tags and a body of what you learned in this pane, then print the returned id.`;
+/** Operator 18/12 (Cody's answer left 8 Semgrep findings and a tsc error, Nous sent the save; «την αναλύει και προχωράει», no keyword list): Nous reads the last answer and judges. */
+export const judgeLastAnswer = (report: { summary: string; body?: string | null } | null | undefined): string =>
+  `${report ? ` · its last answer: "${(report.body ?? report.summary).replace(/\s+/g, " ").trim()}"` : ""} → judge its last answer first: anything it leaves to do (findings, errors or risks to fix, a next step it names) is work, send it that work (space_send_to_pane), no save; only when nothing is left`;
 /** What counts as asking a pane to save: the quick action's exact text, or a text that opens by running the script. A brief that only names the
  * script among its steps is work (4/12: the lab-VM brief to Alex/Emma was refused twice as a save, "not ready to close"). */
 export const NOUS_SAVE_REQUEST = /^\s*save to memory[.!]?\s*$|^\s*(?:please\s+)?(?:run\s+)?\S*space-memory-save\b/i;
@@ -31,7 +34,8 @@ export type CloseoutSkip = "always-on" | "browser-held" | "busy" | "unknown" | "
  */
 export const noRoomCloses = (entry: { state: string; closable: boolean; skip: CloseoutSkip | null }, queued: boolean): boolean =>
   !entry.closable && (entry.state === "done" || entry.state === "idle")
-  && (entry.skip === null || entry.skip === "fresh" || entry.skip === "board-check" || (entry.skip === "prompted" && !queued));
+  // 18/12 Hugo: an idle/done pane whose finish time Space could not read ("unknown") has no open turn; its newest report is saved before the close.
+  && (entry.skip === null || entry.skip === "fresh" || entry.skip === "board-check" || entry.skip === "unknown" || (entry.skip === "prompted" && !queued));
 /** The exit of a pane that cannot answer its save, in the refusals and the tick's lines alike. */
 /** Operator 7/12 23:49 (Bruno: 11 GLM panes opened with no task): a CLI pane never prompted and with no report has no work and nothing to save.
  * Only a pane opened within the 14 days pane reports are kept (pane-reports.ts RETENTION_MS): an older one may have lost its reports, not its work. */
@@ -59,7 +63,7 @@ export const CLOSEOUT_NEXT: Record<CloseoutSkip, string> = {
   task: "a task bound to it runs now, is due within the hour (a recurring one within 6 h), or ran and is not marked done; wait for the turn of its run, or mark it done, remove its schedule or bind it to another pane (space_task_update)",
   managed: "a managed plan execution runs in it; wait for the turn of its step: the pane is free once the execution ends",
   "pending-deliverables": "its worktree holds uncommitted changes or unmerged commits, or git did not answer; have the pane commit and deliver them (space_send_to_pane)",
-  "plan-open": "its work is not finished: its linked plan has a step not done, or its last own report is not DONE (operator 15/12); never send it \"save to memory\" nor close it. Send the pane the plan's next runnable step or tell it to go on with its work (space_send_to_pane); a step that waits on a promote, a date or a third party keeps the pane: record what it waits on (space_plan_update) and send the next step once it can run",
+  "plan-open": "its work is not finished: its linked plan has a step not done, or its last own report is not DONE (operator 15/12); never send it \"save to memory\" nor close it. Send the pane the plan's next runnable step or tell it to go on with its work (space_send_to_pane); a step that waits on a promote or a third party keeps the pane: record what it waits on (space_plan_update) and send the next step once it can run; one that waits on a date: space_pane_checked WAITING_DATE with nextCheckInMinutes to that date, then save and close it, space_close_pane adds the task that reopens it then (operator 18/12)",
   "board-waits": "the board reads its last answer as a wait and it finished only now; read it (space_pane_reports) and wait for the turn's finished time to pass: its line then asks for your check",
   "board-check": "the board reads its last answer as a wait, with nothing open for the operator; read it (space_pane_reports): its task done, send it exactly \"save to memory\" (space_send_to_pane) and close it once the save is verified",
   fresh: "it finished only now; its work done, send it exactly \"save to memory\" (space_send_to_pane) and close it once the save is verified"
@@ -67,10 +71,18 @@ export const CLOSEOUT_NEXT: Record<CloseoutSkip, string> = {
 
 /** Operator 15/12 (E): a pane whose only operator asks are cards unanswered this long goes to Nous to close; the carry keeps the cards and the answer reopens it. */
 export const OPERATOR_PARK_MS = 4 * 60 * 60_000;
-/** Pane Watch step 6 (plan clipboard:JDehxybeEgwv): a CLI pane's dated wait 12+ h away is no reason to keep it open; it saves, closes and a follow-up reopens it. */
-export const DATE_PARK_MS = 12 * 60 * 60_000;
-export const datePark = (check: { verdict: string | null; nextCheckAt: string | null } | null, now: number): string | null =>
-  check?.verdict === "WAITING_DATE" && check.nextCheckAt && Date.parse(check.nextCheckAt) - now >= DATE_PARK_MS ? check.nextCheckAt : null;
+/**
+ * Operator 18/12 16:45Z (replaces Pane Watch step 6's 12 h floor): a CLI pane waiting for a date (Nous's WAITING_DATE check, or its plan's waitsOn DATE)
+ * saves and closes, open plan steps or not; space_close_pane adds the task that reopens it then (date-park-reopen.ts). Returns that date.
+ */
+export const datePark = (check: { verdict: string | null; nextCheckAt: string | null } | null, now: number,
+  plan?: { waitsOn?: { kind: string; until?: string | null } | null } | null): string | null => {
+  const at = check?.verdict === "WAITING_DATE" ? check.nextCheckAt : plan?.waitsOn?.kind === "DATE" ? plan.waitsOn.until ?? null : null;
+  return at && Date.parse(at) > now ? at : null;
+};
+/** The date a CLI pane on the board waits for (datePark), when it is one; its close adds the task that reopens it then. */
+export const parkedUntil = (input: { pane: { mode: string }; check: { verdict: string | null; nextCheckAt: string | null } | null; plan?: { waitsOn?: { kind: string; until?: string | null } | null } | null }, now: number): string | null =>
+  input.pane.mode === "TERMINAL" ? datePark(input.check, now, input.plan) : null;
 export const parkedForOperator = (cards: Array<{ updatedAt: string }>, now: number): boolean => cards.length > 0 && cards.every((card) => now - Date.parse(card.updatedAt) >= OPERATOR_PARK_MS);
 // WAITING too (operator 15/11 nous_msg:9f70dbbe: a pane that reported waiting was saved and closed under the operator).
 const WAITING_REPORTS = new Set(["BLOCKED", "NEEDS_DECISION", "NEEDS_YOU", "QUESTION", "WAITING"]);

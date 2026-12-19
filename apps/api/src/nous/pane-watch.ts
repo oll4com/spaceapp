@@ -12,7 +12,6 @@ import { paneLabel } from "./digest.js";
 const MINUTE = 60_000;
 /** A KEEP_OPEN check given no nextCheckInMinutes looks again after this long. */
 export const KEEP_OPEN_DEFAULT_MINUTES = 30;
-export const WAITING_DATE_DEFAULT_MINUTES = 60;
 export const PANE_DUE_IDLE_MS = 30 * MINUTE;
 export const PANE_DUE_WORKING_MS = 60 * MINUTE;
 /** Operator 15/12 (engproj:-WkTg_6jDMi6): no verdict keeps a pane that is not working out of the round past 60 minutes without a new check. */
@@ -83,7 +82,7 @@ export const paneCheckedArgsSchema = z.object({
   pane: z.string().trim().min(1).max(160).describe("The pane's name in that room."),
   verdict: z.enum(NOUS_PANE_VERDICTS).describe("OK_WORKING, WAITING_OPERATOR, WAITING_DATE (give nextCheckInMinutes), NEEDS_ACTION, BLOCKED, OPERATOR_TEST (the operator's own test pane: drive it while its task runs; once that task is done it is saved and closed like any finished pane), or KEEP_OPEN (a finished pane Space must not list for closing until nextCheckInMinutes: say why in the note)."),
   note: z.string().trim().optional().describe("One line: what you saw or what it waits for."),
-  nextCheckInMinutes: z.number().int().min(1).max(20_160).optional().describe("When to look again. WAITING_DATE without it looks again in 60 minutes; KEEP_OPEN without it looks again in 30 minutes; other verdicts without it follow the 30/60-minute rule.")
+  nextCheckInMinutes: z.number().int().min(1).max(20_160).optional().describe("When to look again (minutes to the date for WAITING_DATE, required: its close adds the task that reopens the pane then); KEEP_OPEN without it looks again in 30 minutes; other verdicts without it follow the 30/60-minute rule.")
 });
 export type PaneCheckedArgs = z.infer<typeof paneCheckedArgsSchema>;
 
@@ -186,14 +185,15 @@ export function createNousPaneWatch(deps: { repository: NousPaneChecksRepository
     async checked(owner: string, room: Room, pane: Pane, args: PaneCheckedArgs): Promise<{ ok: boolean; display: string; result: string; refused?: boolean }> {
       const at = now();
       // 2026-11-06 REVIEW (10 of 18 failed checks: KEEP_OPEN without nextCheckInMinutes): KEEP_OPEN looks again in 30 minutes by default.
-      // Daily Nous errors 14/11 (13/11 19:00 ×2 WAITING_DATE without it): WAITING_DATE looks again in 60 minutes, and the answer says so.
-      const defaulted = args.nextCheckInMinutes === undefined && args.verdict === "WAITING_DATE";
-      const minutes = args.nextCheckInMinutes ?? (args.verdict === "KEEP_OPEN" ? KEEP_OPEN_DEFAULT_MINUTES : defaulted ? WAITING_DATE_DEFAULT_MINUTES : undefined);
+      // Operator 18/12: a 60-minute default parked the pane (datePark) and closed/reopened it every hour; WAITING_DATE needs its date (refusal held in tool-holds.ts).
+      if (args.verdict === "WAITING_DATE" && args.nextCheckInMinutes === undefined) return { ok: false, refused: true, display: `Not recorded for ${paneLabel(pane)}`,
+        result: "WAITING_DATE needs nextCheckInMinutes: the minutes to the date the pane waits for (its close adds the task that reopens it then). Waiting on no date: KEEP_OPEN with the reason, or WAITING_OPERATOR behind their card." };
+      const minutes = args.nextCheckInMinutes ?? (args.verdict === "KEEP_OPEN" ? KEEP_OPEN_DEFAULT_MINUTES : undefined);
       const nextCheckAt = minutes ? new Date(at + minutes * MINUTE).toISOString() : null;
       await deps.repository.record(owner, { paneId: pane.id, roomId: room.id, at: new Date(at).toISOString(),
         verdict: { verdict: args.verdict, note: args.note?.trim() || null, nextCheckAt } });
       return { ok: true, display: `Checked ${paneLabel(pane)} in ${room.name}: ${verdictText(args.verdict)}`,
-        result: `Recorded${nextCheckAt ? `; next check ${nextCheckAt}` : "; next check by the 30/60-minute rule"}${defaulted ? ` (no nextCheckInMinutes: WAITING_DATE looks again in ${WAITING_DATE_DEFAULT_MINUTES} minutes; give it for another time)` : ""}.` };
+        result: `Recorded${nextCheckAt ? `; next check ${nextCheckAt}` : "; next check by the 30/60-minute rule"}.` };
     }
   };
 }

@@ -8,7 +8,8 @@
  * DESTRUCTIVE: irreversible commands. Also reserved for the operator.
  * Pane text is untrusted, so the check runs on the screen itself, never on the model's summary of it.
  */
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { pathPattern, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { roomApprovalPromptCue } from "./room-terminal-screen.js";
 export type RoomAgentApprovalLevel = "SAFE" | "DESTRUCTIVE" | "PROTECTED";
 
 export interface RoomAgentApprovalVerdict {
@@ -31,7 +32,7 @@ const protectedRules: Array<[string, RegExp]> = [
   // The path is written plainly so the public export's path rewrite reaches it (a \/ escape hides it).
   // Running the reporting and read tools every pane must run (a verb after the path) is not a checkout change (Jack 23/11 14:20, Dana 13/11;
   // 13/12 Bob: a space-memory-save on screen held Nous's coordination answer as a live-checkout change).
-  ["live Space checkout", new RegExp(`${SPACE_INSTALL_ROOT}/(?!var/worktrees/|var/artifacts/|scripts/space-progress\\.mjs\\s+(?:started|progress|blocked|needs-decision|needs-you|waiting|done|failed)\\b|scripts/space-plan-ops\\.sh\\s+(?:list|get|start|progress|step)\\b`
+  ["live Space checkout", new RegExp(`${pathPattern(SPACE_INSTALL_ROOT)}/(?!var/worktrees/|var/artifacts/|scripts/space-progress\\.mjs\\s+(?:started|progress|blocked|needs-decision|needs-you|waiting|done|failed)\\b|scripts/space-plan-ops\\.sh\\s+(?:list|get|start|progress|step)\\b`
     + `|bin/space-memory-(?:recall|save)\\s|scripts/space-engineer-copilot-mcp\\.mjs\\s+call\\s|scripts/space-admin-action\\.mjs\\s+db-query\\s)(?:apps|packages|scripts|deploy|docs|bin)/`, "i")],
   ["operator-only Space files", /\/etc\/(?:AGENTS\.md|docs\/)/i]
 ];
@@ -77,6 +78,28 @@ function chosenOptionText(lines: string[], answer: string): string | null {
   return lines.slice(start, end < 0 ? undefined : end).join("\n");
 }
 
+const BLANK = /^[\s\u2500-\u257f]*$/;
+/**
+ * The text an answer acts on. Nous 18/12 (Zoe, goal e803a663): an Ask picker answered "1" was held as "git history rewrite" for git
+ * commands the pane had run above it. A non-yes option of a menu that is no approval asks for its own act: its question paragraph and
+ * that option. An approval prompt or a yes keeps the whole recent screen, since it approves the command shown above.
+ */
+export function paneAnswerScope(screen: string, answer = ""): string {
+  const lines = screen.split("\n").slice(-40);
+  const option = chosenOptionText(lines, answer);
+  if (option === null || roomApprovalPromptCue(lines.join("\n"))) return lines.join("\n");
+  const pick = lines.findLastIndex((line) => MENU_OPTION.exec(line)?.[1]?.toLowerCase() === answer.trim().toLowerCase());
+  let start = pick;
+  while (start > 0 && !BLANK.test(lines[start - 1]!)) start -= 1;
+  // Options set apart from their question by a blank line: the paragraph above is the question.
+  if (MENU_OPTION.test(lines[start]!)) {
+    while (start > 0 && BLANK.test(lines[start - 1]!)) start -= 1;
+    while (start > 0 && !BLANK.test(lines[start - 1]!)) start -= 1;
+  }
+  const question = lines.slice(start, pick).filter((line) => !MENU_OPTION.test(line)).join("\n");
+  return `${question}\n${option}`;
+}
+
 /**
  * `answer`, when given, is the reply about to be sent. Nous turn 1/12 04:10 BKK (pane Andy): a "Tab fix" menu whose context named
  * Agent Files was held for answer "1" ("No change, report only"), which publishes nothing; Agent Files is checked on the chosen option then, and on a question that itself asks about them ("Publish to Agent Files? 1. Publish").
@@ -84,7 +107,7 @@ function chosenOptionText(lines: string[], answer: string): string | null {
 export function classifyPaneApproval(screen: string, answer = ""): RoomAgentApprovalVerdict {
   // The prompt and the action it asks about sit at the bottom of the screen.
   const lines = screen.split("\n").slice(-40);
-  const recent = lines.join("\n");
+  const recent = paneAnswerScope(screen, answer);
   const option = chosenOptionText(lines, answer);
   const match = (rules: Array<[string, RegExp]>) => rules
     .filter(([reason, pattern]) => reason !== "Agent Files publishing" ? pattern.test(recent)

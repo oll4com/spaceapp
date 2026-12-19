@@ -30,7 +30,7 @@ export async function readAzureAccountCredits(ids: string[], daily: GatewayShare
   return credits;
 }
 
-export type AzureRoom = { fraction: number; resource: string | null };
+export type AzureRoom = { fraction: number; resource: string | null; leftUsd?: number };
 // The exact-model pilot never borrows the legacy pool estimate. Unverified profiles, or a missed/held MSfS check, get no paid traffic.
 export async function azureCreditRoom(ids: string[], repository: Pick<GatewayRepository, "accountDailyUsage">, now: number, dir = dirDefault, daily = readAzureCredit) {
   const result = new Map<string, AzureRoom>();
@@ -56,7 +56,7 @@ export async function azureCreditRoom(ids: string[], repository: Pick<GatewayRep
   for (const c of candidates) {
     const spent = usage.filter(r => r.accountId === c.id && r.day >= c.day).reduce((sum, r) => sum + r.costUsd, 0);
     const fraction = (c.left - spent) / c.grant;
-    if (spent >= 0 && fraction > 0.10) result.set(c.id, { fraction, resource: c.resource });
+    if (spent >= 0 && fraction > 0.10) result.set(c.id, { fraction, resource: c.resource, leftUsd: c.left - spent });
   }
   return result;
 }

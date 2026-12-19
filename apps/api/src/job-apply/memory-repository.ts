@@ -270,6 +270,16 @@ export class InMemoryJobApplyRepository implements JobApplyRepository {
       .slice(0, filter.limit ?? undefined)
       .map((event) => structuredClone(event));
   }
+  async listPendingAsks(owner: string, paneId: string | null, closedStatuses: string[]) {
+    const settled = new Set(this.events.flatMap((event) => event.ownerUserId !== owner ? []
+      : event.type === "ANSWERED" && typeof event.payload.questionId === "string" ? [event.payload.questionId]
+      : event.type === "REVIEW_DECIDED" && typeof event.payload.reviewId === "string" ? [event.payload.reviewId] : []));
+    return (await this.listEvents(owner, { ...(paneId ? { paneId } : {}), types: ["QUESTION", "REVIEW_REQUESTED"] })).filter((event) => {
+      const application = event.applicationId ? this.applications.get(event.applicationId) : undefined;
+      const status = application?.ownerUserId === owner ? application.status : undefined;
+      return !settled.has(String(event.type === "QUESTION" ? event.payload.questionId : event.payload.reviewId)) && !(status && closedStatuses.includes(status));
+    });
+  }
 
   async listActiveRuns(owner: string) {
     return [...this.runs.values()].filter((entry) => entry.ownerUserId === owner && (entry.status === "RUNNING" || entry.status === "PAUSED"))

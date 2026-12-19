@@ -4,13 +4,38 @@
 // Skips with a reason when Docker or the image is missing.
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PostgresMarketingCopilotRepository } from "../src/marketing-copilot-repository.js";
+import { InMemoryMarketingCopilotRepository, PostgresMarketingCopilotRepository, type MarketingCopilotRepository } from "../src/marketing-copilot-repository.js";
 import { applyPendingMigrations } from "../src/migration-runner.js";
 import { loadMigrations } from "../src/migrations.js";
 import { disposablePostgresUnavailableReason, startDisposablePostgres, type DisposablePostgres } from "./support/disposable-postgres.js";
 
 const unavailable = disposablePostgresUnavailableReason();
 const owner = "user:marketing";
+
+// listOpenQuestions gives what pendingItems filtered from every QUESTION and ANSWERED event until 18/12, in the same order.
+async function openQuestionsMatchTheOldFilter(repository: MarketingCopilotRepository) {
+  const event = (paneId: string, type: string, questionId: string) => repository.createEvent({ ownerUserId: owner, paneId, runId: null, postId: null, campaignId: null, type, status: null, message: type, payload: { questionId } });
+  await event("pane:mkt0000q1", "QUESTION", "q1");
+  await event("pane:mkt0000q1", "QUESTION", "q2");
+  await event("pane:mkt0000q1", "ANSWERED", "q1");
+  await event("pane:mkt0000q2", "QUESTION", "q3");
+  // Answered in another pane: still open in pane 1, closed across the owner's panes.
+  await event("pane:mkt0000q2", "ANSWERED", "q2");
+  const old = async (paneId: string | null) => {
+    const events = await repository.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED"] });
+    const answered = new Set(events.filter((entry) => entry.type === "ANSWERED").map((entry) => String(entry.payload.questionId)));
+    return events.filter((entry) => entry.type === "QUESTION" && !answered.has(String(entry.payload.questionId)));
+  };
+  for (const paneId of ["pane:mkt0000q1", "pane:mkt0000q2", null]) expect(await repository.listOpenQuestions(owner, paneId)).toEqual(await old(paneId));
+  expect((await repository.listOpenQuestions(owner, "pane:mkt0000q1")).map((entry) => entry.payload.questionId)).toEqual(["q2"]);
+  expect((await repository.listOpenQuestions(owner, null)).map((entry) => entry.payload.questionId)).toEqual(["q3"]);
+}
+
+describe("marketing copilot repository in memory", () => {
+  it("lists the open questions as pendingItems filtered them", async () => {
+    await openQuestionsMatchTheOldFilter(new InMemoryMarketingCopilotRepository());
+  });
+});
 
 describe.skipIf(unavailable !== null)(`marketing copilot repository on PostgreSQL${unavailable ? ` (skipped: ${unavailable})` : ""}`, () => {
   let server: DisposablePostgres;
@@ -113,5 +138,9 @@ describe.skipIf(unavailable !== null)(`marketing copilot repository on PostgreSQ
   it("migration 0192 lets Marketing Copilot raise Space notifications", async () => {
     await pool.query("INSERT INTO space_notifications(id, owner_user_id, source, kind, severity, title) VALUES ('notification:mkt000001', $1, 'MARKETING_COPILOT', 'REVIEW_REQUESTED', 'ATTENTION', 'Marketing Copilot needs you')", [owner]);
     await expect(pool.query("INSERT INTO space_notifications(id, owner_user_id, source, kind, severity, title) VALUES ('notification:mkt000002', $1, 'NOT_A_SOURCE', 'X', 'INFO', 'x')", [owner])).rejects.toThrow();
+  });
+
+  it("lists the open questions in SQL as pendingItems filtered them", async () => {
+    await openQuestionsMatchTheOldFilter(repository);
   });
 });

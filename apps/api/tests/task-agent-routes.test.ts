@@ -7,6 +7,7 @@ import { InMemorySpaceStore } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
+import { CLI_TASK_ITEMS_PER_PANE_PER_MINUTE } from "../src/task-agent-routes.js";
 
 const roots: string[] = [];
 afterAll(async () => { await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))); });
@@ -52,6 +53,23 @@ describe("CLI task bridge", () => {
       const list = (await app.inject({ method: "GET", url: "/api/cli/task-items?status=OPEN", headers: agent })).json();
       expect(list.total).toBe(1);
       expect((await app.inject({ method: "PATCH", url: "/api/cli/task-items/task:missing", headers: agent, payload: { status: "DONE" } })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("gives each pane token its own budget of task reads a minute", async () => {
+    const { app, store, pane, agent } = await fixture();
+    try {
+      const other = store.createPane({ roomId: pane.roomId, title: "Codex", mode: "TERMINAL", terminalRuntimeId: "cli:codex" });
+      const otherSession = store.createPaneCliSession({ paneId: other.id, roomId: pane.roomId, runtimeId: "cli:codex", providerId: "codex", agentId: "codex", status: "RUNNING", purpose: "NORMAL" });
+      const config = getApiConfig({ SPACE_BROWSER_TOOL_BRIDGE_ENABLED: "true", SPACE_INTERNAL_API_TOKEN: "internal-token-for-task-tests" });
+      const otherAgent = { [cliBrowserBridgeTokenHeader]: issueCliBrowserBridgeToken(config, { roomId: pane.roomId, paneId: other.id, cliSessionId: otherSession.sessionId })! };
+      for (let call = 0; call < CLI_TASK_ITEMS_PER_PANE_PER_MINUTE; call += 1) {
+        expect((await app.inject({ method: "GET", url: "/api/cli/task-items", headers: agent })).statusCode).toBe(200);
+      }
+      expect((await app.inject({ method: "GET", url: "/api/cli/task-items", headers: agent })).statusCode).toBe(429);
+      expect((await app.inject({ method: "GET", url: "/api/cli/task-items", headers: otherAgent })).statusCode).toBe(200);
     } finally {
       await app.close();
     }

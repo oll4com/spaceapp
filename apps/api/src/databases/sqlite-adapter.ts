@@ -19,7 +19,7 @@ import type {
 } from "./types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const WORKER_SCRIPT = path.join(__dirname, "sqlite-worker.py");
+const WORKER_SCRIPT = path.join(__dirname, "sqlite-worker.mjs");
 
 export interface SqliteConnectionConfig {
   filename?: string | null;
@@ -55,7 +55,7 @@ export class SqliteAdapter implements DatabaseAdapter {
 
   private async runWorker<T>(action: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      const child = spawn("python3", [WORKER_SCRIPT], {
+      const child = spawn(process.execPath, [WORKER_SCRIPT], {
         stdio: ["pipe", "pipe", "pipe"]
       });
 

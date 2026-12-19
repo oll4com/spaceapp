@@ -323,6 +323,8 @@ export const vaultAgentCardFillRequestSchema = z.object({ handle: vaultItemIdSch
 export const vaultAgentTotpRequestSchema = z.object({ handle: vaultItemIdSchema, submit: z.boolean().default(false), targetPaneId, pageId, target }).strict();
 /** The authenticator key of an existing item, read by the Browser Host from the setup QR in the pane's page; the agent never sees it. */
 export const vaultAgentOtpSaveRequestSchema = z.object({ handle: vaultItemIdSchema, targetPaneId, pageId }).strict();
+/** The browser pane and tab fields of an agent's page call, for requests defined elsewhere (vault-handoff.ts key-capture). */
+export const vaultAgentPageTarget = { targetPaneId, pageId };
 /** Generate a password inside the fill path and fill it; the agent learns only the handle of the (PENDING) item. */
 export const vaultAgentGenerateRequestSchema = z.object({
   purpose: z.enum(["NEW_ACCOUNT", "CHANGE_PASSWORD"]),

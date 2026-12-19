@@ -24,11 +24,11 @@ describe("NOUS_SCORE_WEIGHTS", () => {
   it("is the one table of weights: open work costs, finished work gives", () => {
     // A changed weight is a decision of the operator: this table and the docs change together.
     expect(NOUS_SCORE_WEIGHTS).toEqual({ openPlan: -2, openPlanPerDay: -2, planAgeExponent: 2, parkedPlanPerDay: -2, openPane: -1, paneDay: -0.2, idlePanePerHour: -2, goalPerDay: -2, goalNoProgressDay: -3, goalOverdueDay: -20, toolFailure: -2, lesson: -5, decisionDeclined: -5, predictionMiss: -3, chatError: -1, decisionFailed: -3, planNoWorkingPane: -3, planStalled: -5, openRequest: -2, requestPast1h: -2,
-      requestPast6h: -4, requestPast24h: -8, requestStuckDay: -4, planCompleted: 5, requestDone: 3, utilizationPerPoint: 0.5, lostAtResetPerPoint: -95, correction: -5, couldHaveDecided: -3, scorecardPerPoint: 0.5,
+      requestPast6h: -4, requestPast24h: -8, requestStuckDay: -4, planCompleted: 5, requestDone: 3, utilizationPerPoint: 0.5, lostAtResetPerPoint: -95, operatorAsk: -10, correction: -5, couldHaveDecided: -3, scorecardPerPoint: 0.5,
       dailyTaskMissed: -5, slowReply: -2, slowReplyPast10x: -2, slowDone: -2, slowDonePast24h: -4, projectShortfallPerPoint: -0.2, projectDay: -1, programOpen: -1, programNotApplied: -0.2,
       marketingPerPoint: -0.2, marketingDayBelowTarget: -1, marketingFailed: -2, marketingZeroReach: -0.5, marketingDayWithoutResult: -1, idleBrowserPerHour: -2, browserReaped: -2,
       approvedNotDone: -5, approvedNotDonePerHour: -0.25, approvedNotDoneAgeExponent: 2, approvedNotDoneGraceHours: 2 });
-    for (const key of ["openPlan", "openPlanPerDay", "planNoWorkingPane", "planStalled", "openRequest", "requestPast1h", "requestPast6h", "requestPast24h", "requestStuckDay", "correction", "couldHaveDecided"] as const) {
+    for (const key of ["openPlan", "openPlanPerDay", "planNoWorkingPane", "planStalled", "openRequest", "requestPast1h", "requestPast6h", "requestPast24h", "requestStuckDay", "correction", "couldHaveDecided", "operatorAsk"] as const) {
       expect(NOUS_SCORE_WEIGHTS[key]).toBeLessThan(0);
     }
     for (const key of ["planCompleted", "requestDone", "utilizationPerPoint", "scorecardPerPoint"] as const) expect(NOUS_SCORE_WEIGHTS[key]).toBeGreaterThan(0);
@@ -52,6 +52,11 @@ describe("nousScore", () => {
     expect(nousScore(input()).tiles.some((entry) => entry.key === "marketing")).toBe(false);
   });
   // Operator 5/11 (nous_msg:b489788c «μεγάλη μείωση στο Score»): Lost tokens is a variable of its own, out of Utilization.
+  it("operator 18/12: each pane needs-you in the window costs Asked the operator", () => {
+    const { tiles } = nousScore(input({ operatorAsks: [{ at: at(HOUR), text: "Paste the Stripe key into the Vault" }, { at: at(9 * 24 * HOUR), text: "old" }] }));
+    expect(tiles.find((entry) => entry.key === "operatorAsks")).toMatchObject({ points: NOUS_SCORE_WEIGHTS.operatorAsk,
+      detail: "1 needs-you from panes in 7 days", items: [expect.objectContaining({ label: "Paste the Stripe key into the Vault" })] });
+  });
   it("charges a week left unused at its reset as Lost tokens: ~30% of one Max week costs more than any variable but Daily Nous errors", () => {
     const lost = (label: string, lostPercent: number, daysAgo: number) => ({ label, quotaKey: "", resetAt: at(daysAgo * 24 * HOUR), lostPercent,
       lostTokens: lostPercent * 100_000_000, lostCostUsd: lostPercent * 50 });
@@ -180,7 +185,7 @@ describe("nousScore", () => {
     }));
     const points = Object.fromEntries(tiles.map((tile) => [tile.key, tile.points]));
     // autonomy +20 at weight 0.25 → +2.5 at 0.5 a point.
-    expect(points).toEqual({ plans: 0, parked: 0, requests: 0, approvedNotDone: 0, completed: 5, done: 3, utilization: -10, lostTokens: 0, panes: 0, idlePanes: 0, browsers: 0, goals: 0, projects: 0, dailyTasks: 0, response: 0, dailyErrors: 0, scorecard: 2.5 });
+    expect(points).toEqual({ plans: 0, parked: 0, requests: 0, approvedNotDone: 0, completed: 5, done: 3, utilization: -10, lostTokens: 0, operatorAsks: 0, panes: 0, idlePanes: 0, browsers: 0, goals: 0, projects: 0, dailyTasks: 0, response: 0, dailyErrors: 0, scorecard: 2.5 });
     expect(score).toBe(0.5);
   });
 
@@ -298,7 +303,7 @@ describe("nousScore", () => {
       parked("clipboard:held", 2 * day, [], ["c1 OPERATOR: answers"]), parked("clipboard:dated", -5 * day, [], ["c1 DATE: Monday"])] }));
     const tile = tiles.find((entry) => entry.key === "parked")!;
     expect(tile.items.map((item) => [item.id, item.points])).toEqual([["clipboard:old", -18], ["clipboard:held", -8], ["clipboard:fresh", 0], ["clipboard:dated", 0]]);
-    expect(tile.items[0]!.detail).toBe("closed and parked, unmoved 3 d · 1/2 conditions met");
+    expect(tile.items[0]!.detail).toBe("parked, unmoved 3 d · 1/2 conditions met");
     expect(tile.points).toBe(-26);
     const lever = (id: string) => levers.find((entry) => entry.id === id);
     expect([lever("clipboard:old")!.points, lever("clipboard:old")!.perDay, lever("clipboard:fresh")!.perDay]).toEqual([-18, -14, -2]);

@@ -127,6 +127,14 @@ describe("Space Control integration", () => {
     expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "POST", expect.stringContaining("pane%3Abrowser"), { url: "https://example.com" });
   });
 
+  it("takes a bare task id as the task (17/12: tasks.get id SqPeWsxcaERf 'Task item was not found', task:SqPeWsxcaERf exists)", async () => {
+    const { run, controlInvoke } = fixture();
+    await run({ operation: "tasks.get", id: "SqPeWsxcaERf" });
+    expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "GET", "/api/task-items/task%3ASqPeWsxcaERf", undefined);
+    await run({ operation: "tasks.update", input: { id: "task:x", title: "t" } });
+    expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "PATCH", "/api/task-items/task%3Ax", { title: "t" });
+  });
+
   it("maps protected ops to their tools and refuses Asteroids actions it cannot do", async () => {
     const { run, controlInvoke } = fixture();
     await run({ operation: "ops.status", input: { a: 1 }, approvalReason: "asked" });

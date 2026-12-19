@@ -151,4 +151,18 @@ describe("Database Subsystem - SQLite Adapter & Worker", () => {
     const reimported = await adapter.getTableData("products", { page: 1, pageSize: 10 });
     expect(reimported.rows.length).toBe(2);
   });
+
+  // Φ2-7: the node:sqlite worker keeps the Python worker's path refusal, value types and rollback of a failing script.
+  it("refuses forbidden paths, binds ints as INTEGER, encodes BLOBs and rolls back a failing script", async () => {
+    const denied = await new SqliteAdapter({ filename: "/dev/shm/space-x.sqlite" }).testConnection();
+    expect(denied).toEqual({ ok: false, error: "Access to path '/dev/shm/space-x.sqlite' is denied for security reasons." });
+
+    await adapter.executeSql({ sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, label TEXT, raw BLOB);" });
+    await adapter.mutateRow("t", { action: "insert", row: { id: 1, label: 7 } });
+    await expect(adapter.executeSql({ sql: "INSERT INTO t (id) VALUES (2); INSERT INTO nope VALUES (1)" })).rejects.toThrow(/no such table: nope/);
+    const res = await adapter.executeSql({ sql: "UPDATE t SET raw = x'00ff'; SELECT id, label, typeof(label) AS kind, raw, 1 AS id FROM t; -- done" });
+    expect(res).toMatchObject({ columns: [], rows: [], affectedRows: 1 });
+    const read = await adapter.executeSql({ sql: "SELECT label, typeof(label) AS kind, raw FROM t" });
+    expect(read.rows).toEqual([{ label: "7", kind: "text", raw: "__bytes_b64__:AP8=" }]);
+  });
 });

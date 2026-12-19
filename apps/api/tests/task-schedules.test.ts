@@ -76,6 +76,19 @@ describe("scheduled tasks", () => {
     expect(await runner.tick()).toMatchObject({ RAN: 0 });
   });
 
+  it("logs the run's exact prompt (secrets redacted), CLI and model (operator 18/12: full run log)", async () => {
+    const { runner, answer, add, store, panes } = fixture();
+    panes[cliPane.id] = { ...cliPane, terminalRuntimeId: "cli:codex", modelId: "gpt-5.5" } as Pane;
+    add("Check the ticket with token=abcd1234secret.", every2h); // gitleaks:allow (synthetic token for the redaction test)
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    const run = store.listTaskRuns(owner, { limit: 1 }).runs[0]!;
+    const typed = (answer.mock.calls[0] as unknown[])[1] as { answer: string };
+    expect(typed.answer).toContain("token=abcd1234secret"); // gitleaks:allow
+    expect(run).toMatchObject({ status: "RUNNING", runtimeId: "cli:codex", modelId: "gpt-5.5", reason: null });
+    expect(run.input).toBe(typed.answer.replace("token=abcd1234secret.", "token=[REDACTED]")); // gitleaks:allow
+  });
+
   it("skips a task whose pane is closed at once and says to rebind it (task:wY8Cs2_OPK-5, daily review 2026-10-21)", async () => {
     const { runner, answer, inspect, add, get } = fixture();
     const task = add("Run the daily self-review.", every2h, "pane:closed");
@@ -1134,5 +1147,36 @@ describe("workflows: approval before the action (plan clipboard:ProxdWUf5jYV ste
     expect(long.length).toBeLessThanOrEqual(2_000);
     expect(long).toContain("the whole task and the webhook body: node");
     expect(long.endsWith(TASK_PREPARE_ONLY)).toBe(true);
+  });
+});
+
+describe("a task bound to one CLI (operator 18/12, task:H4t9RntzLrq7 run 3481)", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(start); });
+  afterEach(() => { vi.useRealTimers(); });
+  const addCodexOnly = (store: InMemorySpaceStore) => store.upsertTaskItem({ ownerUserId: owner, title: "Codex only", objective: "Review the diff.", status: "OPEN",
+    source: "AGENT", paneId: cliPane.id, schedule: every2h, runtimeId: "cli:codex" });
+
+  it("never types into a pane of another CLI: it waits, then fails ROUTE at its window's end", async () => {
+    const { runner, answer, store, panes } = fixture();
+    panes[cliPane.id] = { ...cliPane, terminalRuntimeId: "cli:claude" } as Pane;
+    addCodexOnly(store);
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await runner.tick()).toMatchObject({ WAITING: 1, RAN: 0 });
+    vi.setSystemTime(Date.parse("2026-10-15T12:00:20.000Z"));
+    expect(await runner.tick()).toMatchObject({ SKIPPED: 1, RAN: 0 });
+    expect(answer).not.toHaveBeenCalled();
+    expect(store.listTaskRuns(owner, { limit: 1 }).runs[0]).toMatchObject({ status: "FAILED", reason: "ROUTE", detail: expect.stringContaining("runs on cli:codex only") });
+  });
+
+  it("goes to an idle pane of its CLI in the room and logs the pane's account", async () => {
+    const { runner, answer, store, panes } = fixture({ ...emptyPrompt, accountEmail: "someone@example.invalid" });
+    panes[cliPane.id] = { ...cliPane, terminalRuntimeId: "cli:claude" } as Pane;
+    const codex = panes["pane:codex"] = { ...cliPane, id: "pane:codex", title: "Codex", terminalRuntimeId: "cli:codex" } as Pane;
+    addCodexOnly(store);
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    expect(answer).toHaveBeenCalledWith(codex, expect.anything(), expect.anything());
+    expect(store.listTaskRuns(owner, { limit: 1 }).runs[0]).toMatchObject({ status: "RUNNING", paneId: "pane:codex", runtimeId: "cli:codex",
+      detail: expect.stringMatching(/the task runs on cli:codex only\. Account: someone@example\.invalid\.$/) });
   });
 });

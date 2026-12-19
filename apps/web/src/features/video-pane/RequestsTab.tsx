@@ -19,7 +19,7 @@ export function videoFormatLabel(t: Translate, ref: string): string | null {
 export const formatLabels = (formatIds: string[], t: Translate) => formatIds.map((id) => videoFormatLabel(t, id) ?? id).join(", ");
 
 /** Requests from you, other agents and panes: who asked, for what, their state; approve, answer, cancel, or open one in the Studio. */
-export function RequestsTab({ paneId, requests, onOpen, onChanged }: { paneId: string; requests: VideoRequest[]; onOpen(request: VideoRequest): void; onChanged(): void }) {
+export function RequestsTab({ paneId, requests, more, onOpen, onChanged, onMore }: { paneId: string; requests: VideoRequest[]; more?: boolean; onOpen(request: VideoRequest): void; onChanged(): void; onMore(): void }) {
   const language = useUiLanguage();
   const t: Translate = (text, vars) => uiText(language, text, vars);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -72,6 +72,7 @@ export function RequestsTab({ paneId, requests, onOpen, onChanged }: { paneId: s
           );
         })}
       </ul>
+      {more ? <button type="button" className="jc-button ghost" onClick={onMore}>{t("Load earlier")}</button> : null}
       {message ? <p className="jc-message" role="status">{message}</p> : null}
     </div>
   );

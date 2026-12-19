@@ -190,6 +190,14 @@ describe("typing a prompt into a CLI pane", () => {
     await submitCliPrompt(cli, "cli_session:1", kickoff, "trace:1", "trace:1:kickoff", { delayMs: 0 });
     expect(cli.typed.filter((data) => data === "\r")).toHaveLength(1);
   });
+
+  it("drops a session whose texts are all past 24 hours when Space types into another", () => {
+    rememberSpaceTyped("cli_session:ended", "old task", 1_000);
+    rememberSpaceTyped("cli_session:live", "new task", 1_000 + 86_400_000);
+    // Read back at the old time: kept, it would still show "old task".
+    expect(spaceTypedTexts("cli_session:ended", 1_000)).toEqual([]);
+    expect(spaceTypedTexts("cli_session:live", 1_000 + 86_400_000).map(({ text }) => text)).toEqual(["new task"]);
+  });
 });
 
 // Plan clipboard:qH5emwVaV6yO step 4: new copilot work starts a fresh Claude session, never over a draft, a working CLI or another CLI.

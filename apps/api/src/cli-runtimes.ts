@@ -199,12 +199,14 @@ function commandNameIsSafe(commandName: string): boolean {
   return commandName === basename(commandName) && !commandName.includes("..") && commandName.trim().length > 0;
 }
 
-async function detectCommand(commandPath: string, commandName: string): Promise<string | null> {
+export async function detectCommand(commandPath: string, commandName: string, platform = process.platform): Promise<string | null> {
   if (!commandNameIsSafe(commandName)) return null;
   const root = resolve(commandPath);
   const candidate = resolve(root, commandName);
   if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) return null;
   try {
+    // SpaceApp Native on Windows: a `.cmd` launcher, named by its extensionless forward-slash path (windows-cli.ts).
+    if (platform === "win32") return await access(`${candidate}.cmd`).then(() => candidate.replaceAll("\\", "/"));
     await access(candidate, constants.X_OK);
     return candidate;
   } catch {

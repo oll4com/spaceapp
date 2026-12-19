@@ -224,7 +224,7 @@ const screenRules: ReadonlyArray<{ id: string; state: ScreenState; lines: number
   // Oh My Pi shows "⎋ Working…" and a status rail that starts "⠹ 2s >" instead of its idle "π >"; Claude's
   // spinner frames include "* Levitating…  24s" when its native status is unreadable.
   { id: "busy-spinner", state: "RUNNING", lines: 14, pattern: /^[ \t]*[\u2800-\u28ff✶✻✽✢✳◐◓◑◒⎋][ \t]*\p{L}[^\n]{0,60}?(?:…|\.{3})|^[ \t]*[\u2800-\u28ff][ \t]*\d+(?:\.\d+)?s\b|^[ \t]*[*·][ \t]*\p{L}+…[ \t]+\d+s\b|^[ \t]*[\u2800-\u28ff•●*o|/\\-][ \t]*working[ \t]*(?:$|[.…(·•])|\bworking[ \t]*[(·•][ \t]*\d+[a-z]*/imu },
-  { id: "busy-task", state: "RUNNING", lines: 14, pattern: /(?:^|\n)\s*[•●*o-]?\s*\[(?:\d{1,2}:\d{2}:\d{2}(?:\s*[ap]m)?|task-[a-z0-9_-]+|\d+)\]\s+[^\n]+?\brunning(?:\s*\([^)]*\))?\s*$/im },
+  { id: "busy-task", state: "RUNNING", lines: 14, pattern: /^[ \t]*(?:[•●*o-][ \t]*)?\[(?:\d{1,2}:\d{2}:\d{2}(?:\s*[ap]m)?|task-[a-z0-9_-]+|\d+)\]\s+[^\n]+?\brunning(?:\s*\([^)]*\))?\s*$/im },
   { id: "composer", state: "IDLE", lines: 16, pattern: /ask (?:codex|opencode|gemini|claude)?(?:\s+to do)?\s+anything|ask anything|type (?:your )?message|send a message|try something|plan, search, build anything/i },
   { id: "prompt", state: "IDLE", lines: 6, pattern: /(?:^|\n)\s*(?:[│┃|]\s*)?[❯›>→]\s*[^\n]*$/m },
 ];

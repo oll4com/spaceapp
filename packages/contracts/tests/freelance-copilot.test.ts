@@ -120,7 +120,8 @@ describe("Freelance Copilot contracts", () => {
   });
 
   it("routes each platform through its VPN route by PAC, the rest through the pane's route, never falling back to direct", () => {
-    expect([...FREELANCE_EGRESS_ROUTES]).toEqual(cliEgressRouteIdSchema.options);
+    // Every browser route is a CLI route; CLI-only server exits (17/12, dcc82dbb15) are not browser routes.
+    expect(cliEgressRouteIdSchema.options).toEqual(expect.arrayContaining([...FREELANCE_EGRESS_ROUTES]));
     const { settings } = freelanceCopilotPaneMetadataSchema.parse({ version: 1, settings: { browserEgress: "direct", channels: { UPWORK: { enabled: true, egress: "nord", autonomyCap: "FULL", dailyCap: 5 } } } });
     expect(freelanceChannelEgress(settings, "UPWORK")).toBe("nord");
     expect(freelanceChannelEgress(settings, "CONTRA")).toBe("direct");

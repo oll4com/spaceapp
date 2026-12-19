@@ -155,6 +155,8 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
       if (route.scope === "artifact" && effectiveId && ARTIFACT_IN_PATH.test(effectiveId)) effectiveId = ARTIFACT_IN_PATH.exec(effectiveId)![0];
       // A bare pane id ("yK0fgbd2SEjQ") is the pane, not a missing one (browser.navigate "Pane … was not found" 30/11).
       if (route.scope === "pane" && effectiveId && !effectiveId.startsWith("pane:")) effectiveId = `pane:${effectiveId}`;
+      // Daily Nous errors 17/12 04:14Z (tasks.get id SqPeWsxcaERf "Task item was not found", task:SqPeWsxcaERf exists): every task id is task:….
+      if (action.operation.startsWith("tasks.") && effectiveId && !effectiveId.startsWith("task:")) effectiveId = `task:${effectiveId}`;
       if(route.path.includes(":id")&&!effectiveId)throw new SpaceConflictError(`${action.operation} needs id: the ${route.scope === "artifact" ? "artifact id (artifact:...), not a file path (space_files_read reads a path)" : route.scope === "pane" ? "pane id, as id or input.paneId (inspect STATE or space_room_status lists each pane's id)" : "resource id"}.`);
       if(route.scope==="pane"){
         const pane=await store.getPane(effectiveId!);

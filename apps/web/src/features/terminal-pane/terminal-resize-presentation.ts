@@ -5,6 +5,7 @@ export interface ResizePresentationTerminal {
   modes?: { synchronizedOutputMode?: boolean };
   rows?: number;
   cols?: number;
+  options?: { theme?: { background?: string } };
   onWriteParsed?: (listener: () => void) => Disposable;
   onRender?: (listener: () => void) => Disposable;
 }
@@ -58,6 +59,12 @@ export function createTerminalResizePresentation(
   let sawEmptyFrame = false;
   let renderedContentReady = false;
   let disposed = false;
+  // Filled in the geometry coordinator's read phase, so begin() does not force a layout after another pane's fit.
+  let screenOffset: { left: number; top: number } | null = null;
+  const measureScreen = (screen: HTMLElement | null) => {
+    if (screen) screenOffset = { left: screen.offsetLeft, top: screen.offsetTop };
+    return screenOffset;
+  };
 
   const release = (reason: TerminalResizeTraceReason = "CANCEL") => {
     const wasHeld = overlay !== null;
@@ -121,8 +128,9 @@ export function createTerminalResizePresentation(
       // Copy only the currently painted DOM rows, never the buffer/scrollback,
       // input helpers, accessibility tree or another terminal instance.
       const heldRows = rows.cloneNode(true) as HTMLElement;
+      const offset = screenOffset ?? measureScreen(screen)!;
       Object.assign(heldRows.style, {
-        position: "absolute", left: `${screen.offsetLeft}px`, top: `${screen.offsetTop}px`
+        position: "absolute", left: `${offset.left}px`, top: `${offset.top}px`
       });
       overlay = host.ownerDocument.createElement("div");
       overlay.dataset.terminalResizeFrame = "true";
@@ -132,7 +140,9 @@ export function createTerminalResizePresentation(
       Object.assign(overlay.style, {
         position: "absolute", inset: "0", zIndex: "4", overflow: "hidden",
         pointerEvents: "none", userSelect: "none",
-        background: viewport ? ownerWindow.getComputedStyle(viewport).backgroundColor : "#090b0c"
+        // xterm paints the viewport with the theme background; reading it avoids a style recalc.
+        background: terminal.options?.theme?.background
+          || (viewport ? ownerWindow.getComputedStyle(viewport).backgroundColor : "#090b0c")
       });
       overlay.appendChild(heldRows);
       // Outside .xterm-screen: geometry/render diagnostics still observe only
@@ -178,6 +188,7 @@ export function createTerminalResizePresentation(
       }, MAX_RESIZE_HOLD_MS);
       scheduleRelease();
     },
+    measure() { measureScreen(host.querySelector<HTMLElement>(".xterm-screen")); },
     cancel: release,
     dispose() { disposed = true; release("DISPOSE"); }
   };

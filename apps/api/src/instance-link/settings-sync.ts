@@ -18,13 +18,13 @@ import type { InstanceLinkReply } from "./client.js";
 
 /** Never carried: this host's own addresses, resource limits and room-local state (rule d46b9e48: each side keeps its own). */
 const HOST_KEYS = ["warmRoomEnabled", "warmRoomConnectedPaneLimit", "roomLimit", "paneHibernate", "browserIdle", "vibeMusicPlaylistLinkId", "roomExtraEmptySlots",
-  "roomWorktreeOverrides", "updatedAt",
+  "roomWorktreeOverrides", "updatedAt", "optionalModules",
   // Host paths, and free-text values people fill with tokens (secrets travel only Vault to Vault; security review 15/11).
   "projectPresets", "promptVariables"] as const;
 /** Nous's operator allowances and this host's own loops: the link never decides them, B's person does. */
 const HOST_NOUS_KEYS = ["enabled", "maxTurnsPerHour", "mayPromote", "mayApproveWarm", "maySecurityHotfix", "askOwnHostChanges", "autoResetCredits", "maySend",
   "mayDeleteOwn", "mayPublish", "mayRestartHosts", "neverBuy", "learnedApprovePercent", "mayCleanSystem", "neverRefuse", "shell", "alwaysApprove", "telegramInbound", "standingOrders", "goals",
-  "copilotQuestionsNousFirst"] as const;
+  "copilotQuestionsNousFirst", "turboMode", "turboSince"] as const;
 /** Technical: how often A looks for a change (one stat per month file and one small read per link). */
 const KEEP_MS = 30_000;
 /** Technical: a month A confirmed is asked again after an hour, so a block B lost comes back without A's file changing. */

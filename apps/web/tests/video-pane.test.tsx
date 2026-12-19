@@ -99,7 +99,7 @@ describe("VideoPane", () => {
   it("is a copilot kind that opens with Claude Code, with the Studio as a tab only when stacked", () => {
     expect(copilotKindForMode("VIDEO")).toBe(VIDEO_KIND);
     expect(VIDEO_KIND).toMatchObject({ preferredRuntimeId: "cli:claude", settingsKey: "video", label: "Video", mode: "VIDEO" });
-    expect(tabsForLayout("split")).toEqual(["requests", "library", "music", "setup", "terminal"]);
+    expect(tabsForLayout("split")).toEqual(["requests", "library", "twin", "music", "setup", "terminal"]);
     expect(tabsForLayout("stacked")[0]).toBe("studio");
     expect(resolveActiveTab("studio", "split")).toBe("requests");
   });
@@ -172,6 +172,16 @@ describe("VideoPane", () => {
     fireEvent.click(within(music).getByRole("button", { name: "Save to Agent Files" }));
     await waitFor(() => expect(apiMock.saveVideoToAgentFiles).toHaveBeenCalledWith(pane.id, "artifact:music0001"));
     confirm.mockRestore();
+  });
+
+  it("loads a library video without a poster only when it is played", async () => {
+    apiMock.videoAssets.mockResolvedValue({ assets: [asset("vasset:raw00001", "RECORDING", { label: "raw.mp4" })] });
+    render(<VideoPane pane={pane} isVisible terminal={<div>terminal</div>} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Library" }));
+    const files = await screen.findByLabelText("Library files");
+    expect(files.querySelector("video")).toBeNull();
+    fireEvent.click(within(files).getByRole("button", { name: "Play raw.mp4" }));
+    expect(files.querySelector("video")?.getAttribute("src")).toBe("/api/artifacts/artifact%3Araw00001/file");
   });
 
   it("answers, approves and cancels requests from the Requests tab", async () => {

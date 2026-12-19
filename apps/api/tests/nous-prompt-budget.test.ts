@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { NOUS_PROMPT_MAX_CHARS } from "@space/contracts";
+import { NOUS_BACKGROUND_PROMPT_CHARS, NOUS_PROMPT_MAX_CHARS } from "@space/contracts";
 import { InMemoryNousRepository } from "@space/db";
 import { fitPrompt, worldParts } from "../src/nous/prompt-budget.js";
+import { promptBudgetFor, retrievedSectionChars } from "../src/nous/retrieval.js";
 import { createNousService, NOUS_HISTORY_MAX_CHARS, type NousRunner } from "../src/nous/service.js";
 
 const owner = "user:operator";
@@ -69,6 +70,129 @@ describe("Nous turn prompt budget (operator 1/11 14:53 BKK: stable 1/11 09:33-10
     expect(prompt).not.toContain("space_world reads the whole world");
     expect(requests[0]!.prompt.length).toBeLessThan(400_000);
   });
+
+  // Guard (plan clipboard:TSRt6U3FDZof step 11a): operator 17/12 nous_msg:5d1f6715e8b94658967e2aa4, background turns 90k, operator turns 150k.
+  it("fits a background turn in 90,000 characters and an operator turn in 150,000, naming what left with its tool", async () => {
+    expect(NOUS_BACKGROUND_PROMPT_CHARS).toBe(90_000);
+    expect(["INBOX", "STANDING", "GOAL", "DECISION"].map(promptBudgetFor)).toEqual(Array(4).fill(90_000));
+    expect(["OPERATOR", "HEARTBEAT", "REVIEW"].map(promptBudgetFor)).toEqual(Array(3).fill(NOUS_PROMPT_MAX_CHARS));
+    expect([retrievedSectionChars("INBOX"), retrievedSectionChars("OPERATOR")]).toEqual([12_000, 20_000]);
+    const repository = new InMemoryNousRepository();
+    const requests: Array<Parameters<NousRunner>[0]> = [];
+    const section = (name: string, rank: number | null, count: number) => ({ name, rank, text: `## ${name}\n${lines(`- ${name} Andy finished`, count)}` });
+    const sections = [section("Tokens", null, 5), section("Waiting for the operator now", null, 800), section("Rooms and panes", 9, 500), section("Open tasks", 5, 400)];
+    const service = createNousService({
+      repository, runner: async (input) => { requests.push(input); return { text: "Έγινε.", isError: false }; }, tools: { execute: vi.fn(async () => ({ ok: true, display: "did", result: "r" })) },
+      world: async () => ({ text: sections.map((part) => part.text).join("\n\n"), sections, overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
+      settings: async () => ({ enabled: true, maxTurnsPerHour: 20 }), saveSettings: async (_owner, value) => value, notifications: { raise: vi.fn(async () => ({})), resolve: vi.fn(async () => {}) } as never,
+      executeAction: vi.fn(async () => "ok"), limits: { inboxDebounceMs: 10 }
+    });
+    expect(sections.reduce((sum, part) => sum + part.text.length, 0)).toBeGreaterThan(NOUS_PROMPT_MAX_CHARS);
+    await service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED");
+    await vi.waitFor(() => expect(requests).toHaveLength(1), { timeout: 8_000 });
+    await service.idle(owner);
+    await service.send(owner, "Τι έκανε ο Andy;", { person: true });
+    await service.idle(owner);
+    const [inbox, operator] = requests.map((request) => request.prompt);
+    expect(inbox!.length).toBeLessThanOrEqual(NOUS_BACKGROUND_PROMPT_CHARS);
+    expect(inbox).toContain("# Left out of this prompt (not about this turn, or past the prompt's budget of 90,000 characters");
+    expect(inbox).toMatch(/- Open tasks \(\d+ characters\): space_world \{"section": "Open tasks"\}/);
+    expect(inbox).toMatch(/characters left out of this turn to fit the model's context; space_world \{"section": "[^"]+"\} reads it/);
+    expect(operator!.length).toBeLessThanOrEqual(NOUS_PROMPT_MAX_CHARS);
+    expect(operator!.length).toBeGreaterThan(NOUS_BACKGROUND_PROMPT_CHARS);
+    expect(operator).toContain("Τι έκανε ο Andy;");
+  });
+});
+
+describe("Nous prompt keeps the turn's own inbox batch", () => {
+  // Guard (A/B 18/12 13:19-13:47Z at 90k): the conversation part was cut before the world to its heading, so the batch's items went unseen.
+  it("cuts the world, not the batch, when an INBOX turn is past its budget", async () => {
+    const requests: Array<Parameters<NousRunner>[0]> = [];
+    const sections = [{ name: "The world now", rank: null, text: `## The world now\n${lines("- world row", 700)}` }, { name: "Rooms and panes", rank: null, text: `## Rooms and panes\n${lines("- pane row", 400)}` }];
+    const service = createNousService({
+      repository: new InMemoryNousRepository(), runner: async (input) => { requests.push(input); return { text: "NOTHING_NEW", isError: false }; }, tools: { execute: vi.fn(async () => ({ ok: true, display: "did", result: "r" })) },
+      world: async () => ({ text: sections.map((part) => part.text).join("\n\n"), sections, overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
+      settings: async () => ({ enabled: true, maxTurnsPerHour: 20 }), saveSettings: async (_owner, value) => value, notifications: { raise: vi.fn(async () => ({})), resolve: vi.fn(async () => {}) } as never,
+      executeAction: vi.fn(async () => "ok"), limits: { inboxDebounceMs: 10 }
+    });
+    await service.notice(owner, "report:a", `Room Main pane Andy reported done: batch head\n${lines("- report row", 150)}\nbatch tail`);
+    await vi.waitFor(() => expect(requests).toHaveLength(1), { timeout: 8_000 });
+    await service.idle(owner);
+    const prompt = requests[0]!.prompt;
+    expect(prompt.length).toBeLessThanOrEqual(NOUS_BACKGROUND_PROMPT_CHARS);
+    expect(prompt).toContain("batch head");
+    expect(prompt).toContain("batch tail");
+    expect(prompt).toMatch(/The world now: [\d,]+ characters left out of this turn/);
+  });
+
+  // Guard (A/B 18/12 14:24-15:31Z at 90k): the standing orders (rank 80) were cut before the world, 15 items unseen in 4 of 18 STANDING turns.
+  it("cuts the world, not the standing orders, when a STANDING turn is past its budget", async () => {
+    const requests: Array<Parameters<NousRunner>[0]> = [];
+    const sections = [{ name: "The world now", rank: null, text: `## The world now\n${lines("- world row", 700)}` }, { name: "Rooms and panes", rank: null, text: `## Rooms and panes\n${lines("- pane row", 400)}` }];
+    const service = createNousService({
+      repository: new InMemoryNousRepository(), runner: async (input) => { requests.push(input); return { text: "NOTHING_NEW", isError: false }; }, tools: { execute: vi.fn(async () => ({ ok: true, display: "did", result: "r" })) },
+      world: async () => ({ text: sections.map((part) => part.text).join("\n\n"), sections, overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
+      settings: async () => ({ enabled: true, maxTurnsPerHour: 20 }), saveSettings: async (_owner, value) => value, notifications: { raise: vi.fn(async () => ({})), resolve: vi.fn(async () => {}) } as never,
+      executeAction: vi.fn(async () => "ok"), limits: { inboxDebounceMs: 10 }
+    });
+    // Under STANDING_MIN_SHARE of the budget the list stays whole in one turn, whatever the world holds.
+    expect(await service.standing(owner, "STANDING", `# Standing orders\n## Idle panes\n- orders head\n${lines("- idle pane", 200)}\n- orders tail`)).toBe("STARTED");
+    await vi.waitFor(() => expect(requests).toHaveLength(1), { timeout: 8_000 });
+    await service.idle(owner);
+    const prompt = requests[0]!.prompt;
+    expect(prompt.length).toBeLessThanOrEqual(NOUS_BACKGROUND_PROMPT_CHARS);
+    expect(prompt).toContain("orders head");
+    expect(prompt).toContain("orders tail");
+    expect(prompt).toMatch(/The world now: [\d,]+ characters left out of this turn/);
+    expect(requests).toHaveLength(1);
+  });
+
+  // Guard (plan clipboard:CHtRG1NBudx_ 0.2; 18/12 15:31Z the list went 33,641 → 15,348 characters, 11 items unseen): past its room the list is split, not cut.
+  it("runs a standing list past its room in two turns, each item in exactly one, with the world's rules whole", async () => {
+    const requests: Array<Parameters<NousRunner>[0]> = [];
+    const sections = [{ name: "Operator facts and rules", rank: null, text: `## Operator facts and rules\n${lines("- rule", 300)}` }, { name: "Rooms and panes", rank: null, text: `## Rooms and panes\n${lines("- pane row", 300)}` }];
+    const service = createNousService({
+      repository: new InMemoryNousRepository(), runner: async (input) => { requests.push(input); return { text: "Handled the panes.", isError: false }; }, tools: { execute: vi.fn(async () => ({ ok: true, display: "did", result: "r" })) },
+      world: async () => ({ text: sections.map((part) => part.text).join("\n\n"), sections, overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
+      settings: async () => ({ enabled: true, maxTurnsPerHour: 20 }), saveSettings: async (_owner, value) => value, notifications: { raise: vi.fn(async () => ({})), resolve: vi.fn(async () => {}) } as never,
+      executeAction: vi.fn(async () => "ok"), limits: { inboxDebounceMs: 10, retryMs: 10 }
+    });
+    const idle = Array.from({ length: 400 }, (_, index) => `- idle pane ${index} (pane:p${index}) ${"x".repeat(80)}`);
+    const items = idle.map((line, index) => ({ key: `idle:pane:p${index}`, kind: "PANE", line }));
+    expect(await service.standing(owner, "STANDING", `# Standing orders\n\n## Idle panes past 60 min\n${idle.join("\n")}`, { items: items as never })).toBe("STARTED");
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(2), { timeout: 8_000 });
+    await service.idle(owner);
+    const [first, second] = requests.map((request) => request.prompt);
+    for (const prompt of [first!, second!]) {
+      expect(prompt.length).toBeLessThanOrEqual(NOUS_BACKGROUND_PROMPT_CHARS);
+      expect(prompt).toContain("- rule 299");
+      expect(prompt).toContain("- pane row 299");
+      expect(prompt).toContain("## Idle panes past 60 min");
+    }
+    expect(first).toContain("the rest of this list comes in the next standing turn");
+    expect(second).toContain("## Idle panes past 60 min (continued)");
+    const shownIn = (index: number) => requests.filter((request) => request.prompt.includes(`(pane:p${index}) `)).length;
+    expect(idle.map((_, index) => shownIn(index))).toEqual(idle.map(() => 1));
+  });
+});
+
+describe("splitStanding", async () => {
+  const { splitStanding } = await import("../src/nous/standing-split.js");
+  it("leaves a list that fits, or one with no section, alone", () => {
+    expect(splitStanding("# T\n## A\n- a", undefined, 100)).toBeNull();
+    expect(splitStanding(`# T\n${"- a\n".repeat(50)}`, undefined, 20)).toBeNull();
+  });
+  it("splits at whole lines, repeats the title and the cut section's heading, and parts the items", () => {
+    const pane = (index: number) => `- pane ${index} ${"x".repeat(41)}`;
+    const text = `# Standing orders\n\n## Cards\n- card 1\n## Idle panes\n${pane(1)}\n${pane(2)}\n${pane(3)}`;
+    const item = (line: string) => ({ key: line, kind: "PANE", line }) as never;
+    const split = splitStanding(text, [item("- card 1"), item(pane(2)), item(pane(3))], 190)!;
+    expect(split.head).toBe(`# Standing orders\n\n## Cards\n- card 1\n## Idle panes\n${pane(1)}\n… (the rest of this list comes in the next standing turn, right after this one)`);
+    expect(split.head.length).toBeLessThanOrEqual(190);
+    expect(split.rest).toBe(`# Standing orders\n\n## Idle panes (continued)\n${pane(2)}\n${pane(3)}`);
+    expect(split.headItems.map((entry: { key: string }) => entry.key)).toEqual(["- card 1"]);
+    expect(split.restItems.map((entry: { key: string }) => entry.key)).toEqual([pane(2), pane(3)]);
+  });
 });
 
 describe("Nous prompt keeps the action-critical sections (engineer project bK8s_7x0U6uS, stable 6/12 22:43Z INBOX turns)", async () => {
@@ -88,6 +212,15 @@ describe("Nous prompt keeps the action-critical sections (engineer project bK8s_
     expect(text).toContain("## Open plans\n- none");
     expect(text).toContain("Backup of vm11 finished");
     expect(leftNames).toEqual(expect.arrayContaining(["Shared Nous memory", "Open tasks"]));
+  });
+  it("never leaves out Operator facts and rules or Operator requests waiting, however tight the budget (operator 18/12, PROBLEMS Π9)", () => {
+    const world = renderNousWorldSections({ rooms: [], notifications: [], plans: [], tasks: [], trains: "", decisions: [], notes: [], now: "2026-12-18T06:00:00.000Z",
+      operatorFacts: `## Operator facts and rules\n${"- rule\n".repeat(4_000)}`, requestsWaiting: `## Operator requests waiting\n${"- request\n".repeat(3_000)}`,
+      goals: `## Goals\n${"### [nous_goal:g] improve spaceapp daily\n".repeat(550)}` } as never).filter((part) => part.text.trim());
+    const { left, text } = fitSections(world, 10_000);
+    expect(left.map((part) => part.name)).toContain("Goals");
+    expect(text).toContain("## Operator facts and rules");
+    expect(text).toContain("## Operator requests waiting");
   });
   it("keeps the Goals over lessons of about its size (stable 7/12: Goals 22.7k left 38 of 125 INBOX turns, lessons 21.4k stayed)", () => {
     const world = renderNousWorldSections({ rooms: [], notifications: [], plans: [], tasks: [], trains: "", decisions: [], notes: [], now: "2026-12-07T06:00:00.000Z",

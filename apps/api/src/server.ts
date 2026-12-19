@@ -38,9 +38,6 @@ if (computer) {
 }
 
 installProcessGuards({ log: app.log, shutdown: async () => { await flushSentry(); await app.close(); } });
-if (process.env.SPACE_DATABASE_POOL_MAX) {
-  app.log.warn(`SPACE_DATABASE_POOL_MAX=${config.databasePoolMax} is ignored: every db module shares one pool per process, sized by SPACE_DATABASE_SHARED_POOL_MAX (default 20).`);
-}
 
 await app.listen({ host: config.host, port: config.port });
 reportEventLoopLoad(app.log);

@@ -3,6 +3,8 @@ import type { FastifyInstance } from "fastify";
 import { managedBox } from "./app-version.js";
 import { registerAdminCleanupRoutes, registerPanePruneRoute } from "./admin-cleanup-routes.js";
 import { registerAdminToolbarRoutes, registerProviderSwitchRoutes } from "./admin-toolbar-routes.js";
+import { registerToolbarStatusRoutes } from "./toolbar-status-routes.js";
+import { registerHeapSnapshotRoutes } from "./heap-snapshot-routes.js";
 import { registerArtifactReadRoutes } from "./artifact-read-routes.js";
 import { registerArtifactRoutes } from "./artifact-routes.js";
 import { registerBrowserEvidenceRoutes } from "./browser-evidence-routes.js";
@@ -85,6 +87,8 @@ export function registerAdminPlatformRoutes(app: FastifyInstance, deps: AdminPla
     toolbarUsageProvider, codexResetCreditsService, toolbarCliSessionStatsProvider, toolbarHostMemoryProvider,
     toolbarModelStatsCollector, codexLbSpeedDefaultsProvider, codexLbSpeedDefaultUpdater
   });
+  registerToolbarStatusRoutes(app, defaultRouteRateLimitOptions);
+  registerHeapSnapshotRoutes(app, { store, routeOptions: defaultRouteRateLimitOptions });
   const toolbarCleanup = registerAdminCleanupRoutes(app, {
     store, toolbarCliSessionStatsProvider, toolbarHostMemoryProvider, toolbarCliSessionReaper, toolbarCliSessionTerminator,
     toolbarKernelCacheReclaimer

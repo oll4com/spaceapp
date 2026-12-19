@@ -942,6 +942,13 @@ export class DemoStore {
       case "login": this.fixture.auth.isAuthenticated = true; return Promise.resolve(structuredClone(this.fixture.auth));
       case "logout": this.fixture.auth.isAuthenticated = false; return Promise.resolve({ ok: true });
       case "healthPing": return Promise.resolve({ ok: true });
+      case "toolbarStatus": {
+        const parts = { health: "systemHealth", sessions: "toolbarCliSessions", models: "systemAnalyticsModels", accounts: "toolbarUsageAccounts",
+          claudeAccounts: "toolbarClaudeUsageAccounts", antigravityAccounts: "toolbarAntigravityUsageAccounts",
+          apiProviderAccounts: "toolbarApiProviderAccounts", environment: "codexEnvironment", runtimeSettings: "cliRuntimeSettings" };
+        return Promise.all(Object.entries(parts).map(async ([key, part]) => [key, await this.invoke(part, part === "systemAnalyticsModels" ? ["10m"] : [])]))
+          .then(Object.fromEntries);
+      }
       case "systemHealth": return Promise.resolve(demoHealthSnapshot());
       case "systemHealthHistory": {
         const range = String(args[0] ?? "10m");

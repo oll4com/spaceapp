@@ -103,6 +103,21 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
     }
   });
 
+  it("CHECK3 18/12: updatedSince lists only the records created or changed since then, in both stores", async () => {
+    for (const [name, store] of [["pg", repository], ["memory", new InMemorySpaceNotificationsRepository()]] as const) {
+      const before = await store.raise({ ...raise(null, "room:a"), dedupeKey: `since-old-${name}` });
+      const other = await store.raise({ ...raise(null, "room:a"), dedupeKey: `since-other-${name}` });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const since = new Date().toISOString();
+      await store.setStatus(owner, before.notification.id, "READ");
+      const ids = (await store.list(owner, { status: "ALL", limit: 200, updatedSince: since })).map((item) => item.id);
+      expect(ids).toContain(before.notification.id);
+      expect(ids).not.toContain(other.notification.id);
+      // Out of the way of the counting tests below.
+      for (const made of [before, other]) await store.setStatus(owner, made.notification.id, "RESOLVED");
+    }
+  });
+
   it("filters Done by kind and key, and keeps its history for 30 days after acknowledgement", async () => {
     const { notification } = await repository.raise({ ...raise(null, "room:a"), source: "NOUS", kind: "REQUEST_DONE", dedupeKey: "nous:done:clipboard:history" });
     await pool.query("UPDATE space_notifications SET created_at = now() - interval '40 days' WHERE id = $1", [notification.id]);

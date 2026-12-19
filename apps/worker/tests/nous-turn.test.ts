@@ -61,14 +61,14 @@ describe("Nous turns in the worker", () => {
   });
 
   it("reads Claude Code's JSON result, an error result included", () => {
-    expect(parseNousTurnOutput('{"type":"result","subtype":"success","is_error":false,"result":"Όλα κινούνται.","num_turns":3}\n'))
-      .toEqual({ text: "Όλα κινούνται.", isError: false, turns: 3, costUsd: null, tokens: null });
+    expect(parseNousTurnOutput('{"type":"result","subtype":"success","is_error":false,"result":"Όλα κινούνται.","num_turns":3,"session_id":"s-1"}\n'))
+      .toEqual({ text: "Όλα κινούνται.", isError: false, turns: 3, costUsd: null, tokens: null, sessionId: "s-1" });
     expect(parseNousTurnOutput('{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":40}'))
-      .toEqual({ text: "Claude Code stopped (error_max_turns).", isError: true, turns: 40, costUsd: null, tokens: null });
+      .toEqual({ text: "Claude Code stopped (error_max_turns).", isError: true, turns: 40, costUsd: null, tokens: null, sessionId: null });
     // What the run cost and used per model (2026-10-21, the model study): kept when present, dropped when absurd or huge.
     const usage = { "claude-opus-5-5": { inputTokens: 12, outputTokens: 300, cacheReadInputTokens: 900_000, costUSD: 0.91 } };
     expect(parseNousTurnOutput(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok", num_turns: 2, total_cost_usd: 0.91, modelUsage: usage })))
-      .toEqual({ text: "ok", isError: false, turns: 2, costUsd: 0.91, tokens: usage });
+      .toEqual({ text: "ok", isError: false, turns: 2, costUsd: 0.91, tokens: usage, sessionId: null });
     expect(parseNousTurnOutput(JSON.stringify({ type: "result", subtype: "success", result: "ok", total_cost_usd: -1, modelUsage: { huge: "x".repeat(9_000) } })))
       .toMatchObject({ costUsd: null, tokens: null });
     expect(() => parseNousTurnOutput("API Error: 529 overloaded")).toThrow("API Error: 529 overloaded");

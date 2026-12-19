@@ -126,7 +126,13 @@ export class SourceControlService {
     if (!allowError && !(record?.enabled ?? this.descriptor(provider).defaultEnabled)) throw new GitControlError("PROVIDER_DISABLED", "Enable this repository provider in Plugins first.", 409);
     if (!record?.credentialRef || !allowError && record.status !== "CONNECTED") throw new GitControlError("NOT_CONNECTED", "Connect this provider in Plugins first.", 409);
     await this.initialize();
-    const credentials = await this.options.credentials.read(record.credentialRef);
+    const credentials = await this.options.credentials.read(record.credentialRef).catch(async (error: NodeJS.ErrnoException) => {
+      if (error?.code !== "ENOENT") throw error;
+      // The token file is gone (dev copies rows, never secrets): show Reconnect instead of a 500 on every list.
+      const message = "Saved credentials are missing. Reconnect this provider.";
+      await this.options.repository.saveConnection({ ...record, status: "ERROR", error: message, checkedAt: new Date().toISOString() });
+      throw new GitControlError("NOT_CONNECTED", message, 409);
+    });
     const { token } = credentials;
     if (typeof token !== "string") throw new GitControlError("NOT_CONNECTED", "Reconnect this provider.", 409);
     return { record, token, client: this.factory(provider, record.serverUrl, token, { token, ...(typeof credentials.email === "string" ? { email: credentials.email } : {}) }) };

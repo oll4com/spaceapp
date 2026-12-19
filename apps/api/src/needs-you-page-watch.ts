@@ -24,6 +24,8 @@ export const boundToBrowser = (card: SpaceNotification, browserPaneId: string) =
  * BROWSER_CONTROL_IDLE_RELEASE_MS after the last input (when his lease goes back to the agent); when the tab's address or title moves, every
  * waiting card bound to that browser goes to its CLI pane as a prompt and is noted (its status unchanged). Only the address (redacted) and
  * title are read, never what was typed. A CLI that is not at a free prompt is told at a later read.
+ * 18/12 (stable 17/12 13:24Z: 24 refusals "its composer holds text" in 70 s, then the window closed and the prompt was lost): a prompt not yet
+ * delivered keeps the watch past the idle window until it goes out, its card leaves the needs-you list, or the browser pane closes; warned once per card.
  * shortcut: a step that changes neither address nor title (some single-page apps) is not seen; upgrade to a masked DOM digest if one is missed.
  */
 export function createNeedsYouPageWatch(deps: {
@@ -37,11 +39,12 @@ export function createNeedsYouPageWatch(deps: {
   pollMs?: number;
 }) {
   const now = deps.now ?? Date.now;
-  const watches = new Map<string, { input: number; before?: Page; told?: Set<string>; busy: boolean; timer?: ReturnType<typeof setInterval> }>();
+  type Watch = { input: number; before?: Page; told?: Set<string>; failing?: Set<string>; busy: boolean; timer?: ReturnType<typeof setInterval> };
+  const watches = new Map<string, Watch>();
 
   /** One read of the browser; true once the watch is over. */
-  async function read(paneId: string, watch: { input: number; before?: Page; told?: Set<string> }): Promise<boolean> {
-    if (now() - watch.input > BROWSER_CONTROL_IDLE_RELEASE_MS) return true;
+  async function read(paneId: string, watch: Omit<Watch, "busy" | "timer">): Promise<boolean> {
+    if (now() - watch.input > BROWSER_CONTROL_IDLE_RELEASE_MS && !watch.failing?.size) return true;
     // A deleted pane or a browser session gone (reaper) ends the watch like a closed pane (dev 10/12 23:47Z and 13/12 05:14Z: warned every 3 s for 60 s).
     let pane: Pane;
     let pages: BrowserPageSummary[];
@@ -53,12 +56,12 @@ export function createNeedsYouPageWatch(deps: {
     const active = pages.find((page) => page.isActive);
     const page = { url: active?.url ?? null, title: active?.title ?? null };
     if (!watch.before) { watch.before = page; return false; }
-    if (page.url === watch.before.url && page.title === watch.before.title) return false;
+    if (!watch.failing?.size && page.url === watch.before.url && page.title === watch.before.title) return false;
     const owner = (await deps.store.getRoom(pane.roomId)).ownerUserId;
     if (!owner) return true;
     const cards = (await allNotifications(deps.notifications.list, owner, { status: "NEEDS_YOU" })).filter((card) => boundToBrowser(card, paneId));
     const shown = `${safeBrowserObservationUrl(page.url) ?? "a page with no address"}${page.title ? ` ("${page.title}")` : ""}`;
-    let left = 0;
+    const failing = new Set<string>();
     for (const card of cards) {
       const codePane = typeof card.payload?.codePane === "string" ? card.payload.codePane : null;
       const cliPaneId = (card.paneId && card.paneId !== paneId ? card.paneId : null) ?? codePane ?? deps.agents?.agentFor(paneId)?.paneId ?? null;
@@ -70,11 +73,12 @@ export function createNeedsYouPageWatch(deps: {
         // Operator 7/12 (678b8059 closed after a 12 s take/return): acting in the page only notes it; the card waits until the step is done.
         await deps.notifications.addPayload(owner, card.id, { pageActed: { text: `The operator acted in the page: ${shown}`, at: new Date(now()).toISOString() } });
       } catch (error) {
-        left += 1;
-        deps.log(error, paneId);
+        failing.add(card.id);
+        if (!watch.failing?.has(card.id)) deps.log(error, paneId);
       }
     }
-    return left === 0;
+    watch.failing = failing;
+    return failing.size === 0;
   }
 
   const stop = (paneId: string) => {

@@ -53,10 +53,15 @@ const ORDER_ID = /\b\d{6}-\d{6,8}\b|#\s?\d{5,7}\b/g;
 /** The order numbers a card names (Skroutz 261205-1600004, example.invalid #160003): two shop cards naming one are one card. */
 export const shopOrderIds = (text: string) => new Set((text.match(ORDER_ID) ?? []).map((id) => id.replace(/\s/g, "")));
 
+const OFFER = /προσφορ|\boffer|\bquot(?:e|ation)|χονδρικ|\bwholesale|\bb2b\b/iu;
+const CUSTOMER_ORDER = /\byour order\b|παραγγελ\p{L}*\s+σας/iu;
+const REFUND = /\brefund|επιστροφ\p{L}*\s+(?:των\s+)?χρημ[αά]των/iu;
 /** A reply to a shop customer about an order's payment, deposit, delivery or refund: it needs a paymentCheck before approval. */
 export function needsPaymentCheck(draft: Draft | undefined): boolean {
   if (!draft) return false;
   const text = `${draft.subject}\n${draft.text}`;
+  // engproj:7CWIHnBqBgN_: a wholesale/stock offer quoting shipping or payment terms is a sale, not a reply about a customer's own order or money.
+  if (OFFER.test(text) && !shopOrderIds(text).size && !CUSTOMER_ORDER.test(text) && !REFUND.test(text) && !PAID_CLAIM.test(text)) return false;
   return ((fromShop(draft.account) && external(draft.to)) || SHOP.test(text)) && (PAYMENT_TOPIC.test(text) || ORDER_TOPIC.test(text) || PAY_REFUND.test(text));
 }
 

@@ -41,6 +41,40 @@ export function maskQrCodes(base64: string): string {
   }
 }
 
+/**
+ * The base64 PNG with these boxes (viewport CSS px, vaultMaskBoxes) black. `clip` (page CSS px) is the part the PNG shows; a PNG that is
+ * neither that part nor the viewport, while a box must go black, gives no picture.
+ */
+export function blackOutBoxes(base64: string, view: { boxes: Array<[number, number, number, number]>; width: number; height: number; scrollX: number; scrollY: number },
+  clip?: { x: number; y: number; width: number; height: number }): string {
+  if (!view.boxes.length) return base64;
+  const png = Buffer.from(base64, "base64");
+  const pixels = png.subarray(0, 8).equals(PNG_SIGNATURE) ? pngPixels(png) : null;
+  if (!pixels) throw new SpaceConflictError("The masked screenshot could not black out the card fields.");
+  const { data, width, height } = pixels;
+  try {
+    const area = clip ? { x: clip.x - view.scrollX, y: clip.y - view.scrollY, width: clip.width, height: clip.height } : { x: 0, y: 0, width: view.width, height: view.height };
+    const scale = width / area.width;
+    if (!(scale > 0) || Math.abs(height - area.height * scale) > Math.max(2, 2 * scale)) {
+      throw new SpaceConflictError("The masked screenshot does not show the page's view, so its card fields could not be blacked out.");
+    }
+    for (const [left, top, boxWidth, boxHeight] of view.boxes) {
+      // Two pixels more on each side: a field's border and antialiasing must not keep a digit's edge.
+      const x0 = Math.max(0, Math.floor((left - area.x) * scale) - 2), x1 = Math.min(width, Math.ceil((left + boxWidth - area.x) * scale) + 2);
+      const y0 = Math.max(0, Math.floor((top - area.y) * scale) - 2), y1 = Math.min(height, Math.ceil((top + boxHeight - area.y) * scale) + 2);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const i = (y * width + x) * 4;
+        data[i] = data[i + 1] = data[i + 2] = 0;
+        data[i + 3] = 255;
+      }
+    }
+    return encodePng(data, width, height).toString("base64");
+  } finally {
+    data.fill(0);
+    png.fill(0);
+  }
+}
+
 // Two QR codes on one screen hide both from a whole-frame jsQR (six finder patterns): tiles of this side, overlapping by half,
 // each hold one QR up to half their side on its own. shortcut: two QRs both over QR_TILE / 2 px on one screen stay unseen; add a larger tile if needed.
 const QR_TILE = 480;

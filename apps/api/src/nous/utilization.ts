@@ -135,10 +135,11 @@ export function renderNousUtilization(summary: NousLoadSummary, quotas: string |
  * 11/11 while Codex and Gemini had room; only CRITICAL or an OVERLOADED host (`limit`) stop it. Operator 13/11 20:05 BKK (nous_msg:5eab08b0): the
  * pace-based tokens part is no stop either, 12:00-12:51 UTC it read 100 (every account ahead of its week pace) while Claude Max had 5 h and week room.
  */
-export function utilizationPushOn(summary: NousLoadSummary, mode: NousSpendMode, freed = false): boolean {
+export function utilizationPushOn(summary: NousLoadSummary, mode: NousSpendMode, freed = false, turbo = false): boolean {
   const part = (key: NousLoadPartKey) => summary.parts.find((entry) => entry.key === key)?.percent ?? null;
   // Operator 13/11 23:03 BKK: a CLI pane that just finished (`freed`) is pushed at once while utilization is under the Load target, not after 10 min.
-  return (summary.underForMs >= 10 * 60_000 || (freed && summary.overall < summary.target)) && summary.level === "CALM" && !summary.limit && mode !== "CRITICAL" && (part("panes") ?? 0) < 90;
+  // Turbo (turbo.ts): no 10-minute wait and no 90 % panes stop; CALM, no OVERLOADED limit and a pool with room still hold.
+  return (turbo || summary.underForMs >= 10 * 60_000 || (freed && summary.overall < summary.target)) && summary.level === "CALM" && !summary.limit && mode !== "CRITICAL" && (turbo || (part("panes") ?? 0) < 90);
 }
 
 /**
@@ -468,4 +469,18 @@ export function registerNousLoadRoute(app: FastifyInstance, deps: {
     const owner = await deps.owner(request);
     return deps.load.view(owner, deps.parseQuery(query, request.query).range);
   });
+}
+
+/**
+ * 18/12 (112 urgent utilization pushes in 7 h started 63 of 158 INBOX turns): the push is urgent only when its item keys changed since the owner's
+ * last urgent push. A pane between steps of its plan has its own finished line, so the same set again rides the inbox batch window.
+ */
+export function utilizationUrgency(): (owner: string, items: ReadonlyArray<{ key: string }>, wanted: boolean) => boolean {
+  const last = new Map<string, string>();
+  return (owner, items, wanted) => {
+    const keys = items.map((item) => item.key).sort().join("\n");
+    if (!wanted || last.get(owner) === keys) return false;
+    last.set(owner, keys);
+    return true;
+  };
 }

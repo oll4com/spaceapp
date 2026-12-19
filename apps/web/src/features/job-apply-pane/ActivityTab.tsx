@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { JobApplication, JobApplyEvent, JobApplyPendingItem, JobApplyStats, JobApplyTargetMiss } from "@space/contracts";
 import { api } from "../../api.js";
@@ -174,7 +174,7 @@ export function ActivityTab({ events, pending, applications, stats = null, selec
 }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const byId = new Map(applications.map((application) => [application.id, application]));
+  const byId = useMemo(() => new Map(applications.map((application) => [application.id, application])), [applications]);
   const visible = selectedId ? events.filter((event) => event.applicationId === selectedId) : events;
   const [shot, setShot] = useState<JobApplyEvent | null>(null);
   return (

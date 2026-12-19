@@ -433,6 +433,10 @@ describe("Nous Requests", () => {
     const third = await requests.page(owner, { limit: 10 });
     expect(third.requests[0]).toMatchObject({ status: "IN_PROGRESS", planPercent: 100 });
     expect(third.requests[0]).not.toBe(first.requests[0]);
+    // The fingerprint is a digest of the done notes (heap 18/12): a changed note still derives again.
+    await repository.setNote(owner, "request-done:open:p1", JSON.stringify({ messageId: asked.id, summary: "Shipped", plan: "clipboard:plan1", turnId: "nous_turn:t1", openedAt: at, reportedAt: at }));
+    expect((await requests.page(owner, { limit: 10 })).requests[0]).not.toBe(third.requests[0]);
+    expect((await requests.page(owner, { limit: 10 })).requests[0]).toBe((await requests.page(owner, { limit: 10 })).requests[0]);
   });
 });
 

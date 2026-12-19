@@ -83,6 +83,8 @@ describe("free Zen models (never big-pickle)", () => {
     expect(openCodeLimitStranded(bob, { usageLimited: true }, null)).toBe(true);
     expect(openCodeLimitStranded(bob, null, { summary: "Run failed 30 min ago: tool call failed; restart it." })).toBe(false);
     expect(openCodeLimitStranded(andy, null, failed)).toBe(false);
+    // 18/12 Hugo (Ops): Space's Gateway no_accounts block on an idle pane is stranded too, so moved closes it.
+    expect(openCodeLimitStranded(bob, null, { summary: "Space Gateway no_accounts for space-gateway-bedrock/claude-opus-4-6. This pane cannot take work on that model until the route recovers. Use another available pane." })).toBe(true);
     const save = vi.fn(async () => ({ id: "memory:1" }));
     const closeouts = { saveRequested: vi.fn(async () => {}), closed: vi.fn(async () => {}),
       roomCloseouts: async () => [{ pane: bob, state: "waiting", since: failed.at, idleMinutes: 20, save: "save not asked", closable: false, skip: "busy" }] };
@@ -92,6 +94,17 @@ describe("free Zen models (never big-pickle)", () => {
     expect(await f.tools.execute("space_close_pane", { room: "Bruno", panes: ["Bob"] }, ctx)).toMatchObject({ refused: true });
     expect(await f.tools.execute("space_close_pane", { room: "Bruno", panes: ["Bob"], moved: "Andy (pane:andy0001) on Claude Opus 5.5" }, ctx)).toMatchObject({ ok: true });
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("Goal piece half done") }), expect.any(String));
+    expect(f.roomTool).toHaveBeenCalledWith("close_pane", { panes: [bob.id] }, expect.anything());
+  });
+
+  it("18/12 Hugo: an idle pane blocked on Gateway no_accounts, its finish time unknown, closes with moved", async () => {
+    const blocked = { status: "BLOCKED", source: "AUTO", at: "2026-12-17T16:40:42.290Z", summary: "Space Gateway no_accounts for space-gateway-bedrock/claude-opus-4-6. This pane cannot take work on that model until the route recovers. Use another available pane." };
+    const save = vi.fn(async () => ({ id: "memory:1" }));
+    const closeouts = { saveRequested: vi.fn(async () => {}), closed: vi.fn(async () => {}),
+      roomCloseouts: async () => [{ pane: bob, state: "idle", since: null, idleMinutes: 600, save: "save not asked", closable: false, skip: "unknown" }] };
+    const f = tools([bob], { closeouts: closeouts as never, memory: { recall: async () => [], save } as never, paneLastReport: async () => blocked as never, paneLastWorkReport: async () => blocked as never });
+    expect(await f.tools.execute("space_close_pane", { room: "Bruno", panes: ["Bob"] }, ctx)).toMatchObject({ refused: true });
+    expect(await f.tools.execute("space_close_pane", { room: "Bruno", panes: ["Bob"], moved: "Andy (pane:andy0001)" }, ctx)).toMatchObject({ ok: true });
     expect(f.roomTool).toHaveBeenCalledWith("close_pane", { panes: [bob.id] }, expect.anything());
   });
 

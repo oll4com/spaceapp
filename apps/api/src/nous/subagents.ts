@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { NousSpendMode } from "@space/contracts";
 import type { NousSelectedModel } from "./model-choice.js";
 import { activeStepLog } from "./step-log.js";
@@ -21,7 +23,13 @@ export const NOUS_HELPER_PREFIX = "nous_helper:";
  * for a 91 s helper answered "The operation timed out." and its reports were lost); helpers still running answer RUNNING with the run's id.
  */
 export const NOUS_SUBAGENT_ANSWER_MS = 45_000;
-/** Finished runs stay readable this long. */
+/**
+ * Plan clipboard:CHtRG1NBudx_ 0.3: a run's file stays readable this long after an API restart (class B, like the step log); older answers stay in
+ * the parent turn's tool rows. Files past it are deleted when the API starts.
+ */
+export const NOUS_HELPER_RUNS_KEEP_MS = 7 * 24 * 60 * 60_000;
+/** A helper that was running when the API restarted: its turn ended with the process, so its work may be done in part. */
+export const NOUS_HELPER_RESTART_ANSWER = "The API restarted while this helper ran, so it stopped; part of its task may be done. Check the state before you do it again.";
 
 /** Tools only the parent turn uses. */
 export const NOUS_SUBAGENT_EXCLUDED: ReadonlySet<string> = new Set([
@@ -87,6 +95,8 @@ export interface NousSubagentDeps {
   capMs?: number;
   /** How long a call waits before it answers (tests); default NOUS_SUBAGENT_ANSWER_MS. */
   answerMs?: number;
+  /** Where each run is kept as `<runId>.json`, so `space_subagents {runId}` still reads it after an API restart; none keeps runs in memory only. */
+  runsDir?: string;
 }
 
 interface RunRecord { owner: string; startedAt: number; finishedAt: number | null; entries: Array<{ title: string; subagentId: string; result: NousSubagentResult | null }>; done: Promise<void> }
@@ -98,6 +108,31 @@ export function createNousSubagents(deps: NousSubagentDeps) {
   const live = new Map<string, LiveHelper>();
   const liveCount = (owner: string) => [...live.values()].filter((helper) => helper.owner === owner).length;
   const runs = new Map<string, RunRecord>();
+  const runsDir = deps.runsDir;
+  // The id comes from the model: only Space's own run ids name a file.
+  const runFile = (runId: string) => /^nous_helpers:[a-f0-9]+$/.test(runId) && runsDir ? join(runsDir, `${runId.replace(":", "_")}.json`) : null;
+  let saving = Promise.resolve();
+  const save = (runId: string, run: RunRecord) => {
+    const file = runFile(runId);
+    if (!file) return;
+    saving = saving.then(async () => {
+      await mkdir(runsDir!, { recursive: true });
+      await writeFile(file, JSON.stringify({ owner: run.owner, startedAt: run.startedAt, finishedAt: run.finishedAt, results: snapshot(runId, run).results }));
+    }).catch((error: unknown) => activeStepLog(run.owner, "helpers.save-failed", { runId, error: error instanceof Error ? error.message : String(error) }));
+  };
+  /** A run this process did not start (one from before a restart), read from its file; a run still running then reads FAILED. */
+  async function keptRun(owner: string, runId: string): Promise<NousSubagentRun | null> {
+    const file = runFile(runId);
+    const kept = file ? await readFile(file, "utf8").then((text) => JSON.parse(text) as { owner: string; finishedAt: number | null; results: NousSubagentResult[] }).catch(() => null) : null;
+    if (!kept || kept.owner !== owner) return null;
+    return { runId, done: true, results: kept.results.map((result) => result.status === "RUNNING" ? { ...result, status: "FAILED", answer: NOUS_HELPER_RESTART_ANSWER } : result) };
+  }
+  if (runsDir) void (async () => {
+    for (const name of await readdir(runsDir).catch(() => [] as string[])) {
+      const file = join(runsDir, name);
+      if (now() - (await stat(file).then((info) => info.mtimeMs).catch(() => now())) > NOUS_HELPER_RUNS_KEEP_MS) await unlink(file).catch(() => {});
+    }
+  })();
 
   const snapshot = (runId: string, run: RunRecord): NousSubagentRun => ({ runId, done: run.finishedAt !== null, results: run.entries.map(({ title, subagentId, result }) => result
     ?? { title, subagentId, status: "RUNNING", answer: "", toolCalls: live.get(subagentId)?.toolCalls ?? 0, durationMs: now() - run.startedAt }) });
@@ -105,11 +140,22 @@ export function createNousSubagents(deps: NousSubagentDeps) {
   /** The run's helpers as they are now, after waiting at most `maxMs` for them to finish. */
   async function wait(owner: string, runId: string, maxMs = deps.answerMs ?? NOUS_SUBAGENT_ANSWER_MS): Promise<NousSubagentRun | null> {
     const run = runs.get(runId);
-    if (!run || run.owner !== owner) return null;
+    if (!run) return keptRun(owner, runId);
+    if (run.owner !== owner) return null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([run.done, new Promise<void>((resolve) => { timer = setTimeout(resolve, maxMs); timer.unref?.(); })]);
     clearTimeout(timer);
     return snapshot(runId, run);
+  }
+
+  /** Step log 14-17/12: all 22 cap refusals met another turn's helper, so "wait for them" had no call to make; name the one that helps. */
+  function capRefusal(owner: string, parentTurnId: string, tasks: NousSubagentTask[], head: string): string {
+    const mine = [...runs].find(([, run]) => run.owner === owner && run.finishedAt === null && run.entries.some((entry) => live.get(entry.subagentId)?.parentTurnId === parentTurnId))?.[0];
+    const others = [...live.values()].filter((helper) => helper.owner === owner && helper.parentTurnId !== parentTurnId).map((helper) => `"${helper.title}"`);
+    const named = [...new Set(tasks.flatMap((task) => task.instructions.match(/\bspace_[a-z_]+/g) ?? []))].filter((name) => name !== "space_subagents");
+    return [head, mine ? `Yours from this turn: space_subagents {"runId": "${mine}"} waits for it.` : "",
+      others.length ? `Running for another turn: ${others.join(", ")}; not yours to wait for, and it does not do your task.` : "",
+      `Next: do the task yourself in this turn${named.length ? ` with ${named.join(", ")} (named in its instructions)` : " with your own tools"}, or send it again after that helper ends.`].filter(Boolean).join(" ");
   }
 
   async function runOne(owner: string, parentTurnId: string, task: NousSubagentTask, subagentId: string, timeoutMs: number, parentSignal: AbortSignal): Promise<NousSubagentResult> {
@@ -163,7 +209,7 @@ export function createNousSubagents(deps: NousSubagentDeps) {
       const cap = Math.min(level === "BUSY" ? NOUS_SUBAGENTS_BUSY_MAX : Infinity, lowCapped ? 1 : Infinity, deps.maxLive ?? Infinity);
       const running = liveCount(owner);
       const why = `At most ${cap} helpers run at once${lowCapped ? " in LOW mode" : level === "BUSY" ? " while the server is BUSY" : ""}`;
-      if (running >= cap) return { refused: `${why}; ${running} are running and you asked for ${tasks.length}. Wait for them, or send fewer tasks.` };
+      if (running >= cap) return { refused: capRefusal(owner, parentTurnId, tasks, `${why}; ${running} are running and you asked for ${tasks.length}.`) };
       // Over the cap the first that fit start and the rest answer "Not started" (1.2.0 lab 2/11: a refused pair was never sent again).
       const room = cap - running;
       const remaining = parent.deadline - now() - NOUS_SUBAGENT_MARGIN_MS;
@@ -172,14 +218,15 @@ export function createNousSubagents(deps: NousSubagentDeps) {
       const timeoutMs = Math.min(deps.capMs ?? Infinity, remaining);
       const ids = tasks.map(() => `${NOUS_HELPER_PREFIX}${randomUUID().replace(/-/g, "").slice(0, 24)}`);
       tasks.slice(0, room).forEach((task, index) => live.set(ids[index]!, { owner, parentTurnId, title: task.title, toolCalls: 0 }));
-      // Finished runs stay readable for the API process's life (a few KB each, since 31/10 not only an hour); their answers are also the parent turn's tool rows.
+      // Runs stay readable in memory for the process's life and from runsDir for NOUS_HELPER_RUNS_KEEP_MS after it; their answers are also the parent turn's tool rows.
       const runId = `nous_helpers:${randomUUID().replace(/-/g, "").slice(0, 20)}`;
       const entries = tasks.map((task, index) => ({ title: task.title, subagentId: ids[index]!, result: index < room ? null : { title: task.title, subagentId: ids[index]!,
         status: "FAILED", answer: `Not started: ${why}; send it again when one finishes.`, toolCalls: 0, durationMs: 0 } as NousSubagentResult | null }));
       const run: RunRecord = { owner, startedAt: now(), finishedAt: null, entries, done: Promise.resolve() };
       run.done = Promise.all(tasks.slice(0, room).map((task, index) => runOne(owner, parentTurnId, task, ids[index]!, timeoutMs, parent.signal)
-        .then((result) => { entries[index]!.result = result; }))).then(() => { run.finishedAt = now(); });
+        .then((result) => { entries[index]!.result = result; }))).then(() => { run.finishedAt = now(); save(runId, run); });
       runs.set(runId, run);
+      save(runId, run);
       activeStepLog(owner, "helpers.start", { turnId: parentTurnId, runId, tasks: tasks.map((task) => task.title), started: Math.min(room, tasks.length), helpers: ids.slice(0, room) });
       return (await wait(owner, runId))!;
     }

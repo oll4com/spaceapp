@@ -128,7 +128,8 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
       && (!query.excludeSource || item.source !== query.excludeSource)
       && (!query.kind || item.kind === query.kind) && (!query.dedupeKey || item.dedupeKey === query.dedupeKey) && (!query.paneId || item.paneId === query.paneId)
       && (!query.onPane || item.paneId !== null) && (!query.aboveInfo || item.severity !== "INFO") && (!query.payloadHas || item.payload[query.payloadHas] != null)
-      && (!query.before || item.createdAt < query.before) && (!query.since || item.createdAt >= query.since)).sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, query.limit).map((item) => ({ ...item }));
+      && (!query.before || item.createdAt < query.before) && (!query.since || item.createdAt >= query.since)
+      && (!query.updatedSince || item.updatedAt >= query.updatedSince)).sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, query.limit).map((item) => ({ ...item }));
   }
   async pending(owner: string) { return pendingOf([...this.items.values()].filter((item) => item.ownerUserId === owner)); }
   async setStatus(owner: string, id: string, status: Exclude<NotificationStatus, "OPEN">, payload?: Record<string, unknown>) {
@@ -261,10 +262,11 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
       AND ($7::text IS NULL OR kind = $7) AND ($8::text IS NULL OR dedupe_key = $8) AND (NOT $9::boolean OR status IN ('OPEN', 'READ'))
       AND ($10::text IS NULL OR pane_id = $10) AND (NOT $11::boolean OR pane_id IS NOT NULL) AND (NOT $12::boolean OR severity <> 'INFO')
       AND ($13::text IS NULL OR payload->>$13 IS NOT NULL) AND ($14::text IS NULL OR source <> $14) AND ($15::timestamptz IS NULL OR created_at >= $15)
+      AND ($17::timestamptz IS NULL OR updated_at >= $17)
       ORDER BY created_at DESC, id DESC LIMIT $5`,
       [owner, query.status === "OPEN" ? "OPEN" : null, query.source ?? null, query.before ?? null, query.limit, query.status === "NEEDS_YOU" ? NEEDS_YOU_KINDS.source : null, query.kind ?? null, query.dedupeKey ?? null,
         query.status === "WAITING", query.paneId ?? null, query.onPane === true, query.aboveInfo === true, query.payloadHas ?? null, query.excludeSource ?? null, query.since ?? null,
-        new Date(Date.now() - NEEDS_YOU_BACK_REPLY_MS).toISOString()]);
+        new Date(Date.now() - NEEDS_YOU_BACK_REPLY_MS).toISOString(), query.updatedSince ?? null]);
     return result.rows.map(fromRow);
   }
   async pending(owner: string) {

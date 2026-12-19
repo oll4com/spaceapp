@@ -59,6 +59,17 @@ describe("Design pane request loop", () => {
     expect(sniffDesignMime(mp4)).toBe("video/mp4");
   });
 
+  it("forgets the previews of panes a deleted room took, and keeps the others", async () => {
+    const { store, service, designRoom, requesterRoom, openDesign } = await fixture({ preview: async () => ({ html: "<p>x</p>", scriptHash: null }) });
+    const gone = openDesign();
+    const kept = openDesign(requesterRoom.id);
+    for (const pane of [gone, kept]) await service.preview(owner, pane, { templateId: "quote-card", formatId: "square" });
+    store.deleteRoom(designRoom.id);
+    await service.forgetPreviews();
+    expect(service.latestPreview(gone)).toBeNull();
+    expect(service.latestPreview(kept)).toEqual({ html: "<p>x</p>", scriptHash: null });
+  });
+
   it("queues a request without a Design pane, raises 'Open a Design pane', and the first pane that opens takes it", async () => {
     const { service, fromPane, notifications, kickoffs, openDesign } = await fixture();
     const created = await service.createRequest(owner, fromPane, { brief: "LinkedIn banner for the 0.3 release", formatIds: ["linkedin-banner"], referenceArtifactIds: [] });

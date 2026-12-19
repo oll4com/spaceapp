@@ -6,6 +6,9 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
+    <!-- iPhone "Add to Home Screen" before iOS 16.4 ignores the manifest's standalone display: these open it full screen as an app. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Space" />
     <meta name="theme-color" content="#070b14" />
     <link rel="stylesheet" href="/entry-loading.css" />
     <title>Space</title>

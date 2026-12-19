@@ -3,6 +3,7 @@ import { SpaceConflictError, type SpaceEventBus, type SpaceStore } from "@space/
 import type { FastifyInstance, RouteShorthandOptions } from "fastify";
 import { dirname, join } from "node:path";
 import { registerAgentToolRoutingRoutes } from "./agent-tool-routing-routes.js";
+import { createCliPaneStatusWatch } from "./cli-pane-status-watch.js";
 import { registerAgentToolsLaunchRoutes } from "./agent-tools-launch-routes.js";
 import type { AuthConfig } from "./auth.js";
 import type { CliAccountBalancer } from "./cli-account-balancer.js";
@@ -37,7 +38,7 @@ type ClaudeDriverDeps = Parameters<typeof claudePaneManagedTurnDriver>[0];
 type CliRoutesWiringDeps = Pick<PaneCliDeps, "observability" | "assertRootAdmin" | "assertPaneCliRuntimeEnabled" | "cliPaneReopener"
   | "assertRoomAccess" | "assertCliHttpMutationControl" | "waitForCodexThreadSettings" | "readPaneNativeModelSettings" | "applyNativePaneModel"
   | "readPaneCliModelSettings" | "resolveOpenCodeServerControl" | "readPaneOpenCodeModelSettings" | "applyOpenCodePaneSelection"
-  | "assertNoManagedModelMutation" | "roomPaneController">
+  | "assertNoManagedModelMutation" | "roomPaneController" | "picker">
   & Pick<Parameters<typeof registerCliAccountRoutes>[1], "removeGeminiAccountProfileState" | "removeClaudeAccountProfileState"
     | "removeCopilotAccountProfileState" | "removeCursorAccountProfileState" | "removeKimiAccountProfileState" | "deletingCliAccountProfileKeys"
     | "cliAccountProfileKey" | "readCliAccountProfileDetails" | "cliAccountIdentityCacheTtlMs" | "cliAccountIdentityCache"
@@ -70,7 +71,7 @@ export function registerCliRoutes(app: FastifyInstance, deps: CliRoutesWiringDep
     readPaneOpenCodeModelSettings, applyOpenCodePaneSelection, assertNoManagedModelMutation, roomPaneController, removeGeminiAccountProfileState,
     removeClaudeAccountProfileState, removeCopilotAccountProfileState, removeCursorAccountProfileState, removeKimiAccountProfileState,
     deletingCliAccountProfileKeys, cliAccountProfileKey, readCliAccountProfileDetails, cliAccountIdentityCacheTtlMs, cliAccountIdentityCache,
-    readCachedCliAccountIdentity, invalidateCliAccountIdentity, gatewayCliAccounts } = deps;
+    readCachedCliAccountIdentity, invalidateCliAccountIdentity, gatewayCliAccounts, picker } = deps;
   const { assertCliVpnAvailable, runningDeepSeekHarnessPid, inspectCliVpnStatus, assertDeepSeekHarnessIsolated, readDeepSeekHarnessMaintenanceStatus } =
     createCliEgressStatus({ config, cliVpnBroker, deepSeekHarnessServiceController });
 
@@ -90,7 +91,7 @@ export function registerCliRoutes(app: FastifyInstance, deps: CliRoutesWiringDep
   });
 
   roomCoordination.registerRoutes(app, defaultRouteRateLimitOptions);
-  registerInstanceReleaseRoutes(app, { store, releases: options.releasesOptions, managedHere: config.instance === "stable", routeOptions: defaultRouteRateLimitOptions,
+  registerInstanceReleaseRoutes(app, { store, releases: options.releasesOptions, managedHere: config.instance === "stable" && !config.publicDistribution, routeOptions: defaultRouteRateLimitOptions,
     sessionSecret: auth.sessionSecret, grantStateFile: process.env.VITEST === "true" ? null : join(dirname(config.cliAccountBalancerStateFile), "queue-operator-grants.json") });
 
   registerAgentToolsLaunchRoutes(app, {
@@ -131,7 +132,7 @@ export function registerCliRoutes(app: FastifyInstance, deps: CliRoutesWiringDep
     assertRoomAccess, observeOnly: roomShares.observeOnly, assertCliHttpMutationControl,
     waitForCodexThreadSettings, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings,
     resolveOpenCodeServerControl, readPaneOpenCodeModelSettings, applyOpenCodePaneSelection, roomOpenCodeTasks,
-    assertNoManagedModelMutation, roomPaneController
+    assertNoManagedModelMutation, roomPaneController, picker, paneStatusWatch: createCliPaneStatusWatch({ publish: (event) => eventBus.publish(event) })
   });
 
   const planExecutionTarget = async (owner: string, paneId: string, expectedSessionId?: string) => {

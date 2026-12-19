@@ -145,6 +145,7 @@ export const appIconMaterialSymbols = {
   "ShieldAlert": "gpp_maybe",
   "SkipBack": "skip_previous",
   "SkipForward": "skip_next",
+  "FastForward": "fast_forward",
   "ShieldCheck": "verified_user",
   "Shrink": "close_fullscreen",
   "SlidersHorizontal": "tune",

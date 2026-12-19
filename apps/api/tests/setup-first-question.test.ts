@@ -22,6 +22,10 @@ describe("askSetupFirstQuestion", () => {
     expect(SETUP_FIRST_QUESTION_PROMPT).not.toMatch(/use your structured question tool/i);
     expect(SETUP_FIRST_QUESTION_PROMPT).toMatch(/do not use a structured question/i);
     expect(SETUP_FIRST_QUESTION_PROMPT).toMatch(/typed answer.*ask again and do nothing else/i);
+    // rc4 Windows 18/12 (l): "does not clearly name one option" made the agent refuse a described job; only an empty reply is asked again
+    expect(SETUP_FIRST_QUESTION_PROMPT).toMatch(/reply is empty, ask again/i);
+    expect(SETUP_FIRST_QUESTION_PROMPT).not.toMatch(/does not clearly name/i);
+    expect(SETUP_FIRST_QUESTION_PROMPT).toMatch(/own words .* counts as D.*for D do what I described/i);
     expect(seconds).toBeGreaterThanOrEqual(42);
   });
 

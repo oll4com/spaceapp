@@ -13,19 +13,25 @@ export interface VideoData {
   /** The room's Media videos and audio tracks: sources the Studio can cut without an upload. */
   media: Artifact[];
   runtimes: AgentRuntimeRegistry | null;
+  /** Older requests wait past the loaded pages. */
+  moreRequests: boolean;
   loading: boolean;
   error: string | null;
   refresh(): Promise<void>;
+  /** Reads one more page of requests, then keeps it on every refresh. */
+  showMoreRequests(): void;
   setSettings(settings: VideoPaneMetadata): void;
 }
 
 const LIVE_REFRESH_DEBOUNCE_MS = 400;
+// An unchanged answer keeps the current object, so a 20 s poll with nothing new renders nothing.
+const unlessSame = <T>(next: T) => (current: T) => JSON.stringify(current) === JSON.stringify(next) ? current : next;
 export const isMediaSource = (artifact: Artifact) => artifact.kind === "VIDEO" || artifact.kind === "AUDIO" || artifact.mimeType.startsWith("video/") || artifact.mimeType.startsWith("audio/");
 
 /** Pane settings, requests, the library, the room's media and activity, refreshed while the pane is visible and on live events. */
 export function useVideoData(pane: Pane, enabled: boolean): VideoData {
   const [settings, setSettings] = useState<VideoPaneMetadata | null>(null);
-  const [requests, setRequests] = useState<VideoRequest[]>([]);
+  const [requestsPage, setRequestsPage] = useState<{ requests: VideoRequest[]; hasMore?: boolean }>({ requests: [] });
   const [assets, setAssets] = useState<VideoAsset[]>([]);
   const [events, setEvents] = useState<VideoEvent[]>([]);
   const [media, setMedia] = useState<Artifact[]>([]);
@@ -33,6 +39,7 @@ export function useVideoData(pane: Pane, enabled: boolean): VideoData {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
+  const requestPages = useRef(1);
   // A ref, so a language change never makes `refresh` a new function (its effects and polling would start over).
   const language = useUiLanguage();
   const languageRef = useRef(language);
@@ -44,16 +51,16 @@ export function useVideoData(pane: Pane, enabled: boolean): VideoData {
       try {
         const [settingsResponse, requestsResponse, assetsResponse, eventsResponse, mediaResponse] = await Promise.all([
           api.videoSettings(pane.id),
-          api.videoRequests(pane.id).catch(() => null),
+          api.videoRequests(pane.id, { pages: requestPages.current }).catch(() => null),
           api.videoAssets(pane.id, { limit: 200 }).catch(() => null),
           api.videoEvents(pane.id, 100).catch(() => null),
           api.artifacts({ roomId: pane.roomId, collection: "ROOM_MEDIA", pageSize: 100, sortOrder: "desc" }).catch(() => null)
         ]);
-        setSettings(settingsResponse.metadata);
-        if (requestsResponse) setRequests(requestsResponse.requests);
-        if (assetsResponse) setAssets(assetsResponse.assets);
-        if (eventsResponse) setEvents(eventsResponse.events);
-        if (mediaResponse) setMedia(mediaResponse.data.filter(isMediaSource));
+        setSettings(unlessSame<VideoPaneMetadata | null>(settingsResponse.metadata));
+        if (requestsResponse) setRequestsPage(unlessSame(requestsResponse));
+        if (assetsResponse) setAssets(unlessSame(assetsResponse.assets));
+        if (eventsResponse) setEvents(unlessSame(eventsResponse.events));
+        if (mediaResponse) setMedia(unlessSame(mediaResponse.data.filter(isMediaSource)));
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "Video data could not be loaded."));
@@ -85,6 +92,10 @@ export function useVideoData(pane: Pane, enabled: boolean): VideoData {
 
   usePanePolling(() => refresh(), 20_000, enabled, true, pane.id);
 
-  return useMemo(() => ({ settings, requests, assets, events, media, runtimes, loading, error, refresh, setSettings }),
-    [settings, requests, assets, events, media, runtimes, loading, error, refresh]);
+  const showMoreRequests = useCallback(() => {
+    requestPages.current += 1;
+    void Promise.resolve(inFlight.current).then(refresh);
+  }, [refresh]);
+  return useMemo(() => ({ settings, requests: requestsPage.requests, assets, events, media, runtimes, moreRequests: Boolean(requestsPage.hasMore), loading, error, refresh, showMoreRequests, setSettings }),
+    [settings, requestsPage, assets, events, media, runtimes, loading, error, refresh, showMoreRequests]);
 }

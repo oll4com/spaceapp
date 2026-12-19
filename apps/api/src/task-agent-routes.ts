@@ -24,10 +24,20 @@ export interface TaskAgentRouteDependencies {
   audit(request: FastifyRequest, action: string, targetId: string | null, metadata?: Record<string, unknown>): Promise<void>;
   /** A trigger check's read-only mail token for this webhook token (task-mail-read-token.ts); null without an agent token secret. */
   mailReadToken?(taskId: string, webhookTokenHash: string): string | null;
+  /** The pane a request's bridge token names (verified, no store read), null for a bad token: the rate-limit key and the source a refusal logs. */
+  bridgePaneId?(request: FastifyRequest): string | null;
 }
 
+/** N1 (CHECK3 18/12): one pane's loop read the Tasks dock 1,800 times a minute; each pane token gets this many calls a minute. */
+export const CLI_TASK_ITEMS_PER_PANE_PER_MINUTE = 60;
+
 export function registerTaskAgentRoutes(app: FastifyInstance, deps: TaskAgentRouteDependencies): void {
-  const { store, routeOptions, parseBody, parseQuery } = deps;
+  const { store, parseBody, parseQuery } = deps;
+  const sourceOf = (request: FastifyRequest) => deps.bridgePaneId?.(request) ?? `ip:${request.ip}`;
+  const routeOptions = { ...deps.routeOptions, config: { ...(deps.routeOptions.config as Record<string, unknown> | undefined), rateLimit: {
+    max: CLI_TASK_ITEMS_PER_PANE_PER_MINUTE, timeWindow: "1 minute", keyGenerator: (request: FastifyRequest) => `cli-task-items:${sourceOf(request)}`,
+    onExceeded: (request: FastifyRequest) => request.log.warn({ source: sourceOf(request), method: request.method, url: request.routeOptions.url }, "CLI task-items rate limit reached")
+  } } };
 
   async function context(request: FastifyRequest, reply: FastifyReply) {
     const bridge = await deps.requireBridge(request, reply);

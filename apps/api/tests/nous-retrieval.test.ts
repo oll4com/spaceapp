@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { fitPrompt, fitWhole, historyLines, nameList, NOUS_RETRIEVED_NAMES_CHARS, promptSection, rankByWords, references, relevantHistory, relevantParts } from "../src/nous/retrieval.js";
+import { fitPrompt, fitWhole, historyLines, nameList, NOUS_RETRIEVED_NAMES_CHARS, promptSection, rankByWords, references, relevantHistory, relevantParts, retrievedSectionChars } from "../src/nous/retrieval.js";
+import { renderOperatorFacts } from "../src/nous/operator-facts.js";
+import { renderSharedMemory } from "../src/nous/shared-memory.js";
 import { planMapParts, PLAN_MAP_ROWS } from "../src/nous/plan-map.js";
 
 describe("Nous retrieval (operator 31/10 16:25 BKK: relevance instead of the newest N)", () => {
@@ -107,6 +109,32 @@ describe("relevance for turns that do not answer the operator (token study 1/11)
     expect(text.split("\n\n").slice(0, 3)).toEqual(["Operator: Back up Hetzner on Andy", "Nous: Hetzner backup started on Andy", "Inbox (room monitor and notifications, not the operator):\nAndy finished the Hetzner backup"]);
     expect(text).toContain("- 1 other message of the dialogue");
     expect(historyLines(messages)).toHaveLength(4);
+  });
+
+  // Guard (plan clipboard:TSRt6U3FDZof step 11a): a background turn's 90,000 budget shrinks each retrieved section alike, the rest named with its tool.
+  it("bounds a background turn's retrieved sections at 12,000 characters, an operator turn's at 20,000, and names the rest", () => {
+    const message = (index: number) => ({ id: `m${index}`, ownerUserId: "u", turnId: null, kind: "ANSWER", status: "DONE", content: `Andy backup ${index} ${"x".repeat(990)}`, meta: {}, createdAt: "2026-12-17T00:00:00.000Z" }) as never;
+    const messages = Array.from({ length: 40 }, (_, index) => message(index));
+    const history = (reason: string) => relevantHistory(messages, "Andy backup", undefined, retrievedSectionChars(reason));
+    expect(history("INBOX").length).toBeLessThan(13_500);
+    expect(history("INBOX")).toContain("past 12,000 characters): space_conversation");
+    expect(history("OPERATOR").length).toBeGreaterThan(19_000);
+    const facts = Array.from({ length: 40 }, (_, index) => ({ id: `space_memory:f${index}`, date: "2026-12-17", title: `Andy backup rule ${index}`, body: "y".repeat(990) })) as never;
+    expect(renderOperatorFacts(facts, "Andy backup", retrievedSectionChars("STANDING")).length).toBeLessThan(15_000);
+    expect(renderOperatorFacts(facts, "Andy backup", retrievedSectionChars("STANDING"))).toMatch(/more matches \(space_memory_recall reads them\)/);
+    const shared = Array.from({ length: 40 }, (_, index) => ({ id: `s${index}`, title: `mail backup ${index}`, body: "classify a mail by the sentence that asks for something. ".repeat(18), tags: [], status: "ACTIVE", deleted: false, seedKey: null })) as never;
+    expect(renderSharedMemory(shared, "mail backup", retrievedSectionChars("GOAL")).length).toBeLessThan(15_000);
+    expect(renderSharedMemory(shared, "mail backup", retrievedSectionChars("GOAL"))).toContain("space_shared_memory_read {offset} pages every entry");
+  });
+
+  // Guard (A/B 18/12: at 90k the turn's own batch left the prompt, 207 of 219 unseen items unhandled): every message of the batch stays, past the bound too.
+  it("keeps every message of the turn's inbox batch past the section's bound", () => {
+    const message = (id: string, content: string) => ({ id, ownerUserId: "u", turnId: null, kind: "INBOX", status: "DONE", content, meta: {}, createdAt: `2026-12-18T0${id}:00:00.000Z` }) as never;
+    const messages = [message("1", `idle Finn ${"x".repeat(15_000)}`), message("2", `idle Leo ${"y".repeat(15_000)}`)];
+    const text = relevantHistory(messages, "nothing alike", ["1", "2"], retrievedSectionChars("INBOX"));
+    expect(text).toContain("idle Finn");
+    expect(text).toContain("idle Leo");
+    expect(relevantHistory(messages, "nothing alike", "2", retrievedSectionChars("INBOX"))).not.toContain("idle Finn");
   });
 
   it("keeps an earlier inbox line only when it shares a record id or ticket with the turn's text (round 2, 1/11: handled lines filled 20,000 characters)", () => {

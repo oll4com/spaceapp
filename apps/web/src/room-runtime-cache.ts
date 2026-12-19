@@ -17,7 +17,8 @@ export interface WarmRoomLimits {
 export const WARM_ROOM_PANE_BUDGET_ENFORCEMENT_ENABLED = false;
 
 export const WARM_ROOM_RUNTIME_POLL_INTERVAL_MS = 30_000;
-export const HIDDEN_WARM_ROOM_RUNTIME_POLL_INTERVAL_MS = 30_000;
+// Fallback only (operator 18/12): a hidden warm room refreshes on its PANE_* events from the global stream.
+export const HIDDEN_WARM_ROOM_RUNTIME_POLL_INTERVAL_MS = 120_000;
 
 export interface WarmRoomCandidate {
   roomId: string;

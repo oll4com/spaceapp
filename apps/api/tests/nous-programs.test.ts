@@ -516,7 +516,8 @@ it("tells Nous at the start which applied programs are past their reply date, ma
   const kept = new Map<string, string>();
   const notes = { listNotes: async () => [], getNote: async (_owner: string, key: string) => kept.has(key) ? { key, text: kept.get(key)! } as never : null,
     setNote: async (_owner: string, key: string, text: string | null) => { kept.set(key, text ?? ""); return null as never; } };
-  const roundOf = () => createProgramRound({ notes, notice: async (_owner, _key, line, due) => { notices.push(line); items.push(due); }, now: () => Date.parse("2026-11-04T12:00:00Z") });
+  const alone: boolean[] = [];
+  const roundOf = () => createProgramRound({ notes, notice: async (_owner, _key, line, due, own) => { notices.push(line); items.push(due); alone.push(own); }, now: () => Date.parse("2026-11-04T12:00:00Z") });
   const round = roundOf();
   await round(owner, await programs.list(owner));
   await round(owner, await programs.list(owner));
@@ -525,6 +526,9 @@ it("tells Nous at the start which applied programs are past their reply date, ma
   expect(notices).toEqual([expect.stringMatching(/^2 programs are past the date they were to answer by, with no decision: (github-sosf \(github-sosf › Credits, by 2026-11-03\)|koyeb \(koyeb › Credits, by 2026-11-01\)), /)]);
   expect(notices[0]).toContain("koyeb (koyeb › Credits, by 2026-11-01)");
   expect(notices[0]).not.toMatch(/today|later|closed|hetzner/);
+  // Step log 18/12: 14 due programs rode with other lines and were given up; now their own turn, told to hand the batch to one pane.
+  expect(alone).toEqual([true]);
+  expect(notices[0]).toContain("send them all to one pane in one call that names each id");
   // Each due program is an item a turn must move (stable 30/11 18:28Z: the line alone moved none): an upsert or a mail naming it does.
   expect(items[0]!.map((item) => item.key).sort()).toEqual(["program:github-sosf", "program:koyeb"]);
   expect(items[0]!.every((item) => item.always)).toBe(true);

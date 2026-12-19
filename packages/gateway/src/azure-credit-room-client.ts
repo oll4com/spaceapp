@@ -25,7 +25,7 @@ export function azureRoomClient(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch 
     if (!scope.size) return room;
     for (const row of await read()) {
       if (scope.has(row?.id) && typeof row.fraction === 'number' && Number.isFinite(row.fraction) && row.fraction > 0 && row.fraction <= 1 &&
-          (row.resource === null || (typeof row.resource === 'string' && /^[a-z0-9-]+$/.test(row.resource)))) room.set(row.id,{fraction:row.fraction,resource:row.resource});
+          (row.resource === null || (typeof row.resource === 'string' && /^[a-z0-9-]+$/.test(row.resource)))) room.set(row.id,{fraction:row.fraction,resource:row.resource,...(typeof row.leftUsd === 'number' && Number.isFinite(row.leftUsd) && row.leftUsd >= 0 ? {leftUsd:row.leftUsd} : {})});
     }
     return room;
   };

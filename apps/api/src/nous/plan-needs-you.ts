@@ -2,6 +2,8 @@ import { cutAtBoundary, heldForNous, NEEDS_YOU_GO_NOW, NEEDS_YOU_QUESTION_MAX, N
 import type { NousRepository } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
 import { agentNeedsYouKey } from "../pane-reports.js";
+import { decidesOneItem } from "../notifications/folded-cards.js";
+import { replayLostDecisions, type LostDecisionDeps } from "./carried-decisions.js";
 import { allNotifications, CLOSED_PANE_NOTICE_PREFIX, NOUS_PANE_NOTICE_PREFIX, NOUS_PLAN_NOTICE_PREFIX } from "./pane-notices.js";
 
 /**
@@ -21,7 +23,7 @@ const fieldsKey = (fields: unknown) => JSON.stringify(Array.isArray(fields) ? fi
 /** A closed pane's asks with no plan to carry them: one room item per pane (Needs you lists it without an open pane, contracts `needsYou`). */
 export const closedPaneNoticeKey = (paneId: string) => `${CLOSED_PANE_NOTICE_PREFIX}${paneId}`;
 
-type Notifications = {
+type Notifications = Partial<Pick<LostDecisionDeps["notifications"], "get" | "addPayload">> & {
   list(owner: string, query: NotificationListQuery): Promise<SpaceNotification[]>;
   raise(input: NotificationRaiseInput, options?: { realert?: boolean }): Promise<SpaceNotification>;
   resolve(owner: string, dedupeKey: string, reason?: string): Promise<number>;
@@ -34,6 +36,8 @@ export interface PlanNeedsYouDeps {
   notifications: Notifications;
   /** The browser tab or pane that shows a page the plan's wait is about (needs-you-browser-page.ts `createPageFor`); null when none. */
   page?(owner: string, ask: { roomId: string; paneId: string; text: string; target?: string }): Promise<NeedsYouBrowserPage | null>;
+  /** Applies an answer a merged carried card lost (carried-decisions.ts) in `carryOrphans`; none without. */
+  lostDecisions?: Pick<LostDecisionDeps, "decide" | "rulePending">;
 }
 
 const live = (item: SpaceNotification) => item.status === "OPEN" || item.status === "READ";
@@ -295,12 +299,15 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
         // 2026-11-25 REVIEW: a card bound to already-completed plan(s) is done — do not carry it onto a closed-pane card.
         if (cardPlans.length && !plan) continue;
         carriedCount += 1;
+        // 17/12 (mailrule:ui78SX0-UyPX): one Approve on six merged rule cards decided only the first; a card that decides its own item is carried alone, off the plan.
+        // The closed pane's prefix keeps it in Needs you (contracts `needsYou`); its own key keeps it apart.
+        if (decidesOneItem(card)) { groups.set(`${closedPaneNoticeKey(paneId)}:${card.dedupeKey ?? card.id}`, { cards: [card] }); continue; }
         const key = plan ? planNoticeKey(plan.id) : closedPaneNoticeKey(paneId);
         groups.set(key, { plan, cards: [...(groups.get(key)?.cards ?? []), card] });
       }
       for (const [dedupeKey, { plan, cards: [first, ...more] }] of groups) {
         // The pane is gone: an answer goes to Nous (never into the closed pane), and a one-time code has nowhere to go.
-        const ask = first!.payload.ask as { code?: boolean; question?: string; recommended?: string } | undefined;
+        const ask = first!.payload.ask as { code?: boolean; question?: string; recommended?: string; answer?: { kind: string; [k: string]: unknown } } | undefined;
         // 2026-11-25 REVIEW (notification:57f14313): a carried "Start now?" / "Go now" card has no live pane target, so mark its default unverified.
         const staleGoNow = Boolean(ask && !ask.code && (ask.question === NEEDS_YOU_START_NOW || ask.recommended === NEEDS_YOU_GO_NOW));
         const body = [first!, ...more].map((card) => more.length ? `${card.title}\n${card.body}` : card.body).join("\n\n");
@@ -312,7 +319,9 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
           // Carried, never `derived`: it stays until the plan closes or it is answered, whatever the plan's waitsOn says.
           payload: { ...first!.payload, ...(plan ? { planId: plan.id } : {}), ...(staleGoNow ? { recommendedDefault: true } : {}), derived: false,
             carried: [first!, ...more].map((card) => ({ paneId, dedupeKey: card.dedupeKey, id: card.id })),
-            ask: ask && !ask.code ? { ...ask, ...(staleGoNow ? { recommended: undefined } : {}), answer: { kind: "NOUS" } } : undefined }
+            ask: ask && !ask.code ? { ...ask, ...(staleGoNow ? { recommended: undefined } : {}),
+              // Pane-independent targets (COPILOT_DECISION, COPILOT_QUESTION, MAIL_FIX) work with paneId null; keep them so the answer reaches the copilot.
+              answer: ask.answer && typeof ask.answer === "object" && "kind" in ask.answer && ask.answer.kind !== "PANE" ? ask.answer : { kind: "NOUS" } } : undefined }
         });
       }
       // The pane's own keys close in the caller (closedPaneNeedsYou, settle); the others here, now that their ask waits on the plan's or room's item.
@@ -337,7 +346,10 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
       const panes = new Map<string, SpaceNotification[]>();
       for (const card of orphans.filter((entry) => entry.payload.ask)) panes.set(card.link.paneId!, [...(panes.get(card.link.paneId!) ?? []), card]);
       for (const [paneId, cards] of panes) carried += await this.carry(owner, paneId, cards);
-      return { carried, resolved };
+      const { get, addPayload } = notifications, lost = deps.lostDecisions;
+      const replayed = lost && get && addPayload ? await replayLostDecisions(owner, { ...lost, notifications: { list: notifications.list, get, addPayload },
+        carry: (owner, paneId, cards) => this.carry(owner, paneId, cards) }) : null;
+      return { carried, resolved, ...(replayed ? { replayed } : {}) };
     }
   };
 }

@@ -755,6 +755,15 @@ describe("Nous's cards to the operator", () => {
     const raised = await card("mail-copilot:mailevt:buzz00001");
     expect(raised.payload).toMatchObject({ ask: { recommended: "Ignore it" }, baseRate: { option: "Ignore it", answers: 5 } });
     expect(raised.body).toContain('Recommended "Ignore it" by your last 5 answers.');
+    // Daily Nous errors 18/12 (Dana's «probe» review): a review card never takes the broad base rate; its own kind's approval rate learns.
+    const reviews = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(undefined, true), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
+      recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }),
+      nous: { held: async () => false, raised: () => {}, recommend: async () => ({ option: "Approve", answers: 37 }) } });
+    const reviewed = await reviews.raise({ ownerUserId: owner, roomId: room.id, paneId: andy.id, source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION",
+      title: "\"probe\"", body: "Review: probe sender only", link: {}, dedupeKey: "mail-copilot:mailrev:probe0001", telegram: null,
+      payload: { ask: { question: "Review: probe sender only", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:probe0001" } } } });
+    expect(reviewed.payload.baseRate).toBeUndefined();
+    expect(reviewed.body).not.toContain("by your last");
     // Fewer than 5 answers, or no option at 80 %: no recommendation.
     expect(baseRateRecommendation(rows.slice(0, 4), { source: "MAIL_COPILOT", kind: "NEEDS_USER", options: ["I handled it", "Ignore it"] })).toBeNull();
     expect(baseRateRecommendation([...rows, row("I handled it")], { source: "MAIL_COPILOT", kind: "NEEDS_USER", options: ["I handled it", "Ignore it"] })).toBeNull();

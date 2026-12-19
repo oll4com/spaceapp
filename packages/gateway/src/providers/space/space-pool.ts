@@ -10,6 +10,7 @@ import { createAdminGuard } from "../../admin/codex-sign-in.js";
 import { azureCodexRefusal } from "../key-pools/azure-codex-refusal.js";
 import { MANAGED_CODEX_CATALOG, type ManagedCodex } from "./managed-codex.js";
 import { CODEX_PILOT_BASE, hasPrivateContext, registerPilotCatalog } from "./codex-pilot.js";
+import { withoutEncryptedReasoning } from "../foreign-reasoning.js";
 import { chatRequestOf, messagesResponseOf, messagesStreamOf } from "./messages-to-chat.js";
 
 /**
@@ -377,15 +378,26 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
       return reply.sent ? reply : reply.send(result);
     }
     if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) return;
-    const pinned = Boolean(client.hash && await managed.azure.get(client.hash));
+    const body = request.body as Record<string, unknown>;
+    let pinned = Boolean(client.hash && await managed.azure.get(client.hash));
+    // Only Azure's encrypted reasoning binds it (no stored reference): the native proxy can drop that reasoning (foreign-reasoning.ts).
+    const portable = !hasPrivateContext(withoutEncryptedReasoning(body) ?? body);
+    // The pool's Azure route lists only sponsored deployments; a thread it cannot serve there continues on ChatGPT (18/12 fork check: 503 no_model).
+    // shortcut: a pinned turn reads the Azure catalog here and again in serve(); pass the list into serve() if that shows in turn latency.
+    const azureServes = async () => (await options.settings()).providerOrder.some(r => r.route === "AZURE_OPENAI" && r.enabled) &&
+      await routeModels(request, "AZURE_OPENAI", true).then(m => "ids" in m && m.ids.includes(String(body.model)));
     if (path === "/v1/responses/compact") {
-      if (pinned) return reply.code(409).send(spaceError("responses",409,"provider_bound_context","Azure context cannot be compacted by the ChatGPT provider."));
+      if (pinned && !(portable && !await azureServes())) return reply.code(409).send(spaceError("responses",409,"provider_bound_context","Azure context cannot be compacted by the ChatGPT provider."));
       return;
     }
-    if (!pinned && hasPrivateContext(request.body as Record<string, unknown>)) {
+    if (!pinned && hasPrivateContext(body)) {
       if (await client.nativeOwns()) return; // Continue a proven ChatGPT history through its native affinity.
-      return reply.code(409).send(spaceError("responses", 409, "provider_bound_context", "Cannot verify the owner of this provider-bound input; continue on its original profile."));
-    }
+      // A forked thread (codex fork on a provider switch: new id) inherits the pane's Azure owner; never for a stored reference, which names one provider's object.
+      const owner = portable && client.hash && client.paneHash && await managed.azure.get(client.paneHash);
+      if (!owner) return reply.code(409).send(spaceError("responses", 409, "provider_bound_context", "Cannot verify the owner of this provider-bound input; continue on its original profile."));
+      if (!await azureServes()) return;
+      managed.azure.set(client.hash!, owner); pinned = true;
+    } else if (pinned && portable && !await azureServes()) return;
     return serve(request, reply, "responses", true, {hash:client.hash, pinned});
   });
   app.post(`${POOL}/messages`, (request, reply) => serve(request, reply, "messages"));

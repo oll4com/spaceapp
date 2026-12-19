@@ -698,6 +698,12 @@ describe("Security Copilot routes", () => {
     expect(ingested.json()).toMatchObject({ newFindings: 1 });
     const hostId = ingested.json().host.id as string;
     const findings = (await app.inject({ method: "GET", url: "/api/cli/security-copilot/findings", headers: bridge })).json().findings;
+    // /state reads the open findings and hosts once for both; the agent's routes read them on their own and must agree.
+    const shared = (await app.inject({ method: "GET", url: `${url}/state`, headers })).json();
+    expect(shared.hosts).toEqual((await app.inject({ method: "GET", url: "/api/cli/security-copilot/hosts", headers: bridge })).json().hosts);
+    expect(shared.summary).toEqual((await app.inject({ method: "GET", url: "/api/cli/security-copilot/summary", headers: bridge })).json());
+    expect(shared.hosts.find((host: { id: string }) => host.id === hostId)).toMatchObject({ openFindings: 1, packages: expect.any(Number) });
+    expect(shared.hosts[0]).not.toHaveProperty("inventory");
     const asked = await app.inject({ method: "POST", url: "/api/cli/security-copilot/actions/begin", headers: bridge,
       payload: { hostId, findingIds: [findings[0].id], kind: "HOST_REBOOT", summary: "reboot public-host", commands: "reboot", rollback: "boot the previous kernel" } });
     expect(asked.json()).toMatchObject({ gate: "ASK" });

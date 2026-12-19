@@ -82,5 +82,13 @@ describe("Daily Nous errors 14/11 slice 14", () => {
       const web = createNousWeb({ resolve: async () => [{ address: "127.0.0.1", family: 4 }], allowAddress: () => true, ports: [port], checkTimeoutMs: 200 });
       expect(await web.check({ check: "tls", host: "site.example", port })).toMatch(/^tls site\.example → no answer within 0\.2 s from public-host \(No TLS handshake/);
     });
+
+    it("names where an internal host is checked (16/12 06:01Z: host-vm_lab_i 'is not a public host name.')", async () => {
+      const web = createNousWeb({ resolve: async () => [{ address: "10.0.0.7", family: 4 }], allowAddress: () => false, ports: [22] });
+      const next = /space_net_check reads public hosts only: .*space_send_to_pane asking it to run the check there/;
+      await expect(web.check({ check: "tcp", host: "host-vm_lab_i", port: 22 })).rejects.toThrow(next);
+      await expect(web.check({ check: "dns", host: "host-vm_lab_i" })).rejects.toThrow(next);
+      await expect(web.check({ check: "tcp", host: "lab.example", port: 22 })).rejects.toThrow(/^lab\.example resolves to a private or local address\. space_net_check reads public hosts only/);
+    });
   });
 });

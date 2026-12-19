@@ -9,8 +9,8 @@ import { applyMemoryReview, chosenProposals } from "./memory-review.js";
 import { memoryWhen, NEWEST_FIRST_NOTE } from "@space/memory-graph/recency";
 import { randomUUID } from "node:crypto";
 import {
-  NOUS_ATTACHMENTS_MARKER, NOUS_SILENT_REASONS, mailLineForOperator, NOUS_GATEWAY_UNREACHABLE, NOUS_PROMPT_MAX_CHARS, NOUS_QUOTA_EXHAUSTED, NOUS_MESSAGE_MAX_CHARS, needsYouAnswerKind, nousAnswerIntent, nousDecisionKind, nousDecisionRunsWhen, nousDecisionStatusSchema, nousModelFor, nousModelLabel, parseNousGoalCommand,
-  type NousExecution, type NousDecision, type NousDecisionAction, type NousDecisionAnswerInput, type NousGoal, type NousGoalEditInput, type NousGoalsView, type NousMessage, type NousOverview, type NousReaction, type NousSettings, mergeNousSettings, type NousSettingsInput, type NousSpendMode, type NousStandingApproval, type SpaceNotification, type NousState, type AgentLanguage, type NousTurnFacts, type NousTurnReason,
+  NOUS_ATTACHMENTS_MARKER, NOUS_SILENT_REASONS, mailLineForOperator, NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, NOUS_MESSAGE_MAX_CHARS, needsYouAnswerKind, nousAnswerIntent, nousDecisionKind, nousDecisionRunsWhen, nousDecisionStatusSchema, nousModelFor, nousModelLabel, parseNousGoalCommand,
+  type NousExecution, type NousDecision, type NousDecisionAction, type NousDecisionAnswerInput, type NousGoal, type NousGoalEditInput, type NousGoalsView, type NousMessage, type NousOverview, type NousReaction, type NousSettings, mergeNousSettings, type NousSettingsInput, type NousSpendMode, type NousStandingApproval, type SpaceNotification, type NousState, type AgentLanguage, type NousTurnFacts, type NousTurnReason, type NousLaneView,
   nousGoalsSettingsSchema, nousTurnKindOf, type NousTurnKind, type NousTurnOutcome, describeNousClient, nousClientContextSchema, type NousClientContext,
   withoutNothingNew, nousCloudMode, type UiLanguage,
   NOUS_TEXT_CHANGED_LINE
@@ -28,6 +28,7 @@ import { NOUS_GATEWAY_PACE_HOLD, SpaceRouteError, spaceOutOfRoom, spaceRoutePref
 import { SPACE_DATABASE_DOWN, spaceFailedUnderTurn } from "../room-agent-tools.js";
 import { awayGrantCovers, renderAwayContext, renderAwayLog, type NousAwayControl, type NousAwayTurn } from "./away.js";
 import { GOAL_TURN_ORDERS, type NousGoals } from "./goals.js";
+import { laneFor, laneHeld, nousLane, NOUS_LANES, type NousLaneId } from "./lanes.js";
 import { withCheckedBlock } from "./pane-notices.js";
 import { unknownRefsLine } from "./named-refs.js";
 import { claimsDone, renderLessons, type NousLessons } from "./lessons.js";
@@ -40,7 +41,7 @@ import { NOUS_CLOUD_SIMPLE_NOTE, OWN_REQUEST_LINE, shownInSimple } from "./nous-
 import { answerCharacters, characterSwitched, characterSwitchLine, withCharacter, type NousCharacterSwitch } from "./character-mode.js";
 import { quoteFor, quoteNote } from "./reactions.js";
 import { followUpNote, type NousFollowUp } from "./request-follow-up.js";
-import { fitPrompt as fitSections, fitWhole, historyLines, NOUS_PROMPT_BUDGET_CHARS, NOUS_RETRIEVED_NAMES_CHARS, NOUS_RETRIEVED_SECTION_CHARS, relevantHistory, relevantParts, withoutRepeats, withoutSaid, type PromptPart as WorldPromptPart } from "./retrieval.js";
+import { fitPrompt as fitSections, fitWhole, historyLines, NOUS_RETRIEVED_NAMES_CHARS, NOUS_RETRIEVED_SECTION_CHARS, promptBudgetFor, relevantHistory, relevantParts, retrievedSectionChars, withoutRepeats, withoutSaid, type PromptPart as WorldPromptPart } from "./retrieval.js";
 import { fitPrompt, worldParts, type PromptPart } from "./prompt-budget.js";
 import { dispatchedAnswerOnly, outcomeMessageIds } from "./request-done.js";
 import { BATCH_SCOPE_CLAIM } from "./batch-scope.js";
@@ -48,11 +49,12 @@ import { NOUS_SAVE_REQUEST } from "./save-request.js";
 import { helperPileText } from "./helper-pile.js";
 import { isLeft, loadLeftItems, saveLeftItems, type LeftItems } from "./left-items.js";
 import { NOUS_ITEM_HOLDS, QUESTION_ACT_LINE, REVIEW_ACT_LINE, dispatches, renderItemsHold, unhandledItems, type NousTurnAct, type NousTurnItem } from "./turn-items.js";
+import { splitStanding, STANDING_MIN_SHARE } from "./standing-split.js";
 import { createNousStepLog, type NousStepLog } from "./step-log.js";
 import { otherTurnAct } from "./turn-overlap.js";
 import { heldCardLine, heldQuestionItem, renderHeldQuestions, type HeldCopilotQuestion } from "./copilot-questions.js";
 import { MAY_DELETE_OWN_ANSWER, MAY_PUBLISH_ANSWER, MAY_RESTART_HOLD_LINE, MAY_RESTART_HOSTS_ANSWER, mayRestartHostsCovers, restartHostOf, type RestartFacts, type RestartHost, MAY_SEND_ANSWER, MAY_SEND_HOLD_LINE, deleteOwnTargets, mayDeleteOwnCovers, mayDeleteTestCovers, testDeleteTargets, type TestResourceRecord, mayPublishCovers, mayPublishProduct,
-  MAY_SEND_NOT_COVERED, maySendKind, RULE_DIFFERS_LINE, OPERATOR_READS_FIRST, operatorReadsFirst, operatorReadsAccount, OPERATOR_READS_ACCOUNT_REASON, NEVER_BUY_ANSWER, neutralizePricesLine, purchaseAsk, MAY_CLEAN_SYSTEM_ANSWER, mayCleanSystemCovers, cleanupTargets, priceTokens, pricesLine, sendActionText, type OwnArtifact, type PublishFacts } from "./allowances.js";
+  MAY_SEND_NOT_COVERED, maySendKind, blockedStepOf, RULE_DIFFERS_LINE, OPERATOR_READS_FIRST, operatorReadsFirst, operatorReadsAccount, OPERATOR_READS_ACCOUNT_REASON, NEVER_BUY_ANSWER, neutralizePricesLine, purchaseAsk, MAY_CLEAN_SYSTEM_ANSWER, mayCleanSystemCovers, cleanupTargets, priceTokens, pricesLine, sendActionText, type OwnArtifact, type PublishFacts } from "./allowances.js";
 
 /**
  * Nous's turns, one at a time per owner. A turn starts from the operator's message, from what the room monitor and the
@@ -567,7 +569,7 @@ export const NOUS_PERSONA = [
   "A plan that waits for the operator, a date or a release still moves: give its pane the next steps that need none of them, and keep only the blocked step waiting.",
   "SpaceApp code work (an upgrade, automation, improvement, fix or check of SpaceApp itself) goes to the Engineer Copilot whenever the operator has its lead pane (mode ENGINEER_COPILOT, open or closed): space_copilot_brief to that pane with project {kind, title, sourceRef: the nous_msg:<id>, clipboard:<id> or q-<id> it came from, priority, areas, planId}; it runs many projects at once, each on its own worker pane, so never open a CLI pane for that work or send it to a pane yourself, and follow it with space_copilot_items. Without that pane the plan rule above applies.",
   // Standing orders (operator orders 2026-10-21, standing-orders.ts): Space repeats them in code; Nous does the judgment per pane.
-  "Standing orders run in Space's code: every 10 minutes (within a minute of a pane's done report) Space brings you every finished CLI pane (at once when it reported done or failed, or ended its turn idle at its prompt; else idle 30 minutes; nothing waiting on it; never one whose turn stopped on its provider's usage limit) with its save state, and every other pane nobody used for 30 minutes (a browser, YouTube, a plain shell, any type, operator 27/10), as a \"Finished pane\" line in your inbox beside its FINISHED notice (one turn per finish), and every STALLED plan in a \"Standing orders\" turn. Finished CLI pane: send it exactly \"save to memory\" (space_send_to_pane, when now) only when its \"Finished pane\" line asks for it; Space sends it itself to a TERMINAL pane that reported done or failed, and lists no line while the save guard would refuse it (its turn runs, the operator's pane, it waits on the operator, its save asked or verified already), so never send a save on a FINISHED notice, a report, a free-pane item or a follow-up alone: the guard refuses those (30/11: 194 of 313 saves refused); when Space shows the save verified (a memory id), close it with space_close_pane; a pane without a CLI has nothing to save: close it at once (after the look its line asks for), and when a kept pane's browser has many tabs, have its finished tabs closed; keep it open only with space_pane_checked verdict KEEP_OPEN, nextCheckInMinutes and the reason (it waits on the operator, a date or a promote). Copilot, Design, App Studio and Video panes close the same way once their copilot has nothing scheduled; a Mail Copilot pane always runs and is never closed (operator 2026-10-27). A pane bound to a scheduled task closes too: Space reopens it when the task runs (only one whose task runs within the hour stays open). An OPERATOR_TEST pane is closed the same way once the task it was given is done (operator order 2026-10-24: save to memory first, no need to tell them), unless the operator turned off \"Close your own panes too\" (Settings → Assistants & AI → Nous). A pane waiting on its provider's quota (state waiting, \"Usage limit\": a 429, a rate limit, a provider's quota error) is not finished and not idle (operator 14/11): never save-and-close it; it waits for its reset, then gets \"continue\" (or its work moves to a pane with quota), and space_close_pane refuses it until it reports done. Never re-arm standing orders with follow-ups or notes: Space repeats them itself.",
+  "Standing orders run in Space's code: every 10 minutes (within a minute of a pane's done report) Space brings you every finished CLI pane (at once when it reported done or failed, or ended its turn idle at its prompt; else idle 30 minutes; nothing waiting on it; never one whose turn stopped on its provider's usage limit) with its save state, and every other pane nobody used for 30 minutes (a browser, YouTube, a plain shell, any type, operator 27/10), as a \"Finished pane\" line in your inbox beside its FINISHED notice (one turn per finish), and every STALLED plan in a \"Standing orders\" turn. Finished CLI pane: read its last answer first (the line carries it) and judge it yourself: anything it leaves to do (findings, errors or risks to fix, a next step it names) is work, so send it that work, never the save (operator 18/12); send it exactly \"save to memory\" (space_send_to_pane, when now) only when nothing is left and its \"Finished pane\" line asks for it; Space sends it itself to a TERMINAL pane that reported done or failed, and lists no line while the save guard would refuse it (its turn runs, the operator's pane, it waits on the operator, its save asked or verified already), so never send a save on a FINISHED notice, a report, a free-pane item or a follow-up alone: the guard refuses those (30/11: 194 of 313 saves refused); when Space shows the save verified (a memory id), close it with space_close_pane; a pane without a CLI has nothing to save: close it at once (after the look its line asks for), and when a kept pane's browser has many tabs, have its finished tabs closed; keep it open only with space_pane_checked verdict KEEP_OPEN, nextCheckInMinutes and the reason (it waits on the operator, a date or a promote). Copilot, Design, App Studio and Video panes close the same way once their copilot has nothing scheduled; a Mail Copilot pane always runs and is never closed (operator 2026-10-27). A pane bound to a scheduled task closes too: Space reopens it when the task runs (only one whose task runs within the hour stays open). An OPERATOR_TEST pane is closed the same way once the task it was given is done (operator order 2026-10-24: save to memory first, no need to tell them), unless the operator turned off \"Close your own panes too\" (Settings → Assistants & AI → Nous). A pane waiting on its provider's quota (state waiting, \"Usage limit\": a 429, a rate limit, a provider's quota error) is not finished and not idle (operator 14/11): never save-and-close it; it waits for its reset, then gets \"continue\" (or its work moves to a pane with quota), and space_close_pane refuses it until it reports done. Never re-arm standing orders with follow-ups or notes: Space repeats them itself.",
   "Plan activity: in a Standing orders turn every STALLED plan gets exactly one concrete action from you now: send its pane the next step (space_send_to_pane), open a pane if it has none, answer what blocks it, bring ONE decision to the operator if only they can unblock it, or mark it completed or cancelled if it is actually done; then record it with space_plan_update and space_pane_checked. A plan managed by plan execution keeps its steps: nudge only its pane.",
   "Every task the operator gives you in chat goes to Done the moment it is completed and live where they use it (operator order 2026-10-31): space_request_done with their words, a short summary in their language, plan, tickets, where. A PENDING task stays open until its Done record.",
   "Releases: one train per product. Panes join the live train instead of cutting their own version. The train waits until every joined pane and every plan in it is done and merged on dev; then record the candidate and ask one RELEASE decision with action RELEASE_APPROVE.",
@@ -674,11 +676,12 @@ const TURN_PROMPT: Record<TurnReason, string> = {
   HEARTBEAT: "Away round: look over the plans and the panes; move on what stalled. Nothing new for the operator: answer exactly NOTHING_NEW.",
   STANDING: "Standing orders turn: act on every line of the \"Standing orders\" section above (your cards on finished panes: resolve them or record the wait; stalled plans: one concrete action each; open requests: check each on its real surface, then Done one at a time with this turn's evidence, or the next step sent to a pane), record each with the tools named. A line that says a request looks finished or waits 3+ min, that capacity sits idle, or that a plan STALLED needs an act in this turn (Done, a next step sent to a pane naming it, or its wait recorded): Space does not take NOTHING_NEW while one has none. Write only what is new for the operator; routine saves and closes are not: then answer exactly NOTHING_NEW.",
   REVIEW: "Daily self-review turn: follow the orders of the \"Daily self-review\" section above (read your scorecard and decisions, turn the repeated causes into lessons in your note \"lessons\", save the day's review to Space Memory). The findings go to nous/upgrades/queue.md and your notes, not the chat: in place of step 5's five lines answer exactly NOTHING_NEW, unless something new waits for the operator to know or decide; then write only that.",
+  LANE: "Lane turn: act on every line under \"Your lane's lines\" above, only with your own tools. You never speak to the operator: what needs Nous or the operator goes up with space_lane_report (needsNous, needsOperator), what you did in its done list. Then answer exactly NOTHING_NEW.",
   GOAL: "Goal turn: follow the orders of the \"Goal turn\" section above: the next concrete move for that goal now (plans, panes, briefs, helpers), recorded with space_goal_update, and end with the three lines it asks for.",
 };
 
 /** What a run answered, and (since 2026-10-21) what it ran on and cost, for the turn's facts. */
-export interface NousRunResult { text: string; isError: boolean; model?: string; effort?: string; costUsd?: number | null; tokens?: Record<string, unknown> | null }
+export interface NousRunResult { text: string; isError: boolean; model?: string; effort?: string; costUsd?: number | null; tokens?: Record<string, unknown> | null; sessionId?: string | null }
 /** The answer's text as it is written (operator request 2026-10-24): a new assistant message starts the draft over, text adds to it; `attempt` marks a new route or step of the turn. */
 export type NousTurnTextListener = (event: { start?: boolean; text?: string; attempt?: boolean }) => void;
 /**
@@ -733,7 +736,7 @@ export interface NousServiceDeps {
   /** `lean` (R20-tok-4): a GOAL turn's prompt gets its goal and the plan map, not the whole world (space_world reads the rest). */
   world(owner: string, reason?: NousTurnReason | "HELPER", modelChoice?: NousSelectedModel, lean?: boolean, query?: string): Promise<{ text: string; overview: NousOverview; sections?: WorldPromptPart[] }>;
   /** Select once before the turn's world; the worker and in-turn reads share that immutable choice. */
-  selectModel?(owner: string, reason: NousTurnReason, escalate?: boolean | "push"): Promise<NousSelectedModel>;
+  selectModel?(owner: string, reason: NousTurnReason, escalate?: boolean | "push", lane?: NousLaneId): Promise<NousSelectedModel>;
   settings(owner: string): Promise<NousSettings>;
   tokenMode?(owner: string): Promise<NousSpendMode>;
   saveSettings(owner: string, settings: NousSettings): Promise<NousSettings>;
@@ -777,6 +780,8 @@ export interface NousServiceDeps {
   reviewUnsendable?(owner: string, action: Extract<NousDecisionAction, { type: "COPILOT" | "MAIL_SEND" }>): Promise<string | null>;
   /** A plan's title (refs.planId), so a send of a funding or credits plan stays the operator's (OPERATOR_READS_FIRST). */
   planTitle?(owner: string, planId: string): Promise<string | null>;
+  /** A plan's BLOCKED steps (refs.planId), so maySend never sends what a BLOCKED step of that plan holds (blockedStepOf). */
+  planBlockedSteps?(owner: string, planId: string): Promise<Array<{ order: number; title: string }>>;
   /** The texts a decision sends (refs.files), each whole or null when unreadable: their prices go on the card. */
   sendTexts?(owner: string, files: string[]): Promise<Array<string | null>>;
   /** The operator's working time zone, for the times of their messages to answer (default UTC). */
@@ -795,6 +800,8 @@ export interface NousServiceDeps {
   telegram?: { answer(owner: string, text: string): Promise<boolean>; decisionCard(owner: string, decision: NousDecision, text: string): Promise<string | false> };
   /** Goals (plan clipboard:DR51jZJEB0j1): the store, the loop's picks and the turn text; without it /goal is a plain message and no goal turn runs. */
   goals?: NousGoals;
+  /** Nous Lanes (plan clipboard:CHtRG1NBudx_): the lanes that are on (none without it: every lane is off by default) and the server's load level. */
+  lanes?: { on(owner: string): Promise<ReadonlySet<NousLaneId>>; load?(): Promise<string | null> };
   /** The operator wrote in person (operator 1/11 23:08 BKK): quiet hours pause for 30 minutes and what they held is released. */
   onOperatorMessage?(owner: string, at: string): void;
   /** Every answer of Nous's as it is stored (interim ones too): a follow-up's lands in its request's Inbox Thread (request-follow-up.ts). */
@@ -876,6 +883,8 @@ interface LiveTurn { turnId: string; startedAt: string; reason: TurnReason; cont
   languageHeld?: boolean;
   /** A GOAL turn's goal. */
   goalId?: string;
+  /** A lane's turn: its lane (its tools only, lanes.ts). */
+  laneId?: NousLaneId;
   /** An operator turn a Stop ended before it acted, while the Stop dropped other work: its messages run again at once (Score 13/11). */
   rerun?: boolean;
   /** Its tool rows (its helpers' too) still RUNNING, by id with their text: the turn's end closes them (15/11 01:05Z, below). */
@@ -893,6 +902,11 @@ interface OwnerRuntime {
    * turn and never holds the inbox or the standing orders; `goalTimer` arms the next one (the gap, a back-off, a goal's date).
    */
   runningGoal: LiveTurn | null;
+  /** Each lane's turn, its own slot like the goal's (one at a time per lane), and the lines waiting for its next turn. */
+  lanes: Map<NousLaneId, LiveTurn>;
+  laneLines: Map<NousLaneId, Map<string, InboxLine>>;
+  /** Each lane's last space_lane_report done list: one line per lane in Nous's own turns. */
+  laneDone: Map<NousLaneId, { at: number; done: string[] }>;
   goalTimer: ReturnType<typeof setTimeout> | null;
   /** The away log to brief from, set when the operator's message ended Away; the next operator turn carries it. */
   briefing: string | null;
@@ -944,6 +958,8 @@ interface OwnerRuntime {
   leftLoaded?: Promise<void>;
   /** How many turns in a row held each item (holdItems), by key. */
   itemHolds: Map<string, number>;
+  /** Items a turn acted on, by key, to their line's shape: re-pushed unchanged within NOUS_ACTED_HOLD_MS they hold no turn (18/12). */
+  acted: LeftItems;
 }
 
 /**
@@ -951,6 +967,13 @@ interface OwnerRuntime {
  * shortcut: a plan's percent is blanked too, so a percent-only move does not re-arm a left item; key on it if a moved plan stays unheld.
  */
 const leftShape = (item: NousTurnItem) => item.shape ?? item.line.replace(/\d+(?:[.,]\d+)?/g, "#").replace(/\s+/g, " ").trim();
+/** How long an acted item, re-pushed unchanged, holds no turn: a dispatch shows in the pane's state within minutes; past it the item holds again. */
+const NOUS_ACTED_HOLD_MS = 30 * 60_000;
+const actedUnchanged = (acted: LeftItems, item: NousTurnItem, at: number) => {
+  const entry = acted.get(item.key);
+  return Boolean(entry && entry.shape === leftShape(item) && at - entry.at < NOUS_ACTED_HOLD_MS);
+};
+const notActedEarlier = (acted: LeftItems, items: NousTurnItem[], at: number) => items.filter((item) => item.kind === "QUESTION" || item.kind === "REVIEW" || !actedUnchanged(acted, item, at));
 /** The items not left unchanged (copilot questions and reviews always count). */
 const unleft = (left: LeftItems, items: NousTurnItem[] | undefined, at: number) => items?.filter((item) => item.kind === "QUESTION" || item.kind === "REVIEW" || !isLeft(left, item.key, leftShape(item), at));
 
@@ -1210,11 +1233,11 @@ export function createNousService(deps: NousServiceDeps) {
   const served = (decision: NousDecision): NousDecision => { const runsWhen = nousDecisionRunsWhen(decision); return runsWhen ? { ...decision, runsWhen: restartWaits.get(decision.id) ?? runsWhen } : decision; };
   const runtime = (owner: string): OwnerRuntime => {
     let entry = runtimes.get(owner);
-    if (!entry) { entry = { running: null, runningOperator: null, runningGoal: null, goalTimer: null, pending: false, sentAt: 0, besides: new Set(), undelivered: new Map(), deliverTimer: null, inbox: new Map(), inboxSince: 0, endedAt: 0, inboxMode: null, queuedStanding: null, timer: null, retryTimer: null, retries: 0, turns: [], pausedUntil: 0, hold: null, lastError: null, escalate: new Map(), briefing: null, characterSwitches: [], questions: new Map(), refusals: new Map(), left: new Map(), itemHolds: new Map() }; runtimes.set(owner, entry); }
+    if (!entry) { entry = { running: null, runningOperator: null, runningGoal: null, lanes: new Map(), laneLines: new Map(), laneDone: new Map(), goalTimer: null, pending: false, sentAt: 0, besides: new Set(), undelivered: new Map(), deliverTimer: null, inbox: new Map(), inboxSince: 0, endedAt: 0, inboxMode: null, queuedStanding: null, timer: null, retryTimer: null, retries: 0, turns: [], pausedUntil: 0, hold: null, lastError: null, escalate: new Map(), briefing: null, characterSwitches: [], questions: new Map(), refusals: new Map(), left: new Map(), itemHolds: new Map(), acted: new Map() }; runtimes.set(owner, entry); }
     return entry;
   };
   /** The turns in flight, the operator's first, the goal loop's last. */
-  const liveTurns = (entry: OwnerRuntime | undefined): LiveTurn[] => entry ? [entry.runningOperator, ...entry.besides, entry.running, entry.runningGoal].filter((turn): turn is LiveTurn => turn !== null) : [];
+  const liveTurns = (entry: OwnerRuntime | undefined): LiveTurn[] => entry ? [entry.runningOperator, ...entry.besides, entry.running, entry.runningGoal, ...entry.lanes.values()].filter((turn): turn is LiveTurn => turn !== null) : [];
   const operatorTurns = (entry: OwnerRuntime): LiveTurn[] => [entry.runningOperator, ...entry.besides].filter((turn): turn is LiveTurn => turn !== null);
   /** The operator's waiting messages no live operator turn holds and none waits to be carried into one: a new operator turn answers these. */
   const unansweredFor = (entry: OwnerRuntime, messages: NousMessage[], self?: LiveTurn): NousMessage[] => {
@@ -1377,13 +1400,16 @@ export function createNousService(deps: NousServiceDeps) {
     if (!items.length) return held;
     const left = unhandledItems(items, live.acts);
     const moved = items.filter((item) => !left.includes(item));
-    for (const item of moved) entry.itemHolds.delete(item.key);
+    for (const [key, { at }] of entry.acted) if (now() - at >= NOUS_ACTED_HOLD_MS) entry.acted.delete(key);
+    for (const item of moved) { entry.itemHolds.delete(item.key); entry.acted.set(item.key, { shape: leftShape(item), at: now() }); }
     if (moved.filter((item) => entry.left.delete(item.key)).length) saveLeft(owner, entry);
     const acted = [...new Set(items.filter((item) => item.requestKey && !left.includes(item)).map((item) => item.requestKey!))];
     if (acted.length) await deps.requestActed?.(owner, acted).catch((error) => warn({ err: error, owner }, "Nous request act record failed."));
     // Held copilot questions, R37-1 reviews and the 90 % push's items hold whatever the turn answered; the other items only a NOTHING_NEW.
     // An item already left unchanged holds no turn again (a copy of its line that came before it was left still carries it).
-    const heldBack = unleft(entry.left, silent || alone ? left : left.filter((item) => item.kind === "QUESTION" || item.kind === "REVIEW" || item.always), now())!;
+    // 18/12 (holds rode 119 of 158 INBOX turns): an item an earlier turn acted on, pushed again unchanged (a free pane not started yet), is not held again.
+    const unacted = notActedEarlier(entry.acted, left, now());
+    const heldBack = unleft(entry.left, silent || alone ? unacted : unacted.filter((item) => item.kind === "QUESTION" || item.kind === "REVIEW" || item.always), now())!;
     if (!heldBack.length) return held;
     const leftKeys = new Set(heldBack.map((item) => item.key));
     // The count is the item's, not its line's: Standing orders send utilization-low again as each pane finishes, and a line's own count
@@ -1464,7 +1490,7 @@ export function createNousService(deps: NousServiceDeps) {
    * orders turn carries its text in `extra.standing` (its own section before the turn prompt); each carried inbox line's onDone runs
    * after a completed turn (follow-ups close only then), unless hold A held the line back.
    */
-  async function runTurn(owner: string, reason: TurnReason, extra: { standing?: QueuedStanding; lines?: Array<[string, InboxLine]>; goal?: NousGoal; claim?: string[] } = {}): Promise<void> {
+  async function runTurn(owner: string, reason: TurnReason, extra: { standing?: QueuedStanding; lines?: Array<[string, InboxLine]>; goal?: NousGoal; lane?: NousLaneId; claim?: string[]; batchIds?: string[] } = {}): Promise<void> {
     const turnId = newTurnId();
     const entry = runtime(owner);
     const controller = new AbortController();
@@ -1478,12 +1504,17 @@ export function createNousService(deps: NousServiceDeps) {
     const turn: NousAwayTurn = { reason, operatorMessage: null, replyTo: replyIds };
     const slot: "running" | "runningOperator" | "runningGoal" = reason === "OPERATOR" ? "runningOperator" : reason === "GOAL" ? "runningGoal" : "running";
     const live: LiveTurn = { turnId, startedAt, reason, controller, mark: randomUUID().slice(0, 8), facts, turn, replyTo: replyIds, draft: null, acts: [], attempt: 1, calls: [], questions: [], openTools: new Map(), attachmentIds: [],
-      carried: new Set([...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])].map((item) => item.key)), ...(extra.goal ? { goalId: extra.goal.id } : {}) };
+      carried: new Set([...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])].map((item) => item.key)), ...(extra.goal ? { goalId: extra.goal.id } : {}), ...(extra.lane ? { laneId: extra.lane } : {}) };
     // 4/11 (goal 401b115b): an operator turn that starts while another runs goes beside it, never waits for its end.
     const beside = reason === "OPERATOR" && operatorTurns(entry).length > 0;
-    if (beside) entry.besides.add(live); else entry[slot] = live;
+    if (beside) entry.besides.add(live); else if (extra.lane) entry.lanes.set(extra.lane, live); else entry[slot] = live;
+    // A goal's or a lane's answer goes to its own log, never to the chat.
+    const ownLog = reason === "GOAL" || reason === "LANE";
     const carriedItems = [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])];
-    step(owner, "turn.start", { turnId, reason, ...(beside ? { beside: true } : {}), lines: extra.lines?.map(([key]) => key), standing: extra.standing?.text, goal: extra.goal?.id, must: itemsOf(carriedItems) });
+    // The whole standing list and the rest queued from it (0.2): a failed turn runs the whole list again, not only the rest.
+    const wholeStanding = extra.standing;
+    let standingRest: QueuedStanding | null = null;
+    step(owner, "turn.start", { turnId, reason, ...(beside ? { beside: true } : {}), lines: extra.lines?.map(([key]) => key), standing: extra.standing?.text, goal: extra.goal?.id, lane: extra.lane, must: itemsOf(carriedItems) });
     // Response time 22/11 (35451a31, 27 min): a STANDING turn started on the route that came back while the operator's retry sat in its
     // back-off for 2.5 more min. Any background turn starting means a turn may run now, so the operator's waiting messages go now too.
     if (reason !== "OPERATOR" && reason !== "DECISION" && entry.retryTimer) {
@@ -1516,7 +1547,7 @@ export function createNousService(deps: NousServiceDeps) {
       // 29/11 (operator nous_msg:bc44fa42 «πρέπει να σε πιέζω»; push turns since 20/11: medium handed out work in 39 % of 384, high in 61 % of 94): a turn that starts with work to move runs at high.
       const carries = Boolean(extra.standing?.items?.length) || (extra.lines ?? []).some(([, line]) => line.items?.length);
       // Operator 11/12 «ναι σε ολα» (Claude Max week ran out: INBOX at high 179 of 266 turns, $68 a day): an inbox turn's push stays at medium.
-      const modelChoice = live.modelChoice = await deps.selectModel?.(owner, reason, entry.escalate.get(nousTurnKindOf(reason)) ?? (carries && reason !== "INBOX" ? "push" : false));
+      const modelChoice = live.modelChoice = await deps.selectModel?.(owner, reason, entry.escalate.get(nousTurnKindOf(reason)) ?? (carries && reason !== "INBOX" ? "push" : false), extra.lane);
       const waiting = reason === "OPERATOR" ? unansweredFor(entry, messages, live) : operatorMessagesToAnswer(messages);
       // Held at once, so an operator turn starting beside this one leaves them.
       if (reason === "OPERATOR") replyIds.push(...waiting.map((message) => message.id).filter((id) => !replyIds.includes(id)));
@@ -1530,7 +1561,7 @@ export function createNousService(deps: NousServiceDeps) {
       const query = reason === "OPERATOR" ? waiting.map((message) => message.content).join("\n")
         : reason === "DECISION" ? messages.filter((message) => message.kind === "DECISION").at(-1)?.content ?? ""
           // Slice 4: the whole batch (a long batch is several INBOX messages; the last one alone left the others' notes and facts out).
-          : reason === "INBOX" ? (extra.lines?.length ? extra.lines.map(([, line]) => line.line).join("\n") : messages.filter((message) => message.kind === "INBOX").at(-1)?.content ?? "")
+          : reason === "INBOX" || reason === "LANE" ? (extra.lines?.length ? extra.lines.map(([, line]) => line.line).join("\n") : messages.filter((message) => message.kind === "INBOX").at(-1)?.content ?? "")
             // A goal turn's orders are the same for every goal and matched nearly every parked plan, fact and line: rank by the goal itself.
             : reason === "GOAL" ? goalText.split(GOAL_TURN_ORDERS)[0]! : extra.standing?.text ?? "";
       const world = await deps.world(owner, reason, modelChoice, reason === "GOAL", query);
@@ -1562,23 +1593,31 @@ export function createNousService(deps: NousServiceDeps) {
       const lessonsTo = reason === "OPERATOR" ? "the operator's messages" : reason === "DECISION" ? "the operator's decision answer" : reason === "STANDING" ? "this standing list"
         : requestLines.length ? "the requests this batch may close" : reason === "INBOX" ? "this inbox batch" : null;
       const recalledLessons = lessonsTo && deps.lessons ? await deps.lessons.recall(owner, requestLines.length ? requestLines.join("\n") : query, notes).catch(() => []) : [];
-      const lessons = lessonsTo ? renderLessons(recalledLessons, lessonsTo) : "";
+      const lessons = lessonsTo ? renderLessons(recalledLessons, lessonsTo, retrievedSectionChars(reason)) : "";
       // Token study 1/11: only the operator's own turns need the whole dialogue; every other turn gets the messages about its work, and an
       // inbox, standing, decision or heartbeat turn only the world's list entries about it (the rest named with the tool that reads each).
-      const current = (reason === "INBOX" || reason === "DECISION") ? messages.filter((message) => message.kind === reason).at(-1)?.id : undefined;
+      // A/B 18/12: a batch past NOUS_MESSAGE_MAX_CHARS is several messages, and every one is this turn's work (only the last was kept).
+      const current = extra.batchIds?.length ? extra.batchIds : (reason === "INBOX" || reason === "DECISION") ? messages.filter((message) => message.kind === reason).at(-1)?.id : undefined;
       const dialogue = quick ? boxDialogue(messages, zone, turnSettings.cloudMode === "advanced" ? (message) => message.kind !== "INBOX" : shownInSimple,
         NOUS_CLOUD_DIALOGUE_CHARS, entry.characterSwitches, turnSettings.characterMode)
-        : reason === "OPERATOR" ? history : relevantHistory(messages, query, current);
-      const budget = quick ? NOUS_CLOUD_OPERATOR_PROMPT_CHARS : NOUS_PROMPT_BUDGET_CHARS;
+        : reason === "OPERATOR" ? history : relevantHistory(messages, query, current, retrievedSectionChars(reason));
+      const budget = quick ? NOUS_CLOUD_OPERATOR_PROMPT_CHARS : promptBudgetFor(reason);
       // Token audit 10/12: an inbox, decision or heartbeat turn's long batch matched nearly every goal (21k chars a turn); it names Goals, space_goals reads them.
+      const lane = extra.lane ? nousLane(extra.lane)! : null;
+      // Nous Lanes 1.5: a lane sees only its own sections; Nous's others are named with the tool that reads them.
+      const laneOut = lane && world.sections ? world.sections.filter((part) => !lane.sections.includes(part.name)) : [];
       const sections = world.sections && (RELEVANT_WORLD.has(reason) || quick ? relevantParts(world.sections, query) : world.sections)
+        .filter((part) => !laneOut.includes(part))
         .map((part) => part.name === "Goals" && GOALS_ON_DEMAND.has(reason) ? { ...part, rank: -1 } : part);
       // Operator 1/11 14:53 BKK: named world sections first leave whole within the retrieval budget; the final prompt also fits
-      // NOUS_PROMPT_MAX_CHARS. That last pass cuts at line boundaries: memory, notes, lessons, oldest dialogue, world tail, own text last.
+      // the same budget (NOUS_BACKGROUND_PROMPT_CHARS for a background turn). That last pass cuts at line boundaries: memory, notes, lessons, oldest dialogue, world tail, own text last.
       // Stays first (token slice 6): Claude Code fingerprints the prompt's first characters into the system prefix, so a fixed heading keeps the persona cached.
       const parts: Array<PromptPart & { wholeRank?: number | null }> = [
         { name: "the conversation's oldest part", text: `${quick ? `# Conversation so far (what the person sees in the app, oldest first, at their local time; ${BOX_DIALOGUE_NOTE})` : "# Conversation so far"}\n${dialogue || "(none yet)"}`,
-          rank: 40, cut: "head", readHow: "the operator's words are under \"Operator messages to answer\"; space_conversation {\"q\": …} reads the dialogue", wholeRank: quick ? null : 8 },
+          // 18/12 13:19-13:47Z (90k): rank 40 cut it before the world, to its heading in 10 of 11 batch turns (6-16 carried items unseen); with the batch it is cut last.
+          rank: !quick && current ? 101 : 40, cut: "head", readHow: "the operator's words are under \"Operator messages to answer\"; space_conversation {\"q\": …} reads the dialogue",
+          // A/B 18/12 (90k: the part left whole in 39 of 85 INBOX turns, 207 items unhandled): it holds the turn's own batch or decision, so it never leaves whole.
+          wholeRank: quick || current ? null : 8 },
         ...(sections ? sections.map((part, index, sections) => ({
           name: part.name, text: part.text, wholeRank: part.rank,
           rank: part.name === "Your notes" ? 20 : part.rank === null ? 100 : 50 + sections.length - 1 - index,
@@ -1592,14 +1631,40 @@ export function createNousService(deps: NousServiceDeps) {
         { name: "calls refused in the last hour", text: reason === "OPERATOR" ? "" : refusedText(entry, now()), rank: 46, readHow: "the turns' tool rows keep them (space_nous_progress)" },
         { name: "Already done since these messages", text: done, rank: 45, wholeRank: 7, readHow: "the tool steps of earlier turns: check the state now (space_world, space_pane_reports) before you repeat one" },
         { name: "the operator's messages", text: toAnswer, rank: 90, readHow: "answer what is shown and tell the operator the rest was cut" },
-        { name: "the standing orders", text: extra.standing?.text ?? "", rank: 80, readHow: "they repeat on the next tick" },
+        // 18/12 14:24-15:31Z (90k): at rank 80 they were cut before the world in 4 of 18 STANDING turns (15 items unseen); like the batch, cut last.
+        { name: "the standing orders", text: extra.standing?.text ?? "", rank: 101, readHow: "they repeat on the next tick" },
         { name: "work piles up", text: helperPileText(carriedItems), rank: 85 },
         { name: "the goal turn", text: goalText, rank: 80, readHow: "space_goals reads the goals" },
+        { name: "your lanes", rank: 55, readHow: "the step log's lane.report rows keep them", text: lane || !entry.laneDone.size ? ""
+          : ["# Your lanes (their last reports; what needs you or the operator comes as an inbox line)", ...[...entry.laneDone].map(([id, report]) =>
+            `- ${nousLane(id)!.title} ${new Date(report.at).toISOString().slice(11, 16)}Z: ${report.done.join("; ") || "nothing done"}`)].join("\n") },
+        { name: "Nous's sections", rank: 60, text: laneOut.length ? ["# Nous's world, not yours (read one only when a line needs it)", ...laneOut.map((part) => `- ${part.name}: ${part.readWith ?? `space_world {"section": "${part.name}"}`}`)].join("\n") : "" },
+        { name: "the lane's lines", text: extra.lane ? ["# Your lane's lines", ...(extra.lines ?? []).map(([, line]) => `- ${line.line}`)].join("\n") : "", rank: 101, readHow: "they come again with the lane's next turn" },
         { name: "the copilot questions held for you", text: renderHeldQuestions(heldQuestions, now()), rank: 95, readHow: "space_copilot_items reads them" },
         { name: "the turn", rank: 100, text: ["---",
-          briefing ? `${TURN_PROMPT.OPERATOR} They are back: start with a short briefing from your away log: what is done, what still runs, what waits for them, the decisions you held.` : TURN_PROMPT[reason],
+          briefing ? `${TURN_PROMPT.OPERATOR} They are back: start with a short briefing from your away log: what is done, what still runs, what waits for them, the decisions you held.`
+            : extra.lane ? `${nousLane(extra.lane)!.orders}\n${TURN_PROMPT.LANE}` : TURN_PROMPT[reason],
           quick ? NOUS_CLOUD_QUICK_NOTE : "", language ?? ""].filter(Boolean).join("\n\n") }
       ];
+      // Plan clipboard:CHtRG1NBudx_ 0.2: a standing list past the room the never-leaving parts leave goes on in the next standing turn, not cut.
+      const orders = parts.find((part) => part.name === "the standing orders")!;
+      if (extra.standing && orders.text && !entry.queuedStanding) {
+        const others = parts.reduce((sum, part) => sum + (part !== orders && part.wholeRank == null && part.text ? part.text.length + 2 : 0), 0);
+        // shortcut: 3,000 stands for "the sections left out" list added below (~2k on 18/12); the final pass cuts any overshoot from lower ranks.
+        const split = splitStanding(orders.text, extra.standing.items, Math.max(budget - others - 3_000, Math.round(budget * STANDING_MIN_SHARE)));
+        if (split) {
+          orders.text = split.head;
+          const restKeys = new Set(split.restItems.map((item) => item.key));
+          for (let index = carriedItems.length - 1; index >= 0; index--) if (restKeys.has(carriedItems[index]!.key)) carriedItems.splice(index, 1);
+          for (const key of restKeys) live.carried.delete(key);
+          const pile = parts.find((part) => part.name === "work piles up");
+          if (pile) pile.text = helperPileText(carriedItems);
+          extra.standing = { ...extra.standing, text: split.head, items: split.headItems };
+          standingRest = { reason: extra.standing.reason, text: split.rest, attempt: 1, notBefore: now(), ...(split.restItems.length ? { items: split.restItems } : {}) };
+          entry.queuedStanding = standingRest;
+          step(owner, "standing.split", { turnId, head: split.head.length, rest: split.rest.length, must: itemsOf(split.restItems) });
+        }
+      }
       // Preserve structured sections' priorities and whole-entry omissions. Leave mandatory text intact here so the final pass can cut it
       // in rank order, rather than cutting the largest part before the line-boundary fitter sees it.
       const left = sections ? fitSections(parts.map((part) => ({ ...part, rank: part.wholeRank ?? null, readWith: part.readHow })),
@@ -1611,13 +1676,14 @@ export function createNousService(deps: NousServiceDeps) {
         text: [`# Left out of this prompt (not about this turn, or past the prompt's budget of ${budget.toLocaleString("en-US")} characters; read them with these tools when the turn needs them)`,
           ...left.map((part) => `- ${part.name} (${part.text.length} characters): ${part.readWith ?? `space_world {"section": "${part.name}"}`}`)].join("\n")
       });
-      const fitted = fitPrompt(selected, quick ? budget : NOUS_PROMPT_MAX_CHARS);
+      const fitted = fitPrompt(selected, budget);
       if (left.length || fitted.cuts.length) warn({ owner, turnId, reason, whole: parts.reduce((sum, part) => sum + part.text.length, 0), kept: fitted.text.length,
         left: left.map((part) => `${part.name} ${part.text.length}`), cuts: fitted.cuts,
         // Token plan clipboard:ipO4c7J656Ed (23/11): every INBOX prompt sits at the budget; the kept parts' sizes show what fills it.
         keptParts: selected.filter((part) => part.text).map((part) => `${part.name} ${part.text.length}`) }, "Nous turn prompt cut to fit the model's context.");
       const prompt = fitted.text;
-      step(owner, "turn.prompt", { turnId, chars: prompt.length, answers: waiting.map((message) => message.id), parts: selected.filter((part) => part.text).map((part) => `${part.name} ${part.text.length}`),
+      // 17/12 NOTHING_NEW diagnosis: the budget labels the 90k/150k A/B; unseen names the carried items the fitted prompt lost (by first line: a utilization item's line adds a need note the batch line does not show).
+      step(owner, "turn.prompt", { turnId, chars: prompt.length, budget, batch: extra.batchIds?.length, unseen: carriedItems.filter((item) => !prompt.includes(item.line.split("\n")[0]!)).map((item) => item.key), answers: waiting.map((message) => message.id), parts: selected.filter((part) => part.text).map((part) => `${part.name} ${part.text.length}`),
         left: left.map((part) => `${part.name} ${part.text.length}`), cuts: fitted.cuts });
       // R30-2: only lessons the fitted prompt still holds whole count as shown (a budget cut leaves the rest to the hold).
       deps.tools.lessonsSeen?.(turnId, recalledLessons.filter((match) => prompt.includes(match.text.trim())).map((match) => match.key));
@@ -1660,7 +1726,7 @@ export function createNousService(deps: NousServiceDeps) {
       // A goal turn's answer goes to its goal's log (finishTurn below), never to the chat: one every minute would bury the dialogue.
       // Operator 9/11 12:56 BKK («μην μου επαναλαμβάνεις»): paragraphs Nous posted in the last hour (this turn's replies now too) are not posted again;
       // a turn the operator did not start then posts nothing, an answer to them keeps its first paragraph as the final.
-      const fresh = quiet || reason === "GOAL" || nothingNew(reason, said) ? "" : withoutSaid(said, (await deps.repository.listMessages(owner, limits.historyMessages, 0))
+      const fresh = quiet || ownLog || nothingNew(reason, said) ? "" : withoutSaid(said, (await deps.repository.listMessages(owner, limits.historyMessages, 0))
         .filter((message) => message.kind === "ANSWER" && now() - Date.parse(message.createdAt) < SAID_MS).map((message) => message.content));
       const told = fresh || (reason === "OPERATOR" || reason === "DECISION" ? said.split(/\n\s*\n/)[0]!.trim() || "Done." : "");
       const claims = told && deps.cardClaims ? await deps.cardClaims(owner, told).catch(() => null) : null;
@@ -1675,7 +1741,7 @@ export function createNousService(deps: NousServiceDeps) {
       const about = reason === "OPERATOR" ? [] : [...new Set([...facts.outcomes.flatMap((item) => item.messageIds ?? []), ...live.acts.filter((act) => act.ok && act.name === "space_request_done").map((act) => String(act.args.id ?? act.args.plan ?? "request-done")),
         ...(extra.lines ?? []).map(([key]) => key).filter((key) => OWN_REQUEST_LINE.test(key))])];
       const meta = { reason, startedAt, characterMode: turnSettings.characterMode ?? "default", ...replyTo(replyIds), ...(about.length ? { about } : {}), ...(alongside ? { beside: true } : {}), ...(turnAttachments.length ? { attachmentIds: turnAttachments } : {}), ...(live.play ? { play: live.play } : {}), ...(live.cards ? { cards: live.cards } : {}) };
-      if (!quiet && reason !== "GOAL" && ((!nothingNew(reason, said) && answer) || turnAttachments.length > 0)) {
+      if (!quiet && !ownLog && ((!nothingNew(reason, said) && answer) || turnAttachments.length > 0)) {
         const finalAnswer = answer || "Done.";
         stored = finalAnswer;
         if (speaking) (speaking.held ??= []).push({ turnId, text: finalAnswer, meta, ...(turnAttachments.length ? { attachmentIds: turnAttachments } : {}) });
@@ -1713,17 +1779,17 @@ export function createNousService(deps: NousServiceDeps) {
       }
       // C (2/11), lessons 6-12/11: an answer saying a mail went out, a pane was told or a card comes, from a turn that did not do it, goes back to Nous to check it.
       // 20/11: only what was posted told the operator anything; a repeat withoutSaid dropped fired a check a turn and fed an urgent chain (80 INBOX turns at 08h).
-      const unproven = !quiet && reason !== "GOAL" && !nothingNew(reason, result.text)
+      const unproven = !quiet && !ownLog && !nothingNew(reason, result.text)
         ? unprovenClaim(kept, live.acts, deps.cloudBox ? BOX_CLAIMS : TURN_CLAIMS, reason) ?? unprovenClaim(`${repliedText(live.acts)}\n${kept}`, live.acts, [WORK_CLAIM_CHECK]) : null;
       if (unproven) await api.notice(owner, `${unproven.key}:${turnId}`, `Your answer told the operator ${unproven.says} ("${clip(unproven.sentence, 200)}"), and that turn ${unproven.missing}. `
         + `${unproven.rule} ${unproven.check}`, undefined, checkSoon)
         .catch((error) => warn({ err: error, owner }, `Nous ${unproven.key} line failed.`));
-      const labClaim = !quiet && reason !== "GOAL" ? phoneTestWaitClaim(kept) : null;
+      const labClaim = !quiet && !ownLog ? phoneTestWaitClaim(kept) : null;
       if (labClaim) await api.notice(owner, `lab-test:${turnId}`, `Your answer told the operator something waits on a test ("${clip(labClaim, 200)}"). ${LAB_TEST_RULE}`, undefined, checkSoon)
         .catch((error) => warn({ err: error, owner }, "Nous lab-test line failed."));
       // Operator 8/11 20:04 BKK (nous_msg:67c4b21b): an answer saying something waits for the operator, with no Needs you card or open decision behind it.
       // Daily Nous errors 13/11 (corrections 188, 190): or saying a card is in their Needs you or visible to them, while Space held it for Nous.
-      const waitsClaim = !labClaim && !quiet && reason !== "GOAL" && !nothingNew(reason, result.text) && deps.notifications.list ? waitsOnOperatorClaim(kept) ?? inNeedsYouClaim(kept) : null;
+      const waitsClaim = !labClaim && !quiet && !ownLog && !nothingNew(reason, result.text) && deps.notifications.list ? waitsOnOperatorClaim(kept) ?? inNeedsYouClaim(kept) : null;
       if (waitsClaim) await (async () => {
         // Every source the operator's Needs you shows (a copilot's or a browser handoff's card backs a claim too); held-for-Nous cards are left out by the list.
         // shortcut: the list's page is 200 (notificationListQuerySchema); past 200 waiting cards the oldest miss the topic match, page with before if that happens.
@@ -1744,7 +1810,8 @@ export function createNousService(deps: NousServiceDeps) {
       })().catch((error) => warn({ err: error, owner }, "Nous waits-claim line failed."));
       // A message that came from Telegram gets its answer there too (2026-10-24).
       if (reason === "OPERATOR" && deps.telegram && waiting.some((message) => message.meta.via === "TELEGRAM")) await deps.telegram.answer(owner, said || "Done.").catch(() => false);
-      const held = await holdItems(owner, entry, live, extra, nothingNew(reason, result.text));
+      // shortcut: a lane's unmoved items are not held for another turn (hold A is Nous's inbox); route them back to the lane in step 6 if lanes leave items.
+      const held = extra.lane ? new Set<string>() : await holdItems(owner, entry, live, extra, nothingNew(reason, result.text));
       for (const [key, line] of extra.lines ?? []) if (!held.has(key)) await line.onDone?.(stored).catch((error) => warn({ err: error, owner }, "Nous inbox line close failed."));
       entry.lastError = null;
       entry.outOfTokensSaid = false;
@@ -1752,7 +1819,8 @@ export function createNousService(deps: NousServiceDeps) {
       const pushes = [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])].filter((item) => item.kind === "UTILIZATION");
       // 22/11 (goal 5acd171d: 45 % of INBOX turns on Opus while Claude Max was spent and panes idled): an escalated turn that still left it unmet
       // shows the model was not the cause, so the kind's next turn runs balanced again instead of Opus for every push.
-      if (reason !== "INBOX" && unhandledItems(pushes, live.acts).length && !entry.escalate.has(nousTurnKindOf(reason))) entry.escalate.set(nousTurnKindOf(reason), "push");
+      if (reason === "LANE") { /* a lane's model is its own (lanes.ts), never the standing kind's escalation */ }
+      else if (reason !== "INBOX" && unhandledItems(pushes, live.acts).length && !entry.escalate.has(nousTurnKindOf(reason))) entry.escalate.set(nousTurnKindOf(reason), "push");
       else entry.escalate.delete(nousTurnKindOf(reason));
       entry.pausedUntil = 0;
       if (entry.hold?.kind === "quota") await probeHold(owner, true);
@@ -1857,17 +1925,23 @@ export function createNousService(deps: NousServiceDeps) {
       // shortcut: a Gateway call still running at the turn's end (~0.6% of calls, 7 days to 12/12) is not counted; read the log later if that grows.
       const costUsd = run?.costUsd ?? await deps.gatewayCost?.(turnId, startedAt, endedAt).catch(() => null) ?? null;
       step(owner, "turn.end", { turnId, reason, status, ms: now() - Date.parse(startedAt), error: failure, model: run?.model ?? live.execution?.model, effort: run?.effort ?? live.execution?.effort, costUsd,
-        tokens: run?.tokens, tools: facts.tools, outcomes: facts.outcomes, answers: replyIds, must: must.length, left: itemsOf(unhandledItems(must, live.acts)), unfinished: [...live.openTools.values()], answer: run?.text });
+        tokens: run?.tokens, tools: facts.tools, outcomes: facts.outcomes, answers: replyIds, must: must.length, left: itemsOf(notActedEarlier(entry.acted, unhandledItems(must, live.acts), now())), unfinished: [...live.openTools.values()], answer: run?.text, session: run?.sessionId });
       await deps.repository.addTurnFacts({ turnId, ownerUserId: owner, reason, status, ...facts, startedAt, endedAt,
-        model: run?.model ?? live.execution?.model ?? null, effort: run?.effort ?? live.execution?.effort ?? null, costUsd, tokens: run?.tokens ?? null, goalId: extra.goal?.id ?? null, error: failure })
+        model: run?.model ?? live.execution?.model ?? null, effort: run?.effort ?? live.execution?.effort ?? null, costUsd, tokens: run?.tokens ?? null, goalId: extra.goal?.id ?? null, ...(extra.lane ? { laneId: extra.lane } : {}), error: failure })
         .catch((error) => warn({ err: error, owner }, "Nous turn facts failed."));
       // What background turns handed this operator turn and it never read still reaches the chat (never lost).
       // Unlisted first: a background turn ending while these post would hand its answer to a list already drained (lost).
-      if (entry[slot] === live) entry[slot] = null;
+      if (extra.lane) { if (entry.lanes.get(extra.lane) === live) entry.lanes.delete(extra.lane); }
+      else if (entry[slot] === live) entry[slot] = null;
       entry.besides.delete(live);
       for (const held of live.held?.splice(0) ?? []) {
         const row = await addMessage(owner, held.turnId, "ANSWER", "DONE", held.text, held.meta).catch((error) => { warn({ err: error, owner }, "Nous held answer failed."); return null; });
         if (row && held.attachmentIds?.length && deps.linkAttachments) await deps.linkAttachments(owner, row.id, held.attachmentIds).catch((error) => warn({ err: error, owner }, "Nous held answer attachment link failed."));
+      }
+      if (extra.lane) {
+        void laneTick(owner, extra.lane).catch((error) => warn({ err: error, owner }, "Nous lane failed."));
+        // eslint-disable-next-line no-unsafe-finally -- a lane turn ends here, as a goal turn does
+        return;
       }
       if (extra.goal && deps.goals) {
         // The goal's log, fingerprint and back-off, then the loop's next pick (the gap, or the earliest due goal).
@@ -1885,8 +1959,8 @@ export function createNousService(deps: NousServiceDeps) {
         void answerWaiting(owner, entry).catch((error) => warn({ err: error, owner }, "Nous retry failed."));
       }
       // A standing orders turn that failed runs once more (after a model pause ends); the next tick brings the rest again anyway.
-      if (retry && extra.standing && extra.standing.attempt === 1 && !entry.queuedStanding) {
-        entry.queuedStanding = { ...extra.standing, attempt: 2, notBefore: Math.max(now() + limits.retryMs, entry.pausedUntil + 1_000) };
+      if (retry && wholeStanding && wholeStanding.attempt === 1 && (!entry.queuedStanding || entry.queuedStanding === standingRest)) {
+        entry.queuedStanding = { ...wholeStanding, attempt: 2, notBefore: Math.max(now() + limits.retryMs, entry.pausedUntil + 1_000) };
       }
       // Score 13/11 (11 of 70 slow first answers in 7 days sat in this wait): an operator turn that failed before any answer tries again at once.
       if (retry && !extra.standing) retryLater(owner, entry, reason === "OPERATOR" && !live.acts.some((act) => act.ok && act.name === "space_reply_now"));
@@ -1976,6 +2050,38 @@ export function createNousService(deps: NousServiceDeps) {
     entry.goalTimer = setTimeout(() => { entry.goalTimer = null; void goalTick(owner).catch((error) => warn({ err: error, owner }, "Nous goal loop failed.")); }, Math.min(delayMs, 2_147_000_000));
     entry.goalTimer.unref?.();
   }
+  /**
+   * Nous Lanes (plan clipboard:CHtRG1NBudx_ 1.3): a lane's next turn in its own slot with the lines waiting for it, one at a time per lane.
+   * Its lines wait while Nous's background turns would (pause, gateway or quota hold, CRITICAL spend) and while the server is OVERLOADED;
+   * a lane turned off hands its waiting lines back to Nous's inbox, so none is lost.
+   */
+  /** Whether a lane is on, and why it waits now (null: it may run). */
+  async function laneState(owner: string, id: NousLaneId): Promise<{ enabled: boolean; why: string | null }> {
+    const entry = runtime(owner);
+    const settings = await deps.settings(owner);
+    const enabled = Boolean((await deps.lanes?.on(owner).catch(() => null))?.has(id));
+    return { enabled, why: laneHeld({ enabled, nousOn: settings.enabled && !await deps.unavailable?.() && !deps.managed?.(owner), paused: entry.pausedUntil > now(),
+      hold: entry.hold ? `${entry.hold.kind} hold` : null, tokenMode: await deps.tokenMode?.(owner) ?? "NORMAL", load: await deps.lanes?.load?.().catch(() => null) ?? null }) };
+  }
+
+  async function laneTick(owner: string, id: NousLaneId): Promise<void> {
+    const entry = runtime(owner);
+    const lines = entry.laneLines.get(id);
+    if (entry.lanes.has(id) || !lines?.size) return;
+    const { enabled, why } = await laneState(owner, id);
+    if (why && enabled) { step(owner, "lane.wait", { lane: id, why, lines: [...lines.keys()] }); return; }
+    const batch = [...lines.entries()];
+    lines.clear();
+    if (why) {
+      step(owner, "lane.off", { lane: id, lines: batch.map(([key]) => key) });
+      for (const [key, line] of batch) await api.notice(owner, key, line.line, line.onDone, { ...(line.onDiscard ? { onDiscard: line.onDiscard } : {}), ...(line.items ? { items: line.items } : {}) });
+      return;
+    }
+    // As Nous's inbox (R20-tok-3): only routine lines (turn ends with nothing new) take no model turn.
+    if (batch.every(([, line]) => line.routine)) { for (const [, line] of batch) await line.onDone?.(""); return; }
+    void runTurn(owner, "LANE", { lane: id, lines: batch });
+  }
+
   /** Why no goal turn runs now, for the dock; null while the loop may run. */
   async function goalHold(owner: string, entry: OwnerRuntime, settings: NousSettings): Promise<string | null> {
     if (!deps.goals) return "Goals are not available here.";
@@ -2148,9 +2254,10 @@ export function createNousService(deps: NousServiceDeps) {
       entry.inbox.delete(alone[0]);
       // A re-run's hold line and the line are one message (the turn works on its newest), two only past NOUS_MESSAGE_MAX_CHARS.
       const parts = alone[1].line.length <= NOUS_MESSAGE_MAX_CHARS ? [alone[1].line] : alone[1].line.split("\n");
-      try { for (const part of parts) await addMessage(owner, null, "INBOX", "DONE", part); }
+      const batchIds: string[] = [];
+      try { for (const part of parts) batchIds.push((await addMessage(owner, null, "INBOX", "DONE", part)).id); }
       catch (error) { await alone[1].onDiscard?.(); throw error; }
-      void runTurn(owner, "INBOX", { lines: [alone] });
+      void runTurn(owner, "INBOX", { lines: [alone], batchIds });
       return;
     }
     // R20-tok-3: only routine lines (turn ends with nothing new): Space settles them, no model turn.
@@ -2173,9 +2280,10 @@ export function createNousService(deps: NousServiceDeps) {
       if (last !== undefined && last.length + 1 + item.line.length <= NOUS_MESSAGE_MAX_CHARS) chunks[chunks.length - 1] = `${last}\n${item.line}`;
       else chunks.push(item.line);
     }
-    try { for (const chunk of chunks) await addMessage(owner, null, "INBOX", "DONE", chunk); }
+    const batchIds: string[] = [];
+    try { for (const chunk of chunks) batchIds.push((await addMessage(owner, null, "INBOX", "DONE", chunk)).id); }
     catch (error) { for (const [, item] of batch) await item.onDiscard?.(); throw error; }
-    void runTurn(owner, "INBOX", { lines: batch });
+    void runTurn(owner, "INBOX", { lines: batch, batchIds });
   }
 
   const welcoming = new Map<string, Promise<NousMessage[]>>();
@@ -2298,6 +2406,21 @@ export function createNousService(deps: NousServiceDeps) {
 
     /** Whether this turn is the owner's running one: Nous's MCP token is good only while its turn runs. */
     turnRunning: (owner: string, turnId: string) => liveTurn(owner, turnId) !== null,
+    /**
+     * Nous Lanes 1.7: a lane turn's space_lane_report. Its done list becomes its one line in Nous's world; what needs Nous or the operator
+     * goes to Nous as one inbox line (a lane never speaks to the operator). Null when the turn is not a lane's.
+     */
+    async laneReport(owner: string, turnId: string, report: { done: string[]; needsNous: string[]; needsOperator: string[] }): Promise<NousLaneId | null> {
+      const id = liveTurn(owner, turnId)?.laneId;
+      if (!id) return null;
+      runtime(owner).laneDone.set(id, { at: now(), done: report.done });
+      step(owner, "lane.report", { lane: id, turnId, ...report });
+      const raised = [...report.needsNous.map((item) => `for you: ${item}`), ...report.needsOperator.map((item) => `for the operator (raise it yourself if it holds): ${item}`)];
+      if (raised.length) await api.notice(owner, `lane:${id}:${turnId}`, `Your ${nousLane(id)!.title} lane raises: ${raised.join(" | ")}`);
+      return id;
+    },
+    /** The tools a lane's turn may call (mcp.ts lists only these); null for any other turn. */
+    turnLaneTools: (owner: string, turnId: string): readonly string[] | null => { const id = liveTurn(owner, turnId)?.laneId; return id ? nousLane(id)!.tools : null; },
 
     /** The operator messages the owner's live operator turns answer: another turn never sends their work (tool-kit.ts claimWork, operator 5/12). */
     operatorTurnMessages: (owner: string): string[] => { const entry = runtimes.get(owner); return entry ? operatorTurns(entry).filter((turn) => !turn.controller.signal.aborted).flatMap((turn) => turn.replyTo) : []; },
@@ -2367,8 +2490,11 @@ export function createNousService(deps: NousServiceDeps) {
       const autonomyHeld = nousAutonomyRefusal((await deps.settings(owner)).autonomy, helper ? "HELPER" : turn?.reason, name);
       const holdForReply = late || (unanswered !== undefined && name === "space_subagents" && !args.runId);
       const overlap = running ? otherTurnAct(running, liveTurns(runtimes.get(owner)), toolSubjects(name, args)) : null;
+      // Nous Lanes 1.6: a lane's turn calls only its own tools (the shared guards still apply to those).
+      const lane = !helper && running?.laneId ? nousLane(running.laneId)! : null;
+      const offLane = lane && !lane.tools.includes(name) ? `${name} is not one of the ${lane.title}'s tools: raise it to Nous with space_lane_report (needsNous) instead.` : null;
       if (running && late) running.replyHeld = true;
-      const outcome: NousToolOutcome = open.length ? { ok: false, refused: true, display: `Held: ${open.length} copilot question${open.length === 1 ? "" : "s"} held for you without an act`,
+      const outcome: NousToolOutcome = offLane ? { ok: false, refused: true, display: "Held: not a tool of this lane", result: offLane } : open.length ? { ok: false, refused: true, display: `Held: ${open.length} copilot question${open.length === 1 ? "" : "s"} held for you without an act`,
         result: `Not recorded yet: ${open.length === 1 ? "this copilot question waits" : "these copilot questions wait"} for you, not the operator. For questions: ${QUESTION_ACT_LINE}. For reviews: ${REVIEW_ACT_LINE}. `
           + `Then report the outcomes again (one naming a question's id is its held reason).\n${open.map((item) => `- ${item.line}`).join("\n")}` }
         : dispatched.length ? { ok: false, refused: true, display: `Held: ${dispatched.length} answerOnly request${dispatched.length === 1 ? "" : "s"} whose work this turn sent`,
@@ -2558,9 +2684,10 @@ export function createNousService(deps: NousServiceDeps) {
       const [from, to] = [before.characterMode ?? "default", saved.characterMode ?? "default"];
       if (from !== to) entry.characterSwitches.push({ at: new Date(now()).toISOString(), from, to });
       if (!saved.enabled) entry.inbox.clear();
-      else if (!before.enabled && deps.autonomous !== false) {
-        // Operator feedback 2026-10-17: turning it on showed nothing until the next event; it starts with a review now.
-        entry.inbox.set("enabled", { at: now(), line: "Work on my behalf was just turned on: look at everything that waits (notifications, panes, plans), handle what you can and tell the operator in a few lines what you took over." });
+      else if (deps.autonomous !== false && (!before.enabled || (saved.turboMode && !before.turboMode))) {
+        // Operator feedback 2026-10-17 (and 18/12 for Turbo): turning it on showed nothing until the next event; it starts with a review now.
+        if (!before.enabled) entry.inbox.set("enabled", { at: now(), line: "Work on my behalf was just turned on: look at everything that waits (notifications, panes, plans), handle what you can and tell the operator in a few lines what you took over." });
+        else entry.inbox.set("turbo", { at: now(), line: "Turbo was just turned on (TURBO ON in your world): fill the idle capacity now, in parallel: every open plan and waiting request gets a pane or a helper this turn, then tell the operator in a few lines what you started." });
         if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
         if (!entry.running) void flush(owner).catch((error) => warn({ err: error, owner }, "Nous first review failed."));
       }
@@ -2570,8 +2697,22 @@ export function createNousService(deps: NousServiceDeps) {
 
     /** Something happened that Nous should look at; one line per key (a newer line replaces the older one). `onDone` runs after the turn that carried it completed. */
     async notice(owner: string, key: string, line: string, onDone?: (answer: string) => Promise<void>, options: { soonMs?: number; onDiscard?: () => Promise<void>; routine?: boolean; items?: NousTurnItem[]; alone?: boolean; asap?: boolean } = {}): Promise<void> {
-      if (!(await deps.settings(owner)).enabled) { await options.onDiscard?.(); return; }
+      const current = await deps.settings(owner);
+      if (!current.enabled) { await options.onDiscard?.(); return; }
+      // Turbo (turbo.ts): every line that says something wakes Nous within URGENT_AFTER_TURN_MS, not after the 10-minute batch.
+      if (current.turboMode && !options.routine && options.soonMs === undefined) options = { ...options, soonMs: URGENT_INBOX_MS };
       const entry = runtime(owner);
+      // Nous Lanes 1.4: a line a lane that is on takes waits for that lane's turn, not Nous's (lanes.ts routes; none on: as before).
+      const lane = deps.lanes ? laneFor({ key, line }, await deps.lanes.on(owner).catch(() => new Set<NousLaneId>())) : null;
+      if (lane) {
+        const lines = entry.laneLines.get(lane) ?? new Map<string, InboxLine>();
+        entry.laneLines.set(lane, lines);
+        await lines.get(key)?.onDiscard?.();
+        lines.set(key, { line: line.replace(/\s+/g, " ").trim(), at: now(), ...(options.routine ? { routine: true } : {}), ...(onDone ? { onDone } : {}), ...(options.onDiscard ? { onDiscard: options.onDiscard } : {}), ...(options.items?.length ? { items: options.items } : {}) });
+        step(owner, "lane.line", { lane, key, must: itemsOf(options.items) });
+        void laneTick(owner, lane).catch((error) => warn({ err: error, owner }, "Nous lane failed."));
+        return;
+      }
       // Goal 5acd171d (22/11: 45 of 89 "I left" answers repeated items already left, each re-push a turn and two held re-runs): an item left
       // after its reminders holds no turn again while its line is unchanged and no act moved it; a line of only such items rides with the
       // next turn (routine). NOUS_ITEM_HOLDS bounds turns per item, a re-push no longer resets it. Copilot questions and reviews keep theirs.
@@ -2721,7 +2862,11 @@ export function createNousService(deps: NousServiceDeps) {
         || replacedUnread(input, coveredKind && options.replaces ? open.find((decision) => decision.id === options.replaces) : undefined)
         // Daily Nous errors 23/11 (nous_decision:8bf54f47 Moonstone, 16/11 and 21/11 alike): Nous said the send differs from an operator rule
         // (space_ask_operator ruleDiffers) and maySend mailed it at once; whether it really differs is the operator's to judge.
-        || (coveredKind && input.body.includes(`\n\n${RULE_DIFFERS_LINE} `) ? "this send differs from your rule, so it is yours to read" : null);
+        || (coveredKind && input.body.includes(`\n\n${RULE_DIFFERS_LINE} `) ? "this send differs from your rule, so it is yours to read" : null)
+        || (coveredKind && input.refs.planId && deps.planBlockedSteps ? await deps.planBlockedSteps(input.ownerUserId, input.refs.planId).then((steps) => {
+          const step = blockedStepOf(input.title, steps);
+          return step ? `step ${step.order} "${clip(step.title, 160)}" of its plan is BLOCKED, so this send waits for your yes` : null;
+        }, () => "its plan's steps could not be read to check for a BLOCKED one") : null);
       const readFirst = (operatorCard && !options.phone && stored.maySend && Boolean(maySendKind(input))) || (coveredKind ? await readsFirst(input.ownerUserId, input, senders) : false);
       const readReason = !operatorCard ? OPERATOR_READS_FIRST : input.refs.operatorReadsFirst ? "Nous asked you to read it first" : OPERATOR_READS_ACCOUNT_REASON;
       const sendKind = heldFor || readFirst ? null : coveredKind;
@@ -3016,7 +3161,7 @@ export function createNousService(deps: NousServiceDeps) {
       const option = predicted ? null : decisionPredictedOption(current);
       await deps.repository.appendLedger({ ownerUserId: owner, source: "NOUS_DECISION", kind: standingKind(current)?.key ?? current.category, title: current.title,
         predicted: predicted ?? option, answer: [status, input.text].filter(Boolean).join(": "),
-        match: predicted ? yesNoPredictionMatched(predicted, status, input.text ?? null) : option ? optionPredictionMatched(option, current, status, input.text ?? null) : null, ref: id })
+        match: predicted ? yesNoPredictionMatched(predicted, status, input.text ?? null, current) : option ? optionPredictionMatched(option, current, status, input.text ?? null) : null, ref: id })
         .catch((error: unknown) => warn({ err: error, owner }, "Nous could not write the decision ledger."));
       if (kind) await rememberAlways(owner, kind);
       // Goal 7365014c step 2 (6/11: couldHaveDecided read 0, only the operator's feedback button set it): a send "May send" covers, its files
@@ -3112,6 +3257,19 @@ export function createNousService(deps: NousServiceDeps) {
         entry.timer = entry.retryTimer = entry.goalTimer = null;
       }
     },
+
+    /** The lanes' tick (wiring: the minute tick): lines that waited for a hold, the load or a lane turned off. */
+    lanesTick: async (owner: string) => { for (const id of runtime(owner).laneLines.keys()) await laneTick(owner, id); },
+
+    /** The dock's Lanes tab: each lane, on or off, why it waits, its turn now, its last report and the lines it holds. */
+    lanesView: (owner: string): Promise<NousLaneView[]> => Promise.all(NOUS_LANES.map(async (lane) => {
+      const entry = runtime(owner);
+      const { enabled, why } = await laneState(owner, lane.id);
+      const live = entry.lanes.get(lane.id);
+      const last = entry.laneDone.get(lane.id);
+      return { id: lane.id, title: lane.title, enabled, held: enabled ? why : null, running: live ? { turnId: live.turnId, startedAt: live.startedAt } : null,
+        last: last ? { at: new Date(last.at).toISOString(), done: last.done } : null, holding: [...entry.laneLines.get(lane.id)?.values() ?? []].map((line) => line.line) };
+    })),
 
     /** The goal loop's tick (wiring: the start, the minute tick, a token-mode transition). */
     goalTick: (owner: string) => goalTick(owner),

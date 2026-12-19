@@ -398,7 +398,7 @@ describe("MailClient", () => {
     expect(forward.text).toContain("---------- Forwarded message ----------\nFrom: Anna <anna@acme.com>");
     expect(forward.threadId).toBeUndefined();
     expect(composeDraft({ kind: "new" }, "me@gmail.com", "-- Nik").text).toBe("\n\n-- Nik");
-    const today = Date.parse("2026-10-13T10:30:00.000Z");
+    const today = new Date(2026, 9, 13, 10, 30).getTime(); // local: mailTime shows the hour for the viewer's own day
     expect(mailTime(new Date(today - 3600_000).toISOString(), today)).toMatch(/\d/);
     expect(mailTime(new Date(today - 3 * 86_400_000).toISOString(), today)).toMatch(/^[A-Z][a-z]{2}$/);
     expect(mailTime(null, today)).toBe("");

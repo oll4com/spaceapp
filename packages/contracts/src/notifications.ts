@@ -138,7 +138,9 @@ export const isNousApproval = (notification: { source: NotificationSource; kind:
   // Operator 3/11 18:28 BKK («κανε το εσυ μην μου ερχονται τετοια Needs you!!!»): resuming a paused campaign is "May send"'s too.
   || (notification.source === "MAIL_COPILOT" && notification.kind === "CAMPAIGN_PAUSED")
   // Audit §4 item 1 (plan USQ6ktIIN_1D): a Marketing campaign proposal only opens a brief; each of its posts is still a review.
-  || (notification.source === "MARKETING_COPILOT" && notification.kind === "CAMPAIGN_PROPOSED"));
+  || (notification.source === "MARKETING_COPILOT" && notification.kind === "CAMPAIGN_PROPOSED")
+  // Operator 18/12 («γιατι μου ερχεται needs you για μια απλη αρχειοθετηση;;» → «Όλοι από τον Nous»): every Mail Copilot rule proposal is Nous's.
+  || (notification.source === "MAIL_COPILOT" && notification.kind === "RULE_PROPOSED"));
 const NOUS_APPROVAL_SOURCES = new Set<NotificationSource>(["MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "JOB_COPILOT"]);
 /** The allowance a card is held for Nous under (`payload.heldForNous.allowance`, isNousApproval), or null for an hour's hold. */
 export const heldUnderAllowance = (notification: { payload: Record<string, unknown> }): string | null => {
@@ -757,7 +759,9 @@ export const notificationListQuerySchema = z.object({
   payloadHas: z.string().min(1).max(60).optional(),
   limit: z.number().int().min(1).max(200).default(50),
   before: isoDateTime.optional(),
-  since: isoDateTime.optional()
+  since: isoDateTime.optional(),
+  /** Only records changed (created or updated) at or after this time: the web's list between its full reads (CHECK3 18/12). */
+  updatedSince: isoDateTime.optional()
 }).strict();
 export type NotificationListQuery = z.infer<typeof notificationListQuerySchema>;
 

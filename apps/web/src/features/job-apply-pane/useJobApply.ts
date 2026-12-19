@@ -74,6 +74,11 @@ export function runProgress(view: JobApplyRunView | null): { done: number; total
   return { done, total: done + view.queue.length + (view.current ? 1 : 0) };
 }
 
+/** State updater that keeps the current object when the poll answers the same JSON, so an unchanged 8 s poll renders nothing. */
+function same<T>(next: T): (current: T) => T {
+  return (current) => JSON.stringify(current) === JSON.stringify(next) ? current : next;
+}
+
 /** The browser pane starts its own session on mount; the copilot restarts it only once it has stopped. */
 const BROWSER_RESTART_DELAY_MS = 6_000;
 const LIVE_REFRESH_DEBOUNCE_MS = 400;
@@ -119,16 +124,16 @@ export function useJobApplyData(pane: Pane, enabled: boolean): JobApplyData {
           api.jobApplyEvents({ paneId: pane.id, limit: 150 }).catch(() => null),
           api.jobApplyStats(Intl.DateTimeFormat().resolvedOptions().timeZone).catch(() => null)
         ]), "Job Copilot");
-        setProfile(profileResponse.profile);
+        setProfile(same<JobApplyProfile | null>(profileResponse.profile));
         // null: the tracker is the one this pane holds (thousands of rows are not sent again every 8 s).
         if (applicationsResponse.applications) setApplicationsState(applicationsResponse.applications);
         trackerVersion.current = applicationsResponse.version;
-        setSettings(settingsResponse.metadata);
-        setHandoff(handoffResponse?.handoff ?? null);
-        setBrowser(browserResponse?.session ?? null);
-        if (runResponse) setRun(runResponse);
-        if (eventsResponse) setEvents(eventsResponse.events);
-        if (statsResponse) setStats(statsResponse.stats);
+        setSettings(same<JobApplyPaneMetadata | null>(settingsResponse.metadata));
+        setHandoff(same(handoffResponse?.handoff ?? null));
+        setBrowser(same(browserResponse?.session ?? null));
+        if (runResponse) setRun(same<JobApplyRunView | null>(runResponse));
+        if (eventsResponse) setEvents(same(eventsResponse.events));
+        if (statsResponse) setStats(same<JobApplyStats | null>(statsResponse.stats));
         setError(null);
         void ensureBrowser(browserResponse?.session ?? null);
       } catch (caught) {

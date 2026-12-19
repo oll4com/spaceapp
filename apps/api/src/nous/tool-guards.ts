@@ -27,7 +27,7 @@ import {
 } from "./pane-notices.js";
 import type { CouncilRun } from "@space/contracts";
 import { type NotificationRaiseInput } from "@space/contracts";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { pathPattern, SPACE_INSTALL_ROOT } from "@space/contracts";
 
 /** R20-fail-1 (a): why Space Control would refuse a decision's batch on the operator's yes (its schema, settings.update's domains), or null. */
 export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknown>>): string | null {
@@ -454,7 +454,8 @@ export const ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 /** An account a text names: a Reddit user (u/name) or an e-mail address. */
 export const ACCOUNT_NAMED = /(?<![\w/@.+-])(?:u\/[\w-]{3,}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)/gi;
 // A sign-up or enrolment brief for a company domain with no email named (nous_msg:fa4290a8).
-export const ENROLL_ACCOUNT_ACTION = /\b(?:sign[- ]?up|enrol(?:l|ment|ling)?|register|registration|create (?:an? )?(?:\S+ ){0,2}account|apply|application|partners?|onboard(?:ing)?)\b|(?<!\p{L})(?:εγγραφ|δημιουργ\p{L}* λογαριασμ|αιτησ)/iu;
+// Not bare "partner"/"application": 16/12 a Temu EU Partner API brief for the existing example.invalid account was held as a sign-up (engproj:oV-NBladTTCP).
+export const ENROLL_ACCOUNT_ACTION = /\b(?:sign[- ]?up|enrol(?:l|ment|ling)?|register|registration|create (?:an? )?(?:\S+ ){0,2}account|apply|onboard(?:ing)?)\b|(?<!\p{L})(?:εγγραφ|δημιουργ\p{L}* λογαριασμ|αιτησ)/iu;
 
 export function namedSites(site: string | undefined, texts: string[]): string[] {
   const found = new Set<string>();
@@ -514,6 +515,8 @@ export const CHECKOUT_PAYMENT_ASK = new RegExp([
   String.raw`(?:στοιχεί?α|αριθμ\S*|φόρμα|φορμα|πεδία|πεδια)\s+κ[άα]ρτας|πληρωμ\S*\s+(?:με|μέσω|μεσω)\s+κ[άα]ρτα`,
   String.raw`(?:πλήρωσε|πληρωσε|πληρώστε|πληρωστε)(?!\p{L})[^.\n]{0,40}?(?:[$€£]\s?\d|\d[\d.,]*\s?€)`,
 ].join("|"), "iu");
+/** 18/12: freezing, blocking, cancelling, replacing or reporting lost a card in the bank app is no card entry, even when the text names the shop or "CVC". */
+export const CARD_FREEZE_ASK = /\b(?:freez|block|cancel|replac)\w*\b[^.\n]{0,60}?\bcard\b|\bcard\b[^.\n]{0,40}?\b(?:freez|block|cancel|replac|lost|stolen)|(?<!\p{L})(?:π[άα]γω|μπλ[οό]κ[άα]ρ|ακ[υύ]ρω|αντικατ[άαέε]στ)\p{L}*[^.\n]{0,60}?κ[άα]ρτ/iu;
 /** R83-1: intermediate steps an agent must complete before bringing the operator to the card-input form. */
 export const CHECKOUT_INTERMEDIATE_STEP = /\b(?:log[ -]?in|sign[ -]?in|cloudflare|turnstile|captcha|bot check|select\b[^.\n]*(?:package|bundle|tier|plan)|choose\b[^.\n]*(?:package|bundle|tier|plan))\b|σύνδεσ|συνδεθ|επιλογή πακέτου/i;
 /** R83-1: a `checked` item confirming the browser is already at the final card-input form. */
@@ -1019,7 +1022,7 @@ export function sendWorkKeys(text: string): string[] {
   for (const match of text.matchAll(/Plan ID:\s*clipboard:([A-Za-z0-9_-]{6,})/gi)) keys.add(`plan clipboard:${match[1]}`);
   for (const match of text.matchAll(/nous_msg:[A-Za-z0-9_-]{8,}/g)) keys.add(match[0]);
   // 16/11 03:44: the Space Memory file (space_memory_2026-11.md) held Finn as Jack's work: an absolute path is a repo path only under a Space checkout.
-  for (const match of text.matchAll(new RegExp(`(?<![\\w@./-])(?:\\./|${SPACE_INSTALL_ROOT}(?:-dev)?/(?:var/worktrees/space/[\\w.-]+/)?)?((?:apps|packages|scripts|deploy|docs|agent-skills)/[\\w.@/-]+)`, "g"))) {
+  for (const match of text.matchAll(new RegExp(`(?<![\\w@./-])(?:\\./|${pathPattern(SPACE_INSTALL_ROOT)}(?:-dev)?/(?:var/worktrees/space/[\\w.-]+/)?)?((?:apps|packages|scripts|deploy|docs|agent-skills)/[\\w.@/-]+)`, "g"))) {
     const path = match[1]!.replace(/[./]+$/, "");
     // A path named off-limits, owned by another pane, or mentioned as a finding is context, not the work.
     const clause = text.slice(0, match.index).split(/[\n;:!?]|\.\s/).pop()!;
@@ -1128,6 +1131,11 @@ export function sameDecisionAction(left: NousDecisionAction, right: NousDecision
   if (left.type === "RELEASE_APPROVE" && right.type === "RELEASE_APPROVE") return left.product === right.product;
   if (left.type === "SPACE_CONTROL" && right.type === "SPACE_CONTROL") return left.roomId === right.roomId && JSON.stringify(left.actions) === JSON.stringify(right.actions);
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+/** 19/12 09:55 BKK (10 of 11 mail reviews held behind 9232924d over one shared texts file): two copilot items are two decisions, whatever their files, title or pane. */
+export function otherCopilotItem(left: NousDecisionAction | null | undefined, right: NousDecisionAction | null | undefined): boolean {
+  return left?.type === "COPILOT" && right?.type === "COPILOT" && (left.copilot !== right.copilot || left.itemId !== right.itemId);
 }
 
 /** R10-16: Space Control's pane operations that reopen a closed pane. */

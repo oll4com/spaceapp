@@ -152,8 +152,8 @@ export interface NousToolDeps {
   };
   tasks: {
     list(owner: string): Promise<TaskItem[]>;
-    add(owner: string, input: { title: string; objective: string; roomId: string | null; paneId: string | null; paneTitle: string | null; schedule: TaskScheduleInput | null }): Promise<TaskItem>;
-    update(owner: string, id: string, input: { status?: "OPEN" | "DONE" | "ARCHIVED"; schedule?: TaskScheduleInput | null }): Promise<TaskItem>;
+    add(owner: string, input: { title: string; objective: string; roomId: string | null; paneId: string | null; paneTitle: string | null; schedule: TaskScheduleInput | null; runtimeId?: string }): Promise<TaskItem>;
+    update(owner: string, id: string, input: { status?: "OPEN" | "DONE" | "ARCHIVED"; schedule?: TaskScheduleInput | null; runtimeId?: string | null }): Promise<TaskItem>;
     /** Binds the task to another pane (or to none): its schedule types into that pane from now on. */
     rebind(owner: string, id: string, binding: { roomId: string | null; paneId: string | null; paneTitle: string | null }): Promise<TaskItem>;
   };
@@ -222,6 +222,8 @@ export interface NousToolDeps {
    * which never reached it, is carried out on that approval instead of a new ask or hold; null when there is no such approval.
    */
   approvedRerun?(owner: string, want: { roomId: string; paneId: string; text: string; fingerprint?: string }, traceId: string, failNote?: string): Promise<NousToolOutcome | null>;
+  /** space_lane_report: a lane turn's report to Nous (service.laneReport); null when the turn is not a lane's. */
+  laneReport?(owner: string, turnId: string, report: { done: string[]; needsNous: string[]; needsOperator: string[] }): Promise<string | null>;
   /** space_reply_now: an answer that reaches the operator's chat while the turn runs (service.replyNow). */
   replyNow?(owner: string, turnId: string, text: string): Promise<"SENT" | "NOT_RUNNING" | "AWAY" | "BESIDE">;
   /** The operator messages the owner's live operator turns answer (their replyTo): only those turns send that work (work-claims.ts). */
@@ -257,6 +259,8 @@ export interface NousToolDeps {
   /** When Nous last checked each pane (plan clipboard:MAongwnxq9Ro). */
   paneWatch?: NousPaneWatch;
   /** A pane's newest report (status, source, time), for refusing OK_WORKING on a pane idle after its done report (operator 28/10). */
+  /** Operator 18/12: the second reading of a pane's last answer before its "save to memory" goes out (save-second-check.ts). */
+  saveSecondCheck?(owner: string, panes: Pane[]): Promise<NousToolOutcome | null>;
   paneLastReport?(owner: string, paneId: string): Promise<{ status: string; source: string; at: string; summary: string; body?: string | null; planId?: string | null } | null>;
   /** One report by id, of the given pane (else of the given plan); space_resolve_notification's proof that an operator ask is done (15/11). */
   findReport?(owner: string, reportId: string, where: { paneId: string | null; planId: string | null }): Promise<{ id: string; status: string; at: string; summary: string; body?: string | null } | null>;
@@ -284,6 +288,8 @@ export interface NousToolDeps {
   copilotRunOn?(owner: string, pane: Pane): Promise<boolean>;
   /** R35-1 (stuck-panes.ts): the STUCK line of a CLI pane frozen on a spinner or never taking a queued text, else null. */
   stuckPane?(paneId: string): string | null;
+  /** Pane Watch's last change of a pane (nous_pane_watch.changed_at), null when never observed (pane-check-unchanged.ts). */
+  paneChangedAt?(owner: string, paneId: string): Promise<string | null>;
   /** The pane a CLI session ran in (pane_cli_sessions), for refs that name a session (operator 28/10 14:57 BKK). */
   cliSessionPane?(sessionId: string): Promise<string | null>;
   /** R10-2: the id of the pane that last left this room under this name in an operator's move (the pane.move audit), or null. */
@@ -361,6 +367,8 @@ export interface NousToolDeps {
   browserLimits?(owner: string): Promise<string>;
   /** R11-2 (2): the operator's working time zone, for a waitsOn.until written without an offset. */
   ownerTimeZone?(owner: string): Promise<string>;
+  /** The zone the owner chose, null when none (the default UTC is no choice). */
+  ownerChosenTimeZone?(owner: string): Promise<string | null>;
   /** R10-8: whether Space's records hold a live browser session for the pane (browser.* operations need one). */
   browserSessionActive?(paneId: string): Promise<boolean>;
   /** Closes one tab no fence, handoff or lease holds; throws with the reason otherwise. */
@@ -422,4 +430,4 @@ export interface BrowserTabsRow {
   tabs: Array<{ fenced: true; isActive: boolean } | { pageId: string; title: string | null; url: string | null; isActive: boolean }>;
 }
 /** A room's finished pane as the standing orders see it (`roomCloseouts`); declared here so the tool modules import no standing-orders module (cycle). */
-export interface RoomCloseout { pane: Pane; state: string; since: string | null; idleMinutes: number | null; save: string; savedAsk?: number; closable: boolean; skip: CloseoutSkip | null }
+export interface RoomCloseout { pane: Pane; state: string; since: string | null; idleMinutes: number | null; save: string; savedAsk?: number; closable: boolean; skip: CloseoutSkip | null; reopenAt?: string | null }

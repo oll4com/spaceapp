@@ -32,13 +32,15 @@ export function createOpenCodePaneModel(options: {
   resolveOpenCodeServerControl: (session: PaneCliSession) => Promise<OpenCodeServerControl>;
 }) {
   const { store, cliTerminalManager, resolveOpenCodeServerControl } = options;
+  const noModels = () => new SpaceFeatureDisabledError("OPENCODE_MODEL_CATALOG_UNAVAILABLE", "OpenCode did not advertise any selectable models.");
   const catalogs = createStaleWhileRevalidateCache<Awaited<ReturnType<typeof fetchOpenCodeSessionModels>>>({freshMs: options.picker?.scheduled === false ? 86_400_000 : Infinity, errorTtlMs: 15_000});
   const catalog = (control: OpenCodeServerControl, session: PaneCliSession, daily = false) => {
     const directory = session.cwd ?? '/etc';
     const key = JSON.stringify([control.serverHost, control.serverPort, directory, session.accountProfileId, control.spaceSessionId]);
     const read = async () => {
       const rows = await fetchOpenCodeSessionModels(control, directory);
-      if (!rows.length) throw new Error('Empty OpenCode catalog.');
+      // Thrown, not returned, so an empty catalog is never cached; the catch below keeps its own error code.
+      if (!rows.length) throw noModels();
       return rows;
     };
     return daily ? catalogs.refresh(key, read) : catalogs.get(key, read);
@@ -68,14 +70,15 @@ export function createOpenCodePaneModel(options: {
         }];
       // Space Gateway's models first, so a picker search finds them ahead of the hundreds of OpenRouter rows.
       }).sort((left, right) => Number(!left.id.startsWith("space-gateway")) - Number(!right.id.startsWith("space-gateway")));
-    } catch {
+    } catch (error) {
+      if (error instanceof SpaceFeatureDisabledError) throw error;
       throw new SpaceFeatureDisabledError(
         "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
         "Live OpenCode model control is unavailable; the current CLI session was left unchanged."
       );
     }
     if (!models.length) {
-      throw new SpaceFeatureDisabledError("OPENCODE_MODEL_CATALOG_UNAVAILABLE", "OpenCode did not advertise any selectable models.");
+      throw noModels();
     }
     const currentModel = await fetchOpenCodeCurrentModel(control, control.nativeSessionId).catch(() => null);
     const currentModelOption = currentModel

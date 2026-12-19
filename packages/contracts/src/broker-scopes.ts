@@ -88,6 +88,8 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "vault-broker-reinstall": ["POST /api/nous/decisions/vault-broker-reinstall"],
   "proof-room-create": ["POST /api/proof-rooms"],
   "proof-room-agent": ["GET /api/rooms", "GET /api/rooms/:room/room-agent"],
+  "codex-provider": ["GET /api/rooms", "GET /api/panes", "GET /api/panes/:pane/cli/session", "POST /api/panes/:pane/cli/session"],
+  "gateway-azure-limits": ["GET /api/admin/gateway/azure-limits"],
   "proof-room-delete": ["DELETE /api/rooms/:room?kind=AGENT_PROOF"],
   "cli-runtime-enable": ["PATCH /api/cli/runtime-settings/:runtime"],
   "cli-vpn-verify": ["POST /api/cli/egress/profiles/:profile/verify"],
@@ -115,6 +117,8 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "nous-failures": ["GET /api/nous/progress"],
   // Read only: one SELECT through Nous's space_db_query (operator 22/11: every agent reads the database, no credentials).
   "db-query": ["POST /api/nous/db/query"],
+  "heap-snapshot": ["POST /api/admin/heap-snapshot"],
+  "heap-snapshot-status": ["GET /api/admin/heap-snapshot"],
   // Nous RSI (plan clipboard:CCIzkVBIbPpG step 4): a candidate text replayed or judged by the API, the only reader of the labels.
   "rsi-replay": ["POST /api/nous/rsi/replay"],
   "rsi-gate": ["POST /api/nous/rsi/gate"],

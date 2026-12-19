@@ -307,6 +307,8 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const answer = async (input: NotificationAnswerInput): Promise<boolean> => {
     setBusy(true);
     setError(null);
+    // Operator 17/12: the answer shows as sent at once (an approval's mail took 10+ s); the server's line replaces it, a failure brings the card back.
+    setSent(input.option ? optionLabel(input.option) : t("Sent"));
     try {
       const work = api.answerNotification(item.id, input);
       onSend?.(work);
@@ -317,6 +319,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
       await refreshNotifications();
       return true;
     } catch (failure) {
+      setSent(null);
       setError(failure instanceof Error ? failure.message : String(failure));
       return false;
     } finally {
@@ -613,6 +616,10 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
       ) : (
         <div className="ny-details">
           {why ? <section className="ny-what"><h4>{t("What it needs")}</h4><div className="ny-text"><ChatMarkdown content={needsYouMarkdown(uiServerText(agents, why))} /></div></section> : null}
+          {/* Operator 19/12: the mail and what Approve sends are what the operator judges, so they sit above the answers, never under More. */}
+          {mailShown ? <MailSection label={t(replyShown ? "The mail you answer" : "Mail")} mail={mailShown} t={t} /> : null}
+          {replyShown ? <MailSection label={t("What Approve sends")} mail={replyShown} t={t} />
+            : draft ? <MailSection label={t("Draft")} heading={`${t("Draft")}${draft.channel ? ` · ${draft.channel}` : ""}`} text={draft.text} t={t} /> : null}
           <dl className="ny-facts ny-chips">
             {about.page ? <div><dt>{t("Page")}</dt><dd><a href={about.page} target="_blank" rel="noopener noreferrer">{linkLabel(about.page)}</a></dd></div> : null}
             {about.site && !about.page ? <div><dt>{t("Site")}</dt><dd>{about.site}</dd></div> : null}
@@ -639,9 +646,6 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
                   {steps.length > STEPS_SHOWN ? <button type="button" className="ny-link" onClick={() => setAllSteps(!allSteps)}>{allSteps ? t("Fewer steps") : t("{count} more steps", { count: steps.length - STEPS_SHOWN })}</button> : null}
                 </section>
               ) : null}
-              {mailShown ? <MailSection label={t("Mail")} mail={mailShown} t={t} /> : null}
-              {replyShown ? <MailSection label={t(mailShown ? "Reply" : "Mail")} mail={replyShown} t={t} />
-                : draft ? <MailSection label={t("Draft")} heading={`${t("Draft")}${draft.channel ? ` · ${draft.channel}` : ""}`} text={draft.text} t={t} /> : null}
               {links.length || movedOn || answeredSince ? (
                 <dl className="ny-facts">
                   {links.length ? <><dt>{t("Links")}</dt><dd>{links.map((url, index) => <Fragment key={url}>{index ? " · " : ""}<a href={url} target="_blank" rel="noopener noreferrer">{linkLabel(url)}</a></Fragment>)}</dd></> : null}

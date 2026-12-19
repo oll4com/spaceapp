@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -16,10 +16,13 @@ beforeAll(async () => {
   await chmod(join(dir, "droid-vscode-parity"), 0o755);
   await writeFile(join(dir, "claude-vscode-parity"), "#!/bin/sh\nprintf 'claude:opus\\tOpus 5.5\\tlow,medium,high\\thigh\\n'\n");
   await chmod(join(dir, "claude-vscode-parity"), 0o755);
+  await mkdir(join(dir, "two"));
+  await writeFile(join(dir, "two", "claude-vscode-parity"), "#!/bin/sh\nprintf 'claude:sonnet\\tSonnet\\tlow,medium,high\\thigh\\nclaude:opus\\tOpus\\tlow,medium,high\\thigh\\n'\n");
+  await chmod(join(dir, "two", "claude-vscode-parity"), 0o755);
 });
 afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
 
-function fixture(screen: string, runtimes: Array<{ id: string; detectedCommandPath?: string }>, codexModels: unknown[] = [], socket = true) {
+function fixture(screen: string, runtimes: Array<{ id: string; detectedCommandPath?: string }>, codexModels: unknown[] = [], socket = true, readClaudeTurns?: () => Promise<unknown>) {
   const sent: string[] = [];
   const sendInput = vi.fn(async (_id: string, data: string) => { sent.push(data); });
   const model = createPaneCliModel({
@@ -31,7 +34,8 @@ function fixture(screen: string, runtimes: Array<{ id: string; detectedCommandPa
     cliRuntimeRegistryCache: { readStaleWhileRefreshing: async () => ({ data: runtimes }) } as never,
     codexSessionSocketProbe: async () => socket,
     codexSocketControlFactory: () => ({ listModels: async () => codexModels }) as never,
-    findCodexThreadRuntimeSettings: vi.fn()
+    findCodexThreadRuntimeSettings: vi.fn(),
+    readClaudeTurns: readClaudeTurns as never
   });
   return { model, sent, sendInput };
 }
@@ -49,6 +53,19 @@ describe("pane CLI model", () => {
     const claude = { ...droid, sessionId: "cli:claude-one", runtimeId: "cli:claude", modelId: "claude-opus-5-5", reasoningEffort: "high" };
     const { model } = fixture("● Reading files\n> ", [{ id: "cli:claude", detectedCommandPath: join(dir, "claude-vscode-parity") }]);
     expect((await model.readPaneNativeModelSettings(claude as never)).current).toEqual({ modelId: "claude:opus", reasoningEffort: "high" });
+  });
+
+  it("names what a Claude pane ran, never its row's launch guess, once its banner has scrolled away (18/12, Leo ran Opus high, the chip read Sonnet MED)", async () => {
+    const claude = { ...droid, sessionId: "cli:claude-two", runtimeId: "cli:claude", modelId: "sonnet", reasoningEffort: "medium" };
+    const runtimes = [{ id: "cli:claude", detectedCommandPath: join(dir, "two", "claude-vscode-parity") }];
+    const ran = async () => ({ modelId: "claude-opus-5-5", reasoningEffort: "high", modelPick: null });
+    expect((await fixture("● Reading files\n> ", runtimes, [], true, ran).model.readPaneNativeModelSettings(claude as never)).current)
+      .toEqual({ modelId: "claude:opus", reasoningEffort: "high" });
+    const picked = async () => ({ modelId: "claude-opus-5-5", reasoningEffort: "high", modelPick: { model: "sonnet", effort: "low" } });
+    expect((await fixture("> ", runtimes, [], true, picked).model.readPaneNativeModelSettings(claude as never)).current)
+      .toEqual({ modelId: "claude:sonnet", reasoningEffort: "low" });
+    // No answer yet and no banner: no model rather than the guess.
+    expect((await fixture("> ", runtimes, [], true, async () => null).model.readPaneNativeModelSettings(claude as never)).current).toBeNull();
   });
 
   it("switches only to an advertised model and never during a turn", async () => {

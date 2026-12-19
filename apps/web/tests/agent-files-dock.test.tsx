@@ -801,7 +801,9 @@ describe("AgentFilesDock", () => {
   });
 
   it("supports date filtering with presets, custom range, and active filter badge", async () => {
-    const now = new Date("2026-10-04T12:00:00.000Z");
+    // local times: the dock filters by the viewer's calendar days, so UTC stamps fail in UTC+14
+    const local = (month: number, day: number, hour: number, minute = 0) => new Date(2026, month - 1, day, hour, minute).toISOString();
+    const now = new Date(2026, 9, 4, 12);
     vi.setSystemTime(now);
 
     const files = [
@@ -810,35 +812,35 @@ describe("AgentFilesDock", () => {
         mimeType: "text/plain",
         storageUri: "space-artifact://agent-files/recent.txt",
         metadata: { source: "AGENT_OUTPUT", originalFilename: "recent.txt" },
-        createdAt: "2026-10-04T11:30:00.000Z"
+        createdAt: local(10, 4, 11, 30)
       }),
       artifact({
         id: "artifact:today",
         mimeType: "text/plain",
         storageUri: "space-artifact://agent-files/today.txt",
         metadata: { source: "AGENT_OUTPUT", originalFilename: "today.txt" },
-        createdAt: "2026-10-04T10:00:00.000Z"
+        createdAt: local(10, 4, 10)
       }),
       artifact({
         id: "artifact:yesterday",
         mimeType: "text/plain",
         storageUri: "space-artifact://agent-files/yesterday.txt",
         metadata: { source: "AGENT_OUTPUT", originalFilename: "yesterday.txt" },
-        createdAt: "2026-10-03T10:00:00.000Z"
+        createdAt: local(10, 3, 10)
       }),
       artifact({
         id: "artifact:lastweek",
         mimeType: "text/plain",
         storageUri: "space-artifact://agent-files/lastweek.txt",
         metadata: { source: "AGENT_OUTPUT", originalFilename: "lastweek.txt" },
-        createdAt: "2026-09-28T10:00:00.000Z"
+        createdAt: local(9, 28, 10)
       }),
       artifact({
         id: "artifact:old",
         mimeType: "text/plain",
         storageUri: "space-artifact://agent-files/old.txt",
         metadata: { source: "AGENT_OUTPUT", originalFilename: "old.txt" },
-        createdAt: "2026-07-01T10:00:00.000Z"
+        createdAt: local(7, 1, 10)
       })
     ];
     vi.spyOn(liveRuntime.api, "artifacts").mockResolvedValue(paginated(files));

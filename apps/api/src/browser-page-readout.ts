@@ -124,6 +124,7 @@ export function authenticatorCodeAsk(text: string): boolean {
 }
 /** The agent says it read the mailbox already (the way past the mail-code gate when no code came). */
 const MAIL_READ = /\bspace_mail_(?:search|read)\b|\b(?:read|searched|checked)\b[^.\n]{0,20}\b(?:mail(?:box)?|inbox|e-?mails?|gmail)\b|διαβασα[^.\n]{0,20}(?:mail|αλληλογραφ)/;
+const CODE_LIMIT = /reached (?:your|the) limit|too many (?:codes?|attempts|requests)|exceeded the (?:number|limit)|(?:εφτασες|φτασατε|εχετε φτασει) (?:το )?οριο/;
 const CAPTCHA_WORDS = /captcha|turnstile|puzzle|i am human|not a robot|verify (?:that )?you are human/;
 /** A text CAPTCHA ("enter the code shown in the image") has no widget; its page words are the check. */
 const IMAGE_CAPTCHA = /(?:shown|you see) (?:in|on) the (?:image|picture)|characters (?:you see|shown|in the image)|type the (?:text|characters|letters) (?:you see|shown|in|below)/;
@@ -133,12 +134,17 @@ const IMAGE_CAPTCHA = /(?:shown|you see) (?:in|on) the (?:image|picture)|charact
  * real bot check widget. Unread page: the agent's reason is classified instead. Returns the agent's instruction, or null to hand over.
  */
 export function mailCodeHandoff(page: { host: string; text: string; widget: boolean } | null, reason: string, host: string | null): string | null {
+  // Operator 18/12 (EXAMPLECO Azure): «You've reached your limit with this sign-in method» after repeated Send code; every further press was one more request.
+  const asked = fold(page?.text ?? reason);
+  if (CODE_LIMIT.test(asked) && /\bcodes?\b|sign[- ]?in method|κωδικ/.test(asked)) return "Not handed over: the site limited sign-in code requests. Record space_site_signin_record outcome COOLDOWN "
+    + "(with retryAfter when the page names a time), press no Send code until then, and report the wait; never ask the operator to press Send code.";
   const widget = page ? page.widget || IMAGE_CAPTCHA.test(fold(page.text)) : CAPTCHA_WORDS.test(fold(reason));
   if (widget || MAIL_READ.test(fold(reason)) || !mailCodeAsk(page?.text ?? reason)) return null;
   // shortcut: the last two labels as the sender's domain (hub.upcloud.com mails from upcloud.com); a co.uk-style site searches wider.
   const from = (page?.host ?? host ?? "").replace(/^www\./, "").split(".").slice(-2).join(".");
   return `Not handed over: the page asks for a code sent by e-mail, not a bot check. Read the code from the mailbox (space_mail_search${from ? ` from:${from}` : ""}) `
-    + "and type it in. Request the handoff again only if no code arrived, saying so (\"read the mailbox: …\").";
+    + "and type it in: only a message newer than your code request, never a code already tried. A new code needs space_site_signin_record outcome CODE_REQUESTED "
+    + "before you press Send code (refused while one is in flight). Request the handoff again only if no code arrived, saying so (\"read the mailbox: …\").";
 }
 
 /** A tap focuses its field this soon after its touchEnd is acked (Chrome's tap gesture follows the ack). */

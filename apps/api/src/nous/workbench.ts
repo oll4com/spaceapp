@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DeployQueueReport, DeployQueueTicket, NousDecision } from "@space/contracts";
 
 /**
@@ -16,18 +17,20 @@ const hhmm = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
  * Step log 30/11 06:22-06:30Z: with the hour over, Nous put the promote off three times behind dev tickets and told the operator "a promote
  * now would be refused", which no rule says (space-queue.mjs promotableDevHead, operator 21/10). The stable queue's own line says when one may run.
  */
-function promoteLine(stable: DeployQueueReport, now: number): string {
+function promoteLine(stable: DeployQueueReport, now: number, turbo = false): string {
   const flying = stable.active.find(promotes);
   if (flying) return `Promote: ${flying.id} is in flight (${flying.status}); the next one waits one hour from when it is DEPLOYED.`;
   if (stable.paused) return "Promote: held while this queue is PAUSED.";
   const last = stable.recent.filter((ticket) => ticket.status === "DEPLOYED" && promotes(ticket)).map((ticket) => Date.parse(ticket.statusSince ?? ticket.updatedAt)).filter(Number.isFinite).sort((a, b) => b - a)[0];
+  // Turbo (turbo.ts) outranks the hour: the allowed promote runs now with --urgent.
+  if (turbo && last !== undefined && last + PROMOTE_GAP_MS > now) return `Promote: TURBO ON, so an allowed promote runs now with space-queue promote --urgent (no one-an-hour gap; the last went live ${hhmm(last)}).`;
   if (last !== undefined && last + PROMOTE_GAP_MS > now) return `Promote: the next may run from ${hhmm(last + PROMOTE_GAP_MS)} (one an hour; the last went live ${hhmm(last)}).`;
   return `Promote: may run now${last === undefined ? "" : ` (the last went live ${hhmm(last)}, over an hour ago)`}. A dev batch still verifying or deploying never blocks it or gets it refused: `
     + "the promote ships the newest verified dev commit, so do not wait for a dev ticket to end.";
 }
 
 /** space_queue_status: each merge queue's state with its active and recent tickets, or one ticket in full. */
-export function nousQueueText(queues: Array<{ name: string; report: DeployQueueReport | null }>, ticketId?: string, now = Date.now()): string {
+export function nousQueueText(queues: Array<{ name: string; report: DeployQueueReport | null }>, ticketId?: string, now = Date.now(), turbo = false): string {
   if (ticketId) {
     for (const { name, report } of queues) {
       const ticket = [...report?.active ?? [], ...report?.recent ?? []].find((entry) => entry.id === ticketId);
@@ -43,15 +46,15 @@ export function nousQueueText(queues: Array<{ name: string; report: DeployQueueR
     }
     return `No ticket ${ticketId} among the active and the 30 newest tickets of each queue.`;
   }
-  return queueSections(queues, now).join("\n\n");
+  return queueSections(queues, now, turbo).join("\n\n");
 }
 
-function queueSections(queues: Array<{ name: string; report: DeployQueueReport | null }>, now: number): string[] {
+function queueSections(queues: Array<{ name: string; report: DeployQueueReport | null }>, now: number, turbo = false): string[] {
   return queues.map(({ name, report }) => {
     if (!report?.available) return `${name} queue: not readable here.`;
     const batch = report.current ? `; batch ${report.current.batchId} ${report.current.phase} (${report.current.ticketIds.join(", ")})` : "";
     return [`${name} queue: daemon ${report.daemonRunning ? "running" : "NOT running"}${report.paused ? `, PAUSED since ${report.paused.at} (${report.paused.reason})` : ""}${batch}.`,
-      ...(name === "stable" && queues.some((queue) => queue.name === "dev") ? [promoteLine(report, now)] : []), `Active (${report.active.length}):`, ...report.active.map(ticketLine), `Recent:`, ...report.recent.map(ticketLine)].join("\n");
+      ...(name === "stable" && queues.some((queue) => queue.name === "dev") ? [promoteLine(report, now, turbo)] : []), `Active (${report.active.length}):`, ...report.active.map(ticketLine), `Recent:`, ...report.recent.map(ticketLine)].join("\n");
   });
 }
 
@@ -80,37 +83,36 @@ export function nousDecisionsText(decisions: NousDecision[], options: { status?:
  * same answer): an answer the same as the last one says since when nothing moved, and the same turn's repeat gets only that. Per owner and ticket,
  * and per queue: queue.md 3/12 (0 of 107 reads 2-4/12 said Unchanged, since a busy dev queue moved the whole text while stable stood).
  */
-export function queueReadText(owner: string, turnId: string, queues: Array<{ name: string; report: DeployQueueReport | null }>, ticketId?: string, now = Date.now()): string {
+export function queueReadText(owner: string, turnId: string, queues: Array<{ name: string; report: DeployQueueReport | null }>, ticketId?: string, now = Date.now(), turbo = false): string {
   const when = "read them again after a submit, a promote or a move of the ticket you follow";
   if (ticketId) return sinceLastRead(`queue\u0000${owner}\u0000${ticketId}`, turnId, nousQueueText(queues, ticketId, now), when, now);
-  const sections = queueSections(queues, now).map((text, index) => {
+  const sections = queueSections(queues, now, turbo).map((text, index) => {
     const key = `queue\u0000${owner}\u0000:${queues[index]?.name}`;
     const last = lastRead.get(key);
-    const unchanged = last?.text === text;
-    return { key, name: queues[index]?.name, report: queues[index]?.report, text, stood: unchanged && last.turnId === turnId ? last.since : null,
-      reread: unchanged && last.turnId !== turnId && now - last.at < REREAD_MS ? last : null };
+    return { key, name: queues[index]?.name, text, stood: last?.digest === digest(text) && last.turnId === turnId ? last.since : null };
   });
   // In its turn a queue that stood while another moved is one line; a whole read unchanged stays word for word for repeat-read.ts.
   const moved = sections.some((section) => section.stood === null);
-  return sections.map(({ key, name, report, text, stood, reread }) => {
+  return sections.map(({ key, name, text, stood }) => {
     const read = sinceLastRead(key, turnId, text, when, now);
-    if (moved && stood !== null) return `${name} queue: unchanged since ${hhmm(stood)}, as you read it earlier in this turn.`;
-    // Queue.md 8/12 REVIEW (step log 6/12: 42 later-turn reads within 2 min sent the same 8,000+ characters): a new turn keeps every state and
-    // ticket status but the Recent lines fold to id and status; the ticket argument reads one in full.
-    const recent = report?.recent.map(ticketLine).join("\n") ?? "";
-    if (!reread || !recent || !text.endsWith(recent)) return read;
-    return `${text.slice(0, -recent.length - 1)} unchanged since ${hhmm(reread.since)} (your last read ${hhmm(reread.at)}): `
-      + `${report!.recent.map((ticket) => `${ticket.id} ${ticket.status}`).join(", ")}. space_queue_status {"ticket"} reads one in full.`;
+    return moved && stood !== null ? `${name} queue: unchanged since ${hhmm(stood)}, as you read it earlier in this turn.` : read;
   }).join("\n\n");
 }
-/** A later turn's identical read this soon after the last one gets the short Recent line (queue.md 8/12 REVIEW; 12/12 REVIEW: 2 min missed reads 2-10 min apart, 8,000 chars each). */
+/** A later turn's identical read this soon after the last one is one line (queue.md 8/12 and 12/12 REVIEW: reads 2-10 min apart, 8,000 chars each). */
 const REREAD_MS = 10 * 60_000;
-const lastRead = new Map<string, { text: string; since: number; turnId: string; at: number }>();
+// A digest, not the text: mail threads are keyed here too and the map lives as long as the API.
+const digest = (text: string) => createHash("sha256").update(text).digest("base64");
+const lastRead = new Map<string, { digest: string; since: number; turnId: string; at: number }>();
 /** A later turn's read the same as the last says since when nothing moved and what would move it (queue.md 3/12 REVIEW: pane reports too). */
 export function sinceLastRead(key: string, turnId: string, text: string, when: string, now = Date.now()): string {
   const last = lastRead.get(key);
-  lastRead.set(key, { text, since: last?.text === text ? last.since : now, turnId, at: now });
+  const same = last?.digest === digest(text);
+  lastRead.set(key, { digest: digest(text), since: same ? last!.since : now, turnId, at: now });
   // The same turn's repeat stays word for word, so repeat-read.ts answers it "Unchanged".
-  if (last?.text !== text || last.turnId === turnId) return text;
-  return `${text}\n(Unchanged since ${hhmm(last.since)}: ${when}.)`;
+  if (!same || last!.turnId === turnId) return text;
+  // Queue.md 18/12 REVIEW (step log 16/12: pane_reports 184, mail_read 91, copilot_items 90, queue_status 80 repeats within 10 min): one line
+  // instead of the payload; the same call again in this turn is then this turn's first whole read.
+  const brief = `Unchanged since your last read at ${hhmm(last!.at)} (the same since ${hhmm(last!.since)}): ${when}. Call it again in this turn for the whole answer.`;
+  if (now - last!.at < REREAD_MS && brief.length < text.length) return brief;
+  return `${text}\n(Unchanged since ${hhmm(last!.since)}: ${when}.)`;
 }

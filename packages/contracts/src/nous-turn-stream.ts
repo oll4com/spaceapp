@@ -13,6 +13,8 @@ export interface NousTurnResult {
   /** Reported cost and token usage per model; null when the provider does not report them. */
   costUsd: number | null;
   tokens: Record<string, unknown> | null;
+  /** Claude Code's session id: its transcript is <session id>.jsonl (step log turn.end `session`, 17/12 NOTHING_NEW diagnosis). */
+  sessionId?: string | null;
 }
 
 const MAX_USAGE_JSON_CHARS = 8_192;
@@ -27,7 +29,7 @@ const OVERSIZED_RESULT = "Claude Code's answer exceeded the output limit.";
 export function parseNousTurnOutput(stdout: string): NousTurnResult {
   const line = stdout.trim().split("\n").reverse().find((entry) => entry.trim().startsWith("{"));
   if (!line) throw new Error(stdout.trim().slice(0, 180) || "Claude Code gave no answer.");
-  const parsed = JSON.parse(line) as { type?: unknown; provider?: unknown; result?: unknown; is_error?: unknown; num_turns?: unknown; subtype?: unknown; total_cost_usd?: unknown; modelUsage?: unknown };
+  const parsed = JSON.parse(line) as { type?: unknown; provider?: unknown; result?: unknown; is_error?: unknown; num_turns?: unknown; subtype?: unknown; total_cost_usd?: unknown; modelUsage?: unknown; session_id?: unknown };
   if (!parsed || parsed.type !== "result") throw new Error("The CLI stopped before returning a result.");
   const provider = ({ codex: "Codex", gemini: "Gemini", openrouter: "OpenRouter", deepseek: "DeepSeek", opencode: "OpenCode" } as Record<string, string>)[String(parsed.provider)] ?? "Claude Code";
   const text = typeof parsed.result === "string" ? parsed.result : "";
@@ -35,7 +37,7 @@ export function parseNousTurnOutput(stdout: string): NousTurnResult {
   const usage = parsed.modelUsage && typeof parsed.modelUsage === "object" && !Array.isArray(parsed.modelUsage) ? parsed.modelUsage as Record<string, unknown> : null;
   return { text: text || (isError ? `${provider} stopped (${String(parsed.subtype ?? "error")}).` : ""), isError, turns: typeof parsed.num_turns === "number" ? parsed.num_turns : null,
     costUsd: typeof parsed.total_cost_usd === "number" && Number.isFinite(parsed.total_cost_usd) && parsed.total_cost_usd >= 0 ? parsed.total_cost_usd : null,
-    tokens: usage && JSON.stringify(usage).length <= MAX_USAGE_JSON_CHARS ? usage : null };
+    tokens: usage && JSON.stringify(usage).length <= MAX_USAGE_JSON_CHARS ? usage : null, sessionId: typeof parsed.session_id === "string" ? parsed.session_id : null };
 }
 
 /**

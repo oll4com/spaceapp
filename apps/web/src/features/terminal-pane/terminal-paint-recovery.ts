@@ -1,12 +1,20 @@
 import type { Terminal } from "@xterm/xterm";
 import { emitAppDiagnosticsPerformance } from "../../app-diagnostics/app-diagnostics-performance.js";
 import { getAppDiagnosticsClientState } from "../../app-diagnostics/app-diagnostics-bootstrap.js";
+import { observedTerminalHostSize } from "./terminal-geometry-coordinator.js";
 import {
   edgeLeakShouldEmit,
   scanTerminalEdgeLeak
 } from "./terminal-edge-leak-detector.js";
 
 const PAINT_SETTLE_MS = 250;
+
+// The visibility:hidden rules in styles.css that cover a laid-out terminal host, read from attributes instead of
+// getComputedStyle (a style recalc per pane every 250 ms): a pending initial geometry and a hidden warm room.
+function hiddenByLayout(host: HTMLElement): boolean {
+  return host.dataset.terminalInitialGeometry === "pending" ||
+    host.closest('.room-runtime-layer[data-presentation-state="hidden"]') !== null;
+}
 
 // Compare presentation with the public buffer, never with a transcript replay.
 // A valid grid can still have lost DOM rows after a renderer invalidation; the
@@ -88,8 +96,9 @@ export function watchTerminalPaint(
   };
   const check = () => {
     timer = null;
-    if (!eligible() || ownerWindow.getComputedStyle(host).visibility === "hidden") return;
-    const bounds = host.getBoundingClientRect();
+    if (!eligible() || hiddenByLayout(host)) return;
+    // The shared host observer already knows the size; measure only a host it has not reported yet.
+    const bounds = observedTerminalHostSize(host) ?? host.getBoundingClientRect();
     if (bounds.width <= 0 || bounds.height <= 0) return;
     if (terminalPaintIsStale(terminal, host)) terminal.refresh(0, terminal.rows - 1);
     // The edge-leak scan is Debug evidence only: with Debug off, 16 scans after a warm reveal cost ~190+ ms of main thread.

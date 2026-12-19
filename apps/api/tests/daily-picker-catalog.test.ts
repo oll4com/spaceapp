@@ -44,17 +44,19 @@ it('refreshes configured providers and profiles once, persists across restarts, 
     managed.mockResolvedValueOnce({status:'unavailable',models:[]});
     await after.refresh();
     expect(after.managed()).toMatchObject({models:[model('future')],lastAttemptAt:clock,lastRefreshedAt:lastGood});
+    // A failed read does not hold the day: the next run reads again (18/12).
     const restarted = createDailyPickerCatalog(input);
     await restarted.bootstrap(); await restarted.refresh();
-    expect(restarted.managed()).toEqual(after.managed()); expect(managed).toHaveBeenCalledTimes(2);
+    expect(restarted.managed()).toMatchObject({models:[model('future')],lastAttemptAt:clock,lastRefreshedAt:clock}); expect(managed).toHaveBeenCalledTimes(3);
+    await restarted.refresh(); expect(managed).toHaveBeenCalledTimes(3);
     restarted.update([]); expect(restarted.managed().models).toHaveLength(2);
     clock = '2026-12-19T00:00:00.000Z';
     managed.mockResolvedValueOnce({status:'managed',models:[]});
     await restarted.refresh();
-    expect(restarted.managed()).toEqual({status:'managed',models:[],lastAttemptAt:clock,lastRefreshedAt:clock});
+    expect(JSON.parse(await readFile(join(dir,'managed.json'),'utf8'))).toEqual({status:'managed',models:[],lastAttemptAt:clock,lastRefreshedAt:clock});
     // An empty catalog does not hold the day: the next restart asks again (operator 17/12).
     const empty = createDailyPickerCatalog(input); await empty.bootstrap();
-    expect(managed).toHaveBeenCalledTimes(4);
+    expect(managed).toHaveBeenCalledTimes(5);
     expect(empty.managed()).toMatchObject({status:'managed',models:[model('future')],lastAttemptAt:clock});
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
@@ -110,4 +112,22 @@ it('reads the managed catalog again the same day when a provider account changes
 it('starts the restart discovery once the API listens, since Space Gateway reads Azure credit room back from it', async () => {
   const app = await readFile(new URL('../src/app.ts', import.meta.url), 'utf8');
   expect(app).toMatch(/addHook\("onListen", async \(\) => \{\n\s+void picker\.bootstrap\(\)/);
+});
+
+it('re-reads an empty managed catalog while it is shown, at most every 5 minutes', async () => {
+  let clock = Date.parse('2026-12-18T09:00:00.000Z');
+  const managed = vi.fn().mockResolvedValue({status:'managed',models:[]});
+  const picker = createDailyPickerCatalog({now:()=>clock, rankingPath:'/nonexistent/ranking.json', managed, native:vi.fn(), serverCatalog:vi.fn(), chat:vi.fn(),
+    enabled:async()=>true, registry:async()=>({data:[]}), store:{listCliAccountProfiles:()=>[],listActivePaneCliSessions:()=>[]},
+    gateway:()=>({poolModels:vi.fn(),getSettings:async()=>({disabledModels:[]})})} as unknown as Parameters<typeof createDailyPickerCatalog>[0]);
+  await picker.bootstrap();
+  expect(managed).toHaveBeenCalledOnce();
+  picker.managed(); picker.managed();
+  await vi.waitFor(() => expect(managed).toHaveBeenCalledTimes(2));
+  managed.mockResolvedValue({status:'managed',models:[model('back')]});
+  picker.managed(); expect(managed).toHaveBeenCalledTimes(2);
+  clock += 300_000;
+  picker.managed();
+  await vi.waitFor(() => expect(picker.managed().models).toEqual([model('back')]));
+  expect(managed).toHaveBeenCalledTimes(3);
 });

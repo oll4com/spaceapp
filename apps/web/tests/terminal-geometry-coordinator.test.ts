@@ -326,6 +326,25 @@ describe("terminal geometry coordinator", () => {
     first.coordinator.dispose(); second.coordinator.dispose();
   });
 
+  it("proposes every queued pane's dimensions before any pane fits", async () => {
+    const first = fixture();
+    const second = fixture();
+    first.coordinator.syncVisibility(); second.coordinator.syncVisibility();
+    await flushAnimationFrame(); await flushAnimationFrame();
+    const order: string[] = [];
+    first.fitAddon.proposeDimensions.mockImplementation(() => (order.push("propose:first"), { cols: 64, rows: 24 }));
+    second.fitAddon.proposeDimensions.mockImplementation(() => (order.push("propose:second"), { cols: 64, rows: 24 }));
+    first.fitAddon.fit.mockImplementation(() => { order.push("fit:first"); });
+    second.fitAddon.fit.mockImplementation(() => { order.push("fit:second"); });
+    first.setHostSize(640, 400); second.setHostSize(640, 400);
+    first.coordinator.requestRefit({ delayedPass: false });
+    second.coordinator.requestRefit({ delayedPass: false });
+    await flushAnimationFrame();
+    expect(order.slice(0, 3)).toEqual(["propose:first", "propose:second", "fit:first"]);
+    expect(order).toContain("fit:second");
+    first.coordinator.dispose(); second.coordinator.dispose();
+  });
+
   it("cancels a synchronized-frame wait when hidden and reuses stable warm geometry", async () => {
     const current = fixture();
     const modes = { synchronizedOutputMode: false };

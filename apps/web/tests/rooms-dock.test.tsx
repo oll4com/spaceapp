@@ -184,12 +184,12 @@ describe("roomPaneTypeIcons", () => {
 describe("RoomsDockPanel", () => {
   afterEach(() => cleanup());
 
-  function Panel({ overrides, initialRooms, selectedRoomId = "a", listsEveryRoom = false, presentationRoom = null }: { overrides?: Partial<RoomsDockPanelProps["actions"]>; initialRooms?: Room[]; selectedRoomId?: string; listsEveryRoom?: boolean; presentationRoom?: Room | null }) {
+  function Panel({ overrides, initialRooms, selectedRoomId = "a", listsEveryRoom = false, presentationRoom = null, inboxThreads, notificationRooms }: { overrides?: Partial<RoomsDockPanelProps["actions"]>; initialRooms?: Room[]; selectedRoomId?: string; listsEveryRoom?: boolean; presentationRoom?: Room | null; inboxThreads?: Parameters<typeof selectRoomEntries>[0]["inboxThreads"]; notificationRooms?: Record<string, number> }) {
     const [rooms, setRooms] = useState(initialRooms ?? [room("a", 0), room("b", 1, { ownerUserId: "user:other", name: "Other" })]);
     const dock: RoomsDock = useRoomsDock({ rooms, setRooms, reportError: () => undefined, addNamedProjectPreset: () => undefined });
     const { entries, isRoomListFiltered } = selectRoomEntries({
       rooms, selectedRoomId, panes: [] as Pane[], roomRuntimes: {}, completions: {}, roomCliActivityCounts: {},
-      isAdminMode: false, userId: "user:me", dock, userEmailById: new Map(), listsEveryRoom
+      isAdminMode: false, userId: "user:me", dock, userEmailById: new Map(), listsEveryRoom, inboxThreads, notificationRooms
     });
     return (
       <RoomsDockPanel
@@ -215,6 +215,27 @@ describe("RoomsDockPanel", () => {
     render(<Panel listsEveryRoom />);
     const icons = screen.getByLabelText("Open pane types: Mail Copilot, Browser, Job Copilot");
     expect([...icons.querySelectorAll("[data-pane-mode]")].map((icon) => icon.getAttribute("title"))).toEqual(["Mail Copilot", "Browser", "Job Copilot"]);
+  });
+
+  it("names why a room needs the operator on its dot, opens that pane, turns red when urgent and sorts it first on request", () => {
+    window.localStorage.removeItem("space.roomsDock.attentionFirst");
+    const opened = vi.fn();
+    window.addEventListener("space:plan-pane:open", opened);
+    const { container } = render(<Panel listsEveryRoom initialRooms={[room("a", 0), room("b", 1, { name: "Other", projectPath: "/srv/other" })]} notificationRooms={{ b: 1 }}
+      inboxThreads={[{ title: "Approve the deploy", priority: "URGENT", waitingFor: "OPERATOR", refs: { roomId: "b", paneId: "pane:x" } }]} />);
+    const order = () => [...container.querySelectorAll(".room-item")].map((item) => item.getAttribute("data-room-id"));
+    expect(order()).toEqual(["a", "b"]);
+    expect(container.querySelector('.room-item[data-room-id="b"]')?.className).toContain("is-urgent");
+    expect(container.querySelector('.room-item[data-room-id="a"] button.room-status-slot')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Other needs attention: Approve the deploy. Open the pane" }));
+    expect((opened.mock.calls[0]![0] as CustomEvent).detail).toEqual({ roomId: "b", paneId: "pane:x" });
+    window.removeEventListener("space:plan-pane:open", opened);
+    // The default project folder is not repeated on every row; another one is.
+    expect([...container.querySelectorAll(".room-folder")].map((folder) => folder.textContent)).toEqual(["other"]);
+    fireEvent.click(screen.getByRole("button", { name: "Rooms that need you first" }));
+    expect(order()).toEqual(["b", "a"]);
+    expect(window.localStorage.getItem("space.roomsDock.attentionFirst")).toBe("1");
+    window.localStorage.removeItem("space.roomsDock.attentionFirst");
   });
 
   it("lists own rooms, filters by search and opens a room", { timeout: 30_000 }, () => {

@@ -94,16 +94,13 @@ describe("Space API config", () => {
 
   it("uses bounded Postgres pool defaults and accepts explicit API overrides", () => {
     const defaults = getApiConfig({});
-    expect(defaults.databasePoolMax).toBe(10);
     expect(defaults.databasePoolIdleTimeoutMs).toBe(30000);
     expect(defaults.databasePoolConnectionTimeoutMs).toBe(5000);
 
     const configured = getApiConfig({
-      SPACE_DATABASE_POOL_MAX: "24",
       SPACE_DATABASE_POOL_IDLE_TIMEOUT_MS: "45000",
       SPACE_DATABASE_POOL_CONNECTION_TIMEOUT_MS: "7000"
     });
-    expect(configured.databasePoolMax).toBe(24);
     expect(configured.databasePoolIdleTimeoutMs).toBe(45000);
     expect(configured.databasePoolConnectionTimeoutMs).toBe(7000);
   });

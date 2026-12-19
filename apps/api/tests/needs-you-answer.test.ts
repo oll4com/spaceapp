@@ -114,6 +114,22 @@ describe("answering a needs-you record from its card", () => {
     expect(f.deps.send).toHaveBeenLastCalledWith(owner, expect.stringContaining("Space did not type it: a release needs its check"), expect.anything());
   });
 
+  it("operator 17/12 (Iris, card 4ce7c0bc): their own words go into the menu's Type something entry while the screen still asks it", async () => {
+    const f = await fixture();
+    const screen = "Mark them read?\n1. Leave them\n2. Mark all read\n3. Type something else";
+    const card = async () => (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "ROOM_AGENT", kind: "QUESTION", severity: "ATTENTION",
+      title: "Iris works on mail", body: screen, link: { roomId: room.id, paneId: pane.id }, dedupeKey: `test:${makeSpaceId("k")}`, payload: { ask: roomQuestionAsk(screen) } })).id;
+    f.deps.paneQuestion.mockResolvedValue(screen);
+    f.deps.answerPrompt.mockResolvedValue({ ok: true, display: "Answered Iris", result: "typed" });
+    expect((await f.answer(await card(), { text: "check them\none by one" })).json()).toMatchObject({ routed: "PANE" });
+    expect(f.deps.answerPrompt.mock.calls.map((call) => call.slice(3))).toEqual([["3", false], ["check them one by one"]]);
+    // The screen moved on: nothing is typed, Nous gets the words as before.
+    f.deps.answerPrompt.mockClear();
+    f.deps.paneQuestion.mockResolvedValue("Another question?\n1. Yes\n2. No\n3. Type something else");
+    expect((await f.answer(await card(), { text: "check them" })).json()).toMatchObject({ routed: "NOUS" });
+    expect(f.deps.answerPrompt).not.toHaveBeenCalled();
+  });
+
   it("from a paired phone, answers bound for a pane or a copilot question go to Nous and type nothing (Nous Pro 1b-4b, review P1-1)", async () => {
     const f = await fixture(true, true);
     const pane = await f.raise({ question: "Pick the colour", options: ["red", "blue"], recommended: "red", answer: { kind: "PANE" } });

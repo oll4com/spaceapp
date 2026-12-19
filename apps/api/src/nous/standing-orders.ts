@@ -14,17 +14,17 @@ import { HARD_HOLDS, stalledHold, type PlanMap } from "./plan-map.js";
 const spaceAppPlan = (text: string | undefined) => /\bSpaceApp\b|\bapps\/(api|web)\/|\bpackages\/(contracts|db)\//i.test(text ?? "");
 
 /** Standing orders (operator 2026-10-21): each tick Space brings finished CLI panes and stalled plans to Nous in a STANDING turn until handled; close-out state lives in nous_pane_closeouts so a restart loses nothing. */
-import { awaitsOperator, boardWaitSettled, CLOSEOUT_NEXT, type CloseoutSkip, neverUsed, datePark, parkedForOperator, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SAVE_YOURSELF, reportSettled, savedAskOf, spaceSendsSave, staleAutoQuestion } from "./save-request.js";
+import { awaitsOperator, boardWaitSettled, judgeLastAnswer, CLOSEOUT_NEXT, type CloseoutSkip, neverUsed, datePark, parkedForOperator, parkedUntil, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SAVE_YOURSELF, reportSettled, savedAskOf, spaceSendsSave, staleAutoQuestion } from "./save-request.js";
 import { ranOneOff, taskHoldsPane, taskKeepsPaneOpen } from "./tool-guards.js"; import { closeoutKeepsOpen, markKeepsAfterTaskRun, markKeepsForTaskOnly } from "./pane-later-holds.js";
 import { createUnansweredWaits } from "./unanswered-waits.js";
 import type { NousTurnItem } from "./turn-items.js";
-import { idlePaneItems, type IdleScorePane } from "./idle-pane-round.js";
+import { idleGuardHeld, idlePaneItems, type IdleScorePane } from "./idle-pane-round.js";
 import { quote, sweepSeenKey } from "./requests-waiting.js";
-import { heldForOpeningTurn, NOUS_SWEEP_PANE_TITLE, WORK_PANE_MODEL, type WorkPaneType, sweepAreaTouched, sweepModel, sweepPane, sweepPaneType, workPaneType, freshPanes, FRESH_PANE_MS } from "./utilization.js";
+import { heldForOpeningTurn, NOUS_SWEEP_PANE_TITLE, WORK_PANE_MODEL, type WorkPaneType, sweepAreaTouched, sweepModel, sweepPane, sweepPaneType, workPaneType, freshPanes, FRESH_PANE_MS, utilizationUrgency } from "./utilization.js";
 
 export { NOUS_SWEEP_PANE_TITLE, sweepPane };
 import { localDayHour, NOUS_REVIEW_WINDOW_MS, renderDailyReview, requestKey, type NousDeferral } from "./daily-review.js";
-import { quotaPool } from "./quota-handover.js"; import { changedSinceCheck, type PaneChangeLog } from "./pane-change-log.js";
+import { turboStandingOrders } from "./turbo.js"; import { quotaPool } from "./quota-handover.js"; import { changedSinceCheck, type PaneChangeLog } from "./pane-change-log.js";
 import { COPILOT_SOURCES } from "./copilot-questions.js"; import { createCopilotRound, type CopilotRoundStore } from "./copilot-round.js"; import { copilotPaneKept } from "./copilot-queue.js";
 export { NOUS_SAVE_REQUEST, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT } from "./save-request.js";
 const MEMORY_ID = /space_memory:[a-f0-9]{6,}/i;
@@ -189,7 +189,7 @@ export function closeoutSkipReason(input: BoardPaneInput, ctx: CloseoutContext):
   if (ctx.executions.some((execution) => execution.paneId === pane.id)) return "managed";
   // 2026-11-25 REVIEW: never close or hand out a pane whose worktree still holds uncommitted changes or unmerged commits.
   if (ctx.pendingWorktrees?.has(pane.id) || (ctx.pendingWorktrees === null && isCliPane(pane))) return "pending-deliverables";
-  if (paneWorkUnfinished(input)) return "plan-open";
+  if (paneWorkUnfinished(input) && !parkedUntil(input, ctx.now)) return "plan-open";
   const summary = latestSummary(pane.id, ctx.summaries);
   const fresh = ctx.now - Date.parse(since) < wait;
   // The board's wait is a model's reading: once the pane is finished long enough Nous re-checks it.
@@ -514,7 +514,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
   const lastAway = new Map<string, number>();
   const lastUtilization = new Map<string, number>();
   /** owner + pane → when its finish last made the push urgent (one urgent push per pane per PUSH_MS). */
-  const urgentAt = new Map<string, number>();
+  const urgentAt = new Map<string, number>(), urgentWhenChanged = utilizationUrgency();
   // shortcut: in memory, so after an API restart a pane that ended with the same step open gets it once more; a plan mark if repeats show.
   const dispatched = new Map<string, string>();
   /** owner + backlog piece key → the pane Space handed it to (the push's free-pane hand-out). */
@@ -661,7 +661,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
   async function tickOwner(owner: string, settings: NousSettings): Promise<StandingTickResult> {
     const at = now(), spend = deps.spend ? await deps.spend(owner).catch(() => null) : null;
     const conserving = spend ? spend.mode !== "NORMAL" : await deps.lowToken?.(owner) ?? false;
-    const snapshot = await deps.collect(owner), orders = settings.standingOrders;
+    const snapshot = await deps.collect(owner), orders = turboStandingOrders(settings), unchangedMs = settings.turboMode ? 0 : UNCHANGED_MS;
     const panes = boardPanes(snapshot, { showClosed: false });
     const watched = await deps.watch?.observe(owner, panes, at).catch(() => null) ?? null;
     if (watched && !conserving) await deps.afterWatch?.(owner, panes, watched, snapshot);
@@ -747,7 +747,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
         // Operator 15/12: a pane whose last own report is not DONE (or that has none) has open work: its line asks for the act that passes, and Space never saves or closes it.
         const readLast = savesToMemory(input.pane) && (skip !== "fresh" || inFlight) && deps.lastWorkReport;
         const last = readLast ? await deps.lastWorkReport!(owner, input.pane.id).catch(() => null) : null;
-        if (readLast && reportUnfinished(input, last)) {
+        if (readLast && !parkedUntil(input, at) && reportUnfinished(input, last)) {
           list(input, `open:${last?.at ?? "none"}`, `- ${where(input)} · ${idle} · ${last ? `last reported ${last.status.toLowerCase()} at ${hhmm(last.at)} ("${last.summary.replace(/\s+/g, " ")}")` : "no report of its own"}, no done report since: `
             + "its work is not finished (operator 15/12: finished = no open plan step AND its last report done), so no save or close"
             + " → send its next step or \"continue\" (space_send_to_pane), or record its wait (space_pane_checked WAITING_OPERATOR, WAITING_DATE or BLOCKED with nextCheckInMinutes)");
@@ -773,7 +773,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
         } else if (skip === "board-check" && (!row || !row.closedAt || row.closedAt < paneSince!) && !(boardWaitSettled(input.pane, last, tabs(input), paneSince!, at) && deps.dispatch && await deps.dispatch(owner, input.room.id, input.pane.id, NOUS_SAVE_TEXT).catch(() => false) !== false)) {
           const board = latestSummary(input.pane.id, snapshot.summaries)!;
           list(input, `board:${board.waitsOn}`, `- ${where(input)} · ${idle} · the board says it waits on ${board.waitsOn.toLowerCase().replace("_", " ")} ("${(board.detail ?? board.line).slice(0, 140)}"), nothing is open for the operator`
-            + ` → read it (space_pane_reports); its task done: ${savesToMemory(input.pane) ? `send it exactly "${NOUS_SAVE_TEXT}" (space_send_to_pane, when now)` : "close it (space_close_pane, nothing to save)"}; still waiting: space_pane_checked WAITING_OPERATOR or WAITING_DATE with nextCheckInMinutes (space_notify_operator when it needs their hands)`);
+            + ` → read it (space_pane_reports); its task done and its last answer leaving nothing to fix or do: ${savesToMemory(input.pane) ? `send it exactly "${NOUS_SAVE_TEXT}" (space_send_to_pane, when now)` : "close it (space_close_pane, nothing to save)"}; still waiting: space_pane_checked WAITING_OPERATOR or WAITING_DATE with nextCheckInMinutes (space_notify_operator when it needs their hands)`);
         } else if (!skip && !savesToMemory(input.pane)) {
           // Nothing to save (operator 27/10: browsers, plain shells and every other pane type close once nobody uses them).
           list(input, "close", `- ${where(input)} · ${closeKind(input.pane)} · unused ${durationText(at - Date.parse(paneSince!))}${tabs(input)}${task ? ` · task "${task.title}": Space reopens the pane when it runs` : ""}`
@@ -784,7 +784,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
             : row.state === "VERIFIED" ? `worked after its save ${row.verifiedMemoryId} (${hhmm(row.updatedAt)})` : `worked after its save was asked (${hhmm(row.retriedAt ?? row.requestedAt)})`;
           if (spaceSendsSave(input.pane, last, tabs(input)) && deps.dispatch && await deps.dispatch(owner, input.room.id, input.pane.id, NOUS_SAVE_TEXT).catch(() => false) !== false) continue;
           list(input, older ? `stale:${row!.updatedAt}` : "ask", `- ${where(input)} · ${idle}${input.pane.mode === "TERMINAL" ? "" : ` · ${input.pane.mode} pane: close it only when its copilot has nothing scheduled`}`
-            + `${task ? ` · task "${task.title}": Space reopens the pane when it runs` : datePark(input.check, at) ? ` · waits until ${dayHhmm(input.check!.nextCheckAt!)}: once it is closed, space_nous_followup for then reopens it (space_send_to_pane with its next step)` : ""} · ${older ? `${older}, not saved since` : "save not asked yet"} → send it exactly "${NOUS_SAVE_TEXT}" (space_send_to_pane, when now)`);
+            + `${task ? ` · task "${task.title}": Space reopens the pane when it runs` : parkedUntil(input, at) ? ` · waits until ${dayHhmm(parkedUntil(input, at)!)}: save and close it now; space_close_pane adds the task that reopens it then` : ""} · ${older ? `${older}, not saved since` : "save not asked yet"}${judgeLastAnswer(input.report)}, send it exactly "${NOUS_SAVE_TEXT}" (space_send_to_pane, when now)`);
         }
       }
     }
@@ -800,12 +800,12 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     const avoided = (planId: string) => spend?.mode === "LOW" && spend.avoid.includes(poolOf(paneOf(planId)) ?? "\u0000");
     // A pane whose pool has no room refuses work, so its plan or request goes to a free pane with room (nous_msg:d2faedf0).
     const noRoom = (paneId: string | null | undefined) => Boolean(paneId && spend?.refused?.includes(poolOf(paneId) ?? "\u0000"));
-    const due = activity.filter((item) => item.stalled && (!item.lastNudgedAt || at - Date.parse(item.lastNudgedAt) >= Math.max(orders.stalledAfterHours * 3_600_000, UNCHANGED_MS)) && !avoided(item.planId));
+    const due = activity.filter((item) => item.stalled && (!item.lastNudgedAt || at - Date.parse(item.lastNudgedAt) >= Math.max(orders.stalledAfterHours * 3_600_000, unchangedMs)) && !avoided(item.planId));
     // Hold A: each stalled plan is an item the turn must act on (Space does not take its NOTHING_NEW while one has no act).
     const planItems: NousTurnItem[] = due.map((item) => ({ key: `plan:${item.planId}`, kind: "PLAN", plan: item.planId, ...(paneOf(item.planId) ? { pane: paneOf(item.planId)! } : {}),
       ...(item.pane ? { paneName: item.pane.label } : {}), line: `Stalled plan [${item.planId}] "${item.title.replace(/\s+/g, " ")}" ${item.percent}%, unchanged ${durationText(item.hours * 3_600_000)}: one concrete action now (a next step to its pane, or its wait recorded).` }));
     // A parked plan whose NOUS/AGENT condition is open and stalled is a hold-A item: do it or record it MET (nous_msg:4080b166).
-    const stalledMs = Math.max(orders.stalledAfterHours * 3_600_000, UNCHANGED_MS);
+    const stalledMs = Math.max(orders.stalledAfterHours * 3_600_000, unchangedMs);
     if (deps.parkedStore && !parkedLoaded) { parkedLoaded = true; for (const [key, last] of Object.entries(await deps.parkedStore.read().catch(() => ({})))) if (!lastParked.has(key)) lastParked.set(key, last); }
     // The newest open ask per plan: an older one it replaced is not the question now.
     const asks = new Map((nudging && deps.parked && deps.openDecisions ? await deps.openDecisions(owner).catch(() => []) : []).filter((decision) => decision.refs.planId)
@@ -819,7 +819,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     const stuck = (deps.stuck ? await deps.stuck(owner).catch((error) => { warn({ err: error, owner }, "Nous stuck panes failed."); return []; }) : [])
       .filter((entry) => at - (lastStuck.get(`${owner}\u0000${entry.paneId}`) ?? 0) >= UNCHANGED_MS);
     const stuckItems: NousTurnItem[] = stuck.map((entry) => ({ key: `stuck:${entry.paneId}`, kind: "STUCK", pane: entry.paneId, paneName: entry.label, line: `${entry.label} (${entry.paneId}) · ${entry.line}` })), waitItems = await waits.due(owner, panes, at);
-    const idle = idlePaneItems({ scored: deps.idleScored?.(owner) ?? [], panes, now: at, promptedAt: ctx.promptedAt ?? (() => -Infinity),
+    const scored = deps.idleScored?.(owner) ?? [], idle = idlePaneItems({ scored, held: await idleGuardHeld(scored, () => api.roomCloseouts(owner)), panes, now: at, promptedAt: ctx.promptedAt ?? (() => -Infinity),
       listedAt: (paneId) => lastIdle.get(`${owner}\u0000${paneId}`) ?? -Infinity, operatorHold: (input) => ctx.operatorPane?.(input.pane) ?? null });
     if (idle.items.length) /* listed panes only, not every tick (stable 16-17/12: ~180 warns/24h, idle: []) */ warn({ owner, idle: idle.items.map((item) => item.paneName) }, `Nous idle panes past 60 min with no act: ${idle.section.split("\n")[0]}`);
     let turn: StandingResult | null = null;
@@ -864,7 +864,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     // Kept cadences: the pane round's line (and copilot-round.ts's) every 30 minutes while panes are due; the Away round every 30 minutes with nothing due.
     if (deps.paneRound && deps.notice && at - (lastRound.get(owner) ?? 0) >= RELIST_MS) {
       lastRound.set(owner, at);
-      for (const [key, line] of [["pane-round", await deps.paneRound(owner, snapshot.rooms).catch(() => null)] as const, ...await copilotRound(owner, snapshot.copilotItems, at)]) if (line) await deps.notice(owner, key, line);
+      for (const [key, line, items] of [["pane-round", await deps.paneRound(owner, snapshot.rooms).catch(() => null), undefined] as const, ...await copilotRound(owner, snapshot.copilotItems, at)]) if (line) await deps.notice(owner, key, line, items);
     }
     // Push: while utilization is under 90 %, calm and CLI panes have room, one line carries every runnable item until dispatched or its wait recorded; a newly finished pane is pushed at once.
     const pushedAt = lastUtilization.get(owner) ?? 0;
@@ -886,7 +886,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     const finishers = [...freed.map((input) => input.pane.id), ...activity.filter((item) => item.ready && !avoided(item.planId) && finishedSince(item.pane?.since)).map((item) => paneOf(item.planId) ?? item.planId)]
       .filter((id) => at - (urgentAt.get(`${owner}\u0000${id}`) ?? -Infinity) >= PUSH_MS);
     const newlyFinished = finishers.length > 0;
-    if (deps.utilizationLow && deps.notice && (at - pushedAt >= PUSH_MS - MINUTE || newlyFinished)) {
+    if (deps.utilizationLow && deps.notice && (at - pushedAt >= (settings.turboMode ? 0 : PUSH_MS - MINUTE) || newlyFinished)) {
       // A plan whose whole-plan wait is on someone still runs its other steps (stalled-plans.ts); one whose waiting steps are all BLOCKED does not.
       const asking = (paneId: string | null) => { const input = paneId ? panes.find((entry) => entry.pane.id === paneId) : undefined; return Boolean(input && questionOpen(input, ctx)); };
       const work = activity.filter((item) => (item.stalled || item.ready) && item.openStep && item.pane?.state !== "working" && !avoided(item.planId) && !closing(paneOf(item.planId)) && !asking(paneOf(item.planId))
@@ -1107,7 +1107,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
           for (const [key, when] of urgentAt) if (at - when >= PUSH_MS) urgentAt.delete(key);
           for (const id of finishers) urgentAt.set(`${owner}\u0000${id}`, at);
         }
-        await deps.notice(owner, "utilization-low", shown, [...(quiet || quotaOut ? [] : [utilization]), ...freeItems, ...unpanedLeft, ...workItems, ...idle, ...taskItems, ...requestItems].map((item) => ({ ...item, always: true })), newlyFinished && forNous);
+        const pushed = [...(quiet || quotaOut ? [] : [utilization]), ...freeItems, ...unpanedLeft, ...workItems, ...idle, ...taskItems, ...requestItems]; await deps.notice(owner, "utilization-low", shown, pushed.map((item) => ({ ...item, always: true })), urgentWhenChanged(owner, pushed, newlyFinished && forNous));
       }
     }
     if (deps.away && at - (lastAway.get(owner) ?? 0) >= RELIST_MS && await deps.away(owner).catch(() => false)) {
@@ -1117,14 +1117,13 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     }
     return { paneLines: lines.length + cardLines.length, stalledPlans: due.length, turn, idlePanes };
   }
-
-  return {
+  const api = {
     /** Every minute from the wiring: each owner runs when its tick interval passed; an overlapping run is skipped. */
     async tick(onTick?: (owner: string, result: StandingTickResult) => void): Promise<void> {
       for (const owner of await deps.owners()) {
         const settings = await deps.settings(owner).catch(() => null);
         if (!settings?.enabled || running.has(owner)) continue;
-        const interval = settings.standingOrders.tickMinutes * MINUTE;
+        const interval = turboStandingOrders(settings).tickMinutes * MINUTE;
         if (now() - (lastTick.get(owner) ?? 0) < interval - 5_000) continue;
         lastTick.set(owner, now());
         running.add(owner);
@@ -1150,7 +1149,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
       const settings = await deps.settings(owner);
       const snapshot = await deps.collect(owner);
       const rows = new Map((await deps.closeouts.list(owner)).map((row) => [row.paneId, row]));
-      const ctx = closeoutContext(snapshot, settings.standingOrders, at, rows);
+      const ctx = closeoutContext(snapshot, turboStandingOrders(settings), at, rows);
       return (await Promise.all(boardPanes(snapshot, { showClosed: false }).filter((input) => !roomId || input.pane.roomId === roomId).map(async (input): Promise<RoomCloseout> => {
         const since = closeoutSince(input, ctx);
         const found = closeoutSkipReason(input, ctx);
@@ -1158,7 +1157,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
         const unused = savesToMemory(input.pane) && (found === null || found === "fresh" || found === "board-check" || found === "keep-open") && neverUsed(input.pane, input.report, ctx.promptedAt?.(input.pane.id) ?? -Infinity, at);
         // Operator 15/12: a pane whose last own report is not DONE never saves nor closes (the close guard, the save guard and space_pane_checked read this);
         // a skip that already holds it (awaits-operator, ...) keeps its own next step, only its close goes.
-        const unfinished = !unused && (found === null || found === "fresh" || found === "board-check" || SAVED_PASSES.has(found)) && savesToMemory(input.pane) && Boolean(deps.lastWorkReport)
+        const unfinished = !unused && !parkedUntil(input, at) && (found === null || found === "fresh" || found === "board-check" || SAVED_PASSES.has(found)) && savesToMemory(input.pane) && Boolean(deps.lastWorkReport)
           && reportUnfinished(input, await deps.lastWorkReport!(owner, input.pane.id).catch(() => null));
         const skip: CloseoutSkip | null = unfinished && !closeoutKeepsOpen(found) ? "plan-open" : found;
         const passes = skip === null || skip === "fresh" || skip === "board-check";
@@ -1170,7 +1169,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
           : live?.state === "VERIFIED" ? `save ${live.verifiedMemoryId ?? "verified"} of ${hhmm(live.updatedAt)} predates its last work, not verified since`
           : live ? `save asked ${hhmm(live.retriedAt ?? live.requestedAt)}${standing(live) ? ", not verified" : " predates its last work, not asked since"}` : "save not asked";
         return { pane: input.pane, state: runStopped(input) ? "idle" : input.state, since, idleMinutes: since ? Math.max(0, Math.round((at - Date.parse(since)) / MINUTE)) : null, save, savedAsk: savedAskOf(verified ? askAt(live!) : undefined, since),
-          closable: unused || skip === "operator-park" || (!unfinished && (passes ? !savesToMemory(input.pane) || verified : SAVED_PASSES.has(skip!) && verified)), skip };
+          closable: unused || skip === "operator-park" || (!unfinished && (passes ? !savesToMemory(input.pane) || verified : SAVED_PASSES.has(skip!) && verified)), skip, reopenAt: parkedUntil(input, at) };
       }))).sort((left, right) => (left.since ?? "\uffff").localeCompare(right.since ?? "\uffff"));
     },
     /** With no new work since, a verified save is not asked again, nor an unverified one before NOUS_SAVE_WAIT_MS or a third time; returns each pane's refusal line. */
@@ -1240,7 +1239,8 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
       }
     }
   };
+  return api;
 }
 export type NousStandingOrders = ReturnType<typeof createStandingOrders>;
 /** R43-1: one open pane of a room as the standing orders read it (`roomCloseouts`). */
-export interface RoomCloseout { pane: Pane; state: string; since: string | null; idleMinutes: number | null; save: string; savedAsk?: number; closable: boolean; skip: CloseoutSkip | null }
+export interface RoomCloseout { pane: Pane; state: string; since: string | null; idleMinutes: number | null; save: string; savedAsk?: number; closable: boolean; skip: CloseoutSkip | null; reopenAt?: string | null }

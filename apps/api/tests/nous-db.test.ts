@@ -424,7 +424,7 @@ describe("space_db_query statements", () => {
     expect(await tools.execute("space_db_query", { sql: "SELECT kind FROM security_copilot_events" }, { owner: "user:operator", turnId: "t", callId: "c", traceId: "x" }))
       .toMatchObject({ ok: false, display: "Reading the database failed", meta: { dbCode: "42703", dbGuess: "kind" } });
     // Daily Nous errors 14/11 (18:06 42702, 20:16 21000): the answer says the forms to use, so these are refusals too; a timeout too (slice 19 r2).
-    for (const [error, refused] of [['Postgres: column reference "status" is ambiguous (code 42702)', true], ["Postgres: more than one row returned by a subquery used as an expression (code 21000)", true], ["Postgres: canceling statement due to statement timeout (code 57014)", true], ['Postgres: invalid input syntax for type timestamp with time zone: "2026-11-16 04:3x" (code 22007)', true]] as const) {
+    for (const [error, refused] of [['Postgres: column reference "status" is ambiguous (code 42702)', true], ["Postgres: more than one row returned by a subquery used as an expression (code 21000)", true], ["Postgres: canceling statement due to statement timeout (code 57014)", true], ['Postgres: invalid input syntax for type timestamp with time zone: "2026-11-16 04:3x" (code 22007)', true], ["Postgres: ORDER BY position 2 is not in select list (code 42P10)", true]] as const) {
       const failing = createNousTools({ db: { query: async () => { throw new Error(error); } } } as unknown as NousToolDeps);
       expect((await failing.execute("space_db_query", { sql: "SELECT 1" }, { owner: "user:operator", turnId: "t", callId: "c", traceId: "x" })).refused).toBe(refused);
     }
@@ -573,6 +573,9 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
     expect(table).toContain("Nearest tables: notes, note_tags");
     // Daily Nous errors 14/11 (20:16 21000): a many-row subquery names IN, = ANY, LIMIT 1 and the aggregates.
     expect(await db.query({ sql: "SELECT (SELECT id FROM notes) AS one" }).catch((error: Error) => error.message)).toContain("compare with IN (SELECT ...) or = ANY(ARRAY(SELECT ...))");
+    // Queue 18/12 REVIEW (42P10): ORDER BY past the select list says to add the column or order by an alias.
+    expect(await db.query({ sql: "SELECT id FROM notes ORDER BY 2" }).catch((error: Error) => error.message)).toContain("add that column to the select list");
+    expect(await db.query({ sql: "SELECT DISTINCT id FROM notes ORDER BY body" }).catch((error: Error) => error.message)).toContain("order by an alias the select list defines");
     // R36-b (1/11 20:32 UTC): a memory table that does not exist names space_memory_recall.
     expect(await db.query({ sql: "SELECT * FROM space_memory" }).catch((error: Error) => error.message)).toContain("Space Memory is files, not a table: read it with space_memory_recall");
     expect(table).not.toContain("space_memory_recall");

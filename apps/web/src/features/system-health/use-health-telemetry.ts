@@ -22,6 +22,12 @@ import {
   type HealthTone,
 } from "./health-model.js";
 
+/** The rail's summary health and /healthz RTT reads: a fresh server sample stays under the 30 s stale mark (PC traffic brief 18/12: was 9 s). */
+export const HEALTH_SUMMARY_POLL_MS = 20_000;
+/** PROBLEMS Π3 18/12: the ADMIN rail reads every part in one /api/toolbar/status call and pings /healthz apart, ~190 calls an hour. */
+export const TOOLBAR_STATUS_POLL_MS = 30_000;
+const ADMIN_RTT_POLL_MS = 50_000;
+
 export function useHealthTelemetry(
   active: boolean,
   detailed: boolean,
@@ -129,9 +135,10 @@ export function useHealthTelemetry(
     const sample = () => {
       if (disposed || document.visibilityState === "hidden") return;
       setClock(Date.now());
-      load(
+      // The open panel samples every 2 s; the ADMIN summary comes with the status read below.
+      if (readOnly || detailedRef.current) load(
         "health",
-        detailedRef.current ? 2000 : 9000,
+        detailedRef.current ? 2000 : HEALTH_SUMMARY_POLL_MS,
         () => api.systemHealth(Boolean(readOnly)),
         (next) => {
           setSnapshot(next);
@@ -142,7 +149,7 @@ export function useHealthTelemetry(
       );
       load(
         "rtt",
-        detailedRef.current ? 2000 : 9000,
+        detailedRef.current ? 2000 : readOnly ? HEALTH_SUMMARY_POLL_MS : ADMIN_RTT_POLL_MS,
         () => measureHealthRtt(),
         (value) => {
           if (value === null) return;
@@ -164,33 +171,26 @@ export function useHealthTelemetry(
           setRtt({ value: null, at: new Date().toISOString(), failed: true }),
       );
       if (!readOnly) {
-        load("sessions", 9000, () => api.toolbarCliSessions(), setSessions);
-        load("models", 29_000, () => api.systemAnalyticsModels("10m"), setModels);
+        load("status", TOOLBAR_STATUS_POLL_MS, () => api.toolbarStatus(), (status) => {
+          if (!detailedRef.current) {
+            if (status.health) {
+              setSnapshot(status.health);
+              setError(false);
+              record(status.health.metrics);
+            } else setError(true);
+          }
+          if (status.sessions) setSessions(status.sessions);
+          if (status.models) setModels(status.models);
+          if (status.accounts) setAccounts(status.accounts);
+          if (status.antigravityAccounts) setAntigravityAccounts(status.antigravityAccounts);
+          if (status.claudeAccounts) setClaudeAccounts(status.claudeAccounts);
+          if (status.apiProviderAccounts) setApiProviderAccounts(status.apiProviderAccounts);
+          if (status.environment) setEnvironment(status.environment);
+        }, () => { if (!detailedRef.current) setError(true); });
+        // A Codex cooldown is followed every 12 s, as before the shared read.
         const cooldown = computeCodexCooldown(accountsRef.current, environment, Date.now());
-        if (cooldown && cooldown.secondsRemaining <= 0) {
-          resourcesRef.current.delete("accounts");
-        }
-        const accountsTtl = cooldown ? 12_000 : 59_000;
-        load("accounts", accountsTtl, () => api.toolbarUsageAccounts(), setAccounts);
-        load(
-          "antigravityAccounts",
-          59_000,
-          () => api.toolbarAntigravityUsageAccounts(),
-          setAntigravityAccounts,
-        );
-        load(
-          "claudeAccounts",
-          59_000,
-          () => api.toolbarClaudeUsageAccounts(),
-          setClaudeAccounts,
-        );
-        load(
-          "apiProviderAccounts",
-          30_000,
-          () => api.toolbarApiProviderAccounts(),
-          setApiProviderAccounts,
-        );
-        load("environment", 59_000, () => api.codexEnvironment(), setEnvironment);
+        if (cooldown && cooldown.secondsRemaining <= 0) resourcesRef.current.delete("accounts");
+        if (cooldown) load("accounts", 12_000, () => api.toolbarUsageAccounts(), setAccounts);
       }
     };
     sample();
@@ -236,7 +236,8 @@ export function useHealthTelemetry(
       total: 100,
     });
   const stateFor = (metric: SystemHealthMetric): ToneState => {
-    const ttl = metric.id === "accounts" ? 180_000 : 30_000;
+    // An ADMIN sample is up to TOOLBAR_STATUS_POLL_MS (RTT ADMIN_RTT_POLL_MS) old before the next read.
+    const ttl = metric.id === "accounts" ? 180_000 : readOnly ? 30_000 : 75_000;
     const isStale =
       clock - Date.parse(metric.sampledAt) > ttl ||
       (metric.id === "accounts" && Boolean(environment?.lbUsage?.error));

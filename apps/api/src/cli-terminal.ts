@@ -1196,8 +1196,8 @@ export function buildCliEnvironment(config: SpaceApiConfig, context: CliEnvironm
   } else {
     env.SPACE_BROWSER_BRIDGE_ENABLED = cliBrowserBridgeEnabled(config) ? "unavailable" : "false";
   }
-  // Space Control for CLI panes: Codex (phase one), Claude Code (operator decision 2026-10-14), Oh My Pi, Hermes, Droid and Qoder (operator requests 2026-10-17).
-  const controlToken=["cli:codex","cli:claude","cli:omp","cli:hermes","cli:droid","cli:qoder"].includes(context.runtimeId ?? "")?issueControlToken(agentTokenSecret(config),context):null;
+  // Space Control for CLI panes: Codex (phase one), Claude Code (operator decision 2026-10-14), Oh My Pi, Hermes, Droid and Qoder (operator requests 2026-10-17), OpenCode (Nous decision 2026-12-18).
+  const controlToken=["cli:codex","cli:claude","cli:omp","cli:hermes","cli:droid","cli:qoder","cli:opencode"].includes(context.runtimeId ?? "")?issueControlToken(agentTokenSecret(config),context):null;
   if(controlToken){env.SPACE_CONTROL_TOKEN=controlToken;env.SPACE_CONTROL_ENDPOINT=`${cliAgentFilesApiBaseUrl(config)}/api/cli/control/mcp`;}
   const cliAgentFilesToken = context.purpose === "LOGIN" ? null : issueCliAgentFilesToken(config, context);
   if (cliAgentFilesToken) {
@@ -1525,6 +1525,10 @@ function cliHostLaneIndex(sessionId: string, laneCount: number): number {
 export class CliTerminalManager {
   private readonly tickets = new Map<string, TicketRecord>();
   private readonly sessions = new Map<string, ManagedCliSession>();
+  private readonly startedAtMs = Date.now();
+  // When a web client last left or failed to attach each session's terminal (lastClientAt).
+  // shortcut: one entry per session since this API started (no pruning); prune on session close if API uptimes grow to weeks.
+  private readonly lastClientDetachAt = new Map<string, number>();
   /** Sessions a server-side replacement is ending: their exit status waits for the successor's id (holdExitForReplacement). */
   private readonly replacements = new Map<string, { managed: ManagedCliSession; held: PaneCliWebSocketServerMessage | null; timer: ReturnType<typeof setTimeout> }>();
   // Detached Claude panes are read by the room monitor, the limit-move check, task schedules and Nous: one live host read per
@@ -2241,9 +2245,11 @@ export class CliTerminalManager {
     return this.options.discoverRuntimes();
   }
 
-  /** True while a terminal client (a browser pane) is attached to this session right now. */
-  hasAttachedClient(sessionId: string): boolean {
-    return (this.sessions.get(sessionId)?.sockets.size ?? 0) > 0;
+  /** When a terminal client (a browser pane) was last attached to this session: now while one is, else its last detach or failed attach, else this API's start. */
+  lastClientAt(sessionId: string): number {
+    // The sweep applies reconnect grace to this time so a visible pane whose socket dropped or failed to reattach stays awake.
+    if ((this.sessions.get(sessionId)?.sockets.size ?? 0) > 0) return Date.now();
+    return this.lastClientDetachAt.get(sessionId) ?? this.startedAtMs;
   }
 
   async activeSessionPids(sessions: readonly PaneCliSession[]): Promise<Map<string, number>> {
@@ -3134,6 +3140,7 @@ export class CliTerminalManager {
 
   private unregisterSocket(managed: ManagedCliSession, socket: WebSocket, clientId?: string): void {
     managed.sockets.delete(socket);
+    if (managed.sockets.size === 0) this.lastClientDetachAt.set(managed.sessionId, Date.now());
     managed.socketReplayBuffers.delete(socket);
     managed.socketClients.delete(socket);
     if (managed.legacyControllerSocket === socket) {
@@ -4531,6 +4538,10 @@ export class CliTerminalManager {
 
   private closeWithError(socket: WebSocket, error: unknown,
     origin?: { sessionId: string; paneId: string; log?: { warn(fields: Record<string, unknown>, message: string): void } }) {
+    // 18/12 12:14: a browser that failed to reattach (token expired after an API restart) still shows the pane.
+    if (origin && (this.sessions.get(origin.sessionId)?.sockets.size ?? 0) === 0) this.lastClientDetachAt.set(origin.sessionId, Date.now());
+    // 18/12: each message already queued on a failed socket failed again (11 log lines in 11 ms, one socket); report once, while it is open.
+    if (!socketIsOpen(socket)) return;
     const message = error instanceof Error ? error.message : "CLI terminal attach failed.";
     // Until 2026-10-21 these reached only the socket. Ids, the error's code and its message: never input, transcript or screen text.
     const code = (error as { code?: unknown } | null)?.code;

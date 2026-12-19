@@ -110,6 +110,14 @@ describe("needs-you brief at raise", () => {
     expect(needsYouBrief(stored)).toEqual(brief);
   });
 
+  it("a copilot's card never takes its pane's last work report as its subject (stable 17/12: rule cards titled with an unrelated progress line)", async () => {
+    const { service } = setup({ ...lookups(), lastReport: async () => ({ summary: "Correction to Nous about the 79 inbox threads" }) });
+    const stored = (await service.raise(card("MAIL_COPILOT", "RULE_PROPOSED", "pane:mail", "Mail Copilot needs you (Mail 1)", "Rule proposed: Archive bank.example.test notices", { dedupeKey: "mail-copilot:mailrule:1",
+      payload: { ask: makeNeedsYouAsk("Rule proposed: Archive bank.example.test notices", { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:1" }, ["Approve", "Decline"]) } })))!;
+    expect(needsYouBrief(stored).subject).not.toMatch(/Correction to Nous/);
+    expect(stored.title).toBe("Mail Copilot needs you (Mail 1)");
+  });
+
   it("a mail campaign's review says why it needs the operator, though its producer states none", async () => {
     const { service } = setup();
     const stored = (await service.raise(card("MAIL_COPILOT", "CAMPAIGN_REVIEW", "pane:mail", "Approve mail campaign \"Spring news\"?", "Spring news goes to 40 consented contacts from the test shop's sender.", { dedupeKey: "mail-campaign:review:1",

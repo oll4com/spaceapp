@@ -919,6 +919,8 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
       } catch {
         if (isInitialAttempt && isFirstConnectionForSession) ticket = fallbackTicket;
         else {
+          // A 404 means the reaper or an agent closed this session: follow it so a closed browser stops asking for tickets (25 × 404, 18/12).
+          void followServerSession(sessionId);
           scheduleReconnect();
           return;
         }
@@ -1652,7 +1654,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     return acquisition;
   }
 
-  async function joinSession() {
+  async function joinSession(fromCard = false) {
     if (!session) {
       setError(t("Start a browser session before joining."));
       return;
@@ -1682,8 +1684,8 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     setHandoff(true);
     setPending(false);
     // A copilot's operator works in the page itself (a login, a CAPTCHA): keys go to the focused live view and the
-    // toolbar's "Type into page" stays one click away. A plain Browser pane opens the text box as before.
-    if (pane.mode === "JOB_APPLY" || pane.mode === "MARKETING_COPILOT" || pane.mode === "FREELANCE_COPILOT") {
+    // toolbar's "Type into page" stays one click away. Operator 18/12: a Go to a handoff card (`fromCard`) never opens the box by itself either.
+    if (fromCard || pane.mode === "JOB_APPLY" || pane.mode === "MARKETING_COPILOT" || pane.mode === "FREELANCE_COPILOT") {
       window.setTimeout(() => canvasRef.current?.focus(), 0);
       return;
     }
@@ -1964,7 +1966,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         return;
       }
       if (detail.action === "handoff") {
-        joinSession();
+        void joinSession(true);
         return;
       }
       // Job Copilot "Return to agent": the operator gives the browser back without the toolbar.

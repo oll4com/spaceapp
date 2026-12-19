@@ -8,10 +8,11 @@ import {
 } from "../src/features/terminal-pane/TerminalPane.js";
 import { prepareFullscreenPaint } from "../src/features/terminal-pane/fullscreen-buffered-paint.js";
 import { recordFullscreenGeometry } from "../src/features/terminal-pane/fullscreen-geometry.js";
+import { CLI_PANE_STATUS_EVENT } from "../src/features/terminal-pane/cli-pane-status-poll.js";
 import { resetCliClientEventReporter } from "../src/cli-client-event-reporter.js";
 import { createDemoRuntime } from "../src/demo/demo-runtime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
-import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
+import { installSpaceRuntime, SpaceApiError } from "../src/runtime/SpaceRuntime.js";
 import { SPACE_ARTIFACT_MIME } from "../src/features/artifacts/artifact-drag.js";
 import { rememberNewPaneAccount } from "../src/features/cli-accounts/cli-account-memory.js";
 import { CLI_ACCOUNT_PROFILES_EVENT } from "../src/cli-account-profile-events.js";
@@ -4143,6 +4144,21 @@ describe("TerminalPane uploads and paste", () => {
     expect((reconnectingStop as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("re-reads a running Codex turn as soon as the event stream reports a pane status change (operator 18/12)", async () => {
+    apiMock.cliTurnActivity.mockImplementation(async (_paneId: string, marker: string) => ({ marker, status: "RUNNING" as const, turnId: "turn:pushed" }));
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    xtermMock.instances[0]?.emitData("Status by push");
+    fireEvent.click(await screen.findByRole("button", { name: "Send prompt" }));
+    await screen.findByRole("button", { name: "Stop Codex" });
+    await waitFor(() => expect(apiMock.cliTurnActivity).toHaveBeenCalledTimes(1));
+
+    window.dispatchEvent(new CustomEvent(CLI_PANE_STATUS_EVENT, { detail: { paneId: "pane:other" } }));
+    window.dispatchEvent(new CustomEvent(CLI_PANE_STATUS_EVENT, { detail: { paneId: "pane:cli-upload" } }));
+
+    await waitFor(() => expect(apiMock.cliTurnActivity).toHaveBeenCalledTimes(2), { timeout: 400 });
+  });
+
   it("restores the active turn for the same CLI session after a page remount", async () => {
     apiMock.cliTurnActivity.mockImplementation(async (_paneId: string, marker: string) => ({
       marker,
@@ -8126,6 +8142,20 @@ describe("TerminalPane uploads and paste", () => {
     await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledTimes(1));
     expect(apiMock.recoveryCliTask).toHaveBeenCalledWith("pane:cli-upload");
   });
+
+  it("retries a new pane's CLI start that hit an API restart, and not one the API refused", async () => {
+    apiMock.createCliSession.mockRejectedValueOnce(new Error("Upstream returned 502"));
+    const view = render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledTimes(2), { timeout: 4_000 });
+    view.unmount();
+
+    apiMock.createCliSession.mockClear();
+    apiMock.createCliSession.mockRejectedValueOnce(new SpaceApiError("CLI limit reached", { status: 429, code: "RATE_LIMITED" }));
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect(apiMock.createCliSession).toHaveBeenCalledTimes(1);
+  }, 10_000);
 
   it("leaves an old pane with a task (or an unknown recovery) for Reconnect instead of starting a CLI", async () => {
     apiMock.recoveryCliTask.mockRejectedValueOnce(new Error("offline"));

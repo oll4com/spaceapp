@@ -20,6 +20,8 @@ if (process.env.SPACE_INSTANCE === "dev" && (port === 4911 || !process.env.SPACE
 const proxyPrefixes = ["/api", "/plugins", "/healthz", "/livez", "/readyz", "/version"];
 const proxyPaths = new Set(["/plugins/events", "/logout"]);
 const retryableProxyMethods = new Set(["GET", "HEAD", "OPTIONS"]);
+// Operator-approved 18/12: a mutation body up to this size is held in memory and resent only when the API refused the connection (never received it); larger or chunked bodies stream through unretried.
+const PROXY_RETRY_BODY_MAX_BYTES = 1024 * 1024;
 // Speed audit 21/11: dedicated keep-alive pool for loopback API proxying and bounded RAM cache for immutable hashed /assets/*.
 // No maxSockets cap: event streams hold their socket for hours, and a capped pool queued every later /api request forever (21–22/11 outages).
 // timeout: idle pooled sockets close after 5 s, well before the API's 72 s keep-alive close; reusing one the API was closing gave POSTs a 502 (Space Control poll, 01/12). Active streams only get a 'timeout' notice, never closed.
@@ -245,7 +247,11 @@ function proxyRequest(request, response, requestUrl) {
   }
 
   const retryable = retryableProxyMethods.has(request.method ?? "GET");
-  const recoveryDeadline = retryable ? Date.now() + apiRecoveryWindowMs : 0;
+  const contentLength = request.headers["content-length"];
+  const holdBody = !retryable && request.headers["transfer-encoding"] === undefined && /^\d+$/.test(contentLength ?? "")
+    && Number(contentLength) <= PROXY_RETRY_BODY_MAX_BYTES;
+  const recoveryDeadline = retryable || holdBody ? Date.now() + apiRecoveryWindowMs : 0;
+  let heldBody = null;
 
   const attempt = (isInitialAttempt) => {
     if (response.destroyed || response.writableEnded) return;
@@ -278,12 +284,14 @@ function proxyRequest(request, response, requestUrl) {
       }
     );
 
-    upstream.once("error", async () => {
+    upstream.once("error", async (error) => {
       if (upstreamResponded || response.headersSent) {
         response.destroy();
         return;
       }
-      if (!retryable || Date.now() >= recoveryDeadline) {
+      // ECONNREFUSED: the API never accepted the connection, so it never saw the mutation; any other error may follow its receipt.
+      const canRetry = retryable || (heldBody !== null && error?.code === "ECONNREFUSED");
+      if (!canRetry || Date.now() >= recoveryDeadline) {
         sendUpstreamUnavailable(response);
         return;
       }
@@ -295,14 +303,25 @@ function proxyRequest(request, response, requestUrl) {
       attempt(false);
     });
 
-    if (isInitialAttempt) {
+    if (heldBody !== null) {
+      upstream.end(heldBody);
+    } else if (isInitialAttempt) {
       request.pipe(upstream);
     } else {
       upstream.end();
     }
   };
 
-  attempt(true);
+  if (!holdBody) {
+    attempt(true);
+    return;
+  }
+  const chunks = [];
+  request.on("data", (chunk) => chunks.push(chunk));
+  request.once("end", () => {
+    heldBody = Buffer.concat(chunks);
+    attempt(true);
+  });
 }
 
 function rejectUpgrade(socket, statusCode, message) {
@@ -310,9 +329,11 @@ function rejectUpgrade(socket, statusCode, message) {
   socket.destroy();
 }
 
-function proxyUpgrade(request, socket, head, requestUrl) {
+function proxyUpgrade(request, socket, head, requestUrl, recoveryDeadline = Date.now() + apiRecoveryWindowMs) {
   const port = Number.parseInt(apiOrigin.port || "80", 10);
+  let connected = false;
   const upstreamSocket = net.connect({ host: apiOrigin.hostname, port }, () => {
+    connected = true;
     const headers = {
       ...request.headers,
       host: apiOrigin.host,
@@ -336,12 +357,18 @@ function proxyUpgrade(request, socket, head, requestUrl) {
     socket.pipe(upstreamSocket);
   });
 
-  upstreamSocket.on("error", () => {
+  upstreamSocket.on("error", async (error) => {
+    // ECONNREFUSED: the API never took this upgrade (it is restarting), so it is offered again once the API is ready (operator 18/12: 13 terminal 502s a promote).
+    if (!connected && error?.code === "ECONNREFUSED" && !socket.destroyed && Date.now() < recoveryDeadline
+      && await waitForApiReadiness(recoveryDeadline) && !socket.destroyed && Date.now() <= recoveryDeadline) {
+      socket.off("error", destroyUpstream);
+      proxyUpgrade(request, socket, head, requestUrl, recoveryDeadline);
+      return;
+    }
     rejectUpgrade(socket, 502, "Bad Gateway");
   });
-  socket.on("error", () => {
-    upstreamSocket.destroy();
-  });
+  const destroyUpstream = () => upstreamSocket.destroy();
+  socket.on("error", destroyUpstream);
 }
 
 function resolveStaticPath(pathname) {
@@ -786,7 +813,19 @@ if (process.env.SPACE_WEB_RELAY_URL) {
   });
 }
 
+// A deploy's SIGTERM finishes in-flight HTTP replies for up to 5 s (18/12: a held POST created a room, then the restart cut its 201 into a 502);
+// websockets still close at once, as before (operator-approved 18/12, Warm).
+const upgradeSockets = new Set();
+process.once("SIGTERM", () => {
+  for (const socket of upgradeSockets) socket.destroy();
+  server.close(() => process.exit(0));
+  server.closeIdleConnections();
+  setTimeout(() => process.exit(0), 5_000).unref();
+});
+
 server.on("upgrade", (request, socket, head) => {
+  upgradeSockets.add(socket);
+  socket.once("close", () => upgradeSockets.delete(socket));
   const requestUrl = parseRequestUrl(request);
   if (!requestUrl) {
     rejectUpgrade(socket, 400, "Bad Request");

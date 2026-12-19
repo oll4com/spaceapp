@@ -19,9 +19,9 @@ export const AGENTS_DASHBOARD_ROOM_FILTER_KEY = "space.agentsDashboard.roomFilte
 export const AGENTS_DASHBOARD_SEEN_KEY = "space.agentsDashboard.seen.v1";
 export const AGENTS_DASHBOARD_COLLAPSED_KEY = "space.agentsDashboard.collapsed.v1";
 export const AGENTS_DASHBOARD_GROUP_KEY = "space.agentsDashboard.groupBy.v1";
-/** Open and visible: near-live. Closed: the rail summary only needs a slower cadence. */
+/** Open and visible: near-live. Closed: the rail summary only needs a slower cadence (30 s, operator 18/12). */
 export const AGENTS_DASHBOARD_OPEN_POLL_MS = 5_000;
-export const AGENTS_DASHBOARD_CLOSED_POLL_MS = 10_000;
+export const AGENTS_DASHBOARD_CLOSED_POLL_MS = 30_000;
 
 export function storageKeyForUser(userId?: string): string {
   return userId ? `${AGENTS_DASHBOARD_FILTER_KEY}.${userId}` : AGENTS_DASHBOARD_FILTER_KEY;
@@ -230,8 +230,8 @@ export function AgentsDashboard({ open = true, userId, rooms, completions, activ
   }, [userId]);
 
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
+    // Clear the search on close, not on open, so a reopen never paints one frame of the old filtered cards.
+    if (!open) { setQuery(""); return; }
     setFilter(readStoredFilter(userId));
     setRoomFilter(readStoredRoomFilter(userId, currentRoomId));
     // Cached cards render at once; refresh behind them when they are no longer fresh.

@@ -1,6 +1,7 @@
 import { COPILOT_QUESTION_SOURCES, type NotificationSource, type NousDecision, type NousDecisionAction, type NousMessage, type SpaceNotification } from "@space/contracts";
 import { clipText } from "./tool-definitions.js";
 export { takenOverHold } from "./taken-over-ask.js";
+export { sentMailReaskHold } from "./sent-mail-reask.js";
 export { MOVED_HINT, movedNote, movedTo } from "./moved-ask.js";
 
 /**

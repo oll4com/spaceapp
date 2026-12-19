@@ -2,7 +2,7 @@ import { readAzureCodexCapabilities } from '../codex-azure-catalog.js';
 import { gatewayModelDisabled, azureModelName, withoutAzureCreditSuffix, codexModelCatalogOptionSchema, type PaneCliModelSettings } from '@space/contracts';
 
 type Model = PaneCliModelSettings['models'][number];
-export type ManagedCatalog = {status:'managed'|'legacy'|'unavailable'; models:Model[]};
+export type ManagedCatalog = {status:'managed'|'legacy'|'unavailable'; models:Model[]; reason?:string};
 export function managedCatalogModels(raw: unknown, legacyProbes: Awaited<ReturnType<typeof readAzureCodexCapabilities>> = [], disabled?: string[]): Model[] {
   if (!Array.isArray(raw)) throw new Error('Invalid Codex catalog');
   const probes = new Map(legacyProbes.filter(p => p.model === p.id && p.efforts.length).map(p => [p.id, p.efforts]));
@@ -24,14 +24,21 @@ export function managedCatalogModels(raw: unknown, legacyProbes: Awaited<ReturnT
 export async function readManagedCatalog(): Promise<ManagedCatalog> {
   try {
     const origin = new URL(process.env.SPACE_GATEWAY_URL || 'http://127.0.0.1:4920');
-    if (process.env.SPACE_INSTANCE === 'dev' && origin.port === '4920') throw new Error();
-    if (!['127.0.0.1','[::1]'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol) || origin.username || origin.password) throw new Error();
-    const token = process.env.SPACE_INTERNAL_API_TOKEN; if (!token) throw new Error();
+    if (process.env.SPACE_INSTANCE === 'dev' && origin.port === '4920') throw new Error('dev must not read the stable gateway');
+    if (!['127.0.0.1','[::1]'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol) || origin.username || origin.password) throw new Error('gateway URL is not a plain loopback URL');
+    const token = process.env.SPACE_INTERNAL_API_TOKEN; if (!token) throw new Error('SPACE_INTERNAL_API_TOKEN is not set');
     const res = await fetch(`${origin.origin}/__space-gateway/admin/codex/pane-models`,{redirect:'error',signal:AbortSignal.timeout(25000),headers:{'x-space-internal-token':token}});
     if (res.status === 404 && res.headers.get('x-space-managed-codex') !== '1') { await res.body?.cancel(); return {status:'legacy',models:[]}; }
-    if (!res.ok || res.headers.get('x-space-managed-codex') !== '1') throw new Error();
+    if (!res.ok || res.headers.get('x-space-managed-codex') !== '1') throw new Error(`gateway answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`);
     // During a rolling upgrade the old listener still returns partial price flags for the very same live deployments.
     const probes = res.headers.get('x-space-azure-efforts') === '1' ? [] : await readAzureCodexCapabilities();
     return {status:'managed',models:managedCatalogModels((await res.json()).models, probes)};
-  } catch { return {status:'unavailable',models:[]}; }
+  } catch (error) { return {status:'unavailable',models:[],reason:String(error).slice(0, 600)}; }
+}
+
+type PickerCatalog = { managed(): ManagedCatalog; acceptManaged(live: ManagedCatalog): Promise<unknown> };
+// A live list becomes the picker's list (18/12); a failed live read falls back to the snapshot the operator was shown.
+export async function verifiedPickerCatalog(live: ManagedCatalog | null, picker?: PickerCatalog) {
+  if (live?.status === 'managed') await picker?.acceptManaged(live).catch(() => undefined);
+  return live?.status === 'unavailable' ? picker?.managed() ?? live : live;
 }
