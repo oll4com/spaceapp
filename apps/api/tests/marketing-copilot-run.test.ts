@@ -100,7 +100,7 @@ describe("marketing copilot run loop", () => {
   it("turns a Start on a quiet queue into one brief to plan the next posts (operator 2026-10-28)", async () => {
     const { app, headers, agent, paneUrl } = await fixture();
     try {
-      expect((await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers })).json()).toMatchObject({ status: "RUNNING", backlog: 1 });
+      expect((await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers })).json()).toMatchObject({ status: "RUNNING", backlog: 1, started: { by: "OPERATOR" } });
       expect((await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json()).toMatchObject({ done: false, kind: "BRIEF", item: { message: expect.stringContaining("Plan the next posts") } });
       expect((await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers })).json()).toMatchObject({ status: "RUNNING", backlog: 0 });
     } finally {

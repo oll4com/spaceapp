@@ -164,6 +164,13 @@
 /* A view inside another (the Inbox queue in the Inbox) grows with it: only the outer one scrolls, the inner one is never squeezed. */
 :is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view) .nous-decisions { flex: none; min-height: auto; overflow: visible; padding: 0; }
 
+/* Dock template (operator 19/12): in the side dock the outer list keeps the dock's inset and scrolls to its right edge, like every dock. */
+.dock-panel.nous-dock:not(.is-fullscreen, .nous-workspace) :is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view):not(:is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view) *) {
+  margin-inline-end: calc(-1 * var(--dock-pad, 0.75rem));
+  padding-inline: 0 var(--dock-pad, 0.75rem);
+  scrollbar-gutter: stable;
+}
+
 .nous-load-earlier { align-self: center; flex: none; }
 
 .nous-message { max-width: 100%; overflow-wrap: anywhere; font-size: var(--dock-font, 0.8rem); line-height: 1.5; }

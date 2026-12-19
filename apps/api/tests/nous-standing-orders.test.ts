@@ -7,6 +7,7 @@ import { nousSettingsSchema, type ClipboardItem, type NousDecision, type NousGlo
 import { InMemoryNousFollowupsRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, InMemoryNousPaneWatchRepository, type NousPaneCheck, type NousPaneSummaryRow, type PaneReport } from "@space/db";
 import type { DashboardAgentsSample } from "../src/room-routes.js";
 import type { BoardPaneInput } from "../src/nous/pane-board.js";
+import { createLeftWorkHold } from "../src/nous/left-work-hold.js";
 import { closeoutSince, closeoutSkipReason, createStandingOrders, parkedPane, questionOpen, keptOpenForTask, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SWEEP_PANE_TITLE, paneBoundToWork, paneHasPendingTask, panePendingWorktrees, savesToMemory, verifyMemorySave, worktreeHasPendingDeliverables, WORKTREE_CLEAN_TTL_MS, type CloseoutBrowser, type StandingOrdersDeps, type SweepRequest } from "../src/nous/standing-orders.js";
 import { createPaneChangeLog, paneParts } from "../src/nous/pane-change-log.js";
 import { createPaneSaves } from "../src/nous/last-answer.js";
@@ -252,7 +253,7 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
   browsers?: Map<string, CloseoutBrowser> | null; utilizationLow?: StandingOrdersDeps["utilizationLow"]; reviewLoad?: (owner: string) => Promise<string | null>;
   spend?: Awaited<ReturnType<NonNullable<StandingOrdersDeps["spend"]>>>; requests?: StandingOrdersDeps["requests"]; executions?: Array<{ planId: string; paneId: string }>;
   closePane?: StandingOrdersDeps["closePane"]; paneWorking?: StandingOrdersDeps["paneWorking"]; lastWorkReport?: StandingOrdersDeps["lastWorkReport"]; saveTurn?: StandingOrdersDeps["saveTurn"]; paneSaves?: StandingOrdersDeps["paneSaves"]; prompts?: ReadonlySet<string> | null; parked?: ClipboardItem[];
-  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"]; elsewhere?: Set<string>; parkedStore?: StandingOrdersDeps["parkedStore"]; watch?: StandingOrdersDeps["watch"] } = {}) {
+  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"]; elsewhere?: Set<string>; parkedStore?: StandingOrdersDeps["parkedStore"]; watch?: StandingOrdersDeps["watch"]; leftWork?: StandingOrdersDeps["leftWork"] } = {}) {
   let clock = T0;
   const closeouts = new InMemoryNousPaneCloseoutsRepository();
   const marks = new InMemoryNousPlanMarksRepository();
@@ -270,7 +271,7 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
     collect,
     reportsSince: async (_owner, paneId, since) => state.reports.filter((entry) => entry.paneId === paneId && entry.at >= since),
     ...(options.planMap ? { planMap: options.planMap } : {}), ...(options.parked ? { parked: async () => options.parked! } : {}), ...(options.parkedStore ? { parkedStore: options.parkedStore } : {}), ...(options.closePane ? { closePane: options.closePane } : {}),
-    ...(options.paneWorking ? { paneWorking: options.paneWorking } : {}), ...(options.watch ? { watch: options.watch } : {}),
+    ...(options.paneWorking ? { paneWorking: options.paneWorking } : {}), ...(options.watch ? { watch: options.watch } : {}), ...(options.leftWork ? { leftWork: options.leftWork } : {}),
     ...(options.lastWorkReport ? { lastWorkReport: options.lastWorkReport } : {}), ...(options.saveTurn ? { saveTurn: options.saveTurn } : {}),
     ...(options.paneSaves ? { paneSaves: options.paneSaves } : {}),
     ...(options.dispatch ? { dispatch: options.dispatch } : {}), ...(options.datedHolds ? { datedHolds: options.datedHolds } : {}),
@@ -282,7 +283,7 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
   });
   return { orders, closeouts, marks, standing, collect, notice, state, advance: (ms: number) => { clock += ms; }, text: (call = -1) => (standing.mock.calls.at(call) as unknown as [string, string, string])[2],
     // Item 7 A: the newest tick's "Finished pane" inbox lines, in the old list's form.
-    finished: () => notice.mock.calls.slice(tickFrom).filter(([, key]) => key.startsWith("finished:")).map(([, , line]) => `- ${line.replace(/^Finished pane /, "")}`).join("\n") };
+    finished: () => notice.mock.calls.slice(tickFrom).filter(([, key]) => key.startsWith("finished:")).map(([, , line]) => `- ${line.replace(/^Finished pane /, "").replace(/ \(pane:[\w-]+\) · /, " · ")}`).join("\n") };
 }
 
 describe("taskRunPanes (operator 13/12: panes a task's run prompted last)", () => {
@@ -448,7 +449,7 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
   it("lists it in the inbox a minute after the report (soon), beside its FINISHED notice, with no STANDING turn (item 7 A, round 14/11)", async () => {
     const f = fixture({ panes: [{ pane: andy, state: "idle", since: iso(T0 - MIN) }], reports: [done("DONE")] });
     await f.orders.tick();
-    expect(f.notice).toHaveBeenCalledWith(owner, `finished:${andy.id}`, expect.stringContaining("Finished pane Main/Andy · idle 1 min · save not asked yet · its last answer: "), undefined, true);
+    expect(f.notice).toHaveBeenCalledWith(owner, `finished:${andy.id}`, expect.stringContaining(`Finished pane Main/Andy (${andy.id}) · idle 1 min · save not asked yet · its last answer: `), undefined, true);
     // Operator 18/12: the line carries the pane's last answer and asks Nous to judge it before any save (no keyword list).
     expect(f.notice.mock.calls.find((call) => (call as unknown[])[1] === `finished:${andy.id}`)?.[2]).toMatch(/judge its last answer first: anything it leaves to do .* is work, send it that work \(space_send_to_pane\), no save; only when nothing is left, send it exactly "save to memory"/);
     expect(f.standing).not.toHaveBeenCalled();
@@ -757,7 +758,10 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
     // 21/11: Dana, whose plan can only wait on its BLOCKED step, is free capacity for other work.
     expect(text).toBe(["Utilization stayed under the 90% target for 15 min.", "Free CLI panes (each gets work before it closes):", `- ${items[1]!.line}`,
       "Plans whose pane is idle or done (send each its next step now):", `- ${items[2]!.line}`, `- ${items[3]!.line}`].join("\n"));
-    expect(items).toEqual([{ key: "utilization", kind: "UTILIZATION", line: expect.stringContaining(`${text}\n5 CLI panes are not working`), always: true, need: 5 },
+    // 19/12 recount: a free pane the close guard holds says so, so no "save to memory" goes to it.
+    expect(items[1]!.line).toContain("Space's close guard holds it: plan-open; never \"save to memory\" nor close it");
+    // 19/12 recount: Cody, held by the close guard on its open question with no item to act on, is no dispatch to count.
+    expect(items).toEqual([{ key: "utilization", kind: "UTILIZATION", line: expect.stringContaining(`${text}\n4 CLI panes are not working`), always: true, need: 4 },
       expect.objectContaining({ key: `free:${dana.id}`, pane: dana.id }),
       expect.objectContaining({ key: "plan:clipboard:d", kind: "PLAN", plan: "clipboard:d", pane: andy.id, line: expect.stringContaining("Andy done · next: 2. Step 2 (PENDING): send it to Andy now") }),
       expect.objectContaining({ key: "plan:clipboard:i", kind: "PLAN", plan: "clipboard:i", pane: bob.id, line: expect.stringContaining("Bob idle · next: 2. Step 2 (IN_PROGRESS): send it to Bob now") })]);
@@ -1041,6 +1045,32 @@ describe("the standing orders tick", () => {
     f.advance(3 * MIN);
     await f.orders.tickOwner(owner);
     expect((await f.closeouts.list(owner))[0]).toMatchObject({ state: "VERIFIED", verifiedMemoryId: "space_memory:ab12cd34ef56" });
+  });
+
+  it("19/12 recount: the hold keeps the second check's LEFT_WORK per pane from its audit row, and a PASS ends it", () => {
+    const hold = createLeftWorkHold();
+    hold.note(andy.id, { verdict: "LEFT_WORK", reportAt: iso(T0), left: "Fix X" });
+    hold.note("pane:other001", { verdict: "CHECK_FAILED", reportAt: iso(T0), left: null });
+    expect([hold.get(andy.id), hold.get("pane:other001")]).toEqual([{ at: iso(T0), left: "Fix X" }, null]);
+    hold.note(andy.id, { verdict: "PASS", reportAt: iso(T0 + MIN), left: null });
+    expect(hold.get(andy.id)).toBeNull();
+  });
+
+  it("19/12 recount: the second check's LEFT_WORK holds the save ask (and Space's own save) until the pane reports again", async () => {
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+    const f = fixture({ dispatch, leftWork: () => ({ at: iso(T0 - 31 * MIN), left: "Fix the failing test" }) });
+    f.state.reports = [report(andy.id, iso(T0 - 31 * MIN), "Done, one test still fails.")];
+    await f.orders.tickOwner(owner);
+    expect(f.finished()).toContain("the second check read its answer of 09:29 UTC as leaving work: \"Fix the failing test\" → send it that work (space_send_to_pane); no save or close until it reports again");
+    expect(f.finished()).not.toContain(NOUS_SAVE_TEXT);
+    // Its line names the pane id, the one a close names (a name may have passed to a new pane).
+    expect(f.notice.mock.calls.find(([, key]) => key === `finished:${andy.id}`)?.[2]).toMatch(new RegExp(`^Finished pane Main/Andy \\(${andy.id}\\) · `));
+    expect(dispatch).not.toHaveBeenCalledWith(owner, room.id, andy.id, NOUS_SAVE_TEXT);
+    // Its next report releases the hold: the save is asked again.
+    f.state.reports = [report(andy.id, iso(T0 + MIN), "Fixed the test, all pass.")];
+    f.advance(40 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(`${f.finished()}${JSON.stringify(dispatch.mock.calls)}`).toContain(NOUS_SAVE_TEXT);
   });
 
   it("token audit 21/11: a finished pane whose newest own report is open asks for its next step or its wait, never a save or close the close tool refuses", async () => {

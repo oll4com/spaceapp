@@ -164,7 +164,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
       hasAgent: async (pane) => deps.kickoff !== undefined || Boolean(pane.terminalRuntimeId) || Boolean(await activeSession(pane)),
       hasActiveRun: async (pane) => Boolean(await service.activeRun(pane.id)),
       startRun: async (owner, pane) => {
-        const started = await service.startRun(owner, pane.id);
+        const started = await service.startRun(owner, pane.id, "SCHEDULE");
         if (!started.kickoff) return;
         await kickoff(pane, started.run);
         await service.markKickoff(owner, started.run.id);

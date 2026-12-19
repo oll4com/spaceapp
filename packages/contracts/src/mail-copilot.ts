@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { copilotRunStartSchema } from "./copilot.js";
 import { needsYouAboutWhy } from "./notifications.js";
 import { atLeastOneField } from "./update-rules.js";
 
@@ -674,7 +675,10 @@ export const mailCopilotRunViewSchema = z.object({
   status: mailCopilotRunStatusSchema,
   pending: z.array(mailCopilotPendingItemSchema),
   /** Work items still waiting for the agent (not yet taken). */
-  backlog: z.number().int().min(0)
+  backlog: z.number().int().min(0),
+  /** Operator 19/12: every run of this pane active in the last 24 hours, summed, so the header does not drop to 0 on each new run. */
+  last24h: mailCopilotRunCountersSchema.optional(),
+  started: copilotRunStartSchema.nullable().optional()
 }).strict();
 export type MailCopilotRunView = z.infer<typeof mailCopilotRunViewSchema>;
 

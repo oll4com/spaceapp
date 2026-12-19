@@ -275,6 +275,20 @@ describe("Claude API key fallback", () => {
     expect(calls.length).toBe(before);
   });
 
+  // 19/12 (engproj:T173SAlRjspB): space_web_search's Claude route asks with CLAUDE_SUBSCRIPTION and never spends the paid key, fallback on or not.
+  it("never serves a CLAUDE_SUBSCRIPTION request from the key", async () => {
+    const { post, calls, limitAccounts, advance } = await setup((call) => message(call.auth.startsWith("key:") ? "msg_key" : "msg_sub"), { fallback: true });
+    const body = { model: "claude-sonnet-4-5", max_tokens: 10, messages: [{ role: "user", content: "hi" }] };
+    expect((await post(body, { "x-space-gateway-route": "CLAUDE_SUBSCRIPTION" })).json()).toMatchObject({ id: "msg_sub" });
+    await limitAccounts();
+    advance(6_000);
+    const refused = await post(body, { "x-space-gateway-route": "CLAUDE_SUBSCRIPTION" });
+    expect(refused.statusCode).toBe(429);
+    expect(calls.filter((call) => call.auth.startsWith("key:"))).toEqual([]);
+    expect(calls[0]!.headers).not.toHaveProperty("x-space-gateway-route");
+    expect((await post(body)).json()).toMatchObject({ id: "msg_key" });
+  });
+
   // Operator rule 2026-10-27: the API key's credits serve only clients outside Claude Code.
   it("never serves Claude Code from the key, while other clients keep it", async () => {
     const { post, calls, logs, repository, limitAccounts, advance } = await setup((call) => message(call.auth.startsWith("key:") ? "msg_key" : "msg_sub"), { fallback: true });

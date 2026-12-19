@@ -196,8 +196,8 @@ describe("marketing copilot scheduler", () => {
     let clock = Date.parse("2026-11-06T09:00:00.000Z");
     const now = () => new Date(clock).toISOString();
     const repository = new InMemoryMarketingCopilotRepository(now);
-    const notices: Array<[string, string]> = [];
-    const service = createMarketingCopilotService({ repository, now, notice: (_owner, key, line) => { notices.push([key, line]); } });
+    const notices: Array<[string, string, unknown]> = [];
+    const service = createMarketingCopilotService({ repository, now, notice: (_owner, key, line, items) => { notices.push([key, line, items]); } });
     const target = pane("pane:mkt000001");
     const failed = await approvedPost(service, target, "2026-11-06T09:00:00.000Z");
     await service.beginPublish(owner, target, failed.id);
@@ -212,6 +212,7 @@ describe("marketing copilot scheduler", () => {
     expect(await service.duePosts(owner, target)).toEqual([]);
     expect(notices.map(([key]) => key)).toEqual([`marketing-stale:${failed.id}`, `marketing-stale:${late.id}`]);
     expect(notices[0]![1]).toContain("failed: X said: something went wrong");
+    expect(notices[0]![2]).toEqual([expect.objectContaining({ key: `review:${failed.id}`, kind: "REVIEW", review: failed.id })]);
     for (const post of [failed, late]) expect((await repository.getPost(owner, post.id))!.status).toBe("IN_REVIEW");
     await expect(service.beginPublish(owner, target, late.id)).rejects.toThrow(/cannot be published now/);
     // Nous sees the stale time in the review item (its ask is held), and a fresh review carries no such summary.

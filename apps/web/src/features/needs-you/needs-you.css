@@ -223,6 +223,10 @@ button.ny-choice-media:focus-visible { outline: 2px solid var(--modern-accent, #
   .ny-answers .dock-kit-button { flex: 1 1 100%; }
   /* What follows the title uses the whole card, not only the column right of the icon. */
   .ny-actions, .ny-answers, .ny-sent, .ny-error, .ny-details, .ny-field, .ny-files, .ny-card > .ny-about, .ny-live, .ny-more, .ny-folded { grid-column: 1 / -1; }
+  /* An open card's long title reads across the whole card, under its icon and corner buttons (operator 19/12). */
+  .ny-card.is-open > .ny-tile { grid-row: 1; grid-column: 1; }
+  .ny-card.is-open > .ny-corners { grid-row: 1; grid-column: 3; }
+  .ny-card.is-open > .ny-head { grid-row: 2; grid-column: 1 / -1; }
   /* A closed row keeps one meta line (room · pane · time); its kind and source stay for screen readers, the kind on the tile's hover. */
   .ny-card:not(.is-open) .ny-meta { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
   .ny-card:not(.is-open) .ny-meta > :is(.ny-kind, .ny-source) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

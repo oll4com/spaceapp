@@ -112,7 +112,7 @@ export function handoverTarget(rooms: NousProviderRoom[], code: boolean, skipRun
 export function withRoomText(rooms: NousProviderRoom[], skipRuntime?: string | null): string {
   const code = handoverTarget(rooms, true, skipRuntime);
   const other = handoverTarget(rooms, false, skipRuntime);
-  if (!code && !other) return "No provider Space routes work to has room now either: the work waits for a reset.";
+  if (!code && !other) return "No subscription provider Space routes work to has room now either: the work waits for a reset (paid API routes such as Azure OpenAI are not counted here).";
   const route = (target: HandoverTarget) => `${target.name} (pane type ${target.type}${target.modelId ? `, model ${target.modelId}` : ""})`;
   return `Give the work to a provider with room: ${[code && `code → ${route(code)}`, other && `other work → ${route(other)}`].filter(Boolean).join("; ")}`
     + " (code: Claude Opus or GPT-6 Astra only, never Flash 3.8 or Antigravity).";

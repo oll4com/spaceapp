@@ -4,9 +4,12 @@ import {
   freelanceOffPlatformIssues, freelanceScamSignals, freelanceUrlMatchesChannel, freelanceWordingIssues, resolveFreelanceCopilotPaneMetadata,
   type FreelanceAccount, type FreelanceAccountUpdate, type FreelanceChannel, type FreelanceEvent, type FreelanceEventType, type FreelanceFunnel, type FreelanceLead, type FreelanceLeadCreate,
   type FreelanceLeadDecision, type FreelanceLeadUpdate, type FreelanceMailboxInput, type FreelanceMemoryCreate, type FreelanceMemoryQuery, type FreelanceMessage, type FreelanceMessageCreate,
-  type FreelanceMessageReviewDecision, type FreelanceMessageUpdate, type FreelancePendingItem, type FreelanceRule, type FreelanceRuleProposal, type FreelanceRun, type FreelanceRunView, type Pane
+  type FreelanceMessageReviewDecision, type FreelanceMessageUpdate, type FreelancePendingItem, type FreelanceRule, type FreelanceRuleProposal, type FreelanceRun, type FreelanceRunView, type Pane,
+  freelanceRunCountersSchema
 } from "@space/contracts";
-import type { NeedsYouStated } from "@space/contracts";
+import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
+import { latestRunStart } from "../copilot-run-starter.js";
+import type { CopilotRunStarter, NeedsYouStated } from "@space/contracts";
 import type { FreelanceCopilotRepository } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText } from "@space/db";
@@ -637,7 +640,9 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       // Audit 6/12: a run held at the CLI usage limit read RUNNING with 0 counters for hours; the kick's wait note says why until the run moves.
       const [note] = mine?.status === "RUNNING" ? await repository.listEvents(owner, { paneId: pane.id, types: ["NOTE"], limit: 1 }) : [];
       const waiting = note && note.runId === mine!.id && typeof note.payload.waiting === "string" && note.createdAt >= mine!.lastActivityAt ? note.payload.waiting : null;
-      return { run: mine, status: mine?.status ?? "IDLE", waiting, pending: await service.pendingItems(owner, pane.id), backlog: await service.backlog(owner, pane) };
+      return { run: mine, status: mine?.status ?? "IDLE", waiting, pending: await service.pendingItems(owner, pane.id), backlog: await service.backlog(owner, pane),
+        last24h: sumRunCounters(freelanceRunCountersSchema.shape, (await repository.listRunsSince(pane.id, runTotalsSince())).filter((entry) => entry.ownerUserId === owner)),
+        started: await latestRunStart(mine?.id, () => repository.listEvents(owner, { paneId: pane.id, types: ["RUN_STARTED", "RUN_RESUMED"], limit: 1 })) };
     },
     /** The run kick waited 30 minutes (usage limit, no CLI, busy CLI, an open ask): a line in the run's Activity that runView reads as `waiting`. */
     async runWaited(owner: string, pane: Pane, why: string) {
@@ -654,17 +659,17 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       return orphans.length;
     },
     activeRun: (paneId: string) => repository.getActiveRun(paneId),
-    async startRun(owner: string, paneId: string): Promise<{ run: FreelanceRun; kickoff: boolean }> {
+    async startRun(owner: string, paneId: string, startedBy: CopilotRunStarter): Promise<{ run: FreelanceRun; kickoff: boolean }> {
       const active = await repository.getActiveRun(paneId);
       if (active && active.ownerUserId !== owner) throw new SpaceConflictError("Another user's run is active in this pane.");
       if (active?.status === "RUNNING") return { run: active, kickoff: !active.kickoffSentAt };
       if (active?.status === "PAUSED") {
         const resumed = (await repository.updateRun(owner, active.id, { status: "RUNNING", lastActivityAt: now() }))!;
-        await record(owner, { paneId, runId: resumed.id, type: "RUN_RESUMED", message: "Run resumed" });
+        await record(owner, { paneId, runId: resumed.id, type: "RUN_RESUMED", message: "Run resumed", payload: { startedBy } });
         return { run: resumed, kickoff: !resumed.kickoffSentAt };
       }
       const run = await repository.createRun({ ownerUserId: owner, paneId });
-      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message: "Run started: the copilot works through your briefs, new mail, approved messages and due follow-ups" });
+      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message: "Run started: the copilot works through your briefs, new mail, approved messages and due follow-ups", payload: { startedBy } });
       return { run, kickoff: true };
     },
     async markKickoff(owner: string, runId: string) { await repository.updateRun(owner, runId, { kickoffSentAt: now() }); },

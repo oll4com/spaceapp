@@ -333,8 +333,6 @@ describe("User settings client persistence & server sync", () => {
       localStorage.setItem("space.ui.zoom.v1", "120");
       localStorage.setItem("space.worktree.defaultEnabled", "false");
       localStorage.setItem("space.roomsRailHidden", "true");
-      localStorage.setItem("space.room.custom-room.isolatedWorktree", "false");
-      localStorage.setItem("space:project_presets", JSON.stringify([{ label: "seeded", path: "/opt/spaceapp/projects/seeded" }]));
       localStorage.setItem("space.vibeMusic.volume", "0.5");
 
       const serverSettingsWithDefaults: Partial<UserSettings> = {
@@ -363,19 +361,24 @@ describe("User settings client persistence & server sync", () => {
         uiZoom: 120,
         worktreeDefaultEnabled: false,
         roomsRailHidden: true,
-        roomWorktreeOverrides: { "custom-room": false },
-        projectPresets: [{ label: "seeded", path: "/opt/spaceapp/projects/seeded" }],
         vibeMusicVolume: 0.5
       }));
       expect(result).toBeDefined();
     });
 
-    it("never seeds widget windows from a browser kept from an earlier install (first setup owns them)", async () => {
+    it("never seeds widget windows, sticky notes, project presets or room and link ids from a browser kept from an earlier install", async () => {
       localStorage.setItem("space.desktop-widgets.state.v1", JSON.stringify({ clock: { id: "clock", enabled: true, x: 900, y: 80 } }));
+      localStorage.setItem("space.sticky-notes.windows.v1", JSON.stringify([{ id: "old", text: "earlier install", x: 0, y: 0 }]));
+      localStorage.setItem("space:project_presets", JSON.stringify([{ label: "old", path: "/opt/spaceapp/projects/old" }]));
+      localStorage.setItem("space.room-extra-empty-slots", JSON.stringify({ "room:old": 2 }));
+      localStorage.setItem("space:vibe-music:playlist-link", "link:old");
+      localStorage.setItem("space.room.room:old.isolatedWorktree", "false");
       localStorage.setItem("space.terminal.fontSize", "18");
       await seedInitialLocalSettingsToServer({ updateUserSettings: mockUpdateUserSettings as never }, { terminalFontSize: 13 }, localStorage);
-      expect(mockUpdateUserSettings).toHaveBeenCalledWith(expect.not.objectContaining({ desktopWidgets: expect.anything() }));
-      expect(localStorage.getItem("space.desktop-widgets.state.v1")).toBeNull();
+      const [input] = mockUpdateUserSettings.mock.calls[0] as [object];
+      expect(input).toEqual(expect.objectContaining({ terminalFontSize: 18 }));
+      for (const key of ["desktopWidgets", "stickyNotes", "projectPresets", "roomExtraEmptySlots", "vibeMusicPlaylistLinkId", "roomWorktreeOverrides"]) expect(key in input).toBe(false);
+      for (const key of ["space.desktop-widgets.state.v1", "space.sticky-notes.windows.v1", "space:project_presets"]) expect(localStorage.getItem(key)).toBeNull();
     });
 
     it("applies the account's Liquid Glass tint live, without a theme reload", () => {

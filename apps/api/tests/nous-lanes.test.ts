@@ -6,6 +6,7 @@ import type { NousTurnFacts, Pane, Room } from "@space/contracts";
 import { laneFor, laneHeld, laneModel, laneOperatorPaneHold, laneRefusal, nousLane, NOUS_LANES, stewardStanding, type NousLaneId } from "../src/nous/lanes.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { copilotWindowed, createCopilotWindows } from "../src/nous/copilot-window.js";
+import { lightPersona, NOUS_LIGHT_PROMPT_CHARS, PANES_SHORT, STANDING_PANES_RULE } from "../src/nous/lanes-light.js";
 import type { NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
 import { laneStats } from "../src/nous/lane-stats.js";
@@ -26,7 +27,7 @@ function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: stri
     tools: { execute: vi.fn(async (name: string, args: Record<string, unknown>, ctx: { owner: string; turnId: string }) => name !== "space_lane_report" ? { ok: true, display: "did", result: "ok" }
       : await late.service!.laneReport(ctx.owner, ctx.turnId, args as never) ? { ok: true, display: "Reported to Nous", result: "ok" } : { ok: false, display: "Only a lane's turn reports", result: "no" }) as never },
     world: async () => ({ text: "# The world now", overview: { plans: [], needsHands: [], trains: "", planMap: null },
-      sections: [{ name: "Rooms and panes", rank: null, text: "## Rooms and panes\nAndy works" }, { name: "Release trains", rank: 3, readWith: "space_world {\"section\": \"Release trains\"}", text: "## Release trains\ntrain-42 waits" }] }),
+      sections: [{ name: "Rooms and panes", rank: null, text: "## Rooms and panes\nAndy works" }, { name: PANES_SHORT, rank: null, text: "## Rooms and panes\n- Andy · CLI" }, { name: "Panes not checked", rank: 5, text: "## Panes not checked\n- Cody since 40 min" }, { name: "Release trains", rank: 3, readWith: "space_world {\"section\": \"Release trains\"}", text: "## Release trains\ntrain-42 waits" }] }),
     settings: async () => nousSettingsSchema.parse({ enabled: true }),
     saveSettings: async (_owner, value) => value,
     tokenMode: async () => state.mode,
@@ -287,6 +288,9 @@ describe("Nous lanes: the Copilot Desk (Phase 3.1-3.2)", () => {
     expect(laneFor({ key: "monitor:pane:a1", line: "OVERLAP: Andy and Cody edit lanes.ts" }, desk)).toBe("pane-steward");
     expect(laneFor({ key: "marketing-stale:c1", line: "Marketing Copilot campaign waits for an EXTERNAL decision" }, desk)).toBeNull();
     expect(laneFor({ key: "copilot-round:mail", line: "Copilot round" }, new Set(["pane-steward"]))).toBeNull();
+    // Step log 19/12: a review is Nous's decision; the Desk only raised it and the item was lost, so a line carrying one stays with Nous.
+    expect(laneFor({ key: "copilot-round:MARKETING", line: "Copilot round" }, desk, [{ kind: "REVIEW" }])).toBeNull();
+    expect(laneFor({ key: "copilot-round:MAIL", line: "Copilot round" }, desk, [{ kind: "QUESTION" }])).toBe("copilot-desk");
   });
 
   it("3.2 reads copilot state, memory and mail, answers and briefs copilots; only pauses or resumes one, and a card only for a copilot's own item", () => {
@@ -337,5 +341,36 @@ describe("Nous lanes: the Lanes tab's statistics (operator 19/12)", () => {
     expect(steward!.costUsd).toBeCloseTo(0.2);
     expect(desk).toMatchObject({ id: "copilot-desk", turns: 1, failed: 1, reports: 0, tools: [{ name: "space_mail_search", calls: 2, failed: 1 }], series: [1, 0, 0] });
     expect(steward!.tools.find((tool) => tool.name === "space_send_to_pane")).toEqual({ name: "space_send_to_pane", calls: 3, failed: 0, held: 2 });
+  });
+});
+
+describe("Nous lanes: a lighter Nous while a lane is on (Phase 5.1-5.2)", () => {
+  it("Nous's background turns read the panes short and without the Steward's rules; OPERATOR turns and a lane off keep everything", async () => {
+    const on = fixture({ on: ["pane-steward"] });
+    await on.service.notice(owner, "request-waits:r1", "A request waits 3 min", undefined, { soonMs: 0 });
+    await vi.waitFor(() => expect(on.requests.map((request) => request.reason)).toEqual(["INBOX"]));
+    await on.service.idle(owner);
+    const inbox = on.requests[0]!;
+    expect(inbox.prompt).toContain("## Rooms and panes\n- Andy · CLI");
+    expect(inbox.prompt).not.toContain("Andy works");
+    expect(inbox.prompt).not.toContain("Cody since 40 min");
+    expect(inbox.system).not.toContain(STANDING_PANES_RULE);
+    expect(inbox.system).toContain("The Pane Steward lane is on");
+    for (const f of [fixture(), on]) {
+      if (f !== on) { await f.service.notice(owner, "request-waits:r1", "A request waits 3 min", undefined, { soonMs: 0 }); await vi.waitFor(() => expect(f.requests).toHaveLength(1)); await f.service.idle(owner); }
+      else { await f.service.send(owner, "How are the panes?"); await vi.waitFor(() => expect(f.requests).toHaveLength(2)); await f.service.idle(owner); }
+      const full = f.requests.at(-1)!;
+      expect(full.prompt).toContain("Andy works");
+      expect(full.prompt).not.toContain("- Andy · CLI");
+      expect(full.system).toContain(STANDING_PANES_RULE);
+    }
+  });
+
+  it("drops only the Steward's rules, and only on a light turn with the Steward on", () => {
+    const lines = ["Rule A", STANDING_PANES_RULE, "Rule B"];
+    expect(lightPersona(lines, new Set(["pane-steward"]), true)).toEqual(["Rule A", expect.stringContaining("The Pane Steward lane is on"), "Rule B"]);
+    expect(lightPersona(lines, new Set(["copilot-desk"]), true)).toEqual(lines);
+    expect(lightPersona(lines, new Set(["pane-steward"]), false)).toEqual(lines);
+    expect(NOUS_LIGHT_PROMPT_CHARS).toBeLessThan(90_000);
   });
 });

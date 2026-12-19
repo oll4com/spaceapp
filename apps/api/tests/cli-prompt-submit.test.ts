@@ -203,16 +203,21 @@ describe("typing a prompt into a CLI pane", () => {
 // Plan clipboard:qH5emwVaV6yO step 4: new copilot work starts a fresh Claude session, never over a draft, a working CLI or another CLI.
 describe("a fresh Claude session before new copilot work", () => {
   const claude = { runtimeId: "cli:claude", sessionId: "cli_session:fresh" };
-  it("types /clear at an idle empty Claude prompt and waits for the empty prompt again", async () => {
-    const cli = terminal(empty, empty, empty, "Clearing conversation…", empty);
+  // Operator 19/12: a new run keeps a summary of the conversation (/compact) and its kickoff waits out the compaction.
+  it("types /compact at an idle empty Claude prompt and waits until the compaction is done", async () => {
+    const working = ["✻ Compacting conversation… (esc to interrupt)", empty].join("\n");
+    const cli = terminal(empty, empty, empty, working, working, empty);
     expect(await clearIdleClaudeSession(cli, claude, "trace:f", "k:f", { delayMs: 0 })).toBe(true);
-    expect(cli.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r"]);
-    expect(cli.observeRoomScreenUndimmed).toHaveBeenCalledTimes(5);
+    expect(cli.typed).toEqual(["\u001b[200~/compact\u001b[201~", "\r"]);
+    expect(cli.observeRoomScreenUndimmed).toHaveBeenCalledTimes(6);
   });
-  it("clears an idle Codex prompt the same way", async () => {
+  it("compacts an idle Codex prompt the same way; forget types /clear", async () => {
     const cli = terminal(empty, empty, empty);
     expect(await clearIdleClaudeSession(cli, { ...claude, runtimeId: "cli:codex" }, "trace:f", "k:f", { delayMs: 0 })).toBe(true);
-    expect(cli.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r"]);
+    expect(cli.typed).toEqual(["\u001b[200~/compact\u001b[201~", "\r"]);
+    const job = terminal(empty, empty, empty);
+    expect(await clearIdleClaudeSession(job, claude, "trace:f", "k:f", { delayMs: 0, forget: true })).toBe(true);
+    expect(job.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r"]);
   });
   it("clears an idle Antigravity prompt, the second Enter picking /clear from its menu", async () => {
     const agy = "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)";

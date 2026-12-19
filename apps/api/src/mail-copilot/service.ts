@@ -3,9 +3,12 @@ import {
   MAIL_SYSTEM_LABELS, answeredMail, mailQuoteSplit, mailRuleMatches, mailSubjectKey, mailSubjectKeyPattern, mailThreadActionLabels, resolveMailCopilotPaneMetadata, type ConnectorCapability, type MailActionRecord, type MailOperatorAction, type MailRule, type MailRuleDecision, type MailRuleProposal, type MailRuleSubject, type MailAccountSummary, type MailComposeInput, type MailCopilotEvent,
   type MailCopilotEventInput, type MailCopilotEventType, type MailCopilotMemory, type MailCopilotMemoryCreate, type MailCopilotMemoryQuery, type MailCopilotMemoryUpdate,
   type MailActionLogEntry, type MailCopilotFixRequest, type MailFixRequestView, type MailCopilotPaneMetadata, type MailCopilotPendingItem, type MailHabitLevel, type MailHabits, type MailHabitSender, type MailCopilotReviewDecision, type MailCopilotRsvpRequest, type MailCopilotRun, type MailCopilotRunView, type MailLabel,
-  type MailMessage, type MailThread, type MailThreadAction, type MailThreadLabel, type MailThreadLabels, type MailThreadSummary, type MailThreadsPage, type MailThreadsQuery, type Pane
+  type MailMessage, type MailThread, type MailThreadAction, type MailThreadLabel, type MailThreadLabels, type MailThreadSummary, type MailThreadsPage, type MailThreadsQuery, type Pane,
+  mailCopilotRunCountersSchema
 } from "@space/contracts";
-import type { NeedsYouStated } from "@space/contracts";
+import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
+import { latestRunStart } from "../copilot-run-starter.js";
+import type { CopilotRunStarter, NeedsYouStated } from "@space/contracts";
 import type { MailCopilotRepository } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText, reviewRequiringMemories, type ForbiddingDraft } from "@space/db";
@@ -1548,19 +1551,22 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     },
     async runView(owner: string, paneId: string): Promise<MailCopilotRunView> {
       const run = await repository.getActiveRun(paneId);
-      return { run: run && run.ownerUserId === owner ? run : null, status: run && run.ownerUserId === owner ? run.status : "IDLE", pending: await this.pendingItems(owner, paneId), backlog: await repository.countPendingItems(owner) };
+      return { run: run && run.ownerUserId === owner ? run : null, status: run && run.ownerUserId === owner ? run.status : "IDLE", pending: await this.pendingItems(owner, paneId), backlog: await repository.countPendingItems(owner),
+        last24h: sumRunCounters(mailCopilotRunCountersSchema.shape, (await repository.listRunsSince(paneId, runTotalsSince())).filter((entry) => entry.ownerUserId === owner)),
+        started: await latestRunStart(run && run.ownerUserId === owner ? run.id : null, () => repository.listEvents(owner, { paneId, types: ["RUN_STARTED", "RUN_RESUMED"], limit: 1 })) };
     },
-    async startRun(owner: string, paneId: string, byOperator = false): Promise<{ run: MailCopilotRun; kickoff: boolean; resumed: boolean }> {
+    async startRun(owner: string, paneId: string, startedBy: CopilotRunStarter = "NEW_MAIL"): Promise<{ run: MailCopilotRun; kickoff: boolean; resumed: boolean }> {
+      const byOperator = startedBy !== "NEW_MAIL";
       const active = await repository.getActiveRun(paneId);
       if (active && active.ownerUserId !== owner) throw new SpaceConflictError("Another user's run is active in this pane.");
       if (active?.status === "RUNNING") return { run: active, kickoff: !active.kickoffSentAt, resumed: false };
       if (active?.status === "PAUSED") {
         const resumed = (await repository.updateRun(owner, active.id, { status: "RUNNING", pausedAt: null, lastActivityAt: now() }))!;
-        await record(owner, { paneId, runId: resumed.id, type: "RUN_RESUMED", message: "Run resumed", ...(byOperator ? { payload: { byOperator } } : {}) });
+        await record(owner, { paneId, runId: resumed.id, type: "RUN_RESUMED", message: "Run resumed", payload: { startedBy, ...(byOperator ? { byOperator } : {}) } });
         return { run: resumed, kickoff: !resumed.kickoffSentAt, resumed: true };
       }
       const run = await repository.createRun({ ownerUserId: owner, paneId, status: "RUNNING" });
-      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message: "Run started: the copilot works through new mail and the backlog", ...(byOperator ? { payload: { byOperator } } : {}) });
+      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message: "Run started: the copilot works through new mail and the backlog", payload: { startedBy, ...(byOperator ? { byOperator } : {}) } });
       return { run, kickoff: true, resumed: false };
     },
     async markKickoff(owner: string, runId: string): Promise<void> { await repository.updateRun(owner, runId, { kickoffSentAt: now(), lastActivityAt: now() }); },

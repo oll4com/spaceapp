@@ -16,10 +16,8 @@ const spaceAppPlan = (text: string | undefined) => /\bSpaceApp\b|\bapps\/(api|we
 /** Standing orders (operator 2026-10-21): each tick Space brings finished CLI panes and stalled plans to Nous in a STANDING turn until handled; close-out state lives in nous_pane_closeouts so a restart loses nothing. */
 import { awaitsOperator, boardWaitSettled, judgeLastAnswer, CLOSEOUT_NEXT, type CloseoutSkip, neverUsed, datePark, parkedForOperator, parkedUntil, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SAVE_YOURSELF, reportSettled, savedAskOf, spaceSendsSave, staleAutoQuestion } from "./save-request.js";
 import { ranOneOff, taskHoldsPane, taskKeepsPaneOpen } from "./tool-guards.js"; import { closeoutKeepsOpen, markKeepsAfterTaskRun, markKeepsForTaskOnly } from "./pane-later-holds.js";
-import { createUnansweredWaits } from "./unanswered-waits.js";
-import type { NousTurnItem } from "./turn-items.js";
-import { idleGuardHeld, idlePaneItems, type IdleScorePane } from "./idle-pane-round.js";
-import { quote, sweepSeenKey } from "./requests-waiting.js";
+import { createUnansweredWaits } from "./unanswered-waits.js"; import type { NousTurnItem } from "./turn-items.js"; import { leftWorkHeld, leftWorkLine, type LeftWork } from "./left-work-hold.js";
+import { IDLE_GUARD_HELD, idleGuardHeld, idlePaneItems, type IdleScorePane } from "./idle-pane-round.js"; import { quote, sweepSeenKey } from "./requests-waiting.js";
 import { heldForOpeningTurn, NOUS_SWEEP_PANE_TITLE, WORK_PANE_MODEL, type WorkPaneType, sweepAreaTouched, sweepModel, sweepPane, sweepPaneType, workPaneType, freshPanes, FRESH_PANE_MS, utilizationUrgency } from "./utilization.js";
 
 export { NOUS_SWEEP_PANE_TITLE, sweepPane };
@@ -310,7 +308,7 @@ export interface StandingOrdersDeps {
   /** Plan clipboard:CTVaL1V3kAFM step 8: whether the pane's turn runs now, read right before closePane (the tick's snapshot is older). */
   paneWorking?(pane: Pane): Promise<boolean>;
   /** The pane's newest own work report (space_close_pane's open-work guard reads the same one); null when none. */
-  lastWorkReport?(owner: string, paneId: string): Promise<{ status: string; at: string; summary: string } | null>;
+  lastWorkReport?(owner: string, paneId: string): Promise<{ status: string; at: string; summary: string } | null>; /** The save second check's LEFT_WORK on the pane (left-work-hold.ts). */ leftWork?(paneId: string): LeftWork | null;
   /** Starts the STANDING turn (or the Away HEARTBEAT round, or the daily REVIEW) with this text (service.standing). */
   standing(owner: string, reason: "STANDING" | "HEARTBEAT" | "REVIEW", text: string, options?: { meta?: Record<string, unknown>; items?: NousTurnItem[] }): Promise<StandingResult>;
   /** R13-9: what waits for the operator (open decisions, needs-you cards, held copilot questions past their hour), their clock, the last list posted. */
@@ -778,6 +776,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
           // Nothing to save (operator 27/10: browsers, plain shells and every other pane type close once nobody uses them).
           list(input, "close", `- ${where(input)} · ${closeKind(input.pane)} · unused ${durationText(at - Date.parse(paneSince!))}${tabs(input)}${task ? ` · task "${task.title}": Space reopens the pane when it runs` : ""}`
             + ` · no CLI, nothing to save → close it (space_close_pane)${lookFirst(input.pane)}; still in use: space_pane_checked KEEP_OPEN with the reason and nextCheckInMinutes`);
+        } else if (!skip && leftWorkHeld(input, deps.leftWork)) { list(input, `left:${leftWorkHeld(input, deps.leftWork)!.at}`, `- ${where(input)} · ${idle} · ${leftWorkLine(leftWorkHeld(input, deps.leftWork)!, hhmm)}`);
         } else if (!skip && (!row || !row.closedAt || row.closedAt < paneSince!)) {
           // Step 3: a save, or an ask, from before the pane's last work covers nothing: the line asks a new save, never "close it now".
           const older = !row || row.state === "CLOSED" ? null
@@ -834,7 +833,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     // A recurring agent task with no pane or room only reminds: listed when a turn runs, never a reason for one.
     const paneless = snapshot.tasks.filter((task) => task.source === "AGENT" && task.schedule && task.schedule.recurrence.kind !== "ONCE" && !task.paneId && !task.roomId);
     // `soon` flushes the batch so a done/failed report reaches Nous within a minute (plan CDbnZ7FSj-ww item 7).
-    for (const line of lines) await deps.notice?.(owner, `${NOUS_FINISHED_KEY}${line.paneId}`, `Finished pane ${line.text.replace(/^- /, "")}`, undefined, true);
+    for (const line of lines) await deps.notice?.(owner, `${NOUS_FINISHED_KEY}${line.paneId}`, `Finished pane ${line.text.replace(/^- /, "").replace(" · ", ` (${line.paneId}) · `)}` /* the id a close names (19/12: 37 by a reused name) */, undefined, true);
     // Goal 5acd171d (22/11: ~27 sweeps/day, ~85k tokens each): a sweep with no item (every request working or held) is swept, never a turn of its own.
     if (sweep && !sweep.items.length) { lastSweep.set(owner, at); sweptState.set(owner, { state: sweep.state, at }); }
     if (cardLines.length || due.length || parkedItems.length || sweep?.items.length || stuck.length || waitItems.length || idle.items.length) {
@@ -1081,7 +1080,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
       const freeItems: NousTurnItem[] = freeInputs.filter((input) => !handed.some((entry) => entry.input === input) && !sweepPane(input.pane))
         // DEV3D-067: the shape carries when this free spell began, so a pane left free once is an item again the next time it is free.
         .map((input) => ({ key: `free:${input.pane.id}`, kind: "PLAN", pane: input.pane.id, paneName: paneLabel(input.pane), shape: `free ${input.state} ${ctx.since(input.pane.id) ?? ""}`,
-          line: `${where(input)} ${input.state}${closeoutSince(input, ctx) ? ` since ${hhmm(closeoutSince(input, ctx)!)}` : ""}${flash(input.model) ? " (a Flash model: no code work on it, operator 18/11)" : ""}: send it the next piece of work below now (space_send_to_pane naming it), or record why it stays free (space_pane_checked WAITING_*, a space_nous_followup naming it)` }));
+          line: `${where(input)} ${input.state}${closeoutSince(input, ctx) ? ` since ${hhmm(closeoutSince(input, ctx)!)}` : ""}${flash(input.model) ? " (a Flash model: no code work on it, operator 18/11)" : ""}${IDLE_GUARD_HELD.has(handOutSkip(input) ?? "") ? ` (Space's close guard holds it: ${handOutSkip(input)}; never "save to memory" nor close it)` : leftWorkHeld(input, deps.leftWork) ? " (the second check found work left in its last answer: no save or close)" : ""}: send it the next piece of work below now (space_send_to_pane naming it), or record why it stays free (space_pane_checked WAITING_*, a space_nous_followup naming it)` }));
       const text = line ? [line, ...section("Free CLI panes (each gets work before it closes)", freeItems), ...section("Plans not on a pane (open a pane for each now)", unpanedLeft),
         ...section("Work waiting for a pane (judge each: send it to a fitting free pane with space_send_to_pane and `work` set to its [key], open a pane for it, or leave it)", workItems), ...section("Plans whose pane is idle or done (send each its next step now)", idle),
         ...(sent.length ? [`Space sent the next step itself (nothing to send): ${sent.map((item) => `${item.pane!.label} [${item.planId}] ${item.openStep}`).join("; ")}`] : []),
@@ -1092,7 +1091,8 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
       if (text && (!quiet || unpanedLeft.length + idle.length + taskItems.length + requestItems.length + freeItems.length + workItems.length > 0)) {
         lastUtilization.set(owner, at);
         // Every CLI pane not working is capacity to fill: the item asks a dispatch for each (or helpers, or the block recorded), not one.
-        const notWorking = panes.filter((input) => savesToMemory(input.pane) && input.state !== "working" && !closing(input.pane.id));
+        const notWorking = panes.filter((input) => savesToMemory(input.pane) && input.state !== "working" && !closing(input.pane.id) // 19/12: a guard-held pane with no item is no dispatch
+          && (!IDLE_GUARD_HELD.has(handOutSkip(input) ?? "") || freeInputs.includes(input) || work.some((item) => paneOf(item.planId) === input.pane.id)));
         const need = notWorking.filter((input) => !shut.includes(poolOf(input.pane.id) ?? "\u0000")).length;
         // When every idle CLI pane is on a pool with no room, quota is the cause and Utilization is no item.
         const quotaOut = notWorking.length > 0 && need === 0;

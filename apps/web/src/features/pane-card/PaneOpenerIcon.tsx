@@ -1,4 +1,4 @@
-import { ListTodo, User } from "lucide-react";
+import { ListTodo, UserCheck } from "../ui-theme/app-icons.js";
 import type { Pane } from "@space/contracts";
 import { sideSurfaceMeta } from "../docks/side-surface-meta.js";
 import { modeIcons } from "./pane-mode-icons.js";
@@ -11,7 +11,7 @@ export function paneOpener(pane: Pick<Pane, "categoryColor" | "engineerCopilotMe
   switch (pane.categoryColor) {
     case "blue": return { Icon: sideSurfaceMeta.nous.icon, label: "Opened by Nous" };
     case "red": return pane.engineerCopilotMetadata?.role === "WORKER" ? { Icon: modeIcons.ENGINEER_COPILOT, label: "Opened by the Engineer Copilot" } : null;
-    case "yellow": return { Icon: User, label: "Opened by you" };
+    case "yellow": return { Icon: UserCheck, label: "Opened by you" };
     case "purple": return { Icon: ListTodo, label: "Opened by a Task or an agent" };
     default: return null;
   }
