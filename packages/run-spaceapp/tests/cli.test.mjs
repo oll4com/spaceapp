@@ -333,7 +333,7 @@ test("install waits for readiness, rotates an unclaimed token, and prints exact 
   assert.ok(events.indexOf("request:http://127.0.0.1:4911/api/setup/status") < events.indexOf("execute:rotate"));
   assert.match(
     stdout.value(),
-    new RegExp(`One-time setup token: ${installedToken}\\nPaste it into the "One-time setup token" field`)
+    new RegExp(`One-time setup token: ${installedToken}\\nThe page that opens fills it in; if it does not, paste it into the "One-time setup token" field`)
   );
   assert.match(
     stdout.value(),
@@ -1958,7 +1958,7 @@ test("uninstall reports Docker failures and confirms what was not removed", asyn
   }), 127);
   assert.match(stderr.value(), /Uninstall could not remove the runtime/);
   assert.match(stderr.value(), /could not find the Docker CLI/);
-  assert.match(stdout.value(), /global SpaceApp CLI remains installed/);
+  assert.match(stdout.value(), /global SpaceApp CLI, if installed, is not removed/);
 });
 
 test("confirmed purge reports removed volumes and retained host files", async () => {

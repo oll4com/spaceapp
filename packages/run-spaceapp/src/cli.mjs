@@ -643,7 +643,7 @@ export async function run(argv, {
       const approved = await requireChangeApproval(stdin, stdout, stderr, [
         "Stop and remove SpaceApp containers and network.",
         "Data, configuration, secrets, and backups remain at the installation root.",
-        "Docker volumes are retained; the global SpaceApp CLI remains installed."
+        "Docker volumes are retained; a global SpaceApp CLI, if installed, is not removed."
       ]);
       if (!approved) {
         return 0;
@@ -656,12 +656,12 @@ export async function run(argv, {
       if (code === 0) {
         stdout.write("SpaceApp runtime removed successfully. It is safe to run this command again.\n");
         stdout.write(`Data, configuration, secrets, and backups remain at ${root}.\n`);
-        stdout.write("Docker volumes are retained. The global SpaceApp CLI remains installed.\n");
+        stdout.write("Docker volumes are retained. A global SpaceApp CLI, if installed, is not removed.\n");
         stdout.write("To remove only the global CLI, run: npm uninstall -g run-spaceapp\n");
       } else {
         stderr.write(`Uninstall could not remove the runtime (Docker exit ${code}).\n`);
         stdout.write(`Data, configuration, secrets, and backups remain at ${root}.\n`);
-        stdout.write("The global SpaceApp CLI remains installed.\n");
+        stdout.write("A global SpaceApp CLI, if installed, is not removed.\n");
       }
       return code;
     }
@@ -686,17 +686,17 @@ export async function run(argv, {
       }
       if (code === 0 && left.length > 0) {
         stderr.write(`SpaceApp Docker volume purge left: ${left.join(", ")}. Run "${UNIVERSAL_COMMAND} uninstall --purge-data" again.\n`);
-        stdout.write(`Host files and the global SpaceApp CLI remain at ${root}.\n`);
+        stdout.write(`Host files remain at ${root}; a global SpaceApp CLI, if installed, is not removed.\n`);
         return 1;
       }
       if (code === 0) {
         stdout.write("SpaceApp runtime and Docker volumes removed successfully.\n");
         stdout.write(`Host configuration and backups remain at ${root} for manual review.\n`);
-        stdout.write("The global SpaceApp CLI remains installed.\n");
+        stdout.write("A global SpaceApp CLI, if installed, is not removed.\n");
         stdout.write("To remove only the global CLI, run: npm uninstall -g run-spaceapp\n");
       } else {
         stderr.write(`SpaceApp Docker volume purge failed (Docker exit ${code}).\n`);
-        stdout.write(`Host files and the global SpaceApp CLI remain at ${root}.\n`);
+        stdout.write(`Host files remain at ${root}; a global SpaceApp CLI, if installed, is not removed.\n`);
       }
       return code;
     }
@@ -1131,7 +1131,7 @@ async function installSteps(args, {
     stdout.write(`SpaceApp is ready at ${url}\n`);
     if (setupToken) {
       stdout.write(`One-time setup token: ${setupToken}\n`);
-      stdout.write('Paste it into the "One-time setup token" field in the page that opens.\n');
+      stdout.write('The page that opens fills it in; if it does not, paste it into the "One-time setup token" field.\n');
       stdout.write("It expires in 15 minutes and stops working after the first owner is created.\n");
       stdout.write(`If it expires, run: ${UNIVERSAL_COMMAND} owner rotate-setup-token\n`);
     } else {
