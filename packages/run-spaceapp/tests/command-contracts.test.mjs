@@ -503,6 +503,11 @@ test("repair command verifies and reports runtime health", async () => {
   assert.match(stdout.value(), /Config repairs planned/);
 });
 
+test("repair command rejects unexpected flags before config load", async () => {
+  const { options } = await installation();
+  await assert.rejects(() => run(["repair", "--bogus"], options), /Usage: .* repair \[--dry-run\] or doctor --fix/);
+});
+
 test("factory-reset command cancels when confirmation differs from FACTORY-RESET", async () => {
   const { root, options, stdout } = await installation();
   const exitCode = await run(["factory-reset"], {
