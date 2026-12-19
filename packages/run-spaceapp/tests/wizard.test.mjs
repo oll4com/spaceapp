@@ -364,6 +364,26 @@ test("readSecret does not destroy a real TTY stream between sequential wizard pr
   assert.equal(stream.destroyed, false);
 });
 
+test("update: Enter applies the plan ([Y/n]), as install does", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-update-enter-"));
+  await initializeInstallation(root, { version: "0.1.14", profile: "light" });
+  const stdout = capture();
+  assert.equal(await run(["update"], {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdout: stdout.stream,
+    stderr: capture().stream,
+    stdin: ttyStdin(""),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
+    prepareDockerPath: async () => null,
+    request: async () => jsonResponse({ ok: true }),
+    sleep: async () => {},
+    execute: async (spec, io) => { if(spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
+  }), 0);
+  assert.match(stdout.value(), /Apply this plan\? \[Y\/n\]/);
+  assert.equal(JSON.parse(await readFile(join(root, "config.json"), "utf8")).version, RUNTIME_VERSION);
+});
+
 test("a successful update marks the checkpoint verified and prunes older checkpoints", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-checkpoint-success-"));
   await initializeInstallation(root, { version: "0.1.14", profile: "light" });
