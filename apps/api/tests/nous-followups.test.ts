@@ -99,7 +99,8 @@ describe("Nous's follow-ups", () => {
     expect(await f.followups.tick()).toBe(2);
     const calls = f.notice.mock.calls as unknown as Array<[string, string, string, unknown, unknown, NousTurnItem[] | undefined]>;
     const [named, plain] = [calls.find((call) => call[2].includes("engproj")), calls.find((call) => call[2].includes("deploy"))];
-    expect(plain?.[5]).toBeUndefined();
+    // A note naming no work is still an item, but words in the turn settle it (no `always`).
+    expect(plain?.[5]).toEqual([{ key: plain![1], kind: "WAIT", line: plain![2], refs: [plain![1].slice("followup:".length)] }]);
     const [item] = named![5]!;
     expect(item).toMatchObject({ key: named![1], kind: "WAIT", always: true, refs: [named![1].slice("followup:".length), "engproj:pn8mB1u2dj6n"] });
     const act = (name: string, args: Record<string, unknown>) => ({ name, args, ok: true, subjects: [] });
@@ -404,7 +405,7 @@ describe("A fired follow-up is a turn item (operator 19/12, APK 0.7.4)", () => {
     f.advance(91 * 60_000);
     expect(await f.followups.tick()).toBe(1);
     const [, key, line, , , items] = f.notice.mock.calls[0] as unknown as [string, string, string, unknown, unknown, Array<Record<string, unknown>>];
-    expect(items).toEqual([{ key, kind: "WAIT", line, refs: [key.slice("followup:".length), "nous_msg:a5a9be6446624ad195e9879c"] }]);
+    expect(items).toEqual([{ key, kind: "WAIT", line, refs: [key.slice("followup:".length), "nous_msg:a5a9be6446624ad195e9879c"], always: true }]);
     const item = items[0] as never;
     expect(itemActed(item, [])).toBe(false);
     expect(itemActed(item, [{ name: "space_ask_operator", ok: true, subjects: [], args: { title: "Release Nous 0.7.4", body: "nous_msg:a5a9be64" } }])).toBe(true);

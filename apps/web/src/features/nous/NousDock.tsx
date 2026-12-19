@@ -18,8 +18,8 @@ import { useIsDockActive } from "../docks/dock-active-context.js";
 import { requestNousFocus, useLeaveDuringNousFocus } from "../nous-focus/nous-focus-events.js";
 import { NousAppointments } from "./NousAppointments.js";
 import { clearConversationMatches, findConversationText, paintConversationMatches, searchPlans } from "./nous-search.js";
-import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, FastForward, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, ListChecks, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Rocket, Route, ScrollText, Search, Send, Star, Target, Trash2, Users, X } from "../ui-theme/app-icons.js";
-import { NousBrain3D } from "./NousBrain3D.js";
+import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, Cpu, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, ListChecks, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Power, Rocket, Route, ScrollText, Search, Send, Star, Target, Trash2, Users, X, Zap } from "../ui-theme/app-icons.js";
+import { NousBrain3D, type NousBrainSignals } from "./NousBrain3D.js";
 import { applyCorrection, autocorrect, desktopSpell, undoCorrection, type Correction } from "./nous-autocorrect.js";
 import { NousLiveStats } from "./NousLiveStats.js";
 import { openAgentsDashboard, type AgentsDashboardPreset } from "../agents-dashboard/dashboard-model.js";
@@ -139,6 +139,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const [waiting, setWaiting] = useState<string[]>([]);
   const [decisions, setDecisions] = useState<NousDecision[]>([]);
   const [overview, setOverview] = useState<NousOverview | null>(null);
+  const [orbit, setOrbit] = useState({ working: 0, waiting: 0 });
   const [storedTab, setTab] = useNousUiState<StoredTab>("tab", "conversation", isStoredTab);
   const tab: Tab = storedTab === "funding" ? "startup" : isTab(storedTab) ? storedTab : "inbox";
   // The turn the Turn trace tab shows (null: the day's list); a conversation row opens it for an ADMIN.
@@ -294,10 +295,12 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   }, [isActive, canRun, refresh, thinking, draftLive]);
 
   useEffect(() => {
-    // Maximized, the board shows the overview in every view.
-    if (!isActive || !canRun || (tab !== "overview" && tab !== "panes" && tab !== "plans" && tab !== "goals" && tab !== "inbox" && !fullscreen)) return;
+    // Every view feeds the emblem's orbit, the panes at work (operator 19/12); the views that show it and, maximized, the board take the overview.
+    if (!isActive || !canRun) return;
+    const shows = tab === "overview" || tab === "panes" || tab === "plans" || tab === "goals" || tab === "inbox" || fullscreen;
     let cancelled = false;
-    const load = () => api.nousOverview().then((result) => { if (!cancelled) setOverview(result.overview); })
+    // Only a changed count re-renders the dock in the other views (postD 4/12: a poll re-rendered every row).
+    const load = () => api.nousOverview().then((result) => { if (cancelled) return; setOrbit(keepSame({ working: result.overview.live?.agents.running ?? 0, waiting: result.overview.live?.agents.waiting ?? 0 })); if (shows) setOverview(result.overview); })
       .catch((err: unknown) => { if (!cancelled) setError(messageOf(err, "The overview could not be loaded.")); });
     void load();
     const timer = window.setInterval(() => void load(), 30_000);
@@ -656,25 +659,31 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     {t(state ? STATUS_LABELS[state.status] : "Loading…")}{state?.away ? <span className="nous-away-line"> · {t("Away since {time}", { time: clock(state.away.startedAt) })}</span> : null}</p>;
   // Operator request 2026-10-17: the dock keeps only Nous's power switch ("Work on my behalf"); every other switch is in Settings.
   const enabled = Boolean(state?.settings.enabled);
+  // One family of icon buttons (operator 19/12): power, Turbo, clear and fullscreen share the shape; a switch that is on glows.
   const power = (
-    <label className={`nous-power${enabled ? " is-on" : ""}`}
+    <label className={`dock-kit-icon-button nous-control nous-power${enabled ? " is-on" : ""}`}
       title={t("Work on my behalf: Nous answers panes and copilots in every room. Its other switches are in Settings → Assistants & AI → Nous.")}>
-      <input type="checkbox" role="switch" aria-label={t("Nous works on my behalf")} checked={enabled} disabled={!state}
+      <input type="checkbox" role="switch" className="sr-only" aria-label={t("Nous works on my behalf")} checked={enabled} disabled={!state}
         onChange={(event) => { const on = event.currentTarget.checked; void act(() => api.updateNousSettings({ enabled: on }), "The setting could not be saved.")
           // Turning it on starts a first review at once: look again shortly so the dock shows it thinking.
           .then(() => { if (on) window.setTimeout(() => void refresh().catch(() => undefined), 1_500); }); }} />
-      <span className="nous-power-track" aria-hidden="true"><span className="nous-power-text">{t(enabled ? "On" : "Off")}</span><span className="nous-power-thumb" /></span>
+      <Power aria-hidden="true" />
     </label>
   );
   // Turbo (operator 18/12, plan clipboard:CvoNv3ZFQFZC) beside the power switch: on, Nous pushes the load to the maximum over every spend rule.
   const turboOn = Boolean(state?.settings.turboMode);
   const turbo = (
-    <button type="button" className={`nous-turbo${turboOn ? " is-on" : ""}`} aria-pressed={turboOn} disabled={!state}
+    <DockIconButton label={t(turboOn ? "Turbo on" : "Turbo off")} icon={Zap} className={`nous-control nous-turbo${turboOn ? " is-on" : ""}`} aria-pressed={turboOn} disabled={!state}
       title={t("Turbo: Nous pushes the load to the maximum over the spend, pace and quiet-hour rules; never past the Vault, sign-ins or the release gates.")}
-      onClick={() => void act(() => api.updateNousSettings({ turboMode: !turboOn }), "The setting could not be saved.")}>
-      <FastForward size={16} aria-hidden="true" /><span>{t(turboOn ? "Turbo on" : "Turbo off")}</span>
-    </button>
+      onClick={() => void act(() => api.updateNousSettings({ turboMode: !turboOn }), "The setting could not be saved.")} />
   );
+  // What the emblem lives with (operator 19/12): Nous's state and Turbo, its steps and answers, the Inbox and the panes at work.
+  const newest = (kind: NousMessage["kind"]) => messages?.findLast((entry) => entry.kind === kind)?.createdAt ?? "";
+  const brainSignals: NousBrainSignals | undefined = state && messages ? {
+    tone: state.status === "OFF" ? "off" : thinking ? "thinking" : state.status === "IDLE" ? "idle" : state.status === "UNAVAILABLE" ? "error" : "warn",
+    turbo: turboOn, steps: newest("TOOL"), answers: newest("ANSWER"), inbox: inboxBadge(notificationStore), writing: writing?.length ?? 0,
+    ...orbit
+  } : undefined;
   // Why it cannot run (dev, or Claude Code not connected on a self-hosted install) takes the last problem's place.
   const lastError = state?.unavailable ? <p className="nous-muted nous-last-error">{state.unavailable}</p>
     // Operator 8/12 (nous_msg:4ef125f0): the per-provider dump stays behind a click.
@@ -872,9 +881,9 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
         <AgentFileMentions>
         <aside className="nous-rail" aria-label="Nous status">
           <div className="nous-rail-identity">
-            <div className="nous-rail-brain"><NousBrain3D size={64} animate={isActive} thinking={thinking} firing /></div>
+            <div className="nous-rail-brain"><NousBrain3D size={96} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
             <div className="nous-rail-name"><h2>Nous</h2><p className="nous-tagline">{t("The mind of SpaceApp")}</p></div>
-            {power}{turbo}
+            <div className="nous-controls">{power}{turbo}</div>
             <p className="nous-tagline nous-rail-model">{modelLink}</p>
             <div className="nous-rail-state">
               {statusLine}
@@ -919,17 +928,20 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   return (
     <section className="dock-panel nous-dock" aria-label="Nous">
       <AgentFileMentions>
-      <header className="nous-hero">
-        <NousBrain3D size={60} animate={isActive} thinking={thinking} />
-        {/* The dock's header already says "The mind of SpaceApp"; the model and the status wrap between words in a narrow dock (nous.css). */}
+      <header className={`nous-hero${turboOn ? " is-turbo" : ""}`}>
+        <div className={`nous-hero-orb is-${brainSignals?.tone ?? "off"}`}><NousBrain3D size={104} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
+        {/* The status wraps between words in a narrow dock (nous.css); everything else is one full-width row of icons, each named in its tooltip (operator 19/12). */}
         <div className="nous-hero-text">
           <h2>Nous</h2>
-          <p className="nous-tagline">{modelLink}</p>
           {statusLine}
-          <NousRemoteMark active={isActive && canRun} />
         </div>
-        {/* The dock's buttons sit under the switch so the views get a full row of their own in a narrow dock. */}
-        <div className="nous-hero-side">{power}{turbo}<div className="nous-hero-actions">{actions}</div></div>
+        <div className="nous-controls" role="group" aria-label={t("Nous controls")}>
+            {power}{turbo}
+            <DockIconButton label={`${t("Model")}: ${modelLabel}`} icon={Cpu} className="nous-control" title={`${modelLabel}\n${t("Change the provider and model in Settings → Assistants & AI → Nous")}`}
+              onClick={() => openSettingsSection("nous")} />
+            <NousRemoteMark active={isActive && canRun} />
+            <span className="nous-controls-gap" aria-hidden="true" />{actions}
+        </div>
       </header>
       {lastError}
       {/* Under 21rem no tab has room for its name (nous.css): the open view is named under the bar; the pressed tab already says it to a screen reader. */}

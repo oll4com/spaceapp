@@ -9,7 +9,7 @@ import { createEngineerCopilotService } from "../src/engineer-copilot/service.js
 import { createEngineerPool, type EngineerPoolDeps } from "../src/engineer-copilot/pool.js";
 import { engineerLead } from "../src/engineer-copilot/intake.js";
 import { claudeCopilotLaunch } from "../src/cli-native-model-picker.js";
-import { isNousPrompt } from "../src/task-title-service.js";
+import { promptFrom } from "../src/task-title-service.js";
 import type { NousProviderRoom } from "../src/nous/tokens.js";
 
 const OWNER = "user:operator";
@@ -98,7 +98,7 @@ describe("Engineer Copilot pool", () => {
     expect(astra.started[0]).toMatchObject({ modelId: "gpt-6-astra", terminalRuntimeId: "cli:codex" });
   });
 
-  it("colors a Nous project's worker blue and marks its kickoff as Nous's; another source's worker stays plain (operator 19/12)", async () => {
+  it("opens every worker red and marks its kickoff as the Engineer Copilot's, a Nous project's too (operator 19/12)", async () => {
     const f = pool();
     await f.submit(1);
     await f.service.submit(OWNER, { kind: "FIX", title: "Operator fix", brief: "Fix it.", source: "OPERATOR", areas: ["apps/api/src/b.ts"] });
@@ -106,11 +106,8 @@ describe("Engineer Copilot pool", () => {
     await tick();
     await tick();
     const send = vi.mocked(f.deps.kickoff.send);
-    const byTitle = (title: string) => f.workers().find((pane) => pane.title.includes(title))!;
-    const kickoffOf = (pane: Pane) => send.mock.calls.find(([worker]) => worker.id === pane.id)![1];
-    const nous = byTitle("Fix 0"), operator = byTitle("Operator fix");
-    expect([nous.categoryColor, operator.categoryColor]).toEqual(["blue", null]);
-    expect([isNousPrompt(nous.id, kickoffOf(nous)), isNousPrompt(operator.id, kickoffOf(operator))]).toEqual([true, false]);
+    expect(f.workers().map((pane) => pane.categoryColor)).toEqual(["red", "red"]);
+    expect(f.workers().map((pane) => promptFrom(pane.id, send.mock.calls.find(([worker]) => worker.id === pane.id)![1]))).toEqual(["ENGINEER_COPILOT", "ENGINEER_COPILOT"]);
   });
 
   it("opens no second pane for a LEASED project after a restart, kicks it off once, and closes a finished project's worker", async () => {

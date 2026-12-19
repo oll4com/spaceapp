@@ -10,13 +10,14 @@ export const codexAzureCatalogFile = join(codexDirectParityCodexHome,
   process.env.SPACE_INSTANCE === "dev" ? "azure-models.dev.json" : "azure-models.json");
 
 export function createCodexAzureCatalog(file = codexAzureCatalogFile, policy: () => string[] = () => []) {
-  let loaded: { policy: string; inode: number; modified: number; models: CodexAppServerSocketModelOption[] } | undefined;
+  let loaded: { policy: string; inode: number; modified: number; size: number; models: CodexAppServerSocketModelOption[] } | undefined;
   return async (native: CodexAppServerSocketModelOption[]) => {
     const disabled = policy(), key = JSON.stringify(disabled);
     const fallback = () => (loaded?.policy === key ? loaded.models : undefined) ?? azureModelOptions(native.filter(row => !gatewayModelDisabled(row.id, disabled)));
     try {
-      const { ino, mtimeMs } = await stat(file);
-      if (ino !== loaded?.inode || mtimeMs !== loaded.modified || key !== loaded.policy) {
+      // Size too: a quick replace can reuse the old inode within the same mtime tick (public suite 19/12).
+      const { ino, mtimeMs, size } = await stat(file);
+      if (ino !== loaded?.inode || mtimeMs !== loaded.modified || size !== loaded.size || key !== loaded.policy) {
         const raw = JSON.parse(await readFile(file, "utf8"));
         if (!Array.isArray(raw.models) || !raw.models.length) return fallback();
         const models: CodexAppServerSocketModelOption[] = [];
@@ -38,7 +39,7 @@ export function createCodexAzureCatalog(file = codexAzureCatalogFile, policy: ()
             isDefault: row.is_default === true || (row.is_default === undefined && row.slug === nativeDefault), defaultReasoningEffort: defaultEffort ?? "none",
             supportedReasoningEfforts: efforts.length ? efforts : ["none"], reasoningOptions: options });
         }
-        loaded = { policy:key, inode: ino, modified: mtimeMs, models: azureModelOptions(models) };
+        loaded = { policy:key, inode: ino, modified: mtimeMs, size, models: azureModelOptions(models) };
       }
     } catch { /* A missing or unreadable snapshot falls back to the live CLI's list. */ }
     return fallback();

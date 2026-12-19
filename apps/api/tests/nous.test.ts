@@ -4922,6 +4922,17 @@ describe("Nous's turns", () => {
         await f.service.notice(owner, "pane:done", "Andy reported done.");
         await vi.advanceTimersByTimeAsync(6_000);
         expect(f.requests).toHaveLength(turboMode ? 1 : 0);
+        if (!turboMode) continue;
+        // Audit 19/12: the same line again (only its numbers moved) rides the batch; a new line wakes Nous again.
+        await f.service.notice(owner, "utilization-low", "Utilization under target for 7 min (now 13%).");
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(f.requests).toHaveLength(2);
+        await f.service.notice(owner, "utilization-low", "Utilization under target for 9 min (now 15%).");
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(f.requests).toHaveLength(2);
+        await f.service.notice(owner, "utilization-low", "Utilization under target for 9 min (now 15%). Free CLI panes: Bob.");
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(f.requests).toHaveLength(3);
       }
     } finally { vi.useRealTimers(); }
   });

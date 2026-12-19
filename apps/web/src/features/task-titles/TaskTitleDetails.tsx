@@ -3,11 +3,14 @@ import {
   shortTaskTitle,
   type Pane,
   type TaskTitleCandidateStatus,
+  type TaskTopic,
 } from "@space/contracts";
 import { api } from "../../api.js";
 import { sideSurfaceMeta } from "../docks/side-surface-meta.js";
+import { modeIcons } from "../pane-card/pane-mode-icons.js";
 
 const NousIcon = sideSurfaceMeta.nous.icon;
+const copilotNames: Record<NonNullable<TaskTopic["fromCopilot"]>, string> = { ENGINEER_COPILOT: "the Engineer Copilot" };
 
 const genericPlaceholderTitle =
   /^(?:(?:cli|terminal|bash|zsh|task|untitled|new session|child session|Job Copilot|Mail Copilot|Marketing Copilot|Freelance Copilot|Monitoring Copilot|Security Copilot|App Studio|Video|Design|Browser|Code|Review|Swarm|YouTube|VNC|Harness|Live|Files|Databases|Demo Projects|T3 Code|Appointments|Chat)(?:\s+\d+)?)$/i;
@@ -294,6 +297,8 @@ export function TaskTitleDetails({
                         <NousIcon className="task-title-line-nous" size={14} role="img" aria-hidden={false} aria-label="Sent by Nous">
                           <title>Sent by Nous</title>
                         </NousIcon>
+                      ) : topic.fromCopilot ? (
+                        <CopilotIcon copilot={topic.fromCopilot} />
                       ) : null}
                       {topic.title}
                       {topic.hasImages ? (
@@ -429,4 +434,10 @@ export function TaskTitleDetails({
       ) : null}
     </details>
   );
+}
+
+function CopilotIcon({ copilot }: { copilot: NonNullable<TaskTopic["fromCopilot"]> }) {
+  const Icon = modeIcons[copilot];
+  const label = `Sent by ${copilotNames[copilot]}`;
+  return <Icon className="task-title-line-nous" size={14} role="img" aria-hidden={false} aria-label={label}><title>{label}</title></Icon>;
 }

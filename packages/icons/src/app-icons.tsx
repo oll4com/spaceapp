@@ -191,6 +191,7 @@ import {
   Radio as LucideRadio,
   RectangleHorizontal as LucideRectangleHorizontal,
   Recycle as LucideRecycle,
+  Power as LucidePower,
   RefreshCw as LucideRefreshCw,
   Rocket as LucideRocket,
   RotateCcw as LucideRotateCcw,
@@ -787,6 +788,8 @@ export const {
 
 // Keep the three-arrow restart glyph triangular in every icon pack.
 export const Recycle = LucideRecycle;
+// Nous's power switch (operator 19/12): the universal on/off glyph in every icon pack.
+export const Power = LucidePower;
 export const PictureInPicture = LucidePictureInPicture;
 export const PictureInPicture2 = LucidePictureInPicture2;
 export const VolumeX = LucideVolumeX;

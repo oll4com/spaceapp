@@ -1,11 +1,15 @@
 /**
  * Nous Lanes (plan clipboard:CHtRG1NBudx_ Phase 1, design docs/agents/nous-lanes.md): lasting roles of Nous with their own turn slot, world,
- * tools and inbox lines. A lane judges with AI like Nous (Space Memory 78f39cbb); Space only routes lines to it. Every lane is off by default.
+ * tools and inbox lines. A lane judges with AI like Nous (Space Memory 78f39cbb); Space only routes lines to it. Every lane is on unless the operator turns it off (operator 19/12).
  */
 import type { z } from "zod";
 import { NOUS_LANE_IDS, nousModelMatchesProvider, type NousLaneId, type NousModelChoice, type NousProvider, type NousSettings } from "@space/contracts";
 import type { schemas } from "./tool-definitions.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
+import type { NousTurnItem } from "./turn-items.js";
+import { operatorPaneReason } from "../queue-operator-grants.js";
+import { PANE_STEWARD_ORDERS } from "./pane-steward-prompt.js";
+import { COPILOT_DESK_ORDERS } from "./copilot-desk-prompt.js";
 
 export { NOUS_LANE_IDS, type NousLaneId };
 
@@ -18,6 +22,10 @@ export interface NousLane {
   sections: readonly string[];
   /** The only tools its turn may call; any other is refused with "raise it to Nous". */
   tools: readonly string[];
+  /** What its helpers (space_subagents) may call: reads only (plan 2.2); none without it. */
+  helperTools?: readonly string[];
+  /** Why a call of one of its tools is refused for its arguments (3.2); null when it may. */
+  argsRefusal?(name: string, args: Record<string, unknown>): string | null;
   /** Whether an inbox line is this lane's (by its key, and its text where the key is shared). */
   routes(line: { key: string; line: string }): boolean;
   /** Its default model; `nous.models.<id>` overrides it. Operator 18/12 (nous_decision:cb5b8b3c): Sonnet 5.5. */
@@ -26,23 +34,34 @@ export interface NousLane {
   orders: string;
 }
 
-const PANE_KEYS = ["finished:", "idle:", "free:", "stuck:", "monitor:", "quota-handover:", "held-stuck:", "held-waiting:", "utilization-low", "score-push"];
+// 2.1: finished and done notices (report:, space-closed:), idle/stuck/free panes, the pane round (parked past date), monitor events (OVERLAP = double work), quota handovers and stops, the utilization push.
+const PANE_KEYS = ["finished:", "report:", "space-closed:", "idle:", "free:", "stuck:", "monitor:", "pane-round", "quota-handover:", "gateway-stop:", "held-stuck:", "held-waiting:", "utilization-low", "score-push"];
 const COPILOT_LINE = /^[A-Z]+_COPILOT\b|\bcopilot\b/i;
+// 3.1: copilot rounds and the notices of copilot panes (Mail, Marketing, Freelance, Engineer Copilot, briefs untaken, reopened or missing copilot panes).
+const DESK_KEYS = ["copilot-round:", "mail-copilot-", "mail-send-blocked:", "mail-draft-unsent:", "marketing-copilot:", "freelance-copilot:", "engineer-copilot:", "briefs-waiting:", "copilot-no-pane:", "copilot-briefs-wait:", "copilot-reopen:"];
+// shortcut: a Desk card's items must each name a ref, not that the ref is a copilot's card; check the ref against the copilot items if a lane misuses it.
+const deskArgs = (name: string, args: Record<string, unknown>): string | null =>
+  name === "space_copilot_control" && args.action !== "pause" && args.action !== "resume" ? "The Copilot Desk only pauses or resumes a copilot: starting or stopping its CLI or its run goes up to Nous (needsNous)."
+    : name === "space_notify_operator" && (args.plan || !Array.isArray(args.items) || !args.items.length || (args.items as Array<{ ref?: unknown }>).some((item) => typeof item?.ref !== "string" || !item.ref.trim()))
+      ? "A Copilot Desk card is only for a copilot's own item: no plan, and each item's ref names the copilot's card or question. Anything else for the operator goes up with space_lane_report (needsOperator)." : null;
 
 export const NOUS_LANES: readonly NousLane[] = [
   {
     id: "pane-steward", title: "Pane Steward", reason: "LANE:pane-steward", model: { model: "claude-sonnet-5-5", effort: "high" },
     sections: ["The world now", "Operator facts and rules", "Rooms and panes", "Panes not checked", "Open plans"],
     tools: ["space_world", "space_pane_board", "space_pane_reports", "space_pane_checked", "space_send_to_pane", "space_answer_pane", "space_close_pane", "space_open_panes", "space_subagents", "space_lane_report"],
+    helperTools: ["space_world", "space_pane_board", "space_pane_reports"],
     routes: ({ key, line }) => PANE_KEYS.some((prefix) => key.startsWith(prefix)) && !COPILOT_LINE.test(line),
-    orders: "You are Nous's Pane Steward: idle and finished panes (save, then close, through the usual guards), free panes handed work, the next step of a stalled plan its plan already names, quota handovers and double work. Never the operator's panes, plans' contents, goals or decisions.",
+    orders: PANE_STEWARD_ORDERS,
   },
   {
     id: "copilot-desk", title: "Copilot Desk", reason: "LANE:copilot-desk", model: { model: "claude-sonnet-5-5", effort: "medium" },
     sections: ["The world now", "Operator facts and rules", "Waiting for the operator now"],
-    tools: ["space_world", "space_copilot_state", "space_copilot_answer", "space_copilot_brief", "space_copilot_control", "space_copilot_items", "space_notify_operator", "space_lane_report"],
-    routes: ({ key, line }) => key.startsWith("notification:") && COPILOT_LINE.test(line),
-    orders: "You are Nous's Copilot Desk: every copilot line (NEEDS_USER, questions, rounds, notices). Answer what a copilot rule or memory covers; a copilot's own item may get its card; direction goes up to Nous.",
+    tools: ["space_world", "space_copilot_state", "space_copilot_answer", "space_copilot_brief", "space_copilot_control", "space_copilot_items", "space_memory_recall", "space_mail_search", "space_mail_read", "space_read_pane", "space_notify_operator", "space_lane_report"],
+    argsRefusal: deskArgs,
+    // Nous's own tool failures (MONITORING_COPILOT MONITORING_NOUS, live 19/12) name a copilot but are Nous's to fix.
+    routes: ({ key, line }) => DESK_KEYS.some((prefix) => key.startsWith(prefix)) || (["notification:", "monitor:", "question:"].some((prefix) => key.startsWith(prefix)) && COPILOT_LINE.test(line) && !key.startsWith("notification:monitoring:nous:")),
+    orders: COPILOT_DESK_ORDERS,
   },
 ];
 
@@ -70,6 +89,45 @@ export function laneHeld(state: { enabled: boolean; nousOn: boolean; paused: boo
   return null;
 }
 
+/** Why a lane's turn may not make this call (2.2): a tool outside its list (its helpers: reads only) or a world section not its own; null when it may. */
+export function laneRefusal(lane: NousLane, name: string, args: Record<string, unknown>, helper: boolean): string | null {
+  if (!(helper ? lane.helperTools ?? [] : lane.tools).includes(name))
+    return `${name} is not one of the ${lane.title}'s ${helper ? "helpers' reads" : "tools"}: raise it to Nous with space_lane_report (needsNous) instead.`;
+  const own = lane.argsRefusal?.(name, args);
+  if (own) return own;
+  const section = typeof args.section === "string" ? args.section.trim().toLowerCase() : "";
+  return name === "space_world" && !lane.sections.some((own) => own.toLowerCase() === section)
+    ? `The ${lane.title} reads only its own world sections (space_world with section: ${lane.sections.join("; ")}); what a line needs from Nous's world goes up with space_lane_report (needsNous).` : null;
+}
+
+/** 2.3: a lane never acts on a pane the operator opened or prompted (operatorPaneReason), whatever an earlier operator message says; null for Nous's own turns. */
+export function laneOperatorPaneHold(reason: string | undefined, panes: ReadonlyArray<Parameters<typeof operatorPaneReason>[0] & { paneName?: string | null; title?: string | null }>): NousToolOutcome | null {
+  if (reason !== "LANE") return null;
+  const theirs = panes.flatMap((pane) => { const why = operatorPaneReason(pane); return why ? [`${pane.paneName ?? pane.title ?? pane.id} (${why})`] : []; });
+  return theirs.length ? { ok: false, refused: true, display: "Held: the operator's pane", result: `${theirs.join("; ")}: the operator's pane. A lane never acts on it; raise what it needs with space_lane_report (needsNous). Nothing was done.` } : null;
+}
+
+const NOUS_STANDING = ["## Your cards on finished panes", "## Scheduled agent tasks with no pane"];
+const NOUS_STANDING_ITEM = (item: NousTurnItem) => item.kind === "REQUEST" && !item.pane;
+/**
+ * 2.1: a Standing orders turn split between the Pane Steward and Nous. Nous keeps its cards, paneless scheduled tasks and the open requests
+ * with no pane (a REQUEST item without `pane`, or a listed row that says "no pane"); every other section and item is the Steward's.
+ */
+export function stewardStanding(text: string, items: readonly NousTurnItem[] = []): { lane: { text: string; items: NousTurnItem[] } | null; nous: { text: string; items: NousTurnItem[] } | null } {
+  const [head = "", ...parts] = text.split("\n\n");
+  const lane: string[] = [], nous: string[] = [];
+  const paneless = (row: string) => { const item = items.find((entry) => entry.kind === "REQUEST" && entry.line === row); return item ? !item.pane : / · no pane · /.test(row); };
+  for (const part of parts) {
+    if (NOUS_STANDING.some((heading) => part.startsWith(heading))) { nous.push(part); continue; }
+    if (!part.startsWith("## Open requests")) { lane.push(part); continue; }
+    const lines = part.split("\n"), rows = lines.filter((line) => line.startsWith("- [")), header = lines.filter((line) => !line.startsWith("- ["));
+    const mine = rows.filter((row) => !paneless(row)), theirs = rows.filter(paneless);
+    if (mine.length) lane.push([...header, ...mine].join("\n"));
+    if (theirs.length) nous.push([...header, ...theirs].join("\n"));
+  }
+  const nousItems = items.filter((item) => NOUS_STANDING_ITEM(item)), laneItems = items.filter((item) => !NOUS_STANDING_ITEM(item));
+  return { lane: lane.length ? { text: [head, ...lane].join("\n\n"), items: laneItems } : null, nous: nous.length ? { text: [head, ...nous].join("\n\n"), items: nousItems } : null };
+}
 /** space_lane_report (1.7): a lane turn's report goes to the service (service.laneReport); any other turn is refused. */
 export function laneToolHandlers(deps: Pick<NousToolDeps, "laneReport">) {
   return {

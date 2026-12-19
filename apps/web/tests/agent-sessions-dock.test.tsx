@@ -37,7 +37,10 @@ const historyResponse: AgentSessionHistoryResponse = {
       updatedAt: "2026-08-07T10:00:00.000Z",
       recencyAt: "2026-08-07T10:00:00.000Z",
       status: "completed",
-      isCompleted: true
+      isCompleted: true,
+      roomId: null,
+      paneClosed: false,
+      openedBy: null
     },
     {
       id: "cli:task-1",
@@ -57,7 +60,10 @@ const historyResponse: AgentSessionHistoryResponse = {
       updatedAt: "2026-08-07T11:00:00.000Z",
       recencyAt: "2026-08-07T11:00:00.000Z",
       status: "active",
-      isCompleted: false
+      isCompleted: false,
+      roomId: "room:test-room",
+      paneClosed: false,
+      openedBy: "nous"
     }
   ],
   totalItems: 2,
@@ -67,12 +73,14 @@ const historyResponse: AgentSessionHistoryResponse = {
 
 function renderDock(overrides: {
   canResume?: boolean;
+  activeRoomId?: string | null;
   codexEnabled?: boolean;
   onResume?: (item: AgentSessionHistoryItem) => Promise<string | null>;
 } = {}) {
   return render(
     <AgentSessionsDock
       activePaneLabel="Main pane"
+      activeRoomId={overrides.activeRoomId === undefined ? "room:test-room" : overrides.activeRoomId}
       canResume={overrides.canResume ?? true}
       codexEnabled={overrides.codexEnabled ?? true}
       onResume={overrides.onResume ?? vi.fn().mockResolvedValue(null)}
@@ -288,7 +296,7 @@ describe("AgentSessionsDock", () => {
     mocks.agentSessions.mockResolvedValue({ data: [], totalItems: 0, visibleItems: 0, checkedAt });
     renderDock();
     expect(await screen.findByText("No agent sessions yet")).toBeTruthy();
-    fireEvent.click(within(screen.getByRole("group", { name: "Session status" })).getByRole("button", { name: "Active" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Session status" }), { target: { value: "active" } });
     expect(await screen.findByText("No sessions match this view")).toBeTruthy();
   });
 
@@ -413,12 +421,33 @@ describe("AgentSessionsDock", () => {
     fireEvent.click(within(range).getByRole("button", { name: "3 days" }));
     await waitFor(() => expect(mocks.agentSessions).toHaveBeenLastCalledWith(expect.objectContaining({ interval: "3d" })));
 
-    const status = screen.getByRole("group", { name: "Session status" });
-    fireEvent.click(within(status).getByRole("button", { name: "Completed" }));
+    const status = screen.getByRole("combobox", { name: "Session status" }) as HTMLSelectElement;
+    expect([...status.options].map((option) => option.text)).toEqual(["Any status", "Active", "Completed", "Closed pane"]);
+    fireEvent.change(status, { target: { value: "completed" } });
     await waitFor(() => expect(mocks.agentSessions).toHaveBeenLastCalledWith(expect.objectContaining({ status: "completed", interval: "3d" })));
-    expect(within(status).getByRole("button", { name: "Completed" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(within(status).getByRole("button", { name: "All" }));
+    expect(status.value).toBe("completed");
+    fireEvent.change(status, { target: { value: "all" } });
     await waitFor(() => expect(mocks.agentSessions).toHaveBeenLastCalledWith(expect.objectContaining({ status: undefined })));
+  });
+
+  it("filters by opener, closed panes and the current room, and badges who opened a session", async () => {
+    const closedTask = { ...historyResponse.data[1]!, status: "completed" as const, isCompleted: true, paneClosed: true };
+    mocks.agentSessions.mockResolvedValue({ ...historyResponse, data: [closedTask] });
+    renderDock();
+    const card = (await screen.findByText("OpenCode task")).closest("article")!;
+    // A closed pane's session says Closed instead of Completed, so the meta line keeps room for the provider and time.
+    expect(within(card).getByText("Closed")).toBeTruthy();
+    expect(within(card).queryByText("Completed")).toBeNull();
+    expect(within(card).getByText("Nous")).toBeTruthy();
+
+    const opener = screen.getByRole("combobox", { name: "Opened by" }) as HTMLSelectElement;
+    expect([...opener.options].map((option) => option.text)).toEqual(["Opened by anyone", "Opened by me", "Opened by Nous", "Opened by copilots"]);
+    fireEvent.change(opener, { target: { value: "nous" } });
+    await waitFor(() => expect(mocks.agentSessions).toHaveBeenLastCalledWith(expect.objectContaining({ openedBy: "nous" })));
+    fireEvent.change(screen.getByRole("combobox", { name: "Session status" }), { target: { value: "closed" } });
+    await waitFor(() => expect(mocks.agentSessions).toHaveBeenLastCalledWith(expect.objectContaining({ status: "closed", openedBy: "nous" })));
+    fireEvent.click(screen.getByRole("switch", { name: "This room only" }));
+    await waitFor(() => expect(mocks.agentSessions).toHaveBeenLastCalledWith(expect.objectContaining({ roomId: "room:test-room" })));
   });
 
   it("does not shadow the global setInterval", () => {

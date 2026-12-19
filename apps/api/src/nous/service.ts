@@ -28,7 +28,7 @@ import { NOUS_GATEWAY_PACE_HOLD, SpaceRouteError, spaceOutOfRoom, spaceRoutePref
 import { SPACE_DATABASE_DOWN, spaceFailedUnderTurn } from "../room-agent-tools.js";
 import { awayGrantCovers, renderAwayContext, renderAwayLog, type NousAwayControl, type NousAwayTurn } from "./away.js";
 import { GOAL_TURN_ORDERS, type NousGoals } from "./goals.js";
-import { laneFor, laneHeld, nousLane, NOUS_LANES, type NousLaneId } from "./lanes.js";
+import { laneFor, laneHeld, laneRefusal, nousLane, NOUS_LANES, stewardStanding, type NousLaneId } from "./lanes.js";
 import { withCheckedBlock } from "./pane-notices.js";
 import { unknownRefsLine } from "./named-refs.js";
 import { claimsDone, renderLessons, type NousLessons } from "./lessons.js";
@@ -1567,7 +1567,9 @@ export function createNousService(deps: NousServiceDeps) {
             // A goal turn's orders are the same for every goal and matched nearly every parked plan, fact and line: rank by the goal itself.
             : reason === "GOAL" ? goalText.split(GOAL_TURN_ORDERS)[0]! : extra.standing?.text ?? "";
       const world = await deps.world(owner, reason, modelChoice, reason === "GOAL", query);
-      const heldQuestions = await heldQuestionsShown(owner, entry, live, [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])]);
+      // Nous Lanes 3.1: the held copilot questions are shown (and counted shown) only to a turn that answers copilots: the Copilot Desk's while it is on, else Nous's.
+      const answersCopilots = extra.lane ? nousLane(extra.lane)!.tools.includes("space_copilot_answer") : !(await deps.lanes?.on(owner).catch(() => null))?.has("copilot-desk");
+      const heldQuestions = answersCopilots ? await heldQuestionsShown(owner, entry, live, [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])]) : [];
       // The operator's language last, nearest the answer: on stable inbox turns full of English pane text answered in English (2026-10-17).
       const notes = await deps.repository.listNotes(owner);
       // Settings → Agent language wins over the latest message's language (operator 13/12: Nous must default to it everywhere).
@@ -1640,7 +1642,7 @@ export function createNousService(deps: NousServiceDeps) {
         { name: "your lanes", rank: 55, readHow: "the step log's lane.report rows keep them", text: lane || !entry.laneDone.size ? ""
           : ["# Your lanes (their last reports; what needs you or the operator comes as an inbox line)", ...[...entry.laneDone].map(([id, report]) =>
             `- ${nousLane(id)!.title} ${new Date(report.at).toISOString().slice(11, 16)}Z: ${report.done.join("; ") || "nothing done"}`)].join("\n") },
-        { name: "Nous's sections", rank: 60, text: laneOut.length ? ["# Nous's world, not yours (read one only when a line needs it)", ...laneOut.map((part) => `- ${part.name}: ${part.readWith ?? `space_world {"section": "${part.name}"}`}`)].join("\n") : "" },
+        { name: "Nous's sections", rank: 60, text: laneOut.length ? ["# Nous's world, not yours (what a line needs from one goes up with space_lane_report needsNous)", ...laneOut.map((part) => `- ${part.name}`)].join("\n") : "" },
         { name: "the lane's lines", text: extra.lane ? ["# Your lane's lines", ...(extra.lines ?? []).map(([, line]) => `- ${line.line}`)].join("\n") : "", rank: 101, readHow: "they come again with the lane's next turn" },
         { name: "the copilot questions held for you", text: renderHeldQuestions(heldQuestions, now()), rank: 95, readHow: "space_copilot_items reads them" },
         { name: "the turn", rank: 100, text: ["---",
@@ -2066,6 +2068,16 @@ export function createNousService(deps: NousServiceDeps) {
       hold: entry.hold ? `${entry.hold.kind} hold` : null, tokenMode: await deps.tokenMode?.(owner) ?? "NORMAL", load: await deps.lanes?.load?.().catch(() => null) ?? null }) };
   }
 
+  /** A line for a lane's next turn (a newer line of the key replaces the older one), then its tick. */
+  async function laneLine(owner: string, lane: NousLaneId, key: string, line: InboxLine): Promise<void> {
+    const entry = runtime(owner), lines = entry.laneLines.get(lane) ?? new Map<string, InboxLine>();
+    entry.laneLines.set(lane, lines);
+    await lines.get(key)?.onDiscard?.();
+    lines.set(key, line);
+    step(owner, "lane.line", { lane, key, must: itemsOf(line.items) });
+    void laneTick(owner, lane).catch((error) => warn({ err: error, owner }, "Nous lane failed."));
+  }
+
   async function laneTick(owner: string, id: NousLaneId): Promise<void> {
     const entry = runtime(owner);
     const lines = entry.laneLines.get(id);
@@ -2205,6 +2217,8 @@ export function createNousService(deps: NousServiceDeps) {
       .catch((error) => warn({ err: error }, "Nous decision notification failed."));
   }
 
+  // shortcut: in memory, one entry per owner and notice key; an API restart makes each line urgent once more.
+  const turboUrgent = new Map<string, string>();
   /** An urgent batch's wait: soonMs, or until urgentAfterTurnMs after the last turn's end; never past the inbox debounce (R41). */
   function urgentMs(entry: OwnerRuntime, soonMs: number): number {
     const gap = [...entry.inbox.values()].some((line) => line.asap) ? 0 : entry.endedAt + limits.urgentAfterTurnMs - now();
@@ -2493,8 +2507,8 @@ export function createNousService(deps: NousServiceDeps) {
       const holdForReply = late || (unanswered !== undefined && name === "space_subagents" && !args.runId);
       const overlap = running ? otherTurnAct(running, liveTurns(runtimes.get(owner)), toolSubjects(name, args)) : null;
       // Nous Lanes 1.6: a lane's turn calls only its own tools (the shared guards still apply to those).
-      const lane = !helper && running?.laneId ? nousLane(running.laneId)! : null;
-      const offLane = lane && !lane.tools.includes(name) ? `${name} is not one of the ${lane.title}'s tools: raise it to Nous with space_lane_report (needsNous) instead.` : null;
+      // 2.2: its helpers read only, and space_world reads only the lane's sections.
+      const offLane = running?.laneId ? laneRefusal(nousLane(running.laneId)!, name, args, Boolean(helper)) : null;
       if (running && late) running.replyHeld = true;
       const outcome: NousToolOutcome = offLane ? { ok: false, refused: true, display: "Held: not a tool of this lane", result: offLane } : open.length ? { ok: false, refused: true, display: `Held: ${open.length} copilot question${open.length === 1 ? "" : "s"} held for you without an act`,
         result: `Not recorded yet: ${open.length === 1 ? "this copilot question waits" : "these copilot questions wait"} for you, not the operator. For questions: ${QUESTION_ACT_LINE}. For reviews: ${REVIEW_ACT_LINE}. `
@@ -2701,20 +2715,16 @@ export function createNousService(deps: NousServiceDeps) {
     async notice(owner: string, key: string, line: string, onDone?: (answer: string) => Promise<void>, options: { soonMs?: number; onDiscard?: () => Promise<void>; routine?: boolean; items?: NousTurnItem[]; alone?: boolean; asap?: boolean } = {}): Promise<void> {
       const current = await deps.settings(owner);
       if (!current.enabled) { await options.onDiscard?.(); return; }
-      // Turbo (turbo.ts): every line that says something wakes Nous within URGENT_AFTER_TURN_MS, not after the 10-minute batch.
-      if (current.turboMode && !options.routine && options.soonMs === undefined) options = { ...options, soonMs: URGENT_INBOX_MS };
+      // Turbo (turbo.ts): a line that says something new wakes Nous within URGENT_AFTER_TURN_MS, not after the 10-minute batch; the same line again
+      // (digits aside: a push's minutes and percents change every tick) rides the batch, audit 19/12: 57 % of Turbo's turns acted on nothing.
+      if (current.turboMode && !options.routine && options.soonMs === undefined) {
+        const id = `${owner}\u0000${key}`, shape = line.replace(/\d+/g, "#");
+        if (turboUrgent.get(id) !== shape) { turboUrgent.set(id, shape); options = { ...options, soonMs: URGENT_INBOX_MS }; }
+      }
       const entry = runtime(owner);
       // Nous Lanes 1.4: a line a lane that is on takes waits for that lane's turn, not Nous's (lanes.ts routes; none on: as before).
       const lane = deps.lanes ? laneFor({ key, line }, await deps.lanes.on(owner).catch(() => new Set<NousLaneId>())) : null;
-      if (lane) {
-        const lines = entry.laneLines.get(lane) ?? new Map<string, InboxLine>();
-        entry.laneLines.set(lane, lines);
-        await lines.get(key)?.onDiscard?.();
-        lines.set(key, { line: line.replace(/\s+/g, " ").trim(), at: now(), ...(options.routine ? { routine: true } : {}), ...(onDone ? { onDone } : {}), ...(options.onDiscard ? { onDiscard: options.onDiscard } : {}), ...(options.items?.length ? { items: options.items } : {}) });
-        step(owner, "lane.line", { lane, key, must: itemsOf(options.items) });
-        void laneTick(owner, lane).catch((error) => warn({ err: error, owner }, "Nous lane failed."));
-        return;
-      }
+      if (lane) return laneLine(owner, lane, key, { line: line.replace(/\s+/g, " ").trim(), at: now(), ...(options.routine ? { routine: true } : {}), ...(onDone ? { onDone } : {}), ...(options.onDiscard ? { onDiscard: options.onDiscard } : {}), ...(options.items?.length ? { items: options.items } : {}) });
       // Goal 5acd171d (22/11: 45 of 89 "I left" answers repeated items already left, each re-push a turn and two held re-runs): an item left
       // after its reminders holds no turn again while its line is unchanged and no act moved it; a line of only such items rides with the
       // next turn (routine). NOUS_ITEM_HOLDS bounds turns per item, a re-push no longer resets it. Copilot questions and reviews keep theirs.
@@ -2758,6 +2768,18 @@ export function createNousService(deps: NousServiceDeps) {
       const settings = await deps.settings(owner);
       if (!settings.enabled) return told("OFF", "Nous is off");
       const entry = runtime(owner);
+      // Nous Lanes 2.1: with the Pane Steward on, its part of a Standing orders turn is its lane's line (multi-line, kept whole); Nous keeps the rest.
+      // The pendings list speaks to the operator, so it stays Nous's.
+      if (reason === "STANDING" && !options.meta?.pendingsList && (await deps.lanes?.on(owner).catch(() => null))?.has("pane-steward")) {
+        const split = stewardStanding(text, options.items);
+        if (split.lane) {
+          await addMessage(owner, null, "INBOX", "DONE", clip(`Standing orders for the Pane Steward: ${split.lane.text.split("\n").find((line) => line.startsWith("## "))?.replace(/^## /, "") ?? "panes"}`, 400), { standing: reason, lane: "pane-steward", ...(options.meta ?? {}) });
+          await laneLine(owner, "pane-steward", "standing", { line: split.lane.text, at: now(), ...(split.lane.items.length ? { items: split.lane.items } : {}) });
+        }
+        if (!split.nous) return told("QUEUED", "the Pane Steward lane takes it");
+        text = split.nous.text;
+        options = { ...options, items: split.nous.items };
+      }
       // 2/11 REVIEW: CRITICAL's last room is the operator's and decisions' reserve; the next tick asks again.
       if (entry.pausedUntil > now() || await deps.unavailable?.() || deps.managed?.(owner) || holding(entry) || await deps.tokenMode?.(owner) === "CRITICAL")
         return told("PAUSED", entry.pausedUntil > now() ? "model pause" : entry.hold ? `${entry.hold.kind} hold` : "Claude Code is not connected, another SpaceApp's Nous manages this one, or token mode CRITICAL");
