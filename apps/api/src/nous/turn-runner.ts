@@ -90,6 +90,11 @@ type NousTurnBackend = (body: { provider?: NousRunProvider; model: string; effor
   shell?: boolean; stream?: boolean; caller?: string; mcpUrl: string; mcpToken: string; traceId?: string; turnId?: string; acted?: () => boolean }, signal: AbortSignal, onText?: NousTurnTextListener,
   onModel?: (model: string) => void) => Promise<NousRunResult>;
 
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+/** A cut inside an emoji leaves half a surrogate pair, sent as "\ud83c", and the wrapper's jq refuses the whole turn (stable 19/12 12:38Z: 138 turns). */
+export const wellFormedTurn = <T extends { system: string; prompt: string }>(body: T): T =>
+  ({ ...body, system: body.system.replace(LONE_SURROGATE, "\uFFFD"), prompt: body.prompt.replace(LONE_SURROGATE, "\uFFFD") });
+
 const NOUS_STABLE_ONLY = "Nous runs only on the stable instance: its turns run in stable's worker.";
 export const NOUS_CONNECT_CLAUDE = "Connect Claude Code to use Nous: sign in to Claude Code under the CLI providers, or add an Anthropic API key (credentials set claude).";
 export const NOUS_UPDATE_CLI = "This install's CLI container cannot run Nous yet: update SpaceApp (npx --yes run-spaceapp@latest update).";
@@ -116,7 +121,7 @@ export function nousTurnBackend(options: Pick<NousWiringOptions, "runner" | "con
   if (options.runner) return { run: null, unavailable: async () => null };
   if (options.computer && options.auth) return { run: cellTurnBackend(options.computer.deps, options.auth.sessionSecret), unavailable: async () => null };
   if (!options.config.publicDistribution) {
-    return options.config.instance === "stable" ? { run: (body, signal, onText) => runOnWorker(body, signal, onText), unavailable: async () => null } : { run: null, unavailable: async () => NOUS_STABLE_ONLY };
+    return options.config.instance === "stable" ? { run: (body, signal, onText) => runOnWorker(wellFormedTurn(body), signal, onText), unavailable: async () => null } : { run: null, unavailable: async () => NOUS_STABLE_ONLY };
   }
   const host = publicHost(options.config);
   if (!host) return { run: null, unavailable: async () => "Nous needs the CLI container (spaceapp-cli), which this install does not run." };
@@ -161,7 +166,8 @@ export function nousTurnBackend(options: Pick<NousWiringOptions, "runner" | "con
   let noOpenCode = false;
   const cloud = managedBox(options.config);
   return {
-    run: async (body, signal, onText, onModel) => {
+    run: async (raw, signal, onText, onModel) => {
+      const body = wellFormedTurn(raw);
       if (cloud) return cloudTurn(body, signal, onText, onModel);
       if (body.provider && body.provider !== "claude") throw new NousUnavailableError("This install’s CLI container currently supports Claude Code for Nous. Select Anthropic in Nous settings.");
       // The CLI container stops the turn when its connection ends: a helper's own time limit ends it here.

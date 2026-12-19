@@ -9,6 +9,7 @@ import { artifactFilename, localArtifactFilePath } from "../artifact-storage.js"
 import { agentFileMaxBytes, agentFilePreviewKind, type AgentFilePreviewKind } from "../cli-agent-files.js";
 import { descriptorPath, openWorkspacePath } from "../workspace-filesystem.js";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { holdCodeOf, withHoldCode, type NousHoldCode } from "@space/contracts";
 
 /**
  * Nous reads files (operator order 2026-10-19, plan clipboard:ajcJqa3IW6Eh step 3): text only, read only, from the agents' scratch
@@ -61,7 +62,7 @@ const inside = (root: string, candidate: string) => candidate === root || candid
 const code = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code;
 // Daily review 2026-10-21: raw EACCES came back as the answer; files agents keep private (mode 600) are not the API's to read.
 // 12/11 (operator «Internal error» on a click): the caller's 403 with this reason, never the logged 500.
-const privateFile = (label: string, hint = "") => Object.assign(new Error(`${label} is private to the agent that wrote it (its file mode lets only that agent read it), so Space cannot read it: ask that pane for the part you need.${hint ? ` ${hint}` : ""}`), { statusCode: 403 });
+const privateFile = (label: string, hint = "") => Object.assign(new Error(`${label} is private to the agent that wrote it (its file mode lets only that agent read it), so Space cannot read it: ask that pane for the part you need.${hint ? ` ${hint}` : ""}`), { statusCode: 403, holdCode: "PRIVATE_FILE" as const });
 
 export function createNousFiles(deps: NousFilesDeps) {
   const root = resolve(deps.root ?? NOUS_FILES_ROOT);
@@ -80,14 +81,14 @@ export function createNousFiles(deps: NousFilesDeps) {
       const repo = ([["dev", `${SPACE_INSTALL_ROOT}-dev`], ["stable", SPACE_INSTALL_ROOT]] as const).find(([, base]) => inside(base, absolute));
       // Goal 401b115b (9/11: 3 reads outside the workspace in 7 d): the refusal names the workspace-relative path to send next.
       const tail = /\/agent-workspace\/(.+)$/.exec(absolute)?.[1];
-      throw new Error(`Only files under ${root} (your own folder: ${root}/${NOUS_OWN_LINK}) can be read.`
+      throw withHoldCode(new Error(`Only files under ${root} (your own folder: ${root}/${NOUS_OWN_LINK}) can be read.`
         + (repo ? ` ${absolute} is in Space's ${repo[0]} checkout: read it with space_git op "file", repo "${repo[0]}", path "${relative(repo[1], absolute)}".`
           : tail ? ` Read it relative to the workspace: path "${tail}".`
-          : ` Name a path relative to the workspace, e.g. path "reports/<folder>/${basename(absolute)}" or "${NOUS_OWN_LINK}/${basename(absolute)}"; space_files_list find "${basename(absolute)}" searches the names.`));
+          : ` Name a path relative to the workspace, e.g. path "reports/<folder>/${basename(absolute)}" or "${NOUS_OWN_LINK}/${basename(absolute)}"; space_files_list find "${basename(absolute)}" searches the names.`)), "SECRET_PATH");
     }
     const shown = relative(root, absolute);
     // Read as a folder here; the real path below knows whether it is a file.
-    if (deniedPath(`${shown}/`)) throw new Error("That path looks like a secret (keys, tokens, cookies, .env, .config, secrets/): it is never read.");
+    if (deniedPath(`${shown}/`)) throw withHoldCode(new Error("That path looks like a secret (keys, tokens, cookies, .env, .config, secrets/): it is never read."), "SECRET_PATH");
     // Stable 2026-10-22: a path inside a folder its agent keeps private (mode 700) answered "No file or folder" and Nous kept looking.
     // API audit 5/11: a missing path is the caller's 404 (a clicked workspace path in a text answered 500 and logged an error).
     const real = await realpath(absolute).catch(async (error: unknown) => { throw code(error) === "EACCES" ? await privatePath(shown)
@@ -96,7 +97,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     const realOwn = await ownReal();
     const folder = await stat(real).then((info) => info.isDirectory(), () => false);
     const within = (base: string | null) => base !== null && inside(base, real) && !deniedPath(`${relative(base, real)}${folder ? "/" : ""}`);
-    if (!within(realRoot) && !within(realOwn)) throw new Error("That path leads outside the agent workspace or to a secret.");
+    if (!within(realRoot) && !within(realOwn)) throw withHoldCode(new Error("That path leads outside the agent workspace or to a secret."), "SECRET_PATH");
     return { absolute: real, shown: shown || "." };
   }
 
@@ -115,7 +116,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     const absolute = resolve(own, raw);
     if (!inside(own, absolute) || absolute === own) throw new Error(`Give a file path inside your folder (${root}/${NOUS_OWN_LINK}), e.g. research/dns-oll4.md.`);
     const shown = relative(own, absolute);
-    if (deniedPath(shown)) throw new Error("That name looks like a secret (keys, tokens, cookies, .env, .config, secrets/): choose another name.");
+    if (deniedPath(shown)) throw withHoldCode(new Error("That name looks like a secret (keys, tokens, cookies, .env, .config, secrets/): choose another name."), "SECRET_PATH");
     return { absolute, shown: `${NOUS_OWN_LINK}/${shown}` };
   }
 
@@ -125,7 +126,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     // Tool error samples 8/11 (45 of 52 failed reads, 6/11 07:00-08:00 UTC: 45 files of 3 folders made with mode 700, read one by one).
     if (!near.blocked || near.blocked === shown) return privateFile(shown, near.text);
     return Object.assign(new Error(`${shown} is inside ${near.blocked}, a folder the agent that made it keeps private (mode 700): Space can read nothing in it, so every other `
-      + `file there fails the same way; do not read them one by one. Ask that pane for the part you need. ${near.text}`), { statusCode: 403 });
+      + `file there fails the same way; do not read them one by one. Ask that pane for the part you need. ${near.text}`), { statusCode: 403, holdCode: "PRIVATE_FILE" as const });
   }
 
   /** Queue item 45c: the nearest folder Space can read above a private path, and up to 5 readable names beside it. */
@@ -527,7 +528,7 @@ export function createNousFiles(deps: NousFilesDeps) {
         }
       }));
     },
-    async decisionFiles(owner: string, refs: string[]): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; binary?: true; file?: DecisionBinaryFile }>> {
+    async decisionFiles(owner: string, refs: string[]): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; holdCode?: NousHoldCode; binary?: true; file?: DecisionBinaryFile }>> {
       return Promise.all(refs.map(async (ref) => {
         try {
           // Daily Nous errors 14/11 (13/11 17:26: refs.files ["mailrev:exampleRev34"]): a Mail review named there shows its own draft.
@@ -552,7 +553,8 @@ export function createNousFiles(deps: NousFilesDeps) {
           if ("binary" in part) return { ref, text: part.binary, total: null, truncated: false, binary: true as const, file: part.file };
           return { ref, text: part.text, total: part.total, truncated: part.end < part.total };
         } catch (error) {
-          return { ref, text: null, total: null, truncated: false, error: error instanceof Error ? error.message : "The file could not be read." };
+          const holdCode = holdCodeOf(error);
+          return { ref, text: null, total: null, truncated: false, error: error instanceof Error ? error.message : "The file could not be read.", ...(holdCode ? { holdCode } : {}) };
         }
       }));
     }

@@ -640,3 +640,20 @@ it("moves a restored Dot session without sharing messages with its previous pane
   expect((await legacyReload.api.agentSession(source.id)).binding.sessionId).not.toBe(moved.binding.sessionId);
   expect((await legacyReload.api.agentSession(destination.id)).messages).toEqual(moved.messages);
 });
+
+// Operator 19/12: the Nous, Council and Agent Files docks crashed in /demo-workspace on generic fallback answers.
+it("the demo workspace answers the Nous, Council, signature and public-site reads in their real shapes", async () => {
+  const store = new DemoStore();
+  expect(Array.isArray((await store.api.nousMessages()).messages)).toBe(true);
+  expect(Array.isArray((await store.api.councilRuns()).runs)).toBe(true);
+  expect((await store.api.signatureRequests("PENDING")).requests).toEqual([]);
+  expect((await store.api.signatures()).signatures).toEqual([]);
+  expect((await store.api.signatureDetails()).details.phone).toBeNull();
+  expect((await store.api.publicSites()).sites).toEqual([]);
+  expect((await store.api.inbox()).threads).toEqual([]);
+  expect((await store.api.nousRules()).rules).toEqual([]);
+  expect((await store.api.nousContacts()).companies).toEqual([]);
+  expect((await store.api.taskRuns()).runs).toEqual([]);
+  expect((await store.api.nousTurns()).turns).toEqual([]);
+  await expect(store.api.nousLoad("24h")).rejects.toMatchObject({ status: 404 });
+});

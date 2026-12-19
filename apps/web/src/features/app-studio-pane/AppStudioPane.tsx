@@ -104,8 +104,13 @@ export function AppStudioPane({ pane, isVisible, terminal }: AppStudioPaneProps)
       style={{ "--jc-rail-width": `${rail.width}px` } as React.CSSProperties}>
       <CopilotCommandBar ariaLabel={t("App Studio command bar")} layout={layout}
         agent={<AgentChip kind={APP_STUDIO_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
-        status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : run?.pendingBriefs ? "running" : "idle", label: runLabel, needsYou: run?.openQuestions ?? 0, needsTitle: t("Questions waiting for you") }}
+        status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : run?.pendingBriefs ? "running" : "idle", label: runLabel, needsYou: run?.openQuestions ?? 0, needsTitle: t("Questions waiting for you"), started: run?.started }}
         run={{ state: paused ? "PAUSED" : "RUNNING", noStop: true, onRun: (action) => void togglePaused(action === "pause"), titles: { start: t("Start: the builder takes new briefs again"), stop: t("Stop: the builder takes no new brief") } }}
+        counters={run?.last24h ? (
+          <div className="jc-counters" aria-label={t("Last 24 hours")}>
+            <span className="jc-counter ok" title={t("Briefs done in the last 24 hours")}>{t("{count} done", { count: run.last24h.done })}</span>
+            {run.last24h.failed ? <span className="jc-counter bad" title={t("Briefs failed in the last 24 hours")}>{t("{count} failed", { count: run.last24h.failed })}</span> : null}
+          </div>) : undefined}
         rail={{ open: railOpen, collapseLabel: t("Collapse the App Studio rail"), expandLabel: t("Expand the App Studio rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">

@@ -7,6 +7,7 @@ import { redactMemoryText } from "@space/runtime";
 import { deniedPath, NOUS_FILES_ROOT } from "./files.js";
 import { rankByWords } from "./retrieval.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { withHoldCode } from "@space/contracts";
 
 /**
  * Nous reads git (operator request 2026-10-21, plan clipboard:GZNzxm7FNwjM): log, show, diff and stat, branches, a file at a
@@ -54,11 +55,11 @@ export function createNousGit(deps: NousGitDeps = {}) {
     let name = ref.startsWith("/") ? (resolve(ref).startsWith(`${worktrees}${sep}`) ? basename(resolve(ref)) : "") : ref;
     // R83 (8/11 05:59 UTC ×2: worktrees named snip-held-video-paste, gateway-cloud-claude-pools): the worktree that has that branch checked out.
     if (name && !WORKTREE.test(name)) name = await checkedOut(name) ?? name;
-    if (!WORKTREE.test(name)) throw new Error(`Repositories: stable, dev or a Space worktree under ${worktrees} (wt-..., or the branch it has checked out); `
+    if (!WORKTREE.test(name)) throw withHoldCode(new Error(`Repositories: stable, dev or a Space worktree under ${worktrees} (wt-..., or the branch it has checked out); `
       + `any branch is read with repo "stable" and rev "<branch>" (op "branches" lists them).`
       // Slice 31 (×31 refused in 7 days to 17/12, helpers reading git log of ~/agent-workspace projects): name the tools that read that folder.
       + (/^~\/agent-workspace(?:\/|$)/.test(ref) || (ref.startsWith("/") && `${resolve(ref)}/`.startsWith(`${NOUS_FILES_ROOT}/`))
-        ? `\n${ref} is in the agent workspace, which git is not read in: space_files_list {path: "${ref}"} lists its files and space_files_read {path} reads one; what was committed there is in the reports of the pane that works in it (space_pane_reports).` : ""));
+        ? `\n${ref} is in the agent workspace, which git is not read in: space_files_list {path: "${ref}"} lists its files and space_files_read {path} reads one; what was committed there is in the reports of the pane that works in it (space_pane_reports).` : "")), "SCHEMA");
     const real = await realpath(join(worktrees, name)).catch(() => { throw new Error(`No worktree ${name} under ${worktrees}.`); });
     if (real !== join(await realpath(worktrees), name)) throw new Error(`${name} is not a worktree folder.`);
     return real;
@@ -107,8 +108,8 @@ export function createNousGit(deps: NousGitDeps = {}) {
     const paths = args.path ? ["--", args.path] : [];
     const mode = args.grepMode === "fixed" ? "--fixed-strings" : args.grepMode === "extended" ? "--extended-regexp" : "--basic-regexp";
     if ((args.op === "file" || args.op === "blame") && !args.path) throw new Error(`${args.op} needs the path of a file.`);
-    if (args.op === "grep" && !args.grep) throw new Error('grep needs grep: the text to find in the files (path narrows it to a folder or file).');
-    if (args.path && deniedPath(args.path)) throw new Error("That path looks like a secret (keys, tokens, cookies, .env, .config, secrets/): it is never read.");
+    if (args.op === "grep" && !args.grep) throw withHoldCode(new Error('grep needs grep: the text to find in the files (path narrows it to a folder or file).'), "SCHEMA");
+    if (args.path && deniedPath(args.path)) throw withHoldCode(new Error("That path looks like a secret (keys, tokens, cookies, .env, .config, secrets/): it is never read."), "SECRET_PATH");
     switch (args.op) {
       case "log": return ["log", "--no-color", "--date=iso-strict", "--format=%h %ad %an%n    %s", `--max-count=${args.limit ?? 30}`,
         ...(args.grep ? [`--grep=${args.grep}`, "--regexp-ignore-case", mode] : []), at, ...paths];
@@ -135,20 +136,21 @@ export function createNousGit(deps: NousGitDeps = {}) {
         // git grep exits 1 with nothing on stderr when no line matches: an answer, not a failure.
         const exit = error.cause as { code?: unknown; stderr?: string } | undefined;
         if (args.op === "grep" && exit?.code === 1 && !exit.stderr?.trim()) return `No line at ${args.rev ?? "HEAD"} matches.`;
-        if ((args.op === "log" || args.op === "grep") && args.grep && /^git: fatal: (?:command line|-e option), /i.test(error.message)) throw new Error(`Invalid git ${args.op === "log" ? "log " : ""}grep (${args.grepMode ?? "basic"}): ${error.message}\n`
-          + 'Retry space_git with grepMode "extended" for alternatives such as "regex|run-spaceapp|install", or grepMode "fixed" for literal text (including backslashes and braces). POSIX regex, not JavaScript regex.');
+        if ((args.op === "log" || args.op === "grep") && args.grep && /^git: fatal: (?:command line|-e option), /i.test(error.message)) throw withHoldCode(new Error(`Invalid git ${args.op === "log" ? "log " : ""}grep (${args.grepMode ?? "basic"}): ${error.message}\n`
+          + 'Retry space_git with grepMode "extended" for alternatives such as "regex|run-spaceapp|install", or grepMode "fixed" for literal text (including backslashes and braces). POSIX regex, not JavaScript regex.'), "SCHEMA");
         // R51-3 (3/11: 5 reads failed on a commit or file the other repository had, e.g. a file on dev not yet promoted): name that repository.
         if (!/unknown revision|bad revision|bad object|does not exist in|no such path|invalid object name|exists on disk, but not in/i.test(error.message)) throw error;
         // Daily Nous errors 14/11 (7/11 15:45 "short object ID 2e50 is ambiguous" ×6): git lists the candidates; the answer names the next call.
         const short = /short object ID (\S+) is ambiguous/.exec(error.message)?.[1];
-        if (short) throw new Error(`${error.message}\n${short} names several objects: call again with a longer id (7 or more characters) of the commit, or find it with op "log".`);
+        if (short) throw withHoldCode(new Error(`${error.message}\n${short} names several objects: call again with a longer id (7 or more characters) of the commit, or find it with op "log".`), "AMBIGUOUS_REF");
         const others = Object.keys(repos).filter((name) => repos[name] !== repo);
         const holding = (await Promise.all(others.map(async (name) => await git(repos[name]!, command).then(() => name, () => null)))).filter(Boolean);
         const missingPath = Boolean(args.path) && /does not exist in|exists on disk|no such path/i.test(error.message);
         const what = missingPath ? args.path : args.rev ?? "It";
-        if (holding.length) throw new Error(`${error.message}\n${what} is in ${holding.map((name) => `${name} (${repos[name!]})`).join(" and ")}: call again with repo "${holding[0]}".`);
-        if (missingPath) throw new Error(`${error.message}${await nearPaths(repo, args.rev ?? "HEAD", args.path!)}`);
-        throw new Error(`${error.message}${await nearRefs(repo, [args.rev, args.base])}`);
+        if (holding.length) throw withHoldCode(new Error(`${error.message}\n${what} is in ${holding.map((name) => `${name} (${repos[name!]})`).join(" and ")}: call again with repo "${holding[0]}".`), "NOT_FOUND");
+        if (missingPath) throw withHoldCode(new Error(`${error.message}${await nearPaths(repo, args.rev ?? "HEAD", args.path!)}`), "NOT_FOUND");
+        const near = await nearRefs(repo, [args.rev, args.base]);
+        throw near ? withHoldCode(new Error(`${error.message}${near}`), "NOT_FOUND") : error;
       });
       if (args.op === "branches") out = out.split("\n").slice(0, args.limit ?? 30).join("\n");
       // A secret file's lines are never answered (same rule as file and blame); rev has no ":" (REV), so the path follows the first one.

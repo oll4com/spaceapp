@@ -96,8 +96,7 @@ import { createNousPaneWatch, paneCheckedText, paneRoundLine, paneWatchEntries, 
 import { createPaneChangeLog } from "./pane-change-log.js"; import { PANE_WATCH_REVIEW_ACTIONS, paneTimeline, paneTimelineLines, paneWatchChanges, paneWatchReviewLines, parkedByNous, parkedPastDate, parkedPastDateLine } from "./pane-timeline.js";
 import { nousScorecard, NOUS_SCORECARD_WINDOW_DAYS } from "./progress.js";
 import { createPaneLastAnswer, createPaneSaves, createPaneSaveTurn } from "./last-answer.js";
-import { alwaysApproveCounts, createNousService, type NousService } from "./service.js"; import { wireMemoryReview } from "./memory-review.js"; import { wireRuleReview } from "./rule-review.js";
-import type { NousSelectedModel } from "./model-choice.js";
+import { alwaysApproveCounts, createNousService, type NousService } from "./service.js"; import { wireMemoryReview } from "./memory-review.js"; import type { NousSelectedModel } from "./model-choice.js";
 import { createNousProviderRouting } from "./provider-routing.js";
 import { createNousSubagents, NOUS_HELPER_SLOTS_SCALE } from "./subagents.js";
 import { createNousChanges } from "./rsi/changes.js";
@@ -138,6 +137,7 @@ import { switchPaneRuntime } from "./copilot-control.js";
 import { createNousMutes } from "./mutes.js";
 import { operatorRules, readMemoryEntries, readOperatorFacts, recallEntries, renderOperatorFacts, warmRecall, type MemoryEntryLite, type OperatorFact } from "./operator-facts.js";
 import { createNousTelegram } from "./telegram.js";
+import { wireRuleReviews } from "../mail-copilot/rule-review.js";
 import { createNotesArchive } from "./notes-archive.js";
 import { createNousAway } from "./away.js";
 import { createPaneBoard, renderPaneBoard, type PaneBoardSnapshot, type PaneSummaryRunner } from "./pane-board.js";
@@ -1638,7 +1638,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   };
   const telegram = options.telegram ? createNousTelegram({ ...options.telegram, owner: telegramOwner, service: { send: (owner, text, sendOptions) => late.service!.send(owner, text, sendOptions),
     answer: (owner, id, input, answerOptions) => late.service!.answer(owner, id, input, answerOptions) }, decision: (owner, id) => repository.getDecision(owner, id), appOnly: managedBox(options.config), log: app.log }) : null;
-  const ruleReview = wireRuleReview(app, { memoryMonthly, memory, repository, store, ownRoot, late, routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), assertPerson: (request) => assertPerson(options, request) }); const service = late.service = createNousService({ ...(ruleReview ? { ruleReview } : {}), // rule review: operator 17/12
+  const ruleReviews = wireRuleReviews(app, { repository, store, ownRoot, late, routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), assertPerson: (request) => assertPerson(options, request), memoryMonthly, memory }, options.copilots.mail); const ruleReview = ruleReviews.decisions; const service = late.service = createNousService({ ...(ruleReview ? { ruleReview } : {}), // rule review: operator 17/12
     gatewayCost: options.ops?.gatewayAdmin?.turnRequestLogs ? async (turnId, since, until) => turnCallsCost(await options.ops!.gatewayAdmin!.turnRequestLogs!(turnId, since, until)) : undefined,
     repository, runner, tools, world, settings, cloudBox: managedBox(options.config), cloudBrowser: options.config.browserSessionsEnabled === true, welcomeLanguage: async (owner, browserLanguages) => agentWritingLanguageOf(await store.getUserSettings(owner), browserLanguages), annotate: (owner, text) => fileMentions.annotate(owner, text), linkAttachments: (owner, messageId, ids) => late.attachments?.link(owner, messageId, ids) ?? Promise.resolve(),
     ...namedRefChecks((owner, id) => options.notifications.get(owner, id)),
@@ -2238,7 +2238,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         .catch((error) => app.log.warn({ err: error }, "Nous copilot question sweep failed."));
       void (async () => {
         for (const owner of new Set([...(await store.listRooms()).map(ownerOf), "user:operator"])) {
-          if ((await settings(owner)).enabled) { void memoryReview.tick(owner).catch((error) => warn(error, "Nous memory review failed.")); void ruleReview?.tick(owner).catch((error) => warn(error, "Nous rule review failed.")); await requestDone.tick(owner); await requestWaitAlerts(owner).catch((error) => warn(error, "Nous request wait check failed.")); await tokens(owner); await service.goalTick(owner); await service.lanesTick(owner); }
+          if ((await settings(owner)).enabled) { void memoryReview.tick(owner).catch((error) => warn(error, "Nous memory review failed.")); ruleReviews.tick(owner, warn); await requestDone.tick(owner); await requestWaitAlerts(owner).catch((error) => warn(error, "Nous request wait check failed.")); await tokens(owner); await service.goalTick(owner); await service.lanesTick(owner); }
         }
         // One shared-memory curation task per team/day, addressed only to an enabled team administrator's Nous.
         for (const admin of (await store.listUsersWithRoomCounts?.() ?? []).filter((user) => user.role === "ADMIN" && !user.disabled).sort((a, b) => a.id.localeCompare(b.id))) {

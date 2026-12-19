@@ -1,7 +1,7 @@
 import { abortOpenCodeSession, openCodeSpaceChatStateRoot, parseOpenCodeCompositeModelId, readOpenCodeServerControl } from "@space/opencode-control";
 import { notePaneEndIntent } from "./pane-end-log.js";
 import { nowIso, SpaceConflictError, type SpaceStore } from "@space/runtime";
-import type { Pane } from "@space/contracts";
+import { withHoldCode, type Pane } from "@space/contracts";
 import { unlink } from "node:fs/promises";
 import { discoverAntigravityProfiles } from "./antigravity-usage-services.js";
 import { gatewayCliAccountProfiles } from "./gateway/gateway-cli-accounts.js";
@@ -144,22 +144,23 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
           if (before && model && reasoning && model.supportedReasoningEfforts.includes(reasoning) && !before.isTurnActive) {
             await cliTerminalManager.runSerializedTerminalMutation(session.sessionId, () => applyNativePaneModel({
               pane, active: session, modelId: model.id, reasoningEffort: reasoning, traceId,
-              assertControl: async (current) => { if (current.sessionId !== session.sessionId) throw new SpaceConflictError("The CLI session changed during the model switch."); }
+              assertControl: async (current) => { if (current.sessionId !== session.sessionId) throw withHoldCode(new SpaceConflictError("The CLI session changed during the model switch."), "SESSION_CHANGED"); }
             }));
           } else if (isClaude) {
             // Claude's /model menu lists families, never ids, and Enter there saves the profile's shared default.
-            throw new SpaceConflictError(!before ? "The Claude model catalog is unavailable; try again shortly."
+            const refused = new SpaceConflictError(!before ? "The Claude model catalog is unavailable; try again shortly."
               : before.isTurnActive ? "Claude is working; change its model after the current turn."
               // R74 (2026-11-05 REVIEW: 6 of 14 failed switches on 4/11 answered only this list): name what was asked.
               : `${!model ? `"${requested ?? ""}" is no Claude model` : `${model.id} has no effort ${reasoning ? `"${reasoning}"` : "set"}`}: `
                 + `Claude offers ${before.models.map((entry) => `${entry.id} (${entry.supportedReasoningEfforts.join("/")})`).join(", ")}.`);
+            throw !before ? refused : withHoldCode(refused, before.isTurnActive ? "PANE_BUSY" : "MODEL_NOT_IN_MENU");
           } else if (before && before.models.length > 0 && action.modelId) {
             // 22/11 06:06Z (pane:sh994CSitcEw cli:gemini asked for claude-opus-5-5): when the native catalog loaded,
             // never fall back to a blind /model menu search for an unadvertised id or over a running turn.
-            throw new SpaceConflictError(before.isTurnActive ? "Wait for this CLI turn to finish before changing models."
+            throw withHoldCode(new SpaceConflictError(before.isTurnActive ? "Wait for this CLI turn to finish before changing models."
               : `${!model ? `"${requested ?? ""}" is not available in the CLI's current model menu`
                 : `${model.id} has no effort ${reasoning ? `"${reasoning}"` : "set"} in the CLI's current model menu`}: `
-                + `this CLI offers ${before.models.map((entry) => `${entry.id} (${entry.supportedReasoningEfforts.join("/")})`).join(", ")}.`);
+                + `this CLI offers ${before.models.map((entry) => `${entry.id} (${entry.supportedReasoningEfforts.join("/")})`).join(", ")}.`), before.isTurnActive ? "PANE_BUSY" : "MODEL_NOT_IN_MENU");
           } else if (session.runtimeId === "cli:gemini" && action.modelId) {
             // Antigravity's /model menu lists display names, never raw model ids, so a blind /model search always fails.
             throw new SpaceConflictError("The Gemini model catalog is unavailable; try again shortly.");
@@ -237,7 +238,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
           if (targetProfile && targetProfile !== "main" && targetProfile !== gatewayCliAccountProfiles["cli:gemini"]?.profileId) {
             const profiles = await discoverAntigravityProfiles();
             if (!profiles.some((p) => p.profileId === targetProfile)) {
-              throw new SpaceConflictError(`Antigravity account profile "${targetProfile}" is not found.`);
+              throw withHoldCode(new SpaceConflictError(`Antigravity account profile "${targetProfile}" is not found.`), "NOT_FOUND");
             }
           }
           if (session.accountProfileId !== targetProfile) {

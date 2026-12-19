@@ -1570,7 +1570,7 @@ describe("mail copilot run loop", () => {
   });
 
   it("pauses and resumes, answers questions into memory, sends alone under Full within the hourly cap, and keeps the operator's memory editable", async () => {
-    const { app, headers, agent, gmail, paneUrl } = await fixture([{ id: "m1", threadId: "t1", from: "Anna <anna@acme.com>", subject: "Hello", minutesAgo: 5, labelIds: ["INBOX"], plain: "Hi" }]);
+    const { app, headers, agent, gmail, paneUrl, repository, pane, store } = await fixture([{ id: "m1", threadId: "t1", from: "Anna <anna@acme.com>", subject: "Hello", minutesAgo: 5, labelIds: ["INBOX"], plain: "Hi" }]);
     try {
       await app.inject({ method: "PUT", url: `${paneUrl}/settings`, headers, payload: { version: 1, settings: { autonomy: "FULL", sendsPerHour: 2 } } });
       await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers });
@@ -1579,6 +1579,7 @@ describe("mail copilot run loop", () => {
       expect((await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers })).json()).toMatchObject({ status: "RUNNING", kickoffSent: false });
 
       // A question becomes a pending card for the operator; the answer is a FACT memory the agent can wait for.
+      await repository.createEvent({ ownerUserId: (await store.getRoom(pane.roomId)).ownerUserId!, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t1", messageId: "m1", type: "MAIL_RECEIVED", status: null, message: "New mail", payload: { from: { name: "Anna", address: "Anna@acme.com" } } });
       const asked = await app.inject({ method: "POST", url: `${cli}/question`, headers: agent, payload: { question: "Should I answer Anna in English?", options: ["Yes", "No"], accountEmail: "me@gmail.com", threadId: "t1" } });
       const questionId = asked.json().questionId as string;
       expect(questionId).toMatch(/^mailq:/);
@@ -1587,7 +1588,8 @@ describe("mail copilot run loop", () => {
       expect(again.json().questionId).toBe(questionId);
       expect((await app.inject({ method: "GET", url: `${paneUrl}/run`, headers })).json().pending).toEqual([expect.objectContaining({ kind: "QUESTION", id: questionId, threadId: "t1" })]);
       const answered = await app.inject({ method: "POST", url: `${paneUrl}/answer`, headers, payload: { questionId, answer: "Yes, always English" } });
-      expect(answered.json().memory).toMatchObject({ kind: "FACT", source: "USER", text: "Yes, always English" });
+      // Scoped to the thread's sender and account, never read for every mail (audit 19/12).
+      expect(answered.json().memory).toMatchObject({ kind: "FACT", source: "USER", text: "Yes, always English", contactEmail: "anna@acme.com", domain: "acme.com", accountEmail: "me@gmail.com" });
       expect((await app.inject({ method: "POST", url: `${cli}/question/wait`, headers: agent, payload: { questionId, waitMs: 0 } })).json()).toMatchObject({ answered: true, answer: "Yes, always English" });
 
       // Full: the agent sends on its own, archives, and the hourly cap stops the third send.

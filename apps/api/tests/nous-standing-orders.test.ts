@@ -1650,7 +1650,7 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
       .toEqual({ deferral: { kind: "PLAN", id: plan.id, until: "2026-11-01T02:00:00.000Z", what: "Push proof held by quiet hours" } });
     expect((await tools.execute("space_plan_update", { plan: plan.id, progressPercentage: 50 }, ctx)).meta).toBeUndefined();
     // Queue items 846 + 915: a time follow-up over an hour that names no real hold needs its reason, which the record keeps.
-    expect((await tools.execute("space_nous_followup", { op: "add", note: "Check Bob's merge", inMinutes: 180, reason: "Bob's CI run needs 3 h" }, ctx)).meta)
+    expect((await tools.execute("space_nous_followup", { op: "add", note: "Check Bob's merge", inMinutes: 180, waitsOn: "THIRD_PARTY", reason: "Bob's CI run needs 3 h" }, ctx)).meta)
       .toMatchObject({ deferral: { kind: "FOLLOWUP", id: expect.stringMatching(/^nous_followup:/), what: "Check Bob's merge (wait reason: Bob's CI run needs 3 h)" } });
 
     const since = "2026-10-31T20:00:00.000Z";

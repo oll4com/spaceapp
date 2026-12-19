@@ -116,8 +116,9 @@ describe("relevance for turns that do not answer the operator (token study 1/11)
     const message = (index: number) => ({ id: `m${index}`, ownerUserId: "u", turnId: null, kind: "ANSWER", status: "DONE", content: `Andy backup ${index} ${"x".repeat(990)}`, meta: {}, createdAt: "2026-12-17T00:00:00.000Z" }) as never;
     const messages = Array.from({ length: 40 }, (_, index) => message(index));
     const history = (reason: string) => relevantHistory(messages, "Andy backup", undefined, retrievedSectionChars(reason));
-    expect(history("INBOX").length).toBeLessThan(13_500);
-    expect(history("INBOX")).toContain("past 12,000 characters): space_conversation");
+    expect(history("DECISION").length).toBeLessThan(13_500);
+    expect(history("DECISION")).toContain("past 12,000 characters): space_conversation");
+    expect(history("INBOX")).toContain("past 20,000 characters): space_conversation");
     expect(history("OPERATOR").length).toBeGreaterThan(19_000);
     const facts = Array.from({ length: 40 }, (_, index) => ({ id: `space_memory:f${index}`, date: "2026-12-17", title: `Andy backup rule ${index}`, body: "y".repeat(990) })) as never;
     expect(renderOperatorFacts(facts, "Andy backup", retrievedSectionChars("STANDING")).length).toBeLessThan(15_000);

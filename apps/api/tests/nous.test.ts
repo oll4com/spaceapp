@@ -2667,7 +2667,7 @@ describe("Nous's turns", () => {
     expect(prompt).toContain("Room Main pane Andy: FINISHED the Hetzner backup");
     expect(prompt).toContain("Operator: Ξεκίνα το backup του Hetzner στο Andy.");
     expect(prompt).not.toContain("chart 7 refreshed");
-    expect(prompt).toMatch(/- 4\d other messages of the dialogue \(not about this turn, or past 12,000 characters\): space_conversation/);
+    expect(prompt).toMatch(/- 4\d other messages of the dialogue \(not about this turn, or past 20,000 characters\): space_conversation/);
     expect(prompt).not.toContain("Grow SpaceApp downloads");
     expect(prompt).toMatch(/- Goals \(\d+ characters\): space_goals/);
     expect(prompt).toContain("- [task:hz] Check the Hetzner backup on Andy");

@@ -2348,7 +2348,11 @@ export class DemoStore {
       });
       // The demo keeps no CLI history; answer with the real response shape so the Sessions dock shows its empty state.
       case "agentSessions": return Promise.resolve({ data: [], totalItems: 0, visibleItems: 0, checkedAt: DEMO_FIXED_AT });
-      default: return Promise.resolve(this.fallback(method));
+      default: {
+        // The demo workspace uses the public mock's canned answers (Nous, Council, …) for what it has none of its own (operator 19/12: those docks crashed).
+        const extra = this.publicMock ? { handled: false } : this.mockServices.invoke(method, args);
+        return Promise.resolve(extra.handled ? extra.value : this.fallback(method));
+      }
     }
   }
 

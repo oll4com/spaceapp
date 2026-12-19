@@ -1033,7 +1033,7 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     const roomTool = vi.fn(async (name: string, args: Record<string, unknown>) => {
       calls.push([name, args]);
       return name === "answer_pane_prompt" ? { ok: false, display: "Andy is not waiting for an answer",
-        result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead." }
+        result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead.", holdCode: "PANE_NOT_READY" as const, paneState: "IDLE" }
         : { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" };
     });
     const answered = await nousFor({ roomTool: roomTool as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database for this step" }, ctx);
@@ -1053,7 +1053,7 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     const running = vi.fn(async (name: string, args: Record<string, unknown>) => {
       calls.push([name, args]);
       return name === "answer_pane_prompt" ? { ok: false, display: "Andy is not waiting for an answer",
-        result: "Andy is not waiting for an answer (state RUNNING). Its turn is still running: send the answer with send_to_pane (after its turn)." }
+        result: "Andy is not waiting for an answer (state RUNNING). Its turn is still running: send the answer with send_to_pane (after its turn).", holdCode: "PANE_NOT_READY" as const, paneState: "RUNNING" }
         : { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" };
     });
     expect(await nousFor({ roomTool: running as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database" }, ctx)).toMatchObject({ ok: true });
@@ -1066,13 +1066,13 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     expect(calls.map(([name]) => name)).toEqual(["send_to_pane", "answer_pane_prompt", "send_to_pane"]);
     // Daily Nous errors 3/12 (Oscar ×4): the prompt closed and the turn started before the fallback send; a refusal naming the pane's state.
     const busySend = vi.fn(async (name: string) => name === "answer_pane_prompt" ? { ok: false, display: "Andy is not waiting for an answer",
-      result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead." }
+      result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead.", holdCode: "PANE_NOT_READY" as const, paneState: "IDLE" }
       : { ok: false, display: "Send failed", result: JSON.stringify({ results: [{ paneId: andy.id, status: "FAILED", detail: "OpenCode already has an active turn." }] }) });
     const late = await nousFor({ roomTool: busySend as never, inspectPane: (async () => ({ sessionId: "cli:s1", runtimeId: "cli:opencode", state: "RUNNING" })) as never })
       .execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database" }, ctx);
     expect(late).toMatchObject({ ok: false, refused: true, display: "Andy's prompt had closed", result: expect.stringContaining("its turn runs now (state RUNNING), so nothing was typed") });
     // 13/11 05:59 UTC: the guard that keeps an answer off a question that changed since it was inspected is a refusal with the next step.
-    const changed = vi.fn(async () => ({ ok: false, display: "Answering Andy failed", result: "The pane's question changed since it was inspected; inspect it again before answering." }));
+    const changed = vi.fn(async () => ({ ok: false, display: "Answering Andy failed", result: "The pane's question changed since it was inspected; inspect it again before answering.", holdCode: "PROMPT_CHANGED" as const }));
     const stale = await nousFor({ roomTool: changed as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "2" }, ctx);
     expect(stale).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Read the pane (space_read_pane)") });
     // 14/11: with the held queue the answer waits for the pane's first empty prompt instead, never typed into the new question.

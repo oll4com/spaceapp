@@ -275,6 +275,8 @@ export interface JobApplyRepository {
   createRun(input: { ownerUserId: string; paneId: string; status: string }): Promise<JobApplyRunRecord>;
   updateRun(owner: string, id: string, patch: JobApplyRunPatch): Promise<JobApplyRunRecord | null>;
   listRuns(owner: string, paneId: string, limit: number): Promise<JobApplyRunRecord[]>;
+  /** Runs of the pane still open or stopped since `since` (the header's last-24h totals). */
+  listRunsSince(paneId: string, since: string): Promise<JobApplyRunRecord[]>;
   dispose(): Promise<void>;
 }
 
@@ -649,6 +651,9 @@ export class PostgresJobApplyRepository implements JobApplyRepository {
   async listRuns(owner: string, paneId: string, limit: number) {
     const rows = (await this.pool.query<Record<string, unknown>>(`SELECT ${runColumns} FROM job_apply_runs WHERE owner_user_id=$1 AND pane_id=$2 ORDER BY created_at DESC LIMIT $3`, [owner, paneId, limit])).rows;
     return rows.map(runRecord);
+  }
+  async listRunsSince(paneId: string, since: string) {
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${runColumns} FROM job_apply_runs WHERE pane_id=$1 AND (stopped_at IS NULL OR stopped_at >= $2)`, [paneId, since])).rows.map(runRecord);
   }
   async dispose() { await (this.pool as PgPoolLike & { end?: () => Promise<void> }).end?.(); }
 }

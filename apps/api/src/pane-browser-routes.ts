@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import type { BrowserHostActorContext, BrowserHostPageList } from "@space/browser-host";
-import {
+import { withHoldCode,
   acquireBrowserControlInputSchema, browserBookmarkImportResponseSchema, browserBookmarkListResponseSchema, type BrowserControlLease,
   browserCaptureJobResponseSchema, browserCaptureSegmentListResponseSchema, browserCaptureTimelineResponseSchema,
   browserControlLeaseActionInputSchema, browserControlLeaseResponseSchema, browserDiagnosticsResponseSchema,
@@ -586,7 +586,7 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
     }
     const session = await browserSessionManager.getActive(pane);
     if (!session) {
-      throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+      throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
     }
     return session;
   });
@@ -644,7 +644,7 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
       response = await browserSessionManager.setStreamMode(pane, input.streamMode, request.requestIdForSpace, operatorBrowserActor(request));
     }
     if (!response) {
-      throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+      throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
     }
     await recordAudit(store, request, {
       action: "pane.browser.update",

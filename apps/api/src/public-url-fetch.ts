@@ -1,4 +1,5 @@
 // Server-side fetch of a user-supplied URL (link previews, Live fetch-url): public destinations only, on every redirect hop.
+import { withHoldCode } from "@space/contracts";
 import { lookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -50,12 +51,12 @@ export interface PublicUrlFetchOptions {
 
 export async function publicTarget(url: URL, resolver: Resolver, allowAddress: (address: string) => boolean) {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new PublicUrlRefusedError("Only HTTP and HTTPS URLs are supported.");
-  if (url.username || url.password) throw new PublicUrlRefusedError("URLs with credentials are not fetched.");
+  if (url.username || url.password) throw withHoldCode(new PublicUrlRefusedError("URLs with credentials are not fetched."), "PRIVATE_ADDRESS");
   const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (refusedHostnames.test(hostname)) throw new PublicUrlRefusedError("This address is not fetched.");
+  if (refusedHostnames.test(hostname)) throw withHoldCode(new PublicUrlRefusedError("This address is not fetched."), "PRIVATE_ADDRESS");
   const family = isIP(hostname);
   const addresses = family ? [{ address: hostname, family }] : await resolver(hostname);
-  if (!addresses.length || addresses.some(entry => !allowAddress(entry.address))) throw new PublicUrlRefusedError("Private and local addresses are not fetched.");
+  if (!addresses.length || addresses.some(entry => !allowAddress(entry.address))) throw withHoldCode(new PublicUrlRefusedError("Private and local addresses are not fetched."), "PRIVATE_ADDRESS");
   return addresses[0]!;
 }
 

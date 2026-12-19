@@ -12,6 +12,7 @@ import { createAppStudioService } from "../src/app-studio/service.js";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
+import { spaceControlInvokeHeader } from "../src/space-control-token.js";
 import { pngOf } from "./fixtures/design-png.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -121,7 +122,7 @@ describe("App Studio routes", () => {
       expect((await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: {} })).json()).toMatchObject({ done: true });
 
       const state = (await app.inject({ method: "GET", url: `${url}/state`, headers })).json();
-      expect(state.run).toEqual({ status: "IDLE", paused: false, openQuestions: 0, pendingBriefs: 0 });
+      expect(state.run).toMatchObject({ status: "IDLE", started: null, paused: false, openQuestions: 0, pendingBriefs: 0, last24h: { briefs: 1, done: 1, failed: 0 } });
       expect(state.events.map((event: { type: string }) => event.type).sort()).toEqual(["ANSWERED", "BRIEF", "BRIEF_DONE", "NOTE", "PREVIEW", "QUESTION"]);
       expect(state.events.find((event: { type: string }) => event.type === "BRIEF").status).toBe("DONE");
       expect(roomEvents.some((event) => event.type === "APP_STUDIO_UPDATED" && event.paneId === pane.id)).toBe(true);
@@ -274,6 +275,10 @@ describe("App Studio routes", () => {
       expect((await app.inject({ method: "GET", url: `${url}/run`, headers })).json()).toMatchObject({ status: "RUNNING", pendingBriefs: 1 });
       expect((await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: {} })).json().done).toBe(false);
       expect((await app.inject({ method: "POST", url: `${url}/run/stop`, headers, payload: {} })).json().status).toBe("STOPPED");
+      // Nous 19/12: the view names the starter, the kickoff time and the last 24 hours; a skipped kickoff says why.
+      const restarted = (await app.inject({ method: "POST", url: `${url}/run/start`, headers: { ...headers, [spaceControlInvokeHeader]: "1" }, payload: {} })).json();
+      expect(restarted).toMatchObject({ status: "RUNNING", started: { by: "SPACE_CONTROL" }, kickoffSent: false, kickoffSkipped: "RECENT",
+        kickoffSentAt: expect.any(String), last24h: { briefs: 1, done: 0, failed: 0 } });
       // Paused in Setup: nothing is taken and no kickoff is typed.
       await app.inject({ method: "PUT", url: `${url}/settings`, headers, payload: { version: 1, settings: { paused: true } } });
       const started = (await app.inject({ method: "POST", url: `${url}/run/start`, headers, payload: {} })).json();

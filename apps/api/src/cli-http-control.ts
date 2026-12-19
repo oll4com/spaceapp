@@ -24,6 +24,7 @@ const cliHttpControlAuthoritySchema = z.object({
 
 export class CliTerminalControlRequiredError extends SpaceConflictError {
   readonly errorCode = "CLI_CONTROL_REQUIRED";
+  readonly holdCode = "OPERATOR_HOLDS_CONTROL" as const;
 
   constructor() {
     super("Take control of this CLI pane before changing its active session.");

@@ -74,7 +74,8 @@ export function askLines(asks: SpaceNotification[], since: string): string[] {
 }
 
 /** R22-5: one deferral Nous made: a plan's or goal's DATE wait, or a follow-up on a time; `at` is when it was set. */
-export interface NousDeferral { at: string; kind: "PLAN" | "GOAL" | "FOLLOWUP"; id: string; until: string | null; what: string }
+/** waitsOn: a follow-up's typed hold (followups.ts), null when none was given; absent on rows set before it existed. */
+export interface NousDeferral { at: string; kind: "PLAN" | "GOAL" | "FOLLOWUP"; id: string; until: string | null; what: string; waitsOn?: string | null }
 /** A wait an hour or less ahead is a check, not a deferral (tools.ts runNowProblem lets it through; 14/11 REVIEW item 6: plans and goals too). */
 export const DEFERRAL_FOLLOWUP_MIN_MS = 60 * 60_000;
 /** The hold a quota reset names; tools.ts refuses it while the pool the wait names has room now (2026-11-06 REVIEW). */
@@ -104,11 +105,6 @@ const DEFERRAL_HOLDS: Array<[string, RegExp]> = [
   // 5/11 (3 of 5 refusals: a goal's next pendings list at its own «ανά 3 ώρες» rhythm): a set cadence is a real hold.
   ["a set cadence", /\bevery \d+ (?:min|hour|day|week)|(?:ανά|κάθε) \d+ (?:λεπτ|ώρ|μέρ|ημέρ|εβδομ)/i]
 ];
-/**
- * Queue 10/11 REVIEW ("verify X post once Marketing Copilot resumes" set on a time): a wait on something that ends by itself at no known time
- * (a pane or service resuming, coming back, finishing) is not a time; tools.ts refuses it on a follow-up unless a hold above names its time.
- */
-export const OPEN_ENDED_WAIT = /\b(?:once|when(?:ever)?|until|after|as soon as)\b[^.\n]{0,60}?\b(?:resum|is back|comes? back|returns?\b|recover|restart|reopen|unblock|is (?:free|idle|ready|up|online)\b|finish|complet|ends?\b|is done\b)/i;
 /** What tools.ts appends to a follow-up the run-now check found no hold for (set anyway, operator 10/12 7e946cdd); it names no hold itself. */
 export const NO_HOLD_MARK = "[no hold named: could run now, do it when this fires]";
 /** The reason tools.ts appends to a wait the run-now gate let through on it: "(wait reason: …)" on a follow-up, "(reason: …)" on a plan or goal. */
@@ -143,10 +139,11 @@ export function deferralLines(deferrals: NousDeferral[], since: string): string[
   const lines = day.map((items) => {
     const item = items.at(-1)!;
     const times = items.length > 1 ? ` (×${items.length}: ${items.map((each) => each.id).join(", ")})` : "";
-    const hold = deferralHold(item.what);
+    const typed = item.kind === "FOLLOWUP" && item.waitsOn !== undefined;
+    const hold = typed ? (item.waitsOn ? `waits on ${item.waitsOn}` : undefined) : deferralHold(item.what);
     // Daily self-upgrade 5/11 (2026-11-05 REVIEW item 5, 7 of 138): the run-now gate already refused every such wait without a reason, so a
     // wait whose words name no hold passed on the reason Nous gave (tools.ts runNowProblem); that is Nous's judgment to check, not a code item.
-    const reason = !hold && WAIT_REASON.test(item.what);
+    const reason = !typed && !hold && WAIT_REASON.test(item.what);
     if (reason) reasoned += 1;
     else if (!hold) missed += 1;
     return `- ${item.at.slice(0, 16).replace("T", " ")} UTC ${item.kind.toLowerCase()} ${item.id}${times} until ${item.until ?? "no time"}: "${item.what.replace(/\s+/g, " ").trim()}" → ${hold ? `justified (${hold})` : reason ? "HELD ONLY BY YOUR REASON" : "COULD HAVE RUN TODAY"}`;

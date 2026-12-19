@@ -1,14 +1,11 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { InMemorySpaceStore } from "@space/runtime";
 import { vi } from "vitest";
 import { z } from "zod";
 import { apiErrorSchema } from "@space/contracts";
-import { createApp } from "../../src/app.js";
 import { createCsrfToken, csrfHeaderName, signSession } from "../../src/auth.js";
-import { getApiConfig } from "../../src/config.js";
 
 // ΦT5 (plan clipboard:eGnPLOrIPPAU): the route contract tests build one whole app on an in-memory store, its roots in a temp dir.
 export const routeContractSecret = "route-contracts-session-secret";
@@ -18,6 +15,16 @@ export async function buildRouteContractApp(): Promise<FastifyInstance> {
   vi.stubEnv("SPACE_DATABASE_URL", "postgres://route-contracts@127.0.0.1:1/none");
   vi.stubEnv("DATABASE_URL", "postgres://route-contracts@127.0.0.1:1/none");
   const root = await mkdtemp(join(tmpdir(), "space-route-contracts-"));
+  // A temp host (install root, docs, agent home): the lock held this server's /opt/spaceapp and /opt/spaceapp/docs answers, which the public
+  // export rewrites to /opt/spaceapp (500s in rc6c's test:public). The host paths are read at import, so the app loads again after.
+  await Promise.all(["host/var", "host/docs", "home"].map((dir) => mkdir(join(root, dir), { recursive: true })));
+  vi.stubEnv("SPACE_HOST_INSTALL_ROOT", join(root, "host"));
+  vi.stubEnv("SPACE_HOST_DOCS_ROOT", join(root, "host", "docs"));
+  vi.stubEnv("SPACE_HOST_AGENT_HOME", join(root, "home"));
+  vi.resetModules();
+  const [{ createApp }, { getApiConfig }, { InMemorySpaceStore }] = await Promise.all([
+    import("../../src/app.js"), import("../../src/config.js"), import("@space/runtime")
+  ]);
   const config = getApiConfig({
     SPACE_LOG_LEVEL: "silent", SPACE_ARTIFACT_ROOT: join(root, "artifacts"), SPACE_APP_DIAGNOSTICS_ROOT: join(root, "diagnostics"),
     SPACE_MEMORY_GRAPH_ROOT: join(root, "memory-graph"), SPACE_MAINTENANCE_AUTOPILOT_STATE_FILE: join(root, "autopilot", "state.json"),

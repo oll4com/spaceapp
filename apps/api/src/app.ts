@@ -51,7 +51,7 @@ import { createCliSessionAccounts } from "./cli-session-account-profile.js";
 import { gatewayKeyJoiner, gatewayVaultKeyReconciler, type GatewayAdminService } from "./gateway/gateway-service.js";
 import { apiLoggerOptions } from "./request-logging.js";
 export { redactRequestUrlForLog } from "./request-logging.js";
-import { apiErrorText, sendApiError } from "./http-errors.js";
+import { apiErrorText, sendApiError, SPACE_HOLD_HEADER, withHeaderHold } from "./http-errors.js";
 import { restrictToHeadlessSurface } from "./headless-surface.js";
 import { internalErrorText, registerApiErrorHandler } from "./api-error-handler.js";
 import { localArtifactFilePath } from "./artifact-storage.js";
@@ -1186,7 +1186,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       [csrfHeaderName]:createCsrfToken(token,auth.sessionSecret)!,...(payload===undefined?{}:{"content-type":"application/json"})},
       ...(payload===undefined?{}:{payload:JSON.stringify(payload)})});
     const body = response.headers["content-type"]?.includes("application/json") ? response.json() : {content:response.body.slice(0,100_000),mimeType:response.headers["content-type"]};
-    if(response.statusCode>=400)throw new SpaceConflictError(internalErrorText(method,url,response)??apiErrorText(body,response.statusCode));
+    if(response.statusCode>=400)throw withHeaderHold(new SpaceConflictError(internalErrorText(method,url,response)??apiErrorText(body,response.statusCode)),response.headers[SPACE_HOLD_HEADER]);
     return body;
   }
   const controlCliRooms = new WeakMap<FastifyRequest,string>();

@@ -168,12 +168,16 @@ export class MockCopilots {
   private answer(method: string, args: unknown[]): unknown {
     switch (method) {
       // Operator-only surfaces of the maker's instance are not part of the public release: answer like a server without them (Nous itself is canned in mock-nous.ts).
-      case "roomShares": case "nousPaneBoard":
+      case "roomShares": case "nousPaneBoard": case "nousLoad": case "linkedLoads": case "nousScore": case "nousScoreHistory": case "nousTokenUsage": case "nousTurnTrace":
         throw new SpaceApiError("Not available in the public release.", { status: 404, code: "NOT_FOUND" });
       // The demo shows a finished run; asking, steering or deleting needs real models.
       case "createCouncilRun": case "councilRunAction": case "deleteCouncilRun":
         throw new SpaceApiError(DEMO_LOCAL_REPLY, { status: 409, code: "DEMO_LOCAL_ONLY" });
       case "browserHandoff": return { handoff: null };
+      case "signatureRequests": return { requests: [] };
+      case "signatures": return { signatures: [] };
+      case "signatureDetails": return { details: { phone: null } };
+      case "publicSites": return { sites: [] };
       case "connectors": return { providers: [], accounts: [{ accountId: `connector:${"d".repeat(32)}`, provider: "GOOGLE", email: mailbox,
         capabilities: ["MAIL_READ", "MAIL_COMPOSE", "MAIL_ORGANIZE"], connectedAt: at }] };
       case "mailCopilotSettings": return { metadata: defaultMailCopilotPaneMetadata() };

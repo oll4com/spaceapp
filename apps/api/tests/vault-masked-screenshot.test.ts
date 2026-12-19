@@ -22,16 +22,19 @@ beforeEach(() => { elements = new Map(); fakeDocument.adoptedStyleSheets = []; g
 afterEach(() => { delete globals.document; delete globals.getComputedStyle; });
 const document = { getElementById: (id: string) => fakeDocument.getElementById(id) };
 
-function fakePage(options: { failFrame?: string; failEvaluate?: boolean } = {}) {
+function fakePage(options: { failFrame?: string; failEvaluate?: boolean; navigatedTop?: number } = {}) {
   const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
   let maskedDuringShot: boolean | null = null;
   let pairingBlurredDuringShot: boolean | null = null;
   let next = 1;
   const send = async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
     calls.push({ method, ...(params ? { params } : {}) });
-    if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" }, childFrames: [{ frame: { id: "child" } }, { frame: { id: "oopif" } }] } } as T;
+    if (method === "Page.getFrameTree") {
+      const top = calls.filter((call) => call.method === "Page.getFrameTree").length > (options.navigatedTop ?? 0) ? "main" : "old";
+      return { frameTree: { frame: { id: top }, childFrames: [{ frame: { id: "child" } }, { frame: { id: "oopif" } }] } } as T;
+    }
     if (method === "Page.createIsolatedWorld") {
-      if (params?.frameId === options.failFrame) throw new Error("No frame for given id found");
+      if (params?.frameId === options.failFrame || params?.frameId === "old") throw new Error("No frame for given id found");
       return { executionContextId: next++ } as T;
     }
     if (method === "Runtime.evaluate" && options.failEvaluate) throw new Error("Cannot find default execution context");
@@ -114,6 +117,14 @@ describe("Vault masked screenshot and key presses", () => {
     const page = fakePage({ failFrame: "main" });
     await expect(captureMaskedScreenshot(page.send)).rejects.toThrow(/could not mask the page/);
     expect(page.calls.some((call) => call.method === "Page.captureScreenshot")).toBe(false);
+  });
+
+  // 19/12 11:51Z (example.invalid): a navigation replaced the top frame between reading the tree and masking it.
+  it("reads the frames again when a navigation replaced the page's own frame, and still masks the shot", async () => {
+    const page = fakePage({ failFrame: "oopif", navigatedTop: 1 });
+    expect(await captureMaskedScreenshot(page.send)).toBe("UE5H");
+    expect(page.maskedDuringShot()).toBe(true);
+    expect(page.calls.filter((call) => call.method === "Page.captureScreenshot")).toHaveLength(1);
   });
 
   // 12/11: the operator's Hide sensitive data no longer blurs the phone pairing QR; every picture an agent gets still does.
