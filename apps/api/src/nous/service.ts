@@ -10,7 +10,7 @@ import { memoryWhen, NEWEST_FIRST_NOTE } from "@space/memory-graph/recency";
 import { randomUUID } from "node:crypto";
 import {
   NOUS_ATTACHMENTS_MARKER, NOUS_SILENT_REASONS, mailLineForOperator, NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, NOUS_MESSAGE_MAX_CHARS, needsYouAnswerKind, nousAnswerIntent, nousDecisionKind, nousDecisionRunsWhen, nousDecisionStatusSchema, nousModelFor, nousModelLabel, parseNousGoalCommand,
-  type NousExecution, type NousDecision, type NousDecisionAction, type NousDecisionAnswerInput, type NousGoal, type NousGoalEditInput, type NousGoalsView, type NousMessage, type NousOverview, type NousReaction, type NousSettings, mergeNousSettings, type NousSettingsInput, type NousSpendMode, type NousStandingApproval, type SpaceNotification, type NousState, type AgentLanguage, type NousTurnFacts, type NousTurnReason, type NousLaneView,
+  type NousExecution, type NousDecision, type NousDecisionAction, type NousDecisionAnswerInput, type NousGoal, type NousGoalEditInput, type NousGoalsView, type NousMessage, type NousOverview, type NousReaction, type NousSettings, mergeNousSettings, type NousSettingsInput, type NousSpendMode, type NousStandingApproval, type SpaceNotification, type NousState, type AgentLanguage, type NousTurnFacts, type NousTurnReason, type NousLaneView, type NousLaneLogPage,
   nousGoalsSettingsSchema, nousTurnKindOf, type NousTurnKind, type NousTurnOutcome, describeNousClient, nousClientContextSchema, type NousClientContext,
   withoutNothingNew, nousCloudMode, type UiLanguage,
   NOUS_TEXT_CHANGED_LINE
@@ -28,7 +28,7 @@ import { NOUS_GATEWAY_PACE_HOLD, SpaceRouteError, spaceOutOfRoom, spaceRoutePref
 import { SPACE_DATABASE_DOWN, spaceFailedUnderTurn } from "../room-agent-tools.js";
 import { awayGrantCovers, renderAwayContext, renderAwayLog, type NousAwayControl, type NousAwayTurn } from "./away.js";
 import { GOAL_TURN_ORDERS, type NousGoals } from "./goals.js";
-import { laneFor, laneHeld, laneRefusal, nousLane, NOUS_LANES, stewardStanding, type NousLaneId } from "./lanes.js";
+import { LANE_ASSIGN_KEY, laneFor, laneHeld, laneRefusal, nousLane, NOUS_LANES, stewardStanding, type NousLane, type NousLaneId } from "./lanes.js";
 import { lightPersona, lightSections, lightTurn, NOUS_LIGHT_PROMPT_CHARS, PANE_REPORTS_RULE, PANES_CHECK_RULE, STANDING_PANES_RULE } from "./lanes-light.js";
 import { withCheckedBlock } from "./pane-notices.js";
 import { unknownRefsLine } from "./named-refs.js";
@@ -51,6 +51,8 @@ import { helperPileText } from "./helper-pile.js";
 import { isLeft, loadLeftItems, saveLeftItems, type LeftItems } from "./left-items.js";
 import { NOUS_ITEM_HOLDS, QUESTION_ACT_LINE, REVIEW_ACT_LINE, dispatches, renderItemsHold, unhandledItems, type NousTurnAct, type NousTurnItem } from "./turn-items.js";
 import { splitStanding, STANDING_MIN_SHARE } from "./standing-split.js";
+import { readLaneLog } from "./lane-log.js";
+import { finishedLineHeld, finishedPane, paneTurnEnded } from "./lane-pane-hold.js";
 import { createNousStepLog, type NousStepLog } from "./step-log.js";
 import { otherTurnAct } from "./turn-overlap.js";
 import { heldCardLine, heldQuestionItem, renderHeldQuestions, type HeldCopilotQuestion } from "./copilot-questions.js";
@@ -807,7 +809,7 @@ export interface NousServiceDeps {
   /** Goals (plan clipboard:DR51jZJEB0j1): the store, the loop's picks and the turn text; without it /goal is a plain message and no goal turn runs. */
   goals?: NousGoals;
   /** Nous Lanes (plan clipboard:CHtRG1NBudx_): the lanes that are on (none without it: every lane is off by default) and the server's load level. */
-  lanes?: { on(owner: string): Promise<ReadonlySet<NousLaneId>>; load?(): Promise<string | null> };
+  lanes?: { on(owner: string): Promise<ReadonlySet<NousLaneId>>; load?(): Promise<string | null>; checked?(owner: string, paneId: string): Promise<{ checkedAt: string; nextCheckAt: string | null } | null> };
   /** The operator wrote in person (operator 1/11 23:08 BKK): quiet hours pause for 30 minutes and what they held is released. */
   onOperatorMessage?(owner: string, at: string): void;
   /** Every answer of Nous's as it is stored (interim ones too): a follow-up's lands in its request's Inbox Thread (request-follow-up.ts). */
@@ -1233,6 +1235,8 @@ export function createNousService(deps: NousServiceDeps) {
   // crash), so builds piled up holding their reads. One build at a time per owner, and its answer serves 30 s.
   const overviews = new Map<string, { at: number | null; overview: Promise<NousOverview> }>();
   const runtimes = new Map<string, OwnerRuntime>();
+  /** When each pane last ended a turn (`${owner} ${paneId}`), for finishedLineHeld. */
+  const paneTurnEnds = new Map<string, number>();
   /** What each held restart waits for now, from the minute tick (the body keeps what it waited for when asked). */
   const restartWaits = new Map<string, string>();
   /** A decision as the dock, the Nous app and the ask tool get it: an allowance-held one carries what it waits for (31/10 17:00 BKK). */
@@ -1573,7 +1577,7 @@ export function createNousService(deps: NousServiceDeps) {
       const world = await deps.world(owner, reason, modelChoice, reason === "GOAL", query);
       // Nous Lanes 3.1: the held copilot questions are shown (and counted shown) only to a turn that answers copilots: the Copilot Desk's while it is on, else Nous's.
       const lanesOn = await deps.lanes?.on(owner).catch(() => null) ?? new Set<NousLaneId>(), light = lightTurn(reason, extra.lane);
-      const answersCopilots = extra.lane ? nousLane(extra.lane)!.tools.includes("space_copilot_answer") : !lanesOn.has("copilot-desk");
+      const answersCopilots = extra.lane ? extra.lane === "copilot-desk" : !lanesOn.has("copilot-desk");
       const heldQuestions = answersCopilots ? await heldQuestionsShown(owner, entry, live, [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])]) : [];
       // The operator's language last, nearest the answer: on stable inbox turns full of English pane text answered in English (2026-10-17).
       const notes = await deps.repository.listNotes(owner);
@@ -1616,7 +1620,7 @@ export function createNousService(deps: NousServiceDeps) {
       // Nous Lanes 1.5: a lane sees only its own sections; Nous's others are named with the tool that reads them.
       // Nous Lanes 5.1 (lanes-light.ts): a light turn reads what an on lane keeps on demand.
       const worldSections = world.sections && lightSections(world.sections, lanesOn, light);
-      const laneOut = lane && worldSections ? worldSections.filter((part) => !lane.sections.includes(part.name)) : [];
+      const laneOut = lane?.sections && worldSections ? worldSections.filter((part) => !lane.sections!.includes(part.name)) : [];
       const sections = worldSections && (RELEVANT_WORLD.has(reason) || quick ? relevantParts(worldSections, query) : worldSections)
         .filter((part) => !laneOut.includes(part))
         .map((part) => part.name === "Goals" && GOALS_ON_DEMAND.has(reason) ? { ...part, rank: -1 } : part);
@@ -2079,9 +2083,13 @@ export function createNousService(deps: NousServiceDeps) {
   async function laneLine(owner: string, lane: NousLaneId, key: string, line: InboxLine): Promise<void> {
     const entry = runtime(owner), lines = entry.laneLines.get(lane) ?? new Map<string, InboxLine>();
     entry.laneLines.set(lane, lines);
+    const ended = paneTurnEnded(key), finished = finishedPane(key);
+    if (ended) paneTurnEnds.set(`${owner} ${ended}`, now());
+    const held = finished && lane === "pane-steward" ? finishedLineHeld(await deps.lanes?.checked?.(owner, finished).catch(() => null) ?? null, paneTurnEnds.get(`${owner} ${finished}`), now()) : null;
+    if (held) { step(owner, "lane.hold", { lane, key, why: held }); await line.onDiscard?.(); return; }
     await lines.get(key)?.onDiscard?.();
     lines.set(key, line);
-    step(owner, "lane.line", { lane, key, must: itemsOf(line.items) });
+    step(owner, "lane.line", { lane, key, line: line.line, ...(line.routine ? { routine: true } : {}), must: itemsOf(line.items) });
     void laneTick(owner, lane).catch((error) => warn({ err: error, owner }, "Nous lane failed."));
   }
 
@@ -2443,8 +2451,15 @@ export function createNousService(deps: NousServiceDeps) {
       if (raised.length) await api.notice(owner, `lane:${id}:${turnId}`, `Your ${nousLane(id)!.title} lane raises: ${raised.join(" | ")}`);
       return id;
     },
+    /** Step 24: Nous's task for the Custom lane, one line of its own; null while the lane is off (a line would go back to Nous). */
+    async laneAssign(owner: string, task: string): Promise<string | null> {
+      if (!(await laneState(owner, "custom")).enabled) return null;
+      const key = `${LANE_ASSIGN_KEY}${randomUUID().slice(0, 8)}`;
+      await laneLine(owner, "custom", key, { line: task, at: now() });
+      return key;
+    },
     /** The tools a lane's turn may call (mcp.ts lists only these); null for any other turn. */
-    turnLaneTools: (owner: string, turnId: string): readonly string[] | null => { const id = liveTurn(owner, turnId)?.laneId; return id ? nousLane(id)!.tools : null; },
+    turnLaneTools: (owner: string, turnId: string): NousLane["tools"] | null => { const id = liveTurn(owner, turnId)?.laneId; return id ? nousLane(id)!.tools : null; },
 
     /** The operator messages the owner's live operator turns answer: another turn never sends their work (tool-kit.ts claimWork, operator 5/12). */
     operatorTurnMessages: (owner: string): string[] => { const entry = runtimes.get(owner); return entry ? operatorTurns(entry).filter((turn) => !turn.controller.signal.aborted).flatMap((turn) => turn.replyTo) : []; },
@@ -3294,6 +3309,8 @@ export function createNousService(deps: NousServiceDeps) {
     lanesTick: async (owner: string) => { for (const id of runtime(owner).laneLines.keys()) await laneTick(owner, id); },
 
     /** The dock's Lanes tab: each lane, on or off, why it waits, its turn now, its last report and the lines it holds. */
+    /** The lanes' full log from the step log (lane-log.ts); empty where no step log is written (tests, dev without it). */
+    laneLog: (owner: string, query: Parameters<typeof readLaneLog>[2]): Promise<NousLaneLogPage> => deps.stepLogRoot ? readLaneLog(deps.stepLogRoot, owner, query) : Promise.resolve({ events: [], before: null }),
     lanesView: (owner: string): Promise<NousLaneView[]> => Promise.all(NOUS_LANES.map(async (lane) => {
       const entry = runtime(owner);
       const { enabled, why } = await laneState(owner, lane.id);

@@ -5,6 +5,8 @@ import {
   type MonitoringChartWindow, type MonitoringEvent, type MonitoringEventStatus, type MonitoringEventType, type MonitoringLogQuery, type MonitoringMemory, type MonitoringPromQuery, type MonitoringRunStatus,
   type NeedsYouAsk, type Pane, type Room, type SpaceNotification, type NeedsYouStated
 } from "@space/contracts";
+import { runStartOf } from "../copilot-run-starter.js";
+import type { CopilotRunStarter } from "@space/contracts";
 import { withStated } from "../notifications/needs-you-gate.js";
 import type { SentryIssue } from "../sentry-api.js";
 import type { MemoryProblem } from "./memory-health.js";
@@ -631,8 +633,9 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
       recentActions: actions.map((action) => ({ id: action.id, kind: action.kind, target: action.target, summary: action.summary, gate: action.gate, status: action.status, startedAt: action.startedAt })) };
   }
   async function runView(owner: string, pane: Pane) {
-    const [status, open] = await Promise.all([runStatus(owner, pane), items(owner, pane)]);
-    return { status, paused: settingsOf(pane).paused, autonomy: settingsOf(pane).autonomy, openQuestions: open.questions.length, openReviews: open.reviews.length, pendingBriefs: open.briefs.length };
+    const [[latest], open] = await Promise.all([repository.listEvents(owner, pane.id, { types: ["RUN_STARTED", "RUN_PAUSED", "RUN_STOPPED"], limit: 1 }), items(owner, pane)]);
+    const status = latest ? RUN_STATUS[latest.type]! : "IDLE";
+    return { status, started: latest?.type === "RUN_STARTED" ? runStartOf(latest) : null, paused: settingsOf(pane).paused, autonomy: settingsOf(pane).autonomy, openQuestions: open.questions.length, openReviews: open.reviews.length, pendingBriefs: open.briefs.length };
   }
 
   return {
@@ -665,7 +668,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
       assertPane(pane);
       const brief = await record(owner, pane, { type: "BRIEF", status: "PENDING", message: text.trim(), payload: { requester } });
       const run = await runStatus(owner, pane);
-      if (run === "PAUSED" || run === "STOPPED") await record(owner, pane, { type: "RUN_STARTED", message: "Run started for a new brief" });
+      if (run === "PAUSED" || run === "STOPPED") await record(owner, pane, { type: "RUN_STARTED", message: "Run started for a new brief", payload: { startedBy: "BRIEF" } });
       return { brief, kickoffSent: await kick(owner, pane, true).catch(() => false) };
     },
     async finishBrief(owner: string, pane: Pane, briefId: string, input: { failed: boolean; summary: string }) {
@@ -880,10 +883,10 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     summary,
     runView,
     collectorStatus: statusOf,
-    async setRun(owner: string, pane: Pane, action: "start" | "pause" | "stop") {
+    async setRun(owner: string, pane: Pane, action: "start" | "pause" | "stop", startedBy: CopilotRunStarter) {
       assertPane(pane);
       const type = action === "start" ? "RUN_STARTED" : action === "pause" ? "RUN_PAUSED" : "RUN_STOPPED";
-      await record(owner, pane, { type, message: action === "start" ? "Run started" : action === "pause" ? "Run paused: no new work until it starts again" : "Run stopped" });
+      await record(owner, pane, { type, message: action === "start" ? "Run started" : action === "pause" ? "Run paused: no new work until it starts again" : "Run stopped", ...(action === "start" ? { payload: { startedBy } } : {}) });
       // A Start with nothing queued means "do a pass": the agent works only what next serves (operator 2026-10-28, Cleo/Cody).
       const open = action === "start" ? await work(owner, pane) : null;
       if (open && !open.briefs.length && !open.answered.length && !open.decided.length) await record(owner, pane, { type: "BRIEF", status: "PENDING", message: START_BRIEF, payload: { requester: "OPERATOR" } });

@@ -30,7 +30,7 @@ export function NousQuotas({ active, isAdmin = false }: { active: boolean; isAdm
   }, [active, refresh]);
 
   if (isAdmin) return (
-    <section className="nous-overview" aria-label="Quotas">
+    <section className="nous-overview nous-quotas" aria-label="Quotas">
       {sample ? <div className="aiq">{buildQuotaOverview(sample, clock).providers.map((provider) =>
         <ProviderSummary key={provider.provider} overview={provider} clock={clock} settings={settings} perProvider />)}</div> : null}
       {active ? <ToolbarMetrics presentation="embedded" initialPanel="accounts" environment={null} /> : null}
@@ -41,7 +41,7 @@ export function NousQuotas({ active, isAdmin = false }: { active: boolean; isAdm
   const overview = buildQuotaOverview(sample, clock);
   const api = computeApiProviderMetrics(sample.api);
   return (
-    <section className="nous-overview" aria-label="Quotas">
+    <section className="nous-overview nous-quotas" aria-label="Quotas">
       <div className="aiq">
         {overview.providers.map((provider) => <ProviderSummary key={provider.provider} overview={provider} clock={clock} settings={settings} perProvider />)}
         {!overview.providers.length && !api.totalProviders ? <p className="aiq-empty">No AI accounts or API keys are connected in this installation yet.</p> : null}

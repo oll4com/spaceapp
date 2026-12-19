@@ -345,6 +345,8 @@
 /* Wide views keep the stage's width with the heading's 1.25rem gutter; the stage itself has none, so Load's labels, values and
    averages touched both borders (operator 3/11 22:01 BKK, nous_msg:e39eba86). The docked view keeps its own spacing. */
 .dock-panel.nous-dock.is-fullscreen :is(.nous-load, .nous-pane-board) { padding-inline: 1.25rem; }
+/* Data views are wide like Load (operator 19/12); text views (conversation, inbox, shared, rules, overview, plans) keep the column. */
+.dock-panel.nous-dock.is-fullscreen :is(.nous-decisions, .nous-overview):is(.nous-lanes, .nous-programs, .nous-goals, .nous-task-runs, .nous-quotas, .nous-turn-trace) { padding-inline: 1.25rem; }
 
 /* Files sent to Nous (plan clipboard:hQg9iKGYDqx7): the conversation takes drops; the composer shows pending chips. */
 /* In the dock and in the maximized view's stage alike: the messages scroll, the files and the composer keep their height. */

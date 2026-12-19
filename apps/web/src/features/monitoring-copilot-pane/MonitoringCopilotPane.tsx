@@ -131,7 +131,7 @@ export function MonitoringCopilotPane({ pane, isVisible, terminal }: MonitoringC
       <CopilotCommandBar ariaLabel={t("Monitoring Copilot command bar")} layout={layout}
         agent={<AgentChip kind={MONITORING_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
         status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : collector?.reachable === false || firing?.CRITICAL ? "running" : "idle", label: runLabel,
-          needsYou, needsTitle: t("Questions waiting for you") }}
+          needsYou, needsTitle: t("Questions waiting for you"), started: run?.started }}
         run={{ state: run?.status ?? "IDLE", busy: runBusy || !state, onRun: (action) => void runAction(action),
           titles: { start: t("Start: the agent works through the briefs and answers waiting for it") } }}
         paused={{ checked: paused, disabled: !state, onChange: togglePaused }}

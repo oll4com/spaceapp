@@ -335,8 +335,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const base = needsYouReviewKind(parsed) ? null : await deps.nous?.recommend?.({ ownerUserId: parsed.ownerUserId, source: parsed.source, kind: parsed.kind, options: asked.options }).catch(() => null);
         if (base) parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\nRecommended "${base.option}" by your last ${base.answers} answers.`),
           payload: { ...parsed.payload, ask: { ...asked, recommended: base.option }, baseRate: base } };
-        // Space's own plan card (`derived`) takes only his past answers, never a default (30/11, plan clipboard:_PGpeausc0_y).
-        else if (parsed.payload.derived !== true) {
+        // Space's own plan card (`derived`) takes only his past answers, never a default (30/11, plan clipboard:_PGpeausc0_y); nor does a pane's question,
+        // whose recommendation is only the pane's own (operator 19/12, card 1e9e29cc marked a first option nobody recommended).
+        else if (parsed.payload.derived !== true && parsed.source !== "ROOM_AGENT") {
           // Audit §4 item 8: no producer nor base rate recommends: Go now, else the first option that is no completion ("Done": only the operator
           // says it, 16/11 21:55 BKK), marked so "Always answer like this" never stores it; none such: no recommendation.
           // Daily Nous errors 26/11: a "Start now?" card verified live recommends Go now itself; unverified, its page may be done or need a re-check.

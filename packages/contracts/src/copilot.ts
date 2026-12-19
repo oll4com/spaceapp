@@ -21,7 +21,7 @@ export const copilotLaunchSettingsSchema = z.object({
 export type CopilotLaunchSettings = z.infer<typeof copilotLaunchSettingsSchema>;
 
 /** Operator 19/12: who set a copilot run going, shown next to the run state. SPACE_CONTROL is Nous or an agent's Space Control call. */
-export const copilotRunStarterSchema = z.enum(["OPERATOR", "SPACE_CONTROL", "AGENT", "SCHEDULE", "NEW_MAIL"]);
+export const copilotRunStarterSchema = z.enum(["OPERATOR", "SPACE_CONTROL", "AGENT", "SCHEDULE", "NEW_MAIL", "BRIEF"]);
 export type CopilotRunStarter = z.infer<typeof copilotRunStarterSchema>;
 export const copilotRunStartSchema = z.object({ by: copilotRunStarterSchema, at: z.string() }).strict();
 export type CopilotRunStart = z.infer<typeof copilotRunStartSchema>;

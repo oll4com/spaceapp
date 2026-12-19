@@ -11,7 +11,8 @@ import { NEVER_BUY_ANSWER } from "../src/nous/allowances.js";
 import { registerNousPaneBoardRoutes, type PaneBoardRouteDeps } from "../src/nous/pane-board-routes.js";
 import { createPlanNeedsYou } from "../src/nous/plan-needs-you.js";
 import { parseBody, parseQuery } from "../src/route-parsing.js";
-import { roomQuestionAsk } from "../src/room-agent-event-routing.js";
+import { roomQuestionCard } from "../src/room-agent-event-routing.js";
+import type { RoomQuestion } from "../src/room-question-reader.js";
 
 const owner = "user:operator";
 const room = { id: "room:alpha0001", name: "Alpha" } as Room;
@@ -33,7 +34,7 @@ describe("answering a needs-you record from its card", () => {
         ...(learn ? { approvalRate: (card: SpaceNotification) => late.answers!.approvalRate(card) } : {}) } });
     const deps = {
       answerPrompt: vi.fn<PaneBoardRouteDeps["answerPrompt"]>(),
-      paneQuestion: vi.fn<NonNullable<PaneBoardRouteDeps["paneQuestion"]>>(async () => null),
+      roomEventOpen: vi.fn<NonNullable<PaneBoardRouteDeps["roomEventOpen"]>>(async () => false),
       answerCopilot: vi.fn<PaneBoardRouteDeps["answerCopilot"]>(async () => "Answered; the copilot continues with it."),
       send: vi.fn<PaneBoardRouteDeps["send"]>(async () => ({}) as NousMessage),
       sendToPane: vi.fn<PaneBoardRouteDeps["sendToPane"]>(async () => ({ ok: true, display: "Sent to Andy", result: "ok" })),
@@ -90,25 +91,35 @@ describe("answering a needs-you record from its card", () => {
     expect((await f.notifications.get(owner, other))?.status).toBe("OPEN");
   });
 
+  // Operator 19/12: the card is the Room Agent model's reading; the pick types its stored key while the card's monitor event is still open.
+  const roomCard = (f: Awaited<ReturnType<typeof fixture>>, read: RoomQuestion) => async () => {
+    const { ask, body, roomMenu } = roomQuestionCard(read);
+    return (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "ROOM_AGENT", kind: "QUESTION", severity: "ATTENTION",
+      title: "Andy works on tokens", body, link: { roomId: room.id, paneId: pane.id }, dedupeKey: `test:${makeSpaceId("k")}`, payload: { eventId: "room_agent_event:ev1", ask, roomMenu } })).id;
+  };
+  const reading = (question: string, labels: string[], more: Partial<RoomQuestion> = {}): RoomQuestion => ({ asks: true, question, context: "", recommendedKey: null, multiSelect: false,
+    otherKey: null, options: labels.map((label, index) => ({ key: String(index + 1), label, description: "" })), ...more });
+
   it("operator 17/12 (Jack, card b7670189): a pane's menu pick is typed as its key while the screen still asks it, else it goes to Nous", async () => {
     const f = await fixture();
-    const screen = "Step 5: close it?\n1. Close it (Recommended) — nothing changes\n2. Build it anyway\n3. Type something else";
-    const card = async () => (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "ROOM_AGENT", kind: "QUESTION", severity: "ATTENTION",
-      title: "Andy works on tokens", body: screen, link: { roomId: room.id, paneId: pane.id }, dedupeKey: `test:${makeSpaceId("k")}`, payload: { ask: roomQuestionAsk(screen) } })).id;
-    expect(roomQuestionAsk(screen)).toMatchObject({ options: ["Close it", "Build it anyway"], recommended: "Close it" });
-    f.deps.paneQuestion.mockResolvedValue(screen);
+    const card = roomCard(f, reading("Step 5: close it?", ["Close it", "Build it anyway"], { recommendedKey: "1", otherKey: "3" }));
+    f.deps.roomEventOpen.mockResolvedValue(true);
     f.deps.answerPrompt.mockResolvedValue({ ok: true, display: "Answered Andy", result: "typed" });
     expect((await f.answer(await card(), { option: "Build it anyway" })).json()).toMatchObject({ routed: "PANE" });
     expect(f.deps.answerPrompt).toHaveBeenLastCalledWith(owner, room, pane, "2");
     expect(f.deps.send).toHaveBeenLastCalledWith(owner, expect.stringContaining("Space typed 2 into the pane's menu"), expect.anything());
-    // The screen moved on: nothing is typed, Nous gets the answer as before.
+    // The pane moved on (its monitor event resolved): nothing is typed, Nous gets the answer as before.
     f.deps.answerPrompt.mockClear();
     const moved = await card();
-    f.deps.paneQuestion.mockResolvedValue("Another question?\n1. Yes\n2. No");
+    f.deps.roomEventOpen.mockResolvedValue(false);
     expect((await f.answer(moved, { option: "Close it" })).json()).toMatchObject({ routed: "NOUS" });
     expect(f.deps.answerPrompt).not.toHaveBeenCalled();
+    // A multi-select menu (19/12, card 1e9e29cc) is ticked by Nous, never one key typed by Space.
+    f.deps.roomEventOpen.mockResolvedValue(true);
+    const ticks = await roomCard(f, reading("Which data is lost?", ["The terminal", "The counters"], { multiSelect: true }))();
+    expect((await f.answer(ticks, { option: "The counters" })).json()).toMatchObject({ routed: "NOUS" });
+    expect(f.deps.answerPrompt).not.toHaveBeenCalled();
     // A prompt the guardrails refuse is not typed: Nous gets it with the reason.
-    f.deps.paneQuestion.mockResolvedValue(screen);
     f.deps.answerPrompt.mockResolvedValue({ ok: false, refused: true, display: "Refused", result: "a release needs its check" });
     expect((await f.answer(await card(), { option: "Close it" })).json()).toMatchObject({ routed: "NOUS" });
     expect(f.deps.send).toHaveBeenLastCalledWith(owner, expect.stringContaining("Space did not type it: a release needs its check"), expect.anything());
@@ -116,16 +127,14 @@ describe("answering a needs-you record from its card", () => {
 
   it("operator 17/12 (Iris, card 4ce7c0bc): their own words go into the menu's Type something entry while the screen still asks it", async () => {
     const f = await fixture();
-    const screen = "Mark them read?\n1. Leave them\n2. Mark all read\n3. Type something else";
-    const card = async () => (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "ROOM_AGENT", kind: "QUESTION", severity: "ATTENTION",
-      title: "Iris works on mail", body: screen, link: { roomId: room.id, paneId: pane.id }, dedupeKey: `test:${makeSpaceId("k")}`, payload: { ask: roomQuestionAsk(screen) } })).id;
-    f.deps.paneQuestion.mockResolvedValue(screen);
+    const card = roomCard(f, reading("Mark them read?", ["Leave them", "Mark all read"], { otherKey: "3" }));
+    f.deps.roomEventOpen.mockResolvedValue(true);
     f.deps.answerPrompt.mockResolvedValue({ ok: true, display: "Answered Iris", result: "typed" });
     expect((await f.answer(await card(), { text: "check them\none by one" })).json()).toMatchObject({ routed: "PANE" });
     expect(f.deps.answerPrompt.mock.calls.map((call) => call.slice(3))).toEqual([["3", false], ["check them one by one"]]);
-    // The screen moved on: nothing is typed, Nous gets the words as before.
+    // The pane moved on: nothing is typed, Nous gets the words as before.
     f.deps.answerPrompt.mockClear();
-    f.deps.paneQuestion.mockResolvedValue("Another question?\n1. Yes\n2. No\n3. Type something else");
+    f.deps.roomEventOpen.mockResolvedValue(false);
     expect((await f.answer(await card(), { text: "check them" })).json()).toMatchObject({ routed: "NOUS" });
     expect(f.deps.answerPrompt).not.toHaveBeenCalled();
   });

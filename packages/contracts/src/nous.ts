@@ -223,18 +223,22 @@ export const nousModelsSettingsSchema = z.object({
   /** The goal loop's turns (2026-10-27); "auto" runs the balanced class (operator 8/11), never downgraded further in low-spend mode. */
   goal: choice("goal"),
   /** A lane's own model (Nous Lanes step 8); unset runs the lane's Sonnet 5.5 (operator 18/12), dropped when it leaves the provider. */
-  "pane-steward": nousModelChoiceSchema.optional(), "copilot-desk": nousModelChoiceSchema.optional()
+  "pane-steward": nousModelChoiceSchema.optional(), "copilot-desk": nousModelChoiceSchema.optional(), custom: nousModelChoiceSchema.optional()
 }).strict();
 /** Nous Lanes (plan clipboard:CHtRG1NBudx_): small Nous turns beside Nous, each with its own lines and tools (apps/api/src/nous/lanes.ts). */
-export const NOUS_LANE_IDS = ["pane-steward", "copilot-desk"] as const;
+export const NOUS_LANE_IDS = ["pane-steward", "copilot-desk", "custom"] as const;
 export type NousLaneId = typeof NOUS_LANE_IDS[number];
 const laneSetting = z.object({ enabled: z.boolean().default(true) }).strict().optional();
 /** Every lane on (also unset) until the operator turns it off in Settings › Nous › Lanes (operator 19/12). */
-export const nousLanesSettingsSchema = z.object({ "pane-steward": laneSetting, "copilot-desk": laneSetting }).strict();
+export const nousLanesSettingsSchema = z.object({ "pane-steward": laneSetting, "copilot-desk": laneSetting, custom: laneSetting }).strict();
 /** A lane in the dock's Lanes tab: on or off, why it waits, its turn now, its last report and the lines it holds. */
 export interface NousLaneView { id: NousLaneId; title: string; enabled: boolean; held: string | null; running: { turnId: string; startedAt: string } | null;
   last: { at: string; done: string[] } | null; holding: string[] }
 /** The Lanes tab's statistics since a time (GET /api/nous/lanes/stats, operator 19/12), from nous_turn_facts; `series` counts turns per bucket from `since`. */
+/** One step of a lane from Nous's step log (lane-log.ts): its fields as the step log wrote them (secrets redacted there). */
+export interface NousLaneLogEvent { at: string; step: string; lane: NousLaneId | null; turnId: string | null; problem: boolean; fields: Record<string, unknown> }
+/** A page of the lanes' log, newest first; `before` reads the next older page, null when there is none. */
+export interface NousLaneLogPage { events: NousLaneLogEvent[]; before: string | null }
 export interface NousLaneStats { since: string; bucket: "hour" | "day"; buckets: number; nousTurns: number; peakConcurrent: number;
   lanes: Array<{ id: NousLaneId; title: string; turns: number; failed: number; costUsd: number; outputTokens: number; avgSeconds: number; reports: number;
     tools: Array<{ name: string; calls: number; failed: number; held: number }>; series: number[] }> }

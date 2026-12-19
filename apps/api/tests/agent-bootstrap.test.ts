@@ -181,12 +181,20 @@ describe("Space agent bootstrap", () => {
     expect(RECAPTCHA_HELPER_RULE).toContain("INVISIBLE_IDLE");
     expect(RECAPTCHA_HELPER_RULE).toContain("never execute before submission is authorized");
     expect(RECAPTCHA_HELPER_RULE).toContain("TOKEN_ISSUED");
-    expect(RECAPTCHA_HELPER_RULE).toContain("NEEDS_USER/browser handoff applies only to EXPIRED or BLOCKED");
+    expect(RECAPTCHA_HELPER_RULE).toContain("the tool reports NEEDS_USER only for EXPIRED or BLOCKED");
     expect(BROWSER_CHALLENGES_TRIGGER_RULE.length).toBeLessThan(800);
     for (const solver of ["space_browser_cloudflare", "_press_hold", "_recaptcha", "_hcaptcha", "_text_captcha", "_slider_captcha", "_audio_captcha"]) {
       expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain(solver);
     }
     expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain("space-capability info space_browser <tool>");
+    // Operator order 19/12: the solver always first; the operator's focus only after it failed on that page.
+    expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain("ALWAYS run the matching `space_browser` solver");
+    expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain("Never ask the operator before the solver ran on that page");
+    expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain("request focus with `space_browser_request_handoff` (CAPTCHA)");
+    for (const rule of [CLOUDFLARE_HELPER_RULE, HCAPTCHA_HELPER_RULE, RECAPTCHA_HELPER_RULE]) {
+      expect(rule).toContain("request focus with `space_browser_request_handoff` (CAPTCHA)");
+      expect(rule).not.toContain("without requesting manual CAPTCHA completion");
+    }
     // The full manuals' presence in scripts/space-browser-mcp.mjs (not exported) is checked in browser-mcp.test.ts.
     for (const text of [buildCliAgentBootstrapMarkdown(), buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(),
       buildMarketingCopilotPersonaMarkdown(), buildFreelanceCopilotPersonaMarkdown(), buildDesignPersonaMarkdown(), buildAppStudioPersonaMarkdown(),

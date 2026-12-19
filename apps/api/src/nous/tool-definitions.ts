@@ -416,6 +416,7 @@ export const schemas = {
     done: z.array(z.string().trim().min(1)).default([]).describe("What this lane turn did, one short item each (Nous sees them as one line)."),
     needsNous: z.array(z.string().trim().min(1)).default([]).describe("What Nous must decide or do: outside your tools or your lane."),
     needsOperator: z.array(z.string().trim().min(1)).default([]).describe("What only the operator can answer; Nous raises it, never you.") }),
+  space_lane_assign: z.object({ task: z.string().trim().min(1).describe("The whole task for the Custom lane: what to do, where, and what result to report back to you.") }),
   space_reply_now: z.object({ text: z.string().trim().min(1).describe("The short answer the operator reads now, in their language.") }),
   space_nous_progress: z.object({}),
   space_subagents: z.object({ tasks: z.array(z.object({
@@ -722,6 +723,7 @@ const descriptions: Record<NousToolName, string> = {
   space_copilot_brief: "Give a Marketing, Freelance Copilot, App Studio, Security or Monitoring Copilot pane an instruction as a brief (App Studio: what to build or change in its app; Security: what to check or fix; Monitoring: an alert or a symptom to explain; the Engineer Copilot lead pane: one SpaceApp project, with `project`), or a Design pane a design request (space_send_to_pane to those panes delivers a brief the same way). External sends stay behind the copilot's own review gates.",
   space_copilot_answer: "Answer a copilot's QUESTION yourself (facts, preferences you know). Reviews, rules, campaigns and leads send to third parties: ask the operator with action COPILOT.",
   space_ask_operator: "Bring one critical decision to the operator (RELEASE, DESTRUCTIVE, EXTERNAL, DIRECTION) with your recommendation and the exact action to run on their yes. The only way to get a release, an irreversible action, a send to third parties or a payment done. Never for small questions. With \"Never buy\" on, a purchase is held unasked: take the free route.",
+  space_lane_assign: "Hand one whole task to your Custom lane (Settings › Nous › Lanes): its own Sonnet turn beside you, with your helpers' tools (no decisions, cards, Vault, memory saves, plans, tasks or panes opened/closed). It runs while you go on and reports back as a line from the lane (needsNous). Use it for work that takes long but needs none of your own tools; refused while the lane is off.",
   space_lane_report: "A lane turn's report to Nous, once at its end: done, needsNous, needsOperator. A lane never speaks to the operator; Nous gets one inbox line only when needsNous or needsOperator has items.",
   space_reply_now: "Answer the operator at once while you keep working (operator rule: answer first, then work): your text reaches their chat now; "
     + "your final message still ends the turn with how it went. In any turn, except while the operator is away.",
@@ -937,6 +939,7 @@ export function nousToolLabel(name: string, args: Record<string, unknown>): stri
     case "space_open_requests": return "Reading the open requests";
     case "space_reply_now": return "Answering the operator now";
     case "space_lane_report": return "Reporting to Nous";
+    case "space_lane_assign": return "Handing a task to the Custom lane";
     case "space_nous_progress": return "Reading my progress";
     case "space_subagents": return args.runId ? "Reading my helpers' reports" : `Starting ${Array.isArray(args.tasks) ? args.tasks.length : 0} helper(s)`;
     case "space_nous_mute_room": return `Muting ${text(args.room)}`;

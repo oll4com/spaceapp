@@ -1,4 +1,4 @@
-import { ListTodo, User } from "lucide-react";
+import { ListTodo, UserCheck } from "../ui-theme/app-icons.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
   shortTaskTitle,
@@ -15,7 +15,7 @@ const copilotNames: Record<NonNullable<TaskTopic["fromCopilot"]>, string> = { EN
 function topicSender(topic: TaskTopic) {
   if (topic.fromNous) return { Icon: sideSurfaceMeta.nous.icon, label: "Sent by Nous", color: "blue" };
   if (topic.fromCopilot) return { Icon: modeIcons[topic.fromCopilot], label: `Sent by ${copilotNames[topic.fromCopilot]}`, color: "red" };
-  if (topic.sentBy === "OPERATOR") return { Icon: User, label: "Sent by you", color: "yellow" };
+  if (topic.sentBy === "OPERATOR") return { Icon: UserCheck, label: "Sent by you", color: "yellow" };
   if (topic.sentBy === "AGENT") return { Icon: ListTodo, label: "Sent by a Task or an agent", color: "purple" };
   return null;
 }
