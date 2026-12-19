@@ -350,4 +350,22 @@ describe("browser handoff notifications", () => {
     expect(browserHandoffTarget(null, "LOGIN: open https://login.gsis.gr/x. 1) sign in")).toBe("url:https://login.gsis.gr/x");
     expect(browserHandoffTarget({ currentUrl: null, pages: [] }, "CAPTCHA: tick the box")).toBeUndefined();
   });
+
+  it("opens the tab of the one site the title's lead names, else the asked tab, never an «Εδώ:» guess (operator 18/12, TrustMRR)", () => {
+    const stripe = "https://dashboard.stripe.com/apikeys/create";
+    const pages = [{ pageId: "page:stripe", url: stripe, title: "API keys", isActive: true }, { pageId: "page:trust", url: "https://trustmrr.com/dashboard", title: "TrustMRR", isActive: false }];
+    const session = { currentUrl: stripe, pages };
+    const card = "OTHER: Επικόλληση κλειδιού στο TrustMRR: το κλειδί Stripe «TrustMRR» φαίνεται μία φορά στην καρτέλα Stripe API keys.\n1) Στην καρτέλα Stripe πάτα αντιγραφή στο κλειδί.\n2) Εδώ: Add startup → Stripe API key → επικόλληση.\n3) Κλείσε το παράθυρο κλειδιού στο Stripe για να επικόλληση του κλειδιού στο TrustMRR.";
+    // The real card: its lead before the first «: » names TrustMRR alone (Stripe comes after it), so the TrustMRR tab.
+    expect(browserHandoffFocus(session, card)).toMatchObject({ target: "tab:page:trust", site: "trustmrr.com" });
+    // The 06:51 card's lead names Stripe and TrustMRR: the asked tab.
+    expect(browserHandoffTarget(session, "MFA: Κλειδί Stripe για TrustMRR:\n1) Πάτα «Create key»")).toBe("tab:page:stripe");
+    expect(browserHandoffTarget(session, "OTHER: Finish the TrustMRR profile 1) Add startup")).toBe("tab:page:trust");
+    // Two sites, with or without a «Here» step: the asked tab, no guess.
+    expect(browserHandoffTarget(session, "OTHER: Paste the Stripe key into TrustMRR 1) copy 2) paste")).toBe("tab:page:stripe");
+    expect(browserHandoffTarget(session, "OTHER: Paste the Stripe key into TrustMRR\n1) Here: paste it")).toBe("tab:page:stripe");
+    expect(browserHandoffTarget(session, "OTHER: Paste the Stripe key into TrustMRR\n1) In the Stripe tab copy it\n2) Here: paste it")).toBe("tab:page:stripe");
+    // No open tab of the one site the title names: the asked tab.
+    expect(browserHandoffTarget(session, "OTHER: Finish the Upwork profile 1) Add startup")).toBe("tab:page:stripe");
+  });
 });

@@ -7,10 +7,10 @@ import { createSpacePgPool } from "../../../packages/db/src/space-store.js";
 import { PostgresLiveHistoryRepository, type LiveHistoryTurn } from "../../../packages/db/src/live-history-repository.js";
 import { disposablePostgresUnavailableReason } from "../../../packages/db/tests/support/disposable-postgres.js";
 
-const postgresUnavailable = disposablePostgresUnavailableReason();
-
 /** Same image as the production compose file (PostgreSQL 17 + pgvector); tests never pull. */
-const POSTGRES_IMAGE = process.env.SPACE_TEST_PG_IMAGE ?? "pgvector/pgvector:0.8.7-pg17-trixie";
+const POSTGRES_IMAGE = process.env.SPACE_TEST_PG_IMAGE ?? "pgvector/pgvector:pg17-trixie@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061";
+// Skip on the image this file runs, not the helper's default: they differ since a3c9ad5d0f.
+const postgresUnavailable = disposablePostgresUnavailableReason(POSTGRES_IMAGE);
 
 // Real PostgreSQL, owned synthetic data only. Never reads production config.
 // The image must already exist locally; tests never pull or install software.

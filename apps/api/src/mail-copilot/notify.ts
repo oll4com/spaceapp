@@ -103,7 +103,7 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
     return;
   }
   await notifications.raise(withStated({ ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", kind: event.type, severity: "ATTENTION",
-    title: `Mail Copilot needs you (${pane.title})`, body: event.message, link,
+    title: `Mail Copilot needs you (${pane.title})`, body: event.type === "REVIEW_REQUESTED" ? reviewBody(event.message) : event.message, link,
     dedupeKey: mailCopilotNoticeKey(key), payload: { eventId: event.id, ask: mailAsk(event), ...(event.payload.operatorReads ? { operatorReads: event.payload.operatorReads } : {}),
       ...(MAIL_DECISION_BRIEF[event.type] ? statedPayload("MAIL_COPILOT", MAIL_DECISION_BRIEF[event.type]!) : {}),
       ...(event.type === "REVIEW_REQUESTED" ? mailReview(event) : {}) }, telegram }, event));
@@ -178,6 +178,20 @@ function mailReview(event: MailCopilotEvent): { review?: Record<string, unknown>
     subject: draft.subject, attachments: files.map((file) => String(file.filename ?? "")).filter(Boolean), inReplyTo: draft.inReplyToMessageId ?? null } };
 }
 
+/**
+ * Operator 19/12 («δεν καταλαβαίνω τι αφορά»): the agent's summary was often a change note ("Replaces mailrev:…; X removed"), so the card asks
+ * what Approve does, from the draft itself; the summary stays the card's body, without the bare review id.
+ */
+function reviewQuestion(event: MailCopilotEvent): { question?: string } {
+  const draft = event.payload.draft as MailComposeInput | undefined;
+  if (!draft?.to?.length) return {};
+  return { question: mailReviewQuestion(draft.to, typeof event.payload.from === "string" ? event.payload.from : draft.account, Boolean(draft.inReplyToMessageId || draft.threadId)) };
+}
+/** What Approve does, in one line (also the rebuild's, needs-you-remake.ts). */
+export const mailReviewQuestion = (to: readonly string[], from: string, reply: boolean) => `Send ${reply ? "this reply" : "this new mail"} to ${to.join(", ")} from ${from}?`;
+/** The card body of a review: its summary, a "Replaces mailrev:…" lead said in words. */
+export const reviewBody = (message: string) => message.replace(/^Review: Replaces mailrev:[\w-]+\.?\s*/, "Review: a corrected draft of an earlier one. ");
+
 const ITEM_IDS = /\bmail(?:rev|q):[\w-]+/g;
 /** Goal 7365014c (27/11 card 9f8d98b7: mailrev:exampleRev23 decided at 16:46, the agent's "approve it in Mail Copilot" card stayed open until the
  *  operator marked it Failed): an agent needs-you card that asks for this item and no other closes with it. */
@@ -207,6 +221,20 @@ function mailAsk(event: MailCopilotEvent): NeedsYouAsk {
     return makeNeedsYouAsk(event.message, { kind: "COPILOT_QUESTION", copilot: "MAIL", questionId: String(event.payload.questionId) },
       Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null);
   }
-  if (event.type === "REVIEW_REQUESTED") return decide("REVIEW", event.payload.reviewId);
-  return decide("RULE", event.payload.ruleId);
+  if (event.type === "REVIEW_REQUESTED") return { ...decide("REVIEW", event.payload.reviewId), ...reviewQuestion(event) };
+  // Operator 18/12 (mailrule:3csEjhab-cxj): with no about the brief took the pane's last report, so six rule cards showed one subject.
+  const about = ruleAbout(event);
+  return { ...decide("RULE", event.payload.ruleId), ...(about ? { about } : {}) };
+}
+
+/** What a proposed rule does, from its condition and action: "ARCHIVE every mail from piraeusbank.gr, subject like «…» (in someone@example.invalid)". */
+export function ruleAbout(event: Pick<MailCopilotEvent, "payload" | "accountEmail">): string {
+  const condition = (event.payload.condition ?? {}) as Record<string, unknown>;
+  const action = (event.payload.action ?? {}) as { type?: unknown; labels?: unknown };
+  const from = [condition.fromAddress, condition.domain, condition.fromContains].find((value) => typeof value === "string" && value);
+  const parts = [from ? `from ${String(from)}` : "", typeof condition.subjectPattern === "string" ? `subject like «${condition.subjectPattern}»` : "",
+    condition.hasAttachment === true ? "with an attachment" : ""].filter(Boolean);
+  if (typeof action.type !== "string" || !parts.length) return "";
+  const labels = Array.isArray(action.labels) && action.labels.length ? ` → ${action.labels.join(", ")}` : "";
+  return `${action.type}${labels} every mail ${parts.join(", ")}${event.accountEmail ? ` (in ${event.accountEmail})` : ""}`.slice(0, 200);
 }

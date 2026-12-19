@@ -23,6 +23,7 @@ import { APP_SIGNIN_COOKIE, appStepUpReturn, decodeAppSignInCookie, encodeAppSig
 import { idParamSchema, parseBody, parseQuery } from "./route-parsing.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 import { STEP_UP_ROUTES } from "./step-up.js";
+import { localAuthSecret, registerLocalAuth } from "./local-auth.js";
 import { matchOwnerDeviceSecret, noteOwnerDeviceCredentials, ownerDeviceRefused, ownerDeviceSessionId, watchOwnerDeviceCredentials } from "./owner-device-credentials.js";
 
 /**
@@ -67,6 +68,8 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
       }
     });
   }
+  const localSecret = localAuthSecret(process.env);
+  if (localSecret) registerLocalAuth(app, { secret: localSecret, auth, store, routeOptions: defaultRouteRateLimitOptions });
   app.post("/api/auth/login", {
     config: {
       rateLimit: {

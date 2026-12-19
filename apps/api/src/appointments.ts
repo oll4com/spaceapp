@@ -1,14 +1,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import {
-  agentLanguageOf, appointmentInputSchema, appointmentOccurrence, appointmentPrepFile, appointmentJoinUrl, appointmentListQuerySchema, appointmentOutOfHours, appointmentUpcoming, appointmentUpdateSchema, historySince, ownerAppointmentHours, ownerWorkingTimeZone,
+  agentLanguageOf, appointmentInputSchema, appointmentOccurrence, appointmentPrepFile, appointmentPrepFileIds, appointmentJoinUrl, appointmentListQuerySchema, appointmentOutOfHours, appointmentUpcoming, appointmentUpdateSchema, historySince, ownerAppointmentHours, ownerWorkingTimeZone,
   resolveNotificationSettings, type Appointment, type AppointmentInput, type AppointmentList, type AppointmentUpdate, type AppointmentsPaneRef,
   type NotificationRaiseInput, type UserSettings
 } from "@space/contracts";
 import { InMemoryAppointmentsRepository, PostgresAppointmentsRepository, type AppointmentsRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { requireAppointmentContent } from "./appointment-content.js";
-import { notesWithPrepFile, type AppointmentPrep } from "./appointment-prep.js";
+import { notesWithoutPrepFile, notesWithPrepFile, notesWithPrepLine, prepLineOf, type AppointmentPrep } from "./appointment-prep.js";
 import { afterWrite, emitMakeEvent } from "./make-webhooks.js";
 import { localParts, ownerQuietState } from "./owner-clock.js";
 import { parseBody, parseQuery } from "./route-parsing.js";
@@ -77,7 +77,7 @@ export interface AppointmentsService {
   update(owner: string, id: string, patch: AppointmentUpdate): Promise<Appointment>;
   /** Sends every reminder that is due (one per appointment, the latest due); answers how many went. */
   remind(now?: Date): Promise<number>;
-  /** Gives every UPCOMING appointment without a prep file its own (operator 10/12, nous_msg:3388792f); answers how many got one. */
+  /** Gives every UPCOMING appointment one live prep file line (operator 10/12 nous_msg:3388792f, 18/12 nous_msg:6738e850); answers how many changed. */
   backfillPrep(): Promise<number>;
 }
 
@@ -93,6 +93,8 @@ export interface AppointmentsDeps {
   onDone?: (owner: string, item: Appointment) => Promise<void>;
   /** Prep files (Agent Files): without it a new UPCOMING appointment must name its own. */
   prep?: AppointmentPrep;
+  /** Asks an agent to rewrite the appointment's prep file in full (its mail, memory, the web), replacing its PREP FILE line. */
+  writePrep?: (owner: string, item: Appointment) => Promise<void>;
 }
 
 export function createAppointmentsService(deps: AppointmentsDeps): AppointmentsService {
@@ -123,6 +125,15 @@ export function createAppointmentsService(deps: AppointmentsDeps): AppointmentsS
   const notesFiled = async (owner: string, notes: string | null | undefined, kind: string) =>
     notes && deps.annotate ? (await deps.annotate(owner, notes, kind).catch(() => notes)).slice(0, 20_000) : notes;
 
+  // Operator 18/12 (nous_msg:6738e850): Space's template is only a placeholder; an agent writes the real prep, again when the time or notes change.
+  const askPrep = async (owner: string, item: Appointment, before: Appointment | null | undefined, named: string | null) => {
+    if (!deps.writePrep || item.status !== "UPCOMING") return;
+    // A writer naming a new prep file of its own wrote it (a hand-written prep, the agent's own update): nothing to ask.
+    if (named && named !== appointmentPrepFile(before?.notes)) return;
+    if (before && before.startsAt === item.startsAt && notesWithoutPrepFile(before.notes) === notesWithoutPrepFile(item.notes)) return;
+    await deps.writePrep(owner, item).catch((error: unknown) => deps.log?.warn({ err: error, appointmentId: item.id }, "Appointment prep request failed."));
+  };
+
   return {
     repository,
     async list(owner, when) {
@@ -141,16 +152,20 @@ export function createAppointmentsService(deps: AppointmentsDeps): AppointmentsS
       const input = parsed.notes ? { ...parsed, notes: await notesFiled(owner, parsed.notes, parsed.kind) } : parsed;
       const settings = await settingsOf(owner);
       const timeZone = input.timeZone ?? ownerWorkingTimeZone(settings);
-      return flagged(input.sourceRef ? await repository.upsertBySource(owner, { ...input, sourceRef: input.sourceRef, timeZone }) : await repository.create(owner, { ...input, timeZone }), settings);
+      const before = input.sourceRef && deps.writePrep ? (await repository.list(owner, new Date(0).toISOString())).find((item) => item.sourceRef === input.sourceRef) : null;
+      const item = input.sourceRef ? await repository.upsertBySource(owner, { ...input, sourceRef: input.sourceRef, timeZone }) : await repository.create(owner, { ...input, timeZone });
+      await askPrep(owner, item, before, appointmentPrepFile(parsed.notes));
+      return flagged(item, settings);
     },
     async update(owner, id, patch) {
       const parsed = appointmentUpdateSchema.parse(patch);
       const notes = parsed.notes ? { notes: await notesFiled(owner, parsed.notes, parsed.kind ?? "") } : {};
-      const before = parsed.status === "DONE" && deps.onDone ? await repository.get(owner, id) : null;
+      const before = (parsed.status === "DONE" && deps.onDone) || deps.writePrep ? await repository.get(owner, id) : null;
       const item = await repository.update(owner, id, { ...parsed, ...notes });
       if (!item) throw new SpaceNotFoundError("Appointment was not found.");
+      if (before) await askPrep(owner, item, before, appointmentPrepFile(parsed.notes));
       // Operator 4/11 (nous_msg:dc24e81ea2c9 «να το κανω completed και να ενημερωσει ολα τα συστηματα»): once, on the change to DONE; a failure never undoes it.
-      if (before && before.status !== "DONE") await deps.onDone!(owner, item).catch((error: unknown) => deps.log?.warn({ err: error, appointmentId: id }, "Appointment completion follow-up failed."));
+      if (parsed.status === "DONE" && deps.onDone && before && before.status !== "DONE") await deps.onDone(owner, item).catch((error: unknown) => deps.log?.warn({ err: error, appointmentId: id }, "Appointment completion follow-up failed."));
       return flagged(item, await settingsOf(owner));
     },
     async remind(now = new Date()) {
@@ -189,11 +204,15 @@ export function createAppointmentsService(deps: AppointmentsDeps): AppointmentsS
       let added = 0;
       for (const row of await stored.upcoming(new Date(0).toISOString())) {
         try {
-          const given = appointmentPrepFile(row.notes);
-          if (given && await deps.prep.has(given)) continue;
-          // Straight to the store: an older row missing other sections still gets its prep file.
-          const file = await deps.prep.create(row.ownerUserId, row);
-          await stored.update(row.ownerUserId, row.id, { notes: notesWithPrepFile(row.notes, file) }, row.updatedAt);
+          // 18/12 (nous_msg:6738e850): each restart used to append a line here; rows holding several keep only their last live file.
+          const ids = appointmentPrepFileIds(row.notes);
+          let live: string | undefined;
+          for (const id of ids.toReversed()) if (await deps.prep.has(id)) { live = id; break; }
+          // Straight to the store, keeping updatedAt: an older row missing other sections still gets its prep file.
+          const notes = live ? notesWithPrepLine(row.notes, prepLineOf(row.notes, live))
+            : notesWithPrepFile(row.notes, await deps.prep.create(row.ownerUserId, row, ids.at(-1)));
+          if (notes === row.notes) continue;
+          await stored.update(row.ownerUserId, row.id, { notes }, row.updatedAt);
           added += 1;
         } catch (error) {
           deps.log?.warn({ err: error, appointmentId: row.id }, "Appointment prep file backfill failed.");
@@ -236,7 +255,7 @@ export function registerAppointments(app: FastifyInstance, deps: AppointmentsDep
   }
   app.addHook("onClose", () => service.repository.dispose());
   app.addHook("onReady", async () => {
-    void service.backfillPrep().then((added) => { if (added) deps.log?.warn({ added }, "Appointment prep files written for upcoming appointments without one."); })
+    void service.backfillPrep().then((added) => { if (added) deps.log?.warn({ added }, "Appointment prep file lines fixed for upcoming appointments."); })
       .catch((error: unknown) => deps.log?.warn({ err: error }, "Appointment prep file backfill failed."));
   });
   return service;

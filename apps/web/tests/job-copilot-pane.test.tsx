@@ -5,7 +5,7 @@ import { JobCopilotPane } from "../src/features/job-apply-pane/JobCopilotPane.js
 import { JobCopilotLaunchDialog } from "../src/features/job-apply-pane/JobCopilotLaunchDialog.js";
 import { JobCopilotSettingsCard } from "../src/features/job-apply-pane/JobCopilotSettingsCard.js";
 import { defaultJobCopilotRuntimeId, jobCopilotLaunchDecision, jobCopilotRuntimeOptions } from "../src/features/job-apply-pane/agent-runtimes.js";
-import { applicationWhen, postingsFromText, QueueTab } from "../src/features/job-apply-pane/QueueTab.js";
+import { applicationWhen, postingsFromText, QUEUE_PAGE_ROWS, QueueTab } from "../src/features/job-apply-pane/QueueTab.js";
 import { profileCompleteness } from "../src/features/job-apply-pane/SetupWizard.js";
 import { StartOver } from "../src/features/job-apply-pane/StartOver.js";
 import { handoffPostingFor, todayCounts } from "../src/features/job-apply-pane/useJobApply.js";
@@ -711,6 +711,24 @@ describe("QueueTab history", () => {
     expect(applicationWhen(imported[0]!, Date.parse("2026-10-13T08:00:00.000Z"))).toEqual({ text: `Tried ${new Date(appliedAt).toLocaleDateString()}`, title: appliedAt });
     expect(applicationWhen(imported[1]!, Date.parse("2026-10-13T08:00:00.000Z")).text).toBe(`Applied ${new Date(appliedAt).toLocaleDateString()}`);
     expect(applicationWhen({ status: "QUEUED", appliedAt: null, updatedAt: "2026-10-13T07:00:00.000Z" }, Date.parse("2026-10-13T08:00:00.000Z")).text).toBe("1 h ago");
+  });
+
+  it("draws the list a page at a time with Show more, keeps the selected row and the counts of every row, and starts over on a new filter", () => {
+    const many: JobApplication[] = Array.from({ length: 250 }, (_, index) => ({ ...applications[0]!, id: `jobapp:page${index}`, company: `Company ${index}`, status: "QUEUED" as const,
+      url: `https://boards.greenhouse.io/acme/jobs/${9000 + index}`, notes: null, evidenceArtifactIds: [], externalConfirmation: null }));
+    render(<QueueTab applications={many} paneId={pane.id} selectedId="jobapp:page249" onSelect={() => undefined} onCreated={() => undefined} onRefresh={() => undefined} />);
+    const rows = () => within(screen.getByRole("list", { name: "Applications" })).getAllByRole("listitem");
+    expect(rows()).toHaveLength(QUEUE_PAGE_ROWS + 1);
+    expect(screen.getByText("Company 249")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "All 250" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Queued 250" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(rows()).toHaveLength(2 * QUEUE_PAGE_ROWS + 1);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(rows()).toHaveLength(250);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Queued 250" }));
+    expect(rows()).toHaveLength(QUEUE_PAGE_ROWS + 1);
   });
 
   it("checks sent applications with Gmail and marks those without a confirmation email", async () => {

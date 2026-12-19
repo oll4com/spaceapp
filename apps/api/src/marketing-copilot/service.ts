@@ -526,15 +526,14 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     async pendingItems(owner: string, paneId: string | null): Promise<MarketingPendingItem[]> {
       const [reviews, questions, campaigns, rules] = await Promise.all([
         repository.listPosts(owner, { status: ["IN_REVIEW"] }),
-        repository.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED"] }),
+        repository.listOpenQuestions(owner, paneId),
         repository.listCampaigns(owner, ["PROPOSED"]),
         repository.listRules(owner, ["PROPOSED"])
       ]);
-      const answered = new Set(questions.filter((event) => event.type === "ANSWERED").map((event) => String(event.payload.questionId)));
       return [
         ...reviews.map((post) => ({ kind: "REVIEW" as const, id: post.id, message: `Review the ${MARKETING_CHANNEL_LABELS[post.channel]} post${post.title ? ` "${post.title}"` : ""}`,
           payload: { post, wordingIssues: marketingWordingIssues(`${post.title ?? ""}\n${post.body}`), ...(post.scheduledAt && marketingPostStale(post, null, now()) ? { summary: marketingStaleReviewDetail(post.scheduledAt) } : {}) }, createdAt: post.updatedAt })),
-        ...questions.filter((event) => event.type === "QUESTION" && !answered.has(String(event.payload.questionId))).map((event) => ({ kind: "QUESTION" as const, id: String(event.payload.questionId), message: event.message, payload: event.payload, createdAt: event.createdAt })),
+        ...questions.map((event) => ({ kind: "QUESTION" as const, id: String(event.payload.questionId), message: event.message, payload: event.payload, createdAt: event.createdAt })),
         ...campaigns.map((campaign) => ({ kind: "CAMPAIGN" as const, id: campaign.id, message: `Campaign proposed: ${campaign.name}`, payload: { campaign }, createdAt: campaign.createdAt })),
         ...rules.map((rule) => ({ kind: "RULE" as const, id: rule.id, message: `Rule proposed: ${rule.name}`, payload: { rule }, createdAt: rule.createdAt }))
       ].sort((left, right) => right.createdAt.localeCompare(left.createdAt));

@@ -23,6 +23,8 @@
   "GET /api/desktop/sentry",
   "GET /api/desktop/update.bat",
   "GET /api/desktop/update.ps1",
+  "GET /api/internal/gateway/azure-codex-capabilities",
+  "GET /api/internal/gateway/azure-sponsorship-room",
   "GET /api/internal/streaming/bot/live-metrics",
   "GET /api/internal/streaming/bot/skills/:name",
   "GET /api/make/v1/approvals",

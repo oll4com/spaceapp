@@ -31,6 +31,11 @@ one-time code or seed: Space types them into the page and tells you only the res
   it as the item's authenticator key; you never see the key. Never snapshot, screenshot or read the setup page (the key is printed there);
   after this call the page is fenced blind. Then confirm the enrolment with `space_vault_request_totp_fill`. `OTP_QR_NEEDS_HOST_RESTART`:
   the Browser Host needs the operator's guarded restart; `QR_NOT_FOUND`: scroll the QR into the page and retry.
+- `space_vault_capture_key {label, near | selector, targetPaneId?}`: a page shows an API key or secret (often once: Stripe's "Your new
+  secret key"): Space reads it in the page, also a fenced one, and keeps it as a kept key (`id`, for `space_vault_key_install`); you never
+  see it. Call it as soon as the key shows, before any snapshot; the page is fenced blind from then on. `near`: words next to the key or its
+  start ("Secret key", "sk_live_"); `KEY_AMBIGUOUS`: narrower words or a `selector`; `KEY_MASKED`: reveal it first;
+  `KEY_CAPTURE_NEEDS_HOST_RESTART`: the Browser Host needs the operator's guarded restart, never copy the key yourself.
 - `space_vault_generate_fill {purpose, ...}`: Space generates a strong password and fills the new-password (and confirm)
   fields; the password goes straight into the Vault and you never see it. `CHANGE_PASSWORD` needs the item's `handle`.
   `NEW_ACCOUNT {label, username?}` is for a new account **and** for a password reset of an account the Vault has no item
@@ -93,8 +98,13 @@ while the browser is fenced; or open the sign-in in a tab of its own), then fill
    to the operator with `space_browser_request_handoff`; no reload is needed, and the fence stays on through the handoff.
 4. A code the site mailed you (passcode, verification code): finish it yourself, never ask the operator for it or hand
    Verify over. Read the code from the mail, type it, then `space_browser_press` Enter; if the form does not submit,
-   press Tab to the Verify or Continue button and Enter (a masked screenshot shows where you are). If the code expired,
-   use the page's resend link and read the new code from the mail. `BROWSER_ACTION_UNAVAILABLE` means the Browser Host
+   press Tab to the Verify or Continue button and Enter (a masked screenshot shows where you are). Reuse the session of
+   the last SUCCESS (`space_site_signin_get`: its browser profile or pane) before asking for any code. Record
+   `space_site_signin_record` outcome `CODE_REQUESTED` before every Send code; a refusal (a code in flight for 10 min, from
+   any pane, or a `COOLDOWN`) means wait, never press again. Read only the mail newer than your request (the message's own
+   time, not the thread's: Microsoft threads its codes), polling 2-3 minutes, and never retype a code already tried. On
+   «reached your limit» record `COOLDOWN` (`retryAfter` if shown) and report the wait; never ask the operator to press
+   Send code. `BROWSER_ACTION_UNAVAILABLE` means the Browser Host
    has not been restarted with these tools yet: report that in one line and go on with other work.
    Once that tab shows the next page (or you navigate it), everything works again. Switching to another tab does not
    lift the fence while the filled tab is open; close it (`space_browser_tab_close`) when you are done with it.

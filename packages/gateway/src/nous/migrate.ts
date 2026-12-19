@@ -59,10 +59,11 @@ export async function loadNgwMigrations() {
 }
 
 /** Space's history table and rule: an applied id is never run again; each migration in its own transaction. */
-export async function migrateNgw(client: Pick<pg.Client, "query">, onApplied?: (filename: string) => void): Promise<{ applied: string[] }> {
+export async function migrateNgw(client: Pick<pg.Client, "query">, onApplied?: (filename: string) => void,
+  migrations?: readonly { id: string; filename: string; sql: string }[]): Promise<{ applied: string[] }> {
   await client.query("CREATE TABLE IF NOT EXISTS space_schema_migrations (id text PRIMARY KEY, filename text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())");
   const applied: string[] = [];
-  for (const migration of await loadNgwMigrations()) {
+  for (const migration of migrations ?? await loadNgwMigrations()) {
     if ((await client.query("SELECT 1 FROM space_schema_migrations WHERE id = $1", [migration.id])).rowCount) continue;
     await client.query("BEGIN");
     try {

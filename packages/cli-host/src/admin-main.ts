@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { normalizeRootSpawn } from "./admin-policy.js";
 import { spawnNodePty } from "./node-pty-spawn.js";
-import { createCliHostServer } from "./server.js";
+import { createCliHostServer, defaultPaneHostSocket } from "./server.js";
 import { CliHostSessionRegistry } from "./session-registry.js";
 
-const socketPath = process.env.SPACE_CLI_ADMIN_HOST_SOCKET || "/run/space-admin-pane-host/pane-host.sock";
+const socketPath = process.env.SPACE_CLI_ADMIN_HOST_SOCKET || defaultPaneHostSocket("admin");
 const outputBufferBytes = Number.parseInt(process.env.SPACE_CLI_HOST_OUTPUT_BUFFER_BYTES || "8388608", 10);
 const registry = new CliHostSessionRegistry({
   spawn: spawnNodePty,

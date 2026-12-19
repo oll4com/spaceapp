@@ -25,7 +25,7 @@ describe("one frame per search", () => {
 
   it("covers only wrappers that draw their own focus frame, so focus never goes unseen", () => {
     const frameless = wrappers.filter((wrapper) => ![...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].some(([, selector, body]) =>
-      selector!.split(",").some((part) => part.trim().endsWith(`${wrapper.split(" ").pop()}:focus-within`) && part.includes(wrapper.split(" ")[0]!))
+      selector!.split(/,(?![^(]*\))/).some((part) => part.trim().endsWith(`${wrapper.split(" ").pop()}:focus-within`) && part.includes(wrapper.split(" ")[0]!))
       && /(border-color|box-shadow|outline)\s*:/.test(body!)));
     expect(frameless).toEqual([]);
   });

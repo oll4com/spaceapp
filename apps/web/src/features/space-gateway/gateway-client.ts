@@ -3,7 +3,7 @@ import type {
   GatewayApiKeyDetail, GatewayApiKeyUpdateRequest, GatewayCompressionStats, GatewayDashboard, GatewayDashboardRange, GatewayHealth, GatewayReport,
   GatewayRequestLog, GatewayRequestLogFacets, GatewayRequestLogFilter, GatewayRequestLogList, GatewaySettings, GatewaySettingsUpdateRequest, GatewayStatus,
   GatewayHeadroomHistory, GatewayHeadroomLifetime, GatewayHeadroomSession, GatewayAnthropicAdminStatus, GatewayAnthropicBillingReport, GatewayApiKeyProvider,
-  GatewayPoolModels, GatewayFreeLedger
+  GatewayPoolModels, GatewayAzureLimits, GatewayFreeLedger
 } from "@space/contracts";
 import { api } from "../../api.js";
 import { announceGatewaySettings } from "./gateway-settings-events.js";
@@ -64,6 +64,8 @@ export interface SpaceGatewayClient {
   anthropicBilling?(days: number): Promise<GatewayAnthropicBillingReport>;
   /** Every key pool's supported models (the API caches the gateway's live lists). */
   poolModels?(): Promise<GatewayPoolModels>;
+  /** Each Azure account's model limits as the gateway last saw them. */
+  azureLimits?(): Promise<GatewayAzureLimits>;
   /** The free-token ledger: per free or granted pool what was granted, spent and is left (nous_msg:d9b67550). */
   freeLedger?(): Promise<GatewayFreeLedger>;
 }
@@ -113,6 +115,7 @@ export const defaultGatewayClient: SpaceGatewayClient = {
   syncAnthropicBilling: () => api.syncGatewayAnthropicBilling(),
   anthropicBilling: (days) => api.gatewayAnthropicBilling(days),
   poolModels: () => api.gatewayPoolModels(),
+  azureLimits: () => api.gatewayAzureLimits(),
   freeLedger: () => api.gatewayFreeLedger()
 };
 

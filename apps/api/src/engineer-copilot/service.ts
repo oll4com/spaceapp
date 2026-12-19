@@ -3,7 +3,7 @@ import {
   ENGINEER_ACTIVE_STATUSES, ENGINEER_COPILOT_PANE_MODE, ENGINEER_LEASE_MS, engineerAreaConflict, engineerAreaSchema, engineerAreasOverlap, engineerCopilotPaneMetadataSchema, engineerMemoryKindSchema, engineerProjectSubmitSchema, resolveEngineerCopilotPaneMetadata,
   type EngineerCopilotPaneMetadata, type EngineerCopilotPaneSettings, type EngineerEventType, type EngineerProject, type EngineerProjectStatus, type Pane
 } from "@space/contracts";
-import type { EngineerCopilotRepository, EngineerEventFilter, EngineerMemoryQuery, EngineerMovePatch, EngineerTriagePatch } from "@space/db";
+import type { EngineerCopilotRepository, EngineerEventFilter, EngineerProjectFilter, EngineerMemoryQuery, EngineerMovePatch, EngineerTriagePatch } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { ENGINEER_MODEL_RULE, engineerModelAllowed } from "./model-pin.js";
 
@@ -106,7 +106,7 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
       return { project: await holdIfProtected(owner, found, paneId), duplicateOf: null };
     },
     project,
-    projects: (owner: string, statuses?: EngineerProjectStatus[]) => repository.listProjects(owner, statuses ? { statuses } : {}),
+    projects: (owner: string, statuses?: EngineerProjectStatus[], page: Omit<EngineerProjectFilter, "statuses"> = {}) => repository.listProjects(owner, statuses ? { ...page, statuses } : page),
     events: (owner: string, filter: EngineerEventFilter) => repository.listEvents(owner, filter),
 
     async triage(owner: string, pane: Pane, id: string, patch: EngineerTriagePatch) {

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { NousCopilotItem } from "./tool-deps.js";
+import type { NousTurnItem } from "./turn-items.js";
 
 /** A copilot's named time with no exchange; the A4 check (scripts/space-nous-step-log.mjs COPILOT_QUIET_MS) reads the same 4 hours. */
 export const COPILOT_QUIET_MS = 4 * 60 * 60_000;
@@ -25,17 +26,20 @@ export const copilotRoundFileStore = (dir: string): CopilotRoundStore => ({
 export function createCopilotRound(store?: CopilotRoundStore) {
   // 3-4/12 stable: deploys minutes apart still re-listed MAIL in the restart hour (04:57/05:07Z, 05:10-05:40Z four times), so slots persist.
   let loading: Promise<Map<string, number>> | null = null;
-  return async (owner: string, items: readonly NousCopilotItem[], now: number): Promise<Array<[key: string, line: string]>> => {
+  return async (owner: string, items: readonly NousCopilotItem[], now: number): Promise<Array<[key: string, line: string, items: NousTurnItem[]]>> => {
     const slots = await (loading ??= (store?.read() ?? Promise.resolve({})).catch(() => ({})).then((saved) => new Map(Object.entries(saved))));
     let changed = false;
     const by = items.filter((item) => nousMovesItem(item.copilot, item.kind)).reduce((map, item) => map.set(item.copilot, [...(map.get(item.copilot) ?? []), item]), new Map<string, NousCopilotItem[]>());
-    const lines = [...by].flatMap(([copilot, open]): Array<[string, string]> => {
+    const lines = [...by].flatMap(([copilot, open]): Array<[string, string, NousTurnItem[]]> => {
       const oldest = Math.min(...open.map((item) => Date.parse(item.createdAt ?? "") || now)), key = `${owner}/${copilot}`;
       const age = now - oldest, slot = Math.floor(age / COPILOT_QUIET_MS), seen = slots.get(key);
       if (seen !== slot) { slots.set(key, slot); changed = true; }
       if (slot < 1 || (seen === undefined ? age % COPILOT_QUIET_MS >= RESTART_WINDOW_MS : slot <= seen)) return [];
       return [[`copilot-round:${copilot}`, `Copilot round: ${copilot} has ${open.length} open item${open.length === 1 ? "" : "s"}, the oldest ${Math.round((now - oldest) / 3_600_000)} h `
-        + `with no move: read its items (space_copilot_items), then answer each one or brief the copilot on it (${open.map((item) => `${item.kind} ${item.id} "${item.title}"`).join("; ")}).`]];
+        + `with no move: read its items (space_copilot_items), then answer each one or brief the copilot on it (${open.map((item) => `${item.kind} ${item.id} "${item.title}"`).join("; ")}).`,
+        // Step log 18/12: a words-only line was passed 5 times in 20 h (mktpost:_nFkXOmEoLNB); as items each one is held until an act names it.
+        open.map((item): NousTurnItem => item.kind === "REVIEW" ? { key: `review:${item.id}`, kind: "REVIEW", line: `${copilot} review ${item.id} "${item.title}": decide it.`, review: item.id }
+          : { key: `copilot:${item.id}`, kind: "QUESTION", line: `${copilot} ${item.kind} ${item.id} "${item.title}": answer it or brief the copilot on it.`, refs: [item.id] })]];
     });
     if (changed) await store?.write(Object.fromEntries(slots)).catch(() => undefined);
     return lines;

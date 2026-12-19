@@ -463,7 +463,7 @@ export function NousSettingsCard({ sharedMemoryAdmin = false }: { sharedMemoryAd
       <div role="group" aria-label="Dock tabs">
         <div className="settings-flat-subheading"><SettingsLabel label="Dock tabs" help="Choose which tabs appear in Nous on every device. Conversation always stays on." /></div>
         {([["shared", "Shared"], ["rules", "Rules"], ["overview", "Overview"],
-          ["panes", "Panes"], ["plans", "Plans"], ["goals", "Goals"], ["startup", "Startup programs"], ["investors", "Investors"], ["contacts", "Contacts"], ["affiliate", "Affiliate"], ["jobs", "Job applications"], ["crypto", "Crypto"], ["marketing", "Marketing"], ["quotas", "Quotas"], ["load", "Load"], ["score", "Score"],
+          ["panes", "Panes"], ["plans", "Plans"], ["goals", "Goals"], ["startup", "Startup programs"], ["investors", "Investors"], ["contacts", "Contacts"], ["affiliate", "Affiliate"], ["jobs", "Job applications"], ["crypto", "Crypto"], ["marketing", "Marketing"], ["lanes", "Lanes"], ["quotas", "Quotas"], ["load", "Load"], ["score", "Score"],
           ["taskRuns", "Task runs"]] as const).map(([id, label]) => (
           <SpaceToggle key={id} className="settings-flat-row settings-flat-toggle-row" label={label} ariaLabel={`Show ${label} tab`} help="Shows this tab in the Nous dock on every device."
             checked={settings?.dockTabs?.[id] !== false} disabled={!settings || pending}

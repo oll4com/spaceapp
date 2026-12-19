@@ -26,16 +26,14 @@ describe("Nous's duty rounds", () => {
     expect(later.split("\n\n")[1]).not.toContain("Unchanged");
   });
 
-  it("queue.md 8/12 REVIEW: a later turn's identical read within 10 minutes folds Recent to id and status; later, changed or same-turn reads stay whole", () => {
+  it("queue.md 18/12 REVIEW: a later turn's identical read within 10 minutes is one line; its repeat in that turn, a later or a changed read stay whole", () => {
     const queue = (status: string) => ({ name: "dev", report: { available: true, daemonRunning: true, paused: null, active: [{ id: "q-act", status: "VERIFYING", summary: "live", branch: "a" }],
-      recent: [{ id: "q-old", status, summary: "a long summary", branch: "b" }] } }) as never;
+      recent: [{ id: "q-old", status, summary: `a long summary ${"x".repeat(200)}`, branch: "b" }] } }) as never;
     const at = Date.parse("2026-12-06T10:00:00.000Z");
     const first = queueReadText("user:rr", "t1", [queue("DEPLOYED")], undefined, at);
     // Queue.md 12/12 REVIEW: 9 minutes later is still within the window.
     const brief = queueReadText("user:rr", "t2", [queue("DEPLOYED")], undefined, at + 9 * 60_000);
-    expect(brief).toContain("- q-act VERIFYING");
-    expect(brief.endsWith('Recent: unchanged since 10:00 UTC (your last read 10:00 UTC): q-old DEPLOYED. space_queue_status {"ticket"} reads one in full.')).toBe(true);
-    expect(brief).not.toContain("a long summary");
+    expect(brief).toBe("Unchanged since your last read at 10:00 UTC (the same since 10:00 UTC): read them again after a submit, a promote or a move of the ticket you follow. Call it again in this turn for the whole answer.");
     expect(queueReadText("user:rr", "t2", [queue("DEPLOYED")], undefined, at + 9 * 60_000 + 10_000)).toBe(first);
     expect(queueReadText("user:rr", "t3", [queue("DEPLOYED")], undefined, at + 20 * 60_000)).toContain("a long summary");
     expect(queueReadText("user:rr", "t4", [queue("FAILED")], undefined, at + 20 * 60_000 + 30_000)).toContain("a long summary");
@@ -49,5 +47,10 @@ describe("Nous's duty rounds", () => {
     expect(read("p1", "t1", "- 05:50 done", 2)).toBe("- 05:50 done");
     expect(read("p1", "t3", "- 05:50 done", 4)).toBe("- 05:50 done\n(Unchanged since 06:00 UTC: after a new report.)");
     expect(read("p1", "t4", "- 06:05 blocked\n- 05:50 done", 6)).toBe("- 06:05 blocked\n- 05:50 done");
+    // Queue.md 18/12 REVIEW: a long identical read from a later turn within 10 min is one line, called again in that turn it is whole.
+    const long = `- 06:05 blocked ${"x".repeat(300)}`;
+    read("p3", "t5", long, 10);
+    expect(read("p3", "t6", long, 19)).toBe("Unchanged since your last read at 06:10 UTC (the same since 06:10 UTC): after a new report. Call it again in this turn for the whole answer.");
+    expect(read("p3", "t6", long, 19.5)).toBe(long);
   });
 });

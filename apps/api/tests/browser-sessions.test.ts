@@ -1460,3 +1460,12 @@ describe("pane Chrome storage flags (plan clipboard:LPzoMHnHzK9A F7)", () => {
     expect(disabled[0].slice("--disable-features=".length).split(",")).toEqual(expect.arrayContaining(["Vulkan", "OptimizationGuideModelDownloading"]));
   });
 });
+
+describe("emulated device scale (operator 18/12, eBay hCaptcha cut in the Teleport)", () => {
+  it("emulates deviceScaleFactor 1 only: 2 gives cross-site iframes half their box", async () => {
+    const source = await readFile(new URL("../src/browser-sessions.ts", import.meta.url), "utf8");
+    const call = source.slice(source.indexOf('"Emulation.setDeviceMetricsOverride"'));
+    expect(call.slice(0, 300)).toContain("deviceScaleFactor: 1,");
+    expect(source).not.toMatch(/deviceScaleFactor:\s*(?!1\b)[\d.]/);
+  });
+});

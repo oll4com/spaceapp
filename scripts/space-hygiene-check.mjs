@@ -138,14 +138,20 @@ if (changedGenerated.length) {
 // 53bf54b0): host paths/public export, public claims, known limitations and table ownership failed 8 more dev batches (~9 s together).
 // 12/12: the mail-address guard (1.4 s) failed 2 of 6 dev batches.
 // 13/12: child-process-env-guard (0.7 s) failed a dev batch (q-20261213-133656-2b36).
+// 12-18/12: safe-child-process "keeps every API module on the safe wrapper" (1.8 s) failed 5 dev batches, record-retention (0.2 s) 2.
 if (preflight && !liveCheckout) {
   const target = process.env.SPACE_HYGIENE_TARGET || "dev";
   const hasEslint = existsSync(resolve(repoRoot, "node_modules/.bin/eslint"));
+  // record-retention imports space-db-cleanup.mjs, which needs packages/runtime built.
+  const hasRuntime = existsSync(resolve(repoRoot, "packages/runtime/dist/child-process-env.js"));
   const guards = ["domain-boundaries-current", "composition-root-size", "host-paths", "public-export-private-rules", "check-public-claims",
-    "quality-known-limitations", "table-ownership", "migration-identity-gate", "space-email-guard", "child-process-env-guard", ...(hasEslint ? ["lint-ceiling"] : [])]
+    "quality-known-limitations", "table-ownership", "migration-identity-gate", "space-email-guard", "child-process-env-guard", ...(hasRuntime ? ["record-retention"] : []), ...(hasEslint ? ["lint-ceiling"] : [])]
     .map((name) => `scripts/tests/${name}.test.mjs`).filter((path) => existsSync(resolve(repoRoot, path)));
   if (!hasEslint && existsSync(resolve(repoRoot, "scripts/tests/lint-ceiling.test.mjs"))) {
     warnings.push({ message: "No node_modules here, so the lint warning ceiling was not checked; the queue's test:deploy still checks it.", details: [] });
+  }
+  if (!hasRuntime && existsSync(resolve(repoRoot, "scripts/tests/record-retention.test.mjs"))) {
+    warnings.push({ message: "packages/runtime is not built here, so record-retention was not checked; the queue's test:deploy still checks it.", details: [] });
   }
   const run = guards.length
     ? spawnSync(process.execPath, ["--test", ...guards], {
@@ -158,6 +164,17 @@ if (preflight && !liveCheckout) {
     const lines = `${run.stdout ?? ""}\n${run.stderr ?? ""}`.split("\n").map((line) => line.trim());
     const causes = lines.filter((line) => /^✖ |New dependency cycle|problems \(|too many warnings|its budget is|Renumber the new migration/.test(line));
     fail("A merge queue test:deploy guard fails in this tree; fix it before you submit.", causes.length ? causes : lines.slice(-12));
+  }
+  const vitest = resolve(repoRoot, "node_modules/.bin/vitest");
+  if (existsSync(vitest) && existsSync(resolve(repoRoot, "apps/api/tests/safe-child-process.test.ts"))) {
+    const wrapper = spawnSync(vitest, ["run", "tests/safe-child-process.test.ts", "-t", "keeps every API module on the safe wrapper"], {
+      cwd: resolve(repoRoot, "apps/api"), encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" }
+    });
+    if (wrapper.status !== 0) {
+      const lines = `${wrapper.stdout ?? ""}\n${wrapper.stderr ?? ""}`.split("\n").map((line) => line.trim());
+      const causes = lines.filter((line) => /FAIL |AssertionError/.test(line));
+      fail("The test:deploy safe-wrapper guard (apps/api/tests/safe-child-process.test.ts) fails in this tree: run child processes through src/safe-child-process.ts.", causes.length ? causes : lines.slice(-12));
+    }
   }
   const host = hostChanges(repoRoot, target);
   if (host.cli.length) {

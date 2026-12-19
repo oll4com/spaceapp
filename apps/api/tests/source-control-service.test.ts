@@ -46,6 +46,12 @@ describe("personal source control connections", () => {
     await service.disconnect("user:a", "github");
     expect((await service.connections("user:a"))[0]?.status).toBe("NOT_CONNECTED");
   });
+  it("asks to reconnect, not a 500, when the saved token file is gone", async () => {
+    await service.connect("user:a", "github", { token: "test-token" });
+    await rm(join(root, "secrets", "credentials"), { recursive: true });
+    await expect(service.repositories("user:a", "github", 1)).rejects.toMatchObject({ code: "NOT_CONNECTED", statusCode: 409 });
+    expect((await service.connections("user:a"))[0]?.status).toBe("ERROR");
+  });
   it("never returns another user's binding", async () => {
     await repository.saveBinding({ id: "binding:proof", ownerUserId: "user:a", projectPath: root, provider: "github", serverUrl: "https://github.com", repository: null });
     await expect(service.binding("user:b", "binding:proof")).rejects.toThrow(/not found/i);

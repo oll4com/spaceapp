@@ -50,6 +50,16 @@ vi.mock("../src/api.js", () => ({
     toolbarApiProviderAccounts: mocks.apiProviderAccounts,
     toolbarCliSessions: mocks.sessions,
     codexEnvironment: mocks.environment,
+    // PROBLEMS Π3: the ADMIN rail reads its parts in one call; the mock serves each part from its own mock as the API does.
+    toolbarStatus: async () => {
+      const part = async (read: () => unknown) => { try { return await read(); } catch { return null; } };
+      return {
+        health: await part(() => mocks.health(false)), sessions: await part(() => mocks.sessions()), models: await part(() => mocks.models("10m")),
+        accounts: await part(() => mocks.accounts()), antigravityAccounts: await part(() => mocks.antigravityAccounts()),
+        claudeAccounts: await part(() => mocks.claudeAccounts()), apiProviderAccounts: await part(() => mocks.apiProviderAccounts()),
+        environment: await part(() => mocks.environment()), runtimeSettings: null,
+      };
+    },
     // The Token usage page's Anthropic bill panel (2026-10-18): not configured, as in the demo.
     gatewayAnthropicBilling: async () => ({ status: { configured: false, keyHint: null, savedAt: null, lastSyncAt: null, lastError: null, upstream: [] }, days: [] }),
   },
@@ -462,6 +472,23 @@ describe("shared health UI", () => {
       configurable: true,
       value: "visible",
     });
+  });
+  // PROBLEMS Π3 18/12: the ADMIN rail reads every part in one /api/toolbar/status call every 30 s (was ~10 timers, 1,160 calls an hour).
+  it("reads the ADMIN rail's parts in one call every 30 s and pings /healthz every 50 s", async () => {
+    render(<SystemHealth userId="operator" railVisible environment={null} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.health).toHaveBeenCalledTimes(1);
+    expect(mocks.sessions).toHaveBeenCalledTimes(1);
+    expect(mocks.ping).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(26_000); });
+    expect(mocks.health).toHaveBeenCalledTimes(1);
+    expect(mocks.sessions).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    expect(mocks.health).toHaveBeenCalledTimes(2);
+    expect(mocks.sessions).toHaveBeenCalledTimes(2);
+    expect(mocks.ping).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(mocks.ping).toHaveBeenCalledTimes(2);
   });
   it("draws a level gauge only for percentage readings in the rail", async () => {
     render(<SystemHealth userId="operator" railVisible environment={null} />);

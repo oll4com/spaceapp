@@ -28,10 +28,11 @@ const decodes = (base64: string) => {
   });
 };
 // A CDP page whose captureScreenshot gives `shot`; every mask script reports applied.
-const pageSending = (shot: string) => async <T,>(method: string): Promise<T> => {
+const pageSending = (shot: string) => async <T,>(method: string, params?: { expression?: string }): Promise<T> => {
   if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } } as T;
   if (method === "Page.createIsolatedWorld") return { executionContextId: 1 } as T;
-  if (method === "Runtime.evaluate") return { result: { value: true } } as T;
+  // The card-field finder reports no field left to black out.
+  if (method === "Runtime.evaluate") return { result: { value: params?.expression?.includes("boxes") ? { boxes: [], width: 0, height: 0, scrollX: 0, scrollY: 0 } : true } } as T;
   if (method === "Page.captureScreenshot") return { data: shot } as T;
   return {} as T;
 };

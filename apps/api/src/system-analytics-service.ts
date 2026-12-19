@@ -49,7 +49,7 @@ import {
 } from "./token-usage-sources.js";
 
 export { tokenUsageSourcesFor } from "./token-usage-sources.js";
-import { calculateCpuUsagePercent, parseMeminfo, parseProcStat, type ProcCpuSample } from "./host-stats.js";
+import { calculateCpuUsagePercent, parseMeminfo, parseProcStat, readMeminfo, readProcStat, type ProcCpuSample } from "./host-stats.js";
 import { cliRuntimeDescriptors, findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
 import { readOpenCodeNativeSessionId } from "./opencode-native-session.js";
 import {
@@ -427,6 +427,8 @@ export function isProcessSamplerRow(row: SystemAnalyticsProcessRow, apiPid: numb
 }
 
 export async function readSystemAnalyticsProcessTable(): Promise<SystemAnalyticsProcessRow[]> {
+  // shortcut: no process table off Linux (BSD ps lacks etimes/nlwp, Windows has no ps); add a per-OS reader in SpaceApp Native Phase 8.
+  if (process.platform !== "linux") return [];
   const { stdout } = await execFileAsync(
     "/bin/ps",
     processTableArgs,
@@ -612,8 +614,8 @@ export class SystemAnalyticsService {
     this.liveSessionsProvider = options.liveSessions;
     this.now = options.now ?? (() => new Date());
     this.readProcessTable = options.readProcessTable ?? readSystemAnalyticsProcessTable;
-    this.readMeminfo = options.readMeminfo ?? (() => readFile("/proc/meminfo", "utf8"));
-    this.readProcStat = options.readProcStat ?? (() => readFile("/proc/stat", "utf8"));
+    this.readMeminfo = options.readMeminfo ?? readMeminfo;
+    this.readProcStat = options.readProcStat ?? readProcStat;
     this.stateRoot = options.stateRoot ?? `${SPACE_AGENT_HOME}/.codex/space-opencode/state`;
     this.codexHome = options.codexHome ?? `${SPACE_AGENT_HOME}/.codex`;
     this.hermesHome = options.hermesHome ?? `${SPACE_AGENT_HOME}/.hermes`;

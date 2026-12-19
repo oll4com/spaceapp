@@ -2,7 +2,7 @@ import { cellTurnBackend } from "../computer/cell-turn.js";
 import { managedBox } from "../app-version.js";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { nousModelLabel, NOUS_PROMPT_MAX_CHARS, NOUS_SPACE_ROUTES, nousFreePoolOf, nousSpaceModel, type NousFreePool, type NousRunProvider, type NousTurnReason } from "@space/contracts";
+import { nousModelLabel, NOUS_PROMPT_MAX_CHARS, NOUS_SPACE_ROUTES, nousFreePoolOf, nousSpaceModel, type NousFreePool, type NousRunProvider, type NousTurnReason, type NousLaneId } from "@space/contracts";
 import { CLAUDE_GATEWAY_PROFILE } from "../claude-limit-move.js";
 import { CLAUDE_CLI_WRAPPER, createPublicCredentialHost } from "../cli-auth-transfer.js";
 import { afterRunningInstall, nousCloudGatewaySteps, withModelNote } from "./nous-cloud-turn.js";
@@ -26,7 +26,7 @@ export async function runOnWorker(body: Record<string, unknown>, signal: AbortSi
   onText?: NousTurnTextListener, spans = workerCallSpans()): Promise<NousRunResult> {
   // OBS-006: with OTLP export on, the turn's worker call is a CLIENT span and the worker's span its child (traceparent in the body).
   const span = startWorkerCallSpan(spans, "nous-turn", body.traceId);
-  let result: { text?: unknown; isError?: unknown; costUsd?: unknown; tokens?: unknown };
+  let result: { text?: unknown; isError?: unknown; costUsd?: unknown; tokens?: unknown; sessionId?: unknown };
   try {
     // The worker streams the answer's text (stream-json) only when asked; each event line is a draft start or more text.
     result = await postToWorkerWhenUp<typeof result>(CHESS_MOVE_SOCKET, "/nous-turn", { ...body, claudeProfile: body.provider && body.provider !== "claude" ? null : CLAUDE_GATEWAY_PROFILE,
@@ -39,11 +39,12 @@ export async function runOnWorker(body: Record<string, unknown>, signal: AbortSi
   span?.end("COMPLETED");
   // What the run cost (the worker reads Claude Code's total_cost_usd and modelUsage, 2026-10-21) goes into the turn's facts.
   return { text: typeof result.text === "string" ? result.text : "", isError: result.isError === true,
-    costUsd: typeof result.costUsd === "number" ? result.costUsd : null, tokens: result.tokens && typeof result.tokens === "object" ? result.tokens as Record<string, unknown> : null };
+    costUsd: typeof result.costUsd === "number" ? result.costUsd : null, tokens: result.tokens && typeof result.tokens === "object" ? result.tokens as Record<string, unknown> : null,
+    sessionId: typeof result.sessionId === "string" ? result.sessionId : null };
 }
 
 /** The model and effort of a turn kind, from the owner's settings (`nous.models`; Opus 5.5 xhigh by default, operator decision 2026-10-21). */
-export type ModelPicker = (owner: string, reason: NousTurnReason | "HELPER", escalate?: boolean | "push") => Promise<NousSelectedModel>;
+export type ModelPicker = (owner: string, reason: NousTurnReason | "HELPER", escalate?: boolean | "push", lane?: NousLaneId) => Promise<NousSelectedModel>;
 
 /** Appended to Nous's system prompt when the operator's "Shell" setting is on (operator order 2026-10-24). */
 export const NOUS_SHELL_NOTE = "You have a shell tool as the operator's CLI user in the CLI container, like a pane, but never with sudo or any other "

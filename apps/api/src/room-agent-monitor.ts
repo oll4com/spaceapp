@@ -89,6 +89,8 @@ function attentionKind(reason: string | null): RoomAgentEventKind {
 export function roomMonitorTransition(previous: RoomMonitorObservation | undefined, next: RoomMonitorObservation): RoomMonitorTransition | null {
   if (next.activity === "WAITING") {
     if (previous?.activity === "WAITING" && previous.reason === next.reason) return null;
+    // Goal 401b115b (11-18/12: 12 of the 23 waits, 1 answered, median 13.9 min): a stopped turn has no prompt to answer, only the operator's next line (paneInterrupted holds Nous).
+    if (next.reason === "Interrupted") return null;
     // Space Gateway's pace cap holds the pane until its pace day opens and Space types continue then: a line, not a call for help (operator 6/11).
     if (next.reason?.startsWith(PACE_CAP_REASON_PREFIX)) return { kind: "USAGE_LIMIT", severity: "INFO" };
     return { kind: attentionKind(next.reason), severity: "ATTENTION" };

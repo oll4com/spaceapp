@@ -385,7 +385,7 @@ const messageOf = (row: MessageRow) => nousMessageSchema.parse({ ...row, created
 const decisionOf = (row: DecisionRow) => nousDecisionSchema.parse({ ...row, body: withoutAccountFacts(row.body), createdAt: iso(row.createdAt), answeredAt: row.answeredAt === null ? null : iso(row.answeredAt) });
 interface TurnFactsRow extends Omit<NousTurnFacts, "startedAt" | "endedAt"> { startedAt: Date | string; endedAt: Date | string }
 const turnFactsColumns = `turn_id AS "turnId", owner_user_id AS "ownerUserId", reason, status, tools, plan_points AS "planPoints", outcomes,
-  started_at AS "startedAt", ended_at AS "endedAt", model, effort, cost_usd::float8 AS "costUsd", tokens, goal_id AS "goalId", error`;
+  started_at AS "startedAt", ended_at AS "endedAt", model, effort, cost_usd::float8 AS "costUsd", tokens, goal_id AS "goalId", lane_id AS "laneId", error`;
 interface FileShareRow extends Omit<NousFileShare, "sharedAt" | "expiresAt"> { sharedAt: Date | string; expiresAt: Date | string }
 const fileShareColumns = `id, owner_user_id AS "ownerUserId", artifact_id AS "artifactId", note, shared_by AS "sharedBy", shared_at AS "sharedAt", expires_at AS "expiresAt"`;
 const fileShareOf = (row: FileShareRow): NousFileShare => ({ ...row, sharedAt: iso(row.sharedAt), expiresAt: iso(row.expiresAt) });
@@ -701,10 +701,10 @@ export class PostgresNousRepository implements NousRepository {
   }
   async addTurnFacts(facts: NousTurnFacts) {
     const turn = nousTurnFactsSchema.parse(facts);
-    await this.pool.query(`INSERT INTO nous_turn_facts (turn_id, owner_user_id, reason, status, tools, plan_points, outcomes, started_at, ended_at, model, effort, cost_usd, tokens, goal_id, error)
-      VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11, $12, $13::jsonb, $14, $15) ON CONFLICT (turn_id) DO NOTHING`,
+    await this.pool.query(`INSERT INTO nous_turn_facts (turn_id, owner_user_id, reason, status, tools, plan_points, outcomes, started_at, ended_at, model, effort, cost_usd, tokens, goal_id, error, lane_id)
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16) ON CONFLICT (turn_id) DO NOTHING`,
     [turn.turnId, turn.ownerUserId, turn.reason, turn.status, JSON.stringify(turn.tools), turn.planPoints, JSON.stringify(turn.outcomes), turn.startedAt, turn.endedAt,
-      turn.model, turn.effort, turn.costUsd, turn.tokens === null ? null : JSON.stringify(turn.tokens), turn.goalId, nousTurnFactsError(turn)]);
+      turn.model, turn.effort, turn.costUsd, turn.tokens === null ? null : JSON.stringify(turn.tokens), turn.goalId, nousTurnFactsError(turn), turn.laneId ?? null]);
     // A turn older than the tail a kept read fetches again (a backfill): its owner's facts are read whole next time.
     if (Date.parse(turn.startedAt) < Date.now() - TURN_FACTS_REREAD_MS) this.turnFacts.delete(turn.ownerUserId);
   }
@@ -712,7 +712,7 @@ export class PostgresNousRepository implements NousRepository {
     const result = await this.pool.query<TurnFactsRow>(`SELECT ${turnFactsColumns} FROM nous_turn_facts
       WHERE owner_user_id = $1 AND status = 'DONE' AND model IS NOT NULL ORDER BY ended_at DESC, turn_id DESC LIMIT 1`, [owner]);
     const row = result.rows[0];
-    return row ? nousTurnFactsSchema.parse({ ...row, startedAt: iso(row.startedAt), endedAt: iso(row.endedAt) }) : null;
+    return row ? nousTurnFactsSchema.parse({ ...row, laneId: row.laneId ?? undefined, startedAt: iso(row.startedAt), endedAt: iso(row.endedAt) }) : null;
   }
   // Speed audit 14/11: a turn's facts never change once written (one INSERT ... ON CONFLICT DO NOTHING at its end; no update, no delete), yet the
   // Score, the Goals and the cost reads parsed their whole window again: 19 reads, 90,014 rows and 2.5 s of Postgres in 150 s on stable, every row
@@ -730,7 +730,7 @@ export class PostgresNousRepository implements NousRepository {
     const from = covered && covered.since > back ? covered.since : back;
     const result = await this.pool.query<TurnFactsRow>(`SELECT ${turnFactsColumns} FROM nous_turn_facts WHERE owner_user_id = $1 AND started_at >= $2
       ORDER BY started_at ASC, turn_id ASC`, [owner, from]);
-    const read = result.rows.map((row) => nousTurnFactsSchema.parse({ ...row, startedAt: iso(row.startedAt), endedAt: iso(row.endedAt) }));
+    const read = result.rows.map((row) => nousTurnFactsSchema.parse({ ...row, laneId: row.laneId ?? undefined, startedAt: iso(row.startedAt), endedAt: iso(row.endedAt) }));
     const entry = { since: covered?.since ?? asked, readAt, rows: covered ? [...covered.rows.filter((row) => row.startedAt < from), ...read] : read };
     // A wider window read meanwhile stays: its next read fetches what this one found.
     const now = this.turnFacts.get(owner);

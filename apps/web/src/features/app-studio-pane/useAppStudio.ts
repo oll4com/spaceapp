@@ -31,16 +31,22 @@ export function useAppStudioData(pane: Pane, enabled: boolean): AppStudioData {
   const languageRef = useRef(language);
   languageRef.current = language; // read at error time, so a language change never refetches
   const inFlight = useRef<Promise<void> | null>(null);
+  const lastJson = useRef("");
 
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
       try {
         const state = await api.appStudioState(pane.id);
-        setSettings(state.metadata);
-        setRun(state.run);
-        setPreviews(state.previews);
-        setEvents(state.events);
+        // The poll and every live event refetch everything; an unchanged answer keeps the old objects, so the pane does not redraw.
+        const json = JSON.stringify(state);
+        if (json !== lastJson.current) {
+          lastJson.current = json;
+          setSettings(state.metadata);
+          setRun(state.run);
+          setPreviews(state.previews);
+          setEvents(state.events);
+        }
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "App Studio could not be loaded."));
@@ -71,5 +77,7 @@ export function useAppStudioData(pane: Pane, enabled: boolean): AppStudioData {
 
   usePanePolling(() => refresh(), 20_000, enabled, true, pane.id);
 
-  return useMemo(() => ({ settings, run, previews, events, runtimes, error, refresh, setSettings }), [settings, run, previews, events, runtimes, error, refresh]);
+  // Local edits bypass the poll, so the next answer must apply even if it equals the previous one.
+  const setLocalSettings = useCallback((next: AppStudioPaneMetadata) => { lastJson.current = ""; setSettings(next); }, []);
+  return useMemo(() => ({ settings, run, previews, events, runtimes, error, refresh, setSettings: setLocalSettings }), [settings, run, previews, events, runtimes, error, refresh, setLocalSettings]);
 }

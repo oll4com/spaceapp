@@ -13,6 +13,11 @@ const SK885776 = { text: "Η Argyro Nathena ζητά ακόμη έναν θερ�
   question: "Τι απαντάμε στην πελάτισσα για τον SK885776;", ref: "notification:2e8ffac7e7f646e4a09938b7" };
 
 describe("Nous's cards carry only what needs the operator's hands (2/12)", () => {
+  it("counts a card freeze or replace in the bank app as hands (18/12)", () => {
+    for (const text of ["Πάγωσε ή αντικατέστησε στο Revolut app την κάρτα που διέρρευσε", "Freeze the leaked card", "Μπλόκαρε την κάρτα στο e-banking",
+      "Approve the new card in Wise", "Cancel the card in N26"]) expect(handsKind(text), text).not.toBeNull();
+    expect(notHandsRefusal([{ text: "Πάγωσε ή αντικατέστησε στο Revolut app την κάρτα που διέρρευσε" }])).toBeNull();
+  });
   it("refuses a stock, price or reply question and names what to do instead", () => {
     expect(handsKind(`${SK885776.text}\n${SK885776.question}`)).toBeNull();
     const refusal = notHandsRefusal([SK885776], ["Mail: Argyro's order"], "Mail Copilot question");

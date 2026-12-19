@@ -188,6 +188,33 @@
   background: var(--dock-accent);
 }
 
+/* The dot sits before the room button: a room that needs attention makes it a button to its pane. */
+.side-surface-room-panel .room-status-slot {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-left: 0.3rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.side-surface-room-panel button.room-status-slot {
+  cursor: pointer;
+}
+
+.side-surface-room-panel button.room-status-slot:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dock-warning) 18%, transparent);
+}
+
+.side-surface-room-panel button.room-status-slot:focus-visible {
+  outline: 2px solid var(--dock-accent);
+  outline-offset: -2px;
+}
+
 .side-surface-room-panel .room-select {
   flex: 1 1 auto;
   min-width: 0;
@@ -195,7 +222,7 @@
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.4rem 0.4rem 0.4rem 0.75rem;
+  padding: 0.4rem 0.4rem 0.4rem 0.15rem;
   border: 0;
   border-radius: var(--dock-radius);
   background: transparent;
@@ -227,6 +254,10 @@
 .side-surface-room-panel .room-item.has-attention .room-status-dot {
   border-color: transparent;
   background: var(--dock-warning);
+}
+
+.side-surface-room-panel .room-item.is-urgent .room-status-dot {
+  background: var(--dock-danger, #e5484d);
 }
 
 .side-surface-room-panel .room-select-text {
@@ -267,12 +298,6 @@
   min-width: 3ch;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.side-surface-room-panel .room-attention {
-  flex: 0 0 auto;
-  color: var(--dock-warning);
-  font-weight: 600;
 }
 
 .side-surface-room-panel .room-nous-off {

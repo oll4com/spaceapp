@@ -1,6 +1,7 @@
 import type { Pane } from "@space/contracts";
 import { isFreeZenModel } from "../opencode-free-model.js";
 import { paneLabel } from "./digest.js";
+import { reportedGatewayModel } from "./gateway-no-accounts.js";
 import { GLM_HELPER_NEXT, PAID_OPEN_MODEL } from "./glm-helper.js";
 import { runtimeOfType } from "./quota-handover.js";
 import type { NousToolOutcome } from "./tool-deps.js";
@@ -50,5 +51,7 @@ const PROVIDER_LIMIT = /\b(?:usage|rate|quota) limit\b|\busage (?:exceeded|limit
 
 /** An OpenCode pane whose last run stopped on its model's provider limit: stranded, so space_close_pane with moved saves its newest report and closes it. */
 export function openCodeLimitStranded(pane: Pick<Pane, "terminalRuntimeId">, observed: { usageLimited?: boolean } | null, report: { summary: string } | null): boolean {
-  return pane.terminalRuntimeId === "cli:opencode" && (Boolean(observed?.usageLimited) || Boolean(report && /^Run failed\b/.test(report.summary) && PROVIDER_LIMIT.test(report.summary)));
+  // 18/12 Hugo (Ops, space-gateway-bedrock): Space's "Space Gateway no_accounts for <model>" block is a provider with no room too.
+  return pane.terminalRuntimeId === "cli:opencode" && (Boolean(observed?.usageLimited) || Boolean(report && ((/^Run failed\b/.test(report.summary) && PROVIDER_LIMIT.test(report.summary))
+    || reportedGatewayModel(report.summary, null) !== null)));
 }

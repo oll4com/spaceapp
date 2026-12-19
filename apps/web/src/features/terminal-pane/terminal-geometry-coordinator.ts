@@ -223,6 +223,11 @@ function sampleCanvasDarkness(host: HTMLElement): number | undefined {
   }
 }
 
+interface PreFitReads {
+  proposed: { cols: number; rows: number } | undefined;
+  healthy?: boolean;
+}
+
 function stableSamples(left: LayoutSample, right: LayoutSample): boolean {
   return (
     Math.abs(left.width - right.width) <= STABLE_LAYOUT_TOLERANCE_PX &&
@@ -270,17 +275,27 @@ function runTerminalFrameBatch(ownerWindow: Window) {
 
 // One ResizeObserver for every terminal host: the browser hands all changed hosts to one callback after layout.
 const terminalHostCallbacks = new Map<Element, (entry: ResizeObserverEntry) => void>();
+const terminalHostSizes = new WeakMap<Element, { width: number; height: number }>();
 let terminalHostObserver: ResizeObserver | null = null;
+
+// The host's last content box from the shared observer, without a layout read; undefined until its first report.
+export function observedTerminalHostSize(host: Element): { width: number; height: number } | undefined {
+  return terminalHostSizes.get(host);
+}
 
 export function observeTerminalHost(host: Element, callback: (entry: ResizeObserverEntry) => void): () => void {
   terminalHostObserver ??= new ResizeObserver((entries) => {
-    for (const entry of entries) terminalHostCallbacks.get(entry.target)?.(entry);
+    for (const entry of entries) {
+      terminalHostSizes.set(entry.target, { width: entry.contentRect.width, height: entry.contentRect.height });
+      terminalHostCallbacks.get(entry.target)?.(entry);
+    }
   });
   terminalHostCallbacks.set(host, callback);
   terminalHostObserver.observe(host);
   return () => {
     if (terminalHostCallbacks.get(host) !== callback) return;
     terminalHostCallbacks.delete(host);
+    terminalHostSizes.delete(host);
     terminalHostObserver?.unobserve(host);
     if (terminalHostCallbacks.size > 0) return;
     terminalHostObserver?.disconnect();
@@ -529,7 +544,8 @@ export function createTerminalGeometryCoordinator(options: TerminalGeometryCoord
   const reapplyUnchangedGeometry = (
     sample: LayoutSample,
     terminal: TerminalGeometryTerminal,
-    fitAddon: TerminalGeometryFitAddon
+    fitAddon: TerminalGeometryFitAddon,
+    reads?: PreFitReads
   ): boolean => {
     const cached = lastStableGeometry;
     if (
@@ -543,9 +559,7 @@ export function createTerminalGeometryCoordinator(options: TerminalGeometryCoord
     ) {
       return false;
     }
-    const proposed = fitAddon.proposeDimensions?.();
-    if (!proposed || proposed.cols !== terminal.cols || proposed.rows !== terminal.rows) return false;
-    if (geometryIsBroken(terminal, fitAddon, options.host) || suspectBlankPaint(options.host, sample)) return false;
+    if (!(reads?.healthy ?? unchangedGeometryHealthy(sample, terminal, fitAddon).healthy)) return false;
     sendResizeOnce(terminal.cols, terminal.rows);
     pendingRefit = false;
     options.onReady?.({
@@ -559,7 +573,38 @@ export function createTerminalGeometryCoordinator(options: TerminalGeometryCoord
     return true;
   };
 
-  const applyGeometry = (sample: LayoutSample) => {
+  // Every layout read this pane makes before its first write, taken in the frame's read phase. The conditions mirror
+  // reapplyUnchangedGeometry and applyGeometry, so each read still happens only where the write would have made it.
+  const readPreFit = (sample: LayoutSample): PreFitReads | undefined => {
+    const terminal = options.getTerminal();
+    const fitAddon = options.getFitAddon();
+    const cached = lastStableGeometry;
+    if (!terminal || !fitAddon || !cached || restoringPresentation || stabilizingRestore || terminal.modes?.synchronizedOutputMode) {
+      return undefined;
+    }
+    if (!stableSamples(cached.sample, sample)) {
+      const proposed = fitAddon.proposeDimensions?.();
+      if (proposed && (proposed.cols !== terminal.cols || proposed.rows !== terminal.rows)) resizePresentation.measure();
+      return { proposed };
+    }
+    if (repairRequested || getSpaceRuntimeKind() === "demo" || terminal.cols !== cached.cols || terminal.rows !== cached.rows) {
+      return undefined;
+    }
+    return unchangedGeometryHealthy(sample, terminal, fitAddon);
+  };
+
+  const unchangedGeometryHealthy = (
+    sample: LayoutSample,
+    terminal: TerminalGeometryTerminal,
+    fitAddon: TerminalGeometryFitAddon
+  ): PreFitReads => {
+    const proposed = fitAddon.proposeDimensions?.();
+    const healthy = Boolean(proposed && proposed.cols === terminal.cols && proposed.rows === terminal.rows) &&
+      !geometryIsBroken(terminal, fitAddon, options.host) && !suspectBlankPaint(options.host, sample);
+    return { proposed, healthy };
+  };
+
+  const applyGeometry = (sample: LayoutSample, preFitReads?: PreFitReads) => {
     if (!isEligible()) {
       pendingRefit = true;
       return;
@@ -570,15 +615,21 @@ export function createTerminalGeometryCoordinator(options: TerminalGeometryCoord
       pendingRefit = true;
       return;
     }
-    if (repairDefaultLetterSpacing(terminal)) terminal.refresh(0, terminal.rows - 1);
-    if (reapplyUnchangedGeometry(sample, terminal, fitAddon)) return;
+    let reads = preFitReads;
+    if (repairDefaultLetterSpacing(terminal)) {
+      terminal.refresh(0, terminal.rows - 1);
+      reads = undefined; // the spacing repair rewrote the rows: read again after it, as before
+    }
+    if (reapplyUnchangedGeometry(sample, terminal, fitAddon, reads)) return;
     const keepAtBottom = options.isScrolledToBottom?.() ?? false;
     options.onTrace?.("FIT_BEFORE", restoringPresentation ? "REVEAL" : repairRequested ? "REPAIR" : "NORMAL");
     // A dock resize leaves the old screen at its previous size until fit runs.
     // Fit that ordinary layout change before diagnosing overflow/collapse;
     // otherwise onResize is followed by a forced PTY redraw of the same grid.
     const layoutChanged = lastStableGeometry !== null && !stableSamples(lastStableGeometry.sample, sample);
-    const proposed = layoutChanged && !restoringPresentation ? fitAddon.proposeDimensions?.() : undefined;
+    const proposed = layoutChanged && !restoringPresentation
+      ? (reads ? reads.proposed : fitAddon.proposeDimensions?.())
+      : undefined;
     if (proposed && (proposed.cols !== terminal.cols || proposed.rows !== terminal.rows)) {
       resizePresentation.begin();
     }
@@ -697,7 +748,7 @@ export function createTerminalGeometryCoordinator(options: TerminalGeometryCoord
     return true;
   };
 
-  const writeFrame = (sample: LayoutSample) => {
+  const writeFrame = (sample: LayoutSample, preFitReads?: PreFitReads) => {
     if (stabilizingRestore) {
       stabilizingRestore = false;
       restoreSample = null;
@@ -736,7 +787,7 @@ export function createTerminalGeometryCoordinator(options: TerminalGeometryCoord
       terminal.refresh(0, terminal.rows - 1);
       return;
     }
-    applyGeometry(sample);
+    applyGeometry(sample, preFitReads);
   };
 
   // The read half of a frame: layout only, no writes. A deferred write reads again next frame.
@@ -756,7 +807,8 @@ export function createTerminalGeometryCoordinator(options: TerminalGeometryCoord
       queueFrame();
       return;
     }
-    return () => writeFrame(sample);
+    const preFitReads = readPreFit(sample);
+    return () => writeFrame(sample, preFitReads);
   };
 
   const frameJob: TerminalFrameJob = { read: readFrame, queue: () => queueFrame(), cancel: cancelOwnFrame };

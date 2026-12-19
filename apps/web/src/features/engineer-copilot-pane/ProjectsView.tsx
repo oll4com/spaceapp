@@ -17,7 +17,7 @@ const STATUS_LABEL: Record<EngineerProjectStatus, string> = {
 const minutesSince = (iso: string) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
 
 /** The projects board: every project by status, with Release (a held or blocked project goes to a worker) and Cancel. */
-export function ProjectsView({ paneId, projects, onChanged }: { paneId: string; projects: readonly EngineerProject[]; onChanged(): void }) {
+export function ProjectsView({ paneId, projects, moreFinished, onChanged, onMoreFinished }: { paneId: string; projects: readonly EngineerProject[]; moreFinished?: boolean; onChanged(): void; onMoreFinished(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [busy, setBusy] = useState<string | null>(null);
@@ -72,6 +72,7 @@ export function ProjectsView({ paneId, projects, onChanged }: { paneId: string; 
                 </li>
               ))}
             </ul>
+            {group.label === "Finished" && moreFinished ? <button type="button" className="jc-button ghost" onClick={onMoreFinished}>{t("Load earlier")}</button> : null}
           </section>
         );
       })}

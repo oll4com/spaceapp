@@ -9,8 +9,8 @@ import { RoomPaneComposer } from "../room-pane-composer/RoomPaneComposer.js";
 import { SPACE_PANE_CONTEXT_MIME, readPaneContextDragPayload } from "../pane-drag/pane-drag.js";
 import { RecoverableSurface } from "../SurfaceErrorBoundary.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import { DockButton, DockChips, DockSearch } from "../dock-kit/DockKit.js";
-import { Bot, ChevronRight, EyeOff, Folder, FolderOpen, GitBranch, LayoutGrid, MoreHorizontal, Pencil, Plus, Rocket, Save, Terminal, Trash2, X, type LucideIcon } from "../ui-theme/app-icons.js";
+import { DockButton, DockChips, DockIconButton, DockSearch } from "../dock-kit/DockKit.js";
+import { ArrowUpDown, Bot, ChevronRight, EyeOff, Folder, FolderOpen, GitBranch, LayoutGrid, MoreHorizontal, Pencil, Plus, Rocket, Save, Terminal, Trash2, X, type LucideIcon } from "../ui-theme/app-icons.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import { paneModeLabel } from "../pane-float/pane-mode-labels.js";
 import type { AdminUsers } from "./useAdminUsers.js";
@@ -19,6 +19,7 @@ import { PublicFolderHint } from "./PublicFolderHint.js";
 import { RoomSharing } from "./RoomSharing.js";
 import { isViewOnlyRoom } from "./room-share-view.js";
 import type { AdminRoomFilterMode, RoomsDock } from "./useRoomsDock.js";
+import { SPACE_OPEN_PLAN_PANE_EVENT, type OpenPlanPaneDetail } from "../clipboard-dock/plan-assignee.js";
 import "./rooms-dock.css";
 
 const LazyProjectSourcePicker = lazyWithPreload(() => import("../source-control/ProjectSourcePicker.js").then(module => ({ default: module.ProjectSourcePicker })));
@@ -87,6 +88,9 @@ const adminRoomFilterOptions: { id: AdminRoomFilterMode; label: string }[] = [
   { id: "all", label: "All accounts" },
   { id: "user", label: "Selected account" }
 ];
+const ATTENTION_FIRST_KEY = "space.roomsDock.attentionFirst";
+// The project folder rooms get when none is chosen; the row names only another one.
+const DEFAULT_PROJECT_PATH = "/opt/spaceapp";
 // The row stays one line in the dock's width; the rest is "+N" with their names on hover (operator ask 14/11).
 const MAX_ROOM_TYPE_ICONS = 6;
 
@@ -123,6 +127,14 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
     isRoomWorktreeEnabled, setRoomWorktreeEnabled, projectPresets, reportError: setError, roomDeleteConfirmDialog, movePaneToRoom
   } = actions;
   const [paneDropRoomId, setPaneDropRoomId] = useState<string | null>(null);
+  const [attentionFirst, setAttentionFirst] = useState(() => { try { return window.localStorage.getItem(ATTENTION_FIRST_KEY) === "1"; } catch { return false; } });
+  const toggleAttentionFirst = () => {
+    const next = !attentionFirst;
+    setAttentionFirst(next);
+    try { window.localStorage.setItem(ATTENTION_FIRST_KEY, next ? "1" : "0"); } catch { /* the choice then lasts this visit */ }
+  };
+  // Drag reorder writes the stored order, so it works only on the list in that order.
+  const reorderLocked = isRoomListFiltered || attentionFirst;
   const [roomNameDrafts, setRoomNameDrafts] = useState<Record<string, string>>({});
   const [roomNameSavingId, setRoomNameSavingId] = useState<string | null>(null);
 
@@ -146,7 +158,8 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
   };
   const { preparingRoomId, presentationPanes, presentationRoom, addRoomPanes, openSettingsSurface } = composer;
   const filteredRoomEntries = entries;
-  const workspaceEntries = filteredRoomEntries.filter(({ room }) => !isTestRoom(room));
+  const attentionRank = ({ activity }: RoomEntry) => activity.urgent ? 0 : activity.attention ? 1 : 2;
+  const workspaceEntries = filteredRoomEntries.filter(({ room }) => !isTestRoom(room)).sort((a, b) => attentionFirst ? attentionRank(a) - attentionRank(b) : 0);
   const testEntries = filteredRoomEntries.filter(({ room }) => isTestRoom(room));
   // The group opens itself for a search and for an active test room, so a match is never hidden.
   const testRoomsShown = testRoomsOpen || Boolean(roomSearch.trim()) || testEntries.some(({ room }) => room.id === selectedRoomId);
@@ -196,7 +209,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
     });
     const livePanes = room.id === selectedRoomId ? panes : roomRuntimes[room.id]?.panes;
     const roomTypeIcons = roomPaneTypeIcons(roomCliRuntimeIds[room.id] ?? [], livePanes ? livePanes.filter((pane) => !pane.isClosed).map((pane) => pane.mode) : roomPaneModes[room.id] ?? []);
-    const effectivePath = room.projectPath || "/opt/spaceapp";
+    const effectivePath = room.projectPath || DEFAULT_PROJECT_PATH;
     const folderName = effectivePath.split("/").filter(Boolean).pop() || effectivePath;
     const isActive = room.id === selectedRoomId;
     return (
@@ -207,13 +220,14 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
           isActive ? "selected" : "",
           isExpanded ? "is-expanded" : "",
           activity.attention ? "has-attention" : "",
+          activity.urgent ? "is-urgent" : "",
           draggedRoomId === room.id ? "is-dragging" : "",
           (dragOverRoomId === room.id && draggedRoomId !== room.id) || paneDropRoomId === room.id ? "is-drop-target" : ""
         ].filter(Boolean).join(" ")}
         data-room-id={room.id}
         data-warm-presentation={warmRoomEnabled ? warmPresentation : undefined}
-        title={isRoomListFiltered ? room.name : room.sharePermission ? `Drag to reorder ${room.name}` : `Drag to reorder ${room.name}, or onto the trash to delete it`}
-        onPointerDown={(event) => { if (!isRoomListFiltered) handleRoomPointerDown(event, room.id, room.sharePermission ? undefined : () => void requestRoomDelete(room)); }}
+        title={reorderLocked ? room.name : room.sharePermission ? `Drag to reorder ${room.name}` : `Drag to reorder ${room.name}, or onto the trash to delete it`}
+        onPointerDown={(event) => { if (!reorderLocked) handleRoomPointerDown(event, room.id, room.sharePermission ? undefined : () => void requestRoomDelete(room)); }}
         onContextMenu={(event) => event.preventDefault()}
         onDragOver={(event) => {
           // Panes are dragged from the active room, so it is never a target.
@@ -239,6 +253,23 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
         }}
       >
         <div className="room-item-row">
+          {activity.attention ? (
+            <button
+              type="button"
+              className="room-status-slot"
+              title={`${activity.reasons.join("\n")}\n\nClick to open ${activity.paneId ? "the pane" : "the room"}`}
+              aria-label={`${room.name} needs attention: ${activity.reasons.join("; ")}. Open ${activity.paneId ? "the pane" : "the room"}`}
+              disabled={deletePendingRoomId === room.id || roomReorderPending}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() => {
+                if (!activity.paneId) return void selectRoom(room.id, { keepCompactSurfaceOpen: true });
+                const detail: OpenPlanPaneDetail = { roomId: room.id, paneId: activity.paneId };
+                window.dispatchEvent(new CustomEvent<OpenPlanPaneDetail>(SPACE_OPEN_PLAN_PANE_EVENT, { detail }));
+              }}
+            >
+              <span className="room-status-dot" aria-hidden="true" />
+            </button>
+          ) : <span className="room-status-slot" aria-hidden="true"><span className="room-status-dot" /></span>}
           <button
             className="room-select"
             data-room-id={room.id}
@@ -255,14 +286,13 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
             aria-label={`Open ${room.name}`}
             aria-current={isActive ? "true" : undefined}
           >
-            <span className="room-status-dot" aria-hidden="true" />
             <span className="room-select-text">
               <span className="room-name">{room.name}</span>
               <span className="room-meta">
-                {activity.attention ? <span className="room-attention">Needs attention</span> : null}
+                {activity.attention ? <span className="sr-only">Needs attention</span> : null}
                 {room.nousExcluded ? <span className="room-nous-off" title="Nous does not read or act in this room"><EyeOff aria-hidden="true" /> Nous off</span> : null}
                 {room.copilotsOnly ? <span className="room-nous-off" title="Nous opens only copilot panes in this room"><Bot aria-hidden="true" /> Copilots only</span> : null}
-                <span className="room-folder" title={`Project: ${effectivePath}`}>{folderName}</span>
+                {effectivePath === DEFAULT_PROJECT_PATH ? null : <span className="room-folder" title={`Project: ${effectivePath}`}>{folderName}</span>}
                 {roomTypeIcons.length ? (
                   <span
                     className="room-cli-runtime-icons"
@@ -617,6 +647,14 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
       <div className="rooms-controls">
         <div className="rooms-toolbar">
           <DockSearch className="rooms-search" name="room-search" label="Find a room" placeholder="Find a room…" value={roomSearch} onChange={setRoomSearch} />
+          <DockIconButton
+            icon={ArrowUpDown}
+            className="rooms-attention-first"
+            aria-pressed={attentionFirst}
+            label="Rooms that need you first"
+            title={attentionFirst ? "Rooms that need you are first (drag reorder is off). Click for your own order." : "Put rooms that need you first"}
+            onClick={toggleAttentionFirst}
+          />
           <DockButton
             tone="primary"
             icon={Plus}

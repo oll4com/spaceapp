@@ -497,6 +497,9 @@ export function createPaneReports(deps: PaneReportsDeps) {
     latest: (owner: string) => deps.repository.latest(owner),
     latestPlans: (owner: string) => deps.repository.latestPlans(owner),
     finishedSince: (owner: string, since: string) => deps.repository.finishedSince(owner, since),
+    /** Score's Asked the operator: each needs-you since `since`; one saying "none" clears an ask, it asks nothing. */
+    operatorAsksSince: async (owner: string, since: string) => (await deps.repository.needsYouSince(owner, since).catch(() => []))
+      .filter((report) => !/^(?:none|nothing|-)$/i.test(report.needs?.trim() ?? "")).map((report) => ({ at: report.at, text: report.summary })),
     list: (owner: string, paneId: string, limit?: number) => deps.repository.list(owner, paneId, limit)
   };
   return reports;

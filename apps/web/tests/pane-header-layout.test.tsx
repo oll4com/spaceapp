@@ -157,8 +157,11 @@ it("reuses unchanged observed header boxes on warm return and remeasures changed
   act(() => returning.callback(entries, returning as unknown as ResizeObserver));
   expect(reads.get(header)).toBe(0);
   const control = entries.find(entry => entry.target !== header)!;
+  const styleReads = vi.spyOn(window, "getComputedStyle");
   act(() => returning.callback([{ ...control, contentRect: { width: 680, height: 30 } }] as unknown as ResizeObserverEntry[], returning as unknown as ResizeObserver));
   expect(reads.get(header)).toBeGreaterThan(0);
+  // Gaps and paddings were read on the first measure; a resize alone does not read them again (PROBLEMS Π1).
+  expect(styleReads.mock.calls.filter(([element]) => header.contains(element as Node))).toHaveLength(0);
 });
 
 it("computes warm grid columns without root style reads and follows observed rem changes", async () => {

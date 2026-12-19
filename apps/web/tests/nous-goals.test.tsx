@@ -13,7 +13,7 @@ const at = "2026-10-27T08:00:00.000Z";
 const settings = (patch: Partial<NousState["settings"]> = {}): NousState["settings"] => ({
   enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false,
   alwaysApprove: [], paneBoard: nousPaneBoardSettingsSchema.parse({}), standingOrders: nousStandingOrdersSettingsSchema.parse({}), models: nousModelsSettingsSchema.parse({}), fallbackModel: "none",
-  telegramInbound: false, copilotQuestionsNousFirst: true, goals: nousGoalsSettingsSchema.parse({}), ...patch
+  telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals: nousGoalsSettingsSchema.parse({}), ...patch
 });
 const state = (patch: Partial<NousState> = {}): NousState => ({ status: "IDLE", settings: settings(), model: "claude-fable-5-1", effort: "max", running: null, turnsThisHour: 0, lastError: null, openDecisions: 0, inbox: 0,
   goals: { active: 2, nextAt: "2026-10-27T08:01:00.000Z", held: null }, ...patch });

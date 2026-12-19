@@ -708,6 +708,17 @@ describe("BrowserPane", () => {
     expect(screen.queryByPlaceholderText("Type into page")).toBeNull();
   });
 
+  it("never opens the text box by itself when a Go to a handoff card takes a plain Browser pane (operator 18/12)", async () => {
+    apiMock.browserSession.mockResolvedValue(sessionResponse());
+    apiMock.acquireBrowserControl.mockResolvedValue(operatorLease());
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    const join = await screen.findByRole("button", { name: "Join browser session Research Browser" });
+    await waitFor(() => expect(join.hasAttribute("disabled")).toBe(false));
+    fireEvent(window, new CustomEvent(BROWSER_PANE_ACTION_EVENT, { detail: { paneId: "pane:browser-proof", action: "handoff", roomId: "room:browser-proof" } }));
+    expect(await screen.findByRole("button", { name: "Release browser control Research Browser" })).toBeTruthy();
+    expect(screen.queryByPlaceholderText("Type into page")).toBeNull();
+  });
+
   it("restarts a browser closed for the night on its last page when the operator takes control (nous_msg:efbc6ddef88f4e2daebfa884)", async () => {
     apiMock.browserSession.mockResolvedValue(sessionResponse({ status: "CLOSED", isActive: false, pages: [], activePageId: null }));
     apiMock.startBrowserSession.mockResolvedValue(sessionResponse());
@@ -1851,7 +1862,9 @@ describe("BrowserPane", () => {
       detail: { paneId: "pane:browser-proof", action: "handoff", roomId: "room:browser-proof" }
     }));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Browser text input Research Browser")));
+    // Operator 18/12: the live page takes the keys; the text box stays closed until the operator opens it.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("img", { name: "Research Browser browser frame" })));
+    expect(screen.queryByLabelText("Browser text input Research Browser")).toBeNull();
   });
 
   it("does not enter operator mode when the v2 control lease is held elsewhere", async () => {
@@ -2076,6 +2089,20 @@ describe("BrowserPane", () => {
     act(() => socket.serverMessage({ type: "ready", paneId: "pane:browser-proof", sessionId: "browser_session:agent",
       streamId: "browser_stream:test", encoding: "image/jpeg", requestedMode: "REALTIME", resolvedMode: "REALTIME", framesPerSecond: 35 }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  // 18/12 PROBLEMS: 25 × 404 stream-ticket in bursts for a browser the reaper had closed; the view kept asking for tickets.
+  it("stops asking for stream tickets once the server says the session closed", async () => {
+    apiMock.browserSession.mockResolvedValue(streamingSessionResponse());
+    apiMock.browserStreamTicket.mockRejectedValue(Object.assign(new Error("Active browser session was not found."), { status: 404 }));
+    apiMock.browserStreamWebSocketUrl.mockImplementation((ticket: { token: string }) => `ws://space.test/browser?token=${ticket.token}`);
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    await waitFor(() => expect(MockBrowserWebSocket.instances).toHaveLength(1));
+    apiMock.browserSession.mockResolvedValue(sessionResponse({ status: "CLOSED", isActive: false, pages: [], activePageId: null }));
+    act(() => MockBrowserWebSocket.instances[0]!.close());
+    await waitFor(() => expect(apiMock.browserStreamTicket).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(apiMock.browserStreamTicket).toHaveBeenCalledTimes(2);
   });
 
   it("closes the frame stream while the page is hidden and reconnects with a fresh ticket when it shows", async () => {

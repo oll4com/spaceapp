@@ -372,6 +372,12 @@ describe("DesktopMemoryGraph", () => {
     expect(sigmaMock.construct).toHaveBeenCalledTimes(1);
   });
 
+  it("names WebGL instead of showing Sigma's null-context TypeError", () => {
+    sigmaMock.construct.mockImplementationOnce(() => { throw new TypeError("Cannot read properties of null (reading 'blendFunc')"); });
+    render(<DesktopMemoryGraph {...common} nodes={[memoryNode("memory:webgl")]} totalNodes={1} />);
+    expect(screen.getByRole("alert").textContent).toContain("needs WebGL");
+  });
+
   it("keeps the graph workspace visible and offers Retry after WebGL context loss", () => {
     render(<DesktopMemoryGraph {...common} nodes={[memoryNode("memory:context")]} totalNodes={1} />);
     const lostEvent = new Event("webglcontextlost", { cancelable: true });

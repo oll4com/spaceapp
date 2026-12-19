@@ -459,6 +459,18 @@ describe("NeedsYouCard", () => {
     expect(screen.getByRole("article").textContent).not.toContain("(Recommended)");
   });
 
+  it("operator 17/12: Approve shows as sent at once while the server works; a failure brings the card back with its reason", async () => {
+    let reply: (response: Response) => void = () => {};
+    vi.mocked(fetch).mockImplementation(async (input) => String(input).endsWith("/answer") ? new Promise<Response>((resolve) => { reply = resolve; }) : Response.json({}));
+    render(<NeedsYouCard variant="row" open item={card({ source: "MAIL_COPILOT", kind: "REVIEW_REQUESTED",
+      payload: { ask: { question: "Send it?", options: ["Approve", "Decline"], recommended: "Approve", answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:r1" } } } })} />);
+    fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
+    expect(screen.getByRole("status").textContent).toContain("Approve");
+    reply(Response.json({ code: "UPSTREAM", message: "Gmail is down" }, { status: 502 }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not sent"));
+    expect(screen.getByRole("button", { name: /Approve/ })).toBeTruthy();
+  });
+
   it("operator 13/12: Enter on a review's words sends them as a problem report; the card waits for Approve or Decline", async () => {
     render(<NeedsYouCard variant="row" open item={card({ source: "MAIL_COPILOT", kind: "CAMPAIGN_REVIEW",
       payload: { ask: { question: "Review the campaign", options: ["Decline"], answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "CAMPAIGN", itemId: "c1" } } } })} />);
@@ -527,8 +539,7 @@ describe("NeedsYouCard", () => {
     try {
       render(<NeedsYouCard variant="row" open item={card({ source: "NOUS", kind: "NEEDS_HANDS", title: "Dino needs you", body: `• Send the reply to Turso? (Mail Copilot review ${reviewId})`,
         payload: { ask: { question: "Send the reply to Turso?", options: ["Go now", "Failed", "Need links/steps"], recommended: "Go now", answer: { kind: "NOUS" } } } })} />);
-      fireEvent.click(await screen.findByRole("button", { name: "More" }));
-      const mail = await screen.findByRole("region", { name: "Mail" });
+      const mail = await screen.findByRole("region", { name: "What Approve sends" });
       expect(asked).toContain(`/api/mail-copilot/events?reviewId=${encodeURIComponent(reviewId)}`);
       expect(within(mail).getByText("From").nextElementSibling?.textContent).toBe("space_mailbox_2@gmail.com");
       expect(within(mail).getByText("To").nextElementSibling?.textContent).toBe("support@turso.tech");
@@ -558,14 +569,15 @@ describe("NeedsYouCard", () => {
       link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "thread:info@example.invalid:1a23da455ff75e6a" },
       payload: { ask: { question: "Review: a short thank-you.", options: ["Approve", "Decline"], recommended: "Approve", answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:exampleRev40" } },
         review: { text: "Καλησπέρα,\n\nΣας ευχαριστούμε πολύ για τα καλά σας λόγια.", from: "info@example.invalid", to: ["manolis@example.gr"], cc: [], subject: "Re: Τελική παρτίδα", attachments: [], inReplyTo: "m2" } } })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "More" }));
-    const incoming = await screen.findByRole("region", { name: "Mail" });
+    // Operator 19/12: both mails show on the open card, above Approve / Decline, with no More click.
+    const incoming = await screen.findByRole("region", { name: "The mail you answer" });
+    expect(incoming.compareDocumentPosition(screen.getByRole("button", { name: /Approve/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(incoming).getByText("From").nextElementSibling?.textContent).toBe("Manos Kotsovolos <manolis@example.gr>");
     expect(within(incoming).getByText("Received")).toBeTruthy();
     expect(incoming.querySelector(".ny-mail-body")?.textContent).toBe("Σας ευχαριστώ για όλα, υγεία και καλή επιτυχία!");
     fireEvent.click(within(incoming).getByRole("button", { name: "Show more" }));
     expect(incoming.querySelector(".ny-mail-body")?.textContent).toContain("> Η τελική παρτίδα είναι διαθέσιμη.");
-    const reply = screen.getByRole("region", { name: "Reply" });
+    const reply = screen.getByRole("region", { name: "What Approve sends" });
     expect(within(reply).getByText("To").nextElementSibling?.textContent).toBe("manolis@example.gr");
     expect(reply.querySelector(".ny-mail-body")?.textContent).toBe("Καλησπέρα,\n\nΣας ευχαριστούμε πολύ για τα καλά σας λόγια.");
     // The reply rides on the card, so no store read is needed (the Nous app cannot make one).

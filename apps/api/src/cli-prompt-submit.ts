@@ -113,6 +113,8 @@ const COMPOSER_HOLDS_TEXT = "its composer holds text";
 const typedBySession = new Map<string, Array<{ text: string; at: number; requestId?: string }>>();
 const TYPED_KEPT_MS = 86_400_000;
 export function rememberSpaceTyped(sessionId: string, text: string, now = Date.now(), requestId?: string): void {
+  // A session whose newest text is past TYPED_KEPT_MS reads nothing here, so it goes (ended sessions otherwise stayed for the API's life).
+  for (const [id, typed] of typedBySession) if (now - (typed.at(-1)?.at ?? 0) >= TYPED_KEPT_MS) typedBySession.delete(id);
   typedBySession.set(sessionId, [...spaceTypedTexts(sessionId, now), { text, at: now, ...(requestId ? { requestId } : {}) }]);
 }
 export const spaceTypedTexts = (sessionId: string, now = Date.now()) => (typedBySession.get(sessionId) ?? []).filter((entry) => now - entry.at < TYPED_KEPT_MS);

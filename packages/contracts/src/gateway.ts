@@ -1059,6 +1059,13 @@ export const gatewayPoolModelsSchema = z.object({
   fetchedAt: isoSchema
 }).strict();
 export type GatewayPoolModels = z.infer<typeof gatewayPoolModelsSchema>;
+/** Each Azure account's per-minute limits per model as Azure stated them on its last answer, and its last 429 (Gateway › Accounts, operator 18/12). */
+export const gatewayAzureLimitsSchema = z.object({
+  data: z.array(z.object({ accountId: z.string().max(200), account: z.string().max(500), model: z.string().max(200),
+    tokensPerMinute: z.number().int().positive().nullable(), requestsPerMinute: z.number().int().positive().nullable(),
+    seenAt: isoSchema, throttledAt: isoSchema.nullable() }).strict())
+}).strict();
+export type GatewayAzureLimits = z.infer<typeof gatewayAzureLimitsSchema>;
 
 // Keyed by the provider id used in native CLI catalogs. Omitted lists leave discovery to the CLI.
 export const gatewayPaneAvailabilitySchema = z.record(z.string(), z.object({

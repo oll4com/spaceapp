@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { execFile } from "./safe-child-process.js";
 import { claudeCostUsd, costUsd, geminiCostUsd } from "@space/gateway";
@@ -322,6 +323,11 @@ export function readKimiHistory(): Promise<unknown | null> {
 
 // Promisified: runs in the exec helper, not in a fork of the API (docs/agents/server-cpu.md).
 function runHelper(args: string[]): Promise<unknown | null> {
-  return promisify(execFile)("sudo", ["-n", "-u", SPACE_AGENT_USER, HELPER, ...args],
+  // SpaceApp Native (Phase 4.9): the desktop's supervisor sets SPACE_TOKEN_USAGE_HOME; the helper then reads the user's own CLI
+  // folders as the user (no sudo), and the child inherits that variable and SPACE_TOKEN_USAGE_CACHE.
+  const [command, helperArgs] = process.env.SPACE_TOKEN_USAGE_HOME
+    ? [process.execPath, [fileURLToPath(new URL("../../../scripts/space-cli-token-usage.mjs", import.meta.url)), ...args]]
+    : ["sudo", ["-n", "-u", SPACE_AGENT_USER, HELPER, ...args]];
+  return promisify(execFile)(command, helperArgs,
     { timeout: 180_000, maxBuffer: 128 * 1024 * 1024, encoding: "utf8" }).then(({ stdout }) => JSON.parse(stdout) as unknown).catch(() => null);
 }

@@ -10,6 +10,7 @@ import { captureMaskedScreenshot } from "../browser-sessions.js";
 import { childProcessEnv } from "../child-process-env.js";
 import { isPublicAddress, publicTarget, PublicUrlRefusedError } from "../public-url-fetch.js";
 import { spawn } from "../safe-child-process.js";
+import { ownSpaceHostRefusal } from "./self-check.js";
 import type { NousToolOutcome } from "./tool-deps.js";
 
 /**
@@ -92,7 +93,8 @@ export function createUrlLook(config: { chromePath: string; resolve?: Resolver }
       if (navigated.errorText) throw new Error(`${url} did not open (${navigated.errorText})${proxy.refused.length ? `; refused as not public: ${proxy.refused.slice(0, 3).join(", ")}` : ""}.`);
       await loaded;
       await new Promise((done) => setTimeout(done, 800));
-      const png = Buffer.from(await captureMaskedScreenshot(send), "base64");
+      // With the page's session the masked shot reaches cross-site frames too (17/12).
+      const png = Buffer.from(await captureMaskedScreenshot(send, { cdp: client, sessionId }), "base64");
       const at = await send<{ result?: { value?: unknown } }>("Runtime.evaluate", { expression: "location.href", returnByValue: true });
       return { png, url: typeof at.result?.value === "string" ? at.result.value : url.toString() };
     };
@@ -120,6 +122,10 @@ export async function lookAtUrl(look: UrlLook | undefined, url: string, maxBytes
   const shot = await look(url).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
   // A box's core has no Chrome at the configured path (fast.16 lab 3/12: "spawn /usr/bin/google-chrome ENOENT"): the same answer as no look.
   if (shot instanceof Error && /^spawn \S+ ENOENT/.test(shot.message)) return none;
+  // Daily Nous errors 16-17/12 (space_look http://127.0.0.1:4911/ ×15 by helpers proving UI work): Space's own host got the bare private-address refusal.
+  const own = shot instanceof PublicUrlRefusedError ? ownSpaceHostRefusal(url) : null;
+  if (own) return { ok: false, refused: true, display: `Could not look at ${url.slice(0, 120)}`, result: `${own} Nothing was captured. A Space view also needs the operator's sign-in: `
+    + "space_look the browser pane that has it open, or space_send_to_pane an agent pane to take space_authenticated_ui_proof of that view and space_look the screenshot artifact it reports." };
   if (shot instanceof Error) return { ok: false, ...(shot instanceof PublicUrlRefusedError ? { refused: true } : {}), display: `Could not look at ${url.slice(0, 120)}`, result: `${shot.message} Nothing was captured.` };
   if (shot.png.length > maxBytes) return { ok: false, display: "The page image is too large", result: `The page image is ${Math.round(shot.png.length / 1_048_576)} MB, over the ${maxBytes / 1_048_576} MB a look may carry.` };
   return { ok: true, display: `Looked at ${shot.url.slice(0, 120)}`, images: [{ data: shot.png.toString("base64"), mimeType: "image/png" }],

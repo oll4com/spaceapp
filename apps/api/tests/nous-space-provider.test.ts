@@ -128,6 +128,8 @@ describe("Space provider: ids, classes and efforts", () => {
     expect(classifySpaceFailure("OpenCode requested a tool outside Nous.")).toBe("unavailable");
     // 16/12 08:38Z: a connection that never answered fails over instead of ending the turn.
     expect(classifySpaceFailure("GPT-6.2 Sol · Azure OpenAI: fetch failed")).toBe("unavailable");
+    // 14-17/12: Azure's content filter blocking a turn fails over; the next route does not share that filter.
+    expect(classifySpaceFailure("GPT-6.2 Sol · Azure OpenAI: Provider blocked the response: self_harm")).toBe("unavailable");
     // 27/11 06:43/06:51Z: OpenCode that never started fails over instead of ending the turn.
     expect(classifySpaceFailure("Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server.")).toBe("unavailable");
     // 4/12 09:03Z: a turn script that failed to start fails over; its own request check is Space's fault and still ends the turn.
@@ -636,7 +638,7 @@ describe("Space provider router", () => {
     await vi.waitFor(() => expect(selectModel).toHaveBeenCalledTimes(2));
     await service.idle(owner);
     await turn();
-    expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1))).toEqual([["STANDING", false], ["STANDING", true], ["STANDING", false]]);
+    expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1, 3))).toEqual([["STANDING", false], ["STANDING", true], ["STANDING", false]]);
   });
 
   // 21/11 14:00-15:08Z (load 13-19 %): a turn that left the 90 % push unmet escalates its kind's next turn ("push": balanced class at high, tokens.ts), until one meets it.
@@ -665,7 +667,7 @@ describe("Space provider router", () => {
     await turn([push]);
     await turn([push]);
     // 29/11: a turn that starts with an act-needed item runs at high from its first step (medium moved work in 39 % of push turns, high in 61 %); only a turn with none stays at medium.
-    expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1))).toEqual([["STANDING", "push"], ["STANDING", "push"], ["STANDING", false],
+    expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1, 3))).toEqual([["STANDING", "push"], ["STANDING", "push"], ["STANDING", false],
       // The last turn's push was left twice already (unleft), so it carries no item.
       ["STANDING", "push"], ["STANDING", "push"], ["STANDING", false]]);
     // 11/12 (operator «ναι σε ολα», the Claude Max week): an inbox turn carrying the push stays at medium and escalates nothing.
@@ -675,7 +677,7 @@ describe("Space provider router", () => {
       await vi.waitFor(() => expect(selectModel.mock.calls.length).toBeGreaterThan(key === "push-1" ? 0 : 1));
       await service.idle(owner);
     }
-    expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1))).toEqual([["INBOX", false], ["INBOX", false]]);
+    expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1, 3))).toEqual([["INBOX", false], ["INBOX", false]]);
   });
 
   it("keeps the earlier attempt's calls inside the prompt's technical bound", () => {

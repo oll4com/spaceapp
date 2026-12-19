@@ -15,7 +15,7 @@ const copy = <T>(row: T): T => structuredClone(row);
 const plusMs = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
 const isActive = (status: EngineerProjectStatus) => ENGINEER_ACTIVE_STATUSES.includes(status);
 
-export interface EngineerProjectFilter { statuses?: EngineerProjectStatus[]; /** No limit: every matching project. */ limit?: number }
+export interface EngineerProjectFilter { statuses?: EngineerProjectStatus[]; /** No limit: every matching project. */ limit?: number; /** Newest updated first (a page of finished projects). */ recent?: boolean }
 export type EngineerTriagePatch = Partial<Pick<EngineerProject, "kind" | "title" | "brief" | "priority" | "areas" | "planId">>;
 /** Fields a status move may set alongside the status. */
 export type EngineerMovePatch = Partial<Pick<EngineerProject, "paneId" | "model" | "worktree" | "branch" | "blockedReason">> & { ticket?: string };
@@ -92,7 +92,8 @@ export class InMemoryEngineerCopilotRepository implements EngineerCopilotReposit
   }
   async getProject(owner: string, id: string) { const row = this.projects.get(id); return row?.ownerUserId === owner ? copy(row) : null; }
   async listProjects(owner: string, filter: EngineerProjectFilter) {
-    return this.owned(owner).filter((row) => !filter.statuses?.length || filter.statuses.includes(row.status)).sort(projectOrder).slice(0, filter.limit).map(copy);
+    return this.owned(owner).filter((row) => !filter.statuses?.length || filter.statuses.includes(row.status))
+      .sort((a, b) => (filter.recent ? b.updatedAt.localeCompare(a.updatedAt) : 0) || projectOrder(a, b)).slice(0, filter.limit).map(copy);
   }
   async triage(owner: string, id: string, patch: EngineerTriagePatch) {
     const row = this.projects.get(id);
@@ -267,7 +268,7 @@ export class PostgresEngineerCopilotRepository implements EngineerCopilotReposit
   getProject(owner: string, id: string) { return this.one(`SELECT ${PROJECT_COLUMNS} FROM engineer_copilot_projects WHERE owner_user_id=$1 AND id=$2`, [owner, id], projectRow); }
   listProjects(owner: string, filter: EngineerProjectFilter) {
     return this.many(`SELECT ${PROJECT_COLUMNS} FROM engineer_copilot_projects WHERE owner_user_id=$1 AND ($2::text[] IS NULL OR status = ANY($2::text[]))
-      ORDER BY priority, created_at, id LIMIT $3`, [owner, filter.statuses?.length ? filter.statuses : null, filter.limit ?? null], projectRow);
+      ORDER BY CASE WHEN $4::boolean THEN updated_at END DESC NULLS LAST, priority, created_at, id LIMIT $3`, [owner, filter.statuses?.length ? filter.statuses : null, filter.limit ?? null, filter.recent ?? false], projectRow);
   }
   triage(owner: string, id: string, patch: EngineerTriagePatch) {
     return this.one(`UPDATE engineer_copilot_projects SET kind=coalesce($3, kind), title=coalesce($4, title), brief=coalesce($5, brief), priority=coalesce($6, priority),

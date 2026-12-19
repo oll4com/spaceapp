@@ -3,6 +3,7 @@ import type { SpaceNotification } from "@space/contracts";
 import { InMemoryNousRepository } from "@space/db";
 import { createNousService, toolSubjects, type NousRunner, type NousServiceDeps } from "../src/nous/service.js";
 import { heldCardLine, heldQuestionItem, heldQuestionRecall, renderHeldQuestions } from "../src/nous/copilot-questions.js";
+import { memoryEntries } from "../src/nous/operator-facts.js";
 import { itemActed, type NousTurnAct, type NousTurnItem } from "../src/nous/turn-items.js";
 import { askLines } from "../src/nous/daily-review.js";
 import { NOUS_RETRIEVED_SECTION_CHARS } from "../src/nous/retrieval.js";
@@ -177,7 +178,7 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
       { source: "Job Copilot memory", id: "jobmem:S60Ur8lh8uZK", key: "grades", text: "Never ask for GPA or grades: skip the field.", updatedAt: "2026-10-20T00:00:00.000Z" },
       { source: "Freelance Copilot memory", id: "flmem:other0001", key: "gpa", text: "Another copilot's memory.", updatedAt: "2026-10-20T00:00:00.000Z" }
     ]);
-    const memory = await heldQuestionRecall(card, { copilot, space: async () => space });
+    const memory = await heldQuestionRecall(card, { copilot, space: async () => memoryEntries(space) });
     expect(copilot).toHaveBeenCalledWith(expect.stringContaining("gpa"));
     expect(memory).toEqual(['jobmem:S60Ur8lh8uZK "grades" → Never ask for GPA or grades: skip the field.',
       'space_memory:grades0001 "Job applications never give grades" → Never give a GPA or any grade on an application: skip the field or write N/A.']);

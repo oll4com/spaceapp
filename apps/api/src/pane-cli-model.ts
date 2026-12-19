@@ -6,7 +6,7 @@ import type { CodexAppServerSocketControlService, CodexAppServerSocketModelOptio
 import { reasoningEffortSchema, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { SpaceConflictError, SpaceFeatureDisabledError, type SpaceStore } from "@space/runtime";
 import {
-  createNativeCliModelCatalog, findNativeCliModel, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, withOmpSessionModel
+  claudePaneModelFamily, createNativeCliModelCatalog, findNativeCliModel, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, withOmpSessionModel
 } from "./cli-native-model-picker.js";
 import { codexDirectParityCodexHome, isCodexDirectParityRuntime, isDirectOperatorParityRuntime } from "./cli-parity.js";
 import { findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
@@ -20,6 +20,7 @@ import type { createCodexThreadSettings } from "./codex-thread-settings.js";
 import { findCodexWriterThreads } from "./codex-thread-writer.js";
 import { resolvePaneCodexThreadId } from "./pane-codex-thread.js";
 import { roomTerminalState } from "./room-terminal-screen.js";
+import type { ClaudeNativeTurns } from "./claude-native-turns.js";
 
 /**
  * A CLI pane's model and effort: for native-picker CLIs the advertised catalog with the model and effort read back from the
@@ -40,6 +41,8 @@ export function createPaneCliModel(options: {
   /** Where the last good native catalogs survive a restart (createNativeCliModelCatalog `keptPath`). */
   nativeModelCatalogPath?: string;
   picker?: DailyPickerCatalog;
+  /** Claude's transcript: the model and effort that answered, when the screen no longer shows them. */
+  readClaudeTurns?: (session: PaneCliSession) => Promise<ClaudeNativeTurns | null>;
 }) {
   const { store, cliTerminalManager, cliRuntimeRegistryCache, codexSessionSocketProbe, codexSocketControlFactory, findCodexThreadRuntimeSettings } = options;
   const loadAzureCatalog = createCodexAzureCatalog(undefined, options.picker?.disabled);
@@ -66,13 +69,21 @@ export function createPaneCliModel(options: {
     ]);
     // A pane is pinned to its model at launch, which need not be the catalog's first entry.
     // Stored ids may be full (`claude-opus-5-5`) while the catalog holds `claude:opus`; a scrolled-away banner left the chip blank (13/12).
-    const stored = session.modelId ? findNativeCliModel(models, session.modelId, session.runtimeId)?.id ?? null : null;
-    const modelId = nativeCliConfirmedModel(screen.text, models, session.runtimeId) ?? stored;
+    const claude = session.runtimeId === "cli:claude";
+    // An unpinned Claude row holds a launch guess (the runtime's "sonnet", the pane's effort), never passed to Claude (18/12: Leo ran Opus high, the chip read Sonnet MED).
+    const storedTrusted = session.modelId && (!claude || claudePaneModelFamily(session.modelId));
+    const stored = storedTrusted ? findNativeCliModel(models, session.modelId!, session.runtimeId)?.id ?? null : null;
+    const onScreen = nativeCliConfirmedModel(screen.text, models, session.runtimeId);
+    const native = !onScreen && claude ? await options.readClaudeTurns?.(session).catch(() => null) ?? null : null;
+    const answered = native?.modelPick?.model ?? native?.modelId;
+    const transcript = answered ? findNativeCliModel(models, answered, session.runtimeId)?.id ?? null : null;
+    const modelId = onScreen ?? transcript ?? stored;
     const model = models.find(entry => entry.id === modelId);
+    const fallbackEffort = transcript ? native?.modelPick?.effort ?? native?.reasoningEffort : stored === modelId ? session.reasoningEffort : null;
     return {
       sessionId: session.sessionId, threadId: null, models, controlMode: "NATIVE",
       current: modelId ? { modelId, reasoningEffort: nativeCliConfirmedReasoning(screen.text, session.runtimeId, model)
-        ?? (stored === modelId && model?.supportedReasoningEfforts.includes(session.reasoningEffort ?? '') ? session.reasoningEffort! : 'unknown') } : null,
+        ?? (fallbackEffort && model?.supportedReasoningEfforts.includes(fallbackEffort) ? fallbackEffort : 'unknown') } : null,
       isTurnActive: roomTerminalState(screen.text) === "RUNNING"
     };
   };

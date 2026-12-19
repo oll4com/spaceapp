@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOTIFICATION_SOURCES, needsYouCardTexts, type SpaceNotification } from "@space/contracts";
+import { NOTIFICATION_SOURCES, needsYouCardTexts, type Pane, type SpaceNotification } from "@space/contracts";
 import { notificationRow } from "../src/features/notifications/NotificationRow.js";
 import { NotificationCenterDock } from "../src/features/notifications/NotificationCenterDock.js";
 import { NotificationSettingsCard } from "../src/features/notifications/NotificationSettingsCard.js";
@@ -91,6 +91,10 @@ describe("Space notifications (web)", () => {
     // Rooms with open notifications count as needing attention.
     expect(workspaceRoomActivity([], {}, 0, 2).attention).toBe(true);
     expect(workspaceRoomActivity([], {}, 0, 0).attention).toBe(false);
+    expect(workspaceRoomActivity([], {}, 0, 2)).toMatchObject({ reasons: ["2 waiting for you"], urgent: false, paneId: null });
+    const failed = { id: "pane:f", title: "Felix", status: "ERROR", isClosed: false } as Pane;
+    expect(workspaceRoomActivity([failed], {}, 0, 1, [{ title: "Reply to Bruno", priority: "ATTENTION", refs: { paneId: "pane:t" } }]))
+      .toMatchObject({ reasons: ["Felix: failed", "Reply to Bruno"], urgent: true, paneId: "pane:f" });
   });
 
   it("a timed refresh with the same answer notifies no one (the Nous tabs page again on every store change); a change or an action's refresh does", async () => {
@@ -111,6 +115,34 @@ describe("Space notifications (web)", () => {
     expect(peekNotificationStore().items[0]?.status).toBe("READ");
     expect(listener).toHaveBeenCalledTimes(2);
     stop();
+  });
+
+  it("between full reads asks only for what changed since the newest change it holds and merges it in order", async () => {
+    resetNotificationStore("user:me");
+    const old = notification("old", { createdAt: "2026-12-18T07:00:00.000Z", updatedAt: "2026-12-18T07:00:00.000Z" });
+    const read = notification("read", { createdAt: "2026-12-18T07:05:00.000Z", updatedAt: "2026-12-18T07:06:00.000Z" });
+    apiMock.notificationsPending.mockResolvedValue(pending([]));
+    apiMock.notifications.mockResolvedValueOnce({ notifications: [read, old] });
+    await refreshNotifications();
+    expect(apiMock.notifications).toHaveBeenLastCalledWith({ status: "ALL", limit: 100 });
+    const fresh = notification("fresh", { createdAt: "2026-12-18T07:10:00.000Z", updatedAt: "2026-12-18T07:10:00.000Z" });
+    apiMock.notifications.mockResolvedValueOnce({ notifications: [fresh, { ...old, status: "ACKED", updatedAt: "2026-12-18T07:10:00.000Z" }] });
+    await refreshNotifications();
+    expect(apiMock.notifications).toHaveBeenLastCalledWith({ status: "ALL", limit: 100, updatedSince: "2026-12-18T07:06:00.000Z" });
+    expect(peekNotificationStore().items.map((item) => [item.id, item.status])).toEqual([["notification:fresh", "OPEN"], ["notification:read", "OPEN"], ["notification:old", "ACKED"]]);
+  });
+
+  it("an answered card that comes back ACKED from a changes-only read leaves the unread dock (CHECK3 18/12)", async () => {
+    const card = notification("card", { source: "NOUS", kind: "NEEDS_HANDS", status: "READ", title: "Upwork needs you", dedupeKey: "nous:pane:pane:mail" });
+    apiMock.notificationsPending.mockResolvedValue({ ...pending([card]), total: 1, latest: [card] });
+    apiMock.notifications.mockResolvedValue({ notifications: [card] });
+    render(<NotificationCenterDock />);
+    expect(await screen.findByText("Upwork needs you")).toBeTruthy();
+    apiMock.notificationsPending.mockResolvedValue({ ...pending([]), total: 0, latest: [] });
+    apiMock.notifications.mockResolvedValue({ notifications: [{ ...card, status: "ACKED", updatedAt: new Date(Date.parse(card.updatedAt) + 1000).toISOString() }] });
+    await act(async () => { await refreshNotifications(); });
+    expect(apiMock.notifications).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: card.updatedAt }));
+    await waitFor(() => expect(screen.queryByText("Upwork needs you")).toBeNull());
   });
 
   it("a card answered on another client leaves its toast at the next refresh (spec v2 §7, plan clipboard:aE7U1J_gU9OV step 4)", async () => {
@@ -514,8 +546,15 @@ describe("Space notifications (web)", () => {
       expect(card.textContent).toContain("Checked: each tab opens on dev");
       // No plan view exists without Nous, so the card offers no dead Open plan.
       expect(within(card).queryByRole("button", { name: "Open plan" })).toBeNull();
+      // The server keeps the acked record in the list: the open row still closes (PROVE_NOTIFICATIONS_COMPLETED 18/12).
+      const acked = { ...done, status: "ACKED" as const };
+      apiMock.ackNotification.mockResolvedValue({ notification: acked });
+      apiMock.notifications.mockResolvedValue({ notifications: [acked, update] });
+      apiMock.notificationsPending.mockResolvedValue(pending([update]));
       fireEvent.click(within(card).getByRole("button", { name: "Seen it" }));
       await waitFor(() => expect(apiMock.ackNotification).toHaveBeenCalledWith("notification:done"));
+      await waitFor(() => expect(screen.queryByRole("article", { name: "Bring the tabs back" })).toBeNull());
+      expect(screen.queryByRole("button", { name: /Done: four tabs/ })).toBeNull();
     } finally { writeHiddenDockIds([]); }
   });
 

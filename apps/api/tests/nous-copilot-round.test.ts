@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { COPILOT_QUIET_MS, copilotRoundFileStore, createCopilotRound } from "../src/nous/copilot-round.js";
 import type { NousCopilotItem } from "../src/nous/tool-deps.js";
+import { itemActed, type NousTurnAct } from "../src/nous/turn-items.js";
 
 const at = Date.parse("2026-11-30T12:00:00Z"), hour = 3_600_000;
 const item = (copilot: string, id: string, hoursOld: number) => ({ copilot, kind: "DRAFT", id, paneId: null, title: `title ${id}`, detail: "", createdAt: new Date(at - hoursOld * hour).toISOString() }) as NousCopilotItem;
 
 it("lists a copilot once its open items sat the named 4 h, again only after another 4 h (plan ctLH0WLP19Wf B7)", async () => {
   const round = createCopilotRound(), items = [item("job", "j1", 4.5), item("job", "j2", 1), item("marketing", "m1", 2)];
-  expect(await round("o", items, at)).toEqual([["copilot-round:job", expect.stringMatching(/^Copilot round: job has 2 open items, the oldest 5 h with no move: read its items \(space_copilot_items\).*DRAFT j1 "title j1"; DRAFT j2/)]]);
+  expect(await round("o", items, at)).toEqual([["copilot-round:job", expect.stringMatching(/^Copilot round: job has 2 open items, the oldest 5 h with no move: read its items \(space_copilot_items\).*DRAFT j1 "title j1"; DRAFT j2/), expect.any(Array)]]);
   expect(await round("o", items, at + hour)).toEqual([]);
   expect((await round("o", items, at + 3 * hour)).map(([key]) => key)).toEqual(["copilot-round:marketing"]);
   expect((await round("o", items, at + 4 * hour)).map(([key]) => key)).toEqual(["copilot-round:job"]);
@@ -30,7 +31,7 @@ it("1/12 stable (MAIL re-listed at each API restart): a new round lists only a 4
 it("1/12 stable (FREELANCE's account item, the operator's, listed to Nous 7 times a day): items only the operator moves are never listed", async () => {
   const round = createCopilotRound(), own = (copilot: string, kind: string) => ({ ...item(copilot, kind, 382), kind });
   expect(await round("o", [own("FREELANCE", "ACCOUNT"), own("MAIL", "CAMPAIGN"), own("DESIGN", "APPROVAL")], at + 2 * hour)).toEqual([]);
-  expect(await round("o", [own("FREELANCE", "ACCOUNT"), own("MAIL", "REVIEW")], at + 2 * hour + 8 * hour)).toEqual([["copilot-round:MAIL", expect.stringContaining("1 open item")]]);
+  expect(await round("o", [own("FREELANCE", "ACCOUNT"), own("MAIL", "REVIEW")], at + 2 * hour + 8 * hour)).toEqual([["copilot-round:MAIL", expect.stringContaining("1 open item"), expect.any(Array)]]);
 });
 
 it("11-14/12 stable (mcamp:S03YMG0vEEjH listed every 4 h for 68 h after Nous resolved its pause card): a paused Mail campaign moves by its own card, never the round", async () => {
@@ -47,4 +48,15 @@ it("3-4/12 stable (MAIL re-listed within the restart hour by deploys minutes apa
   expect((await createCopilotRound(store)("o", items, at + 4 * hour)).map(([key]) => key)).toEqual(["copilot-round:MAIL"]);
   const unreadable = createCopilotRound({ read: async () => { throw new Error("EACCES"); }, write: async () => { throw new Error("EACCES"); } });
   expect((await unreadable("o", items, at)).map(([key]) => key)).toEqual(["copilot-round:MAIL"]);
+});
+
+it("step log 18/12 (MARKETING review mktpost:_nFkXOmEoLNB passed in words by 5 turns over 20 h): each open item rides the line as a held turn item", async () => {
+  const review = { ...item("MARKETING", "mktpost:p1", 4.2), kind: "REVIEW" }, question = { ...item("MARKETING", "mktq:q1", 4.2), kind: "QUESTION" };
+  const [[, , items]] = await createCopilotRound()("o", [review, question], at);
+  expect(items).toEqual([expect.objectContaining({ key: "review:mktpost:p1", kind: "REVIEW", review: "mktpost:p1" }),
+    expect.objectContaining({ key: "copilot:mktq:q1", kind: "QUESTION", refs: ["mktq:q1"] })]);
+  const act = (name: string, args: Record<string, unknown>): NousTurnAct => ({ name, args, ok: true, subjects: [] });
+  expect(itemActed(items[0]!, [act("space_copilot_items", { copilot: "MARKETING" })])).toBe(false);
+  expect(itemActed(items[0]!, [act("space_ask_operator", { action: { itemId: "mktpost:p1", decision: "reject" } })])).toBe(true);
+  expect(itemActed(items[1]!, [act("space_copilot_brief", { pane: "Kate", text: "about mktq:q1: ..." })])).toBe(true);
 });

@@ -621,7 +621,7 @@ function sourceStorageUriFromRelativePath(
   );
 }
 
-function localAgentFilePath(artifactRoot: string, artifact: Artifact): string {
+export function localAgentFilePath(artifactRoot: string, artifact: Artifact): string {
   const parsed = new URL(artifact.storageUri);
   const segments = parsed.pathname.split("/").filter(Boolean).map(decodeURIComponent);
   if (parsed.protocol !== "space-artifact:" || parsed.hostname !== "agent-files" || segments.length !== 5) {

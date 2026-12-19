@@ -26,3 +26,10 @@
 .nous-task-run-where { margin: 0; font-size: var(--dock-font-sm); }
 .nous-task-run-detail, .nous-task-run-report { margin: 0.35rem 0 0; color: var(--dock-text); font-size: var(--dock-font-sm); line-height: 1.5; }
 .nous-requests-search { margin-bottom: 0.25rem; }
+.nous-task-run-reason { background: var(--dock-warning-soft); color: var(--dock-warning); }
+.nous-task-run-log { margin-top: 0.35rem; font-size: var(--dock-font-sm); }
+.nous-task-run-log summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--dock-accent); }
+.nous-task-run-log dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.15rem 0.75rem; margin: 0; }
+.nous-task-run-log dd { margin: 0; }
+.nous-task-run-log pre { margin: 0.25rem 0 0.5rem; padding: 0.5rem; max-height: 20rem; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--dock-soft); color: var(--dock-text); border-radius: var(--dock-radius-sm); }
+.nous-task-run-events { margin: 0.35rem 0 0; padding-left: 1.2rem; line-height: 1.5; }

@@ -42,10 +42,10 @@ vi.mock('node:fs', async importOriginal => {
       : (actual.readFileSync as (...args: unknown[]) => unknown)(path, ...rest)) as typeof actual.readFileSync
   };
 });
-import { ORPHAN_CHROME_GRACE_MS, allocateDisplay, browserSessionDisplayCapacity, createBrowserSessionManager, releaseDisplay, stopChromeAndDisplay } from '../src/browser-sessions.js';
+import { ORPHAN_CHROME_GRACE_MS, allocateDisplay, browserSessionDisplayCapacity, chromeUserAgentPlatform, createBrowserSessionManager, releaseDisplay, stopChromeAndDisplay } from '../src/browser-sessions.js';
 import { getApiConfig } from '../src/config.js';
 
-async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUTUBE', profile = 'profile', cdpSendTimeoutMs?: number) {
+async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUTUBE', profile = 'profile', cdpSendTimeoutMs?: number, env: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'browser-lifecycle-'));
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise<void>(resolve => server.once('listening', resolve));
@@ -108,7 +108,7 @@ async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUT
   const pane = store.createPane({ roomId: room.id, title: 'Browser lifecycle', mode });
   const session = store.createPaneBrowserSession({ sessionId: 'browser_session:lifecycle', agentNumber: 1, paneId: pane.id, roomId: room.id,
     profileId: 'profile:lifecycle', profilePath: join(root, profile), viewport: 'wide', targetUrl: null, status: 'READY', isActive: true });
-  const manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_CHROME_PATH: process.execPath, SPACE_BROWSER_SESSIONS_XVFB_PATH: '/fixture/Xvfb', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true', SPACE_VPN_SOCKS_PROXIES: 'greece=10.20.1.2:1080,thailand=10.20.2.2:1080' }), cdpSendTimeoutMs });
+  const manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_CHROME_PATH: process.execPath, SPACE_BROWSER_SESSIONS_XVFB_PATH: '/fixture/Xvfb', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true', SPACE_VPN_SOCKS_PROXIES: 'greece=10.20.1.2:1080,thailand=10.20.2.2:1080', ...env }), cdpSendTimeoutMs });
   return { manager, pane, store, session, children, cdpMethods, scriptSources, windowMoves, lifecycle, playMedia: (on: boolean) => { mediaPlaying = on; }, failWindowMoves: (on: boolean) => { windowMovesFail = on; }, listTargets: () => { listTargets = true; }, mute: (on: boolean) => { muted = on; },
     hold: () => { holdChrome = true; }, release: () => releaseChrome?.(),
     async cleanup() { await manager.closeAll(); for (const socket of server.clients) socket.terminate(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(root, { recursive: true, force: true }); } };
@@ -234,6 +234,22 @@ describe('managed browser runtime lifecycle', () => {
       expect(chrome.env?.DISPLAY).toMatch(/^:\d+$/);
       expect(chrome.args.some(arg => arg.startsWith('--headless') || arg.startsWith('--user-agent'))).toBe(false);
     } finally { await f.cleanup(); mocks.chromeVersion = null; }
+  });
+  it('on a desktop opens a Google account browser in a real window, without Xvfb, on the real GPU (SpaceApp Native Phase 5)', async () => {
+    mocks.chromeVersion = chrome157;
+    const f = await fixture('YOUTUBE', 'google-accounts/owner/account', undefined, { SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'false', SPACE_BROWSER_SESSIONS_DESKTOP_WINDOW: 'true' });
+    try {
+      await f.manager.getActive(f.pane);
+      const chrome = f.children.find(child => child.command === process.execPath)!;
+      expect(f.children.filter(child => child.command === '/fixture/Xvfb')).toHaveLength(0);
+      expect(chrome.env?.DISPLAY).toBe(process.env.DISPLAY);
+      expect(chrome.args.some(arg => arg.startsWith('--headless') || arg.includes('swiftshader'))).toBe(false);
+    } finally { await f.cleanup(); mocks.chromeVersion = null; }
+  });
+  it('names the desktop platform in the user agent of a headless Chrome', () => {
+    expect(chromeUserAgentPlatform('win32')).toBe('Windows NT 10.0; Win64; x64');
+    expect(chromeUserAgentPlatform('darwin')).toBe('Macintosh; Intel Mac OS X 10_15_7');
+    expect(chromeUserAgentPlatform('linux')).toBe('X11; Linux x86_64');
   });
   it('minimizes an idle headless window, freezes its pages only then, and restores both on the next use (light browser step 5)', async () => {
     mocks.chromeVersion = chrome157;

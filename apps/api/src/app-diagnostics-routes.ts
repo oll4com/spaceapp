@@ -6,7 +6,8 @@ import {
   acquireAppDiagnosticsVideoLeaseInputSchema, appDiagnosticsEventBatchMaxBytes, appDiagnosticsEventBatchSchema,
   appDiagnosticsSupportReportInputSchema, appDiagnosticsSupportReportLogMaxBytes, appDiagnosticsVideoSegmentMaxBytes, appDiagnosticsVideoSegmentQuerySchema, updateAppDiagnosticsInputSchema
 } from "@space/contracts";
-import type { SpaceStore } from "@space/runtime";
+import type { Event } from "@space/contracts";
+import { makeSpaceId, type SpaceStore } from "@space/runtime";
 import { type AppDiagnosticsService, AppDiagnosticsServiceError } from "./app-diagnostics.js";
 import { sendApiError } from "./http-errors.js";
 import { recordAudit } from "./request-audit.js";
@@ -42,6 +43,7 @@ export function registerAppDiagnosticsSettingsRoutes(app: FastifyInstance, optio
   store: SpaceStore;
   appDiagnosticsService: AppDiagnosticsService;
   routeOptions: Pick<RouteShorthandOptions, "config">;
+  publishEvent?: (event: Event) => void;
 }) {
   const { store, appDiagnosticsService, routeOptions: defaultRouteRateLimitOptions } = options;
   app.get("/api/app-diagnostics", defaultRouteRateLimitOptions, async () => appDiagnosticsService.getStatus());
@@ -53,6 +55,8 @@ export function registerAppDiagnosticsSettingsRoutes(app: FastifyInstance, optio
     const before = await appDiagnosticsService.getStatus();
     const status = await appDiagnosticsService.setEnabled(input.isEnabled, request.user.id);
     if (before.isEnabled !== status.isEnabled) {
+      options.publishEvent?.({ id: makeSpaceId("event"), roomId: null, paneId: null, turnId: null, workflowId: null, traceId: makeSpaceId("trace"),
+        type: "APP_DIAGNOSTICS_CHANGED", message: "App diagnostics changed", payload: {}, createdAt: new Date().toISOString() });
       await recordAudit(store, request, {
         action: `admin.app_diagnostics.${status.isEnabled ? "enabled" : "disabled"}`,
         targetType: "app_diagnostics",

@@ -6,7 +6,7 @@ import { agentRuntimeRegistrySchema, agentRuntimeSchema, hibernatedIdleSince, hi
 import { InMemorySpaceStore } from "@space/runtime";
 import { rememberSpaceTyped } from "../src/cli-prompt-submit.js";
 import { CliTerminalManager } from "../src/cli-terminal.js";
-import { hibernatablePanes, runsBackgroundJob, sweepHibernatePanes } from "../src/pane-hibernate-sweep.js";
+import { CLIENT_DETACH_GRACE_MS, hibernatablePanes, runsBackgroundJob, sweepHibernatePanes } from "../src/pane-hibernate-sweep.js";
 import { enabledCliConfig, readyRuntimeAuth } from "./support/cli-runtimes-harness.js";
 
 vi.spyOn(CliTerminalManager.prototype, "sampleHostMetrics").mockResolvedValue(undefined);
@@ -81,9 +81,40 @@ describe("Idle CLI panes hibernate (plan clipboard:YqhRIXfLAnfK step 2β, operat
 
   it("never sleeps a pane whose terminal a web client has attached right now (5/12: wake on view woke it again 2 s later)", async () => {
     const { deps, idle, done } = fixture();
-    expect((await hibernatablePanes({ ...deps, attached: (sessionId) => sessionId === idle.sessionId })).map(({ session }) => session.sessionId))
-      .toEqual([done.sessionId]);
-    expect((await hibernatablePanes({ ...deps, attached: () => false })).map(({ session }) => session.sessionId)).toEqual([idle.sessionId, done.sessionId]);
+    const lastClientAt = (sessionId: string) => sessionId === idle.sessionId ? NOW : NOW - 60 * 60_000;
+    expect((await hibernatablePanes({ ...deps, lastClientAt })).map(({ session }) => session.sessionId)).toEqual([done.sessionId]);
+    expect((await hibernatablePanes({ ...deps, lastClientAt: () => NOW - 60 * 60_000 })).map(({ session }) => session.sessionId)).toEqual([idle.sessionId, done.sessionId]);
+  });
+
+  it("keeps a pane awake for the grace after its browser detached or the API started (18/12: 8 panes slept 30-50 s after a drop, woke ~1 min later)", async () => {
+    const { deps, idle, done } = fixture();
+    const asleep = async (detachedMsAgo: number) => (await hibernatablePanes({ ...deps, lastClientAt: () => NOW - detachedMsAgo }))
+      .map(({ session }) => session.sessionId);
+    expect(await asleep(40_000)).toEqual([]);
+    expect(await asleep(CLIENT_DETACH_GRACE_MS - 1)).toEqual([]);
+    expect(await asleep(CLIENT_DETACH_GRACE_MS)).toEqual([idle.sessionId, done.sessionId]);
+  });
+
+  it("reports the last client time: now while attached, the last detach after, the API's start before any", () => {
+    const manager = new CliTerminalManager({ store: {} as never, config: {} as never,
+      discoverRuntimes: async () => agentRuntimeRegistrySchema.parse({ data: [] }) });
+    const internals = manager as unknown as { sessions: Map<string, unknown>; startedAtMs: number;
+      unregisterSocket(managed: unknown, socket: unknown): void };
+    expect(manager.lastClientAt("cli_session:never")).toBe(internals.startedAtMs);
+    const socket = {};
+    const managed = { sessionId: "cli_session:seen", sockets: new Set([socket]), socketReplayBuffers: new Map(), socketClients: new Map(),
+      legacyControllerSocket: null, clientSockets: new Map() };
+    internals.sessions.set(managed.sessionId, managed);
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    try {
+      expect(manager.lastClientAt(managed.sessionId)).toBe(NOW);
+      vi.setSystemTime(NOW + 1_000);
+      internals.unregisterSocket(managed, socket);
+      vi.setSystemTime(NOW + 90_000);
+      expect(manager.lastClientAt(managed.sessionId)).toBe(NOW + 1_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does nothing when the owner turned it off", async () => {

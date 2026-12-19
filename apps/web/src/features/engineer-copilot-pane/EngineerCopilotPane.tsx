@@ -135,12 +135,12 @@ export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopil
       <CopilotNotice text={notice || data.error} loaded={Boolean(state)} />
       <div className="jc-body">
         <section className="jc-main ec-main" aria-label={t("Projects")} data-active={boardShown ? "true" : "false"} aria-hidden={boardShown ? undefined : "true"}>
-          <ProjectsView paneId={pane.id} projects={projects} onChanged={() => void data.refresh()} />
+          <ProjectsView paneId={pane.id} projects={projects} moreFinished={state?.more?.finished} onChanged={() => void data.refresh()} onMoreFinished={() => data.showMore("finishedPages")} />
         </section>
         <div className="jc-rail-handle" role="separator" aria-orientation="vertical" aria-label={t("Resize the Engineer Copilot rail")} aria-hidden={rail.collapsed ? "true" : undefined}
           onPointerDown={onResizeStart} onPointerMove={onResizeMove} onPointerUp={onResizeEnd} onPointerCancel={onResizeEnd} onDoubleClick={() => setRail((current) => ({ ...current, width: RAIL_DEFAULT_WIDTH }))} />
         <CopilotRail firstRead={{ text: notice || data.error, loaded: Boolean(state) }} tabs={tabs} active={activeTab} collapsed={rail.collapsed} layout={layout} onSelect={selectTab}>
-          {railOpen && activeTab === "activity" ? <ActivityTab paneId={pane.id} events={state?.events ?? []} projects={projects} onChanged={() => void data.refresh()} /> : null}
+          {railOpen && activeTab === "activity" ? <ActivityTab paneId={pane.id} events={state?.events ?? []} projects={projects} more={state?.more?.events} onChanged={() => void data.refresh()} onMore={() => data.showMore("eventPages")} /> : null}
           {railOpen && activeTab === "memory" ? <MemoryTab paneId={pane.id} /> : null}
           {railOpen && activeTab === "setup" && state ? <SetupTab paneId={pane.id} metadata={state.metadata} onChange={data.setMetadata} /> : null}
           <div key={agent.terminalKey} className="jc-panel-terminal" role="tabpanel" id="jc-panel-terminal" aria-labelledby="jc-tab-terminal" data-active={railOpen && activeTab === "terminal" ? "true" : "false"}>

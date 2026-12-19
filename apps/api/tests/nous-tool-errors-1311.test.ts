@@ -3,6 +3,7 @@ import type { ClipboardItem, Pane, Room } from "@space/contracts";
 import { createNousTools, ignoredArgsNote, type NousToolDeps } from "../src/nous/tools.js";
 import { NOUS_DB_COLUMN_SYNONYMS } from "../src/nous/db.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
+import { historicalToolHold } from "../src/nous/tool-holds.js";
 import { nousNetCheckArgsSchema } from "../src/nous/web.js";
 import { z } from "zod";
 
@@ -176,13 +177,14 @@ describe("Daily Nous errors 13/11 night: the next 48 h of failed calls", () => {
     expect(read).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/^No open pane named "Zoe" in Felix\..* Open panes: Andy\./) });
   });
 
-  it("records WAITING_DATE without nextCheckInMinutes 60 minutes ahead and says so (19:00 ×2; 14/11 review)", async () => {
+  it("refuses WAITING_DATE without nextCheckInMinutes and records nothing, so no hourly park/reopen (operator 18/12; was a 60-minute default)", async () => {
     const record = vi.fn(async () => {});
     const watch = createNousPaneWatch({ repository: { list: async () => [], record } as never, now: () => Date.parse("2026-11-13T19:00:00Z") });
     const at = pane("pane:andy0001", "Andy", "room:felix001");
-    expect(await watch.checked(owner, room("room:felix001", "Felix"), at, { verdict: "WAITING_DATE" } as never))
-      .toMatchObject({ ok: true, result: expect.stringMatching(/^Recorded; next check 2026-11-13T20:00:00\.000Z \(no nextCheckInMinutes: WAITING_DATE looks again in 60 minutes/) });
-    expect(record).toHaveBeenCalledWith(owner, expect.objectContaining({ verdict: expect.objectContaining({ verdict: "WAITING_DATE", nextCheckAt: "2026-11-13T20:00:00.000Z" }) }));
+    const refused = await watch.checked(owner, room("room:felix001", "Felix"), at, { verdict: "WAITING_DATE" } as never);
+    expect(refused).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/^WAITING_DATE needs nextCheckInMinutes:/) });
+    expect(historicalToolHold("space_pane_checked", refused.result)).toBe(true);
+    expect(record).not.toHaveBeenCalled();
   });
 
   it("holds an artifact id no room holds, naming the newest (12/11 06:57 space_files_read ×2)", async () => {

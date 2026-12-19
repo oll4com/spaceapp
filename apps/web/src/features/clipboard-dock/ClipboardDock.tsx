@@ -194,6 +194,7 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
     }
   }, [runtime.platform.localStorage, sourceFilter]);
 
+  const lastLoadJson = useRef("");
   const loadItems = useCallback(async () => {
     const base = {
       ...(search.trim() ? { q: search.trim() } : {}),
@@ -225,9 +226,14 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
         total = payload.totalItems;
       }
       const plans = await planCounts;
-      setItems(visible);
-      setTotalItems(total);
-      setPlanStats(plans);
+      // The 5 s poll reads every page; an unchanged answer keeps the list, so the dock does not redraw every row (18/12 lag study).
+      const json = JSON.stringify([visible, total, plans]);
+      if (json !== lastLoadJson.current) {
+        lastLoadJson.current = json;
+        setItems(visible);
+        setTotalItems(total);
+        setPlanStats(plans);
+      }
       cachedPlanStats = plans;
       setLoadError(null);
       if (!search.trim() && sourceFilter === "ALL" && !showCompleted) {

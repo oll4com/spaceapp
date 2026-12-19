@@ -11,7 +11,7 @@ import { createServer as createTlsServer } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { SPACE_INSTALL_ROOT, type DeployQueueReport, type GatewayAccount, type NousDecision, type Room } from "@space/contracts";
 import { isPublicAddress } from "../src/public-url-fetch.js";
-import { createNousFiles } from "../src/nous/files.js";
+import { createNousFiles, NOUS_FILES_ROOT } from "../src/nous/files.js";
 import { createNousGit } from "../src/nous/git.js";
 import { createNousWeb } from "../src/nous/web.js";
 import { readThroughSharpSearch } from "../src/nous/sharp-search-read.js";
@@ -684,6 +684,12 @@ describe("R51-3: space_git names the repository that has what the other lacks", 
     // reveal.ts is only on dev: stable answers where it is, dev answers its text.
     for (const repo of ["space", "main", "Stable", stable, `${stable}/`]) expect(await file(repo), repo).toContain('call again with repo "dev"');
     for (const repo of ["space-dev", "DEV", dev]) expect(await file(repo), repo).toContain("export const shown = true;");
+    // Slice 31 (×31 in 7 days to 17/12): a project folder in the agent workspace names the tools that read it; other folders do not.
+    for (const repo of [`${NOUS_FILES_ROOT}/20261214-nous-yt-default-server`, "~/agent-workspace/active/site"]) {
+      expect(await nous.execute("space_git", { repo, op: "log" }, ctx), repo).toMatchObject({ ok: false,
+        result: expect.stringContaining(`\n${repo} is in the agent workspace, which git is not read in: space_files_list {path: "${repo}"}`) });
+    }
+    expect((await nous.execute("space_git", { repo: "/opt/elsewhere", op: "log" }, ctx)).result).not.toContain("agent workspace");
   });
 });
 
@@ -716,6 +722,9 @@ describe("Nous's Space reads and limits", () => {
     expect(text(report([], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]), "2026-11-30T06:00:00Z")).toContain("Promote: the next may run from 06:20 UTC (one an hour; the last went live 05:20 UTC).");
     expect(text(report([promote("VERIFYING", "2026-11-30T06:22:10Z")], []), "2026-11-30T06:23:00Z")).toContain("Promote: q-20261130-050547-b56c is in flight (VERIFYING)");
     expect(text({ ...report([], []), paused: { at: "2026-11-30T05:50:00Z", reason: "disk-guard" } } as unknown as DeployQueueReport, "2026-11-30T06:23:00Z")).toContain("Promote: held while this queue is PAUSED.");
+    // Turbo (operator 18/12): within the hour the allowed promote runs now with --urgent.
+    expect(nousQueueText([{ name: "stable", report: report([], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]) }, dev], undefined, Date.parse("2026-11-30T06:00:00Z"), true))
+      .toContain("Promote: TURBO ON, so an allowed promote runs now with space-queue promote --urgent (no one-an-hour gap; the last went live 05:20 UTC).");
     // An instance with one queue has nothing to promote.
     expect(nousQueueText([{ name: "stable", report: report([], []) }])).not.toContain("Promote:");
   });

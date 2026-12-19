@@ -188,7 +188,7 @@ describe("Vault sealed fill (Browser Host)", () => {
     expect(await runSealedFill(fakePage(LOGIN).page, broker, { ...request("FILL"), selector: "#pass" }, now)).toMatchObject({ reason: "BAD_REQUEST" });
     expect(opened).not.toHaveBeenCalled();
     // A shared Chrome or a second tab no longer refuses (operator decision 2026-10-18): the API fences the filled browser instead.
-    expect(await readVaultTarget(fakePage(LOGIN).page)).toEqual({ eligible: true, reason: null, targetId: "target-1", frameId: "frame-1", origin: ORIGIN, document: "loader-1", freshDocument: true, generatePolicy: true, cards: true, otpQr: true });
+    expect(await readVaultTarget(fakePage(LOGIN).page)).toEqual({ eligible: true, reason: null, targetId: "target-1", frameId: "frame-1", origin: ORIGIN, document: "loader-1", freshDocument: true, generatePolicy: true, cards: true, otpQr: true, keyCapture: true });
   });
 
   it("stops and clears what it typed when the page navigates away in the middle", async () => {
@@ -399,6 +399,46 @@ describe("Vault sealed fill (Browser Host)", () => {
     expect(await runSealedFill(page, broker, { ...request("TOTP"), freshDocument: false }, next)).toMatchObject({ status: "FILLED", typed: true });
     expect(value(window, "mfaCode1")).toBe(await vaultTotp(decodeVaultBase32(BASE32_SEED)!, now));
     expect(value(window, "mfaCode2")).toBe(await vaultTotp(decodeVaultBase32(BASE32_SEED)!, next));
+  });
+
+  it("answers a code the page took on its last digit as entered, not FILL_FAILED (Stripe auth_challenge 18/12)", async () => {
+    // The box submits itself and goes disabled while it checks, or the page swaps it away: the code is not read back but went in.
+    for (const took of [(box: HTMLInputElement) => { box.disabled = true; }, (box: HTMLInputElement) => { box.remove(); }]) {
+      const { page, window, state } = fakePage('<form><input id="otp" autocomplete="one-time-code" maxlength="6"></form>');
+      const box = window.document.getElementById("otp") as HTMLInputElement;
+      state.onInsert = () => { if (box.value.length === 6) took(box); };
+      const { broker, request } = await harness(["OTP"]);
+      expect(await runSealedFill(page, broker, { ...request("TOTP"), freshDocument: false }, now)).toMatchObject({ status: "SUBMITTED", reason: "CODE_NOT_READ_BACK", typed: true, fields: { filled: ["OTP"], disabled: [] } });
+      expect(box.value).toBe(await vaultTotp(decodeVaultBase32(BASE32_SEED)!, now));
+    }
+    // A password a page script emptied still fails and is scrubbed.
+    const { page, window, state } = fakePage('<form><input id="u" autocomplete="username"><input id="p" type="password"></form>');
+    state.onInsert = () => { (window.document.getElementById("p") as HTMLInputElement).value = ""; };
+    const { broker, request } = await harness(["PASSWORD"]);
+    expect(await runSealedFill(page, broker, { ...request("FILL"), freshDocument: false }, now)).toMatchObject({ status: "BLOCKED", reason: "FILL_FAILED" });
+  });
+
+  it("never keeps a value the Vault typed as a captured key, nor a secret box or pasted text (merge-queue security review 18/12)", async () => {
+    const { page, window } = fakePage('<form><input id="u" autocomplete="username"><input id="p" type="password"></form><div id="shown"></div>');
+    const { broker, request } = await harness(["USERNAME", "PASSWORD"]);
+    expect((await runSealedFill(page, broker, { ...request("FILL"), freshDocument: false }, now)).status).toBe("FILLED");
+    const reply = await generateVaultTransportKey();
+    const capture = async (where: { near?: string; selector?: string }) => runSealedFill(page, broker, { mode: "KEY_CAPTURE", ownerUserId: "user:alice", vaultId: newVaultHandle("vault"),
+      paneId: "pane:vault", targetId: "target-1", frameId: "frame-1", origin: ORIGIN, replyPublicKey: vaultBase64url.encode(reply.publicKey), ...where }, now);
+    // The filled password box itself, by selector or by its form.
+    for (const selector of ["#p", "form"]) expect(await capture({ selector })).toMatchObject({ status: "BLOCKED", reason: "KEY_NOT_FOUND", sealedGenerated: null });
+    // The password echoed by the page as text, alone, with a prefix an agent typed, or spaced out: refused.
+    const shown = window.document.getElementById("shown")!;
+    for (const echoed of [SECRET, `x${SECRET}y`, SECRET.replace(/(.{4})/g, "$1 ").trim()]) {
+      shown.innerHTML = `<span>Secret key</span><input readonly value="${echoed}">`;
+      expect(await capture({ near: "Secret key" })).toMatchObject({ status: "BLOCKED", reason: "KEY_HOLDS_VAULT_VALUE", sealedGenerated: null });
+    }
+    // Pasted into an editable area: never read.
+    shown.innerHTML = '<div contenteditable="true"><span>Secret key</span><code>sk_test_SYNTHETIC0pasted0key0000</code></div>';
+    expect(await capture({ near: "Secret key" })).toMatchObject({ status: "BLOCKED", reason: "KEY_NOT_FOUND" });
+    // A key the page shows on its own is kept.
+    shown.innerHTML = '<span>Secret key</span><code>sk_test_SYNTHETIC0shown0key00000</code>';
+    expect(await capture({ near: "Secret key" })).toMatchObject({ status: "SAVED", reason: null });
   });
 
   it("fills a code from an otpauth URI key with its own digits, period and algorithm", async () => {

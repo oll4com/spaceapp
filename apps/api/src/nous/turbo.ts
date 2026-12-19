@@ -1,0 +1,22 @@
+import type { NousSettings } from "@space/contracts";
+
+/** Turbo (operator 18/12 nous_msg:731ca0e4, plan clipboard:CvoNv3ZFQFZC): the operator's switch that pushes the load to the maximum over every spend, pace and calm rule. */
+export const NOUS_TURBO_LOAD_TARGET = 100;
+
+/** The world's first line while Turbo is on: what it overrides and what it never does. */
+export function nousTurboText(since: string | undefined, zone: string): string {
+  const at = since ? ` since ${new Date(since).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" })}` : "";
+  return `TURBO ON (the operator's switch${at}): it outranks every spend, pace and calm rule below. Every open plan and every waiting request gets a pane or a helper now; `
+    + `push the load to the maximum (target ${NOUS_TURBO_LOAD_TARGET}%). Low-spend reads NORMAL, the inbox has no hourly cap, helpers have no cap, automatic turns keep their configured models, `
+    + "an allowed promote runs now with space-queue promote --urgent (no one-an-hour gap), a full room is no hold (space_create_room, then open there). "
+    + "Space runs at Turbo pace: every inbox line wakes you within a minute, standing orders every 2 minutes, the idle-capacity push every tick, a pane finished after 5 idle minutes, a plan stalled after 1 hour. "
+    + "Be demanding: send each pane a firm, concrete next step to finish now, act on every idle or stalled pane this turn, never leave work for a later turn, "
+    + "and quiet hours hold no work (cards, notices and hand requests still wait for the operator's morning). "
+    + "Never bypassed: the Vault, sign-ins, one-time codes, auth, RELEASE/DESTRUCTIVE/EXTERNAL decisions, reset credits (only the operator spends them), "
+    + "providers the advice says to avoid or with no room, and an OVERLOADED server (swap past 90%): then new work waits.";
+}
+
+/** Turbo's pace (operator 18/12 «πιο γρήγορα, πιο απαιτητικά, πιο άμεσα»): the standing orders at the contract's fastest values. */
+export function turboStandingOrders(settings: NousSettings): NousSettings["standingOrders"] {
+  return settings.turboMode ? { ...settings.standingOrders, tickMinutes: 2, finishedAfterMinutes: 5, stalledAfterHours: 1 } : settings.standingOrders;
+}

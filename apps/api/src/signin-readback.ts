@@ -106,7 +106,7 @@ export const DEVICE_APPROVAL = /security[- ]key|hardware[- ]key|yubi ?key|webaut
 export const OPERATOR_HANDS = new RegExp(String.raw`captcha|turnstile|puzzle|i am human|not a robot|\bpush\b|phone|\bsms\b|authenticator|\b2fa\b|\bmfa\b|\botp\b|one[- ]time|\bcodes?\b|passkey|camera|selfie|passport|identity|\bcard\b|\bpay|iban|\bbank\b|κάμερα|κινητ|κάρτα|πληρω|ταυτότητ|${DEVICE_APPROVAL.source}`, "i");
 
 /** A Vault list item as agents see it: its label and the Google account it belongs to (usernames stay sealed). */
-export type VaultLoginRef = { label?: unknown; account?: unknown };
+export type VaultLoginRef = { label?: unknown; account?: unknown; card?: unknown };
 
 /** The accounts a sign-in ask names: the e-mail addresses in its reason and the sign-in page's own hint, lower-case. */
 export function namedAccounts(...texts: Array<string | null | undefined>): string[] {
@@ -131,7 +131,8 @@ export async function vaultSigninHold(owner: string, site: string, signin: SiteS
   const listed = await vaultLogins().catch(() => null);
   if (listed === null) return null;
   const named = accounts.length > 0;
-  const logins = typeof listed === "number" ? listed : listed.filter((login) => !named || loginOfAccount(login, accounts)).length;
+  // 18/12 trustmrr.com: the Vault lists a card (Nous Card) for every site; a card is no login of the site.
+  const logins = typeof listed === "number" ? listed : listed.filter((login) => login.card == null && (!named || loginOfAccount(login, accounts))).length;
   const recordAccounts = [signin?.siteAccountEmail, signin?.googleAccountEmail].map((email) => email?.toLowerCase());
   const recorded = Boolean(signin?.vaultHandle) && (!named || recordAccounts.some((email) => email && accounts.includes(email)));
   if (!recorded && logins === 0) return null;

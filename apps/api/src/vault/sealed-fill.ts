@@ -1,7 +1,8 @@
+import { createHmac, randomBytes } from "node:crypto";
 import jsqr from "jsqr";
 import {
   canonicalVaultOrigin, isVaultCardRole, parseVaultOtp, generateVaultPassword, generateVaultTransportKey, openWithVaultPrivateKey, sealToVaultPublicKey, vaultPolicyConstraints,
-  vaultBase64url, vaultHostFillRequestSchema, vaultHostOtpQrRequestSchema, vaultHostSignupRequestSchema, vaultOtpStoredValue, vaultTotp, wipeVaultBytes, type VaultGeneratePolicy, type VaultHostFillResult, type VaultHostTarget,
+  vaultBase64url, vaultHostFillRequestSchema, vaultHostKeyCaptureRequestSchema, vaultHostOtpQrRequestSchema, vaultHostSignupRequestSchema, vaultOtpStoredValue, vaultTotp, wipeVaultBytes, VAULT_HANDOFF_KEY_LIMITS, type VaultGeneratePolicy, type VaultHostFillResult, type VaultHostTarget,
   type VaultTransportEnvelope, type VaultUseClaims
 } from "@space/contracts";
 import { pngPixels } from "./png-pixels.js";
@@ -213,8 +214,8 @@ export async function readVaultTarget(page: SealedFillPage): Promise<VaultHostTa
   const origin = frame?.url ? canonicalVaultOrigin(frame.url)?.origin ?? null : null;
   if (!frame?.id || !origin) return { eligible: false, reason: "NO_WEB_ORIGIN", targetId: null, frameId: null, origin: null, document: null };
   // freshDocument and generatePolicy: this host takes those fields in fill requests (the API sends them only to a host that says so).
-  // cards: this host fills mode CARD, payment frames included. otpQr: it reads a setup QR (mode OTP_QR).
-  return { eligible: true, reason: null, targetId: page.targetId, frameId: frame.id, origin, document: typeof frame.loaderId === "string" ? frame.loaderId.slice(0, 128) : null, freshDocument: true, generatePolicy: true, cards: true, otpQr: true };
+  // cards: this host fills mode CARD, payment frames included. otpQr: it reads a setup QR (mode OTP_QR). keyCapture: it reads a key off the page (mode KEY_CAPTURE).
+  return { eligible: true, reason: null, targetId: page.targetId, frameId: frame.id, origin, document: typeof frame.loaderId === "string" ? frame.loaderId.slice(0, 128) : null, freshDocument: true, generatePolicy: true, cards: true, otpQr: true, keyCapture: true };
 }
 
 interface FrameNode { frame: { id: string; url?: string; securityOrigin?: string }; childFrames?: FrameNode[] }
@@ -223,9 +224,10 @@ export interface VaultFrame { sessionId: string; frameId: string; url: string }
  * Every frame of the page, top frame first: its own, and each cross-site one (an OOPIF: Stripe's js.stripe.com, Adyen,
  * Braintree), which lives in another process and is reached through a session attached to its target. Chrome lists an OOPIF
  * as an iframe target whose parentFrameId is a frame of this page, so another tab's frames never match. The sessions this
- * attaches go into `attached`; the caller detaches them. A frame gone before it is attached is left out with its content.
+ * attaches go into `attached`; the caller detaches them. A frame that cannot be attached or read is left out with its content,
+ * its target id in `missed` (the masked screenshot blacks such frames out).
  */
-export async function vaultPageFrames(cdp: SealedFillCdp, sessionId: string, attached: string[]): Promise<VaultFrame[]> {
+export async function vaultPageFrames(cdp: SealedFillCdp, sessionId: string, attached: string[], missed: string[] = []): Promise<VaultFrame[]> {
   const remote = (await cdp.send<{ targetInfos: Array<{ targetId: string; type: string; parentFrameId?: string }> }>("Target.getTargets")).targetInfos
     .filter((target) => target.type === "iframe");
   const frames: VaultFrame[] = [];
@@ -236,10 +238,11 @@ export async function vaultPageFrames(cdp: SealedFillCdp, sessionId: string, att
     for (const child of node.childFrames ?? []) if (!remote.some((target) => target.targetId === child.frame.id)) await visit(child, session);
     for (const target of remote.filter((target) => target.parentFrameId === node.frame.id)) {
       const child = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId: target.targetId, flatten: true }).catch(() => null);
-      if (!child) continue;
+      if (!child) { missed.push(target.targetId); continue; }
       attached.push(child.sessionId);
       const tree = await cdp.send<{ frameTree: FrameNode }>("Page.getFrameTree", {}, child.sessionId).catch(() => null);
       if (tree) await visit(tree.frameTree, child.sessionId);
+      else missed.push(target.targetId);
     }
   };
   await visit((await cdp.send<{ frameTree: FrameNode }>("Page.getFrameTree", {}, sessionId)).frameTree, sessionId);
@@ -371,6 +374,7 @@ async function formResult(page: SealedFillPage): Promise<boolean> {
 export async function runSealedFill(page: SealedFillPage, broker: SealedFillBroker, rawRequest: unknown, now = new Date(), options: SealedFillOptions = {}): Promise<VaultHostFillResult> {
   if ((rawRequest as { mode?: unknown } | null)?.mode === "SIGNUP") return runSealedSignup(page, broker, rawRequest, options);
   if ((rawRequest as { mode?: unknown } | null)?.mode === "OTP_QR") return runOtpQrRead(page, rawRequest);
+  if ((rawRequest as { mode?: unknown } | null)?.mode === "KEY_CAPTURE") return runKeyCapture(page, rawRequest);
   const attached: string[] = [];
   try { return await sealedFill(page, broker, rawRequest, now, options, attached); }
   finally { for (const sessionId of attached) await page.cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined); }
@@ -529,8 +533,15 @@ async function typeIn(page: SealedFillPage, at: (role: Role) => Where, roles: Ro
       if (focus.isSelect === true) {
         if ((await field(page, at(role), role, "select", 0, value)).selected !== true) { await scrub(); return result("BLOCKED", "FILL_FAILED", null, typed); }
       } else await page.cdp.send("Input.insertText", { text: value }, at(role).sessionId);
+      if (role !== "OTP") rememberTyped(page.paneId, value);
       filled.push(role);
-      if ((await field(page, at(role), role, "check", DIGIT_ROLES.test(role) ? value.replace(/\D/g, "").length : value.length)).filled !== true) { await scrub(); return result("BLOCKED", "FILL_FAILED", null, typed); }
+      const check = await field(page, at(role), role, "check", DIGIT_ROLES.test(role) ? value.replace(/\D/g, "").length : value.length).catch(() => null);
+      if (check?.filled !== true) {
+        // Stripe auth_challenge 18/12: the code box submits itself on the last digit and goes disabled, away (or the page navigates), or
+        // spreads the digits over one box each, so the code is not read back though it went in. A one-time code needs no scrub.
+        if (role === "OTP") return result(check?.found === true ? "FILLED" : "SUBMITTED", "CODE_NOT_READ_BACK", null, typed, { filled: ["OTP"], disabled: [] });
+        await scrub(); return result("BLOCKED", "FILL_FAILED", null, typed);
+      }
     }
     if (!filled.length) return result("BLOCKED", "FIELD_DISABLED", null, typed);
     // An expiry typed in two boxes answers as the one field the agent asked for.
@@ -581,12 +592,7 @@ export async function runSealedSignup(page: SealedFillPage, broker: SealedFillBr
   if (!parsed.success) return result("BLOCKED", "BAD_REQUEST");
   const request = parsed.data;
   if (request.paneId !== page.paneId) return result("BLOCKED", "PANE_MISMATCH");
-  const sameTarget = async (): Promise<"OK" | "TARGET_CHANGED" | "ORIGIN_CHANGED" | "NOT_ELIGIBLE"> => {
-    const live = await readVaultTarget(page);
-    if (!live.eligible) return "NOT_ELIGIBLE";
-    if (live.targetId !== request.targetId || live.frameId !== request.frameId) return "TARGET_CHANGED";
-    return live.origin === request.origin ? "OK" : "ORIGIN_CHANGED";
-  };
+  const sameTarget = () => boundTarget(page, request);
   const before = await sameTarget();
   if (before === "NOT_ELIGIBLE") return result("BLOCKED", "NO_WEB_ORIGIN");
   if (before !== "OK") return result("ORIGIN_MISMATCH", before);
@@ -725,6 +731,14 @@ async function readQrOnce(page: SealedFillPage, frameId: string): Promise<{ link
   return { link };
 }
 
+/** Whether the pane's live page is still the one a request was bound to (SIGNUP, OTP_QR, KEY_CAPTURE). */
+async function boundTarget(page: SealedFillPage, request: { targetId: string; frameId: string; origin: string }): Promise<"OK" | "TARGET_CHANGED" | "ORIGIN_CHANGED" | "NOT_ELIGIBLE"> {
+  const live = await readVaultTarget(page);
+  if (!live.eligible) return "NOT_ELIGIBLE";
+  if (live.targetId !== request.targetId || live.frameId !== request.frameId) return "TARGET_CHANGED";
+  return live.origin === request.origin ? "OK" : "ORIGIN_CHANGED";
+}
+
 /**
  * An authenticator setup QR in the pane's page, sealed to the inbox key (nous_msg:cb10eefe6cc544e7af63ff64, 14/11). The host
  * captures the whole page, decodes it with the dock's jsQR (else each QR-shaped element on its own, readQrElements), keeps the key as the OTP field keeps it and seals it to the inbox:
@@ -736,12 +750,7 @@ export async function runOtpQrRead(page: SealedFillPage, rawRequest: unknown): P
   if (!parsed.success) return result("BLOCKED", "BAD_REQUEST");
   const request = parsed.data;
   if (request.paneId !== page.paneId) return result("BLOCKED", "PANE_MISMATCH");
-  const sameTarget = async (): Promise<"OK" | "TARGET_CHANGED" | "ORIGIN_CHANGED" | "NOT_ELIGIBLE"> => {
-    const live = await readVaultTarget(page);
-    if (!live.eligible) return "NOT_ELIGIBLE";
-    if (live.targetId !== request.targetId || live.frameId !== request.frameId) return "TARGET_CHANGED";
-    return live.origin === request.origin ? "OK" : "ORIGIN_CHANGED";
-  };
+  const sameTarget = () => boundTarget(page, request);
   const before = await sameTarget();
   if (before === "NOT_ELIGIBLE") return result("BLOCKED", "NO_WEB_ORIGIN");
   if (before !== "OK") return result("ORIGIN_MISMATCH", before);
@@ -762,5 +771,107 @@ export async function runOtpQrRead(page: SealedFillPage, rawRequest: unknown): P
   try {
     const sealed = await sealToVaultPublicKey(vaultBase64url.decode(request.inboxPublicKey), bytes, { ownerUserId: request.ownerUserId, vaultId: request.vaultId, keyVersion: 1 });
     return result("SAVED", null, sealed);
+  } finally { wipeVaultBytes(bytes); }
+}
+
+/**
+ * What this host typed into each pane (merge-queue security review 18/12: a capture on a fill-fenced page must never keep a filled
+ * password, card or username): its length and an HMAC under a per-process key, never the value. One-time codes are not kept.
+ * shortcut: in memory for the host's life (a restart forgets, the script's secret-box rule still holds); drop a pane's entries on close if it grows.
+ */
+const typedKey = randomBytes(32);
+const typedValues = new Map<string, Set<string>>();
+const typedLengths = new Map<string, Set<number>>();
+const typedMac = (value: string) => createHmac("sha256", typedKey).update(value.replace(/[\s-]/g, "")).digest("base64url");
+function rememberTyped(paneId: string, value: string): void {
+  const plain = value.replace(/[\s-]/g, "");
+  if (!plain) return;
+  typedValues.set(paneId, (typedValues.get(paneId) ?? new Set()).add(typedMac(plain)));
+  typedLengths.set(paneId, (typedLengths.get(paneId) ?? new Set()).add(plain.length));
+}
+/** Whether `value` holds anything this host typed into the pane, anywhere in it and whatever spaces or dashes a page put around it. */
+export function holdsTyped(paneId: string, value: string): boolean {
+  const plain = value.replace(/[\s-]/g, ""), macs = typedValues.get(paneId);
+  if (!macs) return false;
+  for (const length of typedLengths.get(paneId) ?? []) for (let at = 0; at + length <= plain.length; at++) if (macs.has(typedMac(plain.slice(at, at + length)))) return true;
+  return false;
+}
+
+/**
+ * KEY_CAPTURE's fixed script (isolated world, top frame; open shadow roots too). A key is a shown box's value, or a shown element
+ * whose whole text is one word of 16+ characters. `selector`: the keys of the elements it matches. `near`: from each shown element
+ * whose own text holds the words (or a box whose value does: near "sk_live_"), the keys of its nearest ancestor that has any;
+ * the closest anchor wins. Answers {value} for exactly one distinct key, else {reason}.
+ */
+export function keyCaptureScript(selector: string | null, near: string | null): string {
+  return `(() => {
+  const selector = ${JSON.stringify(selector)}, near = ${JSON.stringify(near?.toLowerCase() ?? null)};
+  const roots = [document];
+  for (let i = 0; i < roots.length; i++) roots[i].querySelectorAll("*").forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
+  const all = (css) => roots.flatMap((root) => Array.from(root.querySelectorAll(css)));
+  const shown = (el) => { const box = el.getBoundingClientRect(), style = getComputedStyle(el);
+    return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none"; };
+  const isBox = (el) => el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+  // Never a box the Vault fills (password, card, username, code), nor text someone could paste into (contenteditable).
+  const secretBox = (el) => el.type === "password" || /\\b(cc-|current-password|new-password|username|one-time-code)/.test(el.autocomplete || "") || /pass(word|wd)|pwd|card|cvc|cvv/i.test(String(el.name) + " " + String(el.id));
+  const readable = (el) => shown(el) && !el.closest('[contenteditable]:not([contenteditable="false"])') && !(isBox(el) && secretBox(el));
+  const text = (el) => (isBox(el) ? el.value : el.textContent || "").trim();
+  const key = (el) => readable(el) && (isBox(el) ? text(el) : el.children.length === 0 && /^\\S{16,}$/.test(text(el)) ? text(el) : "");
+  const keysIn = (scope) => [scope, ...scope.querySelectorAll("*")].map(key).filter(Boolean);
+  const one = (keys) => { const distinct = [...new Set(keys)]; return distinct.length === 1 ? { value: distinct[0] } : { reason: distinct.length ? "KEY_AMBIGUOUS" : "KEY_NOT_FOUND" }; };
+  if (selector !== null) {
+    let hits;
+    try { hits = all(selector).map((el) => isBox(el) ? el : el.querySelector("input,textarea") || el).filter(readable); } catch { return { reason: "BAD_SELECTOR" }; }
+    return one(hits.map(text).filter(Boolean));
+  }
+  const holds = (el) => text(el).toLowerCase().includes(near);
+  const anchors = all("*").filter((el) => shown(el) && holds(el) && (isBox(el) || !Array.from(el.children).some(holds)));
+  let best = Infinity, found = [];
+  for (const anchor of anchors) {
+    let depth = 0;
+    for (let scope = anchor; scope && depth <= best; scope = scope.parentElement || scope.getRootNode().host, depth++) {
+      const keys = keysIn(scope);
+      if (!keys.length) continue;
+      if (depth < best) { best = depth; found = []; }
+      found.push(...keys);
+      break;
+    }
+  }
+  return one(found);
+})()`;
+}
+
+/**
+ * A key the page shows once (operator 18/12, Max/Bruno: Stripe's "Your new secret key"): read in this host by keyCaptureScript and
+ * answered only sealed to the API's one-time reply key, which keeps it as a kept key. The value never leaves this call in plaintext.
+ * shortcut: top frame only; read same-origin frames as the OTP fill does if a site shows its key in one.
+ */
+export async function runKeyCapture(page: SealedFillPage, rawRequest: unknown): Promise<VaultHostFillResult> {
+  const result = answering(() => null);
+  const parsed = vaultHostKeyCaptureRequestSchema.safeParse(rawRequest);
+  if (!parsed.success || (parsed.data.selector === undefined) === (parsed.data.near === undefined)) return result("BLOCKED", "BAD_REQUEST");
+  const request = parsed.data;
+  if (request.paneId !== page.paneId) return result("BLOCKED", "PANE_MISMATCH");
+  const before = await boundTarget(page, request);
+  if (before === "NOT_ELIGIBLE") return result("BLOCKED", "NO_WEB_ORIGIN");
+  if (before !== "OK") return result("ORIGIN_MISMATCH", before);
+  const contextId = await isolatedWorld(page, request.frameId).catch(() => null);
+  if (contextId === null) return result("BLOCKED", "NO_ISOLATED_WORLD");
+  const answer = await page.cdp.send<{ result?: { value?: unknown }; exceptionDetails?: unknown }>("Runtime.evaluate",
+    { expression: keyCaptureScript(request.selector ?? null, request.near ?? null), contextId, returnByValue: true }, page.sessionId).catch(() => null);
+  // An exception's text could carry page content: it is never read.
+  const read = (answer && !answer.exceptionDetails ? answer.result?.value : null) as { value?: unknown; reason?: unknown } | null;
+  if (typeof read?.value !== "string") return result("BLOCKED", read?.reason === "KEY_AMBIGUOUS" || read?.reason === "BAD_SELECTOR" ? read.reason : "KEY_NOT_FOUND");
+  const value = read.value;
+  if (/[\r\n]/.test(value)) return result("BLOCKED", "KEY_NOT_ONE_LINE");
+  if (value.length > VAULT_HANDOFF_KEY_LIMITS.valueMax) return result("BLOCKED", "KEY_TOO_LONG");
+  // A key shown masked ("sk_live_…••••", an old key) is no key.
+  if (/[•●∙*]{3,}|…/.test(value)) return result("BLOCKED", "KEY_MASKED");
+  if (holdsTyped(page.paneId, value)) return result("BLOCKED", "KEY_HOLDS_VAULT_VALUE");
+  const after = await boundTarget(page, request);
+  if (after !== "OK") return after === "NOT_ELIGIBLE" ? result("BLOCKED", "NO_WEB_ORIGIN") : result("ORIGIN_MISMATCH", after);
+  const bytes = new TextEncoder().encode(value);
+  try {
+    return result("SAVED", null, await sealToVaultPublicKey(vaultBase64url.decode(request.replyPublicKey), bytes, { ownerUserId: request.ownerUserId, vaultId: request.vaultId, keyVersion: 1 }));
   } finally { wipeVaultBytes(bytes); }
 }

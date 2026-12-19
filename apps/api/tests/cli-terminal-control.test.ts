@@ -705,6 +705,8 @@ describe("CLI terminal protocol-v2 control", () => {
     const harness = await createHarness();
     const auth = authFor("user:claude-session-id");
     try {
+      // A TERMINAL pane created without a runtime is a Codex pane (9dde613872), so this one is a Claude pane.
+      harness.store.updatePane(harness.pane.id, { terminalRuntimeId: "cli:claude" });
       const session = await issueSession(harness, auth, "POST", "cli:claude");
       const socket = await connect(harness, session, auth, { tabLineageId: firstTabLineageId, pageClientId: firstPageClientId });
       await waitForFrame(socket.frames, (frame) => frame.type === "ready");

@@ -119,13 +119,13 @@ describe("PanesSettingsCard", () => {
 
   it("offers only the copilots whose module this server runs, as Create does", () => {
     try {
-      noteServerModules({ optionalModules: ["job-copilot"] });
+      noteServerModules({ optionalModules: ["job-copilot", "browser"] });
       render(<PanesSettingsCard isHarnessEnabled={true} />);
       expect(screen.getByText("Job Copilot")).toBeTruthy();
       expect(screen.queryByText("Mail Copilot")).toBeNull();
       expect(screen.getByText("Browser")).toBeTruthy();
     } finally {
-      noteServerModules({ optionalModules: ["job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video", "security-copilot", "monitoring-copilot", "engineer-copilot"] });
+      noteServerModules({ optionalModules: ["job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video", "security-copilot", "monitoring-copilot", "engineer-copilot", "browser"] });
     }
   });
 });

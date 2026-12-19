@@ -1,7 +1,7 @@
 import type {} from "../request-context.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { engineerCopilotPaneSettingsSchema, engineerEventIdSchema, engineerMemoryIdSchema, engineerMemoryKindSchema, engineerProjectIdSchema, engineerProjectStatusSchema, type Pane } from "@space/contracts";
+import { ENGINEER_CLOSED_STATUSES, ENGINEER_EVENT_TYPES, ENGINEER_PROJECT_STATUSES, engineerCopilotPaneSettingsSchema, engineerEventIdSchema, engineerMemoryIdSchema, engineerMemoryKindSchema, engineerProjectIdSchema, engineerProjectStatusSchema, type Pane } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { assertMonitoringPerson } from "../monitoring-copilot/routes.js";
 import { engineerMemoryCreateSchema, engineerTriageSchema, type EngineerCopilotService } from "./service.js";
@@ -16,6 +16,12 @@ export interface EngineerCopilotRouteDependencies {
   audit(request: FastifyRequest, action: string, targetId: string | null, metadata?: Record<string, unknown>): Promise<void>;
 }
 
+// A page of the Activity feed and of finished projects (18/12: 5,268 events and 447 projects every 15 s froze the app); the pane's "Load earlier" asks for more pages.
+const ENGINEER_STATE_PAGE = 50;
+const OPEN_STATUSES = ENGINEER_PROJECT_STATUSES.filter((status) => !ENGINEER_CLOSED_STATUSES.includes(status));
+// HEARTBEAT renews a lease every 10 minutes and tells the operator nothing; a project's own events route still lists it.
+const FEED_TYPES = ENGINEER_EVENT_TYPES.filter((type) => type !== "HEARTBEAT");
+const statePagesSchema = z.object({ eventPages: z.coerce.number().int().min(0).optional(), finishedPages: z.coerce.number().int().min(0).optional() }).strict();
 const paneIdSchema = z.string().regex(/^pane:[A-Za-z0-9_-]{6,80}$/);
 const paneParamsSchema = z.object({ id: paneIdSchema });
 
@@ -35,8 +41,16 @@ export function registerEngineerCopilotRoutes(app: FastifyInstance, service: Eng
   app.get(`${base}/state`, routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);
     const metadata = service.metadata(pane);
-    const [projects, events] = await Promise.all([service.projects(owner), service.events(owner, {})]);
-    return { metadata, projects, events };
+    const query = parseQuery(statePagesSchema, request.query ?? {});
+    const eventCount = (query.eventPages ?? 1) * ENGINEER_STATE_PAGE, finishedCount = (query.finishedPages ?? 1) * ENGINEER_STATE_PAGE;
+    // Open projects come whole: the board, the counts and the open questions read them.
+    const [open, finished, feed, talk] = await Promise.all([service.projects(owner, OPEN_STATUSES), service.projects(owner, [...ENGINEER_CLOSED_STATUSES], { limit: finishedCount + 1, recent: true }),
+      service.events(owner, { types: FEED_TYPES, limit: eventCount + 1 }), service.events(owner, { types: ["QUESTION", "ANSWER"] })]);
+    const page = feed.slice(0, eventCount), shown = new Set(page.map((event) => event.id)), openIds = new Set(open.map((project) => project.id));
+    // Past the page only an open project's questions and answers can still wait on the operator; they are older than the page, so appending keeps newest first.
+    const waiting = talk.filter((event) => !shown.has(event.id) && (!event.projectId || openIds.has(event.projectId)));
+    return { metadata, projects: [...open, ...finished.slice(0, finishedCount)], events: [...page, ...waiting],
+      more: { events: feed.length > eventCount, finished: finished.length > finishedCount } };
   });
   app.put(`${base}/settings`, routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);

@@ -92,11 +92,17 @@ describe("Load push (13/11)", () => {
     f.panes[1] = { pane: bob, state: "done", since: iso(T0 + 5 * MIN) };
     await f.orders.tickOwner(owner);
     expect(urgent()).toEqual([false, true, true]);
-    // Ten minutes after Andy's urgent push its next finish is urgent again.
+    // 18/12 (112 urgent pushes in 7 h): ten minutes on, Andy's next finish leaves the same items (Andy and Bob free), so it rides the batch window.
     f.advance(7 * MIN);
     f.panes[0] = { pane: andy, state: "done", since: iso(T0 + 12 * MIN) };
     await f.orders.tickOwner(owner);
-    expect(urgent()).toEqual([false, true, true, true]);
+    expect(urgent()).toEqual([false, true, true, false]);
+    // Bob takes work: the set changes, so Andy's next finish is urgent again.
+    f.advance(11 * MIN);
+    f.panes[1] = { pane: bob, state: "working", since: iso(T0 + 23 * MIN) };
+    f.panes[0] = { pane: andy, state: "done", since: iso(T0 + 23 * MIN) };
+    await f.orders.tickOwner(owner);
+    expect(urgent().at(-1)).toBe(true);
   });
 
   // Score row 19 (14/11 14:54 "Dana is closed and did not reopen"): a closing or closed pane is no free pane and gets no plan step.

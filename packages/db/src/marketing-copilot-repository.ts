@@ -45,6 +45,8 @@ export interface MarketingCopilotRepository {
   touchMemories(owner: string, ids: string[]): Promise<void>;
   createEvent(input: MarketingEventCreateRecord): Promise<MarketingEvent>;
   listEvents(owner: string, filter: MarketingEventFilter): Promise<MarketingEvent[]>;
+  /** QUESTION events (of the pane, or every pane for null) no ANSWERED names by questionId, newest first. */
+  listOpenQuestions(owner: string, paneId: string | null): Promise<MarketingEvent[]>;
   /** Atomically takes the oldest PENDING brief (or one TAKEN longer than `staleMs` ago). */
   takeNextBrief(owner: string, paneId: string, staleMs: number): Promise<MarketingEvent | null>;
   setEventStatus(owner: string, id: string, status: "PENDING" | "TAKEN" | "DONE"): Promise<MarketingEvent | null>;
@@ -161,6 +163,11 @@ export class InMemoryMarketingCopilotRepository implements MarketingCopilotRepos
     const row: MarketingEvent = { ...input, id: newId("mktevt"), createdAt: this.now() };
     this.events.push(row);
     return { ...row };
+  }
+  async listOpenQuestions(owner: string, paneId: string | null) {
+    const events = await this.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED"] });
+    const answered = new Set(events.filter((event) => event.type === "ANSWERED").map((event) => String(event.payload.questionId)));
+    return events.filter((event) => event.type === "QUESTION" && !answered.has(String(event.payload.questionId)));
   }
   async listEvents(owner: string, filter: MarketingEventFilter) {
     return this.events.filter((row) => row.ownerUserId === owner && (!filter.paneId || row.paneId === filter.paneId) && (!filter.postId || row.postId === filter.postId)
@@ -369,6 +376,13 @@ export class PostgresMarketingCopilotRepository implements MarketingCopilotRepos
     if (ids.length) await this.pool.query("UPDATE marketing_copilot_memory SET uses = uses + 1, last_used_at = now() WHERE owner_user_id=$1 AND id = ANY($2::text[])", [owner, ids]);
   }
   createEvent(input: MarketingEventCreateRecord) { return this.insert(eventTable, { ...input, id: newId("mktevt") }); }
+  async listOpenQuestions(owner: string, paneId: string | null) {
+    // The answer lookup runs in SQL so the pane's poll reads only the open questions, not every answered one.
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(eventTable)} FROM marketing_copilot_events q WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
+        AND type='QUESTION' AND NOT EXISTS (SELECT 1 FROM marketing_copilot_events a WHERE a.owner_user_id=$1 AND ($2::text IS NULL OR a.pane_id=$2)
+          AND a.type='ANSWERED' AND a.payload->>'questionId' = q.payload->>'questionId')
+      ORDER BY created_at DESC, id DESC`, [owner, paneId])).rows.map(eventTable.row);
+  }
   async listEvents(owner: string, filter: MarketingEventFilter) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(eventTable)} FROM marketing_copilot_events WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
         AND ($3::text IS NULL OR post_id=$3) AND ($4::text[] IS NULL OR type = ANY($4::text[])) AND ($5::text[] IS NULL OR status = ANY($5::text[]))

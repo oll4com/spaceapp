@@ -48,7 +48,8 @@ export function registerSecurityCopilotRoutes(app: FastifyInstance, service: Sec
   // Everything the pane shows in one read.
   app.get(`${base}/state`, routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);
-    const [run, summary, hosts, findings, actions, events] = await Promise.all([service.runView(owner, pane), service.summary(owner), service.hostList(owner),
+    const data = service.overviewData(owner);
+    const [run, summary, hosts, findings, actions, events] = await Promise.all([service.runView(owner, pane), service.summary(owner, data), service.hostList(owner, data),
       service.findings(owner, { limit: 300 }), service.actions(owner, { limit: 50 }), service.events(owner, pane, 100)]);
     return { metadata: await service.metadata(owner, pane), run, summary, hosts, findings, actions, events };
   });

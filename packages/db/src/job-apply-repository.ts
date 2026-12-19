@@ -267,6 +267,8 @@ export interface JobApplyRepository {
 
   createEvent(input: JobApplyEventCreateRecord): Promise<JobApplyEventRecord>;
   listEvents(owner: string, filter: JobApplyEventFilter): Promise<JobApplyEventRecord[]>;
+  /** QUESTION/REVIEW_REQUESTED events (of `paneId`, or every pane) with no ANSWERED/REVIEW_DECIDED of their id from any pane and no posting in `closedStatuses`, newest first. */
+  listPendingAsks(owner: string, paneId: string | null, closedStatuses: string[]): Promise<JobApplyEventRecord[]>;
 
   getActiveRun(paneId: string): Promise<JobApplyRunRecord | null>;
   getRun(owner: string, id: string): Promise<JobApplyRunRecord | null>;
@@ -594,6 +596,18 @@ export class PostgresJobApplyRepository implements JobApplyRepository {
       WHERE owner_user_id=$1 AND ($2::text IS NULL OR application_id=$2) AND ($3::text IS NULL OR run_id=$3) AND ($4::text IS NULL OR pane_id=$4)
         AND ($5::timestamptz IS NULL OR created_at >= date_trunc('milliseconds', $5::timestamptz) + interval '1 millisecond') AND ($7::text[] IS NULL OR type = ANY($7))
       ORDER BY created_at DESC, id DESC LIMIT $6`, [owner, filter.applicationId ?? null, filter.runId ?? null, filter.paneId ?? null, filter.since ?? null, filter.limit ?? null, filter.types?.length ? filter.types : null])).rows;
+    return rows.map(eventRecord);
+  }
+  async listPendingAsks(owner: string, paneId: string | null, closedStatuses: string[]) {
+    // One query instead of every ask, every answer and one application read per ask on each 8 s poll.
+    const rows = (await this.pool.query<Record<string, unknown>>(`WITH settled AS (
+        SELECT payload->>'questionId' AS id FROM job_apply_events WHERE owner_user_id=$1 AND type='ANSWERED' AND jsonb_typeof(payload->'questionId')='string'
+        UNION ALL SELECT payload->>'reviewId' FROM job_apply_events WHERE owner_user_id=$1 AND type='REVIEW_DECIDED' AND jsonb_typeof(payload->'reviewId')='string')
+      SELECT ${eventColumns} FROM job_apply_events e
+      WHERE e.owner_user_id=$1 AND ($2::text IS NULL OR e.pane_id=$2) AND e.type IN ('QUESTION','REVIEW_REQUESTED')
+        AND NOT EXISTS (SELECT 1 FROM settled s WHERE s.id = CASE e.type WHEN 'QUESTION' THEN e.payload->>'questionId' ELSE e.payload->>'reviewId' END)
+        AND NOT EXISTS (SELECT 1 FROM job_applications a WHERE a.owner_user_id=$1 AND a.id=e.application_id AND a.status = ANY($3::text[]))
+      ORDER BY e.created_at DESC, e.id DESC`, [owner, paneId, closedStatuses])).rows;
     return rows.map(eventRecord);
   }
 

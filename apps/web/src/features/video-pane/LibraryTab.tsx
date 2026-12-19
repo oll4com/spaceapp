@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { VIDEO_ASSET_KINDS, type VideoAsset, type VideoAssetKind } from "@space/contracts";
 import { api } from "../../api.js";
 import { FileInfoDialog } from "../file-info/FileInfoDialog.js";
-import { AgentFiles, Download, Info, Trash2 } from "../ui-theme/app-icons.js";
+import { AgentFiles, Download, Film, Info, Trash2 } from "../ui-theme/app-icons.js";
 import { AssetMedia, deleteVideoFile, formatDuration, metaLine, saveToAgentFiles, videoAssetFileName } from "./StudioView.js";
 import type { Translate } from "./RequestsTab.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
@@ -17,6 +17,7 @@ export function LibraryTab({ paneId, assets, onChanged }: { paneId: string; asse
   const [kind, setKind] = useState<VideoAssetKind | "">("");
   const [message, setMessage] = useState<string | null>(null);
   const [details, setDetails] = useState<VideoAsset | null>(null);
+  const [playing, setPlaying] = useState<ReadonlySet<string>>(() => new Set());
   const shown = useMemo(() => assets.filter((asset) => !kind || asset.kind === kind), [assets, kind]);
   async function act(action: () => Promise<string>) {
     setMessage(null);
@@ -39,9 +40,11 @@ export function LibraryTab({ paneId, assets, onChanged }: { paneId: string; asse
               <li key={asset.id} className="jc-card vd-library-item">
                 {asset.mimeType.startsWith("video/") ? (
                   <span className="vd-tile-thumb">
-                    {/* A frame, not a player (the Studio plays it): the poster, else the browser's first frame. */}
+                    {/* The poster; with none, the file loads only when asked (CHECK3 18/12: every tile's <video> pulled the files into the tab). */}
                     {asset.thumbnailArtifactId ? <img src={api.artifactFileUrl(asset.thumbnailArtifactId)} alt="" loading="lazy" />
-                      : <video src={`${api.artifactFileUrl(asset.artifactId)}#t=0.5`} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" />}
+                      : playing.has(asset.id) ? <video src={api.artifactFileUrl(asset.artifactId)} controls autoPlay playsInline aria-label={label} />
+                      : <button type="button" className="vd-tile-play" aria-label={t("Play {name}", { name: label })} title={t("Play {name}", { name: label })}
+                          onClick={() => setPlaying((current) => new Set(current).add(asset.id))}><Film aria-hidden="true" /></button>}
                     {asset.durationSec && asset.durationSec >= 0.5 ? <span className="vd-tile-time">{formatDuration(asset.durationSec)}</span> : null}
                   </span>
                 ) : <AssetMedia artifactId={asset.artifactId} mimeType={asset.mimeType} label={label} />}

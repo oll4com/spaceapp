@@ -3,6 +3,7 @@ import { JOB_APPLY_INTERVIEW_LABEL, JOB_APPLY_MAIL_LABELS, JOB_APPLY_MAIL_LEGACY
 import { messageText } from "../dot-connectors.js";
 import { GmailMailboxError } from "./gmail-mailbox.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
+import { forgetGmailLabels } from "../mail-copilot/gmail-labels-cache.js";
 export { GMAIL_QUOTA_WINDOW_MS, gmailCallKind, jobGmailAccount, logGmailRateLimit, noteGmailCall, noteJobGmailCall } from "./gmail-quota-log.js";
 
 // Job Copilot files application emails under Gmail labels with the gmail.modify grant (MAIL_ORGANIZE): it
@@ -76,7 +77,10 @@ export function jobGmailCall(accessToken: string, fetchImpl: typeof fetch = fetc
       const text = await response.text();
       let body: Record<string, unknown>;
       try { body = maskPasswordResetJson((text ? JSON.parse(text) : {}) as Record<string, unknown>); } catch { body = {}; }
-      if (response.ok) return body;
+      if (response.ok) {
+        if ((init.method ?? "GET") !== "GET" && path.startsWith("/labels")) forgetGmailLabels(account);
+        return body;
+      }
       if (account && gmailRefusal(response.status, body) === "RATE_LIMIT") logGmailRateLimit(account);
       // One retry for a per-user rate limit: these clear within seconds (a triage pass just before can trip them).
       if (attempt === 0 && gmailRefusal(response.status, body) === "RATE_LIMIT") {

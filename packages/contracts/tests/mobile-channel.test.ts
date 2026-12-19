@@ -226,6 +226,13 @@ describe("what a phone may reach", () => {
     expect(mobileBodyProblem("startAsWas", {})).toBeNull();
     expect(mobileBodyProblem("startAsWas", { targetUrl: "https://example.com" })).toMatch(/starts as it was/);
   });
+  it("lets the phone make the AI twin video only as the person with decide, and read its job; nothing else of the Video pane", () => {
+    expect(MOBILE_ROUTE_SCOPES["POST /api/panes/:id/video/twin"]).toEqual({ scope: "decide", person: true });
+    expect(mobileRouteAllows(["read", "act"], "POST", "/api/panes/:id/video/twin")).toBeNull();
+    for (const route of ["GET /api/panes/:id/video/jobs/:jobId", "GET /api/panes/:id/video/settings"]) expect(MOBILE_ROUTE_SCOPES[route], route).toEqual({ scope: "read" });
+    expect(MOBILE_ROUTE_SCOPES["POST /api/panes/:id/video/files/:artifactId/agent-file"], "the twin MP4 already is an Agent File").toBeUndefined();
+    for (const route of ["PUT /api/panes/:id/video/settings", "POST /api/panes/:id/video/requests", "POST /api/panes/:id/video/music/fetch"]) expect(MOBILE_ROUTE_SCOPES[route], route).toBeUndefined();
+  });
   // Go to pane (operator 15/11 nous_msg:8f6f7226): the phone reads one pane's screen through Space Control, no other section.
   it("lets the phone read one pane's screen text and nothing else of Space Control", () => {
     expect(MOBILE_ROUTE_SCOPES["POST /api/control/v1/inspect"]).toEqual({ scope: "read", body: "paneContent" });
@@ -240,8 +247,10 @@ describe("what a phone may reach", () => {
     expect(mobileBodyProblem("settingsEnabledAndTabs", { mediaPresets: [{ label: "Jazz", url: "https://youtu.be/4xDzrJKXOOY" }] })).toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { liveVoice: { provider: "google", model: "gemini-3.1-flash-live-preview", voice: "Kore" } })).toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { autonomy: "observe" })).toBeNull();
-    expect(mobileBodyProblem("settingsEnabledAndTabs", { enabled: true, mayPromote: true })).toMatch(/only enabled, dockTabs, mediaPresets, liveVoice, autonomy and characterMode/);
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { enabled: true, mayPromote: true })).toMatch(/only enabled, dockTabs, mediaPresets, liveVoice, autonomy, characterMode and turboMode/);
     expect(mobileBodyProblem("settingsEnabledAndTabs", { characterMode: "friendly" })).toBeNull();
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { turboMode: true })).toBeNull();
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { turboMode: true, turboSince: "2026-12-18T00:00:00Z" })).not.toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { cloudMode: "simple" })).not.toBeNull();
     expect(mobileBodyProblem("languageOnly", { uiLanguage: "th", agentLanguage: "el" })).toBeNull();
     for (const body of [{ agentLanguage: "th", nous: { enabled: true } }, { dateTime: { timeZone: "UTC" } }, { voice: {} }, [], null]) {

@@ -1,4 +1,5 @@
-import { managedAzureThread, type ManagedCodex } from "../space/managed-codex.js";
+import { randomUUID } from "node:crypto";
+import { managedAzureThread, managedPaneHash, managedThreadHash, type ManagedCodex } from "../space/managed-codex.js";
 import { azurePilotCost, createAzureMetadataSource, pilotDeployment, type PilotDeployment } from "./azure-pilot-inventory.js";
 import type { AzureRoom } from "../../azure-account-credits.js";
 import { exactRequest, hasPrivateContext, keyHasRoomForModel, pilotCatalog } from "../space/codex-pilot.js";
@@ -23,12 +24,14 @@ import type { GatewayRouteHelpers } from "../../server.js";
 import type { ModelChecks } from "./model-checks.js";
 import { AzureToolEvidence, azureModelField } from "./azure-tool-evidence.js";
 import { azureDeploymentPages, azureDeploymentReady } from "./azure-deployment-pages.js";
-import { azureCodexRefusal, requestedAzureCapability } from "./azure-codex-refusal.js";
+import { azureCodexRefusal, isAzureWebSearchRefusal, requestedAzureCapability, withoutHostedWebSearch } from "./azure-codex-refusal.js";
+import { createAzureUsageGate, type AzureGateConfig } from "./azure-usage-gate.js";
 import { azureCodexCatalog, azureCodexRow, type AzureCodexCapability, azureDeploymentIdentity, azurePickerEfforts, azureResponseCapability, azureResponsesBody, azureVerifiedCapability } from "./azure-codex-catalog.js";
 import { ChatRequestError, ChatStreamTranslator, chatToResponses, responseToChatCompletion } from "../codex/chat.js";
 import { userServerRefusal, userServerUrlFrom } from "./user-server.js";
 import { createAdminGuard } from "../../admin/codex-sign-in.js";
 import { isForeignReasoningError, withoutEncryptedReasoning } from "../foreign-reasoning.js";
+import { azureLimits } from "./azure-limits.js";
 import { BEDROCK_KEY, BEDROCK_MODELS, bedrockKeyFrom, bedrockMessages, bedrockModel, bedrockModelRefused, CLOUD_CLAUDE_MODELS, UpstreamRefusal, VERTEX_KEY, vertexKeyFrom, vertexMessages,
   type ClaudePoolRequest, type ClaudePoolUpstream } from "./cloud-claude.js";
 
@@ -430,6 +433,8 @@ interface PoolCreditOptions {
   grants?: Partial<Record<GatewayProvider, GatewayFreeGrant>>; creditSpent?: (provider: GatewayProvider, sinceDay: string) => Promise<number>;
   /** The newest billing reading of a shared credit (GatewayFreeGrant.sharedUsd: Azure's, readAzureCredit); without one the pool keeps its own amount stop. */
   sharedCredit?: () => Promise<{ day: string; leftUsd: number } | null>;
+  /** The most expensive UTC day of a provider's spend (one account's when accountId is set) since a day; without it the freeze reserve is the 10% stop alone. */
+  peakDaySpent?: (provider: GatewayProvider, accountId: string | null, sinceDay: string) => Promise<number>;
 }
 
 export function createPoolCreditPolicy(options: PoolCreditOptions) {
@@ -437,6 +442,12 @@ export function createPoolCreditPolicy(options: PoolCreditOptions) {
   /** Whether a no-card pool's grant may pay this paid model now (before its cutoff and priced); the credit itself is checked apart. */
   const paidGrantOpen = (entry: KeyPoolProvider, model: string) =>
     Boolean(entry.paidOnGrant && now() < Date.parse(entry.paidOnGrant.until) && priceForModel(model, entry.paidOnGrant.prices));
+
+  /** Operator 18/12 (plan clipboard:OLqBct7wdPbD): a credit freezes with max(10% of its grant, 3 x its most expensive day) left, before a card pays. */
+  async function freezeReserve(grantUsd: number, provider: GatewayProvider, accountId: string | null, since: string) {
+    const peak = await options.peakDaySpent?.(provider, accountId, since).catch(() => 0) ?? 0;
+    return Math.max(grantUsd * (1 - CREDIT_STOP), 3 * peak);
+  }
 
   /** Why a credit pool may not spend now (code and message), or null. */
   async function creditRefusal(entry: KeyPoolProvider): Promise<[string, string] | null> {
@@ -451,13 +462,15 @@ export function createPoolCreditPolicy(options: PoolCreditOptions) {
     if (grant.sharedUsd && reading && now() - Date.parse(reading.day) <= SHARED_READING_MAX_AGE_MS) {
       // Billing lags a day or more: the pool's own spend since the reading's day comes off again, so it errs early.
       const left = reading.leftUsd - await options.creditSpent(entry.provider, reading.day);
-      return left <= grant.sharedUsd * (1 - CREDIT_STOP) ? ["credit_spent", `${entry.label}'s shared $${grant.sharedUsd} credit has about $${left.toFixed(2)} left; Space Gateway stops at ${CREDIT_STOP * 100}% spent so the card is never charged.`] : null;
+      const reserve = await freezeReserve(grant.sharedUsd, entry.provider, null, grant.since);
+      return left <= reserve ? ["credit_spent", `${entry.label}'s shared $${grant.sharedUsd} credit has about $${left.toFixed(2)} left; Space Gateway freezes it with $${reserve.toFixed(2)} left (10% of the credit or 3 days of its costliest day) so the card is never charged.`] : null;
     }
     const spent = await options.creditSpent(entry.provider, grant.since);
-    if (spent >= grant.amount * CREDIT_STOP) {
+    const reserve = await freezeReserve(grant.amount, entry.provider, null, grant.since);
+    if (spent >= grant.amount - reserve) {
       return ["credit_spent", grant.sharedUsd
-        ? `${entry.label} has spent about $${spent.toFixed(2)} of Space Gateway's own $${grant.amount} stop, used while no billing reading of the shared $${grant.sharedUsd} credit is under ${SHARED_READING_MAX_AGE_MS / 86_400_000} days old; Space Gateway stops at ${CREDIT_STOP * 100}% so the card is never charged.`
-        : `${entry.label} has spent about $${spent.toFixed(2)} of its $${grant.amount} credit; Space Gateway stops at ${CREDIT_STOP * 100}% so the card is never charged.`];
+        ? `${entry.label} has spent about $${spent.toFixed(2)} of Space Gateway's own $${grant.amount} stop, used while no billing reading of the shared $${grant.sharedUsd} credit is under ${SHARED_READING_MAX_AGE_MS / 86_400_000} days old; Space Gateway freezes it with $${reserve.toFixed(2)} left so the card is never charged.`
+        : `${entry.label} has spent about $${spent.toFixed(2)} of its $${grant.amount} credit; Space Gateway freezes it with $${reserve.toFixed(2)} left (10% of the credit or 3 days of its costliest day) so the card is never charged.`];
     }
     if (entry.provider !== "BEDROCK") return null;
     const cap = (await options.settings()).bedrockDailyCapUsd;
@@ -465,7 +478,7 @@ export function createPoolCreditPolicy(options: PoolCreditOptions) {
     return today >= cap * CREDIT_STOP
       ? ["daily_cap_reached", `${entry.label} has spent about $${today.toFixed(2)} today of its $${cap} daily cap; Space Gateway stops at ${CREDIT_STOP * 100}% until tomorrow (UTC).`] : null;
   }
-  return { paidGrantOpen, creditRefusal };
+  return { paidGrantOpen, creditRefusal, freezeReserve };
 }
 
 export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRouteHelpers, options: PoolCreditOptions & {
@@ -480,12 +493,15 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
   geminiProChat?: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   azureCodexCapabilities?: () => Promise<Map<string, AzureCodexCapability>>;
   azureRoom?: (ids: string[], now: number) => Promise<Map<string, AzureRoom>>;
+  /** Azure accounts whose every new call needs a credit hold (azure-usage-gate.ts), and each account's Gateway spend on a UTC day. */
+  azureGate?: AzureGateConfig; accountSpent?: (accountId: string, day: string) => Promise<number>;
 }) {
-  const { paidGrantOpen, creditRefusal } = createPoolCreditPolicy(options);
+  const { paidGrantOpen, creditRefusal, freezeReserve } = createPoolCreditPolicy(options);
   const fetchImpl = options.fetchImpl ?? fetch;
   const hidden = (entry: KeyPoolProvider, model: string, settings: GatewaySettings) => gatewayModelDisabled(model, settings.disabledModels) || Boolean(entry.hidesDeadModels && options.checks?.isDead(entry.provider, model));
   const now = options.now ?? Date.now;
   const maxAttempts = options.maxAccountAttempts ?? 3;
+  const gate = createAzureUsageGate(options.azureGate ?? {}, { room: options.azureRoom, todaySpent: options.accountSpent, now });
   const azureMetadata = createAzureMetadataSource(fetchImpl, now);
   const INVENTORY_REUSE_MS = 30_000; // A fresh list is fetched on menu open; a following turn can reuse it.
   type PilotEntry = PilotDeployment & { observed?: string[] | "unsupported"; observedAt?: number };
@@ -524,6 +540,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     } catch { verified.delete(account.id); return new Map(); }
   }
   const azureEfforts = new Map<string, string[]>();
+  const azureRates = azureLimits(now);
   const identities = new Map<string, Map<string, Record<string, unknown>>>();
   function rememberDeployments(account: string, data: Record<string, unknown>[]) {
     const seen = new Map<string, Record<string, unknown>>();
@@ -540,6 +557,16 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
   /** Gateway key + project → until when Claude Code's Bedrock reserve is not tried for it (claudeOverflow). */
   const overflowRests = new Map<string, number>();
   const nextSlot = new Map<GatewayProvider, number>();
+  /** The verified Azure accounts left above their own freeze reserve (azureCreditRoom keeps the 10% stop; this adds 3 x the account's costliest day). */
+  async function accountsAboveReserve(room: Map<string, AzureRoom>) {
+    const since = (options.grants ?? GATEWAY_FREE_GRANTS).AZURE_OPENAI?.since;
+    if (!since) return room;
+    const kept = new Map<string, AzureRoom>();
+    for (const [id, r] of room) {
+      if (r.leftUsd === undefined || !(r.fraction > 0) || r.leftUsd > await freezeReserve(r.leftUsd / r.fraction, "AZURE_OPENAI", id, since)) kept.set(id, r);
+    }
+    return kept;
+  }
   /** Waits for the pool's next free slot (minIntervalMs); slots are handed out in arrival order. */
   async function paced(entry: KeyPoolProvider) {
     if (!entry.minIntervalMs) return;
@@ -614,7 +641,13 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
   }
 
   /** `overflow`: the Claude route hands an already authenticated Claude Code request to this pool (claudeOverflow). */
-  async function forward(request: FastifyRequest, reply: FastifyReply, path: "chat/completions" | "responses" | "embeddings" | "rerank" | "messages", overflow?: KeyPoolSlug, pilot = false) {
+  type PoolPath = "chat/completions" | "responses" | "embeddings" | "rerank" | "messages";
+  async function forward(request: FastifyRequest, reply: FastifyReply, path: PoolPath, overflow?: KeyPoolSlug, pilot = false) {
+    // request.id can come from the client's x-request-id; a credit hold needs an id only this server makes.
+    const holdId = randomUUID();
+    try { return await forwardOnce(request, reply, path, holdId, overflow, pilot); } finally { gate.release(holdId); }
+  }
+  async function forwardOnce(request: FastifyRequest, reply: FastifyReply, path: PoolPath, holdId: string, overflow?: KeyPoolSlug, pilot = false) {
     if (!overflow && !(await helpers.authenticate(request, reply))) return reply;
     const target = overflow ? { slug: overflow, entry: keyPoolProviders[overflow], pool: options.pools[overflow]!,
       baseUrl: (options.baseUrls?.[overflow] ?? keyPoolProviders[overflow].baseUrl).replace(/\/+$/, "") } : poolFor(request, reply, pilot ? "azure" : undefined);
@@ -703,7 +736,9 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     const boundScope = owner ? new Set(!scope || scope.has(owner) ? [owner] : []) : scope;
     if (pilot && hasPrivateContext(body) && !owner) return reply.code(managedHash ? 409 : 400).send(gatewayError("provider_bound_context", "No verified Azure owner for this continuation."));
     const tried = new Set<string>();
-    const room = pilot ? await options.azureRoom?.((await pool.accounts()).map(a => a.id), startedAt).catch(() => undefined) : undefined;
+    const credited = pilot ? await options.azureRoom?.((await pool.accounts()).map(a => a.id), startedAt).catch(() => undefined) : undefined;
+    const room = credited && await accountsAboveReserve(credited);
+    if (pilot && credited?.size && !room?.size) return reply.code(402).send(gatewayError("credit_freeze_reserve", "Every Azure account is down to its freeze reserve (10% of its credit or 3 days of its costliest day); Space Gateway stops before a card pays."));
     if (pilot && !room?.size) return reply.code(402).send(gatewayError("azure_credit_unavailable", "No Azure account has verified sponsorship credit available for automatic routing."));
     let servedDeployment: PilotEntry | undefined;
     let refusedDeployment: PilotEntry | undefined;
@@ -752,6 +787,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         compressionTokensSaved: null, stickyKind: null, stickyKeyHash: null, ...origin, azureResponseModel, codexThreadHash,
         ...(status === "success" ? azureTool?.logFields() : undefined)
       });
+      if (account) gate.settle(account.id, holdId, usage ? cost : 0);
       if (usage && options.settleKeyUsage) {
         void options.settleKeyUsage(key.id, { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, costMicros: Math.round((cost ?? 0) * 1e6), model: globalSol ? sent : model,
           at: new Date(startedAt).toISOString() }).catch(() => undefined);
@@ -801,6 +837,12 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         if (observed === "unsupported") continue;
         const effort = (body.reasoning as {effort?: string} | null)?.effort;
         if (effort && (observed ? !observed.includes(effort) : servedDeployment.metadata.reasoning === false)) { effortRejected = true; continue; }
+      }
+      // No hold, no call, and no fallback to another Azure account (operator 16/12: no automatic move to EXAMPLECO).
+      const noHold = isAzure ? await gate.admit(account.id, holdId, account.label) : null;
+      if (noHold) {
+        log(account, "error", noHold[0], null, null, noHold[1]);
+        return reply.code(402).send(gatewayError(noHold[0], noHold[1]));
       }
       pool.markSelected(account.id, reply.raw);
       let upstream: Response;
@@ -858,6 +900,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         if (pilot) break;
         continue;
       }
+      if (isAzure) azureRates.note(account, sent, upstream);
       if (!upstream.ok) {
         const text = await readBounded(upstream);
         let azureError: Parameters<typeof azureResponseCapability>[0] & { type?: unknown } | undefined;
@@ -885,9 +928,11 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           if (known && capability !== undefined) { known.observed = capability; known.observedAt = now(); }
           if (!pilot && Array.isArray(capability)) azureEfforts.set(`${account.id}:${sent}`, capability);
         }
-        const stripped = upstream.status === 400 && isForeignReasoningError(azureError?.code, azureError?.message) ? withoutEncryptedReasoning(upstreamBody) : null;
+        const stripped = upstream.status !== 400 ? null : isForeignReasoningError(azureError?.code, azureError?.message) ? withoutEncryptedReasoning(upstreamBody)
+          : isAzure && isAzureWebSearchRefusal(azureError) ? withoutHostedWebSearch(upstreamBody) : null;
         if (stripped) {
-          // Once per request: the same account and deployment without the other provider's reasoning items (foreign-reasoning.ts).
+          // Once per request: the same account and deployment without the other provider's reasoning items (foreign-reasoning.ts) or web search.
+          // shortcut: a deployment without web search pays one rejected call per request; remember it per deployment if that shows in latency.
           upstreamBody = stripped;
           retryAccount = account;
           continue;
@@ -944,7 +989,11 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       note(200, null);
       if (codexThreadHash && path === "responses") azureTool = new AzureToolEvidence(codexThreadHash, upstream);
       const reportedModel = globalSol ? sent : model;
-      if (managedHash) options.managedAzure?.set(managedHash,account.id);
+      // A pinned or pooled Azure profile records its owner too, or the managed pool refuses that history after a provider switch (18/12 409).
+      const ownerHash = managedHash ?? (isAzure && path === "responses" ? managedThreadHash(request, key) : null);
+      if (ownerHash) options.managedAzure?.set(ownerHash,account.id);
+      const paneHash = isAzure && path === "responses" ? managedPaneHash(request, key) : null;
+      if (paneHash) options.managedAzure?.set(paneHash,account.id);
       if (!reader) {
         let text = await upstream.text();
         let usage: PoolUsage | null = null;
@@ -1126,6 +1175,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
 
   // Every pool's supported models through its first active key (the Gateway accounts view and the Nous programs rows; the API caches them).
   const guard = createAdminGuard(options.internalToken ?? null);
+  app.post("/__space-gateway/admin/azure-limits", async (request, reply) => (await guard(request, reply)) ? { data: azureRates.list() } : reply);
   app.post("/__space-gateway/admin/pool-models", async (request, reply) => {
     if (!(await guard(request, reply))) return reply;
     const settings = await options.settings();

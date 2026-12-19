@@ -154,6 +154,7 @@ export { isNonMutatingTerminalProtocolResponse };
 
 import { ModelCatalogDisclosure } from "../codex-model-picker/ModelCatalogDisclosure.js";
 import { AgentFileLinkLayer, AgentFileLinkStore } from "./AgentFileLinks.js";
+import { CLI_PANE_STATUS_FALLBACK_POLL_MS, startPaneStatusPoll } from "./cli-pane-status-poll.js";
 
 const LazyCodexModelPicker = lazy(() =>
   import("../codex-model-picker/CodexModelPicker.js").then((module) => ({ default: module.CodexModelPicker }))
@@ -1564,7 +1565,8 @@ export function isTerminalScreenRunningText(screenText: string, runtimeId?: stri
     // Oh My Pi's status line starts with a spinner and the elapsed time while it works (" ⠹ 7s > GPT-6 Sol >"), π when idle.
     /^\s*[\u2800-\u28ff]\s+(?:\d+[hms]\s*)+>/m.test(cleanScreen) ||
     /esc(?:ape)?\s+(?:to\s+)?(?:interrupt|cancel|stop)|\bthinking\b|(?:[\u2800-\u28ff•●*o-]\s*working\b|\bworking\s*(?:[(·•]\s*\d+[a-z]*|[.…]))|ctrl\+c to (?:interrupt|stop)|running\s+(?:background\s+)?(?:command|task|subagent|process|test|script|build)[.…]?/i.test(cleanScreen) ||
-    /(?:^|\n)\s*[•●*o-]?\s*\[(?:\d{1,2}:\d{2}:\d{2}(?:\s*[ap]m)?|task-[a-z0-9_-]+|\d+)\]\s+[^\n]+?\brunning(?:\s*\([^)]*\))?\s*$/im.test(cleanScreen)
+    // Leading space stays within the line: `\s*[•●*o-]?\s*` backtracked quadratically over space-filled TUI screens (1-2 s per scan).
+    /^[ \t]*(?:[•●*o-][ \t]*)?\[(?:\d{1,2}:\d{2}:\d{2}(?:\s*[ap]m)?|task-[a-z0-9_-]+|\d+)\]\s+[^\n]+?\brunning(?:\s*\([^)]*\))?\s*$/im.test(cleanScreen)
   );
 }
 
@@ -2154,6 +2156,7 @@ export const TerminalPane = memo(function TerminalPane({
   // Claude Code keeps working in background agents after its main turn ends and its prompt takes new
   // input. The pane is working, but there is no turn to interrupt and the composer stays usable.
   const [backgroundAgentsRunning, setBackgroundAgentsRunning] = useState(false);
+  const backgroundAgentsIdleTimerRef = useRef<number | null>(null);
   const [terminalScreenWorkingMs, setTerminalScreenWorkingMs] = useState<number | null>(null);
   const [terminalPlanMode, setTerminalPlanMode] = useState<TerminalActionAvailability["planMode"]>(null);
   const [promptSeenSessionId, setPromptSeenSessionId] = useState<string | null>(null);
@@ -2167,6 +2170,7 @@ export const TerminalPane = memo(function TerminalPane({
   useEffect(() => () => {
     if (terminalScreenActiveTimerRef.current !== null) window.clearTimeout(terminalScreenActiveTimerRef.current);
     if (stopCooldownTimerRef.current !== null) window.clearTimeout(stopCooldownTimerRef.current);
+    if (backgroundAgentsIdleTimerRef.current !== null) window.clearTimeout(backgroundAgentsIdleTimerRef.current);
   }, []);
   const terminalScreenRunningRef = useRef(false);
   terminalScreenRunningRef.current = terminalScreenRunning;
@@ -2177,7 +2181,17 @@ export const TerminalPane = memo(function TerminalPane({
     const screenText = terminalCurrentScreenText(terminal);
     const runtimeId = sessionResponseRef.current?.session.runtimeId ?? null;
     const isRunning = isTerminalScreenRunningText(screenText, runtimeId);
-    setBackgroundAgentsRunning(runtimeId === CLAUDE_CLI_RUNTIME_ID && claudeBackgroundAgentRunning(terminal));
+    if (runtimeId === CLAUDE_CLI_RUNTIME_ID && claudeBackgroundAgentRunning(terminal)) {
+      if (backgroundAgentsIdleTimerRef.current !== null) window.clearTimeout(backgroundAgentsIdleTimerRef.current);
+      backgroundAgentsIdleTimerRef.current = null;
+      setBackgroundAgentsRunning(true);
+    } else if (backgroundAgentsIdleTimerRef.current === null) {
+      // A resize (maximize) redraw scans half-drawn frames; Stop turns into Send only after the idle screen holds.
+      backgroundAgentsIdleTimerRef.current = window.setTimeout(() => {
+        backgroundAgentsIdleTimerRef.current = null;
+        setBackgroundAgentsRunning(false);
+      }, CLI_FALLBACK_RUN_CONFIRM_MS);
+    }
     const screenWorkingMs = extractTerminalScreenWorkingTimeMs(screenText, runtimeId);
     if (lastScannedScreenTextRef.current !== null && screenText !== lastScannedScreenTextRef.current) {
       setTerminalScreenActive(true);
@@ -2380,6 +2394,10 @@ export const TerminalPane = memo(function TerminalPane({
   const terminalControlReplayBudgetRef = useRef<TerminalControlReplayBudget>({ attempts: 0, windowStartedAtMs: 0 });
   const sessionResponseRef = useRef<PaneCliSessionResponse | null>(null);
   const autoAttachAttemptRef = useRef<string | null>(null);
+  // 18/12 Oscar: a start that hit an API restart (502) left the pane empty for good; network/5xx failures retry with backoff.
+  const autoStartErrorRef = useRef<unknown>(null);
+  const autoStartRetryRef = useRef({ attempt: 0, timer: 0 });
+  const [autoStartRetryTick, setAutoStartRetryTick] = useState(0);
   const pasteShortcutFallbackRef = useRef<number | null>(null);
   // Clip Tool images upload one after another, so several pasted at once arrive in the order they were taken.
   const clipImageUploadsRef = useRef<Promise<void>>(Promise.resolve());
@@ -3254,29 +3272,26 @@ export const TerminalPane = memo(function TerminalPane({
   useEffect(() => {
     if (!activeTurnMarker || !isTurnActivityPollingSession || !sessionResponse?.session.isActive) return;
     let disposed = false;
-    let timer: number | null = null;
     const discoveryDeadlineMs = Date.now() + CLI_TURN_ACTIVITY_DISCOVERY_GRACE_MS;
-    const schedulePoll = () => {
-      timer = window.setTimeout(() => void poll(), CLI_TURN_ACTIVITY_POLL_MS);
-    };
+    // Close reads only while the turn is being discovered; then the server pushes changes (CLI_PANE_STATUS_CHANGED, operator 18/12).
+    const nextPollMs = () => Date.now() < discoveryDeadlineMs ? CLI_TURN_ACTIVITY_POLL_MS : CLI_PANE_STATUS_FALLBACK_POLL_MS;
 
-    const poll = async () => {
+    const poll = async (): Promise<number | null> => {
       try {
         const activity = await api.cliTurnActivity(pane.id, activeTurnMarker);
-        if (disposed || activity.marker !== activeTurnMarker) return;
+        if (disposed || activity.marker !== activeTurnMarker) return null;
         if (activity.status === "PENDING") {
           if (Date.now() >= discoveryDeadlineMs && !terminalScreenRunningRef.current) {
             setActiveCliTurn((current) => (current?.marker === activeTurnMarker ? null : current));
             clearStoredActiveCliTurn(pane.id);
-            return;
+            return null;
           }
           const nextTurn = { marker: activeTurnMarker, status: "PENDING" as const };
           setActiveCliTurn((current) =>
             current?.marker === activeTurnMarker ? nextTurn : current
           );
           storeActiveCliTurn(pane.id, sessionResponse.session.sessionId, nextTurn);
-          schedulePoll();
-          return;
+          return nextPollMs();
         }
         if (activity.status === "RUNNING") {
           const status: ActiveCliTurn["status"] = activity.status;
@@ -3285,12 +3300,10 @@ export const TerminalPane = memo(function TerminalPane({
             current?.marker === activeTurnMarker ? nextTurn : current
           );
           storeActiveCliTurn(pane.id, sessionResponse.session.sessionId, nextTurn);
-          schedulePoll();
-          return;
+          return nextPollMs();
         }
         if (activity.status === "UNAVAILABLE" && (Date.now() < discoveryDeadlineMs || terminalScreenRunningRef.current)) {
-          schedulePoll();
-          return;
+          return nextPollMs();
         }
         publishPaneRunLifecycle({
           roomId: pane.roomId,
@@ -3300,26 +3313,23 @@ export const TerminalPane = memo(function TerminalPane({
         });
         setActiveCliTurn((current) => (current?.marker === activeTurnMarker ? null : current));
         clearStoredActiveCliTurn(pane.id);
+        return null;
       } catch {
-        if (!disposed) schedulePoll();
+        return disposed ? null : CLI_TURN_ACTIVITY_POLL_MS;
       }
     };
 
-    void poll();
+    const stopPolling = startPaneStatusPoll(pane.id, poll);
     return () => {
       disposed = true;
-      if (timer !== null) window.clearTimeout(timer);
+      stopPolling();
     };
   }, [activeTurnMarker, isTurnActivityPollingSession, pane.id, pane.roomId, sessionResponse?.session.isActive, sessionResponse?.session.sessionId]);
 
   useEffect(() => {
     if (!activeTurnMarker || !isOpenCodeCliSession || !sessionResponse?.session.isActive) return;
     let disposed = false;
-    let timer: number | null = null;
     const discoveryDeadlineMs = Date.now() + CLI_TURN_ACTIVITY_DISCOVERY_GRACE_MS;
-    const schedulePoll = (delayMs = CLI_TURN_ACTIVITY_POLL_MS) => {
-      timer = window.setTimeout(() => void poll(), delayMs);
-    };
     const finish = (status: "COMPLETED" | "FAILED") => {
       publishPaneRunLifecycle({
         roomId: pane.roomId,
@@ -3333,31 +3343,29 @@ export const TerminalPane = memo(function TerminalPane({
       setActiveCliTurn((current) => (current?.marker === activeTurnMarker ? null : current));
       clearStoredActiveCliTurn(pane.id);
     };
-    const poll = async () => {
+    const poll = async (): Promise<number | null> => {
       await refreshModelSettings(sessionResponse.session.sessionId);
-      if (disposed) return;
+      if (disposed) return null;
       if (modelSettingsRef.current?.isTurnActive) {
         openCodeObservedRunningMarkerRef.current = activeTurnMarker;
         const nextTurn = { marker: activeTurnMarker, status: "RUNNING" as const };
         setActiveCliTurn((current) => current?.marker === activeTurnMarker ? nextTurn : current);
         storeActiveCliTurn(pane.id, sessionResponse.session.sessionId, nextTurn);
-        schedulePoll();
-        return;
+        // The server watches a running OpenCode turn and pushes its end (CLI_PANE_STATUS_CHANGED, operator 18/12).
+        return Date.now() < discoveryDeadlineMs ? CLI_TURN_ACTIVITY_POLL_MS : CLI_PANE_STATUS_FALLBACK_POLL_MS;
       }
       if (openCodeObservedRunningMarkerRef.current === activeTurnMarker) {
         finish("COMPLETED");
-        return;
+        return null;
       }
-      if (Date.now() < discoveryDeadlineMs) {
-        schedulePoll(250);
-        return;
-      }
+      if (Date.now() < discoveryDeadlineMs) return 250;
       finish("FAILED");
+      return null;
     };
-    void poll();
+    const stopPolling = startPaneStatusPoll(pane.id, poll);
     return () => {
       disposed = true;
-      if (timer !== null) window.clearTimeout(timer);
+      stopPolling();
     };
   }, [activeTurnMarker, isOpenCodeCliSession, pane.id, pane.roomId, sessionResponse?.session.isActive, sessionResponse?.session.sessionId]);
 
@@ -3968,7 +3976,9 @@ export const TerminalPane = memo(function TerminalPane({
     autoAttachAttemptRef.current = attemptKey;
     void autoAttachRunningSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, pane.id, pending, selectedRuntime?.id, selectedRuntime?.status, sessionResponse]);
+  }, [loading, pane.id, pending, selectedRuntime?.id, selectedRuntime?.status, sessionResponse, autoStartRetryTick]);
+
+  useEffect(() => () => window.clearTimeout(autoStartRetryRef.current.timer), []);
 
   useEffect(() => {
     if (transcriptRef.current) {
@@ -6106,6 +6116,7 @@ export const TerminalPane = memo(function TerminalPane({
         reconnectFrameRef.current = options.automaticReconnect && isVisibleRef.current && !paneMinimizedRef.current &&
           nextSession.session.sessionId === sessionResponseRef.current?.session.sessionId && xtermHostRef.current
           ? holdTerminalReconnectFrame(xtermHostRef.current) : null;
+        autoStartErrorRef.current = null;
         setSessionResponse(nextSession);
         recordLifecycleDebugEvent({
           type: "session_sync",
@@ -6172,6 +6183,7 @@ export const TerminalPane = memo(function TerminalPane({
             paneMode: pane.mode
           });
         } else {
+          autoStartErrorRef.current = err;
           setError(err instanceof Error ? err.message : "CLI session failed to start");
         }
         return null;
@@ -6181,7 +6193,10 @@ export const TerminalPane = memo(function TerminalPane({
     }).catch((err: unknown) => {
       // 14/11: the 10 s flight timeout rejected past every `void requestCliSession(...)` as an unhandled rejection.
       console.warn("CLI session request failed", err);
-      if (!options.automaticReconnect) setError(err instanceof Error ? err.message : "CLI session failed to start");
+      if (!options.automaticReconnect) {
+        autoStartErrorRef.current = err;
+        setError(err instanceof Error ? err.message : "CLI session failed to start");
+      }
       return null;
     });
   }
@@ -6288,7 +6303,22 @@ export const TerminalPane = memo(function TerminalPane({
     }, TERMINAL_SOCKET_PROBE_TIMEOUT_MS);
   }
 
+  function scheduleAutoStartRetry() {
+    const err = autoStartErrorRef.current;
+    const retry = autoStartRetryRef.current;
+    if (sessionResponseRef.current || !isRetryableCliReconnectError(err) || (err instanceof SpaceApiError && err.status === 429)) {
+      retry.attempt = 0;
+      return;
+    }
+    window.clearTimeout(retry.timer);
+    retry.timer = window.setTimeout(() => {
+      autoAttachAttemptRef.current = null;
+      setAutoStartRetryTick((tick) => tick + 1);
+    }, Math.min(2_000 * 2 ** retry.attempt++, 30_000));
+  }
+
   async function autoAttachRunningSession() {
+    autoStartErrorRef.current = null;
     try {
       const pendingResumeIntent = takeCliResumeIntent(pane.id);
       if (pendingResumeIntent !== null) {
@@ -6357,7 +6387,7 @@ export const TerminalPane = memo(function TerminalPane({
           } else {
             await requestCliSession({ accountProfileId: await newPaneAccountProfileId() });
           }
-        } else if ((await api.recoveryCliTask(pane.id).catch(() => null))?.threads.length === 0) {
+        } else if ((await api.recoveryCliTask(pane.id).catch((err: unknown) => { autoStartErrorRef.current = err; return null; }))?.threads.length === 0) {
           // Operator-approved 17/12 («Ναι σε όλα»): an old pane that never ran a CLI (no session, no task) starts one instead of staying empty.
           await requestCliSession({ accountProfileId: await newPaneAccountProfileId() });
         } else {
@@ -6366,9 +6396,12 @@ export const TerminalPane = memo(function TerminalPane({
         }
       }
     } catch (err) {
+      autoStartErrorRef.current = err;
       setError(err instanceof Error ? err.message : "Active CLI session failed to load");
       reportTerminalBootstrapped();
       settleTerminalPrefill();
+    } finally {
+      scheduleAutoStartRetry();
     }
   }
 

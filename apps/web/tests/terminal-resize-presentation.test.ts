@@ -32,6 +32,26 @@ function fixture() {
 afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
 
 describe("resize frame presentation", () => {
+  it("covers with the theme background and the screen offset measured beforehand, without reading layout", () => {
+    const f = fixture();
+    Object.assign(f.terminal, { options: { theme: { background: "#123456" } } });
+    const screen = f.host.querySelector<HTMLElement>(".xterm-screen")!;
+    Object.defineProperty(screen, "offsetLeft", { configurable: true, get: () => 12 });
+    Object.defineProperty(screen, "offsetTop", { configurable: true, get: () => 7 });
+    f.presentation.measure();
+    const offsetLeft = vi.fn(() => 99);
+    Object.defineProperty(screen, "offsetLeft", { configurable: true, get: offsetLeft });
+    const computed = vi.spyOn(window, "getComputedStyle");
+    f.presentation.begin();
+    expect(f.overlay()?.style.background).toBe("rgb(18, 52, 86)");
+    const held = f.overlay()!.firstElementChild as HTMLElement;
+    expect([held.style.left, held.style.top]).toEqual(["12px", "7px"]);
+    expect(offsetLeft).not.toHaveBeenCalled();
+    expect(computed).not.toHaveBeenCalled();
+    computed.mockRestore();
+    f.presentation.dispose();
+  });
+
   it("does not mistake the local resize paint for a delayed CLI response", () => {
     const f = fixture();
     f.presentation.begin();

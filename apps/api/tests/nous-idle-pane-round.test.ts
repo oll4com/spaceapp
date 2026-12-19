@@ -44,6 +44,14 @@ describe("2-3: idle past 60 min is an item the turn must act on", () => {
     expect(run({ listedAt: () => now - 30 * 60_000 }).items).toEqual([]);
   });
 
+  it("keeps each line short: the report's text stays on the pane's Rooms and panes line (18/12: 26 lines of ~1000 characters, 11 cut unseen)", () => {
+    const long = input(bob, "done", { report: { status: "TURN_END", summary: "x".repeat(600), next: "y".repeat(300) } as never });
+    const [, item] = idlePaneItems({ scored, panes: [panes[0]!, long], now, promptedAt: () => -Infinity, listedAt: () => -Infinity, operatorHold: () => null }).items;
+    expect(item!.line).toContain("last report TURN_END");
+    expect(item!.line).not.toContain("xxx");
+    expect(item!.line.length).toBeLessThan(500);
+  });
+
   it("moves only by an act on the pane: next step, an answer, a card, a close; a verdict alone does not", () => {
     const [item] = run().items;
     expect(itemActed(item!, [act("space_pane_checked", { room: "Felix", pane: "Jack", verdict: "WAITING_OPERATOR", note: "still asks" })])).toBe(false);
@@ -82,5 +90,33 @@ describe("the idle-panes warn is logged when panes are listed, not every tick wh
     await orders.tickOwner("user:operator");
     expect(idleWarns()).toBe(1);
     expect(standing).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("18/12 (nous_msg:ce6e1381): panes the close guard holds stay out of the idle round", () => {
+  it("leaves a held pane out and names it with its hold, so no save or close is sent to be refused", () => {
+    const scored = [{ id: jack.id, label: "Jack", detail: "idle 3 h" }, { id: bob.id, label: "Bob", detail: "idle 2 h" }];
+    const { items, section } = idlePaneItems({ scored, held: new Map([[jack.id, "plan-open"]]), panes: [input(jack, "idle"), input(bob, "done")], now,
+      promptedAt: () => -Infinity, listedAt: () => -Infinity, operatorHold: () => null });
+    expect(items.map((item) => item.paneName)).toEqual(["Felix/Bob"]);
+    expect(section).toContain("1 held by Space's close guard left out: Jack (plan-open)");
+  });
+
+  it("the tick reads the guard's own hold: a pane whose last own report is not DONE (plan-open) is not listed", async () => {
+    const warn = vi.fn(), standing = vi.fn<StandingOrdersDeps["standing"]>(async () => "STARTED");
+    const owned = { ...room, ownerUserId: "user:operator", order: 1 } as unknown as Room;
+    const cli = { ...jack, terminalRuntimeId: "cli:claude", createdAt: ago(600), updatedAt: ago(180) } as Pane;
+    const make = (status: string) => createStandingOrders({ closeouts: new InMemoryNousPaneCloseoutsRepository(), marks: new InMemoryNousPlanMarksRepository(),
+      settings: async () => nousSettingsSchema.parse({ enabled: true, standingOrders: { dailyReview: false, closeFinishedPanes: false } }), owners: async () => ["user:operator"],
+      collect: async () => ({ rooms: [{ room: owned, sample: { data: [cli], activity: { [jack.id]: "idle" }, details: { [jack.id]: { since: ago(180) } } } as never }],
+        reports: [{ paneId: jack.id, roomId: room.id, status, at: ago(180), summary: "step 2 of 4" } as never], notifications: [], decisions: [],
+        copilotItems: [], plans: [], checks: [], tasks: [], executions: [], summaries: [] }),
+      reportsSince: async () => [], lowToken: async () => false, standing, notice: vi.fn(async () => {}), now: () => now,
+      lastWorkReport: async () => ({ status, at: ago(180), summary: "step 2 of 4" }),
+      idleScored: () => [{ id: jack.id, label: "Jack", detail: "idle or finished 3 h" }], log: { warn, info: vi.fn() } as never });
+    await make("PROGRESS").tickOwner("user:operator");
+    expect(warn.mock.calls.filter(([, message]) => String(message).startsWith("Nous idle panes past 60 min"))).toHaveLength(0);
+    await make("DONE").tickOwner("user:operator");
+    expect(warn.mock.calls.filter(([, message]) => String(message).startsWith("Nous idle panes past 60 min"))).toHaveLength(1);
   });
 });

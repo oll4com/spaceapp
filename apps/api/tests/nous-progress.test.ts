@@ -183,6 +183,15 @@ describe("Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR)", () => {
     expect(coordinationLine(events.slice(3), at("08:00:00"))).toBe("- Coordination: no OVERLAP notice.");
   });
 
+  it("counts a correction by the score's rule: one operator message once, a repeat of a charged one not again (19/12)", () => {
+    const msg = "nous_msg:dc92480493c54fbdb1157248";
+    const facts = [...sampleFacts(), turn(20, { outcomes: [{ summary: "Unclear card", outcome: "PENDING", correction: true, messageIds: [msg] }] }),
+      turn(21, { outcomes: [{ summary: "Same card again", outcome: "PENDING", correction: true, messageIds: [msg] }] }),
+      turn(22, { outcomes: [{ summary: "Complaint again", outcome: "SELF", correction: true, repeats: msg, messageIds: ["nous_msg:0f84d266dff54d7bb791fbed"] }] })];
+    const card = nousScorecard({ now, facts, decisions: [], events: [], tools: baselineTools });
+    expect(card.dimensions.reliability.note).toBe("7 mistakes in 14 turns (5 tool, 0 turn, 2 corrections)");
+  });
+
   it("counts turn failures by cause, gateway, timeout or other, in space_nous_progress and the REVIEW; the v1 reliability figure stays (R11-1)", () => {
     const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "API Error: Connection refused (ECONNREFUSED)" }), turn(21, { status: "FAILED", error: "API Error: Connection refused (ECONNREFUSED)" }),
       turn(22, { status: "TIMEOUT", error: "Timed out after 20 minutes." }), turn(23, { status: "FAILED", error: "Claude Code stopped." }), turn(24, { status: "STOPPED" })];

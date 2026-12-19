@@ -8,6 +8,7 @@ import {registerFreelanceCopilotAgentRoutes} from "../src/freelance-copilot/agen
 import {defaultFreelanceCopilotPaneMetadata} from "@space/contracts";
 import {createNousTools} from "../src/nous/tools.js";
 import * as bootstrap from "../src/agent-bootstrap.js";
+import {mailCodeHandoff} from "../src/browser-page-readout.js";
 
 function setup() {
  const app=Fastify();
@@ -20,6 +21,34 @@ function setup() {
  return {app,store,repo,post};
 }
 describe("shared site sign-in API",()=>{
+ it("refuses a second mailed sign-in code from any pane while one is in flight or the site's limit holds (operator 18/12 EXAMPLECO Azure)",async()=>{
+  const {app,repo,post}=setup();try{
+   await repo.record("user:a",{site:"azure.com",accountLabel:"Exampleco",outcome:"SUCCESS",method:"EMAIL_CODE",browserProfileId:"profile:Exampleco"},"CLI:pane:first","2026-12-18T04:07:00.000Z");
+   const first=await post({site:"portal.azure.com",accountLabel:"Exampleco",outcome:"CODE_REQUESTED"});
+   expect(first.statusCode).toBe(200);
+   const at=first.json().signin.codeRequest.at as string;
+   expect(first.json().signin).toMatchObject({method:"EMAIL_CODE",browserProfileId:"profile:Exampleco",codeRequest:{by:"FREELANCE_COPILOT:pane:a"}});
+   const minutes=(n:number)=>new Date(Date.parse(at)+n*60_000).toISOString();
+   const code={site:"azure.com",accountLabel:"Exampleco",outcome:"CODE_REQUESTED" as const};
+   await expect(repo.record("user:a",code,"CLI:pane:other",minutes(3))).rejects.toThrow(/No new sign-in code for azure\.com \(Exampleco\).*read it from the mailbox.*profile:Exampleco.*never ask the operator/);
+   expect((await post({...code})).statusCode).toBeGreaterThanOrEqual(400);
+   await repo.record("user:a",code,"CLI:pane:other",minutes(11));
+   const limited=await repo.record("user:a",{site:"azure.com",accountLabel:"Exampleco",outcome:"COOLDOWN",reason:"reached your limit"},"CLI:pane:other",minutes(12));
+   expect(limited).toMatchObject({cooldownUntil:minutes(72),method:"EMAIL_CODE",successCount:1});
+   await expect(repo.record("user:a",code,"CLI:pane:third",minutes(30))).rejects.toThrow(/before .*limited code requests \(reached your limit\)/);
+   await repo.record("user:a",code,"CLI:pane:third",minutes(73));
+   const done=await repo.record("user:a",{site:"azure.com",accountLabel:"Exampleco",outcome:"SUCCESS"},"CLI:pane:third",minutes(74));
+   expect(done).toMatchObject({codeRequest:null,cooldownUntil:null,successCount:2});
+   await repo.record("user:a",code,"CLI:pane:third",minutes(75));
+   expect((await repo.get("user:a","azure.com","main"))).toBeNull();
+  }finally{await app.close();}
+ });
+ it("never hands a provider's code limit to the operator and asks for a CODE_REQUESTED before a resend",()=>{
+  const limit=mailCodeHandoff({host:"login.microsoftonline.com",text:"You've reached your limit with this sign-in method. Try another sign-in method.",widget:false},"code expired","login.microsoftonline.com");
+  expect(limit).toMatch(/outcome COOLDOWN.*never ask the operator to press Send code/);
+  expect(mailCodeHandoff({host:"hub.upcloud.com",text:"Enter the verification code we sent to your email",widget:false},"code","hub.upcloud.com")).toMatch(/newer than your code request.*CODE_REQUESTED/);
+  expect(mailCodeHandoff({host:"x.example",text:"Too many attempts. Solve the puzzle",widget:true},"captcha","x.example")).toBeNull();
+ });
  it("reads and records recipes through the authenticated owner bridge and refuses credential fields",async()=>{
   const {app,post}=setup();try{
    expect(isCliBridgeRoutePath("/api/cli/site-signins")).toBe(true);
