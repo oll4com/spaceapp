@@ -222,6 +222,18 @@ describe("Nous dock", () => {
     expect(within(savedViews).getAllByRole("button")).toHaveLength(17);
   });
 
+  it("switches the lanes in Settings › Nous, on by default, one lane per PATCH (operator 19/12)", async () => {
+    const calls = serve({ persistSettings: true });
+    render(<NousSettingsCard />);
+    const desk = await screen.findByRole("switch", { name: "Nous lane Copilot Desk" }) as HTMLInputElement;
+    await waitFor(() => expect(desk.disabled).toBe(false));
+    expect(desk.checked).toBe(true);
+    expect((screen.getByRole("switch", { name: "Nous lane Pane Steward" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(desk);
+    await waitFor(() => expect(desk.checked).toBe(false));
+    expect(calls.filter((call) => call.url === "/api/nous/settings").map((call) => call.body)).toEqual([{ lanes: { "copilot-desk": { enabled: false } } }]);
+  });
+
   it("shows Conversation and the Inbox alone when every optional tab is off", async () => {
     serve({ state: state({ settings: { ...state().settings, dockTabs: { needs: false, done: false, updates: false, requests: false, shared: false, rules: false, overview: false, panes: false, plans: false, goals: false, startup: false, investors: false, contacts: false, affiliate: false, funding: false, jobs: false, crypto: false, marketing: false, lanes: false, quotas: false, load: false, score: false } } }) });
     render(<NousDock canRun />);
@@ -383,10 +395,10 @@ describe("Nous dock", () => {
         execution: { turnId: "nous_turn:live", model: "codex:gpt-6-astra", effort: "high", phase: "responding" } }), messages: [old] };
       serve(options); render(<NousDock canRun />);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      expect(screen.getByRole("button", { name: "GPT-6 Astra · Codex · high" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Model: GPT-6 Astra · Codex · high" })).toBeTruthy();
       options.state.execution = { turnId: "nous_turn:next", model: "claude:claude-opus-5-5", effort: "high", phase: "responding" };
       await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
-      expect(screen.getByRole("button", { name: "Claude Opus 5.5 · Claude · high" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Model: Claude Opus 5.5 · Claude · high" })).toBeTruthy();
       expect(screen.getByTitle("GPT-6 Astra · Codex · high").textContent).toBe("GPT-6 Astra · Codex");
       expect(screen.queryByText(/Auto: best/)).toBeNull();
     } finally { vi.useRealTimers(); }
@@ -397,7 +409,7 @@ describe("Nous dock", () => {
     old.meta = { model: "gemini:gemini-4-neon-high", effort: "none" };
     serve({ state: state({ model: "auto", execution: { turnId: "nous_turn:none", model: "gemini:gemini-4-neon-high", effort: "none", phase: "responding" } }), messages: [old] });
     render(<NousDock canRun />);
-    expect(await screen.findByRole("button", { name: "gemini-4-neon-high · Gemini 4 (Antigravity)" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Model: gemini-4-neon-high · Gemini 4 (Antigravity)" })).toBeTruthy();
     expect(screen.getByTitle("gemini-4-neon-high · Gemini 4 (Antigravity)").textContent).toBe("gemini-4-neon-high · Gemini 4 (Antigravity)");
     expect(screen.queryByText(/· none/)).toBeNull();
   });
@@ -407,7 +419,7 @@ describe("Nous dock", () => {
     render(<NousDock canRun />);
     expect(await screen.findByText("Όλα κινούνται.")).toBeTruthy();
     // The label names the provider and opens Settings at Nous, where the provider and model are chosen.
-    const model = screen.getByRole("button", { name: "Claude Fable 5.1 · Claude · max" });
+    const model = screen.getByRole("button", { name: "Model: Claude Fable 5.1 · Claude · max" });
     const opened = vi.fn();
     window.addEventListener("space:open-settings-section", opened);
     fireEvent.click(model);
@@ -1089,7 +1101,9 @@ describe("Nous dock", () => {
     render(<NousDock canRun />);
     const power = await screen.findByRole("switch", { name: "Nous works on my behalf" });
     await waitFor(() => expect((power as HTMLInputElement).disabled).toBe(false));
-    expect(screen.getByText("Off")).toBeTruthy();
+    expect((power as HTMLInputElement).checked).toBe(false);
+    // The emblem takes Nous's state (operator 19/12): dim while off.
+    expect(screen.getAllByRole("img", { name: "Nous, the mind of SpaceApp" })[0]!.getAttribute("class")).toContain("is-off");
     // The other switches live only in Settings.
     expect(screen.getAllByRole("switch")).toHaveLength(1);
     fireEvent.click(power);
@@ -1105,6 +1119,7 @@ describe("Nous dock", () => {
     const turbo = await screen.findByRole("button", { name: "Turbo off" });
     await waitFor(() => expect((turbo as HTMLButtonElement).disabled).toBe(false));
     expect(turbo.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getAllByRole("img", { name: "Nous, the mind of SpaceApp" })[0]!.getAttribute("class")).not.toContain("is-turbo");
     fireEvent.click(turbo);
     await waitFor(() => expect(calls.find((call) => call.url === "/api/nous/settings")?.body).toEqual({ turboMode: true }));
   });

@@ -9,7 +9,7 @@ const programs = [program("EXAMPLECO", "subscription 00000000-0000-4000-8000-000
 describe("companiesNamed (operator 18/12: one company per mail)", () => {
   it("names a company by a subscription id found only in its programs (the 18/12 csgate mail)", () => {
     expect(companiesNamed("quota for subscriptions 33333333-3333-4333-8333-333333333333 and 00000000-0000-4000-8000-000000000000", programs).sort())
-      .toEqual(["CONTOSO", "EXAMPLECO"]);
+      .toEqual(["CONTOSO", "EXAMPLECO"].sort()); // sorted: the public export renames EXAMPLECO
   });
   it("names companies by name, without the parenthetical, and skips ids shared by two companies", () => {
     expect(companiesNamed("Example Imports and Examplestore, tenant 99999999-9999-4999-8999-999999999999", programs, ["CONTOSO"]).sort()).toEqual(["EXAMPLE IMPORTS", "EXAMPLESTORE"]);

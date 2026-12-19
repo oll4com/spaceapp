@@ -6,6 +6,7 @@ import js from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import tseslint from "./scripts/lint-tools/eslint.mjs";
+import noTextHeuristics from "./scripts/lint-rules/no-text-heuristics.mjs";
 
 /** Turns every configured rule severity into "warn". */
 function warnOnly(configs) {
@@ -54,6 +55,13 @@ export default [
       }
     }
   ]),
+  {
+    // An error, not a warning: today's cases are in eslint-suppressions.json, a fix must prune its line (ESLint exits 2 otherwise).
+    files: ["apps/*/src/**/*.{ts,tsx,js,mjs}", "apps/worker/**/*.{ts,js,mjs}", "apps/extension/**/*.{ts,js,mjs}", "packages/*/src/**/*.{ts,tsx,js,mjs}"],
+    ignores: ["**/*.test.*", "**/tests/**", "**/__tests__/**", "apps/api/src/cli-adapters/**"],
+    plugins: { space: { rules: { "no-text-heuristics": noTextHeuristics } } },
+    rules: { "space/no-text-heuristics": "error" }
+  },
   {
     files: ["**/*.{js,mjs,cjs}"],
     languageOptions: { globals: { ...globals.node } }

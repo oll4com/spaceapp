@@ -473,6 +473,12 @@ export function NousSettingsCard({ sharedMemoryAdmin = false }: { sharedMemoryAd
       <NousAwayToggles away={away} onChange={saveAway} className="settings-flat-row settings-flat-toggle-row" />
       <NousPaneBoardSettingsRows settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
       <NousStandingOrdersRows settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
+      {/* Nous Lanes (operator 19/12): on by default, switched here; the dock's Lanes tab shows what each does. */}
+      <div className="settings-flat-subheading"><SettingsLabel label="Lanes" help="Small Nous turns beside Nous, each with its own lines and tools; what they need from Nous or you comes to Nous's inbox." /></div>
+      {([["pane-steward", "Pane Steward", "Finished, idle and free panes: saves, closes through the usual guards, hands out work."], ["copilot-desk", "Copilot Desk", "Every copilot line: answers what a copilot rule or memory covers, raises the rest to Nous."]] as const).map(([id, label, help]) => (
+        <SpaceToggle key={id} className="settings-flat-row settings-flat-toggle-row" label={label} ariaLabel={`Nous lane ${label}`} help={help}
+          checked={settings?.lanes?.[id]?.enabled !== false} disabled={!settings || pending} onChange={(enabled) => save({ lanes: { ...settings?.lanes, [id]: { enabled } } })} />
+      ))}
       <NousGoalsRows settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
       {/* The kinds approved with "Always approve" in the Nous dock (operator request 2026-10-18); removing one makes Nous ask again. */}
       {settings?.alwaysApprove?.map((rule) => (

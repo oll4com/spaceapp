@@ -1150,6 +1150,10 @@ type PaneCliTaskHistoryRow = PaneCliSessionRow & {
   revisionCreatedAt: Date | string;
   revisionUpdatedAt: Date | string;
   paneTitle: string;
+  paneMode: PaneCliTaskHistoryRecord["paneMode"];
+  paneClosed: boolean;
+  engineerWorker: boolean;
+  openedByNous: boolean;
   firstUserMessage: string;
   preview: string;
   recencyAt: Date | string;
@@ -10701,6 +10705,13 @@ export class PostgresSpaceStore implements SpaceStore {
             s.updated_at AS "updatedAt",
             s.ended_at AS "endedAt",
             coalesce(nullif(trim(revision.display_title), ''), p.title) AS "paneTitle",
+            p.mode AS "paneMode",
+            p.is_closed AS "paneClosed",
+            coalesce(p.engineer_copilot_metadata->>'role' = 'WORKER', false) AS "engineerWorker",
+            -- Same lookup as migration 0320: a pane a Nous turn opened carries its "nous:" request id.
+            p.id IN (
+              SELECT opened->>'id' FROM room_pane_commands, jsonb_array_elements(result) AS opened WHERE request_id LIKE 'nous:%'
+            ) AS "openedByNous",
             coalesce(nullif(trim(revision.first_user_message), ''), first_input.content, '') AS "firstUserMessage",
             coalesce(nullif(trim(revision.preview), ''), latest_output.content, first_input.content, '') AS preview,
             greatest(revision.updated_at, coalesce(latest_chunk.created_at, s.updated_at)) AS "recencyAt"
@@ -10771,6 +10782,10 @@ export class PostgresSpaceStore implements SpaceStore {
       }),
       session: mapPaneCliSession(row),
       paneTitle: row.paneTitle,
+      paneMode: row.paneMode,
+      paneClosed: row.paneClosed,
+      engineerWorker: row.engineerWorker,
+      openedByNous: row.openedByNous,
       firstUserMessage: row.firstUserMessage,
       preview: row.preview,
       recencyAt: toIso(row.recencyAt)!

@@ -584,7 +584,9 @@
 .jc-pane[data-layout="stacked"] .jc-run-controls { grid-area: 2 / 1; }
 .jc-pane[data-layout="stacked"] .jc-run-pill { grid-area: 2 / 2 / 3 / 4; justify-self: start; gap: 5px; min-width: 0; max-width: 100%; padding-inline: 7px; overflow: hidden; }
 .jc-pane[data-layout="stacked"] .jc-run-ring { width: 16px; height: 16px; flex: 0 0 auto; }
-.jc-pane[data-layout="stacked"] .jc-run-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A crowded pill wraps whole parts onto a second line instead of clipping each one ("Ru… 0… 11…" on stable, 19/12). */
+.jc-pane[data-layout="stacked"] .jc-run-pill { flex-wrap: wrap; row-gap: 2px; border-radius: 14px; white-space: normal; }
+.jc-pane[data-layout="stacked"] .jc-run-pill > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jc-pane[data-layout="stacked"] .jc-agent-chip { gap: 6px; padding-right: 8px; }
 /* The counters get a row of their own: beside the run controls they squeezed the pill to its ring and pushed the
    pause switch out of the pane. */
@@ -742,4 +744,7 @@
 }
 /* Narrow phone bars keep every label, a size smaller (operator 15/12: icon + label in every copilot). */
 @container jc-pane (max-width: 560px) { .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(7)) .jc-rail-tab { font-size: 9.5px; } }
+/* A tab is never narrower than its label: a bar too narrow for every label scrolls instead of clipping them ("Brow…", "Platf…" on stable, 19/12). */
+.jc-pane[data-layout="stacked"] .jc-rail-tabs { grid-auto-columns: minmax(max-content, 1fr); }
+.jc-pane[data-layout="stacked"] .jc-rail-tab-label { padding-inline: 3px; }
 

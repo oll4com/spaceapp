@@ -155,8 +155,9 @@ describe("needs-you rebuild (plan step 11)", () => {
       { dedupeKey: "mail-copilot:mailrev:1", link: { roomId: "room:1", paneId: "pane:mail", target: `thread:${ACCOUNT}:thread-3` },
         payload: { ask: makeNeedsYouAsk(note, { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:1" }, ["Approve", "Decline"]),
           review: { text: "Hello", from: ACCOUNT, to: ["shop@example.test"], cc: [], subject: "Re: Your request", attachments: [], inReplyTo: "m1" } } })))!;
-    const nous = (await f.service.raise(card("NOUS", "NEEDS_HANDS", "pane:other", "OTHER: Rotate the shop key on shop.example.test", "Rotate the shop key.",
-      { dedupeKey: "nous:pane:other", payload: { ask: makeNeedsYouAsk("Rotate the shop key on shop.example.test", { kind: "NOUS" }, ["Done", "There is a problem"]) } })))!;
+    // Stable 19/12: a carried Nous card took its title from its body's first sentence again on the next rebuild, code and all.
+    const nous = (await f.service.raise(card("NOUS", "NEEDS_HANDS", "pane:other", "OTHER: Rotate the shop key on shop.example.test", "OTHER: Rotate the shop key on shop.example.test. Then save it.",
+      { dedupeKey: "nous:pane:other", payload: { carried: [{ id: "notification:old1", paneId: "pane:other" }], ask: makeNeedsYouAsk("Rotate the shop key on shop.example.test", { kind: "NOUS" }, ["Done", "There is a problem"]) } })))!;
     const before = (await all(f)).length;
     await f.inbox.rebuild(OWNER);
     const made = (await f.service.get(OWNER, review.id))!;
@@ -166,10 +167,12 @@ describe("needs-you rebuild (plan step 11)", () => {
     const titled = (await f.service.get(OWNER, nous.id))!;
     expect(titled.title).toBe("Rotate the shop key on shop.example.test");
     expect((titled.payload.brief as { subject: string }).subject).not.toMatch(/^OTHER:/);
+    expect(titled.body).toBe("Rotate the shop key on shop.example.test. Then save it.");
     expect((await all(f)).length).toBe(before);
     const rewrite = vi.spyOn(f.repository, "rewrite");
     await f.inbox.rebuild(OWNER);
     expect(rewrite).not.toHaveBeenCalled();
+    expect((await f.service.get(OWNER, nous.id))!.title).toBe("Rotate the shop key on shop.example.test");
   });
 
   it("a card of today's shape or one it does not know stays as it is", async () => {

@@ -121,7 +121,7 @@ export async function buildBrief(card: BriefCard, lookups: BriefLookups = {}): P
       card.source === "BROWSER_HANDOFF" || /HANDOFF/.test(card.kind) ? firstSentence(card.body).replace(/^(?:CAPTCHA|LOGIN|MFA|OTHER):\s*/, "") : "",
       /^About: (.+)$/m.exec(card.body)?.[1], report?.summary, prior?.subject]);
     // Nothing stated it: the card's own first words stand in, flagged so that the builder still counts as not saying its subject.
-    if (!subject && (subject = pick([typeof review?.text === "string" ? firstSentence(review.text) : "", firstSentence(card.body)]))) gaps.push("SUBJECT_FROM_BODY");
+    if (!subject && (subject = pick([typeof review?.text === "string" ? firstSentence(review.text) : "", firstSentence(card.body).replace(/^(?:CAPTCHA|LOGIN|MFA|OTHER):\s*/, "")]))) gaps.push("SUBJECT_FROM_BODY");
     // 12/12 (stage 6 review): a campaign review's producer (mail-campaigns/campaigns.ts) states no why; its rule is one (stable had 2 such cards without).
     const why = clip(payload.why) || (card.kind === "CAMPAIGN_REVIEW" ? "No mail of a campaign is sent before you have read it and approved it yourself in Mail Copilot → Campaigns." : "") || (hands ? clip(`Only you can do this: it needs ${hands.replace(/\btheir\b/g, "your").replace(/\bthey hold\b/, "you hold")}.`) : "") || prior?.why || "";
     const own = (payload.ask as { options?: unknown } | undefined)?.options;

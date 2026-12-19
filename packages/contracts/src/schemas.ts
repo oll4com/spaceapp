@@ -4757,6 +4757,9 @@ export const cliTaskHistoryResponseSchema = z.object({
   pageSize: z.number().int().min(1).max(100)
 });
 
+export const agentSessionOpenerSchema = z.enum(["operator", "nous", "copilot"]);
+export type AgentSessionOpener = z.infer<typeof agentSessionOpenerSchema>;
+
 export const agentSessionHistoryItemSchema = z.object({
   id: z.string().min(1).max(200),
   kind: z.enum(["codex", "cli"]),
@@ -4775,13 +4778,17 @@ export const agentSessionHistoryItemSchema = z.object({
   updatedAt: isoDateTimeSchema.nullable(),
   recencyAt: isoDateTimeSchema.nullable(),
   status: z.enum(["active", "completed"]).default("completed"),
-  isCompleted: z.boolean().default(true)
+  isCompleted: z.boolean().default(true),
+  /** Space CLI sessions only: the room the pane is in, whether the pane is closed and who opened it. */
+  roomId: idSchema.nullable().default(null),
+  paneClosed: z.boolean().default(false),
+  openedBy: agentSessionOpenerSchema.nullable().default(null)
 });
 
 export const agentSessionIntervalSchema = z.enum(["all", "today", "24h", "3d", "7d"]);
 export type AgentSessionInterval = z.infer<typeof agentSessionIntervalSchema>;
 
-export const agentSessionStatusFilterSchema = z.enum(["all", "active", "completed"]);
+export const agentSessionStatusFilterSchema = z.enum(["all", "active", "completed", "closed"]);
 export type AgentSessionStatusFilter = z.infer<typeof agentSessionStatusFilterSchema>;
 
 export const agentSessionHistoryResponseSchema = z.object({
@@ -4801,7 +4808,9 @@ export const agentSessionHistoryQuerySchema = z
       .transform((value) => value === true || value === "true"),
     q: z.string().max(300).optional(),
     interval: agentSessionIntervalSchema.optional().default("all"),
-    status: agentSessionStatusFilterSchema.optional().default("all")
+    status: agentSessionStatusFilterSchema.optional().default("all"),
+    roomId: idSchema.optional(),
+    openedBy: agentSessionOpenerSchema.optional()
   })
   .strict()
   .transform((input) => ({
@@ -4810,7 +4819,9 @@ export const agentSessionHistoryQuerySchema = z
     includeArchived: input.includeArchived,
     q: input.q?.trim() || undefined,
     interval: input.interval ?? "all",
-    status: input.status ?? "all"
+    status: input.status ?? "all",
+    roomId: input.roomId,
+    openedBy: input.openedBy
   }));
 
 export const codexThreadPresentationSchema = z.enum(["raw", "chat"]);

@@ -740,6 +740,12 @@ export interface PaneCliTaskHistoryRecord {
   revision: CliTaskRevisionRecord;
   session: PaneCliSession;
   paneTitle: string;
+  paneMode: Pane["mode"];
+  paneClosed: boolean;
+  /** Engineer Copilot opened this pane as one of its workers. */
+  engineerWorker: boolean;
+  /** A Nous turn opened this pane (its `nous:` request id in the room's pane commands). */
+  openedByNous: boolean;
   firstUserMessage: string;
   preview: string;
   recencyAt: string;
@@ -6651,6 +6657,8 @@ export class InMemorySpaceStore implements SpaceStore {
     const pageSize = Math.min(100, Math.max(1, Math.trunc(input.pageSize)));
     const query = input.query?.trim().toLocaleLowerCase() ?? "";
     const allowedRuntimeIds = input.runtimeIds ? new Set(input.runtimeIds) : null;
+    const nousPaneIds = new Set([...this.paneBatchResults].flatMap(([key, batch]) =>
+      String(JSON.parse(key)[2]).startsWith("nous:") ? batch.panes.map((pane) => pane.id) : []));
     const records = [...this.cliTasks.values()].flatMap((task) => {
       if (this.hiddenPaneCliTaskIds.has(task.taskId)) return [];
       const revision = task.currentRevisionId ? this.cliTaskRevisions.get(task.currentRevisionId) : null;
@@ -6680,6 +6688,10 @@ export class InMemorySpaceStore implements SpaceStore {
         revision,
         session,
         paneTitle: revision.displayTitle.trim() || pane.title,
+        paneMode: pane.mode,
+        paneClosed: pane.isClosed,
+        engineerWorker: pane.engineerCopilotMetadata?.role === "WORKER",
+        openedByNous: nousPaneIds.has(pane.id),
         firstUserMessage,
         preview,
         recencyAt

@@ -228,8 +228,8 @@ export const nousModelsSettingsSchema = z.object({
 /** Nous Lanes (plan clipboard:CHtRG1NBudx_): small Nous turns beside Nous, each with its own lines and tools (apps/api/src/nous/lanes.ts). */
 export const NOUS_LANE_IDS = ["pane-steward", "copilot-desk"] as const;
 export type NousLaneId = typeof NOUS_LANE_IDS[number];
-const laneSetting = z.object({ enabled: z.boolean().default(false) }).strict().optional();
-/** Every lane off (also unset) until the operator turns it on in the dock's Lanes tab. */
+const laneSetting = z.object({ enabled: z.boolean().default(true) }).strict().optional();
+/** Every lane on (also unset) until the operator turns it off in Settings › Nous › Lanes (operator 19/12). */
 export const nousLanesSettingsSchema = z.object({ "pane-steward": laneSetting, "copilot-desk": laneSetting }).strict();
 /** A lane in the dock's Lanes tab: on or off, why it waits, its turn now, its last report and the lines it holds. */
 export interface NousLaneView { id: NousLaneId; title: string; enabled: boolean; held: string | null; running: { turnId: string; startedAt: string } | null;

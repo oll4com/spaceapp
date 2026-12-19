@@ -3,7 +3,7 @@ import { sentryReleaseLines, sentryReleasesDeployedSince, sentryToken } from "..
 import { managedBox } from "../app-version.js";
 import { approvedMailUnsendable, nousMailDeps, sendApprovedMail } from "./mail-tools.js"; import { ownAddressesOf } from "./tool-kit.js";
 import { marketingStaleHeld } from "./copilot-actions.js"; import { raisedWaitEnded } from "./unanswered-waits.js";
-import { renderTokenReview } from "./token-review.js";
+import { renderTokenReview } from "./token-review.js"; import { readWorkUnits } from "./work-units.js";
 import { turnCallsCost } from "./turn-trace.js";
 import { siteSigninsFor } from "../site-signins.js";
 import { otpSwapDoneHold } from "../signin-readback.js";
@@ -1655,7 +1655,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       return current?.provider === nousProvider(await settings(owner)) ? current.mode : (await tokens(owner)).mode;
     },
     ...(telegram ? { telegram: { answer: telegram.answer, decisionCard: telegram.decisionCard } } : {}),
-    goals, lanes: { on: async (owner) => { const saved = await settings(owner); return new Set(NOUS_LANE_IDS.filter((id) => saved.lanes?.[id]?.enabled)); }, ...(serverLoad ? { load: async () => (await serverLoad.read()).level } : {}) },
+    goals, lanes: { on: async (owner) => { const saved = await settings(owner); return new Set(NOUS_LANE_IDS.filter((id) => saved.lanes?.[id]?.enabled !== false)); }, ...(serverLoad ? { load: async () => (await serverLoad.read()).level } : {}) },
     async saveSettings(owner, value) {
       const saved = withoutFunding(nousSettingsWithProvider(nousSettingsSchema.parse((await store.updateUserSettings(owner, { nous: value })).nous ?? value)));
       settingsCache.set(owner, { value: saved, expires: Date.now() + SETTINGS_CACHE_MS });
@@ -1906,11 +1906,11 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       load: (owner) => load.reviewLine(owner),
       ...(options.ops?.gatewayAdmin?.tokenReview ? { tokens: async (owner: string, since: string) => {
         const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-        const [facts, review, rooms, ownGoals] = await Promise.all([repository.listTurnFacts(owner, new Date(Date.parse(since) - 86_400_000).toISOString()),
-          options.ops!.gatewayAdmin!.tokenReview!(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10), since), liveRooms(owner), goalsRepository.list(owner)]);
+        const [facts, review, rooms, ownGoals, work] = await Promise.all([repository.listTurnFacts(owner, new Date(Date.parse(since) - 86_400_000).toISOString()),
+          options.ops!.gatewayAdmin!.tokenReview!(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10), since), liveRooms(owner), goalsRepository.list(owner), readWorkUnits(day, () => allPages((page) => store.listClipboardItems(owner, { source: "PLAN", includeCompleted: true, page, pageSize: 100 })), (from) => paneReportsRepository.outcomesSince(owner, from))]);
         const names = new Map<string, string>(ownGoals.map((goal) => [goal.id, goal.text.replace(/\s+/g, " ").slice(0, 80)]));
         for (const room of rooms) for (const pane of await Promise.resolve(store.listPanes(room.id, true))) names.set(pane.id, `${room.name}/${pane.paneName ?? pane.title}`);
-        return renderTokenReview({ facts, ...review, names, since, day, ...(await readLost().then((lost) => lost ? { lost } : {})) });
+        return renderTokenReview({ facts, ...review, names, since, day, ...(work ? { work } : {}), ...(await readLost().then((lost) => lost ? { lost } : {})) });
       } } : {}),
       requests: async (owner, since) => {
         const notes = await repository.listNotes(owner);

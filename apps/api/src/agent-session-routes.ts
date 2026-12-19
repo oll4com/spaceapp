@@ -108,6 +108,8 @@ export function registerAgentSessionHistoryRoutes(app: FastifyInstance, options:
         q: query.q,
         interval: query.interval,
         status: query.status,
+        roomId: query.roomId,
+        openedBy: query.openedBy,
         runtimeIds: requestedId
       })
     );

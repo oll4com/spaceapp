@@ -45,8 +45,8 @@ describe("quiet request log controller", () => {
     app.get("/missing", async (_request, reply) => reply.code(404).send({}));
     app.get("/broken", async (_request, reply) => reply.code(502).send({}));
     const scan = { "user-agent": "space-security-scan/3.11.1" };
-    await app.inject({ url: "/missing", headers: scan, remoteAddress: "192.0.2.209" });
-    await app.inject({ url: "/broken", headers: scan, remoteAddress: "192.0.2.209" });
+    await app.inject({ url: "/missing", headers: scan, remoteAddress: "10.0.0.9" });
+    await app.inject({ url: "/broken", headers: scan, remoteAddress: "10.0.0.9" });
     await app.inject({ url: "/missing", headers: scan, remoteAddress: "203.0.113.7" });
     await app.close();
     expect(lines.filter((line) => line.msg === "request completed").map((line) => [line.req?.url, line.res?.statusCode])).toEqual([["/broken", 502], ["/missing", 404]]);

@@ -12,21 +12,74 @@
 
 .nous-dock > * { flex: 0 0 auto; }
 
+/* The hero (operator 19/12): a large living emblem beside the name, the state as a pill, the model, then one row of icon controls. */
 .nous-hero {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.4rem 0.5rem 0;
+  gap: 0.15rem 0.75rem;
+  margin: 0.35rem 0.5rem 0;
+  padding: 0.35rem 0.65rem 0.4rem 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--dock-accent) 20%, var(--dock-border));
+  border-radius: calc(var(--dock-radius) + 6px);
+  background: radial-gradient(60% 130% at 0% 50%, color-mix(in srgb, var(--nous-hero-tint, var(--dock-accent)) 14%, transparent), transparent 72%), var(--dock-surface);
+  transition: border-color 400ms ease;
 }
+.nous-hero.is-turbo { --nous-hero-tint: #f97316; border-color: color-mix(in srgb, #f97316 45%, var(--dock-border)); }
+/* Alone on its row in a narrow dock, the emblem centres; beside the text its auto margins resolve to nothing. */
+.nous-hero-orb { --nous-orb: var(--dock-accent); position: relative; flex: none; display: grid; place-items: center; margin-inline: auto; }
+.nous-hero-orb.is-off { --nous-orb: var(--dock-muted); }
+.nous-hero-orb.is-warn { --nous-orb: var(--dock-warning); }
+.nous-hero-orb.is-error { --nous-orb: var(--dock-danger); }
+.nous-hero.is-turbo .nous-hero-orb { --nous-orb: #f97316; }
+.nous-hero-orb::before {
+  content: ""; position: absolute; inset: 6%; border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--nous-orb) 30%, transparent), transparent);
+  animation: nous-breathe 4.2s ease-in-out infinite;
+}
+.nous-hero-orb.is-thinking::before, .nous-hero.is-turbo .nous-hero-orb::before { animation-duration: 1.4s; }
+.nous-hero-orb .nous-brain { position: relative; }
 /* Hero lines wrap between words: one line with an ellipsis cut the model and status mid-word (UI review 22/11: "Claude Sonnet 5.!", "On: watching e…").
-   The text keeps 7.5rem: in a narrower dock the switch and the buttons move under it as one row, instead of squeezing it to a word per line ("Nou|s"). */
-.nous-hero-text { flex: 999 1 7.5rem; min-width: 0; }
-.nous-hero-text > * { overflow-wrap: break-word; }
+   The text keeps 7.5rem: in a narrower dock it moves under the emblem instead of being squeezed to a word per line ("Nou|s"). */
+.nous-hero-text { flex: 999 1 7.5rem; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+.nous-hero-text > * { overflow-wrap: break-word; max-width: 100%; }
+.nous-hero-text h2 { margin: 0; font-size: 1.4rem; font-weight: 700; letter-spacing: 0.03em; line-height: 1.1; color: var(--dock-text); }
+.nous-hero .nous-status { display: inline-flex; align-items: baseline; gap: 0.4rem; margin: 0; padding: 0.15rem 0.6rem; border-radius: 999px;
+  background: color-mix(in srgb, currentColor 13%, transparent); font-weight: 600; line-height: 1.35; }
+.nous-hero .nous-status::before { content: ""; flex: none; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: currentColor; transform: translateY(-0.05rem);
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent); }
+.nous-hero .nous-status.is-thinking::before { animation: nous-blink 1.2s ease-in-out infinite; }
 
-/* 4.25rem is the switch: beside the text the buttons wrap under it, on its own row the side spans the dock and both sit in one line. */
-.nous-hero-side { flex: 1 1 4.25rem; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.4rem 0.3rem; }
-.nous-hero-actions { display: flex; gap: 0.3rem; }
+/* One family of controls (operator 19/12): power, Turbo, clear and fullscreen as the same rounded icon; a switch that is on glows.
+   Three classes and more: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
+.nous-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.nous-hero > .nous-controls { flex: 1 1 100%; padding-left: 0.35rem; }
+.nous-controls-gap { flex: 1 1 0; }
+.nous-dock .nous-controls .dock-kit-icon-button {
+  position: relative; width: 2.1rem; height: 2.1rem; min-height: 2.1rem; padding: 0; border: 1px solid var(--dock-border); border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--dock-text) 5%, transparent); box-shadow: none; color: var(--dock-muted);
+  transition: background 200ms ease, border-color 200ms ease, color 200ms ease, box-shadow 200ms ease, transform 120ms ease;
+}
+.nous-dock .nous-controls .dock-kit-icon-button svg { width: 1rem; height: 1rem; }
+/* Space Link's marks (NousRemoteMark): amber while another Nous is connected; a count rides the corner. */
+.nous-dock .nous-controls .nous-remote-mark.is-remote { border-color: var(--dock-warning); color: var(--dock-warning); background: var(--dock-warning-soft); }
+.nous-control-badge { position: absolute; top: -0.35rem; right: -0.35rem; min-width: 1rem; padding: 0 0.2rem; border-radius: 999px; background: var(--dock-accent);
+  color: var(--dock-on-accent); font-size: 0.6rem; font-weight: 700; line-height: 1rem; text-align: center; }
+.nous-dock .nous-controls .dock-kit-icon-button:hover:not(:disabled) { border-color: var(--dock-accent); background: var(--dock-accent-soft); color: var(--dock-text); }
+.nous-dock .nous-controls .dock-kit-icon-button:active:not(:disabled) { transform: scale(0.94); }
+.nous-dock .nous-controls .nous-control.is-on,
+.nous-dock .nous-controls .nous-control.is-on:hover:not(:disabled) {
+  border-color: transparent; color: #fff; background: linear-gradient(135deg, var(--dock-accent), var(--dock-success));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--dock-success) 45%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.nous-dock .nous-controls .nous-turbo.is-on,
+.nous-dock .nous-controls .nous-turbo.is-on:hover:not(:disabled) { background: linear-gradient(135deg, #f97316, #ef4444); box-shadow: 0 0 14px rgba(249, 115, 22, 0.5); }
+.nous-dock .nous-controls .dock-fullscreen-toggle.is-active { border-color: var(--dock-accent); color: var(--dock-accent); }
+/* The power switch is a checkbox in a label: the label wears the button, the input keeps the switch role for the keyboard and screen readers. */
+.nous-power > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.nous-power { cursor: pointer; }
+.nous-power:has(> input:focus-visible) { outline: 2px solid var(--dock-accent); outline-offset: 2px; }
+.nous-power:has(> input:disabled) { cursor: not-allowed; opacity: 0.45; }
 
 /* The views as a segmented bar of icon tabs (operator request 2026-10-27: seven names took four rows of a narrow dock), the chosen view's name from
    21rem, every name in one row from 45rem. Icon tabs never shrink below 2.25rem: a dock too narrow for one row wraps to a second (operator 31/10:
@@ -73,9 +126,13 @@
   .nous-toolbar .nous-views .dock-kit-chip { min-width: 2.5rem; }
 }
 
-.nous-brain { display: block; color: var(--dock-accent); filter: drop-shadow(0 0 10px var(--dock-accent-soft)); }
-
-.nous-hero-text h2 { margin: 0; font-size: 1.15rem; letter-spacing: 0.04em; color: var(--dock-text); }
+/* No CSS filter: a drop-shadow re-filters the canvas every frame and made it stutter (operator 19/12); the orb's halo gives the glow. */
+.nous-brain { --nous-spark: var(--dock-accent); display: block; color: var(--dock-accent); }
+/* The emblem's colours by state (NousBrain3D reads them on each change). */
+.nous-brain.is-off { color: var(--dock-muted); }
+.nous-brain.is-warn { color: var(--dock-warning); --nous-spark: var(--dock-warning); }
+.nous-brain.is-error { color: var(--dock-danger); --nous-spark: var(--dock-danger); }
+.nous-brain.is-turbo { --nous-spark: #fb923c; }
 .nous-tagline { margin: 0.1rem 0 0; color: var(--dock-muted); font-size: var(--dock-font-sm); }
 /* Three classes: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
 .nous-tagline .nous-model-link.nous-model-link { min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: inherit;
@@ -83,11 +140,6 @@
 .nous-tagline .nous-model-link.nous-model-link:hover { color: var(--dock-accent); }
 .nous-tagline .nous-model-link.nous-model-link:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; border-radius: 4px; }
 .nous-status { margin: 0.25rem 0 0; font-size: var(--dock-font-sm); color: var(--dock-muted); }
-/* Space Link's Remote / Managing marks (NousRemoteMark): the details are the hover title. */
-.nous-remote-line { margin: 0.25rem 0 0; display: flex; gap: 0.35rem; }
-.nous-remote-mark { font: inherit; font-size: var(--dock-font-sm); padding: 0 0.5rem; border: 1px solid var(--dock-border); border-radius: 999px; background: transparent; color: var(--dock-text); cursor: pointer; }
-.nous-remote-mark.is-remote { border-color: var(--dock-warning); color: var(--dock-warning); background: var(--dock-warning-soft); }
-.nous-remote-mark:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
 .nous-status.is-idle { color: var(--dock-success); }
 .nous-status.is-thinking { color: var(--dock-accent); }
 .nous-status.is-paused_model { color: var(--dock-warning); }
@@ -95,65 +147,6 @@
 
 .nous-muted { margin: 0; color: var(--dock-muted); font-size: 0.72rem; line-height: 1.4; overflow-wrap: anywhere; }
 .nous-dock > .nous-last-error { padding: 0 0.5rem; }
-
-/* Nous's power switch ("Work on my behalf"): a glowing On pill; every other switch lives in Settings. */
-.nous-power { position: relative; display: inline-flex; align-self: center; cursor: pointer; }
-.nous-power > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
-.nous-power-track {
-  position: relative;
-  display: flex;
-  align-items: center;
-  width: 4.25rem;
-  height: 2rem;
-  box-sizing: border-box;
-  padding: 0 0.22rem;
-  border: 1px solid var(--dock-border);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--dock-text) 7%, transparent);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3);
-  transition: background 240ms ease, border-color 240ms ease, box-shadow 240ms ease;
-}
-.nous-power-thumb {
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: 50%;
-  background: var(--dock-muted);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
-  transition: transform 260ms cubic-bezier(0.3, 1.35, 0.6, 1), background 240ms ease;
-}
-.nous-power-text {
-  position: absolute;
-  right: 0.6rem;
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--dock-muted);
-}
-.nous-power:hover .nous-power-track { border-color: var(--dock-accent); }
-.nous-power.is-on .nous-power-track {
-  border-color: transparent;
-  background: linear-gradient(135deg, var(--dock-accent), var(--dock-success));
-  box-shadow: 0 0 16px color-mix(in srgb, var(--dock-success) 45%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-.nous-power.is-on .nous-power-thumb {
-  transform: translateX(calc(4.25rem - 2px - 0.44rem - 1.5rem));
-  background: radial-gradient(circle at 35% 30%, #fff, #e3fff7);
-  box-shadow: 0 0 10px rgba(255, 255, 255, 0.55), 0 1px 4px rgba(0, 0, 0, 0.3);
-}
-.nous-power.is-on .nous-power-text { right: auto; left: 0.7rem; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
-.nous-power > input:focus-visible + .nous-power-track { outline: 2px solid var(--dock-accent); outline-offset: 2px; }
-.nous-power:has(> input:disabled) { cursor: not-allowed; opacity: 0.5; }
-/* Turbo: a pill beside the power switch, warm while on (plan clipboard:CvoNv3ZFQFZC). */
-.nous-turbo {
-  display: inline-flex; align-items: center; align-self: center; gap: 0.3rem; height: 2rem; padding: 0 0.7rem; border: 1px solid var(--dock-border);
-  border-radius: 999px; background: color-mix(in srgb, var(--dock-text) 7%, transparent); color: var(--dock-muted);
-  font-size: 0.68rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
-}
-.nous-turbo:hover { border-color: var(--dock-accent); }
-.nous-turbo:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; }
-.nous-turbo.is-on { border-color: transparent; color: #fff; background: linear-gradient(135deg, #f97316, #ef4444); box-shadow: 0 0 16px rgba(249, 115, 22, 0.5); }
-.nous-turbo:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .nous-messages,
 .nous-decisions,
@@ -557,7 +550,7 @@
 .nous-rail-identity {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "brain name power" "turbo turbo turbo" "model model model" "state state state";
+  grid-template-areas: "brain name name" "controls controls controls" "model model model" "state state state";
   align-items: center;
   gap: 0.45rem 0.65rem;
 }
@@ -573,12 +566,11 @@
 }
 .nous-workspace.is-thinking .nous-rail-brain::before { opacity: 1; animation: nous-breathe 2.6s ease-in-out infinite; }
 @keyframes nous-breathe { 50% { opacity: 0.6; transform: scale(0.94); } }
-.nous-rail-brain .nous-brain { position: relative; filter: drop-shadow(0 3px 10px var(--dock-accent-soft)); }
+.nous-rail-brain .nous-brain { position: relative; }
 .nous-rail-name { grid-area: name; min-width: 0; }
 .nous-rail h2 { margin: 0; font-size: 1.3rem; font-weight: 650; letter-spacing: 0.05em; line-height: 1.15; color: var(--dock-text); }
 .nous-rail .nous-tagline { font-size: 0.74rem; }
-.nous-rail-identity > .nous-power { grid-area: power; }
-.nous-rail-identity > .nous-turbo { grid-area: turbo; justify-self: start; }
+.nous-rail-identity > .nous-controls { grid-area: controls; margin: 0; }
 .nous-rail .nous-rail-model { grid-area: model; margin: 0; color: var(--dock-text); }
 .nous-rail-state {
   --nous-state: var(--dock-muted);
@@ -773,7 +765,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .nous-workspace.is-thinking .nous-rail-brain::before, .nous-rail .nous-status.is-thinking::before { animation: none; }
-  .nous-power-track, .nous-power-thumb { transition: none; }
+  .nous-hero-orb::before, .nous-hero .nous-status.is-thinking::before { animation: none; }
+  .nous-dock .nous-controls .dock-kit-icon-button { transition: none; }
 }
 
 /* "You could have decided this": a quiet toggle under an answered decision; pressed, it takes the accent. */
