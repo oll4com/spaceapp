@@ -26,6 +26,6 @@ export const foldedOn = (card: Pick<SpaceNotification, "payload">): FoldedCard[]
 /** 17/12 (mailrule:ui78SX0-UyPX): an ask that decides its own item (a copilot's rule, review, question; a mail fix) is never merged into or folded as another card. */
 export const decidesOneItem = (card: Pick<SpaceNotification, "payload">) =>
   ["COPILOT_DECISION", "COPILOT_QUESTION", "MAIL_FIX"].includes((card.payload.ask as { answer?: { kind?: string } } | undefined)?.answer?.kind ?? "");
-/** 18/12 (VM 203, card cf743ece): the operator's answer on a Nous card that names a folded card among its items answers that card too, so it is not raised again. */
+/** 18/12 (lab VM, card cf743ece): the operator's answer on a Nous card that names a folded card among its items answers that card too, so it is not raised again. */
 export const answeredOn = (card: Pick<SpaceNotification, "payload">, foldedId: string): boolean =>
   Boolean(card.payload.answer) && Array.isArray(card.payload.items) && (card.payload.items as Array<{ ref?: unknown }>).some((item) => item?.ref === foldedId);

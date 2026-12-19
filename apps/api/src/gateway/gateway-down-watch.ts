@@ -68,13 +68,18 @@ export function createGatewayDownWatch(input: {
   };
 }
 
+/** Space Gateway answers its health check: a refused connection, a non-2xx answer or no answer in 5 s is down. */
+export async function gatewayHealthy(gatewayUrl: string): Promise<boolean> {
+  return (await fetch(`${gatewayUrl}/health`, { signal: AbortSignal.timeout(5_000) })).ok;
+}
+
 /** Starts the watch on the instance that runs the `gateway-down-notify` job (stable: dev shares stable's gateway). */
 export function registerGatewayDownWatch(app: FastifyInstance, input: {
   enabled: boolean; publicDistribution?: boolean; gatewayUrl: string; store: Pick<SpaceStore, "listUsersWithRoomCounts">;
   notifications: { raise(notification: NotificationRaiseInput): Promise<unknown>; resolve(owner: string, dedupeKey: string): Promise<unknown> };
 }): void {
   const watch = createGatewayDownWatch({
-    probe: async () => (await fetch(`${input.gatewayUrl}/health`, { signal: AbortSignal.timeout(5_000) })).ok,
+    probe: () => gatewayHealthy(input.gatewayUrl),
     raise: (notification) => input.notifications.raise(notification),
     resolve: (owner, key) => input.notifications.resolve(owner, key),
     log: app.log,
