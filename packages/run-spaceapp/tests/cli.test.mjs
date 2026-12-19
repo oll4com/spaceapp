@@ -1024,6 +1024,7 @@ test("Windows launcher .2 upgrades a 0.1.10 standard install to runtime .2 light
   const composeBefore = await readFile(join(root, "compose.yml"), "utf8");
   const projectBefore = composeProjectName(root);
   const calls = [];
+  const powershellOperations = [];
   const stagedStateRoots = new Set();
   const stdout = capture();
   const options = {
@@ -1044,6 +1045,7 @@ test("Windows launcher .2 upgrades a 0.1.10 standard install to runtime .2 light
     sleep: async () => {},
     execute: async (spec, io) => {
       if(spec.args?.includes("pg_dump")) { io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
+      if (spec.operation) { powershellOperations.push(spec.operation); return 1; }
       calls.push(spec);
       const envFileIndex = spec.args.indexOf("--env-file");
       if (envFileIndex !== -1) {
@@ -1065,6 +1067,10 @@ test("Windows launcher .2 upgrades a 0.1.10 standard install to runtime .2 light
   };
 
   assert.equal(await run(["install", "--profile", "light", "--no-open"], options), 0);
+  // A successful Windows install clears a RunOnce resume an earlier run left (rc5 Windows 19/12).
+  assert.deepEqual(powershellOperations, ["unregister-spaceapp-resume"]);
+  // The plan's approval stored a RunOnce continuation; the finished install consumed it, so a later rerun asks again.
+  await assert.rejects(() => readFile(join(root, "var", "runonce-continuation.json"), "utf8"));
 
   const upgradedConfig = JSON.parse(await readFile(join(root, "config.json"), "utf8"));
   assert.equal(upgradedConfig.version, RUNTIME_VERSION);

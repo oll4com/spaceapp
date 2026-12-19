@@ -53,6 +53,7 @@ import {
 } from "./index.mjs";
 import { captureProbe, inspectStoragePlan, storageChecks } from "./storage.mjs";
 import {
+  clearWindowsInstallResume,
   DOCKER_PROBE_TIMEOUT_MS,
   dockerDesktopFailureHelp,
   ensureDockerAvailable,
@@ -1125,6 +1126,10 @@ async function installSteps(args, {
 
     await commitInstallation(root, result.config);
     if(upgradeCheckpoint) await markCheckpointVerified(upgradeCheckpoint);
+    if (platform === "win32") {
+      await consumeRunOnceContinuation(root);
+      await clearWindowsInstallResume({ root, execute });
+    }
     runtimeMutationAttempted = false;
     funnel.ended = true;
     await reportFunnel?.("install_completed", { profile });
@@ -1284,7 +1289,7 @@ async function planInteractiveSetup({
       return { exit: 0 };
     }
     if (platform === "win32") {
-      await offerUnattendedContinuation(root, runtimeVersion, stdin, stdout, {
+      await storeUnattendedContinuation(root, runtimeVersion, stdout, {
         profile: profileChoice,
         accessMode: accessChoice,
         companionsEnabled: companionsChoice,
@@ -1365,7 +1370,7 @@ async function planInteractiveSetup({
   }
   await applyApprovedConfigRepairs(root, rawExisting);
   if (platform === "win32") {
-    await offerUnattendedContinuation(root, runtimeVersion, stdin, stdout, {
+    await storeUnattendedContinuation(root, runtimeVersion, stdout, {
       profile: parsed.requestedProfile,
       accessMode: parsed.requestedAccessMode,
       companionsEnabled: parsed.companionsEnabled,
@@ -1421,18 +1426,10 @@ async function detectDockerAvailable({ execute }) {
   }
 }
 
-async function offerUnattendedContinuation(root, runtimeVersion, stdin, stdout, actions) {
-  stdout.write("If Windows must restart for Docker, Yes lets SpaceApp finish this same setup by itself after you sign in again.\n");
-  const answer = await promptYesNo(
-    stdin,
-    stdout,
-    "Allow an unattended continuation for this same version on the next Windows RunOnce run (expires in 24h)?",
-    { defaultYes: false }
-  );
-  if (answer) {
-    await writeRunOnceContinuation(root, { runtimeVersion, actions });
-    stdout.write("Unattended continuation stored; it is consumed once and expires in 24 hours.\n");
-  }
+// The approved plan covers its own continuation; a separate [y/N] was a 7th question on Windows (rc5 19/12). A successful install consumes it.
+async function storeUnattendedContinuation(root, runtimeVersion, stdout, actions) {
+  await writeRunOnceContinuation(root, { runtimeVersion, actions });
+  stdout.write("If Windows must restart for Docker, SpaceApp finishes this same setup by itself after you sign in again (within 24 hours).\n");
 }
 
 async function repairRuntime({ root, config, platform, stdin, stdout, stderr, execute, request, sleep, dryRun = false, ensureDocker = ensureDockerAvailable, env = process.env, arch = process.arch, inspectResources = inspectSystemResources }) {
