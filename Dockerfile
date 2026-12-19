@@ -78,7 +78,7 @@ COPY --from=build --chown=spaceapp:spaceapp \
   /app/scripts/cli-render-fixture.mjs /app/scripts/space-android-toolchain-setup.mjs /app/scripts/space-app-studio-build.mjs \
   /app/scripts/space-app-studio-mcp.mjs /app/scripts/space-design-motion.mjs /app/scripts/space-design-render.mjs /app/scripts/space-dots-home-check.mjs /app/scripts/space-engineer-copilot-mcp.mjs \
   /app/scripts/space-exec-helper.mjs \
-  /app/scripts/space-nous-step-log.mjs /app/scripts/space-nous-step-log-rounds.mjs \
+  /app/scripts/space-nous-step-log.mjs /app/scripts/space-nous-step-log-metrics.mjs /app/scripts/space-nous-step-log-rounds.mjs \
   /app/scripts/space-load-gate.mjs /app/scripts/space-media-capture.mjs /app/scripts/space-monitoring-copilot-mcp.mjs \
   /app/scripts/space-progress.mjs /app/scripts/space-security-copilot-mcp.mjs /app/scripts/space-security-e2b.mjs /app/scripts/space-security-inventory.mjs \
   /app/scripts/space-security-probe.sh /app/scripts/space-security-scanner-setup.mjs /app/scripts/space-site-signins-tools.mjs \
@@ -100,8 +100,8 @@ FROM runtime-base AS core
 COPY --chown=spaceapp:spaceapp starter-memory /opt/spaceapp/starter-memory
 # The API names its scripts under the install root (SPACE_INSTALL_ROOT, /opt/spaceapp): the ones the image carries in /app.
 RUN ln -s /app/scripts /opt/spaceapp/scripts
-# The Databases tool's SQLite worker (apps/api/src/databases/sqlite-worker.py) needs Python 3.12+ with its sqlite3 module;
-# python3-minimal has no sqlite3 (1.1.7 review: SQLite could not run in public installations).
+# Python 3.12+ with its sqlite3 module; python3-minimal has no sqlite3 (1.1.7 review). shortcut: since 1.3.0 the Databases SQLite worker
+# runs on node:sqlite (apps/api/src/databases/sqlite-worker.mjs), so this layer may go once nothing in the core image runs python3.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/* \
