@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { AnimatedNumber } from "../ui-controls/AnimatedNumber.js";
 import type {
   AgentSessionHistoryItem,
@@ -67,10 +66,10 @@ const statusOptions: Array<{ id: AgentSessionStatusFilter; label: string }> = [
 ];
 
 const openerOptions: Array<{ id: AgentSessionOpener | "all"; label: string }> = [
-  { id: "all", label: "Opened by anyone" },
-  { id: "operator", label: "Opened by me" },
-  { id: "nous", label: "Opened by Nous" },
-  { id: "copilot", label: "Opened by copilots" }
+  { id: "all", label: "By anyone" },
+  { id: "operator", label: "By me" },
+  { id: "nous", label: "By Nous" },
+  { id: "copilot", label: "By copilots" }
 ];
 
 function relativeTime(iso: string | null): string {
@@ -172,7 +171,6 @@ export function AgentSessionsDock({
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const loadRequestIdRef = useRef(0);
-  const [sessionListRef] = useAutoAnimate();
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query), SEARCH_DEBOUNCE_MS);
@@ -402,7 +400,6 @@ export function AgentSessionsDock({
           {!items.length ? emptyState() : null}
 
           <section
-            ref={sessionListRef}
             className="agent-sessions-list dock-kit-list"
             aria-label="Agent session history list"
             aria-busy={refreshing || undefined}

@@ -18,6 +18,20 @@ export interface NousBrainSignals {
   steps: string; answers: string;
 }
 
+const colorsOf = (host: HTMLElement): BrainLive["colors"] => {
+  const style = getComputedStyle(host);
+  return { main: style.color || "rgb(125, 211, 252)", spark: style.getPropertyValue("--nous-spark").trim() || style.color, wait: style.getPropertyValue("--dock-warning").trim() || "#efc56c" };
+};
+const makeCanvas = (host: HTMLElement, size: number, ratio: number) => {
+  const canvas = document.createElement("canvas");
+  canvas.style.width = `${size}px`;
+  canvas.style.height = `${size}px`;
+  canvas.width = Math.round(size * ratio);
+  canvas.height = Math.round(size * ratio);
+  host.append(canvas);
+  return canvas;
+};
+
 export function NousBrain3D({ size = 88, animate, thinking = false, signals }: { size?: number; animate: boolean; thinking?: boolean; signals?: NousBrainSignals }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const tone: NousBrainTone = signals?.tone ?? (thinking ? "thinking" : "idle");
@@ -30,18 +44,19 @@ export function NousBrain3D({ size = 88, animate, thinking = false, signals }: {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const canvas = document.createElement("canvas");
-    canvas.style.width = `${size}px`;
-    canvas.style.height = `${size}px`;
+    Object.assign(live.current, { colors: colorsOf(host) });
     const ratio = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(size * ratio);
-    canvas.height = Math.round(size * ratio);
-    host.append(canvas);
+    const canvas = makeCanvas(host, size, ratio);
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     const root = document.documentElement;
     const running = () => animate && !reduced && !root.hasAttribute("data-window-idle");
     if (typeof Worker !== "undefined" && typeof canvas.transferControlToOffscreen === "function") {
+      // The worker takes a moment to start (0.6 s on 19/12, an empty emblem each time the dock opened): a still frame stands in till its first frame.
+      const still = makeCanvas(host, size, ratio);
+      const context = still.getContext("2d");
+      if (context) { context.setTransform(ratio, 0, 0, ratio, 0, 0); const scene = createBrainScene(context, size); scene.apply({ type: "live", live: live.current }); scene.draw(performance.now()); }
       const worker = new Worker(new URL("./nous-brain.worker.ts", import.meta.url), { type: "module" });
+      worker.onmessage = (event: MessageEvent<{ type: string }>) => { if (event.data.type === "ready") still.remove(); };
       const offscreen = canvas.transferControlToOffscreen();
       worker.postMessage({ type: "init", canvas: offscreen, size, ratio, live: live.current }, [offscreen]);
       send.current = (message) => worker.postMessage(message);
@@ -49,7 +64,7 @@ export function NousBrain3D({ size = 88, animate, thinking = false, signals }: {
       const observer = new MutationObserver(sync);
       observer.observe(root, { attributes: true, attributeFilter: ["data-window-idle"] });
       sync();
-      return () => { observer.disconnect(); worker.terminate(); canvas.remove(); send.current = () => undefined; };
+      return () => { observer.disconnect(); worker.terminate(); canvas.remove(); still.remove(); send.current = () => undefined; };
     }
     const context = canvas.getContext("2d");
     if (!context) { canvas.remove(); return; }
@@ -67,11 +82,7 @@ export function NousBrain3D({ size = 88, animate, thinking = false, signals }: {
   useEffect(() => {
     const host = hostRef.current;
     const next: Partial<BrainLive> = { tone, turbo, working: signals?.working ?? 0, waiting: signals?.waiting ?? 0 };
-    if (host) {
-      const style = getComputedStyle(host);
-      next.colors = { main: style.color || "rgb(125, 211, 252)", spark: style.getPropertyValue("--nous-spark").trim() || style.color,
-        wait: style.getPropertyValue("--dock-warning").trim() || "#efc56c" };
-    }
+    if (host) next.colors = colorsOf(host);
     Object.assign(live.current, next);
     send.current({ type: "live", live: next });
     const before = previous.current;

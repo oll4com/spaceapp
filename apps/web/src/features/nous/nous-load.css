@@ -37,6 +37,12 @@
 .nous-load-trend.is-up { color: var(--dock-success); }
 .nous-load-trend.is-down { color: var(--dock-warning); }
 .nous-load-trend.is-flat { color: var(--dock-muted); }
+.nous-load-trend.is-better { color: var(--dock-success); }
+.nous-load-trend.is-worse { color: var(--dock-warning); }
+.nous-load-work-detail { margin: 0.15rem 0 0; color: var(--dock-muted); font-size: 0.68rem; font-variant-numeric: tabular-nums; }
+.nous-load-work-wave { margin: 0; display: grid; gap: 0.3rem; }
+.nous-load-work-wave figcaption { font-size: 0.7rem; }
+.nous-load-work-wave .nous-load-graph { height: 6.5rem; }
 .nous-load-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3rem 0.8rem; color: var(--dock-muted); font-size: 0.68rem; }
 
 /* Score (plan clipboard:1NF6u6gcCwtj; compact 5/11): the score and its changes, the still graph, one list of slim rows that open on click. */

@@ -4998,7 +4998,8 @@ export class InMemorySpaceStore implements SpaceStore {
       isMinimized: false,
       isClosed: false,
       split: { parentId: null, direction: null, size: null },
-      categoryColor: input.categoryColor ?? null,
+      // Operator 19/12: every pane has its opener's color; one nobody colored was opened by a Task or an agent.
+      categoryColor: input.categoryColor ?? "purple",
       createdAt: timestamp,
       updatedAt: timestamp
     };
@@ -5067,7 +5068,7 @@ export class InMemorySpaceStore implements SpaceStore {
         isMinimized: false,
         isClosed: false,
         split: input.split ?? { parentId: null, direction: null, size: null },
-        categoryColor: input.categoryColor ?? null,
+        categoryColor: input.categoryColor ?? "purple",
         createdAt: timestamp,
         updatedAt: timestamp
       };

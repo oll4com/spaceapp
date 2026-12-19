@@ -1,5 +1,5 @@
 import { KeyRound, Loader2, ShieldCheck } from "../ui-theme/app-icons.js";
-import { useState, type FormEvent } from "react";
+import { useState, type CSSProperties, type FormEvent } from "react";
 import type { SetupClaimInput } from "@space/contracts";
 
 type SetupField = keyof SetupClaimInput | "confirmation";
@@ -152,7 +152,9 @@ export function OwnerSetupScreen({ expiresAt, onClaim }: OwnerSetupScreenProps) 
               setToken(event.target.value);
               clearFieldError("token");
             }}
-            type="password"
+            // Masked text, not a password: Safari offered "Use Strong Password" here and could replace the prefilled token (Mac rc5 2026-12-19).
+            type="text"
+            style={{ WebkitTextSecurity: "disc" } as CSSProperties}
             autoComplete="one-time-code"
             spellCheck={false}
             aria-invalid={Boolean(fieldErrors.token)}

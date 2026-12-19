@@ -328,7 +328,7 @@ describe("Nous lanes: the Lanes tab's statistics (operator 19/12)", () => {
       fact("2026-12-18T23:00:00.000Z", "2026-12-18T23:01:00.000Z"),
       fact("2026-12-19T00:10:00.000Z", "2026-12-19T00:11:00.000Z"),
       fact("2026-12-19T00:10:30.000Z", "2026-12-19T00:12:30.000Z", { laneId: "copilot-desk", status: "FAILED", tools: { space_mail_search: { calls: 2, failed: 1, refused: 0 } } }),
-      fact("2026-12-19T02:30:00.000Z", "2026-12-19T02:30:20.000Z"),
+      fact("2026-12-19T02:30:00.000Z", "2026-12-19T02:30:20.000Z", { tools: { space_lane_report: { calls: 1, failed: 0, refused: 0 }, space_send_to_pane: { calls: 3, failed: 2, refused: 2 } } }),
       fact("2026-12-19T01:00:00.000Z", "2026-12-19T01:05:00.000Z", { reason: "MESSAGE", laneId: null })
     ], "2026-12-19T00:00:00.000Z", "hour", Date.parse("2026-12-19T02:45:00.000Z"));
     expect(stats).toMatchObject({ buckets: 3, nousTurns: 4, peakConcurrent: 2 });
@@ -336,5 +336,6 @@ describe("Nous lanes: the Lanes tab's statistics (operator 19/12)", () => {
     expect(steward).toMatchObject({ id: "pane-steward", turns: 2, failed: 0, outputTokens: 200, avgSeconds: 40, reports: 2, series: [1, 0, 1] });
     expect(steward!.costUsd).toBeCloseTo(0.2);
     expect(desk).toMatchObject({ id: "copilot-desk", turns: 1, failed: 1, reports: 0, tools: [{ name: "space_mail_search", calls: 2, failed: 1 }], series: [1, 0, 0] });
+    expect(steward!.tools.find((tool) => tool.name === "space_send_to_pane")).toEqual({ name: "space_send_to_pane", calls: 3, failed: 0, held: 2 });
   });
 });

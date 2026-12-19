@@ -146,7 +146,7 @@ export function NousLanes({ active }: { active: boolean }) {
               {own?.tools.length ? (
                 <ul className="nous-lane-tools" aria-label={t("Tools used")}>
                   {own.tools.map((tool) => (
-                    <li key={tool.name}><span>{tool.name}</span><b aria-hidden="true"><i style={{ width: `${(tool.calls / most) * 100}%` }} /></b><em>{tool.calls}{tool.failed ? ` · ${t("{count} failed", { count: tool.failed })}` : ""}</em></li>
+                    <li key={tool.name}><span>{tool.name}</span><b aria-hidden="true"><i style={{ width: `${(tool.calls / most) * 100}%` }} /></b><em>{tool.calls}{tool.held ? ` · ${t("{count} held by guards", { count: tool.held })}` : ""}{tool.failed ? <b className="is-failed">{` · ${t("{count} failed", { count: tool.failed })}`}</b> : ""}</em></li>
                   ))}
                 </ul>
               ) : null}

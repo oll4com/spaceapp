@@ -2247,6 +2247,12 @@ body:has(.desktop-navigation-menu.is-mobile) .health-indicator-rail { visibility
 .task-title-line:not([aria-current="step"]) { opacity: .78; }
 .task-title-line-summary { display: block; font-size: .8125rem; line-height: 1.5; opacity: .85; }
 .task-title-line-nous { flex: none; }
+/* Who opened the pane (PaneOpenerIcon), in its badge's color. */
+.pane-opener-icon { flex: none; opacity: .9; }
+.pane-opener-icon[data-category-color="blue"] { color: #4c9aff; }
+.pane-opener-icon[data-category-color="red"] { color: #e5484d; }
+.pane-opener-icon[data-category-color="yellow"] { color: #e3b341; }
+.pane-opener-icon[data-category-color="purple"] { color: #8e4ec6; }
 .task-title-line-badge { font-size: .625rem; font-weight: 600; padding: .05rem .35rem; border-radius: 999px; border: 1px solid currentColor; opacity: .7; }
 .task-title-earlier, .task-title-status { font-size: .75rem; opacity: .75; }
 .task-title-actions { display: flex; flex-wrap: wrap; gap: .4rem; }

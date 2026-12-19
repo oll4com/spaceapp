@@ -127,9 +127,10 @@
 }
 
 /* No CSS filter: a drop-shadow re-filters the canvas every frame and made it stutter (operator 19/12); the orb's halo gives the glow. */
-.nous-brain { --nous-spark: var(--dock-accent); display: block; color: var(--dock-accent); }
+.nous-brain { --nous-spark: var(--dock-accent); position: relative; display: block; color: var(--dock-accent); }
 /* The emblem's colours by state (NousBrain3D reads them on each change). */
-.nous-brain > canvas { display: block; }
+/* The worker's canvas and, while it starts, the page's still frame over it. */
+.nous-brain > canvas { position: absolute; inset: 0; display: block; }
 .nous-brain.is-off { color: var(--dock-muted); }
 .nous-brain.is-warn { color: var(--dock-warning); --nous-spark: var(--dock-warning); }
 .nous-brain.is-error { color: var(--dock-danger); --nous-spark: var(--dock-danger); }
@@ -521,10 +522,6 @@
   background: var(--dock-surface);
 }
 .nous-workspace ::selection { background: color-mix(in srgb, var(--dock-accent) 32%, transparent); }
-.nous-workspace :is(.nous-rail, .nous-board, .nous-messages, .nous-decisions, .nous-overview, .nous-plan-view) {
-  scrollbar-width: thin;
-  scrollbar-color: var(--dock-border-strong) transparent;
-}
 
 /* Nous: a tinted rail lit from the brain down. Its views and counts fit a laptop screen without scrolling (operator 3/11: thirteen tall
    buttons ran off it). */

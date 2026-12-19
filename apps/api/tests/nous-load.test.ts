@@ -169,6 +169,19 @@ describe("the Load monitor", () => {
     expect(view.parts.map((part) => part.key)).toEqual(["cpu", "memory", "load", "pressure", "tokens", "panes", "helpers"]);
   });
 
+  it("carries work per token in the view and the REVIEW's Utilization (plan clipboard:TSRt6U3FDZof steps 15, 17)", async () => {
+    const repository = new InMemoryNousRepository();
+    const now = Date.parse("2026-12-19T06:00:00Z");
+    await repository.addLoadMinute({ ownerUserId: owner, at: "2026-12-18T06:00:00.000Z", overall: 70, parts: {}, hour: "2026-12-18T06", day: "2026-12-18" });
+    const period = (wu: number, usd: number) => ({ days: 1, wu, usd, tokens: 0, failed: 0, usdPerWu: usd / wu, mtokPerWu: 0, failedPerWu: 0 });
+    const work = { today: { value: period(5, 20), previous: period(1, 1) }, yesterday: { value: period(506, 1255), previous: period(1, 1) },
+      week: { value: period(100, 400), previous: period(1, 1) }, month: { value: period(1, 1), previous: period(1, 1) }, days: [] };
+    const load = createNousLoad({ repository, owners: async () => [owner], zone: async () => "UTC", now: () => now, work: () => work,
+      ownerParts: async () => ({ tokens: null, panes: null, helpers: null }) });
+    expect((await load.view(owner, "1h")).work).toBe(work);
+    expect(await load.reviewLine(owner)).toContain("\nWork per token (WU = plan steps + tickets + other DONE; FAILED is the counterweight): yesterday 506 WU at $2.48/WU");
+  });
+
   it("reads the live helpers on every 10 s tick, so a helper between the minute's reads counts", async () => {
     let clock = start, live = 0;
     const load = createNousLoad({ repository: new InMemoryNousRepository(), owners: async () => [owner], zone: async () => "UTC", now: () => clock, loadavg: () => [0, 0, 0],

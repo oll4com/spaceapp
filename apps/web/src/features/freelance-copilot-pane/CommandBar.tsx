@@ -29,7 +29,7 @@ export function FreelanceCommandBar({ pane, runtimeOptions, autonomy, channels, 
   switching: boolean;
   onSwitchRuntime(runtimeId: string): void;
   onSetDefault(): void;
-  onTogglePaused(checked: boolean): void;
+  onTogglePaused(checked: boolean): unknown;
   onToggleRail(): void;
 }) {
   const language = useUiLanguage();
@@ -41,7 +41,7 @@ export function FreelanceCommandBar({ pane, runtimeOptions, autonomy, channels, 
         details: <><span className="jc-run-queue" title={t("Platforms the copilot may use")}>{t("{enabled}/{total} platforms", { enabled: channels.enabled, total: channels.total })}</span>
           {backlog ? <span className="jc-run-queue" title={t("Briefs, mails, approved messages and follow-ups waiting for the copilot")}>{t("{count} queued", { count: backlog })}</span> : null}</>,
         needsYou, needsTitle: t("Ready clients, reviews, questions or accounts waiting for you") }}
-      run={{ state: runState, busy: runBusy, onRun, titles: { start: t("Work through briefs, new mail, approved messages and due follow-ups"), pause: t("Pause after the current item") } }}
+      run={{ state: runState, busy: runBusy, onRun, titles: { start: t("Work through briefs, new mail, approved messages and due follow-ups") } }}
       counters={counters ? (
         <div className="jc-counters" aria-label={t("This run")}>
           <span className="jc-counter" title={t("Proposals and messages written")}><strong>{counters.drafted}</strong> {t("drafted")}</span>
@@ -49,7 +49,7 @@ export function FreelanceCommandBar({ pane, runtimeOptions, autonomy, channels, 
           {counters.failed ? <span className="jc-counter warn" title={t("Sends that failed")}><strong>{counters.failed}</strong> {t("failed")}</span> : null}
         </div>
       ) : null}
-      paused={{ checked: paused, title: t("Paused: the copilot opens no new work item and sends nothing"), onChange: onTogglePaused }}
+      paused={{ checked: paused, onChange: onTogglePaused }}
       rail={{ open: railOpen, collapseLabel: t("Collapse the copilot rail"), expandLabel: t("Expand the copilot rail"), onToggle: onToggleRail }} />
   );
 }

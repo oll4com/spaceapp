@@ -6,6 +6,7 @@
   --dock-radius: 10px;
   --dock-radius-sm: 7px;
   --dock-gap: 0.6rem;
+  --dock-pad: 0.75rem;
   --dock-control: 2rem;
   --dock-icon: 0.95rem;
   --dock-font: 0.84rem;
@@ -44,7 +45,7 @@
   flex-direction: column;
   gap: var(--dock-gap);
   overflow: hidden;
-  padding: 0.75rem;
+  padding: var(--dock-pad);
   box-sizing: border-box;
 }
 
@@ -94,6 +95,22 @@
 
 .dock-kit-list[hidden] {
   display: none;
+}
+
+/* Dock template (operator 19/12: docks had different scrollbars, scroll places and spacing). Every dock shows one scrollbar look,
+   and its main list scrolls up to the dock's right edge, where whole-dock scrolling (.dock-panel) puts it too. */
+:where(.side-surface, .workspace-dock-detail) {
+  scrollbar-color: var(--dock-border-strong) transparent;
+}
+
+:where(.side-surface, .workspace-dock-detail) :where(*) {
+  scrollbar-width: thin;
+}
+
+:is(.dock-kit-dock > .dock-kit-list, .room-agent-timeline-wrap > .room-agent-transcript) {
+  margin-inline-end: calc(-1 * var(--dock-pad, 0.75rem));
+  padding-inline-end: var(--dock-pad, 0.75rem);
+  scrollbar-gutter: stable;
 }
 
 .dock-kit-shell.is-fullscreen .dock-kit-list {

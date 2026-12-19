@@ -5,7 +5,6 @@ import { chmod, mkdir } from "node:fs/promises";
 import { publicPaneCwd } from "./cli-parity.js";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
 import type { OperatorPaneChange } from "./nous/pane-moves.js";
-import { spaceControlInvokeHeader } from "./space-control-token.js";
 import { z } from "zod";
 import {
   type AuthUser, cliToggleRuntimeIdSchema, createPaneInputSchema, createRoomPanesRequestSchema, eventSchema,
@@ -28,7 +27,7 @@ import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
 import { publishHarnessAgentTokens } from "./harness-agent-tokens.js";
 import { sendApiError } from "./http-errors.js";
-import { getLatestRoomEvent, getPaneById, isBrowserPane, isCliPane, operatorForce } from "./pane-guards.js";
+import { getLatestRoomEvent, getPaneById, isBrowserPane, isCliPane, operatorForce, operatorHands } from "./pane-guards.js";
 import { isFanoutPromptPane, promptWhenReady, type FanoutPromptDeps } from "./pane-fanout-prompt.js";
 import { mayCreatePaneDirectory } from "./project-paths.js";
 import { recordAudit } from "./request-audit.js";
@@ -180,8 +179,6 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
     if (folder !== cwd && !existsSync(folder)) await mkdir(folder, { recursive: true }).then(() => chmod(folder, 0o770)).catch(() => undefined);
     return folder;
   };
-  // The operator's own hands: neither an agent's broker session nor Space Control's in-process call (Nous, the Room Agent, Dots).
-  const operatorHands = (request: FastifyRequest) => !request.sessionPrincipal && request.headers[spaceControlInvokeHeader] === undefined;
   const nameOf = (pane: Pane) => pane.paneName ?? pane.title;
   /** One pane per request continues the previous Job Copilot session; more would share one conversation. */
   function continuePreviousJobCopilot(panes: Pane[], traceId: string): void {
@@ -222,7 +219,7 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
     // Preserve the existing complete OPEN_PANES response. This read uses the same
     // durable pane transaction and can never create another batch on replay.
     if (input.action.type === "OPEN_PANES") return roomPaneCommands.execute(params.id, request.user!.id,
-      { ...input, action: input.action }, request.requestIdForSpace);
+      { ...input, action: input.action }, request.requestIdForSpace, operatorHands(request));
     return session;
   });
   app.post("/api/rooms/:id/watchdog/test-alert", defaultRouteRateLimitOptions, async (request) => {
@@ -271,6 +268,8 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
     }
     const paneInputs = await roomPaneCommands.resolve(params.id, input.panes);
     for (const paneInput of paneInputs) paneInput.cwd = await filesPaneCwd(paneInput.mode, paneInput.cwd, params.id);
+    // Operator 19/12: a pane the operator opens is yellow; the store makes any other uncolored pane purple.
+    if (operatorHands(request)) for (const paneInput of paneInputs) paneInput.categoryColor ??= "yellow";
     // A copilot pane's account (launch dialog or the user's default) must exist; the pane's CLI session
     // keeps it, not the pane row (the Browser Host parses pane rows with the contracts it started with).
     for (const [index, item] of input.panes.entries()) {
@@ -329,6 +328,7 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
       }
     }
     input.cwd = await filesPaneCwd(input.mode, input.cwd, input.roomId);
+    if (operatorHands(request)) input.categoryColor ??= "yellow";
     if (input.cwd && typeof input.cwd === "string" && input.cwd.startsWith("/")) {
       // SEC-009: only create a missing directory where a project or worktree may live.
       const cwd = input.cwd.trim();

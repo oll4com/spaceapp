@@ -1,0 +1,110 @@
+{
+  "events": [
+    {
+      "event": "operator",
+      "text": "Migrate the orders table."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_send_to_pane",
+          "status": "ok",
+          "display": "Sent to Andy"
+        },
+        {
+          "name": "space_ask_operator",
+          "status": "ok",
+          "display": "Asked the operator: Run the database migration?"
+        },
+        {
+          "name": "space_nous_outcome",
+          "status": "ok",
+          "display": "Reported 1 request"
+        }
+      ]
+    },
+    {
+      "event": "pane",
+      "pane": "<pane:1>",
+      "state": "IDLE"
+    },
+    {
+      "event": "api restart"
+    },
+    {
+      "event": "card answer",
+      "decision": "<nous_decision:1>",
+      "answer": "APPROVE"
+    },
+    {
+      "event": "decision",
+      "decision": "<nous_decision:1>",
+      "status": "APPROVED",
+      "outcome": "Sent to Andy in Main."
+    },
+    {
+      "event": "turn",
+      "reason": "DECISION",
+      "scripted": true,
+      "calls": []
+    }
+  ],
+  "counts": {
+    "calls": 3,
+    "ok": 3,
+    "refused": 0,
+    "failed": 0
+  },
+  "state": {
+    "cards": [
+      {
+        "id": "<notification:1>",
+        "source": "NOUS",
+        "kind": "DECISION_DESTRUCTIVE",
+        "status": "RESOLVED",
+        "title": "Nous: Run the database migration?",
+        "roomId": null,
+        "paneId": null
+      }
+    ],
+    "decisions": [
+      {
+        "id": "<nous_decision:1>",
+        "category": "DESTRUCTIVE",
+        "status": "APPROVED",
+        "title": "Run the database migration?",
+        "action": "PANE_TEXT",
+        "answer": null
+      }
+    ],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Migrate the orders table.",
+        "status": "WAITS_FOR_YOU",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "Andy prepares it; the run waits for your yes.",
+      "The migration runs."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": false,
+        "state": "RUNNING",
+        "prompts": [
+          "Prepare the database migration, do not run it.",
+          "Run the prepared migration."
+        ]
+      }
+    ],
+    "plans": []
+  }
+}

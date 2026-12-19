@@ -5442,13 +5442,8 @@ export const TerminalPane = memo(function TerminalPane({
           const deniedLeaseId = terminalControlRef.current.leaseId;
           terminalControlRequestPendingRef.current = false;
           observerControlUpgradePendingRef.current = false;
-          if (message.code === "CLI_CONTROL_REQUIRED" || message.code === "CLI_LEASE_STALE") {
-            // Denials have no input correlation and may reject a heartbeat.
-            // Never infer that the last input is safe to replay.
-            setConnectionAlert({
-              tone: "bad",
-              message: "Terminal control changed. Check the prompt before sending again."
-            });
+          const recoverable = message.code === "CLI_CONTROL_REQUIRED" || message.code === "CLI_LEASE_STALE";
+          if (recoverable) {
             setTerminalControl({
               state: terminalControlRef.current.clientMode === "OBSERVER" ? "OBSERVER" : "AVAILABLE",
               leaseId: null,
@@ -5456,7 +5451,14 @@ export const TerminalPane = memo(function TerminalPane({
               expiresAt: null
             });
           }
-          replayDeniedTerminalInput(message.code, socket, deniedLeaseId);
+          // A replayed input already shows its notice; the red bar is only for a denial nothing was re-sent for
+          // (Mac rc5 2026-12-19: every first message of a new install showed it; operator-approved 19/12, plan v2 step 3).
+          if (!replayDeniedTerminalInput(message.code, socket, deniedLeaseId) && recoverable) {
+            setConnectionAlert({
+              tone: "bad",
+              message: "Terminal control changed. Check the prompt before sending again."
+            });
+          }
           reportCliLifecycleEvent(
             "CONTROL_DENIED",
             "DENIED",
@@ -7480,14 +7482,14 @@ export const TerminalPane = memo(function TerminalPane({
 
   // A lease denial re-queues the input this socket just sent with that lease
   // (once per helper budget) instead of dropping it; the grant flush resends it.
-  function replayDeniedTerminalInput(code: string, socket: WebSocket, deniedLeaseId: string | null) {
+  function replayDeniedTerminalInput(code: string, socket: WebSocket, deniedLeaseId: string | null): boolean {
     const recorded = lastTerminalControlMutationRef.current;
     const record = recorded?.socket === socket && recorded.record.leaseId === deniedLeaseId ? recorded.record : null;
     const nowMs = Date.now();
     const replayBudget = terminalControlReplayBudgetRef.current;
-    if (!record || terminalControlDenialReplay({ code, record, nowMs, replayBudget }) !== "REPLAY") return;
+    if (!record || terminalControlDenialReplay({ code, record, nowMs, replayBudget }) !== "REPLAY") return false;
     const queuedBytes = pendingTerminalInputsRef.current.reduce((total, pendingInput) => total + pendingInput.data.length, 0);
-    if (!terminalPendingInputAdmission({ length: pendingTerminalInputsRef.current.length, queuedBytes }, record.data.length)) return;
+    if (!terminalPendingInputAdmission({ length: pendingTerminalInputsRef.current.length, queuedBytes }, record.data.length)) return false;
     lastTerminalControlMutationRef.current = null;
     terminalControlReplayBudgetRef.current = nextTerminalControlReplayBudget(replayBudget, nowMs);
     pendingTerminalInputsRef.current.push({
@@ -7500,6 +7502,7 @@ export const TerminalPane = memo(function TerminalPane({
     });
     setNotice(TERMINAL_CONTROL_REPLAY_NOTICE);
     ensureTerminalControl(true);
+    return true;
   }
 
   function flushPendingTerminalInputs() {

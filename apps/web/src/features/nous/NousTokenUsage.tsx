@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { tokenUsageTotal, type TokenUsageBreakdown, type TokenUsageFigures, type TokenUsagePeriod } from "@space/contracts";
+import { tokenUsageTotal, type NousWorkUnits, type TokenUsageBreakdown, type TokenUsageFigures, type TokenUsagePeriod } from "@space/contracts";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockChips } from "../dock-kit/DockKit.js";
 import { rangeFits, useHistoryPeriodDays } from "../history-period/use-history-period.js";
-import { LoadWave } from "./NousLoad.js";
+import { LoadWave, WorkCost, WorkCostWave } from "./NousLoad.js";
 import { useNousUiState } from "./nous-ui-state.js";
 import "./nous-load.css";
 
@@ -26,15 +26,18 @@ export function NousTokenUsage({ active, nousOnly = false }: { active: boolean; 
   const period = rangeFits(PERIODS.find((option) => option.id === chosen)!.days, historyDays) ? chosen : "day";
   const [data, setData] = useState<TokenUsageBreakdown | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Work per token (plan clipboard:TSRt6U3FDZof step 14): the Load view's figures (served from memory), read with the costs.
+  const [work, setWork] = useState<NousWorkUnits | null>(null);
   useEffect(() => {
     if (!active) return;
+    if (nousOnly) void api.nousLoad("1h").then((load) => setWork(load.work ?? null), () => undefined);
     let stopped = false;
     const read = () => void api.nousTokenUsage(period).then((next) => { if (!stopped) { setData(next); setError(null); } },
       (failure: unknown) => { if (!stopped) setError(failure instanceof Error && failure.message ? failure.message : "Token usage could not be read."); });
     read();
     const timer = window.setInterval(() => { if (document.visibilityState === "visible") read(); }, 60_000);
     return () => { stopped = true; window.clearInterval(timer); };
-  }, [active, period]);
+  }, [active, period, nousOnly]);
   const shown = data?.period === period ? data : null;
   const daily = useMemo(() => shown?.days.map((day) => Object.values(day.providers).reduce((sum, value) => sum + value, 0)) ?? [], [shown]);
 
@@ -43,7 +46,7 @@ export function NousTokenUsage({ active, nousOnly = false }: { active: boolean; 
       <h3>{nousOnly ? "Nous token costs" : "Token usage"}</h3>
       <DockChips label="Token usage period" value={period} onChange={setPeriod}
         options={PERIODS.filter((option) => rangeFits(option.days, historyDays)).map(({ id, label }) => ({ id, label: nousOnly ? ({ day: "Today", week: "7 days", month: "30 days" })[id] : label }))} />
-      {!shown ? <p className="nous-muted">{error ?? "Reading token usage…"}</p> : nousOnly ? <NousCosts data={shown} /> : <TokenUsageView data={shown} daily={daily} animate={active} />}
+      {!shown ? <p className="nous-muted">{error ?? "Reading token usage…"}</p> : nousOnly ? <NousCosts data={shown} work={work} /> : <TokenUsageView data={shown} daily={daily} animate={active} />}
     </section>
   );
 }
@@ -110,7 +113,7 @@ function BarList({ label, total, rows }: { label: string; total: number; rows: B
   );
 }
 
-function NousCosts({ data }: { data: TokenUsageBreakdown }) {
+function NousCosts({ data, work }: { data: TokenUsageBreakdown; work: NousWorkUnits | null }) {
   const rows = data.processes.filter(row => row.kind === "nous");
   const sum = (field: keyof TokenUsageFigures) => rows.reduce((n, row) => n + row[field], 0);
   const input = sum("inputTokens"), output = sum("outputTokens"), total = input + output;
@@ -131,6 +134,15 @@ function NousCosts({ data }: { data: TokenUsageBreakdown }) {
           <span>{row.turns.toLocaleString("en-US")} turns · {usd(row.costUsd / row.turns)} a turn · {Math.round(100 * row.chained / row.turns)}% started under 60 s after the last turn · {(row.toolCalls / row.turns).toFixed(1)} tool calls a turn · {row.overTen} over 10</span>
         </li>)}
       </ul>
+    </> : null}
+    {work ? <>
+      {/* Every process's $ (UTC days), not only Nous's: a unit of work is a plan step, a ticket or another DONE, whoever finished it. */}
+      <h4>Work per token</h4>
+      <WorkCostWave work={work} />
+      <dl className="nous-load-averages nous-load-work" aria-label="Work per token">
+        <WorkCost label={({ day: "Today so far", week: "7 days", month: "30 days" })[data.period]} versus={({ day: "yesterday", week: "the 7 days before", month: "the 30 days before" })[data.period]}
+          period={({ day: work.today, week: work.week, month: work.month })[data.period]} />
+      </dl>
     </> : null}
     <footer className="nous-load-footer">Space Gateway · {data.timeZone} · Updated {formatUserTime(data.until)}</footer>
   </>;

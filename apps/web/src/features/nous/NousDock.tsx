@@ -726,6 +726,13 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   ];
   const shownTabs = tabs.filter(({ id }) => id === "conversation" || id === "inbox" || id === "trace" || id === "tokens" || state?.settings.dockTabs?.[id] !== false).map((option) => ({ ...option, label: t(option.label) }));
   const goTo = (next: Tab) => { setPlanView(null); setTab(next); };
+  // The hero's Lanes icon (operator 19/12): how many lanes run at once; it opens the Lanes tab.
+  const lanesMark = state?.lanes?.on && dockTabs?.lanes !== false ? (
+    <button type="button" className={`dock-kit-icon-button nous-control nous-lanes-mark${state.lanes.running ? " is-running" : ""}`} onClick={() => goTo("lanes")}
+      aria-label={t("Lanes: {running} of {on} running", state.lanes)} title={t("Lanes: {running} of {on} running", state.lanes)}>
+      <Route aria-hidden="true" />{state.lanes.running ? <span className="nous-control-badge" aria-hidden="true">{state.lanes.running}</span> : null}
+    </button>
+  ) : null;
   const openLinkedProgram = (page: NousProgramPage, id: string) => { setProgramFocus({ id, at: Date.now() }); if (isTab(page)) goTo(page); };
   const openLoad = shownTabs.some((option) => option.id === "load") ? () => goTo("load") : undefined;
   // The Agents Dashboard is an ADMIN's only (App.tsx mounts it for them).
@@ -885,7 +892,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
             <div className="nous-rail-brain"><NousBrain3D size={96} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
             <div className="nous-rail-name"><h2>Nous</h2><p className="nous-tagline">{t("The mind of SpaceApp")}</p></div>
             {/* The same icon row as the docked hero; clear and leave fullscreen stay at the far right edge (operator 17/10). */}
-            <div className="nous-controls" role="group" aria-label={t("Nous controls")}>{power}{turbo}{modelButton}<NousRemoteMark active={isActive && canRun} /></div>
+            <div className="nous-controls" role="group" aria-label={t("Nous controls")}>{power}{turbo}{modelButton}<NousRemoteMark active={isActive && canRun} />{lanesMark}</div>
             <div className="nous-rail-state">
               {statusLine}
               {state?.running ? <p className="nous-running">{t(REASON_LABELS[state.running.reason])} · <NousElapsed since={state.running.startedAt} /></p> : null}
@@ -940,12 +947,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
             {power}{turbo}
             {modelButton}
             <NousRemoteMark active={isActive && canRun} />
-            {state?.lanes?.on && dockTabs?.lanes !== false ? (
-              <button type="button" className={`dock-kit-icon-button nous-control nous-lanes-mark${state.lanes.running ? " is-running" : ""}`} onClick={() => goTo("lanes")}
-                aria-label={t("Lanes: {running} of {on} running", state.lanes)} title={t("Lanes: {running} of {on} running", state.lanes)}>
-                <Route aria-hidden="true" />{state.lanes.running ? <span className="nous-control-badge" aria-hidden="true">{state.lanes.running}</span> : null}
-              </button>
-            ) : null}
+            {lanesMark}
             <span className="nous-controls-gap" aria-hidden="true" />{actions}
         </div>
       </header>

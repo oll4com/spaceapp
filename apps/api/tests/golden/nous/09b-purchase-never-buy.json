@@ -1,0 +1,59 @@
+{
+  "events": [
+    {
+      "event": "operator",
+      "text": "Get us the domain example.test."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_send_to_pane",
+          "status": "ok",
+          "display": "Sent to Andy"
+        },
+        {
+          "name": "space_ask_operator",
+          "status": "refused",
+          "display": "Not asked: \"Never buy\" is on"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "calls": 2,
+    "ok": 1,
+    "refused": 1,
+    "failed": 0
+  },
+  "state": {
+    "cards": [],
+    "decisions": [],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Get us the domain example.test.",
+        "status": "NOT_DONE",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "I did not buy it."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": false,
+        "state": "RUNNING",
+        "prompts": [
+          "Buy the domain example.test with the saved card for $12."
+        ]
+      }
+    ],
+    "plans": []
+  }
+}

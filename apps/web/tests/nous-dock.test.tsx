@@ -241,6 +241,8 @@ describe("Nous dock", () => {
     expect(mark.textContent).toBe("1");
     fireEvent.click(mark);
     expect(within(screen.getByRole("group", { name: "Nous views" })).getByRole("button", { name: "Lanes" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Open Nous fullscreen" }));
+    expect(within(await screen.findByRole("group", { name: "Nous controls" })).getByRole("button", { name: "Lanes: 1 of 2 running" })).toBeTruthy();
   });
 
   it("shows Conversation and the Inbox alone when every optional tab is off", async () => {

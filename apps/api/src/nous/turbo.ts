@@ -4,7 +4,7 @@ import type { NousSettings } from "@space/contracts";
 export const NOUS_TURBO_LOAD_TARGET = 100;
 
 /** The world's first line while Turbo is on: what it overrides and what it never does. */
-export function nousTurboText(since: string | undefined, zone: string): string {
+export function nousTurboText(since: string | undefined, zone: string, yieldLine: string | null = null): string {
   const at = since ? ` since ${new Date(since).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" })}` : "";
   return `TURBO ON (the operator's switch${at}): it outranks every spend, pace and calm rule below. Every open plan and every waiting request gets a pane or a helper now; `
     + `push the load to the maximum (target ${NOUS_TURBO_LOAD_TARGET}%). Low-spend reads NORMAL, the inbox has no hourly cap, helpers have no cap, automatic turns keep their configured models, `
@@ -13,7 +13,9 @@ export function nousTurboText(since: string | undefined, zone: string): string {
     + "Be demanding: send each pane a firm, concrete next step to finish now, act on every idle or stalled pane this turn, never leave work for a later turn; a pane whose question waits for the operator takes no new prompt (answer it with space_answer_pane or leave it), "
     + "and quiet hours hold no work (cards, notices and hand requests still wait for the operator's morning). "
     + "Never bypassed: the Vault, sign-ins, one-time codes, auth, RELEASE/DESTRUCTIVE/EXTERNAL decisions, reset credits (only the operator spends them), "
-    + "providers the advice says to avoid or with no room, and an OVERLOADED server (swap past 90%): then new work waits.";
+    + "providers the advice says to avoid or with no room, and an OVERLOADED server (swap past 90%): then new work waits."
+    // Operator 19/12 (plan clipboard:TSRt6U3FDZof step 18): Turbo is judged by the work its tokens bought (work-units.ts turboWorkLine).
+    + (yieldLine ? ` ${yieldLine}` : "");
 }
 
 /** Turbo's pace (operator 18/12 «πιο γρήγορα, πιο απαιτητικά, πιο άμεσα»): the standing orders at the contract's fastest values. */

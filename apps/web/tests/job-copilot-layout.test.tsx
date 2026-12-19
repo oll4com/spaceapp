@@ -61,7 +61,7 @@ describe("job copilot layout", () => {
 });
 
 describe("job copilot command bar", () => {
-  it("keeps the rail toggle in the split layout and drops it when stacked; both layouts keep the compact Paused toggle", () => {
+  it("keeps the rail toggle in the split layout and drops it when stacked; the header has no Paused switch (operator 19/12: Start/Stop only)", () => {
     const onToggleRail = vi.fn();
     const split = bar("split", onToggleRail);
     expect(split.container.querySelector(".jc-bar")?.getAttribute("data-layout")).toBe("split");
@@ -72,10 +72,7 @@ describe("job copilot command bar", () => {
     const stacked = bar("stacked");
     expect(stacked.container.querySelector(".jc-bar")?.getAttribute("data-layout")).toBe("stacked");
     expect(screen.queryByRole("button", { name: /copilot rail/ })).toBeNull();
-    expect(stacked.container.querySelectorAll('input[role="switch"]')).toHaveLength(1);
-    // Every copilot keeps the "Paused" label on its switch in both layouts (operator 15/12: one template).
-    expect(screen.getByRole("switch", { name: "Paused" })).toBeTruthy();
-    expect(stacked.container.querySelector(".jc-bar-toggles")?.textContent?.trim()).toBe("Paused");
+    expect(stacked.container.querySelectorAll('input[role="switch"]')).toHaveLength(0);
     expect((screen.getByRole("button", { name: /Start/ }) as HTMLButtonElement).disabled).toBe(false);
     expect(stacked.container.querySelector(".jc-bar")?.textContent).not.toMatch(/Enabled|Disabled/);
   });
