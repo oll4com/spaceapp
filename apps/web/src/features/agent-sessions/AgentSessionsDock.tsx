@@ -5,6 +5,7 @@ import type {
   AgentSessionHistoryItem,
   AgentSessionHistoryResponse,
   AgentSessionInterval,
+  AgentSessionOpener,
   AgentSessionStatusFilter
 } from "@space/contracts";
 import {
@@ -38,6 +39,7 @@ import "./agent-sessions-dock.css";
 
 interface AgentSessionsDockProps {
   activePaneLabel: string | null;
+  activeRoomId: string | null;
   canResume: boolean;
   codexEnabled: boolean;
   onResume: (item: AgentSessionHistoryItem) => Promise<string | null>;
@@ -58,9 +60,17 @@ const intervalOptions: Array<{ id: AgentSessionInterval; label: string }> = [
 ];
 
 const statusOptions: Array<{ id: AgentSessionStatusFilter; label: string }> = [
-  { id: "all", label: "All" },
+  { id: "all", label: "Any status" },
   { id: "active", label: "Active" },
-  { id: "completed", label: "Completed" }
+  { id: "completed", label: "Completed" },
+  { id: "closed", label: "Closed pane" }
+];
+
+const openerOptions: Array<{ id: AgentSessionOpener | "all"; label: string }> = [
+  { id: "all", label: "Opened by anyone" },
+  { id: "operator", label: "Opened by me" },
+  { id: "nous", label: "Opened by Nous" },
+  { id: "copilot", label: "Opened by copilots" }
 ];
 
 function relativeTime(iso: string | null): string {
@@ -130,6 +140,7 @@ export function resetAgentSessionsDockCache(): void {
 
 export function AgentSessionsDock({
   activePaneLabel,
+  activeRoomId,
   canResume,
   codexEnabled,
   onResume
@@ -150,6 +161,11 @@ export function AgentSessionsDock({
   const [intervalFilter, setIntervalFilter] = useState<AgentSessionInterval>("all");
   const [statusFilter, setStatusFilter] = useState<AgentSessionStatusFilter>("all");
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [openerFilter, setOpenerFilter] = useState<AgentSessionOpener | "all">("all");
+  const [thisRoomOnly, setThisRoomOnly] = useState(false);
+  const roomFilter = thisRoomOnly && activeRoomId ? activeRoomId : undefined;
+  const isFiltered = Boolean(debouncedQuery.trim()) || intervalFilter !== "all" || statusFilter !== "all" || includeArchived ||
+    Boolean(roomFilter) || openerFilter !== "all";
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -182,12 +198,14 @@ export function AgentSessionsDock({
         includeArchived,
         q: debouncedQuery.trim() || undefined,
         interval: intervalFilter,
-        status: statusFilter !== "all" ? statusFilter : undefined
+        status: statusFilter !== "all" ? statusFilter : undefined,
+        roomId: roomFilter,
+        openedBy: openerFilter !== "all" ? openerFilter : undefined
       });
       if (!mountedRef.current || requestId !== loadRequestIdRef.current) return;
       const rows = Array.isArray(response?.data) ? response.data : [];
       const total = countOf(response?.totalItems, (append ? items.length : 0) + rows.length);
-      if (!append && !debouncedQuery.trim() && intervalFilter === "all" && statusFilter === "all" && !includeArchived) {
+      if (!append && !isFiltered) {
         cachedAgentSessionsPayload = { items: rows, total };
       }
       setItems((current) => (append ? [...current, ...rows] : rows));
@@ -205,14 +223,14 @@ export function AgentSessionsDock({
         setLoadMorePending(false);
       }
     }
-  }, [debouncedQuery, includeArchived, intervalFilter, statusFilter, items.length]);
+  }, [debouncedQuery, includeArchived, intervalFilter, statusFilter, roomFilter, openerFilter, isFiltered, items.length]);
 
   const loadRef = useRef(load);
   loadRef.current = load;
 
   useEffect(() => {
     void loadRef.current(1, false);
-  }, [debouncedQuery, includeArchived, intervalFilter, statusFilter]);
+  }, [debouncedQuery, includeArchived, intervalFilter, statusFilter, roomFilter, openerFilter]);
 
   const refresh = () => void load(1, false);
 
@@ -310,7 +328,6 @@ export function AgentSessionsDock({
     return `Resume in ${activePaneLabel ?? "a new pane"}`;
   }
 
-  const isFiltered = Boolean(debouncedQuery.trim()) || intervalFilter !== "all" || statusFilter !== "all" || includeArchived;
   const codexActionHint = codexEnabled ? null : "Turn on Codex to rename or archive Codex sessions";
 
   function emptyState() {
@@ -354,13 +371,23 @@ export function AgentSessionsDock({
             <DockSearch name="agent-session-search" label="Search agent sessions" placeholder="Search sessions…" value={query} onChange={setQuery} />
             <DockChips label="Time range" options={intervalOptions} value={intervalFilter} onChange={setIntervalFilter} />
             <div className="agent-sessions-filters">
-              <DockChips label="Session status" options={statusOptions} value={statusFilter} onChange={setStatusFilter} />
+              <select className="dock-kit-select" aria-label="Session status" value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value as AgentSessionStatusFilter)}>
+                {statusOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              </select>
+              <select className="dock-kit-select" aria-label="Opened by" value={openerFilter}
+                onChange={(event) => setOpenerFilter(event.target.value as AgentSessionOpener | "all")}>
+                {openerOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              </select>
               <SpaceToggle
-                className="agent-sessions-archive-toggle"
-                label="Include archived"
-                checked={includeArchived}
-                onChange={setIncludeArchived}
+                compact
+                label="This room only"
+                title={activeRoomId ? undefined : "Open a room to filter by it"}
+                checked={Boolean(roomFilter)}
+                disabled={!activeRoomId}
+                onChange={setThisRoomOnly}
               />
+              <SpaceToggle compact label="Include archived" checked={includeArchived} onChange={setIncludeArchived} />
             </div>
           </div>
 
@@ -408,7 +435,11 @@ export function AgentSessionsDock({
                       >
                         <div className="dock-kit-meta">
                           <span className="agent-sessions-brand"><AgentBrandIcon item={item} /></span>
-                          {item.isCompleted ? (
+                          {item.isCompleted && item.paneClosed ? (
+                            <span className="dock-kit-badge agent-sessions-status" title="Its pane is closed">
+                              <Check aria-hidden="true" /> Closed
+                            </span>
+                          ) : item.isCompleted ? (
                             <span className="dock-kit-badge is-success agent-sessions-status" title="Completed session">
                               <Check aria-hidden="true" /> Completed
                             </span>
@@ -418,6 +449,8 @@ export function AgentSessionsDock({
                             </span>
                           )}
                           {item.archived ? <span className="dock-kit-badge">Archived</span> : null}
+                          {item.openedBy === "nous" ? <span className="dock-kit-badge" title="Nous opened this pane">Nous</span> : null}
+                          {item.openedBy === "copilot" ? <span className="dock-kit-badge" title="A copilot opened this pane">Copilot</span> : null}
                           <span className="dock-kit-meta-text">
                             {item.providerLabel} · {relativeTime(item.recencyAt ?? item.updatedAt)}{item.model ? ` · ${item.model}` : ""}
                           </span>

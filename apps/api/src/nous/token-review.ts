@@ -2,6 +2,7 @@ import type { NousTurnFacts, TokenUsageEfficiency } from "@space/contracts";
 import type { GatewaySavingsDailyRow, GatewayUsageHistoryPoint } from "@space/db";
 import { lostAtResetText, type NousLostRow } from "./lost-tokens.js";
 import { NOUS_SCORE_WEIGHTS } from "./score.js";
+import { workUnitsDay, workUnitsText, type WorkUnitsInput } from "./work-units.js";
 
 /**
  * The daily REVIEW's token table (plan clipboard:ctqx7SPqkWR2 step 6, operator 1/11 10:38 BKK «τα tokens usage να είναι ουσιαστικά»):
@@ -20,6 +21,8 @@ export interface TokenReviewInput {
   day: string;
   /** Every subscription week that reset in the last 7 days and what it left unused (operator 5/11); absent when the Gateway cannot tell. */
   lost?: NousLostRow[];
+  /** Completed plan steps and DONE/FAILED pane reports: work done per token (plan clipboard:TSRt6U3FDZof step 14); absent when unread. */
+  work?: Omit<WorkUnitsInput, "projects">;
 }
 
 const usd = (value: number) => `$${value.toFixed(2)}`;
@@ -48,7 +51,7 @@ function backgroundLine(rows: NousTurnFacts[]): string {
     + `${(row.toolCalls / row.turns).toFixed(1)} tool calls a turn, ${row.overTen} over 10`).join("; ") || "no INBOX or STANDING turns";
 }
 
-export function renderTokenReview({ facts, projects, accounts, names, since, day, lost }: TokenReviewInput): string {
+export function renderTokenReview({ facts, projects, accounts, names, since, day, lost, work }: TokenReviewInput): string {
   const before = new Date(Date.parse(since) - 86_400_000).toISOString();
   const now = facts.filter((turn) => turn.startedAt >= since);
   const then = facts.filter((turn) => turn.startedAt >= before && turn.startedAt < since);
@@ -94,6 +97,7 @@ export function renderTokenReview({ facts, projects, accounts, names, since, day
     `- Goals by cost: ${goalLine.join("; ") || "no goal turns"}`,
     `- Background turns, last 24 h: ${backgroundLine(now)} (the 24 h before: ${backgroundLine(then)})`,
     `- The 10 most expensive gateway projects on ${day} UTC against ${previous}: ${projectLine.join("; ") || "no gateway rollup"}`,
+    ...(work ? [`- Work per token (WU = completed plan steps + distinct DONE tickets + DONE without plan or ticket; UTC): ${[day, previous].map((date) => workUnitsText(workUnitsDay({ ...work, projects }, date))).join("; ")}. A higher $/WU with fewer FAILED is not a loss; a higher $/WU with as many FAILED is.`] : []),
     `- 5-hour peaks, last 24 h: ${peaks.join("; ") || "no subscription account"}`,
     ...(lost ? [`- Lost at weekly resets (room a week left unused when it reset; UTC), last 24 h: ${lostAtResetText(lost.filter((row) => row.resetAt >= since), (at) => `${at.slice(5, 10)} ${at.slice(11, 16)}`)}`
       + `; last 7 days: ${lostAtResetText(lost, (at) => `${at.slice(5, 10)} ${at.slice(11, 16)}`)}. Room lost is work not done: name which panes could have used it.`

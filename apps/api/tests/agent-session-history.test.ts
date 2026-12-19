@@ -134,4 +134,41 @@ describe("AgentSessionHistoryService", () => {
     const result = await service.list({ page: 1, pageSize: 50 });
     expect(result.data.map((item) => item.id)).toEqual(["codex:deep-claimed"]);
   });
+
+  it("filters CLI sessions by room, opener and closed pane; Codex threads carry no room", async () => {
+    const task = (id: string, extra: Partial<UnifiedCliTask>) => ({ ...makeCliTask(id, 1), ...extra });
+    const service = new AgentSessionHistoryService({
+      codexParity: makeCodexParity([codexRow({ id: "thread-claimed", title: "Claimed", recencyAt: new Date().toISOString() })]),
+      unifiedCliTaskRegistry: makeRegistry(["thread-claimed"], [
+        task("mine", { roomId: "room:aaaaaaaa", openedBy: "operator", paneClosed: false }),
+        task("nous", { roomId: "room:aaaaaaaa", openedBy: "nous", paneClosed: true }),
+        task("copilot", { roomId: "room:bbbbbbbb", openedBy: "copilot", paneClosed: true })
+      ])
+    });
+    const ids = async (input: Parameters<AgentSessionHistoryService["list"]>[0]) =>
+      (await service.list(input)).data.map((item) => item.id).sort();
+
+    expect(await ids({ roomId: "room:aaaaaaaa" })).toEqual(["cli:mine", "cli:nous"]);
+    expect(await ids({ openedBy: "nous" })).toEqual(["cli:nous"]);
+    expect(await ids({ status: "closed" })).toEqual(["cli:copilot", "cli:nous"]);
+    expect(await ids({ status: "closed", roomId: "room:bbbbbbbb", openedBy: "copilot" })).toEqual(["cli:copilot"]);
+    expect((await service.list({})).data.find((item) => item.id === "codex:thread-claimed")).toMatchObject({ roomId: null, openedBy: null, paneClosed: false });
+  });
+
+  it("reads every session in the period before filtering, so old matches past the first pages still count", async () => {
+    // 250 sessions in the period, newest first; only the 5 oldest are closed (operator 19/12: "Closed + Me" showed 7 of many).
+    const tasks = Array.from({ length: 250 }, (_, index) => ({ ...makeCliTask(`t${index}`, index * 10), paneClosed: index >= 245 }));
+    const registry = {
+      listAllTasks: async (input: { page: number; pageSize: number }) => {
+        const start = (input.page - 1) * input.pageSize;
+        return { tasks: tasks.slice(start, start + input.pageSize), total: tasks.length, page: input.page, pageSize: input.pageSize };
+      },
+      listResumableCodexThreadIds: async () => new Set<string>()
+    } as unknown as UnifiedCliTaskRegistry;
+    const service = new AgentSessionHistoryService({ codexParity: makeCodexParity([]), unifiedCliTaskRegistry: registry, maxAgeDays: 7 });
+
+    const closed = await service.list({ status: "closed", pageSize: 50 });
+    expect(closed.totalItems).toBe(5);
+    expect((await service.list({ pageSize: 50 })).totalItems).toBe(250);
+  });
 });

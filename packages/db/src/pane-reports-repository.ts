@@ -28,6 +28,8 @@ export interface PaneReportsRepository {
   finishedSince(owner: string, since: string): Promise<Array<Pick<PaneReport, "at" | "summary" | "next">>>;
   /** Every NEEDS_YOU report since `since`, oldest first: the score's Asked the operator. */
   needsYouSince(owner: string, since: string): Promise<Array<Pick<PaneReport, "at" | "summary" | "needs">>>;
+  /** Every DONE or FAILED report since `since`, oldest first, with its plan and ticket: work done per token (plan clipboard:TSRt6U3FDZof step 14). */
+  outcomesSince(owner: string, since: string): Promise<Array<Pick<PaneReport, "at" | "status" | "planId" | "ticket">>>;
   prune(before: string): Promise<number>;
   dispose(): Promise<void>;
 }
@@ -59,6 +61,10 @@ export class InMemoryPaneReportsRepository implements PaneReportsRepository {
   async finishedSince(owner: string, since: string) {
     return this.newest(owner).filter((row) => (row.status === "DONE" || row.status === "TURN_END") && row.at >= since).reverse()
       .map(({ at, summary, next }) => ({ at, summary, next }));
+  }
+  async outcomesSince(owner: string, since: string) {
+    return this.newest(owner).filter((row) => (row.status === "DONE" || row.status === "FAILED") && row.at >= since).reverse()
+      .map(({ at, status, planId, ticket }) => ({ at, status, planId, ticket }));
   }
   async needsYouSince(owner: string, since: string) {
     return this.newest(owner).filter((row) => row.status === "NEEDS_YOU" && row.at >= since).reverse().map(({ at, summary, needs }) => ({ at, summary, needs }));
@@ -123,6 +129,11 @@ export class PostgresPaneReportsRepository implements PaneReportsRepository {
   async finishedSince(owner: string, since: string) {
     const result = await this.pool.query<Pick<Row, "at" | "summary" | "next">>(`SELECT at, summary, next_step AS "next" FROM pane_reports
       WHERE owner_user_id = $1 AND status IN ('DONE', 'TURN_END') AND at >= $2 ORDER BY at, id`, [owner, since]);
+    return result.rows.map((row) => ({ ...row, at: new Date(row.at).toISOString() }));
+  }
+  async outcomesSince(owner: string, since: string) {
+    const result = await this.pool.query<Pick<Row, "at" | "status" | "planId" | "ticket">>(`SELECT at, status, plan_id AS "planId", ticket FROM pane_reports
+      WHERE owner_user_id = $1 AND status IN ('DONE', 'FAILED') AND at >= $2 ORDER BY at, id`, [owner, since]);
     return result.rows.map((row) => ({ ...row, at: new Date(row.at).toISOString() }));
   }
   async needsYouSince(owner: string, since: string) {

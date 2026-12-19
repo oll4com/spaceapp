@@ -5,7 +5,7 @@ import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { isCodexDirectParityRuntime, isOpenCodeDirectParityRuntime } from "./cli-parity.js";
 import { COMPOSER_CHECKED_RUNTIMES, draftNoticeLine, isDraftError, noteSpaceWorkPrompt, submitCliPrompt } from "./cli-prompt-submit.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
-import { noteNousPrompt } from "./task-title-service.js";
+import { notePromptFrom } from "./task-title-service.js";
 import { verifyGeminiPaneSession } from "./gemini-session-verification.js";
 import type { NousWiring } from "./nous/wiring.js";
 import type { createOpenCodeServerControlResolver } from "./opencode-server-control.js";
@@ -123,7 +123,7 @@ export function createSpaceControlPaneActions(deps: SpaceControlPaneActionDeps) 
     // The Room Agent monitor reads the room at once and on every tick for a while, so a short turn files its turn-end report.
     notePanePrompted(pane.roomId);
     // Nous's calls carry request ids "nous:<turn>:<call>" (nous/tools.ts); its title line shows the Nous icon.
-    if(sourceRequestId?.startsWith("nous:"))noteNousPrompt(pane.id,text);
+    if(sourceRequestId?.startsWith("nous:"))notePromptFrom(pane.id,text);
     // Goal e803a663 (c10d0c2c, c3c0561d): a wait Nous's text ends is Nous's answer, not the pane moving on; noted just before the text goes, never on a refused send.
     const reached=()=>{if(sourceRequestId?.startsWith("nous:"))notePaneReached(pane.id);};
     try {

@@ -4,6 +4,7 @@ import {
   agentSessionHistoryResponseSchema,
   type AgentSessionHistoryItem,
   type AgentSessionInterval,
+  type AgentSessionOpener,
   type AgentSessionStatusFilter,
   type CodexHistoryItem
 } from "@space/contracts";
@@ -20,6 +21,9 @@ export interface AgentSessionHistoryListInput {
   runtimeIds?: string[];
   interval?: AgentSessionInterval;
   status?: AgentSessionStatusFilter;
+  /** Only Space CLI sessions in this room (Codex threads carry no room). */
+  roomId?: string;
+  openedBy?: AgentSessionOpener;
   maxAgeDays?: number | null;
   now?: () => number;
 }
@@ -96,7 +100,10 @@ function mapCodexItem(item: CodexHistoryItem, activeThreadIds: Set<string>): Age
     updatedAt: item.updatedAt,
     recencyAt: item.recencyAt,
     status: isActive ? "active" : "completed",
-    isCompleted: !isActive
+    isCompleted: !isActive,
+    roomId: null,
+    paneClosed: false,
+    openedBy: null
   };
 }
 
@@ -120,7 +127,10 @@ function mapCliItem(task: UnifiedCliTask): AgentSessionHistoryItem {
     updatedAt: task.updatedAt,
     recencyAt: task.recencyAt,
     status: isCompleted ? "completed" : "active",
-    isCompleted
+    isCompleted,
+    roomId: task.roomId ?? null,
+    paneClosed: task.paneClosed ?? false,
+    openedBy: task.openedBy ?? null
   };
 }
 
@@ -132,9 +142,8 @@ export class AgentSessionHistoryService {
     const pageSize = input.pageSize ?? 50;
     const includeArchived = input.includeArchived ?? false;
     const q = input.q?.trim() || undefined;
-    const fetchSize = Math.min(Math.max(Math.trunc(pageSize * 3), 1), 100);
+    const fetchSize = 100; // both sources page at most 100 rows; the loop below reads every page in the period
     const start = (page - 1) * pageSize;
-    const maxRounds = 6;
 
     const codexHome = this.options.codexHome ?? `${SPACE_AGENT_HOME}/.codex`;
     const nowFn = input.now ?? this.options.now ?? (() => Date.now());
@@ -147,10 +156,16 @@ export class AgentSessionHistoryService {
         ? await this.options.unifiedCliTaskRegistry.listActiveCodexThreadIds()
         : new Set<string>();
 
+    // Filters apply after the merge, so every session in the period is read: stopping at a count hid matches (operator 19/12: 7 of
+    // "Closed + Me" in 7 days). Both sources come newest first, so a source stops when it runs out or passes the period's start.
+    const passedCutoff = (rows: Array<{ recencyAt?: string | null; updatedAt?: string | null }>) =>
+      cutoffMs !== null && rows.length > 0 && recencyTimestamp(rows.at(-1)!.recencyAt ?? rows.at(-1)!.updatedAt) < cutoffMs;
+    let codexDone = false;
+    let cliDone = false;
     const resumableItems: AgentSessionHistoryItem[] = [];
-    for (let round = 1; round <= maxRounds; round += 1) {
-      const [codexResponse, cliResponse] = await Promise.all([
-        this.options.codexParity.listHistory({
+    for (let round = 1; !codexDone || !cliDone; round += 1) {
+      const [codexResponse, cliResponse]: [{ data: CodexHistoryItem[] }, { tasks: UnifiedCliTask[] }] = await Promise.all([
+        codexDone ? { data: [] } : this.options.codexParity.listHistory({
           page: round,
           pageSize: fetchSize,
           limit: fetchSize,
@@ -158,7 +173,7 @@ export class AgentSessionHistoryService {
           dedupeTitles: true,
           q
         }),
-        this.options.unifiedCliTaskRegistry.listAllTasks({
+        cliDone ? { tasks: [] } : this.options.unifiedCliTaskRegistry.listAllTasks({
           page: round,
           pageSize: fetchSize,
           includeArchived,
@@ -193,8 +208,8 @@ export class AgentSessionHistoryService {
 
       resumableItems.push(...validCodexItems, ...validCliItems);
 
-      if (codexResponse.data.length < fetchSize && cliResponse.tasks.length < fetchSize) break;
-      if (resumableItems.length >= start + pageSize * 2) break;
+      codexDone ||= codexResponse.data.length < fetchSize || passedCutoff(codexResponse.data);
+      cliDone ||= cliResponse.tasks.length < fetchSize || passedCutoff(cliResponse.tasks);
     }
 
     let filtered = resumableItems;
@@ -212,9 +227,12 @@ export class AgentSessionHistoryService {
       filtered = filtered.filter((item) => {
         if (input.status === "completed") return item.isCompleted;
         if (input.status === "active") return !item.isCompleted;
+        if (input.status === "closed") return item.paneClosed;
         return true;
       });
     }
+    if (input.roomId) filtered = filtered.filter((item) => item.roomId === input.roomId);
+    if (input.openedBy) filtered = filtered.filter((item) => item.openedBy === input.openedBy);
 
     const merged = filtered.sort(
       (left, right) => recencyTimestamp(right.recencyAt) - recencyTimestamp(left.recencyAt)

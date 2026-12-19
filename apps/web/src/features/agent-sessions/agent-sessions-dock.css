@@ -13,15 +13,13 @@ div.agent-sessions-dock {
 
 .agent-sessions-filters {
   min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  justify-content: space-between;
   gap: 0.4rem 0.75rem;
 }
 
 .agent-sessions-filters .space-toggle {
-  flex: 0 1 auto;
   min-width: 0;
 }
 

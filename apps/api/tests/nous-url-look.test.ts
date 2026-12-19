@@ -45,11 +45,13 @@ describe("space_look {url} (Response time 28/11: a UI Done refused 11 times for 
 
   it("names the next call when a helper looks at Space's own host (Daily Nous errors 16-17/12, space_look http://127.0.0.1:4911/ ×15)", async () => {
     const look = createUrlLook({ chromePath: "/nonexistent/chrome", resolve: async () => [{ address: "10.0.0.5", family: 4 }] });
-    const answer = await lookAtUrl(look, "http://127.0.0.1:4911/", 1_000_000);
+    // The host stays a plain string: the public export rewrites it as it rewrites the source's own-host list.
+    const own = "spaceapp.example";
+    const answer = await lookAtUrl(look, `https://${own}/`, 1_000_000);
     expect(answer).toMatchObject({ ok: false, refused: true });
     expect(answer.result).toContain("space_authenticated_ui_proof");
     expect(answer.result).toContain("space_self_check");
-    expect((await lookAtUrl(look, "http://127.0.0.1:4911/api/artifacts/artifact:abc123", 1_000_000)).result).toContain('space_files_read ({"artifactId":"artifact:abc123"})');
+    expect((await lookAtUrl(look, `https://${own}:4911/api/artifacts/artifact:abc123`, 1_000_000)).result).toContain('space_files_read ({"artifactId":"artifact:abc123"})');
   });
 
   it("refuses a file:// URL or a local path as no web page, before any Chrome starts (Daily Nous errors 11/12 'getaddrinfo ENOTFOUND file')", async () => {

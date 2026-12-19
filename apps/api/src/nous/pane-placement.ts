@@ -3,7 +3,7 @@ import type { SpaceStore } from "@space/runtime";
 
 /** Operator 13/12: "Copilots only" rooms (room setting) and where Nous opens new panes (Nous setting `panePlacement`). */
 export type PanePlacement = NonNullable<NousSettings["panePlacement"]>;
-type PlacedRoom = Pick<Room, "id" | "name" | "paneCap" | "kind" | "copilotsOnly">;
+type PlacedRoom = Pick<Room, "id" | "name" | "paneCap" | "kind" | "copilotsOnly" | "nousExcluded">;
 export interface RoomFill<R extends PlacedRoom = PlacedRoom> { room: R; open: number }
 
 /** The copilot pane types (Mail, Security, Engineer … Copilot): the only panes Nous opens in a "Copilots only" room. */
@@ -18,7 +18,8 @@ export function copilotsOnlyRefusal(room: Pick<Room, "name" | "copilotsOnly">, t
 
 /** The room the next Nous pane goes to: fill takes the fullest room with a free slot, spread (unset) the emptiest; null when every room is full. */
 export function placeRoom<R extends PlacedRoom>(placement: PanePlacement | undefined, rooms: Array<RoomFill<R>>): RoomFill<R> | null {
-  const free = rooms.filter((entry) => !entry.room.copilotsOnly && entry.room.kind !== "AGENT_PROOF" && entry.open < entry.room.paneCap);
+  // Operator 19/12: a "Keep Nous out" room never takes a pane Space places by itself (live: Engineer workers filled one).
+  const free = rooms.filter((entry) => !entry.room.copilotsOnly && !entry.room.nousExcluded && entry.room.kind !== "AGENT_PROOF" && entry.open < entry.room.paneCap);
   return free.sort((left, right) => placement === "fill" ? right.open - left.open : left.open - right.open)[0] ?? null;
 }
 

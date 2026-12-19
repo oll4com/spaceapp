@@ -12,8 +12,8 @@ import {
   submittedTaskEntries,
   extractReferencedPlanId,
   parseTaskSummary,
-  noteNousPrompt,
-  isNousPrompt,
+  notePromptFrom,
+  promptFrom,
   titleSummaryPrompt,
   titlePromptMaxBytes,
   type TaskTitleContext,
@@ -813,8 +813,8 @@ describe("summarized task title lines", () => {
     await f.service.observe(f.pane.id);
     await f.service.tick();
     // The CLI wraps the typed text; the line still belongs to Nous.
-    noteNousPrompt(f.pane.id, "Fix the login 500 error!");
-    noteNousPrompt("pane:other", "Improve the workspace menu layout");
+    notePromptFrom(f.pane.id, "Fix the login 500 error!");
+    notePromptFrom("pane:other", "Improve the workspace menu layout");
     f.setRequests(["Improve the workspace menu layout", "<system-reminder>x</system-reminder> Fix the login 500 error"]);
     f.generate.mockResolvedValueOnce(reply({ sameTopic: false, title: "Login 500 error fix", summary: "Repair the failing login." }));
     await f.service.observe(f.pane.id);
@@ -825,11 +825,11 @@ describe("summarized task title lines", () => {
   });
 
   it("never marks an operator line that only contains a short or partial Nous prompt", () => {
-    noteNousPrompt("pane:words", "yes");
-    noteNousPrompt("pane:words", "Fix the login");
-    expect(isNousPrompt("pane:words", "Yesterday's build broke, fix it")).toBe(false);
-    expect(isNousPrompt("pane:words", "Fix the loginform styles")).toBe(false);
-    expect(isNousPrompt("pane:words", "<system-reminder>x</system-reminder> Fix the login!")).toBe(true);
+    notePromptFrom("pane:words", "yes");
+    notePromptFrom("pane:words", "Fix the login");
+    expect(promptFrom("pane:words", "Yesterday's build broke, fix it")).toBe(null);
+    expect(promptFrom("pane:words", "Fix the loginform styles")).toBe(null);
+    expect(promptFrom("pane:words", "<system-reminder>x</system-reminder> Fix the login!")).toBe("NOUS");
   });
 
   it("routes an attached screenshot of this pane to a vision model and never reads another pane's upload", async () => {

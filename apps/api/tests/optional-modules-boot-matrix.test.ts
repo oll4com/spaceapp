@@ -6,7 +6,8 @@ import { getApiConfig, optionalModuleIds, type OptionalModuleId } from "../src/c
 // ARCH-003: optional modules must not depend on each other. The API boots with no module, with every module and
 // with every module but one; each time the core workspace answers, every enabled module's routes are registered and
 // a disabled module's are not. A route counts as registered when Fastify does not answer "Route ... not found".
-const probes: Record<Exclude<OptionalModuleId, "channels">, { method: "GET" | "POST"; url: string }> = {
+// browser is on by default (defaultOnModuleIds), so "none" keeps it: its own tests cover it, not this matrix.
+const probes: Record<Exclude<OptionalModuleId, "channels" | "browser">, { method: "GET" | "POST"; url: string }> = {
   games: { method: "GET", url: "/api/benchmark/leaderboard" },
   "job-copilot": { method: "GET", url: "/api/job-apply/applications" },
   "mail-copilot": { method: "GET", url: "/api/mail-copilot/rules" },
@@ -54,7 +55,7 @@ const expected = (enabled: readonly OptionalModuleId[]) =>
 
 describe("optional module boot matrix (ARCH-003)", () => {
   it("covers every optional module", () => {
-    expect([...Object.keys(probes), "channels"].sort()).toEqual([...optionalModuleIds].sort());
+    expect([...Object.keys(probes), "channels", "browser"].sort()).toEqual([...optionalModuleIds].sort());
   });
 
   it("boots with no module and with every module", async () => {

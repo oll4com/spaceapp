@@ -5669,7 +5669,7 @@ export function App() {
     ) : surface === "agent-sessions" ? (
       <LazyAgentSessionsDock
         activePaneLabel={activePane ? displayPaneTitle(activePane) : null}
-        canResume={Boolean(selectedRoomId)}
+        activeRoomId={selectedRoomId} canResume={Boolean(selectedRoomId)}
         codexEnabled={isCodexEnabled}
         onResume={resumeAgentSession}
       />

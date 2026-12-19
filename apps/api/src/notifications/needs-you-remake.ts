@@ -130,6 +130,7 @@ export async function remakeNeedsYouCard(card: SpaceNotification, readers: Remak
   }
   // Operator 19/12: a handoff kind code ("OTHER: …") leaked into a Nous card's title; it is Space's word, not the operator's.
   if (HANDOFF_CODE.test(card.title)) title = card.title.replace(HANDOFF_CODE, "");
+  if (card.source === "NOUS" && HANDOFF_CODE.test(body)) body = body.replace(HANDOFF_CODE, "");
   if (card.source === "JOB_COPILOT" && card.kind === "HANDOFF_REQUESTED") title = browserHandoffTitle(text);
   const about = card.source === "ROOM_AGENT" && card.kind === "QUESTION" ? /^About: (.+)$/m.exec(text)?.[1] : undefined;
   if (about) title = about.slice(0, 200);

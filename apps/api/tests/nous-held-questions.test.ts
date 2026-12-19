@@ -235,3 +235,29 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
     ]);
   });
 });
+
+describe("held copilot questions and the Nous lanes (plan clipboard:CHtRG1NBudx_ 3.1)", () => {
+  const lanes = (on: string[]) => ({ lanes: { on: async () => new Set(on), load: async () => "CALM" } }) as unknown as Partial<NousServiceDeps>;
+  it("go to the Copilot Desk while it is on: its turn shows them, Nous's turns neither show nor count them", async () => {
+    const f = fixture([async (input, service) => { await service.callTool(owner, input.turnId, "space_copilot_answer", answer, "toolu_desk"); return { text: "NOTHING_NEW", isError: false }; }], lanes(["copilot-desk"]));
+    await f.arrive();
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]), { timeout: 15_000 });
+    await f.service.idle(owner);
+    expect(f.requests[0]!.prompt).toContain("## Copilot questions held for you (answer now)");
+    expect(f.service.questionShown(owner, card.id)).toBe(1);
+    await f.service.notice(owner, "request-waits:r1", "A request waits 3 min", undefined, { soonMs: 0 });
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE", "INBOX"]), { timeout: 15_000 });
+    await f.service.idle(owner);
+    expect(f.requests[1]!.prompt).not.toContain("Copilot questions held for you");
+    expect(f.service.questionShown(owner, card.id)).toBe(1);
+  });
+
+  it("stay Nous's while only the Pane Steward is on: the Steward's turn neither shows nor counts them", async () => {
+    const f = fixture([], lanes(["pane-steward"]));
+    await f.service.notice(owner, "finished:pane:a1", "Finished pane Andy (pane:a1) · DONE: tests green", undefined, { soonMs: 0 });
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]), { timeout: 15_000 });
+    await f.service.idle(owner);
+    expect(f.requests[0]!.prompt).not.toContain("Copilot questions held for you");
+    expect(f.service.questionShown(owner, card.id)).toBe(0);
+  });
+});

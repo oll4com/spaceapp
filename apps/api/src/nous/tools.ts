@@ -1,6 +1,6 @@
 import { missingPaneModel } from "./pane-model-catalogue.js";
 import { deferOpenCodeBrief, confirmedOpenCodeModel, heldSendReady } from "./held-opencode.js";
-import { executePaneTargets, unavailableSendTarget } from "./unavailable-send-target.js";
+import { executePaneTargets, unavailableSendTarget } from "./unavailable-send-target.js"; import { laneOperatorPaneHold } from "./lanes.js";
 import { CAPTAIN_STEPS, releaseChannelToolIssue } from "./release-channel.js";
 import { closedPromptHold, ACK_OPTION, botCheckHold, BRIEF_MODES, catalogueModel, CLI_PREVIEW_CHARS, clip, controlBatchProblem, councilRunText, DATED_FACTS, datedNotes, memoryWhen, NEWEST_FIRST_NOTE, deferralMeta, DESTRUCTIVE_WORDS, documentAskMissing, previewOnlyAsk, editDistance, effortSuffixed, failedFirst, GUARD_EXTERNAL, GUARD_RELEASE, eachPaneModel, ignoredArgsNote, instanceLine, isClosedPane, LINK_DOWN, localUntil, MAIL_READ_CACHE_MS, missingArgsShape, MOVES_BY_NAME, namedSites, NAMES_NEXT_CALL, nearestIssues, noOutcomeToReport, noQuestionRefusal, norm, NOUS_CONVERSATION_PAGE_CHARS, NOUS_LOOK_MAX_BYTES, NOUS_MEMORY_PAGE, NOUS_NOTES_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbConnectionDropped, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, OLD_MESSAGE_CHARS, OPERATOR_HOLDS_CONTROL, operatorAsk, PANE_READY_GATE, PANE_READY_NEXT, paneIdIn, parityLines, parseResults, physicalAskHold, PLAN_FREEZE, PLAN_HOLD_ORDER, PUBLIC_ADDRESS_GATE, PURE_READS, READS_CLOSED, remoteError, renamedArgs, renamedOptionalArg, REOPENS, REPORT_TITLE, RESULT_PAGES_KEEP_MS, ROOM_CAP, sameDecisionAction, SECRET_OR_PRIVATE_GATE, securityAsk, SELF_PAGED, otherCopilotItem, outcomeHold, SIGN_IN_ASK, SUPPORT_ASK, timedFocusSentence, tokenModelReason, unprovenNowHold, VAULT_UNLOCK_ASK, without, withoutOwnAddresses } from "./tool-guards.js";
 import { folderFiles } from "./operator-asks.js";
@@ -255,7 +255,7 @@ export function createNousTools(deps: NousToolDeps) {
         if (privateChat) return privateChat;
         panes.push(found.pane ?? closed!);
       }
-      const unavailable = await unavailableSendTarget(panes.filter((pane) => !isClosedPane(pane)), ctx.owner, deps);
+      const unavailable = laneOperatorPaneHold(ctx.turn?.reason, panes) ?? await unavailableSendTarget(panes.filter((pane) => !isClosedPane(pane)), ctx.owner, deps);
       if (unavailable) return unavailable;
       const noRoom = await noRoomGuard(ctx.owner, await livePools(panes), `Nothing was sent.${NOUS_SAVE_REQUEST.test(args.text) ? ` ${NOUS_SAVE_NO_ROOM}` : ""}`, panes.map((pane) => pane.id));
       if (noRoom) return noRoom;
@@ -584,7 +584,7 @@ export function createNousTools(deps: NousToolDeps) {
       if (!room) return fail(`Could not find ${args.room}`, problem!);
       const found = await findPane(room, args.pane);
       if (!found.pane) return fail(`Could not find ${args.pane}`, found.problem!);
-      const privateChat = chatPrivate(found.pane);
+      const privateChat = chatPrivate(found.pane) ?? laneOperatorPaneHold(ctx.turn?.reason, [found.pane]);
       if (privateChat) return privateChat;
       // Daily Nous errors 20/11: an answer for a pane (its card forwarded, its review pre-empted) meets the lessons about what the pane waits on.
       if (!args.decline) {
@@ -875,7 +875,7 @@ export function createNousTools(deps: NousToolDeps) {
         panes.push(found.pane);
       }
       const ids = panes.map((pane) => pane.id);
-      const operators = await operatorPanesGuard(panes, ctx, room, args.force === true ? args.operatorMessageId : undefined) ?? (args.force === true ? null : youngByNameGuard(args.panes, panes, reusedName));
+      const operators = laneOperatorPaneHold(ctx.turn?.reason, panes) ?? await operatorPanesGuard(panes, ctx, room, args.force === true ? args.operatorMessageId : undefined) ?? (args.force === true ? null : youngByNameGuard(args.panes, panes, reusedName));
       if (operators) return operators;
       if (deps.closeOperatorPanes && !(await deps.closeOperatorPanes(ctx.owner))) {
         const own = new Set((await deps.paneWatch?.list(ctx.owner).catch(() => []) ?? []).filter((check) => check.verdict === "OPERATOR_TEST").map((check) => check.paneId));

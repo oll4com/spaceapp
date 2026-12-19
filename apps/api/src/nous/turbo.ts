@@ -10,7 +10,7 @@ export function nousTurboText(since: string | undefined, zone: string): string {
     + `push the load to the maximum (target ${NOUS_TURBO_LOAD_TARGET}%). Low-spend reads NORMAL, the inbox has no hourly cap, helpers have no cap, automatic turns keep their configured models, `
     + "an allowed promote runs now with space-queue promote --urgent (no one-an-hour gap), a full room is no hold (space_create_room, then open there). "
     + "Space runs at Turbo pace: every inbox line wakes you within a minute, standing orders every 2 minutes, the idle-capacity push every tick, a pane finished after 5 idle minutes, a plan stalled after 1 hour. "
-    + "Be demanding: send each pane a firm, concrete next step to finish now, act on every idle or stalled pane this turn, never leave work for a later turn, "
+    + "Be demanding: send each pane a firm, concrete next step to finish now, act on every idle or stalled pane this turn, never leave work for a later turn; a pane whose question waits for the operator takes no new prompt (answer it with space_answer_pane or leave it), "
     + "and quiet hours hold no work (cards, notices and hand requests still wait for the operator's morning). "
     + "Never bypassed: the Vault, sign-ins, one-time codes, auth, RELEASE/DESTRUCTIVE/EXTERNAL decisions, reset credits (only the operator spends them), "
     + "providers the advice says to avoid or with no room, and an OVERLOADED server (swap past 90%): then new work waits.";

@@ -18,4 +18,9 @@ describe("copilot visual system", () => {
     expect(controls).toMatch(/\.jc-bar \.jc-button \{[^}]*border-radius: 15px/);
     expect(controls).toMatch(/\.jc-bar \.jc-button\.primary \{ background: var\(--jc-accent\); color: var\(--jc-on-accent\); \}/);
   });
+
+  it("never clips a narrow pane's status pill or rail labels (19/12)", () => {
+    expect(css).toMatch(/\.jc-pane\[data-layout="stacked"\] \.jc-run-pill \{ flex-wrap: wrap;/);
+    expect(css).toMatch(/\.jc-pane\[data-layout="stacked"\] \.jc-rail-tabs \{ grid-auto-columns: minmax\(max-content, 1fr\); \}/);
+  });
 });

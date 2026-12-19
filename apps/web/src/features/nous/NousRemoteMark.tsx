@@ -3,11 +3,12 @@ import { LINK_APP } from "@space/contracts";
 import { api, type InstanceLink, type LiveDevices } from "../../api.js";
 import { openSettingsSection } from "../settings/settings-section-request.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { Link, Link2, Network, ShieldHalf, Unlink, type LucideIcon } from "../ui-theme/app-icons.js";
 
 const time = (value: string) => new Date(value).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 /**
- * Space Link's marks under Nous's status (ADR-014, operator 13/11): "Remote" while another SpaceApp's Nous is connected to this one,
+ * Space Link's marks, icons in the hero's controls row (ADR-014, operator 13/11): "Remote" while another SpaceApp's Nous is connected to this one,
  * "Managing N" while this one's Nous manages others. Hovering (or focusing) shows which Nous, from which address, since when, what it may
  * do, its last request and the round trip; a click opens Settings > Account, where Devices revokes a link and Linked SpaceApps removes one.
  * Take back holds every link at reading (and lets this Nous work on its own again) until Give back (lease.ts).
@@ -54,21 +55,25 @@ export function NousRemoteMark({ active }: { active: boolean }) {
     label: link.label, origin: link.origins.join(", "), scopes: link.scopes.join(", "),
     seen: link.lastSeenAt ? t("last answered {time}", { time: time(link.lastSeenAt) }) : t("never connected yet") }))].join("\n");
 
+  // Icons in the hero's controls row (operator 19/12): the count is a badge; the name stays the button's accessible name.
+  const mark = (label: string, Icon: LucideIcon, props: { title: string; describedBy?: string; remote?: boolean; count?: number; onClick(): void }) => (
+    <button type="button" className={`dock-kit-icon-button nous-control nous-remote-mark${props.remote ? " is-remote" : ""}`} aria-label={label} title={props.title}
+      aria-describedby={props.describedBy} onClick={props.onClick}>
+      <Icon aria-hidden="true" />{props.count ? <span className="nous-control-badge" aria-hidden="true">{props.count}</span> : null}
+    </button>
+  );
+  const account = () => openSettingsSection("account");
   return (
-    <p className="nous-remote-line">
+    <>
       {remote.length ? <span id={`${id}-remote`} className="sr-only">{remoteInfo}</span> : null}
       {superior ? <span id={`${id}-superior`} className="sr-only">{superiorInfo}</span> : null}
-      {superior ? <button type="button" className="nous-remote-mark is-remote" title={superiorInfo} aria-describedby={`${id}-superior`} onClick={() => openSettingsSection("account")}>
-        {t("Under Nous {label}", { label: superior.label })}</button> : null}
       {managed.length ? <span id={`${id}-managed`} className="sr-only">{managedInfo}</span> : null}
-      {remote.length ? <button type="button" className="nous-remote-mark is-remote" title={remoteInfo} aria-describedby={`${id}-remote`} onClick={() => openSettingsSection("account")}>
-        {remote.length > 1 ? t("Remote ({count})", { count: remote.length }) : t("Remote")}</button> : null}
-      {managed.length ? <button type="button" className="nous-remote-mark" title={managedInfo} aria-describedby={`${id}-managed`} onClick={() => openSettingsSection("account")}>
-        {t("Managing {count}", { count: managed.length })}</button> : null}
-      {live.takenBackAt ? <button type="button" className="nous-remote-mark" title={t("You took management back at {time}: linked SpaceApps only read.", { time: time(live.takenBackAt) })}
-        onClick={() => manage("give-back")}>{t("Give back")}</button>
-        : remote.length ? <button type="button" className="nous-remote-mark" title={t("Hold every linked SpaceApp at reading and let this Nous work on its own again.")}
-          onClick={() => manage("take-back")}>{t("Take back")}</button> : null}
-    </p>
+      {superior ? mark(t("Under Nous {label}", { label: superior.label }), ShieldHalf, { title: superiorInfo, describedBy: `${id}-superior`, remote: true, onClick: account }) : null}
+      {remote.length ? mark(remote.length > 1 ? t("Remote ({count})", { count: remote.length }) : t("Remote"), Link2,
+        { title: remoteInfo, describedBy: `${id}-remote`, remote: true, ...(remote.length > 1 ? { count: remote.length } : {}), onClick: account }) : null}
+      {managed.length ? mark(t("Managing {count}", { count: managed.length }), Network, { title: managedInfo, describedBy: `${id}-managed`, count: managed.length, onClick: account }) : null}
+      {live.takenBackAt ? mark(t("Give back"), Link, { title: t("You took management back at {time}: linked SpaceApps only read.", { time: time(live.takenBackAt) }), onClick: () => manage("give-back") })
+        : remote.length ? mark(t("Take back"), Unlink, { title: t("Hold every linked SpaceApp at reading and let this Nous work on its own again."), onClick: () => manage("take-back") }) : null}
+    </>
   );
 }

@@ -2301,7 +2301,9 @@ export const api = {
     includeArchived?: boolean;
     q?: string;
     interval?: "all" | "today" | "24h" | "3d" | "7d";
-    status?: "all" | "active" | "completed";
+    status?: "all" | "active" | "completed" | "closed";
+    roomId?: string;
+    openedBy?: "operator" | "nous" | "copilot";
   }) => {
     const params = new URLSearchParams();
     if (input) {
@@ -2311,6 +2313,8 @@ export const api = {
       if (input.q) params.set("q", input.q);
       if (input.interval && input.interval !== "all") params.set("interval", input.interval);
       if (input.status && input.status !== "all") params.set("status", input.status);
+      if (input.roomId) params.set("roomId", input.roomId);
+      if (input.openedBy) params.set("openedBy", input.openedBy);
     }
     return request<AgentSessionHistoryResponse>(`/api/agent/sessions?${params.toString()}`);
   },

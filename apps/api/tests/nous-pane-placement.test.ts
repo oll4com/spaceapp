@@ -14,6 +14,7 @@ describe("Nous pane placement (operator 13/12)", () => {
     expect(placeRoom("spread", rooms)?.room.id).toBe("A");
     expect(placeRoom("fill", rooms)?.room.id).toBe("B");
     expect(placeRoom("fill", [{ room: room("C"), open: 4 }])).toBeNull();
+    expect(placeRoom("fill", [{ room: { ...room("NousOff"), nousExcluded: true }, open: 3 }, { room: room("A"), open: 1 }])?.room.id).toBe("A");
     expect(placementLine("fill", [{ room: room("C"), open: 4 }])).toContain("every room is full, create a new room");
   });
 

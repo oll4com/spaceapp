@@ -3,7 +3,7 @@ import { makeSpaceId, type SpaceStore } from "@space/runtime";
 import { placeRoom } from "../nous/pane-placement.js";
 import { claudeMaxHasNoRoom, noRoomPools } from "../nous/quota-handover.js";
 import type { NousProviderRoom } from "../nous/tokens.js";
-import { noteNousPrompt } from "../task-title-service.js";
+import { notePromptFrom } from "../task-title-service.js";
 import { queueIntake } from "./intake.js";
 import type { EngineerCopilotService } from "./service.js";
 
@@ -15,7 +15,7 @@ export interface EngineerPoolDeps {
   service: EngineerCopilotService;
   store: Pick<SpaceStore, "listRooms" | "listPanes" | "getUserSettings" | "createRoom" | "updateEngineerCopilotMetadata">;
   /** Opens a pane as its owner through POST /api/panes (audit, room event, workspace). */
-  openPane(owner: string, input: { roomId: string; title: string; mode: "TERMINAL"; modelId: string; terminalRuntimeId: string; categoryColor?: "blue" }): Promise<Pane>;
+  openPane(owner: string, input: { roomId: string; title: string; mode: "TERMINAL"; modelId: string; terminalRuntimeId: string; categoryColor?: "red" }): Promise<Pane>;
   /** Starts the pane's CLI headless (startPaneCli); claudeCopilotLaunch pins the worker to Opus. */
   startCli(owner: string, pane: Pane): Promise<unknown>;
   closePane(owner: string, pane: Pane): Promise<unknown>;
@@ -102,8 +102,8 @@ export function createEngineerPool(deps: EngineerPoolDeps) {
       const project = projects.get(workerOf(worker)!)!;
       if (project.status !== "LEASED" || kicked.has(worker.id) || !await deps.kickoff.ready(worker).catch(() => false)) continue;
       const kickoff = engineerWorkerKickoff(project);
-      // Operator 19/12: a Nous project's worker is Nous's work, so its title line shows the Nous icon.
-      if (project.source === "NOUS") noteNousPrompt(worker.id, kickoff);
+      // Operator 19/12: the Engineer Copilot, not Nous, opens and starts a worker, so its title line shows the Engineer Copilot's icon.
+      notePromptFrom(worker.id, kickoff, "ENGINEER_COPILOT");
       await deps.kickoff.send(worker, kickoff).then(() => kicked.add(worker.id), (error: unknown) => deps.log.warn({ err: error, paneId: worker.id }, "Engineer worker kickoff failed"));
     }
     for (const project of projects.values()) {
@@ -156,7 +156,7 @@ export function createEngineerPool(deps: EngineerPoolDeps) {
     const open = async (project: EngineerProject): Promise<string | null> => {
       const room = await roomFor();
       if (typeof room === "string") return room;
-      const pane = await deps.openPane(owner, { roomId: room.id, title: `Engineer: ${project.title}`.slice(0, 120), mode: "TERMINAL", modelId: model.modelId, terminalRuntimeId: model.runtimeId, ...(project.source === "NOUS" ? { categoryColor: "blue" as const } : {}) });
+      const pane = await deps.openPane(owner, { roomId: room.id, title: `Engineer: ${project.title}`.slice(0, 120), mode: "TERMINAL", modelId: model.modelId, terminalRuntimeId: model.runtimeId, categoryColor: "red" });
       const worker = await store.updateEngineerCopilotMetadata(pane.id, engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: project.id }));
       panesByRoom.get(room.id)!.push(worker);
       result.opened.push(worker.id);
