@@ -23,5 +23,5 @@ if (-not (Test-Node)) {
 }
 
 # npx.cmd: PowerShell's execution policy blocks npx.ps1 on a clean Windows.
+# No exit: under `irm | iex` it closes the user's own window and the launcher's last messages with it (Windows rc5 re-test 19/12, N2).
 npx.cmd --yes run-spaceapp@latest install @args
-exit $LASTEXITCODE
