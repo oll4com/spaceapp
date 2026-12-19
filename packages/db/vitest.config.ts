@@ -11,6 +11,7 @@ export default defineConfig({
     alias: {
       "@space/contracts": resolve(__dirname, "../contracts/src/index.ts"),
       "@space/memory-graph": resolve(__dirname, "../memory-graph/src/index.ts"),
+      "@space/runtime/child-process-env": resolve(__dirname, "../runtime/src/child-process-env.ts"),
       "@space/runtime": resolve(__dirname, "../runtime/src/index.ts")
     }
   },
