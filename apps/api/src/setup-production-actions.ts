@@ -51,10 +51,10 @@ export function setupSettingsMatch(current: UserSettings, expected: ReturnType<t
   const live = expected.livePane;
   if (live && (current.livePane.provider !== live.provider || current.livePane.voiceModel !== live.voiceModel ||
     current.livePane.voice !== live.voice)) return false;
+  // A fresh install has no saved desktopWidgets yet (the web no longer seeds them, Mac rc6 19/12).
+  const widgets = (current.desktopWidgets ?? {}) as Record<string, unknown>;
   for (const [id, widget] of Object.entries(expected.desktopWidgets ?? {})) {
-    if ((current.desktopWidgets as Record<string, unknown>)[id] &&
-      JSON.stringify((current.desktopWidgets as Record<string, unknown>)[id]) !== JSON.stringify(widget)) return false;
-    if (!(current.desktopWidgets as Record<string, unknown>)[id]) return false;
+    if (!widgets[id] || JSON.stringify(widgets[id]) !== JSON.stringify(widget)) return false;
   }
   return true;
 }
