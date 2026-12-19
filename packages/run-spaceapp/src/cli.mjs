@@ -27,6 +27,7 @@ import {
   credentialProviders,
   initializeInstallation,
   inspectSystemResources,
+  portAvailable,
   installResourceChecks,
   PROFILE_REQUIREMENTS,
   profileRuntimeSettings,
@@ -49,7 +50,8 @@ import {
   BACKUP_ID_PATTERN,
   writeCredential,
   writeRuntimeFiles,
-  writeSetupToken
+  writeSetupToken,
+  withTrustedProxies
 } from "./index.mjs";
 import { captureProbe, inspectStoragePlan, storageChecks } from "./storage.mjs";
 import {
@@ -307,6 +309,7 @@ export async function run(argv, {
   execute = executeCommand,
   inspectResources = inspectSystemResources,
   ensureDocker = ensureDockerAvailable,
+  portFree = portAvailable,
   prepareDockerPath = prepareDockerCliPath,
   request = globalThis.fetch,
   sleep = wait,
@@ -425,6 +428,7 @@ export async function run(argv, {
       execute,
       inspectResources,
       ensureDocker,
+      portFree,
       prepareDockerPath,
       request,
       sleep,
@@ -472,6 +476,8 @@ export async function run(argv, {
     if (purge && error.code === "ENOENT") return null;
     throw error;
   });
+  const proxied = config && withTrustedProxies(config, env);
+  if (proxied && proxied !== config) await saveConfig(root, config = proxied);
   if (config && commandNeedsRuntimeFiles(command, args)) {
     const withId = withTelemetryInstallId(config);
     if (withId !== config) await saveConfig(root, config = withId);
@@ -768,6 +774,7 @@ async function installSteps(args, {
   execute,
   inspectResources,
   ensureDocker,
+  portFree,
   prepareDockerPath,
   request,
   sleep,
@@ -830,6 +837,7 @@ async function installSteps(args, {
   // SPACEAPP_TELEMETRY at install time is stored like the answer it overrides (as for the install ping).
   // A fresh install gets the relay unless --no-web-relay; an update keeps its choice (older installs stay LAN-only).
   if (!existingConfig || noWebRelay) result.config = { ...result.config, webRelay: !noWebRelay };
+  result.config = withTrustedProxies(result.config, env);
   if (!existingConfig && isInstallPingAllowed({ consent: telemetryEnabled, env })) {
     result.config = { ...result.config, telemetry: true, installId: installId ?? reentryInstallId(env) ?? randomUUID() };
   }
@@ -885,6 +893,15 @@ async function installSteps(args, {
       `Installation stopped before downloading images. Fix the failed checks and run "${UNIVERSAL_COMMAND} install" again.\n`
     );
     return failInstall(doctorCode);
+  }
+
+  // Only a fresh install: on update or repair our own container holds this port.
+  if (!existingConfig && !await portFree(result.config.port, result.config.bindHost)) {
+    stderr.write(
+      `Port ${result.config.port} on ${result.config.bindHost} is already in use by another program. ` +
+      `Stop that program or move it to another port, then run "${UNIVERSAL_COMMAND} install" again. Installation stopped before downloading images.\n`
+    );
+    return failInstall(1);
   }
 
   funnel.stage = "docker";

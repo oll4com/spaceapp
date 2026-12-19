@@ -11,6 +11,7 @@ import {
   stat,
   writeFile
 } from "node:fs/promises";
+import { createServer, isIP } from "node:net";
 import { availableParallelism, homedir, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -137,6 +138,7 @@ const CONFIG_KEYS = new Set([
   "optionalModules",
   "installId",
   "webRelay",
+  "trustedProxies",
   "users"
 ]);
 
@@ -382,6 +384,9 @@ export function validateConfig(config) {
   if (config.optionalModules !== undefined && !OPTIONAL_MODULES_PATTERN.test(config.optionalModules)) {
     throw new Error("optionalModules must be all, none or a comma-separated list of module names.");
   }
+  if (config.trustedProxies !== undefined && !validTrustedProxies(config.trustedProxies)) {
+    throw new Error("SPACE_TRUSTED_PROXIES must be a comma-separated list of IP addresses or CIDR ranges.");
+  }
   // Optional: only installations whose owner said Yes to telemetry have one.
   if (config.installId !== undefined && (typeof config.installId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(config.installId))) {
     throw new Error("installId must be 8-64 letters, digits, '-' or '_'.");
@@ -442,6 +447,24 @@ function userOf(config, userId) {
  * "install" ping by it, so its daily active pings never counted (item 47, 2026-10-28). It gets one, kept in
  * config.json beside the opt-in; an install that never opted in gets nothing.
  */
+function validTrustedProxies(value) {
+  return typeof value === "string" && (value === "" || value.split(",").every((entry) => {
+    const [address, bits, extra] = entry.split("/");
+    const family = isIP(address);
+    return family !== 0 && extra === undefined && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= (family === 4 ? 32 : 128)));
+  }));
+}
+
+// SPACE_TRUSTED_PROXIES at install or update is kept in config.json, so later updates keep it; set it empty to clear it.
+export function withTrustedProxies(config, env = process.env) {
+  if (env.SPACE_TRUSTED_PROXIES === undefined) return config;
+  const trustedProxies = env.SPACE_TRUSTED_PROXIES.split(",").map((entry) => entry.trim()).filter(Boolean).join(",");
+  if (trustedProxies === (config.trustedProxies ?? "")) return config;
+  const next = { ...config, trustedProxies };
+  validateConfig(next);
+  return next;
+}
+
 export function withTelemetryInstallId(config) {
   return config.telemetry === true && !config.installId ? { ...config, installId: randomUUID() } : config;
 }
@@ -658,6 +681,15 @@ export const BROWSER_MEMORY_SHARE = 0.25;
 export const CLI_MEMORY_SHARE = 0.5;
 export const CORE_MEMORY_SHARE = 0.5;
 
+// shortcut: macOS lets a 127.0.0.1 listen succeed beside another program's 0.0.0.0 listener; Docker then reports it at start.
+export function portAvailable(port, host) {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", (error) => (error.code === "EADDRINUSE" ? resolve(false) : reject(error)));
+    server.listen(port, host, () => server.close(() => resolve(true)));
+  });
+}
+
 export function memoryShareLimit(profileLimit, share, memoryBytes) {
   const profileMiB = Number.parseFloat(profileLimit) * (profileLimit.endsWith("g") ? 1024 : 1);
   const shareMiB = Math.floor((memoryBytes * share) / 1024 ** 2);
@@ -698,6 +730,7 @@ export function renderRuntimeEnv(config, imageLock = PACKAGE_IMAGE_LOCK, recorde
     `SPACEAPP_COMPANIONS_ENABLED=${config.companionsEnabled ? "true" : "false"}`,
     `SPACEAPP_OPTIONAL_MODULES=${config.optionalModules ?? "all"}`,
     `SPACEAPP_WEB_RELAY_URL=${config.webRelay === true ? WEB_RELAY_URL : ""}`,
+    `SPACEAPP_TRUSTED_PROXIES=${safeEnv(config.trustedProxies ?? "")}`,
     ""
   ].join("\n");
 }

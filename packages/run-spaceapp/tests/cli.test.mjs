@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createServer } from "node:net";
 import { Readable, Writable } from "node:stream";
 import test, { mock } from "node:test";
 import { executeCommand, RESTORE_UNCHANGED_EXIT, run } from "../src/cli.mjs";
@@ -12,6 +13,7 @@ import {
   composeProjectName,
   initializeInstallation,
   loadConfig,
+  portAvailable,
   saveConfig,
   writeCredential,
   writeRuntimeFiles
@@ -1735,6 +1737,35 @@ test("install stops before image pulls below the 2 GB class", async () => {
   );
   assert.equal(calls.some((call) => call.args.includes("pull")), false);
   assert.equal(calls.some((call) => call.args.includes("up")), false);
+});
+
+test("portAvailable sees a port another program listens on, and the same port once it is freed", async () => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  assert.equal(await portAvailable(port, "127.0.0.1"), false);
+  await new Promise((resolve) => server.close(resolve));
+  assert.equal(await portAvailable(port, "127.0.0.1"), true);
+});
+
+test("a fresh install whose port is taken stops before image pulls and names the port", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-port-"));
+  const stderr = capture();
+  const calls = [];
+  const asked = [];
+  assert.equal(await run(["install", "--no-open"], {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdout: capture().stream,
+    stderr: stderr.stream,
+    request: offlineRequest,
+    stdin: ttyStdin(...FRESH_APPROVALS),
+    portFree: async (port, host) => { asked.push([port, host]); return false; },
+    execute: async (spec) => { calls.push(spec); return 0; }
+  }), 1);
+  assert.deepEqual(asked, [[4911, "127.0.0.1"]]);
+  assert.match(stderr.value(), /Port 4911 on 127\.0\.0\.1 is already in use by another program/);
+  assert.equal(calls.some((call) => call.args?.includes("pull")), false);
 });
 
 test("credentials reject argv values and accept only stdin", async () => {
