@@ -141,6 +141,15 @@ test("public audit rejects credential-shaped values", async () => {
   );
 });
 
+test("public path policy never exports SpaceApp Native or the licence service", () => {
+  for (const path of ["apps/native/src/main.rs", "apps/native/tests/shell.test.ts", "packages/gateway/src/licensing/client.ts", "packages/gateway/src/licensing/tests/x.test.ts"]) {
+    assert.equal(isPublicExportPath(path), false, path);
+  }
+  for (const path of ["apps/api/src/index.ts", "apps/web/src/main.tsx", "apps/nativeish/x.ts", "packages/gateway/src/index.ts", "packages/gateway/src/licensing.ts"]) {
+    assert.equal(isPublicExportPath(path), true, path);
+  }
+});
+
 test("public path policy exports application tests except the reviewed private-only ones", () => {
   // Review F15 (2026-10-14): every app and package test is public unless it cannot pass outside
   // the private environment; scripts/public-test-exclusions.json names each one with its reason.
