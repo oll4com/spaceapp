@@ -602,3 +602,14 @@ test("1.2.0: every script agent-bootstrap.ts tells panes to run, and every scrip
     : [])]);
   assert.deepEqual([...scripts, ...data].filter((path) => !isPublicExportPath(path)), []);
 });
+
+test("1.3.0 rc5: the lint suppressions drop files the export leaves out and carry the public-owned launcher's cases", () => {
+  const source = JSON.stringify({ "apps/desktop/src/main/x.ts": { "space/no-text-heuristics": { count: 1 } },
+    "apps/api/src/a.ts": { "space/no-text-heuristics": { count: 2 } } });
+  const out = JSON.parse(applyPublicOverlay("eslint-suppressions.json", source));
+  assert.equal(out["apps/desktop/src/main/x.ts"], undefined);
+  assert.deepEqual(out["apps/api/src/a.ts"], { "space/no-text-heuristics": { count: 2 } });
+  assert.equal(out["packages/run-spaceapp/src/prerequisites.mjs"]["space/no-text-heuristics"].count, 6);
+  assert.deepEqual(Object.keys(out), Object.keys(out).sort());
+  assert.ok(isPublicExportPath("eslint-suppressions.json") && isPublicExportPath("scripts/lint-rules/no-text-heuristics.mjs"));
+});
