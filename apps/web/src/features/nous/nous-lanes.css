@@ -1,0 +1,52 @@
+/* Lanes tab (operator 19/12): state now, KPIs, stacked turns chart and a card per lane. Lane colours: Pane Steward accent, Copilot Desk warning. */
+.nous-lanes { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.25rem 0 1rem; --lane-pane-steward: var(--dock-accent); --lane-copilot-desk: var(--dock-warning); }
+.nous-lanes-head { display: flex; flex-direction: column; gap: 0.35rem; }
+.nous-lanes-head p { margin: 0; }
+.nous-lanes-now { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.nous-lanes-now svg { width: 1rem; height: 1rem; }
+.nous-lanes-now.is-running { color: var(--dock-success); }
+.nous-lanes-now.is-running svg { animation: nous-lane-pulse 1.6s ease-in-out infinite; }
+.nous-lanes-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 0.5rem; }
+.nous-lanes-kpi { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.6rem 0.7rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius);
+  background: linear-gradient(160deg, var(--dock-accent-soft), var(--dock-surface) 70%); }
+.nous-lanes-kpi span { color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.nous-lanes-kpi strong { color: var(--dock-text); font-size: 1.35rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.nous-lanes-kpi.is-danger strong { color: var(--dock-danger); }
+.nous-lanes-chart { margin: 0; padding: 0.7rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-surface); }
+.nous-lanes-chart-svg { display: block; width: 100%; height: 8.5rem; }
+.nous-lanes-chart-slot { fill: var(--dock-soft); opacity: 0.45; }
+.nous-lanes-bar { transition: y 0.4s ease, height 0.4s ease; }
+.nous-lanes-bar.is-pane-steward, .nous-lanes-legend .is-pane-steward i, .nous-lane-card.is-pane-steward .nous-lane-tools i { fill: var(--lane-pane-steward); background: var(--lane-pane-steward); }
+.nous-lanes-bar.is-copilot-desk, .nous-lanes-legend .is-copilot-desk i, .nous-lane-card.is-copilot-desk .nous-lane-tools i { fill: var(--lane-copilot-desk); background: var(--lane-copilot-desk); }
+.nous-lanes-axis { display: flex; justify-content: space-between; color: var(--dock-muted); font-size: var(--dock-font-sm); margin-top: 0.25rem; }
+.nous-lanes-legend { display: flex; flex-wrap: wrap; gap: 0.9rem; margin-top: 0.4rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
+.nous-lanes-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.nous-lanes-legend i { width: 0.65rem; height: 0.65rem; border-radius: 3px; }
+.nous-lanes-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.6rem; }
+.nous-lane-card { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised);
+  border-top: 3px solid var(--lane-pane-steward); }
+.nous-lane-card.is-copilot-desk { border-top-color: var(--lane-copilot-desk); }
+.nous-lane-card.is-off { opacity: 0.7; }
+.nous-lane-card > header { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.nous-lane-card h3 { margin: 0; font-size: var(--dock-font); }
+.nous-lane-state { margin-left: auto; color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.nous-lane-dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--dock-muted); }
+.nous-lane-card.is-idle .nous-lane-dot { background: var(--dock-accent); }
+.nous-lane-card.is-waiting .nous-lane-dot { background: var(--dock-warning); }
+.nous-lane-card.is-running .nous-lane-dot { background: var(--dock-success); box-shadow: 0 0 0 0 var(--dock-success); animation: nous-lane-ring 1.6s ease-out infinite; }
+.nous-lane-numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; margin: 0; }
+.nous-lane-numbers div { padding: 0.35rem 0.45rem; border-radius: var(--dock-radius-sm); background: var(--dock-surface); }
+.nous-lane-numbers dt { color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.nous-lane-numbers dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.nous-lane-tools { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; font-size: var(--dock-font-sm); }
+.nous-lane-tools li { display: grid; grid-template-columns: minmax(0, 9rem) 1fr auto; align-items: center; gap: 0.45rem; }
+.nous-lane-tools span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dock-text); }
+.nous-lane-tools b { height: 0.4rem; border-radius: 999px; background: var(--dock-soft); overflow: hidden; }
+.nous-lane-tools b i { display: block; height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+.nous-lane-tools em { font-style: normal; color: var(--dock-muted); font-variant-numeric: tabular-nums; }
+.nous-lane-last { margin: 0; font-size: var(--dock-font-sm); color: var(--dock-text); }
+/* The hero's Lanes icon: it pulses while a lane runs a turn. */
+.nous-lanes-mark.is-running svg { color: var(--dock-success); animation: nous-lane-pulse 1.6s ease-in-out infinite; }
+@keyframes nous-lane-pulse { 50% { opacity: 0.45; transform: scale(0.9); } }
+@keyframes nous-lane-ring { to { box-shadow: 0 0 0 0.45rem transparent; } }
+@media (prefers-reduced-motion: reduce) { .nous-lanes-now svg, .nous-lanes-mark svg, .nous-lane-dot { animation: none !important; } .nous-lanes-bar, .nous-lane-tools b i { transition: none; } }

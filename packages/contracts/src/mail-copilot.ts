@@ -688,6 +688,8 @@ export const mailCopilotReportRequestSchema = z.object({
   memoryIds: z.array(mailMemoryIdSchema).default([]),
   // Operator 30/11 (nous_msg:0e4208da): needs_user's question card asks this alone; without it the summary is an INFO report only.
   ask: z.string().trim().min(1).max(300).optional(),
+  // Plan clipboard:CHtRG1NBudx_ 3.3: needs_user again after the matching rules and memories came back, saying in why they do not fit.
+  afterRules: z.boolean().optional(),
   ...needsYouAboutWhy
 }).strict();
 

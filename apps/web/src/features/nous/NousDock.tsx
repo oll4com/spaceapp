@@ -61,6 +61,7 @@ import { useAgentLanguage, useUiLanguage, uiText } from "../ui-language/ui-langu
 import { NousDecisionFileCard } from "./NousDecisionFileCard.js";
 import { clipboardFiles, NousMessageFiles, NousPendingFiles, operatorText, usePendingFiles } from "./NousFiles.js";
 import "./nous.css";
+import "./nous-lanes.css";
 import "./NousTurnTrace.css";
 import { setClientView } from "../../client-context.js";
 
@@ -651,9 +652,9 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const served = state?.execution && !state.execution.model.startsWith("auto") ? state.execution : null;
   const modelLabel = served ? `${nousModelLabel(served.model)}${served.effort && served.effort !== "none" ? ` · ${served.effort}` : ""}${served.phase === "starting" ? ` · ${t("Connecting…")}` : ""}`
     : t("Waiting for the first model response");
-  // The provider and model live in Settings → Assistants & AI → Nous; the label is the way there (operator 29/10: "I don't see the provider").
-  const modelLink = <button type="button" className="nous-model-link" title={t("Change the provider and model in Settings → Assistants & AI → Nous")}
-    onClick={() => openSettingsSection("nous")}>{modelLabel}</button>;
+  // The provider and model live in Settings → Assistants & AI → Nous; the model's icon is the way there, its name the tooltip (operator 29/10, 19/12).
+  const modelButton = <DockIconButton label={`${t("Model")}: ${modelLabel}`} icon={Cpu} className="nous-control"
+    title={`${modelLabel}\n${t("Change the provider and model in Settings → Assistants & AI → Nous")}`} onClick={() => openSettingsSection("nous")} />;
   // Away mode (plan clipboard:B7eTUHTJYg3X): "Away since 23:29 ICT" in the operator's working time zone.
   const statusLine = <p className={`nous-status is-${(state?.status ?? "OFF").toLowerCase()}`} role="status">
     {t(state ? STATUS_LABELS[state.status] : "Loading…")}{state?.away ? <span className="nous-away-line"> · {t("Away since {time}", { time: clock(state.away.startedAt) })}</span> : null}</p>;
@@ -883,8 +884,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
           <div className="nous-rail-identity">
             <div className="nous-rail-brain"><NousBrain3D size={96} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
             <div className="nous-rail-name"><h2>Nous</h2><p className="nous-tagline">{t("The mind of SpaceApp")}</p></div>
-            <div className="nous-controls">{power}{turbo}</div>
-            <p className="nous-tagline nous-rail-model">{modelLink}</p>
+            {/* The same icon row as the docked hero; clear and leave fullscreen stay at the far right edge (operator 17/10). */}
+            <div className="nous-controls" role="group" aria-label={t("Nous controls")}>{power}{turbo}{modelButton}<NousRemoteMark active={isActive && canRun} /></div>
             <div className="nous-rail-state">
               {statusLine}
               {state?.running ? <p className="nous-running">{t(REASON_LABELS[state.running.reason])} · <NousElapsed since={state.running.startedAt} /></p> : null}
@@ -937,9 +938,14 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
         </div>
         <div className="nous-controls" role="group" aria-label={t("Nous controls")}>
             {power}{turbo}
-            <DockIconButton label={`${t("Model")}: ${modelLabel}`} icon={Cpu} className="nous-control" title={`${modelLabel}\n${t("Change the provider and model in Settings → Assistants & AI → Nous")}`}
-              onClick={() => openSettingsSection("nous")} />
+            {modelButton}
             <NousRemoteMark active={isActive && canRun} />
+            {state?.lanes?.on && dockTabs?.lanes !== false ? (
+              <button type="button" className={`dock-kit-icon-button nous-control nous-lanes-mark${state.lanes.running ? " is-running" : ""}`} onClick={() => goTo("lanes")}
+                aria-label={t("Lanes: {running} of {on} running", state.lanes)} title={t("Lanes: {running} of {on} running", state.lanes)}>
+                <Route aria-hidden="true" />{state.lanes.running ? <span className="nous-control-badge" aria-hidden="true">{state.lanes.running}</span> : null}
+              </button>
+            ) : null}
             <span className="nous-controls-gap" aria-hidden="true" />{actions}
         </div>
       </header>

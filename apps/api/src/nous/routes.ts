@@ -9,10 +9,10 @@ import type { NousScorecard } from "./progress.js";
 import type { NousRequests } from "./requests.js";
 import type { NousGoalHistory } from "./goal-history.js";
 import type { NousService } from "./service.js";
-import { createNousTurnTrace } from "./turn-trace.js";
+import { createNousTurnTrace } from "./turn-trace.js"; import { laneStats } from "./lane-stats.js";
 import { requestNousClient } from "../request-helpers.js";
 import { registerNousSelftest, type NousSelftestDeps } from "./selftest.js";
-import { acceptLanguages, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, nousLinkSettingsInputSchema, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { acceptLanguages, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, nousLinkSettingsInputSchema, SPACE_INSTALL_ROOT, isoDateTimeSchema } from "@space/contracts";
 
 export interface NousRouteDependencies {
   routeOptions: Record<string, unknown>;
@@ -351,6 +351,11 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
   });
 
   // Goals (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1): the list for the dock; every write from a person only.
+  app.get("/api/nous/lanes/stats", routeOptions, async (request) => {
+    const { since, bucket } = parseQuery(z.object({ since: isoDateTimeSchema, bucket: z.enum(["hour", "day"]) }).strict(), request.query);
+    const owner = await deps.owner(request);
+    return { stats: laneStats(deps.turnTrace ? await deps.turnTrace.facts(owner, since) : [], since, bucket, Date.now()) };
+  });
   app.get("/api/nous/lanes", routeOptions, async (request) => ({ lanes: await service.lanesView(await deps.owner(request)) }));
   app.get("/api/nous/goals", routeOptions, async (request) => ({ view: await service.goalsView(await deps.owner(request)) }));
   app.post("/api/nous/goals", routeOptions, async (request, reply) => {

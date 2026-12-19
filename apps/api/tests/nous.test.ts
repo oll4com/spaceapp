@@ -1396,7 +1396,8 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
     try {
       const configured = claudeSettings().models;
       configured.standing = { model: "claude-opus-5-5", effort: "xhigh" };
-      await f.wiring.service.saveSettings(owner, { enabled: true, models: configured, lowSpend: nousLowSpendSettingsSchema.parse({ roomRemainingPercent: 1 }) });
+      // Lanes are on by default (19/12): the Pane Steward would take these standing orders before the low-spend checks under test.
+      await f.wiring.service.saveSettings(owner, { enabled: true, models: configured, lowSpend: nousLowSpendSettingsSchema.parse({ roomRemainingPercent: 1 }), lanes: { "pane-steward": { enabled: false } } });
       await f.wiring.service.standing(owner, "REVIEW", "Review"); await f.wiring.service.idle(owner);
       expect(f.requests.at(-1)!.prompt).toMatch(/Low-spend mode: LOW[^\n]+model: Sonnet 5\.5 \(medium\) for REVIEW/);
 
@@ -1440,7 +1441,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       worldDuringTurn = (await f.wiring.service.callTool(owner, input.turnId, "space_world", {}, "mid-reset")).result;
     } });
     try {
-      await f.wiring.service.saveSettings(owner, { enabled: true, lowSpend: nousLowSpendSettingsSchema.parse({ roomRemainingPercent: 1 }) });
+      await f.wiring.service.saveSettings(owner, { enabled: true, lowSpend: nousLowSpendSettingsSchema.parse({ roomRemainingPercent: 1 }), lanes: { "pane-steward": { enabled: false } } });
       expect((await f.run(["space_token_state", {}]))[0]!.result).toMatch(/^Low-spend mode: LOW/);
       await f.wiring.service.standing(owner, "STANDING", "Before reset"); await f.wiring.service.idle(owner);
       // f.run's operator turns are requests too.

@@ -294,6 +294,7 @@ import type {
   NousRuleAnswer,
   NousRuleFinding,
   NousRulesView,
+  NousLaneStats,
   NousLaneView,
   NousMarketingReport,
   NousGoalHistoryPage,
@@ -2023,6 +2024,7 @@ export const api = {
   nousCryptoReport: () => request<{ report: NousCryptoReport }>("/api/nous/crypto-report", { cache: "no-store" }),
   nousRules: () => request<NousRulesView>("/api/nous/rules", { cache: "no-cache" }),
   nousLanes: () => request<{ lanes: NousLaneView[] }>("/api/nous/lanes", { cache: "no-cache" }),
+  nousLaneStats: (since: string, bucket: "hour" | "day") => request<{ stats: NousLaneStats }>(`/api/nous/lanes/stats?since=${encodeURIComponent(since)}&bucket=${bucket}`, { cache: "no-cache" }),
   nousRuleReview: () => request<{ started: boolean }>("/api/nous/rules/review", { method: "POST", body: "{}" }),
   answerNousRuleFinding: (id: string, input: NousRuleAnswer) => request<{ finding: NousRuleFinding }>(`/api/nous/rules/findings/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(input) }),
   /** Marketing (operator 5/11 10:42 BKK): every post, platform and stats source with their scores. */
