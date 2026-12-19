@@ -247,13 +247,14 @@ test("an OpenCode pane still starts when the first-run free-model check fails; c
   assert.match(wrapper, /^set -euo pipefail$/m);
 });
 
-test("the core image carries the Python the SQLite worker needs (1.1.8)", async () => {
+test("the core image carries Python 3.12 with sqlite3 (1.1.8), and the SQLite worker runs on the API's Node (1.3.0)", async () => {
   const dockerfile = await readFile(join(root, "Dockerfile"), "utf8");
   const stages = Object.fromEntries(dockerfile.split(/^(?=FROM )/m).map((stage) => [stage.match(/^FROM \S+ AS (\S+)/)?.[1], stage]));
   const core = stages.core.replace(/\\\n/g, " ");
   assert.match(core, /apt-get install -y --no-install-recommends python3\s+&& rm -rf \/var\/lib\/apt\/lists\/\*/);
   assert.match(stages.core, /import sqlite3, sys; assert sys\.version_info >= \(3, 12\)/);
-  assert.ok((await readFile(join(root, "apps", "api", "src", "databases", "sqlite-adapter.ts"), "utf8")).includes("python3"));
+  // 1.3.0: the worker moved to node:sqlite under the API's own Node; the Python stays until an image change takes it out.
+  assert.match(await readFile(join(root, "apps", "api", "src", "databases", "sqlite-adapter.ts"), "utf8"), /spawn\(process\.execPath, \[WORKER_SCRIPT\]/);
 });
 
 test("core never runs OpenCode itself", async () => {

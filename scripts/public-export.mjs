@@ -169,6 +169,7 @@ const publicScripts = new Set([
   "scripts/space-exec-helper.mjs",
   // Space 3a76955359 (2/12): apps/api/src/nous/rsi/step-log-review.ts loads the step-log reader, which imports its round checks.
   "scripts/space-nous-step-log.mjs",
+  "scripts/space-nous-step-log-metrics.mjs",
   "scripts/space-nous-step-log-rounds.mjs",
   // apps/api/tests/nous-rsi-prompt-modules.test.ts imports the merge queue's RSI separation rule (pure functions, no host path).
   "scripts/space-rsi-separation.mjs",
@@ -665,7 +666,13 @@ const operatorHostSkills = new Set([
 // relative import. Packages are built into the image, so the walk stops at packages/. The export and the image guards both read this.
 export const maintainerOnlyScripts = new Map([
   // Its session comes from the maintainer's root auth broker (sudo), which a self-hosted install does not have.
-  ["scripts/space-admin-action.mjs", "maintainer auth broker"]
+  ["scripts/space-admin-action.mjs", "maintainer auth broker"],
+  // The desktop app's MCP dispatcher; apps/native is not public, and spaceDispatcher() returns null without the file.
+  ["deploy/space-mcp-dispatcher.mjs", "SpaceApp Native only"],
+  // Reads Claude transcripts as the maintainer's agent user through sudo; the API counts nothing when it cannot run it.
+  ["scripts/space-cli-token-usage.mjs", "maintainer sudo helper"],
+  // Its space-capability reads mail through Mail Copilot, which the public tree does not ship; a missing PATH folder changes nothing.
+  ["scripts/space-task-trigger-bin", "Mail Copilot only"]
 ]);
 // Folders those scripts read by path (templates, pinned tool manifests), not by import, each with a file it must hold.
 export const runtimeScriptData = new Map([
