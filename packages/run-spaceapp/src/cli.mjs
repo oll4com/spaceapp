@@ -1359,7 +1359,7 @@ async function planInteractiveSetup({
       ? "Runtime: preserve/recreate (containers are recreated without touching data volumes)."
       : "Runtime: staged upgrade with a verified checkpoint; a failure after cutover preserves current data for recovery with doctor --fix.",
     "Preserved: data, workspaces, credentials, secrets, and persistent Docker volumes."
-  ]);
+  ], { defaultYes: true });
   if (!approved) {
     return { exit: 0 };
   }
@@ -2495,7 +2495,7 @@ async function updateCommand(args, { root, config, version, platform, stdin, std
       SPACEAPP_UPGRADE_POLICY.rollbackCapable
         ? "Recovery: use doctor --fix after a failed cutover; the previous version and verified checkpoint remain available for explicit rollback."
         : "Rollback: not supported for this target version."
-    ]);
+    ], { defaultYes: true });
     if (!approved) {
       return 0;
     }
