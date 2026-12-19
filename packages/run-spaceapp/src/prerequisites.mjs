@@ -86,6 +86,12 @@ export function windowsPowerShellArgs(operation) {
       "$command = 'cmd.exe /d /k call \"' + $path + '\"'",
       "New-ItemProperty -Path $runOnce -Name 'SpaceAppResumeInstall' -Value $command -PropertyType String -Force | Out-Null"
     ].join("; "),
+    // Exit 0 only when a value was left: Windows deletes a RunOnce value before running it, so a run started by it finds none.
+    "unregister-spaceapp-resume": [
+      "$runOnce = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce'",
+      "if ($null -eq (Get-ItemProperty -Path $runOnce -Name 'SpaceAppResumeInstall' -ErrorAction SilentlyContinue)) { exit 1 }",
+      "Remove-ItemProperty -Path $runOnce -Name 'SpaceAppResumeInstall' -ErrorAction Stop"
+    ].join("; "),
     "verify-docker-installer": [
       "$path = $env:SPACEAPP_DOCKER_INSTALLER_PATH",
       "if ([string]::IsNullOrWhiteSpace($path)) { exit 1 }",
@@ -1138,6 +1144,21 @@ async function scheduleWindowsInstallResume({
     await rm(resumePath, { force: true });
   }
   return code;
+}
+
+/**
+ * After a successful install: a resume an earlier run scheduled, but a manual rerun made needless, would reopen the
+ * doctor/Repair/Cancel menu at the next sign-in (rc5 Windows 19/12). A run started by that resume finds no value and
+ * leaves its script, which deletes itself.
+ */
+export async function clearWindowsInstallResume({ root, execute }) {
+  const code = await Promise.resolve()
+    .then(() => execute({ command: "powershell.exe", operation: "unregister-spaceapp-resume" }, { stdin: null, stdout: null, stderr: null }))
+    .catch(() => 1);
+  if (code !== 0) return false;
+  await rm(join(root, "resume-install.cmd"), { force: true });
+  await rm(join(root, "resume-answers.json"), { force: true });
+  return true;
 }
 
 function installAccessArgs(requestedAccessMode, context) {
