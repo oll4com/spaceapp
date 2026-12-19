@@ -1,26 +1,20 @@
 {
  "schemaVersion": 1,
- "candidateDigest": "2178baaeb302a3e4ec61d8701abedab72ba4804d14fb3f7b0eda592e5a6732fa",
- "sourceCommit": "b52ae8e0",
- "testedCommit": "b52ae8e0",
- "spaceSourceCommit": "97a72bdbc9",
- "launcherVersion": "1.2.7",
- "runtimeVersion": "1.2.7",
- "createdAt": "2026-12-13T22:15:09.796Z",
- "launcherTarballSha256": "462efca92c0b5e7073f4de8d7858d0b523bf60bba459961384a48fbefc5f6d40",
+ "candidateDigest": "4afe4ac56f16219ab49b77ccee296bb4691237c1a1eed2b001ff368d0e4ad603",
+ "sourceCommit": "8cbfd29d",
+ "testedCommit": "8cbfd29d",
+ "spaceSourceCommit": "0fe1d6504d",
+ "launcherVersion": "1.3.0",
+ "runtimeVersion": "1.3.0",
+ "createdAt": "2026-12-19T23:56:24.177Z",
+ "launcherTarballSha256": "870a39b3f03a99f70166e41211ac15bb1038224cb498b487c105e7457af44356",
  "labProof": {
-  "allCasesPass": true,
-  "ci": "ci/out (b52ae8e0): provenance, export, npm ci, lint, test:public (9231 + 5056 + 355 passed), check, build, pack all exit 0.",
-  "candidateDelta": "none: images, the npm package and CI were all run on b52ae8e0 itself; only release/acceptance.json is added on top (outside the candidate digest)."
+  "allCasesPass": false,
+  "ci": "rc8-full/out (8cbfd29d, systemd PID1 runner): provenance, export, npm ci, lint, test:public (9756 + 5214 + 355 + 290 + 56 + 28 passed), check, build, pack, audit --audit-level=high all exit 0.",
+  "candidateDelta": "none: images (amd64 and arm64), the npm package and CI were all run on 8cbfd29d itself; only release/acceptance.json is added on top (outside the candidate digest).",
+  "pending": "windows: all six scenarios not run yet (Windows 11 lab VM waits for host memory)."
  },
- "knownExceptions": [
-  {
-   "platform": "macos",
-   "scenario": "all",
-   "decision": "engevt:zOXuCZlEnrQ0",
-   "reason": "not tested: no runner. the macOS lab runners were retired on 2026-11-30 and none was available on 2026-12-13."
-  }
- ],
+ "knownExceptions": [],
  "checks": [
   {
    "platform": "linux",
@@ -29,10 +23,10 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/run9-b52ae8e0/install.log",
-   "artifactSha256": "48a2080d0ea8fbe9e680d0a47d6687b0d08e0e1dc2b253d524ace98d19ae0844",
+   "artifact": "lab/linux/run1/install.log",
+   "artifactSha256": "dee18321d674d33c927d306a3d3d5097cc20e145a30ce089345683377f1c236c",
    "unattended": true,
-   "note": "Fresh install of b52ae8e0 images (dind), ready at :4911; Fresh install and Nous first turn from the second lab host (run9-b52ae8e0/nous-turn.log; the first lab address got provider.quota in run8-b52ae8e0). Root/systemd without sudo: sysd-b52ae8e0/S1b-install.log EXIT 0."
+   "note": "Fresh install of rc8 (images revision 8cbfd29d built from ctx-8cbfd29d, SHA256SUMS OK; launcher 870a39b3 = c7c30e7d), dind, EXIT 0 in 37s, core/cli/browser rev 8cbfd29d (run1/runtime-facts.log), owner claimed ADMIN, Nous first turn answered (run1/nous-after.log: 1 final answer, 0 tool-schema errors). Root/systemd without sudo: sysd/S1b-install.log EXIT 0."
   },
   {
    "platform": "linux",
@@ -41,10 +35,10 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/n1-b52ae8e0/2-update-127.log",
-   "artifactSha256": "f6f1f4bb82fe454a45b8c0ef93e9f1cf314fef18479e53aff740a2655a856a77",
+   "artifact": "lab/linux/n1/2-update-130.log",
+   "artifactSha256": "932757751818f00564d2c4288a69f323e440cba6698c59811eaf70fdece04be1",
    "dataPreserved": true,
-   "note": "1.2.5 (registry) -> 1.2.7; LAB-MARKER-125 message and workspace file kept (n1-b52ae8e0/2-check.log)."
+   "note": "1.2.7 (npm registry, GHCR digests) -> 1.3.0 rc8, EXIT 0; LAB-MARKER-V127 message and workspace file written-on-1.2.7 kept, readyz ok, login 200 (n1/2-check.log)."
   },
   {
    "platform": "linux",
@@ -53,10 +47,10 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/n1-b52ae8e0/3-repair.log",
-   "artifactSha256": "301b73953eda26fdf2fa33c0c069d639101b603c9623b3f57dfa8809d3c1a9ee",
+   "artifact": "lab/linux/n1/3-repair.log",
+   "artifactSha256": "5e28fe1adb46c60db5f08f531fb22b706179a1ce7460591ab9a034c1d8a86061",
    "dataPreserved": true,
-   "note": "readyz ok after repair (3-check.log)."
+   "note": "Core container removed, doctor --fix EXIT 0: readyz ok, login 200, V127 and V130 messages and both workspace files kept (n1/3-check.log)."
   },
   {
    "platform": "linux",
@@ -65,11 +59,11 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/sysd-b52ae8e0/S2-docker-stopped.log",
-   "artifactSha256": "c9e405e60a09008488d784634ed01f4cec74767ea8bcf80c5b1f63a3fdefc064",
+   "artifact": "lab/linux/sysd/S2-docker-stopped.log",
+   "artifactSha256": "d552d5932d7b22089492c44cf49423b3de993856b028220e8fe4db4d6cfac2c0",
    "dataPreserved": true,
    "dockerInitiallyStopped": true,
-   "note": "Root/systemd box, Docker stopped; launcher started it, readyz ok (S2-check.log)."
+   "note": "Root/systemd Ubuntu 24.04 box, no sudo: docker.service inactive and docker info exit 1 before; install started Docker itself, EXIT 0, core/cli/browser rev 8cbfd29d, readyz ok, login 200, LAB-MARKER-V130 kept (sysd/S2-check.log)."
   },
   {
    "platform": "linux",
@@ -78,15 +72,15 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/fa-b52-r/native-session.json",
-   "artifactSha256": "643d0408daf88057014a11bccd55e0cf4f2ba4fb8af9b49847f137cf573fa99b",
+   "artifact": "lab/linux/fa/native-session.json",
+   "artifactSha256": "0e181eaeddbaf72995d63ccd9b18269ab53ceab0f8759eb0c1a558e9307f5a8a",
    "uiOpened": true,
    "responseObserved": true,
    "freeModel": true,
    "cli": "opencode",
    "modelId": "opencode/big-pickle",
-   "nativeTaskId": "ses_d8eb0b993ffeoH1wSogXJJsOwJ",
-   "note": "Run from a second lab host: the first lab address gets provider.quota from the OpenCode free model (run8-b52ae8e0 Nous turn). Product state leaves nativeTaskRef null; the session id is read from OpenCode's own db (separate finding, not this release)."
+   "nativeTaskId": "ses_d6f57dfdbffeDq8n9mfAPrzO2H",
+   "note": "OpenCode pane answered the exact prompt on the free model opencode/big-pickle, cost 0 (fa/F/summary.json: uiOpened, responseObserved). The app leaves nativeTaskRef null (known since 1.3.0 rc), so the session id is read from OpenCode's own db, as in the 2904af85 and rc7 proofs."
   },
   {
    "platform": "linux",
@@ -95,15 +89,15 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/prof-b52ae8e0/large-facts.log",
-   "artifactSha256": "7008b63983b062041ee6cc0d7349c2ada7ca028c8c535f7d7447665fcdedb92b",
+   "artifact": "lab/linux/prof/large-facts.log",
+   "artifactSha256": "13de6e888b3ffd4578e00beb0923de14c5c4843a14d890786fff78218e15e1ed",
    "profilesObserved": [
     "small",
     "medium",
     "large"
    ],
    "dataPreserved": true,
-   "note": "small -> medium -> large on one install, marker written on small kept (prof-b52ae8e0/*-facts.log)."
+   "note": "small -> medium -> large on one install, each EXIT 0 with rev 8cbfd29d, SPACEAPP_PROFILE switched, marker written on small kept, login 200, same single room (prof/*-facts.log)."
   },
   {
    "platform": "linux",
@@ -112,98 +106,107 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/n1-b52ae8e0/4-check.log",
-   "artifactSha256": "4443aa6596893c7a22c2be2986051a16ab7b1c2ba9f57725f4cd586875e50a91",
+   "artifact": "lab/linux/n1/4a-wait-and-logs.log",
+   "artifactSha256": "27698cf7da363adaf8c604e661b8ae6a60bbd8d94a42a935d861db20adb2b4d3",
    "dataPreserved": true,
-   "toVersion": "1.2.5",
-   "note": "1.2.7 -> run-spaceapp rollback 1.2.5: markers written on 1.2.5 and on 1.2.7 both present, login 200."
+   "toVersion": "1.2.7",
+   "note": "1.3.0 rc8 -> run-spaceapp rollback 1.2.7 (n1/4-rollback-127.log EXIT 0, images 1.2.7 by digest): markers written on 1.2.7 and on 1.3.0 both present, readyz ok, login 200 after a 2 s readyz wait (the first check right after rollback saw 502 while core started), Nous answered after rollback (n1/4-nous-after-rollback.log)."
   },
   {
-   "platform": "windows",
+   "platform": "macos",
    "scenario": "fresh-install",
    "pass": true,
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run/fresh-install.log",
-   "artifactSha256": "f5568976b100a970150dc32412867ce2c80f1122999d464c6cce0beb8f8d5861",
-   "note": "Windows 11 lab VM, Docker Desktop; Nous turn EXIT 0 (nous-turn.log)."
+   "artifact": "lab/macos/evA/1-install.log",
+   "artifactSha256": "6b61f10c3175f23fbecff0c8cf4c3422c45571b791aabfff8f9bcd5558e15cee",
+   "unattended": true,
+   "note": "AWS EC2 Mac M1 (macOS 26.7.3, Docker Desktop 29.10.1), own SPACEAPP_HOME, rc8 arm64 images (core e9593118, cli d0997710, browser 0f9abd3e, revision 8cbfd29d) under the 1.3.0 tag, --local-images --non-interactive: EXIT 0, readyz 200 in 43 s, claim 200 role ADMIN with starter room, login 200; purge removed only this install (evA/a.out)."
   },
   {
-   "platform": "windows",
+   "platform": "macos",
    "scenario": "upgrade",
    "pass": true,
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run-upg/upgrade.log",
-   "artifactSha256": "52cfd848e12ccf43f5e8b64fdb8cfa475de2bb44c5d6e337ec91d8f600501cc3",
+   "artifact": "lab/macos/evB/2-update.log",
+   "artifactSha256": "71891f4607c67d9aff639c0ee339afafc6fd0a1e3dcb8723c791e0a8166569f4",
    "dataPreserved": true,
-   "note": "1.2.5 -> 1.2.7, marker written-on-1.2.5 kept (win-b52-run-upg/run.log)."
+   "note": "Kept 1.2.7 fixture (10 volumes, owner, rooms, Nous messages, workspace files) -> update 1.3.0 rc8 --local-images EXIT 0 in 21 s: 3 services rev 8cbfd29d, migrations 486 -> 487 (0485), readyz 200, login 200/200; users, nous_messages, rooms_core, panes_core and workspace md5 unchanged (evB/B1-before-update.txt vs B2-after-update.txt)."
   },
   {
-   "platform": "windows",
+   "platform": "macos",
    "scenario": "repair",
    "pass": true,
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run/repair.log",
-   "artifactSha256": "a5de49a38718ba2ed31383a49e4ba08944719845ae00b7bd7f534657693329e4",
-   "dataPreserved": true
+   "artifact": "lab/macos/evC/repair.log",
+   "artifactSha256": "ea11e47d5ee6e17225e470b9551e044204e27afd7b635b91f55c2f9d5447e2cf",
+   "dataPreserved": true,
+   "note": "Core container removed, doctor --fix EXIT 0: readyz ok, 3 services rev 8cbfd29d arm64, marker written on small kept, login 200, same single room (evC/repair-check.log)."
   },
   {
-   "platform": "windows",
+   "platform": "macos",
    "scenario": "docker-stopped",
    "pass": true,
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run/dstop.log",
-   "artifactSha256": "fda243a4371631f74d2a12d041ed83c3181b680a59041212b94553ae478f38a8",
+   "artifact": "lab/macos/evC/docker-stopped.log",
+   "artifactSha256": "a316ba6488b5f7c8e5755ea40f481877528ef4c91927cd642db33efb5c9b4be6",
    "dataPreserved": true,
    "dockerInitiallyStopped": true,
-   "note": "DOCKER_BEFORE=1 stopped; readyz 200 after."
+   "note": "docker desktop stop: docker info exit 1 before; install again EXIT 0 and Docker Desktop running after (the launcher started it), readyz ok, rev 8cbfd29d, marker kept, login 200 (evC/docker-stopped-check.log)."
   },
   {
-   "platform": "windows",
+   "platform": "macos",
    "scenario": "first-agent",
    "pass": true,
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run-upg/F/opencode.db",
-   "artifactSha256": "d3abb3674d6eeacf0fc7ae2f7a13919796ebd2e990f6aa1e1c767bdcd91fc294",
+   "artifact": "lab/macos/evC/native-session.json",
+   "artifactSha256": "b5e4846aa4ebf4d9470415cb319870d6d8a534d943eff08f731be71b61a3c3cf",
    "uiOpened": true,
    "responseObserved": true,
    "freeModel": true,
    "cli": "opencode",
    "modelId": "opencode/big-pickle",
-   "nativeTaskId": "ses_d8e1fc0abffercI8liFCDZDXyS",
-   "note": "Answered on the free model; session id from OpenCode's db (product nativeTaskRef null, separate finding)."
+   "nativeTaskId": "ses_d6f4adbcbffeNQV7wMPtqhatOl",
+   "note": "OpenCode pane answered the exact prompt on the free model opencode/big-pickle, cost 0 (evC/F/summary.json: uiOpened, responseObserved). The app leaves nativeTaskRef null (known since 1.3.0 rc; the harness exits 1 for that alone), so the session id is read from OpenCode's own db, as on Linux."
   },
   {
-   "platform": "windows",
+   "platform": "macos",
    "scenario": "profiles",
    "pass": true,
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run-prof/run.log",
-   "artifactSha256": "1459d50923ac73cd6efb1432ca7364d78fd92a4d4845eb1164e44678cee2f4a8",
+   "artifact": "lab/macos/evC/large-facts.log",
+   "artifactSha256": "2147a6970055fd73a64ff37893e8aca93d1dfa72e133017b0a20959262f03984",
    "profilesObserved": [
     "small",
     "medium",
     "large"
    ],
    "dataPreserved": true,
-   "note": "The Windows lab VM was raised to 8 CPU/18 GiB and WSL to 14 GB/8 CPU; small -> medium -> large EXIT 0, marker written-on-1.2.5 kept. On 6 CPU/8.9 GiB the launcher refused medium/large at preflight with data kept (win-prof-b52ae8e0)."
+   "note": "small -> medium -> large on one install, each EXIT 0 with rev 8cbfd29d arm64, SPACEAPP_PROFILE switched, marker written on small kept, login 200, same single room (evC/*-facts.log)."
+  },
+  {
+   "platform": "macos",
+   "scenario": "rollback",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "artifact": "lab/macos/evB/3-rollback.log",
+   "artifactSha256": "8e19ae4fd921592007f434a65e540189189570a6f5a7cd3ea6bbb256fd8320d2",
+   "dataPreserved": true,
+   "toVersion": "1.2.7",
+   "note": "1.3.0 rc8 -> run-spaceapp rollback 1.2.7 EXIT 0 in 16 s: 1.2.7 images, migrations stay 487 (additive), readyz 200, login 200/200, all 1.2.7 data and the file written on rc8 kept (evB/B3-after-rollback.txt)."
   }
  ]
 }
