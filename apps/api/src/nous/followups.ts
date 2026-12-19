@@ -5,6 +5,7 @@ import { defaultDeployQueueRoot, readDeployQueueTicket } from "../deploy-queue.j
 import { defaultReleasesOptions } from "../instance-releases.js";
 import { execGit } from "../worktrees/worktree-service.js";
 import { deferralHold, deferralHolds, REQUEST_IDS, requestKey } from "./daily-review.js";
+import type { NousTurnItem } from "./turn-items.js";
 
 /**
  * Nous's follow-ups (plan clipboard:8s0ZNiO3q5ZT S3): "remind me when ..." back into its own inbox. A follow-up waits for a
@@ -31,10 +32,12 @@ export const nousFollowupArgsSchema = z.object({
 });
 export type NousFollowupArgs = z.infer<typeof nousFollowupArgsSchema>;
 
+/** The work a follow-up's note names: an act naming one of them moves its turn item. */
+export const FOLLOWUP_REFS = /\b(?:nous_msg|clipboard|engproj|pane|nous_decision|notification|task):[A-Za-z0-9_-]{6,}|\bq-\d{8}-\d{6}-[0-9a-f]{4}\b/g;
 export interface NousFollowupsDeps {
   repository: NousFollowupsRepository;
   /** Puts a line into the owner's inbox (the Nous service's notice); `onDone` runs after the turn that carried it completed, `onDiscard` when it was dropped. */
-  notice(owner: string, key: string, line: string, onDone?: () => Promise<void>, onDiscard?: () => Promise<void>): Promise<void>;
+  notice(owner: string, key: string, line: string, onDone?: () => Promise<void>, onDiscard?: () => Promise<void>, items?: NousTurnItem[]): Promise<void>;
   /** A ticket's status in either merge queue, null when it is not found. */
   ticketStatus?(ticketId: string): Promise<DeployQueueTicket["status"] | null>;
   /** Queue item 14: false when the pane is closed or gone, null when it cannot be read now (the follow-up then waits). */
@@ -117,11 +120,11 @@ export function createNousFollowups(deps: NousFollowupsDeps) {
   // The row stays OPEN until the turn that saw the line completed (2026-10-21): a restart or a failed turn used to lose it. R22-3 (1/11: the
   // lines of promote 46ed came back in 3-4 turns): a line a turn carries is not noticed again until that turn ends; a dropped one is again.
   const inFlight = new Set<string>();
-  async function tell(owner: string, key: string, line: string, close: () => Promise<void>): Promise<boolean> {
+  async function tell(owner: string, key: string, line: string, close: () => Promise<void>, items?: NousTurnItem[]): Promise<boolean> {
     const mark = `${owner}\u0000${key}`;
     if (inFlight.has(mark)) return false;
     inFlight.add(mark);
-    await deps.notice(owner, key, line, async () => { inFlight.delete(mark); await close(); }, async () => { inFlight.delete(mark); });
+    await deps.notice(owner, key, line, async () => { inFlight.delete(mark); await close(); }, async () => { inFlight.delete(mark); }, items);
     return true;
   }
   // 9/11 REVIEW: a note names the room its pane was in when it was set; the line says where its panes are now, so no call names a deleted room.
@@ -130,8 +133,15 @@ export function createNousFollowups(deps: NousFollowupsDeps) {
     const now = deps.paneWhere ? (await Promise.all([...ids].map((id) => deps.paneWhere!(id).catch(() => null)))).filter(Boolean) : [];
     return now.length ? ` (now: ${now.join("; ")})` : "";
   }
-  const fire = async (item: NousFollowup, outcome: string, status: "FIRED" | "CANCELLED" = "FIRED") => tell(item.ownerUserId, `followup:${item.id}`,
-    `Follow-up you set ${item.createdAt.slice(0, 16)} (${outcome}): ${item.note}${await whereNow(item)}`, async () => { await deps.repository.close(item.ownerUserId, item.id, status, outcome); });
+  // Operator 19/12 (APK 0.7.4): fired follow-ups must move their work; named work stays held even when the turn answers in words.
+  const fire = async (item: NousFollowup, outcome: string, status: "FIRED" | "CANCELLED" = "FIRED") => {
+    const line = `Follow-up you set ${item.createdAt.slice(0, 16)} (${outcome}): ${item.note}${await whereNow(item)}`;
+    const refs = [...new Set([...(item.note.match(FOLLOWED_IDS) ?? []), ...(item.note.match(FOLLOWUP_REFS) ?? [])])];
+    const must: NousTurnItem = { key: `followup:${item.id}`, kind: "WAIT", line, refs: [item.id, ...refs],
+      ...(status === "FIRED" && refs.length ? { always: true } : {}),
+      ...(item.trigger.kind === "PANE" ? { pane: item.trigger.paneId, paneName: item.trigger.paneLabel } : {}) };
+    return tell(item.ownerUserId, `followup:${item.id}`, line, async () => { await deps.repository.close(item.ownerUserId, item.id, status, outcome); }, [must]);
+  };
 
   return {
     /** The space_nous_followup tool; `pane` is already resolved to the owner's pane by the caller. */

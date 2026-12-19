@@ -429,7 +429,8 @@ describe("U4: the top tool failures of 19/10", () => {
   it("holds a bot-check ask until every field is filled (7/11 REVIEW item 1: «fill everything, give focus only for the CAPTCHA»)", async () => {
     const ask = vi.fn(async (question: { title: string }) => ({ id: "nous_decision:new0003", status: "OPEN", title: question.title }));
     const f = tools({ ask: ask as never });
-    const captcha = (checked: string[]) => f.tools.execute("space_ask_operator", { category: "DIRECTION", title: "Solve the YZi CAPTCHA now?", body: "Kate waits at the sign-up page.",
+    // EXTERNAL, as a bot-check handoff is: a DIRECTION choice asks no bot check (a8ab21884d, engproj:OBHjS08TRHh0; nous-gates.test.ts pins it).
+    const captcha = (checked: string[]) => f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Solve the YZi CAPTCHA now?", body: "Kate waits at the sign-up page.",
       recommendation: "Yes Πρόβλεψη: ναι (80%)", checked }, ctx);
     expect(await captcha(["Kate's report: the page is open"])).toMatchObject({ ok: false, refused: true, display: "Fill the page first",
       result: expect.stringMatching(/^Not raised: a bot check comes last\..*Nothing asked\.$/) });

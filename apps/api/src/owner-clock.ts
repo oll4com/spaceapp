@@ -103,7 +103,7 @@ export function nextOwnerWakeTime(settings: OwnerSettings, now = new Date()): Da
 /** Nous's world first line: "Operator's time: Tue 20 Oct 00:44 ICT (night, quiet until 09:00 ICT)". */
 export function ownerTimeHeader(state: OwnerQuietState): string {
   const mode = state.night && !state.quiet ? `night, but the operator is active (last message ${state.activeLocal}): quiet hours paused until ${state.activeUntilLocal}, 30 min after their last message; alerts and asks go to them now`
-    : state.quiet ? `night, quiet until ${state.wakeLocal}: every alert but an urgent one waits for the morning batch; prepare decisions, ask none unless urgent`
+    : state.quiet ? `night, quiet until ${state.wakeLocal}: every alert but an urgent one waits for the morning batch; ask each decision once it is ready: Space holds it silently for that batch`
     : !state.zoneSet ? "no working time zone set, so quiet hours cannot apply" : state.enabled ? `day; quiet hours ${state.start}-${state.end}` : "quiet hours off";
   return `Operator's time: ${state.local} (${mode})`;
 }

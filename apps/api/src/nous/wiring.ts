@@ -1106,7 +1106,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     ...(memoryMonthly ? { operatorRules: async () => operatorRules(await monthlyEntries()) } : {}) });
   // Follow-ups (plan clipboard:8s0ZNiO3q5ZT S3): reminders back into the inbox; checked every minute while Nous runs here.
   const followupsRepository = databaseUrl ? PostgresNousFollowupsRepository.fromConnectionString(databaseUrl) : new InMemoryNousFollowupsRepository();
-  const followups = createNousFollowups({ repository: followupsRepository, notice: (owner, key, line, onDone, onDiscard) => late.service!.notice(owner, key, line, onDone, onDiscard ? { onDiscard } : {}),
+  const followups = createNousFollowups({ repository: followupsRepository, notice: (owner, key, line, onDone, onDiscard, items) => late.service!.notice(owner, key, line, onDone, { ...(onDiscard ? { onDiscard } : {}), ...(items ? { items } : {}) }),
     paneOpen: async (paneId) => { try { return !(await store.getPane(paneId)).isClosed; } catch (error) { return error instanceof SpaceNotFoundError ? false : null; } },
     paneWhere: async (paneId) => {
       const pane = await Promise.resolve().then(() => store.getPane(paneId)).catch(() => null);

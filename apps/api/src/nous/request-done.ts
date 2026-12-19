@@ -104,6 +104,9 @@ const FINISHED_AGAIN_MS = 3_600_000;
 const BACKFILL_MS = 7 * 86_400_000;
 /** B2 (plan clipboard:ctLH0WLP19Wf, 30/11: 4e9fee56 pushed 3 times for one NOUS_ANDROID 0.6.7): another message from the same release is the same evidence. */
 const evidenceFact = (text: string | null | undefined) => text?.replace(/^(the operator wrote from \S+ \S+) at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(nous_msg:[^)]+\)$/, "$1");
+/** Operator 19/12 (APK 0.7.4): a request waiting on an app release is not finished by its candidate, a pane's done or a ticket; only the operator writing from it. */
+const awaitsRelease = (entry: Pick<NousOpenRequest, "release">, evidence: string | null) => Boolean(entry.release) && !evidence?.startsWith("the operator wrote from ");
+const RELEASE_NEXT = "if the candidate is built and proven, ask ONE RELEASE decision now (space_ask_operator action RELEASE_APPROVE, or the train's own when it carries it) unless one is open; if not, send its next step to the pane or project building it.";
 const clipWords = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 /** A close's evidence: done's verified, DROPPED's reason, a reopen's note (operator 9/11 nous_msg:a45dfd55: closes judged from records only). */
 export const CLOSE_EVIDENCE_MIN = 20;
@@ -286,7 +289,7 @@ export function createNousRequestDone(deps: {
   /** The q-… tickets the pane's reports since `since` name (their --ticket or their text). */
   paneTickets?(owner: string, paneId: string, since: string): Promise<string[]>;
   /** DONE Engineer Copilot projects: their sourceRef (nous_msg:<id>, maybe "#part") and the tickets they shipped. */
-  doneProjects?(owner: string): Promise<Array<{ sourceRef: string | null; tickets: string[] }>>;
+  doneProjects?(owner: string): Promise<Array<{ id?: string; sourceRef: string | null; tickets: string[] }>>;
   /** The ticket deployed and its commit is on stable's main. */
   ticketOnStable?(ticketId: string): Promise<boolean>;
   /** The operator message since `since` written from `release`'s app at that version or newer ("NOUS_ANDROID 0.5.1 … nous_msg:…"), else null. */
@@ -367,7 +370,7 @@ export function createNousRequestDone(deps: {
     inFlight.add(key);
     await deps.notice(owner, key, line, async () => { inFlight.delete(key); await onDone(); }, { onDiscard: async () => { inFlight.delete(key); }, ...(items ? { items } : {}) });
   }
-  async function evidenceOf(owner: string, entry: NousOpenRequest): Promise<string | null> {
+  async function evidenceOf(owner: string, entry: NousOpenRequest, projects?: Array<{ id?: string; sourceRef: string | null }>): Promise<string | null> {
     const plan = entry.plan ? await deps.plan(owner, entry.plan).catch(() => null) : null;
     if (plan && (plan.progressPercentage >= 100 || plan.executionStatus === "COMPLETED")) return `plan ${plan.id} is ${plan.progressPercentage}% (${plan.executionStatus.toLowerCase()})`;
     const pane = entry.pane && deps.paneFinished ? await deps.paneFinished(owner, entry.pane, entry.sentAt ?? entry.openedAt).catch(() => null) : null;
@@ -375,7 +378,11 @@ export function createNousRequestDone(deps: {
     const named = pane && !entry.plan ? pane.match(new RegExp(TICKET_IN_WORDS.source, "g")) ?? [] : [];
     for (const ticket of new Set([...(entry.tickets ?? []), ...named])) if (await deps.ticketOnStable?.(ticket).catch(() => false)) return `ticket ${ticket} is live on stable`;
     const shipped = entry.release ? await deps.releaseShipped?.(owner, entry.release, entry.openedAt).catch(() => null) : null;
-    return shipped ?? pane ?? (entry.reportedDone ? `you reported it ${entry.reportedDone} but no Done record names it: check it and record its Done` : null);
+    if (shipped) return shipped;
+    // Operator 19/12 (APK 0.7.4 built 15:49Z, released the next day): the worker's DONE project is the candidate; the lead's triage "done" came first.
+    const project = entry.messageId ? (projects ?? await deps.doneProjects?.(owner).catch(() => []) ?? []).find((item) => item.sourceRef?.split("#")[0] === entry.messageId) : undefined;
+    if (project) return `Engineer Copilot project ${project.id ?? `for ${entry.messageId}`} is DONE`;
+    return pane ?? (entry.reportedDone ? `you reported it ${entry.reportedDone} but no Done record names it: check it and record its Done` : null);
   }
   /** Response time 30/11 (6 Dones >6 h): tickets the request's pane reported since it got the work are bound to it, so the first promote carrying one says it looks finished; a plan's proof stays the plan. */
   // Response time 7/12 (Dones >6 h: ab87439e 12.3 h, c8392818 7.8 h): work briefed to the Engineer Copilot shipped from its worker, not the request's
@@ -489,8 +496,17 @@ export function createNousRequestDone(deps: {
             : asked ? `Space asked the operator once in Needs you (${asked}): do not ask again; finish the work after their answer, then record Done.`
             : "Ask them with space_notify_operator (with the plan if there is one); record Done once they have answered and the work is finished.") };
     }
-    const key = receiptKey(identity);
     const notes = await deps.notes.listNotes(owner);
+    // Operator 19/12 (APK 0.7.4): release-bound work waits for the operator's version, including the request `origin` just closed.
+    const ref = { summary: args.summary, ...(args.id ? { id: args.id } : {}), ...(args.plan ? { plan: args.plan } : {}), ...(args.tickets ? { tickets: args.tickets } : {}) };
+    for (const entry of [...openRequestsOf(notes), ...closedRequestsOf(notes).filter((item) => item.key === origin)]) {
+      if (!entry.release || !deps.releaseShipped || (entry.key !== origin && !sameRequest(entry, ref, `${args.request} ${args.summary}`))) continue;
+      if (await deps.releaseShipped(owner, entry.release, entry.openedAt).catch(() => null)) continue;
+      return { ok: false, refused: true, held: true, display: `Not Done: ${entry.release} has not reached the operator`,
+        result: `Not recorded in Done: ${entry.requestId ?? entry.messageId ?? "this request"} waits on ${entry.release}, and the operator has not written from it yet. ${RELEASE_NEXT} `
+          + `Keep it PENDING with its release (space_nous_outcome release); Space tells you once the operator writes from ${entry.release}.` };
+    }
+    const key = receiptKey(identity);
     const saved = notes.find((note) => note.key === key)?.text;
     if (saved) return { ok: true, display: "This request is already in Done", result: `Already recorded: ${saved}. The operator was not alerted again.` };
     const dedupeKey = `nous:done:${identity}`;
@@ -829,7 +845,7 @@ export function createNousRequestDone(deps: {
         // R22-4 (1/11: nous_msg:cc96… read "lost its pane" while its plan 93WlxXgZhOkv was COMPLETED and "looks finished" was said): a request
         // that looks finished, or shares its message or plan with one said to look finished in this tick, never also reads "lost its pane".
         const evidences = new Map<string, string | null>();
-        for (const entry of open) evidences.set(entry.key, await evidenceOf(owner, entry));
+        for (const entry of open) evidences.set(entry.key, await evidenceOf(owner, entry, projects));
         const refsOf = (entry: NousOpenRequest) => [entry.messageId, entry.plan].filter((ref): ref is string => Boolean(ref));
         const toldFinished = new Set(open.flatMap((entry) => evidences.get(entry.key) && evidences.get(entry.key) !== entry.evidence ? refsOf(entry) : []));
         // 27/11 Response time (nous_msg:c2f90bd0, bank orders): Kate's Gemini stopped after 18:25 UTC with its session still RUNNING, and the request
@@ -853,9 +869,11 @@ export function createNousRequestDone(deps: {
           const again = handledAt !== undefined && now() - Date.parse(handledAt) >= FINISHED_AGAIN_MS
             && ![entry.reportedAt, entry.actedAt, entry.sentAt].some((at) => at !== undefined && at > handledAt);
           if (evidence && (handledAt === undefined || again)) {
-            const line = `Request "${clipWords(entry.summary, 140)}"${ref ? ` (${ref})` : ""} looks finished: ${clipWords(evidence, 140)}; `
+            const candidate = awaitsRelease(entry, evidence);
+            const line = `Request "${clipWords(entry.summary, 140)}"${ref ? ` (${ref})` : ""} ${candidate ? `waits on ${entry.release}, whose candidate looks ready` : "looks finished"}: ${clipWords(evidence, 140)}; `
               + (again ? `still open with no Done, step or report since ${entry.evidenceAt ? "you handled this at " : ""}${handledAt!.slice(11, 16)} UTC; ` : "")
-              + "record it with space_request_done; if a step remains, send it to a pane naming it, or keep it PENDING naming the pane or tickets it waits on (space_nous_outcome pane, tickets). A Done record needs no pane: low mode or a follow-up never holds it.";
+              + (candidate ? `${RELEASE_NEXT} Keep it PENDING with its release (space_nous_outcome release); it is Done once the operator writes from ${entry.release}.`
+                : "record it with space_request_done; if a step remains, send it to a pane naming it, or keep it PENDING naming the pane or tickets it waits on (space_nous_outcome pane, tickets). A Done record needs no pane: low mode or a follow-up never holds it.");
             // Hold A: the turn that carries this line acts on it before it may answer NOTHING_NEW (31/10 11:18 UTC: consumed with nothing done).
             // `always`: or before it may end in words (27/11 be63e69c, 850b9678: turns answered about other work, or their Done was refused, and the line was spent).
             // 1/12 (0bfce178 pushed hourly): seen when pushed, not when its turn ended, so a PENDING report in that turn counts as Nous's answer.
@@ -863,7 +881,8 @@ export function createNousRequestDone(deps: {
             await nudge(owner, `request-open:${entry.key.slice(OPEN_REQUEST_PREFIX.length)}`, line, async () => {
               const current = openRequestsOf(await deps.notes.listNotes(owner)).find((item) => item.key === entry.key);
               if (current) await save(owner, { ...current, evidence, evidenceAt: seenAt });
-            }, [{ key: `request:${entry.key}`, kind: "REQUEST", line, requestKey: entry.key, finished: true, always: true, ...(entry.messageId ? { messageId: entry.messageId } : {}),
+            // A candidate's act is its RELEASE decision and a PENDING with its release, which `finished` would not count.
+            }, [{ key: `request:${entry.key}`, kind: "REQUEST", line, requestKey: entry.key, finished: !candidate, always: true, ...(entry.messageId ? { messageId: entry.messageId } : {}),
               ...(entry.plan ? { plan: entry.plan } : {}), ...(entry.pane ? { pane: entry.pane } : {}) }]);
           } else if (!evidence && !refsOf(entry).some((item) => toldFinished.has(item)) && entry.pane && entry.paneGone !== entry.pane
             && await deps.paneOpen?.(entry.pane).catch(() => null) === false && !await healed(owner, entry)) {

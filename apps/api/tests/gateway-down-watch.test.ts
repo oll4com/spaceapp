@@ -1,6 +1,8 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { instanceBackgroundJobEnabled } from "@space/contracts";
-import { createGatewayDownWatch } from "../src/gateway/gateway-down-watch.js";
+import { createGatewayDownWatch, gatewayHealthy } from "../src/gateway/gateway-down-watch.js";
 
 describe("Space Gateway down watch", () => {
   it("alerts every admin once after a minute down and clears the card once the gateway has answered for 5 minutes", async () => {
@@ -48,6 +50,41 @@ describe("Space Gateway down watch", () => {
     expect(resolved).toEqual([]);
     up = true; await watch.tick(); clock += 300_000; await watch.tick();
     expect(resolved).toEqual(["user:operator"]);
+  });
+
+  it("raises one card over a stand-in gateway that really flaps on a local port (refused, 503, back), and clears it after 5 min up", async () => {
+    // A stand-in /health server, never the panes' gateway: 19/12 operator asked for a flap proof that does not stop it.
+    let mode: "up" | "503" = "up";
+    const handler = (_req: unknown, res: { writeHead(code: number): void; end(body: string): void }) => { res.writeHead(mode === "up" ? 200 : 503); res.end("{}"); };
+    let server: Server = createServer(handler);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const port = (server.address() as AddressInfo).port, url = `http://127.0.0.1:${port}`;
+    const stop = () => new Promise<void>((done) => server.close(() => done()));
+    const start = async () => { server = createServer(handler); await new Promise<void>((done) => server.listen(port, "127.0.0.1", done)); };
+    let clock = Date.parse("2026-12-19T09:21:00.000Z");
+    const raised: Array<{ ownerUserId: string; kind: string; dedupeKey: string | null }> = [], resolved: string[] = [];
+    const watch = createGatewayDownWatch({
+      probe: () => gatewayHealthy(url), admins: async () => ["user:operator", "user:admin-2"],
+      raise: async (n) => { raised.push(n as never); }, resolve: async (owner) => { resolved.push(owner); },
+      log: { warn() {} }, now: () => clock
+    });
+    try {
+      await watch.tick();
+      await stop(); await watch.tick();                          // connection refused
+      clock += 61_000; await watch.tick();
+      expect(raised.map((n) => `${n.ownerUserId} ${n.kind} ${n.dedupeKey}`)).toEqual(["user:operator GATEWAY_DOWN gateway:down", "user:admin-2 GATEWAY_DOWN gateway:down"]);
+      await start(); clock += 20_000; await watch.tick();         // back for 20 s
+      mode = "503"; clock += 20_000; await watch.tick();          // answers 503: down again
+      clock += 120_000; await watch.tick();
+      mode = "up"; clock += 20_000; await watch.tick();
+      clock += 299_000; await watch.tick();
+      expect(raised).toHaveLength(2);
+      expect(resolved).toEqual([]);
+      clock += 2_000; await watch.tick();
+      expect(resolved).toEqual(["user:operator", "user:admin-2"]);
+    } finally {
+      if (server.listening) await stop();
+    }
   });
 
   it("closes the card an earlier version left on a self-hosted install (1.2.0 lab vm_lab_n 2/11: Nous relayed it with a sudo command)", async () => {

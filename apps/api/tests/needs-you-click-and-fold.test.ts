@@ -39,10 +39,10 @@ describe("Needs you: a read never closes a card; a folded card passes on (7/12)"
     expect(again[0]!.payload).not.toHaveProperty("resolvedReason");
   });
 
-  it("18/12 VM 203: a folded card that the answered Nous card asks as its item is not raised again; an unanswered close still raises it", async () => {
+  it("18/12 lab VM: a folded card that the answered Nous card asks as its item is not raised again; an unanswered close still raises it", async () => {
     const { notifications, card } = fixture();
     const review = await notifications.raise(card({ source: "MONITORING_COPILOT", kind: "MONITORING_REVIEW", title: "Approve other on civo-host2?", dedupeKey: "monitoring:review:monevt:a" }));
-    const nous = await notifications.raise(card({ source: "NOUS", kind: "NEEDS_HANDS", title: "VM 203 disk", dedupeKey: "nous:pane:pane:emma00001", payload: { items: [{ ref: review.id }] } }));
+    const nous = await notifications.raise(card({ source: "NOUS", kind: "NEEDS_HANDS", title: "Lab VM disk", dedupeKey: "nous:pane:pane:emma00001", payload: { items: [{ ref: review.id }] } }));
     await notifications.setStatus(owner, review.id, "RESOLVED", { resolvedReason: `Duplicate: asked again on ${nous.id}` });
     await notifications.setStatus(owner, nous.id, "ACKED", { answer: { text: "why not resize the disk?", routed: "NOUS" } });
     expect((await notifications.list(owner, { status: "WAITING", limit: 50 }))).toEqual([]);

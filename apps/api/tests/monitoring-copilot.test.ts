@@ -632,9 +632,9 @@ describe("Monitoring Copilot self-healing gate", () => {
     expect((await service.actions(owner, {})).map((action) => action.status)).toEqual(["DECLINED", "VERIFIED"]);
     expect(raised.at(-1)).toMatchObject({ title: "Approve service restart on vm_lab_b?" });
     // Daily Nous errors 18/12 («Approve other on civo-host2?» answered «I need more information»): an OTHER change asks its summary.
-    await service.beginAction(owner, pane, begin([alertId], { kind: "OTHER", target: "civo-host2", summary: "Move two RDP profiles from C: to X: on VM 203." }));
-    expect(raised.at(-1)).toMatchObject({ title: "Approve on civo-host2: Move two RDP profiles from C: to X: on VM 203?",
-      payload: { ask: { question: "Approve on civo-host2: Move two RDP profiles from C: to X: on VM 203?" } } });
+    await service.beginAction(owner, pane, begin([alertId], { kind: "OTHER", target: "civo-host2", summary: "Move two RDP profiles from C: to X: on the lab VM." }));
+    expect(raised.at(-1)).toMatchObject({ title: "Approve on civo-host2: Move two RDP profiles from C: to X: on the lab VM?",
+      payload: { ask: { question: "Approve on civo-host2: Move two RDP profiles from C: to X: on the lab VM?" } } });
   });
 
   it("runs only bounded changes on Full: a firing alert, safe kinds, a backup, one at a time, four an hour; failures alert at once", async () => {
