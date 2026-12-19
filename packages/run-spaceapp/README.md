@@ -194,6 +194,15 @@ npx --yes run-spaceapp@latest user restore <user-id> # Put a user's CLI settings
 npx --yes run-spaceapp@latest uninstall      # Stop and remove containers (preserves data)
 ```
 
+Rollback asks `[y/N]` and runs only on an explicit `y` (install and update
+default to Yes); your data stays, and database migrations the newer version
+already ran are not undone.
+
+Behind your own HTTPS reverse proxy, run install or update with
+`SPACE_TRUSTED_PROXIES` set to the proxy's IP addresses or CIDR ranges
+(comma-separated); SpaceApp keeps the value for later updates, and an empty
+value clears it.
+
 Uninstall retains data by default and prints the separate
 `npm uninstall -g run-spaceapp` command for removing an optional global
 launcher.
