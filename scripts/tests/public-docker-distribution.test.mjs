@@ -523,7 +523,9 @@ test("1.2.0: every script agent-bootstrap.ts names, and every script the API and
   assert.deepEqual(wanted.filter((path) => !inImage(path)), []);
   // SPACE_INSTALL_ROOT is /opt/spaceapp on a public install; both images point its scripts folder at /app/scripts.
   const hostPaths = await readFile(join(root, "packages/contracts/src/host-paths.ts"), "utf8").catch(() => "");
-  if (hostPaths) assert.match(hostPaths, /SPACE_INSTALL_ROOT = "\/opt\/spaceapp"/);
+  // 1.3.0: SPACE_HOST_INSTALL_ROOT can move it (SpaceApp Native); the images do not set it, so Linux keeps /opt/spaceapp.
+  if (hostPaths) assert.match(hostPaths, /SPACE_INSTALL_ROOT = (?:fromEnv\("SPACE_HOST_INSTALL_ROOT", )?"\/opt\/spaceapp"/);
+  assert.doesNotMatch(dockerfile, /SPACE_HOST_INSTALL_ROOT/);
   const stage = (name) => dockerfile.match(new RegExp(`FROM runtime-base AS ${name}([\\s\\S]*?)(?=\\nFROM |\\s*$)`))?.[1] || "";
   assert.match(stage("core"), /^RUN ln -s \/app\/scripts \/opt\/spaceapp\/scripts$/m);
   // The CLI image's /opt/spaceapp is /etc (the panes' session folder), so its scripts folder is /etc/scripts.
