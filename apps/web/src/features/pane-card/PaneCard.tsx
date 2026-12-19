@@ -30,6 +30,7 @@ import { PaneWorkingTimeBadge } from "../pane-working-time/index.js";
 import { useRailMenuDodge } from "../rail-popover.js";
 import { statusTone } from "../status-tone.js";
 import { TaskTitleDetails } from "../task-titles/TaskTitleDetails.js";
+import { PaneOpenerIcon } from "./PaneOpenerIcon.js";
 import { TerminalPane, type TerminalBootstrapBarrier, type TerminalSessionMetadata } from "../terminal-pane/index.js";
 import {
   terminalActionAvailabilityEqual,
@@ -2433,6 +2434,7 @@ export const PaneCard = memo(function PaneCard({
               </form>
             ) : (
               <>
+                <PaneOpenerIcon pane={pane} />
                 <TaskTitleDetails pane={pane} displayTitle={title} titleRef={titleTextRef} disabled={codexMutationBlocked} onRename={beginTitleEdit} onUpdated={onPaneUpdated} />
                 {pane.cwd && (pane.cwd.includes("/var/worktrees/") || pane.cwd.includes("/worktrees/") || pane.cwd.includes("/agent-workspace/")) ? (
                   <WorktreeBadge

@@ -17,6 +17,7 @@ import { SETTLED_DECISION_OUTCOME } from "./workbench.js";
 import { CLOSE_PARKED, scorePushItems, type PanelessPlan, type UnworkedScoreVariable } from "./score-push.js";
 import { heldToolFailures, historicalToolHold, toolErrorSamples } from "./tool-holds.js";
 import { correctionCounter } from "./correction-count.js";
+import { workUnitsScore, type WorkUnitsDay } from "./work-units.js";
 
 /**
  * Score (operator 3/11 23:11 BKK «θα σε βαθμολογεί αρνητικά όσο πλάνα και request μένουν ανοιχτά», plan clipboard:1NF6u6gcCwtj): Nous's
@@ -69,6 +70,11 @@ export const NOUS_SCORE_WEIGHTS = {
    * UTC: Open plans −2,680, Daily Nous errors −2,981).
    */
   lostAtResetPerPoint: -95,
+  /**
+   * Work per token (operator 19/12 «να λαμβάνονται υπόψιν … στο score», plan clipboard:TSRt6U3FDZof step 16): per whole UTC day, per % of its net
+   * work (WU − FAILED) above (+) or below (−) what its $ bought at the 7 days before's $/WU (work-units.ts workUnitsScore).
+   */
+  workPerPercent: 0.5,
   /** Each pane needs-you in the window (operator 18/12: «αν ζητανε απο εμενα βοηθεια … αρνητικη βαθμολογια»): Nous and the tools come first. */
   operatorAsk: -10,
   /** Each operator correction in the turn facts, and each decision flagged could-have-decided. */
@@ -113,6 +119,8 @@ export const NOUS_SCORE_STARTUP_MS = 2_000;
 export const NOUS_SCORE_SNAPSHOT_MS = 15 * 60_000;
 /** Long enough for the reply target to be met or missed, so the recompute after a message already shows it. */
 export const NOUS_SCORE_EVENT_DELAY_MS = 2 * 60_000;
+/** Operator 19/12 (choice A): Asked the operator counts only asks after the Nous-first rule reached stable (q-20261219-052854-1a63 deployed). */
+export const OPERATOR_ASKS_FROM = Date.parse("2026-12-19T05:31:28Z");
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
@@ -358,6 +366,8 @@ export interface NousScoreInput {
   finished?: Array<{ at: string; text: string }>;
   /** Each pane's needs-you report (a cleared one excluded): the operator asked for help. */
   operatorAsks?: Array<{ at: string; text: string }>;
+  /** Work units per UTC day (work-units.ts), oldest first; absent or empty when unread. */
+  work?: WorkUnitsDay[];
   /** The owner's score reset (NOUS_SCORE_RESET_NOTE): nothing before `at` counts, and `offset` (the score then) is taken off, so it read 0 then. */
   reset?: NousScoreReset | null;
   /** The window's length in days (NOUS_SCORE_PERIOD_DAYS); NOUS_SCORE_WINDOW_DAYS when absent. */
@@ -527,7 +537,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
     .map((plan): NousScoreItem => ({ id: plan.id, label: plan.title, points: w.planCompleted, detail: `completed ${plan.at.slice(0, 10)}` }));
   const done = input.done.filter((record) => inWindow(record.at))
     .map((record): NousScoreItem => ({ id: record.id, label: record.title, points: w.requestDone, detail: `recorded ${record.at.slice(0, 10)}` }));
-  const operatorAsks = (input.operatorAsks ?? []).filter((ask) => inWindow(ask.at))
+  const operatorAsks = (input.operatorAsks ?? []).filter((ask) => inWindow(ask.at) && Date.parse(ask.at) >= OPERATOR_ASKS_FROM)
     .map((ask): NousScoreItem => ({ id: null, label: ask.text, points: w.operatorAsk, detail: `asked ${ask.at.slice(0, 16).replace("T", " ")} UTC` }));
   const use = input.utilization;
   const utilization: NousScoreItem[] = use ? [{ id: null, label: `${use.what} ${Math.round(use.value)}% against the ${use.target}% target`,
@@ -536,6 +546,9 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
   const lostTokens = lostAtResets.map((row): NousScoreItem => ({ id: null, label: `${row.label}${row.quotaKey ? ` (${row.quotaKey})` : ""} left ${row.lostPercent}% of its week at its reset ${row.resetAt.slice(0, 10)}`,
     points: round(row.lostPercent * w.lostAtResetPerPoint), detail: `${row.lostTokens === null ? "worth unknown" : `≈ ${tokenCount(row.lostTokens)} tokens, $${Math.round(row.lostCostUsd ?? 0)}`} · ${w.lostAtResetPerPoint} a point` }));
   const lostPriced = lostAtResets.filter((row) => row.lostTokens !== null);
+  const workDays = workUnitsScore(input.work ?? [], w.workPerPercent, (day) => inWindow(`${day}T23:59:59.999Z`), new Date(input.now).toISOString().slice(0, 10));
+  const workCost = workDays.map((entry): NousScoreItem => ({ id: null, label: `${entry.day}: ${entry.text}`, points: entry.points,
+    detail: `${signed(entry.percent)} % work for the money · ${w.workPerPercent} a point` }));
   // A day is judged once the scheduler's own wait for a busy pane is over (13/11: a daily run waits until its next one, a day), and only if the
   // scheduler handled it (every claimed occurrence leaves a run row) or still owes it (at or after the task's next run: a stuck scheduler). A day
   // with neither was never owed: before the run log existed (31/10), paused (9/11), or more than the 12 h before a restore (R71; Temporal rustls 12/11).
@@ -647,6 +660,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
       ? `${round(lostAtResets.reduce((sum, row) => sum + row.lostPercent, 0))} points of weeks left unused at their resets in ${period}`
         + (lostPriced.length ? ` ≈ ${tokenCount(lostPriced.reduce((sum, row) => sum + row.lostTokens!, 0))} tokens, $${Math.round(lostPriced.reduce((sum, row) => sum + (row.lostCostUsd ?? 0), 0))}` : "")
       : `no week left room at its reset in ${period}`),
+    tile("workCost", "Work per token", workCost, workDays.length ? `${workDays.length} days: net WU against the $/WU of the 7 days before each` : "no whole day with spend and a baseline yet"),
     tile("scorecard", "Scorecard", scorecard, card ? `${card.overall} vs ${card.baselineOverall} on ${card.baselineDate}` : "not read"),
     ...(input.marketing ? [tile("marketing", "Marketing", marketingItems(input.marketing, input.now, resetAt, span), input.marketing.score === null
       ? "no post measured yet" : `${input.marketing.score}/100 · target ${input.marketing.target} · ${input.marketing.daysBelowTarget} d below it`)] : []),
@@ -709,6 +723,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
       ? `brief a code-fix pane on what made today's first answers or Dones slow (${todayResponse.detail})` : undefined,
     dailyTasks: unfixedTasks.length ? `brief a code-fix pane on why these runs missed their pane (${unfixedTasks.map((item) => `${item.label}: ${item.detail}`).join("; ")})` : undefined,
     lostTokens: "spend each subscription week before its reset: panes and helpers on the pools the Provider advice names",
+    workCost: "finish steps and tickets for less: stop panes that spend without a DONE, brief panes whose reports keep FAILING, and give long tasks to the cheaper pools",
     marketing: "brief the Marketing Copilot on its failed and no-reach posts and the days without a result",
     scorecard: "work the scorecard dimensions below their baseline (space_world Scorecard)",
     operatorAsks: "answer panes' blocked and needs-decision reports yourself (tools, agents, code fixes) so none needs the operator",
@@ -817,7 +832,7 @@ export function nousScoreLine(score: NousScore): string {
   const change = (label: string, value: number | null) => value === null ? `${label} –` : `${label} ${signed(value)}`;
   return `Score: ${signed(score.score)} (${change("Δ24h", score.change24h)}, ${change("Δ7d", score.change7d)})`
     + (worst && worst.points < 0 ? `, worst: ${worst.label} ${signed(worst.points)}${item && item.points < 0 ? ` (${item.label.slice(0, 80)} ${signed(item.points)})` : ""}` : "")
-    + score.tiles.filter((tile) => ["panes", "idlePanes", "browsers", "goals", "dailyErrors", "dailyTasks", "response", "projects", "marketing", "lostTokens", "approvedNotDone", "parked"].includes(tile.key))
+    + score.tiles.filter((tile) => ["panes", "idlePanes", "browsers", "goals", "dailyErrors", "dailyTasks", "response", "projects", "marketing", "lostTokens", "workCost", "approvedNotDone", "parked"].includes(tile.key))
       .map((tile) => `, ${tile.label}: ${tile.detail} (${signed(tile.points)})`).join("")
     + (score.breakdown.length ? `. Negative by variable: ${score.breakdown.map((entry) => `${entry.label} ${signed(entry.points)} (${entry.share} %)`).join(", ")}` : "")
     + `. Open panes (now and each past day's average), each started hour a pane sits idle past 60 min, browsers kept open unused past ${BROWSER_IDLE_MS / 60_000} min (per hour, and each Space had to close) and requests cost points (more each full day one stays stuck past 24 h); plan age grows quadratically. Unmet goals cost per day, more without progress or past deadline. Daily errors count failed tools, failed or timed-out turns and declined, mispredicted or failed decisions.`

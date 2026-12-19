@@ -7,7 +7,7 @@ import { disposablePostgresUnavailableReason, startDisposablePostgres, type Disp
 const unavailable = disposablePostgresUnavailableReason();
 
 // Operator 19/12: a pane another copilot opens is red with that copilot's icon; 0483 turns the open Engineer workers so.
-describe.skipIf(unavailable !== null)(`0483 Engineer workers red on disposable PostgreSQL${unavailable ? ` (${unavailable})` : ""}`, () => {
+describe.skipIf(unavailable !== null)(`0483 Engineer workers red and 0484 every open pane colored on disposable PostgreSQL${unavailable ? ` (${unavailable})` : ""}`, () => {
   let server: DisposablePostgres;
   beforeAll(async () => { server = await startDisposablePostgres("engineer-red"); }, 120_000);
   afterAll(async () => { await server?.stop(); }, 120_000);
@@ -24,9 +24,9 @@ describe.skipIf(unavailable !== null)(`0483 Engineer workers red on disposable P
     const room = await store.createRoom({ kind: "AGENT_PROOF", name: "AGENT_PROOF red", initialPaneCount: 0 });
     const at = "2026-12-19T03:00:00.000Z";
     const pane = async (role: "WORKER" | "LEAD", color: "blue" | "green" | null, closed = false) => {
-      const created = await store.createPane({ roomId: room.id, title: "Engineer", mode: "TERMINAL", ...(color ? { categoryColor: color } : {}) });
-      await pool.query(`UPDATE panes SET engineer_copilot_metadata = $2, is_closed = $3, task_metadata = $4 WHERE id = $1`,
-        [created.id, { version: 1, role }, closed, { topics: [{ title: "Kickoff", summary: "", source: "ai", at, fromNous: true }] }]);
+      const created = await store.createPane({ roomId: room.id, title: "Engineer", mode: "TERMINAL" });
+      await pool.query(`UPDATE panes SET engineer_copilot_metadata = $2, is_closed = $3, task_metadata = $4, category_color = $5 WHERE id = $1`,
+        [created.id, { version: 1, role }, closed, { topics: [{ title: "Kickoff", summary: "", source: "ai", at, fromNous: true }] }, color]);
       return created.id;
     };
     const ids = [await pane("WORKER", null), await pane("WORKER", "blue"), await pane("WORKER", "green"), await pane("WORKER", null, true), await pane("LEAD", null)];
@@ -35,5 +35,31 @@ describe.skipIf(unavailable !== null)(`0483 Engineer workers red on disposable P
       "SELECT id, category_color AS color, task_metadata->'topics'->0 AS topic FROM panes")).rows.map((row) => [row.id, row]));
     expect(ids.map((id) => rows.get(id)!.color)).toEqual(["red", "red", "green", null, null]);
     expect(ids.map((id) => rows.get(id)!.topic.fromCopilot ?? rows.get(id)!.topic.fromNous)).toEqual(["ENGINEER_COPILOT", "ENGINEER_COPILOT", "ENGINEER_COPILOT", true, true]);
+  }, 120_000);
+
+  // Operator 19/12: every pane shows its opener's color; the store gives an uncolored new pane purple, and 0484 colors the open uncolored ones.
+  it("makes a new uncolored pane purple, and 0484 colors open uncolored panes by opener, never a chosen color or a closed pane", async () => {
+    await server.createDatabase("every_colored");
+    const pool = server.pool("every_colored");
+    const migrations = await loadMigrations();
+    const index = migrations.findIndex((item) => item.filename.startsWith("0484_every_open_pane_colored"));
+    expect(index).toBeGreaterThan(0);
+    const client = await pool.connect();
+    try { await applyPendingMigrations(client, migrations.slice(0, index)); } finally { client.release(); }
+    const store = new PostgresSpaceStore(pool);
+    const room = await store.createRoom({ kind: "AGENT_PROOF", name: "AGENT_PROOF colors", initialPaneCount: 0 });
+    const files = (requestId: string) => store.createPanes([{ roomId: room.id, title: "Files", mode: "FILES" }], "trace_colors", { actorId: "user_1", requestId, payloadHash: requestId });
+    const [fresh] = await files("web:fresh");
+    expect(fresh!.categoryColor).toBe("purple");
+    const [nous] = await files("nous:turn_1:call_1"), [task] = await files("control_open:abc");
+    const [worker, operator, chosen, closed] = await Promise.all([1, 2, 3, 4].map(() => store.createPane({ roomId: room.id, title: "Pane", mode: "TERMINAL" })));
+    await pool.query("UPDATE panes SET category_color = NULL WHERE id = ANY($1)", [[nous!.id, task!.id, worker!.id, operator!.id, closed!.id]]);
+    await pool.query("UPDATE panes SET engineer_copilot_metadata = $2 WHERE id = $1", [worker!.id, { version: 1, role: "WORKER" }]);
+    await pool.query("UPDATE panes SET category_color = 'green' WHERE id = $1", [chosen!.id]);
+    await pool.query("UPDATE panes SET is_closed = true WHERE id = $1", [closed!.id]);
+
+    await pool.query(migrations[index]!.sql);
+    const colors = new Map((await pool.query<{ id: string; color: string | null }>("SELECT id, category_color AS color FROM panes")).rows.map((row) => [row.id, row.color]));
+    expect([nous, task, worker, operator, chosen, closed].map((pane) => colors.get(pane!.id))).toEqual(["blue", "purple", "red", "yellow", "green", null]);
   }, 120_000);
 });

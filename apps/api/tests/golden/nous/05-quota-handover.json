@@ -1,0 +1,74 @@
+{
+  "events": [
+    {
+      "event": "operator",
+      "text": "Andy is out of quota: keep the migration going."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_send_to_pane",
+          "status": "ok",
+          "display": "Sent to Andy"
+        },
+        {
+          "name": "space_send_to_pane",
+          "status": "ok",
+          "display": "Sent to Bob"
+        },
+        {
+          "name": "space_close_pane",
+          "status": "refused",
+          "display": "Left a pane waiting for its provider's quota open"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "calls": 3,
+    "ok": 2,
+    "refused": 1,
+    "failed": 0
+  },
+  "state": {
+    "cards": [],
+    "decisions": [],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Andy is out of quota: keep the migration going.",
+        "status": "NOT_DONE",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "Bob took over Andy's migration."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": false,
+        "state": "RUNNING",
+        "prompts": [
+          "Continue the migration."
+        ]
+      },
+      {
+        "id": "<pane:2>",
+        "roomId": "<room:1>",
+        "name": "Bob",
+        "closed": false,
+        "state": "RUNNING",
+        "prompts": [
+          "Take over Andy's migration task and continue it."
+        ]
+      }
+    ],
+    "plans": []
+  }
+}

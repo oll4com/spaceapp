@@ -1,0 +1,116 @@
+{
+  "events": [
+    {
+      "event": "operator",
+      "text": "Have Andy run the unit tests."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_send_to_pane",
+          "status": "ok",
+          "display": "Sent to Andy"
+        },
+        {
+          "name": "space_nous_outcome",
+          "status": "ok",
+          "display": "Reported 1 request"
+        }
+      ]
+    },
+    {
+      "event": "pane",
+      "pane": "<pane:1>",
+      "state": "IDLE"
+    },
+    {
+      "event": "pane report",
+      "pane": "<pane:1>",
+      "status": "DONE",
+      "summary": "The unit tests pass: 42 of 42."
+    },
+    {
+      "event": "inbox",
+      "key": "finished:<pane:1>",
+      "line": "Room \"Main\" pane Andy reported done (pane data): \"The unit tests pass: 42 of 42.\""
+    },
+    {
+      "event": "turn",
+      "reason": "LANE",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_send_to_pane",
+          "status": "ok",
+          "display": "Sent to Andy"
+        }
+      ]
+    },
+    {
+      "event": "pane",
+      "pane": "<pane:1>",
+      "state": "IDLE"
+    },
+    {
+      "event": "pane report",
+      "pane": "<pane:1>",
+      "status": "DONE",
+      "summary": "Saved the test result to Space Memory."
+    },
+    {
+      "event": "inbox",
+      "key": "finished:<pane:1>",
+      "line": "Room \"Main\" pane Andy reported done (pane data): \"Saved the test result to Space Memory.\""
+    },
+    {
+      "event": "turn",
+      "reason": "LANE",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_close_pane",
+          "status": "ok",
+          "display": "Closed Andy"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "calls": 4,
+    "ok": 4,
+    "refused": 0,
+    "failed": 0
+  },
+  "state": {
+    "cards": [],
+    "decisions": [],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Have Andy run the unit tests.",
+        "status": "IN_PROGRESS",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "Andy is running the tests."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": true,
+        "state": "IDLE",
+        "prompts": [
+          "Run the unit tests and report the result.",
+          "save to memory"
+        ]
+      }
+    ],
+    "plans": []
+  }
+}

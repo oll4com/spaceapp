@@ -1,0 +1,103 @@
+{
+  "events": [
+    {
+      "event": "operator",
+      "text": "Clean the old build folders in Andy's project."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_reply_now",
+          "status": "ok",
+          "display": "Answered the operator now"
+        },
+        {
+          "name": "space_ask_operator",
+          "status": "ok",
+          "display": "Asked the operator: Delete the old build folders?"
+        }
+      ]
+    },
+    {
+      "event": "card answer",
+      "decision": "<nous_decision:1>",
+      "answer": "APPROVE"
+    },
+    {
+      "event": "decision",
+      "decision": "<nous_decision:1>",
+      "status": "APPROVED",
+      "outcome": "Sent to Andy in Main."
+    },
+    {
+      "event": "turn",
+      "reason": "DECISION",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_nous_outcome",
+          "status": "ok",
+          "display": "Reported 1 request"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "calls": 3,
+    "ok": 3,
+    "refused": 0,
+    "failed": 0
+  },
+  "state": {
+    "cards": [
+      {
+        "id": "<notification:1>",
+        "source": "NOUS",
+        "kind": "DECISION_DESTRUCTIVE",
+        "status": "RESOLVED",
+        "title": "Nous: Delete the old build folders?",
+        "roomId": null,
+        "paneId": null
+      }
+    ],
+    "decisions": [
+      {
+        "id": "<nous_decision:1>",
+        "category": "DESTRUCTIVE",
+        "status": "APPROVED",
+        "title": "Delete the old build folders?",
+        "action": "PANE_TEXT",
+        "answer": null
+      }
+    ],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Clean the old build folders in Andy's project.",
+        "status": "NOT_DONE",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "I will ask you before Andy deletes the old build folders.",
+      "I asked you on a card.",
+      "Andy is deleting them."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": false,
+        "state": "RUNNING",
+        "prompts": [
+          "Delete the old build folders."
+        ]
+      }
+    ],
+    "plans": []
+  }
+}

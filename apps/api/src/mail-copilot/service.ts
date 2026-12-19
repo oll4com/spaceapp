@@ -32,6 +32,7 @@ import { courtesyReply, needsPaymentCheck, OLLA_MAILBOX, PAID_CLAIM_NOT_FOUND, p
 import { OPERATOR_READS_ACCOUNT_REASON, operatorReadsAccount } from "./operator-reads.js";
 import { replyRuleUnmet } from "./reply-word-rule.js";
 import { companiesNamed } from "./company-mix.js";
+import { companyDomains, domainCompanies, fitsCompanies, mailCompanies } from "./company-sender.js";
 import { thirdPartyMailIssue } from "./third-party-quality.js";
 import { RESET_ASK, resetRefusal } from "../signin-readback.js";
 import type { MailImapAccountInput, NousProgram, SiteSignin } from "@space/contracts";
@@ -404,7 +405,7 @@ export function sentAlready(thread: MailThread, draft: MailComposeInput): MailMe
     && (!after || !message.receivedAt || message.receivedAt > after) && norm(message.text).includes(text)) ?? null : null;
 }
 
-const NEVER_IN_ONE_MAIL = ["INTRATRADE", "EXAMPLECO"];
+const NEVER_IN_ONE_MAIL = ["INTRATRADE", "EXAMPLECO", "TOP IMPORTS"];
 export function createMailCopilotService(options: MailCopilotServiceOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const { repository } = options;
@@ -818,6 +819,18 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   const mine = async (owner: string, account: string) => new Set([account, ...await ownAddresses(owner)].map((address) => address.toLowerCase()));
   /** The address a reply goes from, and why it may not go at all (corporate rule f5bcfe1b); `send` and `requestReview` ask the same. */
   async function replySender(owner: string, client: GmailClient, input: MailComposeInput, original: GmailJson | null) {
+    const chosen = await chooseReplySender(owner, client, input, original);
+    // Operator 19/12 (BytePlus): a mail for one of our companies never goes from another company's domain, whoever approves it.
+    const { companies } = chosen;
+    if (fitsCompanies(chosen.sender.from, companies)) return chosen;
+    const domains = companyDomains(companies);
+    const held = domainCompanies(chosen.sender.from).join("/");
+    return { ...chosen, unsendable: { address: null, company: true, why: `This mail speaks for ${companies.join("/") || "none of our companies"}, and ${chosen.sender.from} ${held ? `is ${held}'s address` : "may send for no company"}: `
+      + "the operator's rule is that each company writes only from its own domain (19/12), as a program open once per company could cancel both.",
+      remedy: domains.length ? `send it from ${companies.join("/")}'s address (${domains.map((domain) => `@${domain}`).join(", ")}), with that address added under Gmail's "Send mail as" if needed.`
+        : `${companies.join("/") || "this company"} has no address of its own until its new site (operator 19/12): nothing is sent for it; ask the operator.` } };
+  }
+  async function chooseReplySender(owner: string, client: GmailClient, input: MailComposeInput, original: GmailJson | null) {
     // A draft that names its thread but no message answers the thread's newest mail from someone else (mailrev:exampleRev15: AWS mail written to
     // space_owner@spaceapp.example went out from Gmail's default space_mailbox_2@gmail.com).
     // Our own mail in the thread (Gmail's SENT label, or a From we send as) is never the one answered: its To is a third party, not us
@@ -841,12 +854,12 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     if (known.from || known.candidates.length) {
       const alias = known.from === input.account.toLowerCase() ? { email: known.from, name: "" } : (await client.sendAs().catch(() => [])).find((entry) => entry.email === known.from);
       const sender = alias ? { from: alias.email, ...(alias.name ? { fromName: alias.name } : {}) } : (await senderFor(client, input.account, answered, ourFrom)).sender;
-      return { sender, reason: known.reason, unsendable: alias ? null : known.from
+      return { sender, reason: known.reason, companies: known.companies, unsendable: alias ? null : known.from
         ? { address: known.from, why: `${known.from} is the address this counterpart knows us by (${known.reason}), and ${input.account} cannot send as it.`, remedy: `add ${known.from} under Gmail's "Send mail as" for ${input.account}, or send from ${known.from}'s own account.` }
         : { why: `${known.reason} The From is not clear.`, remedy: `the operator says which of ${known.candidates.join(", ")} this counterpart knows us by, and the program's account is corrected to it.` } };
     }
     const { sender, unsendable } = await senderFor(client, input.account, answered, ourFrom);
-    return { sender, reason: null, unsendable: unsendable ? { address: unsendable,
+    return { sender, reason: null, companies: known.companies, unsendable: unsendable ? { address: unsendable,
       why: `This thread was written ${ourFrom ? "from" : "to"} ${unsendable}, which ${input.account} cannot send as; sending from ${sender.from} would break the rule to send only from corporate addresses.`,
       remedy: `add ${unsendable} under Gmail's "Send mail as" for ${input.account}, or send from ${unsendable}'s own route.` } : null };
   }
@@ -886,14 +899,16 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   async function establishedSender(owner: string, input: MailComposeInput, threadId?: string) {
     const ours = await mine(owner, input.account);
     const targets = counterparts(input.to).filter((target) => ![...ours].some((address) => address === target || address.endsWith(`@${target}`)));
-    if (!targets.length) return resolveSender([]);
+    if (!targets.length) return { ...resolveSender([]), companies: [] as string[] };
     const programs = await options.programs?.(owner).catch(() => []) ?? [];
     const signins = await Promise.all(targets.filter((target) => !target.includes("@")).map((domain) => options.siteSignin?.(owner, domain).catch(() => null) ?? null));
     const accounts = (await allowedAccounts(owner, null)).filter((account) => account.capabilities.includes("MAIL_READ"));
     // The thread may sit in another mailbox than the From (founders@nousapp.example composes a reply to a thread in a connected Gmail); a foreign id just reads nothing.
     const history = await mapLimited(accounts, 4, async (account) => historyEvidence(await clientFor(owner, account.email), account.email, ours, targets, threadId).catch(() => []));
     const recorded = catalogEvidence(await options.senderHistory?.().catch(() => null) ?? null, targets);
-    return resolveSender([...programEvidence(programs, targets, threadId), ...signins.flatMap(signinEvidence), ...recorded, ...history.flat()], input.to, input.account);
+    const companies = mailCompanies(programs, threadId, `${input.subject}\n${input.text}`, history.flat());
+    const evidence = [...programEvidence(programs, targets, threadId), ...signins.flatMap(signinEvidence), ...recorded, ...history.flat()];
+    return { ...resolveSender(evidence.filter((row) => fitsCompanies(row.address, companies)), input.to, input.account), companies };
   }
   /** Why sending this draft would fail at the send (no "Send mail as" route for its thread's corporate address), null when it would go. */
   /** The From a send of `draft` uses (replySender) and why it cannot go, null when it can. */
@@ -1389,7 +1404,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const inReplyTo = header(headers, "Message-ID") || null;
       const references = header(headers, "References") || null;
       const { sender, unsendable } = await replySender(owner, client, input, original);
-      if (unsendable && by !== "operator") throw new SpaceConflictError(`${unsendable.why} Nothing was sent: ${unsendable.remedy}`);
+      if (unsendable && (by !== "operator" || "company" in unsendable)) throw new SpaceConflictError(`${unsendable.why} Nothing was sent: ${unsendable.remedy}`);
       if (by !== "operator") await refuseMixedCompanies(owner, `${input.subject}\n${input.text}`, "Nothing was sent.");
       if (by === "agent") await refuseThirdPartyIssue(client, input, typeof original?.snippet === "string" ? decodeEntities(original.snippet) : null, "Nothing was sent.");
       // Operator 1/12 e39715ba, 4/12 ce8cce07: example.invalid customer mail and payment/refund mail go through the operator's review, whatever the autonomy or rule.
@@ -1448,7 +1463,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const headers = (original?.payload as { headers?: unknown } | undefined)?.headers;
       if (by === "agent") await refuseMixedCompanies(owner, `${input.subject}\n${input.text}`, "Nothing was saved.");
       if (by === "agent") await refuseThirdPartyIssue(client, input, typeof original?.snippet === "string" ? decodeEntities(original.snippet) : null, "Nothing was saved.");
-      const { sender } = await replySender(owner, client, input, original);
+      const { sender, unsendable } = await replySender(owner, client, input, original);
+      if (unsendable && "company" in unsendable) throw new SpaceConflictError(`${unsendable.why} Nothing was saved: ${unsendable.remedy}`);
       if (by === "agent" && SHARED_MAIL_DOMAIN.test(sender.from.toLowerCase()) && PROGRAM_MAIL.test(`${input.subject}\n${input.text}`)) {
         throw new SpaceConflictError(`Not drafted: a credits or startup-program mail would go from ${sender.from}. Operator rule 12/11 (Space memory 966252e2): the operator reads every such mail `
           + "before it goes out, and it goes from a company address; write it as a file from the company address and report its path. Nothing was saved.");

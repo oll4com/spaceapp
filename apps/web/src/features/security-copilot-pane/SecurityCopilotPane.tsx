@@ -134,9 +134,9 @@ export function SecurityCopilotPane({ pane, isVisible, terminal }: SecurityCopil
         status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : counts && counts.P0 + counts.P1 ? "running" : "idle", label: runLabel,
         details: settings ? <span className="jc-run-queue sc-autonomy" title={t("Setup → Autonomy")}>{settings.autonomy === "FULL" ? t("Fully autonomous") : t("Assist")}</span> : null,
           needsYou, needsTitle: t("Held changes and questions waiting for you") }}
-        run={{ state: run?.status ?? "IDLE", busy: runBusy || !state, startDisabled: paused, onRun: (action) => void runAction(action),
-          titles: { start: paused ? t("Turn Paused off to start") : t("Start: the agent works through open findings, briefs and hosts due"), resume: paused ? t("Turn Paused off to start") : t("Resume the run"), pause: t("Pause: no new work until it starts again") } }}
-        paused={{ checked: paused, disabled: !state, onChange: (checked) => void togglePaused(checked) }}
+        run={{ state: run?.status ?? "IDLE", busy: runBusy || !state, onRun: (action) => void runAction(action),
+          titles: { start: t("Start: the agent works through open findings, briefs and hosts due") } }}
+        paused={{ checked: paused, disabled: !state, onChange: togglePaused }}
         rail={{ open: railOpen, collapseLabel: t("Collapse the Security Copilot rail"), expandLabel: t("Expand the Security Copilot rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.state)} />
       <div className="jc-body">

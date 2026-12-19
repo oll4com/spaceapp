@@ -237,7 +237,7 @@ export interface NousLaneView { id: NousLaneId; title: string; enabled: boolean;
 /** The Lanes tab's statistics since a time (GET /api/nous/lanes/stats, operator 19/12), from nous_turn_facts; `series` counts turns per bucket from `since`. */
 export interface NousLaneStats { since: string; bucket: "hour" | "day"; buckets: number; nousTurns: number; peakConcurrent: number;
   lanes: Array<{ id: NousLaneId; title: string; turns: number; failed: number; costUsd: number; outputTokens: number; avgSeconds: number; reports: number;
-    tools: Array<{ name: string; calls: number; failed: number }>; series: number[] }> }
+    tools: Array<{ name: string; calls: number; failed: number; held: number }>; series: number[] }> }
 export type NousModelsSettings = z.infer<typeof nousModelsSettingsSchema>;
 /** The turn kind of a reason: HEARTBEAT (the Away round) and REVIEW (the daily self-review) run as standing turns. */
 export function nousTurnKindOf(reason: NousTurnReason | "HELPER"): NousTurnKind {
@@ -406,6 +406,15 @@ export interface NousLoad {
   range: NousLoadRange;
   series: Array<{ at: string; value: number }>;
   averages: { hour: NousLoadAverage; today: NousLoadAverage; week: NousLoadAverage; month: NousLoadAverage; bestDay: { day: string; value: number } | null };
+  /** Work per token (operator 19/12, plan clipboard:TSRt6U3FDZof step 15): UTC days; absent or null before the first read. */
+  work?: NousWorkUnits | null;
+}
+/** Work units (WU: plan steps completed, distinct DONE tickets, other DONE) and what they cost over some UTC days; per-WU figures null without a WU. */
+export interface NousWorkPeriod { days: number; wu: number; usd: number; tokens: number; failed: number; usdPerWu: number | null; mtokPerWu: number | null; failedPerWu: number | null }
+export interface NousWorkUnits {
+  today: { value: NousWorkPeriod; previous: NousWorkPeriod }; yesterday: { value: NousWorkPeriod; previous: NousWorkPeriod };
+  week: { value: NousWorkPeriod; previous: NousWorkPeriod }; month: { value: NousWorkPeriod; previous: NousWorkPeriod };
+  days: Array<{ day: string; wu: number; usd: number; failed: number }>;
 }
 /**
  * One linked SpaceApp's load (GET /api/instance-links/load, operator nous_msg:766c70a6): what its read returned. `parts` holds CPU,
@@ -421,7 +430,8 @@ export interface NousLinkedLoad { id: string; label: string; host: string | null
 export const nousScoreRangeSchema = z.enum(["24h", "7d", "30d"]);
 export type NousScoreRange = z.infer<typeof nousScoreRangeSchema>;
 export type NousScoreTileKey = "plans" | "panes" | "goals" | "projects" | "dailyTasks" | "response" | "dailyErrors" | "requests" | "completed" | "done" | "utilization"
-  | "corrections" | "couldHaveDecided" | "scorecard" | "marketing" | "lostTokens" | "browsers" | "idlePanes" | "approvedNotDone" | "parked" | "reset" | "operatorAsks";
+  | "corrections" | "couldHaveDecided" | "scorecard" | "marketing" | "lostTokens" | "browsers" | "idlePanes" | "approvedNotDone" | "parked" | "reset" | "operatorAsks"
+  | "workCost";
 /** One thing that gives or costs points (a plan, a request, a dimension); `id` is a plan, message or decision id when there is one. */
 export interface NousScoreItem { id: string | null; label: string; points: number; detail: string;
   /** Daily Nous errors' day rows: each counted correction and lesson (its message id and summary, its key and date), so a code-fix pane reads which ones cost. */

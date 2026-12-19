@@ -34,6 +34,8 @@ describe.skipIf(unavailable !== null)(`Nous's panes are blue on disposable Postg
     expect((await open("web:new", 1, "blue")).map((pane) => pane.categoryColor)).toEqual(["blue"]);
     const [nousOpen, nousRed, nousClosed] = await open("nous:turn_1:call_1", 3);
     const [operator] = await open("web:operator", 1);
+    // Panes from before 0320 had no color (the store now gives every uncolored pane purple, operator 19/12).
+    await pool.query("UPDATE panes SET category_color = NULL WHERE id = ANY($1)", [[nousOpen!.id, nousRed!.id, nousClosed!.id, operator!.id]]);
     await store.updatePane(nousRed!.id, { categoryColor: "red" });
     await store.updatePane(nousClosed!.id, { isClosed: true });
 

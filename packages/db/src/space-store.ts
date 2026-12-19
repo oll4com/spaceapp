@@ -17086,7 +17086,8 @@ export class PostgresSpaceStore implements SpaceStore {
         JSON.stringify(split),
         input.vncTarget ? JSON.stringify(input.vncTarget) : null,
         timestamp,
-        input.categoryColor ?? null
+        // Operator 19/12: every pane has its opener's color; one nobody colored was opened by a Task or an agent.
+        input.categoryColor ?? "purple"
       ]
     );
     return mapPane(firstOrNotFound(result.rows, `Pane ${paneId} was not created.`));

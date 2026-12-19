@@ -179,6 +179,14 @@ describe("first-owner setup", { timeout: 60_000 }, () => {
     expect(window.location.hash).toBe("");
   });
 
+  it("masks the setup token without a password field, so Safari offers no strong password over it", () => {
+    render(<OwnerSetupScreen expiresAt={null} onClaim={vi.fn(async () => undefined)} />);
+    const input = screen.getByLabelText("One-time setup token") as HTMLInputElement;
+    expect(input.type).toBe("text");
+    expect(input.getAttribute("autocomplete")).toBe("one-time-code");
+    expect(input.style.getPropertyValue("-webkit-text-security") || (input.style as unknown as Record<string, string>).webkitTextSecurity).toBe("disc");
+  });
+
   it("shows the owner a first-run checklist before the setup claim", () => {
     render(<OwnerSetupScreen expiresAt={null} onClaim={vi.fn(async () => undefined)} />);
 

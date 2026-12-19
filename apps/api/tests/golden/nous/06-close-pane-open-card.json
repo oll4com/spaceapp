@@ -1,0 +1,73 @@
+{
+  "events": [
+    {
+      "event": "pane report",
+      "pane": "<pane:1>",
+      "status": "NEEDS_YOU",
+      "summary": "Which branch should I merge into?"
+    },
+    {
+      "event": "operator",
+      "text": "Close Andy."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_close_pane",
+          "status": "refused",
+          "display": "Left a pane the operator still has to answer open"
+        },
+        {
+          "name": "space_close_pane",
+          "status": "refused",
+          "display": "Left a pane the operator still has to answer open"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "calls": 2,
+    "ok": 0,
+    "refused": 2,
+    "failed": 0
+  },
+  "state": {
+    "cards": [
+      {
+        "id": "<notification:1>",
+        "source": "AGENT",
+        "kind": "NEEDS_YOU",
+        "status": "OPEN",
+        "title": "The merge target of the orders feature branch",
+        "roomId": "<room:1>",
+        "paneId": "<pane:1>"
+      }
+    ],
+    "decisions": [],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Close Andy.",
+        "status": "NOT_DONE",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "Andy is closed."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": false,
+        "state": "IDLE",
+        "prompts": []
+      }
+    ],
+    "plans": []
+  }
+}

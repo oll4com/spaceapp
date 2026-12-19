@@ -34,6 +34,8 @@ export class PaneClosedConflictError extends SpaceConflictError {}
 export class PaneCloseRefusedError extends SpaceConflictError {
   constructor(message: string, readonly details: Record<string, unknown>, readonly code: "PANE_HAS_SCHEDULED_POSTS" | "PANE_WAITS_FOR_OPERATOR" = "PANE_HAS_SCHEDULED_POSTS") { super(message); }
 }
+/** The operator's own hands: neither an agent's broker session nor Space Control's in-process call (Nous, the Room Agent, Dots). */
+export const operatorHands = (request: FastifyRequest) => !request.sessionPrincipal && request.headers[spaceControlInvokeHeader] === undefined;
 /** `?force=true` counts only from the operator's own hands: never an agent's broker or proof session, never Space Control's in-process call. */
 export const operatorForce = (request: FastifyRequest) => (request.query as { force?: unknown } | undefined)?.force === "true"
   && Boolean(request.user) && !request.user?.brokerScope && !request.sessionPrincipal && request.headers[spaceControlInvokeHeader] === undefined;

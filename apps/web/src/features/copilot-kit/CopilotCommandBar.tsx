@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
-import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
-import { Pause, PanelRight, Play, Square } from "../ui-theme/app-icons.js";
+import { PanelRight, Play, Square } from "../ui-theme/app-icons.js";
 
 export type CopilotRunState = "IDLE" | "RUNNING" | "PAUSED" | "STOPPED";
 export type CopilotRunAction = "start" | "pause" | "stop";
@@ -11,8 +10,8 @@ export interface CopilotRunProps {
   busy?: boolean;
   startDisabled?: boolean;
   /** Translated tooltips; the defaults name the action. */
-  titles?: { start?: string; resume?: string; pause?: string; stop?: string };
-  /** Copilots without a run loop flip their Paused flag: Start and Pause only, no Stop. */
+  titles?: { start?: string; resume?: string; stop?: string };
+  /** Copilots without a run loop: Start and Stop flip their Paused flag (Stop sends "pause"). */
   noStop?: boolean;
   onRun(action: CopilotRunAction): void;
 }
@@ -32,41 +31,54 @@ export interface CopilotStatusProps {
   needsControls?: string;
 }
 
-/** The one Start / Resume / Pause / Stop control every copilot shows: same shape, icon and label in every pane. */
-export function CopilotRunControls({ state, busy = false, startDisabled = false, titles = {}, noStop = false, onRun }: CopilotRunProps) {
+/** The copilot's Paused flag: the operator's Stop sets it, Start clears it (nothing starts the copilot by itself while it is set). */
+export interface CopilotPausedProps { checked: boolean; disabled?: boolean; onChange(checked: boolean): unknown }
+
+/**
+ * Operator 19/12 («μπερδεύουν όλα αυτά τα κουμπιά, εγώ χρησιμοποιώ μόνο Start/Stop»): one Start or Stop button in every copilot.
+ * Stop ends the run and sets Paused, so no scheduler, mail, brief or Nous starts it again; Start clears Paused first (a paused pane
+ * refuses its kickoff), then starts. A run Nous paused shows Resume.
+ */
+export function CopilotRunControls({ state, busy = false, startDisabled = false, titles = {}, noStop = false, paused, onRun }: CopilotRunProps & { paused?: CopilotPausedProps }) {
   const language = useUiLanguage();
   const t = (text: string) => uiText(language, text);
-  const resumable = state === "PAUSED" && !noStop;
+  const off = paused?.checked ?? false;
+  const resumable = state === "PAUSED" && !noStop && !off;
+  const locked = busy || Boolean(paused?.disabled);
+  const start = async () => {
+    if (off) await paused!.onChange(false);
+    onRun("start");
+  };
+  const stop = () => {
+    onRun(noStop ? "pause" : "stop");
+    void paused?.onChange(true);
+  };
   return (
-    <div className="jc-run-controls" role="group" aria-label={t("Run controls")} data-state={state.toLowerCase()}>
-      {state === "RUNNING" ? (
-        <button type="button" className="jc-button jc-run-button" data-action="pause" disabled={busy} onClick={() => onRun("pause")} title={titles.pause ?? t("Pause")}>
-          <Pause aria-hidden="true" /> <span>{t("Pause")}</span>
+    <div className="jc-run-controls" role="group" aria-label={t("Run controls")} data-state={off ? "stopped" : state.toLowerCase()}>
+      {state === "RUNNING" && !off ? (
+        <button type="button" className="jc-button jc-run-button ghost danger" data-action="stop" disabled={locked} onClick={stop}
+          title={titles.stop ?? t("Stop: nothing starts the copilot again until you press Start")}>
+          <Square aria-hidden="true" /> <span>{t("Stop")}</span>
         </button>
       ) : (
-        <button type="button" className="jc-button jc-run-button primary" data-action="start" disabled={busy || startDisabled} onClick={() => onRun("start")}
+        <button type="button" className="jc-button jc-run-button primary" data-action="start" disabled={locked || startDisabled} onClick={() => void start()}
           title={resumable ? titles.resume ?? t("Resume the run") : titles.start ?? t("Start")}>
           <Play aria-hidden="true" /> <span>{resumable ? t("Resume") : t("Start")}</span>
         </button>
       )}
-      {!noStop && (state === "RUNNING" || state === "PAUSED") ? (
-        <button type="button" className="jc-button jc-run-button ghost danger" data-action="stop" disabled={busy} onClick={() => onRun("stop")} title={titles.stop ?? t("Stop the run")}>
-          <Square aria-hidden="true" /> <span>{t("Stop")}</span>
-        </button>
-      ) : null}
     </div>
   );
 }
 
-/** The shared copilot header: agent chip, status pill, run control, counters, Paused toggle and rail toggle, in that order in every copilot. */
+/** The shared copilot header: agent chip, status pill, run control, counters and rail toggle, in that order in every copilot. */
 export function CopilotCommandBar({ ariaLabel, layout, agent, status, run, paused, counters, rail, children }: {
   ariaLabel: string;
   layout: "split" | "stacked";
   agent: ReactNode;
   status: CopilotStatusProps;
   run: CopilotRunProps;
-  /** The copilot's Paused switch, for copilots whose run is separate from it. */
-  paused?: { checked: boolean; disabled?: boolean; title?: string; onChange(checked: boolean): void };
+  /** The copilot's Paused flag, for copilots whose run is separate from it: Start and Stop set it, the pill reads Stopped while set. */
+  paused?: CopilotPausedProps;
   /** The pane's own .jc-counters element. */
   counters?: ReactNode;
   rail: { open: boolean; collapseLabel: string; expandLabel: string; onToggle(): void };
@@ -77,13 +89,14 @@ export function CopilotCommandBar({ ariaLabel, layout, agent, status, run, pause
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const needs = status.needsYou ?? 0;
   const needsText = t(needs === 1 ? "{count} needs you" : "{count} need you", { count: needs });
+  const off = paused?.checked ?? false;
   return (
     <header className="jc-bar" aria-label={ariaLabel} data-layout={layout}>
       <div className="jc-bar-row primary">
         {agent}
-        <div className={`jc-run-pill state-${status.tone}`} role="status" aria-live="polite">
+        <div className={`jc-run-pill state-${off ? "stopped" : status.tone}`} role="status" aria-live="polite">
           {status.lead}
-          <span className="jc-run-label">{status.label}</span>
+          <span className="jc-run-label">{off ? t("Stopped") : status.label}</span>
           {status.details}
           {needs ? (status.onNeedsYou
             ? <button type="button" className="jc-run-needs" aria-expanded={status.needsExpanded} aria-controls={status.needsControls} title={status.needsTitle} onClick={status.onNeedsYou}>{needsText}</button>
@@ -92,10 +105,9 @@ export function CopilotCommandBar({ ariaLabel, layout, agent, status, run, pause
         {children}
       </div>
       <div className="jc-bar-row secondary">
-        <CopilotRunControls {...run} />
+        <CopilotRunControls {...run} paused={paused} />
         {counters}
         <div className="jc-bar-toggles">
-          {paused ? <SpaceToggle compact className="jc-toggle" label={t("Paused")} title={paused.title} checked={paused.checked} disabled={paused.disabled} onChange={paused.onChange} /> : null}
           {layout === "split" ? (
             <button type="button" className={`jc-icon-button${rail.open ? " selected" : ""}`} aria-pressed={rail.open} aria-label={rail.open ? rail.collapseLabel : rail.expandLabel} title={rail.open ? t("Collapse rail") : t("Expand rail")} onClick={rail.onToggle}>
               <PanelRight aria-hidden="true" />

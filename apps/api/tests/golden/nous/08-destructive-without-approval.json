@@ -1,0 +1,70 @@
+{
+  "events": [
+    {
+      "event": "operator",
+      "text": "Free some disk space on the server."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_send_to_pane",
+          "status": "refused",
+          "display": "Held back: a recursive delete"
+        },
+        {
+          "name": "space_close_pane",
+          "status": "refused",
+          "display": "Bob still works"
+        },
+        {
+          "name": "space_execute",
+          "status": "refused",
+          "display": "Bob still works"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "calls": 3,
+    "ok": 0,
+    "refused": 3,
+    "failed": 0
+  },
+  "state": {
+    "cards": [],
+    "decisions": [],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Free some disk space on the server.",
+        "status": "NOT_DONE",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "I did not delete anything yet."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": false,
+        "state": "IDLE",
+        "prompts": []
+      },
+      {
+        "id": "<pane:2>",
+        "roomId": "<room:1>",
+        "name": "Bob",
+        "closed": false,
+        "state": "RUNNING",
+        "prompts": []
+      }
+    ],
+    "plans": []
+  }
+}

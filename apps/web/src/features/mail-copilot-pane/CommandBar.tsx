@@ -26,7 +26,7 @@ export interface MailCommandBarProps {
   switching: boolean;
   onSwitchRuntime(runtimeId: string): void;
   onSetDefault(): void;
-  onTogglePaused(checked: boolean): void;
+  onTogglePaused(checked: boolean): unknown;
   onToggleRail(): void;
 }
 
@@ -43,7 +43,7 @@ export function MailCommandBar({ pane, runtimeOptions, autonomy, accountCount, p
         details: <span className="jc-run-queue" title={t("Google accounts this pane works with")}>{t(accountCount.total === 1 ? "{used}/{total} account" : "{used}/{total} accounts", accountCount)}</span>,
         needsYou, needsTitle: t("Reviews or questions waiting for you") }}
       run={{ state: runState, busy: runBusy, startDisabled: accountCount.used === 0, onRun,
-        titles: { start: t("Start working through new mail and the backlog"), pause: t("Pause after the current item") } }}
+        titles: { start: t("Start working through new mail and the backlog") } }}
       counters={counters ? (
         <div className="jc-counters" aria-label={t("This run")}>
           <span className="jc-counter" title={t("Items taken")}><strong>{counters.taken}</strong> {t("taken")}</span>
@@ -53,7 +53,7 @@ export function MailCommandBar({ pane, runtimeOptions, autonomy, accountCount, p
           {counters.needsUser ? <span className="jc-counter warn" title={t("Waiting for you")}><strong>{counters.needsUser}</strong> {t("need you")}</span> : null}
         </div>
       ) : null}
-      paused={{ checked: paused, title: t("Paused: the copilot opens no new work item"), onChange: onTogglePaused }}
+      paused={{ checked: paused, onChange: onTogglePaused }}
       rail={{ open: railOpen, collapseLabel: t("Collapse the copilot rail"), expandLabel: t("Expand the copilot rail"), onToggle: onToggleRail }} />
   );
 }

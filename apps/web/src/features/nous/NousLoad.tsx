@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { NousLinkedLoad, NousLoad as NousLoadView, NousLoadAverage, NousLoadPart, NousLoadRange } from "@space/contracts";
+import type { NousLinkedLoad, NousLoad as NousLoadView, NousLoadAverage, NousLoadPart, NousLoadRange, NousWorkPeriod, NousWorkUnits } from "@space/contracts";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockChips, DockState } from "../dock-kit/DockKit.js";
@@ -93,6 +93,15 @@ export function NousLoad({ active }: { active: boolean }) {
         <Average label="7 days" average={averages.week} versus="the 7 days before" />
         <Average label="30 days" average={averages.month} versus="the 30 days before" />
       </dl>
+      {load.work ? (
+        <><WorkCostWave work={load.work} />
+        <dl className="nous-load-averages nous-load-work" aria-label="Work per token">
+          <WorkCost label="Today so far" period={load.work.today} versus="yesterday" />
+          <WorkCost label="Yesterday" period={load.work.yesterday} versus="the day before" />
+          <WorkCost label="7 days" period={load.work.week} versus="the 7 days before" />
+          <WorkCost label="30 days" period={load.work.month} versus="the 30 days before" />
+        </dl></>
+      ) : null}
       <footer className="nous-load-footer">
         <span>{averages.bestDay ? `Best day ${averages.bestDay.day}: ${Math.round(averages.bestDay.value)}%` : "No full day yet"}</span>
         <span>{error ? error : load.at ? `Updated ${formatUserTime(load.at)}` : "No sample yet"}</span>
@@ -162,6 +171,45 @@ function Average({ label, average, versus }: { label: string; average: NousLoadA
           aria-label={`${trend === "flat" ? "about the same as" : `${trend} ${Math.abs(change!)} points from`} ${versus}`}>
           {trend === "up" ? "▲" : trend === "down" ? "▼" : "▬"}{trend === "flat" ? "" : ` ${Math.abs(change!)}`}</span> : null}
       </dd>
+    </div>
+  );
+}
+
+/**
+ * Work per token (operator 19/12, plan clipboard:TSRt6U3FDZof step 15): what a work unit (a plan step completed, a ticket, another DONE) cost
+ * over UTC days; a lower $/WU than the period before is better, so its trend reads green going down.
+ */
+/** $/WU day by day over the last 30 UTC days with a WU (operator 19/12); the dashed line is the last 7 whole days' $/WU, lower is better. */
+export function WorkCostWave({ work }: { work: NousWorkUnits }) {
+  const values = work.days.slice(-30).filter((day) => day.wu > 0).map((day) => day.usd / day.wu);
+  if (values.length < 2) return null;
+  const week = work.week.value.usdPerWu ?? 0;
+  const top = Math.max(week, ...values) * 1.1;
+  return (
+    <figure className="nous-load-work-wave">
+      <figcaption className="nous-muted">$/WU a day, last 30 days · dashed: 7 days ${week.toFixed(2)}/WU · lower is better</figcaption>
+      <div className="nous-load-graph">
+        <LoadWave values={values} target={week} bounds={[0, top]} animate={false}
+          label={`$ per work unit for each of the last ${values.length} days with work; the latest $${values.at(-1)!.toFixed(2)}, the 7 days $${week.toFixed(2)}`} />
+      </div>
+    </figure>
+  );
+}
+
+export function WorkCost({ label, period, versus }: { label: string; period: { value: NousWorkPeriod; previous: NousWorkPeriod }; versus: string }) {
+  const [now, before] = [period.value.usdPerWu, period.previous.usdPerWu];
+  const change = now !== null && before ? Math.round((now / before - 1) * 100) : null;
+  const trend = change === null ? null : change > 2 ? "worse" : change < -2 ? "better" : "flat";
+  return (
+    <div className="nous-load-average">
+      <dt>{label} · work per token</dt>
+      <dd>
+        <strong>{now === null ? "no WU" : `$${now.toFixed(2)}/WU`}</strong>
+        {trend ? <span className={`nous-load-trend is-${trend}`} title={`${change! > 0 ? "+" : ""}${change}% $/WU from ${versus}`}
+          aria-label={`${trend === "flat" ? "about the same as" : `${trend}, ${Math.abs(change!)}% ${change! > 0 ? "more" : "less"} a unit than`} ${versus}`}>
+          {trend === "worse" ? "▲" : trend === "better" ? "▼" : "▬"}{trend === "flat" ? "" : ` ${Math.abs(change!)}%`}</span> : null}
+      </dd>
+      <p className="nous-load-work-detail">{`${period.value.wu} WU · $${Math.round(period.value.usd)} · ${period.value.mtokPerWu === null ? "–" : `${period.value.mtokPerWu.toFixed(1)}M`} tokens/WU · FAILED ${period.value.failedPerWu === null ? "–" : period.value.failedPerWu.toFixed(2)}/WU`}</p>
     </div>
   );
 }

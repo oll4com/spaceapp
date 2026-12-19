@@ -441,7 +441,7 @@ describe("AgentSessionsDock", () => {
     expect(within(card).getByText("Nous")).toBeTruthy();
 
     const opener = screen.getByRole("combobox", { name: "Opened by" }) as HTMLSelectElement;
-    expect([...opener.options].map((option) => option.text)).toEqual(["Opened by anyone", "Opened by me", "Opened by Nous", "Opened by copilots"]);
+    expect([...opener.options].map((option) => option.text)).toEqual(["By anyone", "By me", "By Nous", "By copilots"]);
     fireEvent.change(opener, { target: { value: "nous" } });
     await waitFor(() => expect(mocks.agentSessions).toHaveBeenLastCalledWith(expect.objectContaining({ openedBy: "nous" })));
     fireEvent.change(screen.getByRole("combobox", { name: "Session status" }), { target: { value: "closed" } });
@@ -454,6 +454,8 @@ describe("AgentSessionsDock", () => {
     const testDir = dirname(fileURLToPath(import.meta.url));
     const source = readFileSync(resolve(testDir, "../src/features/agent-sessions/AgentSessionsDock.tsx"), "utf8");
     expect(source).not.toMatch(/\bsetInterval\b/);
+    // auto-animate tweens each group's width while the dock resizes, sliding the list's scrollbar across it (operator video 19/12).
+    expect(source).not.toMatch(/auto-animate/);
   });
 
   it("opens and leaves fullscreen", async () => {

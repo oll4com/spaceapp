@@ -128,11 +128,12 @@ it("gives a T3 Code pane its own worktree of the room project, as for CLI panes"
   expect(create).toHaveBeenCalledTimes(3);
 });
 
-it("opens Nous's panes blue and everyone else's uncolored, and a fresh pane Nous opened is never the operator's", async () => {
+it("opens Nous's panes blue, the operator's yellow and a Task's or agent's purple, and a fresh pane Nous opened is never the operator's", async () => {
   const { room, commands } = setup(new WorktreeService(await scratchRoot()), "/test/project");
-  const open = (requestId: string, counts: Record<string, number> = { files: 1 }) => commands.execute(room.id, "user_1", { requestId, catalogVersion: commands.version, action: { type: "OPEN_PANES", counts } }, "trace_1");
+  const open = (requestId: string, counts: Record<string, number> = { files: 1 }, byOperator = false) => commands.execute(room.id, "user_1", { requestId, catalogVersion: commands.version, action: { type: "OPEN_PANES", counts } }, "trace_1", byOperator);
   expect((await open("nous:turn_1:call_1")).data.map(pane => pane.categoryColor)).toEqual(["blue"]);
-  expect((await open("room-agent:abc")).data.map(pane => pane.categoryColor)).toEqual([null]);
+  expect((await open("room-agent:abc")).data.map(pane => pane.categoryColor)).toEqual(["purple"]);
+  expect((await open("req:web_operator", { files: 1 }, true)).data.map(pane => pane.categoryColor)).toEqual(["yellow"]);
   // 30/11 Bruno/Bob: Nous opened a CLI pane and could not close it a minute later ("Space never prompted it: the operator works there").
   const cli = (pane: object) => ({ ...pane, mode: "TERMINAL", terminalRuntimeId: "cli:claude" }) as never;
   const [nous] = (await open("nous:turn_2:call_1")).data, [operator] = (await open("control_open_x")).data;

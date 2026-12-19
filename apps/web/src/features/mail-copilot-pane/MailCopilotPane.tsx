@@ -184,7 +184,7 @@ export function MailCopilotPane({ pane, isVisible, terminal }: MailCopilotPanePr
       <MailCommandBar pane={pane} runtimeOptions={runtimeOptions} autonomy={autonomy} accountCount={{ used: usedAccounts.length, total: data.accounts.length }} paused={paused}
         runState={runState} counters={data.run?.run?.counters ?? null} needsYou={pending.length} runBusy={runBusy} onRun={(action) => void runAction(action)}
         railOpen={railOpen} layout={layout} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()}
-        onTogglePaused={(checked) => void togglePaused(checked)} onToggleRail={toggleRail} />
+        onTogglePaused={togglePaused} onToggleRail={toggleRail} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">
         <section className="jc-main mc-main" aria-label={t("Mailbox")} data-active={mailShown ? "true" : "false"} aria-hidden={mailShown ? undefined : "true"}>

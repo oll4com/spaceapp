@@ -147,7 +147,7 @@
 .space-shell.shell-desktop[data-ui-theme="modern"] .activity-log-filter {
   background: var(--modern-surface-raised); border-color: var(--modern-border); color: var(--modern-text);
 }
-.shell-desktop .side-surface .dock-panel { gap: .7rem; }
+.shell-desktop .side-surface .dock-panel { gap: var(--dock-gap, 0.6rem); }
 .shell-desktop .side-surface .dock-panel > header { padding-bottom: .6rem; }
 .shell-desktop .side-surface button:focus-visible { outline: 2px solid var(--room-accent, #79b8ff); outline-offset: -2px; }
 @media (min-width: 1024px) and (max-width: 1250px) {

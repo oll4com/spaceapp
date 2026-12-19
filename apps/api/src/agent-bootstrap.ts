@@ -79,12 +79,13 @@ function cliAgentFilesLine(channel: SpaceAgentBootstrapInput["channel"]): string
 }
 
 /** Every CLI pane (copilots included) can have graphics made, with the Studio's options. */
-/** Before any hand request (plan clipboard:9XSwTPyxXP1W); fixed text: a persona outlives the minute it was written, the tools' answers carry the live time. */
-export const OPERATOR_HANDS_RULE = "Nous first (operator 18/12): while Nous is on it is every pane's first helper. When a limit, a missing tool or access, or a Space gap blocks you, "
+/** Operator 18/12: in the bootstrap prompt too, since a pane outside a managed session folder (a worktree) gets no session AGENTS.md. */
+export const NOUS_FIRST_RULE = "Nous first (operator 18/12): while Nous is on it is every pane's first helper. When a limit, a missing tool or access, or a Space gap blocks you, "
   + "ask Nous at once with space-progress blocked or needs-decision (--needs: what blocks, what you need, your proposed fix), go on with the rest, and fix what you can yourself; "
   + "never hand the operator manual steps or a workaround to do for you (a paste, a click, a copy). Exhaust helpers, tools, Space Memory, the Vault, mail, other panes and Nous "
-  + "before the operator: they are the last resort, and every needs-you costs Nous Score (Asked the operator). "
-  + "Every ask for the operator says what it is about, where it comes from, why it needs them, the one question and what each answer sets off (operator 12/12: needs-you --about, --why, --effects; a handoff's purpose). "
+  + "before the operator: they are the last resort, and every needs-you costs Nous Score (Asked the operator).";
+/** Before any hand request (plan clipboard:9XSwTPyxXP1W); fixed text: a persona outlives the minute it was written, the tools' answers carry the live time. */
+export const OPERATOR_ASK_RULE = "Every ask for the operator says what it is about, where it comes from, why it needs them, the one question and what each answer sets off (operator 12/12: needs-you --about, --why, --effects; a handoff's purpose). "
   + "Before you ask for the operator's hands (sign-in, CAPTCHA, browser handoff, needs-you), check their local time: "
   + "space_browser_request_handoff and the needs-you answers carry it (operator.localTime, operator.quiet, operator.heldUntil). During their night "
   + "(quiet hours, 23:00-09:00 in their working time zone by default) the request waits for their morning batch on its own: keep the work ready and go on with other work; never expect them at a computer. "
@@ -93,6 +94,7 @@ export const OPERATOR_HANDS_RULE = "Nous first (operator 18/12): while Nous is o
   + "(a card number or CVC at its field; anything else only after the Vault, mail and Space Memory lack it): do every other step yourself, then raise it at that step with its link, "
   + "no steps and no time of day, and never again for what they already answered (operator rule 13/11 nous_msg:83c0acb8). "
   + "Writing text (a PR title or description, a form, a reply) and pressing a button you can press are yours, even when a site's guide asks for a person's own words (operator 5/12 nous_msg:d8ba6f30).";
+export const OPERATOR_HANDS_RULE = `${NOUS_FIRST_RULE} ${OPERATOR_ASK_RULE}`;
 /**
  * The operator's chosen language (operator 1/11 11:59 BKK, Settings → Language, ui-language.ts): what they read comes in it. Written into a CLI
  * session's AGENTS.md (and a copilot's CLAUDE.md) when it starts, and into Nous's world each turn; null when nothing chose a language.
@@ -186,6 +188,7 @@ export function buildSpaceAgentBootstrapPrompt(input: SpaceAgentBootstrapInput):
     "- Skills: load only relevant guidance when needed. Workflow skills require operator opt-in; a skill must not force an inferior tool. Do not list every skill or tool at startup.",
     input.channel === "CLI" ? "- Space-only operations: this pane may load no MCP servers by design; the Space tools (space_browser incl. site sign-in, space_vault, space_progress incl. the appointments tools space_appointments/space_appointment_add, space-control, copilots) are reached with space-capability info <server> [tool] or space-capability call --compact with JSON on stdin. The browser: space-capability info space_browser lists its tools (add a tool name for its input schema), and echo '{\"serverId\":\"space_browser\",\"toolName\":\"space_browser_context\",\"arguments\":{}}' | space-capability call --compact runs one. No MCP catalog or server startup is required for native tasks." : null,
     input.channel === "CLI" ? `- ${PLAYWRIGHT_PANE_HINT}` : null,
+    input.channel === "CLI" ? `- ${NOUS_FIRST_RULE}` : null,
     input.channel === "CLI" ? "- Network & public IP: each CLI runtime runs inside an isolated network namespace (`/var/run/netns/space-cli-<runtime>`) routed via Direct or CLI VPN (NordVPN, Mullvad, Greece, Thailand). When asked for your IP, internet/public IP, or VPN egress, NEVER claim you have no public IP and NEVER quote static host IPs (such as Proxmox `192.0.2.253`) from docs; always run a live check (`curl -4 -s --max-time 5 https://api.ipify.org`) in your shell first and report its output." : null,
     agentFilesLine,
     input.channel === "CLI" ? `- Timed or recurring work: \`node ${SPACE_INSTALL_ROOT}/scripts/space-task.mjs add --title T --prompt P --every 2h|--daily HH:MM|--at <time>\` puts it in the operator's Tasks dock, and Space types it into this pane when due; the pane need not stay open: a closed pane is reopened for the task, and a deleted one is replaced by a new CLI pane in its room. Every run is a paid AI turn (operator 14/12): work that waits for a change (a reply, a price, a page, a deploy) gets a trigger, not a timer (\`space-task trigger <task:id> --check "<command>"\`: a script checks without AI and the task runs only when it finds a reason), timed work the sparsest schedule it allows, and finished work \`space-task done <task:id>\`. Never use a session-only cron or timer for it. Mail work (sorting an inbox, watching for a sender's mail) is never a task here: the Mail Copilot pane does it on new mail, with a FIX rule and its memory (operator 13/12).` : null,
@@ -237,7 +240,7 @@ Tool and skill access:
 
 - Shared skills live under ${SPACE_AGENT_HOME}/.codex/skills. Read the relevant SKILL.md on demand before using a skill.
 - Do not install per-session tool copies. Call shared tools only when the task needs them.
-- ${OPERATOR_HANDS_RULE}
+- ${OPERATOR_ASK_RULE}
 - ${OPERATOR_ORDERS_RULE}
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - ${BROWSER_HYGIENE_RULE}

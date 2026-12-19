@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ codex: vi.fn(), agy: vi.fn(), claude: vi.fn(), apiProviders: vi.fn(), tokenUsage: vi.fn(), credits: vi.fn(), redeem: vi.fn() }));
+const mocks = vi.hoisted(() => ({ codex: vi.fn(), agy: vi.fn(), claude: vi.fn(), apiProviders: vi.fn(), tokenUsage: vi.fn(), credits: vi.fn(), redeem: vi.fn(), load: vi.fn() }));
 vi.mock("../src/api.js", () => ({
   api: {
     toolbarUsageAccounts: mocks.codex,
@@ -9,6 +9,7 @@ vi.mock("../src/api.js", () => ({
     toolbarClaudeUsageAccounts: mocks.claude,
     toolbarApiProviderAccounts: mocks.apiProviders,
     nousTokenUsage: mocks.tokenUsage,
+    nousLoad: mocks.load,
     toolbarResetCredits: mocks.credits,
     redeemToolbarResetCredit: mocks.redeem,
     gatewayAnthropicBilling: async () => null,
@@ -178,6 +179,10 @@ describe("Nous Quotas view (operator 2026-10-29, plan clipboard:4pyungpPsrfD)", 
     await waitFor(() => expect(mocks.tokenUsage).toHaveBeenLastCalledWith("week"));
   });
   it("counts only Nous activity in Token costs across all three periods", async () => {
+    // Plan clipboard:TSRt6U3FDZof step 14: work per token from the Load view, per period.
+    const period = (wu: number, usd: number) => ({ days: 1, wu, usd, tokens: usd * 2e6, failed: 0, usdPerWu: usd / wu, mtokPerWu: usd * 2 / wu, failedPerWu: 0 });
+    mocks.load.mockResolvedValue({ work: { today: { value: period(5, 20), previous: period(10, 20) }, yesterday: { value: period(1, 1), previous: period(1, 1) },
+      week: { value: period(100, 300), previous: period(100, 400) }, month: { value: period(1, 1), previous: period(1, 1) }, days: [] } });
     render(<NousTokenUsage active nousOnly />);
     const view = screen.getByRole("region", { name: "Nous token costs" });
     for (const [label, period] of [["Today", "day"], ["7 days", "week"], ["30 days", "month"]] as const) {
@@ -187,6 +192,9 @@ describe("Nous Quotas view (operator 2026-10-29, plan clipboard:4pyungpPsrfD)", 
       expect(view.querySelector(".nous-load-percent")?.textContent).toBe("20.1M");
       expect(within(view).queryByText("App Studio")).toBeNull();
     }
+    expect(within(within(view).getByLabelText("Work per token")).getByText("$1.00/WU")).toBeTruthy(); // 30 days, the last period clicked
+    fireEvent.click(within(view).getByRole("button", { name: "7 days" }));
+    expect(await within(view).findByLabelText("better, 25% less a unit than the 7 days before")).toBeTruthy();
     // Plan clipboard:TSRt6U3FDZof step 10: the background turn figures, in English.
     const efficiency = within(view).getByRole("list", { name: "Efficiency" });
     expect(within(efficiency).getByText("Inbox turns")).toBeTruthy();

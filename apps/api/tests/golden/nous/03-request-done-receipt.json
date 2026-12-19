@@ -1,0 +1,96 @@
+{
+  "events": [
+    {
+      "event": "operator",
+      "text": "Write the release notes for 0.2.6."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_reply_now",
+          "status": "ok",
+          "display": "Answered the operator now"
+        },
+        {
+          "name": "space_nous_outcome",
+          "status": "refused",
+          "display": "Held once: 1 PENDING request with no owner"
+        }
+      ]
+    },
+    {
+      "event": "operator",
+      "text": "Are the release notes done?"
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_request_done",
+          "status": "ok",
+          "display": "Recorded the completed request in Done"
+        },
+        {
+          "name": "space_nous_outcome",
+          "status": "ok",
+          "display": "Reported 1 request"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "calls": 4,
+    "ok": 3,
+    "refused": 1,
+    "failed": 0
+  },
+  "state": {
+    "cards": [
+      {
+        "id": "<notification:1>",
+        "source": "NOUS",
+        "kind": "REQUEST_DONE",
+        "status": "OPEN",
+        "title": "Your request is done",
+        "roomId": null,
+        "paneId": null
+      }
+    ],
+    "decisions": [],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Write the release notes for 0.2.6.",
+        "status": "DONE",
+        "doneSummary": "The release notes for 0.2.6 are in docs/releases/0.2.6.md."
+      },
+      {
+        "messageId": "<nous_msg:2>",
+        "text": "Are the release notes done?",
+        "status": "ANSWERED",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "I will write the release notes for 0.2.6.",
+      "On it.",
+      "Yes, the notes are done."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": false,
+        "state": "IDLE",
+        "prompts": []
+      }
+    ],
+    "plans": []
+  }
+}

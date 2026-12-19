@@ -9,12 +9,12 @@ the version, licence, Node requirement, runtime list and the constants quoted
 here and in the README match the code.
 
 **Reading this in the public repository.** This map describes the maintainers'
-development host: `deploy/`, `version.json`, `npm run check:claims` and
-`docker-compose.yml` are not part of the public tree, and the trust-boundary
+development host: the systemd units in `deploy/`, `version.json`,
+`npm run check:claims` and `docker-compose.yml` are not part of the public tree
+(it ships only `deploy/docker/`, the image entrypoints), and the trust-boundary
 section below is that host's sudoers model. A public install runs the Docker
-Compose packaging of `packages/run-spaceapp/templates/compose.yml` (in the public installer repository
-oll4com/spaceapp, not in this repo); its trust
-boundaries are in `docs/security-model.md`.
+Compose packaging of `packages/run-spaceapp/templates/compose.yml` in the public
+repository oll4com/spaceapp; its trust boundaries are in `docs/security-model.md`.
 
 Related documents:
 
@@ -78,7 +78,7 @@ The public installer runs a different packaging (Docker Compose with
 `spaceapp-core`, `spaceapp-cli`, PostgreSQL, Temporal and an optional
 `spaceapp-browser`; see the README). In the public repository that compose file
 is `packages/run-spaceapp/templates/compose.yml`, shipped with the `run-spaceapp`
-package; that package lives in the public installer repository oll4com/spaceapp, not in this repo.
+package.
 
 ### Data stores
 

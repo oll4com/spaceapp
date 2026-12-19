@@ -133,9 +133,8 @@ describe("MailCopilotPane", () => {
     expect(screen.getByText("2/2 accounts")).toBeTruthy();
     expect(apiMock.mailThreads).toHaveBeenCalledWith(pane.id, { account: "all", labelId: "INBOX", q: undefined });
     expect(screen.getByTestId("terminal")).toBeTruthy();
-    // Paused toggle saves the pane settings.
-    fireEvent.click(screen.getByRole("switch", { name: "Paused" }));
-    await waitFor(() => expect(apiMock.updateMailCopilotSettings).toHaveBeenCalledWith(pane.id, expect.objectContaining({ settings: expect.objectContaining({ paused: true }) })));
+    // Operator 19/12: Start/Stop only, no Paused switch in the header.
+    expect(screen.queryByRole("switch", { name: "Paused" })).toBeNull();
   });
 
   it("shows the Google accounts with their access and consent links while none allows reading mail", async () => {
@@ -311,7 +310,7 @@ describe("MailCopilotPane rail", () => {
     expect(await screen.findByRole("region", { name: "Review a reply" })).toBeTruthy();
   });
 
-  it("shows the run, the review waiting for the operator, sends the operator's edit, and pauses the run", async () => {
+  it("shows the run, the review waiting for the operator, sends the operator's edit, and stops the run", async () => {
     render(<MailCopilotPane pane={pane} isVisible terminal={<div data-testid="terminal">xterm</div>} />);
     await waitFor(() => expect(apiMock.mailCopilotRun).toHaveBeenCalledWith(pane.id));
     expect(await screen.findByText("Running · Assist")).toBeTruthy();
@@ -336,11 +335,12 @@ describe("MailCopilotPane rail", () => {
     fireEvent.change(card.getByRole("textbox", { name: "Reply text" }), { target: { value: "Hi Anna, here it is again." } });
     fireEvent.click(card.getByRole("button", { name: "Send my version" }));
     await waitFor(() => expect(apiMock.decideMailReview).toHaveBeenCalledWith(pane.id, { reviewId: "mailrev:rev00001", decision: "edit", text: "Hi Anna, here it is again." }));
-    // Pause: the pane shows the paused view it gets back (and the refresh that follows agrees).
-    apiMock.mailCopilotRun.mockResolvedValue({ run: { ...run, status: "PAUSED" }, status: "PAUSED", pending: [review], backlog: 1 });
-    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
-    await waitFor(() => expect(apiMock.pauseMailCopilotRun).toHaveBeenCalledWith(pane.id));
-    expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
+    // Stop: the run ends and Paused is set, so nothing starts the copilot again by itself.
+    apiMock.mailCopilotRun.mockResolvedValue({ run: { ...run, status: "STOPPED" }, status: "STOPPED", pending: [review], backlog: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(apiMock.stopMailCopilotRun).toHaveBeenCalledWith(pane.id));
+    await waitFor(() => expect(apiMock.updateMailCopilotSettings).toHaveBeenCalledWith(pane.id, expect.objectContaining({ settings: expect.objectContaining({ paused: true }) })));
+    expect(await screen.findByRole("button", { name: "Start" })).toBeTruthy();
   });
 
   it("operator 12/11 23:19 BKK: a card's Go to a review lands on that review in Activity and opens its mail", async () => {

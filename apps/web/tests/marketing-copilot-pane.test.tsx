@@ -101,7 +101,7 @@ describe("MarketingCopilotPane", () => {
     expect(resolveActiveTab("browser", "split")).toBe("posts");
   });
 
-  it("hosts the browser and the terminal, shows the agent, autonomy and channels, and saves Paused", async () => {
+  it("hosts the browser and the terminal, shows the agent, autonomy and channels, and has no Paused switch", async () => {
     render(<MarketingCopilotPane pane={pane} isVisible terminal={<div data-testid="terminal">xterm</div>} browser={<div data-testid="browser">chrome</div>} />);
     await waitFor(() => expect(apiMock.marketingCopilotSettings).toHaveBeenCalledWith(pane.id));
     expect(screen.getByTestId("browser")).toBeTruthy();
@@ -109,8 +109,7 @@ describe("MarketingCopilotPane", () => {
     expect(screen.getByRole("button", { name: /Copilot agent: Claude Code CLI/ })).toBeTruthy();
     expect(await screen.findByText("Idle · Assist")).toBeTruthy();
     expect(screen.getByText("10/10 channels")).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("switch", { name: "Paused" })[0]!);
-    await waitFor(() => expect(apiMock.updateMarketingCopilotSettings).toHaveBeenCalledWith(pane.id, expect.objectContaining({ settings: expect.objectContaining({ paused: true }) })));
+    expect(screen.queryByRole("switch", { name: "Paused" })).toBeNull();
   });
 
   it("lists every channel with its cap and limit and saves a channel switched off", async () => {

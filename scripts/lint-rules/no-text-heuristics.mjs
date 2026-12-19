@@ -7,6 +7,9 @@ const GREEK = /[\u0370-\u03ff\u1f00-\u1fff]/;
 const STRING_SEARCH = new Set(["includes", "startsWith", "endsWith", "indexOf", "lastIndexOf", "search"]);
 const REGEX_USE = new Set(["test", "exec", "match", "matchAll", "search", "replace", "replaceAll", "split"]);
 const ERROR_TEXT = new Set(["message", "stderr"]);
+/** The only formats `// format: <spec>` may name; a new one changes this locked file, so the operator approves it (docs/agents/locks.md). */
+export const FORMAT_SPECS = new Set(["url", "mime", "git", "sqlstate", "id-prefix", "iso-date", "semver", "http-header", "mail-header",
+  "file-path", "ansi-escape", "keyboard-layout", "test-runner-output", "secret-redaction", "sql-identifier", "cron", "base64", "hex"]);
 
 /** True when a regex source matches natural-language words rather than a format (ids, paths, codes, URLs). */
 export function isTextPattern(source) {
@@ -50,7 +53,8 @@ export default {
   create(context) {
     const formatLines = new Set();
     for (const comment of context.sourceCode.getAllComments()) {
-      if (/^\s*format:\s*\S{3,}/.test(comment.value)) formatLines.add(comment.loc.end.line);
+      const spec = /^\s*format:\s*([a-z0-9-]+)/.exec(comment.value)?.[1];
+      if (spec && FORMAT_SPECS.has(spec)) formatLines.add(comment.loc.end.line);
     }
     const exempt = (node) => formatLines.has(node.loc.start.line) || formatLines.has(node.loc.start.line - 1);
     const report = (node, messageId) => { if (!exempt(node)) context.report({ node, messageId }); };

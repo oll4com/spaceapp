@@ -1676,11 +1676,9 @@ describe("TerminalPane uploads and paste", () => {
     );
   });
 
-  // Main (3213ef2bae) shows the intervention alert for every lease denial; the
-  // operator-approved replay (2f7bd5a910) still re-sends an input denied for the
-  // exact lease it was sent with. Heartbeat/resize denials never replay (see the
-  // heartbeat test below).
-  it.each(["CLI_LEASE_STALE", "CLI_CONTROL_REQUIRED"])("shows intervention and replays a pasted key the API rejected with %s for its stale protocol-v2 lease", async (code) => {
+  // The operator-approved replay (2f7bd5a910) re-sends an input denied for the exact lease it was sent with; the red
+  // bar is only for a denial nothing was re-sent for (operator 19/12, plan v2 step 3). Heartbeats never replay (test below).
+  it.each(["CLI_LEASE_STALE", "CLI_CONTROL_REQUIRED"])("shows no red bar and replays a pasted key the API rejected with %s for its stale protocol-v2 lease", async (code) => {
     MockWebSocket.autoReady = false;
     MockWebSocket.protocolVersion = 2;
     render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
@@ -1748,11 +1746,10 @@ describe("TerminalPane uploads and paste", () => {
       );
     });
 
-    expect(await screen.findByRole("alert")).toBeTruthy();
-    expect(screen.getByText("Terminal control changed. Check the prompt before sending again.")).toBeTruthy();
     // The denied paste must not vanish: the operator sees what happened and the
     // client asks for control again instead of dropping the input.
     expect(await screen.findByText("Terminal control lease expired. Re-sending your last input.")).toBeTruthy();
+    expect(screen.queryByText("Terminal control changed. Check the prompt before sending again.")).toBeNull();
     await waitFor(() =>
       expect(socket.sent.map((frame) => JSON.parse(frame))).toContainEqual({ type: "control_request" })
     );
@@ -1847,6 +1844,8 @@ describe("TerminalPane uploads and paste", () => {
 
       expect(inputFrames()).toEqual([acceptedInput]);
       expect(screen.queryByText("Terminal control lease expired. Re-sending your last input.")).toBeNull();
+      // Nothing was re-sent, so the operator is told to check the prompt.
+      expect(screen.getByText("Terminal control changed. Check the prompt before sending again.")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

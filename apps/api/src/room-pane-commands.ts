@@ -139,7 +139,7 @@ export function createRoomPaneCommands(options: {
     return result;
   }
 
-  async function execute(roomId: string, actorId: string, raw: RoomPaneCommand, traceId: string) {
+  async function execute(roomId: string, actorId: string, raw: RoomPaneCommand, traceId: string, byOperator = false) {
     const command = roomPaneCommandSchema.parse(raw);
     if (!actorId) throw new SpaceConflictError("Authenticated command actor is required.");
     // Canonicalize counts; property order, trace IDs and mutable defaults are not the intent.
@@ -154,8 +154,9 @@ export function createRoomPaneCommands(options: {
         ? { mode: "TERMINAL", terminalRuntimeId: definition.runtimeId }
         : definition.typeId === "codex-light" ? { mode: "CHAT", terminalRuntimeId: LIGHT_CODEX_RUNTIME_ID } : { mode: definition.mode }));
     const inputs = await resolve(roomId, items);
-    // Operator 12/11: a pane Nous opens (its request ids start with "nous:") is blue, so the operator tells it apart; 0320 colored the earlier ones.
-    const panes = await options.store.createPanes(command.requestId.startsWith("nous:") ? inputs.map((input) => ({ ...input, categoryColor: "blue" as const })) : inputs, traceId, claim);
+    // Operator 12/11 + 19/12: the opener colors a pane: Nous (request ids "nous:") blue, the operator yellow, a Task or another agent purple.
+    const categoryColor = command.requestId.startsWith("nous:") ? "blue" as const : byOperator ? "yellow" as const : "purple" as const;
+    const panes = await options.store.createPanes(inputs.map((input) => ({ ...input, categoryColor })), traceId, claim);
     if (command.requestId.startsWith("nous:")) for (const pane of panes) nousOpened.add(pane.id);
     return { roomId, requestId: command.requestId, data: panes, skipped: [] as SkippedPaneType[] };
   }

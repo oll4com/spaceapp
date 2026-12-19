@@ -106,7 +106,7 @@ describe("SecurityCopilotPane", () => {
     await waitFor(() => expect(apiMock.updateSecurityCopilotFinding).toHaveBeenCalledWith(pane.id, "secfind:plain001", "ACCEPTED", "Test VM, rebuilt weekly"));
   });
 
-  it("starts the run from the command bar and then offers Pause and Stop", async () => {
+  it("starts the run from the command bar and then offers Stop only", async () => {
     apiMock.securityCopilotRun.mockResolvedValue({ ...state().run, status: "RUNNING", kickoffSent: true });
     render(<SecurityCopilotPane pane={pane} isVisible terminal={<div />} />);
     await screen.findByRole("list", { name: "Open findings" });
@@ -114,8 +114,8 @@ describe("SecurityCopilotPane", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     await waitFor(() => expect(apiMock.securityCopilotRun).toHaveBeenCalledWith(pane.id, "start"));
     expect(await screen.findByText("Run started: the agent got its kickoff.")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Pause" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
   });
 
   it("switches the pane to Assist from Setup", async () => {

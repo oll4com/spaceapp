@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CopilotRunControls, type CopilotRunState } from "../src/features/copilot-kit/CopilotCommandBar.js";
 
@@ -8,18 +8,39 @@ afterEach(cleanup);
 
 const labels = () => screen.getAllByRole("button").map((button) => button.textContent?.trim());
 
-describe("CopilotRunControls (operator 15/12: one Start/Pause/Stop in every copilot)", () => {
+describe("CopilotRunControls (operator 19/12: one Start or Stop in every copilot)", () => {
   it.each<[CopilotRunState, boolean, string[]]>([
     ["IDLE", false, ["Start"]],
     ["STOPPED", false, ["Start"]],
-    ["RUNNING", false, ["Pause", "Stop"]],
-    ["PAUSED", false, ["Resume", "Stop"]],
-    ["RUNNING", true, ["Pause"]],
+    ["RUNNING", false, ["Stop"]],
+    ["PAUSED", false, ["Resume"]],
+    ["RUNNING", true, ["Stop"]],
     ["PAUSED", true, ["Start"]],
   ])("%s (noStop %s) shows icon + label buttons %j", (state, noStop, expected) => {
     render(<CopilotRunControls state={state} noStop={noStop} onRun={vi.fn()} />);
     expect(labels()).toEqual(expected);
     for (const button of screen.getAllByRole("button")) expect(button.querySelector("svg")).toBeTruthy();
+  });
+
+  it("Stop ends the run and sets Paused; Start clears Paused before it starts", async () => {
+    const order: string[] = [];
+    const paused = { checked: false, onChange: vi.fn(async (checked: boolean) => { order.push(`paused:${checked}`); }) };
+    const onRun = vi.fn((action: string) => { order.push(action); });
+    const view = render(<CopilotRunControls state="RUNNING" paused={paused} onRun={onRun} />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(order).toEqual(["stop", "paused:true"]);
+    order.length = 0;
+    // A paused pane reads stopped even while a run row says RUNNING: its agent takes nothing.
+    view.rerender(<CopilotRunControls state="RUNNING" paused={{ ...paused, checked: true }} onRun={onRun} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(order).toEqual(["paused:false", "start"]));
+  });
+
+  it("a copilot without a run loop sends pause for Stop", () => {
+    const onRun = vi.fn();
+    render(<CopilotRunControls state="RUNNING" noStop onRun={onRun} />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(onRun).toHaveBeenCalledWith("pause");
   });
 
   it("no copilot pane renders its own command bar or run buttons", () => {

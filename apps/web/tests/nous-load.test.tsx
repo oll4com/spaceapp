@@ -121,3 +121,18 @@ it("shows nothing more without links", async () => {
   await screen.findByRole("button", { name: "7 days" });
   expect(screen.queryByRole("region", { name: "Linked SpaceApps" })).toBeNull();
 });
+
+it("shows work per token beside the load (operator 19/12): $/WU against the period before, green when a unit got cheaper", async () => {
+  const period = (wu: number, usd: number, failed = 0) => ({ days: 1, wu, usd, tokens: usd * 2e6, failed, usdPerWu: wu ? usd / wu : null, mtokPerWu: wu ? usd * 2 / wu : null, failedPerWu: wu ? failed / wu : null });
+  serve(() => view(42, { work: { today: { value: period(5, 20), previous: period(506, 1255) }, yesterday: { value: period(506, 1255, 20), previous: period(126, 716, 46) },
+    week: { value: period(0, 300), previous: period(0, 0) }, month: { value: period(900, 3000), previous: period(900, 3000) }, days: [{ day: "2026-12-17", wu: 126, usd: 716, failed: 46 }, { day: "2026-12-18", wu: 0, usd: 5, failed: 0 }, { day: "2026-12-19", wu: 506, usd: 1255, failed: 20 }] } }));
+  render(<NousLoad active />);
+  const work = await screen.findByLabelText("Work per token");
+  // The graph skips a day with no WU: 2 days, the latest $2.48.
+  expect(screen.getByRole("img", { name: /each of the last 2 days with work; the latest \$2\.48/ })).toBeTruthy();
+  expect(within(work).getByText("$2.48/WU")).toBeTruthy();
+  expect(within(work).getByLabelText("better, 56% less a unit than the day before").textContent).toBe("▼ 56%");
+  expect(within(work).getByLabelText("worse, 61% more a unit than yesterday").className).toContain("is-worse");
+  expect(within(work).getByText("no WU")).toBeTruthy();
+  expect(within(work).getByText("506 WU · $1255 · 5.0M tokens/WU · FAILED 0.04/WU")).toBeTruthy();
+});

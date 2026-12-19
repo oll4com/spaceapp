@@ -1,0 +1,35 @@
+import type { NousProgram } from "@space/contracts";
+import { companiesNamed } from "./company-mix.js";
+import type { SenderEvidence } from "./sender-resolution.js";
+
+/**
+ * Operator 19/12 (BytePlus, mailrev:y_l72zfyJa8p): a EXAMPLECO/Nous application was answered from space_owner@spaceapp.example, INTRATRADE's address, because our older
+ * SpaceApp mail to the same person outranked the thread's own address. Each company writes only from its own domains; a domain not listed binds no company.
+ */
+// Operator 19/12 (later): nousapp.dev and the Nous app are TOP IMPORTS' only; EXAMPLECO has no address until its new site, and Exampleco.gr (no site) sends nothing.
+export const COMPANY_DOMAINS: Record<string, readonly string[]> = { "spaceapp.dev": ["INTRATRADE"], "intratrade.gr": ["INTRATRADE"], "nousapp.dev": ["TOP IMPORTS"] };
+export const NEVER_FROM = ["Exampleco.gr"];
+export const OUR_COMPANIES = ["INTRATRADE", "EXAMPLECO", "TOP IMPORTS"];
+const companyOf = (name: string | null | undefined) => name?.replace(/\(.*?\)/g, "").trim().toUpperCase() ?? "";
+export const domainCompanies = (address: string) => COMPANY_DOMAINS[address.toLowerCase().split("@")[1] ?? ""] ?? [];
+
+/** Which of our companies a mail speaks for: its thread's program, else the companies it names, else the addresses the counterpart wrote to in this thread
+ * (`threadEvidence`: historyEvidence, whose INBOUND rows come only from the thread answered). */
+export function mailCompanies(programs: NousProgram[], threadId: string | undefined, text: string, threadEvidence: SenderEvidence[]): string[] {
+  const ofThread = threadId ? [...new Set(programs.filter((program) => program.mails.some((mail) => mail.threadId === threadId)).map((program) => companyOf(program.company)).filter((company) => OUR_COMPANIES.includes(company)))] : [];
+  if (ofThread.length) return ofThread;
+  const named = companiesNamed(text, programs, OUR_COMPANIES).filter((company) => OUR_COMPANIES.includes(company));
+  if (named.length) return named;
+  return [...new Set(threadEvidence.filter((row) => row.kind === "INBOUND").flatMap((row) => domainCompanies(row.address)))];
+}
+
+/** The domains `companies` may write from; none for a company without a domain of its own (EXAMPLECO). */
+export const companyDomains = (companies: readonly string[]) => Object.keys(COMPANY_DOMAINS).filter((domain) => COMPANY_DOMAINS[domain]!.some((company) => companies.includes(company)));
+/** Whether `address` may speak for `companies`: never from a NEVER_FROM domain, never for a company with no domain, else a domain binding none of ours or one of theirs. */
+export const fitsCompanies = (address: string, companies: readonly string[]) => {
+  if (NEVER_FROM.includes(address.toLowerCase().split("@")[1] ?? "")) return false;
+  if (!companies.length) return true;
+  if (!companyDomains(companies).length) return false;
+  const bound = domainCompanies(address);
+  return !bound.length || bound.some((company) => companies.includes(company));
+};

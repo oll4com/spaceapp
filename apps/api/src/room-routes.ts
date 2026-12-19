@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { isBrowserPane, isCliPane, operatorForce } from "./pane-guards.js";
+import { isBrowserPane, isCliPane, operatorForce, operatorHands } from "./pane-guards.js";
 import type { FastifyBaseLogger, FastifyInstance, RouteShorthandOptions } from "fastify";
 import type { BrowserHostActorContext } from "@space/browser-host";
 import {
@@ -141,6 +141,8 @@ export function registerRoomListRoutes(app: FastifyInstance, options: {
     }
     const roomName = input.name?.trim() || pickNextAvailableRoomName(existingRooms.map((r) => r.name));
     const room = await store.createRoom({ ...input, name: roomName }, request.requestIdForSpace, request.user?.id ?? null);
+    // Operator 19/12: the panes of a room the operator creates are theirs, so yellow (the store made them purple).
+    if (input.initialPaneCount > 0 && operatorHands(request)) for (const pane of await store.listPanes(room.id)) await store.updatePane(pane.id, { categoryColor: "yellow" }, request.requestIdForSpace);
     await recordAudit(store, request, {
       action: "room.create",
       targetType: "room",

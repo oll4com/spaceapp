@@ -25,7 +25,7 @@ export function createRoomRoutedActions(options: {
       if (!actor || actor.holderType !== "OPERATOR") throw new SpaceConflictError("An authenticated operator is required to open room panes.");
       const result = await options.panes.execute(roomId, actor.holderId, {
         requestId, catalogVersion: PANE_CATALOG_VERSION, action: command
-      }, traceId);
+      }, traceId, true);
       await options.publish(roomId);
       return { summary: `Created ${result.data.length} pane${result.data.length === 1 ? "" : "s"}. Connecting the panes…` };
     }

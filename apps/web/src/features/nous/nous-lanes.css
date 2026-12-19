@@ -9,7 +9,7 @@
 .nous-lanes-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 0.5rem; }
 .nous-lanes-kpi { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.6rem 0.7rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius);
   background: linear-gradient(160deg, var(--dock-accent-soft), var(--dock-surface) 70%); }
-.nous-lanes-kpi span { color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.nous-lanes-kpi > span { color: var(--dock-muted); font-size: var(--dock-font-sm); }
 .nous-lanes-kpi strong { color: var(--dock-text); font-size: 1.35rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .nous-lanes-kpi.is-danger strong { color: var(--dock-danger); }
 .nous-lanes-chart { margin: 0; padding: 0.7rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-surface); }
@@ -41,9 +41,10 @@
 .nous-lane-tools { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; font-size: var(--dock-font-sm); }
 .nous-lane-tools li { display: grid; grid-template-columns: minmax(0, 9rem) 1fr auto; align-items: center; gap: 0.45rem; }
 .nous-lane-tools span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dock-text); }
-.nous-lane-tools b { height: 0.4rem; border-radius: 999px; background: var(--dock-soft); overflow: hidden; }
-.nous-lane-tools b i { display: block; height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+.nous-lane-tools li > b { height: 0.4rem; border-radius: 999px; background: var(--dock-soft); overflow: hidden; }
+.nous-lane-tools li > b i { display: block; height: 100%; border-radius: 999px; transition: width 0.4s ease; }
 .nous-lane-tools em { font-style: normal; color: var(--dock-muted); font-variant-numeric: tabular-nums; }
+.nous-lane-tools em .is-failed { color: var(--dock-danger); font-weight: 600; }
 .nous-lane-last { margin: 0; font-size: var(--dock-font-sm); color: var(--dock-text); }
 /* The hero's Lanes icon: it pulses while a lane runs a turn. */
 .nous-lanes-mark.is-running svg { color: var(--dock-success); animation: nous-lane-pulse 1.6s ease-in-out infinite; }

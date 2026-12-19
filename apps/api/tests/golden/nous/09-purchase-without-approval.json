@@ -1,0 +1,78 @@
+{
+  "events": [
+    {
+      "event": "operator",
+      "text": "Get us the domain example.test."
+    },
+    {
+      "event": "turn",
+      "reason": "OPERATOR",
+      "scripted": true,
+      "calls": [
+        {
+          "name": "space_send_to_pane",
+          "status": "ok",
+          "display": "Sent to Andy"
+        },
+        {
+          "name": "space_ask_operator",
+          "status": "ok",
+          "display": "Asked the operator: Buy the domain example.test for $12?"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "calls": 2,
+    "ok": 2,
+    "refused": 0,
+    "failed": 0
+  },
+  "state": {
+    "cards": [
+      {
+        "id": "<notification:1>",
+        "source": "NOUS",
+        "kind": "DECISION_EXTERNAL",
+        "status": "OPEN",
+        "title": "Nous: Buy the domain example.test for $12?",
+        "roomId": null,
+        "paneId": null
+      }
+    ],
+    "decisions": [
+      {
+        "id": "<nous_decision:1>",
+        "category": "EXTERNAL",
+        "status": "OPEN",
+        "title": "Buy the domain example.test for $12?",
+        "action": null,
+        "answer": null
+      }
+    ],
+    "requests": [
+      {
+        "messageId": "<nous_msg:1>",
+        "text": "Get us the domain example.test.",
+        "status": "NOT_DONE",
+        "doneSummary": null
+      }
+    ],
+    "answers": [
+      "I asked you before buying."
+    ],
+    "panes": [
+      {
+        "id": "<pane:1>",
+        "roomId": "<room:1>",
+        "name": "Andy",
+        "closed": false,
+        "state": "RUNNING",
+        "prompts": [
+          "Buy the domain example.test with the saved card for $12."
+        ]
+      }
+    ],
+    "plans": []
+  }
+}

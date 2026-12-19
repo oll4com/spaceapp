@@ -12,7 +12,7 @@ const lanes: NousLaneView[] = [
 ];
 
 const stats: NousLaneStats = { since: "2026-12-19T00:00:00.000Z", bucket: "hour", buckets: 3, nousTurns: 8, peakConcurrent: 2, lanes: [
-  { id: "pane-steward", title: "Pane Steward", turns: 3, failed: 1, costUsd: 0.5, outputTokens: 1200, avgSeconds: 40, reports: 3, tools: [{ name: "space_lane_report", calls: 3, failed: 0 }], series: [1, 0, 2] },
+  { id: "pane-steward", title: "Pane Steward", turns: 3, failed: 1, costUsd: 0.5, outputTokens: 1200, avgSeconds: 40, reports: 3, tools: [{ name: "space_lane_report", calls: 3, failed: 0, held: 0 }, { name: "space_send_to_pane", calls: 4, failed: 1, held: 2 }], series: [1, 0, 2] },
   { id: "copilot-desk", title: "Copilot Desk", turns: 1, failed: 0, costUsd: 0.1, outputTokens: 300, avgSeconds: 20, reports: 1, tools: [], series: [0, 1, 0] }] };
 const answer = (input: RequestInfo | URL) => {
   const url = String(input instanceof Request ? input.url : input);
@@ -40,7 +40,9 @@ describe("Nous Lanes tab", () => {
     expect(kpis.textContent).toContain("Share of Nous's turns50%");
     expect(kpis.textContent).toContain("Most at once2");
     expect(screen.getByRole("img", { name: "Lane turns per hour" })).toBeTruthy();
-    expect(screen.getByRole("list", { name: "Tools used" }).textContent).toContain("space_lane_report");
+    const tools = screen.getByRole("list", { name: "Tools used" }).textContent;
+    expect(tools).toContain("space_lane_report");
+    expect(tools).toContain("4 · 2 held by guards · 1 failed");
     const urls = () => fetch.mock.calls.map(([input]) => String(input instanceof Request ? input.url : input));
     expect(urls().some((url) => url.includes("/api/nous/lanes/stats?") && url.includes("bucket=hour"))).toBe(true);
     screen.getByRole("button", { name: "30 days" }).click();

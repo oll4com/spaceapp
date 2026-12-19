@@ -6,6 +6,7 @@ import {
   CLI_BROWSER_DONE_RULE,
   CLOUDFLARE_HELPER_RULE, PRESS_HOLD_HELPER_RULE, RECAPTCHA_HELPER_RULE, HCAPTCHA_HELPER_RULE, TEXT_CAPTCHA_HELPER_RULE, SLIDER_CAPTCHA_HELPER_RULE, AUDIO_CAPTCHA_HELPER_RULE,
   OPERATOR_HANDS_RULE,
+  NOUS_FIRST_RULE,
   OPERATOR_ORDERS_RULE,
   PLAYWRIGHT_PANE_HINT, PLAYWRIGHT_PANE_RULES,
   operatorLanguageRule,
@@ -83,9 +84,12 @@ describe("Space agent bootstrap", () => {
     expect(BROWSER_HYGIENE_RULE).toContain("space_browser_context shows the limits live");
     for (const text of [buildCliAgentBootstrapMarkdown(), buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(),
       buildMarketingCopilotPersonaMarkdown(), buildFreelanceCopilotPersonaMarkdown(), buildDesignPersonaMarkdown(), buildAppStudioPersonaMarkdown(), buildVideoPersonaMarkdown()]) {
-      expect(text).toContain(OPERATOR_HANDS_RULE);
+      // Operator 18/12: Nous first, once; the CLI markdown carries it inside its bootstrap prompt, the part a worktree pane gets alone.
+      expect(text.split(NOUS_FIRST_RULE).length - 1).toBe(1);
+      expect(text).toContain(OPERATOR_HANDS_RULE.slice(NOUS_FIRST_RULE.length + 1));
       expect(text).toContain(BROWSER_HYGIENE_RULE);
     }
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).toContain(NOUS_FIRST_RULE);
     for (const skill of ["space-job-applications", "space-mail-copilot", "space-marketing-copilot", "space-freelance-copilot", "space-design", "space-video", "space-app-studio"]) {
       // The always-loaded persona carries the rule; the skill repeating it cost ~2k tokens per request (token audit 21/11).
       expect(readFileSync(new URL(`../../../agent-skills/${skill}/SKILL.md`, import.meta.url), "utf8"), skill).not.toContain(BROWSER_HYGIENE_RULE.replace("Browser hygiene: ", ""));

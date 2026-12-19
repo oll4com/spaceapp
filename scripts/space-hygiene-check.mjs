@@ -145,7 +145,7 @@ if (preflight && !liveCheckout) {
   // record-retention imports space-db-cleanup.mjs, which needs packages/runtime built.
   const hasRuntime = existsSync(resolve(repoRoot, "packages/runtime/dist/child-process-env.js"));
   const guards = ["domain-boundaries-current", "composition-root-size", "host-paths", "public-export-private-rules", "check-public-claims",
-    "quality-known-limitations", "table-ownership", "migration-identity-gate", "space-email-guard", "child-process-env-guard", ...(hasRuntime ? ["record-retention"] : []), ...(hasEslint ? ["lint-ceiling", "no-text-heuristics-rule"] : [])]
+    "quality-known-limitations", "table-ownership", "migration-identity-gate", "space-email-guard", "child-process-env-guard", "locks", ...(hasRuntime ? ["record-retention"] : []), ...(hasEslint ? ["lint-ceiling", "no-text-heuristics-rule"] : [])]
     .map((name) => `scripts/tests/${name}.test.mjs`).filter((path) => existsSync(resolve(repoRoot, path)));
   if (!hasEslint && existsSync(resolve(repoRoot, "scripts/tests/lint-ceiling.test.mjs"))) {
     warnings.push({ message: "No node_modules here, so the lint warning ceiling was not checked; the queue's test:deploy still checks it.", details: [] });
