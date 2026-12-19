@@ -1,8 +1,8 @@
 {
   "format": "spaceapp-public-export",
   "schemaVersion": 2,
-  "sourceCommit": "cf3890a313907ae6cf4f347ed1a99fe718286d0e",
-  "fileCount": 7134,
+  "sourceCommit": "b91f2cb5a37353a609f798485b7ce6460b67f915",
+  "fileCount": 7140,
   "transformations": 683,
   "files": [
     {
@@ -14653,9 +14653,9 @@
     },
     {
       "path": "apps/api/src/setup-production-actions.ts",
-      "sourceObjectId": "4013688a717fdf138b5750b3dcb8a529fcfab474",
-      "sha256": "9768153c8ee50009eeccb7b25509034a70eb1a4a6d652257f95a6818e289e4c9",
-      "size": 14937
+      "sourceObjectId": "5df347818afbc83c75cfb9dd5710d6270d3390b8",
+      "sha256": "55f8b7dea5fd6da0bf3d43c7d4abad806827e20490f3482a6861af7c8619f5a4",
+      "size": 14941
     },
     {
       "path": "apps/api/src/setup-room-agent-check.ts",
@@ -20742,6 +20742,30 @@
       "size": 12348
     },
     {
+      "path": "apps/api/tests/route-contracts-core.test.ts",
+      "sourceObjectId": "a39c295435c941946f69b6a0f2a773bc4061f1a5",
+      "sha256": "cefdefff81c8bc6e6523b8dfdd0aa5e6c4ebd356ea942656fde4a6e9f3b4c25f",
+      "size": 9247
+    },
+    {
+      "path": "apps/api/tests/route-contracts.test.ts",
+      "sourceObjectId": "b8f5bc971d56860f1251d6ff172a6955481a8a62",
+      "sha256": "9a80af4290ddc586e9c4e2c7a791ba18865c664e190ee07e3b617e9ececf32fb",
+      "size": 7448
+    },
+    {
+      "path": "apps/api/tests/route-contracts/answers.json",
+      "sourceObjectId": "84159d99e8b64d9a30e36275c303495796ee495a",
+      "sha256": "6eed9aa833fdd8b041ec3090ecca511481aad98b393a1c0201d2e0988cbf4b00",
+      "size": 188526
+    },
+    {
+      "path": "apps/api/tests/route-contracts/exceptions.json",
+      "sourceObjectId": "9a0ebcba5b058bf60d658765537837ae2cb0b38d",
+      "sha256": "0b130cd419567450c153250297f5f403b45faecc24d0885772be2ffcfc551ed9",
+      "size": 20292
+    },
+    {
       "path": "apps/api/tests/route-rate-limits.test.ts",
       "sourceObjectId": "b8d0df045bf74ff3f384f2a088f6b84b6cbf9e86",
       "sha256": "f8dbbafe5eeab5514a182f553c95c718109808049f480b8917661e7e7c91a40b",
@@ -20983,9 +21007,9 @@
     },
     {
       "path": "apps/api/tests/setup-production-actions.test.ts",
-      "sourceObjectId": "2a850e53c5e9c5dccce9f37d32195001faf2f2b6",
-      "sha256": "6494a5cc7dd3229ca0d80cc7b4d781979fcbf974ba3899ce3c0ac4017562ddf9",
-      "size": 23098
+      "sourceObjectId": "29e67ec58e67b191d9564e8ced30833e314de6d4",
+      "sha256": "0498d3edebe8e88d53b5558f209b5aeb90d70ba346857b95516df0d99a627873",
+      "size": 24436
     },
     {
       "path": "apps/api/tests/setup-room-agent-check.test.ts",
@@ -21358,6 +21382,18 @@
       "sourceObjectId": "e423f5fd60f4da4f87e98bf0bcfa2fbcf04366a4",
       "sha256": "3859ce7023b0b07e70a8f63ce35b53a8d05b0d3aa9da5301732ca5f6e88076d8",
       "size": 4712
+    },
+    {
+      "path": "apps/api/tests/support/route-catalog.ts",
+      "sourceObjectId": "0751158ceecd45a73781578955fd24209067d220",
+      "sha256": "b1b45cc20f0b9576f5f3aa3c11909dcf7f575a63e4ff0a3656c10ad2d5c6faa5",
+      "size": 633
+    },
+    {
+      "path": "apps/api/tests/support/route-contracts-app.ts",
+      "sourceObjectId": "63ba3f693a75e88e36b48e8faaa7b54093a846f9",
+      "sha256": "1f3425a10f6f029432daa21a7676f4911c4cbaa87c576f6ab769dfc1f3019c5c",
+      "size": 3216
     },
     {
       "path": "apps/api/tests/support/short-tmp.ts",
@@ -32851,9 +32887,9 @@
     },
     {
       "path": "package.json",
-      "sourceObjectId": "55d1fc2905d3a186593ba5a7f13021bab63f1217",
-      "sha256": "018502e86d8ad98f578adf54dc16f30732883bc07543eb230b8dbfb129ff54d6",
-      "size": 5705
+      "sourceObjectId": "dd0e70a10b8cf992bd2f90fb3a289fa40d0a3d48",
+      "sha256": "c66e518f3ad40d98140208f3ddb867f9b53402200d70320043a42547c6b3f51a",
+      "size": 5338
     },
     {
       "path": "packages/acp-client/package.json",
@@ -38899,9 +38935,9 @@
     },
     {
       "path": "packages/db/vitest.config.ts",
-      "sourceObjectId": "0a50a163d4e5064196d1287c730cdf432fcfdf68",
-      "sha256": "5a085159a872489adacbd2a15c1305a877bfc5b8a802dc7f00dfff0455d0ace5",
-      "size": 1058
+      "sourceObjectId": "10f252dd7c9a399018d3a8c6f86bf4174ec88f43",
+      "sha256": "3e64c4f89aee75af1479be0c13855cd3fdc6c4289f938252f585dfea4cb248ca",
+      "size": 1159
     },
     {
       "path": "packages/gateway/grammars/tree-sitter-c.wasm",

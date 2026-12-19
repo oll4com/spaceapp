@@ -303,6 +303,23 @@ describe("production first setup actions", () => {
     } finally { await rm(f.root, { recursive: true, force: true }); }
   });
 
+  // Mac rc6 19/12: a fresh install has no saved desktopWidgets (the web no longer seeds them); inspect threw and setup stopped.
+  it("inspects settings of a fresh install that has no saved desktop widgets yet", async () => {
+    const f = await fixture(true);
+    try {
+      // The web saved the Custom tool lists before setup ran, so only the widget comparison is left to decide.
+      f.store.updateUserSettings(f.ownerId, planSetupSettings(f.plan.effectiveFeatureIds, f.store.getUserSettings(f.ownerId)));
+      const { desktopWidgets: _none, ...fresh } = f.store.getUserSettings(f.ownerId);
+      const store = Object.assign(Object.create(f.store), { getUserSettings: () => fresh }) as typeof f.store;
+      const task = { ...f.plan.actions.find((action) => action.actionId === "APPLY_SETTINGS")!,
+        id: "task:apply-settings-fresh", runId: f.run.id, status: "INSTALLING" as const,
+        attempt: 1, idempotencyKey: "test:settings-fresh", leaseOwner: "test",
+        leaseExpiresAt: null, errorCode: null, resultRef: null };
+      const adapter = createProductionSetupActionAdapter({ task, ownerId: f.ownerId, plan: f.plan, store, connections: f.connections });
+      expect(await adapter!.inspect(task)).toMatchObject({ outcome: "NOT_APPLIED" });
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+
   // Review 2026-10-21 #5: finishing setup with a tested Live connection makes it the normal Live default; the other Live
   // preferences the owner had stay as they were.
   it("applies the tested Live provider, model and voice to the Live defaults and keeps the other Live preferences", async () => {
