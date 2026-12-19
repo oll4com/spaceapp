@@ -18,7 +18,8 @@ import {
   resolveSpaceAppHome,
   renderRuntimeEnv,
   dockerMemoryBytes,
-  saveConfig
+  saveConfig,
+  withTrustedProxies
 } from "../src/index.mjs";
 
 test("resolves an explicit home before platform defaults", () => {
@@ -391,4 +392,17 @@ test("the web relay URL reaches the runtime env only when the install turned it 
   assert.match(renderRuntimeEnv(config), /^SPACEAPP_WEB_RELAY_URL=$/m);
   assert.match(renderRuntimeEnv({ ...config, webRelay: true }), /^SPACEAPP_WEB_RELAY_URL=wss:\/\/web-relay\.oll4\.com$/m);
   assert.throws(() => renderRuntimeEnv({ ...config, webRelay: "yes" }), /webRelay must be boolean/);
+});
+
+test("SPACE_TRUSTED_PROXIES is kept in config, reaches runtime.env, accepts only IPs or CIDRs, and empty clears it", () => {
+  const config = createDefaultConfig({ version: "0.1.0", profile: "light" });
+  assert.equal(withTrustedProxies(config, {}), config);
+  const proxied = withTrustedProxies(config, { SPACE_TRUSTED_PROXIES: " 172.17.0.1, 10.0.0.0/8,fd00::/64\n" });
+  assert.equal(proxied.trustedProxies, "172.17.0.1,10.0.0.0/8,fd00::/64");
+  assert.match(renderRuntimeEnv(proxied), /^SPACEAPP_TRUSTED_PROXIES=172\.17\.0\.1,10\.0\.0\.0\/8,fd00::\/64$/m);
+  assert.equal(withTrustedProxies(proxied, {}), proxied);
+  assert.equal(withTrustedProxies(proxied, { SPACE_TRUSTED_PROXIES: "" }).trustedProxies, "");
+  for (const bad of ["proxy.example.test", "10.0.0.1/33", "10.0.0.1\nSPACEAPP_PORT=80", "10.0.0.1/8/1"]) {
+    assert.throws(() => withTrustedProxies(config, { SPACE_TRUSTED_PROXIES: bad }), /IP addresses or CIDR ranges/);
+  }
 });

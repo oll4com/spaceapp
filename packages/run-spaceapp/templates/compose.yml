@@ -16,6 +16,7 @@ services:
       SPACE_OPTIONAL_MODULES: "${SPACEAPP_OPTIONAL_MODULES:-none}"
       SPACE_INSTALL_ID: "${SPACEAPP_INSTALL_ID:-}"
       SPACE_WEB_RELAY_URL: "${SPACEAPP_WEB_RELAY_URL:-}"
+      SPACE_TRUSTED_PROXIES: "${SPACEAPP_TRUSTED_PROXIES:-}"
       # The folder up to 1.3.0: a rollback runs those images with this file. Newer images move it (core-entrypoint.sh).
       SPACE_WEB_RELAY_STATE_DIR: /var/lib/spaceapp/web-relay
       SPACE_RUNTIME_STORE: postgres
