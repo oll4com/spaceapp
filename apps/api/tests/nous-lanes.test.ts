@@ -10,11 +10,16 @@ import { lightPersona, NOUS_LIGHT_PROMPT_CHARS, PANES_SHORT, STANDING_PANES_RULE
 import type { NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
 import { laneStats } from "../src/nous/lane-stats.js";
+import { readLaneLog } from "../src/nous/lane-log.js";
+import { finishedLineHeld } from "../src/nous/lane-pane-hold.js";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const owner = "user:operator";
 const FINISHED = "Finished pane Andy (pane:a1) · DONE: tests green";
 
-function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: string | null; lanes?: boolean; selectModel?: Parameters<typeof createNousService>[0]["selectModel"] } = {}) {
+function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: string | null; lanes?: boolean; selectModel?: Parameters<typeof createNousService>[0]["selectModel"]; checks?: Map<string, { checkedAt: string; nextCheckAt: string | null }> } = {}) {
   const repository = new InMemoryNousRepository();
   const state = { on: new Set<NousLaneId>(options.on ?? []), mode: options.mode ?? "NORMAL" as NousSpendMode, load: options.load ?? "CALM" };
   const requests: Array<Parameters<NousRunner>[0]> = [];
@@ -36,7 +41,7 @@ function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: stri
     autonomous: false,
     limits: { inboxDebounceMs: 10 },
     ...(options.selectModel ? { selectModel: options.selectModel } : {}),
-    ...(options.lanes === false ? {} : { lanes: { on: async () => state.on, load: async () => state.load } })
+    ...(options.lanes === false ? {} : { lanes: { on: async () => state.on, load: async () => state.load, checked: async (_owner: string, paneId: string) => options.checks?.get(paneId) ?? null } })
   });
   return { service, repository, requests, state, gates };
 }
@@ -48,6 +53,10 @@ describe("Nous lanes: the registry", () => {
     expect(laneFor({ key: "finished:pane:a1", line: FINISHED }, both)).toBe("pane-steward");
     expect(laneFor({ key: "notification:mail-1", line: "MAIL_COPILOT NEEDS_USER: approve the reply" }, both)).toBe("copilot-desk");
     expect(laneFor({ key: "operator-refusal:t1", line: "Your answer refused" }, both)).toBeNull();
+    // Live 19/12: a line that only mentions a copilot is the Steward's (utilization push, a pane's report), and an AGENT card stays Nous's.
+    expect(laneFor({ key: "utilization-low", line: "Utilization stayed under the 70% target (mail through the Mail Copilot review)" }, both)).toBe("pane-steward");
+    expect(laneFor({ key: "report:pane:p1", line: "Room \"Alex\" pane Dana reported done: Security Copilot discovery finished" }, both)).toBe("pane-steward");
+    expect(laneFor({ key: "notification:agent:needs-you:pane:p2", line: "AGENT NEEDS_YOU: the Copilots' shared header" }, both)).toBeNull();
     expect(laneFor({ key: "finished:pane:a1", line: FINISHED }, new Set())).toBeNull();
     expect(laneFor({ key: "notification:mail-1", line: "MAIL_COPILOT NEEDS_USER" }, new Set(["pane-steward"]))).toBeNull();
     for (const lane of NOUS_LANES) expect(lane).toMatchObject({ reason: `LANE:${lane.id}`, model: { model: "claude-sonnet-5-5" } });
@@ -167,7 +176,8 @@ describe("Nous lanes: settings and the Lanes tab (step 8)", () => {
     const view = await f.service.lanesView(owner);
     expect(view.map(({ id, enabled, held, running, last, holding }) => ({ id, enabled, held, running, last, holding }))).toEqual([
       { id: "pane-steward", enabled: true, held: "the server is OVERLOADED", running: null, last: null, holding: [FINISHED] },
-      { id: "copilot-desk", enabled: false, held: null, running: null, last: null, holding: [] }]);
+      { id: "copilot-desk", enabled: false, held: null, running: null, last: null, holding: [] },
+      { id: "custom", enabled: false, held: null, running: null, last: null, holding: [] }]);
     f.state.load = "CALM";
     await f.service.lanesTick(owner);
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]));
@@ -279,6 +289,61 @@ describe("Nous lanes: the Pane Steward (Phase 2.1-2.3)", () => {
   });
 });
 
+describe("Nous lanes: a finished pane's line waits for the Steward's check (plan step 20)", () => {
+  it("holds the resent Finished line while the check holds, and lets it in once the pane ends a turn after it", async () => {
+    const at = Date.now();
+    const checks = new Map([["pane:a1", { checkedAt: new Date(at - 60_000).toISOString(), nextCheckAt: new Date(at + 3_600_000).toISOString() }]]);
+    const f = fixture({ on: ["pane-steward"], checks });
+    await f.service.notice(owner, "finished:pane:a1", FINISHED);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(f.requests).toEqual([]);
+    await f.service.notice(owner, "monitor:pane:a1:FINISHED", "Andy finished a turn");
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]));
+    await f.service.idle(owner);
+    await f.service.notice(owner, "finished:pane:a1", FINISHED);
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE", "LANE"]));
+    await f.service.idle(owner);
+  });
+
+  it("lets the line in with no check, no next check, or a next check already past", () => {
+    const now = Date.parse("2026-12-19T10:00:00Z");
+    expect(finishedLineHeld(null, undefined, now)).toBeNull();
+    expect(finishedLineHeld({ checkedAt: "2026-12-19T09:00:00Z", nextCheckAt: null }, undefined, now)).toBeNull();
+    expect(finishedLineHeld({ checkedAt: "2026-12-19T09:00:00Z", nextCheckAt: "2026-12-19T09:30:00Z" }, undefined, now)).toBeNull();
+    expect(finishedLineHeld({ checkedAt: "2026-12-19T09:00:00Z", nextCheckAt: "2026-12-19T11:00:00Z" }, undefined, now)).toContain("next check 2026-12-19T11:00:00Z");
+    expect(finishedLineHeld({ checkedAt: "2026-12-19T09:00:00Z", nextCheckAt: "2026-12-19T11:00:00Z" }, Date.parse("2026-12-19T09:10:00Z"), now)).toBeNull();
+  });
+});
+
+describe("Nous lanes: the Custom lane (plan step 24)", () => {
+  it("takes only space_lane_assign's lines, with Nous's helper tools and all of Nous's world", () => {
+    const lane = nousLane("custom")!;
+    expect(laneFor({ key: "lane-assign:abc", line: "Read the queue" }, new Set(["pane-steward", "copilot-desk", "custom"]))).toBe("custom");
+    expect(laneFor({ key: "finished:pane:a1", line: FINISHED }, new Set(["custom"]))).toBeNull();
+    for (const name of ["space_mail_search", "space_send_to_pane", "space_lane_report"]) expect(laneRefusal(lane, name, {}, false)).toBeNull();
+    for (const name of ["space_ask_operator", "space_vault_fill", "space_memory_save", "space_open_panes", "space_close_pane", "space_subagents", "space_lane_assign"]) expect(laneRefusal(lane, name, {}, false)).toMatch(/raise it to Nous/);
+    expect(laneRefusal(lane, "space_world", { section: "Release trains" }, false)).toBeNull();
+    expect(laneRefusal(lane, "space_world", {}, true)).toMatch(/helpers' reads/);
+  });
+
+  it("runs Nous's task in its own turn with the whole world, and refuses it while the lane is off", async () => {
+    const off = fixture({ on: ["pane-steward"] });
+    expect(await off.service.laneAssign(owner, "Read the queue")).toBeNull();
+    const f = fixture({ on: ["custom"] });
+    let release!: () => void;
+    f.gates.push(new Promise<void>((resolve) => { release = resolve; }));
+    expect(await f.service.laneAssign(owner, "Read the merge queue and report what failed")).toMatch(/^lane-assign:/);
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]));
+    const turn = f.requests[0]!;
+    expect(turn.prompt).toContain("You are Nous's Custom lane");
+    expect(turn.prompt).toContain("Read the merge queue and report what failed");
+    expect(turn.prompt).toContain("train-42");
+    expect(f.service.turnLaneTools(owner, turn.turnId)!.includes("space_lane_assign")).toBe(false);
+    release();
+    await f.service.idle(owner);
+  });
+});
+
 describe("Nous lanes: the Copilot Desk (Phase 3.1-3.2)", () => {
   const desk = new Set<NousLaneId>(["pane-steward", "copilot-desk"]);
   it("3.1 takes copilot cards, rounds, copilot panes' notices and the held questions' wake lines; pane lines stay the Steward's, the rest Nous's", () => {
@@ -341,6 +406,31 @@ describe("Nous lanes: the Lanes tab's statistics (operator 19/12)", () => {
     expect(steward!.costUsd).toBeCloseTo(0.2);
     expect(desk).toMatchObject({ id: "copilot-desk", turns: 1, failed: 1, reports: 0, tools: [{ name: "space_mail_search", calls: 2, failed: 1 }], series: [1, 0, 0] });
     expect(steward!.tools.find((tool) => tool.name === "space_send_to_pane")).toEqual({ name: "space_send_to_pane", calls: 3, failed: 0, held: 2 });
+  });
+});
+
+describe("Nous lanes: the full lane log (operator 19/12)", () => {
+  it("keeps a lane's lines, turn steps, calls, reports and ends, newest first, filters problems and pages without splitting a time", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lane-log-"));
+    const rows = [
+      { at: "2026-12-19T06:00:00.000Z", step: "turn.start", turnId: "t-nous", reason: "MESSAGE" },
+      { at: "2026-12-19T06:00:01.000Z", step: "tool", turnId: "t-nous", name: "space_world", status: "DONE" },
+      { at: "2026-12-19T06:01:00.000Z", step: "lane.line", lane: "pane-steward", key: "finished:pane:a1", line: FINISHED },
+      { at: "2026-12-19T06:01:00.000Z", step: "turn.start", turnId: "t1", reason: "LANE", lane: "pane-steward", lines: ["finished:pane:a1"] },
+      { at: "2026-12-19T06:01:02.000Z", step: "tool", turnId: "t1", name: "space_close_pane", args: { pane: "Andy" }, status: "REFUSED", result: "Andy is kept open" },
+      { at: "2026-12-19T06:01:03.000Z", step: "lane.report", lane: "pane-steward", turnId: "t1", done: ["read Andy"], needsNous: [], needsOperator: [] },
+      { at: "2026-12-19T06:01:04.000Z", step: "turn.end", turnId: "t1", reason: "LANE", status: "DONE", error: null, ms: 4000, costUsd: 0.1 }
+    ];
+    await mkdir(join(root, encodeURIComponent(owner)), { recursive: true });
+    await writeFile(join(root, encodeURIComponent(owner), "2026-12-19.jsonl"), `${rows.map((row) => JSON.stringify(row)).join("\n")}\n{"cut`);
+    const all = await readLaneLog(root, owner, { since: "2026-12-19T00:00:00.000Z", before: "2026-12-19T07:00:00.000Z" });
+    expect(all.events.map((event) => [event.step, event.lane])).toEqual([["turn.end", "pane-steward"], ["lane.report", "pane-steward"], ["tool", "pane-steward"], ["turn.start", "pane-steward"], ["lane.line", "pane-steward"]]);
+    expect(all.events[4]!.fields).toMatchObject({ key: "finished:pane:a1", line: FINISHED });
+    expect(all.before).toBeNull();
+    const problems = await readLaneLog(root, owner, { since: "2026-12-19T00:00:00.000Z", before: "2026-12-19T07:00:00.000Z", problems: true });
+    expect(problems.events.map((event) => event.fields.name)).toEqual(["space_close_pane"]);
+    expect((await readLaneLog(root, owner, { since: "2026-12-19T00:00:00.000Z", before: "2026-12-19T07:00:00.000Z", lane: "copilot-desk" })).events).toEqual([]);
+    await rm(root, { recursive: true, force: true });
   });
 });
 

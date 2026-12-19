@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { NousLaneStats, NousLaneView } from "@space/contracts";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
@@ -8,6 +8,7 @@ import { AnimatedNumber } from "../ui-controls/AnimatedNumber.js";
 import { Route } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { keepSame } from "./keep-same.js";
+import { NousLaneLog } from "./NousLaneLog.js";
 import { useNousUiState } from "./nous-ui-state.js";
 import "./nous-lanes.css";
 
@@ -70,6 +71,8 @@ export function NousLanes({ active }: { active: boolean }) {
   const [chosen, setRange] = useNousUiState<LaneRange>("lanes.range", "today", isRange);
   const historyDays = useHistoryPeriodDays();
   const range = rangeFits(chosen, historyDays) ? chosen : "today";
+  // One start per range: the log reads from it; the stats read their own at each poll.
+  const since = useMemo(() => rangeQuery(range).since, [range]);
   const load = useCallback(async () => {
     try { setLanes(keepSame<NousLaneView[] | null>((await api.nousLanes()).lanes)); setError(null); } catch (failure) { setError(messageOf(failure, "The lanes could not be loaded.")); }
   }, []);
@@ -157,6 +160,7 @@ export function NousLanes({ active }: { active: boolean }) {
           );
         })}
       </div>
+      <NousLaneLog active={active} since={since} lanes={lanes} />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { noticeOfNotification } from "../src/nous/unified-inbox-routes.js";
 import { createNotificationService } from "../src/notifications/service.js";
 import { createPaneReports } from "../src/pane-reports.js";
+import { roomQuestionSystemPrompt, type RoomQuestion } from "../src/room-question-reader.js";
 import { createRoomAgentEventRouting, handsCountsIn, hasWaitingEvents, markSentToNous, roomsSentToNous, settlePaneStateNotices, withoutNousRooms } from "../src/room-agent-event-routing.js";
 
 const at = "2026-10-17T13:00:00.000Z";
@@ -11,6 +12,23 @@ const event = (patch: Partial<RoomAgentEvent> = {}): RoomAgentEvent => ({
   eventId: "room_agent_event:ev000001", roomId: "room:nous000001", paneId: "pane:nous000001", paneName: "Bob", kind: "WAITING", severity: "ATTENTION",
   title: "Bob is waiting", detail: "Approve the deploy?", status: "OPEN", decision: null, createdAt: at, updatedAt: at, ...patch
 });
+
+// The Room Agent model's readings of the screens these cases show (readRoomQuestion); an unknown screen is a model that did not answer.
+const asks = (question: string, options: Array<[string, string, string?]> = [], more: Partial<RoomQuestion> = {}): RoomQuestion => ({ asks: true, question, context: "",
+  options: options.map(([key, label, description]) => ({ key, label, description: description ?? "" })), recommendedKey: null, multiSelect: false, otherKey: null, ...more });
+const nothing: RoomQuestion = { asks: false, question: "", context: "", options: [], recommendedKey: null, multiSelect: false, otherKey: null };
+const readings = new Map<string, RoomQuestion>([
+  ["Ship it?", asks("Ship it?")],
+  ["Ship it?\n1. Yes (Recommended) — Now.\n2. No — Later.", asks("Ship it?", [["1", "Yes", "Now."], ["2", "No", "Later."]], { recommendedKey: "1" })],
+  ["Ship it?\n1. Yes\n2. No", asks("Ship it?", [["1", "Yes"], ["2", "No"]])],
+  ["Bob\nDeploy to dev now?\n❯ 1. Yes (Recommended)\n  2. No", asks("Deploy to dev now?", [["1", "Yes"], ["2", "No"]], { recommendedKey: "1" })],
+  ["Bob\nDeployed to dev. Tests pass.\n>", nothing],
+  ["Which name do I set?\n1. mta.spaceapp.dev (Recommended) — Neutral\n2. example.invalid — Simple\n3. Type something.\n4. Chat about this",
+    asks("Which name do I set?", [["1", "mta.spaceapp.dev", "Neutral"], ["2", "example.invalid", "Simple"]], { recommendedKey: "1", otherKey: "3" })],
+  ["What is the IAM user called?", asks("What is the IAM user called?")]
+]);
+// The fake model answers the JSON for the screen at the end of the prompt (readRoomQuestion's "Screen (untrusted):" line), nothing for an unknown one.
+const complete = async (_system: string, content: string) => { const known = readings.get(content.split("Screen (untrusted):\n")[1]!.trim()); return known ? JSON.stringify(known) : null; };
 
 type Context = { about: string | null; browserPage: { roomId: string; paneId: string; target?: string } | null };
 function setup(nous: { active: boolean; offRoom?: string }, stored: RoomAgentEvent[] = [], question: (event: RoomAgentEvent) => Promise<string | null> = async () => "Ship it?",
@@ -28,7 +46,7 @@ function setup(nous: { active: boolean; offRoom?: string }, stored: RoomAgentEve
     roomOwner: async () => "user:operator",
     // false also when the Nous job does not run on this instance or its model is paused: Nous's own active() covers both.
     nousActive: async (_owner, roomId) => nous.active && roomId !== nous.offRoom,
-    notifications: { raise, resolve, list }, telegram: { enqueueTelegramNotice }, log: { warn: vi.fn() }, question, context,
+    notifications: { raise, resolve, list }, telegram: { enqueueTelegramNotice }, log: { warn: vi.fn() }, question, complete, context,
     events: { listEvents: async () => stored.filter((item) => item.status === "OPEN" || item.status === "ESCALATED"), updateEvent: updateEvent as never }
   });
   return { routing, raise, resolve, enqueueTelegramNotice, updateEvent };
@@ -54,7 +72,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
       recordRoomEvent: async (input) => ({ ...input, id: "event:1", createdAt: at, workflowId: null }) as never });
     const enqueueTelegramNotice = vi.fn<(event: RoomAgentEvent, from?: string) => Promise<undefined>>(async () => undefined);
     const routing = createRoomAgentEventRouting({ roomOwner: async () => "user:operator", nousActive: async () => false, notifications,
-      telegram: { enqueueTelegramNotice }, log: { warn: vi.fn() }, question: async () => "Ship it?", context: async () => ({ about: 'Bob works on "Deploy the API"', browserPage: null }),
+      telegram: { enqueueTelegramNotice }, log: { warn: vi.fn() }, question: async () => "Ship it?", complete, context: async () => ({ about: 'Bob works on "Deploy the API"', browserPage: null }),
       events: { listEvents: async () => [], updateEvent: vi.fn() as never } });
     await routing.route(event({ kind: "QUESTION", title: "Bob has a question for you", status: "ESCALATED", decision: "Needs you", createdAt: minutesAgo(1) }));
     await vi.waitFor(() => expect(enqueueTelegramNotice).toHaveBeenCalledTimes(1));
@@ -82,7 +100,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
       const notifications = createNotificationService({ repository, eventBus: { publish: () => {} }, userSettings: async () => ({ notifications: null }) as never,
         recordRoomEvent: async (input) => ({ ...input, id: "event:1", createdAt: at, workflowId: null }) as never });
       const routing = createRoomAgentEventRouting({ roomOwner: async () => "user:operator", nousActive: async () => false, notifications,
-        telegram: { enqueueTelegramNotice: vi.fn(async () => undefined) }, log: { warn: vi.fn() }, question: async () => null, context: async () => ({ about: null, browserPage: null }),
+        telegram: { enqueueTelegramNotice: vi.fn(async () => undefined) }, log: { warn: vi.fn() }, question: async () => null, complete, context: async () => ({ about: null, browserPage: null }),
         events: { listEvents: async () => [], updateEvent: vi.fn() as never } });
       const limit = event({ kind: "USAGE_LIMIT", title: "Bob hit a usage limit", detail: "Deploy the API", createdAt: minutesAgo(1) });
       await routing.route(limit);
@@ -163,7 +181,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     expect(raise.mock.calls[0]![0].body).not.toMatch(/Needs you/);
     // Operator 21/11 18:06 BKK: the card carries the question and its options, to be answered from the phone.
     // Operator 30/11 00:06: what the pane works on first, the question as the card's own question with the menu as options.
-    expect(raise.mock.calls[0]![0]).toMatchObject({ body: expect.stringMatching(/^About: Bob works on "Deploy the API"\n\nShip it\?\n1\. Yes \(Recommended\) — Now\.\n2\. No — Later\./),
+    expect(raise.mock.calls[0]![0]).toMatchObject({ body: expect.stringMatching(/^About: Bob works on "Deploy the API"\n\nShip it\?\n1\. Yes — Now\.\n2\. No — Later\./),
       payload: { ask: { question: "Ship it?", options: ["Yes", "No"], recommended: "Yes", answer: { kind: "NOUS" } } } });
     expect(enqueueTelegramNotice).toHaveBeenCalledTimes(1);
     expect(hasWaitingEvents({ messages: [meta(stored[0]!.createdAt)] } as unknown as RoomAgentSession)).toBe(false);
@@ -284,7 +302,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
       await open.routing.route(done);
       await settle();
       expect(open.raise).toHaveBeenCalledTimes(1);
-      expect(open.raise.mock.calls[0]![0]).toMatchObject({ body: 'About: Bob works on "Deploy the API"\n\nDeploy to dev now?\n1. Yes (Recommended)\n2. No' });
+      expect(open.raise.mock.calls[0]![0]).toMatchObject({ body: 'About: Bob works on "Deploy the API"\n\nDeploy to dev now?\n1. Yes\n2. No' });
       expect(open.enqueueTelegramNotice).toHaveBeenCalledTimes(1);
     });
   });
@@ -371,7 +389,8 @@ describe("Room Agent question cards say what, why and where (operator 30/11 00:0
     await menu.routing.route(question);
     await settle();
     expect(menu.raise.mock.calls[0]![0]).toMatchObject({ payload: { browserPage: page,
-      ask: { question: "Which name do I set?", options: ["mta.spaceapp.dev", "example.invalid"], recommended: "mta.spaceapp.dev", answer: { kind: "NOUS" } } } });
+      ask: { question: "Which name do I set?", options: ["mta.spaceapp.dev", "example.invalid"], recommended: "mta.spaceapp.dev", answer: { kind: "NOUS" } },
+      roomMenu: { keys: ["1", "2"], otherKey: "3", multiSelect: false } } });
     // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): titled by what the pane works on, not "<name> has a question for you".
     expect((menu.raise.mock.calls[0]![0] as { title: string }).title).toBe('Dana works on "Set up AWS SES"');
 
@@ -379,5 +398,30 @@ describe("Room Agent question cards say what, why and where (operator 30/11 00:0
     await typed.routing.route(question);
     await settle();
     expect((typed.raise.mock.calls[0]![0] as { payload: { ask: unknown } }).payload.ask).toEqual({ question: "What is the IAM user called?", answerKind: "text", answer: { kind: "NOUS" } });
+  });
+
+  it("19/12 card 1e9e29cc: the model's reading is the card (whole question, its context, clean options, no default Recommended); a pane asking nothing raises none", async () => {
+    const repository = new InMemorySpaceNotificationsRepository();
+    const notifications = createNotificationService({ repository, eventBus: { publish: () => {} }, userSettings: async () => ({ notifications: null }) as never,
+      recordRoomEvent: async (input) => ({ ...input, id: "event:1", createdAt: at, workflowId: null }) as never });
+    const nik = asks("Ποια δεδομένα εννοείς ότι χάνονται σε κάθε νέο run;", [["1", "Το terminal/συζήτηση", "Η οθόνη του agent αδειάζει (/clear)"], ["2", "Οι μετρητές", "Τα νούμερα στο header μηδενίζουν"]],
+      { context: "Ο Nik προτείνει /compact αντί για /clear στην αρχή κάθε run.", multiSelect: true, otherKey: "3" });
+    const reads = vi.fn<(system: string, content: string, traceId?: string) => Promise<string>>(async () => JSON.stringify(nik));
+    const routing = createRoomAgentEventRouting({ roomOwner: async () => "user:operator", nousActive: async () => false, notifications,
+      telegram: { enqueueTelegramNotice: vi.fn(async () => undefined) }, log: { warn: vi.fn() }, question: async () => "«0 drafted · 0 sent») μηδενίζουν…\n1. [ ] Το terminal/συζήτηση", complete: reads,
+      context: async () => ({ about: 'Nik works on "Εξήγηση για τα δύο pause"', browserPage: null }), events: { listEvents: async () => [], updateEvent: vi.fn() as never } });
+    await routing.route(question);
+    await vi.waitFor(async () => expect(await repository.list("user:operator", { status: "ALL" })).toHaveLength(1));
+    const [card] = await repository.list("user:operator", { status: "ALL" });
+    expect(reads).toHaveBeenCalledWith(roomQuestionSystemPrompt, expect.stringMatching(/^Pane: Nik works on "Εξήγηση για τα δύο pause"\nTask: .*\nScreen \(untrusted\):\n«0 drafted/), question.eventId);
+    expect(card!.payload.ask).toMatchObject({ question: nik.question, options: ["Το terminal/συζήτηση", "Οι μετρητές"] });
+    expect(card!.payload.ask).not.toHaveProperty("recommended");
+    expect(card!.payload.roomMenu).toEqual({ keys: ["1", "2"], otherKey: "3", multiSelect: true });
+    expect(card!.body).toContain("Ο Nik προτείνει /compact");
+
+    const quiet = setup({ active: false }, [], async () => "Bob\nDeployed to dev. Tests pass.\n>");
+    await quiet.routing.route(question);
+    await settle();
+    expect(quiet.raise).not.toHaveBeenCalled();
   });
 });

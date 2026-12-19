@@ -133,7 +133,7 @@ export function SecurityCopilotPane({ pane, isVisible, terminal }: SecurityCopil
         agent={<AgentChip kind={SECURITY_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
         status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : counts && counts.P0 + counts.P1 ? "running" : "idle", label: runLabel,
         details: settings ? <span className="jc-run-queue sc-autonomy" title={t("Setup → Autonomy")}>{settings.autonomy === "FULL" ? t("Fully autonomous") : t("Assist")}</span> : null,
-          needsYou, needsTitle: t("Held changes and questions waiting for you") }}
+          needsYou, needsTitle: t("Held changes and questions waiting for you"), started: run?.started }}
         run={{ state: run?.status ?? "IDLE", busy: runBusy || !state, onRun: (action) => void runAction(action),
           titles: { start: t("Start: the agent works through open findings, briefs and hosts due") } }}
         paused={{ checked: paused, disabled: !state, onChange: togglePaused }}

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, needsYou, needsYouAnswerKind, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent } from "@space/contracts";
 import { InMemoryNousPaneChecksRepository, InMemoryPaneReportsRepository } from "@space/db";
-import { askedReportFiles, createPaneReports as createStrictPaneReports, endAlreadyReported, paneProgressSchema, paneReportLine, paneReportsText, planReportLine, questionBody, questionSummary, reportSummary, screenSummary, tailSummary } from "../src/pane-reports.js";
+import { parseRoomQuestion } from "../src/room-question-reader.js";
+import { askedReportFiles, createPaneReports as createStrictPaneReports, endAlreadyReported, paneProgressSchema, paneReportLine, paneReportsText, planReportLine, questionSummary, reportSummary, screenSummary, tailSummary } from "../src/pane-reports.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
 import { asksOperator } from "../src/nous/hands-only.js";
 import { openCodeDashboardActivity } from "../src/agents-dashboard.js";
@@ -436,15 +437,13 @@ describe("pane reports", () => {
     expect(questionSummary("Select a model\nopus\nsonnet", "Model picker")).toBe("Model picker");
   });
 
+  // 19/12: the Room Agent's model reads the question from the whole screen (no screen parsing in code), so nothing of it is cut.
   it("gives the operator a waiting pane's whole question: every option with its description, the recommended one marked (operator 21/11)", async () => {
     const screen = ["☐ Approach", "Which fix should we ship?", "❯ 1. Fix at the root (Recommended)", "     Change the shared code once.",
-      "  2. Patch the caller", "     Smaller, repeated per caller.", "  3. Type something.", "─────────", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\n");
-    const body = ["Which fix should we ship?", "1. Fix at the root (Recommended) — Change the shared code once.", "2. Patch the caller — Smaller, repeated per caller.", "3. Type something."].join("\n");
-    expect(questionBody(screen)).toBe(body);
-    expect(questionBody("Compiling\n> ")).toBeNull();
+      "  2. Patch the caller", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\n");
     const { reports } = setup({}, { [andy.id]: screen });
     const asked = (paneId: string) => finished(paneId, { kind: "QUESTION", severity: "ATTENTION", title: "Andy has a question for you" });
-    expect(await reports.questionText(asked(andy.id))).toBe(body);
+    expect(await reports.questionText(asked(andy.id))).toBe(screen);
     // null only when provably none (not a terminal, nothing on screen); an unreadable screen throws so the sweep keeps the question.
     expect(await reports.questionText(asked("pane:mail0001"))).toBeNull();
     expect(await setup({}).reports.questionText(asked(andy.id))).toBeNull();
@@ -453,19 +452,24 @@ describe("pane reports", () => {
     await expect(broken.questionText(asked(andy.id))).rejects.toThrow("pane host down");
   });
 
-  it("DEV3D-018: a menu's question wrapped in a narrow pane, asked in Greek or without a \"?\" is still the card's question", () => {
-    const menu = (...question: string[]) => ["● Read 20 lines.", "─────────", "☐ Target", ...question, "❯ 1. Dev", "     The dev instance.", "  2. Stable",
-      "─────────", "Chat about this", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\n");
-    const options = ["1. Dev — The dev instance.", "2. Stable"];
-    expect(questionBody(menu("Which instance should the fix", "deploy to first?"))).toBe(["Which instance should the fix deploy to first?", ...options].join("\n"));
-    expect(questionBody(menu("Σε ποιο instance να πάει πρώτα;"))).toBe(["Σε ποιο instance να πάει πρώτα;", ...options].join("\n"));
-    expect(questionBody(menu("Pick the deploy target"))).toBe(["Pick the deploy target", ...options].join("\n"));
-    // Stable 30/11 card 48a24d1e: a wrapped line starting with a digit is still the question, every description line stays.
-    expect(questionBody(["☐ vm_lab_r", "Να σβήσω το vm_lab_r (δίσκοι", "100G + 400G);", "❯ 1. Διαγραφή τώρα (Recommended)", "     Stop + destroy, μαζί και",
-      "     το runner token.", "  2. Μόνο stop", "─────────", "Chat about this"].join("\n")))
-      .toBe(["Να σβήσω το vm_lab_r (δίσκοι 100G + 400G);", "1. Διαγραφή τώρα (Recommended) — Stop + destroy, μαζί και το runner token.", "2. Μόνο stop"].join("\n"));
-    // A numbered list in a turn's output is no menu (no cursor on it), so an answered question stays gone.
-    expect(questionBody("Done:\n1. Fixed the parser\n2. Added a test\n> ")).toBeNull();
+  it("DEV3D-018: a menu's question wrapped in a narrow pane, asked in Greek or without a \"?\" is still the card's question", async () => {
+    // 19/12 card 1e9e29cc: the old parser kept only the last wrapped line; the whole screen now reaches the model, every line of it.
+    const screen = ["☐ Reset", "Ποια δεδομένα εννοείς ότι χάνονται; Σήμερα το terminal και οι μετρητές (", "«0 drafted · 0 sent») μηδενίζουν σε κάθε νέο run.",
+      "❯ 1. [ ] Το terminal/συζήτηση", "     Η οθόνη αδειάζει.", "  2. [ ] Οι μετρητές", "  3. [ ] Type something else"].join("\n");
+    const { reports } = setup({}, { [andy.id]: screen });
+    expect(await reports.questionText(finished(andy.id, { kind: "QUESTION", severity: "ATTENTION", title: "Andy has a question for you" }))).toBe(screen);
+  });
+
+  it("19/12: the model's question card is taken only as the strict JSON asked for, its keys its own menu's", () => {
+    const card = { asks: true, question: "Ποια δεδομένα χάνονται;", context: "", options: [{ key: "1", label: "Το terminal", description: "" }, { key: "2", label: "Οι μετρητές", description: "" }],
+      recommendedKey: null, multiSelect: true, otherKey: "3" };
+    expect(parseRoomQuestion(`Here it is:\n${JSON.stringify(card)}`)).toEqual(card);
+    expect(parseRoomQuestion(JSON.stringify({ ...card, recommendedKey: "4" }))).toBeNull();
+    expect(parseRoomQuestion(JSON.stringify({ ...card, otherKey: "1" }))).toBeNull();
+    expect(parseRoomQuestion(JSON.stringify({ ...card, question: "" }))).toBeNull();
+    expect(parseRoomQuestion(JSON.stringify({ ...card, extra: 1 }))).toBeNull();
+    expect(parseRoomQuestion("no json")).toBeNull();
+    expect(parseRoomQuestion(JSON.stringify({ asks: false, question: "", context: "", options: [], recommendedKey: null, multiSelect: false, otherKey: null }))).toMatchObject({ asks: false });
   });
 
   it("gives a working pane a heartbeat from its running turn's newest text, else its screen, at most every 10 minutes and only with news", async () => {

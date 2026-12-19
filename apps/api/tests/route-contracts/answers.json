@@ -1653,6 +1653,7 @@
   "POST /api/nous/decisions/:id/answer": {"anon":"401 UNAUTHENTICATED","malformed":"400 BAD_REQUEST"},
   "POST /api/nous/decisions/:id/feedback": {"anon":"401 UNAUTHENTICATED","malformed":"400 BAD_REQUEST"},
   "POST /api/nous/decisions/:id/settle": {"anon":"401 UNAUTHENTICATED","malformed":"400 BAD_REQUEST"},
+  "GET /api/nous/lanes/stats": {"anon":"401 UNAUTHENTICATED","admin":"422 VALIDATION_ERROR"},
   "GET /api/nous/lanes": {"anon":"401 UNAUTHENTICATED","admin":"200"},
   "GET /api/nous/goals": {"anon":"401 UNAUTHENTICATED","admin":"200"},
   "POST /api/nous/goals": {"anon":"401 UNAUTHENTICATED","malformed":"400 BAD_REQUEST"},

@@ -1368,8 +1368,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const stopMorningBatches = notificationService.startMorningBatches(async () => [...new Set((await store.listRooms()).map((room) => room.ownerUserId).filter((id): id is string => Boolean(id)))]);
   const roomOwner = async (roomId: string): Promise<string | null> => (await Promise.resolve(store.getRoom(roomId)).catch(() => null))?.ownerUserId ?? null;
   const stopNotificationProducers = roomWatchdog.bridge(eventBus, (input) => notificationService.raise(input));
+  const roomAgentComplete = async (systemPrompt: string, content: string, traceId?: string) => completeRoomAgentPrompt({ systemPrompt, content, codexLbBaseUrl: config.codexLbBaseUrl, codexLbKeyFile: config.codexLbKeyFile, modelSelection: await roomAgentModelSelection(), timeoutMs: 45_000, runOpenCode, traceId });
   const roomAgentEventRouting = createRoomAgentEventRouting({ roomOwner, nousActive: async (owner, roomId) => !(await Promise.resolve(store.getRoom(roomId)).catch(() => null))?.nousExcluded && Boolean(await nousRef.current?.active(owner)), question: async (event) => { if (!nousRef.current) throw new Error("Nous is not wired yet."); return nousRef.current.paneReports.questionText(event); },
-    context: createRoomQuestionContext(store, roomOwner), notifications: notificationService, telegram: roomAgentMonitorRepository, events: roomAgentMonitorRepository, log: { warn: (details, message) => app.log.warn(details, message) } });
+    complete: roomAgentComplete, context: createRoomQuestionContext(store, roomOwner), notifications: notificationService, telegram: roomAgentMonitorRepository, events: roomAgentMonitorRepository, log: { warn: (details, message) => app.log.warn(details, message) } });
   const roomAgentMonitorOnEvent = async (event: RoomAgentEvent) => {
     nousRef.current?.monitorEvent(event);
     // Telegram and notifications for what needs the operator, or nothing while Nous works on the owner's behalf.
@@ -1389,8 +1390,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }),
     answer: (pane, input) => commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: input.expectedSessionId,
       answer: input.answer, submit: input.submit, expectedPromptFingerprint: input.expectedPromptFingerprint, when: "NOW" }, makeSpaceId("trace")),
-    complete: async (systemPrompt, content, traceId) => completeRoomAgentPrompt({ systemPrompt, content, codexLbBaseUrl: config.codexLbBaseUrl,
-      codexLbKeyFile: config.codexLbKeyFile, modelSelection: await roomAgentModelSelection(), timeoutMs: 45_000, runOpenCode, traceId }),
+    complete: roomAgentComplete,
     coordinate: (event) => roomCoordination.coordinate(event, { owner: roomOwner, chat: roomAgentChat, send: roomAgentService.send }),
     onEvent: (event) => roomAgentMonitorOnEvent(event),
     deferTo: async (event) => Boolean(await nousRef.current?.handles(event)),

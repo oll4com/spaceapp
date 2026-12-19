@@ -28,6 +28,7 @@ import {
 import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.js";
 import { assertBrowserHostPressKey, assertSafeBrowserTargetUrl, browserSessionRestoreUrls } from "./browser-sessions.js";
 import { executeBrowserSelectAction } from "./browser-select-action.js";
+import { assertBrowserRouteAvailable, type BrowserRouteAvailability } from "./browser-route-availability.js";
 import { revealBrowserNeed } from "./browser-reveal.js";
 import { pickElement } from "./browser-pick.js";
 import { closedNightHandoff } from "./notifications/browser-handoff.js";
@@ -179,6 +180,7 @@ const browserRouteInputSchema = z.object({ route: freelanceEgressRouteSchema }).
 
 export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
   config: SpaceApiConfig;
+  readBrowserRouteAvailability: () => Promise<BrowserRouteAvailability>;
   readGeminiAccountProfileDetails: (profileId: string) => Promise<{ authStatus: "CONNECTED" | "NOT_CONNECTED" | "UNAVAILABLE"; email: string | null; }>;
   store: SpaceStore;
   browserSessionManager: BrowserSessionManagerWithHostHealth;
@@ -375,6 +377,8 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
       assertBrowserPaneCompatible(pane);
       // The VPN routes (space-browser-egress@) exist only on the SpaceApp developer server; a self-hosted install has none.
       if (options.config.publicDistribution && route !== "direct") throw new SpaceConflictError("A self-hosted install has no VPN routes: its browsers leave from this server.");
+      // Reject unavailable exits before changing the saved route or stopping a working Chrome.
+      await assertBrowserRouteAvailable(route, options.readBrowserRouteAvailability);
       if (pane.mode === "FREELANCE_COPILOT") {
         // The existing Setup key: no new pane metadata for the running Browser Host to refuse (R9 item 4).
         const metadata = resolveFreelanceCopilotPaneMetadata(pane.freelanceCopilotMetadata);

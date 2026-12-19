@@ -1,5 +1,5 @@
 /* Lanes tab (operator 19/12): state now, KPIs, stacked turns chart and a card per lane. Lane colours: Pane Steward accent, Copilot Desk warning. */
-.nous-lanes { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.25rem 0 1rem; --lane-pane-steward: var(--dock-accent); --lane-copilot-desk: var(--dock-warning); }
+.nous-lanes { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.25rem 0 1rem; --lane-pane-steward: var(--dock-accent); --lane-copilot-desk: var(--dock-warning); --lane-custom: var(--dock-success); }
 .nous-lanes-head { display: flex; flex-direction: column; gap: 0.35rem; }
 .nous-lanes-head p { margin: 0; }
 .nous-lanes-now { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--dock-muted); font-size: var(--dock-font-sm); }
@@ -18,6 +18,7 @@
 .nous-lanes-bar { transition: y 0.4s ease, height 0.4s ease; }
 .nous-lanes-bar.is-pane-steward, .nous-lanes-legend .is-pane-steward i, .nous-lane-card.is-pane-steward .nous-lane-tools i { fill: var(--lane-pane-steward); background: var(--lane-pane-steward); }
 .nous-lanes-bar.is-copilot-desk, .nous-lanes-legend .is-copilot-desk i, .nous-lane-card.is-copilot-desk .nous-lane-tools i { fill: var(--lane-copilot-desk); background: var(--lane-copilot-desk); }
+.nous-lanes-bar.is-custom, .nous-lanes-legend .is-custom i, .nous-lane-card.is-custom .nous-lane-tools i { fill: var(--lane-custom); background: var(--lane-custom); }
 .nous-lanes-axis { display: flex; justify-content: space-between; color: var(--dock-muted); font-size: var(--dock-font-sm); margin-top: 0.25rem; }
 .nous-lanes-legend { display: flex; flex-wrap: wrap; gap: 0.9rem; margin-top: 0.4rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
 .nous-lanes-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
@@ -26,6 +27,7 @@
 .nous-lane-card { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised);
   border-top: 3px solid var(--lane-pane-steward); }
 .nous-lane-card.is-copilot-desk { border-top-color: var(--lane-copilot-desk); }
+.nous-lane-card.is-custom { border-top-color: var(--lane-custom); }
 .nous-lane-card.is-off { opacity: 0.7; }
 .nous-lane-card > header { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .nous-lane-card h3 { margin: 0; font-size: var(--dock-font); }
@@ -51,3 +53,23 @@
 @keyframes nous-lane-pulse { 50% { opacity: 0.45; transform: scale(0.9); } }
 @keyframes nous-lane-ring { to { box-shadow: 0 0 0 0.45rem transparent; } }
 @media (prefers-reduced-motion: reduce) { .nous-lanes-now svg, .nous-lanes-mark svg, .nous-lane-dot { animation: none !important; } .nous-lanes-bar, .nous-lane-tools b i { transition: none; } }
+/* The lanes' log: one row a step, its full text folded under it; a problem (failed or held call, turn not DONE, wait) in the danger colour. */
+.nous-lane-log { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-surface); }
+.nous-lane-log > header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.nous-lane-log h3 { margin: 0 auto 0 0; font-size: var(--dock-font); }
+.nous-lane-log-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--dock-font-sm); }
+.nous-lane-log-row summary { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr); align-items: center; gap: 0.45rem; padding: 0.3rem 0.45rem; border-radius: var(--dock-radius-sm); cursor: pointer; list-style: none; }
+.nous-lane-log-row summary::-webkit-details-marker { display: none; }
+.nous-lane-log-row summary:hover, .nous-lane-log-row details[open] summary { background: var(--dock-raised); }
+.nous-lane-log-row time, .nous-lane-log-lane { color: var(--dock-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nous-lane-log-row b { color: var(--dock-text); white-space: nowrap; }
+.nous-lane-log-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dock-muted); }
+.nous-lane-log-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--dock-muted); }
+.nous-lane-log-row.is-pane-steward .nous-lane-log-dot { background: var(--dock-accent); }
+.nous-lane-log-row.is-copilot-desk .nous-lane-log-dot { background: var(--dock-warning); }
+.nous-lane-log-row.is-custom .nous-lane-log-dot { background: var(--dock-success); }
+.nous-lane-log-row.is-problem summary { box-shadow: inset 3px 0 0 var(--dock-danger); }
+.nous-lane-log-row.is-problem b, .nous-lane-log-row.is-problem .nous-lane-log-summary { color: var(--dock-danger); }
+.nous-lane-log-row pre { margin: 0.25rem 0 0.4rem 0.9rem; padding: 0.5rem 0.6rem; max-height: 24rem; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  border-radius: var(--dock-radius-sm); background: var(--dock-raised); color: var(--dock-text); font-size: var(--dock-font-sm); }
+@media (max-width: 30rem) { .nous-lane-log-row summary { grid-template-columns: auto auto minmax(0, 1fr); } .nous-lane-log-lane, .nous-lane-log-row time { display: none; } }

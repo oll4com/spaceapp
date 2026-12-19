@@ -1576,7 +1576,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     },
     decision: (owner, id) => repository.getDecision(owner, id),
     settleDecision, approvedRerun: approvedPane.rerun,
-    replyNow: (owner, turnId, text) => late.service!.replyNow(owner, turnId, text), laneReport: (owner, turnId, report) => late.service!.laneReport(owner, turnId, report), operatorTurnMessages: (owner) => late.service?.operatorTurnMessages(owner) ?? [],
+    replyNow: (owner, turnId, text) => late.service!.replyNow(owner, turnId, text), laneReport: (owner, turnId, report) => late.service!.laneReport(owner, turnId, report), laneAssign: (owner, task) => late.service!.laneAssign(owner, task), operatorTurnMessages: (owner) => late.service?.operatorTurnMessages(owner) ?? [],
     copilots,
     paneBoard: async (owner) => renderPaneBoard(await paneBoard.board(owner)),
     // Access everywhere (operator order 2026-10-19, plan clipboard:ajcJqa3IW6Eh): the Council, files and mail, all as the operator.
@@ -1656,7 +1656,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       return current?.provider === nousProvider(await settings(owner)) ? current.mode : (await tokens(owner)).mode;
     },
     ...(telegram ? { telegram: { answer: telegram.answer, decisionCard: telegram.decisionCard } } : {}),
-    goals, lanes: { on: async (owner) => { const saved = await settings(owner); return new Set(NOUS_LANE_IDS.filter((id) => saved.lanes?.[id]?.enabled !== false)); }, ...(serverLoad ? { load: async () => (await serverLoad.read()).level } : {}) },
+    goals, lanes: { on: async (owner) => { const saved = await settings(owner); return new Set(NOUS_LANE_IDS.filter((id) => saved.lanes?.[id]?.enabled !== false)); }, ...(serverLoad ? { load: async () => (await serverLoad.read()).level } : {}), checked: async (owner, paneId) => (await paneWatch.list(owner)).find((check) => check.paneId === paneId) ?? null },
     async saveSettings(owner, value) {
       const saved = withoutFunding(nousSettingsWithProvider(nousSettingsSchema.parse((await store.updateUserSettings(owner, { nous: value })).nous ?? value)));
       settingsCache.set(owner, { value: saved, expires: Date.now() + SETTINGS_CACHE_MS });
@@ -2550,7 +2550,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       return ownerOf(room) === owner && !room.archivedAt ? { room, pane } : null;
     },
     answerPrompt: (owner, room, pane, answer, submit) => tools.execute("space_answer_pane", { room: room.id, pane: pane.id, answer, ...(submit === undefined ? {} : { submit }) },
-      { owner, turnId: "pane-board", callId: makeSpaceId("call"), traceId: makeSpaceId("trace"), operator: true }), paneQuestion: (room, pane) => paneReports.questionText({ roomId: room.id, paneId: pane.id }),
+      { owner, turnId: "pane-board", callId: makeSpaceId("call"), traceId: makeSpaceId("trace"), operator: true }), ...(options.monitorEvents ? { roomEventOpen: async (eventId: string) => ["OPEN", "ESCALATED"].includes((await options.monitorEvents!.getEvent(eventId))?.status ?? "") } : {}),
     async answerCopilot(owner, input) {
       if (!copilots) throw new Error("The copilots are not available here.");
       return copilots.answerQuestion(owner, { ...input, by: "USER" });

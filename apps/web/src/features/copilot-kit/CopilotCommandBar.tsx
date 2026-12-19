@@ -35,7 +35,7 @@ export interface CopilotStatusProps {
 }
 
 const STARTED_BY: Record<CopilotRunStarter, string> = { OPERATOR: "by you {time}", SPACE_CONTROL: "by Space Control {time}", AGENT: "by an agent {time}",
-  SCHEDULE: "by the schedule {time}", NEW_MAIL: "by new mail {time}" };
+  SCHEDULE: "by the schedule {time}", NEW_MAIL: "by new mail {time}", BRIEF: "by a brief {time}" };
 
 /** The copilot's Paused flag: the operator's Stop sets it, Start clears it (nothing starts the copilot by itself while it is set). */
 export interface CopilotPausedProps { checked: boolean; disabled?: boolean; onChange(checked: boolean): unknown }

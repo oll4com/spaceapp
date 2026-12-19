@@ -48,8 +48,8 @@ export const NOUS_SUBAGENT_EXCLUDED: ReadonlySet<string> = new Set([
   "space_set_pane_model", "space_copilot_control", "space_council_start", "space_council_clipboard_plan", "space_design_request", "space_video_request", "space_mail_campaign_draft", "space_mail_campaign_lab", "space_mail_campaign_submit", "space_mail_sender", "space_mail_campaign_resume", "space_mail_suppression_lift",
   // The goals: Nous alone records its work on them (helpers read them with space_goals).
   "space_goal_update",
-  // No nested helpers.
-  "space_subagents"
+  // No nested helpers; the Custom lane's tasks are Nous's to hand out.
+  "space_subagents", "space_lane_assign"
 ]);
 
 /**

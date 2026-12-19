@@ -9,6 +9,7 @@ import { getApiConfig } from "../src/config.js";
 import type { BrowserSessionManager } from "../src/browser-sessions.js";
 import { stopAllThenStart } from "../src/pane-browser-routes.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
+import type { CliVpnBroker, CliVpnInspectionResult } from "../src/cli-vpn.js";
 
 describe("CLI browser bridge Google account selection", () => {
   const store = new InMemorySpaceStore();
@@ -24,6 +25,12 @@ describe("CLI browser bridge Google account selection", () => {
   const start = vi.fn(async (input: { pane: { id: string; roomId: string } }) => session(input.pane.id, input.pane.roomId));
   const stop = vi.fn(async () => undefined);
   const adopt = vi.fn(async (): Promise<unknown> => ({ result: "NO_SIGN_IN", accountId: null }));
+  const connected = { profileConfigured: true, status: "CONNECTED" as const, endpoint: "vpn.example.test:51820", dnsServers: [],
+    profileFingerprint: null, relay: null, egressIpv4: "203.0.113.1", egressIpv6: null, lastHandshakeAt: null, lastVerifiedAt: null,
+    lastVerificationCode: "VERIFIED" as const, updatedAt: new Date().toISOString() };
+  const egress: CliVpnInspectionResult = { connection: connected, selectedRoute: "direct", directEgressIpv4: null, removedProfiles: [], disabledProfiles: [],
+    profiles: { greece: connected, thailand: connected, mullvad: connected, nord: connected }, runtimes: [] };
+  const inspectRuntimes = vi.fn(async () => egress);
   let app: Awaited<ReturnType<typeof createApp>>;
   let root: string;
 
@@ -45,6 +52,7 @@ describe("CLI browser bridge Google account selection", () => {
     const manager = { startOrRestore: start, stopPane: stop, adoptPaneGoogleProfile: adopt, closeAll: async () => {},
       status: () => ({ enabled: true, statusReason: "Test", defaultUrl: "about:blank", checkedAt: new Date().toISOString() }) };
     app = await createApp({ store, browserSessionManager: manager as unknown as BrowserSessionManager,
+      cliVpnBroker: { inspectRuntimes } as unknown as CliVpnBroker,
       config: { ...config, ...getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: "true", SPACE_BROWSER_TOOL_BRIDGE_ENABLED: "true", SPACE_INTERNAL_API_TOKEN: "test-internal-token",
         SPACE_ARTIFACT_ROOT: `${root}/browser-evidence`, SPACE_BROWSER_SESSIONS_PROFILE_ROOT: `${root}/profiles` }) },
       auth: { sessionSecret: "test-cli-browser-accounts-secret", devLogin: false, secureCookies: false } });
@@ -131,6 +139,65 @@ describe("CLI browser bridge Google account selection", () => {
     expect(store.getPaneBrowserRoute(browserPane.id)).toBe("thailand");
     const own = fixture(member.id).browserPane;
     expect((await app.inject({ method: "GET", url: `/api/panes/${own.id}/browser/route`, headers: session("USER") })).statusCode).toBe(403);
+  });
+
+  it.each(["disabled", "removed", "unconfigured"] as const)("rejects a %s browser route before saving or restarting it", async (reason) => {
+    const { room, browserPane, command } = fixture(admin.id);
+    store.setPaneBrowserRoute(browserPane.id, "greece");
+    store.createPaneBrowserSession({ sessionId: `browser_session:${browserPane.id.slice(5)}`, paneId: browserPane.id, roomId: room.id, agentNumber: 1,
+      profileId: `profile:${browserPane.id}`, profilePath: `${root}/profiles/${browserPane.id}`, viewport: "desktop", status: "READY", isActive: true });
+    egress.disabledProfiles = reason === "disabled" ? ["thailand"] : [];
+    egress.removedProfiles = reason === "removed" ? ["thailand"] : [];
+    egress.profiles.thailand = { ...connected, profileConfigured: reason !== "unconfigured" };
+    stop.mockClear(); start.mockClear();
+    try {
+      const refused = await command({ type: "SET_ROUTE", route: "thailand" });
+      expect(refused.statusCode, refused.body).toBe(409);
+      const signed = signSession({ id: admin.id, email: admin.email, role: "ADMIN" }, "test-cli-browser-accounts-secret");
+      const put = await app.inject({ method: "PUT", url: `/api/panes/${browserPane.id}/browser/route`,
+        headers: { cookie: `space_session=${signed}`, "x-space-csrf-token": createCsrfToken(signed, "test-cli-browser-accounts-secret")! }, payload: { route: "thailand" } });
+      expect(put.statusCode, put.body).toBe(409);
+      expect(store.getPaneBrowserRoute(browserPane.id)).toBe("greece");
+      expect(stop).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      egress.disabledProfiles = []; egress.removedProfiles = []; egress.profiles.thailand = connected;
+    }
+  });
+
+  it("accepts a configured VPN whose passive handshake status has expired while idle", async () => {
+    const { browserPane, command } = fixture(admin.id);
+    egress.profiles.thailand = { ...connected, status: "ERROR", lastHandshakeAt: "2026-12-19T00:00:00.000Z" };
+    try {
+      const kept = await command({ type: "SET_ROUTE", route: "thailand" });
+      expect(kept.statusCode, kept.body).toBe(200);
+      expect(store.getPaneBrowserRoute(browserPane.id)).toBe("thailand");
+    } finally { egress.profiles.thailand = connected; }
+  });
+
+  it("keeps a Freelance Copilot's Setup route when its requested exit is disabled", async () => {
+    const { browserPane, command } = fixture(admin.id, undefined, "FREELANCE_COPILOT");
+    const original = store.getPane(browserPane.id).freelanceCopilotMetadata;
+    egress.disabledProfiles = ["thailand"];
+    stop.mockClear(); start.mockClear();
+    try {
+      const refused = await command({ type: "SET_ROUTE", route: "thailand" });
+      expect(refused.statusCode, refused.body).toBe(409);
+      expect(store.getPane(browserPane.id).freelanceCopilotMetadata).toEqual(original);
+      expect(store.getPaneBrowserRoute(browserPane.id)).toBeNull();
+      expect(stop).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    } finally { egress.disabledProfiles = []; }
+  });
+
+  it("can explicitly choose direct while the VPN broker is unavailable", async () => {
+    const { browserPane, command } = fixture(admin.id);
+    inspectRuntimes.mockRejectedValueOnce(new Error("Test broker unavailable"));
+    try {
+      const kept = await command({ type: "SET_ROUTE", route: "direct" });
+      expect(kept.statusCode, kept.body).toBe(200);
+      expect(store.getPaneBrowserRoute(browserPane.id)).toBe("direct");
+    } finally { inspectRuntimes.mockReset(); inspectRuntimes.mockImplementation(async () => egress); }
   });
 
   it("relaunches the pane's Chrome on its page and asks its open handoff again on the new tab (operator order 20/11)", async () => {

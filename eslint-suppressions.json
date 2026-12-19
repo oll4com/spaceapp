@@ -811,7 +811,7 @@
   },
   "apps/api/src/nous/lanes.ts": {
     "space/no-text-heuristics": {
-      "count": 3
+      "count": 2
     }
   },
   "apps/api/src/nous/lessons.ts": {
@@ -1351,7 +1351,7 @@
   },
   "apps/api/src/room-agent-event-routing.ts": {
     "space/no-text-heuristics": {
-      "count": 6
+      "count": 1
     }
   },
   "apps/api/src/room-agent-guardrails.ts": {

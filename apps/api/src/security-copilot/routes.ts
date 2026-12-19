@@ -8,6 +8,7 @@ import {
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { SecurityCopilotService } from "./service.js";
 import { assertMonitoringPerson } from "../monitoring-copilot/routes.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 
 export interface SecurityCopilotRouteDependencies {
   store: Pick<SpaceStore, "getPane">;
@@ -115,7 +116,7 @@ export function registerSecurityCopilotRoutes(app: FastifyInstance, service: Sec
   for (const action of ["start", "pause", "stop"] as const) {
     app.post(`${base}/run/${action}`, routeOptions, async (request) => {
       const { owner, pane } = await paneOf(request);
-      const view = await service.setRun(owner, pane, action);
+      const view = await service.setRun(owner, pane, action, requestRunStarter(request));
       await deps.audit(request, `security_copilot.run.${action}`, pane.id, { kickoffSent: view.kickoffSent });
       return view;
     });

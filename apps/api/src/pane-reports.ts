@@ -217,31 +217,6 @@ export function questionSummary(tail: string, reason: string | null): string {
   return clip(`${question}${options.length ? ` [${options.join(" | ")}]` : ""}`.replace(/\s+/g, " "), PANE_REPORT_SUMMARY_MAX);
 }
 
-/** A waiting pane's question in full, for the operator's card: the lines that ask, then every numbered option with the line under it (its description). */
-export function questionBody(tail: string): string | null {
-  const lines = tail.split("\n").map((line) => line.replace(/[│┃║]/g, " ").trim()).filter(Boolean);
-  const text = (line: string) => !CHROME.test(line) && !/^[←☐☒✔]/.test(line);
-  // DEV3D-018: a menu (its cursor ❯/› on an option) is a question even when it asks without a "?" or in Greek (";"); it starts at its option 1.
-  const cursor = lines.findLastIndex((line) => /^[❯›>]\s*\d{1,2}[.)]\s/.test(line));
-  const first = cursor < 0 ? -1 : lines.slice(0, cursor + 1).findLastIndex((line) => /^[❯›>]?\s*1[.)]\s/.test(line));
-  const end = first >= 0 ? first - 1 : lines.findLastIndex((line) => text(line) && (/\?\s*$/.test(line) || /\p{Script=Greek}.*[;;]\s*$/u.test(line)));
-  if (first < 0 && end < 0) return null;
-  // A question wrapped across lines in a narrow pane: a line that goes on in lower case continues the one above it; above a menu so does
-  // one that starts with no capital (stable 30/11 card 48a24d1e asked only "100G + 400G);", the last line of its question).
-  let start = end >= 0 && text(lines[end]!) ? end : end + 1;
-  while (start > 0 && start <= end && (first >= 0 ? !/^\p{Lu}/u.test(lines[start]!) : /^\p{Ll}/u.test(lines[start]!)) && text(lines[start - 1]!) && !/[.!?;;:]\s*$/.test(lines[start - 1]!)) start -= 1;
-  const options: string[] = [];
-  // An option's description runs over every text line under it, until the next option or a rule line.
-  let joiner: string | null = null;
-  for (const line of lines.slice(end + 1)) {
-    const option = /^[❯›>]?\s*(\d{1,2})[.)]\s+(.+)$/.exec(line);
-    if (option) { options.push(`${option[1]}. ${option[2]}`); joiner = " — "; }
-    else if (joiner && text(line)) { options[options.length - 1] += `${joiner}${line}`; joiner = " "; }
-    else joiner = null;
-  }
-  return [lines.slice(start, end + 1).join(" "), ...options].filter(Boolean).join("\n");
-}
-
 export function createPaneReports(deps: PaneReportsDeps) {
   const now = deps.now ?? Date.now;
   const settleMs = deps.settleMs ?? 4_000;
@@ -315,11 +290,11 @@ export function createPaneReports(deps: PaneReportsDeps) {
       return add(owner, { roomId: found.room.id, paneId: found.pane.id, at: new Date(now()).toISOString(), source: "AUTO", status: "QUESTION",
         summary: questionSummary(body, reason), body });
     },
-    /** A waiting pane's question and its options as its screen shows them now; null when the pane or the question is gone. */
+    /** A waiting CLI pane's screen now (redacted), for the Room Agent's model to read its question (operator 19/12: no screen parsing in code). */
     async questionText(event: Pick<RoomAgentEvent, "roomId" | "paneId">): Promise<string | null> {
-      // null: provably no question (no pane, deleted, closed, not a terminal, none on screen); a failed read throws, so the sweep does not close a live one.
+      // null: provably no CLI pane (no pane, deleted, closed, not a terminal); a failed read throws, so the sweep does not close a live one.
       const found = event.paneId ? await paneOf(event).catch((error: unknown) => { if (error instanceof SpaceNotFoundError) return null; throw error; }) : null;
-      return found ? questionBody(cleanText(tailOf(await deps.screen(found.pane), Infinity), Infinity)) : null;
+      return found ? cleanText(tailOf(await deps.screen(found.pane), Infinity), Infinity) || null : null;
     },
     async fromEvent(event: RoomAgentEvent): Promise<PaneReport | null> {
       if (event.kind === "WAITING") return reports.question(event);
