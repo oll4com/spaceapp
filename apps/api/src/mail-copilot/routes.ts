@@ -9,6 +9,7 @@ import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { classifyAttachment, readBufferText } from "../attachment-readers.js";
 import type { MailCopilotService } from "./service.js";
 import { syncPaneAccounts } from "./sync.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 
 export interface MailCopilotRouteDependencies {
   store: Pick<SpaceStore, "getPane" | "updateMailCopilotMetadata">;
@@ -88,7 +89,7 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
   app.post("/api/panes/:id/mail-copilot/run/start", routeOptions, async (request) => {
     const pane = await paneOf(request);
     const owner = await deps.authenticatedOwner(request);
-    const started = await service.startRun(owner, pane.id, true);
+    const started = await service.startRun(owner, pane.id, requestRunStarter(request));
     let kickoffSent = false;
     if (started.kickoff && deps.kickoff) {
       await deps.kickoff(pane, started.run);

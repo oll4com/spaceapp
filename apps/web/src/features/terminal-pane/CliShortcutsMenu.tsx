@@ -3,13 +3,14 @@ import { createPortal } from "react-dom";
 import {
   Zap, Play, Save, ClipboardList, Wrench, Gauge, Rocket, Shield,
   BrainCircuit, History, Activity, Eraser, CircleHelp, Radio, Terminal,
-  Archive, ArrowUpToLine, ArrowDownToLine, ArrowUpCircle,
+  Archive, ArrowUpToLine, ArrowDownToLine, ArrowUpCircle, Target,
   type LucideIcon
 } from "../ui-theme/app-icons.js";
 import { OSK_CLI_COMMANDS, OSK_ESC_COMMAND, OSK_ENTER_COMMAND, orderVisibleCliShortcuts, type OskCliCommand } from "../osk-keyboard/cli-shortcuts.js";
 import { useOptionalVoiceInput } from "../voice-input/VoiceInputProvider.js";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
+import { uiText, useAgentLanguage } from "../ui-language/ui-language.js";
 
 const TRANSCRIPT_COMMAND: OskCliCommand = { id: "transcript", label: "Ctrl+T · Full transcript", text: "\u0014" };
 const CLAUDE_TRANSCRIPT_COMMAND: OskCliCommand = { id: "transcript", label: "Ctrl+O · Verbose transcript", text: "\u000f" };
@@ -37,7 +38,7 @@ export function cliTranscriptCommand(runtimeId: string | null | undefined): OskC
 
 export const SHORTCUT_ICONS: Record<string, LucideIcon> = {
   transcript: History, continue: Play, memory: Save, plan: ClipboardList, build: Wrench,
-  plan_progress: Gauge, deploy: Rocket, promote: ArrowUpCircle, permissions: Shield,
+  plan_progress: Gauge, plan_goal: Target, deploy: Rocket, promote: ArrowUpCircle, permissions: Shield,
   model: BrainCircuit, resume: History, usage: Activity,
   clear: Eraser, help: CircleHelp, status: Radio, test: Terminal,
   clean_worktree: Archive,
@@ -51,6 +52,7 @@ export const SHORTCUT_TITLES: Record<string, string> = {
   plan: "Plan mode",
   build: "Build mode",
   plan_progress: "Plan completion percentage",
+  plan_goal: "Complete the plan",
   deploy: "Deploy",
   promote: "Promote",
   permissions: "Permissions",
@@ -97,6 +99,8 @@ export function CliShortcutsMenu({
   transcriptCommand?: OskCliCommand | null;
 }) {
   const id = useId();
+  // Shortcuts speak the agent language (operator 19/12): labels and the prompts they send.
+  const language = useAgentLanguage();
   const hiddenIds = useOptionalVoiceInput()?.settings.terminalHiddenShortcuts;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -264,20 +268,21 @@ export function CliShortcutsMenu({
         }}>
         {visibleCommands.map((command) => {
           const Icon = SHORTCUT_ICONS[command.id];
-          const displayLabel = SHORTCUT_TITLES[command.id] ?? command.label;
+          const displayLabel = uiText(language, SHORTCUT_TITLES[command.id] ?? command.label);
+          const sent = command.action ? command : { ...command, text: uiText(language, command.text) };
           const confirming = confirmingId === command.id;
           return <button
             key={command.id}
             type="button"
             data-shortcut={command.id}
             data-confirming={confirming ? "true" : undefined}
-            title={confirming ? `Click again to send ${command.label}` : cliShortcutTitle(command, displayLabel)}
+            title={confirming ? `Click again to send ${command.label}` : cliShortcutTitle(sent, displayLabel)}
             aria-label={confirming ? `Confirm ${command.label}` : command.label}
-            onClick={() => selectCommand(command)}
+            onClick={() => selectCommand(sent)}
           >
             <span className="terminal-shortcut-label">
               {Icon ? <Icon aria-hidden="true" /> : null}
-              <span>{confirming ? `Confirm ${displayLabel.toLowerCase()}` : displayLabel}</span>
+              <span>{confirming ? uiText(language, "Confirm {label}", { label: displayLabel.toLowerCase() }) : displayLabel}</span>
             </span>
             {command.enter ? <kbd aria-label="Enter">↵</kbd> : null}
           </button>;

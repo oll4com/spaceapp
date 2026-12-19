@@ -820,8 +820,17 @@ describe("summarized task title lines", () => {
     await f.service.observe(f.pane.id);
     f.advance(61);
     await f.service.tick();
-    expect(f.store.getPane(f.pane.id).taskMetadata?.topics?.map((topic) => topic.fromNous ?? false)).toEqual([false, true]);
+    expect(f.store.getPane(f.pane.id).taskMetadata?.topics?.map((topic) => topic.fromNous ?? topic.sentBy)).toEqual(["OPERATOR", true]);
     await f.service.close();
+  });
+
+  it("notes a prompt Space types for a Task or agent, never over Nous's or a copilot's own (operator 19/12)", () => {
+    notePromptFrom("pane:agent", "Check the nightly backup report");
+    notePromptFrom("pane:agent", "Check the nightly backup report", "AGENT");
+    expect(promptFrom("pane:agent", "Check the nightly backup report")).toBe("NOUS");
+    notePromptFrom("pane:agent", "Publish the weekly digest now", "AGENT");
+    expect(promptFrom("pane:agent", "Publish the weekly digest now")).toBe("AGENT");
+    expect(promptFrom("pane:agent", "Rename the release branch")).toBe(null);
   });
 
   it("never marks an operator line that only contains a short or partial Nous prompt", () => {

@@ -43,7 +43,7 @@ export interface MarketingCopilotWiring extends Omit<MarketingCopilotRouteDepend
   scheduler: boolean;
   metrics: boolean;
   /** Nous's inbox, for the metrics job's GitHub issues watch. */
-  notice?(owner: string, key: string, line: string): Promise<void> | void;
+  notice?(owner: string, key: string, line: string, items?: Array<{ key: string; kind: "REVIEW"; line: string; review: string }>): Promise<void> | void;
   /** Reopens a closed pane as its owner (task-schedules' path); with it the scheduler reopens a closed pane whose posts are due (queue item 44). */
   reopen?(pane: Pane, owner: string): Promise<unknown>;
   log: { warn(details: unknown, message: string): void };
@@ -196,7 +196,7 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
       hasActiveRun: async (pane) => Boolean(await service.activeRun(pane.id)),
       ...(deps.inspect ? { ready: async (pane: Pane) => atEmptyPrompt(await deps.inspect!(pane)) } : {}),
       startRun: async (owner, pane) => {
-        const started = await service.startRun(owner, pane.id);
+        const started = await service.startRun(owner, pane.id, "SCHEDULE");
         if (!started.kickoff) return;
         await kickoff(pane, started.run);
         await service.markKickoff(owner, started.run.id);

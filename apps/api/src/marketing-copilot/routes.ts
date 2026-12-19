@@ -11,6 +11,7 @@ import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/
 import { operatorBrowserActor } from "../browser-actors.js";
 import { sendApiError } from "../http-errors.js";
 import type { MarketingCopilotService } from "./service.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 
 export interface MarketingCopilotRouteDependencies {
   store: Pick<SpaceStore, "getPane" | "updateMarketingCopilotMetadata">;
@@ -73,7 +74,7 @@ export function registerMarketingCopilotRoutes(app: FastifyInstance, service: Ma
   app.post("/api/panes/:id/marketing-copilot/run/start", routeOptions, async (request) => {
     const pane = await paneOf(request);
     const owner = await deps.authenticatedOwner(request);
-    const started = await service.startRun(owner, pane.id);
+    const started = await service.startRun(owner, pane.id, requestRunStarter(request));
     const draftBrief = await service.backlog(owner, pane, ["PENDING", "TAKEN"]) ? null : await service.createBrief(owner, pane, { text: START_DRAFT_BRIEF });
     let kickoffSent = false;
     if (started.kickoff && deps.kickoff) {

@@ -1,3 +1,4 @@
+import type { CopilotRunStart } from "@space/contracts";
 import type { MailCopilotAutonomy, Pane } from "@space/contracts";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
 import { MAIL_COPILOT_KIND } from "../copilot-kit/copilot-kind.js";
@@ -15,6 +16,7 @@ export interface MailCommandBarProps {
   accountCount: { used: number; total: number };
   paused: boolean;
   runState: "IDLE" | "RUNNING" | "PAUSED" | "STOPPED";
+  started?: CopilotRunStart | null;
   counters: { taken: number; replied: number; drafted: number; archived: number; needsUser: number } | null;
   /** Reviews and questions waiting for the operator. */
   needsYou: number;
@@ -33,7 +35,7 @@ export interface MailCommandBarProps {
 /** Agent chip with runtime picker, the autonomy level, the accounts in use and the compact toggles. */
 const RUN_LABEL = { IDLE: "Idle", RUNNING: "Running", PAUSED: "Paused", STOPPED: "Stopped" } as const;
 
-export function MailCommandBar({ pane, runtimeOptions, autonomy, accountCount, paused, runState, counters, needsYou, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: MailCommandBarProps) {
+export function MailCommandBar({ pane, runtimeOptions, autonomy, started, accountCount, paused, runState, counters, needsYou, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: MailCommandBarProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   return (
@@ -41,11 +43,11 @@ export function MailCommandBar({ pane, runtimeOptions, autonomy, accountCount, p
       agent={<AgentChip kind={MAIL_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={switching} onSwitchRuntime={onSwitchRuntime} onSetDefault={onSetDefault} />}
       status={{ tone: runState === "RUNNING" ? "running" : runState === "PAUSED" ? "paused" : "idle", label: `${t(RUN_LABEL[runState])} · ${t(AUTONOMY_LABEL[autonomy])}`,
         details: <span className="jc-run-queue" title={t("Google accounts this pane works with")}>{t(accountCount.total === 1 ? "{used}/{total} account" : "{used}/{total} accounts", accountCount)}</span>,
-        needsYou, needsTitle: t("Reviews or questions waiting for you") }}
+        needsYou, needsTitle: t("Reviews or questions waiting for you"), started }}
       run={{ state: runState, busy: runBusy, startDisabled: accountCount.used === 0, onRun,
         titles: { start: t("Start working through new mail and the backlog") } }}
       counters={counters ? (
-        <div className="jc-counters" aria-label={t("This run")}>
+        <div className="jc-counters" aria-label={t("Last 24 hours, every run")} title={t("Last 24 hours, every run")}>
           <span className="jc-counter" title={t("Items taken")}><strong>{counters.taken}</strong> {t("taken")}</span>
           <span className="jc-counter ok" title={t("Replies sent")}><strong>{counters.replied}</strong> {t("replied")}</span>
           <span className="jc-counter" title={t("Drafts saved")}><strong>{counters.drafted}</strong> {t("drafted")}</span>

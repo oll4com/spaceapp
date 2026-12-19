@@ -62,7 +62,7 @@ export interface NousWebDeps {
   search?(query: string, why: string, signal: AbortSignal, traceId?: string): Promise<CouncilEvidence[]>;
   /** When the search's account pool (Space Gateway's Codex accounts) has room again, null when one has room now or it is not known. */
   searchBackAt?(): Promise<number | null>;
-  /** The same search on Groq's free pool (council/web-search.ts searchWebThroughPool), used only while the Codex pool is out. */
+  /** The search on every other route that can search (council/web-search.ts searchWebThroughPool: Groq, Claude, Azure), used only while the Codex pool is out. */
   fallbackSearch?(query: string, why: string, signal: AbortSignal, traceId?: string): Promise<CouncilEvidence[]>;
   /** Tests only: name resolution, which addresses count as public, the DNS servers, the whois root and the ports. */
   resolve?: Resolve;
@@ -233,9 +233,9 @@ export function createNousWeb(deps: NousWebDeps = {}) {
         + `${short ? ` (e.g. "${short}")` : ""}, or read a page you know with space_web_read.`);
       const tooLong = (error: unknown) => { if (timedOut(error)) throw slow(); };
       // 2026-11-07 REVIEW (10 of 10 searches failed while every Codex week was spent to 11/11): while the Codex pool is out the search runs on
-      // Groq's free pool (Claude's until 20/11, which refused them all); only when that fails too does the turn get the quota answer.
+      // fallback chain (Groq, Claude, Azure); only when every route fails does the turn get the quota answer.
       const onPool = (said: string) => deps.fallbackSearch ? deps.fallbackSearch(args.query, args.why ?? args.query, AbortSignal.timeout(SEARCH_TIMEOUT_MS), traceId)
-        .catch((error: unknown) => { tooLong(error); throw new Error(`${said} the free search failed too: ${error instanceof Error ? error.message : String(error)}.`); })
+        .catch((error: unknown) => { tooLong(error); throw new Error(`${said} the fallback search (Groq, Claude, Azure) failed too: ${error instanceof Error ? error.message : String(error)}.`); })
         : Promise.reject(new Error(said));
       const findings = now() < searchQuotaUntil ? await onPool(quotaText()) : await deps.search(args.query, args.why ?? args.query, AbortSignal.timeout(SEARCH_TIMEOUT_MS), traceId).catch(async (error: unknown) => {
         // A Codex search that ran out its time gets the free search's findings when it answers in the rest of the MCP minute.
@@ -267,7 +267,7 @@ export function createNousWeb(deps: NousWebDeps = {}) {
     },
 
     /** The world's line while search is out of quota, so a turn knows before it calls; null when search may run. */
-    searchOutLine: (): string | null => now() >= searchQuotaUntil ? null : deps.fallbackSearch ? `Web search: the Codex pool is out until ${until()}; space_web_search runs on the free search (Groq) meanwhile.`
+    searchOutLine: (): string | null => now() >= searchQuotaUntil ? null : deps.fallbackSearch ? `Web search: the Codex pool is out until ${until()}; space_web_search runs on the fallback search (Groq, Claude, Azure) meanwhile.`
       : `Web search: out of quota until ${until()}: space_web_search answers that at once; read pages you know with space_web_read.`,
 
     /** space_net_check: one read-only check of a public host. */

@@ -3,6 +3,7 @@ import { SpaceConflictError } from "@space/runtime";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import { nousMemoryOnly } from "./nous/save-request.js";
 import { noteSpacePrompt } from "./space-prompts.js";
+import { notePromptFrom } from "./prompt-senders.js";
 import { roomAnswerInput, roomComposerEmpty, roomComposerHolds, roomComposerNotReady, roomComposerShowsOnly } from "./room-terminal-screen.js";
 
 type PromptTerminal = Pick<CliTerminalManager, "sendInput" | "observeRoomScreenUndimmed"> & Partial<Pick<CliTerminalManager, "claudeTurnStartedSince">>;
@@ -13,6 +14,7 @@ export function noteSpaceWorkPrompt(paneId: string, text: string): void {
   // A text that only asks for a memory save is no work prompt: held and typed after its ask was recorded, it must not read as new work since the ask.
   // Nor a lone menu key: 6/12 Eva/Kate, space_answer_pane's "0" to a CLI survey voided the save ask and let "save to memory" go again 135 s later.
   if (!nousMemoryOnly(text) && !MENU_KEY.test(text)) noteSpacePrompt(paneId);
+  notePromptFrom(paneId, text, "AGENT");
 }
 const MENU_KEY = /^\s*(?:\d{1,2}|[yn]|yes|no|skip|cancel)\s*$/i;
 
@@ -61,16 +63,25 @@ export async function submitCliPrompt(terminal: PromptTerminal, sessionId: strin
  * store, memory and project folder); then waits for the empty prompt again. Returns whether it cleared.
  * Codex too (its /clear starts a new chat): 10/12 Job Copilot 30 on gpt-6.2-sol never cleared, 88k -> 226k a request in 3 h.
  * Antigravity too (agy /clear resets the conversation): 14/12 Mail Copilot Andy on gemini-4-neon carried one chat a half day, 205k a request (200M tokens).
+ * Operator 19/12 (plan clipboard:Ok4pQEUMw_HI step 3, «κάθε Start σβήνει το προηγούμενο με όλα τα δεδομένα»): Claude and Codex get /compact, which
+ * keeps a summary of the conversation, and the kickoff waits until it is done (60-95 s); `forget` (a Job application) still types /clear.
  */
+export const COMPACT_WAIT_MS = 180_000;
 export async function clearIdleClaudeSession(terminal: PromptTerminal, session: { runtimeId: string; sessionId: string }, traceId: string, key: string,
-  options: { delayMs?: number; tries?: number } = {}): Promise<boolean> {
+  options: { delayMs?: number; tries?: number; forget?: boolean } = {}): Promise<boolean> {
   if (!COMPOSER_CHECKED_RUNTIMES.has(session.runtimeId) && session.runtimeId !== "cli:gemini") return false;
   const screen = await terminal.observeRoomScreenUndimmed(session.sessionId);
   if (!roomComposerEmpty(screen) || roomComposerNotReady(screen)) return false;
-  await submitCliPrompt(terminal, session.sessionId, "/clear", traceId, `${key}:clear`, options);
-  for (let tries = options.tries ?? 10; tries > 0; tries--) {
-    if (roomComposerEmpty(await terminal.observeRoomScreenUndimmed(session.sessionId))) break;
-    await wait(options.delayMs ?? 500);
+  // shortcut: Antigravity's /compact is unverified, so it keeps /clear; give it /compact once a live agy pane shows it.
+  const compact = !options.forget && COMPOSER_CHECKED_RUNTIMES.has(session.runtimeId);
+  await submitCliPrompt(terminal, session.sessionId, compact ? "/compact" : "/clear", traceId, `${key}:${compact ? "compact" : "clear"}`, options);
+  const delayMs = options.delayMs ?? (compact ? 1000 : 500);
+  // The compaction's spinner takes a moment to show: the first reads after the Enter do not count.
+  if (compact) await wait(delayMs * 2);
+  for (let tries = options.tries ?? (compact ? Math.ceil(COMPACT_WAIT_MS / Math.max(delayMs, 1)) : 10); tries > 0; tries--) {
+    const now = await terminal.observeRoomScreenUndimmed(session.sessionId);
+    if (roomComposerEmpty(now) && !roomComposerNotReady(now)) break;
+    await wait(delayMs);
   }
   return true;
 }

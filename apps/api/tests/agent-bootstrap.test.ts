@@ -7,7 +7,7 @@ import {
   CLOUDFLARE_HELPER_RULE, PRESS_HOLD_HELPER_RULE, RECAPTCHA_HELPER_RULE, HCAPTCHA_HELPER_RULE, TEXT_CAPTCHA_HELPER_RULE, SLIDER_CAPTCHA_HELPER_RULE, AUDIO_CAPTCHA_HELPER_RULE,
   OPERATOR_HANDS_RULE,
   NOUS_FIRST_RULE,
-  OPERATOR_ORDERS_RULE,
+  OPERATOR_ORDERS_RULE, PLANS_IN_CLIPBOARD_RULE,
   PLAYWRIGHT_PANE_HINT, PLAYWRIGHT_PANE_RULES,
   operatorLanguageRule,
   TEST_ROOMS_RULE,
@@ -138,6 +138,17 @@ describe("Space agent bootstrap", () => {
       "space-app-studio", "space-security-copilot", "space-monitoring-copilot", "space-engineer-copilot"]) {
       expect(readFileSync(new URL(`../../../agent-skills/${skill}/SKILL.md`, import.meta.url), "utf8"), skill).not.toContain(OPERATOR_ORDERS_RULE);
     }
+  });
+
+  it("gives every CLI pane and the copilot personas the plans-in-clipboard rule: saved, started, updated per step, never in a file (operator 19/12)", () => {
+    expect(PLANS_IN_CLIPBOARD_RULE).toContain("space-clipboard-add.sh --type PLAN");
+    expect(PLANS_IN_CLIPBOARD_RULE).toContain("\"modelId\":\"<model>\"");
+    expect(PLANS_IN_CLIPBOARD_RULE).toContain("Never write a plan anywhere else");
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).toContain(PLANS_IN_CLIPBOARD_RULE);
+    expect(buildCliAgentBootstrapMarkdown().split(PLANS_IN_CLIPBOARD_RULE)).toHaveLength(2);
+    for (const text of [buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(), buildMarketingCopilotPersonaMarkdown(),
+      buildFreelanceCopilotPersonaMarkdown(), buildDesignPersonaMarkdown(), buildAppStudioPersonaMarkdown(), buildVideoPersonaMarkdown(),
+      buildSecurityCopilotPersonaMarkdown(), buildMonitoringCopilotPersonaMarkdown(), buildEngineerCopilotPersonaMarkdown()]) expect(text).toContain(PLANS_IN_CLIPBOARD_RULE);
   });
 
   it("tells the Job Copilot to pass a site's password rules and keep a sign-up page clean until the Vault fills it (28/10)", () => {

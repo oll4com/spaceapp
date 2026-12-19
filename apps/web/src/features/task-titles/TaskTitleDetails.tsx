@@ -1,3 +1,4 @@
+import { ListTodo, User } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
   shortTaskTitle,
@@ -9,8 +10,15 @@ import { api } from "../../api.js";
 import { sideSurfaceMeta } from "../docks/side-surface-meta.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 
-const NousIcon = sideSurfaceMeta.nous.icon;
 const copilotNames: Record<NonNullable<TaskTopic["fromCopilot"]>, string> = { ENGINEER_COPILOT: "the Engineer Copilot" };
+/** Operator 19/12: every line shows who sent its prompt, in the color of the panes that sender opens. Lines from before 19/12 carry no sender. */
+function topicSender(topic: TaskTopic) {
+  if (topic.fromNous) return { Icon: sideSurfaceMeta.nous.icon, label: "Sent by Nous", color: "blue" };
+  if (topic.fromCopilot) return { Icon: modeIcons[topic.fromCopilot], label: `Sent by ${copilotNames[topic.fromCopilot]}`, color: "red" };
+  if (topic.sentBy === "OPERATOR") return { Icon: User, label: "Sent by you", color: "yellow" };
+  if (topic.sentBy === "AGENT") return { Icon: ListTodo, label: "Sent by a Task or an agent", color: "purple" };
+  return null;
+}
 
 const genericPlaceholderTitle =
   /^(?:(?:cli|terminal|bash|zsh|task|untitled|new session|child session|Job Copilot|Mail Copilot|Marketing Copilot|Freelance Copilot|Monitoring Copilot|Security Copilot|App Studio|Video|Design|Browser|Code|Review|Swarm|YouTube|VNC|Harness|Live|Files|Databases|Demo Projects|T3 Code|Appointments|Chat)(?:\s+\d+)?)$/i;
@@ -293,13 +301,7 @@ export function TaskTitleDetails({
                     aria-current={index === topics.length - 1 ? "step" : undefined}
                   >
                     <span className="task-title-line-title">
-                      {topic.fromNous ? (
-                        <NousIcon className="task-title-line-nous" size={14} role="img" aria-hidden={false} aria-label="Sent by Nous">
-                          <title>Sent by Nous</title>
-                        </NousIcon>
-                      ) : topic.fromCopilot ? (
-                        <CopilotIcon copilot={topic.fromCopilot} />
-                      ) : null}
+                      <TopicSenderIcon topic={topic} />
                       {topic.title}
                       {topic.hasImages ? (
                         <span className="task-title-line-badge">Image</span>
@@ -436,8 +438,8 @@ export function TaskTitleDetails({
   );
 }
 
-function CopilotIcon({ copilot }: { copilot: NonNullable<TaskTopic["fromCopilot"]> }) {
-  const Icon = modeIcons[copilot];
-  const label = `Sent by ${copilotNames[copilot]}`;
-  return <Icon className="task-title-line-nous" size={14} role="img" aria-hidden={false} aria-label={label}><title>{label}</title></Icon>;
+function TopicSenderIcon({ topic }: { topic: TaskTopic }) {
+  const sender = topicSender(topic);
+  if (!sender) return null;
+  return <sender.Icon className="task-title-line-nous pane-opener-icon" data-category-color={sender.color} size={14} role="img" aria-hidden={false} aria-label={sender.label}><title>{sender.label}</title></sender.Icon>;
 }

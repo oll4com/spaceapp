@@ -8,6 +8,7 @@ import {
 } from "@space/contracts";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import type { FreelanceCopilotService } from "./service.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 
 export interface FreelanceCopilotRouteDependencies {
   store: Pick<SpaceStore, "getPane" | "updateFreelanceCopilotMetadata">;
@@ -76,7 +77,7 @@ export function registerFreelanceCopilotRoutes(app: FastifyInstance, service: Fr
   app.post("/api/panes/:id/freelance-copilot/run/start", routeOptions, async (request) => {
     const pane = await paneOf(request);
     const owner = await deps.authenticatedOwner(request);
-    const started = await service.startRun(owner, pane.id);
+    const started = await service.startRun(owner, pane.id, requestRunStarter(request));
     const searchBrief = await service.backlog(owner, pane, ["PENDING", "TAKEN"]) ? null : await service.createBrief(owner, pane, { text: START_SEARCH_BRIEF });
     let kickoffSent = false;
     if (started.kickoff && deps.kickoff) {

@@ -25,7 +25,9 @@ export async function codexAzureOpen(types: string[], modelId: string, rooms: Ro
   const azure = listed.models.filter((row) => AZURE_ROW.test(row.description ?? "")).map((row) => row.id);
   const nothing = "Nothing was opened and no other CLI or model was chosen: tell the operator this reason.";
   if (listed.status !== "managed") return { refusal: `Codex on Azure OpenAI is not available: Space Gateway's managed Codex catalog is ${listed.status}. ${nothing}` };
-  if (!azure.includes(model)) return { refusal: `${model} is not an Azure OpenAI deployment in the Codex catalog${azure.length ? ` (Azure models: ${azure.join(", ")})` : " (it lists none)"}. ${nothing}` };
+  // 19/12 (engproj:blGXUAJlHEh0): the Gateway's catalog keeps one row per slug, the Codex subscription's first, so an Azure deployment of the same name is not listed as Azure.
+  const native = listed.models.some((row) => row.id === model) ? ` It lists ${model} only as a Codex subscription model, so Codex cannot be pinned to its Azure deployment.` : "";
+  if (!azure.includes(model)) return { refusal: `${model} is not an Azure OpenAI deployment in the Codex catalog${azure.length ? ` (Azure models: ${azure.join(", ")})` : " (it lists none)"}.${native} ${nothing}` };
   const pool = rooms.find((room) => room.key === AZURE_POOL);
   if (!pool || pool.accounts <= 0) return { refusal: `Codex on Azure OpenAI is not available: Azure OpenAI has no serving account in Space Gateway. ${nothing}` };
   if (pool.api?.exhausted) return { refusal: `Codex on Azure OpenAI is not available: the Azure OpenAI credit is at its stop. ${nothing}` };

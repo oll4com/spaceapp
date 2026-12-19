@@ -72,6 +72,8 @@ export interface FreelanceCopilotRepository {
   takeNextWorkItem(owner: string, paneId: string, staleMs: number): Promise<FreelanceEvent | null>;
   setEventStatus(owner: string, id: string, status: "PENDING" | "TAKEN" | "DONE"): Promise<FreelanceEvent | null>;
   getActiveRun(paneId: string): Promise<FreelanceRun | null>;
+  /** The pane's runs that were active at or after `since` (not stopped before it): the header's last-24-hours totals. */
+  listRunsSince(paneId: string, since: string): Promise<FreelanceRun[]>;
   createRun(input: { ownerUserId: string; paneId: string }): Promise<FreelanceRun>;
   updateRun(owner: string, id: string, patch: FreelanceRunPatch): Promise<FreelanceRun | null>;
   listRules(owner: string, status?: FreelanceRule["status"][]): Promise<FreelanceRule[]>;
@@ -239,6 +241,7 @@ export class InMemoryFreelanceCopilotRepository implements FreelanceCopilotRepos
     return { ...this.events[index]! };
   }
   async getActiveRun(paneId: string) { const row = [...this.runs.values()].find((run) => run.paneId === paneId && run.status !== "STOPPED"); return row ? { ...row } : null; }
+  async listRunsSince(paneId: string, since: string) { return [...this.runs.values()].filter((run) => run.paneId === paneId && (!run.stoppedAt || run.stoppedAt >= since)).map((run) => ({ ...run })); }
   async createRun(input: { ownerUserId: string; paneId: string }) {
     const at = this.now();
     const row: FreelanceRun = { id: newId("flrun"), ownerUserId: input.ownerUserId, paneId: input.paneId, status: "RUNNING", counters: { ...emptyCounters }, kickoffSentAt: null,
@@ -490,6 +493,9 @@ export class PostgresFreelanceCopilotRepository implements FreelanceCopilotRepos
   async getActiveRun(paneId: string) {
     const row = (await this.pool.query<Record<string, unknown>>(`SELECT ${select(runTable)} FROM freelance_copilot_runs WHERE pane_id=$1 AND status IN ('RUNNING','PAUSED') ORDER BY created_at DESC LIMIT 1`, [paneId])).rows[0];
     return row ? runTable.row(row) : null;
+  }
+  async listRunsSince(paneId: string, since: string) {
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(runTable)} FROM freelance_copilot_runs WHERE pane_id=$1 AND (stopped_at IS NULL OR stopped_at >= $2)`, [paneId, since])).rows.map((row) => runTable.row(row));
   }
   createRun(input: { ownerUserId: string; paneId: string }) { return this.insert(runTable, { ...input, id: newId("flrun"), status: "RUNNING", counters: emptyCounters }); }
   updateRun(owner: string, id: string, patch: FreelanceRunPatch) { return this.update(runTable, owner, id, patch); }

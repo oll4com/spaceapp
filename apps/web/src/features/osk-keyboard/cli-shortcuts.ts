@@ -15,6 +15,8 @@ export const OSK_ENTER_COMMAND: OskCliCommand = { id: "enter", label: "Enter", t
 export const OSK_CLI_COMMANDS: readonly OskCliCommand[] = [
   { id: "continue", label: "continue", text: "continue", enter: true, icon: "Play" },
   { id: "plan_progress", label: "Plan completion percentage", text: "Plan completion percentage", enter: true, icon: "Gauge" },
+  // Claude Code's /goal keeps the turn going until the goal is met (operator 19/12).
+  { id: "plan_goal", label: "Complete the plan", text: "/goal keep going until the plan is 100% complete", enter: true, icon: "Target" },
   { id: "plan", label: "Plan mode", text: "", action: "plan", icon: "ClipboardList" },
   { id: "build", label: "Build mode", text: "", action: "build", icon: "Wrench" },
   { id: "permissions", label: "Permissions", text: "", action: "permissions", icon: "Shield" },
@@ -42,6 +44,9 @@ export const OSK_CLI_COMMANDS: readonly OskCliCommand[] = [
 
 export const CLEAN_WORKTREE_PROMPT = OSK_CLI_COMMANDS.find((c) => c.id === "clean_worktree")!.text;
 export const PROMOTE_PROMPT = OSK_CLI_COMMANDS.find((c) => c.id === "promote")!.text;
+
+// Runtimes with a native /goal command; others leave the shortcut out.
+const GOAL_RUNTIME_IDS: ReadonlySet<string> = new Set(["cli:claude"]);
 
 export const PINNED_CLI_SHORTCUT_ID = "continue";
 // Runtime-specific transcript key (Codex Ctrl+T, Claude Code Ctrl+O); appended after the fixed list.
@@ -87,6 +92,7 @@ export function cliShortcutCommandsForRuntime(runtimeId: string | null | undefin
   let commands = runtimeShortcutCommands.get(runtimeId);
   if (!commands) {
     commands = OSK_CLI_COMMANDS.filter((command) =>
+      command.id === "plan_goal" ? GOAL_RUNTIME_IDS.has(runtimeId) :
       command.action !== "plan" && command.action !== "build" && command.action !== "permissions"
         ? true
         : cliModeShortcutAvailable(runtimeId, command.action));

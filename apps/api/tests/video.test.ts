@@ -2,6 +2,7 @@
 // bridge (any CLI pane asks, only the Video pane's CLI works), engine jobs with a fake engine (probe, assemble into pinned Media
 // outputs with poster frames), delivery AUTO and under approval, the Marketing callback and the VIDEO notifications.
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +19,8 @@ import { pngOf } from "./fixtures/design-png.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const roots: string[] = [];
+// Saved files and their upload markers are fsynced: on the host's busy HDD TMPDIR one fsync took 4-20 s (2026-12-19), past the jobs' polling.
+const tmpRoot = existsSync("/dev/shm") ? "/dev/shm" : tmpdir();
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
 
 const mp4Bytes = (size = 64) => { const bytes = Buffer.alloc(size); bytes.write("ftypisom", 4, "ascii"); return bytes; };
@@ -65,7 +68,7 @@ function fakeEngine() {
 }
 
 async function fixture(options: { kickoff?: boolean } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "space-video-routes-"));
+  const root = await mkdtemp(join(tmpRoot, "space-video-routes-"));
   roots.push(root);
   const config = getApiConfig({ SPACE_ARTIFACT_ROOT: root, SPACE_VIDEO_WORK_ROOT: join(root, "video-work"), SPACE_VIDEO_TOOLS_DIR: join(root, "tools"), SPACE_LOG_LEVEL: "silent" });
   const store = new InMemorySpaceStore();
@@ -230,7 +233,7 @@ describe("YouTube pane Download", () => {
 
 describe("Video agent bridge", () => {
   it("lets any CLI pane request a video, keeps worker tools to the Video pane, runs jobs and delivers assembled outputs", async () => {
-    const root = await mkdtemp(join(tmpdir(), "space-video-bridge-"));
+    const root = await mkdtemp(join(tmpRoot, "space-video-bridge-"));
     roots.push(root);
     const wrapper = join(root, "codex-vscode-parity");
     await writeFile(wrapper, "#!/bin/sh\nexit 0\n", "utf8");

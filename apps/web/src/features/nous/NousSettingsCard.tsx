@@ -275,6 +275,9 @@ function NousModelsRows({ settings, providers, loading, pending, onChange, class
   const provider = nousProvider(settings ?? {});
   const selected = providers.find((item) => item.id === provider);
   const catalog = selected?.models ?? [];
+  const sonnet = provider === "space" ? "claude:claude-sonnet-5-5" : "claude-sonnet-5-5";
+  // Nous Lanes 5.3: unset runs the lane's Sonnet 5.5 where the provider has it, else the standing turns' model (apps/api/src/nous/lanes.ts laneModel).
+  const laneDefault = (effort: NousModelChoice["effort"]): NousModelChoice => !catalog.length || catalog.some((model) => model.id === sonnet) ? { model: sonnet, effort } : models.standing;
   const changeProvider = (id: string, effort: NousModelChoice["effort"] = "high") => {
     const next = providers.find((item) => item.id === id);
     if (!settings || !next?.available) return;
@@ -319,6 +322,11 @@ function NousModelsRows({ settings, providers, loading, pending, onChange, class
       <SettingsLabel label={TURN_KIND_LABELS[kind].label} help={TURN_KIND_LABELS[kind].help} />
       <NousModelFields choice={models[kind]} models={catalog} label={`Nous model for ${kind} turns`} disabled={!settings || pending || (!selected?.available && !catalog.length)} loading={loading}
         onChange={(choice) => onChange({ models: { ...models, [kind]: choice } })} />
+    </div>)}
+    {([["pane-steward", "Pane Steward lane", "high"], ["copilot-desk", "Copilot Desk lane", "medium"]] as const).map(([id, label, effort]) => <div key={id} className={className}>
+      <SettingsLabel label={label} help="The lane's own turns. Unset runs Claude Sonnet 5.5 where the provider has it, else Nous's model for standing turns." />
+      <NousModelFields choice={models[id] ?? laneDefault(effort)} models={catalog} label={`Nous model for ${id} turns`} disabled={!settings || pending || (!selected?.available && !catalog.length)} loading={loading}
+        onChange={(choice) => onChange({ models: { ...models, [id]: choice } })} />
     </div>)}
     {provider === "claude" && <div className={className}>
       <SettingsLabel label="Fallback model" help="Claude Code uses this model when the selected model is unavailable. Off pauses Nous instead." />
