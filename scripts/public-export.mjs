@@ -702,6 +702,8 @@ export function isPublicExportPath(path) {
   const normalized = path.replaceAll("\\", "/");
   // Client binary releases are distributed separately, never inside the server installer.
   if (/^apps\/(desktop|mobile)\//.test(normalized) || normalized.startsWith("apps/web/public/downloads/")) return false;
+  // SpaceApp Native and its licence service are private (nous_decision:1ba0b5821be749189a516a30).
+  if (normalized.startsWith("apps/native/") || normalized.startsWith("packages/gateway/src/licensing/")) return false;
   // HyperFrames' vendored fonts, sound effects and textures carry mixed licences (OFL for some fonts
   // only, Pixabay, none stated); they stay private until the operator clears them. The skill starts off.
   if (/^agent-skills\/space-hyperframes\/.+\.(?:woff2|mp3|png)$/.test(normalized)) return false;
@@ -1005,6 +1007,8 @@ function formatAuditFailure(findings) {
 function git(args, sourceRoot = repoRoot) {
   return execFileSync("git", ["-C", sourceRoot, ...args], {
     encoding: "utf8",
+    // The private tree's ls-tree passed Node's 1 MiB default (1.3 MB at dev 3ccdcae7ee: ENOBUFS).
+    maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"]
   }).trim();
 }
@@ -1012,6 +1016,8 @@ function git(args, sourceRoot = repoRoot) {
 function trackedTree(sourceCommit, sourceRoot = repoRoot) {
   const value = execFileSync("git", ["-C", sourceRoot, "ls-tree", "-r", "-z", sourceCommit], {
     encoding: "utf8",
+    // The private tree's ls-tree passed Node's 1 MiB default (1.3 MB at dev 3ccdcae7ee: ENOBUFS).
+    maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"]
   });
   const entries = value.split("\0").filter(Boolean).map((entry) => {
