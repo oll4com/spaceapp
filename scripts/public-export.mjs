@@ -680,6 +680,8 @@ const operatorHostSkills = new Set([
 export const maintainerOnlyScripts = new Map([
   // Its session comes from the maintainer's root auth broker (sudo), which a self-hosted install does not have.
   ["scripts/space-admin-action.mjs", "maintainer auth broker"],
+  // Space e08012027d (19/12): PLANS_IN_CLIPBOARD_RULE names it; it runs space-admin-action.mjs clipboard, so it needs the same broker.
+  ["scripts/space-clipboard-add.sh", "maintainer auth broker"],
   // The desktop app's MCP dispatcher; apps/native is not public, and spaceDispatcher() returns null without the file.
   ["deploy/space-mcp-dispatcher.mjs", "SpaceApp Native only"],
   // Reads Claude transcripts as the maintainer's agent user through sudo; the API counts nothing when it cannot run it.
