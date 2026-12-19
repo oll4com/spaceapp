@@ -1,7 +1,7 @@
 {
   "format": "spaceapp-public-export",
   "schemaVersion": 2,
-  "sourceCommit": "3b4d65533b4dd9bf5e47f88850e810f6336e8c0d",
+  "sourceCommit": "0fe1d6504d009ae1a06d0ca48b7d609a48553ea4",
   "fileCount": 7160,
   "transformations": 686,
   "files": [
@@ -30625,9 +30625,9 @@
     },
     {
       "path": "apps/web/tests/pane-menu-every-mode.test.tsx",
-      "sourceObjectId": "315b0fe5b2d0228febb7a1682bf74dd31bc4cd12",
-      "sha256": "7d8734c8891c52bca4f1d30e38b430e9f07fabf459043a85ffeebfea5afa9733",
-      "size": 8297
+      "sourceObjectId": "f65f439e6d6435c1896e1c375d221f6361a8ebe0",
+      "sha256": "aad73b2b42fad49d085890dbe11bcc8e9ee86d23873879059f92e7d4d785bfc8",
+      "size": 8522
     },
     {
       "path": "apps/web/tests/pane-mode-icons.test.ts",
@@ -30853,9 +30853,9 @@
     },
     {
       "path": "apps/web/tests/responsive-shell.test.tsx",
-      "sourceObjectId": "0c153e3a41ec9785720b2b112c0c9625d61a6626",
-      "sha256": "d804ecd537ba247c879687be6b90b2ae80ffbbaa59a75148bdda744eff662a6e",
-      "size": 282948
+      "sourceObjectId": "c6bce54be8d198af08daf7d2bba4f1d0a9665f3f",
+      "sha256": "d49000407a931ac8bcee29652f5883117d0a826505aaf5d51fe75c5eaf1d635c",
+      "size": 283143
     },
     {
       "path": "apps/web/tests/room-agent-attention.test.tsx",
@@ -32347,9 +32347,9 @@
     },
     {
       "path": "apps/worker/tests/nous-turn.test.ts",
-      "sourceObjectId": "914b720d0cc72e74c6a784d187c7ec2866985419",
-      "sha256": "3f05e97d39920ddd1bf328954dce0f5e61e8c930eb9915ed61a4f99df856fb08",
-      "size": 17660
+      "sourceObjectId": "d37073466987f084117247319e6f27896730c2be",
+      "sha256": "b08e9851bf9a7240a9d1148baebadbf27bf10c22506fc459b1c7609a1c381fb0",
+      "size": 17741
     },
     {
       "path": "apps/worker/tests/opencode-chat-isolation.test.ts",

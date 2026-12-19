@@ -12,7 +12,7 @@ import type { ServerSpan } from "@space/runtime";
 const base: NousTurnInput = {
   provider: "claude",
   model: "claude-opus-5-5", effort: "xhigh", claudeProfile: "crew", system: "You are Nous.", prompt: "What waits?",
-  mcpUrl: "http://127.0.0.1:4911/api/cli/nous/mcp", mcpToken: "nous.abcdefghijklmnopqrstuvwxyz0123456789", maxTurns: 40, timeoutMs: 1_200_000, shell: false, fallbackModel: null, stream: false, caller: "nous"
+  mcpUrl: "http://127.0.0.1:4911/api/cli/nous/mcp", mcpToken: "nous.abcdefghijklmnopqrstuvwxyz0123456789", maxTurns: 40, timeoutMs: 1_200_000, shell: false, fallbackModel: null, stream: false, caller: "nous" // gitleaks:allow -- synthetic alphabet-and-digits token for the worker contract
 };
 
 /** `body`: the first JSON line of the answer (the whole answer of a plain one); `raw`: every line, for the NDJSON stream. */
