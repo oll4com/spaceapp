@@ -234,6 +234,15 @@ describe("Nous dock", () => {
     expect(calls.filter((call) => call.url === "/api/nous/settings").map((call) => call.body)).toEqual([{ lanes: { "copilot-desk": { enabled: false } } }]);
   });
 
+  it("the hero's Lanes icon counts the lanes running now and opens the Lanes tab (operator 19/12)", async () => {
+    serve({ state: state({ lanes: { on: 2, running: 1 } }) });
+    render(<NousDock canRun />);
+    const mark = await screen.findByRole("button", { name: "Lanes: 1 of 2 running" });
+    expect(mark.textContent).toBe("1");
+    fireEvent.click(mark);
+    expect(within(screen.getByRole("group", { name: "Nous views" })).getByRole("button", { name: "Lanes" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("shows Conversation and the Inbox alone when every optional tab is off", async () => {
     serve({ state: state({ settings: { ...state().settings, dockTabs: { needs: false, done: false, updates: false, requests: false, shared: false, rules: false, overview: false, panes: false, plans: false, goals: false, startup: false, investors: false, contacts: false, affiliate: false, funding: false, jobs: false, crypto: false, marketing: false, lanes: false, quotas: false, load: false, score: false } } }) });
     render(<NousDock canRun />);

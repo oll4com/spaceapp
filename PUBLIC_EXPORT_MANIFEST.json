@@ -1,8 +1,8 @@
 {
   "format": "spaceapp-public-export",
   "schemaVersion": 2,
-  "sourceCommit": "9fdf8efc61f217b0c89efc1284a008b17fb1f126",
-  "fileCount": 7109,
+  "sourceCommit": "d312ea5f919b99d1d9ae46d6ecc88543eea0bfe8",
+  "fileCount": 7115,
   "transformations": 1077,
   "files": [
     {
@@ -7189,9 +7189,9 @@
     },
     {
       "path": "agent-skills/space-mail-copilot/SKILL.md",
-      "sourceObjectId": "d8634985c0162f9a4336cfca4b86df4dad76f6fa",
-      "sha256": "62561c3d98f32942555a98a5f3c22cb2f4a1f79cac5ee9fd2a28adff92205363",
-      "size": 19028
+      "sourceObjectId": "e19a7ce432b5555582499dc5657b33cf47ed995a",
+      "sha256": "7520a6fb8ce98d85dd3bf5d65b7f8f59c2071b565c6ab5a26c4b648852de3fd4",
+      "size": 19524
     },
     {
       "path": "agent-skills/space-mail-copilot/agents/openai.yaml",
@@ -11263,9 +11263,9 @@
     },
     {
       "path": "apps/api/src/history-period-routes.ts",
-      "sourceObjectId": "6f36cb5fce5654a0f736c0efd520ad6dda4d2d2b",
-      "sha256": "0ff3abf1afabd3b5fa5291bf59989af697caf53ed1fe5ecc88d521268664d31a",
-      "size": 6361
+      "sourceObjectId": "645c9778ad3d9dba2c2999c91082aff4815383c9",
+      "sha256": "fefe59494e748c434fef91958997d41bada25559ff11ba89a55d9f08ba37d1e5",
+      "size": 6417
     },
     {
       "path": "apps/api/src/host-metrics.ts",
@@ -11833,9 +11833,9 @@
     },
     {
       "path": "apps/api/src/mail-copilot/service.ts",
-      "sourceObjectId": "ae131aef445e9d75fb1dae9ff25987eb31b7f1fe",
-      "sha256": "6ad72ead1a52af460ce69e370eeaf2e0289eee1ce142508e7ea16d6ac05f9fed",
-      "size": 239336
+      "sourceObjectId": "ed1873d2c7e9b356f04cd07d1b8d8f7d46b13213",
+      "sha256": "ec508b73aed9c3b52445319209d3e3763dec0ce8851eb9ef265e3117de94f2be",
+      "size": 241377
     },
     {
       "path": "apps/api/src/mail-copilot/sync.ts",
@@ -12564,6 +12564,12 @@
       "size": 4731
     },
     {
+      "path": "apps/api/src/nous/copilot-window.ts",
+      "sourceObjectId": "5598d96433cf6e5f1e0c4d6da42e3dc841a21a65",
+      "sha256": "19a9c2ccee0a569d2769e8f9e7409f216fe990d4ad3462c45d4a5d2c771de0f1",
+      "size": 2085
+    },
+    {
       "path": "apps/api/src/nous/correction-count.ts",
       "sourceObjectId": "80a2e61700d7860bd750d48414e167add3530c0f",
       "sha256": "2a6725fc4ff94a3620f64b10da077a0dec697825a8ea2095edadf48d998624cc",
@@ -12744,10 +12750,16 @@
       "size": 680
     },
     {
+      "path": "apps/api/src/nous/lane-stats.ts",
+      "sourceObjectId": "5804c448ad57eb327223a0c8b34b7b44221da8fd",
+      "sha256": "0eea81d830742a6a8c75d9447551802027e6d84ee1b504a5f67b8a3458555fc7",
+      "size": 2729
+    },
+    {
       "path": "apps/api/src/nous/lanes.ts",
-      "sourceObjectId": "2b087cba931246395320c0521527cccb6e2c3828",
-      "sha256": "810a24417eaedd930575d42e25a48b326cb612b225ff80ce3d9eb6163cbac2e7",
-      "size": 11356
+      "sourceObjectId": "74d927bbe3553e9f76e068ef3ffaa6e97404c4ff",
+      "sha256": "96a24fddad377e6893fde4e3f1a3900970135f3307d0400549efca4ae1d32643",
+      "size": 11375
     },
     {
       "path": "apps/api/src/nous/last-answer.ts",
@@ -13315,9 +13327,9 @@
     },
     {
       "path": "apps/api/src/nous/routes.ts",
-      "sourceObjectId": "fc0ee39800c4b7c3025b85066fd0d391beeeda31",
-      "sha256": "ecde17557aed174612754b55f125975716220d1b77c654354baf78d8cc685100",
-      "size": 30487
+      "sourceObjectId": "f6b617fd27620ceedee969f13a1b477734a61dac",
+      "sha256": "e1c259cf2c4cfcc3ba49c485c7eb6adc4be310996ae737ea34c0b161da820b89",
+      "size": 30935
     },
     {
       "path": "apps/api/src/nous/rsi/changes.ts",
@@ -13447,9 +13459,9 @@
     },
     {
       "path": "apps/api/src/nous/service.ts",
-      "sourceObjectId": "3ba7664fc7901647e2d9ba4060bfcb5ec7117065",
-      "sha256": "06e3b3b6a321ed9553792cdb04919567d93bb045bbe35d013d2035615ab32113",
-      "size": 354420
+      "sourceObjectId": "d85ebc3fb252cefdd6efc04229b40b24c32b0e08",
+      "sha256": "28d87f4c6fd55ddcf4d1d96c7a39f5664891e9b8745442c1f1ef027486458b0c",
+      "size": 354556
     },
     {
       "path": "apps/api/src/nous/set-pane-model-panes.ts",
@@ -13747,9 +13759,9 @@
     },
     {
       "path": "apps/api/src/nous/wiring.ts",
-      "sourceObjectId": "55de99711a63aaa900bb3f21a099c7a729db1fc6",
-      "sha256": "22b633c6757689a173c3ee0a9632fa60bee76f3867fd6fc5ececdc8af6a1f07d",
-      "size": 280563
+      "sourceObjectId": "0519476b4388c1f35b9363e75fdbaec5bba3be34",
+      "sha256": "dfac3b780708b07d957ef52ff03254f1ee378221634dc9cd1253067ef8fa5004",
+      "size": 280823
     },
     {
       "path": "apps/api/src/nous/work-claims.ts",
@@ -17917,9 +17929,9 @@
     },
     {
       "path": "apps/api/tests/mail-copilot-run.test.ts",
-      "sourceObjectId": "804682fd94f605f08af91b29675f32344232e3dc",
-      "sha256": "c6a31f276fb76f29c6fd212cc502919cf55bdddbd2386382a7976e6985f0496b",
-      "size": 177174
+      "sourceObjectId": "65bbdfceb8e6eef75b83f00f8742751b70bb3d93",
+      "sha256": "ab3551601fb403c37fceaa2876f5b3856fe6b02c3af17a4cd9b2409258f7dbd5",
+      "size": 179110
     },
     {
       "path": "apps/api/tests/mail-copilot-sync.test.ts",
@@ -18853,9 +18865,9 @@
     },
     {
       "path": "apps/api/tests/nous-lanes.test.ts",
-      "sourceObjectId": "7b01d54114a99df3d268e16da1c79fdc47df90bb",
-      "sha256": "d9c787f081722b9516048518b56e4f9cb9897728a4ed02d687a357184b4f272f",
-      "size": 25207
+      "sourceObjectId": "f493657a5867ae6bc06f66c24f838e4791130e53",
+      "sha256": "a7c0cbd0fb543b961a847df9003a16099050110375db12dcad815338e2de73bf",
+      "size": 28561
     },
     {
       "path": "apps/api/tests/nous-language.test.ts",
@@ -19813,9 +19825,9 @@
     },
     {
       "path": "apps/api/tests/nous.test.ts",
-      "sourceObjectId": "db6368d0337b9684e7a8b98327fe4794e73e1f2a",
-      "sha256": "c56bc452c62cca3d1011a7c3c663185e4683067d07263e59d5cadad469eb3bba",
-      "size": 530964
+      "sourceObjectId": "62f27876d9350337716ee89a4ea4299c2fccc3b5",
+      "sha256": "b871655ad297bf0c46f0eaf308a89ff11638f2cb3ee93c200cfb21e7bff795fa",
+      "size": 531190
     },
     {
       "path": "apps/api/tests/observability-cardinality.test.ts",
@@ -25795,9 +25807,9 @@
     },
     {
       "path": "apps/web/src/features/nous/NousBrain3D.tsx",
-      "sourceObjectId": "f81b493585c76f42ae565a852324e5bd2c7d0d18",
-      "sha256": "da55b2f22c9482f963929f8195867a6c85663d36aaee17aeec10b23eb96662a5",
-      "size": 13434
+      "sourceObjectId": "c9f99d6193686fc1535b636d691ae88126af2cbf",
+      "sha256": "0827f65a2d7871ac3d76b1618f0ccdaf04345f792d7468caa587ce79d3341a9f",
+      "size": 6657
     },
     {
       "path": "apps/web/src/features/nous/NousCardRef.tsx",
@@ -25825,9 +25837,9 @@
     },
     {
       "path": "apps/web/src/features/nous/NousDock.tsx",
-      "sourceObjectId": "69d3207b977c54c7e0012e75899ba9201990f8da",
-      "sha256": "31b661fc7e533ebf88fd171d6d3328497e569ef67a0842a3215d1282f60de186",
-      "size": 104491
+      "sourceObjectId": "b35051ca5725749ddb1e781f2190cc39767fae8e",
+      "sha256": "c1cc94200f50d94778471e0f3f479a70214a6ddda93fe5f1632eb8d5a020cee5",
+      "size": 105072
     },
     {
       "path": "apps/web/src/features/nous/NousDone.tsx",
@@ -25867,9 +25879,9 @@
     },
     {
       "path": "apps/web/src/features/nous/NousLanes.tsx",
-      "sourceObjectId": "95d3aa59383fbba660e4d9c65114e1f14c638a8a",
-      "sha256": "776a01b003ac4434adc72970d7dd5a293e997262a557708ef7e40689b073eb9c",
-      "size": 2879
+      "sourceObjectId": "2419305b6d7821230db4108094fcd97471b990a6",
+      "sha256": "8a7eade04947048c629b2804049a92a0e850539ba3ee079157d8efcfb4aaed87",
+      "size": 10622
     },
     {
       "path": "apps/web/src/features/nous/NousLiveStats.tsx",
@@ -26022,6 +26034,18 @@
       "size": 3640
     },
     {
+      "path": "apps/web/src/features/nous/nous-brain-scene.ts",
+      "sourceObjectId": "e36923002e6d92ca910709138cd8ddb46a347dfb",
+      "sha256": "f2e93fad00be683012cd1be8f6e6e80b6c2d2441ab533b58a4e2b4089d5ad9d0",
+      "size": 9693
+    },
+    {
+      "path": "apps/web/src/features/nous/nous-brain.worker.ts",
+      "sourceObjectId": "a20c2a4529da18165d40dff942406e5041a6ae3c",
+      "sha256": "15b67ab80d5b37768c9bc23d6b82bcfd81535d1acbb5f7ddf753ae6d1d20ed34",
+      "size": 1414
+    },
+    {
       "path": "apps/web/src/features/nous/nous-done-events.ts",
       "sourceObjectId": "486e7b7f398cffadb110024c2f86a02278437e33",
       "sha256": "6ec0ab5221096e422d30e6fd6b889d9db460a9a2026c1559ed2a26099fd3ae97",
@@ -26038,6 +26062,12 @@
       "sourceObjectId": "fc20fa2940e84fc533a35abe587933c638351a94",
       "sha256": "eb15994dc822a1c3ce4156d11b4a4dd787d353b3ee25c339ee0fadf9cbbef57d",
       "size": 5624
+    },
+    {
+      "path": "apps/web/src/features/nous/nous-lanes.css",
+      "sourceObjectId": "7135f83c4885da201b19255081677b54eca0227f",
+      "sha256": "e13c644cbade5a8d29c3e1ba437936346f006b12ccbc3504ce6f7aff01219e45",
+      "size": 5499
     },
     {
       "path": "apps/web/src/features/nous/nous-load.css",
@@ -26107,9 +26137,9 @@
     },
     {
       "path": "apps/web/src/features/nous/nous.css",
-      "sourceObjectId": "92224dc0c52f952c4440fdd058e73e3084e186c1",
-      "sha256": "1dd743a3056727636ea127b457db822daa2397c70cc21312781e650b6caaf505",
-      "size": 112968
+      "sourceObjectId": "b3754934f18137c1449de902537419ae0a725583",
+      "sha256": "ee4dca27a8d0e51106957853801593024ec573f9f47bb58af602892807cdd0c7",
+      "size": 112277
     },
     {
       "path": "apps/web/src/features/osk-keyboard/OnScreenKeyboard.tsx",
@@ -27841,9 +27871,9 @@
     },
     {
       "path": "apps/web/src/features/ui-language/ui-language-el.ts",
-      "sourceObjectId": "3d4a6f46ee82a4eebcc59f3375902ac37101686d",
-      "sha256": "8917f4f3565bc064ee0b2c9e3cc4130e0ba7ab1a8f89c35a234cd93570bc5413",
-      "size": 657906
+      "sourceObjectId": "94f525ac8d1ccba8fe57cd991e95a34019c7652a",
+      "sha256": "840e1d3cff75dcd005019ea02e5ce889720498a01ae8f3cb972281e6f5f0f00d",
+      "size": 658884
     },
     {
       "path": "apps/web/src/features/ui-language/ui-language.ts",
@@ -28345,9 +28375,9 @@
     },
     {
       "path": "apps/web/src/live-api.ts",
-      "sourceObjectId": "635446c72d5379e53756ff60bc7b1e5300588ac5",
-      "sha256": "8691a876b6bc97ac1812a1882b86530243ee5de8459d54c1c3c22860bc9ede0b",
-      "size": 313002
+      "sourceObjectId": "cf07eccca3fefe34e55ab339faae9145a4bb303b",
+      "sha256": "e4aef37785521041df6e681322ae6490b7f8768bc0a44583f25ef1cf0ab6eb6c",
+      "size": 313214
     },
     {
       "path": "apps/web/src/live/LiveSpaceApp.tsx",
@@ -30091,9 +30121,9 @@
     },
     {
       "path": "apps/web/tests/nous-dock.test.tsx",
-      "sourceObjectId": "023fb4696f6903276047c771717a251a9141249a",
-      "sha256": "4cff4d7583aa7c520326d40e0d6fd888736373e6afb1f5942b964730d271a8f2",
-      "size": 189030
+      "sourceObjectId": "99b345966bc3f5ff32e6a1909c1ad194b847dc37",
+      "sha256": "3eec21cb5bf2af4423d3f1980d001523deb693e40537c5c1fc5199525875230a",
+      "size": 189553
     },
     {
       "path": "apps/web/tests/nous-done.test.tsx",
@@ -30145,9 +30175,9 @@
     },
     {
       "path": "apps/web/tests/nous-lanes.test.tsx",
-      "sourceObjectId": "6d2873ab4b133b484ed5f9bc9d694e591b481c4f",
-      "sha256": "4ab731b6bf236592b1c2150188c8e5ea3821f5231f99234651c0f0258df3f165",
-      "size": 1688
+      "sourceObjectId": "19aabe40c7a7fe05912a3b5f8ac808c2f3cf3053",
+      "sha256": "f21832e1f3f1fb314f4e652f6020aac37dc239874d509f0277551a7d2d6929e5",
+      "size": 3395
     },
     {
       "path": "apps/web/tests/nous-live-load-plans-search.test.tsx",
@@ -30763,9 +30793,9 @@
     },
     {
       "path": "apps/web/tests/settings-help.test.ts",
-      "sourceObjectId": "ef7f68250e02aab30730b3ee8a26f0e8ac08b209",
-      "sha256": "faa0e59a6653578fe4ff660f0f2375ae94bf940c747ba338c68f641d0c8954ed",
-      "size": 5649
+      "sourceObjectId": "e477c8de85a2a85b23be59ece22e28ba1f1049f8",
+      "sha256": "92193d8a72d44dcedbaf059e9c2188e3462a6632cb44020f53e81054d406cdc8",
+      "size": 5658
     },
     {
       "path": "apps/web/tests/setup-assistant-help.test.tsx",
@@ -33337,9 +33367,9 @@
     },
     {
       "path": "packages/contracts/src/mail-copilot.ts",
-      "sourceObjectId": "8a6bd23327688792b1edb2c94f194ab5e8f31e74",
-      "sha256": "2f99d1a282601b17bceb381f7e5924edf5560915dd2fc2b70348d677a492e6f2",
-      "size": 41965
+      "sourceObjectId": "6dbab1b5af5eb75a0b8ca9e41e96a411cdebc7b5",
+      "sha256": "e66d3c2786529fe62c52c1d6b6b97f56b46af91ef04ee3620ebe589017a622d1",
+      "size": 42138
     },
     {
       "path": "packages/contracts/src/maintenance-autopilot.ts",
@@ -33481,9 +33511,9 @@
     },
     {
       "path": "packages/contracts/src/nous.ts",
-      "sourceObjectId": "78485d4b63f65d47ad2dddcf6e83f6d20f9ed7ee",
-      "sha256": "6c388f586c0329a044817ea6497989715be90488b5eaef826e81d78365b455d6",
-      "size": 88388
+      "sourceObjectId": "dd189e23d902fe0731a67e466b7109632ee8535c",
+      "sha256": "31cfe68f74f68d50b0afde7424deaf73c629b8b80ce347a11e5e8f29144c77b1",
+      "size": 89137
     },
     {
       "path": "packages/contracts/src/observability.ts",
@@ -42370,6 +42400,12 @@
       "sourceObjectId": "665cc66c05c46fecf4b373ad9b3c95d99f9259e5",
       "sha256": "73bab6e04836371c6b13da173ddf44cc53c75e57875f63a9b3097fef9440f081",
       "size": 7668
+    },
+    {
+      "path": "scripts/lint-rules/no-text-heuristics.mjs",
+      "sourceObjectId": "bcca30bb2ace2ca4fdccc4bba90870f0e2abb5ae",
+      "sha256": "e2114d149b1af0c2d6f6398ddbac1c4af4649aa544df7cdd4ab06a042520fe70",
+      "size": 4731
     },
     {
       "path": "scripts/lint-tools/README.md",
