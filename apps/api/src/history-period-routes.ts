@@ -57,6 +57,7 @@ export const HISTORY_ROUTES: Record<string, HistoryList[]> = {
 export const HISTORY_FLOORS: Record<string, { key: string; as: "iso" | "day" | "days" }> = {
   "/api/nous/requests": { key: "since", as: "iso" },
   "/api/nous/lanes/stats": { key: "since", as: "iso" },
+  "/api/nous/lanes/log": { key: "since", as: "iso" },
   "/api/nous/unified-inbox": { key: "since", as: "iso" },
   "/api/inbox": { key: "since", as: "iso" },
   "/api/instance-links/:id/history": { key: "since", as: "iso" },

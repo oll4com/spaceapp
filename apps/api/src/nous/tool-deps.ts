@@ -224,6 +224,8 @@ export interface NousToolDeps {
   approvedRerun?(owner: string, want: { roomId: string; paneId: string; text: string; fingerprint?: string }, traceId: string, failNote?: string): Promise<NousToolOutcome | null>;
   /** space_lane_report: a lane turn's report to Nous (service.laneReport); null when the turn is not a lane's. */
   laneReport?(owner: string, turnId: string, report: { done: string[]; needsNous: string[]; needsOperator: string[] }): Promise<string | null>;
+  /** space_lane_assign: Nous's task for the Custom lane (service.laneAssign); null while the lane is off. */
+  laneAssign?(owner: string, task: string): Promise<string | null>;
   /** space_reply_now: an answer that reaches the operator's chat while the turn runs (service.replyNow). */
   replyNow?(owner: string, turnId: string, text: string): Promise<"SENT" | "NOT_RUNNING" | "AWAY" | "BESIDE">;
   /** The operator messages the owner's live operator turns answer (their replyTo): only those turns send that work (work-claims.ts). */

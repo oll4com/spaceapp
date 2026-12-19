@@ -1,3 +1,4 @@
+import type { CopilotRunStart } from "@space/contracts";
 import type { JobApplyStats, Pane, UiLanguage } from "@space/contracts";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
 import { CopilotCommandBar } from "../copilot-kit/CopilotCommandBar.js";
@@ -15,6 +16,7 @@ export interface CommandBarProps {
   /** Totals since the first day; the counters fall back to today's when missing. */
   stats?: JobApplyStats | null;
   runState: JobCopilotRunState;
+  started?: CopilotRunStart | null;
   /** Completed / total of the current run; null when idle. */
   progress: { done: number; total: number } | null;
   paused: boolean;
@@ -63,7 +65,7 @@ export function Counted({ text, count, t }: { text: string; count: number; t: Tr
 }
 
 /** Agent chip with runtime picker, run state, the counters since the first day and the compact toggles. */
-export function CommandBar({ pane, runtimeOptions, counts, stats = null, runState, progress, paused, railOpen, layout = "split", switching, needsYou, runBusy, onRun, onSwitchRuntime, onNewSession, onSetDefault, onTogglePaused, onToggleRail }: CommandBarProps) {
+export function CommandBar({ pane, runtimeOptions, counts, stats = null, runState, started, progress, paused, railOpen, layout = "split", switching, needsYou, runBusy, onRun, onSwitchRuntime, onNewSession, onSetDefault, onTogglePaused, onToggleRail }: CommandBarProps) {
   const language = useUiLanguage();
   const t: Translate = (text, vars) => uiText(language, text, vars);
   const shown = stats?.totals ?? counts;
@@ -77,7 +79,7 @@ export function CommandBar({ pane, runtimeOptions, counts, stats = null, runStat
           <span className="jc-run-queue" title={t("Queued postings")}>{t("{count} queued", { count: counts.queued })}</span>
           {counts.deferred ? <span className="jc-run-queue" title={t("Waiting for an employer limit; the next one is free on {date}", { date: counts.nextFreeAt?.slice(0, 10) ?? "" })}>{t("{count} deferred", { count: counts.deferred })}</span> : null}
         </>,
-        needsYou, needsTitle: t("Questions or reviews waiting for you") }}
+        needsYou, needsTitle: t("Questions or reviews waiting for you"), started }}
       run={{ state: runState, busy: runBusy, onRun, titles: {
         start: counts.queued > 0 ? t("Start working through the queue")
           : counts.deferred ? t("Find new postings, queue them and apply (every queued posting waits for an employer limit; the next one is free on {date})", { date: counts.nextFreeAt?.slice(0, 10) ?? "" })

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { needsYouAboutWhy } from "./notifications.js";
 import { connectorCapabilitySchema } from "./dot-connectors.js";
-import { copilotAccountProfileIdSchema } from "./copilot.js";
+import { copilotAccountProfileIdSchema, copilotRunStartSchema } from "./copilot.js";
 import { orderedRange } from "./range-rules.js";
 import { isValidTimeZone } from "./dot-schedules.js";
 
@@ -813,7 +813,9 @@ export const jobApplyRunViewSchema = z.object({
   status: jobApplyRunStatusSchema,
   queue: z.array(jobApplicationSchema),
   current: jobApplicationSchema.nullable(),
-  pending: z.array(jobApplyPendingItemSchema)
+  pending: z.array(jobApplyPendingItemSchema),
+  /** Operator 19/12: the latest start or resume of the active run. */
+  started: copilotRunStartSchema.nullable().optional()
 }).strict();
 export type JobApplyRunView = z.infer<typeof jobApplyRunViewSchema>;
 

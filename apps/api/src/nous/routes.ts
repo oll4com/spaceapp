@@ -12,7 +12,7 @@ import type { NousService } from "./service.js";
 import { createNousTurnTrace } from "./turn-trace.js"; import { laneStats } from "./lane-stats.js";
 import { requestNousClient } from "../request-helpers.js";
 import { registerNousSelftest, type NousSelftestDeps } from "./selftest.js";
-import { acceptLanguages, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, nousLinkSettingsInputSchema, SPACE_INSTALL_ROOT, isoDateTimeSchema } from "@space/contracts";
+import { acceptLanguages, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, nousLinkSettingsInputSchema, SPACE_INSTALL_ROOT, isoDateTimeSchema, NOUS_LANE_IDS } from "@space/contracts";
 
 export interface NousRouteDependencies {
   routeOptions: Record<string, unknown>;
@@ -355,6 +355,10 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
     const { since, bucket } = parseQuery(z.object({ since: isoDateTimeSchema, bucket: z.enum(["hour", "day"]) }).strict(), request.query);
     const owner = await deps.owner(request);
     return { stats: laneStats(deps.turnTrace ? await deps.turnTrace.facts(owner, since) : [], since, bucket, Date.now()) };
+  });
+  app.get("/api/nous/lanes/log", routeOptions, async (request) => {
+    const query = parseQuery(z.object({ since: isoDateTimeSchema, before: isoDateTimeSchema.optional(), lane: z.enum(NOUS_LANE_IDS).optional(), problems: z.enum(["true"]).optional() }).strict(), request.query);
+    return service.laneLog(await deps.owner(request), { since: query.since, ...(query.before ? { before: query.before } : {}), ...(query.lane ? { lane: query.lane } : {}), problems: query.problems === "true" });
   });
   app.get("/api/nous/lanes", routeOptions, async (request) => ({ lanes: await service.lanesView(await deps.owner(request)) }));
   app.get("/api/nous/goals", routeOptions, async (request) => ({ view: await service.goalsView(await deps.owner(request)) }));

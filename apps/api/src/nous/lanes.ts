@@ -10,6 +10,7 @@ import type { NousTurnItem } from "./turn-items.js";
 import { operatorPaneReason } from "../queue-operator-grants.js";
 import { PANE_STEWARD_ORDERS } from "./pane-steward-prompt.js";
 import { COPILOT_DESK_ORDERS } from "./copilot-desk-prompt.js";
+import { NOUS_SUBAGENT_EXCLUDED } from "./subagents.js";
 
 export { NOUS_LANE_IDS, type NousLaneId };
 
@@ -18,10 +19,10 @@ export interface NousLane {
   title: string;
   /** How its turn is recorded (`nous_turn_facts.reason` LANE, the lane id beside it). */
   reason: `LANE:${NousLaneId}`;
-  /** The world sections it sees (a filter over renderNousWorldSections, by name). */
-  sections: readonly string[];
+  /** The world sections it sees (a filter over renderNousWorldSections, by name); null: all of Nous's world. */
+  sections: readonly string[] | null;
   /** The only tools its turn may call; any other is refused with "raise it to Nous". */
-  tools: readonly string[];
+  tools: Pick<readonly string[], "includes">;
   /** What its helpers (space_subagents) may call: reads only (plan 2.2); none without it. */
   helperTools?: readonly string[];
   /** Why a call of one of its tools is refused for its arguments (3.2); null when it may. */
@@ -36,7 +37,9 @@ export interface NousLane {
 
 // 2.1: finished and done notices (report:, space-closed:), idle/stuck/free panes, the pane round (parked past date), monitor events (OVERLAP = double work), quota handovers and stops, the utilization push.
 const PANE_KEYS = ["finished:", "report:", "space-closed:", "idle:", "free:", "stuck:", "monitor:", "pane-round", "quota-handover:", "gateway-stop:", "held-stuck:", "held-waiting:", "utilization-low", "score-push"];
-const COPILOT_LINE = /^[A-Z]+_COPILOT\b|\bcopilot\b/i;
+// A copilot's line starts with its Space code (MAIL_COPILOT …); a word "copilot" in the text routes nothing (No Text Heuristics: live 19/12 sent
+// every utilization push, which names the Mail Copilot review, and pane reports that mention a copilot to Nous instead of the Steward).
+const COPILOT_LINE = /^[A-Z]+_COPILOT\b/;
 // 3.1: copilot rounds and the notices of copilot panes (Mail, Marketing, Freelance, Engineer Copilot, briefs untaken, reopened or missing copilot panes).
 const DESK_KEYS = ["copilot-round:", "mail-copilot-", "mail-send-blocked:", "mail-draft-unsent:", "marketing-copilot:", "freelance-copilot:", "engineer-copilot:", "briefs-waiting:", "copilot-no-pane:", "copilot-briefs-wait:", "copilot-reopen:", "copilot-window:"];
 // shortcut: a Desk card's items must each name a ref, not that the ref is a copilot's card; check the ref against the copilot items if a lane misuses it.
@@ -44,6 +47,15 @@ const deskArgs = (name: string, args: Record<string, unknown>): string | null =>
   name === "space_copilot_control" && args.action !== "pause" && args.action !== "resume" ? "The Copilot Desk only pauses or resumes a copilot: starting or stopping its CLI or its run goes up to Nous (needsNous)."
     : name === "space_notify_operator" && (args.plan || !Array.isArray(args.items) || !args.items.length || (args.items as Array<{ ref?: unknown }>).some((item) => typeof item?.ref !== "string" || !item.ref.trim()))
       ? "A Copilot Desk card is only for a copilot's own item: no plan, and each item's ref names the copilot's card or question. Anything else for the operator goes up with space_lane_report (needsOperator)." : null;
+
+/** space_lane_assign's lines; no other line routes to the Custom lane. */
+export const LANE_ASSIGN_KEY = "lane-assign:";
+const CUSTOM_LANE_ORDERS = [
+  "You are Nous's Custom lane: Nous handed you the task under \"Your lane's lines\" (space_lane_assign) and works on beside you. Do that task fully, with your tools: "
+    + "Nous's own except the operator's (decisions, cards, Away), the Vault, memory saves, notes, plans, tasks, rooms and opening or closing panes.",
+  "When you are done call space_lane_report once: what you did in done, and the result Nous asked for (an answer, findings, what is left) in needsNous: only needsNous reaches Nous. "
+    + "What only the operator can do goes in needsOperator. You never speak to the operator. A refused call is a guard: never work around it; raise what it needs."
+].join("\n");
 
 export const NOUS_LANES: readonly NousLane[] = [
   {
@@ -60,8 +72,16 @@ export const NOUS_LANES: readonly NousLane[] = [
     tools: ["space_world", "space_copilot_state", "space_copilot_answer", "space_copilot_brief", "space_copilot_control", "space_copilot_items", "space_memory_recall", "space_mail_search", "space_mail_read", "space_read_pane", "space_notify_operator", "space_lane_report"],
     argsRefusal: deskArgs,
     // Nous's own tool failures (MONITORING_COPILOT MONITORING_NOUS, live 19/12) name a copilot but are Nous's to fix.
-    routes: ({ key, line }) => DESK_KEYS.some((prefix) => key.startsWith(prefix)) || (["notification:", "monitor:", "question:"].some((prefix) => key.startsWith(prefix)) && COPILOT_LINE.test(line) && !key.startsWith("notification:monitoring:nous:")),
+    routes: ({ key, line }) => DESK_KEYS.some((prefix) => key.startsWith(prefix)) || key.startsWith("question:") || (["notification:", "monitor:"].some((prefix) => key.startsWith(prefix)) && COPILOT_LINE.test(line) && !key.startsWith("notification:monitoring:nous:")),
     orders: COPILOT_DESK_ORDERS,
+  },
+  {
+    // Step 24 (operator 19/12): a task Nous hands over with space_lane_assign, with Nous's helper tools (none of the operator's, no Vault, no structure).
+    id: "custom", title: "Custom lane", reason: "LANE:custom", model: { model: "claude-sonnet-5-5", effort: "high" },
+    sections: null,
+    tools: { includes: (name: string) => !NOUS_SUBAGENT_EXCLUDED.has(name) },
+    routes: ({ key }) => key.startsWith(LANE_ASSIGN_KEY),
+    orders: CUSTOM_LANE_ORDERS,
   },
 ];
 
@@ -98,7 +118,7 @@ export function laneRefusal(lane: NousLane, name: string, args: Record<string, u
   const own = lane.argsRefusal?.(name, args);
   if (own) return own;
   const section = typeof args.section === "string" ? args.section.trim().toLowerCase() : "";
-  return name === "space_world" && !lane.sections.some((own) => own.toLowerCase() === section)
+  return name === "space_world" && lane.sections && !lane.sections.some((own) => own.toLowerCase() === section)
     ? `The ${lane.title} reads only its own world sections (space_world with section: ${lane.sections.join("; ")}); what a line needs from Nous's world goes up with space_lane_report (needsNous).` : null;
 }
 
@@ -130,13 +150,18 @@ export function stewardStanding(text: string, items: readonly NousTurnItem[] = [
   const nousItems = items.filter((item) => NOUS_STANDING_ITEM(item)), laneItems = items.filter((item) => !NOUS_STANDING_ITEM(item));
   return { lane: lane.length ? { text: [head, ...lane].join("\n\n"), items: laneItems } : null, nous: nous.length ? { text: [head, ...nous].join("\n\n"), items: nousItems } : null };
 }
-/** space_lane_report (1.7): a lane turn's report goes to the service (service.laneReport); any other turn is refused. */
-export function laneToolHandlers(deps: Pick<NousToolDeps, "laneReport">) {
+/** space_lane_report (1.7): a lane turn's report goes to the service (service.laneReport); any other turn is refused. space_lane_assign: Nous's task for the Custom lane. */
+export function laneToolHandlers(deps: Pick<NousToolDeps, "laneReport" | "laneAssign">) {
   return {
     async space_lane_report(args: z.infer<(typeof schemas)["space_lane_report"]>, ctx: NousToolContext): Promise<NousToolOutcome> {
       const lane = await deps.laneReport?.(ctx.owner, ctx.turnId, args);
       return lane ? { ok: true, display: "Reported to Nous", result: `Recorded for Nous (${lane}).` }
         : { ok: false, display: "Only a lane's turn reports", result: "Only a lane's turn reports with space_lane_report." };
+    },
+    async space_lane_assign(args: z.infer<(typeof schemas)["space_lane_assign"]>, ctx: NousToolContext): Promise<NousToolOutcome> {
+      const key = await deps.laneAssign?.(ctx.owner, args.task);
+      return key ? { ok: true, display: "Handed to the Custom lane", result: `The Custom lane takes it (${key}); its report reaches you as a line from the lane.` }
+        : { ok: false, display: "The Custom lane is off", result: "The Custom lane is off (Settings › Nous › Lanes): do the task yourself or with space_subagents." };
     }
   };
 }

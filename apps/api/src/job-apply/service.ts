@@ -83,7 +83,8 @@ import {
   type NousJobReport,
   type TaskItem
 } from "@space/contracts";
-import type { NeedsYouStated } from "@space/contracts";
+import type { CopilotRunStarter, NeedsYouStated } from "@space/contracts";
+import { latestRunStart } from "../copilot-run-starter.js";
 import type { JobApplicationFieldRecord, JobApplicationRecord, JobApplyEventRecord, JobApplyMemoryRecord, JobApplyProfileRecord, JobApplyRepository, JobApplyRunRecord } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, questionMemoryTerms, questionWordMatch } from "@space/db";
@@ -1296,27 +1297,28 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         run?.currentApplicationId ? repository.getApplication(owner, run.currentApplicationId) : Promise.resolve(null),
         this.pendingItems(owner, paneId)
       ]);
-      return { run, status: run?.status ?? "IDLE", queue, current: current ? toApplication(current) : null, pending };
+      return { run, status: run?.status ?? "IDLE", queue, current: current ? toApplication(current) : null, pending,
+        started: await latestRunStart(run?.id, () => repository.listEvents(owner, { paneId, types: ["RUN_STARTED", "RUN_RESUMED"], limit: 1 })) };
     },
     /**
      * Start or resume the pane's run. `kickoff` is true when the agent is not polling space_job_next and needs the prompt;
      * `discover` when a new run has nothing to take (empty queue, or every posting deferred): the agent finds postings first.
      */
-    async startRun(owner: string, paneId: string): Promise<{ run: JobApplyRun; kickoff: boolean; resumed: boolean; discover: boolean }> {
+    async startRun(owner: string, paneId: string, startedBy: CopilotRunStarter): Promise<{ run: JobApplyRun; kickoff: boolean; resumed: boolean; discover: boolean }> {
       const active = await repository.getActiveRun(paneId);
       if (active && active.ownerUserId !== owner) throw new SpaceConflictError("Another owner's run is active in this pane.");
       const polling = (nextJobWaiters.get(paneId) ?? 0) > 0;
       if (active?.status === "RUNNING") return { run: toRun(active), kickoff: !polling, resumed: false, discover: false };
       if (active?.status === "PAUSED") {
         const resumed = await repository.updateRun(owner, active.id, { status: "RUNNING", pausedAt: null, lastActivityAt: now() });
-        await record(owner, { paneId, runId: active.id, type: "RUN_RESUMED", message: "Run resumed", payload: { counters: active.counters } });
+        await record(owner, { paneId, runId: active.id, type: "RUN_RESUMED", message: "Run resumed", payload: { counters: active.counters, startedBy } });
         return { run: toRun(resumed!), kickoff: !polling, resumed: true, discover: false };
       }
       const queue = await repository.listQueue(owner, paneId);
       const { eligible } = jobApplicationQueueHolds(queue.map(toApplication), now());
       const run = await repository.createRun({ ownerUserId: owner, paneId, status: "RUNNING" });
       const message = eligible.length ? `Run started: ${eligible.length} queued` : "Run started: nothing queued can be taken now, the copilot finds new postings first";
-      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message, payload: { queued: eligible.length } });
+      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message, payload: { queued: eligible.length, startedBy } });
       return { run: toRun(run), kickoff: true, resumed: false, discover: eligible.length === 0 };
     },
     async markKickoff(owner: string, runId: string): Promise<void> {
@@ -1361,7 +1363,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
                 return { done: true as const, reason: "NO_RUN" as const, application: null };
               }
             }
-            await this.startRun(owner, paneId);
+            await this.startRun(owner, paneId, "AGENT");
             continue;
           }
           let waitReason: "PAUSED" | "PACING" | "SETTINGS_PAUSED" = "PAUSED";

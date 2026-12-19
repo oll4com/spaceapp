@@ -11,6 +11,7 @@ import { BROWSER_START_GRACE_MS, idleRoomBrowser, operatorFirstBrowsers, schedul
 import { registerCliBrowserBridgeRoutes } from "./cli-browser-bridge-routes.js";
 import { browserHandoffPendingReason, createCliBrowserCdpProxy, createCliBrowserDocumentMarks } from "./cli-browser-cdp.js";
 import type { SpaceApiConfig } from "./config.js";
+import { CliVpnBrokerClient, type CliVpnBroker } from "./cli-vpn.js";
 import { registerInternalAgentActionRoutes } from "./internal-agent-action-routes.js";
 import { createNeedsYouPageWatch } from "./needs-you-page-watch.js";
 import { settleBrowserHandoffNotifications } from "./notifications/browser-handoff.js";
@@ -42,7 +43,7 @@ type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "publicSites" | "m
     | "assertPaneCliRuntimeEnabled" | "cliAccountBalancer" | "cliPaneReopener" | "claudeDirectPins" | "resolveCliSessionAccountProfile" | "loadNativeCliModels">
   & {
     config: SpaceApiConfig; store: SpaceStore; eventBus: SpaceEventBus; auth: Vault["auth"];
-    options: Bridge["options"] & { vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"]; readCodexProviderCatalog?: typeof readCodexProviderCatalog } & Pick<Parameters<typeof registerCliRoutes>[1]["options"], "releasesOptions" | "serverOpsRunner">;
+    options: Bridge["options"] & { vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"]; readCodexProviderCatalog?: typeof readCodexProviderCatalog; cliVpnBroker?: Pick<CliVpnBroker, "inspectRuntimes"> } & Pick<Parameters<typeof registerCliRoutes>[1]["options"], "releasesOptions" | "serverOpsRunner">;
     browserSessionManager: Bridge["browserSessionManager"] & PaneBrowser["browserSessionManager"] & Vault["browser"] & Census["browserSessionManager"];
     cliRuntimeVisibility: Bridge["cliRuntimeVisibility"] & CliSessions["cliRuntimeVisibility"] & AgentActions["cliRuntimeVisibility"];
     browserControlActivity: NonNullable<Bridge["controlActivity"]> & PaneBrowser["controlActivity"] & Census["controlActivity"] & Pick<BrowserControlActivity, "onUse" | "agentFor">;
@@ -182,6 +183,7 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
   // Browser module (SpaceApp Native Phase 6.5): its pane surfaces; the session manager stays for the Vault and agents, starting nothing until used.
   if (config.optionalModules.has("browser")) paneBrowserAccounts.current = registerPaneBrowserRoutes(app, {
     config, readGeminiAccountProfileDetails, store, browserSessionManager: operatorBrowsers, routeOptions: defaultRouteRateLimitOptions, cliBrowserCdpProxy,
+    readBrowserRouteAvailability: () => (options.cliVpnBroker ?? new CliVpnBrokerClient()).inspectRuntimes([]),
     controlActivity: browserControlActivity, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations,
     withYouTubeAccountLock, youtubeAccountOwner, selectedGoogleBrowserAccount, paneGoogleAccountSelection,
     resolvePaneBrowserAccount, adoptPaneSignIn, effectivePaneProfileId, browserAccountChoices, previousCopilotPane, videoEngine: options.videoEngine,

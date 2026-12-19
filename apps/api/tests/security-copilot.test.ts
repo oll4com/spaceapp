@@ -572,7 +572,7 @@ describe("Security Copilot service", () => {
     expect(await service.next(owner, pane)).toMatchObject({ type: "FINDINGS" });
     expect(await service.next(owner, pane)).toMatchObject({ done: true });
     kickoffs.length = 0;
-    expect(await service.setRun(owner, pane, "start")).toMatchObject({ status: "RUNNING", pendingBriefs: 1, kickoffSent: true });
+    expect(await service.setRun(owner, pane, "start", "OPERATOR")).toMatchObject({ status: "RUNNING", started: { by: "OPERATOR" }, pendingBriefs: 1, kickoffSent: true });
     expect(kickoffs).toEqual([pane.id]);
     expect(await service.next(owner, pane)).toMatchObject({ type: "BRIEF", brief: { text: expect.stringContaining("Triage the open findings") } });
     await service.setRun(owner, pane, "start");

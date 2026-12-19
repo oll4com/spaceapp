@@ -179,7 +179,7 @@ describe("job copilot run supervisor", () => {
 
       const started = await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers });
       expect(started.statusCode).toBe(200);
-      expect(started.json()).toMatchObject({ status: "RUNNING", kickoffSent: true });
+      expect(started.json()).toMatchObject({ status: "RUNNING", kickoffSent: true, started: { by: "OPERATOR" } });
       expect(started.json().run.counters).toEqual({ taken: 0, submitted: 0, verified: 0, failed: 0, needsUser: 0 });
       expect(kickoffs).toEqual([{ paneId: pane.id, runId: started.json().run.id, discover: false }]);
       expect(started.json().run.kickoffSentAt).not.toBeNull();

@@ -115,7 +115,7 @@ export interface NousWiringOptions {
   /** The app's event stream (the pane board's ids-only updates). */
   eventBus?: Pick<SpaceEventBus, "publish"> & Partial<Pick<SpaceEventBus, "subscribe">>;
   /** The room monitor's events, for Nous's scorecard (how fast waiting panes get unblocked). */
-  monitorEvents?: Pick<RoomAgentMonitorRepository, "listEvents" | "listOwnerEvents">;
+  monitorEvents?: Pick<RoomAgentMonitorRepository, "listEvents" | "listOwnerEvents" | "getEvent">;
   /** The CLI host's process per session, to read a Claude pane's last answer (space_read_pane reply "last"). */
   activeSessionPids?: PaneLastAnswerDeps["activeSessionPids"];
   /** The instance job "nous-pane-board": refresh the pane board's lines on Nous's interval (stable only by default). */

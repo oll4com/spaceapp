@@ -10,7 +10,7 @@ import type { NewNousLedgerRow } from "@space/db";
 import { redactMemoryText, SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { grantsFromOperatorLine, noteOperatorPromoteLine } from "../queue-operator-grants.js";
 import { requestNousClient } from "../request-helpers.js";
-import { roomQuestionOther, roomQuestionPick } from "../room-agent-event-routing.js";
+import { roomQuestionKeys } from "../room-agent-event-routing.js";
 import { PLAN_DO_IT_YOURSELF } from "./plan-needs-you.js";
 import { paneLabel } from "./digest.js";
 import type { PaneBoardService } from "./pane-board.js";
@@ -28,8 +28,8 @@ export interface PaneBoardRouteDeps {
   board: PaneBoardService;
   /** One of the owner's open panes with its room; null when it is not theirs or gone. */
   pane(owner: string, paneId: string): Promise<{ room: Room; pane: Pane } | null>;
-  /** The question a CLI pane's screen asks now (`paneReports.questionText`); null when it shows none. Absent: a question card's pick goes to Nous. */
-  paneQuestion?(room: Room, pane: Pane): Promise<string | null>;
+  /** Whether a Room Agent monitor event is still open (its pane still waits at that question). Absent: a question card's pick goes to Nous. */
+  roomEventOpen?(eventId: string): Promise<boolean>;
   /** Nous's space_answer_pane path: critical prompts come back refused. */
   answerPrompt(owner: string, room: Room, pane: Pane, answer: string, submit?: boolean): Promise<NousToolOutcome>;
   /** The copilot's own answer path (Nous's space_copilot_answer), as the operator. */
@@ -287,11 +287,11 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     const wait = await deps.planWait?.(owner, record).catch(() => null) ?? null;
     let cleared = false;
     // Operator 17/12 (Jack, card b7670189): a pane's menu pick sent only to Nous waited for an act Nous promised and never made; Space types its key itself.
-    const roomScreen = record.source === "ROOM_AGENT" && record.kind === "QUESTION" && found && !by && !mobile && !back && deps.paneQuestion && Boolean(input.option) !== Boolean(input.text?.trim())
-      ? await deps.paneQuestion(found.room, found.pane).catch(() => null) ?? "" : null;
-    const roomKey = roomScreen !== null && input.option ? roomQuestionPick(roomScreen, ask, input.option) : null;
+    // Operator 19/12: the card's monitor event still open is the typed sign the pane waits at this question (the monitor resolves it when the pane moves on).
+    const roomLive = record.source === "ROOM_AGENT" && record.kind === "QUESTION" && found && !by && !mobile && !back && deps.roomEventOpen && Boolean(input.option) !== Boolean(input.text?.trim())
+      && typeof record.payload.eventId === "string" && await deps.roomEventOpen(record.payload.eventId).catch(() => false);
     // Operator 17/12 (Iris, card 4ce7c0bc): their own words went only to Nous too; Space picks the menu's "Type something" entry and types them there.
-    const roomOther = roomScreen !== null && !input.option ? roomQuestionOther(roomScreen, ask) : null;
+    const { key: roomKey, other: roomOther } = roomLive ? roomQuestionKeys(record.payload, ask, input.option) : { key: null, other: null };
     const target = ask.answer;
     let routed = target.kind;
     let display: string;

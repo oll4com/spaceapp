@@ -470,7 +470,7 @@ describe("Monitoring Copilot work and queries", () => {
   it("turns a Start with nothing queued into one brief that explains the firing alerts, typed although the agent's last next was just now (operator 2026-10-28)", async () => {
     const { service, owner, pane, kickoffs } = serviceFixture();
     expect(await service.next(owner, pane)).toMatchObject({ done: true });
-    expect(await service.setRun(owner, pane, "start")).toMatchObject({ status: "RUNNING", pendingBriefs: 1, kickoffSent: true });
+    expect(await service.setRun(owner, pane, "start", "OPERATOR")).toMatchObject({ status: "RUNNING", started: { by: "OPERATOR" }, pendingBriefs: 1, kickoffSent: true });
     expect(kickoffs).toEqual([pane.id]);
     expect(await service.next(owner, pane)).toMatchObject({ done: false, type: "BRIEF", brief: { text: expect.stringContaining("Explain the alerts firing now") } });
     await service.setRun(owner, pane, "start");

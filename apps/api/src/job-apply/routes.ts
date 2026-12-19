@@ -31,6 +31,7 @@ import {
   type Pane
 } from "@space/contracts";
 import { createCopilotRunKick, type CopilotKickWait } from "../copilot-run-kick.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
@@ -123,7 +124,7 @@ export function createJobApplyRunKick(service: Pick<JobApplyService, "runView" |
       await deps.waited?.(owner, pane, reason);
     },
     start: async (owner, pane) => {
-      const started = await service.startRun(owner, pane.id);
+      const started = await service.startRun(owner, pane.id, "SCHEDULE");
       try {
         await deps.kickoff(pane, started.run, started.discover);
         await service.markKickoff(owner, started.run.id);
@@ -391,7 +392,7 @@ export function registerJobApplyRoutes(app: FastifyInstance, service: JobApplySe
   app.post("/api/panes/:id/job-apply/run/start", routeOptions, async (request) => {
     const owner = await deps.authenticatedOwner(request);
     const pane = await jobApplyPane(request);
-    const started = await service.startRun(owner, pane.id);
+    const started = await service.startRun(owner, pane.id, requestRunStarter(request));
     let kickoffSent = false;
     if (started.kickoff) {
       await deps.kickoff(pane, started.run, started.discover);
