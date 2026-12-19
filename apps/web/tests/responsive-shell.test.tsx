@@ -1088,7 +1088,8 @@ describe("Space responsive shell", () => {
     // The simplified Room Agent dock (d8b32fa7fa) identifies itself as a chat region instead of a heading.
     expect(await screen.findByRole("region", { name: "Room Agent chat" })).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Message Room Agent" })).toBeTruthy();
-    expect(within(screen.getByLabelText("Room Agent")).queryByLabelText(/model|reasoning|permission|upload/i)).toBeNull();
+    // Only the active slot: a kept-alive Nous dock body (hidden) can sit in the same drawer once it loaded (CI under load, rc5–rc6f).
+    expect(within(screen.getByLabelText("Room Agent").querySelector<HTMLElement>(".dock-cache-slot.is-active")!).queryByLabelText(/model|reasoning|permission|upload/i)).toBeNull();
     showDock("Media dock");
     expect(await screen.findByLabelText("Media dock")).toBeTruthy();
     expect((await workspaceAction("Close media dock")).getAttribute("aria-pressed")).toBe("true");

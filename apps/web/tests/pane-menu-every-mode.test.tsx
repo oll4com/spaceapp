@@ -14,6 +14,11 @@ vi.mock("../src/features/terminal-pane/index.js", () => ({
   )
 }));
 
+// jsdom has no Web Animations API; these checks cover menu actions, while file/task list motion is incidental.
+vi.mock("@formkit/auto-animate/react", () => ({
+  useAutoAnimate: () => [() => undefined, () => undefined]
+}));
+
 vi.setConfig({ testTimeout: 120_000 });
 
 // jsdom has no ResizeObserver; the Databases and T3 Code panes measure themselves with it.
