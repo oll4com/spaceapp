@@ -735,6 +735,8 @@ export function isPublicExportPath(path) {
     normalized.startsWith("agent-skills/") ||
     // The root `npm run lint` toolchain (registry-only lock, no private import; EXT-C-F15).
     normalized.startsWith("scripts/lint-tools/") ||
+    // eslint.config.mjs's own rules (space/no-text-heuristics), self-contained.
+    normalized.startsWith("scripts/lint-rules/") ||
     // The quality evidence ships with the code it describes, so a review reads both at one commit.
     normalized.startsWith("docs/quality/") ||
     publicDocs.has(normalized) ||
