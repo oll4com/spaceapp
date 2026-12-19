@@ -115,7 +115,10 @@ export type RuleReviewDeps = {
   ask: MemoryReviewDeps["ask"];
   /** Opus: checks every proposal (drops, corrects, writes the fix) before the operator sees it. */
   vet: MemoryReviewDeps["ask"];
-  save(input: { title: string; body: string; tags: string[]; provenance: string }, traceId: string): Promise<{ id: string }>;
+  /** `replaces`: the rules this entry takes the place of (Space Memory reads them from the body's supersedes line; a copilot's memory drops them). */
+  save(input: { title: string; body: string; tags: string[]; provenance: string; replaces: string[] }, traceId: string): Promise<{ id: string }>;
+  /** Where the operator reads the rules (Nous › Rules, Mail Copilot › Rules). */
+  place?: string;
   decide(input: NewNousDecision): Promise<NousDecision>;
   withdraw(owner: string, decisionId: string, reason: string): Promise<unknown>;
   store: { read(): Promise<Record<string, RuleReviewState>>; write(entries: Record<string, RuleReviewState>): Promise<void> };
@@ -162,9 +165,9 @@ export function nextBatch(rules: MemoryEntryLite[], reviewed: Record<string, str
 }
 
 /** One decision for a batch's findings, numbered (an answer naming numbers applies those). */
-export function ruleReviewDecision(owner: string, findings: NousRuleFinding[]): NewNousDecision {
-  const head = "Nous's rule review found these problems in your rules (details and your own wording: Nous › Rules). Approve applies every proposed fix; "
-    + "Decline keeps the rules as they are; to choose, answer with the numbers to apply (e.g. \"1, 3\"). A fix replaces the old rules in Space Memory (superseded, never deleted).\n\n";
+export function ruleReviewDecision(owner: string, findings: NousRuleFinding[], place = "Nous › Rules"): NewNousDecision {
+  const head = `The rule review found these problems in your rules (details and your own wording: ${place}). Approve applies every proposed fix; `
+    + "Decline keeps the rules as they are; to choose, answer with the numbers to apply (e.g. \"1, 3\"). A fix replaces the old rules; Undo in the tab restores them.\n\n";
   const lines = findings.map((finding, index) => `${index + 1}. ${finding.kind}: ${finding.problem} ${finding.fix ? `Fix: ${finding.fix.title}` : finding.untag ? "Fix: keep it as a record, not a rule." : `Question: ${finding.question}`}`);
   // Technical bound: the decision body's 4,000 characters; each line is cut to fit, the tab keeps every word.
   const room = Math.max(60, Math.floor((4_000 - head.length) / lines.length) - 1);
@@ -175,6 +178,7 @@ export function ruleReviewDecision(owner: string, findings: NousRuleFinding[]): 
 
 export function createRuleReview(deps: RuleReviewDeps) {
   const now = deps.now ?? Date.now;
+  const place = deps.place ?? "Nous › Rules";
   const iso = () => new Date(now()).toISOString();
   let running = false;
   let queue: Promise<unknown> = Promise.resolve();
@@ -247,7 +251,7 @@ export function createRuleReview(deps: RuleReviewDeps) {
       return { added: fresh, ask: waiting ? [] : current.findings.filter((finding) => finding.status === "OPEN" && !finding.decisionId && (finding.fix || finding.untag)) };
     });
     const { added, ask } = result;
-    const decision = ask.length ? await deps.decide(ruleReviewDecision(owner, ask)).catch((error: unknown) => {
+    const decision = ask.length ? await deps.decide(ruleReviewDecision(owner, ask, place)).catch((error: unknown) => {
       deps.stepLog(owner, "rule-review", { ok: false, error: error instanceof Error ? error.message : String(error) }); return null;
     }) : null;
     if (decision) await update(owner, (current) => { for (const finding of current.findings) if (ask.some((item) => item.id === finding.id)) finding.decisionId = decision.id; });
@@ -272,7 +276,7 @@ export function createRuleReview(deps: RuleReviewDeps) {
       for (const rule of record.old) {
         // The operator chose the old wording: it is a rule again (a new rule's pending tag too) and the review leaves it as it is.
         const saved = await deps.save({ title: rule.title, provenance: `${trace}:operator-undo`, tags: [...new Set(rule.tags.map((tag) => tag === NOUS_RULE_PENDING_TAG ? "operator-rule" : tag))],
-          body: `${rule.body}\n\n(Rule review ${finding.id}: restored by the operator's Undo on ${day}.)\nReplaces: ${record.saved.map((id) => `supersedes=${id}`).join(", ")}` }, trace);
+          body: `${rule.body}\n\n(Rule review ${finding.id}: restored by the operator's Undo on ${day}.)\nReplaces: ${record.saved.map((id) => `supersedes=${id}`).join(", ")}`, replaces: record.saved }, trace);
         restored.push(saved.id);
       }
       keep(restored);
@@ -287,7 +291,7 @@ export function createRuleReview(deps: RuleReviewDeps) {
       const accepted: string[] = [];
       for (const rule of old.filter(isPending)) {
         accepted.push((await deps.save({ title: rule.title, provenance: `${trace}:operator-kept`, tags: rule.tags.map((tag) => tag === NOUS_RULE_PENDING_TAG ? "operator-rule" : tag),
-          body: `${rule.body}\n\n(Rule review ${finding.id}: kept as written by the operator on ${day}.)\nReplaces: supersedes=${rule.id}` }, trace)).id);
+          body: `${rule.body}\n\n(Rule review ${finding.id}: kept as written by the operator on ${day}.)\nReplaces: supersedes=${rule.id}`, replaces: [rule.id] }, trace)).id);
       }
       keep([...finding.ruleIds.filter((id) => !old.some((rule) => rule.id === id && isPending(rule))), ...accepted]);
       return finding.outcome = "Kept as they are.";
@@ -300,18 +304,18 @@ export function createRuleReview(deps: RuleReviewDeps) {
       (state.undo ??= {})[finding.id] = { saved, old: old.map(({ title, body, tags }) => ({ title, body, tags })) };
       finding.appliedBy = by;
     };
-    const signed = by === "AGENT" ? `written by Nous's rule review (Opus-checked) on ${day}; Undo in Nous › Rules` : `the operator approved this wording on ${day}`;
+    const signed = by === "AGENT" ? `written by the rule review (Opus-checked) on ${day}; Undo in ${place}` : `the operator approved this wording on ${day}`;
     if (answer.choice === "WORDING") {
       const text = answer.text!;
       const saved = await deps.save({ title: `Operator: ${text.replace(/\s+/g, " ").trim()}`.slice(0, 160), tags, provenance: `${trace}:operator-wording`,
-        body: `Operator's own wording in the rule review (${finding.id}, ${iso()}), verbatim:\n${text}\n\n${replaces(old)}` }, trace);
+        body: `Operator's own wording in the rule review (${finding.id}, ${iso()}), verbatim:\n${text}\n\n${replaces(old)}`, replaces: old.map((rule) => rule.id) }, trace);
       done([saved.id]);
       finding.status = "REWORDED";
       return finding.outcome = `Saved your wording (${saved.id}); it replaces ${old.length} rule${old.length === 1 ? "" : "s"}.`;
     }
     if (finding.fix) {
       const saved = await deps.save({ title: finding.fix.title, tags, provenance: `${trace}:${by === "AGENT" ? "agent" : "operator-approved"}`,
-        body: `${finding.fix.body}\n\n(Rule review ${finding.id}: ${signed}.)\n${replaces(old)}` }, trace);
+        body: `${finding.fix.body}\n\n(Rule review ${finding.id}: ${signed}.)\n${replaces(old)}`, replaces: old.map((rule) => rule.id) }, trace);
       done([saved.id]);
       finding.status = "APPLIED";
       return finding.outcome = `Saved the corrected rule (${saved.id}); it replaces ${old.length} rule${old.length === 1 ? "" : "s"}.`;
@@ -319,7 +323,7 @@ export function createRuleReview(deps: RuleReviewDeps) {
     const saved: string[] = [];
     for (const rule of old) {
       saved.push((await deps.save({ title: rule.title, provenance: `${trace}:${by === "AGENT" ? "agent" : "operator-approved"}`, tags: [...rule.tags.filter((tag) => !RULE_TAG.test(tag)), "operator-record", "rule-review"].slice(-12),
-        body: `${rule.body}\n\n(Rule review ${finding.id}: kept as a record, no longer a rule; ${signed}.)\n${replaces([rule])}` }, trace)).id);
+        body: `${rule.body}\n\n(Rule review ${finding.id}: kept as a record, no longer a rule; ${signed}.)\n${replaces([rule])}`, replaces: [rule.id] }, trace)).id);
     }
     done(saved);
     finding.status = "APPLIED";
@@ -364,9 +368,11 @@ export function createRuleReview(deps: RuleReviewDeps) {
         const close = finding.decisionId && !state.findings.some((item) => item.decisionId === finding.decisionId && item.status === "OPEN") ? finding.decisionId : null;
         return { finding: { ...finding }, close };
       });
-      if (close) await deps.withdraw(owner, close, "Every finding was answered in Nous › Rules.").catch(() => undefined);
+      if (close) await deps.withdraw(owner, close, `Every finding was answered in ${place}.`).catch(() => undefined);
       return finding;
     },
+    /** Whether this review holds the finding (a rule-review decision goes to the review that raised it). */
+    async has(owner: string, findingId: string): Promise<boolean> { return ((await deps.store.read())[owner]?.findings ?? []).some((finding) => finding.id === findingId); },
     /** The operator's answer to the batch's decision: Approve applies every fix, Decline keeps all, numbers apply those. Returns the outcome. */
     async answerDecision(owner: string, findingIds: string[], status: string, text: string | null): Promise<string> {
       const picked = new Set(text?.match(/\d+/g)?.map(Number));
@@ -374,7 +380,7 @@ export function createRuleReview(deps: RuleReviewDeps) {
       return update(owner, async (state) => {
         if (status !== "APPROVED" && status !== "DECLINED" && !picked.size) {
           for (const finding of state.findings) if (findingIds.includes(finding.id) && finding.status === "OPEN") finding.decisionId = null;
-          return "No numbers named: the findings stay open in Nous › Rules.";
+          return `No numbers named: the findings stay open in ${place}.`;
         }
         const outcomes: string[] = [];
         for (const [index, id] of findingIds.entries()) {
@@ -386,7 +392,7 @@ export function createRuleReview(deps: RuleReviewDeps) {
         }
         // The card is answered: what stays open joins the next card.
         for (const finding of state.findings) if (findingIds.includes(finding.id) && finding.status === "OPEN") finding.decisionId = null;
-        return outcomes.join("; ") || "Every finding was already answered in Nous › Rules.";
+        return outcomes.join("; ") || `Every finding was already answered in ${place}.`;
       });
     }
   };
@@ -410,16 +416,16 @@ export async function operatorMessagesSince(repository: { listOperatorMessages(o
 
 /** Nous › Rules: the rules and findings (read), the operator's answer to a finding and a batch now (the operator, in person). */
 export function registerNousRuleRoutes(app: FastifyInstance, deps: { review: RuleReview | null; routeOptions: Record<string, unknown>;
-  owner(request: FastifyRequest): Promise<string>; assertPerson(request: FastifyRequest): void }): void {
+  owner(request: FastifyRequest): Promise<string>; assertPerson(request: FastifyRequest): void }, base = "/api/nous/rules"): void {
   const review = () => deps.review ?? (() => { throw Object.assign(new Error("Space Memory is not available on this server."), { statusCode: 409 }); })();
-  app.get("/api/nous/rules", deps.routeOptions, async (request) => review().view(await deps.owner(request)));
-  app.post("/api/nous/rules/findings/:id", deps.routeOptions, async (request) => {
+  app.get(base, deps.routeOptions, async (request) => review().view(await deps.owner(request)));
+  app.post(`${base}/findings/:id`, deps.routeOptions, async (request) => {
     const owner = await deps.owner(request);
     deps.assertPerson(request);
     const { id } = z.object({ id: z.string().min(1).max(80) }).parse(request.params);
     return { finding: await review().answer(owner, id, nousRuleAnswerSchema.parse(request.body)) };
   });
-  app.post("/api/nous/rules/review", deps.routeOptions, async (request) => {
+  app.post(`${base}/review`, deps.routeOptions, async (request) => {
     const owner = await deps.owner(request);
     deps.assertPerson(request);
     if (owner !== RULE_REVIEW_OWNER) throw Object.assign(new Error("Only the operator reviews the rules."), { statusCode: 403 });
@@ -430,18 +436,26 @@ export function registerNousRuleRoutes(app: FastifyInstance, deps: { review: Rul
 }
 
 type MessagesRepository = Parameters<typeof operatorMessagesSince>[0];
-/** Wiring's one line: the review on Space Memory's files, the Nous repository, the owner's language and the service (decision, withdraw, step log), with its routes. */
-export function wireRuleReview(app: FastifyInstance, env: { memoryMonthly: string | null; memory: { save(input: CreateMemoryEntryInput, traceId: string): Promise<{ id: string }> } | null;
-  repository: MessagesRepository; store: { getUserSettings(owner: string): unknown }; ownRoot: string; routeOptions: Record<string, unknown>;
+export type RuleReviewEnv = { repository: MessagesRepository; store: { getUserSettings(owner: string): unknown }; ownRoot: string; routeOptions: Record<string, unknown>;
   late: { service?: { ask(input: NewNousDecision): Promise<NousDecision>; withdraw(owner: string, id: string, reason: string): Promise<unknown>; stepLog(owner: string, event: string, data: Record<string, unknown>): void } };
-  owner(request: FastifyRequest): Promise<string>; assertPerson(request: FastifyRequest): void }): RuleReview | null {
-  const { memoryMonthly, memory, late } = env;
-  const review = memoryMonthly && memory ? createRuleReview({ rules: async () => (await readMemoryEntries(memoryMonthly)).filter((entry) => entry.tags.some((tag) => RULE_TAG.test(tag))),
+  owner(request: FastifyRequest): Promise<string>; assertPerson(request: FastifyRequest): void };
+/** A review on one source of rules (Space Memory, a copilot's memory): the Nous repository's operator messages, the owner's language, the service's decisions, its own state. */
+export function ruleReviewOn(env: RuleReviewEnv, source: Pick<RuleReviewDeps, "rules" | "save" | "place"> & { dir: string }): RuleReview {
+  const { late } = env;
+  return createRuleReview({ rules: source.rules, save: source.save, place: source.place,
     messages: (owner, since) => operatorMessagesSince(env.repository, owner, since),
     language: async (owner) => operatorLanguageRule(chosenAgentLanguageOf(await env.store.getUserSettings(owner) as Parameters<typeof chosenAgentLanguageOf>[0])),
-    ask: (input) => gatewayReviewAsk({ ...input, light: true }), vet: opusReviewAsk, save: (input, traceId) => memory.save({ scope: "SYSTEM", roomId: null, ...input }, traceId), decide: (input) => late.service!.ask(input),
-    withdraw: (owner, id, reason) => late.service!.withdraw(owner, id, reason), store: jsonFileStore(join(env.ownRoot, "rule-review"), "state.json"),
-    stepLog: (owner, event, data) => late.service?.stepLog(owner, event, data) }) : null;
+    ask: (input) => gatewayReviewAsk({ ...input, light: true }), vet: opusReviewAsk, decide: (input) => late.service!.ask(input),
+    withdraw: (owner, id, reason) => late.service!.withdraw(owner, id, reason), store: jsonFileStore(join(env.ownRoot, source.dir), "state.json"),
+    stepLog: (owner, event, data) => late.service?.stepLog(owner, event, data) });
+}
+
+/** Wiring's one line: the review on Space Memory's files, with its routes. */
+export function wireRuleReview(app: FastifyInstance, env: RuleReviewEnv & { memoryMonthly: string | null; memory: { save(input: CreateMemoryEntryInput, traceId: string): Promise<{ id: string }> } | null }): RuleReview | null {
+  const { memoryMonthly, memory } = env;
+  const review = memoryMonthly && memory ? ruleReviewOn(env, { dir: "rule-review", rules: async () => (await readMemoryEntries(memoryMonthly)).filter((entry) => entry.tags.some((tag) => RULE_TAG.test(tag))),
+    // Space Memory reads what an entry replaces from its body's supersedes line.
+    save: ({ replaces: _replaces, ...input }, traceId) => memory.save({ scope: "SYSTEM", roomId: null, ...input }, traceId) }) : null;
   registerNousRuleRoutes(app, { review, routeOptions: env.routeOptions, owner: env.owner, assertPerson: env.assertPerson });
   return review;
 }

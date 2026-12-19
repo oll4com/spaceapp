@@ -1,3 +1,4 @@
+import { holdCodeOf, holdFactsOf, isNousHoldCode, type NousHoldCode } from "@space/contracts";
 import { z } from "zod";
 import { ENGINEER_MODEL_RULE, engineerModelAllowed, engineerPinnedPane } from "./engineer-copilot/model-pin.js";
 import {
@@ -39,6 +40,14 @@ export interface RoomAgentToolOutcome {
   /** The action waits for the operator's yes; args are replayed as they are when it comes. */
   needsConfirmation?: { action: string; args: Record<string, unknown> };
   refused?: string;
+  /** Why a guard refused, as a code (Φ1.1). */
+  holdCode?: NousHoldCode;
+  /** The pane state a PANE_NOT_READY refusal saw. */
+  paneState?: string;
+  /** The effective cap a ROOM_FULL refusal saw. */
+  paneCap?: number;
+  /** The pane a NO_BROWSER refusal named. */
+  paneId?: string;
 }
 
 export interface RoomAgentToolDeps {
@@ -266,12 +275,18 @@ export function roomAgentControlRisk(tool: string, args: Record<string, unknown>
   return first ?? { level: "SAFE", category: null, reason: null };
 }
 
+/** The first hold code a failed control result carries (space-control.ts holdEvidence). */
+export const controlHold = (results: ReadonlyArray<{ evidence?: Record<string, unknown> }> | undefined): { holdCode: NousHoldCode; paneCap?: number } | Record<string, never> => {
+  const evidence = results?.find((result) => isNousHoldCode(result.evidence?.code))?.evidence;
+  return evidence ? { holdCode: evidence.code as NousHoldCode, ...holdFactsOf(evidence) } : {};
+};
+
 function operationOutcome(operation: ControlOperation, done: string, failure: string): RoomAgentToolOutcome {
   const failed = operation.results.filter((result) => result.status === "FAILED" || result.status === "CANCELLED" || result.status === "UNKNOWN");
   const ok = !failed.length && ["COMPLETED", "RUNNING"].includes(operation.status);
   const pending = operation.results.some((result) => result.status === "PENDING") || operation.status === "RUNNING";
   return {
-    ok,
+    ok, ...(ok ? {} : controlHold(failed)),
     display: ok ? `${done}${pending ? " (pending)" : ""}` : `${failure}: ${failed[0]?.detail ?? operation.status}`.slice(0, 300),
     result: json({ status: operation.status, operationId: operation.id,
       results: operation.results.map((result) => ({ paneId: result.paneId ?? null, status: result.status, detail: result.detail })) })
@@ -393,11 +408,11 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
       if (!args.decline && !textQuestion && !["WAITING_FOR_INPUT", "UNKNOWN"].includes(observed.state)) {
         const next = observed.state === "IDLE" ? "It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead."
           : observed.state === "RUNNING" ? "Its turn is still running: send the answer with send_to_pane (after its turn)." : "Read the pane again.";
-        return fail(`${paneName(pane)} is not waiting for an answer`, `${paneName(pane)} is not waiting for an answer (state ${observed.state}). ${next}`);
+        return { ...fail(`${paneName(pane)} is not waiting for an answer`, `${paneName(pane)} is not waiting for an answer (state ${observed.state}). ${next}`), holdCode: "PANE_NOT_READY", paneState: observed.state };
       }
       const expected = typeof raw.expectedPromptFingerprint === "string" ? raw.expectedPromptFingerprint : null;
       if (ctx.confirmed && expected && observed.promptFingerprint !== expected) {
-        return fail(`${paneName(pane)}'s question changed`, `${paneName(pane)}'s question changed after the operator confirmed, so it was not answered. Read the pane again.`);
+        return { ...fail(`${paneName(pane)}'s question changed`, `${paneName(pane)}'s question changed after the operator confirmed, so it was not answered. Read the pane again.`), holdCode: "PROMPT_CHANGED" };
       }
       if (!args.decline) {
         const verdict = classifyPaneApproval(observed.text ?? "", args.answer ?? "");
@@ -514,7 +529,8 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
       const result = await deps.controlCall(ctx.actorId!, args.tool, input);
       const status = (result as { status?: string } | null)?.status;
       const ok = !status || !["FAILED", "PARTIAL", "UNKNOWN", "CANCELLED"].includes(status);
-      return { ok, display: `Used Space Control (${args.tool})${ok ? "" : `: ${status}`}`, result: json(result) };
+      return { ok, display: `Used Space Control (${args.tool})${ok ? "" : `: ${status}`}`, result: json(result),
+        ...(ok ? {} : controlHold((result as { results?: Array<{ evidence?: Record<string, unknown> }> } | null)?.results)) };
     },
     async search_web_in_browser(args, ctx) {
       const engine = args.engine ?? "GOOGLE";
@@ -550,7 +566,8 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
     try {
       return await (handlers[tool] as (args: unknown, ctx: RoomAgentToolContext, raw: Record<string, unknown>) => Promise<RoomAgentToolOutcome>)(parsed.data, ctx, raw);
     } catch (error) {
-      return fail(`${roomAgentToolLabel(tool, raw)} failed`, errorText(error));
+      const holdCode = holdCodeOf(error);
+      return { ...fail(`${roomAgentToolLabel(tool, raw)} failed`, errorText(error)), ...(holdCode ? { holdCode, ...holdFactsOf(error) } : {}) };
     }
   }
 

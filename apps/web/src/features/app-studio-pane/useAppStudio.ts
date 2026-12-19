@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AgentRuntimeRegistry, AppStudioEvent, AppStudioPaneMetadata, AppStudioPreview, AppStudioRunStatus, Pane } from "@space/contracts";
+import type { AgentRuntimeRegistry, AppStudioEvent, AppStudioPaneMetadata, AppStudioPreview, AppStudioRunStatus, CopilotRunStart, Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { subscribeAppStudioLiveEvents } from "./live-events.js";
 
-export interface AppStudioRun { status: AppStudioRunStatus; paused: boolean; openQuestions: number; pendingBriefs: number }
+export interface AppStudioRun { status: AppStudioRunStatus; paused: boolean; openQuestions: number; pendingBriefs: number;
+  started?: CopilotRunStart | null; kickoffSentAt?: string | null; last24h?: { briefs: number; done: number; failed: number } }
 export interface AppStudioData {
   settings: AppStudioPaneMetadata | null;
   run: AppStudioRun | null;

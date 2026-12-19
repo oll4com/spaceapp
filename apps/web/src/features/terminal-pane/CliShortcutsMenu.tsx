@@ -10,7 +10,7 @@ import { OSK_CLI_COMMANDS, OSK_ESC_COMMAND, OSK_ENTER_COMMAND, orderVisibleCliSh
 import { useOptionalVoiceInput } from "../voice-input/VoiceInputProvider.js";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
-import { uiText, useAgentLanguage } from "../ui-language/ui-language.js";
+import { uiText, useAgentLanguage, useUiLanguage } from "../ui-language/ui-language.js";
 
 const TRANSCRIPT_COMMAND: OskCliCommand = { id: "transcript", label: "Ctrl+T · Full transcript", text: "\u0014" };
 const CLAUDE_TRANSCRIPT_COMMAND: OskCliCommand = { id: "transcript", label: "Ctrl+O · Verbose transcript", text: "\u000f" };
@@ -99,8 +99,9 @@ export function CliShortcutsMenu({
   transcriptCommand?: OskCliCommand | null;
 }) {
   const id = useId();
-  // Shortcuts speak the agent language (operator 19/12): labels and the prompts they send.
-  const language = useAgentLanguage();
+  // Labels follow the interface language, the prompts sent follow the agent language (operator 19/12).
+  const language = useUiLanguage();
+  const agentLanguage = useAgentLanguage();
   const hiddenIds = useOptionalVoiceInput()?.settings.terminalHiddenShortcuts;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -269,7 +270,7 @@ export function CliShortcutsMenu({
         {visibleCommands.map((command) => {
           const Icon = SHORTCUT_ICONS[command.id];
           const displayLabel = uiText(language, SHORTCUT_TITLES[command.id] ?? command.label);
-          const sent = command.action ? command : { ...command, text: uiText(language, command.text) };
+          const sent = command.action ? command : { ...command, text: uiText(agentLanguage, command.text) };
           const confirming = confirmingId === command.id;
           return <button
             key={command.id}

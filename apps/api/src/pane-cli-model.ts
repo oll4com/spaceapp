@@ -3,7 +3,7 @@ import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { CodexAppServerSocketControlService, CodexAppServerSocketModelOption } from "@space/codex-app-server";
-import { reasoningEffortSchema, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
+import { reasoningEffortSchema, withHoldCode, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { SpaceConflictError, SpaceFeatureDisabledError, type SpaceStore } from "@space/runtime";
 import {
   claudePaneModelFamily, createNativeCliModelCatalog, findNativeCliModel, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, withOmpSessionModel
@@ -109,11 +109,11 @@ export function createPaneCliModel(options: {
       const variantId = model.id.replace(/-(minimal|low|medium|high|xhigh|max)$/, `-${input.reasoningEffort}`);
       model = before.models.find(entry => entry.id === variantId) ?? model;
     }
-    if (before.isTurnActive) throw new SpaceConflictError("Wait for this CLI turn to finish before changing models.");
+    if (before.isTurnActive) throw withHoldCode(new SpaceConflictError("Wait for this CLI turn to finish before changing models."), "PANE_BUSY");
     const assertCurrent = async () => {
       const current = await store.getActivePaneCliSession(pane.id);
       if (!current?.isActive || current.sessionId !== active.sessionId || current.status === "EXITED" || current.status === "ERROR") {
-        throw new SpaceConflictError("The CLI session changed during the model switch.");
+        throw withHoldCode(new SpaceConflictError("The CLI session changed during the model switch."), "SESSION_CHANGED");
       }
       await input.assertControl(current);
     };

@@ -73,7 +73,8 @@ describe("Daily Nous errors 30/11: stale AUTO QUESTION & empty-Enter on IDLE pan
     const roomTool = vi.fn(async () => ({
       ok: false,
       display: "Cody is not waiting for an answer",
-      result: "Cody is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead."
+      result: "Cody is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead.",
+      holdCode: "PANE_NOT_READY", paneState: "IDLE"
     }));
     const answered = await makeTools({ roomTool }).execute("space_answer_pane", { room: room.name, pane: "Cody", answer: "" }, ctx);
     expect(answered).toMatchObject({ ok: false, refused: true });

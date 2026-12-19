@@ -9,6 +9,7 @@ import { copilotWindowed, createCopilotWindows } from "../src/nous/copilot-windo
 import { lightPersona, NOUS_LIGHT_PROMPT_CHARS, PANES_SHORT, STANDING_PANES_RULE } from "../src/nous/lanes-light.js";
 import type { NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
+import { SpaceRouteError } from "../src/nous/space-provider.js";
 import { laneStats } from "../src/nous/lane-stats.js";
 import { readLaneLog } from "../src/nous/lane-log.js";
 import { finishedLineHeld } from "../src/nous/lane-pane-hold.js";
@@ -19,7 +20,7 @@ import { join } from "node:path";
 const owner = "user:operator";
 const FINISHED = "Finished pane Andy (pane:a1) · DONE: tests green";
 
-function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: string | null; lanes?: boolean; selectModel?: Parameters<typeof createNousService>[0]["selectModel"]; checks?: Map<string, { checkedAt: string; nextCheckAt: string | null }> } = {}) {
+function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: string | null; lanes?: boolean; selectModel?: Parameters<typeof createNousService>[0]["selectModel"]; checks?: Map<string, { checkedAt: string; nextCheckAt: string | null }>; runner?: NousRunner; now?: () => number } = {}) {
   const repository = new InMemoryNousRepository();
   const state = { on: new Set<NousLaneId>(options.on ?? []), mode: options.mode ?? "NORMAL" as NousSpendMode, load: options.load ?? "CALM" };
   const requests: Array<Parameters<NousRunner>[0]> = [];
@@ -27,7 +28,7 @@ function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: stri
   const late: { service?: ReturnType<typeof createNousService> } = {};
   const service = late.service = createNousService({
     repository,
-    runner: async (input) => { requests.push(input); await gates.shift(); return { text: input.reason === "LANE" ? "Closed Andy. NOTHING_NEW" : "Inbox done.", isError: false }; },
+    runner: async (input, signal) => { requests.push(input); await gates.shift(); if (options.runner) return options.runner(input, signal); return { text: input.reason === "LANE" ? "Closed Andy. NOTHING_NEW" : "Inbox done.", isError: false }; },
     // space_lane_report goes to the service as in wiring (tools.ts → deps.laneReport); every other tool just succeeds.
     tools: { execute: vi.fn(async (name: string, args: Record<string, unknown>, ctx: { owner: string; turnId: string }) => name !== "space_lane_report" ? { ok: true, display: "did", result: "ok" }
       : await late.service!.laneReport(ctx.owner, ctx.turnId, args as never) ? { ok: true, display: "Reported to Nous", result: "ok" } : { ok: false, display: "Only a lane's turn reports", result: "no" }) as never },
@@ -41,6 +42,7 @@ function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: stri
     autonomous: false,
     limits: { inboxDebounceMs: 10 },
     ...(options.selectModel ? { selectModel: options.selectModel } : {}),
+    ...(options.now ? { now: options.now } : {}),
     ...(options.lanes === false ? {} : { lanes: { on: async () => state.on, load: async () => state.load, checked: async (_owner: string, paneId: string) => options.checks?.get(paneId) ?? null } })
   });
   return { service, repository, requests, state, gates };
@@ -126,6 +128,32 @@ describe("Nous lanes: the slot", () => {
     await vi.waitFor(() => expect(g.requests.map((request) => request.reason)).toEqual(["INBOX"]), { timeout: 3_000 });
     expect(g.requests[0]!.prompt).toContain("Finished pane Andy");
     await g.service.idle(owner);
+  });
+
+  it("a lane whose explicit model has no quota waits for its reset, even after another model's answer ends the shared hold", async () => {
+    // Stable 19/12 16:28-16:54Z: 9 LANE turns FAILED on spent Sonnet 5.5 (back 17:30) because each operator turn answering on Azure/Bedrock ended the hold.
+    let clock = Date.parse("2026-12-19T16:28:00.000Z");
+    const resetAt = "2026-12-19T17:30:00.000Z";
+    const f = fixture({ on: ["pane-steward"], now: () => clock, runner: async (input) => {
+      if (input.reason !== "LANE") return { text: "Here.", isError: false };
+      throw new SpaceRouteError("Space provider, explicit model — quota exhausted or unavailable: Claude Sonnet 5.5 · Claude: No active Claude subscription account.",
+        [{ route: "CLAUDE", name: "Claude", model: "claude-sonnet-5-5", kind: "quota", reason: "No active Claude subscription account.", resetAt }], true);
+    } });
+    const lanes = () => f.requests.filter((request) => request.reason === "LANE").length;
+    await f.service.notice(owner, "finished:pane:a1", FINISHED);
+    await vi.waitFor(() => expect(lanes()).toBe(1));
+    await f.service.idle(owner);
+    await f.service.send(owner, "Are you there?");
+    await vi.waitFor(() => expect(f.requests.some((request) => request.reason === "OPERATOR")).toBe(true));
+    await f.service.idle(owner);
+    await f.service.notice(owner, "finished:pane:a2", "Finished pane Bob (pane:a2) · DONE");
+    await f.service.lanesTick(owner);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(lanes()).toBe(1);
+    clock = Date.parse(resetAt) + 1_000;
+    await f.service.lanesTick(owner);
+    await vi.waitFor(() => expect(lanes()).toBe(2));
+    await f.service.idle(owner);
   });
 
   it("1.7-1.9: a lane reports with space_lane_report (one line to Nous only for needsNous or needsOperator, its done list in Nous's world), its facts row names the lane, and a turn beside it leaves the pane it acted on", async () => {

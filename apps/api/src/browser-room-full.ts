@@ -1,8 +1,9 @@
+import { holdCodeOf } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 
 /** The store's refusals for a full room: its pane cap, or its owner's Browser panes per room (roomBrowserPaneRefusal). */
 export const isRoomFullRefusal = (error: unknown): error is SpaceConflictError =>
-  error instanceof SpaceConflictError && /is capped at \d+ active panes|of its \d+ Browser panes/.test(error.message);
+  error instanceof SpaceConflictError && holdCodeOf(error) === "ROOM_FULL";
 
 /**
  * Operator goal 17/12 (Alex 16/16: agents and copilots got no browser): a browser a full room refused tells the agent what it can do and

@@ -1,5 +1,5 @@
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
-import type { Event, Pane, PaneBrowserSession, PaneCliSession } from "@space/contracts";
+import { withHoldCode, type Event, type Pane, type PaneBrowserSession, type PaneCliSession } from "@space/contracts";
 import type { FastifyRequest } from "fastify";
 import { spaceControlInvokeHeader } from "./space-control-token.js";
 
@@ -95,7 +95,7 @@ export function assertNormalCliSession(session: PaneCliSession): void {
 export async function getActiveBrowserSessionForPane(store: SpaceStore, pane: Pane): Promise<PaneBrowserSession> {
   const session = await store.getActivePaneBrowserSession(pane.id);
   if (!session || !session.isActive || session.status === "CLOSED") {
-    throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+    throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
   }
   return session;
 }

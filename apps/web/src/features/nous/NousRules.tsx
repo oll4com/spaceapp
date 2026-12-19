@@ -19,15 +19,16 @@ export const KIND_LABELS: Record<NousRuleFinding["kind"], string> = { CONFLICT: 
 const STATUS_LABELS: Record<NousRuleFinding["status"], string> = { OPEN: "Open", APPLIED: "Fix applied", KEPT: "Kept", REWORDED: "Your wording", UNDONE: "Undone" };
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
-export function NousRules({ active }: { active: boolean }) {
+/** `base`: the rules' API (Nous's, or a copilot's such as /api/mail-copilot/rule-review). */
+export function NousRules({ active, base }: { active: boolean; base?: string }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [view, setView] = useState<NousRulesView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const load = useCallback(async () => {
-    try { setView(keepSame<NousRulesView | null>(await api.nousRules())); setError(null); } catch (failure) { setError(messageOf(failure, "The rules could not be loaded.")); }
-  }, []);
+    try { setView(keepSame<NousRulesView | null>(await api.nousRules(base))); setError(null); } catch (failure) { setError(messageOf(failure, "The rules could not be loaded.")); }
+  }, [base]);
   const running = view?.review.running ?? false;
   useEffect(() => {
     if (!active) return;
@@ -44,7 +45,7 @@ export function NousRules({ active }: { active: boolean }) {
   const flagged = new Set(open.flatMap((finding) => finding.ruleIds));
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = view.rules.filter((rule) => words.every((word) => `${rule.title}\n${rule.body}\n${rule.id}`.toLowerCase().includes(word)));
-  const review = async () => { try { await api.nousRuleReview(); await load(); } catch (failure) { setError(messageOf(failure, "The review could not start.")); } };
+  const review = async () => { try { await api.nousRuleReview(base); await load(); } catch (failure) { setError(messageOf(failure, "The review could not start.")); } };
   return (
     <div className="nous-decisions nous-rules">
       {error ? <p role="alert">{t(error)}</p> : null}
@@ -58,11 +59,11 @@ export function NousRules({ active }: { active: boolean }) {
         <section aria-label={t("Problems found")}>
           <h3>{t("Problems found")} · {open.length}</h3>
           {open.length === 0 ? <p className="nous-muted">{t("No open problems. The review reads the rules in batches of related rules and asks you here and in the Inbox.")}</p> : null}
-          {open.map((finding) => <Finding key={finding.id} finding={finding} rules={byId} t={t} onDone={load} />)}
+          {open.map((finding) => <Finding key={finding.id} finding={finding} rules={byId} t={t} onDone={load} base={base} />)}
           {answered.length ? (
             <details className="nous-rules-answered">
               <summary>{t("Answered")} · {answered.length}</summary>
-              {answered.map((finding) => <Finding key={finding.id} finding={finding} rules={byId} t={t} onDone={load} />)}
+              {answered.map((finding) => <Finding key={finding.id} finding={finding} rules={byId} t={t} onDone={load} base={base} />)}
             </details>
           ) : null}
         </section>
@@ -90,19 +91,19 @@ function Rule({ rule, flagged, t }: { rule: NousRule; flagged: boolean; t: T }) 
   );
 }
 
-function Finding({ finding, rules, t, onDone }: { finding: NousRuleFinding; rules: Map<string, NousRule>; t: T; onDone(): Promise<void> }) {
+function Finding({ finding, rules, t, onDone, base }: { finding: NousRuleFinding; rules: Map<string, NousRule>; t: T; onDone(): Promise<void>; base?: string }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [wording, setWording] = useState<string | null>(null);
   const answer = async (input: NousRuleAnswer) => {
     setBusy(true); setProblem(null);
-    try { await api.answerNousRuleFinding(finding.id, input); setWording(null); await onDone(); } catch (failure) { setProblem(messageOf(failure, "The answer could not be saved.")); } finally { setBusy(false); }
+    try { await api.answerNousRuleFinding(finding.id, input, base); setWording(null); await onDone(); } catch (failure) { setProblem(messageOf(failure, "The answer could not be saved.")); } finally { setBusy(false); }
   };
   const isOpen = finding.status === "OPEN";
   return (
     <article className="nous-rule-finding" aria-label={t(KIND_LABELS[finding.kind])}>
       <p><span className="dock-kit-badge is-warning">{t(KIND_LABELS[finding.kind])}</span> {isOpen ? null : <span className="dock-kit-badge">{t(STATUS_LABELS[finding.status])}</span>}
-        {finding.appliedBy === "AGENT" ? <span className="dock-kit-badge">{t("Applied by Nous")}</span> : null}
+        {finding.appliedBy === "AGENT" ? <span className="dock-kit-badge">{t("Applied by the review")}</span> : null}
         {" "}<time dateTime={finding.at}>{formatUserTime(finding.at)}</time></p>
       <p>{finding.problem}</p>
       <p><strong>{finding.question}</strong></p>

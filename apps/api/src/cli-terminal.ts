@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { notePaneEndIntent } from "./pane-end-log.js";
 import { droidNativeSessionIdPattern } from "./droid-native-session.js";
 import { codexChoosesDefaults } from "./codex-cli-mode-defaults.js";
@@ -5154,7 +5155,7 @@ export class CliTerminalManager {
         }
         await delay(50);
       }
-      throw new SpaceConflictError("The CLI has not opened its input yet (still starting, or waiting for sign-in or a question); no input was sent.");
+      throw withHoldCode(new SpaceConflictError("The CLI has not opened its input yet (still starting, or waiting for sign-in or a question); no input was sent."), "PANE_NOT_READY");
     }
     if (managed.inputReady || !isCodexDirectParityRuntime(managed.runtimeId)) return;
     const timeoutMs = this.options.startupReadyTimeoutMs ?? cliStartupReadyTimeoutMs;

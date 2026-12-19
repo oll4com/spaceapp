@@ -1,3 +1,4 @@
+import type { NousHoldCode } from "@space/contracts";
 import type { QuotaHandoverRecord } from "./provider-recovery.js";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -218,7 +219,7 @@ export function handoverText(from: Pane, roomName: string, pool: string, target:
 
 /** A copilot's switch keeps `from` (its first runtime) and `until` (its reset) to switch back to once that pool has room again. */
 export type { QuotaHandoverRecord } from "./provider-recovery.js";
-export interface QuotaHandoverOutcome { ok: boolean; result: string }
+export interface QuotaHandoverOutcome { ok: boolean; result: string; holdCode?: NousHoldCode }
 export interface QuotaHandoverDeps {
   poolRecovery?: import("./provider-recovery.js").RecoveryCheck;
   /** Owners whose Nous works on their behalf. */
@@ -350,7 +351,7 @@ export function createQuotaHandover(deps: QuotaHandoverDeps) {
       };
       let { opened, to: fresh } = await open();
       // Cleo 14/11 (16 of 16 panes): the open was refused at the room's pane cap and Dana and Finn stayed open on Codex 0%; the quota pane's own slot takes its successor.
-      if (!opened.ok && /is capped at \d+ active panes/.test(opened.result)) {
+      if (!opened.ok && opened.holdCode === "ROOM_FULL") {
         await handed("HANDED_OVER");
         const closed = await close(`handover to ${target.name} in ${room.name}`);
         if (!closed.ok) {

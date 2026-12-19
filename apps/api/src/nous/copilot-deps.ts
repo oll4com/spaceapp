@@ -1,5 +1,5 @@
 import type { NousProviderRoom } from "./tokens.js";
-import { type NousCopilot, type Pane } from "@space/contracts";
+import { type NousCopilot, type Pane, withHoldCode } from "@space/contracts";
 import { mailFixOnPane } from "./copilot-questions.js";
 import { pendingNousBriefOf, type CopilotBriefEvent, type NousCopilotDeps, type NousCopilotItem } from "./tools.js";
 import { createCopilotControl } from "./copilot-control.js";
@@ -200,7 +200,7 @@ export function copilotDeps(options: Pick<NousWiringOptions, "copilots" | "invok
         return answer({ run, events: page(events), actions: page(actions), habits: page(habits) });
       }
       const service = pane.mode === "FREELANCE_COPILOT" ? freelance : pane.mode === "MARKETING_COPILOT" ? marketing : undefined;
-      if (!service) throw new Error("Only copilot panes (Job, Mail, Freelance, Marketing, App Studio) have a run to read here, and Design and Video panes their requests.");
+      if (!service) throw withHoldCode(new Error("Only copilot panes (Job, Mail, Freelance, Marketing, App Studio) have a run to read here, and Design and Video panes their requests."), "SCHEMA");
       const [run, events] = await Promise.all([service.runView(owner, pane), service.listEvents(owner, { paneId: pane.id, limit: take })]);
       return answer({ run, events: page<unknown>(events) });
     },

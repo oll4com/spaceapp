@@ -4,6 +4,8 @@ import type { NewNousDecision } from "@space/db";
 import { InMemorySpaceStore, SpaceNotFoundError } from "@space/runtime";
 import { claudeClearHintTokens, createTaskScheduleRunner, scheduledTaskPrompt, TASK_DRAFT_WAIT_MS, TASK_OCCURRENCE_TIMEOUT_MS, TASK_PREPARE_ONLY, TASK_RETRY_MS, taskApprovedText } from "../src/task-schedules.js";
 import { rememberSpaceTyped } from "../src/cli-prompt-submit.js";
+import { noteOperatorPaneInput, noteOperatorPromoteLine } from "../src/queue-operator-grants.js";
+import { noteSpacePrompt } from "../src/space-prompts.js";
 import type { NousProviderRoom } from "../src/nous/tokens.js";
 import { MODEL_UNAVAILABLE_GATHER_MS, modelUnavailable, noteModelState, onModelUnavailable, resetModelUnavailable } from "../src/model-unavailable.js";
 
@@ -156,6 +158,40 @@ describe("scheduled tasks", () => {
     expect(nowhere.reopen).not.toHaveBeenCalled();
   });
 
+  it("never types into a pane the operator prompted last: the task moves to an idle pane they did not, else to a new pane, and Nous hears it (operator 19/12 Dino/Jack)", async () => {
+    const due = Date.parse("2026-10-15T10:00:10.000Z");
+    const jack = { ...cliPane, id: "pane:jack", paneName: "Jack", terminalRuntimeId: "cli:claude" } as Pane;
+    const notice = vi.fn(async () => undefined);
+    const idle = fixture(emptyPrompt, { openPane: true, notice });
+    Object.assign(idle.panes, { [jack.id]: jack, "pane:spare": { ...jack, id: "pane:spare", paneName: "Spare" }, "pane:theirs": { ...jack, id: "pane:theirs", paneName: "Theirs" } });
+    noteOperatorPromoteLine(jack.id, "check the promote", "pane-prompt", due - 60_000);
+    noteOperatorPromoteLine("pane:theirs", "another of their own lines", "pane-prompt", due - 60_000);
+    const a = idle.add("Run the A/B.", every2h, jack.id);
+    vi.setSystemTime(due);
+    expect(await idle.runner.tick()).toMatchObject({ RAN: 0, WAITING: 1 });
+    expect(idle.answer).not.toHaveBeenCalled();
+    expect(idle.openPane).not.toHaveBeenCalled();
+    expect(idle.get(a.id)).toMatchObject({ paneId: "pane:spare" });
+    expect(notice).toHaveBeenCalledWith(owner, `task-moved:${a.id}`, expect.stringContaining("the operator sent its pane Jack the newest prompt"));
+    vi.setSystemTime(due + 30_000);
+    expect(await idle.runner.tick()).toMatchObject({ RAN: 1 });
+    expect(idle.answer).toHaveBeenCalledWith(idle.panes["pane:spare"], expect.objectContaining({ answer: expect.stringContaining("Run the A/B.") }), expect.stringMatching(/^task_run:/));
+
+    // No idle pane they did not prompt: a new pane in the same room takes the task.
+    vi.setSystemTime(start);
+    const fresh = fixture(emptyPrompt, { openPane: true, notice });
+    Object.assign(fresh.panes, { [jack.id]: jack, "pane:theirs": { ...jack, id: "pane:theirs" } });
+    fresh.inspect.mockImplementation(async (pane: Pane) => (pane.id === cliPane.id ? { ...emptyPrompt, state: "BUSY" } : emptyPrompt) as never);
+    const b = fresh.add("Run the A/B.", every2h, jack.id);
+    vi.setSystemTime(due);
+    expect(await fresh.runner.tick()).toMatchObject({ RAN: 0, WAITING: 1 });
+    expect(fresh.openPane).toHaveBeenCalledWith("room:mine", owner);
+    expect(fresh.get(b.id)).toMatchObject({ paneId: "pane:new" });
+    vi.setSystemTime(due + 30_000);
+    expect(await fresh.runner.tick()).toMatchObject({ RAN: 1 });
+    expect(fresh.answer).not.toHaveBeenCalledWith(jack, expect.anything(), expect.anything());
+  });
+
   it("sends /clear first when Claude Code's idle hint names 150k+ tokens, then types the task at the cleared prompt (plan clipboard:ctqx7SPqkWR2 step 1)", async () => {
     const hinted = { ...emptyPrompt, text: "● Done.\n\n❯ new task? /clear to save 312.4k tokens\n" };
     const { runner, answer, inspect, add } = fixture(hinted);
@@ -228,6 +264,19 @@ describe("scheduled tasks", () => {
     vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
     expect(await runner.tick()).toMatchObject({ RAN: 1 });
     expect(answer).toHaveBeenCalledWith(cliPane, expect.objectContaining({ answer: expect.stringContaining("Send the kits.") }), expect.stringMatching(/^task_run:/));
+  });
+
+  it("never types into a pane the operator prompted last, even minutes after their turn, when no other pane can take it (19/12 Jack: they came back 20 min later)", async () => {
+    const { runner, answer, add } = fixture({ ...emptyPrompt, tasks: [{ timing: { completedAt: "2026-10-15T10:01:00.000Z" } }] });
+    add("Check the ticket.", every2h);
+    noteSpacePrompt(cliPane.id, Date.parse("2026-10-15T09:00:00.000Z"));
+    noteOperatorPaneInput(cliPane.id, "fix the build\r", Date.parse("2026-10-15T09:59:00.000Z"));
+    vi.setSystemTime(Date.parse("2026-10-15T10:05:00.000Z"));
+    expect(await runner.tick()).toMatchObject({ WAITING: 1 });
+    vi.setSystemTime(Date.parse("2026-10-15T10:21:00.000Z"));
+    expect(await runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(answer).not.toHaveBeenCalled();
+    noteSpacePrompt(cliPane.id, Date.parse("2026-10-15T10:06:01.000Z")); // later tests start with Space's prompt last
   });
 
   it("never types into a draft: waits, then skips once the interval has passed", async () => {

@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryMailCopilotRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
@@ -30,7 +31,7 @@ describe("space_copilot_control as Nous's tool", () => {
   });
 
   it("13/11 (×3 on 12/11): a CLI that has not opened its input yet is a refusal naming the next step, not a failure", async () => {
-    const control = vi.fn(async () => { throw new Error("The CLI has not opened its input yet (still starting, or waiting for sign-in or a question); no input was sent."); });
+    const control = vi.fn(async () => { throw withHoldCode(new Error("The CLI has not opened its input yet (still starting, or waiting for sign-in or a question); no input was sent."), "PANE_NOT_READY"); });
     const tools = createNousTools({ rooms: async () => [{ id: "room:bruno001", name: "Bruno" }], listPanes: async () => [pane("MAIL_COPILOT")], copilots: { control } } as unknown as NousToolDeps);
     const held = await tools.execute("space_copilot_control", { room: "Bruno", pane: "Bob", action: "run_start" }, { owner: "user:operator", turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1" });
     expect(held).toMatchObject({ ok: false, refused: true });

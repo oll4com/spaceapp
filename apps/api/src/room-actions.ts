@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   reasoningEffortSchema,
@@ -770,7 +771,7 @@ export function createRoomActionExecutor(options: {
         + "Tell the operator what the pane asks; only the operator may answer it.");
     }
     if (change.expectedPromptFingerprint && observed.promptFingerprint && change.expectedPromptFingerprint !== observed.promptFingerprint) {
-      throw new Error("The pane's question changed since it was inspected; inspect it again before answering.");
+      throw withHoldCode(new Error("The pane's question changed since it was inspected; inspect it again before answering."), "PROMPT_CHANGED");
     }
     return { ...change, expectedPromptFingerprint: change.expectedPromptFingerprint ?? observed.promptFingerprint };
   }

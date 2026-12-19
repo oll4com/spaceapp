@@ -359,7 +359,7 @@ describe("quota handover", () => {
     const closedUnder: Array<string | undefined> = [];
     const execute = vi.fn(async (_owner: string, tool: string) => {
       if (tool === "space_open_panes" && opts.cap && panes.filter((entry) => !entry.isClosed).length >= opts.cap) {
-        return { ok: false, result: `Room ${felix.id} is capped at ${opts.cap} active panes.\nNot enough finished panes with a verified save to close (0 of 1).` };
+        return { ok: false, holdCode: "ROOM_FULL" as const, result: `Room ${felix.id} is capped at ${opts.cap} active panes.\nNot enough finished panes with a verified save to close (0 of 1).` };
       }
       if (tool === "space_open_panes") panes.push(pane("pane:new00001", "Cleo", "cli:claude"));
       // The close guard (wiring quotaWaits) passes a quota-waiting pane only under its HANDED_OVER record.

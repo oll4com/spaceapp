@@ -27,7 +27,7 @@ import {
 } from "./pane-notices.js";
 import type { CouncilRun } from "@space/contracts";
 import { type NotificationRaiseInput } from "@space/contracts";
-import { pathPattern, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { pathPattern, SPACE_INSTALL_ROOT, type NousHoldCode } from "@space/contracts";
 
 /** R20-fail-1 (a): why Space Control would refuse a decision's batch on the operator's yes (its schema, settings.update's domains), or null. */
 export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknown>>): string | null {
@@ -49,21 +49,10 @@ export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknow
   return null;
 }
 
-/** The public-address gate of web reads and network checks (a security refusal, never a failed check). */
-export const PUBLIC_ADDRESS_GATE = /private or local address|Private and local addresses|This address is not fetched|URLs with credentials|PTR takes a public IP address/;
-// Designed refusals, not mistakes: private or mode-700 files, the workspace boundary, and guards whose answer names the next call (nearest real paths, branches, the repo holding it) (R84).
-export const NAMES_NEXT_CALL = /^Repositories: stable, dev\b|^grep needs grep: |^Invalid git (?:log )?grep \(|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|\nNo path at \S+ shares its words; |\nNearest branches and tags to |\nNo branch, tag or commit .+ in this repository: | names several objects: call again with a longer id|^Only copilot panes \(| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$|^Not moved out of the inbox: the operator brought mail from /;
-export const SECRET_OR_PRIVATE_GATE = /looks like a secret \(keys, tokens|is private to the agent that wrote it|a folder the agent that made it keeps private|^Only files under .* can be read\.|leads outside the agent workspace/;
-// Guards that keep an answer off a changed question or a running turn, and input off a CLI not ready or stopped, are no mistakes; the answer names the pane's state.
-export const PANE_READY_GATE = /question changed since it was inspected|has not opened its input yet|is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)/;
-// The operator holds this CLI pane's control lease in a browser tab, so Space keeps Nous off it.
-export const OPERATOR_HOLDS_CONTROL = /^Take control of this CLI pane before changing its active session\./;
-// routes.ts linkOf: a name no linked SpaceApp has, or several share.
-export const NO_SUCH_LINK = /^No linked SpaceApp is |^\d+ linked SpaceApps are named /;
-/** The room's pane cap in both wordings: the pane store's, and Space Control panes.open's (plan BZ0hO3NkNbqV, 15/11 01:26Z: charged as a failure). */
-export const ROOM_CAP = /is capped at (\d+) active panes|maximum capacity is (\d+) panes/;
-/** Slice 29: client.ts's answers when the link itself is down (not a peer's refusal): the next call is held until the link answers again. */
-export const LINK_DOWN = /^(?:No address of that SpaceApp answered|That SpaceApp did not answer in time|The link to that SpaceApp (?:broke|is closed))/;
+// Designed refusals, not mistakes: the throw sites mark private or mode-700 files, the workspace boundary and answers that name the next call (nearest paths, branches, the repo holding it) with these codes (R84).
+export const NAMES_NEXT_CALL: ReadonlySet<NousHoldCode> = new Set(["SECRET_PATH", "PRIVATE_FILE", "SCHEMA", "NOT_FOUND", "AMBIGUOUS_REF", "OPERATOR_RESTORED"]);
+/** Space Control failure codes (space-control.ts holdEvidence) that are refusals naming the fix: a missing watch or profile, a CLI restarted under the switch, a wrong shape, a busy or unsupported model change, a model the menu lacks, the Vault fence and the MCP gate. */
+export const HELD_CONTROL_CODES: ReadonlySet<string> = new Set(["NOT_FOUND", "SESSION_CHANGED", "SCHEMA", "PANE_BUSY", "MODEL_UNSUPPORTED", "MODEL_NOT_IN_MENU", "VAULT_FILL", "MCP_HELD", "MCP_ASK"]);
 export const PANE_READY_NEXT = " Read the pane (space_read_pane) and act on what it shows now: answer its current question, or try again in a minute if it is still starting.";
 const ID_DELETES = new Set(["files.delete", "media.delete", "tasks.delete", "links.delete"]);
 const deleteId = (action: Record<string, unknown>): string | null => {
@@ -1174,7 +1163,7 @@ export function pendingNousBriefOf(events: CopilotBriefEvent[], now: number): { 
   return brief ? { id: brief.id, text: brief.message, at: brief.createdAt } : null;
 }
 
-export const parseResults = (result: string): Array<{ index?: number; paneId?: string | null; status?: string; detail?: string; error?: string; evidence?: { dryRun?: boolean } }> => {
+export const parseResults = (result: string): Array<{ index?: number; paneId?: string | null; status?: string; detail?: string; error?: string; evidence?: { dryRun?: boolean; code?: string; roomId?: string; paneId?: string } }> => {
   try { const parsed = JSON.parse(result) as { results?: unknown }; return Array.isArray(parsed.results) ? parsed.results as never : []; } catch { return []; }
 };
 /** Each FAILED action, and each UNKNOWN or CANCELLED one as unconfirmed, goes before the receipt so leading ids never hide the cause (R12-7). */

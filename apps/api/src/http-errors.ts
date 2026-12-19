@@ -1,5 +1,17 @@
 import type {} from "./request-context.js";
 import type { FastifyReply } from "fastify";
+import { holdCodeOf, holdFactsOf, withHoldCode } from "@space/contracts";
+
+/** A coded refusal keeps its hold code and facts across Space Control's in-process HTTP calls (controlInvoke). */
+export const SPACE_HOLD_HEADER = "x-space-hold";
+export const holdHeaderOf = (error: unknown): string | null => { const code = holdCodeOf(error); return code ? JSON.stringify({ holdCode: code, ...holdFactsOf(error) }) : null; };
+/** The refusal error with the code a response's hold header carries (none when absent or malformed). */
+export function withHeaderHold<E extends Error>(error: E, header: unknown): E {
+  let parsed: unknown;
+  try { parsed = typeof header === "string" ? JSON.parse(header) : null; } catch { parsed = null; }
+  const code = holdCodeOf(parsed);
+  return code ? withHoldCode(error, code, holdFactsOf(parsed)) : error;
+}
 
 export function sendApiError(reply: FastifyReply, statusCode: number, code: string, message: string, details?: unknown) {
   return reply.status(statusCode).send({

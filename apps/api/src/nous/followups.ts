@@ -19,6 +19,8 @@ const ENDED = new Set<DeployQueueTicket["status"]>(["DEPLOYED", "FAILED", "CONFL
 /** The reason tools.ts appends to a follow-up the run-now gate let through on it. */
 const WAIT_REASON_TAIL = /\s*\(wait reason: ([^]+)\)\s*$/;
 
+/** engproj:2oBuNiIf7jaV (REVIEW 20/12, 6 of 29 could run today): the typed hold of a time follow-up; tools.ts marks one without it, daily-review.ts counts it. */
+export const NOUS_FOLLOWUP_WAITS = ["TIME", "TICKET", "PANE_TURN", "OPERATOR", "THIRD_PARTY"] as const;
 export const nousFollowupArgsSchema = z.object({
   op: z.enum(["add", "list", "cancel"]),
   note: z.string().trim().min(1).optional().describe("add: what to do when it fires, for yourself."),
@@ -27,6 +29,7 @@ export const nousFollowupArgsSchema = z.object({
   ticket: z.string().trim().regex(/^q-\d{8}-\d{6}-[0-9a-f]{4}$/).optional().describe("add: when this merge-queue ticket ends (DEPLOYED, FAILED, CONFLICT, CANCELLED)."),
   room: z.string().trim().min(1).max(200).optional().describe("add, on a pane: the pane's room."),
   pane: z.string().trim().min(1).max(160).optional().describe("add: when this pane finishes its turn."),
+  waitsOn: z.enum(NOUS_FOLLOWUP_WAITS).optional().describe("add, on a time over an hour: what holds it until then (TIME: a fixed date, reset or ETA; OPERATOR; THIRD_PARTY; TICKET and PANE_TURN are better given as ticket or room and pane). Without it the follow-up is set but marked as work that could run now."),
   followup: z.string().trim().regex(/^nous_followup:[A-Za-z0-9_-]{6,80}$/).optional().describe("cancel: the follow-up's id."),
   replaces: z.string().trim().regex(/^nous_followup:[A-Za-z0-9_-]{6,80}$/).optional().describe("add: the open follow-up on the same request this one replaces (it is cancelled).")
 });
@@ -208,7 +211,7 @@ export function createNousFollowups(deps: NousFollowupsDeps) {
           await retire();
           const added = await deps.repository.add({ ownerUserId: owner, note: holds ? same.note : `${args.note.trim()}\n${same.note}`, trigger: { kind: "TIME", dueAt: new Date(due).toISOString() } });
           return { ok: true, display: `Set a follow-up ${describe(added.trigger)}`, result: `${lineOf(added)} (it holds ${same.id}'s note, which waited until ${same.trigger.dueAt})`,
-            ...{ meta: { deferral: { kind: "FOLLOWUP", id: added.id, until: new Date(due).toISOString(), what: added.note } } } };
+            ...{ meta: { deferral: { kind: "FOLLOWUP", id: added.id, until: new Date(due).toISOString(), what: added.note, waitsOn: args.waitsOn ?? null } } } };
         }
       }
       if (same && args.replaces !== same.id && !samePane(same)) {
@@ -265,7 +268,7 @@ export function createNousFollowups(deps: NousFollowupsDeps) {
         + `${POST_REBOOT_DELAY_MS / 60_000} min later; keep the plan step IN_PROGRESS until it reports.` : "";
       // R22-5: a time follow-up is a deferral the daily REVIEW weighs (tool row meta).
       return { ok: true, display: `Set a follow-up ${describe(trigger)}`, result: `${lineOf(added)}${moved}${rearm}`,
-        ...(trigger.kind === "TIME" ? { meta: { deferral: { kind: "FOLLOWUP", id: added.id, until: trigger.dueAt, what: args.note } } } : {}) };
+        ...(trigger.kind === "TIME" ? { meta: { deferral: { kind: "FOLLOWUP", id: added.id, until: trigger.dueAt, what: args.note, waitsOn: args.waitsOn ?? null } } } : {}) };
     },
 
     /** What the owner's dated follow-ups hold now (datedHolds). */

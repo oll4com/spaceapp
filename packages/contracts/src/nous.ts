@@ -29,6 +29,7 @@ export const NOUS_PROMPT_MAX_CHARS = 150_000;
 /**
  * Operator 17/12 (nous_msg:5d1f6715e8b94658967e2aa4, plan clipboard:TSRt6U3FDZof step 6: "90k"): the prompt budget of an INBOX, STANDING,
  * GOAL or DECISION turn; every one sat at the 150,000 bound. Operator turns keep NOUS_PROMPT_MAX_CHARS. Guard: nous-prompt-budget.test.ts.
+ * INBOX turns back to NOUS_PROMPT_MAX_CHARS after the 24 h A/B (19/12, nous_msg:68b43fa175c747f09571ac11): unhandled must items a turn 3.50 at 90k vs 1.19 at 150k.
  */
 export const NOUS_BACKGROUND_PROMPT_CHARS = 90_000;
 // "space" (operator 3/11 15:03 BKK, plan clipboard:52W5YTibb65k): every Space Gateway provider in one, in the Gateway's provider order.

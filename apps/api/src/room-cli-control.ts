@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { randomUUID } from "node:crypto";
 import { eventSchema, type AntigravityUsageAccountList, type Event, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { fetchOpenCodeAgentNames, type OpenCodeServerControl } from "@space/opencode-control";
@@ -305,7 +306,7 @@ export function createRoomCliControl(options: {
         // Answer only the question that was inspected; a changed screen means a different question.
         const fingerprint = roomPromptFingerprint(redactMemoryText(before.text));
         if (action.expectedPromptFingerprint && action.expectedPromptFingerprint !== fingerprint)
-          throw new SpaceConflictError("The pane's question changed since it was inspected; inspect it again before answering.");
+          throw withHoldCode(new SpaceConflictError("The pane's question changed since it was inspected; inspect it again before answering."), "PROMPT_CHANGED");
         if (!action.expectedPromptFingerprint && roomTerminalState(before.text) !== "WAITING_FOR_INPUT")
           throw new SpaceConflictError("The pane is not waiting for an answer; inspect it again.");
         // Text with Enter is a prompt; a single key ("1", "y") or text without Enter goes as keys, for menus.

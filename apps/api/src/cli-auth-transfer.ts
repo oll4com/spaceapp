@@ -25,6 +25,8 @@ const openCodeWrapper = "opencode-vscode-parity";
 // Nor Claude Code: Nous's turns run the CLI container's, on the owner's own login (operator decision 2026-10-27, B+C3).
 export const CLAUDE_CLI_WRAPPER = "claude-vscode-parity";
 const NOUS_AGENT_TURN_MS = 21 * 60_000;
+/** A string cut inside an emoji leaves a lone surrogate; the wrapper's jq rejects its escape and failed every Nous turn (stable 19/12 12:38-14:42, 154 turns). */
+export const wellFormed = (_key: string, value: unknown): unknown => typeof value === "string" ? value.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD") : value;
 export const BOX_NO_FREE_MODEL = "A Nous Cloud box never runs OpenCode's free model.";
 // How long a credential-status probe asks again while the CLI container's agent answers 'busy' (its credential pool is full).
 const CREDENTIAL_STATUS_BUSY_WAIT_MS = 20_000;
@@ -158,7 +160,7 @@ export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicD
       ...(options?.argument === undefined ? {} : { argument: options.argument }) }, options);
   const agentTurn = async (command: string, action: CredentialAction, request: { stream: boolean }, signal: AbortSignal, onEvent?: (event: NousTurnEvent) => void) => {
     const reader = createNousTurnReader(request.stream, onEvent);
-    const end = await credentialAgentStream(socketPath, { command, action, input: JSON.stringify(request) }, { timeoutMs: NOUS_AGENT_TURN_MS + 30_000, signal }, (chunk) => reader.push(chunk));
+    const end = await credentialAgentStream(socketPath, { command, action, input: JSON.stringify(request, wellFormed) }, { timeoutMs: NOUS_AGENT_TURN_MS + 30_000, signal }, (chunk) => reader.push(chunk));
     return reader.finish(end.exitCode, end.stderr);
   };
   return {
