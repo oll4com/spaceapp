@@ -38,7 +38,7 @@ export interface NousLane {
 const PANE_KEYS = ["finished:", "report:", "space-closed:", "idle:", "free:", "stuck:", "monitor:", "pane-round", "quota-handover:", "gateway-stop:", "held-stuck:", "held-waiting:", "utilization-low", "score-push"];
 const COPILOT_LINE = /^[A-Z]+_COPILOT\b|\bcopilot\b/i;
 // 3.1: copilot rounds and the notices of copilot panes (Mail, Marketing, Freelance, Engineer Copilot, briefs untaken, reopened or missing copilot panes).
-const DESK_KEYS = ["copilot-round:", "mail-copilot-", "mail-send-blocked:", "mail-draft-unsent:", "marketing-copilot:", "freelance-copilot:", "engineer-copilot:", "briefs-waiting:", "copilot-no-pane:", "copilot-briefs-wait:", "copilot-reopen:"];
+const DESK_KEYS = ["copilot-round:", "mail-copilot-", "mail-send-blocked:", "mail-draft-unsent:", "marketing-copilot:", "freelance-copilot:", "engineer-copilot:", "briefs-waiting:", "copilot-no-pane:", "copilot-briefs-wait:", "copilot-reopen:", "copilot-window:"];
 // shortcut: a Desk card's items must each name a ref, not that the ref is a copilot's card; check the ref against the copilot items if a lane misuses it.
 const deskArgs = (name: string, args: Record<string, unknown>): string | null =>
   name === "space_copilot_control" && args.action !== "pause" && args.action !== "resume" ? "The Copilot Desk only pauses or resumes a copilot: starting or stopping its CLI or its run goes up to Nous (needsNous)."

@@ -2329,6 +2329,7 @@ export function createNousService(deps: NousServiceDeps) {
         turnsThisHour: turnsThisHour(entry), lastError: entry.lastError, openDecisions: open.length, inbox: entry.inbox.size,
         // What the Inbox count is (nous_msg:eb36261e): the notices waiting for Nous's next inbox round.
         inboxItems: [...entry.inbox].map(([key, line]) => ({ key, text: line.line, at: line.at === undefined ? null : new Date(line.at).toISOString() })),
+        ...(deps.lanes ? { lanes: { on: (await deps.lanes.on(owner).catch(() => null))?.size ?? 0, running: entry.lanes.size } } : {}),
         away: deps.away ? await deps.away.view(owner) : null,
         ...(deps.goals ? { goals: { active: (await deps.goals.list(owner, { statuses: ["ACTIVE"] })).length,
           nextAt: entry.runningGoal ? null : await deps.goals.nextDue(owner, now(), settings.goals).then((at) => at === null ? null : new Date(at).toISOString()), held: await goalHold(owner, entry, settings) } } : {})

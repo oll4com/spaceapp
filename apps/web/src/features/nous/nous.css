@@ -129,16 +129,12 @@
 /* No CSS filter: a drop-shadow re-filters the canvas every frame and made it stutter (operator 19/12); the orb's halo gives the glow. */
 .nous-brain { --nous-spark: var(--dock-accent); display: block; color: var(--dock-accent); }
 /* The emblem's colours by state (NousBrain3D reads them on each change). */
+.nous-brain > canvas { display: block; }
 .nous-brain.is-off { color: var(--dock-muted); }
 .nous-brain.is-warn { color: var(--dock-warning); --nous-spark: var(--dock-warning); }
 .nous-brain.is-error { color: var(--dock-danger); --nous-spark: var(--dock-danger); }
 .nous-brain.is-turbo { --nous-spark: #fb923c; }
 .nous-tagline { margin: 0.1rem 0 0; color: var(--dock-muted); font-size: var(--dock-font-sm); }
-/* Three classes: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
-.nous-tagline .nous-model-link.nous-model-link { min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: inherit;
-  font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.nous-tagline .nous-model-link.nous-model-link:hover { color: var(--dock-accent); }
-.nous-tagline .nous-model-link.nous-model-link:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; border-radius: 4px; }
 .nous-status { margin: 0.25rem 0 0; font-size: var(--dock-font-sm); color: var(--dock-muted); }
 .nous-status.is-idle { color: var(--dock-success); }
 .nous-status.is-thinking { color: var(--dock-accent); }
@@ -550,7 +546,7 @@
 .nous-rail-identity {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "brain name name" "controls controls controls" "model model model" "state state state";
+  grid-template-areas: "brain name name" "controls controls controls" "state state state";
   align-items: center;
   gap: 0.45rem 0.65rem;
 }
@@ -571,7 +567,6 @@
 .nous-rail h2 { margin: 0; font-size: 1.3rem; font-weight: 650; letter-spacing: 0.05em; line-height: 1.15; color: var(--dock-text); }
 .nous-rail .nous-tagline { font-size: 0.74rem; }
 .nous-rail-identity > .nous-controls { grid-area: controls; margin: 0; }
-.nous-rail .nous-rail-model { grid-area: model; margin: 0; color: var(--dock-text); }
 .nous-rail-state {
   --nous-state: var(--dock-muted);
   grid-area: state;

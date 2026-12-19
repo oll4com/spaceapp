@@ -1103,6 +1103,29 @@ describe("mail copilot run loop", () => {
     }
   });
 
+  it("brings back the approved rules that match a mail and the memories that answer the ask before needs_user, and records it only with afterRules (plan clipboard:CHtRG1NBudx_ 3.3)", async () => {
+    const { app, agent, repository, store, pane, paneUrl, headers } = await fixture([
+      { id: "m1", threadId: "t1", from: "Rex Courier <info@rex.example>", subject: "Shipment 881 waits at the depot", minutesAgo: 30, labelIds: ["INBOX"], plain: "Your parcel waits at our depot." }
+    ]);
+    try {
+      const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
+      const rule = await repository.createRule({ ownerUserId: owner, accountEmail: "me@gmail.com", name: "Rex depot notices", condition: { domain: "rex.example" },
+        action: { type: "ARCHIVE" }, status: "APPROVED", confidence: 1, evidence: [], proposedBy: "USER" });
+      await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers });
+      const item = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json().item;
+      const report = (extra: Record<string, unknown> = {}) => app.inject({ method: "POST", url: `${cli}/report`, headers: agent,
+        payload: { eventId: item.id, outcome: "needs_user", summary: "The parcel waits at the depot.", ask: "Pick up the Rex parcel?", ...extra } });
+      const refused = await report();
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error.message).toContain(`${rule.id} "Rex depot notices" (ARCHIVE)`);
+      expect(await repository.listEvents(owner, { types: ["NEEDS_USER"], limit: 5 })).toEqual([]);
+      expect((await report({ afterRules: true, why: "The rule archives depot notices, but this parcel needs a pickup only you can arrange." })).statusCode).toBe(200);
+      expect(await repository.listEvents(owner, { types: ["NEEDS_USER"], limit: 5 })).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("recommends Approve on a review card whose reply an approved REPLY rule covers (R12-4)", async () => {
     const { app, agent, repository, store, pane } = await fixture([
       { id: "m1", threadId: "t1", from: "Anna Client <anna@acme.com>", subject: "Invoice question", minutesAgo: 30, labelIds: ["INBOX"], plain: "Can you resend the invoice?" }]);

@@ -2,11 +2,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { mergeNousSettings, nousSettingsSchema, nousSettingsWithProvider, type NousSpendMode } from "@space/contracts";
 import { InMemoryNousRepository } from "@space/db";
-import type { Pane, Room } from "@space/contracts";
+import type { NousTurnFacts, Pane, Room } from "@space/contracts";
 import { laneFor, laneHeld, laneModel, laneOperatorPaneHold, laneRefusal, nousLane, NOUS_LANES, stewardStanding, type NousLaneId } from "../src/nous/lanes.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { copilotWindowed, createCopilotWindows } from "../src/nous/copilot-window.js";
 import type { NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
+import { laneStats } from "../src/nous/lane-stats.js";
 
 const owner = "user:operator";
 const FINISHED = "Finished pane Andy (pane:a1) · DONE: tests green";
@@ -297,5 +299,42 @@ describe("Nous lanes: the Copilot Desk (Phase 3.1-3.2)", () => {
     for (const args of [{ title: "x", items: [] }, { title: "x", items: [{ text: "Approve" }] }, { title: "x", items: [{ text: "Approve", ref: "notification:n1" }], plan: "clipboard:p1" }])
       expect(laneRefusal(lane, "space_notify_operator", args, false)).toMatch(/only for a copilot's own item/);
     expect(lane.orders).toMatch(/^You are Nous's Copilot Desk[\s\S]*never work around it/);
+  });
+});
+
+describe("Nous lanes: copilot cards in one summary per window (Phase 3.4)", () => {
+  const card = (id: string, extra: Record<string, unknown> = {}) => ({ id, ownerUserId: owner, source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION", payload: {}, ...extra }) as never;
+  it("folds a copilot's routine cards into one line per window, emptied by the turn that took it; urgent and held cards keep their own line", async () => {
+    expect(copilotWindowed(card("n1"))).toBe(true);
+    for (const urgent of [card("n2", { severity: "URGENT" }), card("n3", { payload: { heldForNous: { until: "2026-12-19T06:00:00.000Z" } } }), card("n4", { source: "ROOM_WATCHDOG" })]) expect(copilotWindowed(urgent)).toBe(false);
+    let at = 0;
+    const windows = createCopilotWindows(() => at);
+    windows(card("n1"), "Pay the Hetzner invoice [n1]");
+    const second = windows(card("n2"), "Sign Anna's form [n2]");
+    expect(second).toMatchObject({ key: "copilot-window:MAIL_COPILOT", line: "MAIL_COPILOT: 2 cards in this window (one summary, not a line each): Pay the Hetzner invoice [n1] | Sign Anna's form [n2]" });
+    expect(laneFor(second, new Set(["copilot-desk"]))).toBe("copilot-desk");
+    await second.onDone();
+    expect(windows(card("n5"), "Reply to Bob [n5]").line).toBe("MAIL_COPILOT: 1 card in this window (one summary, not a line each): Reply to Bob [n5]");
+    at = 25 * 60 * 60_000;
+    expect(windows(card("n6"), "Renew the domain [n6]").line).toMatch(/: 1 card in this window[^|]*Renew the domain \[n6\]$/);
+  });
+});
+
+describe("Nous lanes: the Lanes tab's statistics (operator 19/12)", () => {
+  const fact = (startedAt: string, endedAt: string, patch: Partial<NousTurnFacts> = {}) => ({ startedAt, endedAt, reason: "LANE", laneId: "pane-steward", status: "DONE", costUsd: 0.1,
+    tokens: { "claude:claude-sonnet-5-5": { outputTokens: 100 } }, tools: { space_lane_report: { calls: 1, failed: 0, refused: 0 } }, ...patch }) as unknown as NousTurnFacts;
+  it("counts each lane's turns per hour, the most at once, failures, cost, tokens, reports and tools since the start", () => {
+    const stats = laneStats([
+      fact("2026-12-18T23:00:00.000Z", "2026-12-18T23:01:00.000Z"),
+      fact("2026-12-19T00:10:00.000Z", "2026-12-19T00:11:00.000Z"),
+      fact("2026-12-19T00:10:30.000Z", "2026-12-19T00:12:30.000Z", { laneId: "copilot-desk", status: "FAILED", tools: { space_mail_search: { calls: 2, failed: 1, refused: 0 } } }),
+      fact("2026-12-19T02:30:00.000Z", "2026-12-19T02:30:20.000Z"),
+      fact("2026-12-19T01:00:00.000Z", "2026-12-19T01:05:00.000Z", { reason: "MESSAGE", laneId: null })
+    ], "2026-12-19T00:00:00.000Z", "hour", Date.parse("2026-12-19T02:45:00.000Z"));
+    expect(stats).toMatchObject({ buckets: 3, nousTurns: 4, peakConcurrent: 2 });
+    const [steward, desk] = stats.lanes;
+    expect(steward).toMatchObject({ id: "pane-steward", turns: 2, failed: 0, outputTokens: 200, avgSeconds: 40, reports: 2, series: [1, 0, 1] });
+    expect(steward!.costUsd).toBeCloseTo(0.2);
+    expect(desk).toMatchObject({ id: "copilot-desk", turns: 1, failed: 1, reports: 0, tools: [{ name: "space_mail_search", calls: 2, failed: 1 }], series: [1, 0, 0] });
   });
 });

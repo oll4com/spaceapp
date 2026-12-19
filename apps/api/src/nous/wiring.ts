@@ -39,7 +39,7 @@ import { allNotifications, baseRateRecommendation, cardMemoryEntries, createNous
 import { closePlanWaitOnAnswer, createPlanNeedsYou, operatorWait, planOpen, titleOf as planTitleOf, unblockPlanWait } from "./plan-needs-you.js";
 import { CHALLENGE_ATTEMPT_ACTION, focusNeedHold, openCaptchaHandoff, type ChallengeAttempt } from "./focus-need.js";
 import { briefSources, copilotPaneKept, copilotPanesWithWork, copilotRunWorks } from "./copilot-queue.js";
-import { COPILOT_SOURCE_OF, heldCardLine, heldQuestionItem, heldQuestionRecall, sweepCopilotQuestions } from "./copilot-questions.js";
+import { COPILOT_SOURCE_OF, heldCardLine, heldQuestionItem, heldQuestionRecall, sweepCopilotQuestions } from "./copilot-questions.js"; import { copilotWindowed, createCopilotWindows } from "./copilot-window.js";
 import { createWaitLineGate, gaveUpWaitItem, roomAgentGaveUp } from "./wait-lines.js";
 import { predictionAccuracy } from "./predictions.js";
 import { browserCensus } from "../browser-census-routes.js";
@@ -631,7 +631,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   let factsCache: { at: number; facts: OperatorFact[] } | null = null;
   const memoryMonthly = options.config.spaceMemoryMonthlyPath ?? null;
   let monthlyCache: { at: number; entries: MemoryEntryLite[] } | null = null;
-  const monthlyEntries = async () => {
+  const copilotWindow = createCopilotWindows(); const monthlyEntries = async () => {
     if (!monthlyCache || monthlyCache.at < Date.now() - 60_000) monthlyCache = { at: Date.now(), entries: await readMemoryEntries(memoryMonthly!).catch(() => monthlyCache?.entries ?? []) };
     return monthlyCache.entries;
   };
@@ -2718,8 +2718,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
           await service.notice(item.ownerUserId, `notification:${item.dedupeKey ?? item.id}`, line, undefined, { soonMs: 5_000, items: [heldQuestionItem(item, line)] });
           return;
         }
-        await service.notice(item.ownerUserId, `notification:${item.dedupeKey ?? item.id}`,
-          `${item.source} ${item.kind}: ${item.title}${item.body ? ` — ${oneLine(item.body)}` : ""} [${item.id}]${typeof item.payload?.heldUntil === "string" ? " (held for the morning)" : ""}`);
+        const line = `${item.source} ${item.kind}: ${item.title}${item.body ? ` — ${oneLine(item.body)}` : ""} [${item.id}]${typeof item.payload?.heldUntil === "string" ? " (held for the morning)" : ""}`;
+        const window = copilotWindowed(item) ? copilotWindow(item, line) : null; await service.notice(item.ownerUserId, window?.key ?? `notification:${item.dedupeKey ?? item.id}`, window?.line ?? line, window?.onDone);
       })().catch((error) => warn(error, "Nous could not take a notification."));
     },
     async handles(event) {

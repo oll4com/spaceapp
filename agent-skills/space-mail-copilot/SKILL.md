@@ -99,6 +99,10 @@ Sessions without these MCP tools (Claude panes run native tools only) call them 
   answers or acts on (`Sign Anna's contract by Friday?`). The ask alone is their question card; the summary goes out as an INFO report.
   With no `ask` (a review or question card already asks) only the report goes out (operator 30/11, nous_msg:0e4208da).
   Every ask (a `needs_user` report's `ask`, `space_mail_question_ask`) also gives `about` (what this is and which account, client or project, for an operator who has never heard of it) and `why` (why it needs them and not you or Nous), or it is refused (operator 12/12).
+- Rules and memory before `needs_user` (plan clipboard:CHtRG1NBudx_ 3.3): a mail your own approved rule or memory covers ("as you set") is
+  never the operator's. The server checks first: a `needs_user` report brings back the approved rules that match the mail and the memories that
+  answer the ask, nothing recorded. Apply the one that fits and report that outcome with why in the summary; only if none fits, report
+  `needs_user` again with `afterRules: true` and say in `why` what they miss.
 - Job test and interview mail belongs to Job Copilot ("Job Applications/Action needed"): leave it where it is.
 - Ask (`space_mail_question_ask`) only when a reply on the operator's behalf needs a fact you do not have. The question's words are looked up in your memory first: hits come back as `memoryHits` with nothing asked; answer from one, or ask again with `afterMemory: true`.
 - Archive, move, label, trash, star and read marks are yours at every autonomy level; Space logs each one as the

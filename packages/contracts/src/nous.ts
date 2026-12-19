@@ -234,6 +234,10 @@ export const nousLanesSettingsSchema = z.object({ "pane-steward": laneSetting, "
 /** A lane in the dock's Lanes tab: on or off, why it waits, its turn now, its last report and the lines it holds. */
 export interface NousLaneView { id: NousLaneId; title: string; enabled: boolean; held: string | null; running: { turnId: string; startedAt: string } | null;
   last: { at: string; done: string[] } | null; holding: string[] }
+/** The Lanes tab's statistics since a time (GET /api/nous/lanes/stats, operator 19/12), from nous_turn_facts; `series` counts turns per bucket from `since`. */
+export interface NousLaneStats { since: string; bucket: "hour" | "day"; buckets: number; nousTurns: number; peakConcurrent: number;
+  lanes: Array<{ id: NousLaneId; title: string; turns: number; failed: number; costUsd: number; outputTokens: number; avgSeconds: number; reports: number;
+    tools: Array<{ name: string; calls: number; failed: number }>; series: number[] }> }
 export type NousModelsSettings = z.infer<typeof nousModelsSettingsSchema>;
 /** The turn kind of a reason: HEARTBEAT (the Away round) and REVIEW (the daily self-review) run as standing turns. */
 export function nousTurnKindOf(reason: NousTurnReason | "HELPER"): NousTurnKind {
@@ -888,6 +892,8 @@ export const nousStateSchema = z.object({
   inbox: z.number().int().min(0),
   /** The inbox lines themselves (key, text, when queued), the dock's Inbox view; optional for older servers. */
   inboxItems: z.array(z.object({ key: z.string(), text: z.string(), at: isoDateTime.nullable() }).strict()).optional(),
+  /** Nous Lanes (operator 19/12): how many are on and how many run a turn now, the hero's Lanes icon. */
+  lanes: z.object({ on: z.number().int().min(0), running: z.number().int().min(0) }).strict().optional(),
   /** The open away session; absent or null while the operator is here. */
   away: nousAwaySchema.nullable().optional(),
   /** The goals (2026-10-27): how many are ACTIVE (the composer's Goals badge) and whether a goal turn is due or held. */

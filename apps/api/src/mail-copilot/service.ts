@@ -789,6 +789,24 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     await record(owner, { ...context, type: "RULE_APPLIED", message: `Rule "${rule.name}" let the copilot ${action}`, payload: { ruleId: rule.id, action } });
   }
   /** The facts a rule is checked against, from a message's metadata. Gmail's metadata format carries no parts, so attachments read false here. */
+  /**
+   * Plan clipboard:CHtRG1NBudx_ 3.3 (the copilot asked the operator about mail its own rule covered): before needs_user, the approved rules that
+   * match the mail and the memories that answer the ask come back, nothing recorded; the copilot applies one and says why, or reports again with afterRules.
+   */
+  async function refuseCoveredAsk(owner: string, item: MailCopilotEvent, ask: string): Promise<void> {
+    const email = item.accountEmail;
+    const client = email && item.threadId ? await clientFor(owner, email).catch(() => null) : null;
+    const thread = client ? await client.thread(item.threadId!, "metadata").catch(() => null) : null;
+    const message = thread ? correspondent((thread.messages as GmailJson[] | undefined) ?? [], await mine(owner, email!)) : null;
+    const facts = message ? ruleSubject(message) : null;
+    const rules = facts ? (await repository.listRules(owner, { status: ["APPROVED"], accountEmail: email })).filter((rule) => (rule.accountEmail === null || rule.accountEmail === email) && mailRuleMatches(rule.condition, facts)) : [];
+    const memories = await questionMemoryHits((query) => repository.listMemory(owner, { query, kinds: ["CONTACT", "FACT", "LESSON", "PREFERENCE"] }), ask);
+    if (!rules.length && !memories.length) return;
+    throw new SpaceConflictError("Not recorded, nothing asked: your own rules and memory may already cover this mail."
+      + (rules.length ? ` Approved rules that match it: ${rules.map((rule) => `${rule.id} "${rule.name}" (${rule.action.type})`).join("; ")}.` : "")
+      + (memories.length ? ` Memories: ${memories.map((memory) => `${memory.id}: ${memory.text}`).join("; ")}.` : "")
+      + " Apply the one that fits (name its ruleId, or memoryIds) and report that outcome with why in the summary; only if none fits, report needs_user again with afterRules: true and say in why what they miss.");
+  }
   function ruleSubject(message: GmailJson): MailRuleSubject {
     const headers = headersOf(message);
     const parts = ((message.payload as { parts?: Array<{ filename?: string }> } | undefined)?.parts ?? []);
@@ -1728,10 +1746,11 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       return { thread: thread ? agentThread(thread) : null, memories, habits,
         ...(keepInInbox ? { keepInInbox: `Leave it in the inbox (archive, trash and move are refused): ${keepInInbox}. Report needs_user if it waits on the operator, else skipped.` } : {}) };
     },
-    async reportItem(owner: string, pane: Pane, input: { eventId: string; outcome: "replied" | "drafted" | "archived" | "labeled" | "skipped" | "needs_user" | "learned" | "fixed"; summary: string; memoryIds: string[]; ask?: string; stated?: NeedsYouStated }) {
+    async reportItem(owner: string, pane: Pane, input: { eventId: string; outcome: "replied" | "drafted" | "archived" | "labeled" | "skipped" | "needs_user" | "learned" | "fixed"; summary: string; memoryIds: string[]; ask?: string; stated?: NeedsYouStated; afterRules?: boolean }) {
       const item = await repository.getEvent(owner, input.eventId);
       if (!item || item.status === null) throw new SpaceNotFoundError(`Work item ${input.eventId} was not found.`);
       if (item.status === "DONE") throw new SpaceConflictError("That item was already reported.");
+      if (input.outcome === "needs_user" && !input.afterRules) await refuseCoveredAsk(owner, item, input.ask ?? input.summary);
       if (input.outcome === "archived" && item.accountEmail && item.threadId) await this.refuseOfferArchive(owner, pane, item.accountEmail, item.threadId);
       // C (2/11): "replied" only with a message Space sent in the thread since the item came; a draft is "drafted" (DRAFT, not sent).
       const sent = input.outcome === "replied" && item.threadId ? (await repository.listEvents(owner, { types: ["SENT"], threadId: item.threadId })).find((event) => event.createdAt >= item.createdAt) : undefined;
