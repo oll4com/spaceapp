@@ -54,6 +54,8 @@ const rootFiles = new Set([
   "THIRD_PARTY_NOTICES.md",
   // Configuration for the root `npm run lint` script.
   "eslint.config.mjs",
+  // eslint.config.mjs's bulk suppressions (space/no-text-heuristics); applyPublicOverlay drops the files the export leaves out.
+  "eslint-suppressions.json",
   "package-lock.json",
   "package.json",
   "tsconfig.base.json"
@@ -423,6 +425,16 @@ export function applyPublicOverlay(path, text) {
       (_, declaration, name, suffix) => `${declaration}process.env.${name} ?? ""${suffix}`);
   }
 
+  if (path === "eslint-suppressions.json") {
+    // An entry for a file the export leaves out (apps/desktop, licensing) would be an unused suppression, which fails lint.
+    // The public-owned launcher parses Docker, winget and npm output, today's cases (1.3.0 rc5); a fix prunes its count here.
+    const launcher = { "packages/run-spaceapp/src/index.mjs": 3, "packages/run-spaceapp/src/prerequisites.mjs": 6,
+      "packages/run-spaceapp/src/registry-https.mjs": 2, "packages/run-spaceapp/src/storage.mjs": 2 };
+    const kept = Object.entries(JSON.parse(text)).filter(([file]) => isPublicExportPath(file))
+      .concat(Object.entries(launcher).map(([file, count]) => [file, { "space/no-text-heuristics": { count } }]))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `${JSON.stringify(Object.fromEntries(kept), null, 2)}\n`;
+  }
   if (path === ".gitignore" && !text.includes("run-spaceapp-*.tgz")) return `${text}\nrun-spaceapp-*.tgz\n`;
   if (path === "apps/api/tests/optional-modules.test.ts") {
     // 1.1.6 cut from f8803d5d96: the Design pane added a tenth optional module; the source fixes the count in 3f302e9713.
