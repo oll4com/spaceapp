@@ -70,6 +70,7 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "mail-copilot-habits": ["GET /api/mail-copilot/habits"],
   "mail-copilot-actions": ["GET /api/mail-copilot/actions"],
   "mail-copilot-events": ["GET /api/mail-copilot/events"],
+  "mail-copilot-rule-retire": ["POST /api/mail-copilot/rules/:rule/decide"],
   "plan-create": ["POST /api/clipboard-items"],
   "plan-list": ["GET /api/clipboard-items"],
   "plan-progress": ["PATCH /api/clipboard-items/:item/progress"],

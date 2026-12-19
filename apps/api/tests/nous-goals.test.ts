@@ -493,13 +493,13 @@ describe("Nous goals: tools, world and persona", () => {
     const in6h = new Date(Date.now() + 6 * 3_600_000).toISOString();
     const noted = await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", at: in6h }, ctx);
     expect(noted).toMatchObject({ ok: true, display: "Follow-up set" });
-    expect(noted.result).toMatch(/^set\n\n(From your memory: )?Run it now: nothing here needs a later time\./);
+    expect(noted.result).toMatch(/^set\n\n(From your memory: )?Run it now: "check Kate's X session" gives no waitsOn/);
     // 5/11: a goal's own cadence ("a list every 3 hours", «ανά 3 ώρες») is a real hold.
     for (const note of ["public-host reboot window 04:30-05:00", "API allowance reset 00:00 UTC", "Επόμενη λίστα εκκρεμοτήτων 21:05 Μπανγκόκ (κανόνας: το πολύ μία λίστα ανά 3 ώρες)", "next pendings list, every 3 hours"]) {
-      expect(await tools.execute("space_nous_followup", { op: "add", note, at: in6h }, ctx), note).toMatchObject({ ok: true });
+      expect(await tools.execute("space_nous_followup", { op: "add", note, at: in6h, waitsOn: "TIME" }, ctx), note).toMatchObject({ ok: true });
     }
     expect(await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", inMinutes: 30 }, ctx)).toMatchObject({ ok: true });
-    expect(await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", at: in6h, reason: "X locks the account for 6 hours after a failed sign-up" }, ctx)).toMatchObject({ ok: true });
+    expect(await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", at: in6h, waitsOn: "THIRD_PARTY", reason: "X locks the account for 6 hours after a failed sign-up" }, ctx)).toMatchObject({ ok: true });
     expect(set.map((args) => args.note)).toEqual([`check Kate's X session ${NO_HOLD_MARK}`, "public-host reboot window 04:30-05:00", "API allowance reset 00:00 UTC", "Επόμενη λίστα εκκρεμοτήτων 21:05 Μπανγκόκ (κανόνας: το πολύ μία λίστα ανά 3 ώρες)",
       "next pendings list, every 3 hours", "check Kate's X session",
       "check Kate's X session (wait reason: X locks the account for 6 hours after a failed sign-up)"]);

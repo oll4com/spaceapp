@@ -71,16 +71,17 @@ describe("Nous turn prompt budget (operator 1/11 14:53 BKK: stable 1/11 09:33-10
     expect(requests[0]!.prompt.length).toBeLessThan(400_000);
   });
 
-  // Guard (plan clipboard:TSRt6U3FDZof step 11a): operator 17/12 nous_msg:5d1f6715e8b94658967e2aa4, background turns 90k, operator turns 150k.
-  it("fits a background turn in 90,000 characters and an operator turn in 150,000, naming what left with its tool", async () => {
+  // Guard (plan clipboard:TSRt6U3FDZof step 11a): operator 17/12 nous_msg:5d1f6715e8b94658967e2aa4, background turns 90k, operator turns 150k;
+  // INBOX back to 150k after the 19/12 A/B (nous_msg:68b43fa175c747f09571ac11: left/turn 3.50 at 90k vs 1.19 at 150k), the other background turns stay 90k.
+  it("fits a STANDING, GOAL or DECISION turn in 90,000 characters and an INBOX or operator turn in 150,000, naming what left with its tool", async () => {
     expect(NOUS_BACKGROUND_PROMPT_CHARS).toBe(90_000);
-    expect(["INBOX", "STANDING", "GOAL", "DECISION"].map(promptBudgetFor)).toEqual(Array(4).fill(90_000));
-    expect(["OPERATOR", "HEARTBEAT", "REVIEW"].map(promptBudgetFor)).toEqual(Array(3).fill(NOUS_PROMPT_MAX_CHARS));
-    expect([retrievedSectionChars("INBOX"), retrievedSectionChars("OPERATOR")]).toEqual([12_000, 20_000]);
+    expect(["STANDING", "GOAL", "DECISION", "LANE"].map(promptBudgetFor)).toEqual(Array(4).fill(90_000));
+    expect(["INBOX", "OPERATOR", "HEARTBEAT", "REVIEW"].map(promptBudgetFor)).toEqual(Array(4).fill(NOUS_PROMPT_MAX_CHARS));
+    expect([retrievedSectionChars("STANDING"), retrievedSectionChars("INBOX"), retrievedSectionChars("OPERATOR")]).toEqual([12_000, 20_000, 20_000]);
     const repository = new InMemoryNousRepository();
     const requests: Array<Parameters<NousRunner>[0]> = [];
     const section = (name: string, rank: number | null, count: number) => ({ name, rank, text: `## ${name}\n${lines(`- ${name} Andy finished`, count)}` });
-    const sections = [section("Tokens", null, 5), section("Waiting for the operator now", null, 800), section("Rooms and panes", 9, 500), section("Open tasks", 5, 400)];
+    const sections = [section("Tokens", null, 5), section("Waiting for the operator now", null, 1400), section("Rooms and panes", 9, 900), section("Open tasks", 5, 700)];
     const service = createNousService({
       repository, runner: async (input) => { requests.push(input); return { text: "Έγινε.", isError: false }; }, tools: { execute: vi.fn(async () => ({ ok: true, display: "did", result: "r" })) },
       world: async () => ({ text: sections.map((part) => part.text).join("\n\n"), sections, overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
@@ -94,8 +95,9 @@ describe("Nous turn prompt budget (operator 1/11 14:53 BKK: stable 1/11 09:33-10
     await service.send(owner, "Τι έκανε ο Andy;", { person: true });
     await service.idle(owner);
     const [inbox, operator] = requests.map((request) => request.prompt);
-    expect(inbox!.length).toBeLessThanOrEqual(NOUS_BACKGROUND_PROMPT_CHARS);
-    expect(inbox).toContain("# Left out of this prompt (not about this turn, or past the prompt's budget of 90,000 characters");
+    expect(inbox!.length).toBeLessThanOrEqual(NOUS_PROMPT_MAX_CHARS);
+    expect(inbox!.length).toBeGreaterThan(NOUS_BACKGROUND_PROMPT_CHARS);
+    expect(inbox).toContain("# Left out of this prompt (not about this turn, or past the prompt's budget of 150,000 characters");
     expect(inbox).toMatch(/- Open tasks \(\d+ characters\): space_world \{"section": "Open tasks"\}/);
     expect(inbox).toMatch(/characters left out of this turn to fit the model's context; space_world \{"section": "[^"]+"\} reads it/);
     expect(operator!.length).toBeLessThanOrEqual(NOUS_PROMPT_MAX_CHARS);
@@ -108,7 +110,7 @@ describe("Nous prompt keeps the turn's own inbox batch", () => {
   // Guard (A/B 18/12 13:19-13:47Z at 90k): the conversation part was cut before the world to its heading, so the batch's items went unseen.
   it("cuts the world, not the batch, when an INBOX turn is past its budget", async () => {
     const requests: Array<Parameters<NousRunner>[0]> = [];
-    const sections = [{ name: "The world now", rank: null, text: `## The world now\n${lines("- world row", 700)}` }, { name: "Rooms and panes", rank: null, text: `## Rooms and panes\n${lines("- pane row", 400)}` }];
+    const sections = [{ name: "The world now", rank: null, text: `## The world now\n${lines("- world row", 1200)}` }, { name: "Rooms and panes", rank: null, text: `## Rooms and panes\n${lines("- pane row", 700)}` }];
     const service = createNousService({
       repository: new InMemoryNousRepository(), runner: async (input) => { requests.push(input); return { text: "NOTHING_NEW", isError: false }; }, tools: { execute: vi.fn(async () => ({ ok: true, display: "did", result: "r" })) },
       world: async () => ({ text: sections.map((part) => part.text).join("\n\n"), sections, overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
@@ -119,7 +121,7 @@ describe("Nous prompt keeps the turn's own inbox batch", () => {
     await vi.waitFor(() => expect(requests).toHaveLength(1), { timeout: 8_000 });
     await service.idle(owner);
     const prompt = requests[0]!.prompt;
-    expect(prompt.length).toBeLessThanOrEqual(NOUS_BACKGROUND_PROMPT_CHARS);
+    expect(prompt.length).toBeLessThanOrEqual(promptBudgetFor("INBOX"));
     expect(prompt).toContain("batch head");
     expect(prompt).toContain("batch tail");
     expect(prompt).toMatch(/The world now: [\d,]+ characters left out of this turn/);
@@ -228,5 +230,37 @@ describe("Nous prompt keeps the action-critical sections (engineer project bK8s_
     const parts = [...world, { name: "your lessons about this", rank: 8, text: "l".repeat(21_400) }];
     const { left } = fitSections(parts, parts.reduce((sum, part) => sum + part.text.length + 2, 0) - 15_000);
     expect(left.map((part) => part.name)).toEqual(["your lessons about this"]);
+  });
+});
+
+describe("Nous prompt keeps a copilot round's reviews (engproj:wwFnhd5Vtsa3, stable 19/12 15:21Z: four DESK reviews logged unseen)", () => {
+  it("an INBOX turn past its budget keeps the reviews and logs none unseen", async () => {
+    const { mkdtemp, readdir, readFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const stepLogRoot = await mkdtemp(join(tmpdir(), "nous-review-unseen-"));
+    const requests: Array<Parameters<NousRunner>[0]> = [];
+    const sections = [{ name: "The world now", rank: null, text: `## The world now\n${lines("- world row", 1200)}` }, { name: "Rooms and panes", rank: null, text: `## Rooms and panes\n${lines("- pane row", 900)}` }];
+    const service = createNousService({
+      repository: new InMemoryNousRepository(), runner: async (input) => { requests.push(input); return { text: "NOTHING_NEW", isError: false }; }, tools: { execute: vi.fn(async () => ({ ok: true, display: "did", result: "r" })) },
+      world: async () => ({ text: sections.map((part) => part.text).join("\n\n"), sections, overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
+      settings: async () => ({ enabled: true, maxTurnsPerHour: 20 }), saveSettings: async (_owner, value) => value, notifications: { raise: vi.fn(async () => ({})), resolve: vi.fn(async () => {}) } as never,
+      executeAction: vi.fn(async () => "ok"), limits: { inboxDebounceMs: 10 }, stepLogRoot
+    });
+    const reviews = [["MAIL", "mailrev:qj_v9bDbJ1X4"], ["MAIL", "mailrev:mSeT9rVqEf-B"], ["MARKETING", "mktpost:_nFkXOmEoLNB"]] as const;
+    // The line and items as copilot-round.ts builds them: the line names each review by id, each item's own line differs.
+    const line = `Copilot round: MAIL has 2 open items, the oldest 12 h with no move: read its items (space_copilot_items), then answer each one or brief the copilot on it (${reviews.map(([, id]) => `REVIEW ${id} "Review ${id}"`).join("; ")}).`;
+    const items = reviews.map(([copilot, id]) => ({ key: `review:${id}`, kind: "REVIEW" as const, line: `${copilot} review ${id} "Review ${id}": decide it.`, review: id }));
+    expect(sections.reduce((sum, part) => sum + part.text.length, 0)).toBeGreaterThan(promptBudgetFor("INBOX"));
+    await service.notice(owner, "copilot-round:MAIL", line, undefined, { soonMs: 10, items });
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThan(0), { timeout: 8_000 });
+    await service.idle(owner);
+    const prompt = requests[0]!.prompt;
+    expect(prompt.length).toBeLessThanOrEqual(promptBudgetFor("INBOX"));
+    for (const [, id] of reviews) expect(prompt).toContain(id);
+    expect(prompt).toMatch(/The world now: [\d,]+ characters left out of this turn/);
+    const folder = join(stepLogRoot, encodeURIComponent(owner));
+    const steps = (await Promise.all((await readdir(folder)).map((file) => readFile(join(folder, file), "utf8")))).join("").split("\n").filter(Boolean).map((row) => JSON.parse(row) as { step: string; unseen?: string[] });
+    expect(steps.find((entry) => entry.step === "turn.prompt")).toMatchObject({ unseen: [] });
   });
 });

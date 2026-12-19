@@ -4,6 +4,7 @@ import { z } from "zod";
 import { appStudioAnswerSchema, appStudioBriefCreateSchema, appStudioEventIdSchema, appStudioPaneMetadataSchema, type Pane } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { AppStudioService } from "./service.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 
 export interface AppStudioRouteDependencies {
   store: Pick<SpaceStore, "getPane">;
@@ -69,7 +70,7 @@ export function registerAppStudioRoutes(app: FastifyInstance, service: AppStudio
   for (const action of ["start", "pause", "stop"] as const) {
     app.post(`/api/panes/:id/app-studio/run/${action}`, routeOptions, async (request) => {
       const { owner, pane } = await paneOf(request);
-      const view = await service.setRun(owner, pane, action);
+      const view = await service.setRun(owner, pane, action, requestRunStarter(request));
       await deps.audit(request, `app_studio.run.${action}`, pane.id, { kickoffSent: view.kickoffSent });
       return view;
     });

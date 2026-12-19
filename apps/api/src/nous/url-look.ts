@@ -4,6 +4,7 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SpaceConflictError } from "@space/runtime";
 import { CdpClient, stopChromeBestEffort, waitForChromeWebSocket } from "../browser-evidence.js";
 import { chromeSandboxCheck } from "../browser-sandbox.js";
 import { captureMaskedScreenshot } from "../browser-sessions.js";
@@ -64,6 +65,15 @@ export async function startFenceProxy(resolve: Resolver = (host) => lookup(host,
   return { port: (server.address() as AddressInfo).port, refused, close: () => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); }) };
 }
 
+/** A frame that detaches mid-shot (ads reloading) fails the mask closed; one fresh shot sees the frames as they are now (space_look 19/12 11:51Z). */
+export async function maskedShotRetried(capture: () => Promise<string>, waitMs = 500): Promise<string> {
+  return capture().catch(async (error: unknown) => {
+    if (!(error instanceof SpaceConflictError)) throw error;
+    await new Promise((done) => setTimeout(done, waitMs));
+    return capture();
+  });
+}
+
 export function createUrlLook(config: { chromePath: string; resolve?: Resolver }): UrlLook {
   return async (raw) => {
     const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/+/, "")}`);
@@ -94,7 +104,7 @@ export function createUrlLook(config: { chromePath: string; resolve?: Resolver }
       await loaded;
       await new Promise((done) => setTimeout(done, 800));
       // With the page's session the masked shot reaches cross-site frames too (17/12).
-      const png = Buffer.from(await captureMaskedScreenshot(send, { cdp: client, sessionId }), "base64");
+      const png = Buffer.from(await maskedShotRetried(() => captureMaskedScreenshot(send, { cdp: client!, sessionId })), "base64");
       const at = await send<{ result?: { value?: unknown } }>("Runtime.evaluate", { expression: "location.href", returnByValue: true });
       return { png, url: typeof at.result?.value === "string" ? at.result.value : url.toString() };
     };

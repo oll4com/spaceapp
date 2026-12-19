@@ -62,4 +62,22 @@ describe.skipIf(unavailable !== null)(`0483 Engineer workers red and 0484 every 
     const colors = new Map((await pool.query<{ id: string; color: string | null }>("SELECT id, category_color AS color FROM panes")).rows.map((row) => [row.id, row.color]));
     expect([nous, task, worker, operator, chosen, closed].map((pane) => colors.get(pane!.id))).toEqual(["blue", "purple", "red", "yellow", "green", null]);
   }, 120_000);
+
+  it("0485 colors the closed uncolored panes too, so one reopened later keeps a color", async () => {
+    await server.createDatabase("closed_colored");
+    const pool = server.pool("closed_colored");
+    const migrations = await loadMigrations();
+    const index = migrations.findIndex((item) => item.filename.startsWith("0485_closed_panes_colored"));
+    expect(index).toBeGreaterThan(0);
+    const client = await pool.connect();
+    try { await applyPendingMigrations(client, migrations.slice(0, index)); } finally { client.release(); }
+    const store = new PostgresSpaceStore(pool);
+    const room = await store.createRoom({ kind: "AGENT_PROOF", name: "AGENT_PROOF closed", initialPaneCount: 0 });
+    const [closed, chosen] = await Promise.all([1, 2].map(() => store.createPane({ roomId: room.id, title: "Pane", mode: "TERMINAL" })));
+    await pool.query("UPDATE panes SET category_color = NULL, is_closed = true WHERE id = $1", [closed!.id]);
+    await pool.query("UPDATE panes SET category_color = 'green', is_closed = true WHERE id = $1", [chosen!.id]);
+    await pool.query(migrations[index]!.sql);
+    const colors = new Map((await pool.query<{ id: string; color: string | null }>("SELECT id, category_color AS color FROM panes")).rows.map((row) => [row.id, row.color]));
+    expect([closed, chosen].map((pane) => colors.get(pane!.id))).toEqual(["yellow", "green"]);
+  }, 120_000);
 });

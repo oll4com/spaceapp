@@ -703,6 +703,19 @@ export async function capturePairingMasked(send: <T = unknown>(method: string, p
  */
 export async function captureMaskedScreenshot(send: <T = unknown>(method: string, params?: Record<string, unknown>) => Promise<T>,
   page?: { cdp: SealedFillPage["cdp"]; sessionId: string }, clip?: { x: number; y: number; width: number; height: number; scale: number }): Promise<string> {
+  // 19/12 11:51Z (example.invalid, 3 failed looks): a navigation replaced the top frame between reading the tree and masking it; read it again.
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await captureMaskedOnce(send, page, clip); } catch (error) {
+      if (!(error instanceof MaskFrameReplacedError) || attempt === 3) throw error;
+      await sleep(250);
+    }
+  }
+}
+
+class MaskFrameReplacedError extends SpaceConflictError {}
+
+async function captureMaskedOnce(send: <T = unknown>(method: string, params?: Record<string, unknown>) => Promise<T>,
+  page?: { cdp: SealedFillPage["cdp"]; sessionId: string }, clip?: { x: number; y: number; width: number; height: number; scale: number }): Promise<string> {
   const attached: string[] = [], missed: string[] = [];
   const masks: Array<{ contextId: number; sessionId?: string }> = [];
   const sendIn = <T,>(sessionId: string | undefined, method: string, params: Record<string, unknown>) => sessionId ? page!.cdp.send<T>(method, params, sessionId) : send<T>(method, params);
@@ -721,7 +734,12 @@ export async function captureMaskedScreenshot(send: <T = unknown>(method: string
         const applied = await sendIn<{ result?: { value?: unknown } }>(sessionId, "Runtime.evaluate", { contextId: world.executionContextId, returnByValue: true, expression: VAULT_MASK_APPLY });
         if (applied.result?.value !== true) throw new Error("mask not applied");
       } catch (error) {
-        if (index === 0 || (page && sessionId !== page.sessionId)) throw new SpaceConflictError(`The masked screenshot could not mask the page: ${error instanceof Error ? error.message : "unknown"}.`);
+        const message = `The masked screenshot could not mask the page: ${error instanceof Error ? error.message : "unknown"}.`;
+        if (index === 0) {
+          const top = await sendIn<{ frameTree?: BrowserFrameTreeNode }>(sessionId, "Page.getFrameTree", {}).catch(() => null);
+          throw top?.frameTree && top.frameTree.frame.id !== frameId ? new MaskFrameReplacedError(message) : new SpaceConflictError(message);
+        }
+        if (page && sessionId !== page.sessionId) throw new SpaceConflictError(message);
         blackOutFrames = true;
       }
     }

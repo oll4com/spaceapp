@@ -313,5 +313,8 @@ export class InMemoryJobApplyRepository implements JobApplyRepository {
     return [...this.runs.values()].filter((run) => run.ownerUserId === owner && run.paneId === paneId)
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, limit).map((run) => structuredClone(run));
   }
+  async listRunsSince(paneId: string, since: string) {
+    return [...this.runs.values()].filter((run) => run.paneId === paneId && (!run.stoppedAt || run.stoppedAt >= since)).map((run) => structuredClone(run));
+  }
   async dispose() { /* nothing to release */ }
 }

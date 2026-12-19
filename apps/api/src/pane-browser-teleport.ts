@@ -2,7 +2,7 @@ import type {} from "./request-context.js";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import type { BrowserHostActorContext } from "@space/browser-host";
-import { browserRuntimeInputSchema, browserViewportDimensionsSchema, type BrowserSessionViewport, type BrowserViewportDimensions, type Pane } from "@space/contracts";
+import { withHoldCode, browserRuntimeInputSchema, browserViewportDimensionsSchema, type BrowserSessionViewport, type BrowserViewportDimensions, type Pane } from "@space/contracts";
 import { SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { operatorBrowserActor } from "./browser-actors.js";
 import { countsAsOperatorInput, type BrowserControlActivity } from "./browser-control-activity.js";
@@ -155,7 +155,7 @@ export function registerPaneBrowserTeleportRoutes(app: FastifyInstance, options:
     if (!input.on) await end(pane.id, traceId);
     else {
       const active = await browsers.getActive(pane);
-      if (!active || active.session.status === "CLOSED") throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+      if (!active || active.session.status === "CLOSED") throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
       const actor = operatorBrowserActor(request);
       if (hubs.get(pane.id) && hubs.get(pane.id)?.sessionId !== active.session.sessionId) await end(pane.id, traceId);
       const hub = hubs.get(pane.id) ?? await open(pane, active, actor);

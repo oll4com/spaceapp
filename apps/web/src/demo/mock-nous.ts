@@ -1,6 +1,6 @@
 // The public mock's Nous dock: a short canned conversation and a canned reply to anything typed.
 // No model is contacted; the dock reads the same API shapes as on a real instance.
-import { nousSettingsSchema, type NousMessage, type NousOverview, type NousState } from "@space/contracts";
+import { nousSettingsSchema, taskRunStatusSchema, type InboxPage, type NousContactsListing, type NousRulesView, type TaskRunListResponse, type NousMessage, type NousOverview, type NousState } from "@space/contracts";
 import { DEMO_LOCAL_REPLY } from "../runtime/SpaceRuntime.js";
 import { DEMO_FIXED_AT } from "./demo-fixture.js";
 
@@ -31,7 +31,15 @@ export class MockNous {
       case "nousMessages": return { messages: this.messages, hasMore: false, clearedAt: null, readUpTo: null, waiting: [], attachments: {} };
       case "nousOperatorIndex": return { messages: this.messages.filter((m) => m.kind === "OPERATOR").map(({ id, createdAt }) => ({ id, createdAt })) };
       case "nousDecisions": return { decisions: [] };
+      case "inbox": return { badge: 0, attention: false, threads: [], cursor: null, summary: { operator: 0, unseen: 0, working: 0, held: 0, tabs: { needs: 0, done: 0, updates: 0, requests: 0 } }, answered: [] } satisfies InboxPage;
       case "linkedNousDecisions": return { decisions: [] };
+      // Empty answers in the real shapes, so every Nous tab opens in the demo workspace (operator 19/12).
+      case "nousSharedFiles": return [];
+      case "nousSharedMemory": return { entries: [], policy: { autoApprove: false, dailyUpgrade: false, lastDailyDay: null } };
+      case "nousRules": return { rules: [], findings: [], review: { at: null, status: null, error: null, reviewed: 0, running: false }, canReview: false } satisfies NousRulesView;
+      case "nousContacts": return { companies: [], sync: { running: false, accounts: [] } } satisfies NousContactsListing;
+      case "taskRuns": return { runs: [], hasMore: false, counts: Object.fromEntries(taskRunStatusSchema.options.map((status) => [status, 0])) as TaskRunListResponse["counts"], reasonCounts: {}, tasks: [] } satisfies TaskRunListResponse;
+      case "nousTurns": return { day: DEMO_FIXED_AT.slice(0, 10), turns: [] };
       case "nousReadMark": return { readUpTo: String(args[0]) };
       case "nousOverview": return { overview: { plans: [], needsHands: [], trains: "", planMap: null, live: { rooms: 4, agents: { running: 2, waiting: 1, idle: 1, total: 4 } }, panes: [] } satisfies NousOverview };
       case "clearNousMessages": { const cleared = this.messages.length; this.messages = []; return { cleared }; }

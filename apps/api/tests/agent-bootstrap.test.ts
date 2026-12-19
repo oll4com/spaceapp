@@ -144,6 +144,7 @@ describe("Space agent bootstrap", () => {
     expect(PLANS_IN_CLIPBOARD_RULE).toContain("space-clipboard-add.sh --type PLAN");
     expect(PLANS_IN_CLIPBOARD_RULE).toContain("\"modelId\":\"<model>\"");
     expect(PLANS_IN_CLIPBOARD_RULE).toContain("Never write a plan anywhere else");
+    expect(PLANS_IN_CLIPBOARD_RULE).toContain("never one update for several steps");
     expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).toContain(PLANS_IN_CLIPBOARD_RULE);
     expect(buildCliAgentBootstrapMarkdown().split(PLANS_IN_CLIPBOARD_RULE)).toHaveLength(2);
     for (const text of [buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(), buildMarketingCopilotPersonaMarkdown(),

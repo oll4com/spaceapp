@@ -19,7 +19,7 @@ import { CliRuntimeDisableConfirmationStaleError } from "./cli-runtime-visibilit
 import { CliVpnError } from "./cli-vpn.js";
 import { CodexRuntimeModelSettingsUnconfirmedError } from "./codex-model-settings.js";
 import { FilesystemError } from "./filesystem-error.js";
-import { sendApiError } from "./http-errors.js";
+import { holdHeaderOf, sendApiError, SPACE_HOLD_HEADER } from "./http-errors.js";
 import { PaneClosedConflictError, PaneCloseRefusedError } from "./pane-guards.js";
 import { ReleasePublishingError } from "./release-publishing.js";
 import { GitControlError } from "./source-control/errors.js";
@@ -73,6 +73,7 @@ export function internalErrorText(method: string, url: string, response: { statu
 /** One error answer for every API route: each known error class maps to its status and code; anything else is a logged 500. */
 export function registerApiErrorHandler(app: FastifyInstance) {
   app.setErrorHandler((error, request, reply) => {
+    const hold = holdHeaderOf(error); if (hold) reply.header(SPACE_HOLD_HEADER, hold);
     if (error instanceof FilesystemError) {
       return sendApiError(reply, error.statusCode, error.code, error.message);
     }

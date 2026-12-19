@@ -11,7 +11,7 @@ import {
 } from "../src/features/osk-keyboard/cli-shortcuts.js";
 import { VOICE_SETTINGS_STORAGE_KEY, defaultVoiceComposerSettings } from "../src/voice-settings.js";
 
-import { announceAgentLanguage, ensureUiLanguagePack } from "../src/features/ui-language/ui-language.js";
+import { announceAgentLanguage, announceUiLanguage, ensureUiLanguagePack } from "../src/features/ui-language/ui-language.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 
@@ -171,17 +171,24 @@ describe("CLI shortcut targeting", () => {
     }
   });
 
-  it("shows and sends the shortcuts in the agent language (operator 19/12)", async () => {
+  it("labels shortcuts in the interface language and sends prompts in the agent language (operator 19/12)", async () => {
     await ensureUiLanguagePack("el");
+    announceUiLanguage("en");
     announceAgentLanguage("el");
     try {
       const onCommand = vi.fn();
+      const { unmount } = render(<CliShortcutsMenu active disabled={false} onCommand={onCommand} />);
+      fireEvent.click(screen.getByRole("button", { name: "CLI shortcuts" }));
+      expect(screen.getByRole("button", { name: "continue" }).textContent).toContain("Continue");
+      fireEvent.click(screen.getByRole("button", { name: "Complete the plan" }));
+      expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({ id: "plan_goal", text: "/goal συνέχισε μέχρι να ολοκληρώσεις το πλάνο στο 100%", enter: true }));
+      unmount();
+      announceUiLanguage("el");
       render(<CliShortcutsMenu active disabled={false} onCommand={onCommand} />);
       fireEvent.click(screen.getByRole("button", { name: "CLI shortcuts" }));
       expect(screen.getByRole("button", { name: "continue" }).textContent).toContain("Συνέχεια");
-      fireEvent.click(screen.getByRole("button", { name: "Complete the plan" }));
-      expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({ id: "plan_goal", text: "/goal συνέχισε μέχρι να ολοκληρώσεις το πλάνο στο 100%", enter: true }));
     } finally {
+      announceUiLanguage("en");
       announceAgentLanguage("en");
     }
   });

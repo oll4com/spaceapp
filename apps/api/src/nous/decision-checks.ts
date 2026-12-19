@@ -1,4 +1,4 @@
-import { nousAnswerIntent, type ClipboardItem, type NousDecision, type NousDecisionAction, type NousMessage, type SpaceNotification } from "@space/contracts";
+import { nousAnswerIntent, withHoldCode, type ClipboardItem, type NousDecision, type NousDecisionAction, type NousMessage, type SpaceNotification } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
 import { cardStems, foldText, titleWords } from "./pane-notices.js";
 export { resetAskHold } from "./failed-signin-reset-ask.js";
@@ -134,6 +134,6 @@ export async function releaseApproveChecked<T extends { type: string; product?: 
   const trains = given?.type === "RELEASE_APPROVE" && liveTrains ? await liveTrains().catch(() => null) : null;
   if (!given || !trains) return given;
   const target = releaseApproveTarget(given.product ?? "", trains);
-  if ("problem" in target) throw new SpaceConflictError(target.problem);
+  if ("problem" in target) throw withHoldCode(new SpaceConflictError(target.problem), "SCHEMA");
   return { ...given, product: target.product };
 }

@@ -1,6 +1,7 @@
 import { APPOINTMENT_CONTENT_RULE, APPOINTMENT_SCHEDULE_RULE, appointmentContentMissing, appointmentPrepFile, appointmentScheduleMissing, type Appointment, type AppointmentHours } from "@space/contracts";
 import type { AppointmentsRepository } from "@space/db";
 import { SpaceConflictError } from "@space/runtime";
+import { withHoldCode } from "@space/contracts";
 import { notesWithPrepFile, notesWithPrepLine, prepLineOf, type AppointmentPrep } from "./appointment-prep.js";
 
 // Operator 4/11 14:39 BKK (nous_msg:a60162597d984866b79b9a2f): whoever writes an appointment (the pane, REST, Nous, a pane's
@@ -20,7 +21,7 @@ function check(next: Checked, hours: AppointmentHours) {
   if (notes.length || schedule.length) {
     const what = [notes.length ? `its notes miss: ${notes.join("; ")}` : "", schedule.length ? `it needs: ${schedule.join("; ")}` : ""].filter(Boolean).join("; and ");
     const rules = [notes.length ? APPOINTMENT_CONTENT_RULE : "", schedule.length ? APPOINTMENT_SCHEDULE_RULE : ""].filter(Boolean).join(" ");
-    throw new SpaceConflictError(`Appointment refused, ${what}. Add them and retry. ${rules}`);
+    throw withHoldCode(new SpaceConflictError(`Appointment refused, ${what}. Add them and retry. ${rules}`), "SCHEMA");
   }
 }
 
@@ -43,9 +44,9 @@ async function prepNotes(owner: string, next: Checked, prep: AppointmentPrep | u
     const notes = notesWithPrepLine(next.notes, prepLineOf(named ? next.notes : previousNotes, given));
     return notes === (next.notes ?? "") ? undefined : notes;
   }
-  if (!prep) throw new SpaceConflictError("Appointment refused, it needs its prep file: add a `PREP FILE: <Agent File id>` line to its notes and retry.");
+  if (!prep) throw withHoldCode(new SpaceConflictError("Appointment refused, it needs its prep file: add a `PREP FILE: <Agent File id>` line to its notes and retry."), "SCHEMA");
   const file = await prep.create(owner, next, given).catch((error: unknown) => {
-    throw new SpaceConflictError(`Appointment refused, its prep file could not be stored (${error instanceof Error ? error.message : String(error)}); retry, or add a \`PREP FILE: <Agent File id>\` line to its notes.`);
+    throw withHoldCode(new SpaceConflictError(`Appointment refused, its prep file could not be stored (${error instanceof Error ? error.message : String(error)}); retry, or add a \`PREP FILE: <Agent File id>\` line to its notes.`), "SCHEMA");
   });
   return notesWithPrepFile(next.notes, file);
 }

@@ -13,7 +13,7 @@ import {
   type NousExecution, type NousDecision, type NousDecisionAction, type NousDecisionAnswerInput, type NousGoal, type NousGoalEditInput, type NousGoalsView, type NousMessage, type NousOverview, type NousReaction, type NousSettings, mergeNousSettings, type NousSettingsInput, type NousSpendMode, type NousStandingApproval, type SpaceNotification, type NousState, type AgentLanguage, type NousTurnFacts, type NousTurnReason, type NousLaneView, type NousLaneLogPage,
   nousGoalsSettingsSchema, nousTurnKindOf, type NousTurnKind, type NousTurnOutcome, describeNousClient, nousClientContextSchema, type NousClientContext,
   withoutNothingNew, nousCloudMode, type UiLanguage,
-  NOUS_TEXT_CHANGED_LINE
+  NOUS_TEXT_CHANGED_LINE, withHoldCode
 } from "@space/contracts";
 import type { NewNousDecision, NousMessagePage, NousRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
@@ -913,6 +913,8 @@ interface OwnerRuntime {
   /** Each lane's turn, its own slot like the goal's (one at a time per lane), and the lines waiting for its next turn. */
   lanes: Map<NousLaneId, LiveTurn>;
   laneLines: Map<NousLaneId, Map<string, InboxLine>>;
+  /** Until when each lane's explicit model has no quota: a turn on another model that answers ends the shared hold, not this wait. */
+  laneWaits: Map<NousLaneId, number>;
   /** Each lane's last space_lane_report done list: one line per lane in Nous's own turns. */
   laneDone: Map<NousLaneId, { at: number; done: string[] }>;
   goalTimer: ReturnType<typeof setTimeout> | null;
@@ -1243,7 +1245,7 @@ export function createNousService(deps: NousServiceDeps) {
   const served = (decision: NousDecision): NousDecision => { const runsWhen = nousDecisionRunsWhen(decision); return runsWhen ? { ...decision, runsWhen: restartWaits.get(decision.id) ?? runsWhen } : decision; };
   const runtime = (owner: string): OwnerRuntime => {
     let entry = runtimes.get(owner);
-    if (!entry) { entry = { running: null, runningOperator: null, runningGoal: null, lanes: new Map(), laneLines: new Map(), laneDone: new Map(), goalTimer: null, pending: false, sentAt: 0, besides: new Set(), undelivered: new Map(), deliverTimer: null, inbox: new Map(), inboxSince: 0, endedAt: 0, inboxMode: null, queuedStanding: null, timer: null, retryTimer: null, retries: 0, turns: [], pausedUntil: 0, hold: null, lastError: null, escalate: new Map(), briefing: null, characterSwitches: [], questions: new Map(), refusals: new Map(), left: new Map(), itemHolds: new Map(), acted: new Map() }; runtimes.set(owner, entry); }
+    if (!entry) { entry = { running: null, runningOperator: null, runningGoal: null, lanes: new Map(), laneLines: new Map(), laneWaits: new Map(), laneDone: new Map(), goalTimer: null, pending: false, sentAt: 0, besides: new Set(), undelivered: new Map(), deliverTimer: null, inbox: new Map(), inboxSince: 0, endedAt: 0, inboxMode: null, queuedStanding: null, timer: null, retryTimer: null, retries: 0, turns: [], pausedUntil: 0, hold: null, lastError: null, escalate: new Map(), briefing: null, characterSwitches: [], questions: new Map(), refusals: new Map(), left: new Map(), itemHolds: new Map(), acted: new Map() }; runtimes.set(owner, entry); }
     return entry;
   };
   /** The turns in flight, the operator's first, the goal loop's last. */
@@ -1697,8 +1699,9 @@ export function createNousService(deps: NousServiceDeps) {
         // Token plan clipboard:ipO4c7J656Ed (23/11): every INBOX prompt sits at the budget; the kept parts' sizes show what fills it.
         keptParts: selected.filter((part) => part.text).map((part) => `${part.name} ${part.text.length}`) }, "Nous turn prompt cut to fit the model's context.");
       const prompt = fitted.text;
+      // 19/12 engproj:wwFnhd5Vtsa3: a copilot-round line names its reviews and questions by id, not by the item's own line, so an item counts as seen by its id too.
       // 17/12 NOTHING_NEW diagnosis: the budget labels the 90k/150k A/B; unseen names the carried items the fitted prompt lost (by first line: a utilization item's line adds a need note the batch line does not show).
-      step(owner, "turn.prompt", { turnId, chars: prompt.length, budget, batch: extra.batchIds?.length, unseen: carriedItems.filter((item) => !prompt.includes(item.line.split("\n")[0]!)).map((item) => item.key), answers: waiting.map((message) => message.id), parts: selected.filter((part) => part.text).map((part) => `${part.name} ${part.text.length}`),
+      step(owner, "turn.prompt", { turnId, chars: prompt.length, budget, batch: extra.batchIds?.length, unseen: carriedItems.filter((item) => ![item.line.split("\n")[0]!, item.review, ...(item.refs ?? [])].some((mark) => mark && prompt.includes(mark))).map((item) => item.key), answers: waiting.map((message) => message.id), parts: selected.filter((part) => part.text).map((part) => `${part.name} ${part.text.length}`),
         left: left.map((part) => `${part.name} ${part.text.length}`), cuts: fitted.cuts });
       // R30-2: only lessons the fitted prompt still holds whole count as shown (a budget cut leaves the rest to the hold).
       deps.tools.lessonsSeen?.(turnId, recalledLessons.filter((match) => prompt.includes(match.text.trim())).map((match) => match.key));
@@ -1854,8 +1857,9 @@ export function createNousService(deps: NousServiceDeps) {
       // 9/11 REVIEW (7/11 20:08 → 8/11 09:26 UTC: 86 operator turns retried for 13 h on an explicit model with no quota): nothing runs again before
       // its reset (30 minutes when unknown); the operator's or decision's turn stays queued, a background turn skips without a word.
       const wait = quota && error instanceof SpaceRouteError && error.explicit && entry.hold?.kind === "quota" ? explicitWait(error.failures) : null;
-      // shortcut: one hold holds every kind, also kinds set to another model; gate per model if the kinds' models differ in practice.
       if (wait) entry.hold!.until = wait.until;
+      // Stable 19/12 16:28-16:54Z (9 LANE turns FAILED): Auto turns that answered on Azure/Bedrock ended the hold, and the lanes asked their spent Sonnet again.
+      if (wait && extra.lane) entry.laneWaits.set(extra.lane, wait.until);
       // 19/11 + 20/11 REVIEW (114 QUOTA turns in 7 days, INBOX and DECISION every ~10 min): with Auto the hold ended after the model pause once any
       // account had room (token monitor off CRITICAL) though Nous's routes had none; when each route's quota names its reset, it lasts to the earliest.
       const resets = quota && !wait && error instanceof SpaceRouteError && entry.hold?.kind === "quota" && error.failures.every((item) => item.kind !== "quota" || item.resetAt)
@@ -2076,7 +2080,7 @@ export function createNousService(deps: NousServiceDeps) {
     const settings = await deps.settings(owner);
     const enabled = Boolean((await deps.lanes?.on(owner).catch(() => null))?.has(id));
     return { enabled, why: laneHeld({ enabled, nousOn: settings.enabled && !await deps.unavailable?.() && !deps.managed?.(owner), paused: entry.pausedUntil > now(),
-      hold: entry.hold ? `${entry.hold.kind} hold` : null, tokenMode: await deps.tokenMode?.(owner) ?? "NORMAL", load: await deps.lanes?.load?.().catch(() => null) ?? null }) };
+      hold: entry.hold ? `${entry.hold.kind} hold` : (entry.laneWaits.get(id) ?? 0) > now() ? `its model has no quota until ${new Date(entry.laneWaits.get(id)!).toISOString().slice(11, 16)} UTC` : null, tokenMode: await deps.tokenMode?.(owner) ?? "NORMAL", load: await deps.lanes?.load?.().catch(() => null) ?? null }) };
   }
 
   /** A line for a lane's next turn (a newer line of the key replaces the older one), then its tick. */
@@ -2871,8 +2875,8 @@ export function createNousService(deps: NousServiceDeps) {
         if (mailSend.type !== "MAIL_SEND") return null;
         throw new SpaceConflictError(`Could not check that ${mailSend.mail.account} can send this mail (${error instanceof Error ? error.message : String(error)}). No decision was raised; ask again.`);
       }) : null;
-      if (unsendable) throw new SpaceConflictError(`${unsendable} No decision was raised: ${mailSend!.type === "MAIL_SEND" ? "compose it again (space_mail_compose) from an account that can send as that address"
-        : / was replaced by mailrev:/.test(unsendable) ? "read the newer review and ask about it with its own id instead (the same action, that itemId); do not ask about this one" : `tell the Mail Copilot pane${mailSend!.paneId ? ` ${mailSend!.paneId}` : ""} to have that route added`}, then ask again.`);
+      if (unsendable) throw withHoldCode(new SpaceConflictError(`${unsendable} No decision was raised: ${mailSend!.type === "MAIL_SEND" ? "compose it again (space_mail_compose) from an account that can send as that address"
+        : / was replaced by mailrev:/.test(unsendable) ? "read the newer review and ask about it with its own id instead (the same action, that itemId); do not ask about this one" : `tell the Mail Copilot pane${mailSend!.paneId ? ` ${mailSend!.paneId}` : ""} to have that route added`}, then ask again.`), "SCHEMA");
       const kind = standingKind(input);
       const stored = await deps.settings(input.ownerUserId);
       // Security review P1-3 (Nous Pro step 7, C7 remainder): an ask from a turn the operator started on a paired phone is never approved

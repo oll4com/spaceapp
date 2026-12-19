@@ -1,5 +1,6 @@
+import { holdCodeOf } from "@space/contracts";
 import { releaseYes as releaseApproval } from "./release-channel.js";
-import { ACCESS_WORDS, ACCOUNT_ASK, ACCOUNT_LABEL, ACCOUNT_NAMED, ADDRESS, AGENT_CANNOT, APP_VERSION_ASK, APP_WORD, ASK_PANE_KEY, CARD_ENTRY_STEPS, CARD_ENTRY_STEPS_REFUSAL, CARD_FREEZE_ASK, CARD_HANDS, CARD_KEEP, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_INTERMEDIATE_STEP, CHECKOUT_PAYMENT_ASK, CHECKOUT_VERIFIED_AMOUNT_TIER, codeAsk, CODE_WORK, CREATE_ACCOUNT, DRAFT_DISPATCH, DRAFT_HANDS, DRAFT_WORD, PREVIEW_ONLY, ENROLL_ACCOUNT_ACTION, failedFirst, FILE_SUFFIXES, HANDOFF_ASK, HANDS_SITE_WORK, HOST_NAMED, isClosedPane, KEY_TAIL, MAIL_READ, namedSites, namesSite, nightSlotNote, NO_SUCH_LINK, noQuestionRefusal, norm, NOUS_DUPLICATE_SEND_MS, NOUS_MAIL_CODE_RULE, nousMailFailure, OPERATOR_ONLY, operatorAsk, PAGE_READY, paneIdIn, parseResults, PHONE_VALUE, QUOTA_POOLS, reportSaysDone, ROOM_CAP, ROOM_WAIT, ROOT_WORK, RULED_OUT_POOL, RUN_ASK, runNowProblem, scopeHoldText, signUpIdentityHold, sameWorkKey, sendWorkKeys, SIGN_IN_ASK, SIGN_IN_ITEM, stepsOrTimingRefusal, subjectKeys, taskKeepsPaneOpen, VAULT_UNLOCK_ASK, vaultFillGapRefusal, without, withoutOwnAddresses } from "./tool-guards.js";
+import { ACCESS_WORDS, ACCOUNT_ASK, ACCOUNT_LABEL, ACCOUNT_NAMED, ADDRESS, AGENT_CANNOT, APP_VERSION_ASK, APP_WORD, ASK_PANE_KEY, CARD_ENTRY_STEPS, CARD_ENTRY_STEPS_REFUSAL, CARD_FREEZE_ASK, CARD_HANDS, CARD_KEEP, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_INTERMEDIATE_STEP, CHECKOUT_PAYMENT_ASK, CHECKOUT_VERIFIED_AMOUNT_TIER, codeAsk, CODE_WORK, CREATE_ACCOUNT, DRAFT_DISPATCH, DRAFT_HANDS, DRAFT_WORD, PREVIEW_ONLY, ENROLL_ACCOUNT_ACTION, failedFirst, FILE_SUFFIXES, HANDOFF_ASK, HANDS_SITE_WORK, HOST_NAMED, isClosedPane, KEY_TAIL, MAIL_READ, namedSites, namesSite, nightSlotNote, noQuestionRefusal, norm, NOUS_DUPLICATE_SEND_MS, NOUS_MAIL_CODE_RULE, nousMailFailure, OPERATOR_ONLY, operatorAsk, PAGE_READY, paneIdIn, parseResults, PHONE_VALUE, QUOTA_POOLS, reportSaysDone, ROOM_WAIT, ROOT_WORK, RULED_OUT_POOL, RUN_ASK, runNowProblem, scopeHoldText, signUpIdentityHold, sameWorkKey, sendWorkKeys, SIGN_IN_ASK, SIGN_IN_ITEM, stepsOrTimingRefusal, subjectKeys, taskKeepsPaneOpen, VAULT_UNLOCK_ASK, vaultFillGapRefusal, without, withoutOwnAddresses } from "./tool-guards.js";
 import { closestId } from "./closest-id.js";
 import { copilotCardHold } from "./operator-answered-ask.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome, RoomCloseout } from "./tool-deps.js";
@@ -64,7 +65,7 @@ export function createToolKit(deps: NousToolDeps) {
     sent.set(paneId, [...(sent.get(paneId) ?? []).filter((entry) => Date.now() - entry.at < 86_400_000), { text, at: Date.now() }]);
   const hold = (display: string, result: string): NousToolOutcome => ({ ...fail(display, result), refused: true });
   // A link name no link has answers with the linked ones in every link tool (space_link_parity "hz" 23/11 05:07Z): the next call has what it needs.
-  const linkError = (message: string): NousToolOutcome => NO_SUCH_LINK.test(message) ? hold(message, message) : fail(message);
+  const linkError = (error: Error): NousToolOutcome => { const holdCode = holdCodeOf(error); return holdCode === "NOT_FOUND" || holdCode === "AMBIGUOUS_REF" ? { ...hold(error.message, error.message), holdCode } : fail(error.message); };
   // Slice 29 (space_remote): links whose transport failed, by link id, with when and why; cleared once the link answers again.
   const linkDown = new Map<string, { at: string; error: string }>();
   /** R65: an operator rule or earlier answer holding an item's question decides it, and a fact held in Space or copilot memory is read, not asked; `ruleDiffers` lets it through and shows on the card. */
@@ -666,9 +667,8 @@ export function createToolKit(deps: NousToolDeps) {
 
   // R26: a room-cap refusal names the room's panes that can close first and the owner's rooms with space.
   async function capNote(owner: string, room: Room, outcome: NousToolOutcome, closeouts?: RoomCloseout[] | null, asking = 0): Promise<NousToolOutcome> {
-    const capMatch = outcome.ok ? null : ROOM_CAP.exec(outcome.result);
-    const cap = capMatch?.[1] ?? capMatch?.[2];
-    if (!cap) return outcome;
+    if (outcome.ok || outcome.holdCode !== "ROOM_FULL") return outcome;
+    const cap = outcome.paneCap ?? room.paneCap;
     const open = await openPanes(room.id);
     // R43-1: each idle pane says its idle time, save state and what keeps it open; panes that may close now are named apart from those still needing a save, and rooms with space give their free slots.
     const label = (entry: RoomCloseout) => `${paneLabel(entry.pane)} (${entry.pane.id}, idle ${entry.idleMinutes ?? "?"} min, ${entry.save}${entry.skip ? `, kept: ${entry.skip}` : ""})`;
@@ -767,8 +767,9 @@ export function createToolKit(deps: NousToolDeps) {
     return ` On this browser account now: ${named.join(", ")}. ${retry}, or close it (space_close_pane) and set this route again.`;
   };
   /** A time wait held only by a quota reset of a pool its words name is refused while that pool has room now; runNowProblem's other refusals stay. */
-  async function deferralProblem(owner: string, what: string, until: string | null | undefined, reason: string | undefined): Promise<string | null> {
-    const problem = runNowProblem(what, until, reason);
+  // typed: a follow-up's hold comes from its waitsOn (tools.ts), so only the quota pools' room is checked here, not the words' hold.
+  async function deferralProblem(owner: string, what: string, until: string | null | undefined, reason: string | undefined, typed = false): Promise<string | null> {
+    const problem = typed ? null : runNowProblem(what, until, reason);
     // A reason is read like the words, and a wait on a used-up pool is refused while another pool has room.
     const held = reason ?? what;
     const hold = deferralHold(held);
@@ -1245,7 +1246,8 @@ export function createToolKit(deps: NousToolDeps) {
   };
   const fromRoom = (outcome: RoomAgentToolOutcome): NousToolOutcome =>
     ({ ok: outcome.ok, display: outcome.display, result: outcome.refused ?? (outcome.needsConfirmation ? `Needs the operator: ${outcome.needsConfirmation.action}. Ask with space_ask_operator.` : outcome.result),
-      ...(!outcome.ok && (outcome.refused || outcome.needsConfirmation) ? { refused: true } : {}) });
+      ...(!outcome.ok && (outcome.refused || outcome.needsConfirmation) ? { refused: true } : {}),
+      ...(outcome.holdCode ? { holdCode: outcome.holdCode } : {}), ...(outcome.paneState ? { paneState: outcome.paneState } : {}), ...(outcome.paneCap ? { paneCap: outcome.paneCap } : {}), ...(outcome.paneId ? { paneId: outcome.paneId } : {}) });
   // A reopened, started or restarted CLI reads "UNKNOWN: CLI readiness has not been confirmed" until it shows its prompt.
   const cliUp = (entry: RoomPaneObservation | null | undefined) => Boolean(entry?.sessionId && !["UNKNOWN", "EXITED", "ERROR"].includes(entry.state));
   const cliDead = (entry: RoomPaneObservation | null | undefined) => !entry || entry.state === "EXITED" || entry.state === "ERROR";

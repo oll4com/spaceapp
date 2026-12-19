@@ -2023,12 +2023,12 @@ export const api = {
   /** Job applications and Crypto (operator 3/11 22:33 BKK): every application with its company's mails; the crypto team's final table. */
   nousJobReport: () => request<{ report: NousJobReport }>("/api/nous/job-report", { cache: "no-store" }),
   nousCryptoReport: () => request<{ report: NousCryptoReport }>("/api/nous/crypto-report", { cache: "no-store" }),
-  nousRules: () => request<NousRulesView>("/api/nous/rules", { cache: "no-cache" }),
+  nousRules: (base = "/api/nous/rules") => request<NousRulesView>(base, { cache: "no-cache" }),
   nousLanes: () => request<{ lanes: NousLaneView[] }>("/api/nous/lanes", { cache: "no-cache" }),
   nousLaneLog: (query: { since: string; before?: string; lane?: string; problems?: boolean }) => request<NousLaneLogPage>(`/api/nous/lanes/log?${new URLSearchParams({ since: query.since, ...(query.before ? { before: query.before } : {}), ...(query.lane ? { lane: query.lane } : {}), ...(query.problems ? { problems: "true" } : {}) })}`, { cache: "no-cache" }),
   nousLaneStats: (since: string, bucket: "hour" | "day") => request<{ stats: NousLaneStats }>(`/api/nous/lanes/stats?since=${encodeURIComponent(since)}&bucket=${bucket}`, { cache: "no-cache" }),
-  nousRuleReview: () => request<{ started: boolean }>("/api/nous/rules/review", { method: "POST", body: "{}" }),
-  answerNousRuleFinding: (id: string, input: NousRuleAnswer) => request<{ finding: NousRuleFinding }>(`/api/nous/rules/findings/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(input) }),
+  nousRuleReview: (base = "/api/nous/rules") => request<{ started: boolean }>(`${base}/review`, { method: "POST", body: "{}" }),
+  answerNousRuleFinding: (id: string, input: NousRuleAnswer, base = "/api/nous/rules") => request<{ finding: NousRuleFinding }>(`${base}/findings/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(input) }),
   /** Marketing (operator 5/11 10:42 BKK): every post, platform and stats source with their scores. */
   nousMarketingReport: () => request<{ report: NousMarketingReport }>("/api/nous/marketing-report", { cache: "no-store" }),
   /** Operator 2/11 15:08 BKK: Nous is on with "May send", so the copilots' reviews and Mail campaigns are Nous's (panes show "Nous reviewing"). */

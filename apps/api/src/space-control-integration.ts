@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { cliToggleRuntimeIdSchema, type ControlAction, type ControlInspect, type Pane } from "@space/contracts";
+import { cliToggleRuntimeIdSchema, withHoldCode, type ControlAction, type ControlInspect, type Pane } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
 import { SpaceConflictError, makeSpaceId, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { z } from "zod";
@@ -63,7 +63,7 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
         const context={holderType:"OPERATOR" as const,holderId:actor.id};
         if(action.operation==="browser.content"){
           // The Vault fence covers in-process reads too (Room Agent, Nous): no page text while a fill is in the page.
-          if(await vault.protection.ownerOf(pane.id)&&!(await vault.protection.release(pane.id)))throw new SpaceConflictError("This browser holds a Vault fill: its page is not read until it shows the next page.");
+          if(await vault.protection.ownerOf(pane.id)&&!(await vault.protection.release(pane.id)))throw withHoldCode(new SpaceConflictError("This browser holds a Vault fill: its page is not read until it shows the next page."), "VAULT_FILL");
           const result=await browserSessionManager.action(pane,{type:"extract_text"},makeSpaceId("trace"),context);
           return {paneId:pane.id,text:safeBrowserObservationText(result.text),currentUrl:safeBrowserObservationUrl(result.session.currentUrl)};
         }
@@ -157,7 +157,7 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
       if (route.scope === "pane" && effectiveId && !effectiveId.startsWith("pane:")) effectiveId = `pane:${effectiveId}`;
       // Daily Nous errors 17/12 04:14Z (tasks.get id SqPeWsxcaERf "Task item was not found", task:SqPeWsxcaERf exists): every task id is task:….
       if (action.operation.startsWith("tasks.") && effectiveId && !effectiveId.startsWith("task:")) effectiveId = `task:${effectiveId}`;
-      if(route.path.includes(":id")&&!effectiveId)throw new SpaceConflictError(`${action.operation} needs id: the ${route.scope === "artifact" ? "artifact id (artifact:...), not a file path (space_files_read reads a path)" : route.scope === "pane" ? "pane id, as id or input.paneId (inspect STATE or space_room_status lists each pane's id)" : "resource id"}.`);
+      if(route.path.includes(":id")&&!effectiveId)throw withHoldCode(new SpaceConflictError(`${action.operation} needs id: the ${route.scope === "artifact" ? "artifact id (artifact:...), not a file path (space_files_read reads a path)" : route.scope === "pane" ? "pane id, as id or input.paneId (inspect STATE or space_room_status lists each pane's id)" : "resource id"}.`), "MISSING_ID");
       if(route.scope==="pane"){
         const pane=await store.getPane(effectiveId!);
         // 9/12 REVIEW (panes.move "Pane is outside this room." 8/12): name the pane's room so the retry sends that room.

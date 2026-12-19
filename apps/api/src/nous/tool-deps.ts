@@ -1,3 +1,4 @@
+import type { NousHoldCode } from "@space/contracts";
 import type { OwnerQuietState } from "../owner-clock.js";
 import type { NousMessage, FreelanceEgressRoute } from "@space/contracts";
 import type { MailCampaignsService } from "../mail-campaigns/service.js";
@@ -78,6 +79,14 @@ export interface NousToolOutcome {
   play?: { url: string; title: string };
   /** A gate held the call back for the operator: a refusal, not a mistake (Nous's scorecard). */
   refused?: boolean;
+  /** Why a guard refused, as a code (Φ1.1): callers branch on it, never on `result`'s words. */
+  holdCode?: NousHoldCode;
+  /** The pane state a PANE_NOT_READY refusal saw. */
+  paneState?: string;
+  /** The effective cap a ROOM_FULL refusal saw. */
+  paneCap?: number;
+  /** The pane a NO_BROWSER refusal named. */
+  paneId?: string;
   /** Plan progress points this call recorded (increases only). */
   planPoints?: number;
   /** space_nous_outcome: how the operator's requests ended, with the request id, plan and answer-only flag Nous gave. */

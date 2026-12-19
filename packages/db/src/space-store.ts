@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { keepConnectionError, rollbackKeepingError } from "./rollback.js";
 import { freelanceEgressRouteSchema, t3CodePaneMetadataSchema, type FreelanceEgressRoute, type T3CodePaneMetadata } from "@space/contracts";
 import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, engineerCopilotPaneMetadataSchema, type EngineerCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
@@ -3093,7 +3094,7 @@ function normalizePlanSteps(stepsJson: unknown): PlanStep[] {
           ? Math.max(0, Math.min(100, Math.round(stepObj.progress)))
           : (status === "COMPLETED" ? 100 : 0);
 
-      const parsed = planStepSchema.parse({
+      const fields: Record<string, unknown> = {
         modelId: stepObj.modelId, reasoningEffort: stepObj.reasoningEffort, instructions: stepObj.instructions, completionCriteria: stepObj.completionCriteria,
         id,
         order: rawOrder,
@@ -3103,15 +3104,30 @@ function normalizePlanSteps(stepsJson: unknown): PlanStep[] {
         agent: typeof stepObj.agent === "string" && stepObj.agent.trim() ? stepObj.agent.trim() : null,
         notes: typeof stepObj.notes === "string" ? stepObj.notes : null,
         proof: typeof stepObj.proof === "string" ? stepObj.proof : null,
-        startedAt: stepObj.startedAt ? toIso(stepObj.startedAt as string | Date) : null,
-        completedAt: stepObj.completedAt ? toIso(stepObj.completedAt as string | Date) : null
-      });
-      results.push(parsed);
+        startedAt: planStepTime(stepObj.startedAt),
+        completedAt: planStepTime(stepObj.completedAt)
+      };
+      // 19/12 clipboard:G4TViMv5ia8q lost 38 of 39 steps: a field that fails the schema is dropped, never the whole step.
+      const first = planStepSchema.safeParse(fields);
+      if (!first.success) for (const issue of first.error.issues) delete fields[String(issue.path[0])];
+      results.push(first.success ? first.data : planStepSchema.parse(fields));
     } catch {
       continue;
     }
   }
   return results;
+}
+
+function planStepTime(value: unknown): string | null {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+}
+
+/** How many entries the stored steps_json holds, before any normalization. */
+function storedPlanStepCount(stepsJson: unknown): number {
+  let raw = stepsJson;
+  if (typeof raw === "string") try { raw = JSON.parse(raw); } catch { return 0; }
+  return Array.isArray(raw) ? raw.length : 0;
 }
 
 function mapClipboardItem(row: ClipboardItemRow): ClipboardItem {
@@ -5517,6 +5533,11 @@ export class PostgresSpaceStore implements SpaceStore {
     if (!existing) {
       throw new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`);
     }
+    const storedStepCount = storedPlanStepCount(rows.rows[0]!.stepsJson);
+    // Writing back a list that lost steps on read would delete them for good (19/12, clipboard:G4TViMv5ia8q): refuse the write instead.
+    if (!input.steps && existing.steps.length < storedStepCount) {
+      throw new SpaceConflictError(`Plan ${clipboardItemId} stores ${storedStepCount} steps but only ${existing.steps.length} could be read; the update was refused so no step is lost. Send the whole list with steps to repair it.`);
+    }
     let dependsOn = existing.dependsOn;
     if (input.dependsOn) {
       const plans = await client.query<PlanDependencyRow>(planDependencySelect, [ownerUserId, input.dependsOn]);
@@ -5628,6 +5649,16 @@ export class PostgresSpaceStore implements SpaceStore {
       if ((error as { code?: string }).code === "23505") throw new SpaceConflictError("Another clipboard record already has this exact text.");
       throw error;
     });
+
+    // Every steps change leaves an audit row with the previous steps, the backup to restore from.
+    if (result.rows.length && (input.steps || input.stepUpdate)) {
+      await client.query(
+        "INSERT INTO audit_events (id, actor_user_id, trace_id, action, target_type, target_id, metadata, created_at) VALUES ($1, $2, $3, 'plan.steps_changed', 'clipboard_item', $4, $5, $6)",
+        [makeSpaceId("audit"), ownerUserId, makeSpaceId("trace"), clipboardItemId, JSON.stringify({
+          before: storedStepCount, after: steps.length, paneId: nextPaneId, roomId: nextRoomId, paneTitle: nextPaneTitle, previousSteps: rows.rows[0]!.stepsJson ?? null
+        }), nowIso()]
+      );
+    }
 
     return mapClipboardItem(
       firstOrNotFound(result.rows, `Clipboard item ${clipboardItemId} was not found.`)
@@ -7545,7 +7576,7 @@ export class PostgresSpaceStore implements SpaceStore {
       ]);
       const activeCount = countValue(activeResult.rows);
       if (activeCount >= room.paneCap) {
-        throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
+        throw withHoldCode(new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`), "ROOM_FULL", { paneCap: room.paneCap });
       }
       await this.assertBrowserPaneRoom(client, room, input.mode === "BROWSER" ? 1 : 0);
 
@@ -7608,7 +7639,7 @@ export class PostgresSpaceStore implements SpaceStore {
       );
       const activeCount = countValue(activeResult.rows);
       if (activeCount + inputs.length > room.paneCap) {
-        throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
+        throw withHoldCode(new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`), "ROOM_FULL", { paneCap: room.paneCap });
       }
       await this.assertBrowserPaneRoom(client, room, inputs.filter((input) => input.mode === "BROWSER").length);
 
@@ -8811,7 +8842,7 @@ export class PostgresSpaceStore implements SpaceStore {
           current.roomId
         ]);
         if (countValue(activeResult.rows) >= room.paneCap) {
-          throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
+          throw withHoldCode(new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`), "ROOM_FULL", { paneCap: room.paneCap });
         }
         await this.assertBrowserPaneRoom(client, room, current.mode === "BROWSER" ? 1 : 0);
         nextOpenOrder = await this.getNextOpenPaneOrder(client, current.roomId);
@@ -8982,7 +9013,7 @@ export class PostgresSpaceStore implements SpaceStore {
     return this.withTransaction(async (client) => {
       const current = await this.getPaneForUpdate(client, paneId);
       if (current.isClosed) {
-        throw new SpaceConflictError(`Pane ${current.title} is already closed and cannot be moved. Reopen it first (space_execute {kind:"pane",operation:"reopen"}), then move it.`);
+        throw withHoldCode(new SpaceConflictError(`Pane ${current.title} is already closed and cannot be moved. Reopen it first (space_execute {kind:"pane",operation:"reopen"}), then move it.`), "PANE_CLOSED");
       }
       if (parsed.targetRoomId === current.roomId) {
         throw new SpaceConflictError("Choose a different room before moving this pane.");
@@ -8999,7 +9030,7 @@ export class PostgresSpaceStore implements SpaceStore {
         parsed.targetRoomId
       ]);
       if (countValue(activeResult.rows) >= targetRoom.paneCap) {
-        throw new SpaceConflictError(`Room ${targetRoom.id} is capped at ${targetRoom.paneCap} active panes.`);
+        throw withHoldCode(new SpaceConflictError(`Room ${targetRoom.id} is capped at ${targetRoom.paneCap} active panes.`), "ROOM_FULL", { paneCap: targetRoom.paneCap });
       }
       await this.assertBrowserPaneRoom(client, targetRoom, current.mode === "BROWSER" ? 1 : 0);
 
@@ -16818,7 +16849,7 @@ export class PostgresSpaceStore implements SpaceStore {
     if (adding === 0 || !room.ownerUserId) return;
     const open = await client.query<CountRow>("SELECT count(*) AS count FROM panes WHERE room_id = $1 AND is_closed = false AND mode = 'BROWSER'", [room.id]);
     const refusal = roomBrowserPaneRefusal(room.id, countValue(open.rows), adding, (await this.getUserSettings(room.ownerUserId)).browserPanesPerRoom);
-    if (refusal) throw new SpaceConflictError(refusal);
+    if (refusal) throw withHoldCode(new SpaceConflictError(refusal), "ROOM_FULL");
   }
 
   private async getRoomForUpdate(client: PgClientLike, roomId: string): Promise<Room> {

@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { t3CodePaneMetadataSchema, type FreelanceEgressRoute, type T3CodePaneMetadata, type TaskSchedule } from "@space/contracts";
 import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, engineerCopilotPaneMetadataSchema, type EngineerCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
 import { type PlanExecutionEvent } from "./plan-execution-repository.js";
@@ -4957,10 +4958,10 @@ export class InMemorySpaceStore implements SpaceStore {
   private assertRoomTakes(room: Room, open: Pane[], adding: Array<{ mode?: string }>): void {
     const settings = room.ownerUserId ? this.getUserSettings(room.ownerUserId) : null;
     const cap = Math.min(room.paneCap, settings?.panesPerRoom ?? room.paneCap);
-    if (open.length + adding.length > cap) throw new SpaceConflictError(`Room ${room.id} is capped at ${cap} active panes.`);
+    if (open.length + adding.length > cap) throw withHoldCode(new SpaceConflictError(`Room ${room.id} is capped at ${cap} active panes.`), "ROOM_FULL", { paneCap: cap });
     const browsers = (panes: Array<{ mode?: string }>) => panes.filter((pane) => pane.mode === "BROWSER").length;
     const refusal = settings && roomBrowserPaneRefusal(room.id, browsers(open), browsers(adding), settings.browserPanesPerRoom);
-    if (refusal) throw new SpaceConflictError(refusal);
+    if (refusal) throw withHoldCode(new SpaceConflictError(refusal), "ROOM_FULL");
   }
 
   private nextOpenPaneOrder(roomId: string): number {
@@ -5764,7 +5765,7 @@ export class InMemorySpaceStore implements SpaceStore {
       throw new SpaceNotFoundError(`Pane ${paneId} was not found.`);
     }
     if (current.isClosed) {
-      throw new SpaceConflictError(`Pane ${current.title} is already closed and cannot be moved. Reopen it first (space_execute {kind:"pane",operation:"reopen"}), then move it.`);
+      throw withHoldCode(new SpaceConflictError(`Pane ${current.title} is already closed and cannot be moved. Reopen it first (space_execute {kind:"pane",operation:"reopen"}), then move it.`), "PANE_CLOSED");
     }
 
     const parsed = movePaneInputSchema.parse(input);

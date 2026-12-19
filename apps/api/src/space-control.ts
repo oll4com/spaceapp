@@ -1,3 +1,9 @@
+import { holdCodeOf, holdFactsOf, withHoldCode } from "@space/contracts";
+/** A refused action keeps its guard's code in the result (Φ1.1), as ROOM_LOCK_TIMEOUT does. */
+// The MCP gate's reason codes (@space/runtime mcp-policy.ts, mcp-tool-executor.ts): an ask needs the operator's yes, the rest hold until the registry changes.
+const MCP_ASK_CODES: ReadonlySet<string> = new Set(["GATEWAY_ALWAYS_ASK", "RISK_APPROVAL_REQUIRED", "TOOL_APPROVAL_REQUIRED"]);
+const MCP_HELD_CODES: ReadonlySet<string> = new Set(["GATEWAY_DISABLED", "TOOL_NOT_FOUND", "SERVER_NOT_FOUND", "SERVER_CONFIG_MISSING", "TRANSPORT_NOT_SUPPORTED", "SERVER_NOT_VERIFIED", "TOOL_NOT_VERIFIED", "SCHEMA_HASH_INVALID", "SCHEMA_HASH_NOT_ALLOWLISTED"]);
+const holdEvidence = (error: unknown): Record<string, unknown> => { const code = holdCodeOf(error); return code ? { code, ...holdFactsOf(error) } : {}; };
 import { liveWatchedTask, liveWatchSubmission } from "./live-watch-identity.js";
 import { terminalRenderAuditEvidenceSchema, terminalRenderBatchSchema, terminalRenderFreshnessMs, type TerminalRenderObservation, type controlScreenshotViewports, controlCaptureAspects } from "@space/contracts";
 import { createHash } from "node:crypto";
@@ -24,6 +30,8 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
 export type { ControlActor } from "./space-control-settings.js";
 export interface ControlClientCommand {id:string; actorId:string; roomId:string; action:ControlAction; expiresAt:number; clientId:string; createdAt?:number; result?:{ok:boolean;evidence:Record<string,unknown>}}
 function required<T>(value:T|undefined|null,message:string):T {if(value===undefined||value===null)throw new SpaceConflictError(message);return value;}
+function notFound(error:unknown):never {throw error instanceof SpaceNotFoundError?withHoldCode(error,"NOT_FOUND"):error;}
+function watchFound<T>(value:T|undefined|null):T {if(value===undefined||value===null)throw withHoldCode(new SpaceConflictError("Watch not found."),"NOT_FOUND");return value;}
 /** A prompt send() held behind the pane's pending model change (space-control-pane-actions.ts): PENDING, never a delivered prompt. */
 const heldPrompt=(evidence:unknown):evidence is {status:"PENDING";detail:string}=>(evidence as {status?:string;submitted?:boolean}|null)?.status==="PENDING"&&(evidence as {submitted?:boolean}).submitted===false;
 const heldIdOf=(r:{evidence:Record<string,unknown>}):string|undefined=>{const id=r.evidence.heldId??(r.evidence.result as {heldId?:unknown}|undefined)?.heldId;return typeof id==="string"?id:undefined;};
@@ -413,7 +421,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
  }
  async function select(roomId:string,target:ControlTarget){
   const panes=await store.listPanes(roomId,true);
-  if(target.paneIds && target.paneIds.some(id=>!panes.some(p=>p.id===id)))throw new SpaceConflictError("A selected pane is not in this room.");
+  if(target.paneIds && target.paneIds.some(id=>!panes.some(p=>p.id===id)))throw withHoldCode(new SpaceConflictError("A selected pane is not in this room."),"PANE_ELSEWHERE");
   let targetIdsFromNames: string[] | undefined;
   if(target.paneNames && target.paneNames.length > 0){
    targetIdsFromNames = [];
@@ -830,10 +838,10 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   }
   if(spec.kind==="clipboard"){
    if(spec.operation==="save")return done(await store.upsertClipboardItem({ownerUserId:actor.id,text:required(spec.text,"Clipboard text is required."),source:spec.source,...(spec.title?{title:spec.title}:{}),...(spec.minimumModel?{minimumModel:spec.minimumModel}:{}),...(spec.minimumReasoning?{minimumReasoning:spec.minimumReasoning}:{})}));
-   if(spec.operation==="complete")return done(await store.setClipboardItemCompleted(actor.id,required(spec.id,"Clipboard ID is required."),required(spec.completed,"Completion value is required.")));
+   if(spec.operation==="complete")return done(await Promise.resolve().then(()=>store.setClipboardItemCompleted(actor.id,required(spec.id,"Clipboard ID is required."),required(spec.completed,"Completion value is required."))).catch(notFound));
    const isConfirmed = Boolean(spec.confirm === true || spec.confirmed === true);
    if(!isConfirmed) throw new SpaceConflictError("Destructive clipboard delete requires explicit confirmation (confirm: true).");
-   return done(await store.deleteClipboardItem(actor.id,required(spec.id,"Clipboard ID is required.")));
+   return done(await Promise.resolve().then(()=>store.deleteClipboardItem(actor.id,required(spec.id,"Clipboard ID is required."))).catch(notFound));
   }
   if(spec.kind==="screenshot"){
    // Only an explicitly configured, authenticated capture adapter may provide
@@ -919,7 +927,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
                      (typeof outcome?.message === "string" && `${typeof outcome.code === "string" ? `${outcome.code}: ` : ""}${outcome.message}`) ||
                      // Daily Nous errors 20/11: the old generic text hid the MCP gate's SCHEMA_HASH_NOT_ALLOWLISTED (held since 16/11); name the status instead.
                      `The protected adapter answered ${outcome?.status??(outcome?.isError?"isError":"ok: false")} with no reason; its result is in this receipt's evidence.`;
-    return [{index,status:"FAILED",detail:errorMsg,error:errorMsg,evidence:{result}}];
+    const mcp=typeof outcome?.code==="string"?(MCP_ASK_CODES.has(outcome.code)?"MCP_ASK":MCP_HELD_CODES.has(outcome.code)?"MCP_HELD":null):null;
+    return [{index,status:"FAILED",detail:errorMsg,error:errorMsg,evidence:{result,...(mcp?{code:mcp}:{})}}];
    }
    if (["RUNNING", "PENDING", "QUEUED", "UNKNOWN", "CANCELLED"].includes(outcome?.status ?? "")) {
     return [{ index, status: outcome?.status === "CANCELLED" ? "CANCELLED" : "UNKNOWN", detail: "The adapter has not confirmed completion. Inspect its receipt before continuing; do not repeat the mutation.", evidence: { result, adapterStatus: outcome?.status } }];
@@ -1033,7 +1042,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       }
       else if(spec.kind==="pane"&&spec.operation==="continue"){
        if(observed.state==="RUNNING")throw new SpaceConflictError("The pane is already running; continue was not submitted twice.");
-       if(observed.state==="UNKNOWN")throw new SpaceConflictError("Native state is unknown; inspect before continuing.");
+       if(observed.state==="UNKNOWN")throw withHoldCode(new SpaceConflictError("Native state is unknown; inspect before continuing."),"PANE_NOT_READY");
        if(pane.mode==="TERMINAL"){
         if(["EXITED","ERROR"].includes(observed.state)){
          const previous=await lastCli(pane);if(!previous?.cliTaskId)throw new SpaceConflictError("Native task identity is unavailable.");
@@ -1121,7 +1130,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
        if(observed.state==="UNKNOWN"&&!(spec.kind==="configure"&&spec.accountProfileId)){
         // 30/11 Dino/Finn: a pane opened with no prompt and never mounted had no CLI; its held model change failed here for 1.5 h. Start it like a prompt does; the retry sets the model.
         if(spec.kind==="configure"&&pane.mode==="TERMINAL"&&!(await lastCli(pane))?.isActive){try{await controller.start(pane,traceId);}catch{/* the caller's retry observes it */}}
-        throw new SpaceConflictError("Native state is unknown.");
+        throw withHoldCode(new SpaceConflictError("Native state is unknown."),"PANE_NOT_READY");
        }
        if(when==="AFTER_TURN"&&observed.state==="RUNNING"){
         const scheduled=await defer(actor,command,{...spec,target:{paneIds:[paneId],state:"OPEN"},when:"NOW"},sourceRequestId);
@@ -1134,7 +1143,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         const scheduled=await defer(actor,command,{...spec,target:{paneIds:[paneId],state:"OPEN"},when:"NOW"},sourceRequestId);
         return {index,paneId,status:"PENDING" as const,detail:`Model change scheduled for the pane's next empty prompt (${notReady}).`,evidence:{scheduleId:scheduled.id}};
        }
-       const expectedSessionId=required(observed.sessionId,"Pane has no active session.");
+       const expectedSessionId=observed.sessionId??(()=>{throw withHoldCode(new SpaceConflictError("Pane has no active session."),"NO_SESSION");})();
        if(spec.kind==="configure")evidence=await controller.configure(pane,{type:"configure_pane",paneId,expectedSessionId,...spec},traceId);
        else if(spec.kind==="native_command")evidence=await controller.command(pane,{type:"cli_command",paneId,expectedSessionId,command:spec.command,when},traceId);
        else throw new SpaceConflictError("Unsupported pane control.");
@@ -1143,7 +1152,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
      if(heldPrompt(evidence))return {index,paneId,status:"PENDING" as const,detail:String(evidence.detail),evidence:{result:evidence}};
      if((evidence as {status?:string}|null)?.status==="UNKNOWN")return {index,paneId,status:"UNKNOWN" as const,detail:"The control was submitted but native execution is unconfirmed.",evidence:{result:evidence}};
      return {index,paneId,status:"COMPLETED" as const,detail:"Pane control applied.",evidence:{result:evidence}};
-     }catch(error){const msg=message(error);return {index,paneId,status:"FAILED" as const,detail:msg,error:msg,evidence:{}};}
+     }catch(error){const msg=message(error);return {index,paneId,status:"FAILED" as const,detail:msg,error:msg,evidence:holdEvidence(error)};}
    })));
   }
   await options.publish(roomId);
@@ -1217,7 +1226,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         } catch { /* Safety guard unavailable: the action runs as it did before the guard. */ }
       }
       if (!isHeldBySafety) {
-        try{results=await action(actor,command,spec,index,sourceRequestId);}catch(error){const msg=message(error);results=[{index,status:"FAILED",detail:msg,error:msg,evidence:{}}];}
+        try{results=await action(actor,command,spec,index,sourceRequestId);}catch(error){const msg=message(error);results=[{index,status:"FAILED",detail:msg,error:msg,evidence:holdEvidence(error)}];}
       }
       if (!readOnlyAudit && options.decisionsService && !command.dryRun && !(spec as ControlSpecFields).dryRun) {
         for (const r of results) {
@@ -1284,7 +1293,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
      const value=controlOperationSchema.parse(raw);
      if(value.status!=="RUNNING")return value;
      value.status=value.cancelRequested?"CANCELLED":"FAILED";
-     const msg=message(error);value.results.push({index:value.results.length,status:"FAILED",detail:msg,error:msg,evidence:{}});value.updatedAt=nowIso();return value;
+     const msg=message(error);value.results.push({index:value.results.length,status:"FAILED",detail:msg,error:msg,evidence:holdEvidence(error)});value.updatedAt=nowIso();return value;
     });
    }
   });
@@ -1399,7 +1408,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   if(op==="cancel"){
    const record=required(await repository.get("schedule",actor.id,required(id,"Schedule ID is required.")),"Schedule not found.");
    // Slice 16 (Daily Nous errors ×5 in 7 d): the refusal names the schedule's room, so Nous runs the call there (tools.ts).
-   if(record.roomId!==roomId)throw new SpaceConflictError(`Schedule belongs to another room: ${record.roomId}.`);
+   if(record.roomId!==roomId)throw withHoldCode(new SpaceConflictError(`Schedule belongs to another room: ${record.roomId}.`),"SCHEDULE_ELSEWHERE",{roomId:record.roomId});
    return withRoomLock(roomId,()=>updateRecord("schedule",actor.id,record.key,raw=>{
     const value=controlScheduleSchema.parse(raw);if(value.status==="SCHEDULED")value.status="CANCELLED";return value;
    }));
@@ -1519,7 +1528,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
    // Stable 2026-10-21/22: a prompt scheduled after a turn answers a control_schedule id, which Nous then read as a watch ("Watch not found").
    if((op==="status"||op==="get")&&params.id?.startsWith("control_schedule:")){
     const schedule=required(await repository.get("schedule",actor.id,params.id),"Schedule not found.");
-    if(schedule.roomId!==roomId)throw new SpaceConflictError(`Schedule belongs to another room: ${schedule.roomId}.`);
+    if(schedule.roomId!==roomId)throw withHoldCode(new SpaceConflictError(`Schedule belongs to another room: ${schedule.roomId}.`),"SCHEDULE_ELSEWHERE",{roomId:schedule.roomId});
     return controlScheduleSchema.parse(schedule.value);
    }
    // 31/10: a request moved off a busy pane takes its after-turn text with it (Nous cancels the schedule by the id its send answered).
@@ -1527,12 +1536,12 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
    if(op==="status"||op==="get"){
     // 12/11 06:25 (a failed Nous call "Watch not found."): the error names the room's watches, so the next call is right.
     const record=await repository.get("watch",actor.id,params.id!);
-    if(!record)throw new SpaceConflictError(`Watch not found: ${params.id}. This room's watches: ${(await repository.list("watch",actor.id,roomId)).map(r=>controlWatchSchema.parse(r.value).id).join(", ")||"none"} (status with no id lists them).`);
+    if(!record)throw withHoldCode(new SpaceConflictError(`Watch not found: ${params.id}. This room's watches: ${(await repository.list("watch",actor.id,roomId)).map(r=>controlWatchSchema.parse(r.value).id).join(", ")||"none"} (status with no id lists them).`),"NOT_FOUND");
     if(record.roomId!==roomId)throw new SpaceConflictError("Watch belongs to another room.");
     return controlWatchSchema.parse(record.value);
    }
    if(op==="cancel"){
-    const record=required(await repository.get("watch",actor.id,required(params.id,"Watch ID is required.")),"Watch not found.");
+    const record=watchFound(await repository.get("watch",actor.id,required(params.id,"Watch ID is required.")));
     if(record.roomId!==roomId)throw new SpaceConflictError("Watch belongs to another room.");
     return withRoomLock(roomId,()=>updateRecord("watch",actor.id,record.key,raw=>{
      const value=controlWatchSchema.parse(raw);
@@ -1544,7 +1553,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
     }));
    }
    if(op==="ack"){
-    const record=required(await repository.get("watch",actor.id,required(params.id,"Watch ID is required.")),"Watch not found.");
+    const record=watchFound(await repository.get("watch",actor.id,required(params.id,"Watch ID is required.")));
     if(record.roomId!==roomId)throw new SpaceConflictError("Watch belongs to another room.");
     return withRoomLock(roomId,()=>updateRecord("watch",actor.id,record.key,raw=>{
      const value=controlWatchSchema.parse(raw);

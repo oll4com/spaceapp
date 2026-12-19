@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 import { roomBrowserPaneRefusal } from "@space/contracts";
@@ -23,8 +24,10 @@ describe("an agent browser a full room refused (operator goal 17/12)", () => {
   const claims = { roomId: "room:x", paneId: "pane:cli" };
 
   it("knows the store's full-room refusals and nothing else", () => {
-    expect(isRoomFullRefusal(new SpaceConflictError("Room room:x is capped at 16 active panes."))).toBe(true);
-    expect(isRoomFullRefusal(new SpaceConflictError(roomBrowserPaneRefusal("room:x", 4, 1, 4)!))).toBe(true);
+    expect(isRoomFullRefusal(withHoldCode(new SpaceConflictError("Room room:x is capped at 16 active panes."), "ROOM_FULL"))).toBe(true);
+    expect(isRoomFullRefusal(withHoldCode(new SpaceConflictError(roomBrowserPaneRefusal("room:x", 4, 1, 4)!), "ROOM_FULL"))).toBe(true);
+    // Φ1.1: the code decides, never the words.
+    expect(isRoomFullRefusal(new SpaceConflictError("Room room:x is capped at 16 active panes."))).toBe(false);
     expect(isRoomFullRefusal(new Error("Room room:x is capped at 16 active panes."))).toBe(false);
     expect(isRoomFullRefusal(new SpaceConflictError("Pane pane:b is the browser of another agent's TERMINAL pane"))).toBe(false);
   });

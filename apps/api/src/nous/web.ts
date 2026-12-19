@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { lookup, Resolver } from "node:dns/promises";
 import { connect as netConnect, isIP, type Socket } from "node:net";
 import { checkServerIdentity, connect as tlsConnect, type DetailedPeerCertificate } from "node:tls";
@@ -113,7 +114,7 @@ export function createNousWeb(deps: NousWebDeps = {}) {
   const rethrowOwnHost = (raw: string, error: unknown): never => {
     if (error instanceof PublicUrlRefusedError) {
       const own = ownSpaceHostRefusal(raw, deps.self?.ownHosts);
-      if (own) throw new PublicUrlRefusedError(own);
+      if (own) throw withHoldCode(new PublicUrlRefusedError(own), "PRIVATE_ADDRESS");
     }
     throw error;
   };
@@ -130,7 +131,7 @@ export function createNousWeb(deps: NousWebDeps = {}) {
     const family = isIP(host);
     if (!family && (!HOST.test(host) || LOCAL_NAME.test(host))) throw fail(`${raw} is not a public host name.${INTERNAL_HOST}`);
     const addresses = family ? [{ address: host, family }] : await resolveHost(host).catch(() => { throw fail(`${host} does not resolve.`); });
-    if (!addresses.length || addresses.some((entry) => !allow(entry.address))) throw fail(`${host} resolves to a private or local address.${INTERNAL_HOST}`);
+    if (!addresses.length || addresses.some((entry) => !allow(entry.address))) throw withHoldCode(fail(`${host} resolves to a private or local address.${INTERNAL_HOST}`), "PRIVATE_ADDRESS");
     return { host, ...addresses[0]! };
   }
 
@@ -303,7 +304,7 @@ export function createNousWeb(deps: NousWebDeps = {}) {
     resolver.setServers(deps.dnsServers ?? ["1.1.1.1", "8.8.8.8"]);
     const host = raw.trim().toLowerCase().replace(/\.$/, "");
     if (type === "PTR") {
-      if (!isIP(host) || !allow(host)) throw fail("PTR takes a public IP address.");
+      if (!isIP(host) || !allow(host)) throw withHoldCode(fail("PTR takes a public IP address."), "PRIVATE_ADDRESS");
       // Daily Nous errors 17/11 ("getHostByAddr ENOTFOUND 186.247.190.77"): an address with no PTR record is an answer, not a failed check.
       const rows = await resolver.reverse(host).catch((error: NodeJS.ErrnoException) => error.code === "ETIMEOUT" ? resolver.reverse(host) : Promise.reject(error))
         .catch((error: NodeJS.ErrnoException) => {

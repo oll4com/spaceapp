@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { appendFile, mkdir } from "node:fs/promises";
 import { PANE_CATALOG_VERSION, SPACE_INSTALL_ROOT, paneCountsSchema, PANE_TYPES, isAgentRuntimeReady, type AntigravityUsageAccountList, type Pane } from "@space/contracts";
 import { SpaceConflictError, makeSpaceId, type SpaceStore } from "@space/runtime";
@@ -23,7 +24,7 @@ export function paneCountsByName(counts: unknown) {
     const exact = PANE_TYPES.find(type => type.typeId === key)?.typeId ?? names.find(([name]) => name === want)?.[1];
     const started = want.length >= 3 ? [...new Set(names.filter(([name]) => name.startsWith(want)).map(([, typeId]) => typeId))] : [];
     const typeId = exact ?? (started.length === 1 ? started[0] : undefined);
-    if (!typeId) throw new SpaceConflictError(`Unknown pane type '${key}'. Use one of: ${PANE_TYPES.map(type => type.typeId).join(", ")}`);
+    if (!typeId) throw withHoldCode(new SpaceConflictError(`Unknown pane type '${key}'. Use one of: ${PANE_TYPES.map(type => type.typeId).join(", ")}`), "SCHEMA");
     resolved[typeId] = typeof resolved[typeId] === "number" && typeof count === "number" ? (resolved[typeId] as number) + count : count;
   }
   return resolved;
@@ -63,8 +64,8 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
     const isDebug = Boolean(action.input?.debug);
     // Daily Nous errors 14/11 ("FAILED panes.open: [" ×5 in 7 d, zod's raw issue list): a bad count names the shape counts take.
     const counted = paneCountsSchema.safeParse(paneCountsByName(action.input.counts));
-    if (!counted.success) throw new SpaceConflictError(`panes.open counts must be {"<pane type>": n}, each n a whole number from 1 to 16 and 1 to 16 panes in total `
-      + `(${counted.error.issues.map(issue => `${issue.path.join(".") || "counts"}: ${issue.message}`).join("; ")}). Pane types: ${PANE_TYPES.map(type => type.typeId).join(", ")}`);
+    if (!counted.success) throw withHoldCode(new SpaceConflictError(`panes.open counts must be {"<pane type>": n}, each n a whole number from 1 to 16 and 1 to 16 panes in total `
+      + `(${counted.error.issues.map(issue => `${issue.path.join(".") || "counts"}: ${issue.message}`).join("; ")}). Pane types: ${PANE_TYPES.map(type => type.typeId).join(", ")}`), "SCHEMA");
     const originalCounts = counted.data;
     const supportedTypeIds = new Set<string>(PANE_TYPES.map(t => t.typeId));
     for(const [id,count] of Object.entries(originalCounts)) {
@@ -120,7 +121,7 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
       if (isDebug) {
         return { status: "FAILED", isError: true, error: overMsg, debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
       }
-      throw new SpaceConflictError(overMsg);
+      throw withHoldCode(new SpaceConflictError(overMsg), "ROOM_FULL", { paneCap: room.paneCap });
     }
     // Fill-up-to-cap: clip counts in catalog order when request exceeds free slots.
     let counts: Record<string, number> = { ...(originalCounts as Record<string, number>) };

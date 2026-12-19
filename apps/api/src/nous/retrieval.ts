@@ -136,8 +136,8 @@ export function fitWhole(items: ReadonlyArray<{ whole: string; name: string }>, 
  */
 export const NOUS_PROMPT_BUDGET_CHARS = NOUS_PROMPT_MAX_CHARS;
 
-const BACKGROUND_REASONS: ReadonlySet<string> = new Set<NousTurnReason>(["INBOX", "STANDING", "GOAL", "DECISION", "LANE"]);
-/** A turn's prompt budget: NOUS_BACKGROUND_PROMPT_CHARS for an INBOX, STANDING, GOAL or DECISION turn (operator 17/12), else NOUS_PROMPT_BUDGET_CHARS. */
+const BACKGROUND_REASONS: ReadonlySet<string> = new Set<NousTurnReason>(["STANDING", "GOAL", "DECISION", "LANE"]);
+/** A turn's prompt budget: NOUS_BACKGROUND_PROMPT_CHARS for a STANDING, GOAL, DECISION or LANE turn (operator 17/12), else NOUS_PROMPT_BUDGET_CHARS (INBOX back to 150k after the 19/12 A/B: left/turn 3.50 vs 1.19). */
 export function promptBudgetFor(reason?: string): number {
   return reason && BACKGROUND_REASONS.has(reason) ? NOUS_BACKGROUND_PROMPT_CHARS : NOUS_PROMPT_BUDGET_CHARS;
 }

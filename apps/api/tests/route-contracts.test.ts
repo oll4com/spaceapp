@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance, HTTPMethods, InjectOptions, LightMyRequestResponse } from "fastify";
 import type { CataloguedRoute } from "./support/route-catalog.js";
@@ -34,6 +35,8 @@ describe("HTTP route contracts", () => {
   const observed = new Map<string, Partial<Record<ContractCase, LightMyRequestResponse>>>();
 
   beforeAll(async () => {
+    // Routes such as /api/desktop/update.ps1 read files from process.cwd(): the lock holds `npm test`'s answers (cwd apps/api) wherever vitest starts.
+    vi.spyOn(process, "cwd").mockReturnValue(fileURLToPath(new URL("..", import.meta.url)));
     app = await buildRouteContractApp();
     for (const route of routes) {
       for (const method of [route.method].flat()) {
@@ -55,7 +58,7 @@ describe("HTTP route contracts", () => {
       observed.set(key, cases);
     }
   }, 600_000);
-  afterAll(async () => { await app?.close(); });
+  afterAll(async () => { await app?.close(); vi.restoreAllMocks(); });
 
   it("catalogs every route from fastify's own registration", () => {
     expect(catalog.size).toBeGreaterThan(1000);

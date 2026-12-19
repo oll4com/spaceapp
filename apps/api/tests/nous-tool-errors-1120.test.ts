@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Pane, Room } from "@space/contracts";
+import { withHoldCode, type Pane, type Room } from "@space/contracts";
 import { InMemorySpaceStore, SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 import { NEVER_BUY_ANSWER } from "../src/nous/allowances.js";
 import { historicalToolHold } from "../src/nous/tool-holds.js";
@@ -42,7 +42,7 @@ describe("Daily Nous errors 20/11", () => {
   });
 
   it("holds a copilot state read on a pane with no run", async () => {
-    const copilots = { state: async () => { throw new Error("Only copilot panes (Job, Mail, Freelance, Marketing, App Studio) have a run to read here, and Design and Video panes their requests."); } };
+    const copilots = { state: async () => { throw withHoldCode(new Error("Only copilot panes (Job, Mail, Freelance, Marketing, App Studio) have a run to read here, and Design and Video panes their requests."), "SCHEMA"); } };
     expect(await tools({ copilots } as never).execute("space_copilot_state", { room: "Felix", pane: "Andy" }, ctx)).toMatchObject({ ok: false, refused: true });
   });
 

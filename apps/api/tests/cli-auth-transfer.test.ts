@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentRuntime } from "@space/contracts";
-import { BOX_NO_FREE_MODEL, createCliAuthTransfer, createPublicCredentialHost, type CredentialHost } from "../src/cli-auth-transfer.js";
+import { BOX_NO_FREE_MODEL, createCliAuthTransfer, wellFormed, createPublicCredentialHost, type CredentialHost } from "../src/cli-auth-transfer.js";
 import { createCliCredentialStatusCache, observeCliRuntimeCredential } from "../src/cli-runtimes.js";
 
 const login = JSON.stringify({ tokens: { refresh_token: "synthetic-refresh-token" } });
@@ -269,5 +269,13 @@ describe("Nous on a public install (operator decision 2026-10-27, B+C3)", () => 
     } finally {
       agent.close();
     }
+  });
+});
+
+describe("agent turn request JSON", () => {
+  it("replaces a lone surrogate (an emoji cut in two) so the wrapper's jq parses it; whole emoji stay", () => {
+    const json = JSON.stringify({ prompt: `cut \uD83D| tail \uDE00| whole 😀`, nested: { lines: ["\uD83D"] }, turns: 40 }, wellFormed);
+    expect(json).not.toMatch(/\\ud[89a-f]/i);
+    expect(JSON.parse(json)).toEqual({ prompt: "cut \uFFFD| tail \uFFFD| whole 😀", nested: { lines: ["\uFFFD"] }, turns: 40 });
   });
 });

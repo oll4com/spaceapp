@@ -259,7 +259,7 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(hold).toHaveBeenCalledWith(owner, { roomId: "room:cleo0001", roomName: "Cleo", paneId: "pane:emma0001", paneName: "Emma" }, "Run the mail task.", "light");
     // A terminal by its id reopens; one that does not reopen gets nothing and says why.
     f.roomTool.mockClear();
-    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Refused", result: "Room Cleo is capped at 16 active panes." });
+    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Refused", result: "Room Cleo is capped at 16 active panes.", holdCode: "ROOM_FULL" as const, paneCap: 16 });
     const failed = await f.tools.execute("space_send_to_pane", { room: "Cleo", panes: ["pane:bob00001"], text: "Go on." }, ctx);
     expect(f.roomTool).toHaveBeenCalledWith("space_control", expect.objectContaining({ arguments: { actions: [expect.objectContaining({ operation: "reopen" })] } }), expect.anything());
     expect(failed).toMatchObject({ ok: false, refused: true, display: "Bob closed: did not reopen", result: "Bob is closed and did not reopen (Room Cleo is capped at 16 active panes.), so nothing went to it." });
@@ -400,7 +400,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const moved = await f.tools.execute("space_execute", stop(["pane:cody0001"]), ctx);
     expect(moved.result).toMatch(/^\(pane:cody0001 is in room Cleo, not "Main": the call went there/);
     expect(f.roomTool).toHaveBeenLastCalledWith("space_control", expect.objectContaining({ tool: "space_execute" }), expect.objectContaining({ roomId: "room:cleo0001" }));
-    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: "A selected pane is not in this room." });
+    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: "A selected pane is not in this room.", holdCode: "PANE_ELSEWHERE" });
     const split = await f.tools.execute("space_execute", stop(["pane:andy0001", "pane:cody0001"]), ctx);
     expect(split).toMatchObject({ ok: false, result: "A selected pane is not in this room. Cody (pane:cody0001) is in room Cleo: call space_execute once per room." });
   });
@@ -685,7 +685,7 @@ describe("U4: the top tool failures of 19/10", () => {
   it("31/10 REVIEW: a reopen refused at the room's pane cap names the idle or exited panes to close first", async () => {
     // 31/10: three space_execute reopens answered only "Room Alex is capped at 16 active panes".
     const f = tools({}, { "pane:andy0001": "IDLE", "pane:bob00001": "RUNNING" });
-    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: "Room room:main0001 is capped at 16 active panes." });
+    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: "Room room:main0001 is capped at 16 active panes.", holdCode: "ROOM_FULL" as const, paneCap: 16 });
     const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "reopen", target: { paneIds: ["pane:old00001"], state: "ALL" } }] }, ctx);
     // Plan ro5ukMcJnIk4 step 2: the cap is a gate on the protected pane budget, held as REFUSED (no Score tool failure).
     expect(outcome).toMatchObject({ ok: false, refused: true });
@@ -695,7 +695,7 @@ describe("U4: the top tool failures of 19/10", () => {
   it("BZ0hO3NkNbqV: Space Control panes.open's own cap wording is the same refusal", async () => {
     // 15/11 01:26Z: "Room capacity exceeded: ... maximum capacity is 16 panes" was charged as a failed space_execute.
     const f = tools({}, { "pane:andy0001": "IDLE" });
-    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: "FAILED panes.open: Room capacity exceeded: room currently has 16 open panes, maximum capacity is 16 panes. No free slots for 1 requested panes." });
+    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: "FAILED panes.open: Room capacity exceeded: room currently has 16 open panes, maximum capacity is 16 panes. No free slots for 1 requested panes.", holdCode: "ROOM_FULL" as const, paneCap: 16 });
     const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { claude: 1 } } }] }, ctx);
     expect(outcome).toMatchObject({ ok: false, refused: true });
     expect(outcome.result).toMatch(/Idle or exited, close one first .*Andy \(pane:andy0001, idle\)/);
@@ -704,7 +704,7 @@ describe("U4: the top tool failures of 19/10", () => {
   it("R26: space_open_panes refused at the room's pane cap names the panes to close and the rooms with space", async () => {
     // 30/10 17:15 - 1/11 01:20 UTC: 10 space_open_panes answered only "Opening 1 Claude Code pane failed: Room room:… is capped at 16 active panes.".
     const f = tools({ rooms: async () => [room("room:main0001", "Main"), room("room:cleo0001", "Cleo")] }, { "pane:andy0001": "IDLE", "pane:bob00001": "RUNNING" });
-    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Open panes failed", result: "Opening 1 Claude Code pane failed: Room room:main0001 is capped at 16 active panes." });
+    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Open panes failed", result: "Opening 1 Claude Code pane failed: Room room:main0001 is capped at 16 active panes.", holdCode: "ROOM_FULL" as const, paneCap: 16 });
     const outcome = await f.tools.execute("space_open_panes", { room: "Main", panes: [{ type: "claude", count: 1 }] }, ctx);
     expect(outcome).toMatchObject({ ok: false, refused: true });
     expect(outcome.result).toMatch(/is capped at 16 active panes\.\nMain has \d+ open panes\. Idle or exited, close one first .*Andy \(pane:andy0001, idle\)\. Rooms with free slots: Cleo \(\d+ free of 16(, fits these 1)?\)\.$/);
@@ -739,7 +739,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const f = tools({ rooms: async () => [room("room:main0001", "Main"), room("room:cleo0001", "Cleo")], paneNeeds,
       listPanes: async (roomId: string) => roomId === "room:cleo0001" ? [] : [pane("pane:andy0001", "Andy"), pane("pane:bob00001", "Bob")],
       closeouts: { saveRequested: vi.fn(), closed, roomCloseouts: async () => listed as never } });
-    const capped = { ok: false, display: "Open panes failed", result: "Opening 1 Claude Code pane failed: Room room:main0001 is capped at 2 active panes." };
+    const capped = { ok: false, display: "Open panes failed", result: "Opening 1 Claude Code pane failed: Room room:main0001 is capped at 2 active panes.", holdCode: "ROOM_FULL" as const, paneCap: 2 };
     // Main has 2 open panes (Andy, Bob), cap 2, one more asked: one must close. Cody has a needs-you card, so Andy (nothing to save) closes.
     f.roomTool.mockResolvedValueOnce(capped);
     const opened = await f.tools.execute("space_open_panes", { room: "Main", panes: [{ type: "claude", count: 1 }] }, ctx);
@@ -770,7 +770,7 @@ describe("U4: the top tool failures of 19/10", () => {
       inspectPane: (async (target: Pane) => ({ state: target.id === "pane:run8step" ? "RUNNING" : "IDLE" })) as never,
       quotaWaits: async () => [{ paneId: "pane:qta8step", label: "Quota", resetsAt: null, since: null }],
       tasks: { list: async () => [{ id: "task:t8", title: "Daily digest", paneId: "pane:tsk8step", status: "RUNNING", schedule: null }] as never, add: vi.fn() as never, update: vi.fn() as never, rebind: vi.fn() as never } });
-    const capped = { ok: false, display: "Open panes failed", result: "Opening 1 Claude Code pane failed: Room room:main0001 is capped at 5 active panes." };
+    const capped = { ok: false, display: "Open panes failed", result: "Opening 1 Claude Code pane failed: Room room:main0001 is capped at 5 active panes.", holdCode: "ROOM_FULL" as const, paneCap: 5 };
     f.roomTool.mockResolvedValueOnce(capped);
     const opened = await f.tools.execute("space_open_panes", { room: "Main", panes: [{ type: "claude", count: 1 }] }, ctx);
     expect(f.roomTool.mock.calls[1]!.slice(0, 2)).toEqual(["close_pane", { panes: ["pane:fre8step"] }]);
@@ -793,7 +793,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const f = tools({ rooms: async () => [room("room:main0001", "Main"), room("room:cleo0001", "Cleo"), room("room:dino0001", "Dino"), room("room:eva00001", "Eva")],
       listPanes: async (roomId: string) => roomId === "room:main0001" ? open(4, "m") : roomId === "room:cleo0001" ? open(3, "c") : roomId === "room:eva00001" ? [] : open(4, "d"),
       closeouts: { saveRequested: vi.fn(), closed: vi.fn(), roomCloseouts: async () => listed as never } });
-    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Open panes failed", result: "Opening 2 Claude Code panes failed: Room room:main0001 is capped at 4 active panes." });
+    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Open panes failed", result: "Opening 2 Claude Code panes failed: Room room:main0001 is capped at 4 active panes.", holdCode: "ROOM_FULL" as const, paneCap: 4 });
     const refused = await f.tools.execute("space_open_panes", { room: "Main", panes: [{ type: "claude", count: 2 }] }, ctx);
     expect(refused.ok).toBe(false);
     expect(refused.result).toContain("Closable now (memory save verified or nothing to save): Cody (pane:cody0001, idle 50 min, save verified space_memory:bbbb).");
@@ -1404,12 +1404,12 @@ describe("U4: the top tool failures of 19/10", () => {
       // Daily Nous errors 22/11 (space_execute ×3): panes.move failed "Pane CLI Browser is already closed and cannot be moved."
       const f = tools();
       const refusal = "Pane CLI Browser is already closed and cannot be moved. Reopen it first (space_execute {kind:\"pane\",operation:\"reopen\"}), then move it.";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: refusal, error: refusal }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: refusal, error: refusal, evidence: { code: "PANE_CLOSED" } }]));
       const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "panes.move", id: "pane:andy0001", input: { targetRoomId: "room:other001" } }] }, ctx);
       expect(outcome).toMatchObject({ ok: true, display: "Pane already closed: nothing moved" });
       expect(outcome.result).toContain(`Nothing moved: ${refusal} A closed pane needs no move.`);
       // Any other failure in the batch still fails the call.
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: refusal, error: refusal }, { index: 1, status: "FAILED", detail: "Room room:other001 is capped at 6 active panes.", error: "Room room:other001 is capped at 6 active panes." }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: refusal, error: refusal, evidence: { code: "PANE_CLOSED" } }, { index: 1, status: "FAILED", detail: "Room room:other001 is capped at 6 active panes.", error: "Room room:other001 is capped at 6 active panes." }]));
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "panes.move", id: "pane:andy0001", input: { targetRoomId: "room:other001" } },
         { kind: "resource", operation: "panes.move", id: "pane:bob00001", input: { targetRoomId: "room:other001" } }] }, ctx)).not.toMatchObject({ ok: true });
     });
@@ -1418,7 +1418,7 @@ describe("U4: the top tool failures of 19/10", () => {
       // 23/11 REVIEW: panes.move with no id failed "panes.move needs id: the pane id." and counted as a Nous error.
       const f = tools();
       const refusal = "panes.move needs id: the pane id.";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: refusal, error: refusal }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: refusal, error: refusal, evidence: { code: "MISSING_ID" } }]));
       const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "panes.move", input: { targetRoomId: "room:other001" } }] }, ctx);
       expect(outcome).toMatchObject({ ok: false, refused: true, display: "Invalid arguments: id missing" });
       expect(outcome.result).toContain(`Not run: ${refusal} Call it again with "id"`);
@@ -1436,7 +1436,7 @@ describe("U4: the top tool failures of 19/10", () => {
     it("sets a model that failed \"Native state is unknown\" the space_set_pane_model way", async () => {
       // 31/10 10:20 UTC: configure {modelId: claude-opus-5-5} of five Crypto panes failed "Native state is unknown." each.
       const f = tools();
-      f.roomTool.mockResolvedValueOnce(receipt(["pane:andy0001", "pane:bob00001"].map((paneId) => ({ index: 0, paneId, status: "FAILED", detail: "Native state is unknown.", error: "Native state is unknown." }))));
+      f.roomTool.mockResolvedValueOnce(receipt(["pane:andy0001", "pane:bob00001"].map((paneId) => ({ index: 0, paneId, status: "FAILED", detail: "Native state is unknown.", error: "Native state is unknown.", evidence: { code: "PANE_NOT_READY" } }))));
       const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "configure", target: { paneIds: ["pane:andy0001", "pane:bob00001"], state: "OPEN" },
         modelId: "claude-opus-5-5", reasoningEffort: "high", when: "AFTER_TURN" }] }, ctx);
       expect(f.roomTool.mock.calls.filter(([name]) => name === "set_pane_model").map(([, args]) => args)).toEqual([
@@ -1570,7 +1570,7 @@ describe("U4: the top tool failures of 19/10", () => {
       const hold = vi.fn(async () => {});
       const f = tools({ held: { level: async () => "CALM", hold } as never,
         listPanes: async () => [{ ...pane("pane:andy0001", "Andy"), createdAt: new Date(Date.now() - 6_000).toISOString() }, pane("pane:bob00001", "Bob")] });
-      const none = { index: 0, paneId: "pane:andy0001", status: "FAILED", detail: "Pane has no active session.", error: "Pane has no active session." };
+      const none = { index: 0, paneId: "pane:andy0001", status: "FAILED", detail: "Pane has no active session.", error: "Pane has no active session.", evidence: { code: "NO_SESSION" } };
       f.roomTool.mockResolvedValueOnce(receipt([none]));
       f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not set the model", result: JSON.stringify({ status: "FAILED", results: [none] }) });
       const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "configure", target: { paneIds: ["pane:andy0001"], state: "OPEN" },
@@ -1581,7 +1581,7 @@ describe("U4: the top tool failures of 19/10", () => {
 
     it("9/11 tool errors: an account or effort configure on a CLI still starting waits for its session and runs once more", async () => {
       // 14 configure calls in 7 days failed "Pane has no active session." 2-20 s after space_open_panes or a restart (not model-only, so R34-1 missed them).
-      const none = { index: 0, paneId: "pane:andy0001", status: "FAILED", detail: "Pane has no active session.", error: "Pane has no active session." };
+      const none = { index: 0, paneId: "pane:andy0001", status: "FAILED", detail: "Pane has no active session.", error: "Pane has no active session.", evidence: { code: "NO_SESSION" } };
       // The session begins after two 2-second waits.
       const wait = vi.fn(async () => undefined);
       const f = tools({ wait, inspectPane: vi.fn(async () => ({ text: "", state: "IDLE", sessionId: wait.mock.calls.length >= 2 ? "session:1" : null, tasks: [] }) as never) });
@@ -1607,7 +1607,7 @@ describe("U4: the top tool failures of 19/10", () => {
 
     it("R84 12/11: a configure whose CLI is still starting after the 30 s wait is held until its session exists, not failed", async () => {
       // 13 configures in 7 days still failed "Pane has no active session." (the last 12/11 09:20 UTC on Cleo); a model change was already held.
-      const none = { index: 0, paneId: "pane:andy0001", status: "FAILED", detail: "Pane has no active session.", error: "Pane has no active session." };
+      const none = { index: 0, paneId: "pane:andy0001", status: "FAILED", detail: "Pane has no active session.", error: "Pane has no active session.", evidence: { code: "NO_SESSION" } };
       const hold = vi.fn(async () => ({ id: "nous_held:1", waiting: 1 }));
       const wait = vi.fn(async () => undefined);
       const f = tools({ wait, held: { level: async () => "CALM", hold } as never, inspectPane: async () => ({ text: "", state: "STARTING", sessionId: null, tasks: [] }) as never });
@@ -1654,7 +1654,7 @@ describe("U4: the top tool failures of 19/10", () => {
       expect(misplaced).toMatchObject({ ok: false, result: expect.stringContaining("force goes only on a pane close") });
       // 1/11 19:43 UTC: a configure {modelId} on a pane holding a draft named no fix.
       const draft = "Send or clear the current CLI draft before changing model settings.";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, paneId: "pane:andy0001", status: "FAILED", detail: draft, error: draft }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, paneId: "pane:andy0001", status: "FAILED", detail: draft, error: draft, evidence: { code: "DRAFT_PENDING" } }]));
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "configure", target: { paneIds: ["pane:andy0001"] }, modelId: "claude-opus-5-5" }] }, ctx))
         .toMatchObject({ ok: false, result: expect.stringContaining("clear it with space_clear_pane_draft, then configure once") });
     });
@@ -1663,12 +1663,12 @@ describe("U4: the top tool failures of 19/10", () => {
       // 31/10 19:22 UTC: watch cancel acdda808… (an operation's id) failed "Watch not found.".
       const f = tools();
       const id = "acdda8080cf3fc9981a4e6d4a81192a9afd98c0e791bb49f0f37ba5d2a9060d8";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: "Watch not found.", error: "Watch not found." }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: "Watch not found.", error: "Watch not found.", evidence: { code: "NOT_FOUND" } }]));
       const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "watch", operation: "cancel", id }] }, ctx);
       expect(f.roomTool).toHaveBeenLastCalledWith("space_control", { tool: "space_operations", arguments: { operation: "cancel", id } }, expect.anything());
       expect(outcome).toMatchObject({ ok: true, result: expect.stringContaining(`${id} is an operation, not a watch`) });
       // Neither a watch nor an operation: the answer names the id that cancels a queued text.
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: "Watch not found.", error: "Watch not found." }]))
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: "Watch not found.", error: "Watch not found.", evidence: { code: "NOT_FOUND" } }]))
         .mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: "Operation not found." });
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "watch", operation: "cancel", id: "b".repeat(64) }] }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("is cancelled by its control_schedule: id") });
@@ -1677,7 +1677,7 @@ describe("U4: the top tool failures of 19/10", () => {
     it("reads or cancels a schedule in its own room (slice 16, Daily Nous errors ×5 'Schedule belongs to another room.')", async () => {
       const f = tools({ rooms: async () => [room("room:main0001", "Main"), room("room:cleo0001", "Cleo")] });
       const elsewhere = "Schedule belongs to another room: room:cleo0001.";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: elsewhere, error: elsewhere }]))
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: elsewhere, error: elsewhere, evidence: { code: "SCHEDULE_ELSEWHERE", roomId: "room:cleo0001" } }]))
         .mockResolvedValueOnce({ ok: true, display: "Used Space Control (space_execute): COMPLETED", result: JSON.stringify({ status: "COMPLETED", results: [{ index: 0, status: "COMPLETED", detail: "SCHEDULED" }] }) });
       const action = { kind: "watch", operation: "status", id: "control_schedule:abc" };
       const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [action] }, ctx);
@@ -1690,36 +1690,36 @@ describe("U4: the top tool failures of 19/10", () => {
       // 12/11 06:25 and 13/11 04:36 UTC "status: Watch not found."; 12/11 06:24 "The CLI session changed during the model switch."
       const f = tools();
       const notFound = "Watch not found: w1. This room's watches: none (status with no id lists them).";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: notFound, error: notFound }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: notFound, error: notFound, evidence: { code: "NOT_FOUND" } }]));
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "watch", operation: "status", id: "w1" }] }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("This room's watches: none") });
       // Daily Nous errors 14/11 slice 6 (panes.open ×5): a count panes.open refuses names its shape.
       const counts = 'panes.open counts must be {"<pane type>": n}, each n a whole number from 1 to 16 and 1 to 16 panes in total (codex: Too big). Pane types: codex';
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: counts, error: counts }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: counts, error: counts, evidence: { code: "SCHEMA" } }]));
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { codex: 40 } } }] }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Pane types: codex") });
       const changed = "The CLI session changed during the model switch.";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, paneId: "pane:andy0001", status: "FAILED", detail: changed, error: changed }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, paneId: "pane:andy0001", status: "FAILED", detail: changed, error: changed, evidence: { code: "SESSION_CHANGED" } }]));
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "configure", target: { paneIds: ["pane:andy0001"] }, modelId: "claude-opus-5-5", accountProfileId: "acct:1" }] }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("set the model once more with space_set_pane_model") });
       // Daily Nous errors G (7/11 ×3): a configure model change Claude refused names space_set_pane_model.
-      for (const refusal of ["This Claude Code version cannot change the model for one pane only.", "Claude is working; change its model after the current turn."]) {
-        f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, paneId: "pane:andy0001", status: "FAILED", detail: refusal, error: refusal }]));
+      for (const [refusal, code] of [["This Claude Code version cannot change the model for one pane only.", "MODEL_UNSUPPORTED"], ["Claude is working; change its model after the current turn.", "PANE_BUSY"]]) {
+        f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, paneId: "pane:andy0001", status: "FAILED", detail: refusal, error: refusal, evidence: { code } }]));
         expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "configure", target: { paneIds: ["pane:andy0001"] }, modelId: "claude-opus-5-5" }] }, ctx))
           .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("A model change goes through space_set_pane_model") });
       }
       // Daily Nous errors 23/11 19:57Z: a model the CLI's menu lacks is a refusal naming what it offers.
       const menu = "\"gemini-4-neon\" is not available in the CLI's current model menu: this CLI offers gemini-3.8-flash (low/medium/high).";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, paneId: "pane:andy0001", status: "FAILED", detail: menu, error: menu }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, paneId: "pane:andy0001", status: "FAILED", detail: menu, error: menu, evidence: { code: "MODEL_NOT_IN_MENU" } }]));
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "configure", target: { paneIds: ["pane:andy0001"] }, modelId: "gemini-4-neon" }] }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/gemini-3\.8-flash[\s\S]*Configure one it offers/) });
       // 2026-11-16 REVIEW (ops.logs ×9 15/11): an ops call Space's MCP gate held is a gate naming the next call, not a failure.
       const blocked = "SCHEMA_HASH_NOT_ALLOWLISTED: MCP tool execution was blocked by Space policy.";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: blocked, error: blocked }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: blocked, error: blocked, evidence: { code: "MCP_HELD" } }]));
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "ops.logs", input: {} }] }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/SCHEMA_HASH_NOT_ALLOWLISTED[\s\S]*Read the same thing through a CLI pane instead/) });
       const ask = "TOOL_APPROVAL_REQUIRED: MCP tool execution requires an operator approval reason.";
-      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: ask, error: ask }]));
+      f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: ask, error: ask, evidence: { code: "MCP_ASK" } }]));
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "ops.logs", input: {} }] }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("send the same action with approvalReason") });
       // A tool that ran and failed still counts.
@@ -2145,7 +2145,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const moved = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "stop", target: { paneNames: ["Cody"], state: "OPEN" } }] }, ctx);
     expect(moved.result).toMatch(/^Cody is not in "Main"; open in room Cleo\. Nothing done/);
     // A browser operation on a pane whose browser is not running says why and how it starts.
-    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: "Active browser session for pane pane:web00001 was not found." });
+    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: "Active browser session for pane pane:web00001 was not found.", holdCode: "NO_BROWSER", paneId: "pane:web00001" });
     const content = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "browser.content", id: "pane:web00001" }] }, ctx);
     expect(content.result).toContain("Web's browser is not running now: it starts when the operator shows the pane, or when its own CLI calls space_browser_start");
     // R10-8: a pane without a browser is answered before any host call.
@@ -2635,7 +2635,7 @@ describe("Round 19 (R19-2: 48 h to 30/10 02:40 UTC, Nous's failed tool rows)", (
     const plans = [{ id: "clipboard:Sv8aaaaaaaaa", title: "SenseVoice transcription for the Video pane" }, { id: "clipboard:Ot8aaaaaaaaa", title: "Upwork niche" }];
     const f = tools({ plans: { list: async () => plans, get: async () => null, update: vi.fn() } as never });
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Used Space Control (space_execute)", result: JSON.stringify({ status: "FAILED", results: [
-      { index: 0, status: "FAILED", error: "Clipboard item clipboard:plan-sensevoice-f8c63230 was not found." }] }) });
+      { index: 0, status: "FAILED", error: "Clipboard item clipboard:plan-sensevoice-f8c63230 was not found.", evidence: { code: "NOT_FOUND" } }] }) });
     const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "clipboard", operation: "complete", id: "clipboard:plan-sensevoice-f8c63230" }] }, ctx);
     expect(outcome.result).toContain('clipboard:plan-sensevoice-f8c63230 is not one of your clipboard ids (they read clipboard:<12 characters>; space_plans and space_clipboard list them). '
       + 'Open plans with its words: clipboard:Sv8aaaaaaaaa "SenseVoice transcription for the Video pane".');
@@ -2693,14 +2693,14 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect(noted).toMatchObject({ ok: true, result: expect.stringContaining("Run it now: Claude Max has room now (account Max 3: 11% of a window left)") });
     expect(run).toHaveBeenCalledTimes(1);
     // No pool named (a site's daily cap) or a reason: as before.
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180, reason: "the reply needs the lab account's own week" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180, waitsOn: "TIME" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180, waitsOn: "THIRD_PARTY", reason: "the reply needs the lab account's own week" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     // 2026-11-07 REVIEW (6/11 15:06 UTC, a 43-minute goal wait): a wait shorter than an hour and one written in Greek are read against the pool too.
     expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 45 }, ctx)).result).toContain("Run it now: Claude Max has room now");
     const greek = "Επαναφορά του Claude Max dev για το fix του Bruno/Emma (Gemini panes κολλημένα σε RUNNING)";
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: greek, inMinutes: 43 }, ctx)).result).toContain("Run it now: Claude Max has room now");
     claudeLeft = 0;
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180, waitsOn: "TIME" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     expect(await f.tools.execute("space_nous_followup", { op: "add", note: greek, inMinutes: 43 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     expect(run).toHaveBeenCalledTimes(7);
   });
@@ -2720,16 +2720,16 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: "open the fix pane for Finn", inMinutes: 120, reason: "no provider room now" }, ctx)).result).toContain(moved);
     expect(run).toHaveBeenCalledTimes(3);
     // The operator's hands, a site's own cap, or a reason that only this pool can do it: as before.
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "send the brief to Bruno/Dana", inMinutes: 135, reason: "the operator approves it after the Claude reset" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the brief", inMinutes: 150, reason: "the brief needs Finn's own Claude session" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "send the brief to Bruno/Dana", inMinutes: 135, waitsOn: "OPERATOR", reason: "the operator approves it after the Claude reset" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180, waitsOn: "TIME" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the brief", inMinutes: 150, waitsOn: "TIME", reason: "the brief needs Finn's own Claude session" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     // DEV3D-056: the reason the refusal asks for, naming the reset it waits on, and a host's room (no pool): as before.
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: the Opus review", inMinutes: 150, reason: "only Opus can do this review, so it waits for the Claude reset" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: the Opus review", inMinutes: 150, waitsOn: "TIME", reason: "only Opus can do this review, so it waits for the Claude reset" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     expect(await f.tools.execute("space_nous_followup", { op: "add", note: "run the full suite when the hz host has room", inMinutes: 45 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     // No other pool with room: the wait stands.
     codexLeft = 5;
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the dock brief to Bruno/Andy", inMinutes: 150 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "send the reset brief to Bruno/Dana", inMinutes: 135, reason: "Claude Max has no room (noRoomGuard)" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the dock brief to Bruno/Andy", inMinutes: 150, waitsOn: "TIME" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "send the reset brief to Bruno/Dana", inMinutes: 135, waitsOn: "TIME", reason: "Claude Max has no room (noRoomGuard)" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     expect(run).toHaveBeenCalledTimes(10);
   });
 
@@ -2753,15 +2753,16 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect(run).toHaveBeenCalledTimes(4);
   });
 
-  it("10/11 REVIEW: a clock follow-up on something with no known time is set with the memory note to check it now; a timer or scheduled run at a clock time counts as a fixed time", async () => {
+  it("10/11 REVIEW, engproj:2oBuNiIf7jaV: a long clock follow-up without waitsOn is set with the memory note to check it now, whatever its words or reason; a timer or scheduled run at a clock time counts as a fixed time", async () => {
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const f = tools({ followups: { run } as never });
     const note = "verify X post once Marketing Copilot resumes";
-    for (const args of [{ op: "add", note, inMinutes: 240 }, { op: "add", note, inMinutes: 240, reason: "it is paused" }, { op: "add", note, inMinutes: 30 }]) {
+    for (const args of [{ op: "add", note, inMinutes: 240 }, { op: "add", note, inMinutes: 240, reason: "it is paused" }]) {
       const set = await f.tools.execute("space_nous_followup", args, ctx);
-      expect(set.result).toContain("From your memory: \"verify X post once Marketing Copilot resumes\" waits on something with no known time");
+      expect(set.result).toContain("From your memory: Run it now: \"verify X post once Marketing Copilot resumes\" gives no waitsOn");
       expect(set.ok).toBe(true);
     }
+    expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 30 }, ctx)).result).toBe("Set");
     // A time it names (an ETA, a reset, the reason's own time) or a fixed wait: as before.
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: "check the restore once the backup finishes (~04:15 UTC)", inMinutes: 240 }, ctx)).ok).toBe(true);
     expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 240, reason: "its quota resets 18:00 BKK" }, ctx)).ok).toBe(true);
@@ -2850,7 +2851,7 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect(run).toHaveBeenLastCalledWith(owner, expect.not.objectContaining({ inMinutes: 60 }), { paneId: "pane:andy0001", paneLabel: expect.any(String) });
     // A long wait, a reason, or no pane named: the time stays.
     state = "IDLE";
-    for (const args of [{ ...add, note: "Read Main/Andy report once the backup finishes (~04:15 UTC)", inMinutes: 180 }, { ...add, reason: "the release lands 03:00 UTC" }, { ...add, note: "Read the night batch result", inMinutes: 30 }]) {
+    for (const args of [{ ...add, note: "Read Main/Andy report once the backup finishes (~04:15 UTC)", inMinutes: 180, waitsOn: "TIME" }, { ...add, reason: "the release lands 03:00 UTC" }, { ...add, note: "Read the night batch result", inMinutes: 30 }]) {
       expect((await f.tools.execute("space_nous_followup", args, ctx)).result).toBe("Set");
       expect(run).toHaveBeenLastCalledWith(owner, expect.objectContaining({ inMinutes: args.inMinutes }), null);
     }

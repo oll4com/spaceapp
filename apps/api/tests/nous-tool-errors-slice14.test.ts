@@ -34,7 +34,7 @@ describe("Daily Nous errors 14/11 slice 14", () => {
   it("answers the Vault fence on browser.content as a refusal that says when to read again", async () => {
     const f = tools();
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Used Space Control (space_execute): FAILED", result: JSON.stringify({ id: "a".repeat(64), status: "FAILED",
-      results: [{ index: 0, status: "FAILED", paneId: "pane:andy0001", error: "This browser holds a Vault fill: its page is not read until it shows the next page." }] }) });
+      results: [{ index: 0, status: "FAILED", paneId: "pane:andy0001", error: "This browser holds a Vault fill: its page is not read until it shows the next page.", evidence: { code: "VAULT_FILL" } }] }) });
     const outcome = await f.tools.execute("space_execute", { room: "Felix", actions: [{ kind: "resource", operation: "browser.content", id: "pane:andy0001" }] }, ctx);
     expect(outcome).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Read it again once the page has moved on") });
   });

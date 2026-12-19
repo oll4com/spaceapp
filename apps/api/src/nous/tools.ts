@@ -2,7 +2,7 @@ import { missingPaneModel } from "./pane-model-catalogue.js";
 import { deferOpenCodeBrief, confirmedOpenCodeModel, heldSendReady } from "./held-opencode.js";
 import { executePaneTargets, unavailableSendTarget } from "./unavailable-send-target.js"; import { laneOperatorPaneHold } from "./lanes.js";
 import { CAPTAIN_STEPS, releaseChannelToolIssue } from "./release-channel.js";
-import { closedPromptHold, ACK_OPTION, botCheckHold, BRIEF_MODES, catalogueModel, CLI_PREVIEW_CHARS, clip, controlBatchProblem, councilRunText, DATED_FACTS, datedNotes, memoryWhen, NEWEST_FIRST_NOTE, deferralMeta, DESTRUCTIVE_WORDS, documentAskMissing, previewOnlyAsk, editDistance, effortSuffixed, failedFirst, GUARD_EXTERNAL, GUARD_RELEASE, eachPaneModel, ignoredArgsNote, instanceLine, isClosedPane, LINK_DOWN, localUntil, MAIL_READ_CACHE_MS, missingArgsShape, MOVES_BY_NAME, namedSites, NAMES_NEXT_CALL, nearestIssues, noOutcomeToReport, noQuestionRefusal, norm, NOUS_CONVERSATION_PAGE_CHARS, NOUS_LOOK_MAX_BYTES, NOUS_MEMORY_PAGE, NOUS_NOTES_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbConnectionDropped, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, OLD_MESSAGE_CHARS, OPERATOR_HOLDS_CONTROL, operatorAsk, PANE_READY_GATE, PANE_READY_NEXT, paneIdIn, parityLines, parseResults, physicalAskHold, PLAN_FREEZE, PLAN_HOLD_ORDER, PUBLIC_ADDRESS_GATE, PURE_READS, READS_CLOSED, remoteError, renamedArgs, renamedOptionalArg, REOPENS, REPORT_TITLE, RESULT_PAGES_KEEP_MS, ROOM_CAP, sameDecisionAction, SECRET_OR_PRIVATE_GATE, securityAsk, SELF_PAGED, otherCopilotItem, outcomeHold, SIGN_IN_ASK, SUPPORT_ASK, timedFocusSentence, tokenModelReason, unprovenNowHold, VAULT_UNLOCK_ASK, without, withoutOwnAddresses } from "./tool-guards.js";
+import { HELD_CONTROL_CODES, closedPromptHold, ACK_OPTION, botCheckHold, BRIEF_MODES, catalogueModel, CLI_PREVIEW_CHARS, clip, controlBatchProblem, councilRunText, DATED_FACTS, datedNotes, memoryWhen, NEWEST_FIRST_NOTE, deferralMeta, DESTRUCTIVE_WORDS, documentAskMissing, previewOnlyAsk, editDistance, effortSuffixed, failedFirst, GUARD_EXTERNAL, GUARD_RELEASE, eachPaneModel, ignoredArgsNote, instanceLine, isClosedPane, localUntil, MAIL_READ_CACHE_MS, missingArgsShape, MOVES_BY_NAME, namedSites, NAMES_NEXT_CALL, nearestIssues, noOutcomeToReport, noQuestionRefusal, norm, NOUS_CONVERSATION_PAGE_CHARS, NOUS_LOOK_MAX_BYTES, NOUS_MEMORY_PAGE, NOUS_NOTES_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbConnectionDropped, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, OLD_MESSAGE_CHARS, operatorAsk, PANE_READY_NEXT, paneIdIn, parityLines, parseResults, physicalAskHold, PLAN_FREEZE, PLAN_HOLD_ORDER, PURE_READS, READS_CLOSED, remoteError, renamedArgs, renamedOptionalArg, REOPENS, REPORT_TITLE, RESULT_PAGES_KEEP_MS, sameDecisionAction, securityAsk, SELF_PAGED, otherCopilotItem, outcomeHold, SIGN_IN_ASK, SUPPORT_ASK, timedFocusSentence, tokenModelReason, unprovenNowHold, VAULT_UNLOCK_ASK, without, withoutOwnAddresses } from "./tool-guards.js";
 import { folderFiles } from "./operator-asks.js";
 import { closeTicketCardsAskedAgain, manualForAutomaticHold, operatorSaidHold, predictedPaneText, REFUSED_SUBJECT, refusedBy, releaseApproveChecked, releaseLeavesOutHold, resetAskHold } from "./decision-checks.js";
 // The top-level ask, hold and argument helpers live in tool-guards.ts (plan clipboard:ZejoseH6JnBe step 2); still importable from here.
@@ -19,7 +19,7 @@ export type { BrowserTabsRow, NousCopilotDeps, NousCopilotItem, NousToolContext,
 import { clipText, closeFileItems, LESSONS_FORMS, NOUS_PUBLIC_HIDDEN, NOUS_TEXT_LIMITS, nousToolLabel, openRequestCloseItem, schemas, wordClip, type NousToolName } from "./tool-definitions.js";
 // The tool catalogue's own module (plan clipboard:ZejoseH6JnBe step 2); its names stay importable from here.
 export { closeFileItems, NOUS_PUBLIC_HIDDEN, nousToolDefinitions, nousToolLabel, type NousToolDefinition, type NousToolName } from "./tool-definitions.js";
-import { DESIGN_BRIEF_MAX, MAIL_WARMUP_DAILY, mailCampaignCreateSchema, needsOperatorHandsText, nousProgramCompanyName, pendingRuleTags } from "@space/contracts";
+import { DESIGN_BRIEF_MAX, MAIL_WARMUP_DAILY, mailCampaignCreateSchema, needsOperatorHandsText, nousProgramCompanyName, pendingRuleTags, holdCodeOf } from "@space/contracts";
 import { nonSiteSigninNote, safeSigninInput, signinReadSite } from "../site-signins.js";
 import { calendarToolHandlers } from "./calendar-tools.js";
 import { youtubeToolHandlers } from "./youtube-tools.js";
@@ -50,7 +50,7 @@ import { z } from "zod";
 import { operatorWordsBrief } from "./operator-words-brief.js"; import { engineerWorkerAnswer } from "./engineer-worker-answer.js"; import { laneToolHandlers } from "./lanes.js";
 import { NOUS_OBSERVATION_TAG, nousMemoryHasMetadata, operatorCitations, nousMemoryNeedsSource, nousObservation, nousProtectedNote, operatorDeletesNote, operatorMemoryNoteKey, sourcedNoteOutcome } from "./memory-authority.js";
 import { cliToggleRuntimeIds, planIsParked, planParkedSchema, planStepSchema, type PlanParked, type PlanStep, type ClipboardItem, type NousDecision, type Pane, type Room, type SpaceNotification, type NotificationSource, type TaskItem, type UpdatePlanProgressRequest, isNousApproval } from "@space/contracts";
-import { deferralHold, ledgerLines, NO_HOLD_MARK, OPEN_ENDED_WAIT, railDecisionLines } from "./daily-review.js";
+import { DEFERRAL_FOLLOWUP_MIN_MS, ledgerLines, NO_HOLD_MARK, railDecisionLines } from "./daily-review.js";
 import { POOL_LOCK_RULE, type NousProviderRoom } from "./tokens.js";
 import { geminiQuotaHold, unsupportedPaneApiRoute } from "./pane-quota-guard.js";
 import { openPaneTypes } from "./open-pane-types.js";
@@ -705,14 +705,14 @@ export function createNousTools(deps: NousToolDeps) {
       if ("error" in reached) return stopped(found.pane, reached.error);
       const answered = fromRoom(reached.outcome);
       // A running turn takes even "1" or "yes" as its next prompt after the turn; a changed question takes the answer as a prompt held for the first empty prompt, never typed into the new question.
-      if (!answered.ok && (prompt || (idleAnswer && /\(state (?:IDLE|RUNNING)\)/.test(answered.result))) && /is not waiting for an answer/.test(answered.result)) return sendInstead(found.pane, "no longer waited on a prompt");
-      if (!answered.ok && idleAnswer && deps.held && /question changed/.test(answered.result)) {
+      if (!answered.ok && answered.holdCode === "PANE_NOT_READY" && answered.paneState && (prompt || (idleAnswer && (answered.paneState === "IDLE" || answered.paneState === "RUNNING")))) return sendInstead(found.pane, "no longer waited on a prompt");
+      if (!answered.ok && idleAnswer && deps.held && answered.holdCode === "PROMPT_CHANGED") {
         const label = paneLabel(found.pane);
         await deps.held.hold(ctx.owner, { roomId: room.id, roomName: room.name, paneId: found.pane.id, paneName: label }, args.answer!.trim(), "light");
         return { ok: true, display: `Held for ${label}'s next prompt`, result: `${label}'s question changed before the answer landed, so it was not typed into the new one: "${clipText(args.answer!.trim(), 60)}" `
           + "is held as its next prompt and goes at its first empty prompt (tried each minute, 3 times; you hear back in the inbox). Do not send it again; read the pane (space_read_pane) for what it asks now." };
       }
-      if (!answered.ok && PANE_READY_GATE.test(answered.result)) return { ...answered, refused: true, result: !idleAnswer && /\(state IDLE\)/.test(answered.result) ? `${paneLabel(found.pane)} is not waiting for an answer (state IDLE); its prompt is already gone, so nothing was typed.${PANE_READY_NEXT}` : `${answered.result}${PANE_READY_NEXT}` };
+      if (!answered.ok && (answered.holdCode === "PANE_NOT_READY" || answered.holdCode === "PROMPT_CHANGED")) return { ...answered, refused: true, result: !idleAnswer && answered.paneState === "IDLE" ? `${paneLabel(found.pane)} is not waiting for an answer (state IDLE); its prompt is already gone, so nothing was typed.${PANE_READY_NEXT}` : `${answered.result}${PANE_READY_NEXT}` };
       // Daily review 2026-10-21: "no observable response" came back 16 times in 7 days, often five times in a row with the same answer.
       return !answered.ok && /no observable response/i.test(answered.result) ? { ...answered, result: `${answered.result} The screen did not change: `
         + "the prompt may have closed, may need Enter (submit true) or may take arrow keys only. Read the pane (space_read_pane) before you answer again; never repeat the same answer." } : answered;
@@ -726,7 +726,7 @@ export function createNousTools(deps: NousToolDeps) {
       const open = async () => moveOpenedCopilots(copilots, await withPaneModel(model, fromRoom(await deps.roomTool("open_panes", { panes: args.panes }, roomCtx(ctx, room.id))), (pane) => execute("space_set_pane_model", { room: room.id, pane, modelId: model! }, ctx)), () => deps.listPanes(room.id), deps.switchRuntime && ((pane, runtimeId) => deps.switchRuntime!(ctx.owner, pane, runtimeId)));
       const raw = await open(); if (raw.ok && args.panes.some((entry) => runtimeOfType(entry.type) === "cli:claude")) memoryNote(ctx, CLAUDE_PANE_EFFORT_NOTE);
       const first = raw.ok ? raw : geminiQuotaHold(raw, await deps.providerRooms?.(ctx.owner).catch(() => []) ?? []);
-      const cap = first.ok ? null : Number(/is capped at (\d+) active panes/.exec(first.result)?.[1] ?? NaN);
+      const cap = first.ok || first.holdCode !== "ROOM_FULL" ? null : first.paneCap ?? room.paneCap;
       const asking = args.panes.reduce((sum, entry) => sum + entry.count, 0);
       if (!cap || !deps.closeouts?.roomCloseouts) return capNote(ctx.owner, room, first, null, asking);
       // R43-1: a room at its cap first closes finished panes with a verified save (or nothing to save), oldest finished first, only as many as the open needs; then it opens again.
@@ -1182,13 +1182,13 @@ export function createNousTools(deps: NousToolDeps) {
       }
       const failures = results.filter((entry) => entry.status === "FAILED");
       // A closed pane has no place to leave, so moving it is a no-op answered as such, not a failed call.
-      const closedMove = (entry: (typeof results)[number]) => /is already closed and cannot be moved/.test(entry.error || entry.detail || "");
+      const closedMove = (entry: (typeof results)[number]) => entry.evidence?.code === "PANE_CLOSED";
       if (failures.length && failures.every(closedMove) && results.every((entry) => entry.status === "COMPLETED" || entry.status === "PENDING" || closedMove(entry))) {
         return { ok: true, display: "Pane already closed: nothing moved", result: `Nothing moved: ${[...new Set(failures.map((entry) => entry.error || entry.detail))].join(" ")} `
           + `A closed pane needs no move. To have it in the other room, reopen it (space_execute pane reopen) and move it then.\n${receipt.result}` };
       }
       // 23/11 REVIEW (space_execute panes.move "needs id"): an action without its id ran nothing; it is held like Invalid arguments, not a failed call.
-      const needsId = (entry: (typeof results)[number]) => / needs id: /.test(entry.error || entry.detail || "");
+      const needsId = (entry: (typeof results)[number]) => entry.evidence?.code === "MISSING_ID";
       if (failures.length && failures.every(needsId) && results.every((entry) => entry.status === "COMPLETED" || entry.status === "PENDING" || needsId(entry))) {
         return hold("Invalid arguments: id missing", `Not run: ${[...new Set(failures.map((entry) => entry.error || entry.detail))].join(" ")} `
           + `Call it again with "id" (space_room_status lists the panes' ids).${results.length > failures.length ? " The batch's other actions ran." : ""}\n${receipt.result}`);
@@ -1196,7 +1196,7 @@ export function createNousTools(deps: NousToolDeps) {
       // A model change goes the space_set_pane_model way, which holds it until the CLI starts (R25-3).
       const modelOnly = (index: number) => { const action = calm.actions[index] ?? {}; return action.kind === "configure" && typeof action.modelId === "string" && !action.accountProfileId; };
       // R34-1 (1/11 17:50, 20:16, 21:52 UTC): "Pane has no active session." 3-14 s after space_open_panes is the same CLI still starting.
-      if (failures.length && failures.every((entry) => entry.paneId && /^(?:Native state is unknown|Pane has no active session)/.test(entry.error ?? "") && modelOnly(entry.index ?? 0))) {
+      if (failures.length && failures.every((entry) => entry.paneId && (entry.evidence?.code === "PANE_NOT_READY" || entry.evidence?.code === "NO_SESSION") && modelOnly(entry.index ?? 0))) {
         const set = await Promise.all(failures.map((entry) => {
           const action = calm.actions[entry.index ?? 0]!;
           return handlers.space_set_pane_model({ room: room.id, pane: entry.paneId!, modelId: String(action.modelId),
@@ -1273,7 +1273,7 @@ export function createNousTools(deps: NousToolDeps) {
           + `Do not send it again.${results.length > failures.length ? `\n${receipt.result}` : ""}`);
       }
       // Space Control cancels an operation and its after-turn texts by the operation's id (R25-3).
-      const watch = failures.length === 1 && results.length === 1 && failures[0]!.error === "Watch not found." ? calm.actions[0] : null;
+      const watch = failures.length === 1 && results.length === 1 && failures[0]!.evidence?.code === "NOT_FOUND" ? calm.actions[0] : null;
       if (watch?.kind === "watch" && watch.operation === "cancel" && typeof watch.id === "string" && !watch.id.startsWith("control_")) {
         const cancelled = fromRoom(await deps.roomTool("space_control", { tool: "space_operations", arguments: { operation: "cancel", id: watch.id } }, roomCtx(ctx, room.id)));
         if (cancelled.ok) forgetQueueSend(ctx.owner, watch.id);
@@ -1284,7 +1284,7 @@ export function createNousTools(deps: NousToolDeps) {
           + `A text queued after a turn is cancelled by its control_schedule: id (the send's receipt names it): space_execute {"actions":[{"kind":"watch","operation":"cancel","id":"control_schedule:…"}]}.` };
       }
       // Slice 16 (Daily Nous errors ×5 in 7 d "status: Schedule belongs to another room."): a schedule is read or cancelled in its own room.
-      const scheduleRoom = failures.length === 1 && results.length === 1 ? /^Schedule belongs to another room: (room:\S+)\.$/.exec(failures[0]!.error ?? "")?.[1] : undefined;
+      const scheduleRoom = failures.length === 1 && results.length === 1 && failures[0]!.evidence?.code === "SCHEDULE_ELSEWHERE" ? failures[0]!.evidence.roomId : undefined;
       const own = scheduleRoom ? (await deps.rooms(ctx.owner)).find((entry) => entry.id === scheduleRoom) : undefined;
       if (own) {
         const there = failedFirst(fromRoom(await deps.roomTool("space_control", { tool: "space_execute", arguments: { actions: calm.actions } }, roomCtx(ctx, own.id, confirmed))), calm.actions);
@@ -1292,28 +1292,20 @@ export function createNousTools(deps: NousToolDeps) {
       }
       const outcome = failedFirst(receipt, calm.actions);
       // A missing watch or a CLI restarted under the switch is a refusal naming the room's watches or the fix; a configure model change is space_set_pane_model's, which holds it or says it is final.
-      const modelBusy = /^(?:This Claude Code version cannot change the model for one pane only|Claude is working; change its model after the current turn|Wait for this CLI turn to finish before changing models)/;
-      // Daily Nous errors 23/11 19:57Z (configure "gemini-4-neon" on a pane whose menu lacks it): the controller read the menu and names what it offers.
-      const menuMiss = /^(?:"[^"]*" is (?:not available in the CLI's current model menu|no Claude model)|\S+ has no effort (?:"[^"]*"|set)(?: in the CLI's current model menu)?): (?:this CLI|Claude) offers /;
-      // A count or pane type panes.open refuses names the shape and the types; the Vault fence on a page holding a fill is a gate, and the answer says when to read again.
-      const vaultFill = /^This browser holds a Vault fill/;
-      // An ops.* call held by Space's MCP gate (mcp-tool-executor.ts) is a gate, not Nous's failure.
-      const mcpHeld = /^(?:GATEWAY_DISABLED|TOOL_NOT_FOUND|SERVER_NOT_FOUND|SERVER_CONFIG_MISSING|TRANSPORT_NOT_SUPPORTED|SERVER_NOT_VERIFIED|TOOL_NOT_VERIFIED|SCHEMA_HASH_INVALID|SCHEMA_HASH_NOT_ALLOWLISTED): /;
-      const mcpAsk = /^(?:GATEWAY_ALWAYS_ASK|RISK_APPROVAL_REQUIRED|TOOL_APPROVAL_REQUIRED): /;
-      // 18/11 (configure ×12): an account profile this host has not (the gateway one works since) is the caller's name, not a failure.
-      const held = (entry: { error?: string }) => /^(?:Watch not found|The CLI session changed during the model switch|panes\.open counts must be|Unknown pane type '|Antigravity account profile "[^"]+" is not found\.)/.test(entry.error ?? "")
-        || modelBusy.test(entry.error ?? "") || menuMiss.test(entry.error ?? "") || vaultFill.test(entry.error ?? "") || mcpHeld.test(entry.error ?? "") || mcpAsk.test(entry.error ?? "");
+      // Each failure's Space Control code (space-control.ts holdEvidence): a missing watch, a CLI restarted under the switch, a busy or unsupported model change, a model the menu lacks, the Vault fence and the MCP gate are refusals naming the fix.
+      const has = (code: string) => outcome.holdCode === code || failures.some((entry) => entry.evidence?.code === code);
+      const held = (entry: { evidence?: { code?: string } }) => HELD_CONTROL_CODES.has(entry.evidence?.code ?? "");
       if (!outcome.ok && failures.length && failures.every(held)) {
-        Object.assign(outcome, { refused: true, result: `${outcome.result}${failures.some((entry) => mcpHeld.test(entry.error ?? ""))
+        Object.assign(outcome, { refused: true, result: `${outcome.result}${has("MCP_HELD")
           ? "\nNot a failure: Space's MCP gate held this ops call (the code above): the tool's registry entry or server config does not let it run until the API restarts "
             + "and refreshes the registry, so repeating it holds it again. Read the same thing through a CLI pane instead (space_send_to_pane: ask it to run space_logs or space_status). Nothing ran." : ""}${
-          failures.some((entry) => mcpAsk.test(entry.error ?? "")) ? "\nThis ops call needs the operator's yes: ask with space_ask_operator, then send the same action with approvalReason naming their answer. Nothing ran." : ""}${failures.some((entry) => vaultFill.test(entry.error ?? ""))
+          has("MCP_ASK") ? "\nThis ops call needs the operator's yes: ask with space_ask_operator, then send the same action with approvalReason naming their answer. Nothing ran." : ""}${has("VAULT_FILL")
           ? "\nNot a failure: the page still shows the login Space filled from the Vault. Read it again once the page has moved on (the form submitted, the next page shown); "
-            + "until then space_look shows nothing either. Nothing was read." : ""}${failures.some((entry) => /^The CLI session/.test(entry.error ?? ""))
+            + "until then space_look shows nothing either. Nothing was read." : ""}${has("SESSION_CHANGED")
           ? "\nThe pane's CLI restarted while its model was switched: read it (space_read_pane), then set the model once more with space_set_pane_model." : ""}${
-          failures.some((entry) => modelBusy.test(entry.error ?? "")) ? "\nA model change goes through space_set_pane_model: it waits for a running turn to end, "
+          (has("PANE_BUSY") || has("MODEL_UNSUPPORTED")) ? "\nA model change goes through space_set_pane_model: it waits for a running turn to end, "
             + "and a Claude pane whose version cannot change one pane's model keeps its model (do not retry it). Nothing changed." : ""}${
-          failures.some((entry) => menuMiss.test(entry.error ?? "")) ? "\nNot a failure: that CLI's model menu lacks the model asked for. Configure one it offers (listed above), "
+          has("MODEL_NOT_IN_MENU") ? "\nNot a failure: that CLI's model menu lacks the model asked for. Configure one it offers (listed above), "
             + "or open a pane of a CLI whose menu has it (space_open_panes). Nothing changed." : ""}` });
       }
       if (idle.length) Object.assign(outcome, { result: `${idle.join("; ")}.\n${outcome.result}` });
@@ -1328,22 +1320,23 @@ export function createNousTools(deps: NousToolDeps) {
       const startedNote = outcome.ok && starting.size ? await accountNote(roomPanes.filter((pane) => starting.has(pane.id))) : "";
       if (startedNote) Object.assign(outcome, { result: `${outcome.result}${startedNote}` });
       // Say what the next call is; when every failure is a pane with no active session, the CLI's state failed, not the call, and the answer names the fix.
-      const noSession = failures.length > 0 && failures.every((entry) => /^Pane has no active session/.test(entry.error || entry.detail || ""));
-      if (!outcome.ok && /Pane has no active session/.test(outcome.result)) Object.assign(outcome, { ...(noSession ? { refused: true } : {}), result: `${outcome.result}\nNo active session: that pane's CLI is not `
+      const noSession = failures.length > 0 && failures.every((entry) => entry.evidence?.code === "NO_SESSION");
+      if (!outcome.ok && has("NO_SESSION")) Object.assign(outcome, { ...(noSession ? { refused: true } : {}), result: `${outcome.result}\nNo active session: that pane's CLI is not `
         + "running (closed, exited, or still starting after space_open_panes). Read it with space_read_pane; if it is not starting, start it with space_restart_pane, "
         + "then configure it again. A model change alone goes through space_set_pane_model, which waits for the CLI to start." });
       // Item 11 (7 in 48 h): a browser operation on a pane with no live browser says what the pane is and how its browser starts.
-      const noBrowser = outcome.ok ? null : /Active browser session for pane (\S+?) was not found/.exec(outcome.result)?.[1];
+      const noBrowser = outcome.ok ? null : failures.find((entry) => entry.evidence?.code === "NO_BROWSER")?.evidence?.paneId ?? (outcome.holdCode === "NO_BROWSER" ? outcome.paneId : null);
       if (noBrowser) return { ...outcome, result: `${outcome.result} ${noBrowserWhy(roomPanes.find((entry) => entry.id === noBrowser) ?? null, noBrowser)}` };
-      if (!outcome.ok && ROOM_CAP.test(outcome.result)) return capNote(ctx.owner, room, outcome);
+      if (!outcome.ok && outcome.holdCode === "ROOM_FULL") return capNote(ctx.owner, room, outcome);
       // R39-1 (1/11 19:43 UTC): a configure on a pane holding a draft named no fix (space_set_pane_model's answer does).
-      if (!outcome.ok && /Send or clear the current CLI draft/.test(outcome.result)) return { ...outcome, result: `${outcome.result}\nIts composer holds a draft: if that is text you sent, `
+      if (!outcome.ok && has("DRAFT_PENDING")) return { ...outcome, result: `${outcome.result}\nIts composer holds a draft: if that is text you sent, `
         + "clear it with space_clear_pane_draft, then configure once; an operator's draft stays: configure after they send it." };
       // R19-2 (29/10: 2 completes of guessed ids, "clip-plan-claude-…", "clipboard:plan-sensevoice-…"): name the open plans sharing its words.
-      const unknownItem = outcome.ok ? null : /Clipboard item (\S+) was not found/.exec(outcome.result)?.[1];
+      const missingItem = outcome.ok ? undefined : failures.find((entry) => entry.evidence?.code === "NOT_FOUND" && calm.actions[entry.index ?? -1]?.kind === "clipboard");
+      const unknownItem = missingItem ? String(calm.actions[missingItem.index!]!.id) : null;
       if (unknownItem) return { ...outcome, refused: true, result: `${outcome.result}\n${await unknownItemNote(ctx.owner, unknownItem)}` };
       // Item 9: panes split over rooms (the resolver moves a call only when one other room holds them all): name each one's room.
-      if (!outcome.ok && /A selected pane is not in this room/.test(outcome.result)) {
+      if (!outcome.ok && has("PANE_ELSEWHERE")) {
         const ids = [...new Set(calm.actions.flatMap((action) => ((action.target as { paneIds?: string[] } | undefined)?.paneIds ?? [])))].filter((id) => !roomPanes.some((pane) => pane.id === id));
         const homes: string[] = [];
         for (const other of await deps.rooms(ctx.owner).catch(() => [] as Room[])) {
@@ -2438,7 +2431,7 @@ export function createNousTools(deps: NousToolDeps) {
           // Daily Nous errors 13/11 09:13 (a misnamed path): a missing file is refused with the nearest names (record ids left refs.files above).
           const missing = unreadable.filter((file) => /^No file or folder /.test(file.error!));
           // A private or secret file is a refusal too; a binary one is answered with the call to make.
-          return (unreadable.every((file) => SECRET_OR_PRIVATE_GATE.test(file.error!) || missing.includes(file) || binary.includes(file)) ? hold : fail)(`${unreadable.length === 1 ? `${unreadable[0]!.ref} is` : `${unreadable.length} files are`} not readable by Space`, `${unreadable.map((file) => `${file.ref}: ${folders.includes(file) ? file.error : clipText(file.error!, 200)}`).join(" ")} `
+          return (unreadable.every((file) => file.holdCode === "SECRET_PATH" || file.holdCode === "PRIVATE_FILE" || missing.includes(file) || binary.includes(file)) ? hold : fail)(`${unreadable.length === 1 ? `${unreadable[0]!.ref} is` : `${unreadable.length} files are`} not readable by Space`, `${unreadable.map((file) => `${file.ref}: ${folders.includes(file) ? file.error : clipText(file.error!, 200)}`).join(" ")} `
             + (folders.length ? "Ask again with those files in refs.files. " : "")
             + (binary.length + folders.length + missing.length < unreadable.length ? "The operator would see no text on the card. Make each file readable (chmod 644 or 664: have the pane that wrote it run it, or write a copy with space_files_write) and ask again." : "")
             + (binary.length ? `${binary.length < unreadable.length ? " " : ""}A binary file reaches the card as an Agent File the operator opens: ${binary.map((file) => `space_agent_files_add {"path": ${JSON.stringify(file.ref)}, "folder": "Documents"}`).join(", ")} `
@@ -3185,7 +3178,7 @@ export function createNousTools(deps: NousToolDeps) {
         const parity = await links.parity(ctx.owner, args.instance);
         return { ok: true, display: `Checked ${parity.link.label}`, result: `${instanceLine(parity.link)}\n${parityLines(parity)}` };
       } catch (error) {
-        if (error instanceof InstanceLinkError) return linkError(error.message);
+        if (error instanceof InstanceLinkError) return linkError(error);
         throw error;
       }
     },
@@ -3198,7 +3191,7 @@ export function createNousTools(deps: NousToolDeps) {
         return { ok: true, display: `${lent.ai ? "Lending" : "Stopped lending"} AI accounts to ${lent.link.label}`,
           result: `${instanceLine(lent.link)}\nLend AI accounts: ${lent.ai ? "on" : "off"}${lent.aiError ? ` (its error: ${lent.aiError})` : ""}.` };
       } catch (error) {
-        if (error instanceof InstanceLinkError) return linkError(error.message);
+        if (error instanceof InstanceLinkError) return linkError(error);
         throw error;
       }
     },
@@ -3237,11 +3230,11 @@ export function createNousTools(deps: NousToolDeps) {
       } catch (error) {
         // A name no link has answers with the linked ones, like a pane name (×7 in 7 d): the next call has what it needs.
         if (error instanceof LinkNotSentError) return hold(error.message, error.message);
-        if (error instanceof InstanceLinkError && LINK_DOWN.test(error.message)) {
+        if (error instanceof InstanceLinkError && holdCodeOf(error) === "LINK_DOWN") {
           const link = known ?? (await links.list(ctx.owner).catch(() => [])).find((entry) => entry.id === args.instance || entry.label === args.instance);
           if (link) linkDown.set(link.id, { at: new Date().toISOString(), error: error.message });
         }
-        if (error instanceof InstanceLinkError) return linkError(error.message);
+        if (error instanceof InstanceLinkError) return linkError(error);
         throw error;
       }
     },
@@ -3289,7 +3282,7 @@ export function createNousTools(deps: NousToolDeps) {
           + `${args.roomId}, ${sent.size} bytes, SHA-256 ${sent.sha256} checked there${sent.resumedFrom ? `, resumed from byte ${sent.resumedFrom}` : ""}.` };
       } catch (error) {
         if (error instanceof LinkFileError && error.refused) return hold(error.message, error.message);
-        if (error instanceof InstanceLinkError || error instanceof LinkFileError) return linkError(error.message);
+        if (error instanceof InstanceLinkError || error instanceof LinkFileError) return linkError(error);
         throw error;
       }
     },
@@ -3449,11 +3442,17 @@ export function createNousTools(deps: NousToolDeps) {
       else if (near) { pane = near.pane; delete followup.at; delete followup.inMinutes; }
       // Queue items 846 + 915: only a time trigger is weighed; a ticket or a pane is a real event to wait for.
       if (followup.op === "add" && !followup.ticket && !pane) {
-        const words = `${followup.note ?? ""} ${reason ?? ""}`;
-        if (OPEN_ENDED_WAIT.test(words) && !deferralHold(words)) memoryNote(ctx, `From your memory: "${clipText(followup.note ?? "", 160)}" waits on something with no known time, `
-          + "so a clock follow-up only guesses. Check it now; to be woken when a pane's turn ends give room and pane, for a ticket give ticket; or name the time it really happens (a date, a reset, an ETA).");
-        const runNow = await deferralProblem(ctx.owner, followup.note ?? "", followup.at ?? (followup.inMinutes ? new Date(Date.now() + followup.inMinutes * 60_000).toISOString() : null), reason);
-        if (runNow) { memoryNote(ctx, `From your memory: ${runNow.replace(/ Nothing was set\.$/, "")}`); if (followup.note) followup.note = `${followup.note} ${NO_HOLD_MARK}`; }
+        // engproj:2oBuNiIf7jaV (Nous answer A, operator order 7e946cdd: no refusal): the typed waitsOn, not the words, says whether a long wait is held.
+        const until = followup.at ?? (followup.inMinutes ? new Date(Date.now() + followup.inMinutes * 60_000).toISOString() : null);
+        const long = !!until && Date.parse(until) - Date.now() > DEFERRAL_FOLLOWUP_MIN_MS;
+        const runNow = !long ? null : !followup.waitsOn ? `Run it now: "${clipText(followup.note ?? "", 160)}" gives no waitsOn, so nothing named holds it past the hour. `
+          + "Do it in this turn; if something real holds it, give waitsOn (TIME, OPERATOR, THIRD_PARTY), or ticket, or room and pane."
+          : followup.waitsOn === "TICKET" || followup.waitsOn === "PANE_TURN" ? `waitsOn ${followup.waitsOn} on a clock only guesses: give ${followup.waitsOn === "TICKET" ? "ticket" : "room and pane"} so it fires on the event.`
+          : null;
+        // A quota pool with room now is the more exact note; the typed one stands when none has.
+        const said = await deferralProblem(ctx.owner, followup.note ?? "", until, reason, true) ?? runNow;
+        if (said) memoryNote(ctx, `From your memory: ${said.replace(/ Nothing was set\.$/, "")}`);
+        if (long && !followup.waitsOn && followup.note) followup.note = `${followup.note} ${NO_HOLD_MARK}`;
         // A notification that waits on no one (closed already, or no operator ask still open) is resolved now, not reminded of.
         if (!reason && deps.notifications?.get) for (const id of new Set(followup.note?.match(/\bnotification:[A-Za-z0-9_-]{6,80}/g) ?? [])) {
           const item = await deps.notifications.get!(ctx.owner, id).catch(() => null);
@@ -3801,19 +3800,19 @@ export function createNousTools(deps: NousToolDeps) {
       resultPages.set(`${ctx.owner}:${ctx.callId}`, { at: Date.now(), text: whole, tool, call: ctx.callId, turn: ctx.turnId });
       return { ...outcome, result: whole.length <= NOUS_TOOL_RESULT_MAX_CHARS ? whole : pageOf(whole, 0, ctx.callId) };
     } catch (error) {
-      orderLessonNotes.delete(`${ctx.owner}:${ctx.callId}`); claim.release();
+      orderLessonNotes.delete(`${ctx.owner}:${ctx.callId}`); claim.release(); const holdCode = holdCodeOf(error);
       // Plan ro5ukMcJnIk4 step 2: the public-address gate (private, local or credentialed hosts) is a refusal, not a failed check.
-      if (error instanceof PublicUrlRefusedError && (tool === "space_self_check" || PUBLIC_ADDRESS_GATE.test(error.message))) return hold(`${nousToolLabel(tool, raw)}: refused`, error.message);
+      if (error instanceof PublicUrlRefusedError && (tool === "space_self_check" || holdCodeOf(error) === "PRIVATE_ADDRESS")) return hold(`${nousToolLabel(tool, raw)}: refused`, error.message);
       // 9/11 tool errors (59 failed in 7 days): the secret-path and private-file guards (files.ts, git.ts) refused correctly; GATE, not a mistake.
-      if (error instanceof Error && (SECRET_OR_PRIVATE_GATE.test(error.message) || NAMES_NEXT_CALL.test(error.message))) return hold(`${nousToolLabel(tool, raw)}: refused`, error.message);
+      if (error instanceof Error && holdCode && NAMES_NEXT_CALL.has(holdCode)) return hold(`${nousToolLabel(tool, raw)}: refused`, error.message);
       // A guessed path or artifact id is answered with the nearest paths, a folder's files or the newest artifact: a refusal; the live answer matches the score (tool-holds.ts), so binary or over-size reads too.
       if ((tool === "space_files_read" || tool === "space_files_list" || tool === "space_files_write") && error instanceof Error && historicalToolHold(tool, error.message)) {
         return hold(`${nousToolLabel(tool, raw)}: ${/^No (?:file or folder|Agent Files)/.test(error.message) ? "no such path" : "refused"}`, error.message);
       }
       // Daily Nous errors 20/11 (plan_update 15/11 "Plan clipboard:… is not an open plan."): the plan map's answer to the dependencies named.
       if (tool === "space_plan_update" && error instanceof Error && (PLAN_MAP_ANSWER.test(error.message) || PLAN_NO_STEP.test(error.message))) return hold(`${nousToolLabel(tool, raw)}: refused`, error.message);
-      if (error instanceof Error && PANE_READY_GATE.test(error.message)) return hold(`${nousToolLabel(tool, raw)}: held`, `${error.message}${PANE_READY_NEXT}`);
-      if (error instanceof Error && OPERATOR_HOLDS_CONTROL.test(error.message)) return hold(`${nousToolLabel(tool, raw)}: the operator controls this pane`,
+      if (error instanceof Error && (holdCode === "PANE_NOT_READY" || holdCode === "PROMPT_CHANGED")) return hold(`${nousToolLabel(tool, raw)}: held`, `${error.message}${PANE_READY_NEXT}`);
+      if (error instanceof Error && holdCode === "OPERATOR_HOLDS_CONTROL") return hold(`${nousToolLabel(tool, raw)}: the operator controls this pane`,
         "Not done: the operator holds this CLI pane's control in their browser, so Space keeps every other hand off it. Leave the pane to them; "
         + "act on it once they release control, or ask them with space_ask_operator if it cannot wait.");
       // A pane's unreadable (0600) file answer says how to fix it, and guessed plan ids name the real plans.

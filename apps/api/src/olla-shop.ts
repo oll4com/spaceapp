@@ -79,3 +79,9 @@ export type PaymentCheck = { status: "FOUND" | "NOT_FOUND"; bank?: string; date?
 /** The line the review card shows, so the operator reads the bank check with the reply. */
 export const paymentLine = (check: PaymentCheck | undefined) => !check ? null
   : `Payment check: ${check.status === "FOUND" ? `found ${check.amount} on ${check.date} at ${check.bank}` : "NOT FOUND"} (source: ${check.source})`;
+
+// Operator 19/12 (SK1621101 «ετοιμοπαράδοτο;» answered with no stock look): a reply about a product may carry its live example.invalid stock, shown on the card.
+export type StockCheck = { products: Array<{ productCode: string; amount: number }>; source: string };
+/** The line the review card shows, so Nous and the operator read the stock with the reply. */
+export const stockLine = (check: StockCheck | undefined) => !check?.products.length ? null : `Stock check (example.invalid): ${check.products
+  .map((item) => `${item.productCode} ${item.amount > 0 ? `${item.amount} in stock` : "OUT OF STOCK"}`).join(", ")} (source: ${check.source})`;

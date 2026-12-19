@@ -8,7 +8,7 @@ import {
 } from "@space/contracts";
 import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
 import { latestRunStart } from "../copilot-run-starter.js";
-import type { CopilotRunStarter, NeedsYouStated } from "@space/contracts";
+import { withHoldCode, type CopilotRunStarter, type NeedsYouStated } from "@space/contracts";
 import type { MailCopilotRepository } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText, reviewRequiringMemories, type ForbiddingDraft } from "@space/db";
@@ -31,7 +31,7 @@ import { linksMissingFromText } from "../mail-html-text.js";
 import { mailCopilotNoticeKey } from "./notify.js";
 import { claimedLeft } from "./inbox-census.js";
 import { offeredStep } from "../nous/offered-step.js";
-import { courtesyReply, needsPaymentCheck, OLLA_MAILBOX, PAID_CLAIM_NOT_FOUND, paidClaimWithoutPayment, PAYMENT_CHECK_MISSING, paymentLine, shopMailForOperator, SKROUTZ_ORDER_NOTE, skroutzOrder, type PaymentCheck } from "../olla-shop.js";
+import { courtesyReply, needsPaymentCheck, OLLA_MAILBOX, PAID_CLAIM_NOT_FOUND, paidClaimWithoutPayment, PAYMENT_CHECK_MISSING, paymentLine, shopMailForOperator, SKROUTZ_ORDER_NOTE, skroutzOrder, stockLine, type PaymentCheck, type StockCheck } from "../olla-shop.js";
 import { OPERATOR_READS_ACCOUNT_REASON, operatorReadsAccount } from "./operator-reads.js";
 import { replyRuleUnmet } from "./reply-word-rule.js";
 import { companiesNamed } from "./company-mix.js";
@@ -931,7 +931,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   /** The agent's archive, trash or move of a shape the operator restored RESTORE_GUARD_MIN+ times (any account, LEARN_WINDOW_MS) is refused; it only blocks. */
   async function refuseRestoredShape(owner: string, client: GmailClient, account: string, threadId: string): Promise<void> {
     const refusal = await restoredShape(owner, client, account, threadId);
-    if (refusal) throw new SpaceConflictError(`Not moved out of the inbox: ${refusal}. Leave it in the inbox; report needs_user if it waits on the operator. Nothing was changed.`);
+    if (refusal) throw withHoldCode(new SpaceConflictError(`Not moved out of the inbox: ${refusal}. Leave it in the inbox; report needs_user if it waits on the operator. Nothing was changed.`), "OPERATOR_RESTORED");
   }
   /** Why the operator keeps this thread's shape in the inbox, or null; itemContext tells the agent before it tries. */
   async function restoredShape(owner: string, client: GmailClient, account: string, threadId: string): Promise<string | null> {
@@ -1534,7 +1534,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     async recallMemory(owner: string, input: { query?: string; contactEmail?: string; domain?: string; kinds?: MailCopilotMemory["kind"][]; limit?: number }): Promise<MailCopilotMemory[]> {
       // Every memory that matches, best first, and every pinned one (until 31/10 20 and 20), unless the agent asks for fewer.
       const scoped = await repository.listMemory(owner, { query: input.query, kinds: input.kinds, contactEmail: input.contactEmail, domain: input.domain, ...(input.limit ? { limit: input.limit } : {}) });
-      const pinned = await repository.listMemory(owner, { pinnedOnly: true, kinds: input.kinds });
+      // Audit 19/12: a pinned memory scoped to a sender or domain is read only for that mail, never for every mail.
+      const pinned = await repository.listMemory(owner, { pinnedOnly: true, kinds: input.kinds, contactEmail: input.contactEmail, domain: input.domain });
       const merged = [...new Map([...pinned, ...scoped].map((memory) => [memory.id, memory])).values()];
       await repository.touchMemories(owner, merged.map((memory) => memory.id));
       return merged;
@@ -1817,8 +1818,11 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const events = await repository.listEvents(owner, { types: ["QUESTION"] });
       const question = events.find((event) => event.payload.questionId === input.questionId);
       if (!question) throw new SpaceNotFoundError("The question was not found.");
-      const memory = await repository.upsertMemory({ ownerUserId: owner, kind: "FACT", key: String(question.payload.question).toLowerCase().slice(0, 300), text: input.answer, contactEmail: null,
-        domain: null, accountEmail: null, tags: ["question"], source: by === "NOUS" ? "AGENT" : "USER", confidence: 0.9, pinned: false });
+      // Audit 19/12: an answer about one thread was saved for every mail; it keeps the thread's sender (recall reads contact and domain).
+      const [received] = question.threadId ? await repository.listEvents(owner, { threadId: question.threadId, types: ["MAIL_RECEIVED"], limit: 1 }) : [];
+      const sender = (received?.payload.from as { address?: string } | null | undefined)?.address?.toLowerCase() || null;
+      const memory = await repository.upsertMemory({ ownerUserId: owner, kind: "FACT", key: String(question.payload.question).toLowerCase().slice(0, 300), text: input.answer, contactEmail: sender,
+        domain: sender ? senderDomain(sender) || null : null, accountEmail: question.accountEmail, tags: ["question"], source: by === "NOUS" ? "AGENT" : "USER", confidence: 0.9, pinned: false });
       await record(owner, { paneId: pane.id, type: "ANSWERED", accountEmail: question.accountEmail, threadId: question.threadId, message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`, payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by } });
       return { memory };
     },
@@ -1869,7 +1873,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         + "and raise it with space_mail_review_request, or report needs_user with the offer as the ask. Nothing was changed.");
     },
     /** The agent's reply waits for the operator: approve (the server sends it), edit (sends the edit, learns the difference) or reject. */
-    async requestReview(owner: string, pane: Pane, input: { draft: MailComposeInput; summary: string; reasoning?: string; operatorOrder?: string; attachmentsFrom?: string; paymentCheck?: PaymentCheck; courtesy?: true }) {
+    async requestReview(owner: string, pane: Pane, input: { draft: MailComposeInput; summary: string; reasoning?: string; operatorOrder?: string; attachmentsFrom?: string; paymentCheck?: PaymentCheck; stockCheck?: StockCheck; courtesy?: true }) {
       await mailAccounts(owner, pane, input.draft.account);
       const placeholder = placeholderDraft(input.draft, input.summary);
       if (placeholder) throw new SpaceConflictError(`Not a review: ${placeholder}. Raise a review only for the real mail you mean to send, with its real recipient, text and a summary of what it is. No review was raised.`);
@@ -1921,8 +1925,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       await record(owner, { paneId: pane.id, type: "REVIEW_REQUESTED", accountEmail: input.draft.account, threadId: input.draft.threadId ?? null, messageId: input.draft.inReplyToMessageId ?? null,
         message, payload: { reviewId, draft: input.draft, ...(operatorReads ? { operatorReads } : {}), ...(courtesy ? { courtesy } : {}), ...(from ? { from } : {}),
           ...(files.length ? { attachmentsFrom: input.attachmentsFrom, attachments: files } : {}),
-          reasoning: [paymentLine(input.paymentCheck), overrides, input.reasoning].filter(Boolean).join("\n") || null,
-          ...(input.paymentCheck ? { paymentCheck: input.paymentCheck } : {}), ...(order ? { operatorOrder: order } : {}), ...(vouched ? { vouched } : {}) } });
+          reasoning: [paymentLine(input.paymentCheck), stockLine(input.stockCheck), overrides, input.reasoning].filter(Boolean).join("\n") || null,
+          ...(input.paymentCheck ? { paymentCheck: input.paymentCheck } : {}), ...(input.stockCheck ? { stockCheck: input.stockCheck } : {}), ...(order ? { operatorOrder: order } : {}), ...(vouched ? { vouched } : {}) } });
       await supersedeReplaced(owner, pane, input.draft, `${input.summary}\n${input.reasoning ?? ""}`, reviewId);
       return { reviewId, ...(overrides ? { overrides } : {}), ...(operatorReads ? { operatorReads } : {}) };
     },

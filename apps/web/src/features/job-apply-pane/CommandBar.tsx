@@ -1,5 +1,5 @@
 import type { CopilotRunStart } from "@space/contracts";
-import type { JobApplyStats, Pane, UiLanguage } from "@space/contracts";
+import type { JobApplyRunCounters, JobApplyStats, Pane, UiLanguage } from "@space/contracts";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
 import { CopilotCommandBar } from "../copilot-kit/CopilotCommandBar.js";
 import { JOB_COPILOT_KIND } from "../copilot-kit/copilot-kind.js";
@@ -17,6 +17,8 @@ export interface CommandBarProps {
   stats?: JobApplyStats | null;
   runState: JobCopilotRunState;
   started?: CopilotRunStart | null;
+  /** Every run of the last 24 hours summed (operator 19/12). */
+  last24h?: JobApplyRunCounters | null;
   /** Completed / total of the current run; null when idle. */
   progress: { done: number; total: number } | null;
   paused: boolean;
@@ -65,7 +67,7 @@ export function Counted({ text, count, t }: { text: string; count: number; t: Tr
 }
 
 /** Agent chip with runtime picker, run state, the counters since the first day and the compact toggles. */
-export function CommandBar({ pane, runtimeOptions, counts, stats = null, runState, started, progress, paused, railOpen, layout = "split", switching, needsYou, runBusy, onRun, onSwitchRuntime, onNewSession, onSetDefault, onTogglePaused, onToggleRail }: CommandBarProps) {
+export function CommandBar({ pane, runtimeOptions, counts, stats = null, runState, started, last24h = null, progress, paused, railOpen, layout = "split", switching, needsYou, runBusy, onRun, onSwitchRuntime, onNewSession, onSetDefault, onTogglePaused, onToggleRail }: CommandBarProps) {
   const language = useUiLanguage();
   const t: Translate = (text, vars) => uiText(language, text, vars);
   const shown = stats?.totals ?? counts;
@@ -87,9 +89,11 @@ export function CommandBar({ pane, runtimeOptions, counts, stats = null, runStat
         stop: t("Stop the run; the current application keeps its state") } }}
       counters={
         <div className="jc-counters" aria-label={since ? t("Since {day}", { day: since }) : t("Today")}
-          title={stats ? (stats.today.failed
+          title={[stats ? (stats.today.failed
             ? t("Today: {applied} applied, {verified} verified, {failed} failed", { applied: stats.today.applied, verified: stats.today.verified, failed: stats.today.failed })
-            : t("Today: {applied} applied, {verified} verified", { applied: stats.today.applied, verified: stats.today.verified })) : undefined}>
+            : t("Today: {applied} applied, {verified} verified", { applied: stats.today.applied, verified: stats.today.verified })) : null,
+          last24h ? t("Last 24 h: {submitted} submitted, {verified} verified, {failed} failed", { submitted: last24h.submitted, verified: last24h.verified, failed: last24h.failed }) : null]
+            .filter(Boolean).join("\n") || undefined}>
           <span className="jc-counter" title={since ? t("Submitted since {day}", { day: since }) : t("Submitted today")}><Counted t={t} text="{count} applied" count={shown.applied} /></span>
           <span className="jc-counter ok" title={since ? t("Verified with evidence since {day}", { day: since }) : t("Verified with evidence today")}><Counted t={t} text="{count} verified" count={shown.verified} /></span>
           {shown.failed ? <span className="jc-counter bad" title={since ? t("Failed since {day}", { day: since }) : t("Failed today")}><Counted t={t} text="{count} failed" count={shown.failed} /></span> : null}

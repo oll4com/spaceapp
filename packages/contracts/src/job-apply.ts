@@ -814,6 +814,8 @@ export const jobApplyRunViewSchema = z.object({
   queue: z.array(jobApplicationSchema),
   current: jobApplicationSchema.nullable(),
   pending: z.array(jobApplyPendingItemSchema),
+  /** Operator 19/12: every run of the last 24 hours summed, so a new run does not read 0. */
+  last24h: jobApplyRunCountersSchema.optional(),
   /** Operator 19/12: the latest start or resume of the active run. */
   started: copilotRunStartSchema.nullable().optional()
 }).strict();

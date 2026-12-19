@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { WebSocket } from "ws";
@@ -64,14 +65,14 @@ async function dial(origins: readonly string[], path: string, headers: Record<st
         const until = ms === undefined ? Infinity : Date.now() + ms;
         while (!inbox.length) {
           if (closed !== null) throw new InstanceLinkError(`That SpaceApp closed the link: ${closed === MOBILE_UPDATE_REQUIRED_CLOSE ? "it needs a newer SpaceApp here" : CLOSES[closed] ?? `code ${closed}`}.`);
-          if (Date.now() >= until) { ws.terminate(); throw new InstanceLinkError("That SpaceApp did not answer in time."); }
+          if (Date.now() >= until) { ws.terminate(); throw withHoldCode(new InstanceLinkError("That SpaceApp did not answer in time."), "LINK_DOWN"); }
           await new Promise<void>((resolve) => { wake = resolve; if (until !== Infinity) setTimeout(resolve, until - Date.now()).unref(); });
         }
         return inbox.shift()!;
       }
     };
   }
-  throw new InstanceLinkError(`No address of that SpaceApp answered (${origins.join(", ")}): ${failure instanceof Error ? failure.message : String(failure)}.`);
+  throw withHoldCode(new InstanceLinkError(`No address of that SpaceApp answered (${origins.join(", ")}): ${failure instanceof Error ? failure.message : String(failure)}.`), "LINK_DOWN");
 }
 
 /**
@@ -226,7 +227,7 @@ export async function connectInstanceLink(keys: LinkKeys, appVersion: string, he
     } catch (error) {
       clearInterval(silence);
       socket.ws.terminate();
-      for (const entry of waiting.values()) entry.reject(error instanceof InstanceLinkError ? error : new InstanceLinkError("The link to that SpaceApp broke."));
+      for (const entry of waiting.values()) entry.reject(error instanceof InstanceLinkError ? error : withHoldCode(new InstanceLinkError("The link to that SpaceApp broke."), "LINK_DOWN"));
       waiting.clear();
       for (const entry of incoming.values()) entry.abort.abort();
       incoming.clear();
@@ -237,11 +238,11 @@ export async function connectInstanceLink(keys: LinkKeys, appVersion: string, he
     rotated,
     closed: () => socket.closed(),
     request(method, path, body, requestId, extra = {}) {
-      if (socket.closed() !== null) return Promise.reject(new InstanceLinkError("The link to that SpaceApp is closed."));
+      if (socket.closed() !== null) return Promise.reject(withHoldCode(new InstanceLinkError("The link to that SpaceApp is closed."), "LINK_DOWN"));
       const id = nextId++;
       const answer = new Promise<InstanceLinkReply>((resolve, reject) => waiting.set(id, { status: 0, headers: {}, parts: [], size: 0, resolve, reject }));
       // Its pings keep a hung request's socket alive: an answer not complete within the silence window fails, so no Nous turn or background read waits forever.
-      setTimeout(() => { const entry = waiting.get(id); if (entry) { waiting.delete(id); entry.reject(new InstanceLinkError("That SpaceApp did not answer in time.")); } }, SILENCE_MS).unref();
+      setTimeout(() => { const entry = waiting.get(id); if (entry) { waiting.delete(id); entry.reject(withHoldCode(new InstanceLinkError("That SpaceApp did not answer in time."), "LINK_DOWN")); } }, SILENCE_MS).unref();
       const raw = body instanceof Uint8Array;
       const h = { ...(body === undefined ? {} : { "content-type": raw ? "application/octet-stream" : "application/json" }), ...extra, ...(requestId ? { "x-space-link-request": requestId } : {}) };
       const header = { id, m: method, p: path, ...(Object.keys(h).length ? { h } : {}) };

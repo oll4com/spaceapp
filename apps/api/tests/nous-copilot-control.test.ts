@@ -147,6 +147,9 @@ describe("space_copilot_control", () => {
       { view: { tab: "inbox" }, settings: { paused: true, devices: ["iphone-402x874"] } });
     expect(await f.control("user:operator", pane("APP_STUDIO"), "run_start")).toBe("Bob's run is RUNNING; its agent got the kickoff.");
     expect(f.invoke).toHaveBeenLastCalledWith("user:operator", "POST", "/api/panes/pane%3Abob00001/app-studio/run/start", {});
+    // Nous 19/12 (Bob): a Start with no kickoff says why.
+    f.invoke.mockResolvedValueOnce({ status: "RUNNING", kickoffSent: false, kickoffSkipped: "BUSY" });
+    expect(await f.control("user:operator", pane("APP_STUDIO"), "run_start")).toBe("Bob's run is RUNNING; no kickoff was typed: its CLI is not at an empty prompt (still working, or no CLI is running).");
   });
 
   it("pauses and resumes the Engineer lead through its state and settings routes and refuses runs (plan Gi_zzOto4H1X S7)", async () => {

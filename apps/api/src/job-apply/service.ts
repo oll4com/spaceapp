@@ -80,11 +80,13 @@ import {
   type JobApplyStats,
   type JobApplyTargetMiss,
   ownerWorkingTimeZone,
+  jobApplyRunCountersSchema,
   type NousJobReport,
   type TaskItem
 } from "@space/contracts";
 import type { CopilotRunStarter, NeedsYouStated } from "@space/contracts";
 import { latestRunStart } from "../copilot-run-starter.js";
+import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
 import type { JobApplicationFieldRecord, JobApplicationRecord, JobApplyEventRecord, JobApplyMemoryRecord, JobApplyProfileRecord, JobApplyRepository, JobApplyRunRecord } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, questionMemoryTerms, questionWordMatch } from "@space/db";
@@ -1298,6 +1300,8 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         this.pendingItems(owner, paneId)
       ]);
       return { run, status: run?.status ?? "IDLE", queue, current: current ? toApplication(current) : null, pending,
+        // `skipped` is optional in the schema, so the generic infers a plain record; every schema key is summed.
+        last24h: sumRunCounters(jobApplyRunCountersSchema.shape, (await repository.listRunsSince(paneId, runTotalsSince())).filter((entry) => entry.ownerUserId === owner)) as JobApplyRunCounters,
         started: await latestRunStart(run?.id, () => repository.listEvents(owner, { paneId, types: ["RUN_STARTED", "RUN_RESUMED"], limit: 1 })) };
     },
     /**
@@ -1308,7 +1312,11 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const active = await repository.getActiveRun(paneId);
       if (active && active.ownerUserId !== owner) throw new SpaceConflictError("Another owner's run is active in this pane.");
       const polling = (nextJobWaiters.get(paneId) ?? 0) > 0;
-      if (active?.status === "RUNNING") return { run: toRun(active), kickoff: !polling, resumed: false, discover: false };
+      if (active?.status === "RUNNING") {
+        // Nous 19/12 (Finn): a Start on a running run still names its starter, else the header's "started by" stays empty.
+        await record(owner, { paneId, runId: active.id, type: "RUN_RESUMED", message: "Start pressed while the run was running", payload: { counters: active.counters, startedBy } });
+        return { run: toRun(active), kickoff: !polling, resumed: false, discover: false };
+      }
       if (active?.status === "PAUSED") {
         const resumed = await repository.updateRun(owner, active.id, { status: "RUNNING", pausedAt: null, lastActivityAt: now() });
         await record(owner, { paneId, runId: active.id, type: "RUN_RESUMED", message: "Run resumed", payload: { counters: active.counters, startedBy } });

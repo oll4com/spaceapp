@@ -217,7 +217,7 @@ describe("space_db_query statements", () => {
       .toBe("SELECT round(avg((to_jsonb(cost_usd)#>>'{}')::numeric)::numeric, 2) FROM nous_turn_facts");
     // 29-31/10, 3 reads: "operator does not exist: jsonb ~~* unknown", and PostgreSQL's position is the word ILIKE.
     const like = "SELECT id FROM nous_messages WHERE meta ILIKE '%mail%'";
-    expect(nousDbTextCastQuery(like, "operator does not exist: jsonb ~~* unknown", like.indexOf("ILIKE")))
+    expect(nousDbTextCastQuery(like, "42883", like.indexOf("ILIKE")))
       .toBe("SELECT id FROM nous_messages WHERE (meta)::text ILIKE ('%mail%')::text");
   });
 
@@ -255,21 +255,24 @@ describe("space_db_query statements", () => {
     // Two tables, two different synonyms: no guess.
     expect(nousDbCorrectedQuery("SELECT created_at FROM pane_reports r JOIN nous_turn_facts f ON true", 'column "created_at" does not exist', undefined, columns)).toBeNull();
     const sql = "SELECT * FROM t WHERE t.meta->>'n' = 5";
-    expect(nousDbTextCastQuery(sql, "operator does not exist: text = integer", sql.indexOf("="))).toBe("SELECT * FROM t WHERE (t.meta->>'n')::text = (5)::text");
+    expect(nousDbTextCastQuery(sql, "42883", sql.indexOf("="))).toBe("SELECT * FROM t WHERE (t.meta->>'n')::text = (5)::text");
     // R84 12/11: a JSON operator on text casts the text to jsonb, never both sides to text (that failed again).
     const chain = "SELECT value->>'a'->>'b' FROM t";
-    expect(nousDbTextCastQuery(chain, "operator does not exist: text ->> unknown", chain.lastIndexOf("->>"))).toBe("SELECT (value->>'a')::jsonb ->> 'b' FROM t");
+    expect(nousDbTextCastQuery(chain, "42883", chain.lastIndexOf("->>"))).toBe("SELECT (value->>'a')::jsonb ->> 'b' FROM t");
     const column = "SELECT content ->> 'kind' FROM nous_notes WHERE id = 1";
-    expect(nousDbTextCastQuery(column, "operator does not exist: text ->> text", column.indexOf("->>"))).toBe("SELECT (content)::jsonb ->> 'kind' FROM nous_notes WHERE id = 1");
+    expect(nousDbTextCastQuery(column, "42883", column.indexOf("->>"))).toBe("SELECT (content)::jsonb ->> 'kind' FROM nous_notes WHERE id = 1");
     const union = "SELECT a, b FROM x UNION SELECT c, d FROM y";
-    expect(nousDbTextCastQuery(union, "UNION types text and jsonb cannot be matched", union.indexOf("d FROM"))).toBe("SELECT a, (b)::text FROM x UNION SELECT c, (d)::text FROM y");
-    expect(nousDbTextCastQuery(union, "something else", 3)).toBeNull();
+    expect(nousDbTextCastQuery(union, "42804", union.indexOf("d FROM"))).toBe("SELECT a, (b)::text FROM x UNION SELECT c, (d)::text FROM y");
+    expect(nousDbTextCastQuery(union, "42601", 3)).toBeNull();
+    // 42804 is any type mismatch: a query with no UNION is not cast.
+    expect(nousDbTextCastQuery(sql, "42804", sql.indexOf("5"))).toBeNull();
     // Daily Nous errors 30/11 (42846): an array cast to jsonb reads through to_jsonb(); PostgreSQL places the error at the ::.
     const tags = "SELECT id FROM nous_programs p WHERE p.tags::jsonb ? 'perks'";
-    expect(nousDbTextCastQuery(tags, "cannot cast type text[] to jsonb", tags.indexOf("::"))).toBe("SELECT id FROM nous_programs p WHERE to_jsonb(p.tags) ? 'perks'");
+    expect(nousDbTextCastQuery(tags, "42846", tags.indexOf("::"))).toBe("SELECT id FROM nous_programs p WHERE to_jsonb(p.tags) ? 'perks'");
     const call = "SELECT array_agg(tags) :: JSONB FROM nous_programs";
-    expect(nousDbTextCastQuery(call, "cannot cast type text[][] to jsonb", call.indexOf("::"))).toBe("SELECT to_jsonb(array_agg(tags)) FROM nous_programs");
-    expect(nousDbTextCastQuery(tags, "cannot cast type jsonb to integer", tags.indexOf("::"))).toBeNull();
+    expect(nousDbTextCastQuery(call, "42846", call.indexOf("::"))).toBe("SELECT to_jsonb(array_agg(tags)) FROM nous_programs");
+    const integer = "SELECT id::integer FROM t";
+    expect(nousDbTextCastQuery(integer, "42846", integer.indexOf("::"))).toBeNull();
     const tools = createNousTools({ db: { query: async () => "Space database: characters 0-90 of 90 (end).\n\nCorrected and run: SELECT at FROM pane_reports\n(PostgreSQL first said: column \"created_at\" does not exist (code 42703))\n0 rows; columns: at" } } as unknown as NousToolDeps);
     expect(await tools.execute("space_db_query", { sql: "SELECT created_at FROM pane_reports" }, { owner: "user:operator", turnId: "nous_turn:d", callId: "toolu_d", traceId: "trace:d" }))
       .toMatchObject({ ok: true, display: "Read the database (corrected query)", meta: { dbCorrected: { code: "42703", query: "SELECT at FROM pane_reports" } } });

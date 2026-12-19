@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, sep } from "node:path";
@@ -28,7 +29,7 @@ export async function uploadablePaths(paths: readonly string[], allowed: { roots
     }
     if (!(await stat(real)).isFile()) throw new SpaceConflictError(`${path} is not a file.`);
     // The Browser Host's Chrome runs as the API's user: what the API cannot read, Chrome cannot upload.
-    await access(real, constants.R_OK).catch(() => { throw new SpaceConflictError(`${path} is private to the agent that wrote it: chmod 644 it, then upload again.`); });
+    await access(real, constants.R_OK).catch(() => { throw withHoldCode(new SpaceConflictError(`${path} is private to the agent that wrote it: chmod 644 it, then upload again.`), "PRIVATE_FILE"); });
     return real;
   }));
 }

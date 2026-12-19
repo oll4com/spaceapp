@@ -1,7 +1,8 @@
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { createUrlLook, lookAtUrl, startFenceProxy } from "../src/nous/url-look.js";
+import { SpaceConflictError } from "@space/runtime";
+import { createUrlLook, lookAtUrl, maskedShotRetried, startFenceProxy } from "../src/nous/url-look.js";
 import { uiProofMissing, UI_PROOF_HINT } from "../src/nous/request-done.js";
 import { historicalToolHold } from "../src/nous/tool-holds.js";
 
@@ -34,6 +35,15 @@ describe("space_look {url} (Response time 28/11: a UI Done refused 11 times for 
     const open = await startFenceProxy(async () => [{ address: "127.0.0.1", family: 4 }], () => true);
     closers.push(open.close);
     expect(await viaProxy(open.port, { path: `http://127.0.0.1:${local}/` })).toBe(403);
+  });
+
+  it("takes one fresh masked shot when a frame detached mid-mask, and still refuses a second failure (space_look 19/12 11:51Z)", async () => {
+    let calls = 0;
+    await expect(maskedShotRetried(async () => { if (calls++ === 0) throw new SpaceConflictError("No frame for given id found"); return "png"; }, 0)).resolves.toBe("png");
+    expect(calls).toBe(2);
+    await expect(maskedShotRetried(async () => { throw new SpaceConflictError("mask"); }, 0)).rejects.toBeInstanceOf(SpaceConflictError);
+    await expect(maskedShotRetried(async () => { calls++; throw new Error("other"); }, 0)).rejects.toThrow("other");
+    expect(calls).toBe(3);
   });
 
   it("refuses a private URL before any Chrome starts", async () => {

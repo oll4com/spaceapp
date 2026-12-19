@@ -729,6 +729,11 @@ export const mailCopilotReviewRequestSchema = z.object({
     amount: z.string().trim().min(1).max(100).optional(),
     source: z.string().trim().min(1).max(500)
   }).strict().refine((check) => check.status === "NOT_FOUND" || (check.bank && check.date && check.amount), "A FOUND payment names its bank, date and amount.").optional(),
+  /** Operator 19/12: the live example.invalid stock of the products a customer asks about, shown on the card (olla-shop.ts stockLine). */
+  stockCheck: z.object({
+    products: z.array(z.object({ productCode: z.string().trim().min(1).max(64), amount: z.number().int() }).strict()).min(1).max(50),
+    source: z.string().trim().min(1).max(500)
+  }).strict().optional(),
   /** Operator 5/12 nous_msg:0b844c99: a thank-you, wishes or courtesy reply that commits nothing; the server checks the text (olla-shop.ts courtesyReply). */
   courtesy: z.literal(true).optional()
 }).strict();

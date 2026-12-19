@@ -7,7 +7,7 @@ import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { SpaceEventBus, makeSpaceId } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
-import { courtesyReply, needsPaymentCheck, ollaShopCard, paidClaimWithoutPayment, shopMailForOperator, shopOrderIds, skroutzOrder } from "../src/olla-shop.js";
+import { courtesyReply, needsPaymentCheck, ollaShopCard, paidClaimWithoutPayment, shopMailForOperator, shopOrderIds, skroutzOrder, stockLine } from "../src/olla-shop.js";
 import { sweepCopilotQuestions } from "../src/nous/copilot-questions.js";
 
 const owner = "user:operator";
@@ -27,6 +27,15 @@ describe("example.invalid courtesy replies (operator 5/12 nous_msg:0b844c99)", (
       expect(courtesyReply(reply(text)), text).toBe(false);
     }
     expect(courtesyReply(reply("Ευχαριστούμε πολύ!", "Re: Πληρωμή παραγγελίας #160003"))).toBe(false);
+  });
+});
+
+// Operator 19/12: «ετοιμοπαράδοτο;» for SK1621101 was answered with no look at the example.invalid stock (2 in stock).
+describe("example.invalid stock check", () => {
+  it("shows the stock a reply carries on the card", () => {
+    expect(stockLine({ products: [{ productCode: "SK1621101", amount: 2 }, { productCode: "SK1", amount: 0 }], source: "cs-stock.sh 19/12" }))
+      .toBe("Stock check (example.invalid): SK1621101 2 in stock, SK1 OUT OF STOCK (source: cs-stock.sh 19/12)");
+    expect(stockLine(undefined)).toBeNull();
   });
 });
 

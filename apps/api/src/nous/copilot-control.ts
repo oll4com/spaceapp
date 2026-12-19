@@ -29,6 +29,9 @@ const routePrefix: Partial<Record<Pane["mode"], string>> = {
 export const runningCliSession = (session: PaneCliSession | null) =>
   Boolean(session && session.purpose === "NORMAL" && session.isActive && session.status !== "EXITED" && session.status !== "ERROR");
 const running = runningCliSession;
+/** A run route's typed `kickoffSkipped` code, said in run_start's answer (Nous 19/12, App Studio Bob). */
+const KICKOFF_SKIPPED: Record<string, string> = { NO_CLI: "the pane has no kickoff path", PAUSED: "the copilot is paused",
+  RECENT: "a kickoff was typed less than a minute ago", BUSY: "its CLI is not at an empty prompt (still working, or no CLI is running)", FAILED: "typing it failed" };
 
 /**
  * A rail-tab CLI pane's session as its terminal opens one (POST /api/panes/:id/cli/session as the owner: workspace, persona, account).
@@ -135,9 +138,10 @@ export function createCopilotControl(deps: { invoke: CopilotInvoke; store: Pick<
     // 18/11 (Design run_start, HTTP 404): Design and Video panes have no run; they work through their request queue.
     if (pane.mode === "DESIGN" || pane.mode === "VIDEO") throw new Error(`${name} (${pane.mode}) works on requests, not runs: ask it with space_${pane.mode.toLowerCase()}_request, or start its agent with start_agent.`);
     if (pane.mode === "ENGINEER_COPILOT") throw new Error(`${name} (ENGINEER_COPILOT) works on requests, not runs: send it a project with space_copilot_brief; pause or resume stops or restarts new workers.`);
-    const view = await deps.invoke(owner, "POST", `${at}/${prefix}/run/${action.slice("run_".length)}`, {}) as { status?: string; kickoffSent?: boolean };
+    const view = await deps.invoke(owner, "POST", `${at}/${prefix}/run/${action.slice("run_".length)}`, {}) as { status?: string; kickoffSent?: boolean; kickoffSkipped?: string };
     if (action === "run_stop") return `Stopped ${name}'s run.`;
-    return `${name}'s run is ${view.status ?? "unknown"}${view.kickoffSent ? "; its agent got the kickoff" : ""}.`;
+    const skipped = view.kickoffSkipped ? KICKOFF_SKIPPED[view.kickoffSkipped] : undefined;
+    return `${name}'s run is ${view.status ?? "unknown"}${view.kickoffSent ? "; its agent got the kickoff" : skipped ? `; no kickoff was typed: ${skipped}` : ""}.`;
   };
   return async (owner: string, pane: Pane, action: CopilotControlAction): Promise<string> => control(owner, pane, action).catch((error: unknown) => {
     const internal = error instanceof Error ? INTERNAL_ERROR.exec(error.message) : null;

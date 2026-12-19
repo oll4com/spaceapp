@@ -355,6 +355,8 @@ const codexGoalSelect = `
 export function createCodexGoalsAdapter(dbPath: string): CodexGoalsAdapter {
   return {
     async list() {
+      // No Codex on this host (a fresh SpaceApp install): no goals, not a 500 on GET /api/tasks.
+      if (!(await access(dbPath).then(() => true, () => false))) return [];
       const rows = await sqliteJson<Record<string, unknown>>(dbPath, `${codexGoalSelect} ORDER BY updated_at_ms DESC`, {
         immutableFallback: true,
         readonly: true

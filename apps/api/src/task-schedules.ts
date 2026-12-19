@@ -5,6 +5,7 @@ import { taskLanguageLine } from "./agent-bootstrap.js";
 import { makeSpaceId, redactSecretText, SpaceNotFoundError, type TaskScheduleClaim } from "@space/runtime";
 import { isCliPane } from "./pane-guards.js";
 import { atEmptyPrompt } from "./room-agent-autopilot.js";
+import { operatorPromptedLast } from "./queue-operator-grants.js";
 import { spaceTypedDraft } from "./cli-prompt-submit.js";
 import { roomComposerEmpty, roomComposerHolds } from "./room-terminal-screen.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -237,7 +238,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
       const panes = deps.store.listPanes ? await Promise.resolve(deps.store.listPanes(room.id, false)).catch(() => [] as Pane[]) : [];
       let to: Pane | null = null;
       for (const other of panes) {
-        if (other.mode !== "TERMINAL" || other.isClosed || other.terminalRuntimeId !== only) continue;
+        if (other.mode !== "TERMINAL" || other.isClosed || other.terminalRuntimeId !== only || operatorPromptedLast(other.id)) continue;
         const seen = await deps.inspect(other).catch(() => null);
         if (seen && atEmptyPrompt(seen) && !seen.usageLimited && !await deps.paneUnfinished?.(task.ownerUserId, other).catch(() => null)) { to = other; break; }
       }
@@ -315,7 +316,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
         const panes = deps.store.listPanes ? await Promise.resolve(deps.store.listPanes(room.id, false)).catch(() => [] as Pane[]) : [];
         // The route's own CLI first (the order handoverTarget ranks), then any other with room.
         for (const other of [...panes].sort((a, b) => Number(b.terminalRuntimeId === target?.runtimeId) - Number(a.terminalRuntimeId === target?.runtimeId))) {
-          if (other.id === from.id || other.mode !== "TERMINAL" || other.isClosed) continue;
+          if (other.id === from.id || other.mode !== "TERMINAL" || other.isClosed || operatorPromptedLast(other.id)) continue;
           const seen = await deps.inspect(other).catch(() => null);
           name = seen && atEmptyPrompt(seen) && !seen.usageLimited ? fits(other, other.terminalRuntimeId === "cli:gemini" ? seen.modelId : null) : null;
           // A pane with an unfinished task (its last work report open) takes no other (operator 28/11); an unread report is none.
@@ -344,6 +345,41 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
       handedOver = ` It ran on pane ${to.paneName ?? to.title} (${to.id}) in place of its own pane ${from.paneName ?? from.title} (${from.id}): ${own}.`;
       pane = to;
     }
+    // Operator 19/12 (Dino/Jack, task:0Qj8CVGq0vCC typed 26 s after their own turn ended): a pane whose newest prompt is the operator's is their
+    // conversation, as Nous's lanes read it (decision A 28/11). The task moves for good to an idle CLI pane of its room they did not prompt last, else to a
+    // new pane there, and Nous hears it; with neither it waits and fails at its window's end, never typed into their pane.
+    if (!handedOver && pane.mode === "TERMINAL" && !pane.isClosed && operatorPromptedLast(pane.id) && deps.store.bindTaskItem) {
+      const mine = `the operator sent its pane ${pane.paneName ?? pane.title} the newest prompt (their conversation)`;
+      const kind = only ?? pane.terminalRuntimeId;
+      let to: Pane | null = null;
+      for (const other of deps.store.listPanes ? await Promise.resolve(deps.store.listPanes(room.id, false)).catch(() => [] as Pane[]) : []) {
+        if (other.id === pane.id || other.mode !== "TERMINAL" || other.isClosed || other.terminalRuntimeId !== kind || operatorPromptedLast(other.id)) continue;
+        const seen = await deps.inspect(other).catch(() => null);
+        if (seen && atEmptyPrompt(seen) && !await deps.paneUnfinished?.(task.ownerUserId, other).catch(() => null)) { to = other; break; }
+      }
+      if (!to && deps.openPane && !opened.has(occurrence)) {
+        const failed = openFailed.get(occurrence);
+        if (failed && now() - failed.at < TASK_RETRY_MS) return waitOrSkip(failed.reason, "FAILED");
+        try { to = await deps.openPane(room.id, task.ownerUserId, ...runtimeArg); }
+        catch (error) {
+          if (openFailed.size > 1_000) openFailed.clear();
+          const reason = `${mine}, no idle ${kind ?? "CLI"} pane in its room could take it, and a new one could not be opened in ${room.name ?? room.id} `
+            + `(${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}); Space tries again each 10 minutes; close a pane there or bind the task to another pane`;
+          if (!openFailed.has(occurrence)) await deps.notice?.(task.ownerUserId, `task-moved:${task.id}`, `Scheduled task "${task.title}" (${task.id}) due ${dueAt} waits: ${reason}.`).catch(() => undefined);
+          openFailed.set(occurrence, { at: now(), reason });
+          return waitOrSkip(reason, "FAILED");
+        }
+        if (opened.size > 1_000) opened.clear();
+        opened.add(occurrence);
+      }
+      if (!to) return waitOrSkip(`${mine}, and no idle ${kind ?? "CLI"} pane in its room could take it; bind the task to another pane`, "FAILED");
+      try { await deps.store.bindTaskItem(task.ownerUserId, task.id, { roomId: to.roomId, paneId: to.id, paneTitle: to.paneName ?? to.title }); }
+      catch (error) { return waitOrSkip(`${mine}, and moving the task to pane ${to.id} failed (${error instanceof Error ? error.message.slice(0, 200) : "unknown error"})`, "FAILED"); }
+      const moved = `${mine}; the task moved to pane ${to.paneName ?? to.title} (${to.id})`;
+      await deps.notice?.(task.ownerUserId, `task-moved:${task.id}`, `Scheduled task "${task.title}" (${task.id}) due ${dueAt}: ${moved}. `
+        + "Bind it back (space_task_update bind) only if the operator wants it there.").catch(() => undefined);
+      return waitOrSkip(moved);
+    }
     const prompt = scheduledTaskPrompt(task, await deps.language?.(task.ownerUserId).catch(() => null) ?? null);
     sent = prompt;
     // 13/11 Felix (task:A-mtm2jQGUyE): a closed pane in a full room never reopens (Space Control answers "capped" in its receipt, nothing throws), and the
@@ -358,7 +394,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
         let to: Pane | null = null;
         if (pane.mode === "TERMINAL" && deps.store.bindTaskItem) {
           for (const other of openPanes) {
-            if (other.mode !== "TERMINAL" || other.terminalRuntimeId !== pane.terminalRuntimeId) continue;
+            if (other.mode !== "TERMINAL" || other.terminalRuntimeId !== pane.terminalRuntimeId || operatorPromptedLast(other.id)) continue;
             const seen = await deps.inspect(other).catch(() => null);
             if (seen && atEmptyPrompt(seen)) { to = other; break; }
           }

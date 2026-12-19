@@ -109,11 +109,6 @@
       "count": 3
     }
   },
-  "apps/api/src/browser-room-full.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
   "apps/api/src/browser-sandbox.ts": {
     "space/no-text-heuristics": {
       "count": 1
@@ -721,12 +716,7 @@
   },
   "apps/api/src/nous/daily-review.ts": {
     "space/no-text-heuristics": {
-      "count": 21
-    }
-  },
-  "apps/api/src/nous/db.ts": {
-    "space/no-text-heuristics": {
-      "count": 35
+      "count": 20
     }
   },
   "apps/api/src/nous/decision-checks.ts": {
@@ -1001,7 +991,7 @@
   },
   "apps/api/src/nous/quota-handover.ts": {
     "space/no-text-heuristics": {
-      "count": 4
+      "count": 3
     }
   },
   "apps/api/src/nous/rail-ledger.ts": {
@@ -1166,7 +1156,7 @@
   },
   "apps/api/src/nous/tool-guards.ts": {
     "space/no-text-heuristics": {
-      "count": 131
+      "count": 123
     }
   },
   "apps/api/src/nous/tool-holds.ts": {
@@ -1181,7 +1171,7 @@
   },
   "apps/api/src/nous/tools.ts": {
     "space/no-text-heuristics": {
-      "count": 118
+      "count": 98
     }
   },
   "apps/api/src/nous/turn-items.ts": {

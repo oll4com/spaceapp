@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
@@ -262,8 +263,8 @@ export function registerInstanceLinks(app: FastifyInstance, options: {
   async function linkOf(owner: string, ref: string) {
     const links = await repository.list(owner);
     const { link, matches } = matchLink(links, ref);
-    if (!link) throw new InstanceLinkError(matches > 1 ? `${matches} linked SpaceApps are named ${ref}; give its id.`
-      : `No linked SpaceApp is ${ref}. Linked: ${links.map((entry) => `${entry.label} (${entry.id})`).join(", ") || "none"}.`);
+    if (!link) throw withHoldCode(new InstanceLinkError(matches > 1 ? `${matches} linked SpaceApps are named ${ref}; give its id.`
+      : `No linked SpaceApp is ${ref}. Linked: ${links.map((entry) => `${entry.label} (${entry.id})`).join(", ") || "none"}.`), matches > 1 ? "AMBIGUOUS_REF" : "NOT_FOUND");
     return link;
   }
 

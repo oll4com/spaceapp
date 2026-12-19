@@ -1,6 +1,6 @@
 import { parseCliModelsTsv } from "./chat-providers.js";
 import { execFileInProcessGroup } from "./process-group-exec.js";
-import type { PaneCliModelSettings, PaneCliSession } from "@space/contracts";
+import { withHoldCode, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { createPickerCatalogCache } from "./picker-catalog-cache.js";
 import { loadOmpNativeModel, recordOmpNativeModel, type OmpModelStore } from "./omp-native-model.js";
 import { SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
@@ -136,7 +136,7 @@ export async function prepareNativeCliSettings(input: NativeControl): Promise<Sc
     'Try "refactor the auth module"', 'Try "/help" for commands',
     'Try "fix the lint errors"', 'Try "how does the config loader work?"'
   ].some(placeholder => prompt.length >= 12 && placeholder.startsWith(prompt))) && !/^(?:Ask anything(?:\.{3}|…)?|Ask (?:Cursor|Codex) to do anything|Plan, search, build(?: anything)?|Type your message(?: or @path\/to\/file)?(?:\.{3}|…)?|Send a message(?:\.{3}|…)?|Try "\/help" for(?: commands)?|(?:Accept-edits|Plan|Default) mode: [^\n]*\.\.\.)$/i.test(prompt)) {
-    throw new SpaceConflictError('Send or clear the current CLI draft before changing model settings.');
+    throw withHoldCode(new SpaceConflictError('Send or clear the current CLI draft before changing model settings.'), "DRAFT_PENDING");
   }
   return screen;
 }
@@ -832,7 +832,7 @@ async function applyClaudeSessionModel(input: {
     } else if (menu.hintsVisible && !menu.sessionOnly) {
       // 13/12 (2.1.346): a long pane's screen replays only its recent output and Claude skips cells it already drew ("sessin ony"); a resize repaints the whole menu.
       if (await widened()) continue;
-      throw new SpaceConflictError("This Claude Code version cannot change the model for one pane only.");
+      throw withHoldCode(new SpaceConflictError("This Claude Code version cannot change the model for one pane only."), "MODEL_UNSUPPORTED");
     } else if (highlighted && highlighted.number !== target.number) {
       key = target.number > highlighted.number ? "\u001b[B" : "\u001b[A";
     } else if (!menu.hintsVisible) {

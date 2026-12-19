@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { Artifact, ClipboardItem, Pane, Room } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
@@ -49,7 +50,7 @@ describe("Daily Nous errors 17/12 slice 24", () => {
     const run = vi.fn(async () => "HEAD:a.ts:1:PANE_CLOSED");
     expect(await tools({ git: { run } as never }).execute("space_git", { repo: "stable", op: "grep", pattern: "PANE_CLOSED|PANE_GONE", path: "apps/web" }, ctx)).toMatchObject({ ok: true });
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ grep: "PANE_CLOSED|PANE_GONE" }));
-    const empty = vi.fn(async () => { throw new Error("grep needs grep: the text to find in the files (path narrows it to a folder or file)."); });
+    const empty = vi.fn(async () => { throw withHoldCode(new Error("grep needs grep: the text to find in the files (path narrows it to a folder or file)."), "SCHEMA"); });
     expect(await tools({ git: { run: empty } as never }).execute("space_git", { repo: "stable", op: "grep" }, ctx)).toMatchObject({ ok: false, refused: true });
   });
 

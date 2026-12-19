@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ClipboardItem, Pane, Room } from "@space/contracts";
+import { withHoldCode, type ClipboardItem, type Pane, type Room } from "@space/contracts";
 import { createNousTools, ignoredArgsNote, type NousToolDeps } from "../src/nous/tools.js";
 import { NOUS_DB_COLUMN_SYNONYMS } from "../src/nous/db.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
@@ -194,7 +194,7 @@ describe("Daily Nous errors 13/11 night: the next 48 h of failed calls", () => {
   });
 
   it("holds an answer to a pane whose CLI exited (18:39 Dana, state EXITED)", async () => {
-    const roomTool = vi.fn(async () => ({ ok: false, display: "Andy is not waiting for an answer", result: "Andy is not waiting for an answer (state EXITED). Read the pane again." }));
+    const roomTool = vi.fn(async () => ({ ok: false, display: "Andy is not waiting for an answer", result: "Andy is not waiting for an answer (state EXITED). Read the pane again.", holdCode: "PANE_NOT_READY" as const, paneState: "EXITED" }));
     const answered = await tools({ roomTool }).execute("space_answer_pane", { room: "Felix", pane: "Andy", answer: "1" }, ctx);
     expect(answered).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("(state EXITED)") });
   });
@@ -309,16 +309,16 @@ describe("Daily Nous errors 14/11: the tool round after the 13/11 promotes", () 
   });
 
   it("refuses a git path that is no repository with the repositories it reads (git ×2)", async () => {
-    const git = { run: vi.fn(async () => { throw new Error('Repositories: stable, dev or a Space worktree under /opt/spaceapp/var/worktrees/space (wt-...).'); }) };
+    const git = { run: vi.fn(async () => { throw withHoldCode(new Error('Repositories: stable, dev or a Space worktree under /opt/spaceapp/var/worktrees/space (wt-...).'), "SCHEMA"); }) };
     expect(await tools({ git: git as never }).execute("space_git", { repo: "/home/x/site", op: "log" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Repositories: stable, dev") });
     // Slice 6 (14/11 01:47 ×2): a guessed path whose answer lists the nearest real paths is refused too; one with no hint stays a failure.
-    git.run.mockRejectedValueOnce(new Error("git: fatal: path 'apps/api/src/cli-routes.ts' does not exist in 'HEAD'\nNearest paths at HEAD: apps/api/src/cli-account-routes.ts."));
+    git.run.mockRejectedValueOnce(withHoldCode(new Error("git: fatal: path 'apps/api/src/cli-routes.ts' does not exist in 'HEAD'\nNearest paths at HEAD: apps/api/src/cli-account-routes.ts."), "NOT_FOUND"));
     expect(await tools({ git: git as never }).execute("space_git", { repo: "stable", op: "file", path: "apps/api/src/cli-routes.ts" }, ctx)).toMatchObject({ ok: false, refused: true });
     git.run.mockRejectedValueOnce(new Error("git: fatal: path 'x.ts' does not exist in 'HEAD'"));
     expect((await tools({ git: git as never }).execute("space_git", { repo: "stable", op: "file", path: "x.ts" }, ctx)).refused).toBeFalsy();
     // 14/11 (7/11 15:45 ×6): a short id several objects share; git.ts's answer names the longer id to send.
-    git.run.mockRejectedValueOnce(new Error("git: error: short object ID 2e50 is ambiguous\nhint: The candidates are:\nhint:   2e501993a6 commit 2026-11-07 - x\n"
-      + "fatal: ambiguous argument '2e50': unknown revision or path not in the working tree.\n2e50 names several objects: call again with a longer id (7 or more characters) of the commit, or find it with op \"log\"."));
+    git.run.mockRejectedValueOnce(withHoldCode(new Error("git: error: short object ID 2e50 is ambiguous\nhint: The candidates are:\nhint:   2e501993a6 commit 2026-11-07 - x\n"
+      + "fatal: ambiguous argument '2e50': unknown revision or path not in the working tree.\n2e50 names several objects: call again with a longer id (7 or more characters) of the commit, or find it with op \"log\"."), "AMBIGUOUS_REF"));
     expect(await tools({ git: git as never }).execute("space_git", { repo: "stable", op: "show", rev: "2e50" }, ctx)).toMatchObject({ ok: false, refused: true });
   });
 

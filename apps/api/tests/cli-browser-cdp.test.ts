@@ -6,7 +6,7 @@ import websocket from "@fastify/websocket";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { BrowserControlLease, PaneBrowserSession } from "@space/contracts";
+import { withHoldCode, type BrowserControlLease, type PaneBrowserSession } from "@space/contracts";
 import { InMemorySpaceStore, SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { browserAccountTabsFile, googleBrowserProfilePathFor, type BrowserSessionManager } from "../src/browser-sessions.js";
@@ -335,7 +335,7 @@ describe("CLI browser CDP proxy", () => {
       expect(placed[0]?.metadata).toMatchObject({ placement: expect.any(String), reason: expect.any(String), tabsPerBrowser: expect.any(Number) });
       // The room's total pane cap refuses the next browser: the slot falls back to a tab in the least-used Subagent Browser.
       const createPane = store.createPane.bind(store);
-      store.createPane = () => { throw new SpaceConflictError(`Room ${jobPane.roomId} is capped at 3 active panes.`); };
+      store.createPane = () => { throw withHoldCode(new SpaceConflictError(`Room ${jobPane.roomId} is capped at 3 active panes.`), "ROOM_FULL", { paneCap: 3 }); };
       const fallback = await app.inject({ method: "POST", url: "/api/cli/browser/session", headers, payload: { slot: true } });
       store.createPane = createPane;
       expect(fallback.json().slot).toMatchObject({ placement: "tab", reason: expect.stringContaining("refused") });
@@ -362,7 +362,7 @@ describe("CLI browser CDP proxy", () => {
       expect((await failures()).map((event) => event.metadata).find((row) => row?.route === "commands")).toMatchObject({ route: "commands", cliSessionId: "cli_session:ended0001", code: "CLI_SESSION_NOT_FOUND",
         statusCode: 404, request: { commandType: "PAGE_READOUT" }, pageId: slots[0]!.pageId });
       // Operator goal 17/12: a full room refuses a fresh browser with the agent's ways out, not a bare cap error.
-      store.createPane = () => { throw new SpaceConflictError(`Room ${jobPane.roomId} is capped at 3 active panes.`); };
+      store.createPane = () => { throw withHoldCode(new SpaceConflictError(`Room ${jobPane.roomId} is capped at 3 active panes.`), "ROOM_FULL", { paneCap: 3 }); };
       const full = await app.inject({ method: "POST", url: "/api/cli/browser/session", headers, payload: { newPane: true } });
       store.createPane = createPane;
       expect(full.statusCode).toBe(409);

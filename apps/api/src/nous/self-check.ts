@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { z } from "zod";
 import { redactMemoryText } from "@space/runtime";
@@ -99,7 +100,7 @@ function validateAllowedPath(rawPath: string): string {
     throw new PublicUrlRefusedError(`${path} requires authentication; call space_self_check with path "/version" for Space's unauthenticated version, instance and git commit.`);
   }
   if (/^\/api\/artifacts\//i.test(path)) {
-    throw new PublicUrlRefusedError(`Private and local addresses are not fetched; ${artifactHint(path)}`);
+    throw withHoldCode(new PublicUrlRefusedError(`Private and local addresses are not fetched; ${artifactHint(path)}`), "PRIVATE_ADDRESS");
   }
   throw new PublicUrlRefusedError("space_self_check only checks Space's unauthenticated endpoints (/readyz, /version, /api/desktop/*, /run-spaceapp.tgz).");
 }

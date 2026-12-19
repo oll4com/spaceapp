@@ -7,6 +7,7 @@ import type { Event, JobApplication, JobApplyRun, Pane } from "@space/contracts"
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
+import { spaceControlInvokeHeader } from "../src/space-control-token.js";
 import { createJobApplyRunKick, jobApplyBacklog } from "../src/job-apply/routes.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
 import { statedByDefault } from "./support/stated-asks.js";
@@ -183,6 +184,10 @@ describe("job copilot run supervisor", () => {
       expect(started.json().run.counters).toEqual({ taken: 0, submitted: 0, verified: 0, failed: 0, needsUser: 0 });
       expect(kickoffs).toEqual([{ paneId: pane.id, runId: started.json().run.id, discover: false }]);
       expect(started.json().run.kickoffSentAt).not.toBeNull();
+      // Nous 19/12 (Finn): Space Control's Start on the running run names its starter, and the view sums the last 24 hours.
+      const again = await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers: { ...headers, [spaceControlInvokeHeader]: "1" } });
+      expect(again.json()).toMatchObject({ status: "RUNNING", run: { id: started.json().run.id }, started: { by: "SPACE_CONTROL" },
+        last24h: { taken: 0, submitted: 0, verified: 0, failed: 0, needsUser: 0 } });
 
       // job_next takes the head of the queue (Globex after the reorder) and returns the task packet.
       const next = await app.inject({ method: "POST", url: "/api/cli/job-apply/job/next", headers: agent, payload: { waitMs: 0 } });
@@ -228,7 +233,7 @@ describe("job copilot run supervisor", () => {
       expect((await app.inject({ method: "GET", url: `${paneUrl}/run`, headers })).json().status).toBe("IDLE");
 
       const events = (await app.inject({ method: "GET", url: `/api/job-apply/events?paneId=${encodeURIComponent(pane.id)}&limit=50`, headers })).json().events as Array<{ type: string }>;
-      expect(events.map((event) => event.type)).toEqual(["RUN_FINISHED", "NOTE", "FAILED", "STARTED", "RUN_RESUMED", "RUN_PAUSED", "NOTE", "VERIFIED", "SUBMITTED", "FIELD_FILLED", "STARTED", "RUN_STARTED", "NOTE", "NOTE"]);
+      expect(events.map((event) => event.type)).toEqual(["RUN_FINISHED", "NOTE", "FAILED", "STARTED", "RUN_RESUMED", "RUN_PAUSED", "NOTE", "VERIFIED", "SUBMITTED", "FIELD_FILLED", "STARTED", "RUN_RESUMED", "RUN_STARTED", "NOTE", "NOTE"]);
       expect(roomEvents.length).toBe(events.length);
       expect(roomEvents[0]).toMatchObject({ roomId: pane.roomId, paneId: pane.id, type: "JOB_APPLY_UPDATED" });
     } finally {
