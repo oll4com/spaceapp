@@ -1266,6 +1266,8 @@ async function planInteractiveSetup({
     const installId = telemetryChoice ? reentryInstallId(env) ?? randomUUID() : undefined;
     let dockerChoice = true;
     if (platform === "win32") {
+      // A shell opened before Docker was installed lacks it on PATH (Windows rc5 re-test 19/12, N6).
+      await prepareDockerCliPath({ platform, env });
       const dockerProbe = await detectDockerAvailable({ execute });
       if (dockerProbe !== 0) {
         dockerChoice = await promptYesNo(stdin, stdout, "Docker Engine was not detected. Include automatic Docker installation?", { defaultYes: true });

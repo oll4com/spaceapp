@@ -9,6 +9,7 @@ import {
   DOCKER_REPOSITORY_KEY_FINGERPRINTS,
   dockerDesktopFailureHelp,
   downloadFile,
+  enableDockerDesktopAutoStart,
   ensureDockerAvailable,
   openPgpFingerprint,
   openPgpPrimaryFingerprints,
@@ -174,6 +175,7 @@ test("Windows with ready WSL2 installs signed Docker Desktop and continues in on
   let installed = false;
   let launched = false;
   let wslChecks = 0;
+  let autoStartCalls = 0;
 
   const result = await ensureDockerAvailable({
     platform: "win32",
@@ -227,10 +229,14 @@ test("Windows with ready WSL2 installs signed Docker Desktop and continues in on
       return 0;
     },
     pathExists: async (path) => installed && path.endsWith("Docker Desktop.exe"),
-    sleep: async () => {}
+    sleep: async () => {},
+    enableAutoStart: async () => { autoStartCalls += 1; return true; }
   });
 
   assert.deepEqual(result, { code: 0, reexecuted: false });
+  // A Docker that SpaceApp installed starts at sign-in, so SpaceApp is back after a restart (rc5 re-test 19/12, N7).
+  assert.equal(autoStartCalls, 1);
+  assert.match(stdout.value(), /Docker Desktop will start when you sign in/);
   assert.equal(wslChecks, 1);
   assert.equal(downloads.length, 1);
   assert.match(downloads[0].url, /^https:\/\/desktop\.docker\.com\/win\/main\/amd64\//);
@@ -636,6 +642,40 @@ test("--non-interactive declines the Windows restart question instead of waiting
   assert.match(stdout.value(), /\[y\/N\] n \(non-interactive default\)/);
   assert.match(stdout.value(), /Restart Windows when ready/i);
   assert.equal(calls.some((spec) => spec.command === "shutdown.exe"), false);
+});
+
+test("an interactive restart answer goes through the run's prompt controller, so Windows restarts (rc5 re-test 19/12, N1)", async () => {
+  const stdin = new PassThrough(); // the controller paused it: a new readline here let node exit before the answer
+  const questions = [];
+  stdin._spaceappPromptController = { nonInteractive: false, readLine: async (question) => { questions.push(question); return "y"; } };
+  const calls = [];
+  const result = await ensureDockerAvailable({
+    platform: "win32",
+    arch: "x64",
+    env: { LOCALAPPDATA: "C:\\Users\\Admin\\AppData\\Local" },
+    stdin,
+    stdout: capture().stream,
+    stderr: capture().stream,
+    execute: async (spec) => {
+      calls.push(spec);
+      return spec.command === "docker" ? 127 : 0;
+    },
+    download: async () => {},
+    launch: async () => 0,
+    pathExists: async () => false,
+    sleep: async () => {},
+    installArgs: { root: "C:\\SpaceApp", requestedProfile: "light", noOpen: false, autoConfirm: true },
+    scheduleResume: async () => 0
+  });
+
+  assert.equal(result.reexecuted, true);
+  assert.match(questions.join(""), /Restart Windows in 15 seconds/);
+  assert.equal(calls.some((spec) => spec.command === "shutdown.exe"), true);
+});
+
+test("Docker Desktop AutoStart is only written on Windows", async () => {
+  assert.equal(await enableDockerDesktopAutoStart({ APPDATA: "C:\\Users\\Admin\\AppData\\Roaming" }, "linux"), false);
+  assert.equal(await enableDockerDesktopAutoStart({}, "win32"), false);
 });
 
 test("macOS Intel and Apple Silicon verify Docker Desktop quietly and use a clear administrator prompt", async () => {

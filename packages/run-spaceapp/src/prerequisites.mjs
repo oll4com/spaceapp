@@ -166,6 +166,7 @@ export async function ensureDockerAvailable({
   installArgs,
   scheduleResume = scheduleWindowsInstallResume,
   confirmRestart = confirmWindowsRestart,
+  enableAutoStart = enableDockerDesktopAutoStart,
   isRoot = process.getuid?.() === 0
 }) {
   if (await dockerIsReady(execute)) {
@@ -185,7 +186,8 @@ export async function ensureDockerAvailable({
       sleep,
       installArgs,
       scheduleResume,
-      confirmRestart
+      confirmRestart,
+      enableAutoStart
     });
   }
   if (platform === "darwin") {
@@ -250,10 +252,12 @@ async function ensureWindowsDocker({
   sleep,
   installArgs,
   scheduleResume,
-  confirmRestart
+  confirmRestart,
+  enableAutoStart
 }) {
   const paths = windowsDockerPaths(env);
   let application = await firstExisting(paths.applications, pathExists);
+  const installingDocker = !application;
 
   if (!application) {
     stdout.write("Docker Desktop is required and is not installed.\n");
@@ -426,6 +430,9 @@ async function ensureWindowsDocker({
   }
 
   await prepareDockerCliPath({ platform: "win32", env, pathExists });
+  if (installingDocker && await enableAutoStart(env)) {
+    stdout.write("Docker Desktop will start when you sign in to Windows, so SpaceApp is back after a restart (Docker Desktop > Settings > General).\n");
+  }
   stdout.write(
     "Opening Docker Desktop for its first-run setup.\n" +
     "If Docker shows \"Welcome to Docker\", select \"Skip\" in the top-right (or sign in), and accept any remaining Docker prompt.\n" +
@@ -692,14 +699,34 @@ async function confirmDesktopInstall({ platformName, stdin, stdout, autoConfirm 
   });
 }
 
+// Docker Desktop installs with AutoStart off, so SpaceApp stayed down after a Windows restart (Windows rc5 re-test 19/12, N7).
+// Written before Docker's first start, only for a Docker that SpaceApp installed. shortcut: checked against settings-store.json
+// of Docker Desktop 4.5x only, verify on each Docker major in the Windows lab.
+export async function enableDockerDesktopAutoStart(env, platform = process.platform) {
+  if (platform !== "win32" || !env.APPDATA || !win32.isAbsolute(env.APPDATA)) return false;
+  const path = win32.join(env.APPDATA, "Docker", "settings-store.json");
+  let settings = {};
+  try {
+    settings = JSON.parse(await readFile(path, "utf8"));
+  } catch (error) {
+    if (error?.code !== "ENOENT") return false; // never overwrite a settings file we cannot read
+  }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return false;
+  if (settings.AutoStart === true) return true;
+  await mkdir(win32.dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify({ ...settings, AutoStart: true }, null, 2)}\n`, "utf8");
+  return true;
+}
+
 async function confirmWindowsRestart({ stdin, stdout, question }) {
   return confirmQuestion({ stdin, stdout, question });
 }
 
 async function confirmQuestion({ stdin, stdout, question }) {
-  // --non-interactive answers No instead of waiting on the console (Windows rc3 lab 17/12: the restart question blocked).
+  // The run's prompt controller owns stdin: --non-interactive answers No (Windows rc3 lab 17/12), and a new readline over the
+  // stdin it paused let node exit before the restart answer (Windows rc5 re-test 19/12, N1).
   const controller = stdin?._spaceappPromptController;
-  if (controller?.nonInteractive === true) return /^(?:y|yes)$/i.test(await controller.readLine(question, { defaultValue: "n" }));
+  if (controller) return /^(?:y|yes)$/i.test((await controller.readLine(question, { defaultValue: "n" })).trim());
   const readline = createInterface({ input: stdin, output: stdout, terminal: Boolean(stdin.isTTY) });
   try {
     const answer = await readline.question(question);
