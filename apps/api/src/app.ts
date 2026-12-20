@@ -29,7 +29,7 @@ import { describeCoverage, readAttachments } from "./attachment-readers.js";
 import { PostgresDotMemoryRepository, PostgresDotsRepository, PostgresDotHomeRepository } from "@space/db";
 import { createDotMemoryService } from "./dot-memory.js";
 import { InMemoryRoomAgentMonitorRepository, PostgresRoomAgentMonitorRepository, InMemorySpaceNotificationsRepository, PostgresSpaceNotificationsRepository } from "@space/db";
-import { createCardTranslator, createNotificationService } from "./notifications/service.js";
+import { createCardCompleter, createCardTranslator, createNotificationService } from "./notifications/service.js";
 import { createFcmSender, loadFcmServiceAccount } from "./notifications/fcm.js";
 import { type NousWiring } from "./nous/wiring.js";
 import { createRoomQuestionContext, createRoomAgentEventRouting, settlePaneStateNotices } from "./room-agent-event-routing.js";
@@ -1357,7 +1357,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const nousRef: { current: NousWiring | null } = { current: null };
   const roomAgentComplete = async (systemPrompt: string, content: string, traceId?: string) => completeRoomAgentPrompt({ systemPrompt, content, codexLbBaseUrl: config.codexLbBaseUrl, codexLbKeyFile: config.codexLbKeyFile, modelSelection: await roomAgentModelSelection(), timeoutMs: 45_000, runOpenCode, traceId });
   const notificationService = createNotificationService({
-    repository: notificationsRepository, eventBus, translate: createCardTranslator({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile }), write: roomAgentComplete,
+    repository: notificationsRepository, eventBus, translate: createCardTranslator({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile }), write: createCardCompleter({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, first: roomAgentComplete }),
     nous: { held: async (owner) => Boolean(await nousRef.current?.active(owner)), raised: (notification) => nousRef.current?.notification(notification), holdsCopilotQuestions: async (owner) => Boolean(await nousRef.current?.holdsCopilotQuestions(owner)), coversApproval: async (owner) => Boolean(await nousRef.current?.coversApproval(owner)), needsHands: heldNeedsHands, autoAnswer: async (record) => await nousRef.current?.autoAnswer(record) ?? null, approvalRate: async (card) => await nousRef.current?.approvalRate(card) ?? null, recommend: async (card) => await nousRef.current?.recommend(card) ?? null, principlePick: async (card) => await nousRef.current?.principlePick(card) ?? null, annotate: async (owner, text) => await nousRef.current?.fileMentions.annotate(owner, text) ?? text, agentFiles: async (owner) => await nousRef.current?.fileMentions.files(owner) ?? [] },
     userSettings: (userId) => Promise.resolve(store.getUserSettings(userId)),
     recordRoomEvent: (input) => Promise.resolve(store.recordRoomEvent(input)),

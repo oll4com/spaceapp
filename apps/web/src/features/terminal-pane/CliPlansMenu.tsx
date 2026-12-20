@@ -24,6 +24,7 @@ import { canOpenPlanPane, openPlanPane, planAssignee, planOnOpenPane, useOpenPan
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { ManagedPlanProgress } from "./ManagedPlanProgress.js";
+import { PlanScheduledTasks } from "./PlanScheduledTasks.js";
 import { isSameModel, resolveStepModel } from "./plan-model-resolver.js";
 
 export interface CliPlansMenuPaneContext {
@@ -1398,6 +1399,8 @@ export function CliPlansMenu({
                         ) : null}
                       </div>
                     </div>
+
+                    <PlanScheduledTasks planId={displayPlan.id} />
 
                     {/* Stepper Timeline */}
                     {activePlanSteps.length > 0 ? (

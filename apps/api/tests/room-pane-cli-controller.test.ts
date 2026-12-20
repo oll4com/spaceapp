@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createRoomPaneCliController, OMP_FOLLOW_UP_ESCAPES_MS } from "../src/room-pane-cli-controller.js";
 import { CliTaskNotResumableError } from "../src/unified-cli-task-registry.js";
 import { SpaceConflictError } from "@space/runtime";
+import { withHoldCode } from "@space/contracts";
+const hostEnded = (id: string) => withHoldCode(Object.assign(new SpaceConflictError(`CLI host session ${id} is EXITED.`), { hostState: "EXITED" }), "CLI_ENDED");
 
 const pane = { id: "pane:one", roomId: "room:one", mode: "TERMINAL", terminalRuntimeId: "cli:claude", title: "One", isClosed: false };
 const opus = { id: "claude:opus", displayName: "Opus", supportedReasoningEfforts: ["high", "max"], defaultReasoningEffort: "high" };
@@ -103,11 +105,11 @@ describe("room pane CLI controller", () => {
   });
 
   it("stopping a pane whose host session already ended is done, not a failure (slice 23)", async () => {
-    const ended = (message: string) => fixture("cli:claude", { active: true, deps: {
-      cliTerminalManager: { sendInput: async () => { throw new SpaceConflictError(message); } } } }).controller;
-    await expect(ended("CLI host session cli:one is EXITED.").interrupt(pane as never, "trace:one"))
+    const ended = (error: Error) => fixture("cli:claude", { active: true, deps: {
+      cliTerminalManager: { sendInput: async () => { throw error; } } } }).controller;
+    await expect(ended(hostEnded("cli:one")).interrupt(pane as never, "trace:one"))
       .resolves.toEqual({ sessionId: "cli:one", interrupted: false, state: "EXITED" });
-    await expect(ended("The target CLI session is unavailable or changed.").interrupt(pane as never, "trace:one")).rejects.toThrow("unavailable");
+    await expect(ended(new SpaceConflictError("The target CLI session is unavailable or changed.")).interrupt(pane as never, "trace:one")).rejects.toThrow("unavailable");
   });
 
   it("starting a pane whose stored host session already ended starts a new one (Mail health check 17×/7 d to 7/12)", async () => {
@@ -115,7 +117,7 @@ describe("room pane CLI controller", () => {
       const ensurePaneControlReady = vi.fn(async () => { const error = errors.shift(); if (error) throw error; return { sessionId: "cli:new", status: "RUNNING" }; });
       return { ensurePaneControlReady, controller: fixture("cli:claude", { deps: { cliTerminalManager: { ensurePaneControlReady } } }).controller };
     };
-    const ended = starts([new SpaceConflictError("CLI host session cli:old is EXITED.")]);
+    const ended = starts([hostEnded("cli:old")]);
     await expect(ended.controller.start(pane as never, "trace:one")).resolves.toEqual({ sessionId: "cli:new", state: "RUNNING" });
     expect(ended.ensurePaneControlReady).toHaveBeenCalledTimes(2);
     const other = starts([new SpaceConflictError("The target CLI session is unavailable or changed.")]);

@@ -13908,6 +13908,41 @@ svg.space-aurora-icon {
   gap: 8px;
 }
 
+/* A plan's scheduled tasks (operator 20/12): each opens its task in the Tasks dock. */
+.plan-scheduled-task {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--room-border, #3c4541);
+  background: color-mix(in srgb, var(--room-surface, #181b1d) 65%, var(--room-border, #3c4541) 35%);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-scheduled-task:hover,
+.plan-scheduled-task:focus-visible {
+  border-color: #06b6d4;
+}
+
+.plan-scheduled-task.is-done {
+  opacity: 0.65;
+}
+
+.plan-scheduled-task-title {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.plan-scheduled-task-when {
+  font-size: 11px;
+  color: var(--room-muted, #a2a7ad);
+}
+
 .terminal-plan-stepper-title {
   display: flex;
   align-items: center;
@@ -18147,6 +18182,12 @@ svg.space-aurora-icon {
 .task-row:hover,
 .task-row:focus-within {
   background: var(--dock-soft);
+}
+
+/* The task a plan's schedule list opened the dock on. */
+.task-row.is-focused {
+  background: var(--dock-soft);
+  box-shadow: inset 0 0 0 2px var(--dock-accent, currentColor);
 }
 
 .task-dock .dock-kit-task-check {

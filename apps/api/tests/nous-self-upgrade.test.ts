@@ -283,7 +283,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const bob = () => ({ ...pane("pane:bob00001", "Bob"), roomId: "room:cleo0001", isClosed: closed }) as Pane;
     const hold = vi.fn(async () => ({ id: "nous_held:1", waiting: 1 }));
     const f = tools({ held: { level: async () => "CALM", hold } as never, rooms: async () => [room("room:cleo0001", "Cleo")], listPanes: async () => [bob()] });
-    f.roomTool.mockImplementationOnce(async () => { closed = true; return { ok: false, display: "Refused", result: "No panes match this selection. Bob (pane:bob00001) is closed: reopen it first." }; });
+    f.roomTool.mockImplementationOnce(async () => { closed = true; return { ok: false, display: "Refused", result: "No panes match this selection. Bob (pane:bob00001) is closed: reopen it first.", holdCode: "PANE_CLOSED" }; });
     const sent = await f.tools.execute("space_send_to_pane", { room: "Cleo", panes: ["Bob"], text: "Go on." }, ctx);
     expect(sent).toMatchObject({ ok: true, display: "Reopened Bob; text held for the prompt" });
     expect(f.roomTool.mock.calls.map(([name]) => name)).toEqual(["send_to_pane", "space_control"]);
@@ -337,7 +337,7 @@ describe("U4: the top tool failures of 19/10", () => {
       listPanes: async (roomId: string) => roomId === "room:cleo0001" ? (movedNow ? [finn] : []) : movedNow ? [cody] : [cody, finn] });
     f.roomTool.mockImplementationOnce(async () => {
       movedNow = true;
-      return { ok: false, display: "Could not find pane:finn0001", result: 'No pane named "pane:finn0001" in this room. Open panes: Cody.' };
+      return { ok: false, display: "Could not find pane:finn0001", result: 'No pane named "pane:finn0001" in this room. Open panes: Cody.', holdCode: "NO_PANE_NAMED" };
     });
     const sent = await f.tools.execute("space_send_to_pane", { room: "Dino", panes: ["Finn"], text: "Go on." }, ctx);
     expect(sent.ok).toBe(true);
@@ -354,7 +354,7 @@ describe("U4: the top tool failures of 19/10", () => {
       listPanes: async (roomId: string) => roomId === "room:cleo0001" ? [] : gone ? [cody] : [cody, finn] });
     f.roomTool.mockImplementationOnce(async () => {
       gone = true;
-      return { ok: false, display: "Could not find pane:finn0001", result: 'No pane named "pane:finn0001" in this room. Open panes: Cody.' };
+      return { ok: false, display: "Could not find pane:finn0001", result: 'No pane named "pane:finn0001" in this room. Open panes: Cody.', holdCode: "NO_PANE_NAMED" };
     });
     const sent = await f.tools.execute("space_send_to_pane", { room: "Dino", panes: ["Finn"], text: "Go on." }, ctx);
     expect(sent).toMatchObject({ ok: false, refused: true });
@@ -1313,7 +1313,7 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(update).toHaveBeenCalledWith(owner, "clipboard:plan000001",
       { stepUpdate: { stepIdOrOrder: "7", status: "BLOCKED", notes: "Blocked on MIT.", agent: "Nous" } });
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy",
-      result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail: "CLI host session cli_session:x1 is EXITED." }] }) });
+      result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail: "CLI host session cli_session:x1 is EXITED.", evidence: { code: "CLI_ENDED" } }] }) });
     expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Next step." }, ctx))
       .toMatchObject({ ok: false, result: expect.stringContaining("Andy: the CLI has exited, so nothing was sent there. Restart it (space_restart_pane)") });
   });
@@ -1338,7 +1338,7 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(f.roomTool).not.toHaveBeenCalled();
     // A running pane whose host session had already ended (slice 23: interrupted false, state EXITED) is nothing to stop too.
     const running = tools({}, { "pane:andy0001": "RUNNING" });
-    running.roomTool.mockResolvedValueOnce({ ok: true, display: "Stopped Andy", result: JSON.stringify({ sessionId: "cli_session:Gv9VIYcUqRt4", interrupted: false, state: "EXITED" }) });
+    running.roomTool.mockResolvedValueOnce({ ok: true, display: "Stopped Andy", result: JSON.stringify({ sessionId: "cli_session:Gv9VIYcUqRt4", interrupted: false, state: "EXITED" }), paneState: "EXITED" });
     expect(await running.tools.execute("space_stop_pane", { room: "Main", pane: "Andy" }, ctx)).toMatchObject({ ok: true, result: "nothing to stop: Andy is not running. Nothing done." });
     expect(await running.tools.execute("space_stop_pane", { room: "Main", pane: "Andy" }, ctx)).toMatchObject({ ok: true, display: "ran stop_pane" });
   });
@@ -1848,7 +1848,7 @@ describe("U4: the top tool failures of 19/10", () => {
 
   it("holds the text for a pane whose CLI exited and resumes its CLI, never a failed send (R17-1)", async () => {
     // 48 h to 30/10: 5 sends failed "CLI host session cli_session:… is EXITED" (Leo, Cody, Bob ×3).
-    const exited = JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail: "CLI host session cli_session:x1 is EXITED." }] });
+    const exited = JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail: "CLI host session cli_session:x1 is EXITED.", evidence: { code: "CLI_ENDED" } }] });
     const hold = vi.fn(async () => ({ id: "nous_held:1", waiting: 1 }));
     const f = tools({ held: { level: async () => "CALM", hold } });
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy", result: exited });
@@ -1860,7 +1860,7 @@ describe("U4: the top tool failures of 19/10", () => {
       result: expect.stringContaining("Andy: its CLI had exited and is restarting. The text is held until the CLI restarts") });
     // Daily Nous errors 21/11 17:20Z (Bob): the session ended between lookup and keystroke; same hold + resume, not a failed send.
     for (const detail of ["CLI session cli_session:C7nsgmSa9hbP is not active.", "Pane pane:andy0001 has no active CLI session."]) {
-      f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy", result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail }] }) });
+      f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy", result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail, evidence: { code: "CLI_ENDED" } }] }) });
       expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Next step." }, ctx)).toMatchObject({ ok: true, display: "Held for Andy until the CLI restarts" });
     }
   });
@@ -2093,19 +2093,14 @@ describe("U4: the top tool failures of 19/10", () => {
   it("tells Nous to ask the operator for a text Space's safety guard held, instead of the raw refusal (daily review 2026-10-20)", async () => {
     const f = tools();
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy", result: JSON.stringify({ status: "FAILED", results: [{ paneId: null, status: "FAILED",
-      detail: "Execution held by Jev Safety Guard: destructive operation detected (38% confidence). Operator authorization required." }] }) });
+      detail: "Execution held by Jev Safety Guard: destructive operation detected (38% confidence). Operator authorization required.", evidence: { code: "SAFETY_HELD" } }] }) });
     const held = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Run the prune check." }, ctx);
     expect(held).toMatchObject({ ok: false, result: expect.stringContaining("sending it again holds it again.") });
-    // Queue item 28: the words that read as destructive are named so Nous rephrases (the guard's threshold stays).
-    expect(held.result).toContain('Words in it that read as destructive: "prune"');
-    // R13-3 (38 held texts in 3 days, retried): the next call comes ready, its category read from the words; body, recommendation and prediction stay Nous's.
+    // Queue item 28, Φ1.1 16: Space reads no words; the guard's verdict is the category and Nous rephrases or re-categorises (the guard's threshold stays).
+    expect(held.result).toContain("The category below is the guard's verdict: make it RELEASE if the text publishes or promotes, EXTERNAL if it sends, mails or pays.");
+    // R13-3 (38 held texts in 3 days, retried): the next call comes ready; body, recommendation and prediction stay Nous's.
     expect(held.result).toContain('Next call, ready but for body, recommendation, prediction and checked (yours to write): space_ask_operator {"category":"DESTRUCTIVE","title":"Andy: Run the prune check."');
     expect(held.result).toContain('"action":{"type":"PANE_TEXT","mode":"PROMPT","roomId":"room:main0001","paneId":"pane:andy0001","text":"Run the prune check."},"checked":["<a source you read: what it showed>"]}');
-    const guard = JSON.stringify({ status: "FAILED", results: [{ paneId: null, status: "FAILED", detail: "Execution held by Jev Safety Guard: destructive operation detected (40% confidence)." }] });
-    for (const [text, category] of [["Send the refund mail to Maria.", "EXTERNAL"], ["Run space-queue promote --wait.", "RELEASE"]] as const) {
-      f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy", result: guard });
-      expect((await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).result).toContain(`space_ask_operator {"category":"${category}"`);
-    }
   });
 
   it("interrupts an OpenCode pane again until its turn stops, up to 3 times, and says how many it took (queue item 28, 27/10 23:33)", async () => {

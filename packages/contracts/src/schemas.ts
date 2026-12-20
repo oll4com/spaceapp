@@ -9796,7 +9796,9 @@ export const taskItemSchema = z
     /** Plan clipboard:coWUp-NOwDb6 step 6: null is a one-step task (its objective typed into its pane). */
     workflow: taskWorkflowSchema.nullable().default(null),
     /** Operator 18/12: the only CLI the task may run on (cli:codex); null: its pane's, or any a handover picks. */
-    runtimeId: taskRuntimeIdSchema.nullish()
+    runtimeId: taskRuntimeIdSchema.nullish(),
+    /** Operator 20/12: the clipboard PLAN the task opens when due, in a new CLI pane when it has none. */
+    planId: idSchema.nullish()
   })
   .strict();
 
@@ -9810,7 +9812,8 @@ export const createTaskItemRequestSchema = z
     paneTitle: z.string().min(1).max(160).nullable().optional(),
     schedule: taskScheduleInputSchema.nullable().optional(),
     trigger: taskTriggerSchema.optional(),
-    approval: taskApprovalSchema.optional()
+    approval: taskApprovalSchema.optional(),
+    planId: idSchema.nullable().optional()
   })
   .strict();
 
@@ -9839,7 +9842,9 @@ export const upsertTaskItemInputSchema = z
     /** Omitted keeps the stored trigger, approval and runtime. */
     trigger: taskTriggerSchema.optional(),
     approval: taskApprovalSchema.optional(),
-    runtimeId: taskRuntimeIdSchema.optional()
+    runtimeId: taskRuntimeIdSchema.optional(),
+    /** Omitted keeps the stored plan. */
+    planId: idSchema.nullable().optional()
   })
   .strict();
 
@@ -9852,10 +9857,12 @@ export const updateTaskItemInputSchema = z
     trigger: taskTriggerSchema.optional(),
     approval: taskApprovalSchema.optional(),
     /** null: any CLI again. */
-    runtimeId: taskRuntimeIdSchema.nullable().optional()
+    runtimeId: taskRuntimeIdSchema.nullable().optional(),
+    /** null: no plan. */
+    planId: idSchema.nullable().optional()
   })
   .strict()
-  .refine(...atLeastOneOf(["title", "objective", "status", "schedule", "trigger", "approval", "runtimeId"], "Task update must include title, objective, status, schedule, trigger, approval, or runtimeId."));
+  .refine(...atLeastOneOf(["title", "objective", "status", "schedule", "trigger", "approval", "runtimeId", "planId"], "Task update must include title, objective, status, schedule, trigger, approval, runtimeId, or planId."));
 
 export const listTaskItemsQuerySchema = z
   .object({

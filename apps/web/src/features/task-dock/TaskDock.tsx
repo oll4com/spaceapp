@@ -19,7 +19,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { AnimatedNumber } from "../ui-controls/AnimatedNumber.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import type { CreateTaskItemRequest, TaskItem, TaskScheduleInput, TaskSource } from "@space/contracts";
+import type { ClipboardItem, CreateTaskItemRequest, TaskItem, TaskScheduleInput, TaskSource } from "@space/contracts";
 import { nextDotScheduleRun, taskObjectiveMaxCharacters, taskTitleMaxCharacters, zonedWallTimeToUtc } from "@space/contracts";
 import { api } from "../../api.js";
 import { fetchEveryPage } from "../../paged.js";
@@ -27,13 +27,15 @@ import { dayLabel, monthDays, shiftDay, shiftMonth } from "./calendar-days.js";
 import { DEMO_LOCAL_REPLY, getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import {
   SPACE_TASK_ITEM_MIME,
+  SPACE_TASK_OPEN_EVENT,
   SPACE_TASK_UPDATED_EVENT,
-  notifyTasksUpdated
+  notifyTasksUpdated,
+  takeTaskToOpen
 } from "./task-events.js";
+import { dockTimeZone, dueAt, repeatLabel } from "./task-time.js";
 import {
   formatAppTime,
   formatUserTime,
-  readDateTimeSettings,
   DATE_TIME_SETTINGS_UPDATED_EVENT
 } from "../date-time-settings/date-time-settings.js";
 import { useIsDockActive } from "../docks/dock-active-context.js";
@@ -84,7 +86,6 @@ const repeatOptions: Array<{ id: Repeat; label: string }> = [
   { id: "360", label: "Every 6 hours" },
   { id: "720", label: "Every 12 hours" }
 ];
-const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 type Group = "OVERDUE" | "TODAY" | "TOMORROW" | "LATER" | "NO_DATE";
 const groupLabels: Record<Group, string> = { OVERDUE: "Overdue", TODAY: "Today", TOMORROW: "Tomorrow", LATER: "Later", NO_DATE: "No date" };
 type Owner = "ALL" | TaskSource;
@@ -93,22 +94,11 @@ const ownerSummary: Record<Owner, string> = { ALL: "private to you", MANUAL: "yo
 // Google Calendar's mini month starts on Monday outside the US, like the Memory calendar.
 const weekdayLetters = ["M", "T", "W", "T", "F", "S", "S"];
 
-/** The zone the dock shows and takes times in: the app's date-time setting, or the browser's. */
-function dockTimeZone(): string {
-  const zone = readDateTimeSettings().timeZone;
-  return zone && zone !== "system" ? zone : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-}
 const dayFormats = new Map<string, Intl.DateTimeFormat>();
 function dayKey(ms: number, timeZone: string): string {
   let format = dayFormats.get(timeZone);
   if (!format) dayFormats.set(timeZone, format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }));
   return format.format(ms);
-}
-/** When the task is next due; a one-time task that already ran keeps its time. */
-function dueAt(item: TaskItem): number | null {
-  const schedule = item.schedule;
-  const at = schedule?.nextRunAt ?? (schedule?.recurrence.kind === "ONCE" ? schedule.recurrence.at : null);
-  return at ? Date.parse(at) : null;
 }
 function groupOf(item: TaskItem, now: number, timeZone: string): Group {
   const due = dueAt(item);
@@ -117,13 +107,6 @@ function groupOf(item: TaskItem, now: number, timeZone: string): Group {
   const day = dayKey(due, timeZone);
   if (day === dayKey(now, timeZone)) return "TODAY";
   return day === dayKey(now + 86_400_000, timeZone) ? "TOMORROW" : "LATER";
-}
-function repeatLabel(item: TaskItem): string | null {
-  const recurrence = item.schedule?.recurrence;
-  if (!recurrence || recurrence.kind === "ONCE") return null;
-  if (recurrence.kind === "DAILY") return "daily";
-  if (recurrence.kind === "WEEKLY") return `weekly · ${recurrence.days.map((day) => weekdays[day]).join(", ")}`;
-  return recurrence.minutes % 60 === 0 ? `every ${recurrence.minutes / 60} h` : `every ${recurrence.minutes} min`;
 }
 /**
  * The days (YYYY-MM-DD in the zone, firstDay..lastDay) a task falls on, like Google Calendar: a one-time task on its day, a
@@ -185,7 +168,10 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
   const [repeat, setRepeat] = useState<Repeat>("NONE");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("09:00");
+  /** A pane id, or a clipboard PLAN id: the task then opens that plan in a new CLI pane (operator 20/12). */
   const [runIn, setRunIn] = useState<string>("");
+  const [plans, setPlans] = useState<ClipboardItem[]>([]);
+  const planChosen = plans.some((plan) => plan.id === runIn);
   const [approvalFirst, setApprovalFirst] = useState(false);
   const [signing, setSigning] = useState<Signing>("BEARER");
   const [senderSecret, setSenderSecret] = useState("");
@@ -196,6 +182,8 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [workflowId, setWorkflowId] = useState<string | null>(null);
+  /** The task a plan's schedule list opened the dock on: shown, scrolled to and marked. */
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
   const [owner, setOwner] = useState<Owner>("ALL");
   const [view, setView] = useState<"LIST" | "CALENDAR">("LIST");
@@ -251,6 +239,29 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
     return () => window.clearInterval(poll);
   }, [isDockActive, loadItems]);
 
+  useEffect(() => {
+    const take = () => {
+      const taskId = takeTaskToOpen();
+      if (!taskId) return;
+      setSearch("");
+      setOwner("ALL");
+      setView("LIST");
+      setFocusId(taskId);
+    };
+    take();
+    window.addEventListener(SPACE_TASK_OPEN_EVENT, take);
+    return () => window.removeEventListener(SPACE_TASK_OPEN_EVENT, take);
+  }, []);
+
+  useEffect(() => {
+    const focused = focusId ? items.find((item) => item.id === focusId) : undefined;
+    if (!focused) return;
+    if (focused.status === "DONE" || focused.status === "ARCHIVED") setShowCompleted(true);
+    const frame = window.requestAnimationFrame(() => document.querySelector(`[data-task-id="${CSS.escape(focused.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    const clear = window.setTimeout(() => setFocusId(null), 4_000);
+    return () => { window.cancelAnimationFrame(frame); window.clearTimeout(clear); };
+  }, [focusId, items]);
+
   const [, setDateTimeTick] = useState(0);
   useEffect(() => {
     const handleSettingsUpdate = () => setDateTimeTick((c) => c + 1);
@@ -271,6 +282,8 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
 
   function openEditor() {
     setRunIn(activeCliPaneId ?? "");
+    void fetchEveryPage((page) => api.clipboardItems({ source: "PLAN", unfinished: true, page, pageSize: 100 }))
+      .then((payload) => setPlans(payload.data)).catch(() => setPlans([]));
     // Like Google Calendar, adding from the calendar starts on the chosen day.
     if (view === "CALENDAR") {
       const today = todayInput(dockTimeZone());
@@ -299,8 +312,11 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
     if (schedule) request.schedule = schedule;
     const webhook = repeat === "WEBHOOK";
     if ((schedule || webhook) && runIn) {
-      request.paneId = runIn;
-      if (activePaneLabel) request.paneTitle = activePaneLabel.slice(0, 160);
+      if (planChosen) request.planId = runIn;
+      else {
+        request.paneId = runIn;
+        if (activePaneLabel) request.paneTitle = activePaneLabel.slice(0, 160);
+      }
       if (approvalFirst) request.approval = "BEFORE_ACTION";
     }
     if (webhook) request.trigger = "WEBHOOK";
@@ -390,8 +406,8 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
     const agent = item.source === "AGENT";
     const overdue = at !== undefined ? at < now : group === "OVERDUE";
     return (
-      <article className={`task-row is-${agent ? "agent" : "you"}${done ? " is-done" : ""}${overdue ? " is-overdue" : ""}${at !== undefined ? " is-agenda" : ""}`}
-        role="listitem" key={item.id}>
+      <article className={`task-row is-${agent ? "agent" : "you"}${done ? " is-done" : ""}${overdue ? " is-overdue" : ""}${at !== undefined ? " is-agenda" : ""}${focusId === item.id ? " is-focused" : ""}`}
+        role="listitem" key={item.id} data-task-id={item.id}>
         {at !== undefined ? <time className="task-row-time" dateTime={new Date(at).toISOString()}>{formatAppTime(at, { hour: "2-digit", minute: "2-digit" })}</time> : null}
         <button type="button" className="dock-kit-task-check" aria-pressed={done} disabled={updatingId === item.id}
           aria-label={done ? `Mark "${item.title}" as not done` : `Mark "${item.title}" as done`} onClick={() => void toggleDone(item)} />
@@ -415,6 +431,7 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
               </span>
             ) : null}
             {item.trigger === "WEBHOOK" ? <span className="task-chip">Webhook</span> : null}
+            {item.planId ? <span className="task-chip" title={`Opens plan ${item.planId} in a new CLI pane`}>Opens a plan</span> : null}
             {item.approval === "BEFORE_ACTION" ? <span className="task-chip" title="Space asks you before the agent performs the action">Approval first</span> : null}
             {item.workflow ? <span className="task-chip">Workflow · {item.workflow.nodes.length - 1} {item.workflow.nodes.length === 2 ? "step" : "steps"}</span> : null}
             <span className={`task-owner is-${agent ? "agent" : "you"}`} title={agent ? "Added by an agent" : "Added by you"}>
@@ -571,6 +588,11 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
                 <select className="dock-kit-select" aria-label="Run in" value={runIn} onChange={(event) => setRunIn(event.currentTarget.value)}>
                   <option value="">Just remind me</option>
                   {activeCliPaneId ? <option value={activeCliPaneId}>Run in {activePaneLabel ?? "the active CLI"}</option> : null}
+                  {plans.length ? (
+                    <optgroup label="Open a plan in a new CLI">
+                      {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.title ?? plan.text.slice(0, 80)}</option>)}
+                    </optgroup>
+                  ) : null}
                 </select>
               ) : null}
             </div>
@@ -593,7 +615,7 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
               <span className="task-editor-hint">Space shows the webhook address and its {signing === "BEARER" ? "token" : "generated secret"} once, after you save.</span>
             ) : repeat !== "NONE" ? (
               <span className="task-editor-hint">
-                {/^\d+$/.test(repeat) ? "Starts now. " : ""}Times in {timeZone}.{runIn ? " Space types the task into that CLI when it is due, only at an empty prompt; it does not track whether the CLI finishes it." : ""}
+                {/^\d+$/.test(repeat) ? "Starts now. " : ""}Times in {timeZone}.{planChosen ? " When it is due, Space opens the plan in a new CLI pane of the plan's room." : runIn ? " Space types the task into that CLI when it is due, only at an empty prompt; it does not track whether the CLI finishes it." : ""}
               </span>
             ) : null}
             <div className="dock-kit-editor-footer">
