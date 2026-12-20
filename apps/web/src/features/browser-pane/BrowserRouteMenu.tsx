@@ -45,8 +45,9 @@ export function BrowserRouteMenu({ paneId, title, onChanged }: { paneId: string;
     if (!profile?.profileConfigured) return t(egress.removedProfiles.includes(id) ? "VPN removed" : "not configured");
     return profile.status === "CONNECTED" ? profile.egressIpv4 ?? t("connected") : t("not connected");
   };
-  // A VPN without a profile cannot carry traffic; it stays listed only while this pane is still on it.
-  const shown = routes.filter((id) => id === "direct" || id === route || !egress || egress.profiles[id]?.profileConfigured);
+  // A VPN without a profile or disabled (operator 20/12) cannot carry traffic; it stays listed only while this pane is still on it.
+  const shown = routes.filter((id) => id === "direct" || id === route || !egress
+    || (egress.profiles[id]?.profileConfigured && !egress.disabledProfiles?.includes(id)));
   return (
     <div className="browser-bookmark-popover browser-route-popover toolbar-floating-menu jc-pane" role="dialog" aria-label={t("Network route {title}", { title })}>
       <p className="jc-muted">{t("Where this browser's traffic leaves from. The pane keeps it; a running browser restarts on the same page.")}</p>

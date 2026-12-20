@@ -38,7 +38,7 @@ const workerOf = (pane: Pane) => pane.mode === "TERMINAL" && pane.engineerCopilo
 export const engineerWorkerKickoff = (project: EngineerProject) => [
   `You are an Engineer Copilot worker for SpaceApp project ${project.id}: ${project.title}.`,
   "Follow the space-engineer-copilot skill: call space_engineer_next first, work only inside the project's areas in a worktree from dev, heartbeat every 10 minutes,",
-  "deploy only through the dev merge queue, and finish with space_engineer_report (DONE, FAILED, BLOCKED or NEEDS_DECISION). Never touch User-Protected Code without the operator's yes."
+  "get a SHIP verdict from space_engineer_review on your committed diff before space-queue submit, deploy only through the dev merge queue, and finish with space_engineer_report (DONE, FAILED, BLOCKED or NEEDS_DECISION). Never touch User-Protected Code without the operator's yes."
 ].join(" ");
 
 export const engineerLeadNudge = (queued: string[]) => `${queued.length} Engineer project(s) wait in QUEUED for your triage: ${queued.join(", ")}. `

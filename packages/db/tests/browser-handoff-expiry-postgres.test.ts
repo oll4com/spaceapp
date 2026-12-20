@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
+import { cliEgressRouteIds, freelanceEgressRouteSchema } from "@space/contracts";
 import { createSpacePgPool, PostgresSpaceStore } from "../src/space-store.js";
 import { loadMigrations } from "../src/migrations.js";
 import { disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
@@ -39,9 +40,12 @@ it.skipIf(postgresUnavailable)("expires an untaken handoff request past its TTL 
     // The same owned PostgreSQL checks the pane browser's network route (migration 0271, plan clipboard:iLvBs5eOMZjF): one per pane, upserted.
     expect(await store.getPaneBrowserRoute("handoff:pane0001")).toBeNull();
     await store.setPaneBrowserRoute("handoff:pane0001", "greece");
+    // Operator 20/12: every CLI VPN route is a browser route, so the table takes each one.
+    for (const route of cliEgressRouteIds) await store.setPaneBrowserRoute("handoff:pane0001", route);
     await store.setPaneBrowserRoute("handoff:pane0001", "direct");
     expect(await store.getPaneBrowserRoute("handoff:pane0001")).toBe("direct");
-    await expect(pool.query("INSERT INTO pane_browser_routes (pane_id, route) VALUES ('handoff:pane0001', 'moon') ON CONFLICT (pane_id) DO UPDATE SET route = excluded.route")).rejects.toThrow(/check/);
+    // 0487: the table keeps no fixed route list (a CLI VPN route added later would fail); the API's schema refuses an unknown route.
+    expect(freelanceEgressRouteSchema.safeParse("moon").success).toBe(false);
     const request = { sessionId: "handoff:session01", paneId: "handoff:pane0001", roomId: "handoff:room0001", requestedByType: "AGENT" as const, requestedById: "cli:handoff-agent", ttlSeconds: 30 };
     const backdate = (id: string) => pool.query("UPDATE browser_handoff_requests SET expires_at = now() - interval '1 second' WHERE handoff_request_id = $1", [id]);
 

@@ -132,24 +132,29 @@ export function laneOperatorPaneHold(reason: string | undefined, panes: Readonly
 }
 
 const NOUS_STANDING = ["## Your cards on finished panes", "## Scheduled agent tasks with no pane"];
-const NOUS_STANDING_ITEM = (item: NousTurnItem) => item.kind === "REQUEST" && !item.pane;
 /**
- * 2.1: a Standing orders turn split between the Pane Steward and Nous. Nous keeps its cards, paneless scheduled tasks and the open requests
- * with no pane (a REQUEST item without `pane`, or a listed row that says "no pane"); every other section and item is the Steward's.
+ * 2.1: a Standing orders turn split between the Pane Steward and Nous. Nous keeps its cards, paneless scheduled tasks, the open requests
+ * with no pane (a REQUEST item without `pane`, or a listed row that says "no pane") and the rows of plans whose item has no pane (stalled or parked; 20/12: the Steward
+ * can only send a plan's step to its pane, so it raised each one to Nous again, every turn); every other section and item is the Steward's.
  */
 export function stewardStanding(text: string, items: readonly NousTurnItem[] = []): { lane: { text: string; items: NousTurnItem[] } | null; nous: { text: string; items: NousTurnItem[] } | null } {
   const [head = "", ...parts] = text.split("\n\n");
-  const lane: string[] = [], nous: string[] = [];
+  const lane: string[] = [], nous: string[] = [], nousPlans = new Set<string>();
   const paneless = (row: string) => { const item = items.find((entry) => entry.kind === "REQUEST" && entry.line === row); return item ? !item.pane : / · no pane · /.test(row); };
+  const panelessPlan = (row: string) => { const item = items.find((entry) => entry.kind === "PLAN" && entry.plan && row.startsWith(`- [${entry.plan}]`)); return item && !item.pane ? item.plan! : null; };
   for (const part of parts) {
     if (NOUS_STANDING.some((heading) => part.startsWith(heading))) { nous.push(part); continue; }
-    if (!part.startsWith("## Open requests")) { lane.push(part); continue; }
+    // A plan row is known by its item's id in any section, not by the section's heading (No Text Heuristics).
+    const plans = !part.startsWith("## Open requests");
     const lines = part.split("\n"), rows = lines.filter((line) => line.startsWith("- [")), header = lines.filter((line) => !line.startsWith("- ["));
-    const mine = rows.filter((row) => !paneless(row)), theirs = rows.filter(paneless);
+    const isNous = (row: string) => { if (!plans) return paneless(row); const plan = panelessPlan(row); if (plan) nousPlans.add(plan); return Boolean(plan); };
+    const theirs = rows.filter(isNous), mine = rows.filter((row) => !theirs.includes(row));
+    if (plans && !theirs.length) { lane.push(part); continue; }
     if (mine.length) lane.push([...header, ...mine].join("\n"));
     if (theirs.length) nous.push([...header, ...theirs].join("\n"));
   }
-  const nousItems = items.filter((item) => NOUS_STANDING_ITEM(item)), laneItems = items.filter((item) => !NOUS_STANDING_ITEM(item));
+  const isNousItem = (item: NousTurnItem) => (item.kind === "REQUEST" && !item.pane) || (item.kind === "PLAN" && !item.pane && nousPlans.has(item.plan ?? ""));
+  const nousItems = items.filter(isNousItem), laneItems = items.filter((item) => !isNousItem(item));
   return { lane: lane.length ? { text: [head, ...lane].join("\n\n"), items: laneItems } : null, nous: nous.length ? { text: [head, ...nous].join("\n\n"), items: nousItems } : null };
 }
 /** space_lane_report (1.7): a lane turn's report goes to the service (service.laneReport); any other turn is refused. space_lane_assign: Nous's task for the Custom lane. */

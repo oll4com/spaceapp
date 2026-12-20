@@ -141,9 +141,9 @@ const BACKGROUND_REASONS: ReadonlySet<string> = new Set<NousTurnReason>(["STANDI
 export function promptBudgetFor(reason?: string): number {
   return reason && BACKGROUND_REASONS.has(reason) ? NOUS_BACKGROUND_PROMPT_CHARS : NOUS_PROMPT_BUDGET_CHARS;
 }
-/** One retrieved section's bound scaled with the turn's budget, so every section shrinks alike (90,000: 12,000); the rest stay named with their tool. */
-export function retrievedSectionChars(reason?: string): number {
-  return Math.round(NOUS_RETRIEVED_SECTION_CHARS * promptBudgetFor(reason) / NOUS_PROMPT_BUDGET_CHARS);
+/** One retrieved section's bound scaled with the turn's real budget (a light INBOX turn's 60,000, not its reason's 150,000), so every section shrinks alike (90,000: 12,000); the rest stay named with their tool. */
+export function retrievedSectionChars(reason?: string, budget = promptBudgetFor(reason)): number {
+  return Math.round(NOUS_RETRIEVED_SECTION_CHARS * budget / NOUS_PROMPT_BUDGET_CHARS);
 }
 
 /**

@@ -39,7 +39,10 @@ describe("EngineerCopilotPane", () => {
         project("engproj:done0001", "Old fix", "DONE")
       ],
       events: [event("engevt:question1", "QUESTION", "Keep the 3 minute bound?"), event("engevt:asked0002", "QUESTION", "Answered one"), event("engevt:answer002", "ANSWER", "Yes", { questionId: "engevt:asked0002" }),
-        { ...event("engevt:stale0001", "QUESTION", "Asked by a finished project"), projectId: "engproj:done0001" }]
+        { ...event("engevt:stale0001", "QUESTION", "Asked by a finished project"), projectId: "engproj:done0001" },
+        event("engevt:review001", "NOTE", "Panel HOLD", { kind: "REVIEW", commit: "c".repeat(40), outcome: "HOLD", reviews: [
+          { family: "CLAUDE", model: "claude/claude-opus-5-5", verdict: { win: "HIGH", shippingRisk: "MEDIUM", complexityWorthIt: true, findings: ["x"] }, failure: null },
+          { family: "GEMINI", model: "antigravity/gemini-4-neon", verdict: null, failure: "quota" }] })]
     });
     apiMock.setEngineerProjectStatus.mockResolvedValue({});
     apiMock.answerEngineerQuestion.mockResolvedValue({});
@@ -66,6 +69,7 @@ describe("EngineerCopilotPane", () => {
     const needs = await screen.findByRole("region", { name: "Needs you" });
     expect(within(needs).getByText("Room switch tweak")).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Running" })).getByText(/worker pane:worker001/)).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Running" })).getByText(/Review panel HOLD on cccccccccccc: CLAUDE win HIGH, risk MEDIUM · GEMINI missing/)).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Backlog" })).getByText("Tidy Setup labels")).toBeTruthy();
     expect(screen.getByText("1 running · 1 waiting")).toBeTruthy();
     expect(screen.getByText("2 need you")).toBeTruthy();
@@ -77,7 +81,8 @@ describe("EngineerCopilotPane", () => {
     await waitFor(() => expect(apiMock.setEngineerProjectStatus).toHaveBeenCalledWith(pane.id, "engproj:held0001", "READY", expect.any(String)));
     fireEvent.click(within(screen.getByRole("region", { name: "Backlog" })).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(apiMock.setEngineerProjectStatus).toHaveBeenCalledWith(pane.id, "engproj:queued01", "CANCELLED", expect.any(String)));
-    expect(within(screen.getByRole("region", { name: "Finished" })).queryByRole("button")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Landed" })).getByText("Old fix")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Landed" })).queryByRole("button")).toBeNull();
   });
 
   it("\"N need you\" lists every counted item by kind and opens where each is answered", async () => {

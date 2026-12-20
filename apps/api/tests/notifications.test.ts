@@ -85,6 +85,11 @@ describe("Space notifications", () => {
     const { notification: theirs } = await notificationsRepository.raise({ ownerUserId: "user:someone-else", roomId: null, paneId: null, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
       title: "Theirs", body: "Not yours to read", link: {}, dedupeKey: null, payload: {}, telegram: null } as never);
     expect((await app.inject({ method: "GET", url: `/api/notifications/${encodeURIComponent(theirs.id)}/dossier`, headers })).statusCode).toBe(404);
+    // The short id Nous writes (`notification:69323f1d`, 20/12) reads the owner's one card it starts; another user's card stays not found.
+    const shortOf = (id: string) => id.slice(0, "notification:".length + 8);
+    const byShort = await app.inject({ method: "GET", url: `/api/notifications/${encodeURIComponent(shortOf(first.id))}`, headers });
+    expect([byShort.statusCode, byShort.json().notification?.id ?? byShort.body]).toEqual([200, first.id]);
+    expect((await app.inject({ method: "GET", url: `/api/notifications/${encodeURIComponent(shortOf(theirs.id))}`, headers })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/notifications/${first.id}/ack`, headers })).json().notification).toMatchObject({ status: "ACKED", ackedAt: expect.any(String) });
     expect((await app.inject({ method: "GET", url: "/api/notifications/pending", headers })).json().total).toBe(0);
     eventBus.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: room.id, paneId: null, turnId: null, workflowId: null, traceId: "trace:watchdog-3", type: "ROOM_WATCHDOG_ALERT",

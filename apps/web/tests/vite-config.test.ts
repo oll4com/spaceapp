@@ -1,7 +1,10 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import { manualChunkForModule } from "../vite.config.js";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { searchForWorkspaceRoot } from "vite";
+import { manualChunkForModule, serverFsAllow } from "../vite.config.js";
 
 describe("web bundle chunk policy", () => {
   it("isolates React and xterm while leaving feature modules available for lazy chunks", () => {
@@ -17,5 +20,13 @@ describe("web bundle chunk policy", () => {
     expect(manualChunkForModule("/workspace/node_modules/micromark-core-commonmark/lib/list.js")).toBe("vendor-shell");
     expect(manualChunkForModule("/workspace/node_modules/graphology/dist/graphology.js")).toBeUndefined();
     expect(manualChunkForModule("/workspace/src/features/browser-pane/BrowserPane.tsx")).toBeUndefined();
+  });
+});
+
+describe("dev and test server file access", () => {
+  it("allows the real icon package, which worktrees link from the live checkout", () => {
+    const allow = serverFsAllow();
+    expect(allow).toContain(searchForWorkspaceRoot(process.cwd()));
+    expect(allow).toContain(realpathSync(fileURLToPath(new URL("../../../node_modules/@phosphor-icons/core", import.meta.url))));
   });
 });

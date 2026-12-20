@@ -696,7 +696,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const requestWaitAlerts = createRequestWaitAlerts({ notice: (owner, key, line, items) => service.notice(owner, key, line, undefined, { soonMs: 5_000, items }),
     waits: async (owner) => { const notes = await repository.listNotes(owner); return openRequestsOf(notes).length ? requestWaits(owner, notes) : null; } });
 
-  async function world(owner: string, reason?: NousTurnReason | "HELPER", modelChoice?: NousSelectedModel, lean = false, query = ""): Promise<{ text: string; overview: NousOverview; sections: PromptPart[] }> {
+  async function world(owner: string, reason?: NousTurnReason | "HELPER", modelChoice?: NousSelectedModel, lean = false, query = "", budget?: number): Promise<{ text: string; overview: NousOverview; sections: PromptPart[] }> {
     // Every turn keeps the lesson index current in the background (a new or changed lesson gets its vector; nothing to do is cheap).
     void lessons.sync(owner);
     // Milliseconds from the start at which each read or step ended, logged when the world takes 1 s or more (`nous_world.steps`, like the pane board's `nous_board.steps`).
@@ -778,7 +778,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     ]);
     const { map, activity } = mapAndActivity;
     const keptBy = new Map([...running, ...open].filter((task) => task.schedule && task.paneId).map((task) => [task.paneId!, task.title]));
-    const operatorFacts = renderOperatorFacts(factsList, query, retrievedSectionChars(reason));
+    const operatorFacts = renderOperatorFacts(factsList, query, retrievedSectionChars(reason, budget));
     const muted = mutes.list(owner).map(([roomId, mute]) => `- ${rooms.find((room) => room.id === roomId)?.name ?? roomId} until ${mute.until.slice(0, 16)} UTC: ${mute.reason}`);
     const reportByPane = new Map(reports.map((report) => [report.paneId, report]));
     const reportByPlan = new Map(planReports.map((report) => [report.planId, report]));
@@ -798,7 +798,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     const notDone = notDonePage?.counts.NOT_DONE ?? 0;
     const requestsWaiting = renderRequestsWaiting(waits.requests, waits, waits.now, notDone);
     const worldSections = renderNousWorldSections({ rooms: samples, notifications, plans, tasks: [...running, ...open], trains, decisions, query, notes: notes.filter((note) => !archived.has(note.key) && !note.key.startsWith(REQUEST_DONE_NOTE_PREFIX) && !note.key.startsWith(NOUS_TOKEN_NOTE_PREFIX) && note.key !== NOUS_SCORE_RESET_NOTE && note.key !== LEFT_ITEMS_NOTE && note.key !== PROGRAM_DUE_NOTE),
-      notesMatchedOnly: reason === "INBOX" || reason === "STANDING" || reason === "DECISION" || reason === "HEARTBEAT", notesByReference: reason === "INBOX", sectionChars: retrievedSectionChars(reason),
+      notesMatchedOnly: reason === "INBOX" || reason === "STANDING" || reason === "DECISION" || reason === "HEARTBEAT", notesByReference: reason === "INBOX", sectionChars: retrievedSectionChars(reason, budget),
       now: new Date().toISOString(), server, utilization: [utilization ? renderNousUtilization(utilization, tokenState ? quotaLimit(nousProviderRooms(tokenState.accounts, tokenState.api ?? null, Date.now())) : null, ((view) => view && workUnitsWorldLine(view))(workUnits.view(owner))) : null, scoreText(owner), score.leversText(owner), marketing?.line(owner),
         tokenUsageLine].filter(Boolean).join("\n") || null, held: heldLine, operatorFacts, goals: goalsText, requestsWaiting, placement: placementLine(allowed?.panePlacement, samples.flatMap(({ room, sample }) => sample ? [{ room, open: sample.data.length }] : [])),
       ...(allowed ? { allowances: { promote: allowed.mayPromote, warm: allowed.mayApproveWarm, securityHotfix: allowed.maySecurityHotfix, send: allowed.maySend, deleteOwn: allowed.mayDeleteOwn, publish: allowed.mayPublish, restartHosts: allowed.mayRestartHosts, cleanSystem: allowed.mayCleanSystem } } : {}),
@@ -850,7 +850,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       logSteps();
       return { text: sections.map((part) => part.text).filter(Boolean).join("\n\n"), overview, sections };
     }
-    const sharedText = await sharedMemory.world(owner, query, retrievedSectionChars(reason)).catch(() => "# Shared Nous memory\nShared memory is unavailable now.");
+    const sharedText = await sharedMemory.world(owner, query, retrievedSectionChars(reason, budget)).catch(() => "# Shared Nous memory\nShared memory is unavailable now.");
     mark("shared");
     const peersText = renderPeers(await instanceLinksFor(store)?.peers(owner).catch(() => []) ?? []);
     logSteps();

@@ -13,7 +13,7 @@ import type { NotificationService } from "../notifications/service.js";
 import { buildCouncilPersonalData, type CouncilPersonalSources } from "./personal-data.js";
 import { clip } from "./ranking.js";
 import { registerCouncilRoutes } from "./routes.js";
-import { createCouncilService, type CouncilService } from "./service.js";
+import { createCouncilService, type CouncilService, type CouncilServiceDeps } from "./service.js";
 import { searchWebThroughGateway } from "./web-search.js";
 
 const COUNCIL_PROVIDERS = new Set(["codex", "claude", "antigravity", "opencode", "openrouter"]);
@@ -98,13 +98,40 @@ export async function notifyCouncilStatus(notifications: Pick<NotificationServic
   }
 }
 
+/** How the council (and the Engineer Copilot's review panel) reaches a model: Claude and Gemini as CLI turns in stable's worker, the rest through the gateway. */
+export function createCouncilModelCaller(options: Pick<CouncilWiringOptions, "config" | "claudeUsageProvider" | "runCliMove">): CouncilServiceDeps["callModel"] {
+  // Claude and Gemini run as CLI turns in stable's worker; the dev instance must never use stable's worker socket.
+  const cliModels = options.config.instance === "stable";
+  const runCliMove = options.runCliMove ?? createWorkerCliMoveRunner();
+  return async ({ modelId, prompt, role, signal, runId }) => {
+    const provider = providerForModel(modelId);
+    if (provider === "claude" || provider === "antigravity") {
+      if (!cliModels) throw new ProviderFailure("error", "Claude and Gemini models run only on the stable instance.");
+      const claudeProfile = provider === "claude" ? await options.claudeUsageProvider().then((usage) => pickClaudeProfile(usage.data)).catch(() => null) : null;
+      return answerText(await runWithProviderSlot(provider, () => runCliMove({
+        runtimeId: provider === "claude" ? "cli:claude" : "cli:gemini",
+        model: modelId.slice(modelId.indexOf("/") + 1),
+        effort: provider === "claude" ? "medium" : null,
+        claudeProfile,
+        prompt,
+        signal,
+        traceId: runId
+      }), signal));
+    }
+    const reply = await requestModelText({
+      modelId, system: "Follow the instructions in the user message exactly.", user: prompt,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]),
+      maxTokens: role === "coordinator" ? 8_000 : 6_000, reasoningEffort: "medium", timeoutMs: CALL_TIMEOUT_MS, traceId: runId
+    });
+    return answerText(reply.text);
+  };
+}
+
 /** Builds the Research Council and registers its routes; work runs in this process and stops with it. */
 export function registerCouncil(app: FastifyInstance, options: CouncilWiringOptions): CouncilService {
   const databaseUrl = options.store instanceof PostgresSpaceStore && options.config.databaseUrl ? options.config.databaseUrl : null;
   const repository = options.repository ?? (databaseUrl ? PostgresCouncilRepository.fromConnectionString(databaseUrl) : new InMemoryCouncilRepository());
-  // Claude and Gemini run as CLI turns in stable's worker; the dev instance must never use stable's worker socket.
   const cliModels = options.config.instance === "stable";
-  const runCliMove = options.runCliMove ?? createWorkerCliMoveRunner();
   const sources = personalSources(options);
   const service = createCouncilService({
     repository,
@@ -121,28 +148,7 @@ export function registerCouncil(app: FastifyInstance, options: CouncilWiringOpti
             note: cli && !cliModels ? "Runs only on the stable instance." : null };
         });
     },
-    async callModel({ modelId, prompt, role, signal, runId }) {
-      const provider = providerForModel(modelId);
-      if (provider === "claude" || provider === "antigravity") {
-        if (!cliModels) throw new ProviderFailure("error", "Claude and Gemini models run only on the stable instance.");
-        const claudeProfile = provider === "claude" ? await options.claudeUsageProvider().then((usage) => pickClaudeProfile(usage.data)).catch(() => null) : null;
-        return answerText(await runWithProviderSlot(provider, () => runCliMove({
-          runtimeId: provider === "claude" ? "cli:claude" : "cli:gemini",
-          model: modelId.slice(modelId.indexOf("/") + 1),
-          effort: provider === "claude" ? "medium" : null,
-          claudeProfile,
-          prompt,
-          signal,
-          traceId: runId
-        }), signal));
-      }
-      const reply = await requestModelText({
-        modelId, system: "Follow the instructions in the user message exactly.", user: prompt,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]),
-        maxTokens: role === "coordinator" ? 8_000 : 6_000, reasoningEffort: "medium", timeoutMs: CALL_TIMEOUT_MS, traceId: runId
-      });
-      return answerText(reply.text);
-    },
+    callModel: createCouncilModelCaller(options),
     searchWeb: searchWebThroughGateway,
     personalData: (owner, question, memoryQueries) => buildCouncilPersonalData(sources, owner, question, memoryQueries),
     async savePlan(owner, plan) {

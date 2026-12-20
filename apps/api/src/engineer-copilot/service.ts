@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
-  ENGINEER_ACTIVE_STATUSES, ENGINEER_COPILOT_PANE_MODE, ENGINEER_LEASE_MS, engineerAreaConflict, engineerAreaSchema, engineerAreasOverlap, engineerCopilotPaneMetadataSchema, engineerMemoryKindSchema, engineerProjectSubmitSchema, resolveEngineerCopilotPaneMetadata,
-  type EngineerCopilotPaneMetadata, type EngineerCopilotPaneSettings, type EngineerEventType, type EngineerProject, type EngineerProjectStatus, type Pane
+  ENGINEER_ACTIVE_STATUSES, ENGINEER_COPILOT_PANE_MODE, ENGINEER_LEASE_MS, engineerAreaConflict, engineerAreaSchema, engineerAreasOverlap, engineerCopilotPaneMetadataSchema, engineerMemoryKindSchema, engineerEvidenceSchema, engineerNeedsEvidence, engineerProjectIdSchema, engineerProjectSubmitSchema, engineerReviewSchema, resolveEngineerCopilotPaneMetadata,
+  type EngineerCopilotPaneMetadata, type EngineerEvidence, type EngineerReview, type EngineerCopilotPaneSettings, type EngineerEventType, type EngineerProject, type EngineerProjectStatus, type Pane
 } from "@space/contracts";
 import type { EngineerCopilotRepository, EngineerEventFilter, EngineerProjectFilter, EngineerMemoryQuery, EngineerMovePatch, EngineerTriagePatch } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
@@ -39,13 +39,29 @@ export const engineerTriageSchema = z.object({
   priority: z.number().int().min(0).max(3).optional(), areas: z.array(engineerAreaSchema).optional(), planId: z.string().trim().min(1).max(80).nullable().optional()
 }).strict();
 
+const CHILD_SETTLED: readonly EngineerProjectStatus[] = ["DONE", "FAILED", "CANCELLED", "NEEDS_DECISION"];
+/** What a worker sends to split out one finding as its own project; `key` names the finding so a second report of it is a duplicate. */
+export const engineerSpawnSchema = z.object({
+  kind: engineerProjectSubmitSchema.shape.kind, title: z.string().trim().min(1).max(200), brief: z.string().trim().min(1).max(20_000),
+  areas: z.array(engineerAreaSchema).default([]), key: z.string().trim().min(1).max(200)
+}).strict();
+
 export interface EngineerLeaseOptions { parallelLimit: number; model: string; claudeShut: boolean }
+/** The cross-family review panel (review-panel.ts); absent where Claude and Gemini cannot run (dev, tests), and then no gate applies. */
+export interface EngineerReviewer {
+  head(worktree: string): Promise<string>;
+  read(worktree: string): Promise<{ commit: string; diff: string }>;
+  run(project: EngineerProject, commit: string, diff: string): Promise<EngineerReview>;
+  checkEvidence(evidence: readonly EngineerEvidence[]): Promise<void>;
+}
+export const engineerReviewRequestSchema = z.object({ worktree: z.string().trim().min(1).max(500), evidence: z.array(engineerEvidenceSchema).default([]) }).strict();
 export interface EngineerCopilotServiceDeps {
   repository: EngineerCopilotRepository;
   store: Pick<SpaceStore, "updateEngineerCopilotMetadata">;
+  reviewer?: EngineerReviewer;
 }
 
-export function createEngineerCopilotService({ repository, store }: EngineerCopilotServiceDeps) {
+export function createEngineerCopilotService({ repository, store, reviewer }: EngineerCopilotServiceDeps) {
   const event = (owner: string, projectId: string | null, paneId: string | null, type: EngineerEventType, message: string, payload: Record<string, unknown> = {}) =>
     repository.createEvent({ ownerUserId: owner, projectId, paneId, type, message: message.slice(0, 2000), payload });
   async function project(owner: string, id: string) {
@@ -58,6 +74,10 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
     const next = await repository.move(owner, id, to, patch, ENGINEER_LEASE_MS);
     if (!next) throw new SpaceConflictError(`Engineer project ${id} cannot move from ${current.status} to ${to}.`);
     if (current.status !== to) await event(owner, id, paneId, "STATUS", message, { from: current.status, to });
+    // A child (split by the lead or spawned by a worker) tells its parent when it stops running, so the parent's worker can follow it.
+    if (current.status !== to && CHILD_SETTLED.includes(to) && current.source === "LEAD" && current.sourceRef && engineerProjectIdSchema.safeParse(current.sourceRef).success && await repository.getProject(owner, current.sourceRef)) {
+      await event(owner, current.sourceRef, paneId, "NOTE", `Child ${id} is ${to}: ${current.title}`, { kind: "CHILD_STATUS", childId: id, status: to });
+    }
     return next;
   }
   /** Projects with a protected area wait for the operator instead of being leased. */
@@ -87,6 +107,31 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
     if (pane.mode !== "TERMINAL" || metadata?.role !== "WORKER" || !metadata.projectId) throw new SpaceConflictError("Only an Engineer Copilot worker pane runs a project.");
     return metadata.projectId;
   }
+  const reviewsRunning = new Set<string>();
+  const newestReview = async (owner: string, id: string) => {
+    for (const note of await repository.listEvents(owner, { projectId: id, types: ["NOTE"] })) {
+      const parsed = engineerReviewSchema.safeParse(note.payload);
+      if (parsed.success) return parsed.data;
+    }
+    return null;
+  };
+  /** A ticket may wait in the queue once the panel shipped this exact commit, or a person answered the gate's question about it. */
+  async function reviewCleared(owner: string, id: string, commit: string) {
+    const review = await newestReview(owner, id);
+    if (review?.commit === commit && review.outcome === "SHIP") return true;
+    const gates = (await repository.listEvents(owner, { projectId: id, types: ["QUESTION"] })).filter((item) => item.payload.kind === "REVIEW_GATE" && item.payload.commit === commit);
+    if (!gates.length) return false;
+    return (await repository.listEvents(owner, { projectId: id, types: ["ANSWER"] })).some((item) => gates.some((gate) => gate.id === item.payload.questionId));
+  }
+
+  /** The one way in (Nous, intake hooks, the lead, the operator). A project that names its areas skips triage when the lead allows it. */
+  async function submit(owner: string, raw: unknown, settings: Pick<EngineerCopilotPaneSettings, "autoTriageSmall"> = { autoTriageSmall: true }, paneId: string | null = null) {
+    const input = engineerProjectSubmitSchema.parse(raw);
+    const { project: found, duplicate } = await repository.submit(owner, input, settings.autoTriageSmall && input.areas.length > 0 ? "READY" : "QUEUED");
+    if (duplicate) return { project: found, duplicateOf: found.id };
+    await event(owner, found.id, paneId, "SUBMITTED", found.title, { source: found.source, sourceRef: found.sourceRef, status: found.status });
+    return { project: await holdIfProtected(owner, found, paneId), duplicateOf: null };
+  }
 
   return {
     metadata: (pane: Pane): EngineerCopilotPaneMetadata => resolveEngineerCopilotPaneMetadata(pane.engineerCopilotMetadata),
@@ -97,14 +142,7 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
       return resolveEngineerCopilotPaneMetadata(updated.engineerCopilotMetadata);
     },
 
-    /** The one way in (Nous, intake hooks, the lead, the operator). A project that names its areas skips triage when the lead allows it. */
-    async submit(owner: string, raw: unknown, settings: Pick<EngineerCopilotPaneSettings, "autoTriageSmall"> = { autoTriageSmall: true }, paneId: string | null = null) {
-      const input = engineerProjectSubmitSchema.parse(raw);
-      const { project: found, duplicate } = await repository.submit(owner, input, settings.autoTriageSmall && input.areas.length > 0 ? "READY" : "QUEUED");
-      if (duplicate) return { project: found, duplicateOf: found.id };
-      await event(owner, found.id, paneId, "SUBMITTED", found.title, { source: found.source, sourceRef: found.sourceRef, status: found.status });
-      return { project: await holdIfProtected(owner, found, paneId), duplicateOf: null };
-    },
+    submit,
     project,
     projects: (owner: string, statuses?: EngineerProjectStatus[], page: Omit<EngineerProjectFilter, "statuses"> = {}) => repository.listProjects(owner, statuses ? { ...page, statuses } : page),
     events: (owner: string, filter: EngineerEventFilter) => repository.listEvents(owner, filter),
@@ -179,7 +217,20 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
       const id = workerProject(pane);
       const current = await project(owner, id);
       if (current.paneId !== pane.id) throw new SpaceConflictError(`This pane no longer holds Engineer project ${id}.`);
-      const to = input.status ?? (input.ticket ? "WAITING_QUEUE" : current.status);
+      let to = input.status ?? (input.ticket ? "WAITING_QUEUE" : current.status);
+      let message = input.message;
+      const worktree = input.worktree ?? current.worktree;
+      // A retry ticket from WAITING_QUEUE passed the gate already.
+      if (reviewer && to === "WAITING_QUEUE" && input.ticket && current.status !== "WAITING_QUEUE") {
+        const commit = worktree ? await reviewer.head(worktree) : null;
+        if (!commit || !(await reviewCleared(owner, id, commit))) {
+          const review = await newestReview(owner, id);
+          message = `${input.ticket} went to the queue without a unanimous low-risk panel review of ${commit ?? "its commit"} (newest panel: ${review ? `${review.outcome} on ${review.commit.slice(0, 12)}` : "none"}). Ship it anyway, or fix and review again?`;
+          if (current.status !== "RUNNING") throw new SpaceConflictError(`${message} Resume with RUNNING, request space_engineer_review, then report the ticket.`);
+          await event(owner, id, pane.id, "QUESTION", message, { kind: "REVIEW_GATE", commit, ticket: input.ticket });
+          to = "NEEDS_DECISION";
+        }
+      }
       const leavingDecision = current.status === "NEEDS_DECISION" && to !== "NEEDS_DECISION";
       if (leavingDecision && !(await answered(owner, id))) throw new SpaceConflictError(`Engineer project ${id} waits for an answer to its question: stay NEEDS_DECISION until it is answered.`);
       // 12/12 engproj:RGtKGPebBicr: ending (DONE/FAILED) holds no area, so only a return to work waits for free areas.
@@ -191,10 +242,41 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
       // An answered question resumes the project; a worker that finished meanwhile reports DONE (or any other end) straight from NEEDS_DECISION.
       if (leavingDecision && to !== "RUNNING") await move(owner, id, "RUNNING", {}, pane.id, "Question answered; resumed.");
       const reported = await move(owner, id, to, { ticket: input.ticket, worktree: input.worktree, branch: input.branch,
-        blockedReason: to === "BLOCKED" || to === "NEEDS_DECISION" ? input.message : undefined }, pane.id, input.message);
+        blockedReason: to === "BLOCKED" || to === "NEEDS_DECISION" ? message : undefined }, pane.id, message);
       if (input.ticket) await event(owner, id, pane.id, "TICKET", input.ticket, { ticket: input.ticket });
       await event(owner, id, pane.id, "REPORT", input.message, { status: to });
       return { project: reported };
+    },
+    /** A running worker splits out one finding (a hunt's improvement, an independent fix) as a child project; no cap on how many. */
+    async spawn(owner: string, pane: Pane, input: z.infer<typeof engineerSpawnSchema>) {
+      const id = workerProject(pane);
+      const parent = await project(owner, id);
+      if (parent.paneId !== pane.id || parent.status !== "RUNNING") throw new SpaceConflictError(`Engineer project ${id} is ${parent.status} and not running on this pane.`);
+      const result = await submit(owner, { kind: input.kind, title: input.title, brief: `${input.brief}\n\nSplit out of ${id} (${parent.title}).`, source: "LEAD", sourceRef: id,
+        dedupeKey: `child:${id}:${input.key}`.slice(0, 500), priority: parent.priority, areas: input.areas, planId: parent.planId }, { autoTriageSmall: true }, pane.id);
+      if (!result.duplicateOf) await event(owner, id, pane.id, "NOTE", `Spawned ${result.project.id}: ${result.project.title}`, { kind: "CHILD_SPAWNED", childId: result.project.id });
+      return result;
+    },
+    /** Starts the panel on the worktree's committed diff; its verdict lands as a REVIEW note the worker reads with space_engineer_project. */
+    async requestReview(owner: string, pane: Pane, { worktree, evidence }: z.infer<typeof engineerReviewRequestSchema>) {
+      const id = workerProject(pane);
+      const current = await project(owner, id);
+      if (current.paneId !== pane.id || current.status !== "RUNNING") throw new SpaceConflictError(`Engineer project ${id} is ${current.status} and not running on this pane.`);
+      if (!reviewer) throw new SpaceConflictError("The review panel runs only on the stable instance (Claude and Gemini run in its worker).");
+      if (engineerNeedsEvidence(current.areas) && !evidence.length) {
+        throw new SpaceConflictError("This project changes the web app: take a screenshot or video of the change in your AGENT_PROOF room, keep it under agent-workspace/reports (never Agent Files), and pass it as evidence.");
+      }
+      await reviewer.checkEvidence(evidence);
+      const { commit, diff } = await reviewer.read(worktree);
+      const key = `${id}:${commit}`;
+      if (reviewsRunning.has(key)) return { started: false, commit };
+      reviewsRunning.add(key);
+      void reviewer.run(current, commit, diff)
+        .then((verdicts) => ({ ...verdicts, evidence }))
+        .then((review) => event(owner, id, pane.id, "NOTE", `Panel ${review.outcome} on ${commit.slice(0, 12)}: ${review.reviews.map((item) => item.verdict ? `${item.family} win ${item.verdict.win}, risk ${item.verdict.shippingRisk}` : `${item.family} missing (${item.failure})`).join("; ")}`, review))
+        .catch(() => event(owner, id, pane.id, "NOTE", `Panel review of ${commit.slice(0, 12)} failed; request it again.`, { kind: "REVIEW_FAILED", commit }))
+        .finally(() => reviewsRunning.delete(key));
+      return { started: true, commit };
     },
     async ask(owner: string, pane: Pane, question: string) {
       const id = workerProject(pane);

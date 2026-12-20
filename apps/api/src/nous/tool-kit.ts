@@ -1,4 +1,4 @@
-import { holdCodeOf } from "@space/contracts";
+import { holdCodeOf, spaceRefText, withHoldCode } from "@space/contracts";
 import { releaseYes as releaseApproval } from "./release-channel.js";
 import { ACCESS_WORDS, ACCOUNT_ASK, ACCOUNT_LABEL, ACCOUNT_NAMED, ADDRESS, AGENT_CANNOT, APP_VERSION_ASK, APP_WORD, ASK_PANE_KEY, CARD_ENTRY_STEPS, CARD_ENTRY_STEPS_REFUSAL, CARD_FREEZE_ASK, CARD_HANDS, CARD_KEEP, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_INTERMEDIATE_STEP, CHECKOUT_PAYMENT_ASK, CHECKOUT_VERIFIED_AMOUNT_TIER, codeAsk, CODE_WORK, CREATE_ACCOUNT, DRAFT_DISPATCH, DRAFT_HANDS, DRAFT_WORD, PREVIEW_ONLY, ENROLL_ACCOUNT_ACTION, failedFirst, FILE_SUFFIXES, HANDOFF_ASK, HANDS_SITE_WORK, HOST_NAMED, isClosedPane, KEY_TAIL, MAIL_READ, namedSites, namesSite, nightSlotNote, noQuestionRefusal, norm, NOUS_DUPLICATE_SEND_MS, NOUS_MAIL_CODE_RULE, nousMailFailure, OPERATOR_ONLY, operatorAsk, PAGE_READY, paneIdIn, parseResults, PHONE_VALUE, QUOTA_POOLS, reportSaysDone, ROOM_WAIT, ROOT_WORK, RULED_OUT_POOL, RUN_ASK, runNowProblem, scopeHoldText, signUpIdentityHold, sameWorkKey, sendWorkKeys, SIGN_IN_ASK, SIGN_IN_ITEM, stepsOrTimingRefusal, subjectKeys, taskKeepsPaneOpen, VAULT_UNLOCK_ASK, vaultFillGapRefusal, without, withoutOwnAddresses } from "./tool-guards.js";
 import { closestId } from "./closest-id.js";
@@ -523,8 +523,8 @@ export function createToolKit(deps: NousToolDeps) {
       : tool === "space_copilot_brief" ? [{ refs: [String(args.pane)], text: String(args.text) }]
         : tool === "space_execute" ? (args.actions as Array<Record<string, unknown>>).filter((action) => action.kind === "pane" && action.operation === "prompt" && typeof action.text === "string")
           .map((action) => { const target = (action.target ?? {}) as { paneIds?: string[]; paneNames?: string[] };
-            return { refs: [...(target.paneIds ?? []).map((id) => id.startsWith("pane:") ? id : `pane:${id}`), ...target.paneNames ?? []], text: String(action.text) }; }) : [];
-  const workTargets = async (owner: string, tool: NousToolName, args: Record<string, unknown>): Promise<Array<{ pane: Pane; text: string; keys: string[] }>> => {
+            return { refs: [...(target.paneIds ?? []).map((id) => spaceRefText("pane", id)), ...target.paneNames ?? []], text: String(action.text) }; }) : [];
+  const workTargetsOf = async (owner: string, tool: NousToolName, args: Record<string, unknown>): Promise<Array<{ pane: Pane; text: string; keys: string[] }>> => {
     // An Engineer Copilot project is Space's own fix or check: the engineer service dedupes projects by sourceRef, so citing a pane task's nous_msg is not that task (7/12).
     const sends = tool === "space_copilot_brief" && args.project ? [] : paneSends(tool, args);
     // 5/12 (Bruno/Andy and Eva/Leo): the operator's words quoted without their message id key the send by that message too.
@@ -535,6 +535,7 @@ export function createToolKit(deps: NousToolDeps) {
     const panes = room ? await deps.listPanes(room.id).catch(() => [] as Pane[]) : [];
     return keyed.flatMap(({ refs, text, keys }) => refs.map((ref) => matchPane(panes.filter((pane) => !pane.isClosed), ref) ?? matchPane(panes, ref)).filter((pane): pane is Pane => pane !== null).map((pane) => ({ pane, text, keys })));
   };
+  const workTargets = (owner: string, tool: NousToolName, args: Record<string, unknown>) => workTargetsOf(owner, tool, args).catch(leaveAmbiguous([]));
   const duplicateSend = async (owner: string, targets: Array<{ pane: Pane; text: string; keys?: string[] }>): Promise<{ display: string; result: string } | null> => {
     const sent = (workSends.get(owner) ?? []).filter((entry) => entry.at > Date.now() - NOUS_DUPLICATE_SEND_MS);
     workSends.set(owner, sent);
@@ -694,8 +695,11 @@ export function createToolKit(deps: NousToolDeps) {
     // 12/11 (1 failed call): a room id written without its "room:" prefix is that room.
     // Daily Nous errors 13/12 (×4 "Mail Operations (copilots only)"): the world's room heading adds a note in parentheses; the name before it is the room.
     const bare = norm(ref.replace(/\s*\([^()]*\)\s*$/, ""));
-    const room = rooms.find((entry) => entry.id === ref || entry.id === `room:${ref}`) ?? rooms.find((entry) => norm(entry.name) === key)
-      ?? rooms.find((entry) => norm(entry.name) === bare) ?? null;
+    const byId = rooms.find((entry) => entry.id === ref || entry.id === `room:${ref}`);
+    const named = byId ? [] : [key, bare].map((name) => rooms.filter((entry) => norm(entry.name) === name)).find((hits) => hits.length) ?? [];
+    // Φ1.2: a name two rooms share is refused with both ids, never guessed as the first.
+    if (named.length > 1) throw withHoldCode(new Error(`"${ref}" names ${named.length} rooms: ${named.map((entry) => `${entry.name} (${entry.id})`).join(", ")}. Name one by its id.`), "AMBIGUOUS_REF");
+    const room = byId ?? named[0] ?? null;
     if (room) return { room, problem: null };
     // R84 (8/11: 25 calls in 7 days named rooms the operator had deleted, read from older plans and reports): each room now with its open panes.
     const now = await Promise.all(rooms.map(async (entry) => `${entry.name} (${entry.id}; open panes: ${(await openPanes(entry.id).catch(() => [] as Pane[])).map(paneLabel).join(", ") || "none"})`));
@@ -709,10 +713,18 @@ export function createToolKit(deps: NousToolDeps) {
     const byId = panes.find((entry) => entry.id === ref || entry.id === `pane:${ref}` || (id !== null && entry.id === id));
     if (byId) return byId;
     const matchName = (entry: Pane) => (entry.paneName && norm(entry.paneName) === key) || norm(entry.title) === key;
-    const open = [...panes].reverse().find((entry) => !isClosedPane(entry) && matchName(entry));
-    if (open) return open;
+    // Φ1.2: an open pane's name beats another's title; two open panes the ref names alike are refused with their ids, never the newest guessed.
+    const live = panes.filter((entry) => !isClosedPane(entry));
+    const byName = live.filter((entry) => entry.paneName && norm(entry.paneName) === key);
+    const open = byName.length ? byName : live.filter((entry) => norm(entry.title) === key);
+    if (open.length > 1) throw withHoldCode(new Error(`"${ref}" names ${open.length} open panes: ${open.map((entry) => `${paneLabel(entry)} (${entry.id})`).join(", ")}. Name one by its id.`), "AMBIGUOUS_REF");
+    if (open.length) return open[0]!;
     return [...panes].reverse().find(matchName) ?? null;
   };
+  /** An AMBIGUOUS_REF a check before the tool meets is left to the tool, which refuses it with the ids. */
+  const leaveAmbiguous = <T>(fallback: T) => (error: unknown): T => { if (holdCodeOf(error) === "AMBIGUOUS_REF") return fallback; throw error; };
+  /** Whether a ref names an open pane of the list, one or several (the tool itself refuses several, with their ids). */
+  const namesAny = (panes: Pane[], ref: string) => { try { return matchPane(panes, ref) !== null; } catch (error) { return leaveAmbiguous(true)(error); } };
   const openPanes = async (roomId: string) => (await deps.listPanes(roomId)).filter((pane) => !isClosedPane(pane));
   /** The closed pane a ref names by its id, or with `byName` the room's only closed pane of that name (the caller found no open one); or null. */
   const closedPane = async (room: Room, ref: string, byName = false) => {
@@ -831,7 +843,7 @@ export function createToolKit(deps: NousToolDeps) {
     const elsewhere: Array<{ room: Room; pane: Pane }> = [];
     const rooms = room.ownerUserId ? await deps.rooms(room.ownerUserId).catch(() => [] as Room[]) : [];
     for (const other of rooms) {
-      const match = other.id !== room.id ? matchPane(await openPanes(other.id).catch(() => []), ref) : null;
+      const match = other.id !== room.id ? await Promise.resolve(openPanes(other.id)).then((list) => matchPane(list, ref)).catch(() => null) : null;
       if (match) elsewhere.push({ room: other, pane: match });
     }
     // A closed pane named by its id says where it is closed and how to reopen it, or that no room holds it.
@@ -910,11 +922,11 @@ export function createToolKit(deps: NousToolDeps) {
     if (!refs || typeof raw.room !== "string") return null;
     const rooms = await deps.rooms(owner).catch(() => [] as Room[]);
     const named = rooms.find((entry) => entry.id === raw.room || entry.id === `room:${raw.room}`) ?? rooms.find((entry) => norm(entry.name) === norm(raw.room as string)) ?? null;
-    const holds = async (room: Room) => { const panes = await openPanes(room.id).catch(() => [] as Pane[]); return refs.every((ref) => matchPane(panes, ref)); };
+    const holds = async (room: Room) => { const panes = await openPanes(room.id).catch(() => [] as Pane[]); return refs.every((ref) => namesAny(panes, ref)); };
     if (named && await holds(named)) return null;
     const namedPanes = named ? await deps.listPanes(named.id).catch(() => [] as Pane[]) : [];
     const namedOpen = namedPanes.filter((pane) => !isClosedPane(pane));
-    const closed = refs.filter((ref) => !matchPane(namedOpen, ref)).flatMap((ref) => {
+    const closed = refs.filter((ref) => !namesAny(namedOpen, ref)).flatMap((ref) => {
       const pane = matchPane(namedPanes.filter(isClosedPane), ref);
       return pane ? [{ ref, pane }] : [];
     });
@@ -1402,7 +1414,7 @@ export function createToolKit(deps: NousToolDeps) {
     accountNote, supportRefused, ownAddresses, cardWithoutOwnAddresses, sendOrderHold, accountCheck, accountFacts, vaultCodeHold,
     mailCodeHold, checkoutHold, paneSends, workTargets, duplicateSend, noteWorkSends, claimWork, queueKey, queueInFlight, noteQueueSend,
     forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailAccountFor, mailLimited, mailFailed, capNote,
-    findRoom, matchPane, openPanes, closedPane, fullDecisionId, closedNamed, paneTextTarget, noBrowserWhy, reopensWithTask,
+    findRoom, matchPane, namesAny, openPanes, closedPane, fullDecisionId, closedNamed, paneTextTarget, noBrowserWhy, reopensWithTask,
     routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, goneReports, goneRoomReports, paneRoom,
     operatorAskStays, needsYouGuard, dueTasks, taskGuard, operatorOrderedClose, operatorOrderedCloseBy, operatorPanesGuard,
     closeAfterTask, quotaGuard, maxRefusals, noRoomGuard, livePools, paneSince, operatorWorkGuard, openWorkGuard, saveToMemoryGuard,
