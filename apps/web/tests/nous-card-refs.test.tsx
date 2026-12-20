@@ -18,7 +18,9 @@ const card = (status: SpaceNotification["status"], payload: Record<string, unkno
 
 describe("a card a Nous answer names shows its live state (nous_msg:4035f0c5)", () => {
   it("finds each card id once", () => {
-    expect(cardIdsIn("notification:dcfa2bb8aa open; again notification:dcfa2bb8aa, not xnotification:abcdefgh")).toEqual(["notification:dcfa2bb8aa"]);
+    expect(cardIdsIn("notification:be6e368d968e408c9b47febf open; again notification:be6e368d968e408c9b47febf, not xnotification:abcdefgh")).toEqual(["notification:be6e368d968e408c9b47febf"]);
+    // 20/12: Nous shortened two ids to 8 hex in an answer and every open of the conversation fetched them as 404s.
+    expect(cardIdsIn("notification:69323f1d and notification:be6e368d were closed")).toEqual([]);
   });
 
   it("open: a click opens it in Needs you", async () => {

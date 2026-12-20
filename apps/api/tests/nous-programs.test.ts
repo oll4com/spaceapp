@@ -178,6 +178,8 @@ it("gives Nous space_programs to list with filters, read, upsert and add mails; 
   expect(read.result).toContain("Commitments: Keep the company profile current");
   const helper = { ...ctx, turn: { reason: "HELPER" } } as never;
   expect((await tools.execute("space_programs", { action: "read", id: "nvidia-inception" }, helper)).ok).toBe(true);
+  // Operator 20/12: the credits runway is a read, helpers included.
+  expect(await tools.execute("space_programs", { action: "runway" }, helper)).toMatchObject({ ok: true, display: "Read the credits runway" });
   // Daily Nous errors 14/11 (11/11 02:56: 19 helper writes failed): the helper's write is held, the registry unchanged.
   expect(await tools.execute("space_programs", { action: "upsert", entry: { id: "nvidia-inception", status: "EXPIRED" } }, helper)).toMatchObject({ ok: false, refused: true });
   expect((await programs.get(owner, "nvidia-inception"))?.status).not.toBe("EXPIRED");

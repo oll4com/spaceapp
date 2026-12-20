@@ -97,7 +97,8 @@ export function registerNotificationRoutes(app: FastifyInstance, service: Notifi
   app.get("/api/notifications/:id", routeOptions, async (request) => {
     const owner = await deps.authenticatedOwner(request);
     const params = parseQuery(idParams, request.params);
-    const notification = await service.get(owner, params.id);
+    // Nous names cards by a short id (`notification:69323f1d`) in its answers; the card it names is read here too (NousCardRef).
+    const notification = await service.get(owner, params.id) ?? await service.byShortId(owner, params.id);
     if (!notification) throw new SpaceNotFoundError(`Notification ${params.id} was not found.`);
     return { notification };
   });

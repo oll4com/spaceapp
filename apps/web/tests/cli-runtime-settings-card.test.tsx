@@ -769,7 +769,7 @@ describe("CliRuntimeSettingsCard", () => {
     await waitFor(() => expect(verifyCliEgressProfile).toHaveBeenCalledWith(id));
   });
 
-  it("shows unconfigured, failed and disabled routes without claiming their old IPs work", async () => {
+  it("shows unconfigured and failed routes, hides disabled ones, without claiming their old IPs work", async () => {
     const state = settingsResponse();
     state.egress!.profiles.azure = vpnConnection({ status: "ERROR", egressIpv4: "192.0.2.200" });
     state.egress!.profiles.hetzner = vpnConnection({ egressIpv4: "192.0.2.201" });
@@ -777,9 +777,11 @@ describe("CliRuntimeSettingsCard", () => {
     const updateCliGlobalEgress = vi.fn();
     render(<CliRuntimeSettingsCard canManage client={client({ cliRuntimeSettings: vi.fn(async () => state), updateCliGlobalEgress })} />);
     const select = await screen.findByRole("combobox", { name: "VPN route for enabled CLIs" });
-    for (const name of ["Server · Azure · Unavailable", "Server · Hetzner · Disabled", "Server · UpCloud · Not set up", "VPN · NordVPN · Disabled"]) {
+    for (const name of ["Server · Azure · Unavailable", "Server · UpCloud · Not set up"]) {
       expect(within(select).getByRole("option", { name })).toHaveProperty("disabled", true);
     }
+    // A disabled VPN is hidden from the menu (operator 20/12).
+    expect(within(select).queryByRole("option", { name: /Hetzner|NordVPN/ })).toBeNull();
     expect(select.textContent).not.toContain("192.0.2.200");
     expect(select.textContent).not.toContain("192.0.2.201");
     fireEvent.change(select, { target: { value: "azure" } });

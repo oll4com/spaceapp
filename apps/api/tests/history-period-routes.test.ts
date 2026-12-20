@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
-import { registerHistoryPeriod, withinHistory } from "../src/history-period-routes.js";
+import { HISTORY_ROUTES, registerHistoryPeriod, withinHistory } from "../src/history-period-routes.js";
 
 // Every history follows the owner's History period (operator 1/11 03:37 BKK, plan clipboard:8riKjb1krKyL).
 const day = 86_400_000;
@@ -16,6 +16,9 @@ describe("history period", () => {
     const clips = [{ id: "note", source: "MANUAL_NOTE", lastUsedAt: ago(20) }, { id: "copy", source: "COPY", lastUsedAt: ago(20) }];
     expect(withinHistory({ data: clips }, [{ list: "data", at: "lastUsedAt", history: (row) => row.source === "COPY" }], ago(7)))
       .toEqual({ payload: { data: [clips[0]] }, cut: true });
+    // Engineer projects: a project that ended before the period leaves the board, an open one stays whatever its age.
+    const projects = [{ id: "landed", status: "DONE", createdAt: ago(30), finishedAt: ago(1) }, { id: "old", status: "DONE", finishedAt: ago(20) }, { id: "open", status: "BLOCKED", createdAt: ago(30), finishedAt: null }];
+    expect(withinHistory({ projects }, HISTORY_ROUTES["/api/panes/:id/engineer-copilot/state"]!, ago(7)).payload.projects).toEqual([projects[0], projects[2]]);
   });
 
   it("filters the listed routes' answers and floors the routes that take a lower bound, for the signed-in owner only", async () => {

@@ -191,7 +191,7 @@ describe("Nous dock", () => {
     const calls = serve({ persistSettings: true });
     render(<NousDock canRun isAdmin />);
     const views = await screen.findByRole("group", { name: "Nous views" });
-    const optionalTabs = within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent).filter((label) => label !== "Conversation" && label !== "Inbox" && label !== "Turn trace" && label !== "Token costs");
+    const optionalTabs = within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent).filter((label) => label !== "Conversation" && label !== "Inbox" && label !== "Turn trace" && label !== "Token costs" && label !== "Credits");
     cleanup();
     render(<NousSettingsCard />);
     const group = await screen.findByRole("group", { name: "Dock tabs" });
@@ -2018,7 +2018,7 @@ describe("Nous dock", () => {
     const section = (name: string) => [...within(views).getByRole("group", { name }).querySelectorAll(".dock-kit-chip-label")].map((label) => label.textContent);
     expect(section("Me")).toEqual(["Conversation", "Inbox", "Shared", "Rules"]);
     expect(section("Work")).toEqual(["Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing", "UnboxExpert"]);
-    expect(section("System")).toEqual(["Lanes", "Quotas", "Token costs", "Load", "Score", "Task runs", "Turn trace"]);
+    expect(section("System")).toEqual(["Lanes", "Credits", "Quotas", "Token costs", "Load", "Score", "Task runs", "Turn trace"]);
     const inbox = await within(views).findByRole("button", { name: /^Inbox\s*1$/ });
     expect(inbox.querySelector(".dock-kit-chip-count")!.classList.contains("is-attention")).toBe(true);
     const counts = screen.getByRole("group", { name: "Live counts" });

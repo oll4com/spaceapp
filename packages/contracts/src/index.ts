@@ -1,6 +1,7 @@
 import "./zod-runtime.js";
 export * from "./nous-unboxexpert.js";
 export * from "./nous-hold-codes.js";
+export * from "./space-ref.js";
 export * from "./nous-shared-memory.js";
 export * from "./nous-shared-memory-seed.js";
 export * from "./schemas.js";
@@ -124,5 +125,6 @@ export * from "./signatures.js";
 export * from "./appointment-content.js";
 export * from "./file-mentions.js";
 export * from "./nous-programs.js";
+export * from "./credit-runway.js";
 export * from "./nous-contacts.js";
 export * from "./nous-reports.js";

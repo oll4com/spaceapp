@@ -42,6 +42,12 @@ export const toolDefinitions = [
     message: text(2000), status: enumeration("RUNNING WAITING_QUEUE BLOCKED NEEDS_DECISION DONE FAILED"),
     ticket: { type: "string", pattern: "^q-[A-Za-z0-9-]{6,80}$" }, worktree: text(500), branch: text(200)
   }, ["message"]),
+  tool("spawn", "Worker only: split one finding out of your running project as its own child project (a hunt's improvement, an independent fix). key names the finding (a repeat is a duplicate). No cap on how many; each child gets its own worker, review panel and ticket, and its end lands as a CHILD_STATUS note on your project.", {
+    kind, title: text(200), brief: text(20000), areas, key: text(200)
+  }, ["kind", "title", "brief", "key"]),
+  tool("review", "Worker only: before space-queue submit, start the three-family review panel (Claude, Codex, Gemini) on the worktree's committed diff against dev. It answers at once; read the verdict as the newest REVIEW note with space_engineer_project (poll each minute). Submit only on outcome SHIP; on HOLD fix the findings and review again; on MISSING request it again later. A ticket reported without SHIP for its commit goes to NEEDS_DECISION. A project touching apps/web needs evidence: a screenshot or video of the change from your AGENT_PROOF room, kept under agent-workspace/reports (never Agent Files).", {
+    worktree: text(500), evidence: { type: "array", items: { type: "object", properties: { kind: enumeration("SCREENSHOT VIDEO"), path: text(500) }, required: ["kind", "path"], additionalProperties: false } }
+  }, ["worktree"]),
   tool("ask", "Worker only: ask the lead. For Warm, release, destructive or external decisions also report NEEDS_DECISION so Nous can obtain operator approval.", { question: text(2000) }, ["question"]),
   tool("lock", "Worker only: request all additional file areas before editing them. granted=false names the project holding the conflict; do not edit those files.", { areas: { ...areas, minItems: 1 } }, ["areas"]),
   tool("memory_recall", "Read Engineer Copilot memory by relevance, optionally area and kinds. Shared Space Memory remains available separately.", {
@@ -101,6 +107,8 @@ export async function callTool(name, args = {}) {
     case "space_engineer_next": return post("/next", {});
     case "space_engineer_heartbeat": return post("/heartbeat", args);
     case "space_engineer_report": return post("/report", args);
+    case "space_engineer_spawn": return post("/spawn", args);
+    case "space_engineer_review": return post("/review", args);
     case "space_engineer_ask": return post("/ask", args);
     case "space_engineer_lock": return post("/lock", args);
     case "space_engineer_memory_recall": return post("/memory/recall", args);

@@ -1,27 +1,38 @@
 import { useState } from "react";
-import { ENGINEER_CLOSED_STATUSES, type EngineerProject, type EngineerProjectStatus } from "@space/contracts";
+import { ENGINEER_CLOSED_STATUSES, engineerReviewSchema, type EngineerEvent, type EngineerProject, type EngineerProjectStatus, type EngineerReview } from "@space/contracts";
 import { api } from "../../api.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
-// Board order: what needs the operator first, then work in flight, then the backlog, then finished.
+// Board order: what needs the operator first, then work in flight, then the backlog, then what landed (with its panel verdict) and what did not.
 const GROUPS: ReadonlyArray<{ label: string; statuses: readonly EngineerProjectStatus[] }> = [
   { label: "Needs you", statuses: ["NEEDS_DECISION", "BLOCKED"] },
   { label: "Running", statuses: ["LEASED", "RUNNING", "WAITING_QUEUE"] },
   { label: "Backlog", statuses: ["QUEUED", "READY"] },
-  { label: "Finished", statuses: ["DONE", "FAILED", "CANCELLED"] }
+  { label: "Landed", statuses: ["DONE"] },
+  { label: "Finished", statuses: ["FAILED", "CANCELLED"] }
 ];
 const STATUS_LABEL: Record<EngineerProjectStatus, string> = {
   QUEUED: "Waiting for triage", READY: "Ready for a worker", LEASED: "Worker opening", RUNNING: "Running", WAITING_QUEUE: "In the merge queue",
   BLOCKED: "Blocked", NEEDS_DECISION: "Needs your decision", DONE: "Done", FAILED: "Failed", CANCELLED: "Cancelled"
 };
+/** Each project's newest panel verdict among the loaded events (newest first). */
+function newestReviews(events: readonly EngineerEvent[]): Map<string, EngineerReview> {
+  const reviews = new Map<string, EngineerReview>();
+  for (const event of events) {
+    const parsed = event.type === "NOTE" && event.projectId && !reviews.has(event.projectId) ? engineerReviewSchema.safeParse(event.payload) : null;
+    if (parsed?.success) reviews.set(event.projectId!, parsed.data);
+  }
+  return reviews;
+}
 const minutesSince = (iso: string) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
 
 /** The projects board: every project by status, with Release (a held or blocked project goes to a worker) and Cancel. */
-export function ProjectsView({ paneId, projects, moreFinished, onChanged, onMoreFinished }: { paneId: string; projects: readonly EngineerProject[]; moreFinished?: boolean; onChanged(): void; onMoreFinished(): void }) {
+export function ProjectsView({ paneId, projects, events = [], moreFinished, onChanged, onMoreFinished }: { paneId: string; projects: readonly EngineerProject[]; events?: readonly EngineerEvent[]; moreFinished?: boolean; onChanged(): void; onMoreFinished(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const reviews = newestReviews(events);
 
   async function setStatus(project: EngineerProject, status: "READY" | "CANCELLED") {
     // Releasing a project held for User-Protected Code is the operator's approval of that exact change: name its areas first.
@@ -57,6 +68,12 @@ export function ProjectsView({ paneId, projects, moreFinished, onChanged, onMore
                   </div>
                   {project.areas.length ? <p className="ec-line"><code>{project.areas.join("  ")}</code></p> : null}
                   {project.blockedReason ? <p className="ec-line ec-reason">{project.blockedReason}</p> : null}
+                  {reviews.get(project.id) ? (
+                    <p className="ec-line ec-panel" data-outcome={reviews.get(project.id)!.outcome.toLowerCase()}>
+                      {t("Review panel {outcome} on {commit}", { outcome: reviews.get(project.id)!.outcome, commit: reviews.get(project.id)!.commit.slice(0, 12) })}: {reviews.get(project.id)!.reviews
+                        .map((item) => item.verdict ? t("{family} win {win}, risk {risk}", { family: item.family, win: item.verdict.win, risk: item.verdict.shippingRisk }) : t("{family} missing", { family: item.family })).join(" · ")}
+                    </p>
+                  ) : null}
                   <p className="ec-line jc-muted">
                     {[project.paneId ? t("worker {pane}", { pane: project.paneId }) : null, project.branch, project.tickets.length ? project.tickets.join(", ") : null, project.model,
                       project.leaseUntil && !ENGINEER_CLOSED_STATUSES.includes(project.status) ? t("updated {minutes} min ago", { minutes: minutesSince(project.updatedAt) }) : null].filter(Boolean).join(" · ")}
@@ -72,10 +89,10 @@ export function ProjectsView({ paneId, projects, moreFinished, onChanged, onMore
                 </li>
               ))}
             </ul>
-            {group.label === "Finished" && moreFinished ? <button type="button" className="jc-button ghost" onClick={onMoreFinished}>{t("Load earlier")}</button> : null}
           </section>
         );
       })}
+      {moreFinished ? <button type="button" className="jc-button ghost" onClick={onMoreFinished}>{t("Load earlier")}</button> : null}
       {!projects.length ? <p className="jc-muted jc-empty">{t("No projects yet. Nous hands SpaceApp work to this pane, and so do the queue, GitHub and the Monitoring and Security copilots.")}</p> : null}
     </div>
   );

@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { FREELANCE_EGRESS_ROUTES } from "@space/contracts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -133,7 +134,7 @@ describe("CLI browser bridge Google account selection", () => {
       return { cookie: `space_session=${signed}`, "x-space-csrf-token": createCsrfToken(signed, "test-cli-browser-accounts-secret")! };
     };
     const url = `/api/panes/${browserPane.id}/browser/route`;
-    expect((await app.inject({ method: "GET", url, headers: session("ADMIN") })).json()).toEqual({ route: "direct", routes: ["direct", "greece", "thailand", "mullvad", "nord"] });
+    expect((await app.inject({ method: "GET", url, headers: session("ADMIN") })).json()).toEqual({ route: "direct", routes: [...FREELANCE_EGRESS_ROUTES] });
     const put = await app.inject({ method: "PUT", url, headers: session("ADMIN"), payload: { route: "thailand" } });
     expect(put.json()).toMatchObject({ route: "thailand", restarted: true });
     expect(store.getPaneBrowserRoute(browserPane.id)).toBe("thailand");

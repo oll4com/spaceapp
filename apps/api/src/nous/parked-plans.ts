@@ -1,4 +1,4 @@
-import { planIsParked, type ClipboardItem, type NousDecision, type PlanParked, type PlanResumeCondition, type PlanWaitsOn, type UpdatePlanProgressRequest } from "@space/contracts";
+import { planIsParked, spaceRefText, type ClipboardItem, type NousDecision, type PlanParked, type PlanResumeCondition, type PlanWaitsOn, type UpdatePlanProgressRequest } from "@space/contracts";
 import { durationText } from "./digest.js";
 
 /**
@@ -111,7 +111,7 @@ export function createParkedPlans(deps: ParkedPlansDeps) {
     }
     if (check.kind === "DECISION") {
       // A bare id (74bb860c… without the prefix) was never found, so NdUqdzgGp_BR sat parked 11 days on an answered decision (W50).
-      const id = check.id.startsWith("nous_decision:") ? check.id : `nous_decision:${check.id}`;
+      const id = spaceRefText("decision", check.id);
       const decision = await deps.decision(owner, id).catch(() => null);
       return decision && decision.status !== "OPEN" ? `${check.id} ${decision.status.toLowerCase()}` : null;
     }

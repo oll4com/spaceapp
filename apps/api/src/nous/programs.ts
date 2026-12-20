@@ -27,7 +27,8 @@ export const NOUS_PROGRAMS_USAGE_FILE = `${SPACE_AGENT_HOME}/agent-workspace/nou
 export const NOUS_PROGRAMS_IMPORT_OWNER = "user:operator";
 
 export const programsToolArgsSchema = z.object({
-  action: z.enum(["list", "read", "upsert", "add_mail", "delete"]).describe("list: one line per program (filters below); read: one program whole with its mails; "
+  action: z.enum(["list", "read", "upsert", "add_mail", "delete", "runway"]).describe("list: one line per program (filters below); read: one program whole with its mails; "
+    + "runway: every approved credit in use, its % used, pace per day, run-out and expiry dates, and whether to pause it (until when) or spend more (the Credits tab); "
     + "upsert: create or change one program (entry); add_mail: add one mail to a program (id, mail); delete: remove one program (id) that is no "
     + "program we take part in or has no source (a Gmail thread read, a Space Memory id or a file showing it)."),
   page: nousProgramPageSchema.optional().describe("list: startup (every startup program, oll4.com projects' ones included), affiliate (every affiliate application and approval) or investors (VC funds, accelerators, angels, pre-seed funds)."),

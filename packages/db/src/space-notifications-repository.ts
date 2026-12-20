@@ -28,6 +28,8 @@ export interface SpaceNotificationsRepository {
   readAll(owner: string, only?: string): Promise<number>;
   /** Stage 7: the newest closed (ACKED/RESOLVED) card of a subject: its key, a card that folded the key in, or one of its source and kind on the same link target. */
   earlierCard?(owner: string, subject: { dedupeKey: string | null; source: NotificationSource; kind: string; target: string | null }): Promise<SpaceNotification | null>;
+  /** A short id as Nous writes it (`notification:69323f1d`): the owner's one card whose id starts with it; null for none or several. */
+  byShortId?(owner: string, shortId: string): Promise<SpaceNotification | null>;
   /** Resolves the open notifications carrying a dedupe key (a question answered, a thread handled). */
   resolveByDedupeKey(owner: string, dedupeKey: string): Promise<number>;
   /** Every owner's open or read (not yet resolved) notifications of one source, newest first, at most 500. */
@@ -119,6 +121,10 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
   }
   async get(owner: string, id: string) { const item = this.items.get(id); return item && item.ownerUserId === owner ? { ...item } : null; }
+  async byShortId(owner: string, shortId: string) {
+    const found = [...this.items.values()].filter((item) => item.ownerUserId === owner && item.id.startsWith(shortId));
+    return found.length === 1 ? { ...found[0]! } : null;
+  }
   async list(owner: string, query: NotificationListQuery) {
     // shortcut: the in-memory store has no panes, so NEEDS_YOU keeps a closed pane's requests here (Postgres leaves them out).
     const matches = (item: SpaceNotification) => query.status === "ALL" || (query.status === "OPEN" ? item.status === "OPEN"
@@ -247,6 +253,11 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
   async get(owner: string, id: string) {
     const result = await this.pool.query<Row>(`SELECT ${columns} FROM space_notifications WHERE owner_user_id = $1 AND id = $2`, [owner, id]);
     return result.rows[0] ? fromRow(result.rows[0]) : null;
+  }
+  async byShortId(owner: string, shortId: string) {
+    // left(), not LIKE: an id's `_` would be a LIKE wildcard. Two rows mean the short id names no one card.
+    const result = await this.pool.query<Row>(`SELECT ${columns} FROM space_notifications WHERE owner_user_id = $1 AND left(id, length($2)) = $2 LIMIT 2`, [owner, shortId]);
+    return result.rows.length === 1 ? fromRow(result.rows[0]!) : null;
   }
   async list(owner: string, query: NotificationListQuery) {
     // NEEDS_YOU is `needsYou` in SQL (the same kinds pattern) on panes that still exist, open or closed (operator 8/12: a closed pane's card is

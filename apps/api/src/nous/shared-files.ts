@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { idSchema, isAgentFileArtifact, type Artifact, type Room } from "@space/contracts";
+import { idSchema, isAgentFileArtifact, spaceRefText, type Artifact, type Room } from "@space/contracts";
 import type { NousRepository } from "@space/db";
 import { SpaceNotFoundError } from "@space/runtime";
 import { artifactFilename } from "../artifact-storage.js";
@@ -54,7 +54,7 @@ export function createNousSharedFiles(deps: {
     remove: (owner: string, shareId: string) => deps.repository.removeFileShare(owner, shareId),
     async share(owner: string, args: z.infer<typeof shareFileArgsSchema>): Promise<{ ok: boolean; refused?: boolean; display: string; result: string }> {
       // 13/11 15:40 (×2, then files_list): a bare id is the artifact's id without its "artifact:" prefix, as space_execute takes it.
-      const id = /^[A-Za-z0-9_-]{6,80}$/.test(args.artifactId) ? `artifact:${args.artifactId}` : args.artifactId;
+      const id = spaceRefText("artifact", args.artifactId);
       const artifact = await agentFile(await roomIds(owner), id);
       if (!artifact) return { ok: false, refused: true, display: "Not shared", result: `No Agent File ${id} in your rooms: only the operator's Agent Files are shared (list them with space_files_list artifacts AGENT_FILES); a pane's screenshot or image goes into your answer with space_look {artifactId, show: true}.` };
       const hours = args.hours ?? NOUS_SHARE_DEFAULT_HOURS;

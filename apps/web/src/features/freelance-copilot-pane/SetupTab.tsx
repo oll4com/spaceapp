@@ -27,6 +27,9 @@ function routeLabel(route: FreelanceEgressRoute, egress: CliGlobalEgressStatus |
   if (!profile) return name;
   return `${name} · ${profile.status === "CONNECTED" ? profile.egressIpv4 ? t("connected {ip}", { ip: profile.egressIpv4 }) : t("connected") : t("not connected")}`;
 }
+/** Routes to offer: a disabled VPN is hidden (operator 20/12) unless it is the current choice. */
+const offeredRoutes = (egress: CliGlobalEgressStatus | null, current: string) =>
+  FREELANCE_EGRESS_ROUTES.filter((route) => route === "direct" || route === current || !egress?.disabledProfiles?.includes(route));
 const clamp = (value: string, min: number, max: number, fallback: number) => Math.max(min, Math.min(max, Number.parseInt(value, 10) || fallback));
 
 /** The work@example.invalid IMAP mailbox: connected once, the password stays on the server. */
@@ -186,7 +189,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
                       <select value={channel.egress} disabled={busy || fixed || !channel.enabled} aria-label={t("{platform} leaves from", { platform: label })}
                         onChange={(event) => patchChannel(id, { egress: event.target.value as FreelanceEgressRoute | "pane" })}>
                         <option value="pane">{t("Pane route ({route})", { route: t(FREELANCE_EGRESS_LABELS[settings.settings.browserEgress]) })}</option>
-                        {FREELANCE_EGRESS_ROUTES.map((route) => <option key={route} value={route}>{routeLabel(route, egress, t)}</option>)}
+                        {offeredRoutes(egress, channel.egress).map((route) => <option key={route} value={route}>{routeLabel(route, egress, t)}</option>)}
                       </select></label>
                     <label className="jc-field"><span>{t("Highest autonomy")}</span>
                       <select value={channel.autonomyCap} disabled={busy || fixed || !channel.enabled} aria-label={t("{platform} highest autonomy", { platform: label })}
@@ -226,7 +229,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
               <input type="number" min={0} max={1000} value={settings.settings.rateFloorHourly} disabled={busy} onChange={(event) => patch("Hourly floor", { rateFloorHourly: clamp(event.target.value, 0, 1000, 20) })} /></label>
             <label className="jc-field"><span>{t("Other sites leave from")}</span>
               <select value={settings.settings.browserEgress} disabled={busy} aria-label={t("Pane route")} onChange={(event) => patch("Pane route", { browserEgress: event.target.value as FreelanceEgressRoute })}>
-                {FREELANCE_EGRESS_ROUTES.map((route) => <option key={route} value={route}>{routeLabel(route, egress, t)}</option>)}
+                {offeredRoutes(egress, settings.settings.browserEgress).map((route) => <option key={route} value={route}>{routeLabel(route, egress, t)}</option>)}
               </select></label>
           </div>
           <SpaceToggle label={t("Follow-ups")} detail={t("A short follow-up 3 and 7 days after a proposal nobody answered.")} checked={settings.settings.followUps} disabled={busy} onChange={(checked) => patch("Follow-ups", { followUps: checked })} />

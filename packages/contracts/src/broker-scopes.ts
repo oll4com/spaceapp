@@ -141,6 +141,7 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "lab-gateway-key": ["POST /api/admin/gateway/keys"],
   "lab-codex-key": ["GET /api/admin/gateway/accounts", ...gatewayKeyRotation],
   "gateway-key-create": ["GET /api/admin/gateway/keys", "GET /api/admin/gateway/accounts", "POST /api/admin/gateway/keys"],
+  "gateway-key-disable": ["PATCH /api/admin/gateway/keys/:key"],
   "lab-gateway-key-disable": ["GET /api/admin/gateway/keys", "PATCH /api/admin/gateway/keys/:key"],
   "gateway-free-pools-key-sync": ["GET /api/admin/gateway/keys", "GET /api/admin/gateway/accounts", "PATCH /api/admin/gateway/keys/:key"],
   "gateway-free-pools-key-cap": ["GET /api/admin/gateway/keys", "PATCH /api/admin/gateway/keys/:key"],

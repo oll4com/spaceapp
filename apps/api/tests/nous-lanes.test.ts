@@ -9,6 +9,7 @@ import { copilotWindowed, createCopilotWindows } from "../src/nous/copilot-windo
 import { lightPersona, NOUS_LIGHT_PROMPT_CHARS, PANES_SHORT, STANDING_PANES_RULE } from "../src/nous/lanes-light.js";
 import type { NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
+import { promptBudgetFor, retrievedSectionChars } from "../src/nous/retrieval.js";
 import { SpaceRouteError } from "../src/nous/space-provider.js";
 import { laneCatalogRetryAt } from "../src/nous/lane-quota.js";
 import { laneStats } from "../src/nous/lane-stats.js";
@@ -25,6 +26,7 @@ function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: stri
   const repository = new InMemoryNousRepository();
   const state = { on: new Set<NousLaneId>(options.on ?? []), mode: options.mode ?? "NORMAL" as NousSpendMode, load: options.load ?? "CALM" };
   const requests: Array<Parameters<NousRunner>[0]> = [];
+  const worldBudgets: Array<number | undefined> = [];
   const gates: Array<Promise<void>> = [];
   const late: { service?: ReturnType<typeof createNousService> } = {};
   const service = late.service = createNousService({
@@ -33,7 +35,7 @@ function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: stri
     // space_lane_report goes to the service as in wiring (tools.ts → deps.laneReport); every other tool just succeeds.
     tools: { execute: vi.fn(async (name: string, args: Record<string, unknown>, ctx: { owner: string; turnId: string }) => name !== "space_lane_report" ? { ok: true, display: "did", result: "ok" }
       : await late.service!.laneReport(ctx.owner, ctx.turnId, args as never) ? { ok: true, display: "Reported to Nous", result: "ok" } : { ok: false, display: "Only a lane's turn reports", result: "no" }) as never },
-    world: async () => ({ text: "# The world now", overview: { plans: [], needsHands: [], trains: "", planMap: null },
+    world: async (_owner, _reason, _model, _lean, _query, budget) => (worldBudgets.push(budget), { text: "# The world now", overview: { plans: [], needsHands: [], trains: "", planMap: null },
       sections: [{ name: "Rooms and panes", rank: null, text: "## Rooms and panes\nAndy works" }, { name: PANES_SHORT, rank: null, text: "## Rooms and panes\n- Andy · CLI" }, { name: "Panes not checked", rank: 5, text: "## Panes not checked\n- Cody since 40 min" }, { name: "Release trains", rank: 3, readWith: "space_world {\"section\": \"Release trains\"}", text: "## Release trains\ntrain-42 waits" }] }),
     settings: async () => nousSettingsSchema.parse({ enabled: true }),
     saveSettings: async (_owner, value) => value,
@@ -46,7 +48,7 @@ function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: stri
     ...(options.now ? { now: options.now } : {}),
     ...(options.lanes === false ? {} : { lanes: { on: async () => state.on, load: async () => state.load, checked: async (_owner: string, paneId: string) => options.checks?.get(paneId) ?? null } })
   });
-  return { service, repository, requests, state, gates };
+  return { service, repository, requests, state, gates, worldBudgets };
 }
 
 describe("Nous lanes: the registry", () => {
@@ -336,12 +338,13 @@ const loneWorking = "- [nous_msg:r3] «call the bank» · open 1 h · no pane ·
 const STANDING = [STANDING_HEAD,
   "## Your cards on finished panes (a card the operator no longer needs keeps their room \"Needs attention\")\n- Andy: card nc:1",
   "## Stuck panes (screen unchanged)\n- Cody (pane:c1) · spinner 40 min",
-  "## Stalled plans (operator rule: every open plan moves to 100%)\n- [clipboard:p1] \"Ship\" 40% · next: step 3",
+  "## Stalled plans (operator rule: every open plan moves to 100%)\n- [clipboard:p1] \"Ship\" 40% · next: step 3\n- [clipboard:p2] \"Build\" 60% · Dan",
   ["## Open requests (requests sweep)", "Each one now, one at a time.", paneRequest, loneRequest, loneWorking].join("\n"),
   "## Scheduled agent tasks with no pane (each run only reminds)\n- [task:t1] \"Daily\" · next run none"].join("\n\n");
 const ITEMS: NousTurnItem[] = [
   { key: "stuck:pane:c1", kind: "STUCK", pane: "pane:c1", line: "Cody (pane:c1) · spinner 40 min" },
   { key: "plan:clipboard:p1", kind: "PLAN", plan: "clipboard:p1", line: "Stalled plan" },
+  { key: "plan:clipboard:p2", kind: "PLAN", plan: "clipboard:p2", pane: "pane:d1", line: "Stalled plan with a pane" },
   { key: "request:r1", kind: "REQUEST", pane: "pane:b1", line: paneRequest },
   { key: "request:r2", kind: "REQUEST", line: loneRequest }];
 
@@ -353,16 +356,18 @@ describe("Nous lanes: the Pane Steward (Phase 2.1-2.3)", () => {
     expect(laneFor({ key: "request-waits:r1", line: "A request waits 3 min" }, on)).toBeNull();
   });
 
-  it("2.1 splits a Standing orders turn: the panes, plans and requests with a pane are the lane's; cards, paneless tasks and paneless requests stay Nous's", () => {
+  it("2.1 splits a Standing orders turn: the panes, plans and requests with a pane are the lane's; cards, paneless tasks, requests and plans stay Nous's", () => {
     const { lane, nous } = stewardStanding(STANDING, ITEMS);
     expect(lane!.text.startsWith(STANDING_HEAD)).toBe(true);
     expect(lane!.text).toContain("## Stuck panes");
-    expect(lane!.text).toContain("## Stalled plans");
+    expect(lane!.text).toContain("## Stalled plans (operator rule: every open plan moves to 100%)\n- [clipboard:p2]");
+    expect(lane!.text).not.toContain("clipboard:p1");
     expect(lane!.text).toContain(`Each one now, one at a time.\n${paneRequest}`);
     expect(lane!.text).not.toMatch(/book a table|call the bank|Your cards|Scheduled agent tasks/);
-    expect(lane!.items.map((item) => item.key)).toEqual(["stuck:pane:c1", "plan:clipboard:p1", "request:r1"]);
-    expect(nous!.text).toBe([STANDING_HEAD, STANDING.split("\n\n")[1], ["## Open requests (requests sweep)", "Each one now, one at a time.", loneRequest, loneWorking].join("\n"), STANDING.split("\n\n")[5]].join("\n\n"));
-    expect(nous!.items.map((item) => item.key)).toEqual(["request:r2"]);
+    expect(lane!.items.map((item) => item.key)).toEqual(["stuck:pane:c1", "plan:clipboard:p2", "request:r1"]);
+    // 20/12: a stalled plan with no pane stays Nous's (the Steward raised each one again every turn).
+    expect(nous!.text).toBe([STANDING_HEAD, STANDING.split("\n\n")[1], "## Stalled plans (operator rule: every open plan moves to 100%)\n- [clipboard:p1] \"Ship\" 40% · next: step 3", ["## Open requests (requests sweep)", "Each one now, one at a time.", loneRequest, loneWorking].join("\n"), STANDING.split("\n\n")[5]].join("\n\n"));
+    expect(nous!.items.map((item) => item.key)).toEqual(["plan:clipboard:p1", "request:r2"]);
     expect(stewardStanding(`${STANDING_HEAD}\n\n## Stuck panes\n- Cody`, []).nous).toBeNull();
   });
 
@@ -633,6 +638,19 @@ describe("Nous lanes: a lighter Nous while a lane is on (Phase 5.1-5.2)", () => 
     expect(lightPersona(lines, new Set(["copilot-desk"]), true)).toEqual(lines);
     expect(lightPersona(lines, new Set(["pane-steward"]), false)).toEqual(lines);
     expect(NOUS_LIGHT_PROMPT_CHARS).toBeLessThan(90_000);
+  });
+
+  // Plan clipboard:TSRt6U3FDZof (20/12 18:39Z): a light INBOX turn's world was retrieved for 150k (20k a section) and cut "The world now" at 60k.
+  it("builds a light INBOX turn's world for its real 60,000 budget, an INBOX turn without the Pane Steward for 150,000", async () => {
+    expect([retrievedSectionChars("INBOX"), retrievedSectionChars("INBOX", NOUS_LIGHT_PROMPT_CHARS)]).toEqual([20_000, 8_000]);
+    for (const [on, budget] of [[["pane-steward"], NOUS_LIGHT_PROMPT_CHARS], [[], promptBudgetFor("INBOX")]] as const) {
+      const f = fixture({ on: [...on] });
+      await f.service.notice(owner, "request-waits:r1", "A request waits 3 min", undefined, { soonMs: 0 });
+      await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["INBOX"]));
+      await f.service.idle(owner);
+      expect(f.worldBudgets[0]).toBe(budget);
+      f.service.stopAll();
+    }
   });
 });
 

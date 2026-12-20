@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DeployQueueTicket } from "@space/contracts";
+import { spaceRefSchema, type DeployQueueTicket } from "@space/contracts";
 import type { NousFollowup, NousFollowupsRepository, NousFollowupTrigger } from "@space/db";
 import { defaultDeployQueueRoot, readDeployQueueTicket } from "../deploy-queue.js";
 import { defaultReleasesOptions } from "../instance-releases.js";
@@ -21,6 +21,8 @@ const WAIT_REASON_TAIL = /\s*\(wait reason: ([^]+)\)\s*$/;
 
 /** engproj:2oBuNiIf7jaV (REVIEW 20/12, 6 of 29 could run today): the typed hold of a time follow-up; tools.ts marks one without it, daily-review.ts counts it. */
 export const NOUS_FOLLOWUP_WAITS = ["TIME", "TICKET", "PANE_TURN", "OPERATOR", "THIRD_PARTY"] as const;
+// Token audit 21/11: a follow-up id written bare or as "followup:<id>" is that follow-up.
+const followupRef = z.preprocess((value) => typeof value === "string" ? value.trim().replace(/^followup:/, "") : value, spaceRefSchema("followup"));
 export const nousFollowupArgsSchema = z.object({
   op: z.enum(["add", "list", "cancel"]),
   note: z.string().trim().min(1).optional().describe("add: what to do when it fires, for yourself."),
@@ -30,8 +32,8 @@ export const nousFollowupArgsSchema = z.object({
   room: z.string().trim().min(1).max(200).optional().describe("add, on a pane: the pane's room."),
   pane: z.string().trim().min(1).max(160).optional().describe("add: when this pane finishes its turn."),
   waitsOn: z.enum(NOUS_FOLLOWUP_WAITS).optional().describe("add, on a time over an hour: what holds it until then (TIME: a fixed date, reset or ETA; OPERATOR; THIRD_PARTY; TICKET and PANE_TURN are better given as ticket or room and pane). Without it the follow-up is set but marked as work that could run now."),
-  followup: z.string().trim().regex(/^nous_followup:[A-Za-z0-9_-]{6,80}$/).optional().describe("cancel: the follow-up's id."),
-  replaces: z.string().trim().regex(/^nous_followup:[A-Za-z0-9_-]{6,80}$/).optional().describe("add: the open follow-up on the same request this one replaces (it is cancelled).")
+  followup: followupRef.optional().describe("cancel: the follow-up's id."),
+  replaces: followupRef.optional().describe("add: the open follow-up on the same request this one replaces (it is cancelled).")
 });
 export type NousFollowupArgs = z.infer<typeof nousFollowupArgsSchema>;
 

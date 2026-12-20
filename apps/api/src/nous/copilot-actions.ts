@@ -1,5 +1,5 @@
 import { JOB_APPLY_REVIEW_DECISIONS, MAIL_COPILOT_REVIEW_DECISIONS, freelanceLeadDecisionSchema, freelanceMessageReviewDecisionSchema, mailRuleDecisionSchema,
-  marketingPostReviewDecisionSchema, type NousDecisionAction } from "@space/contracts";
+  marketingPostReviewDecisionSchema, spaceRefText, type NousDecisionAction } from "@space/contracts";
 
 /** The decisions each copilot item takes when an approved COPILOT decision runs (`executeAction` in wiring.ts); nothing else runs. */
 export const COPILOT_ACTION_DECISIONS: Readonly<Record<string, readonly string[]>> = {
@@ -26,7 +26,7 @@ export function copilotDecisionFor(copilot: string, item: string, decision: stri
 
 /** Daily Nous errors 30/11 (nous_decision:0c1db0d5 failed): a Mail review named bare ("exampleRev22", as pane reports write it) is "mailrev:exampleRev22". */
 export const copilotItemIdFor = (copilot: string, item: string, itemId: string) =>
-  copilot === "MAIL" && item === "REVIEW" && /^[A-Za-z0-9_-]{6,80}$/.test(itemId) ? `mailrev:${itemId}` : itemId;
+  copilot === "MAIL" && item === "REVIEW" ? spaceRefText("mailReview", itemId) : itemId;
 
 /**
  * Why a COPILOT action would fail on the operator's yes, checked when the decision is asked (queue item 25, 27/10: a Mail review

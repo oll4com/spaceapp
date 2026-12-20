@@ -264,3 +264,28 @@ describe("Nous prompt keeps a copilot round's reviews (engproj:wwFnhd5Vtsa3, sta
     expect(steps.find((entry) => entry.step === "turn.prompt")).toMatchObject({ unseen: [] });
   });
 });
+
+describe("Nous prompt: a stalled plan named by its id is seen (plan clipboard:kDcP47fSxAof 3, stable 20/12: 128 plan items logged unseen)", () => {
+  it("a STANDING line that shows the plan as [id] logs no unseen item", async () => {
+    const { mkdtemp, readdir, readFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const stepLogRoot = await mkdtemp(join(tmpdir(), "nous-plan-unseen-"));
+    const requests: Array<Parameters<NousRunner>[0]> = [];
+    const service = createNousService({
+      repository: new InMemoryNousRepository(), runner: async (input) => { requests.push(input); return { text: "NOTHING_NEW", isError: false }; }, tools: { execute: vi.fn(async () => ({ ok: true, display: "did", result: "r" })) },
+      world: async () => ({ text: "## The world now\n- row", sections: [], overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
+      settings: async () => ({ enabled: true, maxTurnsPerHour: 20 }), saveSettings: async (_owner, value) => value, notifications: { raise: vi.fn(async () => ({})), resolve: vi.fn(async () => {}) } as never,
+      executeAction: vi.fn(async () => "ok"), limits: { inboxDebounceMs: 10 }, stepLogRoot
+    });
+    // As standing-orders.ts builds them: the text lists "- [id] title", the item's own line says "Stalled plan [id] …".
+    const items = [{ key: "plan:clipboard:P1", kind: "PLAN" as const, plan: "clipboard:P1", line: "Stalled plan [clipboard:P1] \"Sell\" 95%, unchanged 28.8 h: one concrete action now." }];
+    await service.standing(owner, "STANDING", "## Stalled plans\n- [clipboard:P1] \"Sell\" 95%", { items });
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThan(0), { timeout: 8_000 });
+    await service.idle(owner);
+    expect(requests[0]!.prompt).not.toContain("Stalled plan [clipboard:P1]");
+    const folder = join(stepLogRoot, encodeURIComponent(owner));
+    const steps = (await Promise.all((await readdir(folder)).map((file) => readFile(join(folder, file), "utf8")))).join("").split("\n").filter(Boolean).map((row) => JSON.parse(row) as { step: string; unseen?: string[] });
+    expect(steps.find((entry) => entry.step === "turn.prompt")).toMatchObject({ unseen: [] });
+  });
+});

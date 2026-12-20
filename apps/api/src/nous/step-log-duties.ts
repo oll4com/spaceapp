@@ -53,7 +53,7 @@ export function dutySteps(name: string, args: Record<string, unknown>, ctx: Pick
     case "space_send_to_pane": return [["pane.prompted", { ...base, room: args.room, panes: args.panes ?? (args.pane === undefined ? undefined : [args.pane]),
       ...(ctx.piece ? { piece: ctx.piece } : {}), ...(outcome.ok ? {} : { reason: result }) }]];
     case "space_goal_update": return [["goal", { ...base, goal: args.goal, progress: args.progress ?? null }]];
-    case "space_programs": return args.action === "list" || args.action === "read" ? [] : [["program", { ...base, action: args.action, ...programFields(args) }]];
+    case "space_programs": return args.action === "list" || args.action === "read" || args.action === "runway" ? [] : [["program", { ...base, action: args.action, ...programFields(args) }]];
     // Step log 20/12 (RED copilot MAIL): copilot reviews/rules/campaigns only move through space_ask_operator COPILOT, so count it as an A4 exchange.
     case "space_ask_operator": {
       const action = args.action && typeof args.action === "object" ? args.action as Record<string, unknown> : null;

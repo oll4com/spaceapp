@@ -18,7 +18,7 @@ import { useIsDockActive } from "../docks/dock-active-context.js";
 import { requestNousFocus, useLeaveDuringNousFocus } from "../nous-focus/nous-focus-events.js";
 import { NousAppointments } from "./NousAppointments.js";
 import { clearConversationMatches, findConversationText, paintConversationMatches, searchPlans } from "./nous-search.js";
-import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, Cpu, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, ListChecks, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Power, Rocket, Route, ScrollText, Search, Send, Star, Target, Trash2, Users, X, Zap } from "../ui-theme/app-icons.js";
+import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, Cpu, CreditCard, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, ListChecks, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Power, Rocket, Route, ScrollText, Search, Send, Star, Target, Trash2, Users, X, Zap } from "../ui-theme/app-icons.js";
 import { NousBrain3D, type NousBrainSignals } from "./NousBrain3D.js";
 import { applyCorrection, autocorrect, desktopSpell, undoCorrection, type Correction } from "./nous-autocorrect.js";
 import { NousLiveStats } from "./NousLiveStats.js";
@@ -30,6 +30,7 @@ import { NousInboxQueue } from "./NousInboxQueue.js";
 import { NousShared, useSharedFiles } from "./NousShared.js";
 import { NousRules } from "./NousRules.js";
 import { NousLanes } from "./NousLanes.js";
+import { NousCredits } from "./NousCredits.js";
 import { decisionMarkdown, needsYouMarkdown, PlanNeedsYou, useNeedsYouRequests } from "./NousNeedsYou.js";
 import { NeedsYouFiles } from "../needs-you/NeedsYouFiles.js";
 import { useNeedsYouView } from "../needs-you/needs-you-view.js";
@@ -66,7 +67,7 @@ import "./nous-lanes.css";
 import "./NousTurnTrace.css";
 import { setClientView } from "../../client-context.js";
 
-type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "unboxexpert" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox" | "rules" | "lanes";
+type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "unboxexpert" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox" | "rules" | "lanes" | "credits";
 const FAST_POLL_MS = 3_000;
 const NOUS_VOICE_OWNER = "nous-dock";
 const SLOW_POLL_MS = 20_000;
@@ -81,10 +82,10 @@ const REASON_LABELS: Record<NonNullable<NousState["running"]>["reason"], string>
   OPERATOR: "Answering you", INBOX: "Reading news from the rooms", DECISION: "Acting on your answer", HEARTBEAT: "Checking every room", STANDING: "Standing orders: finished panes and stalled plans",
   REVIEW: "Daily self-review", GOAL: "Working on your goals", LANE: "A lane at work"
 };
-const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", unboxexpert: "UnboxExpert", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox", rules: "Rules", lanes: "Lanes" };
+const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", unboxexpert: "UnboxExpert", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox", rules: "Rules", lanes: "Lanes", credits: "Credits" };
 // The maximized rail groups the views (operator 3/11, after the Nous app's grouped tabs): what is his, the work, the system.
 const RAIL_SECTIONS: Array<[string, Tab[]]> = [["Me", ["conversation", "inbox", "shared", "rules"]],
-  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing", "unboxexpert"]], ["System", ["lanes", "quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
+  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing", "unboxexpert"]], ["System", ["lanes", "credits", "quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
 const isTab = (value: unknown): value is Tab => typeof value === "string" && Object.hasOwn(VIEW_TITLES, value);
 // A tab stored on the removed oll4.com funding page (operator 7/11, nous_msg:e9c06cd838de45f4bccda467) opens Startup programs, where its programs went.
 // Needs you, Done, Updates, Requests and Decisions went into the one Inbox (plan clipboard:aE7U1J_gU9OV): a tab stored on one of them opens it.
@@ -254,7 +255,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const dockTabs = state?.settings.dockTabs;
   const stateLoaded = state !== null;
   useEffect(() => {
-    if (tab !== "conversation" && tab !== "inbox" && (tab === "trace" || tab === "tokens" ? stateLoaded && !isAdmin : dockTabs?.[tab] === false || (tab === "taskRuns" && stateLoaded && !isAdmin))) {
+    if (tab !== "conversation" && tab !== "inbox" && (tab === "trace" || tab === "tokens" || tab === "credits" ? stateLoaded && !isAdmin : dockTabs?.[tab] === false || (tab === "taskRuns" && stateLoaded && !isAdmin))) {
       setPlanView(null);
       setTab("conversation");
     }
@@ -717,7 +718,10 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     { id: "unboxexpert", label: "UnboxExpert", icon: Briefcase },
     ...(isAdmin ? [{ id: "tokens" as const, label: "Token costs", icon: TrendingUp }] : []),
     // Nous Lanes (plan clipboard:CHtRG1NBudx_ 8): each lane, on or off, its turn and the lines it holds.
-    { id: "lanes", label: "Lanes", icon: Route }, { id: "quotas", label: "Quotas", icon: Gauge }, { id: "load", label: "Load", icon: ChartSpline },
+    { id: "lanes", label: "Lanes", icon: Route },
+    // Operator 20/12: each approved program's credits, their pace and expiry, and what to pause; ADMIN only, as Token costs.
+    ...(isAdmin ? [{ id: "credits" as const, label: "Credits", icon: CreditCard }] : []),
+    { id: "quotas", label: "Quotas", icon: Gauge }, { id: "load", label: "Load", icon: ChartSpline },
     // Operator 3/11 23:11 BKK (plan clipboard:1NF6u6gcCwtj): Nous's performance score, which open plans and requests pull down.
     { id: "score", label: "Score", icon: Star },
     // Every run of the scheduled tasks (plan clipboard:GA__W4qBxSPR): ADMIN only, as its route.
@@ -725,7 +729,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     // Plan clipboard:coWUp-NOwDb6 step 4: a turn's steps from the step log, ADMIN only as its route.
     ...(isAdmin ? [{ id: "trace" as const, label: "Turn trace", icon: ScrollText }] : [])
   ];
-  const shownTabs = tabs.filter(({ id }) => id === "conversation" || id === "inbox" || id === "trace" || id === "tokens" || state?.settings.dockTabs?.[id] !== false).map((option) => ({ ...option, label: t(option.label) }));
+  const shownTabs = tabs.filter(({ id }) => id === "conversation" || id === "inbox" || id === "trace" || id === "tokens" || id === "credits" || state?.settings.dockTabs?.[id] !== false).map((option) => ({ ...option, label: t(option.label) }));
   const goTo = (next: Tab) => { setPlanView(null); setTab(next); };
   // The hero's Lanes icon (operator 19/12): how many lanes run at once; it opens the Lanes tab.
   const lanesMark = state?.lanes?.on && dockTabs?.lanes !== false ? (
@@ -849,6 +853,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     <NousGoals active={isActive && canRun} overview={overview} onChanged={() => void refresh().catch(() => undefined)} onOpenPlan={openPlan} />
   ) : tab === "tokens" && isAdmin ? (
     <NousTokenUsage active={isActive} nousOnly />
+  ) : tab === "credits" && isAdmin ? (
+    <NousCredits active={isActive} />
   ) : tab === "quotas" ? (
     <NousQuotas active={isActive} isAdmin={isAdmin} />
   ) : tab === "load" ? (

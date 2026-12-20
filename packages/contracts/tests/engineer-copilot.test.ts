@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ENGINEER_STATUS_MOVES, engineerAreasOverlap, engineerCopilotPaneMetadataSchema, engineerDedupeKey, engineerPickNext, engineerProjectSubmitSchema,
-  paneModeSchema, resolveEngineerCopilotPaneMetadata
+  engineerReviewOutcome, engineerReviewVerdictSchema, paneModeSchema, resolveEngineerCopilotPaneMetadata, type EngineerReviewEntry
 } from "../src/index.js";
 
 describe("Engineer Copilot contracts", () => {
@@ -60,5 +60,16 @@ describe("Engineer Copilot contracts", () => {
     expect(ENGINEER_STATUS_MOVES.DONE).toEqual([]);
     expect(ENGINEER_STATUS_MOVES.CANCELLED).toEqual([]);
     expect(ENGINEER_STATUS_MOVES.QUEUED).not.toContain("RUNNING");
+  });
+
+  it("ships only on a unanimous low-risk panel of all three families and never substitutes a missing one", () => {
+    const low = { win: "MEDIUM", shippingRisk: "LOW", complexityWorthIt: true, findings: [] } as const;
+    const entry = (family: EngineerReviewEntry["family"], verdict: EngineerReviewEntry["verdict"]): EngineerReviewEntry => ({ family, model: family.toLowerCase(), verdict, failure: verdict ? null : "error" });
+    expect(engineerReviewOutcome([entry("CLAUDE", low), entry("CODEX", low), entry("GEMINI", low)])).toBe("SHIP");
+    expect(engineerReviewOutcome([entry("CLAUDE", low), entry("CODEX", { ...low, shippingRisk: "MEDIUM" }), entry("GEMINI", low)])).toBe("HOLD");
+    expect(engineerReviewOutcome([entry("CLAUDE", low), entry("CODEX", { ...low, complexityWorthIt: false }), entry("GEMINI", low)])).toBe("HOLD");
+    expect(engineerReviewOutcome([entry("CLAUDE", low), entry("CODEX", low), entry("GEMINI", null)])).toBe("MISSING");
+    expect(engineerReviewOutcome([entry("CLAUDE", low), entry("CLAUDE", low), entry("CODEX", low)])).toBe("MISSING");
+    expect(engineerReviewVerdictSchema.safeParse({ ...low, shippingRisk: "NONE" }).success).toBe(false);
   });
 });

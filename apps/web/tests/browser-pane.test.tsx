@@ -278,9 +278,9 @@ describe("BrowserPane", () => {
     expect(apiMock.setBrowserRoute).toHaveBeenCalledWith("pane:browser-proof", "greece");
     expect(document.querySelector('input[type="checkbox"]')).toBeNull();
   });
-  it("shows each route's exit IP and follows the VPNs added or removed in Settings each time it opens (operator 11/11)", async () => {
+  it("shows each route's exit IP and follows the VPNs added, removed or disabled in Settings each time it opens (operator 11/11, 20/12)", async () => {
     const vpn = (egressIpv4: string | null, profileConfigured = true) => ({ profileConfigured, status: profileConfigured ? "CONNECTED" : "NOT_CONFIGURED", egressIpv4 });
-    const egress = (removed: string[]) => ({ supported: true, directEgressIpv4: "192.0.2.253", removedProfiles: removed,
+    const egress = (removed: string[], disabled: string[] = []) => ({ supported: true, directEgressIpv4: "192.0.2.253", removedProfiles: removed, disabledProfiles: disabled,
       profiles: { greece: vpn("145.224.119.228"), thailand: vpn("186.247.190.76"), mullvad: vpn(null, !removed.includes("mullvad")), nord: vpn("45.150.175.247") } });
     apiMock.browserRoute.mockResolvedValue({ route: "direct" });
     apiMock.cliGlobalEgress.mockResolvedValue(egress(["mullvad"]));
@@ -295,9 +295,11 @@ describe("BrowserPane", () => {
     expect(within(group).getByRole("radio", { name: "This server" }).textContent).toContain("192.0.2.253");
     await chooseBrowserAction("Network route Research Browser");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Network route Research Browser" })).toBeNull());
-    apiMock.cliGlobalEgress.mockResolvedValue(egress([]));
+    apiMock.cliGlobalEgress.mockResolvedValue(egress([], ["nord"]));
     group = await openGroup();
     await waitFor(() => expect(within(group).getByRole("radio", { name: "Mullvad" }).textContent).toContain("connected"));
+    // A disabled VPN is hidden (operator 20/12).
+    expect(within(group).queryByRole("radio", { name: "NordVPN" })).toBeNull();
   });
   it("offers only this server's route on a self-hosted install, which has no VPN routes", async () => {
     apiMock.browserRoute.mockResolvedValue({ route: "direct", routes: ["direct"] });

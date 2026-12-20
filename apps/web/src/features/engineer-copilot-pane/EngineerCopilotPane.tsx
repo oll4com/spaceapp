@@ -135,7 +135,7 @@ export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopil
       <CopilotNotice text={notice || data.error} loaded={Boolean(state)} />
       <div className="jc-body">
         <section className="jc-main ec-main" aria-label={t("Projects")} data-active={boardShown ? "true" : "false"} aria-hidden={boardShown ? undefined : "true"}>
-          <ProjectsView paneId={pane.id} projects={projects} moreFinished={state?.more?.finished} onChanged={() => void data.refresh()} onMoreFinished={() => data.showMore("finishedPages")} />
+          <ProjectsView paneId={pane.id} projects={projects} events={state?.events ?? []} moreFinished={state?.more?.finished} onChanged={() => void data.refresh()} onMoreFinished={() => data.showMore("finishedPages")} />
         </section>
         <div className="jc-rail-handle" role="separator" aria-orientation="vertical" aria-label={t("Resize the Engineer Copilot rail")} aria-hidden={rail.collapsed ? "true" : undefined}
           onPointerDown={onResizeStart} onPointerMove={onResizeMove} onPointerUp={onResizeEnd} onPointerCancel={onResizeEnd} onDoubleClick={() => setRail((current) => ({ ...current, width: RAIL_DEFAULT_WIDTH }))} />

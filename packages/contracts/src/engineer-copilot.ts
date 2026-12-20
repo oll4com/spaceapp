@@ -198,3 +198,44 @@ export const engineerEventSchema = z.object({
   createdAt: isoDateTime
 });
 export type EngineerEvent = z.infer<typeof engineerEventSchema>;
+
+// ---- cross-family review panel (plan clipboard:wjbcnXYbOZBZ step 1-3): Opus builds, three model families judge the diff before the dev queue.
+export const ENGINEER_REVIEW_FAMILIES = ["CLAUDE", "CODEX", "GEMINI"] as const;
+export const engineerReviewFamilySchema = z.enum(ENGINEER_REVIEW_FAMILIES);
+export type EngineerReviewFamily = z.infer<typeof engineerReviewFamilySchema>;
+/** One reviewer's answer; win and shipping risk stay separate (a fix for a severe bug can still be a low-risk patch). */
+export const engineerReviewVerdictSchema = z.object({
+  win: z.enum(["HIGH", "MEDIUM", "LOW"]),
+  /** LOW: you would ship this exact diff as is, with no fix, extra test or caveat; green CI alone is not LOW. */
+  shippingRisk: z.enum(["LOW", "MEDIUM", "HIGH"]),
+  complexityWorthIt: z.boolean(),
+  findings: z.array(z.string().trim().min(1).max(1000))
+}).strict();
+export type EngineerReviewVerdict = z.infer<typeof engineerReviewVerdictSchema>;
+/** SHIP: every family answered LOW risk and worth its complexity. HOLD: one did not. MISSING: a family gave no valid verdict (never substituted). */
+export const ENGINEER_REVIEW_OUTCOMES = ["SHIP", "HOLD", "MISSING"] as const;
+export const engineerReviewEntrySchema = z.object({
+  family: engineerReviewFamilySchema, model: z.string().min(1).max(120),
+  verdict: engineerReviewVerdictSchema.nullable(), failure: z.string().max(300).nullable()
+}).strict();
+export type EngineerReviewEntry = z.infer<typeof engineerReviewEntrySchema>;
+/** Proof of a UI change the worker took in its AGENT_PROOF room; the file stays under agent-workspace/reports, never in Agent Files. */
+export const engineerEvidenceSchema = z.object({ kind: z.enum(["SCREENSHOT", "VIDEO"]), path: z.string().trim().min(1).max(500) }).strict();
+export type EngineerEvidence = z.infer<typeof engineerEvidenceSchema>;
+/** A project that touches the web app shows its change before the panel reviews it. */
+export const engineerNeedsEvidence = (areas: readonly string[]) => areas.some((area) => engineerAreasOverlap(area, "apps/web/**"));
+/** Kept as a NOTE event's payload. shortcut: the events table's type CHECK changes only in an N+1 release (migrations-n1-compatible); give REVIEW its own event type then. */
+export const engineerReviewSchema = z.object({
+  kind: z.literal("REVIEW"),
+  commit: z.string().regex(/^[0-9a-f]{40}$/),
+  outcome: z.enum(ENGINEER_REVIEW_OUTCOMES),
+  reviews: z.array(engineerReviewEntrySchema),
+  evidence: z.array(engineerEvidenceSchema).default([])
+}).strict();
+export type EngineerReview = z.infer<typeof engineerReviewSchema>;
+
+export function engineerReviewOutcome(reviews: readonly EngineerReviewEntry[]): EngineerReview["outcome"] {
+  const verdicts = ENGINEER_REVIEW_FAMILIES.map((family) => reviews.find((review) => review.family === family)?.verdict ?? null);
+  if (verdicts.some((verdict) => !verdict)) return "MISSING";
+  return verdicts.every((verdict) => verdict!.shippingRisk === "LOW" && verdict!.complexityWorthIt) ? "SHIP" : "HOLD";
+}

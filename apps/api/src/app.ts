@@ -1902,7 +1902,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     appStudioService, securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, videoService, socialConnections } = registerCopilotPaneRoutes(app, { store, config, auth,
     eventBus, options, defaultRouteRateLimitOptions, connectorCrypto, connectorServiceRef, notificationsRepository, notificationService, notificationPrune,
     stopMorningBatches, stopNotificationProducers, roomOwner, telegramIntegrationManager, roomPaneController, cliTerminalManager, assertRoomAccess, nousRef,
-    railCli, controlInvoke, toolbarUsageProvider, reopenClosedPane, taskBrief,
+    railCli, controlInvoke, toolbarUsageProvider, claudeUsageProvider, reopenClosedPane, taskBrief,
     // The Vault is registered just below; Mail Campaigns reads its repository only per send.
     vault: { get repository() { return vault.repository; } } });
   const relaunchBrowsers = paneBrowserRelaunch({ store, roomOwner, accounts: paneBrowserAccounts, log: (details, message) => app.log.warn(details, message) });

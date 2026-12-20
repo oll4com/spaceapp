@@ -1,0 +1,19 @@
+/* Credits tab (operator 20/12): the Lanes cards, coloured by verdict, each with a lane from start to expiry: used, today and the run-out mark. */
+.nous-credit-card.is-danger { border-top-color: var(--dock-danger); }
+.nous-credit-card.is-warning { border-top-color: var(--dock-warning); }
+.nous-credit-card.is-success { border-top-color: var(--dock-success); }
+.nous-credit-card.is-muted { border-top-color: var(--dock-border); }
+.nous-credit-card.is-danger .nous-lane-dot { background: var(--dock-danger); }
+.nous-credit-card.is-warning .nous-lane-dot { background: var(--dock-warning); }
+.nous-credit-card.is-success .nous-lane-dot { background: var(--dock-success); }
+.nous-credit-verdict { margin-left: auto; font-size: var(--dock-font-sm); font-weight: 600; color: var(--dock-muted); }
+.nous-credit-verdict.is-danger, .nous-lane-last.is-danger { color: var(--dock-danger); }
+.nous-credit-verdict.is-warning, .nous-lane-last.is-warning { color: var(--dock-warning); }
+.nous-credit-verdict.is-success { color: var(--dock-success); }
+.nous-credit-what { margin: 0; font-size: var(--dock-font-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nous-credit-lane { position: relative; height: 0.6rem; border-radius: 999px; background: var(--dock-soft); }
+.nous-credit-used { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--dock-accent); transition: width 0.4s ease; }
+.nous-credit-today, .nous-credit-runout { position: absolute; top: -0.2rem; bottom: -0.2rem; width: 2px; transform: translateX(-1px); }
+.nous-credit-today { background: var(--dock-text); }
+.nous-credit-runout { background: var(--dock-danger); }
+@media (prefers-reduced-motion: reduce) { .nous-credit-used { transition: none; } }
