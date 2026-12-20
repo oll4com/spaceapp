@@ -4,19 +4,36 @@ export const NOUS_HOLD_CODES = [
   "LINK_DOWN", "QUOTA_NO_ROOM", "OPERATOR_TURN_OWNS", "OPERATOR_HOLDS_CONTROL", "ALREADY_DONE", "NEEDS_OPERATOR_SOURCE", "SCHEMA", "OPERATOR_RESTORED",
   // Space Control refusals (plan eGnPLOrIPPAU Φ1.1 3/3).
   "SESSION_CHANGED", "MODEL_UNSUPPORTED", "MODEL_NOT_IN_MENU", "VAULT_FILL", "MCP_HELD", "MCP_ASK", "NO_SESSION", "PANE_CLOSED", "MISSING_ID",
-  "SCHEDULE_ELSEWHERE", "PANE_ELSEWHERE", "NO_BROWSER", "DRAFT_PENDING"
+  "SCHEDULE_ELSEWHERE", "PANE_ELSEWHERE", "NO_BROWSER", "DRAFT_PENDING",
+  // Model changes and held deliveries (Φ1.1 4).
+  "MODEL_NOT_LISTED", "EFFORT_NOT_IN_MENU", "MODEL_UNCONFIRMED", "MODEL_CONTROL_DOWN", "CATALOG_DOWN", "THREAD_PENDING", "MODEL_REFUSED", "AWAITS_PROMPT", "INPUT_NOT_READY", "NOT_WAITING",
+  // A typed text the CLI kept as an unsent draft after every Enter (Φ1.1 5).
+  "DRAFT_LEFT",
+  // A CLI that did not say whether its turn runs (Φ1.1 6).
+  "TURN_UNKNOWN",
+  // Send receipts (Φ1.1 7): the room lock never came, a CLI runtime turned off.
+  "ROOM_LOCK_TIMEOUT", "CLI_DISABLED",
+  // File reads and writes whose answer names the next call (Φ1.1 9).
+  "IS_FOLDER", "BINARY_FILE", "TOO_BIG", "FILE_EXISTS", "NOT_WRITABLE", "NOT_REGULAR_FILE",
+  // Plan updates refused with the fix named (Φ1.1 10): a dependency on itself, a closed plan or a loop; a step of a plan that has none.
+  "PLAN_DEPENDENCY", "PLAN_HAS_NO_STEPS",
+  // A clipboard id the owner has no item for (Φ1.1 11); itemId names it.
+  "NO_CLIPBOARD_ITEM",
+  // Space Control results not yet confirmed (Φ1.1 13): a started/reopened CLI before its prompt, a stop while the turn still yields.
+  "CLI_NOT_CONFIRMED", "STOP_NOT_CONFIRMED"
 ] as const;
 export type NousHoldCode = (typeof NOUS_HOLD_CODES)[number];
 const HOLD_CODES: ReadonlySet<string> = new Set(NOUS_HOLD_CODES);
 export const isNousHoldCode = (value: unknown): value is NousHoldCode => typeof value === "string" && HOLD_CODES.has(value);
 /** Typed facts a refusal carries beside its code (ROOM_FULL: the effective cap; SCHEDULE_ELSEWHERE: its room; NO_BROWSER: the pane). */
-export interface NousHoldFacts { paneCap?: number; roomId?: string; paneId?: string }
+export interface NousHoldFacts { paneCap?: number; roomId?: string; paneId?: string; itemId?: string }
 /** Marks a thrown error with its hold code (and its facts). */
 export const withHoldCode = <E extends Error>(error: E, holdCode: NousHoldCode, facts: NousHoldFacts = {}): E & { holdCode: NousHoldCode } & NousHoldFacts => Object.assign(error, { holdCode }, facts);
 /** The facts a coded error carries. */
 export const holdFactsOf = (value: unknown): NousHoldFacts => {
-  const { paneCap, roomId, paneId } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  return { ...(typeof paneCap === "number" ? { paneCap } : {}), ...(typeof roomId === "string" ? { roomId } : {}), ...(typeof paneId === "string" ? { paneId } : {}) };
+  const { paneCap, roomId, paneId, itemId } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  return { ...(typeof paneCap === "number" ? { paneCap } : {}), ...(typeof roomId === "string" ? { roomId } : {}), ...(typeof paneId === "string" ? { paneId } : {}),
+    ...(typeof itemId === "string" ? { itemId } : {}) };
 };
 /** The hold code an error (or a tool outcome) carries, or null. */
 export const holdCodeOf = (value: unknown): NousHoldCode | null => {

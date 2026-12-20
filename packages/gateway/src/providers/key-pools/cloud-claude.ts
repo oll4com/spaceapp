@@ -37,10 +37,10 @@ const MODEL_REFUSAL = /not available for this account|access to the model|model 
  * A Bedrock 403 about the model, which never takes the key out: "fallback" when the model is now held and the same key retries on its fallback,
  * "model" when it has none (pass the 403 through), null when the 403 is the key's.
  */
-export function bedrockModelRefused(model: string, text: string, nowMs = Date.now()): "fallback" | "model" | null {
+export function bedrockModelRefused(sent: string, text: string, nowMs = Date.now()): "fallback" | "model" | null {
   if (!MODEL_REFUSAL.test(text)) return null;
-  if (!BEDROCK_FALLBACK[model] || bedrockModel(model, nowMs) !== model) return "model";
-  bedrockHeld.set(model, nowMs + BEDROCK_HOLD_MS);
+  if (!BEDROCK_FALLBACK[sent]) return "model";
+  bedrockHeld.set(sent, nowMs + BEDROCK_HOLD_MS);
   return "fallback";
 }
 
@@ -72,7 +72,7 @@ export function bedrockKeyFrom(pasted: string): string | null {
 export async function bedrockMessages({ apiKey, body, headers }: ClaudePoolRequest): Promise<ClaudePoolUpstream> {
   // shortcut: Bedrock API keys only (no SigV4 signing of IAM access keys), add SigV4 if AWS issues only IAM credentials.
   const at = apiKey.indexOf(":");
-  const model = bedrockModel(String(body.model));
+  const model = String(body.model);
   const modelId = BEDROCK_IDS[model] ?? (model.startsWith("global.") ? model : `global.${model.startsWith("anthropic.") ? model : `anthropic.${model}`}`);
   return { url: `https://bedrock-runtime.${apiKey.slice(0, at)}.amazonaws.com/anthropic/v1/messages`,
     headers: { "x-api-key": apiKey.slice(at + 1), "anthropic-version": header(headers, "anthropic-version") ?? "2023-06-01", ...beta(headers) },

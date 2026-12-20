@@ -68,6 +68,28 @@ export interface SpaceGatewayClient {
   azureLimits?(): Promise<GatewayAzureLimits>;
   /** The free-token ledger: per free or granted pool what was granted, spent and is left (nous_msg:d9b67550). */
   freeLedger?(): Promise<GatewayFreeLedger>;
+  /** Starts an interactive verification browser session for an Antigravity account needing verification. */
+  startAccountVerify?(accountId: string): Promise<{
+    status: "STARTED" | "ALREADY_VERIFIED" | "NO_VALIDATION_URL" | "BROWSER_UNAVAILABLE";
+    verifyId?: string;
+    sessionId?: string;
+    token?: string;
+    viewport?: { width: number; height: number };
+    currentUrl?: string;
+    validationUrl?: string | null;
+    message?: string | null;
+  }>;
+  accountVerifyStatus?(verifyId: string): Promise<{
+    verifyId: string;
+    accountId: string;
+    active: boolean;
+    currentUrl: string | null;
+    completed: boolean;
+    refreshed: boolean;
+  }>;
+  stopAccountVerify?(verifyId: string, refresh?: boolean): Promise<{ stopped: boolean }>;
+  accountVerifyStreamUrl?(verifyId: string, token: string): string | null;
+  sendAccountVerifyInput?(verifyId: string, input: Record<string, unknown>): Promise<{ ok: boolean }>;
 }
 
 export const defaultGatewayClient: SpaceGatewayClient = {
@@ -116,7 +138,12 @@ export const defaultGatewayClient: SpaceGatewayClient = {
   anthropicBilling: (days) => api.gatewayAnthropicBilling(days),
   poolModels: () => api.gatewayPoolModels(),
   azureLimits: () => api.gatewayAzureLimits(),
-  freeLedger: () => api.gatewayFreeLedger()
+  freeLedger: () => api.gatewayFreeLedger(),
+  startAccountVerify: (accountId) => api.startGatewayAccountVerify(accountId),
+  accountVerifyStatus: (verifyId) => api.gatewayAccountVerifyStatus(verifyId),
+  stopAccountVerify: (verifyId, refresh) => api.stopGatewayAccountVerify(verifyId, refresh),
+  accountVerifyStreamUrl: (verifyId, token) => api.gatewayAccountVerifyStreamUrl(verifyId, token),
+  sendAccountVerifyInput: (verifyId, input) => api.gatewayAccountVerifyInput(verifyId, input)
 };
 
 export function errorText(reason: unknown, fallback: string) {

@@ -154,6 +154,26 @@ export interface BrowserHostPaneProfileAdoption {
   accountId: string | null;
 }
 
+export interface BrowserHostVerifyProfile {
+  googleAccount?: { ownerUserId: string; accountId: string };
+  sharedProfileKey?: string;
+  gatewayAccountId?: string;
+}
+
+export interface BrowserHostVerifyStartInput {
+  profile: BrowserHostVerifyProfile;
+  targetUrl: string;
+  traceId: string;
+}
+
+export interface BrowserHostVerifySession {
+  sessionId: string;
+  viewport: { width: number; height: number };
+  currentUrl: string;
+  completed: boolean;
+  active: boolean;
+}
+
 export interface BrowserHostDiagnostics {
   sessionId: string;
   events: Array<Record<string, unknown>>;
@@ -193,6 +213,10 @@ export interface BrowserHostRuntime {
   passkey?(pane: Pane, input: unknown): Promise<unknown>;
   checkGoogleAccount?(identity: BrowserHostGoogleAccountIdentity, launch: boolean, context?: BrowserHostActorContext): Promise<BrowserHostGoogleAccountCheck>;
   adoptPaneGoogleProfile?(source: BrowserHostPaneProfileSource, context?: BrowserHostActorContext): Promise<BrowserHostPaneProfileAdoption>;
+  verifyStart?(input: BrowserHostVerifyStartInput, context?: BrowserHostActorContext): Promise<BrowserHostVerifySession>;
+  verifyStatus?(sessionId: string): Promise<BrowserHostVerifySession>;
+  verifyInput?(sessionId: string, input: BrowserHostRuntimeInput, traceId: string, context?: BrowserHostActorContext): Promise<void>;
+  verifyStop?(sessionId: string, traceId?: string, context?: BrowserHostActorContext): Promise<void>;
   startFrameStream?(
     sessionId: string,
     mode: BrowserStreamMode,
@@ -236,6 +260,10 @@ export type BrowserHostMethod =
   | "passkey"
   | "checkGoogleAccount"
   | "adoptPaneGoogleProfile"
+  | "verifyStart"
+  | "verifyStatus"
+  | "verifyInput"
+  | "verifyStop"
   | "startFrameStream"
   | "stopFrameStream"
   | "startAudioStream"

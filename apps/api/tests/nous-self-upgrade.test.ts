@@ -1,3 +1,4 @@
+import { noClipboardItem } from "@space/runtime";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -479,15 +480,15 @@ describe("U4: the top tool failures of 19/10", () => {
     const columns = Array.from({ length: 90 }, (_, index) => `a_long_column_name_${index}`).join(", ");
     const message = `Postgres: column "created_at" does not exist (code 42703)\nColumns of pane_reports: id, at, next_step\nColumns of job_apply_applications: ${columns}, the_last_one`;
     expect(message.length).toBeGreaterThan(1_000);
-    const f = tools({ db: { query: vi.fn(async () => { throw new Error(message); }) } as never });
+    const f = tools({ db: { query: vi.fn(async () => { throw Object.assign(new Error(message), { dbCode: "42703", dbGuess: "created_at" }); }) } as never });
     const read = await f.tools.execute("space_db_query", { sql: "SELECT created_at FROM pane_reports" }, ctx);
     // Daily Nous errors 13/11 (4 of 13 failed reads in 48 h): a guessed column or table is answered with the real ones, a refusal; other errors still fail.
     expect(read).toMatchObject({ ok: false, refused: true, display: "Reading the database failed" });
     expect(read.result).toContain("the_last_one");
     // 14/11 slice 2: a syntax error names where (42601), so a refusal too; since slice 19 r2 a read past the time limit (57014) too, its answer says how to narrow it.
-    const broken = tools({ db: { query: vi.fn(async () => { throw new Error('Postgres: syntax error at or near "FORM" (code 42601)'); }) } as never });
+    const broken = tools({ db: { query: vi.fn(async () => { throw Object.assign(new Error('Postgres: syntax error at or near "FORM" (code 42601)'), { dbCode: "42601" }); }) } as never });
     expect((await broken.tools.execute("space_db_query", { sql: "SELECT 1 FORM x" }, ctx)).refused).toBe(true);
-    const slow = tools({ db: { query: vi.fn(async () => { throw new Error("Postgres: canceling statement due to statement timeout (code 57014)"); }) } as never });
+    const slow = tools({ db: { query: vi.fn(async () => { throw Object.assign(new Error("Postgres: canceling statement due to statement timeout (code 57014)"), { dbCode: "57014" }); }) } as never });
     expect((await slow.tools.execute("space_db_query", { sql: "SELECT 1" }, ctx)).refused).toBe(true);
   });
 
@@ -551,7 +552,7 @@ describe("U4: the top tool failures of 19/10", () => {
   });
 
   it("R28-1: a plan update on a guessed id names the open plans sharing its words (29/10 09:01 UTC, 3 calls)", async () => {
-    const update = vi.fn(async (_owner: string, id: string) => { throw new Error(`Clipboard item ${id} was not found.`); });
+    const update = vi.fn(async (_owner: string, id: string) => { noClipboardItem(id); });
     const plans = [{ id: "clipboard:Sv8kQ2mPx1Za", title: "SenseVoice speech input for the Nous app", steps: [] }];
     const f = tools({ plans: { list: async () => plans, get: async () => null, update: update as never } as never });
     const failed = await f.tools.execute("space_plan_update", { plan: "clipboard:plan-sensevoice-f8c63230", progressPercentage: 40 }, ctx);
@@ -672,7 +673,7 @@ describe("U4: the top tool failures of 19/10", () => {
     // Nous errors 24/11: an unconfirmed CLI readiness is read again first, so only one still unread after that reaches this line.
     const g = tools({}, { "pane:bob00001": "IDLE" });
     g.roomTool.mockResolvedValueOnce({ ok: false, display: "Used Space Control (space_execute): UNKNOWN", result: JSON.stringify({ status: "UNKNOWN",
-      results: [{ index: 0, paneId: "pane:bob00001", status: "UNKNOWN", detail: "CLI readiness has not been confirmed." }] }) });
+      results: [{ index: 0, paneId: "pane:bob00001", status: "UNKNOWN", detail: "CLI readiness has not been confirmed.", evidence: { code: "CLI_NOT_CONFIRMED" } }] }) });
     expect((await g.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "resume", target: { paneIds: ["pane:bob00001"], state: "ALL" } }] }, ctx)).ok).toBe(true);
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Used Space Control (space_execute): UNKNOWN", result: JSON.stringify({ dotId: "dot:1", id: "op:2", status: "UNKNOWN",
       results: [{ index: 0, paneId: "pane:bob00001", status: "UNKNOWN", detail: "Pane control result was not observed." }] }) });
@@ -1510,7 +1511,7 @@ describe("U4: the top tool failures of 19/10", () => {
       const busy = tools({ held: { level: async () => "CALM", hold } as never, followups: { run } as never,
         inspectPane: async () => ({ ...observed, state: "IDLE" }) as never,
         listPanes: async () => [{ ...pane("pane:andy0001", "Andy"), terminalRuntimeId: "cli:opencode" }] });
-      busy.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not set model", result: "Wait for the OpenCode turn to finish." });
+      busy.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not set model", result: "Wait for the OpenCode turn to finish.", holdCode: "PANE_BUSY" });
       expect(await busy.tools.execute("space_set_pane_model", { ...change, reasoningEffort: "high" }, ctx))
         .toMatchObject({ ok: true, result: expect.stringContaining("its OpenCode turn is still running") });
       expect(hold).toHaveBeenLastCalledWith(owner, expect.objectContaining({ paneId: "pane:andy0001" }),
@@ -1523,33 +1524,33 @@ describe("U4: the top tool failures of 19/10", () => {
       const hold = vi.fn(async () => {});
       const f = tools({ held: { level: async () => "CALM", hold } as never,
         listPanes: async () => [{ ...pane("pane:andy0001", "Andy"), createdAt: new Date(Date.now() - 3 * 3_600_000).toISOString() }] }, { "pane:andy0001": "IDLE" });
-      const failed = (detail: string) => ({ ok: false, display: "Could not set the model", result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail }] }) });
-      for (const [detail, why] of [["Native state is unknown.", "its CLI state could not be read"], ["Send or clear the current CLI draft before changing model settings.", "its composer holds a draft"],
-        ["Claude is working; change its model after the current turn.", "its turn is still running"],
-        ["The CLI session changed during the model switch.", "its CLI restarted during the switch"], ["Codex rejected the requested pre-thread model settings.", "its /model menu refused it for now"]]) {
-        f.roomTool.mockResolvedValueOnce(failed(detail!));
+      const failed = (detail: string, holdCode?: string) => ({ ok: false, display: "Could not set the model", ...(holdCode ? { holdCode } : {}), result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail }] }) });
+      for (const [detail, why, code] of [["Native state is unknown.", "its CLI state could not be read", "PANE_NOT_READY"], ["Send or clear the current CLI draft before changing model settings.", "its composer holds a draft", "DRAFT_PENDING"],
+        ["Claude is working; change its model after the current turn.", "its turn is still running", "PANE_BUSY"],
+        ["The CLI session changed during the model switch.", "its CLI restarted during the switch", "SESSION_CHANGED"], ["Codex rejected the requested pre-thread model settings.", "its /model menu refused it for now", "MODEL_REFUSED"]]) {
+        f.roomTool.mockResolvedValueOnce(failed(detail!, code));
         expect(await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "claude-opus-5-5" }, ctx))
           .toMatchObject({ ok: true, display: "Held Andy's model until its empty prompt", result: expect.stringContaining(`not at an empty prompt now (${why})`) });
       }
       // 5/11 Bruno/Bob: a menu that did not confirm is a failed switch, never "held" (Nous then told the pane it ran on Opus).
-      f.roomTool.mockResolvedValueOnce(failed("Claude Code has not confirmed the model change. Check its terminal for the model menu."));
+      f.roomTool.mockResolvedValueOnce(failed("Claude Code has not confirmed the model change. Check its terminal for the model menu.", "MODEL_UNCONFIRMED"));
       expect(await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "claude-opus-5-5" }, ctx)).toMatchObject({ ok: false,
         result: expect.stringContaining("The pane keeps its current model: do not say it runs on claude-opus-5-5. Its model menu did not confirm the switch") });
       expect(hold).toHaveBeenCalledTimes(5);
-      f.roomTool.mockResolvedValueOnce(failed("This model is not available in the CLI's current model menu. Choose another model."));
+      f.roomTool.mockResolvedValueOnce(failed("This model is not available in the CLI's current model menu. Choose another model.", "MODEL_NOT_LISTED"));
       const lacks = await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "claude-opus-5-5" }, ctx);
       expect(lacks).toMatchObject({ ok: false, result: expect.stringContaining("This CLI's model menu does not list claude-opus-5-5: do not retry it on this pane") });
       expect(lacks.result).toContain("or open a Claude Code pane for it");
       // R74 (2026-11-05 REVIEW): a non-Claude id asked of a Claude pane is final for that pane too.
-      f.roomTool.mockResolvedValueOnce(failed('"gpt-6.1-sol" is no Claude model: Claude offers claude:sonnet (low/medium/high/xhigh/max).'));
+      f.roomTool.mockResolvedValueOnce(failed('"gpt-6.1-sol" is no Claude model: Claude offers claude:sonnet (low/medium/high/xhigh/max).', "MODEL_NOT_IN_MENU"));
       expect(await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "gpt-6.1-sol" }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("This CLI's model menu does not list gpt-6.1-sol: do not retry it on this pane") });
       expect(hold).toHaveBeenCalledTimes(5);
       // 22/11 (pane:sh994CSitcEw cli:gemini asked for claude-opus-5-5): unadvertised id is refused; transient catalog timeout is held.
-      f.roomTool.mockResolvedValueOnce(failed('"claude-opus-5-5" is not available in the CLI\'s current model menu: this CLI offers gemini-4-neon (low/high).'));
+      f.roomTool.mockResolvedValueOnce(failed('"claude-opus-5-5" is not available in the CLI\'s current model menu: this CLI offers gemini-4-neon (low/high).', "MODEL_NOT_IN_MENU"));
       expect(await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "claude-opus-5-5" }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("This CLI's model menu does not list claude-opus-5-5: do not retry it on this pane") });
-      f.roomTool.mockResolvedValueOnce(failed("The Gemini model catalog is unavailable; try again shortly."));
+      f.roomTool.mockResolvedValueOnce(failed("The Gemini model catalog is unavailable; try again shortly.", "CATALOG_DOWN"));
       expect(await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "gemini-4-neon" }, ctx))
         .toMatchObject({ ok: true, display: "Held Andy's model until its empty prompt" });
       expect(hold).toHaveBeenCalledTimes(6);
@@ -1623,7 +1624,7 @@ describe("U4: the top tool failures of 19/10", () => {
 
     it("slice 27: a stop still finishing its step after Space Control's 3.5 s read is confirmed later or answered as pending, not failed", async () => {
       // Daily Nous errors 15/11 10:28Z: "NOT CONFIRMED stop pane:TCq-x9fuWXKf: Native stop is not yet confirmed; process is still yielding" (10 in 7 days).
-      const yielding = { index: 0, paneId: "pane:andy0001", status: "UNKNOWN", detail: "Native stop is not yet confirmed; process is still yielding." };
+      const yielding = { index: 0, paneId: "pane:andy0001", status: "UNKNOWN", detail: "Native stop is not yet confirmed; process is still yielding.", evidence: { code: "STOP_NOT_CONFIRMED" } };
       const action = { kind: "pane", operation: "stop", target: { paneIds: ["pane:andy0001"] } };
       // It stops after two 2-second waits.
       const wait = vi.fn(async () => undefined);
@@ -1865,7 +1866,7 @@ describe("U4: the top tool failures of 19/10", () => {
   });
 
   it("holds the text for a pane that is not at a prompt, and says so instead of a raw refusal", async () => {
-    const refusal = JSON.stringify({ status: "FAILED", operationId: "op", results: [{ paneId: "pane:andy0001", status: "FAILED", detail: "The pane is not confirmed ready for input." }] });
+    const refusal = JSON.stringify({ status: "FAILED", operationId: "op", results: [{ paneId: "pane:andy0001", status: "FAILED", detail: "The pane is not confirmed ready for input.", evidence: { code: "INPUT_NOT_READY" } }] });
     const hold = vi.fn(async () => ({ id: "nous_held:1", waiting: 1 }));
     const f = tools({ held: { level: async () => "CALM", hold } }, { "pane:andy0001": "EXITED" });
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy", result: refusal });
@@ -1875,7 +1876,7 @@ describe("U4: the top tool failures of 19/10", () => {
 
     // R16-4 (29/10 16:38 BKK, Crypto room): an OpenCode pane opened a minute ago has no CLI session yet; the text waits for it instead of failing.
     const starting = JSON.stringify({ status: "FAILED", operationId: "op", results: [{ paneId: "pane:andy0001", status: "FAILED",
-      detail: "Live OpenCode model control is unavailable; the current CLI session was left unchanged." }] });
+      detail: "Live OpenCode model control is unavailable; the current CLI session was left unchanged.", evidence: { code: "MODEL_CONTROL_DOWN" } }] });
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy", result: starting });
     expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Start the scan." }, ctx)).toMatchObject({ ok: true,
       display: "Held for Andy until the CLI starts", result: expect.stringContaining("Andy: the CLI session is still starting; held until the CLI starts.") });
@@ -1883,7 +1884,7 @@ describe("U4: the top tool failures of 19/10", () => {
 
     // R19-2 (29/10 17:06: a "now" send failed "CLI already has an active turn" while the pane still read idle): held for its next prompt.
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy", result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED",
-      detail: "CLI already has an active turn." }] }) });
+      detail: "CLI already has an active turn.", evidence: { code: "PANE_BUSY" } }] }) });
     expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Then the tests.", when: "now" }, ctx)).toMatchObject({ ok: true, display: "Held for Andy until ready" });
     expect(hold).toHaveBeenLastCalledWith(owner, expect.objectContaining({ paneId: "pane:andy0001" }), "Then the tests.", "light");
 
@@ -2135,7 +2136,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const cody = { ...pane("pane:cody0001", "Cody"), roomId: "room:cleo0001" } as Pane;
     const followups = { run: vi.fn(async () => ({ ok: true, display: "Set a follow-up", result: "[nous_followup:abc123] OPEN when Andy finishes" })) };
     const f = tools({ rooms: async () => [room("room:main0001", "Main"), room("room:cleo0001", "Cleo")], followups: followups as never,
-      listPanes: async (roomId: string) => roomId === "room:cleo0001" ? [cody] : [pane("pane:andy0001", "Andy"), pane("pane:bob00001", "Bob"), web] });
+      listPanes: async (roomId: string) => roomId === "room:cleo0001" ? [cody] : [{ ...pane("pane:andy0001", "Andy"), terminalRuntimeId: "cli:opencode" } as Pane, pane("pane:bob00001", "Bob"), web] });
     // Names (a target's paneNames, a browser operation's id) become this room's ids; a name open in one other room moves the call there.
     await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "stop", target: { paneNames: ["Bob"], state: "OPEN" } },
       { kind: "resource", operation: "browser.content", id: "Web" }] }, ctx);
@@ -2154,12 +2155,12 @@ describe("U4: the top tool failures of 19/10", () => {
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Andy is a terminal pane without a browser") });
     expect(f.roomTool.mock.calls.length).toBe(calls);
     // OpenCode refused the switch during its turn: a follow-up on the pane's turn end brings it back; an unreachable server says restart.
-    const failed = (detail: string) => ({ ok: false, display: "Could not set the model", result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail }] }) });
-    f.roomTool.mockResolvedValueOnce(failed("Wait for the OpenCode turn to finish before changing model settings."));
+    const failed = (detail: string, holdCode?: string) => ({ ok: false, display: "Could not set the model", ...(holdCode ? { holdCode } : {}), result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail }] }) });
+    f.roomTool.mockResolvedValueOnce(failed("Wait for the OpenCode turn to finish before changing model settings.", "PANE_BUSY"));
     const later = await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "gpt-6-astra" }, ctx);
     expect(later).toMatchObject({ ok: true, result: expect.stringContaining("A follow-up brings this back when its turn ends") });
     expect(followups.run).toHaveBeenCalledWith("user:operator", expect.objectContaining({ op: "add" }), { paneId: "pane:andy0001", paneLabel: "Andy" });
-    f.roomTool.mockResolvedValueOnce(failed("Live OpenCode model control is unavailable; the current CLI session was left unchanged."));
+    f.roomTool.mockResolvedValueOnce(failed("Live OpenCode model control is unavailable; the current CLI session was left unchanged.", "MODEL_CONTROL_DOWN"));
     expect((await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "gpt-6-astra" }, ctx)).result).toContain("restart the pane (space_restart_pane)");
   });
 
@@ -2329,8 +2330,8 @@ describe("U4: the top tool failures of 19/10", () => {
 
   it("tells Nous not to retry a model a Claude pane cannot switch, and keeps the retry hint for a pane that was not ready", async () => {
     const f = tools();
-    const failed = (detail: string) => ({ ok: false, display: "Could not set the model", result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail }] }) });
-    f.roomTool.mockResolvedValueOnce(failed("This Claude Code version cannot change the model for one pane only."));
+    const failed = (detail: string, holdCode?: string) => ({ ok: false, display: "Could not set the model", ...(holdCode ? { holdCode } : {}), result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail }] }) });
+    f.roomTool.mockResolvedValueOnce(failed("This Claude Code version cannot change the model for one pane only.", "MODEL_UNSUPPORTED"));
     // Daily Nous errors 14/11 (06:04-06:06 ×3): a final answer naming the next step is a refusal; a switch that did not confirm stays a failure.
     expect(await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "claude-opus-5-5" }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Do not retry this pane's model") });
@@ -2339,19 +2340,19 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(unconfirmed.result).toContain("set it again in a later turn");
     expect(unconfirmed.refused).toBeFalsy();
     // Daily review 2026-10-20: a fresh Codex pane and an unreadable pane get the step that works instead of "set it again".
-    f.roomTool.mockResolvedValueOnce(failed("The native Codex thread changed before model control."));
+    f.roomTool.mockResolvedValueOnce(failed("The native Codex thread changed before model control.", "THREAD_PENDING"));
     expect((await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "gpt-6-astra" }, ctx)).result).toContain("give it its task now and set the model after that turn");
-    f.roomTool.mockResolvedValueOnce(failed("Native state is unknown."));
+    f.roomTool.mockResolvedValueOnce(failed("Native state is unknown.", "PANE_NOT_READY"));
     expect((await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "claude-opus-5-5" }, ctx)).result).toContain("restart it (space_restart_pane), then set the model once");
     // Stable 2026-10-22: a pane opened 30-50 s before was still starting; its model comes back as a follow-up, not a failure.
     const run = vi.fn(async () => ({ ok: true, display: "Set a follow-up", result: "[nous_followup:abc123] OPEN at …" }));
     const fresh = tools({ followups: { run } as never, listPanes: async () => [{ ...pane("pane:andy0001", "Andy"), createdAt: new Date(Date.now() - 40_000).toISOString() }] });
-    fresh.roomTool.mockResolvedValueOnce(failed("Native state is unknown."));
+    fresh.roomTool.mockResolvedValueOnce(failed("Native state is unknown.", "PANE_NOT_READY"));
     const later = await fresh.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "claude-opus-5-5", reasoningEffort: "high" }, ctx);
     expect(later).toMatchObject({ ok: true, display: "Andy is still starting: its model in 2 minutes" });
     expect(later.result).toContain("do not say it runs on claude-opus-5-5");
     expect(run).toHaveBeenCalledWith(owner, { op: "add", inMinutes: 2, note: "Set Andy (Main)'s model to claude-opus-5-5 (high): its CLI was still starting." }, null);
-    fresh.roomTool.mockResolvedValueOnce(failed("Live Codex model control is unavailable; the current CLI session was left unchanged."));
+    fresh.roomTool.mockResolvedValueOnce(failed("Live Codex model control is unavailable; the current CLI session was left unchanged.", "MODEL_CONTROL_DOWN"));
     expect((await fresh.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "gpt-6.1-sol" }, ctx)).ok).toBe(true);
   });
 
@@ -2361,14 +2362,14 @@ describe("U4: the top tool failures of 19/10", () => {
       deliver: async (item) => { delivered.push(item); return { ok: true, result: "set" }; } });
     const run = vi.fn();
     const f = tools({ held: { level: async () => "CALM", hold: queue.hold }, followups: { run } as never,
-      listPanes: async () => [{ ...pane("pane:andy0001", "Andy"), createdAt: new Date(Date.now() - 70_000).toISOString() }, pane("pane:bob00001", "Bob")] }, { "pane:andy0001": "IDLE", "pane:bob00001": "IDLE" });
-    const failed = (detail: string) => ({ ok: false, display: "Could not set the model", result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail }] }) });
-    f.roomTool.mockResolvedValueOnce(failed("Live OpenCode model control is unavailable; the current CLI session was left unchanged."));
+      listPanes: async () => [{ ...pane("pane:andy0001", "Andy"), createdAt: new Date(Date.now() - 70_000).toISOString() }, { ...pane("pane:bob00001", "Bob"), terminalRuntimeId: "cli:opencode" } as Pane] }, { "pane:andy0001": "IDLE", "pane:bob00001": "IDLE" });
+    const failed = (detail: string, holdCode?: string) => ({ ok: false, display: "Could not set the model", ...(holdCode ? { holdCode } : {}), result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:andy0001", status: "FAILED", detail }] }) });
+    f.roomTool.mockResolvedValueOnce(failed("Live OpenCode model control is unavailable; the current CLI session was left unchanged.", "MODEL_CONTROL_DOWN"));
     const held = await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "gpt-6-astra", reasoningEffort: "high" }, ctx);
     expect(held).toMatchObject({ ok: true, display: "Held Andy's model until the CLI starts",
       result: expect.stringMatching(/^Andy opened 7\d s ago: the CLI session is still starting; held until the CLI starts\. The model gpt-6-astra \(high\) is set at its first empty prompt.+do not set it again or arm a follow-up/) });
     // A Codex that cannot be read yet is held the same way; no follow-up is armed for either.
-    f.roomTool.mockResolvedValueOnce(failed("Native state is unknown."));
+    f.roomTool.mockResolvedValueOnce(failed("Native state is unknown.", "PANE_NOT_READY"));
     expect((await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "gpt-6.1-sol" }, ctx)).display).toBe("Held Andy's model until the CLI starts");
     expect(run).not.toHaveBeenCalled();
     // The held queue sets the model (not a typed text) at the pane's next tick, oldest first.
@@ -2378,7 +2379,7 @@ describe("U4: the top tool failures of 19/10", () => {
       { paneId: "pane:andy0001", text: "Set the model gpt-6-astra (high)", model: { modelId: "gpt-6-astra", reasoningEffort: "high" } },
       { paneId: "pane:andy0001", text: "Set the model gpt-6.1-sol", model: { modelId: "gpt-6.1-sol" } }]);
     // An old pane whose OpenCode server cannot be reached still says restart it.
-    f.roomTool.mockResolvedValueOnce({ ...failed("Live OpenCode model control is unavailable."), result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:bob00001", status: "FAILED", detail: "Live OpenCode model control is unavailable." }] }) });
+    f.roomTool.mockResolvedValueOnce({ ...failed("Live OpenCode model control is unavailable.", "MODEL_CONTROL_DOWN"), result: JSON.stringify({ status: "FAILED", results: [{ paneId: "pane:bob00001", status: "FAILED", detail: "Live OpenCode model control is unavailable." }] }) });
     expect((await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Bob", modelId: "gpt-6-astra" }, ctx)).result).toContain("restart the pane (space_restart_pane)");
   });
 
@@ -2495,7 +2496,7 @@ describe("Daily review 2026-10-21: errors that say the next step", () => {
   it("says which pane a failed send failed on, why and what to do instead (queue item 45b: 11 raw receipts in 7 days)", async () => {
     const f = tools({ listPanes: async () => [pane("pane:andy0001", "Andy"), pane("pane:bob00001", "Bob")] });
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy, Bob", result: JSON.stringify({ status: "PARTIAL", operationId: "op:1",
-      results: [{ paneId: "pane:andy0001", status: "COMPLETED", detail: "Sent." }, { paneId: "pane:bob00001", status: "FAILED", detail: "The CLI lease is held by another client." }] }) });
+      results: [{ paneId: "pane:andy0001", status: "COMPLETED", detail: "Sent." }, { paneId: "pane:bob00001", status: "FAILED", detail: "The CLI lease is held by another client.", evidence: { code: "OPERATOR_HOLDS_CONTROL" } }] }) });
     const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Next step." }, ctx);
     expect(sent.result).toMatch(/^Not sent: Bob: The CLI lease is held by another client\. \(the operator holds its terminal now: wait for them, do not take it over\)\.\n\{"status":"PARTIAL"/);
     // 11/11 09:16 Andy: a CLI still starting is not closed; Nous reads it instead of reopening it.
@@ -2506,11 +2507,11 @@ describe("Daily review 2026-10-21: errors that say the next step", () => {
     expect(starting.result).not.toContain("reopen");
     // fast.18 lab 3/12: a pane whose CLI policy turned off is replaced by a new pane, not read.
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Andy", result: JSON.stringify({ status: "FAILED", operationId: "op:3",
-      results: [{ paneId: "pane:andy0001", status: "FAILED", detail: "cli:opencode is disabled by the global CLI runtime policy." }] }) });
+      results: [{ paneId: "pane:andy0001", status: "FAILED", detail: "cli:opencode is disabled by the global CLI runtime policy.", evidence: { code: "CLI_DISABLED" } }] }) });
     const off = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Next step." }, ctx);
     expect(off.result).toContain("(its CLI is turned off: open a new pane on an allowed CLI (space_open_panes) and send the work there)");
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not send to Bob", result: JSON.stringify({ status: "FAILED", operationId: "op:3",
-      results: [{ paneId: "pane:bob00001", status: "FAILED", detail: "The CLI kept the text as an unsent draft after Enter; it was not submitted." }] }) });
+      results: [{ paneId: "pane:bob00001", status: "FAILED", detail: "The CLI kept the text as an unsent draft after Enter; it was not submitted.", evidence: { code: "DRAFT_LEFT" } }] }) });
     const drafted = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Bob"], text: "Next step." }, ctx);
     expect(drafted).toMatchObject({ ok: false, result: expect.stringContaining("(the text waits in its composer, so sending again would double it: clear it with space_clear_pane_draft, then send once)") });
   });

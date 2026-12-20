@@ -21,6 +21,13 @@ function policy(visibilityFile?: string | null) {
 }
 
 describe("CLI runtime visibility mirror file", () => {
+  it("refuses a turned-off CLI with the CLI_DISABLED hold code (Φ1.1 7)", async () => {
+    const store = new InMemorySpaceStore();
+    store.updateCliRuntimeSetting("cli:opencode", { enabled: false, confirmationToken: "f".repeat(32) }, "user:operator");
+    await expect(new CliRuntimeVisibilityPolicy({ store, terminateSession: async () => true }).assertEnabled("cli:opencode"))
+      .rejects.toMatchObject({ holdCode: "CLI_DISABLED", message: "cli:opencode is disabled by the global CLI runtime policy." });
+  });
+
   it("writes the enabled map to the configured file", async () => {
     const dir = await scratch();
     const file = join(dir, "cli-runtime-visibility.json");

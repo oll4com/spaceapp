@@ -284,7 +284,7 @@ export interface NousToolDeps {
   /** 2026-11-15 REVIEW: a pane's newest report of its own (AGENT, no TURN_END/TODO/HEARTBEAT), for refusing to close a pane whose work is open. */
   /** Prompts Space Control holds for after each pane's turn in the room (busy-pane-guard.ts `queuedAfterTurn`). */
   queuedPrompts?(owner: string, roomId: string): Promise<Map<string, number>>;
-  paneLastWorkReport?(owner: string, paneId: string): Promise<{ status: string; at: string; summary: string; planId?: string | null } | null>;
+  paneLastWorkReport?(owner: string, paneId: string): Promise<{ id?: string; status: string; at: string; summary: string; planId?: string | null } | null>;
   /** Each pane's worktree with uncommitted or unmerged work (standing-orders.ts `panePendingWorktreePaths`): the note of a close that leaves one names it. */
   pendingWorktreePaths?(panes: Pane[]): Promise<Map<string, string>>;
   /** When the dashboard last saw the pane's state change: the tick's clock for a settled report (save-request.ts `reportSettled`), null when unread. */

@@ -26,7 +26,7 @@ import { AzureToolEvidence, azureModelField } from "./azure-tool-evidence.js";
 import { azureDeploymentPages, azureDeploymentReady } from "./azure-deployment-pages.js";
 import { azureCodexRefusal, isAzureWebSearchRefusal, requestedAzureCapability, withoutHostedWebSearch } from "./azure-codex-refusal.js";
 import { createAzureUsageGate, type AzureGateConfig } from "./azure-usage-gate.js";
-import { azureCodexCatalog, azureCodexRow, type AzureCodexCapability, azureDeploymentIdentity, azurePickerEfforts, azureResponseCapability, azureResponsesBody, azureVerifiedCapability } from "./azure-codex-catalog.js";
+import { azureCodexCatalog, azureCodexRow, type AzureCodexCapability, azureDeploymentIdentity, azurePickerEfforts, azureResponseCapability, azureResponsesBody, azureVerifiedCapability, withoutForkedCustomTools } from "./azure-codex-catalog.js";
 import { ChatRequestError, ChatStreamTranslator, chatToResponses, responseToChatCompletion } from "../codex/chat.js";
 import { userServerRefusal, userServerUrlFrom } from "./user-server.js";
 import { createAdminGuard } from "../../admin/codex-sign-in.js";
@@ -766,6 +766,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     }
     // The model the upstream is sent, logged and priced (Bedrock sends a held 5.5 model's fallback, which costs more).
     let sent = model;
+    let directIdentity: { model: string; version?: string } | undefined;
     let azureResponseModel: string | null = null;
     let azureTool: AzureToolEvidence | undefined;
     const origin = requestOrigin(request);
@@ -774,10 +775,22 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       : null;
     const codexThreadHash = thread ? hashKey(JSON.stringify([origin.project, thread])) : null;
     let sentEffort: string | null = null;
+    // Direct Azure falls back to the hourly LiteLLM Azure metadata when a deployment is absent from the static snapshot.
+    async function azureDirectCost(usage: PoolUsage | null): Promise<number | null> {
+      const staticCost = azureCostUsd(usage, sent);
+      if (staticCost !== null || !usage || usage.inputTokens === null || usage.outputTokens === null) return staticCost;
+      const metadata = await azureMetadata();
+      const base = sent.endsWith("-eu") ? sent.slice(0, -3) : sent;
+      const targetModel = directIdentity?.model ?? base;
+      const entryMeta = (directIdentity?.version && metadata.get(`${targetModel}-${directIdentity.version}`)) || metadata.get(targetModel);
+      const dynamicCost = azurePilotCost(usage, entryMeta);
+      return dynamicCost === null ? null : sent.endsWith("-eu") ? dynamicCost * 1.1 : dynamicCost;
+    }
     const log = (account: GatewayAccountRecord | null, status: "success" | "error", errorCode: string | null, usage: PoolUsage | null,
-      firstTokenAt: number | null, errorMessage?: string) => {
+      firstTokenAt: number | null, errorMessage?: string, directCost?: number | null) => {
       // The provider's own figure first; OpenAI models fall back to the OpenAI list prices. Unknown stays unknown.
-      const cost = usage?.costUsd ?? (entry.provider === "OPENAI_API" ? costUsd(usage, model, null) : entry.provider === "AZURE_OPENAI" ? (pilot ? azurePilotCost(usage, servedDeployment?.metadata) : azureCostUsd(usage, sent))
+      const cost = usage?.costUsd ?? (entry.provider === "OPENAI_API" ? costUsd(usage, model, null)
+        : entry.provider === "AZURE_OPENAI" ? (pilot ? azurePilotCost(usage, servedDeployment?.metadata) : directCost !== undefined ? directCost : azureCostUsd(usage, sent))
         : entry.paidOnGrant ? costUsd(usage, model, null, entry.paidOnGrant.prices) : null);
       options.logs.add({
         requestId, requestedAt: new Date(startedAt).toISOString(), provider: entry.provider, accountId: account?.id ?? null, apiKeyId: key.id, model: sent,
@@ -799,7 +812,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     const note = (status: number, reason: string | null) => {
       if (path === "chat/completions" && entry.hidesDeadModels) void options.checks?.record(entry.provider, model, status, reason?.slice(0, 300) ?? null).catch(() => undefined);
     };
-    type Failure = { status: number; text: string; retryHeaders?: Headers; azureRefusal?: {account: GatewayAccountRecord; detail: string} };
+    type Failure = { status: number; text: string; retryHeaders?: Headers; account?: GatewayAccountRecord; azureRefusal?: {account: GatewayAccountRecord; detail: string} };
     let last: Failure | null = null;
     let azureLimit: Failure | null = null;
     let deploymentIndex = 0;
@@ -855,11 +868,13 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           deployment = identities.get(account.id)?.get(sent);
           if (!deployment) continue;
         }
+        if (isAzure && !pilot) directIdentity = deployment ? azureDeploymentIdentity(deployment) ?? undefined : undefined;
         if (gatewayModelDisabled(deployment?.model, settings.disabledModels)) return reply.code(403).send(gatewayError("model_not_allowed", "This model is disabled in Space Gateway."));
         const snapshot = direct?.get(sent);
         const bound = room?.get(account.id)?.resource;
         if (bound && bound !== apiKey.split(":", 1)[0]?.toLowerCase()) continue;
-        const built = entry.messages ? await entry.messages({ apiKey, body, streaming, headers: request.headers, fetchImpl }) : null;
+        const outgoing = sent === model ? upstreamBody : { ...upstreamBody, model: sent };
+        const built = entry.messages ? await entry.messages({ apiKey, body: outgoing, streaming, headers: request.headers, fetchImpl }) : null;
         const { url, token } = poolUpstream(`${baseUrl}/${viaResponses ? "responses" : path}`, apiKey);
         const refused = await refusedServer(entry, url);
         if (refused) {
@@ -870,10 +885,9 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         // A user's own server gets 120 s to answer with headers (a stream may then run on); the rest keep Node's own wait.
         const headerWait = new AbortController();
         const headerTimer = entry.userServer ? setTimeout(() => headerWait.abort(), 120_000) : null;
-        const outgoing = sent === model ? upstreamBody : { ...upstreamBody, model: sent };
         const rawProbe = (request.query as {space_effort_probe?: string} | undefined)?.space_effort_probe === "1";
         const responseBody = !pilot && !rawProbe && isAzure && (path === "responses" || viaResponses)
-          ? azureResponsesBody(outgoing, azureEfforts.get(`${account.id}:${sent}`) ?? (deployment && snapshot?.efforts.length ? azureVerifiedCapability(deployment, snapshot) : undefined)) : outgoing;
+          ? azureResponsesBody(path === "responses" ? withoutForkedCustomTools(outgoing) : outgoing, azureEfforts.get(`${account.id}:${sent}`) ?? (deployment && snapshot?.efforts.length ? azureVerifiedCapability(deployment, snapshot) : undefined)) : outgoing;
         if (isAzure) {
           const effort = (responseBody.reasoning as {effort?: unknown} | null)?.effort;
           sentEffort = typeof effort === "string" && /^[a-z][a-z0-9_-]{0,19}$/.test(effort) ? effort : null;
@@ -939,7 +953,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         }
         const refused = clientRefusal(entry, upstream.status, text);
         last = refused ?? { status: upstream.status, text };
-        if (isAzure && last.status === 429) last.retryHeaders = upstream.headers;
+        if (isAzure && last.status === 429) { last.retryHeaders = upstream.headers; last.account = account; }
         note(last.status, last.text);
         if (refused) break;
         if (incompatible) {
@@ -948,8 +962,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           break;
         }
         // Bedrock's 403 about a model (5.5 at quota 0) leaves the key in rotation; a held model retries once on its fallback with the same key.
-        const modelRefusal = entry.provider === "BEDROCK" && upstream.status === 403 ? bedrockModelRefused(model, text) : null;
-        if (modelRefusal === "fallback") { tried.delete(account.id); continue; }
+        const modelRefusal = entry.provider === "BEDROCK" && upstream.status === 403 ? bedrockModelRefused(sent, text) : null;
+        if (modelRefusal === "fallback") { retryAccount = account; continue; }
         if (modelRefusal) break;
         if (upstream.status === 404 && azureError?.code === "DeploymentNotFound") {
           if (azureLimit) {
@@ -973,7 +987,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       const head = reader && isAzure ? await azureStreamHead(reader) : null;
       if (reader && head?.rateLimited) {
         void reader.cancel().catch(() => undefined);
-        last = azureLimit = { status: 429, text: JSON.stringify(gatewayError("rate_limit_exceeded", head.rateLimited, "rate_limit_error")), retryHeaders: upstream.headers };
+        last = azureLimit = { status: 429, text: JSON.stringify(gatewayError("rate_limit_exceeded", head.rateLimited, "rate_limit_error")), retryHeaders: upstream.headers, account };
         nextAzureDeployment(account);
         continue;
       }
@@ -1004,7 +1018,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           usage = entry.messages ? claudePoolUsage(claudeResponseUsage(payload), sent) : readPoolUsage(payload);
           if (viaResponses) text = JSON.stringify(responseToChatCompletion(payload as Record<string, unknown>, reportedModel, Math.floor(startedAt / 1000)));
         } catch { /* passed through as is */ }
-        log(account, "success", null, usage, null);
+        const directCost = isAzure && !pilot ? await azureDirectCost(usage) : undefined;
+        log(account, "success", null, usage, null, undefined, directCost);
         if (globalSol) reply.header("x-space-model", sent);
         return reply.code(upstream.status).header("content-type", contentType).header("x-request-id", requestId).send(text);
       }
@@ -1065,10 +1080,11 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         failed ??= "insufficient_quota";
         await pool.markQuotaExceeded(account, { message: quotaMessage, resetsInSeconds: 24 * 3600 }).catch(() => undefined);
       }
-      log(account, failed ? "error" : "success", failed, usage, firstTokenAt);
+      const directCost = isAzure && !pilot ? await azureDirectCost(usage) : undefined;
+      log(account, failed ? "error" : "success", failed, usage, firstTokenAt, undefined, directCost);
       return reply;
     }
-    log(last?.azureRefusal?.account ?? null, "error", last ? `http_${last.status}` : effortRejected ? "unsupported_effort" : "no_accounts", null, null, last?.azureRefusal?.detail);
+    log(last?.azureRefusal?.account ?? last?.account ?? null, "error", last ? `http_${last.status}` : effortRejected ? "unsupported_effort" : "no_accounts", null, null, last?.azureRefusal?.detail);
     if (last) {
       for (const name of ["retry-after", "retry-after-ms"]) {
         const value = last.retryHeaders?.get(name);

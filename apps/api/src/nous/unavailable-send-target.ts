@@ -75,7 +75,7 @@ export async function deliverHeldPane(item: HeldDelivery, store: Pick<SpaceStore
     if (!pane || pane.isClosed || pane.terminalRuntimeId !== "cli:opencode") return { ok: false, result: "The OpenCode pane is no longer open." };
     const seen = await checks.inspectPane(pane).catch(() => null);
     if (!seen?.sessionId || !confirmedOpenCodeModel(seen, model)) return { ok: false, result: `OpenCode has not confirmed ${model.modelId}; nothing sent.` };
-    if (seen.state !== "IDLE" || seen.usageLimited) return { ok: false, result: "Waits for an empty prompt on the requested OpenCode model." };
+    if (seen.state !== "IDLE" || seen.usageLimited) return { ok: false, result: "Waits for an empty prompt on the requested OpenCode model.", holdCode: "AWAITS_PROMPT" as const };
     if (retrySend) {
       if (!retry) return { ok: false, result: "Nous send checks are unavailable." };
       return retry("space_send_to_pane", { room: pane.roomId, panes: [pane.id], text: item.text, when: "now", ...retrySend },

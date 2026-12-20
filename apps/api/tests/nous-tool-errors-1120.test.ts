@@ -67,7 +67,7 @@ describe("Daily Nous errors 20/11", () => {
   // 20/11 (fourth pass): a plan map answer is held live; past remote status lines read as the holds their calls are now.
   it("holds a dependency on a plan that is not open", async () => {
     const plan = { id: "clipboard:abcdefgh", kind: "PLAN", title: "Pilot", text: "", steps: [], parked: null, waitsOn: null, dependsOn: [] };
-    const plans = { get: async () => plan, list: async () => [plan], update: async () => { throw new SpaceConflictError("Plan clipboard:vStwchpvnWec is not an open plan."); } };
+    const plans = { get: async () => plan, list: async () => [plan], update: async () => { throw withHoldCode(new SpaceConflictError("Plan clipboard:vStwchpvnWec is not an open plan."), "PLAN_DEPENDENCY"); } };
     expect(await tools({ plans } as never).execute("space_plan_update", { plan: "clipboard:abcdefgh", dependsOn: ["clipboard:vStwchpvnWec"] }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("is not an open plan") });
     const broken = { ...plans, update: async () => { throw new Error("connection terminated"); } };
@@ -123,7 +123,7 @@ describe("Daily Nous errors 20/11", () => {
   });
 
   it("reads a restarted CLI again until it is back at its prompt, and names an exited one", async () => {
-    const receipt = JSON.stringify({ status: "UNKNOWN", results: [{ index: 0, paneId: pane.id, status: "UNKNOWN", detail: "CLI readiness has not been confirmed." }] });
+    const receipt = JSON.stringify({ status: "UNKNOWN", results: [{ index: 0, paneId: pane.id, status: "UNKNOWN", detail: "CLI readiness has not been confirmed.", evidence: { code: "CLI_NOT_CONFIRMED" } }] });
     const restart = (states: string[]) => {
       const inspectPane = vi.fn(async () => ({ text: "", state: states.length > 1 ? states.shift()! : states[0]!, sessionId: "session:1", tasks: [] }));
       return tools({ roomTool: vi.fn(async () => ({ ok: false, display: "Could not restart Andy", result: receipt })), inspectPane, wait: async () => undefined } as never)

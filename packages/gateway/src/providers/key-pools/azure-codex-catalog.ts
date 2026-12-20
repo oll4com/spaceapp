@@ -48,6 +48,60 @@ export function azureResponsesBody(body: Record<string, unknown>, supported?: st
   return copy;
 }
 
+/** Drops custom tools inherited in input.additional_tools from a forked thread when body.tools omits them (e.g. ChatGPT exec -> Azure). */
+export function withoutForkedCustomTools(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.input) || !Array.isArray(body.tools) || !body.tools.length) return body;
+  const declared = new Set<string>();
+  const recordCustom = (tools: unknown) => {
+    if (!Array.isArray(tools)) return;
+    for (const tool of tools as Array<Record<string, unknown> | null>) {
+      if (tool?.type === 'custom' && typeof tool.name === 'string') declared.add(tool.name);
+      else if (tool?.type === 'namespace') recordCustom(tool.tools);
+    }
+  };
+  recordCustom(body.tools);
+  const removed = new Set<string>();
+  const stripList = (tools: unknown[]): unknown[] => tools.flatMap((entry) => {
+    const tool = entry as Record<string, unknown> | null;
+    if (tool?.type === 'custom' && typeof tool.name === 'string' && !declared.has(tool.name)) {
+      removed.add(tool.name);
+      return [];
+    }
+    if (tool?.type === 'namespace' && Array.isArray(tool.tools)) {
+      const children = stripList(tool.tools);
+      return children.length ? [{ ...tool, tools: children }] : [];
+    }
+    return [entry];
+  });
+  const input: unknown[] = [];
+  let insertAt: number | null = null;
+  for (const raw of body.input) {
+    const item = raw as Record<string, unknown> | null;
+    if (item?.type === 'additional_tools' && Array.isArray(item.tools)) {
+      const before = removed.size;
+      const tools = stripList(item.tools);
+      if (removed.size > before) {
+        if (tools.length) input.push({ ...item, tools });
+        if (insertAt === null) insertAt = input.length;
+        continue;
+      }
+    }
+    if (insertAt !== null && insertAt === input.length && item?.type === 'message' && item.role === 'developer') {
+      input.push(raw);
+      insertAt = input.length;
+      continue;
+    }
+    input.push(raw);
+  }
+  if (!removed.size) return body;
+  input.splice(insertAt ?? input.length, 0, {
+    type: 'message',
+    role: 'developer',
+    content: [{ type: 'input_text', text: `The following custom tools from an earlier provider are unavailable in this session: ${[...removed].join(', ')}. Use the currently declared tools instead.` }]
+  });
+  return { ...body, input };
+}
+
 /** The same deployment name can point to a different model after a redeploy. */
 export function azureVerifiedCapability(row: Record<string, unknown>, probe?: AzureCodexCapability) {
   if (!probe || probe.model !== (row.model ?? row.id) || (probe.version !== undefined && probe.version !== row.version)) return;

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { SpaceConflictError } from "@space/runtime";
+import { holdCodeOf, withHoldCode } from "@space/contracts";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import { nousMemoryOnly } from "./nous/save-request.js";
 import { noteSpacePrompt } from "./space-prompts.js";
@@ -34,7 +35,7 @@ export async function submitCliPrompt(terminal: PromptTerminal, sessionId: strin
   const notReady = options.onlyWhenReady ? roomComposerNotReady(screen) : null;
   if (notReady) {
     const submitted = notReady === COMPOSER_HOLDS_TEXT && await submitSpaceDraft(terminal, sessionId, screen, traceId, options);
-    throw new SpaceConflictError(`The pane is not confirmed ready for input: ${notReady}${submitted ? " Space typed earlier, now submitted" : ""}; nothing was typed.`);
+    throw withHoldCode(new SpaceConflictError(`The pane is not confirmed ready for input: ${notReady}${submitted ? " Space typed earlier, now submitted" : ""}; nothing was typed.`), "INPUT_NOT_READY");
   }
   if (options.beforeRecoveryInput) {
     if (text !== "continue" || !roomComposerEmpty(screen) || roomComposerNotReady(screen)) throw new SpaceConflictError("The held turn no longer has an empty composer.");
@@ -68,10 +69,14 @@ export async function submitCliPrompt(terminal: PromptTerminal, sessionId: strin
  */
 export const COMPACT_WAIT_MS = 180_000;
 export async function clearIdleClaudeSession(terminal: PromptTerminal, session: { runtimeId: string; sessionId: string }, traceId: string, key: string,
-  options: { delayMs?: number; tries?: number; forget?: boolean } = {}): Promise<boolean> {
+  options: { delayMs?: number; tries?: number; forget?: boolean; required?: boolean } = {}): Promise<boolean> {
   if (!COMPOSER_CHECKED_RUNTIMES.has(session.runtimeId) && session.runtimeId !== "cli:gemini") return false;
   const screen = await terminal.observeRoomScreenUndimmed(session.sessionId);
-  if (!roomComposerEmpty(screen) || roomComposerNotReady(screen)) return false;
+  if (!roomComposerEmpty(screen) || roomComposerNotReady(screen)) {
+    // 20/12 Job Copilot: a resumed run's kickoff went onto the old conversation when its prompt was not empty; `required` fails instead.
+    if (options.required) throw new SpaceConflictError(`The pane's CLI could not be cleared before the kickoff: ${roomComposerNotReady(screen) ?? "its composer is not empty"}; nothing was typed.`);
+    return false;
+  }
   // shortcut: Antigravity's /compact is unverified, so it keeps /clear; give it /compact once a live agy pane shows it.
   const compact = !options.forget && COMPOSER_CHECKED_RUNTIMES.has(session.runtimeId);
   await submitCliPrompt(terminal, session.sessionId, compact ? "/compact" : "/clear", traceId, `${key}:${compact ? "compact" : "clear"}`, options);
@@ -98,7 +103,7 @@ export async function confirmCliPromptSubmitted(terminal: PromptTerminal, sessio
     await options.assertCurrent?.();
     if (!roomComposerHolds(await terminal.observeRoomScreenUndimmed(sessionId), typed)) return;
     if (attempt >= 2 && options.sinceMs !== undefined && await terminal.claudeTurnStartedSince?.(sessionId, options.sinceMs)) return;
-    if (attempt === 3) throw new SpaceConflictError("The CLI kept the text as an unsent draft after Enter; it was not submitted.");
+    if (attempt === 3) throw withHoldCode(new SpaceConflictError("The CLI kept the text as an unsent draft after Enter; it was not submitted."), "DRAFT_LEFT");
     // Daily Nous errors 14/11 (space_send_to_pane ×2): one more Enter a second later, then the last read back, before a draft is reported.
     if (attempt === 2) await wait(2 * (options.delayMs ?? 500));
     await terminal.sendInput(sessionId, "\r", traceId, null, `${key}:resubmit-${attempt}`);
@@ -141,6 +146,6 @@ export async function submitSpaceDraft(terminal: PromptTerminal, sessionId: stri
   return confirmCliPromptSubmitted(terminal, sessionId, held, traceId, `${traceId}:space-draft`, options).then(() => true, () => false);
 }
 /** A text still a draft after every Enter reaches Nous at once as one line (31/10 Alex/Max), never silently. */
-export const isDraftError = (error: unknown) => /unsent draft/.test(String((error as Error | null)?.message));
+export const isDraftError = (error: unknown) => holdCodeOf(error) === "DRAFT_LEFT";
 export const draftNoticeLine = (pane: string, text: string) => `${pane} kept a text Space typed as an unsent draft after 3 Enters: "${text.replace(/\s+/g, " ").slice(0, 120)}". `
   + "Read the pane (space_read_pane); if it is idle, clear the draft (space_clear_pane_draft) and send the text again.";

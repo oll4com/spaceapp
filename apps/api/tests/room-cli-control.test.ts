@@ -117,7 +117,7 @@ describe("room CLI control", () => {
     const { control } = fixture([""]);
     await expect(control.roomCliSession({ ...pane, mode: "BROWSER" } as never)).rejects.toThrow("Room CLI controls require an AI terminal.");
     await expect(control.roomCliSession({ ...pane, terminalRuntimeId: "cli:root" } as never)).rejects.toThrow("Room CLI controls require an AI terminal.");
-    await expect(fixture([""], { ...pane, isClosed: true }).control.roomCliSession(pane as never)).rejects.toThrow("Reopen the pane before controlling its CLI.");
+    await expect(fixture([""], { ...pane, isClosed: true }).control.roomCliSession(pane as never)).rejects.toMatchObject({ message: "Reopen the pane before controlling its CLI.", holdCode: "PANE_CLOSED" });
     await expect(control.roomCliSession(pane as never, "cli:other")).rejects.toThrow("The target CLI session is unavailable or changed.");
     expect(await control.roomCliSession(pane as never, "cli:one")).toBe(session);
   });

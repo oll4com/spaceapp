@@ -17,6 +17,8 @@ export interface AntigravityAccountInfo {
   planType: string;
   /** Google's "Verify your account" (ineligibleTiers VALIDATION_REQUIRED): the operator must verify the account in a browser. */
   verifyRequired?: string;
+  /** Google's short-lived sign-in continue link for completing account verification in a browser. */
+  validationUrl?: string;
 }
 
 export interface AntigravityGroupUsage {
@@ -78,8 +80,18 @@ export async function loadCodeAssist(accessToken: string, options: { fetchImpl?:
   const tierName = paidId ? paid.name : current.id === "free-tier" ? "free" : current.name;
   const planType = typeof tierName === "string" && tierName.trim() ? tierName.trim().toLowerCase().replace(/\s+/g, "-").slice(0, 40) : "free";
   const verify = (Array.isArray(data.ineligibleTiers) ? data.ineligibleTiers : []).map(obj).find((tier) => tier.reasonCode === "VALIDATION_REQUIRED");
+  const validationUrl = (() => {
+    if (typeof verify?.validationUrl !== "string") return undefined;
+    try {
+      const parsed = new URL(verify.validationUrl);
+      return parsed.protocol === "https:" && parsed.hostname === "accounts.google.com" ? parsed.href : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   return { project: typeof data.cloudaicompanionProject === "string" && data.cloudaicompanionProject ? data.cloudaicompanionProject : null, tierId, planType,
-    ...(verify ? { verifyRequired: String(verify.validationErrorMessage ?? verify.reasonMessage ?? "Verify your account to continue.") } : {}) };
+    ...(verify ? { verifyRequired: String(verify.validationErrorMessage ?? verify.reasonMessage ?? "Verify your account to continue.") } : {}),
+    ...(validationUrl ? { validationUrl } : {}) };
 }
 
 const usedFromRemaining = (fraction: unknown): number | null =>

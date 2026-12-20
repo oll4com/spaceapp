@@ -53,7 +53,7 @@ export function createRoomCliControl(options: {
   async function roomCliSession(pane: Pane, expectedSessionId?: string) {
     await assertPaneCliRuntimeEnabled(pane);
     if (!isCliPane(pane) || pane.terminalRuntimeId === "cli:root") throw new SpaceConflictError("Room CLI controls require an AI terminal.");
-    if ((await store.getPane(pane.id)).isClosed) throw new SpaceConflictError("Reopen the pane before controlling its CLI.");
+    if ((await store.getPane(pane.id)).isClosed) throw withHoldCode(new SpaceConflictError("Reopen the pane before controlling its CLI."), "PANE_CLOSED");
     let session = await store.getActivePaneCliSession(pane.id);
     if (!session) {
       session = (await store.listPaneCliSessions(pane.id, 1))[0] ?? null;
@@ -308,7 +308,7 @@ export function createRoomCliControl(options: {
         if (action.expectedPromptFingerprint && action.expectedPromptFingerprint !== fingerprint)
           throw withHoldCode(new SpaceConflictError("The pane's question changed since it was inspected; inspect it again before answering."), "PROMPT_CHANGED");
         if (!action.expectedPromptFingerprint && roomTerminalState(before.text) !== "WAITING_FOR_INPUT")
-          throw new SpaceConflictError("The pane is not waiting for an answer; inspect it again.");
+          throw withHoldCode(new SpaceConflictError("The pane is not waiting for an answer; inspect it again."), "NOT_WAITING");
         // Text with Enter is a prompt; a single key ("1", "y") or text without Enter goes as keys, for menus.
         if (action.submit !== false && action.answer.length > 1) {
           await submitCliPrompt(cliTerminalManager, session.sessionId, action.answer, traceId, `${inputKey}:answer`,

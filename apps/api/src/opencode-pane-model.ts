@@ -1,7 +1,7 @@
 import type { DailyPickerCatalog } from "./daily-picker-catalog.js";
 import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import {
-  azureModelName, cliModelIdentifierSchema,
+  azureModelName, cliModelIdentifierSchema, withHoldCode,
   type Pane,
   type PaneCliModelSettings,
   type PaneCliSession
@@ -72,10 +72,10 @@ export function createOpenCodePaneModel(options: {
       }).sort((left, right) => Number(!left.id.startsWith("space-gateway")) - Number(!right.id.startsWith("space-gateway")));
     } catch (error) {
       if (error instanceof SpaceFeatureDisabledError) throw error;
-      throw new SpaceFeatureDisabledError(
+      throw withHoldCode(new SpaceFeatureDisabledError(
         "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
         "Live OpenCode model control is unavailable; the current CLI session was left unchanged."
-      );
+      ), "MODEL_CONTROL_DOWN");
     }
     if (!models.length) {
       throw noModels();
@@ -139,7 +139,7 @@ export function createOpenCodePaneModel(options: {
     if (!model.supportedReasoningEfforts.includes(effort)) throw new SpaceConflictError("This reasoning level is not advertised by OpenCode.");
     const control = await resolveOpenCodeServerControl(session);
     const turnActive = await readOpenCodeSessionTurnActive(control, control.nativeSessionId);
-    if (turnActive !== false) throw new SpaceConflictError(turnActive ? "Wait for the OpenCode turn to finish before changing model settings." : "OpenCode did not report whether a turn is running; try again.");
+    if (turnActive !== false) throw turnActive ? withHoldCode(new SpaceConflictError("Wait for the OpenCode turn to finish before changing model settings."), "PANE_BUSY") : new SpaceConflictError("OpenCode did not report whether a turn is running; try again.");
     const assertCurrent = async () => {
       const current = await store.getActivePaneCliSession(pane.id);
       if (!current?.isActive || current.sessionId !== session.sessionId || current.status === "EXITED" || current.status === "ERROR") {

@@ -64,6 +64,14 @@ describe("busy-pane guard", () => {
     expect(busyPaneReason({ ...idle, plans: [{ id: "clipboard:abcDEF123456", step: "2. Write it (PENDING)" }] }, NEW)).toBe("plan clipboard:abcDEF123456 has open step 2. Write it (PENDING)");
   });
 
+  // 20/12 Bob: Nous's answer to his open needs-decision 90560 named its id but went to new panes (Hugo, Iris).
+  it("queues an answer naming the pane's own open question report id behind its turn", () => {
+    const answer = "Απάντηση Nous στα 90560/90524: επιλογή A, το engproj:QkS5Rs9jIgR9 προχωρά.";
+    for (const id of ["90560", "90524"]) expect(busyPaneReason({ ...idle, running: true, reports: [{ id, status: "NEEDS_DECISION", summary: "A ή B;" }] }, answer)).toBeNull();
+    expect(busyPaneReason({ ...idle, running: true, reports: [{ id: "9056", status: "NEEDS_DECISION", summary: "A ή B;" }] }, answer)).toContain("its turn is running");
+    expect(busyPaneReason({ ...idle, running: true, reports: [{ id: "90560", status: "PROGRESS", summary: "x" }] }, answer)).toContain("its turn is running");
+  });
+
   it("lets a finished or fresh pane take new work", () => {
     expect(busyPaneReason(idle, NEW)).toBeNull();
     for (const status of ["DONE", "FAILED", "TURN_END", "TODO"]) expect(busyPaneReason({ ...idle, reports: [{ status, summary: "x" }] }, NEW)).toBeNull();

@@ -816,18 +816,17 @@ describe("Nous's cards to the operator", () => {
     const raised = await service.raise({ ownerUserId: owner, roomId: room.id, paneId: andy.id, source: "MARKETING_COPILOT", kind: "CAMPAIGN_PROPOSED", severity: "ATTENTION",
       title: "Marketing Copilot proposes a campaign", body: "Launch week.", link: {}, dedupeKey: "marketing:campaign:c1", telegram: null,
       payload: { ask: { question: "Approve the campaign?", options: ["Approve", "Decline"], answer: { kind: "NOUS" } } } });
-    expect(raised.payload).toMatchObject({ ask: { recommended: "Approve" }, recommendedDefault: true });
-    expect(warned).toEqual([expect.objectContaining({ source: "MARKETING_COPILOT", options: ["Approve", "Decline"] })]);
-    expect(needsYouAnswerKind(raised)).toBeNull();
-    // 16/11 21:55 BKK: the default is Go now, else no completion; a card offering only completions gets none.
+    // Operator 19-20/12 (title kept by the test lock): no default any more; a card recommends only what its producer or the operator's answers do.
+    expect(raised.payload.ask).not.toHaveProperty("recommended");
+    expect(raised.payload).not.toHaveProperty("recommendedDefault");
+    expect(warned).toEqual([]);
     const ask = (options: string[], key: string) => service.raise({ ownerUserId: owner, roomId: room.id, paneId: andy.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
       title: "Andy needs you", body: `Card ${key}: ${options.join(" or ")}.`, link: {}, dedupeKey: key, telegram: null, payload: { ask: { question: "Ready?", options, answer: { kind: "NOUS" } } } });
-    expect((await ask(["Done", "Later today", "Go now"], "agent:ask:1")).payload.ask).toMatchObject({ recommended: "Go now" });
-    expect((await ask(["Done", "Need links/steps"], "agent:ask:2")).payload.ask).toMatchObject({ recommended: "Need links/steps" });
-    expect((await ask(["Done", "I handled it"], "agent:ask:3")).payload.ask).not.toHaveProperty("recommended");
+    expect((await ask(["Done", "Later today", "Go now"], "agent:ask:1")).payload.ask).not.toHaveProperty("recommended");
+    expect((await ask(["Done", "Need links/steps"], "agent:ask:2")).payload.ask).not.toHaveProperty("recommended");
     // A producer's own "Done" is never stored by "Always answer like this" either (ebdb06cc was ACKED 27 s after its raise, 16/11).
     expect(needsYouAnswerKind({ ...raised, payload: { ...raised.payload, recommendedDefault: undefined, ask: { ...(raised.payload.ask as object), options: ["Done", "Not now"], recommended: "Done" } } })).toBeNull();
-    expect(needsYouAnswerKind({ ...raised, payload: { ...raised.payload, recommendedDefault: undefined } })).not.toBeNull();
+    expect(needsYouAnswerKind({ ...raised, payload: { ...raised.payload, ask: { ...(raised.payload.ask as object), recommended: "Approve" } } })).not.toBeNull();
   });
 
   it("reaches the operator at once even while Nous holds other notifications, and resolves the cards of closed panes", async () => {

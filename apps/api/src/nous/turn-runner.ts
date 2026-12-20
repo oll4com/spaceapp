@@ -11,6 +11,7 @@ import { NOUS_CLOUD_NO_MODEL } from "./nous-cloud-operator.js";
 import { CHESS_MOVE_SOCKET, startWorkerCallSpan, workerCallSpans } from "../chess/chess-cli.js";
 import { NOUS_MCP_PATH, postToWorkerWhenUp, signNousToken } from "./mcp.js";
 import { NOUS_NOTHING_NEW, nousTraceId, NousUnavailableError, type NousRunner, type NousRunResult, type NousTurnTextListener } from "./service.js";
+import { laneQuotaFailure } from "./lane-quota.js";
 import type { NousSelectedModel } from "./model-choice.js";
 import { classifySpaceFailure, SpaceRouteError, type SpaceAttempt, type SpaceRouter } from "./space-provider.js";
 import { type NousSubagentDeps } from "./subagents.js";
@@ -229,6 +230,7 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
     if (unavailable || !backend.run) throw new NousUnavailableError(unavailable ?? NOUS_STABLE_ONLY);
     // An operator's or decision turn whose direct provider refuses for quota or account runs once on the Space provider's auto order, where other providers may have room (R54-a).
     const operatorTurn = reason === "OPERATOR" || reason === "DECISION";
+    const lane = reason === "LANE";
     let picked: NousSelectedModel | null = null;
     let refused: string | null = null;
     try {
@@ -296,7 +298,8 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       // Operator 9/12 (8 operator turns "out of tokens" 08:34-10:11 UTC while Z.AI served): the operator's turn takes Z.AI last; decision turns and the other pools do not.
       const choice = { ...asked, noRoom: picked?.noRoom, lastResort: operatorTurn, free: !operatorTurn, ...(reason === "OPERATOR" ? { operatorPools: ["ZAI"] as NousFreePool[] } : {}) };
       const served = await space.run(choice, (attempt, extra) => run(workerRoute(attempt),
-        routeLabel(attempt), extra, () => space.first(choice)), { signal, acted, onAttempt: (attempt, _index, after) => nextAttempt(routeLabel(attempt), after?.reason ?? refused) });
+        routeLabel(attempt), extra, () => space.first(choice)), { signal, acted, lane, mayFailOver: lane ? () => !signal.aborted && !acted?.() : undefined,
+          onAttempt: (attempt, _index, after) => nextAttempt(routeLabel(attempt), after?.reason ?? refused) });
       const ran = continued ?? served.attempt;
       return { ...served, model: ran.id, effort: ran.effort };
     };
@@ -306,6 +309,13 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       try {
         return await viaSpace({ model, effort });
       } catch (error) {
+        if (lane && error instanceof SpaceRouteError && error.explicit && !signal.aborted && !acted?.()) {
+          const quota = laneQuotaFailure(error.failures);
+          if (quota) {
+            refused = quota.reason;
+            return viaSpace({ model: "auto-balanced", effort });
+          }
+        }
         if (operatorTurn && space && !acted?.() && error instanceof SpaceRouteError && error.failures.every((f) => f.kind === "skipped" || OUT_OF_ROOM.has(f.kind))) {
           refused = error.message;
           return await viaSpace({ model: "auto", effort });

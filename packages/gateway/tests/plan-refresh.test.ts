@@ -151,6 +151,24 @@ describe("plan re-read on token refresh", () => {
     expect(res.error).toContain("Google: Verify your account to continue.");
   });
 
+  it("extracts Google's validationUrl for browser verification and clears it once verified", async () => {
+    let verify = true;
+    const continueUrl = "https://accounts.google.com/v3/signin/continue?plt=token123&continue=https%3A%2F%2Fdevelopers.google.com%2Fgemini-code-assist%2Fauth%2Fauth_success_gemini";
+    const fetchImpl = (async (url: string) => {
+      if (String(url).includes("loadCodeAssist")) {
+        return json({ cloudaicompanionProject: "project-1", currentTier: { id: "free-tier" },
+          ...(verify ? { ineligibleTiers: [{ reasonCode: "VALIDATION_REQUIRED", validationErrorMessage: "Verify your account to continue.", validationUrl: continueUrl, tierId: "free-tier" }] } : {}) });
+      }
+      if (String(url).includes("retrieveUserQuota")) return json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 1 }] }] });
+      return json({ access_token: "at-2", expires_in: 3600 });
+    }) as unknown as typeof fetch;
+    const tested = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl }));
+    const actions = antigravityAccountActions({ repository: tested.repository, pool: tested.accounts, fetchImpl, now: () => nowMs });
+    expect(await actions.verifyUrl!(await tested.account())).toMatchObject({ verifyRequired: true, validationUrl: continueUrl });
+    verify = false;
+    expect(await actions.verifyUrl!(await tested.account())).toMatchObject({ verifyRequired: false, validationUrl: null });
+  });
+
   it("pauses a Claude account whose profile now shows a free plan, and keeps the plan when the profile read fails", async () => {
     const claude = (profile: () => Response) => (async (url: string) => (String(url).includes("/oauth/profile") ? profile()
       : json({ access_token: "at-2", refresh_token: "rt-2", expires_in: 28_800 }))) as unknown as typeof fetch;

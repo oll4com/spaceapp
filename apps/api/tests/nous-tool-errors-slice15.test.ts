@@ -13,7 +13,7 @@ const tools = (deps: Partial<NousToolDeps>) => createNousTools({ rooms: async ()
 describe("Daily Nous errors 14/11 slice 15", () => {
   it("answers a statement timeout whose plan names the slow scan as a refusal; since slice 19 r2 one with no plan too (its answer says how to narrow it)", async () => {
     const slow = "Postgres: canceling statement due to statement timeout (code 57014)\nWhere the time goes (PostgreSQL's plan of this query): it reads all of nous_messages (≈1.2M rows).";
-    const query = vi.fn().mockRejectedValueOnce(new Error(slow)).mockRejectedValueOnce(new Error("Postgres: canceling statement due to statement timeout (code 57014)"));
+    const query = vi.fn().mockRejectedValueOnce(Object.assign(new Error(slow), { dbCode: "57014" })).mockRejectedValueOnce(Object.assign(new Error("Postgres: canceling statement due to statement timeout (code 57014)"), { dbCode: "57014" }));
     const db = tools({ db: { query } as never });
     expect(await db.execute("space_db_query", { sql: "SELECT * FROM nous_messages" }, ctx)).toMatchObject({ ok: false, refused: true, meta: { dbCode: "57014" } });
     const plain = await db.execute("space_db_query", { sql: "SELECT 1" }, ctx);
@@ -22,7 +22,7 @@ describe("Daily Nous errors 14/11 slice 15", () => {
 
   it("answers a restricted table or secret column (42501) as a refusal naming the readable columns, never a thrown error (W48 step 2)", async () => {
     const denied = "Postgres: permission denied for table mail_open_messages (code 42501)\nReadable columns of mail_open_messages: id, token, created_at";
-    const db = tools({ db: { query: vi.fn().mockRejectedValue(new Error(denied)) } as never });
+    const db = tools({ db: { query: vi.fn().mockRejectedValue(Object.assign(new Error(denied), { dbCode: "42501" })) } as never });
     const out = await db.execute("space_db_query", { sql: "SELECT * FROM mail_open_messages" }, ctx);
     expect(out).toMatchObject({ ok: false, refused: true, meta: { dbCode: "42501" }, result: expect.stringContaining("Readable columns of mail_open_messages") });
     // 23/11 00:03Z's recorded sample (before the refusal) is held too, so the Score and the live rule agree.

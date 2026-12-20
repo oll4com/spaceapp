@@ -88,6 +88,7 @@ type UserToolRoutesDeps = Pick<Deps<typeof registerAgentSessionThreadRoutes>, "c
   & Pick<Parameters<typeof createCodexEnvironmentStats>[1], "hostStatsProvider">
   & {
     store: SpaceStore; config: SpaceApiConfig; options: { gatewayAdminService?: GatewayAdminService; workflowTaskFaults?: (workflowIds: string[]) => Promise<WorkflowTaskFault[]> }; nousRef: { current: NousWiring | null };
+    browserSessionManager?: Deps<typeof registerGatewayAdminRoutes>["browserSessionManager"];
     gatewayRepositoryFor: () => Parameters<typeof createGatewayAdminService>[0]["repository"];
     picker?: Deps<typeof registerGatewayAdminRoutes>["picker"];
     onGatewayAccountsChanged?: Deps<typeof registerGatewayAdminRoutes>["onAccountsChanged"];
@@ -189,6 +190,7 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   registerAzureSponsorshipRoute(app, gatewayRepositoryFor);
   registerGatewayAdminRoutes(app, {
     service: gatewayAdminService, picker: deps.picker, onAccountsChanged: deps.onGatewayAccountsChanged, routeOptions: defaultRouteRateLimitOptions, vaultKey: gatewayVaultKey,
+    websocketRouteOptions: defaultWebsocketRateLimitOptions, browserSessionManager: deps.browserSessionManager, store,
     recordAudit: (request, input) => recordAudit(store, request, input)
   });
 

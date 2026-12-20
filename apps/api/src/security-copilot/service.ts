@@ -863,8 +863,17 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       if (open && !open.briefs.length && !open.decided.length && !open.findings.length && !open.due.length && !open.discover && !open.images.length) {
         await record(owner, pane, { type: "BRIEF", status: "PENDING", message: START_BRIEF, payload: { requester: "OPERATOR" } });
       }
-      const kickoffSent = action === "start" ? await kickBrief(owner, pane).catch(() => false) || await kick(owner, pane, true).catch(() => false) : false;
-      return { ...(await runView(owner, pane)), kickoffSent };
+      if (action !== "start") return { ...(await runView(owner, pane)), kickoffSent: false };
+      // 20/12 Dana (cli gemini): a Start whose kickoff was not typed stayed RUNNING with no work and no word; it now says why, in the feed and to space_copilot_control.
+      let failed = false;
+      const fail = () => { failed = true; return false; };
+      const kickoffSent = await kickBrief(owner, pane).catch(fail) || await kick(owner, pane, true).catch(fail);
+      const busy = !kickoffSent && !failed && Boolean(options.kickoff) && !settingsOf(pane).paused && now() - (lastNext.get(pane.id) ?? 0) >= WORKING_MS
+        && !(await options.kickoff!.ready(pane).catch(() => false));
+      const kickoffSkipped = kickoffSent ? undefined : failed ? "FAILED" as const : busy ? "BUSY" as const : undefined;
+      if (kickoffSkipped) await record(owner, pane, { type: "NOTE", status: "FAILED", payload: { kickoffSkipped },
+        message: kickoffSkipped === "FAILED" ? "Kickoff failed: typing it into the pane's CLI failed; Space retries it while there is open work" : "Kickoff not typed: the pane's CLI is not at an empty prompt or not running; Space retries it while there is open work" });
+      return { ...(await runView(owner, pane)), kickoffSent, ...(kickoffSkipped ? { kickoffSkipped } : {}) };
     },
 
     /**

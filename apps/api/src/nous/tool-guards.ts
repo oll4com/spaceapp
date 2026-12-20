@@ -1,6 +1,8 @@
 import { MFA_ASK } from "./predictions.js";
 import { labTestHold } from "./pane-watch.js";
 import type { NousToolContext } from "./tool-deps.js";
+import { GmailMailboxError } from "../job-apply/gmail-mailbox.js";
+import { SpaceNotFoundError } from "@space/runtime";
 import { clipText } from "./tool-definitions.js";
 import type { OwnerQuietState } from "../owner-clock.js";
 import { DEVICE_APPROVAL, namedSignins, OPERATOR_HANDS, OPERATOR_ORDER_ID, RESET_ASK, resetRefusal, VAULT_SIGNIN_ASK, vaultSigninHold } from "../signin-readback.js";
@@ -50,9 +52,10 @@ export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknow
 }
 
 // Designed refusals, not mistakes: the throw sites mark private or mode-700 files, the workspace boundary and answers that name the next call (nearest paths, branches, the repo holding it) with these codes (R84).
-export const NAMES_NEXT_CALL: ReadonlySet<NousHoldCode> = new Set(["SECRET_PATH", "PRIVATE_FILE", "SCHEMA", "NOT_FOUND", "AMBIGUOUS_REF", "OPERATOR_RESTORED"]);
+export const NAMES_NEXT_CALL: ReadonlySet<NousHoldCode> = new Set(["SECRET_PATH", "PRIVATE_FILE", "SCHEMA", "NOT_FOUND", "AMBIGUOUS_REF", "OPERATOR_RESTORED",
+  "IS_FOLDER", "BINARY_FILE", "TOO_BIG", "FILE_EXISTS", "NOT_WRITABLE", "NOT_REGULAR_FILE", "PLAN_DEPENDENCY", "PLAN_HAS_NO_STEPS"]);
 /** Space Control failure codes (space-control.ts holdEvidence) that are refusals naming the fix: a missing watch or profile, a CLI restarted under the switch, a wrong shape, a busy or unsupported model change, a model the menu lacks, the Vault fence and the MCP gate. */
-export const HELD_CONTROL_CODES: ReadonlySet<string> = new Set(["NOT_FOUND", "SESSION_CHANGED", "SCHEMA", "PANE_BUSY", "MODEL_UNSUPPORTED", "MODEL_NOT_IN_MENU", "VAULT_FILL", "MCP_HELD", "MCP_ASK"]);
+export const HELD_CONTROL_CODES: ReadonlySet<string> = new Set(["NOT_FOUND", "SESSION_CHANGED", "SCHEMA", "PANE_BUSY", "MODEL_UNSUPPORTED", "MODEL_NOT_IN_MENU", "EFFORT_NOT_IN_MENU", "VAULT_FILL", "MCP_HELD", "MCP_ASK"]);
 export const PANE_READY_NEXT = " Read the pane (space_read_pane) and act on what it shows now: answer its current question, or try again in a minute if it is still starting.";
 const ID_DELETES = new Set(["files.delete", "media.delete", "tasks.delete", "links.delete"]);
 const deleteId = (action: Record<string, unknown>): string | null => {
@@ -1072,26 +1075,27 @@ export function nousDbConnectionDropped(error: unknown): boolean {
     || /Connection terminated unexpectedly|\bECONNRESET\b/i.test(String(error));
 }
 
-export function nousDbFailureMeta(message: string): Record<string, string> {
-  const code = /\(code ([0-9A-Z]{5})\)/.exec(message)?.[1];
-  const guess = /column "?([\w$.]+)"? does not exist/.exec(message)?.[1] ?? /relation "([^"]+)" does not exist/.exec(message)?.[1]
-    ?? /column reference "([^"]+)" is ambiguous/.exec(message)?.[1];
-  // R17-3: a read Space refused before PostgreSQL saw it (a write, a side-effect call) is REFUSED, never an uncounted "other".
-  return { dbCode: code ?? (/space_db_query (?:only reads|reads only)/.test(message) ? "REFUSED" : "other"), ...(guess ? { dbGuess: guess.slice(0, 80) } : {}) };
+/** A failed read's PostgreSQL code and guessed name as db.ts put them on the error (R17-3: REFUSED when Space refused it first), never read from the words. */
+export function nousDbFailureMeta(error: unknown): Record<string, string> {
+  const { dbCode, dbGuess } = (error && typeof error === "object" ? error : {}) as { dbCode?: unknown; dbGuess?: unknown };
+  return { dbCode: typeof dbCode === "string" ? dbCode : "other", ...(typeof dbGuess === "string" ? { dbGuess } : {}) };
 }
 
-/** A failed mail read's cause from the Mail Copilot and Gmail layer's words, as the tool row's `mailCode`, instead of a bare failure (R17-6). */
-export function nousMailFailure(message: string): { code: "RATE_LIMIT" | "NOT_FOUND" | "ACCOUNT" | "TIMEOUT" | "OTHER"; cause: string; next: string } {
-  if (/rate limit/i.test(message)) return { code: "RATE_LIMIT", cause: "Gmail's rate limit", next: "read it again after the retry time Gmail gave." };
-  // 9/12 19:45-20:05Z (3 failures): Gmail's 400 "Invalid id value" is a malformed id (17 hex digits), never fixed by reading again.
-  if (/no longer has that message or thread|was not found|\b404\b|Invalid id value/i.test(message)) {
-    return { code: "NOT_FOUND", cause: "no such thread in that account", next: "find it with space_mail_search: a threadId belongs to the account the search named (a messageId is not a threadId)." };
+/** A failed mail read's cause, as the tool row's `mailCode`, from Gmail's status and the Mail Copilot's typed codes, never the words (R17-6, Φ1.1 8). */
+export function nousMailFailure(error: unknown): { code: "RATE_LIMIT" | "NOT_FOUND" | "ACCOUNT" | "TIMEOUT" | "OTHER"; cause: string; next: string; refused: boolean; retryAfterMs: number | null } {
+  const gmail = error instanceof GmailMailboxError ? error : error instanceof Error && error.cause instanceof GmailMailboxError ? error.cause : null;
+  const mailCode = (error as { mailCode?: unknown } | null)?.mailCode;
+  const out = (code: ReturnType<typeof nousMailFailure>["code"], cause: string, next: string) => ({ code, cause, next, refused: code === "NOT_FOUND" || mailCode === "NOT_MAIL_ACCOUNT", retryAfterMs: gmail?.retryAfterMs ?? null });
+  if (gmail?.rateLimited) return out("RATE_LIMIT", "Gmail's rate limit", "read it again after the retry time Gmail gave.");
+  // 9/12 19:45-20:05Z (3 failures): Gmail's 400 on a read is a malformed id (17 hex digits), never fixed by reading again.
+  if (gmail?.status === 404 || gmail?.status === 400 || error instanceof SpaceNotFoundError) {
+    return out("NOT_FOUND", "no such thread in that account", "find it with space_mail_search: a threadId belongs to the account the search named (a messageId is not a threadId).");
   }
-  if (/not a mail account|not allowed|has not allowed|expired|\b401\b|invalid_grant|full Gmail access|Google access is unavailable/i.test(message)) {
-    return { code: "ACCOUNT", cause: "that account is not connected for mail", next: "use one of the connected accounts; a disconnected one is the operator's to reconnect in Setup → Accounts." };
+  if (mailCode === "ACCOUNT" || mailCode === "NOT_MAIL_ACCOUNT" || gmail?.status === 401 || gmail?.status === 403) {
+    return out("ACCOUNT", "that account is not connected for mail", "use one of the connected accounts; a disconnected one is the operator's to reconnect in Setup → Accounts.");
   }
-  if (/time(?:d)? ?out|aborted/i.test(message)) return { code: "TIMEOUT", cause: "Gmail did not answer in time", next: "read it once more in a minute." };
-  return { code: "OTHER", cause: "an unexpected error", next: "read it once more; if it fails the same way, report the error." };
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return out("TIMEOUT", "Gmail did not answer in time", "read it once more in a minute.");
+  return out("OTHER", "an unexpected error", "read it once more; if it fails the same way, report the error.");
 }
 
 /** R11-2 (2): "YYYY-MM-DD[THH:MM[:SS]]" without an offset, read in the zone (a date alone is 09:00), as UTC ISO; null when it carries one or is no date. */
@@ -1181,8 +1185,8 @@ export const failedFirst = <T extends { result: string }>(outcome: T, actions: A
   return failed.length ? { ...outcome, result: `${failed.join("\n")}\n${outcome.result}` } : outcome;
 };
 /** Daily Nous errors 3/12 (Oscar ×4): an answer whose prompt closed and whose pane turned busy before the fallback send is a refusal naming its state, not a failure. */
-export const closedPromptHold = async (sent: { ok: boolean; result: string }, label: string, why: string, inspect: () => Promise<{ state?: string }>) => {
-  if (sent.ok || !/already has an active turn|did not report whether a turn is running/.test(sent.result)) return null;
+export const closedPromptHold = async (sent: { ok: boolean; result: string; holdCode?: string }, label: string, why: string, inspect: () => Promise<{ state?: string }>) => {
+  if (sent.ok || (sent.holdCode !== "PANE_BUSY" && sent.holdCode !== "TURN_UNKNOWN")) return null;
   const state = (await inspect().catch(() => null))?.state ?? "unknown";
   return { ok: false, refused: true, display: `${label}'s prompt had closed`, result: `${label} ${why} and its turn runs now (state ${state}), so nothing was typed. `
     + "Its question was already answered or closed: read it (space_read_pane) once its turn ends and send what it still needs with space_send_to_pane." };

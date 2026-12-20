@@ -7,7 +7,7 @@ import {
   resolveOpenCodeTitleFallbackControl,
   type OpenCodeServerControl
 } from "@space/opencode-control";
-import type { PaneCliSession } from "@space/contracts";
+import { withHoldCode, type PaneCliSession } from "@space/contracts";
 import { SpaceFeatureDisabledError } from "@space/runtime";
 
 /**
@@ -42,10 +42,10 @@ export function createOpenCodeServerControlResolver(options: { opencodeStateRoot
       control = await readOpenCodeServerControlFromMapping(session.sessionId, options.opencodeStateRoot);
     }
     if (!control || !(await openCodeServerIsHealthy(control))) {
-      throw new SpaceFeatureDisabledError(
+      throw withHoldCode(new SpaceFeatureDisabledError(
         "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
         "Live OpenCode model control is unavailable; the current CLI session was left unchanged."
-      );
+      ), "MODEL_CONTROL_DOWN");
     }
     if (!control.directory && session.cwd) {
       control.directory = session.cwd;

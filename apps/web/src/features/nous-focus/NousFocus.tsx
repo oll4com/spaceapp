@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, heldForNous, needsYou, needsYouAsk, needsYouBrowserPage, needsYouHasPlace, needsYouBrief, needsYouTranslation,
+import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, heldForNous, needsYou, needsYouAsk, needsYouQuestion, needsYouBrowserPage, needsYouHasPlace, needsYouBrief, needsYouTranslation,
   type NotificationAnswerInput, type Pane, type Room, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { browserPaneControlHeld, dispatchBrowserPaneActionEvent } from "../browser-pane/events.js";
@@ -496,7 +496,7 @@ function cardFace(record: SpaceNotification, agents: UiLanguage) {
   const ask = needsYouAsk(record);
   const own = record.body.lastIndexOf(NEEDS_YOU_CHECKED_HEADER);
   const body = uiServerText(agents, (translated?.body ?? (own < 0 ? record.body : record.body.slice(0, own))).trim());
-  const question = translated?.question ?? ask.question ?? "";
+  const question = translated?.question ?? needsYouQuestion(record);
   // Plan clipboard:wPbwNNNHg2q7 stage 3: what the card is about, above its question; text only.
   const subject = translated?.subject || needsYouBrief(record).subject;
   // Going there was the "Go now"; the card's other answers stay.
