@@ -1,7 +1,10 @@
 import type { DailyPickerCatalog } from "../daily-picker-catalog.js";
 import type {} from "../request-context.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
+import type { SpaceStore } from "@space/runtime";
 import { z } from "zod";
+import type { BrowserSessionManager } from "../browser-sessions.js";
+import { registerGatewayVerifyRoutes } from "./gateway-verify-routes.js";
 import {
   gatewayAccountUpdateRequestSchema, gatewayAnthropicAdminKeySaveRequestSchema, gatewayApiKeyCreateRequestSchema, gatewayApiKeyUpdateRequestSchema, gatewayDashboardRangeSchema, gatewayHistorySeriesSchema,
   gatewayLogStatusCategorySchema, gatewayProviderSchema, gatewayRequestLogFilterSchema, gatewaySettingsUpdateRequestSchema, type GatewayRequestLogFilter, GATEWAY_API_KEY_PROVIDERS
@@ -62,6 +65,9 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
   onAccountsChanged?: () => void;
   recordAudit: AuditRecorder;
   routeOptions: Pick<RouteShorthandOptions, "config">;
+  websocketRouteOptions?: Pick<RouteShorthandOptions, "config"> & { websocket: true };
+  browserSessionManager?: Pick<BrowserSessionManager, "verifyStart" | "verifyStatus" | "verifyInput" | "verifyStop" | "startFrameStream">;
+  store?: Pick<SpaceStore, "listGoogleAccounts" | "getCliAccountProfile">;
   /** A kept Vault key, read by the server (the Vault agent's key-take: agent access on, audited); the caller never sees it. */
   vaultKey?: (request: FastifyRequest, id: string) => Promise<{ value: string; used(): Promise<unknown> } | { reason: string }>;
 }) {
@@ -336,6 +342,20 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: {
     const result = await service.gatewayAdmin(`/__space-gateway/admin/accounts/${accountId}/test`, model ? { model } : {});
     await recordAudit(request, { action: "admin.gateway.account.test", targetType: "gateway_account", targetId: accountId, metadata: { model: model ?? null } });
     return relay(reply, result);
+  });
+
+  registerGatewayVerifyRoutes(app, {
+    service,
+    browserSessionManager: options.browserSessionManager,
+    store: options.store,
+    accountIdSchema,
+    requireAdmin,
+    relay,
+    accountsChanged,
+    recordAudit,
+    routeOptions,
+    writeOptions,
+    websocketRouteOptions: options.websocketRouteOptions
   });
 
   app.post("/api/admin/gateway/accounts/:accountId/reset-credit", writeOptions, async (request, reply) => {

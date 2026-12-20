@@ -557,7 +557,7 @@ export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatal
       if (!models.length) throw new Error("empty catalog");
       return models;
     } catch {
-      throw new SpaceFeatureDisabledError("CLI_MODEL_CATALOG_UNAVAILABLE", "The CLI model catalog is unavailable. Try again shortly.");
+      throw withHoldCode(new SpaceFeatureDisabledError("CLI_MODEL_CATALOG_UNAVAILABLE", "The CLI model catalog is unavailable. Try again shortly."), "CATALOG_DOWN");
     }
   };
   return async (
@@ -806,7 +806,7 @@ async function applyClaudeSessionModel(input: {
       }
       continue;
     }
-    if (/unknown command|unrecognized command/i.test(after.text)) throw new SpaceConflictError("The CLI rejected the model selection. Check its model menu.");
+    if (/unknown command|unrecognized command/i.test(after.text)) throw withHoldCode(new SpaceConflictError("The CLI rejected the model selection. Check its model menu."), "MODEL_NOT_LISTED");
     const menu = claudeModelMenu(after.text);
     if (!menu?.rows.length) {
       // 5/11 Bruno/Bob (52×12): PgDn scrolled the open menu past its title and its hints, no row parsed and the pick waited out.
@@ -824,7 +824,7 @@ async function applyClaudeSessionModel(input: {
       // Rows outside a short pane's window are hidden: look below the window first, then above it.
       seekDown &&= menu.moreBelow;
       if (!seekDown && !menu.moreAbove) {
-        if (menu.hintsVisible) throw new SpaceConflictError("This model is not available in this Claude account's model menu. Choose another model.");
+        if (menu.hintsVisible) throw withHoldCode(new SpaceConflictError("This model is not available in this Claude account's model menu. Choose another model."), "MODEL_NOT_LISTED");
         if (await widened()) continue;
         throw tooSmall();
       }
@@ -853,7 +853,7 @@ async function applyClaudeSessionModel(input: {
       // (21/11 PTY), nor for one the session already had (27/11 PTY, 2.1.332 --effort high), and a long pane shows no banner or effort footer.
       chosen = { answers: 0 };
     }
-    if (++steps > 24) throw new SpaceConflictError("The Claude model menu did not follow the selection. Check its terminal.");
+    if (++steps > 24) throw withHoldCode(new SpaceConflictError("The Claude model menu did not follow the selection. Check its terminal."), "MODEL_UNCONFIRMED");
     actedOn = after.revision;
     await input.assertCurrent();
     await input.write(key);
@@ -863,7 +863,7 @@ async function applyClaudeSessionModel(input: {
     await input.write("\u001b");
     throw new SpaceConflictError("Claude Code asked \"Switch model?\" and did not take the answer, so the switch was cancelled. Choose the model again.");
   }
-  throw new SpaceConflictError("Claude Code has not confirmed the model change. Check its terminal for the model menu.");
+  throw withHoldCode(new SpaceConflictError("Claude Code has not confirmed the model change. Check its terminal for the model menu."), "MODEL_UNCONFIRMED");
   } finally {
     // Escape the menu at the wide size first (the caller's cleanup may not recognise it once narrowed again).
     if (restore) { await cleanupNativeSettingsMenu(input).catch(() => undefined); await (restore as () => Promise<unknown>)(); }
@@ -943,7 +943,7 @@ async function applyNativeCliModel(input: {
       const label = (row: string) => row.replace(/^[>●]\s*/u, '').split(/\s{2,}/)[0]!.replace(/\s*\((?:Off|Low|Medium|High|Extra high|Max)\)$/i, '');
       const target = matches.findIndex((row) => label(row) === input.model.displayName);
       if (target < 0) {
-        if (++droidListWaits > 8) throw new SpaceConflictError("Droid's model menu does not show this model. Enlarge the pane or choose another model.");
+        if (++droidListWaits > 8) throw withHoldCode(new SpaceConflictError("Droid's model menu does not show this model. Enlarge the pane or choose another model."), "MODEL_NOT_LISTED");
         return true;
       }
       const steps = target - Math.max(0, matches.findIndex((row) => row.startsWith('●')));
@@ -996,7 +996,7 @@ async function applyNativeCliModel(input: {
     if (/models matching.*\(no matches\)/i.test(newLines)) {
       await input.assertCurrent();
       await input.write("\u001b");
-      throw new SpaceConflictError("This model is not available in the CLI's current model menu. Choose another model.");
+      throw withHoldCode(new SpaceConflictError("This model is not available in the CLI's current model menu. Choose another model."), "MODEL_NOT_LISTED");
     }
     if (/can't be selected|only Auto mode is available/i.test(newLines)) {
       throw new SpaceConflictError("This CLI account does not allow the selected model. Choose Auto or check your plan.");
@@ -1008,10 +1008,10 @@ async function applyNativeCliModel(input: {
       if (input.runtimeId === 'cli:gemini' && !/unknown command|unrecognized command|invalid slash command/i.test(newLines)) {
         await input.assertCurrent();
         await input.write("\u001b");
-        throw new SpaceConflictError(`This model is not available in the CLI's current model menu: this pane's Antigravity account does not offer ${geminiLabel ?? targetModel} in its running session `
-          + "(agy reads its account's models when it starts). Choose a model this pane lists, or give the step to a pane whose account offers it.");
+        throw withHoldCode(new SpaceConflictError(`This model is not available in the CLI's current model menu: this pane's Antigravity account does not offer ${geminiLabel ?? targetModel} in its running session `
+          + "(agy reads its account's models when it starts). Choose a model this pane lists, or give the step to a pane whose account offers it."), "MODEL_NOT_LISTED");
       }
-      throw new SpaceConflictError("The CLI rejected the model selection. Check its model menu.");
+      throw withHoldCode(new SpaceConflictError("The CLI rejected the model selection. Check its model menu."), "MODEL_NOT_LISTED");
     }
     if (input.runtimeId === 'cli:droid' && await droidSelectorStep(after.text)) continue;
     if (input.runtimeId === 'cli:kimi' && /Select a model/.test(after.text)) {
@@ -1050,7 +1050,7 @@ async function applyNativeCliModel(input: {
       await input.write("\r");
     }
   }
-  throw new SpaceConflictError("The CLI has not confirmed the model change. Check its terminal for a selection or confirmation dialog.");
+  throw withHoldCode(new SpaceConflictError("The CLI has not confirmed the model change. Check its terminal for a selection or confirmation dialog."), "MODEL_UNCONFIRMED");
 }
 
 /** Droid's Tab steps the current model's reasoning level (High → Extra high → Max → Low → Medium) in any pane size; its
@@ -1116,7 +1116,7 @@ async function applyQoderSessionModel(input: { model: Model; read: () => Promise
       await input.write("s"); step = "picked";
     }
   }
-  throw new SpaceConflictError("Qoder has not confirmed the model change. Check its model menu.");
+  throw withHoldCode(new SpaceConflictError("Qoder has not confirmed the model change. Check its model menu."), "MODEL_UNCONFIRMED");
 }
 
 export async function switchNativeCliModel(input: Parameters<typeof applyNativeCliModel>[0]): Promise<void> {

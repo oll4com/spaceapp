@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryControlRepository } from "@space/db";
-import { calmPromptActionSchema, createHeldDispatch, heldModelRunning, MODEL_MENU_LACKS, holdCalmPrompts, holdUnlessAllowed, mayDeliver, type HeldDelivery, type NousLoadLevel } from "../src/nous/held-dispatch.js";
+import { calmPromptActionSchema, createHeldDispatch, heldModelRunning, holdCalmPrompts, holdUnlessAllowed, mayDeliver, type HeldDelivery, type NousLoadLevel } from "../src/nous/held-dispatch.js";
 
 const owner = "user:operator";
 const andy = { roomId: "room:dino0001", roomName: "Dino", paneId: "pane:andy0001", paneName: "Andy" };
@@ -89,10 +89,10 @@ describe("Nous's held dispatch", () => {
   it("R65-1: keeps a model through readiness failures until its empty prompt, but still reports permanent failures", async () => {
     const f = fixture("CALM");
     await f.held.hold(owner, andy, "Set the model", "light", { modelId: "gpt-6-astra", reasoningEffort: "high" });
-    for (const result of ["Pane has no active session.", "Native state is unknown.", "Send or clear the current CLI draft before changing model settings.",
-      "Wait for the OpenCode turn to finish.", "Wait for this CLI turn to finish before changing models.",
-      "Claude is working; change its model after the current turn."]) {
-      f.deliver.mockResolvedValueOnce({ ok: false, result });
+    for (const [result, holdCode] of [["Pane has no active session.", "NO_SESSION"], ["Native state is unknown.", "PANE_NOT_READY"], ["Send or clear the current CLI draft before changing model settings.", "DRAFT_PENDING"],
+      ["Wait for the OpenCode turn to finish.", "PANE_BUSY"], ["Wait for this CLI turn to finish before changing models.", "PANE_BUSY"],
+      ["Claude is working; change its model after the current turn.", "PANE_BUSY"]] as const) {
+      f.deliver.mockResolvedValueOnce({ ok: false, result, holdCode });
       expect(await f.held.tick()).toEqual({ delivered: 0, failed: 0 });
     }
     expect(f.notices).toEqual([]);
@@ -101,7 +101,7 @@ describe("Nous's held dispatch", () => {
     expect(await f.held.summary(owner)).toBeNull();
     await f.held.hold(owner, andy, "Set the model", "light", { modelId: "gpt-6-astra" });
     // 5/11 Bruno/Bob: a menu that did not confirm is a failed try, not a wait (it was retried each minute, each try an Esc "Kept model").
-    f.deliver.mockResolvedValue({ ok: false, result: "Claude Code has not confirmed the model change." });
+    f.deliver.mockResolvedValue({ ok: false, result: "Claude Code has not confirmed the model change.", holdCode: "MODEL_UNCONFIRMED" } as never);
     await f.held.tick(); await f.held.tick();
     expect(await f.held.tick()).toEqual({ delivered: 0, failed: 1 });
     expect(f.notices.at(-1)).toMatchObject({ key: expect.stringMatching(/^held-failed:/), line: expect.stringContaining("has not confirmed the model change") });
@@ -111,7 +111,7 @@ describe("Nous's held dispatch", () => {
     const f = fixture("CALM");
     await f.held.hold(owner, andy, "Set the model gemini-4-neon", "light", { modelId: "gemini-4-neon" });
     await f.held.holdPromptBehindModel(owner, andy, "Hygiene sweep of apps/api/src/gateway");
-    f.deliver.mockResolvedValueOnce({ ok: false, result: "\"gemini-4-neon\" is not available in the CLI's current model menu: this CLI offers gemini-4-hydrogen (low/medium/high/xhigh)." });
+    f.deliver.mockResolvedValueOnce({ ok: false, result: "\"gemini-4-neon\" is not available in the CLI's current model menu: this CLI offers gemini-4-hydrogen (low/medium/high/xhigh).", holdCode: "MODEL_NOT_IN_MENU" } as never);
     expect(await f.held.tick()).toEqual({ delivered: 0, failed: 1 });
     expect(f.deliver).toHaveBeenCalledTimes(1);
     expect(await f.held.summary(owner)).toBeNull();
@@ -119,18 +119,22 @@ describe("Nous's held dispatch", () => {
     expect(f.notices[0]!.line).not.toContain("Set it again or drop it");
   });
 
-  it("reads the catalogue's \"not advertised\" answers as a menu that lacks the model (RSI 11/12: 9/12 Cody counted as a failure)", () => {
-    for (const text of ["The model is not advertised by this CLI.", "The model/reasoning combination is not advertised by this CLI.",
-      "The selected model is not advertised by this OpenCode runtime.", "The selected model and reasoning effort are not advertised by this Codex runtime."]) expect(MODEL_MENU_LACKS.test(text)).toBe(true);
-    expect(MODEL_MENU_LACKS.test("The requested mode is not advertised by this CLI.")).toBe(false);
-    expect(MODEL_MENU_LACKS.test("Pane has no active session")).toBe(false);
+  it("reads the catalogue's \"not advertised\" answers as a menu that lacks the model (RSI 11/12: 9/12 Cody counted as a failure)", async () => {
+    // The code the throw site sets decides (Φ1.1 4), never the words.
+    for (const [result, holdCode, firstTry] of [["The model is not advertised by this CLI.", "MODEL_NOT_LISTED", true], ["The model/reasoning combination is not advertised by this CLI.", "MODEL_NOT_LISTED", true],
+      ["The requested mode is not advertised by this CLI.", undefined, false], ["Pane has no active session.", "NO_SESSION", false]] as const) {
+      const f = fixture("CALM");
+      await f.held.hold(owner, andy, "Set the model gemini-4-neon", "light", { modelId: "gemini-4-neon" });
+      f.deliver.mockResolvedValueOnce({ ok: false, result, ...(holdCode ? { holdCode } : {}) } as never);
+      expect(await f.held.tick(), result).toEqual({ delivered: 0, failed: firstTry ? 1 : 0 });
+    }
   });
 
   it("names a model change still waiting on an unknown pane once after 15 minutes and keeps it (30/11 Dino/Finn: 83 silent tries)", async () => {
     const f = fixture("CALM");
     await f.held.hold(owner, andy, "Set the model", "light", { modelId: "claude-opus-5-5" });
     await f.held.hold(owner, andy, "The brief.", "light");
-    f.deliver.mockResolvedValue({ ok: false, result: "Native state is unknown." });
+    f.deliver.mockResolvedValue({ ok: false, result: "Native state is unknown.", holdCode: "PANE_NOT_READY" } as never);
     f.state.now = "2026-10-17T10:45:00.000Z";
     await f.held.tick();
     expect(f.notices).toEqual([]);
@@ -147,7 +151,7 @@ describe("Nous's held dispatch", () => {
     const f = fixture("CALM");
     const configure = { kind: "configure", accountProfileId: "space-gateway", when: "AFTER_TURN" };
     await f.held.hold(owner, andy, "Configure", "light", undefined, configure);
-    f.deliver.mockResolvedValueOnce({ ok: false, result: '{"results":[{"status":"FAILED","detail":"Pane has no active session."}]}' });
+    f.deliver.mockResolvedValueOnce({ ok: false, result: '{"results":[{"status":"FAILED","detail":"Pane has no active session."}]}', holdCode: "NO_SESSION" } as never);
     expect(await f.held.tick()).toEqual({ delivered: 0, failed: 0 });
     expect(await f.held.tick()).toEqual({ delivered: 1, failed: 0 });
     expect(f.sent.at(-1)).toMatchObject({ paneId: "pane:andy0001", configure });
@@ -168,7 +172,7 @@ describe("Nous's held dispatch", () => {
 
   it("names a pane not ready for input on 2 tries once, before the last try (2026-10-30 REVIEW: Alex/Dana read UNKNOWN)", async () => {
     const f = fixture("CALM");
-    f.deliver.mockImplementation(async () => ({ ok: false, result: "Andy: not confirmed ready for input (state UNKNOWN)." }));
+    f.deliver.mockImplementation(async () => ({ ok: false, result: "Andy: not confirmed ready for input (state UNKNOWN).", holdCode: "INPUT_NOT_READY" as const }));
     await f.held.hold(owner, andy, "Next step.");
     await f.held.tick();
     expect(f.notices).toEqual([]);
@@ -181,7 +185,7 @@ describe("Nous's held dispatch", () => {
 
   it("never types a text again that stayed an unsent draft: it leaves the queue and Space's own draft line is the only one (31/10 Alex/Max)", async () => {
     const f = fixture("CALM");
-    f.deliver.mockImplementation(async () => ({ ok: false, result: "Max: The CLI kept the text as an unsent draft after Enter; it was not submitted." }));
+    f.deliver.mockImplementation(async () => ({ ok: false, result: "Max: The CLI kept the text as an unsent draft after Enter; it was not submitted.", holdCode: "DRAFT_LEFT" as const }));
     await f.held.hold(owner, andy, "Next step.");
     expect(await f.held.tick()).toEqual({ delivered: 0, failed: 1 });
     await f.held.tick();

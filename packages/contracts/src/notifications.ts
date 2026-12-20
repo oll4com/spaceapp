@@ -372,6 +372,11 @@ export function needsYouAsk(notification: Pick<SpaceNotification, "title" | "bod
   const first = notification.body.split("\n").map((line) => line.trim()).find(Boolean) ?? notification.title;
   return { question: first.length > 300 ? `${first.slice(0, 299)}…` : first, answer: { kind: "NOUS" } };
 }
+/** Operator 20/12: the question the low-cost model wrote for the card (`payload.written`, apps/api notifications/needs-you-writer.ts), else the producer's. */
+export function needsYouQuestion(notification: Pick<SpaceNotification, "title" | "body" | "payload">): string {
+  const written = (notification.payload.written as { question?: unknown } | undefined)?.question;
+  return typeof written === "string" && written.trim() ? written : needsYouAsk(notification).question;
+}
 
 /**
  * Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 2: the question, where it comes from and what it is about, all clear): what a needs-you card is about,
@@ -530,7 +535,7 @@ export function needsYouCardTexts(record: Pick<SpaceNotification, "title" | "bod
   // Stage 6: one effect per option, right after the options; a card without them (every card until 12/12) keeps the texts it had, so no translator bump.
   const effects = storedBrief(record.payload)?.effects ?? [];
   const texts = [record.title, split < 0 ? record.body : record.body.slice(0, split), split < 0 ? "" : record.body.slice(split + NEEDS_YOU_CHECKED_HEADER.length),
-    ask.question, ...(ask.options ?? []), ...(effects.length === ask.options?.length ? effects : []), briefSubject(record.payload), storedBrief(record.payload)?.why ?? briefLine(record.payload.why)];
+    needsYouQuestion(record), ...(ask.options ?? []), ...(effects.length === ask.options?.length ? effects : []), briefSubject(record.payload), storedBrief(record.payload)?.why ?? briefLine(record.payload.why)];
   return { texts, from: JSON.stringify(texts) };
 }
 /** `payload.translated`: the card in the operator's language; the record's own text is the original. */

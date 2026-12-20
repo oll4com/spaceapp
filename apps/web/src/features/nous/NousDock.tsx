@@ -660,7 +660,6 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     {t(state ? STATUS_LABELS[state.status] : "Loading…")}{state?.away ? <span className="nous-away-line"> · {t("Away since {time}", { time: clock(state.away.startedAt) })}</span> : null}</p>;
   // Operator request 2026-10-17: the dock keeps only Nous's power switch ("Work on my behalf"); every other switch is in Settings.
   const enabled = Boolean(state?.settings.enabled);
-  // One family of icon buttons (operator 19/12): power, Turbo, clear and fullscreen share the shape; a switch that is on glows.
   const power = (
     <label className={`dock-kit-icon-button nous-control nous-power${enabled ? " is-on" : ""}`}
       title={t("Work on my behalf: Nous answers panes and copilots in every room. Its other switches are in Settings → Assistants & AI → Nous.")}>
@@ -740,17 +739,20 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const views = <DockChips label={t("Nous views")} className="nous-views" value={tab} onChange={goTo} options={shownTabs} />;
   const railViews = <DockChips label={t("Nous views")} className="nous-views" value={tab} onChange={goTo}
     options={RAIL_SECTIONS.flatMap(([section, ids]) => ids.flatMap((id) => shownTabs.filter((option) => option.id === id)).map((option) => ({ ...option, section: t(section) })))} />;
-  const actions = (
-    <>
+  const controls = (
+    <div className="nous-controls" role="group" aria-label={t("Nous controls")}>
+      {power}{turbo}{modelButton}
+      <NousRemoteMark active={isActive && canRun} />
+      {lanesMark}
       {tab === "conversation" && !planView ? (
-        <DockIconButton label={t("Clear the conversation")} icon={Trash2} disabled={thinking || !entries.length} onClick={async () => {
+        <DockIconButton className="nous-clear" label={t("Clear the conversation")} icon={Trash2} disabled={thinking || !entries.length} onClick={async () => {
           if (!(await confirm({ title: t("Clear the conversation?"), message: t("Nous keeps its notes and decisions; the messages and decisions leave the conversation (decisions stay in the Inbox) and \"Load earlier messages\" still shows them."), confirmLabel: t("Clear") }))) return;
           await act(async () => { await api.clearNousMessages(); history.cleared(); }, "The conversation could not be cleared.");
         }} />
       ) : null}
-      <DockFullscreenButton name="Nous" active={fullscreen} onToggle={() => { setPlanView(null); setIsFullscreen(!fullscreen); }} />
-    </>
+    </div>
   );
+  const fullscreenButton = <DockFullscreenButton name="Nous" active={fullscreen} onToggle={() => { setPlanView(null); setIsFullscreen(!fullscreen); }} />;
   const notice = error ? <DockNotice onDismiss={() => setError(null)}>{error}</DockNotice> : null;
   const draftNode = writing ? (
     <div className="nous-message is-answer is-draft" aria-live="polite">
@@ -891,8 +893,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
           <div className="nous-rail-identity">
             <div className="nous-rail-brain"><NousBrain3D size={96} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
             <div className="nous-rail-name"><h2>Nous</h2><p className="nous-tagline">{t("The mind of SpaceApp")}</p></div>
-            {/* The same icon row as the docked hero; clear and leave fullscreen stay at the far right edge (operator 17/10). */}
-            <div className="nous-controls" role="group" aria-label={t("Nous controls")}>{power}{turbo}{modelButton}<NousRemoteMark active={isActive && canRun} />{lanesMark}</div>
+            {controls}
             <div className="nous-rail-state">
               {statusLine}
               {state?.running ? <p className="nous-running">{t(REASON_LABELS[state.running.reason])} · <NousElapsed since={state.running.startedAt} /></p> : null}
@@ -921,10 +922,9 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
           {notice}
           {view(folded, draftNode)}
         </div>
-        {/* The dock's own controls sit at its far right edge (operator request 2026-10-17, plan clipboard:wr9yNPJwkDrp). */}
         <div className="nous-workspace-tools">
           <DockIconButton label={t("Side board")} icon={PanelRight} className="nous-board-toggle" aria-expanded={boardOpen} onClick={() => setBoardOpen(!boardOpen)} />
-          {actions}
+          {fullscreenButton}
         </div>
         <NousBoard overview={overview} openPlan={openPlan} live={isActive} onOpenLoad={openLoad} onOpenAgents={openAgents} />
         {confirmDialog}
@@ -938,18 +938,12 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
       <AgentFileMentions>
       <header className={`nous-hero${turboOn ? " is-turbo" : ""}`}>
         <div className={`nous-hero-orb is-${brainSignals?.tone ?? "off"}`}><NousBrain3D size={104} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
-        {/* The status wraps between words in a narrow dock (nous.css); everything else is one full-width row of icons, each named in its tooltip (operator 19/12). */}
         <div className="nous-hero-text">
           <h2>Nous</h2>
           {statusLine}
         </div>
-        <div className="nous-controls" role="group" aria-label={t("Nous controls")}>
-            {power}{turbo}
-            {modelButton}
-            <NousRemoteMark active={isActive && canRun} />
-            {lanesMark}
-            <span className="nous-controls-gap" aria-hidden="true" />{actions}
-        </div>
+        {fullscreenButton}
+        {controls}
       </header>
       {lastError}
       {/* Under 21rem no tab has room for its name (nous.css): the open view is named under the bar; the pressed tab already says it to a screen reader. */}

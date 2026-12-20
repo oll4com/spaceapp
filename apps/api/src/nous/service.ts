@@ -24,6 +24,7 @@ import type { NousSelectedModel } from "./model-choice.js";
 import { decisionPredictedOption, decisionPrediction, optionPredictionMatched, yesNoPredictionMatched } from "./predictions.js";
 import { withPromptModules } from "./rsi/prompt-modules.js";
 import { nousControlRisk, nousToolLabel, timedFocusSentence, timedPromoteSentence, type NousToolOutcome, type NousTools } from "./tools.js";
+import { interruptedLaneRoute, laneCatalogRetryAt, restoreLaneLines } from "./lane-quota.js";
 import { NOUS_GATEWAY_PACE_HOLD, SpaceRouteError, spaceOutOfRoom, spaceRoutePrefix, type SpaceRouteFailure } from "./space-provider.js";
 import { SPACE_DATABASE_DOWN, spaceFailedUnderTurn } from "../room-agent-tools.js";
 import { awayGrantCovers, renderAwayContext, renderAwayLog, type NousAwayControl, type NousAwayTurn } from "./away.js";
@@ -867,6 +868,7 @@ interface LiveTurn { turnId: string; startedAt: string; reason: TurnReason; cont
    * an identical call's earlier answer instead of running it again (no side effect twice), and its prompt lists them.
    */
   attempt: number;
+  laneToolStarted?: boolean;
   calls: Array<{ attempt: number; key: string; name: string; args: Record<string, unknown>; outcome: NousToolOutcome }>;
   /** Queue.md 9/12 REVIEW (step log 9-10/12: 66 helper reads repeated word for word): each helper's own calls, keyed by its id, for repeat-read.ts only. */
   helperReads?: Array<{ key: string; outcome: NousToolOutcome }>;
@@ -913,8 +915,13 @@ interface OwnerRuntime {
   /** Each lane's turn, its own slot like the goal's (one at a time per lane), and the lines waiting for its next turn. */
   lanes: Map<NousLaneId, LiveTurn>;
   laneLines: Map<NousLaneId, Map<string, InboxLine>>;
-  /** Until when each lane's explicit model has no quota: a turn on another model that answers ends the shared hold, not this wait. */
-  laneWaits: Map<NousLaneId, number>;
+  /** When each lane's oldest waiting line came (0: an urgent one waits), its last turn's end, spend mode and debounce timer. */
+  laneSince: Map<NousLaneId, number>;
+  laneEndedAt: Map<NousLaneId, number>;
+  laneMode: Map<NousLaneId, NousSpendMode>;
+  laneTimers: Map<NousLaneId, ReturnType<typeof setTimeout>>;
+  /** A lane-local wait survives another turn answering on a different route. */
+  laneWaits: Map<NousLaneId, { until: number; catalog: boolean }>;
   /** Each lane's last space_lane_report done list: one line per lane in Nous's own turns. */
   laneDone: Map<NousLaneId, { at: number; done: string[] }>;
   goalTimer: ReturnType<typeof setTimeout> | null;
@@ -1245,7 +1252,7 @@ export function createNousService(deps: NousServiceDeps) {
   const served = (decision: NousDecision): NousDecision => { const runsWhen = nousDecisionRunsWhen(decision); return runsWhen ? { ...decision, runsWhen: restartWaits.get(decision.id) ?? runsWhen } : decision; };
   const runtime = (owner: string): OwnerRuntime => {
     let entry = runtimes.get(owner);
-    if (!entry) { entry = { running: null, runningOperator: null, runningGoal: null, lanes: new Map(), laneLines: new Map(), laneWaits: new Map(), laneDone: new Map(), goalTimer: null, pending: false, sentAt: 0, besides: new Set(), undelivered: new Map(), deliverTimer: null, inbox: new Map(), inboxSince: 0, endedAt: 0, inboxMode: null, queuedStanding: null, timer: null, retryTimer: null, retries: 0, turns: [], pausedUntil: 0, hold: null, lastError: null, escalate: new Map(), briefing: null, characterSwitches: [], questions: new Map(), refusals: new Map(), left: new Map(), itemHolds: new Map(), acted: new Map() }; runtimes.set(owner, entry); }
+    if (!entry) { entry = { running: null, runningOperator: null, runningGoal: null, lanes: new Map(), laneLines: new Map(), laneSince: new Map(), laneEndedAt: new Map(), laneMode: new Map(), laneTimers: new Map(), laneWaits: new Map(), laneDone: new Map(), goalTimer: null, pending: false, sentAt: 0, besides: new Set(), undelivered: new Map(), deliverTimer: null, inbox: new Map(), inboxSince: 0, endedAt: 0, inboxMode: null, queuedStanding: null, timer: null, retryTimer: null, retries: 0, turns: [], pausedUntil: 0, hold: null, lastError: null, escalate: new Map(), briefing: null, characterSwitches: [], questions: new Map(), refusals: new Map(), left: new Map(), itemHolds: new Map(), acted: new Map() }; runtimes.set(owner, entry); }
     return entry;
   };
   /** The turns in flight, the operator's first, the goal loop's last. */
@@ -1581,6 +1588,12 @@ export function createNousService(deps: NousServiceDeps) {
       const lanesOn = await deps.lanes?.on(owner).catch(() => null) ?? new Set<NousLaneId>(), light = lightTurn(reason, extra.lane);
       const answersCopilots = extra.lane ? extra.lane === "copilot-desk" : !lanesOn.has("copilot-desk");
       const heldQuestions = answersCopilots ? await heldQuestionsShown(owner, entry, live, [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])]) : [];
+      // Step log 19/12 (mktpost:_nFkXOmEoLNB, 4 rounds after the lane fix): a copilot round's items are its open items now, not held cards; they were
+      // dropped as "not shown" (with the Desk on no card is read), so no turn was held for them.
+      const roundItems = (extra.lines ?? []).filter(([key]) => key.startsWith("copilot-round:")).flatMap(([, line]) => line.items ?? []);
+      // Step log 20/12 05:30Z: mailrev:mSeT9rVqEf-B already waited on the operator's open decision, yet each round was held and re-run for it.
+      const asked = new Set(roundItems.some((item) => item.review) ? (await deps.repository.listDecisions(owner, { statuses: ["OPEN"] })).flatMap((decision) => decision.action?.type === "COPILOT" ? [decision.action.itemId] : []) : []);
+      for (const item of roundItems) if (!(item.review && asked.has(item.review)) && !live.questions.some((shown) => shown.key === item.key)) live.questions.push(item);
       // The operator's language last, nearest the answer: on stable inbox turns full of English pane text answered in English (2026-10-17).
       const notes = await deps.repository.listNotes(owner);
       // Settings → Agent language wins over the latest message's language (operator 13/12: Nous must default to it everywhere).
@@ -1722,7 +1735,7 @@ export function createNousService(deps: NousServiceDeps) {
         return earlierAttempts(live);
       };
       const onModel = (model: string, effort: string) => { live.execution = { turnId, model, effort, phase: "starting" }; };
-      const acted = () => live.calls.some((call) => call.attempt === live.attempt);
+      const acted = () => extra.lane ? Boolean(live.laneToolStarted) : live.calls.some((call) => call.attempt === live.attempt);
       // fast.19 lab 3/12: a box's background turn answered the person without the show-me rule, so the pane's screenshot stayed unshown.
       const persona = quick ? `${NOUS_CLOUD_PERSONA}\n${deps.cloudBrowser ? NOUS_CLOUD_BROWSER : NOUS_CLOUD_NO_BROWSER}` : `${withPromptModules(lightPersona(NOUS_PERSONA_LINES, lanesOn, light).join("\n"))}${deps.cloudBox && deps.cloudBrowser ? `\n${NOUS_CLOUD_BROWSER}` : ""}`;
       const system = withCharacter(deps.cloudBox && turnSettings.cloudMode !== "advanced" ? `${persona}\n\n${NOUS_CLOUD_SIMPLE_NOTE}` : persona, turnSettings.characterMode,
@@ -1849,17 +1862,43 @@ export function createNousService(deps: NousServiceDeps) {
       const primary = message.replace(/ \(earlier: [\s\S]*$/, "");
       status = stopped ? "STOPPED" : signal.aborted ? "TIMEOUT" : "FAILED";
       failure = stopped ? null : signal.aborted ? `Timed out after ${Math.round(limits.turnMs / 60_000)} minutes.` : clip(message, 300);
+      if (status === "FAILED" && extra.lane && extra.lines && error instanceof SpaceRouteError) {
+        const pending = entry.laneLines.get(extra.lane);
+        const until = !error.explicit && !live.execution && !live.laneToolStarted ? laneCatalogRetryAt(error.failures, now(), limits.gatewayProbeMs) : null;
+        if (until !== null && pending) {
+          entry.laneWaits.set(extra.lane, { until, catalog: true });
+          step(owner, "lane.wait", { lane: extra.lane, turnId, why: "No model route ready", until: new Date(until).toISOString(), lines: extra.lines.map(([key]) => key) });
+          extra.lines = restoreLaneLines(pending, extra.lines);
+          status = "STOPPED";
+          return;
+        }
+        const interrupted = live.laneToolStarted && interruptedLaneRoute(error.failures);
+        if (interrupted) {
+          // Effects can outlive a provider refusal; ask Nous to reconcile the trace, never replay a partially executed batch.
+          if (!live.calls.some((call) => call.name === "space_lane_report" && call.outcome.ok)) {
+            await api.notice(owner, `lane-interrupted:${turnId}`, `Your ${nousLane(extra.lane)!.title} lane was interrupted (${interrupted.name}: ${interrupted.kind}) after starting tools, before reporting. `
+              + `Check the lane log for ${turnId} and the current state of these lines: ${extra.lines.map(([key]) => key).join(", ")}. Handle only what remains; do not repeat the batch.`);
+          }
+          return;
+        }
+      }
       if (status === "FAILED" && !(error instanceof NousUnavailableError) && NOUS_GATEWAY_UNREACHABLE.test(primary)) holdFor(owner, entry, "gateway");
       const quota = status === "FAILED" && !(error instanceof NousUnavailableError) && (error instanceof SpaceRouteError
         ? !/already acted/.test(primary) && spaceOutOfRoom(error.failures) && NOUS_QUOTA_EXHAUSTED.test(message)
         : NOUS_QUOTA_EXHAUSTED.test(primary));
-      if (quota) holdFor(owner, entry, "quota");
+      const laneExplicitQuota = Boolean(extra.lane && quota && error instanceof SpaceRouteError && error.explicit);
+      if (quota && !laneExplicitQuota) holdFor(owner, entry, "quota");
+      // All routes (or this lane's explicit model) were exhausted before any tool call: keep this batch for the lane's next eligible turn.
+      if (quota && extra.lane && extra.lines && !live.laneToolStarted && (laneExplicitQuota || entry.hold?.kind === "quota")) {
+        const pending = entry.laneLines.get(extra.lane);
+        if (pending) extra.lines = restoreLaneLines(pending, extra.lines);
+      }
       // 9/11 REVIEW (7/11 20:08 → 8/11 09:26 UTC: 86 operator turns retried for 13 h on an explicit model with no quota): nothing runs again before
       // its reset (30 minutes when unknown); the operator's or decision's turn stays queued, a background turn skips without a word.
-      const wait = quota && error instanceof SpaceRouteError && error.explicit && entry.hold?.kind === "quota" ? explicitWait(error.failures) : null;
-      if (wait) entry.hold!.until = wait.until;
-      // Stable 19/12 16:28-16:54Z (9 LANE turns FAILED): Auto turns that answered on Azure/Bedrock ended the hold, and the lanes asked their spent Sonnet again.
-      if (wait && extra.lane) entry.laneWaits.set(extra.lane, wait.until);
+      const wait = quota && error instanceof SpaceRouteError && error.explicit && (laneExplicitQuota || entry.hold?.kind === "quota") ? explicitWait(error.failures) : null;
+      if (wait && !laneExplicitQuota) entry.hold!.until = wait.until;
+      // Stable 19/12 + 20/12 07:59Z: a lane's explicit model out of quota holds only that lane until its reset, never Nous's shared hold.
+      if (wait && extra.lane) entry.laneWaits.set(extra.lane, { until: wait.until, catalog: false });
       // 19/11 + 20/11 REVIEW (114 QUOTA turns in 7 days, INBOX and DECISION every ~10 min): with Auto the hold ended after the model pause once any
       // account had room (token monitor off CRITICAL) though Nous's routes had none; when each route's quota names its reset, it lasts to the earliest.
       const resets = quota && !wait && error instanceof SpaceRouteError && entry.hold?.kind === "quota" && error.failures.every((item) => item.kind !== "quota" || item.resetAt)
@@ -1906,7 +1945,7 @@ export function createNousService(deps: NousServiceDeps) {
       } else if (wait || (quota && entry.hold?.kind === "quota")) {
         // The hold's one line speaks for it (operator 6/12 nous_msg:b09cb0bd: every ~10 min a background turn wrote "The turn failed").
         warn({ owner, reason }, "Nous background turn waits for quota.");
-        entry.lastError = clip(message, 1_000);
+        if (!laneExplicitQuota) entry.lastError = clip(message, 1_000);
       } else {
         warn({ err: error, owner }, "Nous turn failed.");
         entry.escalate.set(nousTurnKindOf(reason), true);
@@ -1958,7 +1997,8 @@ export function createNousService(deps: NousServiceDeps) {
         if (row && held.attachmentIds?.length && deps.linkAttachments) await deps.linkAttachments(owner, row.id, held.attachmentIds).catch((error) => warn({ err: error, owner }, "Nous held answer attachment link failed."));
       }
       if (extra.lane) {
-        void laneTick(owner, extra.lane).catch((error) => warn({ err: error, owner }, "Nous lane failed."));
+        entry.laneEndedAt.set(extra.lane, now());
+        laneNext(owner, extra.lane);
         // eslint-disable-next-line no-unsafe-finally -- a lane turn ends here, as a goal turn does
         return;
       }
@@ -2079,32 +2119,74 @@ export function createNousService(deps: NousServiceDeps) {
     const entry = runtime(owner);
     const settings = await deps.settings(owner);
     const enabled = Boolean((await deps.lanes?.on(owner).catch(() => null))?.has(id));
+    const wait = entry.laneWaits.get(id);
     return { enabled, why: laneHeld({ enabled, nousOn: settings.enabled && !await deps.unavailable?.() && !deps.managed?.(owner), paused: entry.pausedUntil > now(),
-      hold: entry.hold ? `${entry.hold.kind} hold` : (entry.laneWaits.get(id) ?? 0) > now() ? `its model has no quota until ${new Date(entry.laneWaits.get(id)!).toISOString().slice(11, 16)} UTC` : null, tokenMode: await deps.tokenMode?.(owner) ?? "NORMAL", load: await deps.lanes?.load?.().catch(() => null) ?? null }) };
+      hold: entry.hold ? `${entry.hold.kind} hold` : wait && wait.until > now() ? `${wait.catalog ? "checking model routes again at" : "its model has no quota until"} ${new Date(wait.until).toISOString().slice(11, 16)} UTC` : null, tokenMode: await deps.tokenMode?.(owner) ?? "NORMAL", load: await deps.lanes?.load?.().catch(() => null) ?? null }) };
   }
 
-  /** A line for a lane's next turn (a newer line of the key replaces the older one), then its tick. */
-  async function laneLine(owner: string, lane: NousLaneId, key: string, line: InboxLine): Promise<void> {
+  function clearLaneTimer(entry: OwnerRuntime, id: NousLaneId): void {
+    const timer = entry.laneTimers.get(id);
+    if (!timer) return;
+    clearTimeout(timer);
+    entry.laneTimers.delete(id);
+  }
+  function laneUrgentMs(entry: OwnerRuntime, id: NousLaneId, soonMs: number): number {
+    const lines = entry.laneLines.get(id);
+    const gap = lines && [...lines.values()].some((line) => line.asap) ? 0 : (entry.laneEndedAt.get(id) ?? 0) + limits.urgentAfterTurnMs - now();
+    return Math.min(limits.inboxDebounceMs, Math.max(soonMs, gap));
+  }
+  function scheduleLane(owner: string, id: NousLaneId, delayMs: number): void {
+    const entry = runtime(owner);
+    if (entry.laneTimers.has(id)) return;
+    const timer = setTimeout(() => { entry.laneTimers.delete(id); void laneTick(owner, id).catch((error) => warn({ err: error, owner }, "Nous lane failed.")); }, Math.max(0, delayMs));
+    timer.unref?.();
+    entry.laneTimers.set(id, timer);
+  }
+  function laneNext(owner: string, id: NousLaneId): void {
+    const entry = runtime(owner), lines = entry.laneLines.get(id);
+    if (entry.lanes.has(id) || !lines?.size) return;
+    const wait = entry.laneWaits.get(id);
+    if (wait?.catalog && wait.until > now()) { scheduleLane(owner, id, wait.until - now()); return; }
+    if ([...lines.values()].some((line) => line.alone)) { clearLaneTimer(entry, id); scheduleLane(owner, id, Math.min(URGENT_INBOX_MS, limits.inboxDebounceMs)); return; }
+    const since = entry.laneSince.get(id) ?? now();
+    const mode = entry.laneMode.get(id);
+    const window = mode && mode !== "NORMAL" ? Math.max(limits.inboxDebounceMs, limits.lowSpendDebounceMs) : limits.inboxDebounceMs;
+    scheduleLane(owner, id, since === 0 ? laneUrgentMs(entry, id, URGENT_INBOX_MS) : Math.max(0, since + window - now()));
+  }
+
+  /** A line for a lane's next turn (same debounce and urgent coalescing as Nous's own inbox; a newer line of the key replaces the older one). */
+  async function laneLine(owner: string, lane: NousLaneId, key: string, line: InboxLine, options: { soonMs?: number; alone?: boolean; asap?: boolean } = {}): Promise<void> {
     const entry = runtime(owner), lines = entry.laneLines.get(lane) ?? new Map<string, InboxLine>();
     entry.laneLines.set(lane, lines);
     const ended = paneTurnEnded(key), finished = finishedPane(key);
     if (ended) paneTurnEnds.set(`${owner} ${ended}`, now());
     const held = finished && lane === "pane-steward" ? finishedLineHeld(await deps.lanes?.checked?.(owner, finished).catch(() => null) ?? null, paneTurnEnds.get(`${owner} ${finished}`), now()) : null;
     if (held) { step(owner, "lane.hold", { lane, key, why: held }); await line.onDiscard?.(); return; }
+    if (line.routine && lines.has(key) && !lines.get(key)!.routine) { step(owner, "line.dropped", { lane, key, why: "routine, and a waiting line of this key says more" }); await line.onDiscard?.(); return; }
     await lines.get(key)?.onDiscard?.();
+    const urgent = options.soonMs !== undefined || Boolean(options.alone || options.asap);
+    if (!lines.size || urgent) entry.laneSince.set(lane, urgent ? 0 : now());
     lines.set(key, line);
-    step(owner, "lane.line", { lane, key, line: line.line, ...(line.routine ? { routine: true } : {}), must: itemsOf(line.items) });
-    void laneTick(owner, lane).catch((error) => warn({ err: error, owner }, "Nous lane failed."));
+    step(owner, "lane.line", { lane, key, line: line.line, ...(line.routine ? { routine: true } : {}), ...(options.soonMs !== undefined ? { soonMs: options.soonMs } : {}), must: itemsOf(line.items) });
+    if (entry.lanes.has(lane)) return;
+    if (options.alone) { clearLaneTimer(entry, lane); scheduleLane(owner, lane, Math.min(URGENT_INBOX_MS, limits.inboxDebounceMs)); return; }
+    if (options.soonMs !== undefined) { clearLaneTimer(entry, lane); scheduleLane(owner, lane, laneUrgentMs(entry, lane, options.soonMs)); return; }
+    const mode = await deps.tokenMode?.(owner) ?? "NORMAL";
+    if ((entry.laneSince.get(lane) ?? 0) > 0 && entry.laneMode.get(lane) !== undefined && entry.laneMode.get(lane) !== mode) clearLaneTimer(entry, lane);
+    entry.laneMode.set(lane, mode);
+    scheduleLane(owner, lane, mode === "NORMAL" ? limits.inboxDebounceMs : Math.max(limits.inboxDebounceMs, limits.lowSpendDebounceMs));
   }
 
   async function laneTick(owner: string, id: NousLaneId): Promise<void> {
     const entry = runtime(owner);
+    clearLaneTimer(entry, id);
     const lines = entry.laneLines.get(id);
     if (entry.lanes.has(id) || !lines?.size) return;
     const { enabled, why } = await laneState(owner, id);
     if (why && enabled) { step(owner, "lane.wait", { lane: id, why, lines: [...lines.keys()] }); return; }
     const batch = [...lines.entries()];
     lines.clear();
+    entry.laneSince.delete(id);
     if (why) {
       step(owner, "lane.off", { lane: id, lines: batch.map(([key]) => key) });
       for (const [key, line] of batch) await api.notice(owner, key, line.line, line.onDone, { ...(line.onDiscard ? { onDiscard: line.onDiscard } : {}), ...(line.items ? { items: line.items } : {}) });
@@ -2459,7 +2541,7 @@ export function createNousService(deps: NousServiceDeps) {
     async laneAssign(owner: string, task: string): Promise<string | null> {
       if (!(await laneState(owner, "custom")).enabled) return null;
       const key = `${LANE_ASSIGN_KEY}${randomUUID().slice(0, 8)}`;
-      await laneLine(owner, "custom", key, { line: task, at: now() });
+      await laneLine(owner, "custom", key, { line: task, at: now(), asap: true }, { soonMs: 0, asap: true });
       return key;
     },
     /** The tools a lane's turn may call (mcp.ts lists only these); null for any other turn. */
@@ -2483,6 +2565,8 @@ export function createNousService(deps: NousServiceDeps) {
     /** A tool call from the running turn's Claude Code (over MCP), recorded as a tool row. */
     /** `helper`: a call from one of the turn's helpers (space_subagents), recorded under the turn with the helper's id. */
     async callTool(owner: string, turnId: string, name: string, args: Record<string, unknown>, callId: string, helper?: { subagentId: string; title: string; modelChoice?: NousSelectedModel }) {
+      const lane = liveTurn(owner, turnId);
+      if (lane?.laneId) lane.laneToolStarted = true;
       const audit = helper ? { name, subagentId: helper.subagentId, parentTurnId: turnId } : { name };
       const began = now();
       const row = await addMessage(owner, turnId, "TOOL", "RUNNING", `${helper ? `${helper.title}: ` : ""}${nousToolLabel(name, args)}`, audit);
@@ -2751,7 +2835,7 @@ export function createNousService(deps: NousServiceDeps) {
       const entry = runtime(owner);
       // Nous Lanes 1.4: a line a lane that is on takes waits for that lane's turn, not Nous's (lanes.ts routes; none on: as before).
       const lane = deps.lanes ? laneFor({ key, line }, await deps.lanes.on(owner).catch(() => new Set<NousLaneId>()), options.items) : null;
-      if (lane) return laneLine(owner, lane, key, { line: line.replace(/\s+/g, " ").trim(), at: now(), ...(options.routine ? { routine: true } : {}), ...(onDone ? { onDone } : {}), ...(options.onDiscard ? { onDiscard: options.onDiscard } : {}), ...(options.items?.length ? { items: options.items } : {}) });
+      if (lane) return laneLine(owner, lane, key, { line: line.replace(/\s+/g, " ").trim(), at: now(), ...(options.routine ? { routine: true } : {}), ...(options.alone ? { alone: true } : {}), ...(options.asap ? { asap: true } : {}), ...(onDone ? { onDone } : {}), ...(options.onDiscard ? { onDiscard: options.onDiscard } : {}), ...(options.items?.length ? { items: options.items } : {}) }, { ...(options.soonMs !== undefined ? { soonMs: options.soonMs } : {}), ...(options.alone ? { alone: true } : {}), ...(options.asap ? { asap: true } : {}) });
       // Goal 5acd171d (22/11: 45 of 89 "I left" answers repeated items already left, each re-push a turn and two held re-runs): an item left
       // after its reminders holds no turn again while its line is unchanged and no act moved it; a line of only such items rides with the
       // next turn (routine). NOUS_ITEM_HOLDS bounds turns per item, a re-push no longer resets it. Copilot questions and reviews keep theirs.
@@ -2801,7 +2885,7 @@ export function createNousService(deps: NousServiceDeps) {
         const split = stewardStanding(text, options.items);
         if (split.lane) {
           await addMessage(owner, null, "INBOX", "DONE", clip(`Standing orders for the Pane Steward: ${split.lane.text.split("\n").find((line) => line.startsWith("## "))?.replace(/^## /, "") ?? "panes"}`, 400), { standing: reason, lane: "pane-steward", ...(options.meta ?? {}) });
-          await laneLine(owner, "pane-steward", "standing", { line: split.lane.text, at: now(), ...(split.lane.items.length ? { items: split.lane.items } : {}) });
+          await laneLine(owner, "pane-steward", "standing", { line: split.lane.text, at: now(), ...(split.lane.items.length ? { items: split.lane.items } : {}) }, { soonMs: URGENT_INBOX_MS });
         }
         if (!split.nous) return told("QUEUED", "the Pane Steward lane takes it");
         text = split.nous.text;
@@ -3305,12 +3389,23 @@ export function createNousService(deps: NousServiceDeps) {
         if (entry.timer) clearTimeout(entry.timer);
         if (entry.retryTimer) clearTimeout(entry.retryTimer);
         if (entry.goalTimer) clearTimeout(entry.goalTimer);
+        for (const timer of entry.laneTimers.values()) clearTimeout(timer);
+        entry.laneTimers.clear();
         entry.timer = entry.retryTimer = entry.goalTimer = null;
       }
     },
 
-    /** The lanes' tick (wiring: the minute tick): lines that waited for a hold, the load or a lane turned off. */
-    lanesTick: async (owner: string) => { for (const id of runtime(owner).laneLines.keys()) await laneTick(owner, id); },
+    /** The lanes' tick (wiring: the minute tick): lines that waited for a hold, the load or a lane turned off. Active debounce timers keep waiting while the lane is on. */
+    lanesTick: async (owner: string) => {
+      const entry = runtime(owner);
+      const mode = await deps.tokenMode?.(owner) ?? "NORMAL";
+      for (const id of entry.laneLines.keys()) {
+        const modeReset = entry.laneMode.get(id) !== undefined && entry.laneMode.get(id) !== mode && mode === "NORMAL";
+        if (entry.laneTimers.has(id) && !modeReset && (await laneState(owner, id)).enabled) continue;
+        if (modeReset) entry.laneMode.set(id, mode);
+        await laneTick(owner, id);
+      }
+    },
 
     /** The dock's Lanes tab: each lane, on or off, why it waits, its turn now, its last report and the lines it holds. */
     /** The lanes' full log from the step log (lane-log.ts); empty where no step log is written (tests, dev without it). */

@@ -825,6 +825,65 @@ describe("Space provider failover inside a Nous turn", () => {
   }, 30_000);
 });
 
+describe("Space lane quota failover", () => {
+  const options = { config: { cliApiBaseUrl: "https://space.example:4911" }, apiBaseUrl: "https://space.example:4911", auth: { sessionSecret: "s".repeat(64) } } as never;
+  const preferred = { provider: "space", model: "claude:claude-sonnet-5-5", effort: "high", fallbackModel: null } as const;
+  const turn = { owner: "user:operator", turnId: "nous_turn:0123456789abcdef01234567", reason: "LANE", system: "Lane tools only.", prompt: "One pending item.", modelChoice: preferred } as const;
+  const spent = { ...ROUTES[0]!, available: false, resetAt: "2026-12-20T10:00:00.000Z", reason: "No active subscription." };
+  const answer = { text: "Reported.", isError: false };
+  const quota = { text: "Quota exhausted.", isError: true };
+  function setup(routes: SpaceRoute[], replies = [answer]) {
+    const run = vi.fn<(request: { model: string; turnId: string; prompt: string }) => Promise<{ text: string; isError: boolean; costUsd: null; tokens: null }>>(
+      async () => ({ ...replies.shift()!, costUsd: null, tokens: null }));
+    const router = createSpaceRouter({ routes: async () => routes });
+    const serve = turnRunner(options, { run, unavailable: async () => null } as never, async () => preferred, async () => false, async () => false, router);
+    return { serve, run };
+  }
+
+  it("uses background Auto on a catalog quota reset and restores the preferred model on recovery", async () => {
+    const routes = [spent, ROUTES[1]!];
+    const { serve, run } = setup(routes, [answer, answer]);
+    const onAttempt = vi.fn(async () => "");
+    const result = await serve({ ...turn, onAttempt }, new AbortController().signal);
+    expect(result).toMatchObject({ model: "codex:gpt-6.1-sol", effort: "high" });
+    expect(onAttempt).toHaveBeenCalledWith(expect.objectContaining({ index: 0, after: spent.reason }));
+    routes[0] = ROUTES[0]!;
+    await serve(turn, new AbortController().signal);
+    expect(run.mock.calls.map(([req]) => req.model)).toEqual(["gpt-6.1-sol", "claude-sonnet-5-5"]);
+  });
+
+  it("changes route within the original lane turn and respects the quota cooldown on the next one", async () => {
+    const { serve, run } = setup(ROUTES.slice(0, 2), [quota, answer, answer]);
+    const first = await serve(turn, new AbortController().signal);
+    expect(first).toMatchObject({ model: "codex:gpt-6.1-sol" });
+    expect(run.mock.calls.map(([req]) => [req.turnId, req.prompt])).toEqual([[turn.turnId, turn.prompt], [turn.turnId, turn.prompt]]);
+    await serve({ ...turn, turnId: "nous_turn:abcdef0123456789abcdef01" }, new AbortController().signal);
+    expect(run.mock.calls.map(([req]) => req.model)).toEqual(["claude-sonnet-5-5", "gpt-6.1-sol", "gpt-6.1-sol"]);
+  });
+
+  it("does not switch on a missing model, credential refusal, stop, acted turn or ordinary background work", async () => {
+    const missing = setup([{ ...spent, resetAt: null }, ROUTES[1]!]);
+    await expect(missing.serve(turn, new AbortController().signal)).rejects.toMatchObject({ explicit: true });
+    expect(missing.run).not.toHaveBeenCalled();
+    for (const scenario of ["auth", "stop", "acted", "inbox"]) {
+      const controller = new AbortController();
+      const { serve, run } = setup(ROUTES.slice(0, 2), [scenario === "auth" ? { text: "HTTP 401", isError: true } : quota, answer]);
+      if (scenario === "stop") run.mockImplementationOnce(async () => { controller.abort(); return { ...quota, costUsd: null, tokens: null }; });
+      await expect(serve({ ...turn, reason: scenario === "inbox" ? "INBOX" : "LANE", acted: () => scenario === "acted" }, controller.signal)).rejects.toBeInstanceOf(SpaceRouteError);
+      expect(run).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("stops after an action on the fallback and ends when all routes are exhausted", async () => {
+    const pending = setup([spent, ROUTES[1]!, ROUTES[2]!], [quota, answer]);
+    await expect(pending.serve({ ...turn, acted: () => pending.run.mock.calls.length > 0 }, new AbortController().signal)).rejects.toMatchObject({ explicit: false });
+    expect(pending.run).toHaveBeenCalledTimes(1);
+    const exhausted = setup([spent]);
+    await expect(exhausted.serve(turn, new AbortController().signal)).rejects.toMatchObject({ explicit: false });
+    expect(exhausted.run).not.toHaveBeenCalled();
+  });
+});
+
 describe("R54-a: an operator turn never dies on one pool or on its step limit (3/11 05:51, 05:54, 07:07 and 10:01 UTC)", () => {
   const options = { config: { cliApiBaseUrl: "https://space.example:4911" }, apiBaseUrl: "https://space.example:4911", auth: { sessionSecret: "s".repeat(64) } } as never;
   const turn = (reason: string) => ({ owner: "user:operator", turnId: "nous_turn:0123456789abcdef01234567", reason, system: "You are Nous.", prompt: "Do it.",

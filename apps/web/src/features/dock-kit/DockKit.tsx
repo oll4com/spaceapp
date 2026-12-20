@@ -14,6 +14,7 @@ import {
   Info,
   CheckCircle2,
   CircleAlert,
+  DockExpand,
   Layers,
   Loader2,
   Maximize2,
@@ -79,16 +80,17 @@ export function DockIconButton({ label, icon: Icon, tone = "default", busy = fal
 }
 
 /** Fullscreen toggle with the same labels and active styling in every dock. */
-export function DockFullscreenButton({ name, active, onToggle }: {
+export function DockFullscreenButton({ name, active, onToggle, surface = "dock" }: {
   /** Lower-case dock name used in the labels, e.g. "tasks". */
   name: string;
+  surface?: "dock" | "preview";
   active: boolean;
   onToggle: () => void;
 }) {
   return (
     <DockIconButton
       label={active ? `Exit ${name} fullscreen` : `Open ${name} fullscreen`}
-      icon={active ? Minimize2 : Maximize2}
+      icon={active ? Minimize2 : surface === "dock" ? DockExpand : Maximize2}
       aria-pressed={active}
       className={cx("dock-fullscreen-toggle", active && "is-active")}
       onClick={onToggle}

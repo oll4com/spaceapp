@@ -18,7 +18,7 @@ import {
 } from "@space/runtime";
 import type { CliRuntimePaneRestore } from "./cli-runtime-pane-restore.js";
 import type { RuntimeProcessSweepResult } from "./cli-runtime-process-sweeper.js";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, withHoldCode } from "@space/contracts";
 import { auditPaneClose } from "./pane-end-log.js";
 
 interface CliRuntimeImpact {
@@ -101,13 +101,13 @@ export class CliRuntimeVisibilityPolicy {
   async assertEnabled(runtimeId: string): Promise<void> {
     const parsed = cliToggleRuntimeIdSchema.safeParse(runtimeId);
     if (!parsed.success || await this.isEnabled(parsed.data)) return;
-    throw new SpaceFeatureDisabledError(
+    throw withHoldCode(new SpaceFeatureDisabledError(
       parsed.data === "cli:codex" ? "CODEX_MASTER_DISABLED" : "CLI_RUNTIME_DISABLED",
       parsed.data === "cli:codex"
         ? "Codex is disabled by the global master switch."
         : `${parsed.data} is disabled by the global CLI runtime policy.`,
       { runtimeId: parsed.data }
-    );
+    ), "CLI_DISABLED");
   }
 
   async assertAnyCliRuntimeEnabled(): Promise<void> {

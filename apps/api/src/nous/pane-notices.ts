@@ -7,6 +7,7 @@ import type { MemoryEntryLite } from "./operator-facts.js";
 import { cardTextMatched } from "./predictions.js";
 import { typedCodeItem, TYPED_CODE_REFUSAL } from "./code-ask-card.js";
 import { inSlices } from "./retrieval.js";
+import { operatorDocumentRequestSchema } from "./operator-document-request.js";
 
 /**
  * space_notify_operator (operator request 2026-10-17, plan clipboard:8FfXWclYUfOH): what only the operator's hands can do
@@ -102,6 +103,10 @@ export const notifyOperatorArgsSchema = z.object({
     ruleDiffers,
     triedStored,
     target: needsYouTargetSchema.optional(),
+    documentRequest: operatorDocumentRequestSchema.optional().describe("An ask to supply a document, classified from its availability, in any language. "
+      + "Use OPERATOR_ONLY only with dataOwner PERSONAL after checking mail, Vault, workspace and Space Memory; record those checks in checked. "
+      + "AVAILABLE_TO_SPACE and UNKNOWN stay with Nous to retrieve or investigate. Ownership alone never means operator-only. "
+      + "For signatures, identity checks or permission to send a document, use the corresponding hands or decision flow instead."),
     ...askFields,
     ...stepsField,
     ...filesField

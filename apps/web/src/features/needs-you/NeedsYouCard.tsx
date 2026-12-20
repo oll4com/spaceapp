@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { answeredMail, artifactIdsIn, needsYouApprovalRate, needsYouFacts, mailQuoteSplit, needsYouBackState, NEEDS_YOU_MORE_INFO, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouBrief, needsYouBriefGaps, needsYouHistory, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
+import { answeredMail, artifactIdsIn, needsYouApprovalRate, needsYouFacts, mailQuoteSplit, needsYouBackState, NEEDS_YOU_MORE_INFO, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouQuestion, needsYouBrief, needsYouBriefGaps, needsYouHistory, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
   type InboxAskLive, type MailComposeInput, type MailCopilotEvent, type MailParticipant, type MailThread, type NotificationAnswerInput, type NousOverview, type NousPaneBoardPane, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
@@ -271,7 +271,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const translation = needsYouTranslation(item, agents);
   const shown = translation && !original ? translation : null;
   // "Show original" changes the language only: Space's ids read as what they name in both (plan clipboard:T2uboz26Oh3q S6).
-  const question = ids(shown?.question ?? ask.question);
+  const question = ids(shown?.question ?? needsYouQuestion(item));
   // Needs you plan step 11 (12/12): this card written again as today's producers write it; a gap left points to the button that asks the agent.
   const rebuild = async () => {
     setBusy(true);

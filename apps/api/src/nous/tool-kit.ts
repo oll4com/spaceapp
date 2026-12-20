@@ -632,8 +632,8 @@ export function createToolKit(deps: NousToolDeps) {
   /** 5-7/12 step log: 3 space_mail_read calls gave only the thread id; the first connected account is read and mailElsewhere looks in the others. */
   const mailAccountFor = async (owner: string, account: string | undefined) => account ?? (await deps.mail?.accounts?.(owner).catch(() => null))?.[0] ?? "";
   /** A thread another connected account holds, or an address the owner forwards into one, is read there; null when no connected account has it. */
-  async function mailElsewhere(owner: string, account: string, threadId: string, message: string): Promise<{ thread: MailThread; account: string; note: string } | null> {
-    const code = nousMailFailure(message).code;
+  async function mailElsewhere(owner: string, account: string, threadId: string, error: unknown): Promise<{ thread: MailThread; account: string; note: string } | null> {
+    const code = nousMailFailure(error).code;
     if (!deps.mail || (code !== "NOT_FOUND" && code !== "ACCOUNT")) return null;
     const mail = deps.mail;
     const others = ((await mail.accounts?.(owner).catch(() => null)) ?? []).filter((entry) => entry.toLowerCase() !== account.toLowerCase());
@@ -651,17 +651,17 @@ export function createToolKit(deps: NousToolDeps) {
   /** Gmail's per-user rate limit is Gmail pacing us, not a failed read: the answer says when to read again, and reads wait until then. */
   const mailLimited = (account: string, until: number): NousToolOutcome => ({ ok: true, display: `Gmail's rate limit on ${account}`, result: `Gmail's per-user rate limit for ${account} is reached: `
     + `read this thread again after ${new Date(until).toISOString().slice(0, 16)}Z (in about ${Math.max(1, Math.ceil((until - Date.now()) / 60_000))} min). Nothing is wrong; do not retry before then.` });
-  async function mailFailed(owner: string, account: string, message: string): Promise<NousToolOutcome> {
-    const { code, cause, next } = nousMailFailure(message);
+  async function mailFailed(owner: string, account: string, error: unknown): Promise<NousToolOutcome> {
+    const { code, cause, next, refused, retryAfterMs } = nousMailFailure(error), message = error instanceof Error ? error.message : String(error);
     // Daily Nous errors 4/12 14:13Z (space_mailbox_2@gmail.com attachment read, rateLimitExceeded): every read path, not only the thread read, waits out the limit.
     if (code === "RATE_LIMIT") {
-      const after = Date.parse(/Retry after (\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(message)?.[1] ?? ""), until = after > Date.now() ? after : Date.now() + 60_000;
+      const until = Date.now() + (retryAfterMs && retryAfterMs > 0 ? retryAfterMs : 60_000);
       mailRetryAt.set(`${owner}|${account.toLowerCase()}`, until);
       return mailLimited(account, until);
     }
     const accounts = code === "NOT_FOUND" || code === "ACCOUNT" ? await deps.mail?.accounts?.(owner).catch(() => null) : null;
     // An address no account receives is refused with the accounts to use; a thread no connected account has (mailElsewhere looked) is a wrong id, refused with the search to find it.
-    return { ok: false, display: `Reading a mail thread failed: ${cause}`, meta: { mailCode: code }, ...(/not a mail account/.test(message) || code === "NOT_FOUND" ? { refused: true } : {}),
+    return { ok: false, display: `Reading a mail thread failed: ${cause}`, meta: { mailCode: code }, ...(refused ? { refused: true } : {}),
       result: `${account}: ${redactMemoryText(message)}${accounts ? ` Connected Gmail accounts: ${accounts.join(", ") || "none"}.` : ""} Next: ${next}` };
   }
 
@@ -1266,7 +1266,7 @@ export function createToolKit(deps: NousToolDeps) {
   /** When every unfinished action of a receipt is only unconfirmed CLI readiness, the panes are read after the reopen and that read is the result; null otherwise. */
   const readAfterReopen = async (outcome: NousToolOutcome, roomId: string): Promise<NousToolOutcome | null> => {
     const open = parseResults(outcome.result).filter((entry) => entry.status !== "COMPLETED" && entry.status !== "PENDING");
-    if (outcome.ok || !open.length || !open.every((entry) => entry.status === "UNKNOWN" && entry.paneId && /^CLI readiness has not been confirmed/.test(entry.detail ?? ""))) return null;
+    if (outcome.ok || !open.length || !open.every((entry) => entry.paneId && entry.evidence?.code === "CLI_NOT_CONFIRMED")) return null;
     const panes = (await deps.listPanes(roomId).catch(() => [] as Pane[])).filter((pane) => open.some((entry) => entry.paneId === pane.id));
     if (panes.length !== open.length) return null;
     const seen = await readStarting(panes);
@@ -1294,11 +1294,11 @@ export function createToolKit(deps: NousToolDeps) {
   };
 
   // R16-4 (29/10 16:38 BKK, Crypto room: four OpenCode panes opened 70 s earlier had no CLI session yet): a CLI still starting is not at a prompt yet.
-  const CLI_STARTING = /OpenCode model control is unavailable/i;
+  const CLI_STARTING = (entry: { evidence?: { code?: string } }) => entry.evidence?.code === "MODEL_CONTROL_DOWN";
   // R19-2 (29/10 17:06: a "now" send to Leo failed "CLI already has an active turn" while its state still read idle): held like a pane not at its prompt.
-  const NOT_READY = new RegExp(`not confirmed ready for input|already has an active turn|${CLI_STARTING.source}`, "i");
+  const NOT_READY = (entry: { evidence?: { code?: string } }) => entry.evidence?.code === "INPUT_NOT_READY" || entry.evidence?.code === "PANE_BUSY" || CLI_STARTING(entry);
   /** The panes Space Control refused because they were not at a prompt. */
-  const notReadyPanes = (result: string, panes: Pane[]) => panes.filter((pane) => parseResults(result).some((entry) => entry.paneId === pane.id && NOT_READY.test(entry.detail ?? "")));
+  const notReadyPanes = (result: string, panes: Pane[]) => panes.filter((pane) => parseResults(result).some((entry) => entry.paneId === pane.id && NOT_READY(entry)));
 
   /** Every pane ref of a call (pane, panes, space_execute's target ids and names) that holds a cli_session id, as that session's pane id. */
   async function withSessionPanes(raw: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -1326,16 +1326,16 @@ export function createToolKit(deps: NousToolDeps) {
   const sendFailureText = (result: string, panes: Pane[]): string => {
     const failed = parseResults(result).filter((entry) => entry.status === "FAILED" || entry.status === "CANCELLED" || entry.status === "UNKNOWN");
     if (!failed.length) return "";
-    const next = (detail: string) => /lease|control (?:is )?held|CONTROL_HELD|holds the terminal/i.test(detail) ? "the operator holds its terminal now: wait for them, do not take it over"
-      : /ROOM_LOCK_TIMEOUT|room lock|busy/i.test(detail) ? "the room was busy: send once more in a minute"
-      // 11/11 09:16 Andy: "has not opened its input yet" (a starting CLI) read as closed and was told to reopen it.
-      : /closed|\bnot open\b|no longer open/i.test(detail) ? "it is closed: reopen it (space_execute pane reopen) or send to an open pane"
-      : /not (?:in|part of) this room|outside this room/i.test(detail) ? "it is in another room: name that room"
-      : /not supported|runtime/i.test(detail) ? (/disabled by .*policy/i.test(detail) ? "its CLI is turned off: open a new pane on an allowed CLI (space_open_panes) and send the work there" : "Space cannot type into this kind of pane: read it with space_read_pane")
-      // 13/11 01:51, 05:09, 08:36 UTC (Cody, Jack, Bob): sending again after reading the pane typed the text a second time behind the draft.
-      : /unsent draft/.test(detail) ? "the text waits in its composer, so sending again would double it: clear it with space_clear_pane_draft, then send once"
+    // 13/11 (Cody, Jack, Bob): sending again after reading the pane typed the text a second time behind the draft.
+    const next = (code?: string) => code === "DRAFT_LEFT" ? "the text waits in its composer, so sending again would double it: clear it with space_clear_pane_draft, then send once"
+      : code === "OPERATOR_HOLDS_CONTROL" ? "the operator holds its terminal now: wait for them, do not take it over"
+      : code === "ROOM_LOCK_TIMEOUT" ? "the room was busy: send once more in a minute"
+      // 11/11 09:16 Andy: a starting CLI read as closed was told to reopen it; only a closed pane's code says reopen.
+      : code === "PANE_CLOSED" ? "it is closed: reopen it (space_execute pane reopen) or send to an open pane"
+      : code === "PANE_ELSEWHERE" ? "it is in another room: name that room"
+      : code === "CLI_DISABLED" ? "its CLI is turned off: open a new pane on an allowed CLI (space_open_panes) and send the work there"
       : "read the pane (space_read_pane) before sending again";
-    return `Not sent: ${failed.map((entry) => `${panes.find((pane) => pane.id === entry.paneId) ? paneLabel(panes.find((pane) => pane.id === entry.paneId)!) : "the send"}: ${entry.detail ?? "no reason given"} (${next(entry.detail ?? "")})`).join("; ")}.`;
+    return `Not sent: ${failed.map((entry) => `${panes.find((pane) => pane.id === entry.paneId) ? paneLabel(panes.find((pane) => pane.id === entry.paneId)!) : "the send"}: ${entry.detail ?? "no reason given"} (${next(entry.evidence?.code)})`).join("; ")}.`;
   };
 
   // R20-1: `replace` sends the new brief saying which it replaces; without it the new text goes at once as a follow-up naming the waiting brief (briefs cannot be edited), so both stand.

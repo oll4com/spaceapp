@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
 import { SPACE_AGENT_HOME, SPACE_AGENT_USER, SPACE_INSTALL_ROOT, type MailComposeInput, type NousDecisionAction } from "@space/contracts";
 import { readBufferText } from "../attachment-readers.js";
+import { decisionMailRoute, reviewedReply, reserveReply } from "../mail-copilot/reviewed-reply-pair.js";
 import { buildMime } from "../mail-copilot/gmail-mime.js";
 import type { MailCopilotService } from "../mail-copilot/service.js";
 import { execFile } from "../safe-child-process.js";
@@ -57,7 +58,7 @@ export async function sendApprovedMail(mail: ApprovedMail | undefined, owner: st
   if (!mail) throw new Error("Mail is unavailable on this SpaceApp.");
   const connected = await mail.readableAccounts(owner);
   // Operator nous_msg:1d430271 (decisions 11a554c2, 9529ec6c failed "is not a mail account of this pane"): a company identity with no Gmail account leaves through public-host Exim.
-  if (!connected.some((email) => email.toLowerCase() === action.mail.account.toLowerCase())) return sendCompanyMail(mail, owner, action.mail, decisionId, connected, route);
+  if (decisionMailRoute(owner, action.mail, connected) !== "mailbox") return sendCompanyMail(mail, owner, action.mail, decisionId, connected, route);
   const sent = await mail.send(owner, null, action.mail, "review");
   const what = `"${action.mail.subject || "(no subject)"}" from ${action.mail.account} to ${action.mail.to.join(", ")} (message ${sent.messageId}, thread ${sent.threadId})`;
   const thread = await mail.thread(owner, null, action.mail.account, sent.threadId).catch(() => null);
@@ -72,6 +73,7 @@ const COPY_LOOKS_MS = [2_000, 4_000, 8_000, 16_000];
 const PLAIN_ADDRESS = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 /** An approved mail from a company identity with no Gmail account: exactly that mail through public-host Exim, once per decision (a lock file), verified by its Gmail copy. */
 async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSendDraft, decisionId: string, connected: string[], route: EximRoute): Promise<string> {
+  const paired = reviewedReply(owner, draft);
   const from = draft.account;
   const known = await companyIdentity(from, route.identitiesFile);
   if (!known) throw new Error(`${from} is neither a connected Gmail account nor a company identity in sender-identities.json${known === undefined ? " (it could not be read)" : ""}; nothing was sent.`);
@@ -84,10 +86,12 @@ async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSen
     // A reply carries the answered message's In-Reply-To/References, read in the mailbox that holds the thread (the copy's first).
     let thread = null;
     for (const account of [copy, ...connected.filter((email) => email !== copy)]) if ((thread = await mail.thread(owner, null, account, draft.threadId).catch(() => null))) break;
+    if (paired && thread?.messages.length !== 1) throw new Error("The original thread changed. Nothing was sent.");
     const answered = draft.inReplyToMessageId ? thread?.messages.find((message) => message.messageId === draft.inReplyToMessageId) : thread?.messages.at(-1);
     if (!answered) throw new Error(`Thread ${draft.threadId}${draft.inReplyToMessageId ? ` (message ${draft.inReplyToMessageId})` : ""} is in no connected mailbox, so the reply could not carry In-Reply-To; nothing was sent.`);
     inReplyTo = answered.rfcMessageId; references = answered.references;
   }
+  if (paired && (paired.route !== "company" || !inReplyTo)) throw new Error("The original company reply could not be verified. Nothing was sent.");
   const lock = join(dirname(route.identitiesFile), "exim-sent", `${decisionId.replace(/[^\w.-]/g, "_")}.lock`);
   await mkdir(dirname(lock), { recursive: true });
   const handle = await open(lock, "wx").catch((error: NodeJS.ErrnoException) => { if (error.code === "EEXIST") return null; throw error; });
@@ -105,6 +109,7 @@ async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSen
     const name = await mail.readMailbox(owner, copy).then((box) => box.sendAs()).then((aliases) => aliases.find((alias) => alias.email.toLowerCase() === from.toLowerCase())?.name ?? "", () => "");
     const raw = Buffer.from(buildMime({ from, fromName: name, to: draft.to, cc: draft.cc, subject: draft.subject, text: draft.text, inReplyTo, references, messageId, date: new Date().toUTCString() }), "base64url");
     await handle.write(`${new Date().toISOString()} ${messageId} ${from} -> ${recipients.join(", ")}\n`);
+    if (paired) await reserveReply(paired);
     await route.deliver(from, recipients, raw);
     await handle.write(`${new Date().toISOString()} delivered\n`);
   } catch (error) {
@@ -142,7 +147,7 @@ async function eximCopySeen(mail: ApprovedMail, owner: string, copy: string, mes
 export async function approvedMailUnsendable(mail: Pick<MailCopilotService, "readableAccounts" | "draftUnsendable">, owner: string, draft: MailComposeInput,
   identitiesFile = NOUS_SENDER_IDENTITIES_FILE): Promise<string | null> {
   // An unreadable mailbox leaves a connected account to the send's own check.
-  if ((await mail.readableAccounts(owner)).some((email) => email.toLowerCase() === draft.account.toLowerCase())) return mail.draftUnsendable(owner, draft).catch(() => null);
+  if (decisionMailRoute(owner, draft, await mail.readableAccounts(owner)) === "mailbox") return mail.draftUnsendable(owner, draft).catch(() => null);
   const known = await companyIdentity(draft.account, identitiesFile);
   return known ? null : `${draft.account} is no connected Gmail account and ${known === null ? "no company identity in ~/agent-workspace/nous/mail/sender-identities.json"
     : "sender-identities.json could not be read"}, so nothing could send it.`;
@@ -195,21 +200,21 @@ export function mailToolHandlers(deps: Pick<NousToolDeps, "mail" | "agentFiles" 
       if (!deps.mail) return fail("Mail is unavailable");
       const accounts = await deps.mail.accounts?.(ctx.owner);
       const account = accounts?.find((email) => email.toLowerCase() === args.account.toLowerCase()) ?? args.account;
-      const unconnected = accounts && !accounts.includes(account);
-      const pick = unconnected ? await deps.mail.sender?.(ctx.owner, { account: args.account, to: args.to, cc: args.cc ?? [], bcc: args.bcc ?? [], subject: args.subject, text: args.text, ...(args.threadId ? { threadId: args.threadId } : {}) }).catch(() => null) ?? null : null;
+      const mail = { account, to: args.to, cc: args.cc ?? [], bcc: args.bcc ?? [], subject: args.subject, text: args.text,
+        ...(args.threadId ? { threadId: args.threadId } : {}), ...(args.inReplyToMessageId ? { inReplyToMessageId: args.inReplyToMessageId } : {}) };
+      const transport = decisionMailRoute(ctx.owner, mail, accounts ?? [account]);
+      const pick = transport === "lookup-company" ? await deps.mail.sender?.(ctx.owner, mail).catch(() => null) ?? null : null;
       // Operator nous_msg:1d430271: a known company identity with no Gmail account, unless the counterpart knows us by another address, is composed like
       // any mail; its approved MAIL_SEND goes through public-host Exim.
       const agrees = !pick || (pick.from ? pick.from.toLowerCase() === args.account.toLowerCase() : !pick.candidates.length);
-      const company = unconnected && agrees ? await companyIdentity(args.account, identitiesFile) : null;
-      if (unconnected && !company) {
-        const refusal = fail(`${args.account} is not a connected account`, await unconnectedFrom(args.account, accounts, args, identitiesFile, pick));
+      const company = transport !== "mailbox" && agrees ? await companyIdentity(args.account, identitiesFile) : null;
+      if (transport !== "mailbox" && !company) {
+        const refusal = fail(`${args.account} is not a connected account`, await unconnectedFrom(args.account, accounts ?? [], args, identitiesFile, pick));
         // Daily Nous errors 4/12 13:53Z (space_owner@nousapp.example to Huawei, resolveSender: space_owner@spaceapp.example, composed next): an answer naming the From that goes is a gate.
         const next = pick?.from && pick.from.toLowerCase() !== args.account.toLowerCase() ? pick.from : null;
-        const usable = next && (accounts.some((email) => email.toLowerCase() === next.toLowerCase()) || await companyIdentity(next, identitiesFile));
+        const usable = next && (accounts?.some((email) => email.toLowerCase() === next.toLowerCase()) || await companyIdentity(next, identitiesFile));
         return usable ? { ...refusal, refused: true } : refusal;
       }
-      const mail = { account, to: args.to, cc: args.cc ?? [], bcc: args.bcc ?? [], subject: args.subject, text: args.text,
-        ...(args.threadId ? { threadId: args.threadId } : {}), ...(args.inReplyToMessageId ? { inReplyToMessageId: args.inReplyToMessageId } : {}) };
       // Queue.md 3/12 (metric:tool:space_mail_compose): the preview names the From the send uses, and a mail that cannot go is refused before any draft.
       const route = company ? null : await deps.mail.sendsFrom?.(ctx.owner, mail).catch(() => null);
       if (route?.unsendable) {

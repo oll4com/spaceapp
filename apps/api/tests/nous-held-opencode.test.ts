@@ -65,7 +65,7 @@ describe("OpenCode paid-model holds", () => {
     await f.select();
     f.roomTool.mockImplementationOnce(async name => {
       expect((await f.send()).ok).toBe(true);
-      return { ok: false, display: name, result: "The model is not advertised by this CLI." };
+      return { ok: false, display: name, result: "The model is not advertised by this CLI.", holdCode: "MODEL_NOT_LISTED" as const };
     });
     expect(await f.held.tick()).toEqual({ delivered: 0, failed: 1 });
     expect(f.notice).toHaveBeenCalledWith(ctx.owner, expect.stringMatching(/^held-failed:/), expect.stringContaining(`went back unsent: "${text}"`));

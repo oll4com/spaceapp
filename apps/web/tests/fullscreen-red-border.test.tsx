@@ -54,6 +54,7 @@ describe("Fullscreen and Maximize Red Border", () => {
     render(<MediaDock activeRoom={testRoom} />);
 
     const button = await screen.findByRole("button", { name: "Open media fullscreen" });
+    expect(button.querySelector("svg")?.dataset.appIcon).toBe("DockExpand");
     expect(button.classList.contains("dock-fullscreen-toggle")).toBe(true);
     expect(button.classList.contains("is-active")).toBe(false);
     expect(button.getAttribute("aria-pressed")).toBe("false");

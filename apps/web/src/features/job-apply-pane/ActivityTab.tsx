@@ -96,6 +96,7 @@ const TARGET_MISS_LABELS: Record<JobApplyTargetMiss, string> = {
   QUEUE_EMPTY: "Nothing queued",
   QUEUE_DEFERRED: "Every posting deferred",
   CLI_BUSY: "CLI busy with other work",
+  PROMPT_NOT_READY: "CLI idle, prompt not empty or unreadable",
   WAITS_ON_OPERATOR: "Waited on you",
   NO_CLI: "No CLI running",
   MODEL_UNAVAILABLE: "Model unavailable",

@@ -13,7 +13,7 @@ import type { MailCopilotRepository } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText, reviewRequiringMemories, type ForbiddingDraft } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
-import { GmailMailboxError } from "../job-apply/gmail-mailbox.js";
+import { GmailMailboxError, withMailCode } from "../job-apply/gmail-mailbox.js";
 import { asksAboutAssessment, asksForAction, asksForTestOrInterview, asksToSchedule, sentences } from "../job-apply/mail-triage.js";
 import { operatorOrder, operatorOrderOverride, type OperatorMessageRefs } from "../copilot-operator-order.js";
 import { exclusiveJobLabels, jobLabelIdsOf } from "../job-apply/gmail-organize.js";
@@ -35,6 +35,7 @@ import { courtesyReply, needsPaymentCheck, OLLA_MAILBOX, PAID_CLAIM_NOT_FOUND, p
 import { OPERATOR_READS_ACCOUNT_REASON, operatorReadsAccount } from "./operator-reads.js";
 import { replyRuleUnmet } from "./reply-word-rule.js";
 import { companiesNamed } from "./company-mix.js";
+import { reviewedReply, reserveReply } from "./reviewed-reply-pair.js";
 import { companyDomains, domainCompanies, fitsCompanies, mailCompanies } from "./company-sender.js";
 import { thirdPartyMailIssue } from "./third-party-quality.js";
 import { RESET_ASK, resetRefusal } from "../signin-readback.js";
@@ -89,6 +90,8 @@ const NEXT_POLL_MS = 2_000;
 const NEXT_MAX_WAIT_MS = 120_000;
 /** A TAKEN item nobody reported for this long goes back to the queue (a crashed CLI). */
 const TAKEN_STALE_MS = 30 * 60_000;
+/** Technical: space_mail_next's thread text budget, so the whole answer stays under the MCP text page (scripts/lib/mcp-result.mjs, 40,000) with the item, run, memories and habits; the rest via space_mail_thread_read. */
+export const NEXT_THREAD_TEXT_MAX_CHARS = 24_000;
 // A run new mail started re-offers an unhandled INBOX thread once its last decision is this old: the hourly organize rhythm (operator 26/11).
 const RECHECK_UNHANDLED_MS = 60 * 60_000;
 /** A run's own INBOX count judges the done report written right after it; an older one is read again. */
@@ -277,6 +280,21 @@ export function agentThread<T extends { messages: MailMessage[] }>(thread: T): T
   }) };
 }
 
+// 20/12 (mailrun:2tdgMWmHT54g): a long thread cut space_mail_next's answer past the MCP page and the agent lost the items it took.
+// Each message keeps an equal share of the budget (a short one gives its spare to the rest); a cut one says how to read it whole.
+export function fitThreadText<T extends { messages: Array<{ text: string }> }>(thread: T, max = NEXT_THREAD_TEXT_MAX_CHARS): T & { textCut?: string } {
+  const lengths = thread.messages.map((message) => message.text.length);
+  if (lengths.reduce((sum, length) => sum + length, 0) <= max) return thread;
+  let share = max / lengths.length;
+  for (const [index, length] of [...lengths].sort((a, b) => a - b).entries()) {
+    if (length > share) break;
+    share += (share - length) / Math.max(1, lengths.length - index - 1);
+  }
+  const keep = Math.floor(share);
+  return { ...thread, textCut: "Long messages are cut; read the whole conversation with space_mail_thread_read.",
+    messages: thread.messages.map((message) => message.text.length <= keep ? message : { ...message, text: `${message.text.slice(0, keep)}\n…(${message.text.length - keep} more characters)` }) };
+}
+
 // Plan clipboard:nsWKwUFhUFWA slice 5: a reply's quoted history repeats the thread's earlier messages, which the agent reads above it.
 // Only a quoted tail whose text an earlier message of this thread already holds is left out; a quote with anything new stays whole.
 const QUOTE_START = /^(?:>|-{2,}\s*Original Message\s*-{2,}|_{10,}\s*$)/i;
@@ -317,7 +335,8 @@ function accessOf(capabilities: readonly ConnectorCapability[]): MailAccountSumm
   return capabilities.includes("MAIL_ORGANIZE") ? "full" : capabilities.includes("MAIL_READ") ? "read" : "none";
 }
 function gmailError(account: string, error: unknown): Error {
-  if (error instanceof GmailMailboxError) return new SpaceConflictError(`${account}: ${error.message}`);
+  // Gmail's own error stays as the cause: Nous decides a failed read from its status, rate limit and retry time (Φ1.1 8).
+  if (error instanceof GmailMailboxError) return Object.assign(new SpaceConflictError(`${account}: ${error.message}`), { cause: error });
   return error instanceof Error ? error : new Error(String(error));
 }
 /** As Gmail answers: a reply goes from the "Send mail as" address the mail was sent to, anything else from the default one; the account itself when Gmail lists none.
@@ -503,14 +522,14 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     const imap = await imapClient(owner, email);
     if (imap) return imap;
     const google = options.google();
-    if (!google?.googleConfigured) throw new SpaceConflictError("Google access is unavailable on this server.");
+    if (!google?.googleConfigured) throw withMailCode(new SpaceConflictError("Google access is unavailable on this server."), "ACCOUNT");
     const token = await google.googleAccessToken(owner, email, capability).catch((error: unknown) => {
       const code = (error as { code?: unknown } | null)?.code;
       // Only a missing or revoked grant is the operator's to fix; a token refresh lost to the network (8/12 07:07-07:10) keeps its own reason.
       if (code !== "CONNECTOR_NEEDS_CONNECTION" && code !== "CONNECTOR_RECONNECT") {
         throw new SpaceConflictError(`Google gave no Gmail token for ${email} (${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}); its access is still allowed.`);
       }
-      throw new SpaceConflictError(`${email} has not allowed ${capability === "MAIL_ORGANIZE" ? "full Gmail access" : "reading its Gmail"} for Space. Allow it in Setup → Accounts.`);
+      throw withMailCode(new SpaceConflictError(`${email} has not allowed ${capability === "MAIL_ORGANIZE" ? "full Gmail access" : "reading its Gmail"} for Space. Allow it in Setup → Accounts.`), "ACCOUNT");
     });
     return createGmailClient({ accessToken: token, fetchImpl: options.gmailFetch, account: email, foreground });
   }
@@ -724,7 +743,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   async function mailAccounts(owner: string, pane: Pane | null, account: string): Promise<string[]> {
     const accounts = (await allowedAccounts(owner, pane)).filter((entry) => entry.inPane && entry.capabilities.includes("MAIL_READ"));
     if (account === "all") return accounts.map((entry) => entry.email);
-    if (!accounts.some((entry) => entry.email === account)) throw new SpaceConflictError(`${account} is not a mail account of this pane.`);
+    if (!accounts.some((entry) => entry.email === account)) throw withMailCode(new SpaceConflictError(`${account} is not a mail account of this pane.`), "NOT_MAIL_ACCOUNT");
     return [account];
   }
 
@@ -918,6 +937,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   async function draftSender(owner: string, draft: MailComposeInput): Promise<{ from: string; unsendable: string | null; need?: string }> {
     const client = await clientFor(owner, draft.account);
     const original = draft.inReplyToMessageId ? await client.message(draft.inReplyToMessageId, "metadata").catch((error) => { throw gmailError(draft.account, error); }) : null;
+    if (reviewedReply(owner, draft)?.route === "gmail") return { from: draft.account, unsendable: null };
     const { sender, unsendable } = await replySender(owner, client, draft, original);
     return { from: sender.from, unsendable: unsendable ? `${unsendable.why} Add the route: ${unsendable.remedy}` : null,
       ...(unsendable && "address" in unsendable && unsendable.address ? { need: unsendable.address } : {}) };
@@ -1406,7 +1426,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const headers = (original?.payload as { headers?: unknown } | undefined)?.headers;
       const inReplyTo = header(headers, "Message-ID") || null;
       const references = header(headers, "References") || null;
-      const { sender, unsendable } = await replySender(owner, client, input, original);
+      const paired = by === "review" && pane === null && !attach ? reviewedReply(owner, input) : null;
+      const { sender, unsendable } = paired?.route === "gmail" ? { sender: { from: input.account }, unsendable: null }
+        : await replySender(owner, client, input, original);
       if (unsendable && (by !== "operator" || "company" in unsendable)) throw new SpaceConflictError(`${unsendable.why} Nothing was sent: ${unsendable.remedy}`);
       if (by !== "operator") await refuseMixedCompanies(owner, `${input.subject}\n${input.text}`, "Nothing was sent.");
       if (by === "agent") await refuseThirdPartyIssue(client, input, typeof original?.snippet === "string" ? decodeEntities(original.snippet) : null, "Nothing was sent.");
@@ -1433,8 +1455,16 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         if (input.track && !html) throw new SpaceConflictError(`Open tracking is off on this instance (Mail Campaigns is off, or no public relay: SPACE_MAIL_TRACKING_RELAY); ${sent ? "only the mails before " + to[0] + " were" : "nothing was"} sent.`);
         const raw = buildMime({ ...sender, to, cc: input.cc, bcc: input.bcc, subject: input.subject, text: input.text, html: html ?? undefined, inReplyTo, references, attachments: files });
         let one: { id: string; threadId: string };
+        if (paired?.route === "gmail") {
+          const thread = await client.thread(input.threadId!, "metadata", ["Message-ID"]);
+          if (!inReplyTo || original?.threadId !== input.threadId || !(original?.labelIds as string[] | undefined)?.includes("SENT")
+              || !Array.isArray(thread.messages) || thread.messages.length !== 1 || thread.messages[0]?.id !== input.inReplyToMessageId) {
+            throw new SpaceConflictError("The original sent message could not be verified. Nothing was sent.");
+          }
+          await reserveReply(paired);
+        }
         try {
-          one = await client.send(raw, input.threadId);
+          one = await client.send(raw, input.threadId, paired?.route === "gmail");
         } catch (error) {
           throw gmailError(input.account, error);
         }
@@ -1766,7 +1796,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const habits = newest ? await habitsFor(owner, item.accountEmail, { from: newest.from.address, subject: newest.subject }).catch(() => null) : null;
       // 53 refused archives a day (17/12): the agent learns the restore guard before it tries, not from the refusal.
       const keepInInbox = thread ? await restoredShape(owner, await clientFor(owner, item.accountEmail), item.accountEmail, item.threadId).catch(() => null) : null;
-      return { thread: thread ? agentThread(thread) : null, memories, habits,
+      return { thread: thread ? fitThreadText(agentThread(thread)) : null, memories, habits,
         ...(keepInInbox ? { keepInInbox: `Leave it in the inbox (archive, trash and move are refused): ${keepInInbox}. Report needs_user if it waits on the operator, else skipped.` } : {}) };
     },
     async reportItem(owner: string, pane: Pane, input: { eventId: string; outcome: "replied" | "drafted" | "archived" | "labeled" | "skipped" | "needs_user" | "learned" | "fixed"; summary: string; memoryIds: string[]; ask?: string; stated?: NeedsYouStated; afterRules?: boolean }) {

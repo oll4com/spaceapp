@@ -223,6 +223,54 @@
   font-size: 0.8rem;
 }
 
+.gw-verify-box {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.7rem;
+  border: 1px solid #3a4243;
+  border-radius: 8px;
+  background: #141819;
+}
+
+.gw-verify-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gw-verify-head > div:first-child {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.gw-verify-head .space-gateway-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gw-verify-canvas {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  min-height: 22rem;
+  max-height: 70vh;
+  border: 1px solid #2d3435;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #070909;
+}
+
+.gw-verify-canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
 .space-gateway-account-meters { display: flex; flex-wrap: wrap; gap: 0.9rem; }
 
 .space-gateway-meter {

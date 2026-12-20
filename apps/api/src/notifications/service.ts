@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   NOTIFICATION_SOURCE_LABELS, eventSchema, needsYouBack, needsYouBackOwed, needsYouHistory, needsYouBackState, notificationChannelEnabled, notificationRaiseInputSchema, resolveNotificationSettings,
-  type Event, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NeedsYouTranslation, type NotificationStreamPayload, type PushDevice, type PushDeviceRegistration, type PushLevel, type SpaceNotification, type UiLanguage, type UserSettings, heldForNous, isHandRequest, heldUnderAllowance, isNousApproval, isNousFirstCard, needsOperatorHands, needsOperatorHandsText, NEEDS_YOU_TOPIC_KINDS, sameNeedsYouTopic, needsYou, needsYouAsk, needsYouCardTexts, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYouTranslation, needsYouMail, agentLanguageOf, agentFilesNamedIn, cutAtBoundary, type AgentFileRef, type NeedsYouApprovalRate, needsYouReviewKind } from "@space/contracts";
+  type Event, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NeedsYouTranslation, type NotificationStreamPayload, type PushDevice, type PushDeviceRegistration, type PushLevel, type SpaceNotification, type UiLanguage, type UserSettings, heldForNous, isHandRequest, heldUnderAllowance, isNousApproval, isNousFirstCard, needsOperatorHands, needsOperatorHandsText, NEEDS_YOU_TOPIC_KINDS, sameNeedsYouTopic, needsYou, needsYouAsk, needsYouCardTexts, needsYouBriefGaps, needsYouBriefSchema, needsYouTranslation, needsYouMail, agentLanguageOf, agentFilesNamedIn, cutAtBoundary, type AgentFileRef, type NeedsYouApprovalRate, needsYouReviewKind } from "@space/contracts";
 import type { SpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
@@ -18,9 +18,8 @@ export { logDecisions } from "./needs-you-log.js";
 import { ownerQuietNow } from "../owner-clock.js";
 import { ollaShopCard, shopOrderIds } from "../olla-shop.js";
 import { answeredOn, decidesOneItem, foldedEntries, foldedOn, foldTargetOf } from "./folded-cards.js";
+import { cardWriterInput, writeCard } from "./needs-you-writer.js";
 import { CARD_TRANSLATOR_VERSION, readsEnglish, translateCard, translateMail, type CardTranslate } from "./translate.js";
-// 8/12 needs-you audit: a default never picks a dismissal, a Decline (CAMPAIGN_REVIEW recommended "Decline") or a Mail flag's Yes / No for the operator.
-const NO_DEFAULT_PICK = /^(?:ignore it|not relevant|decline|yes|no)$/i;
 
 /** A push device's public id: a hash of its FCM token, so the devices list never carries the token itself. */
 export const pushDeviceId = (token: string) => `push_device:${createHash("sha256").update(token).digest("hex").slice(0, 24)}`;
@@ -64,6 +63,8 @@ export interface NotificationServiceDeps {
   now?(): string;
   /** A needs-you card's text in the owner's language (Settings → Language), added as `payload.translated` once it is raised. */
   translate?: CardTranslate;
+  /** Operator 20/12: the Room Agent's low-cost model, which writes every needs-you card's words once it is raised (needs-you-writer.ts). */
+  write?: (systemPrompt: string, content: string, traceId?: string) => Promise<string | null>;
 }
 
 export type MobileWake = (owner: string, urgent: boolean) => Promise<void>;
@@ -189,6 +190,30 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     failed.set(key, Date.parse(now()));
     if (failed.size > 200) failed.delete(failed.keys().next().value!);
   };
+  // Technical: a card raised again with the same words reuses its writing instead of another model call; the newest 200 are kept.
+  const writings = new Map<string, Awaited<ReturnType<typeof writeCard>>>();
+  /** Operator 20/12: the model writes the card's words (a pane's question is already the model's), then its translation is made from them. */
+  async function writeThenTranslate(record: SpaceNotification, language: UiLanguage) {
+    let card = record;
+    const from = cardWriterInput(record);
+    if (deps.write && record.source !== "ROOM_AGENT" && (record.payload.written as { from?: unknown } | undefined)?.from !== from) {
+      try {
+        const writing = writings.get(from) ?? await writeCard(record, deps.write);
+        writings.delete(from);
+        writings.set(from, writing);
+        if (writings.size > 200) writings.delete(writings.keys().next().value!);
+        const options = needsYouAsk(record).options ?? [];
+        const stored = needsYouBriefSchema.safeParse(record.payload.brief).data;
+        const brief = stored ? { ...stored, subject: writing.subject, why: writing.why || stored.why, ...(options.length ? { effects: writing.effects } : {}) } : null;
+        const payload = { written: { question: writing.question, from }, ...(brief ? { brief: { ...brief, gaps: needsYouBriefGaps({ ...record, payload: { ...record.payload, brief } }) } } : {}) };
+        const updated = await deps.repository.addPayload(record.ownerUserId, record.id, payload);
+        if (updated) { card = updated; await publish("NOTIFICATION_UPDATED", updated); }
+      } catch (error) {
+        deps.log?.warn({ err: error, notificationId: record.id }, "The card writer failed: the card keeps its producer's words.");
+      }
+    }
+    if (deps.translate) await translateLater(card, language).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: record.id }, "Notification translation failed."));
+  }
   async function translateLater(record: SpaceNotification, language: UiLanguage) {
     // A translation an older translator made is made again once (it shows meanwhile); a failure keeps it.
     // A Greek one that still reads English is made again too (stable 23/11, card 0cbcf2e5); a failure waits its 10 minutes.
@@ -335,20 +360,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const base = needsYouReviewKind(parsed) ? null : await deps.nous?.recommend?.({ ownerUserId: parsed.ownerUserId, source: parsed.source, kind: parsed.kind, options: asked.options }).catch(() => null);
         if (base) parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\nRecommended "${base.option}" by your last ${base.answers} answers.`),
           payload: { ...parsed.payload, ask: { ...asked, recommended: base.option }, baseRate: base } };
-        // Space's own plan card (`derived`) takes only his past answers, never a default (30/11, plan clipboard:_PGpeausc0_y); nor does a pane's question,
-        // whose recommendation is only the pane's own (operator 19/12, card 1e9e29cc marked a first option nobody recommended).
-        else if (parsed.payload.derived !== true && parsed.source !== "ROOM_AGENT") {
-          // Audit §4 item 8: no producer nor base rate recommends: Go now, else the first option that is no completion ("Done": only the operator
-          // says it, 16/11 21:55 BKK), marked so "Always answer like this" never stores it; none such: no recommendation.
-          // Daily Nous errors 26/11: a "Start now?" card verified live recommends Go now itself; unverified, its page may be done or need a re-check.
-          const option = asked.question === NEEDS_YOU_START_NOW ? undefined
-            : asked.options.find((item) => item === NEEDS_YOU_GO_NOW) ?? asked.options.find((item) => !NEEDS_YOU_COMPLETION_OPTION.test(item) && !NO_DEFAULT_PICK.test(item));
-          // Stable 7-8/12: 26 of 29 such warnings were Mail flags ("I handled it" / "Ignore it") that no default fits by design; only a picked default is news.
-          if (option) {
-            deps.log?.warn({ source: parsed.source, kind: parsed.kind, options: asked.options, recommended: option }, "Needs you card with options and no recommended one: a default is recommended.");
-            parsed = { ...parsed, payload: { ...parsed.payload, ask: { ...asked, recommended: option }, recommendedDefault: true } };
-          }
-        }
+        // Operator 19-20/12: no other default; a card recommends only what its producer or the operator's own answers recommend.
       }
       // 23/11 REVIEW (Village Global, ledger 1813): an agent's or copilot's pick goes against a saved operator rule; Nous's own cards are held in its tools.
       const picked = parsed.payload.ask ? needsYouAsk({ title: parsed.title, body: parsed.body, payload: parsed.payload }) : null;
@@ -479,8 +491,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       if (created && notification.source === "NOUS" && needsYou(notification)) {
         await dropCarriedDuplicates(notification.ownerUserId).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: notification.id }, "Carried card dedupe failed."));
       }
-      if (deps.translate && !answered && needsYou(notification)) {
-        void translateLater(notification, language).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: notification.id }, "Notification translation failed."));
+      if ((deps.translate || deps.write) && !answered && needsYou(notification)) {
+        void writeThenTranslate(notification, language);
         void translateMailLater(notification, language).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: notification.id }, "Notification mail translation failed."));
       }
       return notification;
@@ -512,11 +524,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       reports: DossierReaders["reports"]; mail: CardMailReader | null; now: () => string }) => Promise<{ title: string; body: string; payload: Record<string, unknown> } | null>): Promise<{ card: SpaceNotification; remade: boolean }> {
       const change = await make(record, { brief: briefOf, cards: (owner, query) => deps.repository.list(owner, query), reports: dossierReaders.reports, mail: mailOf, now });
       const updated = change ? await deps.repository.rewrite(record.ownerUserId, record.id, change) : null;
+      // Operator 20/12: a card raised before the model wrote cards (or whose writing failed) is written on a rebuild even when nothing else changed.
+      if (!updated && (deps.translate || deps.write)) void writeThenTranslate(record, agentLanguageOf(await deps.userSettings(record.ownerUserId).catch(() => null)));
       if (!updated) return { card: record, remade: false };
       await publish("NOTIFICATION_UPDATED", updated);
       // Its old translation no longer matches its words (needsYouTranslation), so it is made again.
-      if (deps.translate) void translateLater(updated, agentLanguageOf(await deps.userSettings(updated.ownerUserId).catch(() => null)))
-        .catch((error: unknown) => deps.log?.warn({ err: error, notificationId: updated.id }, "Notification translation failed."));
+      if (deps.translate || deps.write) void writeThenTranslate(updated, agentLanguageOf(await deps.userSettings(updated.ownerUserId).catch(() => null)));
       return { card: updated, remade: true };
     },
     clearThreadPush,

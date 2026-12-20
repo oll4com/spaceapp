@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
-import { controlTargetSchema } from "@space/contracts";
+import { controlTargetSchema, holdCodeOf, type NousHoldCode } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
 import { makeSpaceId } from "@space/runtime";
 import { PAID_OPEN_MODEL } from "./glm-helper.js";
@@ -38,8 +38,8 @@ function paidPrompt(items: HeldText[]): PaidPrompt | undefined {
 
 /** Safety: a pane that is never ready gets 3 tries, then the text goes back to Nous with a line (R18-6), never lost. */
 export const HELD_MAX_ATTEMPTS = 3;
-/** The CLI's own answer that its model menu does not list the model: final for that pane, never a try to repeat (R74). */
-export const MODEL_MENU_LACKS = /not available in (?:this Claude account's|the CLI's current) model menu|model menu does not show this model|is no Claude model|The CLI rejected the model selection|model[^.]* (?:is|are) not advertised by/i;
+/** A model or configure that waits for the pane, not a failed try: not ready, no session, a draft, a running turn, no live model control. */
+const HELD_WAIT_CODES: ReadonlySet<NousHoldCode> = new Set(["PANE_NOT_READY", "NO_SESSION", "DRAFT_PENDING", "INPUT_NOT_READY", "PANE_BUSY", "MODEL_CONTROL_DOWN"]);
 // RSI 11/12 (9/12 13:30 Cody: "The model is not advertised by this CLI." counted as a failure, not a final refusal): the catalogue's own answer is final too.
 // A model/configure that waits this long on a pane that never comes ready is named to Nous once; it keeps waiting.
 export const HELD_WAIT_NOTICE_MS = 15 * 60_000;
@@ -59,7 +59,7 @@ export interface HeldDispatchDeps {
   repository: Pick<ControlRepository, "get" | "list" | "write" | "listActive">;
   level(): Promise<NousLoadLevel>;
   /** Sends the text to the pane as its next prompt (after its current turn), or sets its model; throws or returns ok false when it cannot. `dropped`: an approved item removed unsent (no longer wanted, or with ok false failed for good). */
-  deliver(item: HeldDelivery): Promise<{ ok: boolean; result: string; dropped?: boolean }>;
+  deliver(item: HeldDelivery): Promise<{ ok: boolean; result: string; dropped?: boolean; holdCode?: NousHoldCode }>;
   notice(owner: string, key: string, line: string): Promise<void>;
   /** Writes an approved item's decision outcome once it arrived or went back. */
   settled?(owner: string, decisionId: string, outcome: string): Promise<void>;
@@ -182,16 +182,18 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         if (!mayDeliver(level, item.priority)) continue;
         const target = { roomId: queue.roomId, roomName: queue.roomName, paneId: queue.paneId, paneName: queue.paneName };
         let error: string | null = null;
+        let code: NousHoldCode | null = null;
         let dropped = false;
         if (!setting(item) && !item.paid) release(queue.paneId, item.text, true);
         try {
           const deliver = () => deps.deliver({ owner, roomId: queue.roomId, paneId: queue.paneId, paneName: queue.paneName, text: item.text, ...(item.model ? { model: item.model } : {}), ...(item.configure ? { configure: item.configure } : {}),
             ...(item.approved ? { approved: item.approved } : {}), ...(item.paid ? { paid: item.paid } : {}) });
           const outcome = await (item.paid ? paidRelease.run({ owner, paneId: queue.paneId }, deliver) : deliver());
-          if (!outcome.ok) error = outcome.result;
+          if (!outcome.ok) { error = outcome.result; code = outcome.holdCode ?? null; }
           dropped = outcome.dropped === true;
         } catch (cause) {
           error = cause instanceof Error ? cause.message : String(cause);
+          code = holdCodeOf(cause);
         }
         if ((error !== null || dropped) && !setting(item) && !item.paid) release(queue.paneId, item.text, false);
         if (dropped) {
@@ -207,9 +209,9 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         }
         // R65-1: waiting for a model's empty prompt is not a failed delivery. Keep it across long turns/drafts and startup.
         // A menu that did not confirm is a failed try (5/11 Bruno/Bob: kept forever, each minute's try ended in an Esc "Kept model").
-        if (((item.model || item.configure) && /Native state is unknown|Pane has no active session|Send or clear the current CLI draft|not confirmed ready for input|Wait for (?:the OpenCode|this CLI) turn to finish|is working; change its model after the current turn|Live (?:Codex|OpenCode) model control is unavailable/i.test(error)) || ((item.approved || item.paid) && /^Waits for an empty prompt/.test(error))) {
+        if (((item.model || item.configure) && code && HELD_WAIT_CODES.has(code)) || ((item.approved || item.paid) && code === "AWAITS_PROMPT")) {
           // 30/11 Dino/Finn: 83 silent minutes of "Native state is unknown" while a handover brief waited behind the model change.
-          if (!item.waitNoticed && /Waits for an empty prompt|Native state is unknown|Pane has no active session/i.test(error) && Date.parse(now()) - Date.parse(item.heldAt) >= HELD_WAIT_NOTICE_MS) {
+          if (!item.waitNoticed && (code === "AWAITS_PROMPT" || code === "PANE_NOT_READY" || code === "NO_SESSION") && Date.parse(now()) - Date.parse(item.heldAt) >= HELD_WAIT_NOTICE_MS) {
             await change(owner, target, (items) => items.map((entry) => entry.id === item.id ? { ...entry, waitNoticed: true } : entry));
             const what = item.model ? "model change" : item.configure ? "configure" : item.paid ? "prompt" : "approved text";
             await deps.notice(owner, `held-waiting:${item.id}`, `A ${what} held for ${queue.roomName}/${queue.paneName} since ${item.heldAt.slice(11, 16)} UTC still waits (${error})`
@@ -218,9 +220,9 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
           continue;
         }
         // 31/10 Alex/Max: a text left as an unsent draft is in the composer and Nous already has its line; typing it again would double it.
-        const drafted = /unsent draft/.test(error);
+        const drafted = code === "DRAFT_LEFT";
         // 30/11 09:45 Nous Upgrades/Cody, Andy, Dana, Emma: gemini-4-neon held on starting Antigravity panes was tried 3 times against a menu that never lists it.
-        const unlisted = Boolean(item.model) && MODEL_MENU_LACKS.test(error);
+        const unlisted = Boolean(item.model) && (code === "MODEL_NOT_IN_MENU" || code === "MODEL_NOT_LISTED");
         const attempts = drafted || unlisted ? HELD_MAX_ATTEMPTS : item.attempts + 1;
         // A failed model change takes the texts held behind it back too: they must not run on the model they waited to leave.
         let behind: HeldText[] = [];
@@ -231,7 +233,7 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         });
         // 2026-10-30 REVIEW (Alex/Dana: held texts failed 3 tries twice while its Codex read UNKNOWN): a pane not ready on 2 tries is named once, before the last try.
         const what = item.model ? "model change" : item.configure ? "configure" : "text";
-        if (attempts === HELD_MAX_ATTEMPTS - 1 && /not confirmed ready for input|UNKNOWN/i.test(error)) {
+        if (attempts === HELD_MAX_ATTEMPTS - 1 && (code === "INPUT_NOT_READY" || code === "PANE_NOT_READY")) {
           await deps.notice(owner, `held-stuck:${item.id}`, `${queue.roomName}/${queue.paneName} was not ready for input on ${attempts} tries of a ${what} held since ${item.heldAt.slice(11, 16)} UTC `
             + `(${error}): read it (space_read_pane); if its CLI is stuck, restart it (space_restart_pane) and the ${what} goes after. One try is left.`);
         }

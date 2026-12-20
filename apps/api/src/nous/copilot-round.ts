@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { NousDecision } from "@space/contracts";
 import type { NousCopilotItem } from "./tool-deps.js";
 import type { NousTurnItem } from "./turn-items.js";
 
@@ -26,10 +27,12 @@ export const copilotRoundFileStore = (dir: string): CopilotRoundStore => ({
 export function createCopilotRound(store?: CopilotRoundStore) {
   // 3-4/12 stable: deploys minutes apart still re-listed MAIL in the restart hour (04:57/05:07Z, 05:10-05:40Z four times), so slots persist.
   let loading: Promise<Map<string, number>> | null = null;
-  return async (owner: string, items: readonly NousCopilotItem[], now: number): Promise<Array<[key: string, line: string, items: NousTurnItem[]]>> => {
+  return async (owner: string, items: readonly NousCopilotItem[], now: number, openDecisions: readonly Pick<NousDecision, "action">[] = []): Promise<Array<[key: string, line: string, items: NousTurnItem[]]>> => {
     const slots = await (loading ??= (store?.read() ?? Promise.resolve({})).catch(() => ({})).then((saved) => new Map(Object.entries(saved))));
     let changed = false;
-    const by = items.filter((item) => nousMovesItem(item.copilot, item.kind)).reduce((map, item) => map.set(item.copilot, [...(map.get(item.copilot) ?? []), item]), new Map<string, NousCopilotItem[]>());
+    // Step log 20/12 (mailrev:mSeT9rVqEf-B, open nous_decision:60f234c5): a review already waiting on an open operator decision moves only by the operator.
+    const asked = new Set(openDecisions.flatMap((decision) => decision.action?.type === "COPILOT" ? [`${decision.action.copilot}:${decision.action.itemId}`] : []));
+    const by = items.filter((item) => nousMovesItem(item.copilot, item.kind) && !asked.has(`${item.copilot}:${item.id}`)).reduce((map, item) => map.set(item.copilot, [...(map.get(item.copilot) ?? []), item]), new Map<string, NousCopilotItem[]>());
     const lines = [...by].flatMap(([copilot, open]): Array<[string, string, NousTurnItem[]]> => {
       const oldest = Math.min(...open.map((item) => Date.parse(item.createdAt ?? "") || now)), key = `${owner}/${copilot}`;
       const age = now - oldest, slot = Math.floor(age / COPILOT_QUIET_MS), seen = slots.get(key);

@@ -111,7 +111,7 @@ describe("Security Copilot matching", () => {
   });
 });
 
-function serviceFixture(feedOverrides: Partial<SecurityFeeds> = {}, askOwnHosts = false) {
+function serviceFixture(feedOverrides: Partial<SecurityFeeds> = {}, askOwnHosts = false, ready: () => Promise<boolean> = async () => true) {
   const store = new InMemorySpaceStore();
   const room = store.createRoom({ name: "Security", initialPaneCount: 0 });
   const ownerUserId = "user:operator";
@@ -129,7 +129,7 @@ function serviceFixture(feedOverrides: Partial<SecurityFeeds> = {}, askOwnHosts 
   const service = createSecurityCopilotService({
     repository, store: { updateSecurityCopilotMetadata: (paneId, metadata) => store.updateSecurityCopilotMetadata(paneId, metadata), listRooms: () => [{ id: room.id, ownerUserId }], listPanes: (roomId, includeClosed) => store.listPanes(roomId, includeClosed) },
     feeds, notifications: { raise: async (input) => { raised.push(input as NotificationRaiseInput); return {} as never; }, resolve: async (_owner, key) => { resolved.push(key); return 1; } },
-    kickoff: { ready: async () => true, send: async (target) => { kickoffs.push(target.id); } }, fetchPage: async () => "<html><body>Fixed CVE-2026-109618 in PHP 8.4.27</body></html>", now: () => clock,
+    kickoff: { ready, send: async (target) => { if (target.title === "throws") throw new Error("pane gone"); kickoffs.push(target.id); } }, fetchPage: async () => "<html><body>Fixed CVE-2026-109618 in PHP 8.4.27</body></html>", now: () => clock,
     askOwnHosts: async () => askOwnHosts
   });
   return { store, room, pane, repository, service, raised, resolved, kickoffs, owner: ownerUserId, tick: (ms: number) => { clock += ms; } };
@@ -577,6 +577,17 @@ describe("Security Copilot service", () => {
     expect(await service.next(owner, pane)).toMatchObject({ type: "BRIEF", brief: { text: expect.stringContaining("Triage the open findings") } });
     await service.setRun(owner, pane, "start");
     expect((await service.items(owner, pane)).briefs).toHaveLength(1);
+  });
+
+  it("says a Start whose kickoff was not typed, in the feed and the answer (20/12 Dana: RUNNING with no work and no word)", async () => {
+    const busy = serviceFixture({}, false, async () => false);
+    expect(await busy.service.setRun(busy.owner, busy.pane, "start", "SPACE_CONTROL")).toMatchObject({ status: "RUNNING", kickoffSent: false, kickoffSkipped: "BUSY" });
+    expect(await busy.service.events(busy.owner, busy.pane)).toEqual(expect.arrayContaining([expect.objectContaining({ type: "NOTE", status: "FAILED", payload: { kickoffSkipped: "BUSY" } })]));
+    const failing = serviceFixture();
+    const pane = { ...failing.pane, title: "throws" };
+    expect(await failing.service.setRun(failing.owner, pane, "start", "SPACE_CONTROL")).toMatchObject({ kickoffSent: false, kickoffSkipped: "FAILED" });
+    const ok = serviceFixture();
+    expect(await ok.service.setRun(ok.owner, ok.pane, "start", "OPERATOR")).not.toHaveProperty("kickoffSkipped");
   });
 
   it("serves a finding a pass left TRIAGING again 6 hours later, unless its host stopped (12/12 Bob: Triaging findings sat for hours)", async () => {

@@ -14,6 +14,8 @@ export class GmailMailboxError extends Error {
   /** `rateLimited`: Gmail's rate or quota limit, still answered after the retries; `retryAfterMs`: when Gmail said to try again. */
   constructor(readonly status: number, message: string, readonly rateLimited = false, readonly retryAfterMs: number | null = null) { super(message); }
 }
+/** A mailbox Space cannot read for this owner (ACCOUNT) or one this pane does not hold (NOT_MAIL_ACCOUNT): callers branch on it, never on the words (plan eGnPLOrIPPAU Φ1.1 8). */
+export const withMailCode = <E extends Error>(error: E, mailCode: "ACCOUNT" | "NOT_MAIL_ACCOUNT"): E & { mailCode: "ACCOUNT" | "NOT_MAIL_ACCOUNT" } => Object.assign(error, { mailCode });
 
 function header(headers: unknown, name: string): string {
   const found = Array.isArray(headers) ? headers.find((item: { name?: string }) => item?.name?.toLowerCase() === name) as { value?: string } | undefined : undefined;

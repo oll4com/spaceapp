@@ -7,7 +7,7 @@ import { z } from "zod";
 import {
   browserFrameWebSocketServerMessageSchema, browserStreamModeSchema, browserStreamTicketResponseSchema,
   browserStreamWebSocketClientMessageSchema, browserStreamWebSocketServerMessageSchema, idSchema,
-  type PaneBrowserSessionResponse, vncPresetListResponseSchema
+  type PaneBrowserSessionResponse, vncPresetListResponseSchema, withHoldCode
 } from "@space/contracts";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { operatorBrowserActor } from "./browser-actors.js";
@@ -194,7 +194,7 @@ export function registerPaneStreamRoutes(app: FastifyInstance, options: {
     const pane = await getPaneById(store, params.id);
     assertBrowserPaneCompatible(pane);
     const session = await store.getActivePaneBrowserSession(pane.id);
-    if (!session) throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+    if (!session) throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
     return browserStreamTicketResponseSchema.parse({
       websocket: browserSessionManager.issueFrameTicket(
         pane.id,
@@ -344,7 +344,7 @@ export function registerPaneStreamRoutes(app: FastifyInstance, options: {
     const pane = await getPaneById(store, params.id);
     assertBrowserPaneCompatible(pane);
     const session = await store.getActivePaneBrowserSession(pane.id);
-    if (!session) throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+    if (!session) throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
     return browserStreamTicketResponseSchema.parse({
       websocket: browserSessionManager.issueAudioTicket(
         pane.id,

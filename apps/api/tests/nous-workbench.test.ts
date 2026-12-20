@@ -42,7 +42,8 @@ describe("Nous's own folder (space_files_write) and Agent Files (space_agent_fil
     const wrote = await nous.execute("space_files_write", { path: "research/dns.md", text: "# DNS\n" }, ctx);
     expect(wrote).toMatchObject({ ok: true });
     expect(wrote.result).toContain(`${root}/nous/research/dns.md`);
-    expect((await nous.execute("space_files_write", { path: "nous/research/dns.md", text: "again" }, ctx)).result).toContain("exists: replace it");
+    // Φ1.1 9: files.ts codes the answer (FILE_EXISTS), so it is a refusal naming the mode, not a failed call.
+    expect(await nous.execute("space_files_write", { path: "nous/research/dns.md", text: "again" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("exists: replace it") });
     expect((await nous.execute("space_files_write", { path: `${root}/nous/research/dns.md`, text: "MX ok\n", mode: "append" }, ctx)).ok).toBe(true);
     expect(readFileSync(join(ownRoot, "research", "dns.md"), "utf8")).toBe("# DNS\nMX ok\n");
     // 27/11: panes (space group) can edit what Nous writes, e.g. mark a nous/upgrades/queue.md line DONE.
@@ -937,7 +938,7 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     expect((await nousFor({ paneNotices: { notify } as never }).execute("space_notify_operator", { room: "Cleo", pane: "Andy", title: "Sign in",
       items: [{ text: `Sign in: ${"x".repeat(251)}` }, { text: "Solve the CAPTCHA" }], checked: ["Vault: no login for this site"] }, ctx)).ok).toBe(true);
     expect((notify.mock.calls[0] as unknown[])[3]).toMatchObject({ items: [{ text: `Sign in: ${"x".repeat(190)}…` }, { text: "Solve the CAPTCHA" }] });
-    const roomTool = vi.fn(async () => ({ ok: false, display: "Could not change Andy's model",
+    const roomTool = vi.fn(async () => ({ ok: false, display: "Could not change Andy's model", holdCode: "DRAFT_PENDING" as const,
       result: JSON.stringify({ status: "FAILED", results: [{ paneId: andy.id, status: "FAILED", detail: "Send or clear the current CLI draft before changing model settings." }] }) }));
     expect((await nousFor({ roomTool: roomTool as never }).execute("space_set_pane_model", { room: "Cleo", pane: "Andy", modelId: "claude-opus-5-5" }, ctx)).result).toContain("space_clear_pane_draft");
   });
@@ -1064,10 +1065,20 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     // Daily Nous errors 14/11: "yes" or "1" while the turn runs goes after it as its next prompt too.
     expect((await nousFor({ roomTool: running as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "yes" }, ctx))).toMatchObject({ ok: true, display: "SENT_AS_PROMPT" });
     expect(calls.map(([name]) => name)).toEqual(["send_to_pane", "answer_pane_prompt", "send_to_pane"]);
+    // Φ1.1 review: Space Control's own "not waiting" (no fingerprint, screen not on a question) sends a sentence answer as a prompt too.
+    calls.length = 0;
+    const notWaiting = vi.fn(async (name: string, args: Record<string, unknown>) => {
+      calls.push([name, args]);
+      return name === "answer_pane_prompt" ? { ok: false, display: "Answering Andy failed", result: "The pane is not waiting for an answer; inspect it again.", holdCode: "NOT_WAITING" as const }
+        : { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" };
+    });
+    expect(await nousFor({ roomTool: notWaiting as never, inspectPane: (async () => ({ sessionId: "cli:s1", state: "UNKNOWN" })) as never })
+      .execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database" }, ctx)).toMatchObject({ ok: true });
+    expect(calls.map(([name]) => name)).toEqual(["answer_pane_prompt", "send_to_pane"]);
     // Daily Nous errors 3/12 (Oscar ×4): the prompt closed and the turn started before the fallback send; a refusal naming the pane's state.
     const busySend = vi.fn(async (name: string) => name === "answer_pane_prompt" ? { ok: false, display: "Andy is not waiting for an answer",
       result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead.", holdCode: "PANE_NOT_READY" as const, paneState: "IDLE" }
-      : { ok: false, display: "Send failed", result: JSON.stringify({ results: [{ paneId: andy.id, status: "FAILED", detail: "OpenCode already has an active turn." }] }) });
+      : { ok: false, display: "Send failed", holdCode: "PANE_BUSY" as const, result: JSON.stringify({ results: [{ paneId: andy.id, status: "FAILED", detail: "OpenCode already has an active turn.", evidence: { code: "PANE_BUSY" } }] }) });
     const late = await nousFor({ roomTool: busySend as never, inspectPane: (async () => ({ sessionId: "cli:s1", runtimeId: "cli:opencode", state: "RUNNING" })) as never })
       .execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database" }, ctx);
     expect(late).toMatchObject({ ok: false, refused: true, display: "Andy's prompt had closed", result: expect.stringContaining("its turn runs now (state RUNNING), so nothing was typed") });

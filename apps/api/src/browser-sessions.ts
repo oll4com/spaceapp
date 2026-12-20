@@ -9,6 +9,7 @@ import { totalmem } from "node:os";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { nanoid } from "nanoid";
 import type { BrowserHostActorContext, BrowserHostCaptureMetrics } from "@space/browser-host";
+import { createBrowserVerifyManager, type BrowserHostVerifySession, type BrowserHostVerifyStartInput } from "./browser-verify-sessions.js";
 import {
   browserFrameSchema,
   browserSelectStateSchema,
@@ -41,12 +42,13 @@ import {
   type BrowserTimelineEventSummary,
   type Pane,
   type PaneBrowserSession,
-  type PaneBrowserSessionResponse
+  type PaneBrowserSessionResponse, withHoldCode
 } from "@space/contracts";
 import type { BrowserSelectState, VaultHostFillResult, VaultHostTarget } from "@space/contracts";
 import { VAULT_BROKER_HOST_SOCKET_PATH, createSocketVaultBroker, sealedFillBroker } from "./vault/broker-client.js";
 import { readVaultTarget, runSealedFill, vaultPageFrames, type SealedFillPage } from "./vault/sealed-fill.js";
 import { blackOutBoxes, maskQrCodes } from "./browser-qr-mask.js";
+import { assertBrowserMaskApplied, BrowserMaskCheckError, type BrowserMaskEvaluation, type BrowserMaskFailureCode } from "./browser-mask-diagnostics.js";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, makeSpaceId, nowIso, redactMemoryText, type SpaceStore } from "@space/runtime";
 import { WEBAUTHN_BRIDGE_MS, bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, withWebAuthnNote, type WebAuthnBridgeInput, type WebAuthnPending } from "./browser-webauthn.js";
 import { BrowserControlHeldError } from "./browser-errors.js";
@@ -477,6 +479,10 @@ export interface BrowserSessionManager {
    * is verifiably signed in to (Google ListAccounts), so one sign-in serves every pane.
    */
   adoptPaneGoogleProfile?(source: PaneProfileSource, context?: BrowserHostActorContext): Promise<PaneProfileAdoptionResult>;
+  verifyStart?(input: BrowserHostVerifyStartInput, context?: BrowserHostActorContext): Promise<BrowserHostVerifySession>;
+  verifyStatus?(sessionId: string): Promise<BrowserHostVerifySession>;
+  verifyInput?(sessionId: string, input: BrowserRuntimeInput, traceId: string, context?: BrowserHostActorContext): Promise<void>;
+  verifyStop?(sessionId: string, traceId?: string, context?: BrowserHostActorContext): Promise<void>;
 }
 
 const SCREENCAST = { format: "jpeg", quality: 72, maxWidth: 1280, maxHeight: 720, everyNthFrame: 1 };
@@ -728,13 +734,16 @@ async function captureMaskedOnce(send: <T = unknown>(method: string, params?: Re
     }
     let blackOutFrames = !page || missed.length > 0 || frames.some(({ url }, index) => index > 0 && isPaymentFrameUrl(url));
     for (const [index, { frameId, sessionId }] of frames.entries()) {
+      let failure: BrowserMaskFailureCode = "ISOLATED_WORLD_FAILED";
       try {
         const world = await sendIn<{ executionContextId: number }>(sessionId, "Page.createIsolatedWorld", { frameId, worldName: "space-vault-mask" });
         masks.push({ contextId: world.executionContextId, sessionId });
-        const applied = await sendIn<{ result?: { value?: unknown } }>(sessionId, "Runtime.evaluate", { contextId: world.executionContextId, returnByValue: true, expression: VAULT_MASK_APPLY });
-        if (applied.result?.value !== true) throw new Error("mask not applied");
+        failure = "MASK_EVALUATION_FAILED";
+        const applied = await sendIn<BrowserMaskEvaluation>(sessionId, "Runtime.evaluate", { contextId: world.executionContextId, returnByValue: true, expression: VAULT_MASK_APPLY });
+        assertBrowserMaskApplied(applied);
       } catch (error) {
-        const message = `The masked screenshot could not mask the page: ${error instanceof Error ? error.message : "unknown"}.`;
+        const code = error instanceof BrowserMaskCheckError ? error.code : failure;
+        const message = `The masked screenshot could not mask the page: ${code} (${index === 0 ? "TOP_FRAME" : "CHILD_FRAME"}).`;
         if (index === 0) {
           const top = await sendIn<{ frameTree?: BrowserFrameTreeNode }>(sessionId, "Page.getFrameTree", {}).catch(() => null);
           throw top?.frameTree && top.frameTree.frame.id !== frameId ? new MaskFrameReplacedError(message) : new SpaceConflictError(message);
@@ -2965,7 +2974,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
   // shortcut: a Google sign-in started in a headless Chrome stays headless until its next launch, relaunch it headed on an
   // accounts.google.com navigation if Google refuses one there.
   let chromeUserAgent: Promise<string | null> | undefined;
-  const accountRoots = ["google-accounts", "cli-accounts"].map((name) => join(resolvePath(config.browserSessionsProfileRoot), name) + sep);
+  const accountRoots = ["google-accounts", "cli-accounts", "gateway-accounts"].map((name) => join(resolvePath(config.browserSessionsProfileRoot), name) + sep);
   async function headlessArgs(profilePath: string, { width, height }: ViewportSize): Promise<string[] | null> {
     const account = accountRoots.some((root) => resolvePath(profilePath).startsWith(root))
       || await googleSignInCookieState(profilePath).then((state) => state.hasSignInCookies, () => true);
@@ -3346,6 +3355,20 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     return dead.length > 0;
   }
 
+  const verifyManager = createBrowserVerifyManager<BrowserProfileRuntime>({
+    profileRoot: config.browserSessionsProfileRoot,
+    googleProfilePath: (ownerUserId, accountId) => googleBrowserProfilePathFor(config.browserSessionsProfileRoot, ownerUserId, accountId),
+    assertEnabled,
+    assertAllowedUrl: (url) => requestGuard.assertAllowed(url),
+    prepareSharedCliProfile,
+    withProfileLock,
+    getProfile: (path) => profiles.get(path),
+    launchProfile: (path) => launchProfile({ profilePath: path, viewport: "desktop" }, null),
+    closeProfile,
+    dispatchInput: dispatchBrowserRuntimeInput,
+    resolveStreamProfile: resolveBrowserStreamProfile
+  });
+
   /** Closes a pane's tabs in other accounts and leaves those Chromes; never inside the pane's own profile lock. */
   async function releaseAccountTabs(runtime: BrowserRuntime): Promise<void> {
     for (const [id, path] of [...runtime.pageProfiles]) {
@@ -3379,7 +3402,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
         }
       }
       profile.members.delete(runtime);
-      if (!profile.members.size && profiles.get(runtime.profilePath) === profile) await closeProfile(profile, runtime.profilePath);
+      if (!profile.members.size && !verifyManager.hasProfile(profile) && profiles.get(runtime.profilePath) === profile) await closeProfile(profile, runtime.profilePath);
     });
   }
 
@@ -3623,6 +3646,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     onFrame: (frame: BrowserBinaryFrame) => void | Promise<void>,
     hints: BrowserStreamHints = {}
   ): Promise<BrowserFrameStreamHandle> {
+    if (sessionId.startsWith("gw_verify:")) return verifyManager.startFrameStream(sessionId, mode, onFrame, hints);
     const session = await store.getPaneBrowserSession(sessionId);
     if (!session || !session.isActive) throw new SpaceNotFoundError(`Active browser session ${sessionId} was not found.`);
     const profile = resolveBrowserStreamProfile(mode, hints);
@@ -3677,7 +3701,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
 
   async function requireActiveSession(pane: Pane): Promise<PaneBrowserSession> {
     const session = await store.getActivePaneBrowserSession(pane.id);
-    if (!session) throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+    if (!session) throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
     return session;
   }
 
@@ -4060,7 +4084,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     assertEnabled();
     const boundedDimensions = dimensions ? browserViewportDimensionsSchema.parse(dimensions) : undefined;
     const session = await store.getActivePaneBrowserSession(pane.id);
-    if (!session) throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+    if (!session) throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
     await assertCanMutate(session, context);
     const updated = await store.updatePaneBrowserSession(session.sessionId, { viewport });
     const runtime = await ensureRuntime(updated);
@@ -4447,7 +4471,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     const panes: string[] = [];
     const stale: string[] = [];
     if (profiles.get(path) !== profile) return { held: false, panes, stale };
-    if (profileTails.has(path) || googleChecks.has(path)) return { held: true, panes, stale };
+    if (profileTails.has(path) || googleChecks.has(path) || verifyManager.hasProfile(profile)) return { held: true, panes, stale };
     for (const member of profile.members) {
       panes.push(member.paneId);
       const sessionId = [...runtimes].find(([, runtime]) => runtime === member)?.[0];
@@ -4745,7 +4769,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     async navigate(pane, url, _traceId, context) {
       assertEnabled();
       const session = await store.getActivePaneBrowserSession(pane.id);
-      if (!session) throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+      if (!session) throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
       await assertCanMutate(session, context);
       const updated = await navigateSession(session, url);
       return responseFor(updated, true);
@@ -4845,7 +4869,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       assertEnabled();
       const session = input.sessionId ? await store.getPaneBrowserSession(input.sessionId) : await store.getActivePaneBrowserSession(pane.id);
       if (!session || session.paneId !== pane.id || !session.isActive) {
-        throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+        throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
       }
       await assertCanMutate(session, context);
       if (input.type === "navigate") {
@@ -4926,6 +4950,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       for (const { timer } of googleCheckTimers.values()) clearTimeout(timer);
       googleCheckTimers.clear();
       await Promise.allSettled([...paneStarts.values(), ...runtimeStarts.values(), ...[...googleChecks.values()].map(check => check.promise), ...profileMoves, profileMoveRecovery]);
+      await verifyManager.closeAll();
       await Promise.all([...runtimes.keys()].map(dropRuntime));
     },
     async recoverCaptureJobs() {
@@ -4956,7 +4981,11 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       tickets.delete(token);
       return true;
     },
-    startAudioStream
+    startAudioStream,
+    verifyStart: (input) => verifyManager.start(input),
+    verifyStatus: async (sessionId) => verifyManager.status(sessionId),
+    verifyInput: (sessionId, input) => verifyManager.dispatchInput(sessionId, input),
+    verifyStop: (sessionId) => verifyManager.stop(sessionId)
   });
 }
 

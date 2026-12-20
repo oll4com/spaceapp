@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createNousTools } from "../src/nous/tools.js";
 import { queueReadText, sinceLastRead } from "../src/nous/workbench.js";
 
 // Plan clipboard:ctLH0WLP19Wf B3 (operator 30/11): a queue read again in a later turn says since when nothing moved (the same turn's repeat: repeat-read.ts).
@@ -52,5 +53,13 @@ describe("Nous's duty rounds", () => {
     read("p3", "t5", long, 10);
     expect(read("p3", "t6", long, 19)).toBe("Unchanged since your last read at 06:10 UTC (the same since 06:10 UTC): after a new report. Call it again in this turn for the whole answer.");
     expect(read("p3", "t6", long, 19.5)).toBe(long);
+  });
+  it("step log 19-20/12: a later turn's identical world section read within 10 minutes is one line; its repeat in that turn is whole", async () => {
+    const section = `## Plan map\n${"- plan waits on its pane\n".repeat(20)}`;
+    const tools = createNousTools({ world: async () => section } as never);
+    const read = (turnId: string) => tools.execute("space_world", { section: "Plan map" }, { owner: "user:world", turnId, callId: "c", traceId: "t" } as never);
+    expect((await read("turn:w1")).result).toBe(section);
+    expect((await read("turn:w2")).result).toMatch(/^Unchanged since your last read at \d\d:\d\d UTC .*Call it again in this turn for the whole answer\.$/);
+    expect((await read("turn:w2")).result).toBe(section);
   });
 });

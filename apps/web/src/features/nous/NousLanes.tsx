@@ -100,6 +100,7 @@ export function NousLanes({ active }: { active: boolean }) {
   const laneTurns = stats?.lanes.reduce((sum, lane) => sum + lane.turns, 0) ?? 0;
   const cost = stats?.lanes.reduce((sum, lane) => sum + lane.costUsd, 0) ?? 0;
   const failed = stats?.lanes.reduce((sum, lane) => sum + lane.failed, 0) ?? 0;
+  const stopped = stats?.lanes.reduce((sum, lane) => sum + (lane.stopped ?? 0), 0) ?? 0;
   const avg = laneTurns && stats ? stats.lanes.reduce((sum, lane) => sum + lane.avgSeconds * lane.turns, 0) / laneTurns : 0;
   const share = stats?.nousTurns ? Math.round((laneTurns / stats.nousTurns) * 100) : 0;
   const running = lanes.filter((lane) => lane.running).length;
@@ -120,6 +121,7 @@ export function NousLanes({ active }: { active: boolean }) {
             {kpi("Cost", money(cost))}
             {kpi("Average turn", duration(avg))}
             {kpi("Most at once", <AnimatedNumber value={stats.peakConcurrent} />)}
+            {stopped > 0 && kpi("Stopped", <AnimatedNumber value={stopped} />)}
             {kpi("Failed", <AnimatedNumber value={failed} />, failed ? "danger" : undefined)}
           </section>
           <figure className="nous-lanes-chart">
@@ -144,6 +146,7 @@ export function NousLanes({ active }: { active: boolean }) {
                   <div><dt>{t("Turns")}</dt><dd>{own.turns}</dd></div><div><dt>{t("Reports")}</dt><dd>{own.reports}</dd></div>
                   <div><dt>{t("Cost")}</dt><dd>{money(own.costUsd)}</dd></div><div><dt>{t("Average turn")}</dt><dd>{duration(own.avgSeconds)}</dd></div>
                   <div><dt>{t("Output tokens")}</dt><dd>{own.outputTokens.toLocaleString()}</dd></div><div><dt>{t("Failed")}</dt><dd>{own.failed}</dd></div>
+                  {own.stopped > 0 && <div><dt>{t("Stopped")}</dt><dd>{own.stopped}</dd></div>}
                 </dl>
               ) : null}
               {own?.tools.length ? (

@@ -92,7 +92,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     // Stable 2026-10-22: a path inside a folder its agent keeps private (mode 700) answered "No file or folder" and Nous kept looking.
     // API audit 5/11: a missing path is the caller's 404 (a clicked workspace path in a text answered 500 and logged an error).
     const real = await realpath(absolute).catch(async (error: unknown) => { throw code(error) === "EACCES" ? await privatePath(shown)
-      : new SpaceNotFoundError(`No file or folder ${shown || "."} under the agent workspace. ${await nearest(shown)} Search names with space_files_list find instead of guessing.`); });
+      : withHoldCode(new SpaceNotFoundError(`No file or folder ${shown || "."} under the agent workspace. ${await nearest(shown)} Search names with space_files_list find instead of guessing.`), "NOT_FOUND"); });
     const realRoot = await realpath(root);
     const realOwn = await ownReal();
     const folder = await stat(real).then((info) => info.isDirectory(), () => false);
@@ -244,7 +244,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     const rooms = new Set((await deps.rooms(owner)).map((room) => room.id));
     if (!artifact || artifact.deletedAt || !artifact.roomId || !rooms.has(artifact.roomId) || !(isAgentFileArtifact(artifact) || isRoomMediaArtifact(artifact))) {
       const deleted = artifact?.deletedAt ? ` It was deleted ${artifact.deletedAt.slice(0, 10)}, so nothing reads it again.` : "";
-      throw new Error(`No Agent Files or Media artifact ${id} in your rooms.${deleted} ${await nearArtifacts(owner, id)}`);
+      throw withHoldCode(new Error(`No Agent Files or Media artifact ${id} in your rooms.${deleted} ${await nearArtifacts(owner, id)}`), "NOT_FOUND");
     }
     return artifact;
   }
@@ -255,13 +255,13 @@ export function createNousFiles(deps: NousFilesDeps) {
     // 4/11 REVIEW (refs.files named a folder): a folder's answer names its files, so the next call names them.
     if (info.isDirectory()) {
       const names = (await readdir(file, { withFileTypes: true })).filter((entry) => entry.isFile() && !deniedPath(entry.name)).map((entry) => `${label.replace(/\/+$/, "")}/${entry.name}`).sort();
-      throw Object.assign(new Error(`${label} is a folder; name its files one by one${names.length ? `: ${names.join(", ")}` : " (it holds no files)"}.`), { folder: true });
+      throw withHoldCode(new Error(`${label} is a folder; name its files one by one${names.length ? `: ${names.join(", ")}` : " (it holds no files)"}.`), "IS_FOLDER");
     }
     if (!info.isFile()) throw new Error(`${label} is not a file.`);
     // R65-2: a PDF/video need not contain an early NUL, and the text reader's size limit is not an artifact limit.
     if (binaryArtifact) {
       await access(file, constants.R_OK).catch((error: unknown) => { throw code(error) === "EACCES" ? privateFile(label) : error; });
-      throw Object.assign(new Error(`${label} is a binary file; only text is read.`), { binary: true });
+      throw withHoldCode(new Error(`${label} is a binary file; only text is read.`), "BINARY_FILE");
     }
     const handle = await open(file, "r").catch((error: unknown) => { throw code(error) === "EACCES" ? privateFile(label) : error; });
     // No Arbitrary Limits (Daily errors 12/11 10:00 UTC: a 46 MB log refused "files up to 8 MB are read"): a file past 8 MB streams and
@@ -270,7 +270,7 @@ export function createNousFiles(deps: NousFilesDeps) {
       try {
         const head = Buffer.alloc(8_192);
         const { bytesRead } = await handle.read(head, 0, head.length, 0);
-        if (head.subarray(0, bytesRead).includes(0)) throw Object.assign(new Error(`${label} is a binary file; only text is read.`), { binary: true });
+        if (head.subarray(0, bytesRead).includes(0)) throw withHoldCode(new Error(`${label} is a binary file; only text is read.`), "BINARY_FILE");
         let total = 0;
         let part = "";
         for await (const chunk of handle.createReadStream({ encoding: "utf8", start: 0, autoClose: false }) as AsyncIterable<string>) {
@@ -284,7 +284,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     }
     let buffer: Buffer;
     try { buffer = await handle.readFile(); } finally { await handle.close(); }
-    if (buffer.subarray(0, 8_192).includes(0)) throw Object.assign(new Error(`${label} is a binary file; only text is read.`), { binary: true });
+    if (buffer.subarray(0, 8_192).includes(0)) throw withHoldCode(new Error(`${label} is a binary file; only text is read.`), "BINARY_FILE");
     const text = buffer.toString("utf8");
     const start = Math.min(Math.max(0, offset), text.length);
     const part = text.slice(start, start + size);
@@ -412,11 +412,11 @@ export function createNousFiles(deps: NousFilesDeps) {
       const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK
         | (input.mode === "write" ? constants.O_EXCL : input.mode === "replace" ? constants.O_TRUNC : constants.O_APPEND);
       const name = basename(absolute);
-      const refused = (error: unknown) => code(error) === "EEXIST" ? new Error(`${shown} exists: replace it (mode replace) or add to it (mode append).`)
-        : ["ELOOP", "ENXIO", "EISDIR"].includes(code(error) ?? "") ? new Error(`${shown} is not a regular file: choose another name.`)
-        : ["EACCES", "EPERM"].includes(code(error) ?? "") ? new Error(`${shown} is not writable by Space: have the pane that wrote it run chmod 664 on it, or write another file.`) : error;
+      const refused = (error: unknown) => code(error) === "EEXIST" ? withHoldCode(new Error(`${shown} exists: replace it (mode replace) or add to it (mode append).`), "FILE_EXISTS")
+        : ["ELOOP", "ENXIO", "EISDIR"].includes(code(error) ?? "") ? withHoldCode(new Error(`${shown} is not a regular file: choose another name.`), "NOT_REGULAR_FILE")
+        : ["EACCES", "EPERM"].includes(code(error) ?? "") ? withHoldCode(new Error(`${shown} is not writable by Space: have the pane that wrote it run chmod 664 on it, or write another file.`), "NOT_WRITABLE") : error;
       // 2/12 (×2 raw ENOENT on /proc/self/fd/N): a folder a pane made (2755) takes no new file in any mode; name the folder, not the descriptor.
-      const folderShut = () => new Error(`${dirname(shown)}/ is a folder a pane made that Space may not write: write the file in another folder of yours, or have that pane run chmod 2775 on it.`);
+      const folderShut = () => withHoldCode(new Error(`${dirname(shown)}/ is a folder a pane made that Space may not write: write the file in another folder of yours, or have that pane run chmod 2775 on it.`), "NOT_WRITABLE");
       let handle: FileHandle | null = null;
       try {
         handle = await open(join(descriptorPath(parent), name), flags, 0o644).catch((error: unknown) => {
@@ -429,7 +429,7 @@ export function createNousFiles(deps: NousFilesDeps) {
           return written(input.mode, shown, bytes, size);
         }
         const before = await handle.stat();
-        if (!before.isFile()) throw new Error(`${shown} is not a regular file: choose another name.`);
+        if (!before.isFile()) throw withHoldCode(new Error(`${shown} is not a regular file: choose another name.`), "NOT_REGULAR_FILE");
         if (before.size + bytes > NOUS_OWN_FILE_MAX_BYTES) throw new Error(`${shown} would grow past ${NOUS_OWN_FILE_MAX_BYTES} bytes: start another file.`);
         await handle.writeFile(input.text);
         await handle.chmod(0o664).catch(() => undefined);
@@ -480,11 +480,11 @@ export function createNousFiles(deps: NousFilesDeps) {
       const file = await workspacePath(path);
       const info = await stat(file.absolute);
       if (!info.isFile()) throw new Error(`${file.shown} is not a file.`);
-      if (info.size > MAX_FILE_BYTES) throw new Error(`${file.shown} is ${Math.round(info.size / 1_048_576)} MB; files up to 8 MB are read.`);
+      if (info.size > MAX_FILE_BYTES) throw withHoldCode(new Error(`${file.shown} is ${Math.round(info.size / 1_048_576)} MB; files up to 8 MB are read.`), "TOO_BIG");
       const handle = await open(file.absolute, "r").catch((error: unknown) => { throw code(error) === "EACCES" ? privateFile(file.shown) : error; });
       let buffer: Buffer;
       try { buffer = await handle.readFile(); } finally { await handle.close(); }
-      if (buffer.subarray(0, 8_192).includes(0)) throw new Error(`${file.shown} is a binary file; only text is read.`);
+      if (buffer.subarray(0, 8_192).includes(0)) throw withHoldCode(new Error(`${file.shown} is a binary file; only text is read.`), "BINARY_FILE");
       return { label: file.shown, text: buffer.toString("utf8") };
     },
     /**
@@ -542,7 +542,7 @@ export function createNousFiles(deps: NousFilesDeps) {
           const part = await slice(file, label, 0, NOUS_DECISION_FILE_MAX, !!artifact && agentFilePreviewKind(artifact) !== "TEXT").catch(async (error: unknown) => {
             // R28-1 (31/10 20:04, 1/11 11:12 UTC: a signed PDF and a demo video, both Agent Files, were refused "binary"): an artifact the
             // operator opens in Agent Files or the room's Media is named as what it is; a binary path stays refused.
-            if (!(error as { binary?: unknown }).binary || !ref.startsWith("artifact:")) throw error;
+            if (holdCodeOf(error) !== "BINARY_FILE" || !ref.startsWith("artifact:")) throw error;
             const artifact = await ownedArtifact(owner, ref);
             const agentFile = isAgentFileArtifact(artifact);
             // Operator 18/12: the card shows the file itself (preview, MB), not only this line.

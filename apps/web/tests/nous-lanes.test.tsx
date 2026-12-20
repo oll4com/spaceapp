@@ -12,8 +12,8 @@ const lanes: NousLaneView[] = [
 ];
 
 const stats: NousLaneStats = { since: "2026-12-19T00:00:00.000Z", bucket: "hour", buckets: 3, nousTurns: 8, peakConcurrent: 2, lanes: [
-  { id: "pane-steward", title: "Pane Steward", turns: 3, failed: 1, costUsd: 0.5, outputTokens: 1200, avgSeconds: 40, reports: 3, tools: [{ name: "space_lane_report", calls: 3, failed: 0, held: 0 }, { name: "space_send_to_pane", calls: 4, failed: 1, held: 2 }], series: [1, 0, 2] },
-  { id: "copilot-desk", title: "Copilot Desk", turns: 1, failed: 0, costUsd: 0.1, outputTokens: 300, avgSeconds: 20, reports: 1, tools: [], series: [0, 1, 0] }] };
+  { id: "pane-steward", title: "Pane Steward", turns: 3, failed: 1, stopped: 1, costUsd: 0.5, outputTokens: 1200, avgSeconds: 40, reports: 3, tools: [{ name: "space_lane_report", calls: 3, failed: 0, held: 0 }, { name: "space_send_to_pane", calls: 4, failed: 1, held: 2 }], series: [1, 0, 2] },
+  { id: "copilot-desk", title: "Copilot Desk", turns: 1, failed: 0, stopped: 0, costUsd: 0.1, outputTokens: 300, avgSeconds: 20, reports: 1, tools: [], series: [0, 1, 0] }] };
 const log: NousLaneLogPage = { before: null, events: [
   { at: "2026-12-19T06:01:02.000Z", step: "tool", lane: "pane-steward", turnId: "nous_turn:t1", problem: true, fields: { name: "space_close_pane", status: "REFUSED", ms: 12, args: { pane: "Andy" }, result: "Andy is kept open" } },
   { at: "2026-12-19T06:01:00.000Z", step: "lane.line", lane: "pane-steward", turnId: null, problem: false, fields: { key: "finished:pane:a1", line: "Finished pane Andy" } }] };
@@ -42,6 +42,8 @@ describe("Nous Lanes tab", () => {
     const kpis = await screen.findByRole("region", { name: "Lane statistics" });
     expect(kpis.textContent).toContain("Share of Nous's turns50%");
     expect(kpis.textContent).toContain("Most at once2");
+    expect(kpis.textContent).toContain("Stopped1");
+    expect(kpis.textContent).toContain("Failed1");
     expect(screen.getByRole("img", { name: "Lane turns per hour" })).toBeTruthy();
     const tools = screen.getByRole("list", { name: "Tools used" }).textContent;
     expect(tools).toContain("space_lane_report");

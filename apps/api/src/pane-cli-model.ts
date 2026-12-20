@@ -103,7 +103,7 @@ export function createPaneCliModel(options: {
     const before = await readPaneNativeModelSettings(active);
     let model = before.models.find((entry) => entry.id === input.modelId);
     if (!model || !model.supportedReasoningEfforts.includes(input.reasoningEffort)) {
-      throw new SpaceConflictError("The selected model settings are not advertised by this CLI.");
+      throw withHoldCode(new SpaceConflictError("The selected model settings are not advertised by this CLI."), "MODEL_NOT_LISTED");
     }
     if (active.runtimeId === 'cli:gemini' && model.reasoningOptions?.length) {
       const variantId = model.id.replace(/-(minimal|low|medium|high|xhigh|max)$/, `-${input.reasoningEffort}`);
@@ -156,20 +156,20 @@ export function createPaneCliModel(options: {
     const socketPath = codexPrivateAppServerSocketPath(refreshedSession);
     const directAvailable = await codexSessionSocketProbe(socketPath);
     if (!directAvailable) {
-      throw new SpaceFeatureDisabledError(
+      throw withHoldCode(new SpaceFeatureDisabledError(
         "CODEX_SESSION_CONTROL_UNAVAILABLE",
         "Live Codex model control is unavailable; the current CLI session was left unchanged."
-      );
+      ), "MODEL_CONTROL_DOWN");
     }
     const directControl = codexSocketControlFactory(socketPath);
     let models: CodexAppServerSocketModelOption[];
     try {
       models = await (verify ? local.refresh : local.get)(refreshedSession.sessionId, () => directControl.listModels());
     } catch {
-      throw new SpaceFeatureDisabledError(
+      throw withHoldCode(new SpaceFeatureDisabledError(
         "CODEX_SESSION_CONTROL_UNAVAILABLE",
         "Live Codex model control is unavailable; the current CLI session was left unchanged."
-      );
+      ), "MODEL_CONTROL_DOWN");
     }
     if (isCodexAzureProfile(refreshedSession.accountProfileId) && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
       models = await loadAzureCatalog(models);
@@ -183,10 +183,10 @@ export function createPaneCliModel(options: {
     // Its confirmed selection outranks persisted ownership and writer locks.
     // undefined means an older multiplexer; null means a selection is pending.
     const primaryThreadId = await directControl.readCurrentThreadId?.().catch(() => {
-      throw new SpaceFeatureDisabledError(
+      throw withHoldCode(new SpaceFeatureDisabledError(
         "CODEX_SESSION_CONTROL_UNAVAILABLE",
         "Live Codex model control is unavailable; the current CLI session was left unchanged."
-      );
+      ), "MODEL_CONTROL_DOWN");
     });
     let threadId = primaryThreadId !== undefined ? primaryThreadId : await resolvePaneCodexThreadId({
       store, session: refreshedSession, traceId, findThreadId: options.findCodexThreadId
@@ -205,10 +205,10 @@ export function createPaneCliModel(options: {
     // report it like an unavailable catalog instead of a server error.
     const nativeSettings = threadId && directControl.readThreadSettings
       ? await directControl.readThreadSettings(threadId).catch(() => {
-          throw new SpaceFeatureDisabledError(
+          throw withHoldCode(new SpaceFeatureDisabledError(
             "CODEX_SESSION_CONTROL_UNAVAILABLE",
             "Live Codex model control is unavailable; the current CLI session was left unchanged."
-          );
+          ), "MODEL_CONTROL_DOWN");
         })
       : null;
     const isSessionOwnedThread = refreshedSession.codexThreadId === threadId;

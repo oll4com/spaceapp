@@ -40,7 +40,8 @@ export function laneStats(facts: readonly NousTurnFacts[], since: string, bucket
         }
       }
       const seconds = turns.reduce((sum, turn) => sum + Math.max(0, Date.parse(turn.endedAt) - Date.parse(turn.startedAt)) / 1000, 0);
-      return { id: lane.id, title: lane.title, turns: turns.length, failed: turns.filter((turn) => turn.status !== "DONE").length,
+      return { id: lane.id, title: lane.title, turns: turns.length, failed: turns.filter((turn) => turn.status === "FAILED" || turn.status === "TIMEOUT").length,
+        stopped: turns.filter((turn) => turn.status === "STOPPED").length,
         costUsd: turns.reduce((sum, turn) => sum + (turn.costUsd ?? 0), 0), outputTokens: turns.reduce((sum, turn) => sum + outputTokens(turn.tokens), 0),
         avgSeconds: turns.length ? seconds / turns.length : 0, reports: tools.get("space_lane_report")?.calls ?? 0,
         tools: [...tools.values()].sort((a, b) => b.calls - a.calls), series };

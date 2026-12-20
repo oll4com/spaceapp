@@ -104,5 +104,8 @@ describe("space_files_read and space_files_list on a path that does not exist", 
     const answer = await tools({ rooms: async () => [alpha], listPanes: async () => [], files }).execute("space_files_read", { path: "reports/blob.bin" }, ctx);
     expect(answer).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("refused") });
     expect(answer.result).toContain("is a binary file");
+    // Φ1.1 9: a folder named as a file is refused by its code (IS_FOLDER) too, its answer naming the files.
+    const folder = await tools({ rooms: async () => [alpha], listPanes: async () => [], files }).execute("space_files_read", { path: "reports" }, ctx);
+    expect(folder).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("reports is a folder; name its files one by one") });
   });
 });

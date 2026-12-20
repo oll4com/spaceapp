@@ -6,7 +6,7 @@ import type { AccountPool, StoredCredentials } from "../accounts/account-pool.js
 import type { CredentialCipher } from "../credential-cipher.js";
 import { fetchQuotaSummary, loadCodeAssist } from "../providers/antigravity/code-assist.js";
 import { AntigravityAuthError, parseAntigravityTokenFile, refreshGoogleAccessToken } from "../providers/antigravity/oauth.js";
-import { refreshAntigravityAccountUsage, storeAntigravityUsage } from "../providers/antigravity/usage-refresh.js";
+import { refreshAntigravityAccountUsage, storeAntigravityUsage, verifyReason } from "../providers/antigravity/usage-refresh.js";
 import { createAdminGuard, publicAccountSummary, type ProviderAccountActions } from "./codex-sign-in.js";
 
 /**
@@ -93,6 +93,20 @@ export function antigravityAccountActions(options: { repository: GatewayReposito
     },
     async refreshUsage(account) {
       await refreshAntigravityAccountUsage({ repository: options.repository, pool: options.pool, account, fetchImpl: options.fetchImpl });
+    },
+    async verifyUrl(account) {
+      const credentials = await options.pool.credentials(account, { allowFreePlan: true });
+      const info = await loadCodeAssist(credentials.accessToken, { fetchImpl: options.fetchImpl });
+      if (!info.verifyRequired) {
+        await refreshAntigravityAccountUsage({ repository: options.repository, pool: options.pool, account, fetchImpl: options.fetchImpl }).catch(() => undefined);
+        return { verifyRequired: false, validationUrl: null, message: null, email: account.email };
+      }
+      return {
+        verifyRequired: true,
+        validationUrl: info.validationUrl ?? null,
+        message: verifyReason(info.verifyRequired),
+        email: account.email
+      };
     }
   };
 }

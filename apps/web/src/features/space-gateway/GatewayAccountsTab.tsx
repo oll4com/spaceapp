@@ -6,6 +6,7 @@ import { AvailabilityFilterBar, countAvailability } from "../toolbar-metrics/Acc
 import { anthropicBillLines } from "../toolbar-metrics/account-entries.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { AddAccount, CopyButton, SignInAgain } from "./gateway-add-account.js";
+import { GatewayAccountVerifyBrowser } from "./GatewayAccountVerifyBrowser.js";
 import { RemainingBar, TrendChart } from "./gateway-charts.js";
 import { errorText, type SpaceGatewayClient } from "./gateway-client.js";
 import { PoolModels } from "./PoolModels.js";
@@ -22,7 +23,8 @@ const remaining = (used: number | null) => (used === null ? null : Math.max(0, 1
 const statusFilters: { value: string; label: string }[] = [
   { value: "ALL", label: "All statuses" }, { value: "ACTIVE", label: "Active" }, { value: "PAUSED", label: "Paused" },
   { value: "RATE_LIMITED", label: "Rate limited" }, { value: "QUOTA_EXCEEDED", label: "Quota used up" },
-  { value: "REAUTH_REQUIRED", label: "Sign in again" }, { value: "DEACTIVATED", label: "Deactivated" }
+  { value: "VERIFY_REQUIRED", label: "Verify needed" }, { value: "REAUTH_REQUIRED", label: "Sign in again" },
+  { value: "DEACTIVATED", label: "Deactivated" }
 ];
 
 const resetOutcomes: Record<string, string> = {
@@ -57,6 +59,7 @@ function UsageWindows({ account, windows, now, compact = false }: {
 
 /** Accounts Space Gateway stopped using until they sign in again. */
 const needsSignIn = (account: Pick<GatewayAccount, "status">) => account.status === "REAUTH_REQUIRED" || account.status === "DEACTIVATED";
+const needsVerify = (account: Pick<GatewayAccount, "status" | "statusReason">) => chipStatus(account) === "VERIFY_REQUIRED";
 
 function tokenExpiry(expiresAt: string | null, now: number, status: GatewayAccount["status"]) {
   if (!expiresAt) return "Unknown";
@@ -78,12 +81,14 @@ function AccountSwitch({ account, compact = false, disabled = false, detail, onC
 
 const yesNo = (value: boolean | null, yes: string, no: string) => (value === null ? "Unknown" : value ? yes : no);
 
-function AccountDetail({ account, client, settings, hideEmails, now, openSignIn, onChanged, ledgerRow = null }: {
+function AccountDetail({ account, client, settings, hideEmails, now, openSignIn, openVerify, onChanged, ledgerRow = null }: {
   account: GatewayAccount; client: SpaceGatewayClient; settings: GatewaySettings | null; hideEmails: boolean; now: number;
   /** This provider's free-token ledger row (granted, spent, left), when it is a free or granted pool. */
   ledgerRow?: GatewayFreeLedger["rows"][number] | null;
   /** Changes when the list's "Sign in again" label was clicked: opens the sign-in. */
   openSignIn: number;
+  /** Changes when the list's "Verify needed" label was clicked: opens browser verification. */
+  openVerify: number;
   onChanged: (message?: string) => void;
 }) {
   const [detail, setDetail] = useState<GatewayAccountDetail | null>(null);
@@ -94,6 +99,7 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
   const [confirm, setConfirm] = useState<"remove" | "reset" | "export" | null>(null);
   const [exported, setExported] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [bill, setBill] = useState<GatewayAnthropicBillingReport | null>(null);
   const timeFormat = settings?.displayTimeFormat ?? "24H";
   const apiKeyAccount = account.provider === "CLAUDE" && account.planType === "api";
@@ -104,7 +110,10 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
     return () => { active = false; };
   }, [apiKeyAccount, client, account.id]);
   const signInNeeded = needsSignIn(account);
+  const verifyNeeded = needsVerify(account);
   useEffect(() => { if (openSignIn && signInNeeded) setSigningIn(true); }, [openSignIn, signInNeeded]);
+  useEffect(() => { if (openVerify && verifyNeeded) setVerifying(true); }, [openVerify, verifyNeeded]);
+  useEffect(() => { if (!verifyNeeded) setVerifying(false); }, [verifyNeeded]);
   const [pools, setPools] = useState<GatewayPoolModels | null>(null);
   const loadPools = useCallback(() => { void client.poolModels?.().then(setPools).catch(() => undefined); }, [client]);
   useEffect(loadPools, [loadPools]);
@@ -156,7 +165,10 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
           {needsSignIn(account)
             ? <button type="button" className={`space-gateway-chip tone-${accountStatusTone(account.status)} is-action`} aria-expanded={signingIn}
               title="Sign this account in again" onClick={() => setSigningIn(true)}>{accountStatusLabel(account.status)}</button>
-            : <span className={`space-gateway-chip tone-${accountStatusTone(chipStatus(account))}`}>{accountStatusLabel(chipStatus(account))}</span>}
+            : verifyNeeded
+              ? <button type="button" className="space-gateway-chip tone-warn is-action" aria-expanded={verifying}
+                title="Verify this Google account" onClick={() => setVerifying(true)}>{accountStatusLabel("VERIFY_REQUIRED")}</button>
+              : <span className={`space-gateway-chip tone-${accountStatusTone(chipStatus(account))}`}>{accountStatusLabel(chipStatus(account))}</span>}
         </div>
       </header>
       {account.statusReason ? <p className="space-gateway-account-reason">{account.statusReason}</p> : null}
@@ -185,6 +197,27 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
             ? `${label} was added as a different account. Sign in with ${name} to bring this one back.`
             : `${name} is signed in again.`);
         }} />
+      ) : null}
+      {verifyNeeded ? (
+        <div className="gw-signin-needed" role="status">
+          <span>Google asks to verify this account before it can serve all models or read usage.</span>
+          <button type="button" className="space-gateway-button primary" aria-expanded={verifying} onClick={() => setVerifying(!verifying)}>
+            {verifying ? "Close verification" : "Verify account"}</button>
+        </div>
+      ) : null}
+      {verifying && verifyNeeded ? (
+        <GatewayAccountVerifyBrowser
+          accountId={account.id}
+          accountName={name}
+          client={client}
+          onCompleted={(message) => {
+            setVerifying(false);
+            setNotice({ tone: "ok", text: message });
+            onChanged(message);
+            void loadDetail();
+          }}
+          onClose={() => setVerifying(false)}
+        />
       ) : null}
       {apiKeyAccount ? (
         <p className="space-gateway-note" data-testid="claude-api-key-role">
@@ -316,6 +349,7 @@ export function GatewayAccountsTab({ client, settings, initialAccountId, initial
   const [adding, setAdding] = useState(initialAdd !== null);
   const [selectedId, setSelectedId] = useState<string | null>(initialAccountId ?? null);
   const [signInRequest, setSignInRequest] = useState<{ id: string; at: number } | null>(null);
+  const [verifyRequest, setVerifyRequest] = useState<{ id: string; at: number } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const windows = settings?.displayAccountWindows ?? "BOTH";
 
@@ -348,7 +382,7 @@ export function GatewayAccountsTab({ client, settings, initialAccountId, initial
   const plans = useMemo(() => [...new Set((accounts ?? []).map((account) => account.planType ?? "unknown"))].sort(), [accounts]);
   const narrowed = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return (accounts ?? []).filter((account) => (statusFilter === "ALL" || account.status === statusFilter)
+    return (accounts ?? []).filter((account) => (statusFilter === "ALL" || chipStatus(account) === statusFilter)
       && (providerFilter === "ALL" || account.provider === providerFilter)
       && (planFilter === "ALL" || (account.planType ?? "unknown") === planFilter)
       && (!needle || [account.label, account.alias, account.email, account.id, account.planType, providerLabel(account.provider)]
@@ -404,12 +438,15 @@ export function GatewayAccountsTab({ client, settings, initialAccountId, initial
                 <button type="button" className={`gw-list-item${selected?.id === account.id ? " is-selected" : ""} status-${account.status.toLowerCase()}`}
                   aria-pressed={selected?.id === account.id} onClick={(event) => {
                     setSelectedId(account.id);
-                    // The "Sign in again" label opens the account's sign-in.
+                    // The "Sign in again" label opens the account's sign-in; "Verify needed" opens browser verification.
                     if ((event.target as HTMLElement).closest("[data-sign-in]")) setSignInRequest({ id: account.id, at: Date.now() });
+                    if ((event.target as HTMLElement).closest("[data-verify]")) setVerifyRequest({ id: account.id, at: Date.now() });
                   }}>
                   <span className="gw-list-title"><strong>{accountName(account)}</strong>
-                    <span className={`space-gateway-chip tone-${accountStatusTone(chipStatus(account))}${needsSignIn(account) ? " is-action" : ""}`}
-                      data-sign-in={needsSignIn(account) ? "" : undefined} title={needsSignIn(account) ? "Sign this account in again" : undefined}>
+                    <span className={`space-gateway-chip tone-${accountStatusTone(chipStatus(account))}${needsSignIn(account) || needsVerify(account) ? " is-action" : ""}`}
+                      data-sign-in={needsSignIn(account) ? "" : undefined}
+                      data-verify={needsVerify(account) ? "" : undefined}
+                      title={needsSignIn(account) ? "Sign this account in again" : needsVerify(account) ? "Verify this Google account" : undefined}>
                       {accountStatusLabel(chipStatus(account))}</span></span>
                   <span className="space-gateway-note">{providerLabel(account.provider)} · {planLabel(account.planType)}{account.email ? ` · ${hideEmails ? "Email hidden" : account.email}` : ""}</span>
                   {/* 17/12: an Active account Google refuses ("Verify your account") says so in the list too. */}
@@ -422,7 +459,9 @@ export function GatewayAccountsTab({ client, settings, initialAccountId, initial
           </ul>
           {selected ? <AccountDetail key={selected.id} account={selected} client={client} settings={settings} hideEmails={hideEmails} now={now}
             ledgerRow={ledger?.rows.find((row) => row.provider === selected.provider) ?? null}
-            openSignIn={signInRequest?.id === selected.id ? signInRequest.at : 0} onChanged={(message) => { if (message) setNotice(message); void load(); onChanged(); }} /> : null}
+            openSignIn={signInRequest?.id === selected.id ? signInRequest.at : 0}
+            openVerify={verifyRequest?.id === selected.id ? verifyRequest.at : 0}
+            onChanged={(message) => { if (message) setNotice(message); void load(); onChanged(); }} /> : null}
         </div>
       )}
     </div>

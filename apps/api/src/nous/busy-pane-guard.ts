@@ -52,7 +52,7 @@ export interface BusyPaneFacts {
   /** Prompts Space Control holds for after the pane's turn. */
   queued: number;
   /** The pane's newest work report and newest report of any kind. */
-  reports: Array<{ status: string; summary: string; planId?: string | null } | null | undefined>;
+  reports: Array<{ id?: string; status: string; summary: string; planId?: string | null } | null | undefined>;
   /** Plans bound to the pane with an open step ("N. title (STATUS)"). */
   plans: Array<{ id: string; step: string }>;
   /** Open tasks bound to the pane. */
@@ -104,6 +104,8 @@ const ownWork = (facts: Omit<BusyPaneFacts, "running" | "queued">, text: string)
   .filter((id): id is string => Boolean(id)).some((id) => namesWhole(text, bare(id)))
   // 5/12 (Emma's own nous_msg:9fcf6cc9 went to a new pane, Iris): the operator request its open report names is its own task too, never handed to a new pane.
   || facts.reports.some((report) => report && OPEN_REPORTS.has(report.status) && requestIdsIn(report.summary).some((id) => namesRequest(text, id)))
+  // 20/12 Bob (90524/90560): Nous's answer naming the pane's own open question report by its id went to new panes (Hugo, Iris).
+  || facts.reports.some((report) => report?.id && ASKS.has(report.status) && new RegExp(`(?<![\\w-])${report.id}(?![\\w-])`).test(text))
   || namesReportRef(facts as BusyPaneFacts, text) || continuesTopic(facts.topic, text.normalize("NFD").replace(/\p{M}/gu, ""));
 
 /** Texts cite an operator message by its first 8 hex characters (nous_msg:b83e0fcb). 14/12 DestockPlus (Zoe, Max opened for Hugo's own plan): the plan of its newest work report is its own, even once that report settled. */

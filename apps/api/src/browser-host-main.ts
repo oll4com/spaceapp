@@ -70,7 +70,7 @@ const handler: BrowserHostRequestHandler = {
     };
   },
   async request(method, params) {
-    switch (method) {
+    switch (method as string) {
       case "startOrRestore":
         return manager.startOrRestore(params.input as unknown as BrowserHostStartInput, params.context as BrowserHostActorContext | undefined);
       case "getActive":
@@ -165,6 +165,14 @@ const handler: BrowserHostRequestHandler = {
         if (typeof identity?.ownerUserId !== "string" || typeof identity.accountId !== "string") throw new BrowserHostError("BROWSER_HOST_BAD_REQUEST", "Google account identity is invalid.");
         return manager.checkGoogleAccount?.({ ownerUserId: identity.ownerUserId, accountId: identity.accountId }, params.launch === true, params.context as BrowserHostActorContext | undefined) ?? unavailable(method);
       }
+      case "verifyStart":
+        return manager.verifyStart?.(params.input as Parameters<NonNullable<typeof manager.verifyStart>>[0], params.context as BrowserHostActorContext | undefined) ?? unavailable(method);
+      case "verifyStatus":
+        return manager.verifyStatus?.(String(params.sessionId)) ?? unavailable(method);
+      case "verifyInput":
+        return manager.verifyInput?.(String(params.sessionId), params.input as BrowserHostRuntimeInput, String(params.traceId), params.context as BrowserHostActorContext | undefined) ?? unavailable(method);
+      case "verifyStop":
+        return manager.verifyStop?.(String(params.sessionId), params.traceId === undefined ? undefined : String(params.traceId), params.context as BrowserHostActorContext | undefined) ?? unavailable(method);
     }
   },
   async startFrameStream(params, onFrame) {

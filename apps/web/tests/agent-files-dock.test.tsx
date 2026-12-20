@@ -127,6 +127,8 @@ describe("AgentFilesDock", () => {
     expect(dialog.parentElement?.parentElement).toBe(document.body);
     expect(dialog.parentElement?.dataset.uiTheme).toBe("modern");
     expect(dialog.parentElement?.dataset.colorMode).toBe("light");
+    const expand = within(dialog).getByRole("button", { name: "Open file preview fullscreen" });
+    expect(expand.querySelector("svg")?.dataset.appIcon).toBe("Maximize2");
     const close = within(dialog).getByRole("button", { name: "Close Agent File preview" });
     const download = within(dialog).getByRole("button", { name: "Download Nous-Android-0.2.2.apk" });
     close.focus();

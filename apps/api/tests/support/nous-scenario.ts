@@ -160,7 +160,7 @@ export async function createScenario(setup: ScenarioSetup) {
       tick();
       events.push({ event: "inbox", key, line });
       const from = events.length;
-      await wiring.service.notice(OWNER, key, line, undefined, { soonMs: 10 });
+      await wiring.service.notice(OWNER, key, line, undefined, { soonMs: 10, asap: true });
       await until(() => events.slice(from).some((event) => event.event === "turn"));
       await wiring.service.idle(OWNER);
     },

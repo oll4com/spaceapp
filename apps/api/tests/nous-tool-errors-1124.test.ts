@@ -9,7 +9,7 @@ const owner = "user:operator";
 const ctx = { owner, turnId: "nous_turn:t24", callId: "toolu_24", traceId: "trace:24" };
 const room = { id: "room:felix001", name: "Felix", kind: "WORKSPACE", ownerUserId: owner, archivedAt: null } as unknown as Room;
 const pane = { id: "pane:andy0001", roomId: room.id, paneName: "Andy", title: "Andy", mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false } as unknown as Pane;
-const receipt = JSON.stringify({ status: "UNKNOWN", results: [{ index: 0, paneId: pane.id, status: "UNKNOWN", detail: "CLI readiness has not been confirmed." }] });
+const receipt = JSON.stringify({ status: "UNKNOWN", results: [{ index: 0, paneId: pane.id, status: "UNKNOWN", detail: "CLI readiness has not been confirmed.", evidence: { code: "CLI_NOT_CONFIRMED" } }] });
 
 const reopen = (states: string[]) => {
   const inspectPane = vi.fn(async () => ({ text: "", state: states.shift() ?? "UNKNOWN", sessionId: "session:1", tasks: [] }));

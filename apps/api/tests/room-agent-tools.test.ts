@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { engineerCopilotPaneMetadataSchema, type ControlOperation } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
-import { createRoomAgentTools, roomAgentControlRisk, roomAgentToolDefinitions, type RoomAgentToolDeps } from "../src/room-agent-tools.js";
+import { controlHold, createRoomAgentTools, roomAgentControlRisk, roomAgentToolDefinitions, type RoomAgentToolDeps } from "../src/room-agent-tools.js";
 
 function operation(command: { roomId: string; requestId: string }, status: ControlOperation["status"] = "COMPLETED"): ControlOperation {
   const at = new Date().toISOString();
@@ -42,6 +42,13 @@ function fixture(screen = "Allow running npm test?\n❯ 1. Yes\n  2. No") {
 }
 
 describe("Room Agent tools", () => {
+  it("never lets an unconfirmed start or stop hide another result's refusal (Φ1.1 13)", () => {
+    const starting = { evidence: { code: "CLI_NOT_CONFIRMED" } }, full = { evidence: { code: "ROOM_FULL", paneCap: 4 } };
+    expect(controlHold([starting, full])).toEqual({ holdCode: "ROOM_FULL", paneCap: 4 });
+    expect(controlHold([starting])).toEqual({ holdCode: "CLI_NOT_CONFIRMED" });
+    expect(controlHold([{ evidence: { code: "words" } }])).toEqual({});
+  });
+
   it("publishes plain JSON schemas for every tool", () => {
     expect(roomAgentToolDefinitions.map((tool) => tool.function.name)).toEqual(["room_status", "read_pane", "send_to_pane", "answer_pane_prompt",
       "stop_pane", "open_panes", "close_pane", "reopen_pane", "restart_pane", "arrange_panes", "set_pane_model", "space_control", "search_web_in_browser", "confirm_action", "space_room_release"]);
@@ -196,6 +203,14 @@ describe("Room Agent tools", () => {
       ({ ...operation(command, "RUNNING"), results: [{ index: 0, paneId: c.bob.id, status: "PENDING", detail: "After the turn.", evidence: {} }] }) as never);
     await c.tools.execute("send_to_pane", { panes: ["Bob"], text: "Later." }, c.ctx);
     expect(c.deps.monitor.updateEvent).not.toHaveBeenCalled();
+    // Φ1.1: a failed result keeps its guard's code per pane in the receipt Nous reads (a draft left in Bob's composer, Dana's running turn).
+    c.deps.controlExecute.mockImplementation(async (_actorId: string, command: { roomId: string; requestId: string }) =>
+      ({ ...operation(command, "FAILED"), results: [{ index: 0, paneId: c.bob.id, status: "FAILED", detail: "Kept as a draft.", evidence: { code: "DRAFT_LEFT" } },
+        { index: 0, paneId: c.dana.id, status: "FAILED", detail: "Busy.", evidence: { code: "PANE_BUSY", other: 1 } }] }) as never);
+    const failed = await c.tools.execute("send_to_pane", { panes: ["Bob", "Dana"], text: "Again.", when: "now" }, c.ctx);
+    expect(failed.ok).toBe(false);
+    expect(JSON.parse(failed.result).results).toEqual([{ paneId: c.bob.id, status: "FAILED", detail: "Kept as a draft.", evidence: { code: "DRAFT_LEFT" } },
+      { paneId: c.dana.id, status: "FAILED", detail: "Busy.", evidence: { code: "PANE_BUSY" } }]);
   });
 
   it("asks before closing, stopping or restarting and closes only when confirmed", async () => {

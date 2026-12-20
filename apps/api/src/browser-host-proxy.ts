@@ -5,6 +5,8 @@ import {
   type BrowserHostActorContext,
   type BrowserHostHealth
 } from "@space/browser-host";
+import type { BrowserHostVerifySession, BrowserHostVerifyStartInput } from "./browser-verify-sessions.js";
+import type { BrowserRuntimeInput } from "@space/contracts";
 import type { BrowserFrameToken, PaneBrowserSessionResponse } from "@space/contracts";
 import { vaultHostFillResultSchema, vaultHostTargetSchema } from "@space/contracts";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
@@ -150,6 +152,10 @@ export function createBrowserHostProxy(options: {
     vaultFill(pane, request, traceId) { return hostCall(async () => vaultHostFillResultSchema.parse(await client.vaultFill(pane, request, traceId))); },
     passkey(pane, input) { return hostCall(() => client.passkey(pane, input)); },
     adoptPaneGoogleProfile(source, context) { return hostCall(() => client.adoptPaneGoogleProfile(source, context)); },
+    verifyStart(input, context) { return hostCall(() => (client as unknown as { verifyStart(input: BrowserHostVerifyStartInput, context?: BrowserHostActorContext): Promise<BrowserHostVerifySession> }).verifyStart(input, context)); },
+    verifyStatus(sessionId) { return hostCall(() => (client as unknown as { verifyStatus(sessionId: string): Promise<BrowserHostVerifySession> }).verifyStatus(sessionId)); },
+    verifyInput(sessionId, input, traceId, context) { return hostCall(() => (inputClient as unknown as { verifyInput(sessionId: string, input: BrowserRuntimeInput, traceId: string, context?: BrowserHostActorContext): Promise<void> }).verifyInput(sessionId, input, traceId, context)); },
+    verifyStop(sessionId, traceId, context) { return hostCall(() => (client as unknown as { verifyStop(sessionId: string, traceId?: string, context?: BrowserHostActorContext): Promise<void> }).verifyStop(sessionId, traceId, context)); },
     async checkGoogleAccount(identity, launch, context) {
       return normalizeGoogleBrowserCheckResult(await hostCall(() => client.checkGoogleAccount(identity, launch, context)));
     },

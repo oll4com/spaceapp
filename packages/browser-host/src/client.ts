@@ -35,7 +35,9 @@ import type {
   BrowserHostStartInput,
   BrowserHostStreamHandle,
   BrowserHostStreamHints,
-  BrowserHostStreamProfile
+  BrowserHostStreamProfile,
+  BrowserHostVerifySession,
+  BrowserHostVerifyStartInput
 } from "./types.js";
 
 interface PendingRequest {
@@ -103,6 +105,18 @@ export class BrowserHostClient {
   adoptPaneGoogleProfile(source: BrowserHostPaneProfileSource, context?: BrowserHostActorContext): Promise<BrowserHostPaneProfileAdoption> {
     // paneId scopes the request so it is ordered with that pane's other host work.
     return this.request("adoptPaneGoogleProfile", { source, paneId: source.paneId, context }) as Promise<BrowserHostPaneProfileAdoption>;
+  }
+  verifyStart(input: BrowserHostVerifyStartInput, context?: BrowserHostActorContext): Promise<BrowserHostVerifySession> {
+    return this.request("verifyStart", { input, context }) as Promise<BrowserHostVerifySession>;
+  }
+  verifyStatus(sessionId: string): Promise<BrowserHostVerifySession> {
+    return this.request("verifyStatus", { sessionId }) as Promise<BrowserHostVerifySession>;
+  }
+  async verifyInput(sessionId: string, input: BrowserHostRuntimeInput, traceId: string, context?: BrowserHostActorContext): Promise<void> {
+    await this.request("verifyInput", { sessionId, input, traceId, context });
+  }
+  async verifyStop(sessionId: string, traceId?: string, context?: BrowserHostActorContext): Promise<void> {
+    await this.request("verifyStop", { sessionId, traceId, context });
   }
 
   async startFrameStream(

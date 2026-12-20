@@ -3,6 +3,7 @@ import { DEVICE_APPROVAL, OPERATOR_ORDER_ID } from "../signin-readback.js";
 import { BOT_CHECK_ASK, CARD_FREEZE_ASK, CHECKOUT_PAYMENT_ASK, codeAsk, DATA_ASK, HOST_NAMED, MFA_ASK, noQuestionRefusal, ORDER_ITEM, PAIRING_ASK, ROOT_WORK, VAULT_ASK } from "./tool-guards.js";
 import { NOUS_PANE_NOTICE_PREFIX, NOUS_PLAN_NOTICE_PREFIX, OPERATOR_DEVICE_TEST } from "./pane-notices.js";
 import { labTestHold } from "./pane-watch.js";
+import { documentNeedsOperator, type OperatorDocumentItem } from "./operator-document-request.js";
 
 /**
  * Operator 2/12 (nous_msg:48a2da9a, nous_msg:4d3d0284): Mail Copilot's SK885776 stock and price question reached Needs you through Nous's card. Nous's
@@ -56,7 +57,7 @@ const READING = /(?:^|[\n.!:;—–]\s*)(?:please\s+|παρακαλώ\s+)?(?:rea
 /** Operator 3/12 (nous_msg:9fd4c3ed): an agent's needs-you with no question, no act and no hands item for the operator is news, a bottom-right toast, never a Needs you card. */
 export const asksOperator = (text: string) => Boolean(handsKind(text)) || !noQuestionRefusal({ texts: [text.replace(READING, " ")], options: [], steps: [] });
 
-export interface HandsItem { text: string; question?: string | undefined; steps?: string[] | undefined; target?: string | undefined; code?: true | undefined; ref?: string | undefined }
+export interface HandsItem extends OperatorDocumentItem { text: string; question?: string | undefined; steps?: string[] | undefined; target?: string | undefined; code?: true | undefined; ref?: string | undefined }
 
 /** Why a Nous card is refused (its items that need no hands), or null; the operator's own order in `checked` raises it as written. */
 export function notHandsRefusal(items: readonly HandsItem[], checked: readonly string[] = [], title = ""): string | null {
@@ -65,12 +66,13 @@ export function notHandsRefusal(items: readonly HandsItem[], checked: readonly s
   if (lab) return `Not raised: ${lab[1]}`;
   if (checked.some((line) => OPERATOR_ORDER_ID.test(ORDER_ITEM.exec(line)?.[1] ?? ""))) return null;
   const words = (item: HandsItem) => [items.length === 1 ? title : "", item.text, item.question ?? "", item.target ?? "", ...item.steps ?? []].join("\n");
-  const answerable = items.filter((item) => !item.code && !handsKind(words(item)));
+  const answerable = items.filter((item) => !item.code && !(item.documentRequest === undefined ? handsKind(words(item)) : documentNeedsOperator(item)));
   if (!answerable.length) return null;
   const named = answerable.map((item) => `"${item.text.length > 120 ? `${item.text.slice(0, 119)}…` : item.text}"${item.ref ? ` (${item.ref})` : ""}`).join("; ");
   return `Not raised: ${named} ${answerable.length === 1 ? "needs" : "need"} no hands of the operator's. Needs you is only for a sign-in or password, a one-time code, `
     + "a CAPTCHA, device pairing, a Vault change, a payment, card or KYC, an identity or tax ID check, their own interview or test, an approval on their phone or bank app, "
-    + "a signature, a phone call or a print, a hand on hardware, root access or a host no agent reaches, or personal data only they hold (operator 2/12, nous_msg:48a2da9a). Answer it yourself: a copilot's question with space_copilot_answer "
+    + "a signature, a phone call or a print, a hand on hardware, root access or a host no agent reaches, or personal data only they hold (operator 2/12, nous_msg:48a2da9a). "
+    + "For a personal document only they hold, set dataOwner PERSONAL and documentRequest: { availability: \"OPERATOR_ONLY\" } after checking mail, Vault, workspace and Space Memory. Answer it yourself: a copilot's question with space_copilot_answer "
     + "(stock, prices, dates, what to reply: read the mail, the shop, Space Memory), a pane's with space_send_to_pane or space_copilot_brief; close a held question you "
     + "settled with space_resolve_notification and a reason. A real decision (a release, a destructive act, a send to third parties, a payment, a direction) goes through "
     + "space_ask_operator. Only the operator's own order in `checked` (\"operator order nous_msg:<id>\") raises it as written. Nothing raised.";

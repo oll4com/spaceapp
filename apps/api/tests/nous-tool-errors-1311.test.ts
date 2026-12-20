@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { withHoldCode, type ClipboardItem, type Pane, type Room } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import { createNousTools, ignoredArgsNote, type NousToolDeps } from "../src/nous/tools.js";
 import { NOUS_DB_COLUMN_SYNONYMS } from "../src/nous/db.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
@@ -188,7 +189,7 @@ describe("Daily Nous errors 13/11 night: the next 48 h of failed calls", () => {
   });
 
   it("holds an artifact id no room holds, naming the newest (12/11 06:57 space_files_read ×2)", async () => {
-    const files = { read: async () => { throw new Error("No Agent Files or Media artifact artifact:w3-OjyVGyJsB in your rooms. Newest: artifact:shurC0RqkGi9 (clipboard-image-1.png)."); } };
+    const files = { read: async () => { throw withHoldCode(new Error("No Agent Files or Media artifact artifact:w3-OjyVGyJsB in your rooms. Newest: artifact:shurC0RqkGi9 (clipboard-image-1.png)."), "NOT_FOUND"); } };
     const read = await tools({ files: files as never }).execute("space_files_read", { artifactId: "artifact:w3-OjyVGyJsB" }, ctx);
     expect(read).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Newest: artifact:shurC0RqkGi9") });
   });
@@ -252,7 +253,7 @@ describe("Daily Nous errors 14/11: the tool round after the 13/11 promotes", () 
 
   it("restarts an idle Codex that lost live model control and holds the model for its first empty prompt (set_pane_model ×3)", async () => {
     const roomTool = vi.fn(async (name: string) => name === "set_pane_model"
-      ? { ok: false, display: "Model not set", result: "Live Codex model control is unavailable for this pane." } : { ok: true, display: `ran ${name}`, result: `ran ${name}` });
+      ? { ok: false, display: "Model not set", result: "Live Codex model control is unavailable for this pane.", holdCode: "MODEL_CONTROL_DOWN" as const } : { ok: true, display: `ran ${name}`, result: `ran ${name}` });
     const hold = vi.fn(async () => ({}));
     const codex = { ...pane("pane:andy0001", "Andy", "room:felix001"), terminalRuntimeId: "cli:codex", createdAt: "2026-11-13T08:00:00.000Z" } as Pane;
     const f = (state: string) => tools({ roomTool, listPanes: async () => [codex], held: { level: async () => "CALM", hold } as never,
@@ -348,7 +349,7 @@ describe("Daily Nous errors 14/11: the tool round after the 13/11 promotes", () 
   // Daily Nous errors 14/11 slice 4.
   it("refuses a send whose text stayed an unsent draft, naming space_clear_pane_draft (send_to_pane ×3)", async () => {
     const roomTool = vi.fn(async () => ({ ok: false, display: "Send failed", result: JSON.stringify({ results: [{ paneId: "pane:andy0001", status: "FAILED",
-      detail: "The CLI kept the text as an unsent draft after Enter; it was not submitted." }] }) }));
+      detail: "The CLI kept the text as an unsent draft after Enter; it was not submitted.", evidence: { code: "DRAFT_LEFT" } }] }) }));
     expect(await tools({ roomTool }).execute("space_send_to_pane", { room: "Felix", pane: "Andy", text: "Run the tests." }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("space_clear_pane_draft") });
   });
@@ -357,7 +358,7 @@ describe("Daily Nous errors 14/11: the tool round after the 13/11 promotes", () 
     const mail = { search: vi.fn(), accounts: vi.fn(async () => ["op@example.com"]),
       read: vi.fn(async () => ({ account: "op@example.com", threadId: "t1", subject: "Invite", messages: [{ messageId: "m1", from: { name: "A", address: "a@example.com" }, to: [],
         receivedAt: "2026-11-13T08:00:00.000Z", text: "See the invite.", attachments: [{ attachmentId: "att-1", filename: "invite.ics", mimeType: "text/calendar", size: 900, contentId: null }] }] })),
-      attachmentText: vi.fn(async () => { throw new Error("Attachment was not found."); }) };
+      attachmentText: vi.fn(async () => { throw new SpaceNotFoundError("Attachment was not found."); }) };
     const read = await tools({ mail: mail as unknown as NousToolDeps["mail"] }).execute("space_mail_read", { account: "op@example.com", threadId: "t1", attachment: "invite.ics" }, ctx);
     expect(read).toMatchObject({ ok: false, refused: true, meta: { mailCode: "NOT_FOUND" }, result: expect.stringContaining('without "attachment"') });
     expect(read.result).not.toContain("space_mail_search");

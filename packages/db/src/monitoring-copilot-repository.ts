@@ -76,7 +76,7 @@ export class InMemoryMonitoringCopilotRepository implements MonitoringCopilotRep
     const rows = [...this.alerts.values()].filter((row) => row.ownerUserId === input.ownerUserId && row.fingerprint === input.fingerprint);
     const firing = rows.find((row) => row.state === "FIRING");
     if (firing) {
-      const next = { ...firing, ...copy(input), startsAt: firing.startsAt, lastSeenAt: at, updatedAt: at };
+      const next = { ...firing, ...copy(input), startsAt: Date.parse(input.startsAt) < Date.parse(firing.startsAt) ? input.startsAt : firing.startsAt, lastSeenAt: at, updatedAt: at };
       this.alerts.set(firing.id, next);
       return { alert: this.strip(next), created: false };
     }
@@ -232,9 +232,10 @@ export class PostgresMonitoringCopilotRepository implements MonitoringCopilotRep
   async upsertFiring(input: MonitoringAlertRecord) {
     const values = [input.ownerUserId, input.fingerprint, input.alertname, input.severity, input.source, input.instance, input.job, JSON.stringify(input.labels),
       input.summary, input.description];
+    // Report audit 20/12: an alert first sent without startsAt carries endsAt (a future start); Alertmanager keeps the earliest start, so do we.
     const refreshed = await this.one(`UPDATE monitoring_copilot_alerts SET alertname=$3, severity=$4, source=$5, instance=$6, job=$7, labels=$8::jsonb, summary=$9,
-        description=$10, last_seen_at=now(), updated_at=now()
-      WHERE owner_user_id=$1 AND fingerprint=$2 AND state='FIRING' RETURNING ${ALERT_COLUMNS}`, values, alertRow);
+        description=$10, starts_at=LEAST(starts_at, $11::timestamptz), last_seen_at=now(), updated_at=now()
+      WHERE owner_user_id=$1 AND fingerprint=$2 AND state='FIRING' RETURNING ${ALERT_COLUMNS}`, [...values, input.startsAt], alertRow);
     if (refreshed) return { alert: refreshed, created: false };
     const created = (await this.one(`INSERT INTO monitoring_copilot_alerts(id, owner_user_id, fingerprint, alertname, severity, source, instance, job, labels, summary,
         description, state, starts_at, episode)

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { NousDecision, Pane, Room } from "@space/contracts";
+import type { NousDecision, NousHoldCode, Pane, Room } from "@space/contracts";
 import { InMemoryControlRepository } from "@space/db";
 import { APPROVAL_REUSE_MS, approvedRerunOutcome, createApprovedPaneDelivery, createApprovedRedeliver, deliverApprovedAnswer, SESSION_GONE, undeliveredPaneApproval, type ApprovedAnswerDeps,
   type ApprovedPaneWiring } from "../src/nous/approved-pane-delivery.js";
@@ -148,7 +148,7 @@ describe("the held queue carries an approved text to an empty prompt only", () =
     let waits: string | null = "Waits for an empty prompt: the pane is WAITING_FOR_INPUT now.";
     const settled = vi.fn(async () => undefined);
     const held = createHeldDispatch({ repository: new InMemoryControlRepository(), level: async () => "CALM", notice: async () => undefined, settled, now: () => "2026-12-03T06:30:00.000Z",
-      deliver: async (item) => { sent.push(item); return waits ? { ok: false, result: waits } : { ok: true, result: "sent" }; } });
+      deliver: async (item) => { sent.push(item); return waits ? { ok: false, result: waits, holdCode: "AWAITS_PROMPT" as const } : { ok: true, result: "sent" }; } });
     const eva = { roomId: room.id, roomName: "Main", paneId: "pane:eva00001", paneName: "Eva" };
     await held.hold("user:operator", eva, "Approved: go all the way now.", "light", undefined, undefined, "nous_decision:7528797ff355");
     for (let i = 0; i < 5; i++) await held.tick();
@@ -164,7 +164,7 @@ describe("the held queue carries an approved text to an empty prompt only", () =
   it("drops a text whose decision no longer waits for it (loudly when it failed), and settles a drafted text as a draft, never Failed", async () => {
     const settled = vi.fn(async () => undefined);
     const notice = vi.fn(async () => undefined);
-    let answer: { ok: boolean; result: string; dropped?: boolean } = { ok: true, result: "gone", dropped: true };
+    let answer: { ok: boolean; result: string; dropped?: boolean; holdCode?: NousHoldCode } = { ok: true, result: "gone", dropped: true };
     const held = createHeldDispatch({ repository: new InMemoryControlRepository(), level: async () => "CALM", notice, settled, now: () => "2026-12-03T06:30:00.000Z", deliver: async () => answer });
     const eva = { roomId: room.id, roomName: "Main", paneId: "pane:eva00001", paneName: "Eva" };
     await held.hold("user:operator", eva, "Approved: go all the way now.", "light", undefined, undefined, "nous_decision:7528797ff355");
@@ -178,7 +178,7 @@ describe("the held queue carries an approved text to an empty prompt only", () =
     expect(await held.tick()).toEqual({ delivered: 0, failed: 0 });
     expect(notice).toHaveBeenCalledWith("user:operator", expect.stringMatching(/^held-failed:/), "Main/Eva: the approved answer of decision nous_decision:7528797ff355 failed: Eva's CLI is not running");
     expect(await held.queued("user:operator", "pane:eva00001", "nous_decision:7528797ff355")).toBe(false);
-    answer = { ok: false, result: "Eva: the text was left as an unsent draft in its composer." };
+    answer = { ok: false, result: "Eva: the text was left as an unsent draft in its composer.", holdCode: "DRAFT_LEFT" };
     await held.hold("user:operator", eva, "Approved: go all the way now.", "light", undefined, undefined, "nous_decision:7528797ff355");
     await held.tick();
     expect(settled).toHaveBeenCalledWith("user:operator", "nous_decision:7528797ff355", expect.stringMatching(/^Left as an unsent draft in Main\/Eva's composer \(held since 06:30 UTC\)/));
@@ -202,7 +202,7 @@ describe("the held queue's check of an approved item (wiring)", () => {
   it("lets it go at an idle prompt, keeps it waiting otherwise, and drops it once the decision no longer waits for it", async () => {
     expect(await env(waiting, { state: "IDLE" }).delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toBeNull();
     expect(await env(decision(), { state: "IDLE" }).delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toBeNull();
-    expect(await env(waiting, { state: "WAITING_FOR_INPUT" }).delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toEqual({ ok: false, result: "Waits for an empty prompt: the pane is WAITING_FOR_INPUT now." });
+    expect(await env(waiting, { state: "WAITING_FOR_INPUT" }).delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toEqual({ ok: false, result: "Waits for an empty prompt: the pane is WAITING_FOR_INPUT now.", holdCode: "AWAITS_PROMPT" });
     for (const gone of [{ ...waiting, status: "DECLINED" as const }, decision({ outcome: "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC)." }), null]) {
       expect(await env(gone, { state: "IDLE" }).delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toMatchObject({ ok: true, dropped: true });
     }
@@ -223,7 +223,7 @@ describe("the held queue's check of an approved item (wiring)", () => {
   it("keeps an approved prompt held after a reopen at a CLI not yet idle, lets it go at the idle prompt, and settles it (9/12 Bruno/Andy)", async () => {
     const reopened = decision({ outcome: "Reopened Eva; Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.",
       action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: "Go." } });
-    expect(await env(reopened, { state: "STARTING" }).delivery.heldCheck("user:operator", reopened.id, "pane:eva00001")).toEqual({ ok: false, result: "Waits for an empty prompt: the pane is STARTING now." });
+    expect(await env(reopened, { state: "STARTING" }).delivery.heldCheck("user:operator", reopened.id, "pane:eva00001")).toEqual({ ok: false, result: "Waits for an empty prompt: the pane is STARTING now.", holdCode: "AWAITS_PROMPT" });
     const idle = env(reopened, { state: "IDLE" });
     expect(await idle.delivery.heldCheck("user:operator", reopened.id, "pane:eva00001")).toBeNull();
     await idle.delivery.heldSettled("user:operator", reopened.id, "Delivered.");

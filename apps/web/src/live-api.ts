@@ -2481,6 +2481,35 @@ export const api = {
     "/api/admin/gateway/codex/import", { method: "POST", body: JSON.stringify({ authJson }) }),
   refreshGatewayAccountUsage: (accountId: string) => request<{ status: string }>(
     `/api/admin/gateway/accounts/${encodeURIComponent(accountId)}/usage`, { method: "POST", body: JSON.stringify({}) }),
+  startGatewayAccountVerify: (accountId: string) => request<{
+    status: "STARTED" | "ALREADY_VERIFIED" | "NO_VALIDATION_URL" | "BROWSER_UNAVAILABLE";
+    verifyId?: string;
+    sessionId?: string;
+    token?: string;
+    viewport?: { width: number; height: number };
+    currentUrl?: string;
+    validationUrl?: string | null;
+    message?: string | null;
+  }>(`/api/admin/gateway/accounts/${encodeURIComponent(accountId)}/verify/start`, { method: "POST", body: JSON.stringify({}) }),
+  gatewayAccountVerifyStatus: (verifyId: string) => request<{
+    verifyId: string;
+    accountId: string;
+    active: boolean;
+    currentUrl: string | null;
+    completed: boolean;
+    refreshed: boolean;
+  }>(`/api/admin/gateway/verify/${encodeURIComponent(verifyId)}/status`),
+  stopGatewayAccountVerify: (verifyId: string, refresh = false) => request<{ stopped: boolean }>(
+    `/api/admin/gateway/verify/${encodeURIComponent(verifyId)}/stop`, { method: "POST", body: JSON.stringify(refresh ? { refresh: true } : {}) }),
+  gatewayAccountVerifyStreamUrl: (verifyId: string, token: string): string | null => {
+    if (typeof window === "undefined") return null;
+    const path = `/api/admin/gateway/verify/${encodeURIComponent(verifyId)}/stream?token=${encodeURIComponent(token)}`;
+    if (!window.location.host) return path;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${protocol}//${window.location.host}${path}`;
+  },
+  gatewayAccountVerifyInput: (verifyId: string, input: Record<string, unknown>) => request<{ ok: boolean }>(
+    `/api/admin/gateway/verify/${encodeURIComponent(verifyId)}/input`, { method: "POST", body: JSON.stringify(input) }),
   testGatewayAccount: (accountId: string, model?: string) => request<{ ok: boolean; model: string; status: number; latencyMs: number; error: string | null }>(
     `/api/admin/gateway/accounts/${encodeURIComponent(accountId)}/test`, { method: "POST", body: JSON.stringify(model ? { model } : {}) }),
   useGatewayResetCredit: (accountId: string, idempotencyKey: string) => request<{ outcome: string; windowsReset: number | string[] }>(

@@ -84,7 +84,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
           const modelId = action.modelId ?? before.settings.current?.modelId;
           const model = before.settings.models.find((entry) => entry.id === modelId);
           const ref = modelId ? parseOpenCodeCompositeModelId(modelId) : null;
-          if (!model || !ref) throw new SpaceConflictError("The model is not advertised by this CLI.");
+          if (!model || !ref) throw withHoldCode(new SpaceConflictError("The model is not advertised by this CLI."), "MODEL_NOT_LISTED");
           const reasoning = action.reasoningEffort ?? model.defaultReasoningEffort;
           await applyOpenCodePaneSelection(pane, session, model, reasoning, traceId);
           const after = await readPaneOpenCodeModelSettings(pane, session, traceId);
@@ -97,7 +97,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
               const modelId = action.modelId ?? before.settings.current?.modelId;
               const model = before.settings.models.find((entry) => entry.id === modelId);
               const reasoning = action.reasoningEffort ?? before.settings.current?.reasoningEffort ?? model?.defaultReasoningEffort;
-              if (!model || !reasoning || !model.supportedReasoningEfforts.includes(reasoning)) throw new SpaceConflictError("The model/reasoning combination is not advertised by this CLI.");
+              if (!model || !reasoning || !model.supportedReasoningEfforts.includes(reasoning)) throw withHoldCode(new SpaceConflictError("The model/reasoning combination is not advertised by this CLI."), "MODEL_NOT_LISTED");
               return {before,model,reasoning};
             },
             assertCurrent: async ({before}) => {
@@ -105,7 +105,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
               // Like the pane picker: a fresh TUI's task reaches the DB only after its first turn is saved.
               const liveThreadId = before.primaryThreadId !== undefined ? await before.directControl.readCurrentThreadId?.() : current.codexThreadId;
               if (liveThreadId !== before.settings.threadId || current.cwd !== session.cwd)
-                throw new SpaceConflictError("The native Codex thread changed before model control.");
+                throw withHoldCode(new SpaceConflictError("The native Codex thread changed before model control."), "THREAD_PENDING");
             },
             updateSettings: async ({before,model,reasoning},beforeSend) => {
               if (before.settings.threadId) await before.directControl.updateThreadSettings({
@@ -153,17 +153,17 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
               // R74 (2026-11-05 REVIEW: 6 of 14 failed switches on 4/11 answered only this list): name what was asked.
               : `${!model ? `"${requested ?? ""}" is no Claude model` : `${model.id} has no effort ${reasoning ? `"${reasoning}"` : "set"}`}: `
                 + `Claude offers ${before.models.map((entry) => `${entry.id} (${entry.supportedReasoningEfforts.join("/")})`).join(", ")}.`);
-            throw !before ? refused : withHoldCode(refused, before.isTurnActive ? "PANE_BUSY" : "MODEL_NOT_IN_MENU");
+            throw withHoldCode(refused, !before ? "CATALOG_DOWN" : before.isTurnActive ? "PANE_BUSY" : !model ? "MODEL_NOT_IN_MENU" : "EFFORT_NOT_IN_MENU");
           } else if (before && before.models.length > 0 && action.modelId) {
             // 22/11 06:06Z (pane:sh994CSitcEw cli:gemini asked for claude-opus-5-5): when the native catalog loaded,
             // never fall back to a blind /model menu search for an unadvertised id or over a running turn.
             throw withHoldCode(new SpaceConflictError(before.isTurnActive ? "Wait for this CLI turn to finish before changing models."
               : `${!model ? `"${requested ?? ""}" is not available in the CLI's current model menu`
                 : `${model.id} has no effort ${reasoning ? `"${reasoning}"` : "set"} in the CLI's current model menu`}: `
-                + `this CLI offers ${before.models.map((entry) => `${entry.id} (${entry.supportedReasoningEfforts.join("/")})`).join(", ")}.`), before.isTurnActive ? "PANE_BUSY" : "MODEL_NOT_IN_MENU");
+                + `this CLI offers ${before.models.map((entry) => `${entry.id} (${entry.supportedReasoningEfforts.join("/")})`).join(", ")}.`), before.isTurnActive ? "PANE_BUSY" : !model ? "MODEL_NOT_IN_MENU" : "EFFORT_NOT_IN_MENU");
           } else if (session.runtimeId === "cli:gemini" && action.modelId) {
             // Antigravity's /model menu lists display names, never raw model ids, so a blind /model search always fails.
-            throw new SpaceConflictError("The Gemini model catalog is unavailable; try again shortly.");
+            throw withHoldCode(new SpaceConflictError("The Gemini model catalog is unavailable; try again shortly."), "CATALOG_DOWN");
           } else await commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: session.sessionId,
             command: "/model", selection: action.modelId ?? action.reasoningEffort, when: action.when }, traceId);
         }

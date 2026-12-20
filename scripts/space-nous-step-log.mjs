@@ -226,8 +226,11 @@ export function dutyChecks(events) {
   lines.push(check(redHours.length > 0, "helpers when work piles up", `${of("helpers.start").length} runs, ${ends.length} helpers ended (${ends.filter((end) => end.status !== "DONE").length} not DONE), `
     + `${ends.reduce((sum, end) => sum + (end.calls ?? 0), 0)} calls${redHours.length ? `; no helper while over ${HELPER_ITEMS} items at ${redHours.map((entry) => `${entry.hour}h (${entry.must} items${entry.panes == null ? "" : `, panes ${entry.panes}%`})`).join(", ")}` : ""}`));
 
-  // A4: each copilot's open items (the newest items read) and its last exchange: an answer naming it, or a brief, state or control on its pane.
-  const copilot = of("copilot").filter((event) => event.status === "DONE");
+  // A4: each copilot's open items (the newest items read) and its last exchange: an answer naming it, a copilot review decision, or a brief, state or control on its pane.
+  // Step log 20/12 (RED copilot MAIL): space_ask_operator COPILOT calls also count for logs written before step-log-duties emitted action:"decide".
+  const copilot = [...of("copilot").filter((event) => event.status === "DONE"),
+    ...of("tool").filter((event) => event.status === "DONE" && event.name === "space_ask_operator" && event.args?.action?.type === "COPILOT" && typeof event.args.action.copilot === "string")
+      .map((event) => ({ at: event.at, action: "decide", copilot: event.args.action.copilot }))].sort((a, b) => at(a) - at(b));
   const lastItems = copilot.filter((event) => event.action === "items").at(-1);
   const paneKind = Object.assign({}, ...copilot.filter((event) => event.panes).map((event) => event.panes));
   const kinds = new Set([...Object.keys(lastItems?.open ?? {}), ...copilot.map((event) => event.copilot ?? paneKind[event.pane]).filter(Boolean)]);

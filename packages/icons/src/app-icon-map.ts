@@ -72,6 +72,7 @@ export const appIconMaterialSymbols = {
   "Loader2": "progress_activity",
   "Lock": "lock",
   "LogOut": "logout",
+  "DockExpand": "zoom_out_map",
   "Maximize2": "open_in_full",
   "MemoryStick": "memory",
   "MessageSquare": "chat_bubble",

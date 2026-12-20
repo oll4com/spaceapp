@@ -1,6 +1,7 @@
 /* Nous dock on the shared dock kit: colors come from the --dock-* tokens, so every theme follows. */
 
 .dock-panel.nous-dock {
+  --nous-fullscreen-size: 2.5rem;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -14,6 +15,7 @@
 
 /* The hero (operator 19/12): a large living emblem beside the name, the state as a pill, the model, then one row of icon controls. */
 .nous-hero {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -43,18 +45,41 @@
    The text keeps 7.5rem: in a narrower dock it moves under the emblem instead of being squeezed to a word per line ("Nou|s"). */
 .nous-hero-text { flex: 999 1 7.5rem; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
 .nous-hero-text > * { overflow-wrap: break-word; max-width: 100%; }
-.nous-hero-text h2 { margin: 0; font-size: 1.4rem; font-weight: 700; letter-spacing: 0.03em; line-height: 1.1; color: var(--dock-text); }
+/* Only the title shares the top corner with Expand; the status keeps its full width. */
+.nous-hero-text h2 {
+  display: flex; align-items: center; min-height: var(--nous-fullscreen-size); padding-inline-end: calc(var(--nous-fullscreen-size) + 0.4rem);
+  margin: 0; font-size: 1.4rem; font-weight: 700; letter-spacing: 0.03em; line-height: 1.1; color: var(--dock-text);
+}
 .nous-hero .nous-status { display: inline-flex; align-items: baseline; gap: 0.4rem; margin: 0; padding: 0.15rem 0.6rem; border-radius: 999px;
   background: color-mix(in srgb, currentColor 13%, transparent); font-weight: 600; line-height: 1.35; }
 .nous-hero .nous-status::before { content: ""; flex: none; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: currentColor; transform: translateY(-0.05rem);
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent); }
 .nous-hero .nous-status.is-thinking::before { animation: nous-blink 1.2s ease-in-out infinite; }
 
-/* One family of controls (operator 19/12): power, Turbo, clear and fullscreen as the same rounded icon; a switch that is on glows.
-   Three classes and more: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
+.nous-dock :is(.nous-hero, .nous-workspace-tools) > .dock-fullscreen-toggle {
+  --dock-control: var(--nous-fullscreen-size);
+  --dock-icon: 1.4rem;
+}
+.nous-dock .nous-hero > .dock-fullscreen-toggle {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.55rem;
+  border-radius: 0.75rem;
+  border-color: color-mix(in srgb, var(--dock-accent) 55%, var(--dock-border));
+  background: var(--dock-accent-soft);
+  color: var(--dock-accent);
+  transition: none; /* Cross-fading the inverted colours would briefly hide the arrows. */
+}
+.nous-dock .nous-hero > .dock-fullscreen-toggle:is(:hover, :focus-visible) {
+  background: var(--dock-accent);
+  color: var(--dock-on-accent);
+}
+/* Motion otherwise paints the SVG in the same accent as the hovered button. */
+.nous-dock .nous-hero > .dock-fullscreen-toggle:hover:not(:disabled) > svg { color: inherit; }
+
 .nous-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 .nous-hero > .nous-controls { flex: 1 1 100%; padding-left: 0.35rem; }
-.nous-controls-gap { flex: 1 1 0; }
+.nous-hero .nous-clear { margin-inline-start: auto; }
 .nous-dock .nous-controls .dock-kit-icon-button {
   position: relative; width: 2.1rem; height: 2.1rem; min-height: 2.1rem; padding: 0; border: 1px solid var(--dock-border); border-radius: 0.75rem;
   background: color-mix(in srgb, var(--dock-text) 5%, transparent); box-shadow: none; color: var(--dock-muted);
@@ -74,7 +99,6 @@
 }
 .nous-dock .nous-controls .nous-turbo.is-on,
 .nous-dock .nous-controls .nous-turbo.is-on:hover:not(:disabled) { background: linear-gradient(135deg, #f97316, #ef4444); box-shadow: 0 0 14px rgba(249, 115, 22, 0.5); }
-.nous-dock .nous-controls .dock-fullscreen-toggle.is-active { border-color: var(--dock-accent); color: var(--dock-accent); }
 /* The power switch is a checkbox in a label: the label wears the button, the input keeps the switch role for the keyboard and screen readers. */
 .nous-power > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
 .nous-power { cursor: pointer; }
@@ -774,7 +798,9 @@
 .nous-decision-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 .nous-decision-feedback .dock-kit-button[aria-pressed="true"] { border-color: var(--dock-accent); color: var(--dock-accent); background: var(--dock-accent-soft); }
 
-/* Plan clipboard:wr9yNPJwkDrp: the dock's controls at its far right edge and the live stats. */
+.nous-workspace-tools > .dock-fullscreen-toggle.is-active {
+  --active-icon-background: #b42338;
+}
 .nous-workspace-tools {
   grid-area: tools;
   display: flex;
@@ -790,7 +816,10 @@
   .dock-panel.nous-dock.nous-workspace:not(.is-pane-board) { grid-template-areas: "rail stage board" "rail stage board"; }
   .nous-workspace:not(.is-pane-board) > .nous-workspace-tools { grid-area: auto; position: absolute; top: 0; right: 0; z-index: 2; border-left: 0; background: none; }
   .nous-workspace:not(.is-pane-board) > .nous-board { padding-top: 0.6rem; }
-  .nous-workspace:not(.is-pane-board) .nous-board > .nous-appointments:first-child .nous-appointments-head { padding-right: 5.25rem; }
+  .nous-workspace:not(.is-pane-board) .nous-board > .nous-appointments:first-child .nous-appointments-head {
+    padding-right: calc(var(--nous-fullscreen-size) + 0.5rem);
+    min-height: var(--nous-fullscreen-size);
+  }
 }
 /* Appointments (2/11): the right column's first card; every upcoming one, scrolling inside the card. Redrawn 6/11 (nous_msg:ea247fe8): a
    one-line head with the List / Week / Month icons, rows grouped by day with a kind-coloured edge, the badges on one line, and calendars. */

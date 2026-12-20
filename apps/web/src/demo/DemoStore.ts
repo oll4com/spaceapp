@@ -242,7 +242,7 @@ export class DemoStore {
             return Promise.reject(error);
           }
         }
-        if (["artifactFileUrl", "agentFilePreviewUrl", "agentFileDownloadUrl", "browserBookmarksExportUrl", "browserFrameWebSocketUrl", "browserStreamWebSocketUrl", "cliRuntimesSnapshot", "cliRuntimeSettingsSnapshot", "cliTerminalWebSocketUrl", "eventStreamUrl", "invalidateCliRuntimes", "invalidateCliRuntimeSettings", "openSetupConnectionCheckStream", "resetCliRuntimeSettingsCache", "setCliTerminalControlLease", "warmCliRuntimes", "warmCliRuntimeSettings"].includes(method)) {
+        if (["artifactFileUrl", "agentFilePreviewUrl", "agentFileDownloadUrl", "browserBookmarksExportUrl", "browserFrameWebSocketUrl", "browserStreamWebSocketUrl", "gatewayAccountVerifyStreamUrl", "cliRuntimesSnapshot", "cliRuntimeSettingsSnapshot", "cliTerminalWebSocketUrl", "eventStreamUrl", "invalidateCliRuntimes", "invalidateCliRuntimeSettings", "openSetupConnectionCheckStream", "resetCliRuntimeSettingsCache", "setCliTerminalControlLease", "warmCliRuntimes", "warmCliRuntimeSettings"].includes(method)) {
           return this.invoke(method, args);
         }
         return Promise.resolve().then(() => this.invoke(method, args));
@@ -1985,7 +1985,8 @@ export class DemoStore {
       }
       case "browserBookmarks": return Promise.resolve({ sessionId: `browser_session:${roomId}`, paneId: roomId, roomId: this.fixture.rooms[0]!.id, bookmarks: [] });
       case "browserFrameWebSocketUrl":
-      case "browserStreamWebSocketUrl": return null;
+      case "browserStreamWebSocketUrl":
+      case "gatewayAccountVerifyStreamUrl": return null;
       case "browserBookmarksExportUrl": return "data:application/json,%7B%22bookmarks%22%3A%5B%5D%7D";
       case "reviewState": return Promise.resolve({ decisions: [], checks: [], diffs: [], artifacts: [], gateStatus: "PASS", statusReason: "Demo review gate passed locally." });
       case "artifacts": {

@@ -241,7 +241,7 @@ export interface NousLaneLogEvent { at: string; step: string; lane: NousLaneId |
 /** A page of the lanes' log, newest first; `before` reads the next older page, null when there is none. */
 export interface NousLaneLogPage { events: NousLaneLogEvent[]; before: string | null }
 export interface NousLaneStats { since: string; bucket: "hour" | "day"; buckets: number; nousTurns: number; peakConcurrent: number;
-  lanes: Array<{ id: NousLaneId; title: string; turns: number; failed: number; costUsd: number; outputTokens: number; avgSeconds: number; reports: number;
+  lanes: Array<{ id: NousLaneId; title: string; turns: number; failed: number; stopped: number; costUsd: number; outputTokens: number; avgSeconds: number; reports: number;
     tools: Array<{ name: string; calls: number; failed: number; held: number }>; series: number[] }> }
 export type NousModelsSettings = z.infer<typeof nousModelsSettingsSchema>;
 /** The turn kind of a reason: HEARTBEAT (the Away round) and REVIEW (the daily self-review) run as standing turns. */

@@ -166,7 +166,7 @@ describe("Space app icon packs", () => {
       expect(AppIcons).not.toHaveProperty(retired);
     }
     // Different meanings keep different glyphs in the Material pack too.
-    for (const [a, b] of [["Brain", "BrainCircuit"], ["Camera", "Crop"], ["ArrowLeft", "SkipBack"], ["ChevronRight", "SkipForward"], ["Pencil", "TextCursorInput"], ["CircleAlert", "Info"]] as const) {
+    for (const [a, b] of [["DockExpand", "Maximize2"], ["Brain", "BrainCircuit"], ["Camera", "Crop"], ["ArrowLeft", "SkipBack"], ["ChevronRight", "SkipForward"], ["Pencil", "TextCursorInput"], ["CircleAlert", "Info"]] as const) {
       expect(appIconMaterialSymbols[a]).not.toBe(appIconMaterialSymbols[b]);
     }
   });

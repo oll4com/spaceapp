@@ -147,6 +147,8 @@ export interface GatewayAdminService {
   azureLimits(): Promise<GatewayAzureLimits>;
   /** The free-token ledger: per free or granted pool what was granted, spent and is left (free-ledger.ts). */
   freeLedger(): Promise<GatewayFreeLedger>;
+  /** Internal profile link for browser verification (`sourceRef`, never exposed outside the API). */
+  accountProfileHint?(accountId: string): Promise<{ email: string | null; sourceRef: string | null } | null>;
 }
 
 export class GatewayAccountNotFoundError extends Error {}
@@ -656,6 +658,11 @@ export function createGatewayAdminService(options: {
       const profile = (await signedInAntigravityProfiles()).find((item) => item.profileId === profileId);
       if (!profile) return { status: 404, body: { error: { code: "profile_not_found", message: "That Antigravity profile is not signed in." } } };
       return gatewayAdmin("/__space-gateway/admin/antigravity/import", { tokenJson: profile.tokenJson, sourceRef: profileId });
+    },
+
+    async accountProfileHint(accountId) {
+      const account = await knownAccount(accountId);
+      return account ? { email: account.email, sourceRef: account.sourceRef } : null;
     },
 
     async apiKeyKnown(provider, apiKey) {

@@ -73,7 +73,7 @@ describe("typing a prompt into a CLI pane", () => {
   it("fails instead of reporting a prompt sent that stays a draft", async () => {
     const cli = terminal(empty, draft(kickoff));
     await expect(submitCliPrompt(cli, "cli_session:1", kickoff, "trace:1", "trace:1:kickoff", { delayMs: 0 }))
-      .rejects.toThrow(/unsent draft/);
+      .rejects.toMatchObject({ holdCode: "DRAFT_LEFT" });
     expect(cli.typed.filter((data) => data === "\r")).toHaveLength(4);
   });
 
@@ -232,5 +232,10 @@ describe("a fresh Claude session before new copilot work", () => {
       expect(await clearIdleClaudeSession(cli, session, "trace:f", "k:f", { delayMs: 0 })).toBe(false);
       expect(cli.typed).toEqual([]);
     }
+  });
+  it("fails a required clear instead of typing the kickoff onto the old conversation (20/12 Job Copilot resume)", async () => {
+    const cli = terminal(draft("operator words"));
+    await expect(clearIdleClaudeSession(cli, claude, "trace:f", "k:f", { delayMs: 0, forget: true, required: true })).rejects.toThrow("could not be cleared");
+    expect(cli.typed).toEqual([]);
   });
 });

@@ -104,4 +104,19 @@ describe("copilot run kick ends a run nobody works on (report audit 2026-12-09)"
     for (let minute = 0; minute < 120; minute += 1) { await kick.tick(); now += 60_000; }
     expect(waited).not.toHaveBeenCalled();
   });
+
+  it("reports an IDLE CLI whose prompt holds text as PROMPT_NOT_READY and a working one as CLI_BUSY (report audit 20/12)", async () => {
+    for (const [screen, reason] of [[{ state: "IDLE", text: "❯ unsent draft\n────" }, "PROMPT_NOT_READY"], [{ state: "RUNNING" }, "CLI_BUSY"]] as const) {
+      const { store, pane } = storeWith(false);
+      const service = createMarketingCopilotService({ repository: new InMemoryMarketingCopilotRepository() });
+      await service.startRun("user:owner", pane.id);
+      await service.createBrief("user:owner", pane, { text: "A post about the Nous dock." });
+      let now = 1_000_000;
+      const waited = vi.fn(async () => undefined);
+      const kick = createCopilotRunKick({ mode: "MARKETING_COPILOT", store, log: { warn: () => undefined }, paused: () => false, kickoff: async () => undefined, waited,
+        now: () => now, runView: (owner, candidate) => service.runView(owner, candidate), inspect: async () => ({ ...(observation("IDLE") as object), ...screen }) as never });
+      for (let minute = 0; minute < 40; minute += 1) { await kick.tick(); now += 60_000; }
+      expect(waited).toHaveBeenCalledExactlyOnceWith("user:owner", pane, reason);
+    }
+  });
 });

@@ -9,7 +9,7 @@ import { getApiConfig } from "../src/config.js";
 import { forgetGmailLabels } from "../src/mail-copilot/gmail-labels-cache.js";
 import { buildMime, parseParticipants, parsePayload } from "../src/mail-copilot/gmail-mime.js";
 import { sanitizeMailHtml } from "../src/mail-copilot/html-sanitizer.js";
-import { agentThread, createMailCopilotService, withoutRepeatedQuote, type MailCopilotGoogleAccess } from "../src/mail-copilot/service.js";
+import { agentThread, createMailCopilotService, fitThreadText, withoutRepeatedQuote, type MailCopilotGoogleAccess } from "../src/mail-copilot/service.js";
 import { InMemoryMailCopilotRepository } from "@space/db";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -342,6 +342,16 @@ describe("mail copilot mailbox", () => {
     expect(withoutRepeatedQuote(`See below.\n${inline}`, "Could you send the invoice for October? Thanks,")).toBe(`See below.\n${inline}`);
     expect(withoutRepeatedQuote(second, "")).toBe(second);
     expect(withoutRepeatedQuote("> only a quote", "only a quote")).toBe("> only a quote");
+  });
+
+  it("cuts a long thread's messages so space_mail_next's answer fits one MCP page (mailrun:2tdgMWmHT54g)", () => {
+    const short = { messages: [{ text: "hi" }] };
+    expect(fitThreadText(short, 100)).toBe(short);
+    const fitted = fitThreadText({ messages: [{ text: "a".repeat(10) }, { text: "b".repeat(500) }, { text: "c".repeat(500) }] }, 300);
+    expect(fitted.textCut).toMatch(/space_mail_thread_read/);
+    expect(fitted.messages[0]!.text).toBe("a".repeat(10));
+    expect(fitted.messages[1]!.text.startsWith("b".repeat(145))).toBe(true);
+    expect(fitted.messages[1]!.text).toMatch(/…\(355 more characters\)$/);
   });
 
   it("13/11 Daisycon: the agent gets the HTML's links its text part leaves out, never the HTML", () => {
