@@ -1151,7 +1151,7 @@
   },
   "apps/api/src/nous/tool-guards.ts": {
     "space/no-text-heuristics": {
-      "count": 113
+      "count": 110
     }
   },
   "apps/api/src/nous/tool-holds.ts": {
@@ -1166,7 +1166,7 @@
   },
   "apps/api/src/nous/tools.ts": {
     "space/no-text-heuristics": {
-      "count": 74
+      "count": 67
     }
   },
   "apps/api/src/nous/turn-items.ts": {
@@ -1351,7 +1351,7 @@
   },
   "apps/api/src/room-agent-tools.ts": {
     "space/no-text-heuristics": {
-      "count": 8
+      "count": 7
     }
   },
   "apps/api/src/room-agent.ts": {
@@ -1366,7 +1366,7 @@
   },
   "apps/api/src/room-pane-cli-controller.ts": {
     "space/no-text-heuristics": {
-      "count": 3
+      "count": 1
     }
   },
   "apps/api/src/room-task-telemetry.ts": {

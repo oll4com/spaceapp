@@ -412,7 +412,7 @@ export function createRoomActionExecutor(options: {
     const startedAtMs = Date.now();
     if (pane.mode === "TERMINAL") {
       const session = await store.getActivePaneCliSession(pane.id);
-      if (!session) throw new Error(`Pane ${pane.id} has no active CLI session.`);
+      if (!session) throw withHoldCode(new Error(`Pane ${pane.id} has no active CLI session.`), "CLI_ENDED");
       if (session.purpose !== "NORMAL") throw new Error(`Pane ${pane.id} is reserved for operator-managed CLI login.`);
       if (options.paneController && session.runtimeId !== "cli:codex") {
         let unknownSinceMs: number | null = null;

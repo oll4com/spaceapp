@@ -9,6 +9,7 @@ import { sideSurfaceMeta } from "./side-surface-meta.js";
 import { DOCK_DEFINITIONS } from "./use-docks-visibility.js";
 import { useLeaveDuringNousFocus } from "../nous-focus/nous-focus-events.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { SPACE_TASK_OPEN_EVENT } from "../task-dock/task-events.js";
 
 // Which dock (side surface) is active and whether it is shown: inline beside the
 // board on desktop, as a modal drawer on compact shells.
@@ -162,6 +163,16 @@ export function useSideSurfaces({
       setIsDesktopSideSurfaceOpen(true);
     }
   }
+
+  // A plan's scheduled task opens the Tasks dock; the dock itself takes the task to show (task-events.ts).
+  useEffect(() => {
+    const open = () => {
+      setActiveSideSurface("tasks");
+      if (isCompactShell) setIsCompactSideSurfaceOpen(true); else setIsDesktopSideSurfaceOpen(true);
+    };
+    window.addEventListener(SPACE_TASK_OPEN_EVENT, open);
+    return () => window.removeEventListener(SPACE_TASK_OPEN_EVENT, open);
+  }, [isCompactShell, setIsDesktopSideSurfaceOpen]);
 
   function navigateDock(direction: "prev" | "next", launcherActions: readonly { id: string }[] = []) {
     // Previous/Next follow the dock buttons as the user arranged them.

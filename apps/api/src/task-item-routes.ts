@@ -8,6 +8,7 @@ import { sendApiError } from "./http-errors.js";
 import { SpaceNotFoundError, type SpaceStore, type TaskWebhookAuth } from "@space/runtime";
 import type { AuditRecorder } from "./request-audit.js";
 import { startTaskSchedules, type TaskScheduleRunnerDeps } from "./task-schedules.js";
+import { assertTaskPlan } from "./task-plan-link.js";
 import { startTaskWorkflow } from "./task-workflow-runner.js";
 import { hashApiToken } from "./api-tokens.js";
 import { ConnectorError, connectorSealContext, type ConnectorCrypto } from "./dot-connectors.js";
@@ -26,7 +27,7 @@ const stepRunRequestSchema = z.object({ input: z.string().optional() }).strict()
 
 /** Owner-scoped domain. Authentication, CSRF, rate limiting and errors are installed by the composition root. */
 export function registerTaskItemRoutes(app: FastifyInstance, options: {
-  store: Pick<SpaceStore, "upsertUser" | "listTaskItems" | "getTaskItem" | "upsertTaskItem" | "updateTaskItem" | "deleteTaskItem" | "clearTaskItems" | "getPane" | "getRoom"
+  store: Pick<SpaceStore, "upsertUser" | "listTaskItems" | "getTaskItem" | "upsertTaskItem" | "updateTaskItem" | "deleteTaskItem" | "clearTaskItems" | "getPane" | "getRoom" | "getClipboardItem"
     | "dueTaskSchedules" | "claimTaskSchedule" | "listTaskRuns" | "settleTaskRuns" | "pruneTaskRuns" | "getUserSettings"
     | "awaitingApprovalTaskRuns" | "updateAwaitingTaskRun" | "setTaskWebhookTokenHash" | "setTaskWebhookSecret" | "taskWebhookAuth" | "fireTaskWebhook"
     | "setTaskWorkflow" | "startTaskWorkflowRun" | "activeTaskWorkflowRuns" | "insertTaskStepRun" | "updateTaskRun" | "lastTaskStepOutputs">;
@@ -83,6 +84,7 @@ export function registerTaskItemRoutes(app: FastifyInstance, options: {
       if (!pane || room?.ownerUserId !== owner.id) throw new SpaceNotFoundError("Pane was not found.");
       input.roomId = pane.roomId;
     }
+    await assertTaskPlan(store, owner.id, input.planId);
     const item = await store.upsertTaskItem({
       ...input,
       status: input.status ?? "OPEN",
@@ -102,6 +104,7 @@ export function registerTaskItemRoutes(app: FastifyInstance, options: {
     const params = idParamSchema.parse(request.params);
     const input = updateTaskItemInputSchema.parse(request.body);
     const owner = await store.upsertUser(request.user!);
+    await assertTaskPlan(store, owner.id, input.planId);
     const item = await store.updateTaskItem(owner.id, params.id, input);
     await recordAudit(request, {
       action: "task.update",

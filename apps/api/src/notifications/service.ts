@@ -23,7 +23,7 @@ import { CARD_TRANSLATOR_VERSION, readsEnglish, translateCard, translateMail, ty
 
 /** A push device's public id: a hash of its FCM token, so the devices list never carries the token itself. */
 export const pushDeviceId = (token: string) => `push_device:${createHash("sha256").update(token).digest("hex").slice(0, 24)}`;
-export { createCardTranslator } from "./translate.js";
+export { createCardCompleter, createCardTranslator } from "./translate.js";
 
 export type CardMailReader = (owner: string, named: { reviewId: string | null; account: string | null; threadId: string | null }) => Promise<{ subject: string; text: string; at: string | null; from?: string } | null>;
 
@@ -205,7 +205,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const options = needsYouAsk(record).options ?? [];
         const stored = needsYouBriefSchema.safeParse(record.payload.brief).data;
         const brief = stored ? { ...stored, subject: writing.subject, why: writing.why || stored.why, ...(options.length ? { effects: writing.effects } : {}) } : null;
-        const payload = { written: { question: writing.question, from }, ...(brief ? { brief: { ...brief, gaps: needsYouBriefGaps({ ...record, payload: { ...record.payload, brief } }) } } : {}) };
+        // Operator 20/12: a card from before keeps no fallback Recommended nobody predicted.
+        const unpicked = record.payload.recommendedDefault === true ? { recommendedDefault: false, ask: { ...(record.payload.ask as object), recommended: undefined } } : {};
+        const payload = { written: { question: writing.question, from }, ...unpicked, ...(brief ? { brief: { ...brief, gaps: needsYouBriefGaps({ ...record, payload: { ...record.payload, brief } }) } } : {}) };
         const updated = await deps.repository.addPayload(record.ownerUserId, record.id, payload);
         if (updated) { card = updated; await publish("NOTIFICATION_UPDATED", updated); }
       } catch (error) {

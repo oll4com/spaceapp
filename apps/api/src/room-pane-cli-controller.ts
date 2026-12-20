@@ -1,7 +1,7 @@
 import { abortOpenCodeSession, openCodeSpaceChatStateRoot, parseOpenCodeCompositeModelId, readOpenCodeServerControl } from "@space/opencode-control";
 import { notePaneEndIntent } from "./pane-end-log.js";
 import { nowIso, SpaceConflictError, type SpaceStore } from "@space/runtime";
-import { withHoldCode, type Pane } from "@space/contracts";
+import { holdCodeOf, withHoldCode, type Pane } from "@space/contracts";
 import { unlink } from "node:fs/promises";
 import { discoverAntigravityProfiles } from "./antigravity-usage-services.js";
 import { gatewayCliAccountProfiles } from "./gateway/gateway-cli-accounts.js";
@@ -337,10 +337,10 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
       });
     }
   });
-  /** The state of a host session the attach found ended ("CLI host session … is EXITED."), or null. */
+  /** The state of a host session the attach found ended (cli-terminal's CLI_ENDED with hostState), or null. */
   function endedHostState(error: unknown) {
-    const state = error instanceof SpaceConflictError ? /^CLI host session \S+ is ([A-Z_]+)\.$/.exec(error.message)?.[1] : undefined;
-    return state && state !== "RUNNING" ? state : null;
+    const state = holdCodeOf(error) === "CLI_ENDED" ? (error as { hostState?: unknown }).hostState : undefined;
+    return typeof state === "string" && state !== "RUNNING" ? state : null;
   }
   async function interruptActiveCli(pane: Pane, traceId: string) {
     const session = await roomCliSession(pane);

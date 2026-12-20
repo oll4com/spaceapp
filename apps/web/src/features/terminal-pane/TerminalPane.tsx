@@ -7,6 +7,7 @@ import { holdTerminalReconnectFrame } from "./terminal-reconnect-frame.js";
 import {
   nextTerminalControlReplayBudget,
   terminalControlDenialReplay,
+  terminalControlDenialReplayWindowMs,
   type RecordedTerminalControlMutation,
   type TerminalControlReplayBudget
 } from "./terminal-control-recovery.js";
@@ -2391,6 +2392,8 @@ export const TerminalPane = memo(function TerminalPane({
   const observerControlUpgradePendingRef = useRef(false);
   const pendingTerminalInputsRef = useRef<PendingTerminalInput[]>([]);
   const lastTerminalControlMutationRef = useRef<{ socket: WebSocket; record: RecordedTerminalControlMutation } | null>(null);
+  // Unlike the replay record, heartbeats and resizes never clear this: it only gates the red "control changed" bar.
+  const lastTerminalInputSentRef = useRef<{ socket: WebSocket; atMs: number } | null>(null);
   const terminalControlReplayBudgetRef = useRef<TerminalControlReplayBudget>({ attempts: 0, windowStartedAtMs: 0 });
   const sessionResponseRef = useRef<PaneCliSessionResponse | null>(null);
   const autoAttachAttemptRef = useRef<string | null>(null);
@@ -5451,9 +5454,11 @@ export const TerminalPane = memo(function TerminalPane({
               expiresAt: null
             });
           }
-          // A replayed input already shows its notice; the red bar is only for a denial nothing was re-sent for
-          // (Mac rc5 2026-12-19: every first message of a new install showed it; operator-approved 19/12, plan v2 step 3).
-          if (!replayDeniedTerminalInput(message.code, socket, deniedLeaseId) && recoverable) {
+          // Red bar only when this socket sent input with the denied lease and it was not re-sent (operator-approved 19/12
+          // and 20/12: a takeover/request denial on pane open, with no input sent, showed it while nothing was lost).
+          const lastInput = lastTerminalInputSentRef.current;
+          const inputMayBeLost = lastInput?.socket === socket && Date.now() - lastInput.atMs <= terminalControlDenialReplayWindowMs;
+          if (!replayDeniedTerminalInput(message.code, socket, deniedLeaseId) && recoverable && inputMayBeLost) {
             setConnectionAlert({
               tone: "bad",
               message: "Terminal control changed. Check the prompt before sending again."
@@ -6935,6 +6940,7 @@ export const TerminalPane = memo(function TerminalPane({
       })
     );
     if (control.protocolVersion === 2 && source !== "terminal protocol response") {
+      lastTerminalInputSentRef.current = { socket, atMs: Date.now() };
       lastTerminalControlMutationRef.current = {
         socket,
         record: { data: terminalData, source, display, preserveNotice, options, leaseId: control.leaseId, sentAtMs: Date.now() }

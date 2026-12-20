@@ -3,7 +3,7 @@
  * step): what the Nous phone app does (conversation, memory and notes, files, appointments, alarms, YouTube in Media, tasks, plans, goals, panes, mail), listed slim.
  */
 export const NOUS_CLOUD_OPERATOR_TOOLS: ReadonlySet<string> = new Set([
-  "space_reply_now", "space_nous_outcome", "space_conversation", "space_world", "space_tool_result", "space_notes", "space_note", "space_memory_recall", "space_memory_save",
+  "space_reply_now", "space_nous_outcome", "space_conversation", "space_world", "space_ubx_status", "space_tool_result", "space_notes", "space_note", "space_memory_recall", "space_memory_save",
   "space_lessons", "space_shared_memory_read", "space_ask_operator", "space_notify_operator", "space_nous_followup", "space_open_requests", "space_request_done",
   "space_open_panes", "space_read_pane", "space_send_to_pane", "space_answer_pane", "space_stop_pane", "space_close_pane", "space_room_status", "space_pane_reports", "space_plans", "space_plan_read", "space_plan_create",
   "space_plan_update", "space_goals", "space_goal_update", "space_tasks", "space_task_add", "space_task_update", "space_appointments", "space_appointment_add",

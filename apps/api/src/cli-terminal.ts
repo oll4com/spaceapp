@@ -2592,7 +2592,7 @@ export class CliTerminalManager {
       throw new SpaceConflictError("CLI login sessions accept input only from their authenticated terminal WebSocket.");
     }
     if (!session.isActive || session.status === "EXITED") {
-      throw new SpaceConflictError(`CLI session ${sessionId} is not active.`);
+      throw withHoldCode(new SpaceConflictError(`CLI session ${sessionId} is not active.`), "CLI_ENDED");
     }
     const registry = await this.options.discoverRuntimes();
     const runtime = registry.data.find((candidate) => candidate.id === session.runtimeId);
@@ -2692,7 +2692,7 @@ export class CliTerminalManager {
     const session = await this.options.store.getPaneCliSession(input.sessionId);
     if (!session) throw new SpaceNotFoundError(`CLI session ${input.sessionId} was not found.`);
     if (!session.isActive || session.status === "EXITED" || session.status === "ERROR") {
-      throw new SpaceConflictError(`CLI session ${input.sessionId} is not active.`);
+      throw withHoldCode(new SpaceConflictError(`CLI session ${input.sessionId} is not active.`), "CLI_ENDED");
     }
     if (!isCodexDirectParityRuntime(session.runtimeId) || session.codexThreadId !== input.expectedThreadId) {
       throw new SpaceConflictError("Codex model control requires the expected active native thread.");
@@ -3253,7 +3253,7 @@ export class CliTerminalManager {
         throw new CliLoginConnectionReconciledError();
       }
       await this.persistClosedNormalHostSession(session, inspected);
-      throw new SpaceConflictError(`CLI host session ${session.sessionId} is ${inspected.status}.`);
+      throw withHoldCode(Object.assign(new SpaceConflictError(`CLI host session ${session.sessionId} is ${inspected.status}.`), { hostState: inspected.status }), "CLI_ENDED");
     }
     const credentialObservation = session.purpose === "LOGIN"
       ? await this.readCredentialObservation(runtime)

@@ -7,15 +7,16 @@ import type { CliBridgeClaims } from "./mail-copilot/agent-routes.js";
 import { startTaskWorkflow } from "./task-workflow-runner.js";
 import { hashApiToken } from "./api-tokens.js";
 import { TASK_WEBHOOK_PATH } from "./task-item-routes.js";
+import { assertTaskPlan } from "./task-plan-link.js";
 
 // The room owner's Tasks dock, reached by a pane CLI with its pane-scoped bridge token (scripts/space-task.mjs).
 // A task an agent adds runs in the agent's own pane; the agent can change only its owner's tasks.
 export const cliTaskItemsPathPrefix = "/api/cli/task-items";
 
-const createSchema = createTaskItemRequestSchema.pick({ title: true, objective: true, schedule: true });
+const createSchema = createTaskItemRequestSchema.pick({ title: true, objective: true, schedule: true, planId: true });
 
 export interface TaskAgentRouteDependencies {
-  store: Pick<SpaceStore, "getRoom" | "getPane" | "listTaskItems" | "getTaskItem" | "upsertTaskItem" | "updateTaskItem" | "getUserSettings"
+  store: Pick<SpaceStore, "getRoom" | "getPane" | "listTaskItems" | "getTaskItem" | "upsertTaskItem" | "updateTaskItem" | "getUserSettings" | "getClipboardItem"
     | "listTaskRuns" | "activeTaskWorkflowRuns" | "startTaskWorkflowRun" | "lastTaskStepOutputs" | "setTaskWebhookTokenHash">;
   routeOptions: Record<string, unknown>;
   requireBridge(request: FastifyRequest, reply: FastifyReply): Promise<{ claims: CliBridgeClaims } | null>;
@@ -60,9 +61,11 @@ export function registerTaskAgentRoutes(app: FastifyInstance, deps: TaskAgentRou
     const bridge = await context(request, reply);
     if (!bridge) return reply;
     const input = parseBody(createSchema, request.body ?? {});
+    await assertTaskPlan(store, bridge.owner, input.planId);
     const pane = await store.getPane(bridge.claims.paneId);
-    const item = await store.upsertTaskItem({ ...input, ownerUserId: bridge.owner, status: "OPEN", source: "AGENT",
-      roomId: bridge.claims.roomId, paneId: pane.id, paneTitle: pane.title.slice(0, 160) || null });
+    // A plan task belongs to no pane: when due, Space opens the plan in a new CLI pane of this room.
+    const item = await store.upsertTaskItem({ ...input, ownerUserId: bridge.owner, status: "OPEN", source: "AGENT", roomId: bridge.claims.roomId,
+      ...(input.planId ? { paneId: null, paneTitle: null } : { paneId: pane.id, paneTitle: pane.title.slice(0, 160) || null }) });
     await deps.audit(request, "task.agent.create", item.id, { paneId: pane.id, scheduled: Boolean(item.schedule) });
     return reply.code(201).send(item);
   });
@@ -73,6 +76,7 @@ export function registerTaskAgentRoutes(app: FastifyInstance, deps: TaskAgentRou
     const { id } = parseQuery(z.object({ id: idSchema }).strict(), request.params);
     if (!await store.getTaskItem(bridge.owner, id)) throw new SpaceNotFoundError("Task item was not found.");
     const input = parseBody(updateTaskItemInputSchema, request.body ?? {});
+    await assertTaskPlan(store, bridge.owner, input.planId);
     const item = await store.updateTaskItem(bridge.owner, id, input);
     await deps.audit(request, "task.agent.update", id, { status: input.status, schedule: input.schedule === undefined ? undefined : Boolean(input.schedule) });
     return item;
