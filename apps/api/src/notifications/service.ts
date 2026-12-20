@@ -500,6 +500,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       return notification;
     },
     get: (owner: string, id: string) => deps.repository.get(owner, id),
+    byShortId: async (owner: string, shortId: string) => await deps.repository.byShortId?.(owner, shortId) ?? null,
     dropCarriedDuplicates,
     /** The owner's night now: a producer with its own direct line (the Room Agent's Telegram notice) waits too. */
     quiet: async (owner: string) => (await ownerQuietNow(await deps.userSettings(owner).catch(() => null), owner, new Date(now()))).quiet,

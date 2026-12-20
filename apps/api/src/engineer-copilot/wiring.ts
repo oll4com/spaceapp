@@ -8,12 +8,15 @@ import type { CliTerminalManager } from "../cli-terminal.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import { createEngineerPool, type EngineerPoolDeps } from "./pool.js";
+import { checkEngineerEvidence, engineerWorktreeHead, readEngineerDiff, runEngineerReviewPanel, type EngineerModelCaller } from "./review-panel.js";
 import { registerEngineerCopilotRoutes, type EngineerCopilotRouteDependencies } from "./routes.js";
 import { createEngineerCopilotService, type EngineerCopilotService } from "./service.js";
 
 export interface EngineerCopilotWiring extends Omit<EngineerCopilotRouteDependencies, "store"> {
   store: SpaceStore;
   databaseUrl: string | null | undefined;
+  /** The council's model caller (stable only): turns on the cross-family review panel and its queue gate. */
+  callModel?: EngineerModelCaller;
   /** Instance job engineer-copilot-pool (stable only): the one-minute worker pool tick. */
   pool?: Omit<EngineerPoolDeps, "service" | "store" | "kickoff"> & {
     terminal: Pick<CliTerminalManager, "runSerializedTerminalMutation" | "sendInput" | "observeRoomScreenUndimmed">;
@@ -21,11 +24,17 @@ export interface EngineerCopilotWiring extends Omit<EngineerCopilotRouteDependen
   };
 }
 
+const REVIEW_TIMEOUT_MS = 20 * 60_000;
+
 /** The Engineer Copilot's backend (plan clipboard:Gi_zzOto4H1X S3): its repository, the service and the operator routes, and (S4) the worker pool tick. */
 export function registerEngineerCopilot(app: FastifyInstance, deps: EngineerCopilotWiring): EngineerCopilotService {
   const repository = deps.databaseUrl ? PostgresEngineerCopilotRepository.fromConnectionString(deps.databaseUrl) : new InMemoryEngineerCopilotRepository();
   app.addHook("onClose", () => repository.dispose());
-  const service = createEngineerCopilotService({ repository, store: deps.store });
+  const { callModel } = deps;
+  const reviewer = callModel && { head: engineerWorktreeHead, read: readEngineerDiff, checkEvidence: (evidence: Parameters<typeof checkEngineerEvidence>[0]) => checkEngineerEvidence(evidence),
+    // A technical bound: a hung CLI turn would hold the panel forever; the worker requests a new review after REVIEW_FAILED.
+    run: (project: Parameters<typeof runEngineerReviewPanel>[0]["project"], commit: string, diff: string) => runEngineerReviewPanel({ project, commit, diff, call: callModel, signal: AbortSignal.timeout(REVIEW_TIMEOUT_MS) }) };
+  const service = createEngineerCopilotService({ repository, store: deps.store, reviewer: reviewer || undefined });
   registerEngineerCopilotRoutes(app, service, deps);
   if (deps.pool) startPool(app, deps, deps.pool, service);
   return service;

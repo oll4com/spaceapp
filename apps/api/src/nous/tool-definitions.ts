@@ -1,4 +1,4 @@
-import { DESIGN_BRIEF_MAX, freelanceEgressRouteSchema, MAIL_WARMUP_DAILY, mailCampaignPacingSchema, mailCampaignScheduleSchema, mailSenderUpdateSchema, nousMessageIdSchema, siteSigninKeySchema, siteSigninRecordSchema } from "@space/contracts";
+import { DESIGN_BRIEF_MAX, freelanceEgressRouteSchema, MAIL_WARMUP_DAILY, mailCampaignPacingSchema, mailCampaignScheduleSchema, mailSenderUpdateSchema, nousMessageIdSchema, siteSigninKeySchema, siteSigninRecordSchema, spaceRef, spaceRefSchema } from "@space/contracts";
 import { appointmentWriteSchema } from "../appointments.js";
 import { alarmWriteSchema } from "../alarms.js";
 import { alarmInputSchema, taskRuntimeIdSchema } from "@space/contracts";
@@ -63,9 +63,8 @@ const paneRef = z.string().trim().min(1).max(160).describe("A pane's name in tha
 // Empty arguments list the lesson keys, so a helper can audit them before choosing a query.
 export const LESSONS_FORMS = "space_lessons {} lists every lesson key; {\"query\": \"plan id refused\"} reads the lessons about a text; {\"duplicates\": true} finds groups of one cause; "
   + "{\"merge\": {\"into\": \"lessons-plan-ids\", \"from\": [\"lessons-short-ids\"]}} joins lessons of one cause.";
-const barePlanId = (value: unknown) => typeof value === "string" && /^\s*[A-Za-z0-9_-]{6,64}\s*$/.test(value) ? `clipboard:${value.trim()}` : value;
-const planRef = z.preprocess(barePlanId,
-  z.string().trim().regex(/^clipboard:[A-Za-z0-9_-]{6,64}$/)).describe("A plan id from the world (clipboard:...).");
+const barePlanId = (value: unknown) => spaceRef("plan", value);
+const planRef = spaceRefSchema("plan").describe("A plan id from the world (clipboard:...).");
 // A date starting YYYY-MM-DD with no offset is taken as UTC; other text still fails, since "Nov 20" would parse as 2001.
 const isoDate = z.preprocess((value) => typeof value === "string" && /^\s*\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value))
   ? new Date(value).toISOString() : value, z.string().datetime({ offset: true }));
@@ -289,7 +288,7 @@ export const schemas = {
   }),
   space_task_update: z.object({
     // Slice 12: an id copied with space_tasks' brackets or quotes ("[task:…]"), and a lowercase status, are the same task and status.
-    task: z.preprocess((value) => typeof value === "string" ? value.trim().replace(/^["'`[]+|["'`\]]+$/g, "") : value, z.string().trim().min(8).max(128)),
+    task: z.preprocess((value) => spaceRef("task", typeof value === "string" ? value.trim().replace(/^["'`[]+|["'`\]]+$/g, "") : value), z.string().trim().min(8).max(128)),
     status: z.preprocess((value) => typeof value === "string" ? value.trim().toUpperCase() : value, z.enum(["OPEN", "DONE", "ARCHIVED"])).optional(),
     schedule: schedule.nullable().optional().describe("A new schedule, or null to remove it."),
     bind: z.object({ room: roomRef, pane: paneRef }).nullable().optional().describe("Move the task to this pane; null unbinds it (a reminder)."),
@@ -962,7 +961,7 @@ export function nousToolLabel(name: string, args: Record<string, unknown>): stri
     case "space_marketing_stats": return args.view === "posts" ? `Reading the marketing posts${args.channel ? ` on ${text(args.channel)}` : ""}` : "Reading the marketing stats";
     case "space_programs": return args.action === "upsert" ? "Updating a program" : args.action === "add_mail" ? "Adding a mail to a program"
       : args.action === "delete" ? `Deleting the program ${text(args.id)}`
-      : args.action === "read" ? `Reading the program ${text(args.id)}` : "Reading the programs";
+      : args.action === "read" ? `Reading the program ${text(args.id)}` : args.action === "runway" ? "Reading the credits runway" : "Reading the programs";
     case "space_codex_reset_credits": return "Reading the Codex and Claude reset credits";
     case "space_social_read": return `Reading ${SOCIAL_NETWORK_LABELS[args.network as SocialNetwork] ?? "a social network"}`;
     case "space_contacts": return args.address ? `Reading the mail with ${text(args.address)}` : args.company ? `Reading the contacts of ${text(args.company)}` : "Reading the contacts";

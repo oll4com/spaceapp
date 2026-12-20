@@ -743,7 +743,7 @@ export interface NousServiceDeps {
   welcomeLanguage?: (owner: string, browserLanguages: readonly string[]) => Promise<AgentLanguage>;
   /** The world as text for the turn and as the dock's overview. */
   /** `lean` (R20-tok-4): a GOAL turn's prompt gets its goal and the plan map, not the whole world (space_world reads the rest). */
-  world(owner: string, reason?: NousTurnReason | "HELPER", modelChoice?: NousSelectedModel, lean?: boolean, query?: string): Promise<{ text: string; overview: NousOverview; sections?: WorldPromptPart[] }>;
+  world(owner: string, reason?: NousTurnReason | "HELPER", modelChoice?: NousSelectedModel, lean?: boolean, query?: string, budget?: number): Promise<{ text: string; overview: NousOverview; sections?: WorldPromptPart[] }>;
   /** Select once before the turn's world; the worker and in-turn reads share that immutable choice. */
   selectModel?(owner: string, reason: NousTurnReason, escalate?: boolean | "push", lane?: NousLaneId): Promise<NousSelectedModel>;
   settings(owner: string): Promise<NousSettings>;
@@ -1583,9 +1583,13 @@ export function createNousService(deps: NousServiceDeps) {
           : reason === "INBOX" || reason === "LANE" ? (extra.lines?.length ? extra.lines.map(([, line]) => line.line).join("\n") : messages.filter((message) => message.kind === "INBOX").at(-1)?.content ?? "")
             // A goal turn's orders are the same for every goal and matched nearly every parked plan, fact and line: rank by the goal itself.
             : reason === "GOAL" ? goalText.split(GOAL_TURN_ORDERS)[0]! : extra.standing?.text ?? "";
-      const world = await deps.world(owner, reason, modelChoice, reason === "GOAL", query);
-      // Nous Lanes 3.1: the held copilot questions are shown (and counted shown) only to a turn that answers copilots: the Copilot Desk's while it is on, else Nous's.
       const lanesOn = await deps.lanes?.on(owner).catch(() => null) ?? new Set<NousLaneId>(), light = lightTurn(reason, extra.lane);
+      // A Nous Cloud operator turn gets only the world's parts about the operator's words, within its own bound (28/11: 52–80k input tokens a step).
+      const quick = reason === "OPERATOR" && deps.cloudBox === true;
+      // The real budget before the world: retrieved sections scale with it (20/12: a light INBOX turn's 60k sized them for 150k and cut "The world now").
+      const budget = quick ? NOUS_CLOUD_OPERATOR_PROMPT_CHARS : light && lanesOn.has("pane-steward") ? NOUS_LIGHT_PROMPT_CHARS : promptBudgetFor(reason);
+      const world = await deps.world(owner, reason, modelChoice, reason === "GOAL", query, budget);
+      // Nous Lanes 3.1: the held copilot questions are shown (and counted shown) only to a turn that answers copilots: the Copilot Desk's while it is on, else Nous's.
       const answersCopilots = extra.lane ? extra.lane === "copilot-desk" : !lanesOn.has("copilot-desk");
       const heldQuestions = answersCopilots ? await heldQuestionsShown(owner, entry, live, [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])]) : [];
       // Step log 19/12 (mktpost:_nFkXOmEoLNB, 4 rounds after the lane fix): a copilot round's items are its open items now, not held cards; they were
@@ -1603,8 +1607,6 @@ export function createNousService(deps: NousServiceDeps) {
       const language = operatorLanguageRule(chosen) ?? notes.find((note) => note.key === "operator-language")?.text;
       // Daily upgrade 2026-10-27 (27/10 10:18 + 10:20 BKK, a duplicate Mail Copilot review): a background turn running beside the operator's
       // own turn was told to answer the same messages. Only OPERATOR turns (one at a time) work them; each sees what turns since did.
-      // A Nous Cloud operator turn gets only the world's parts about the operator's words, within its own bound (28/11: 52–80k input tokens a step).
-      const quick = reason === "OPERATOR" && deps.cloudBox === true;
       const zone = (quick || (reason === "OPERATOR" && waiting.length)) && deps.timeZone ? await deps.timeZone(owner).catch(() => "UTC") : "UTC";
       const toAnswer = reason !== "OPERATOR" ? (waiting.length ? OTHER_TURN_NOTE : "") : !waiting.length ? (alongside ? OTHER_TURN_NOTE : "")
         : renderOperatorMessages(waiting, zone) + (alongside ? `\n${BESIDE_NOTE}` : "") + `\n${carriedNote(live.mark)}`;
@@ -1621,15 +1623,14 @@ export function createNousService(deps: NousServiceDeps) {
       const lessonsTo = reason === "OPERATOR" ? "the operator's messages" : reason === "DECISION" ? "the operator's decision answer" : reason === "STANDING" ? "this standing list"
         : requestLines.length ? "the requests this batch may close" : reason === "INBOX" ? "this inbox batch" : null;
       const recalledLessons = lessonsTo && deps.lessons ? await deps.lessons.recall(owner, requestLines.length ? requestLines.join("\n") : query, notes).catch(() => []) : [];
-      const lessons = lessonsTo ? renderLessons(recalledLessons, lessonsTo, retrievedSectionChars(reason)) : "";
+      const lessons = lessonsTo ? renderLessons(recalledLessons, lessonsTo, retrievedSectionChars(reason, budget)) : "";
       // Token study 1/11: only the operator's own turns need the whole dialogue; every other turn gets the messages about its work, and an
       // inbox, standing, decision or heartbeat turn only the world's list entries about it (the rest named with the tool that reads each).
       // A/B 18/12: a batch past NOUS_MESSAGE_MAX_CHARS is several messages, and every one is this turn's work (only the last was kept).
       const current = extra.batchIds?.length ? extra.batchIds : (reason === "INBOX" || reason === "DECISION") ? messages.filter((message) => message.kind === reason).at(-1)?.id : undefined;
       const dialogue = quick ? boxDialogue(messages, zone, turnSettings.cloudMode === "advanced" ? (message) => message.kind !== "INBOX" : shownInSimple,
         NOUS_CLOUD_DIALOGUE_CHARS, entry.characterSwitches, turnSettings.characterMode)
-        : reason === "OPERATOR" ? history : relevantHistory(messages, query, current, retrievedSectionChars(reason));
-      const budget = quick ? NOUS_CLOUD_OPERATOR_PROMPT_CHARS : light && lanesOn.has("pane-steward") ? NOUS_LIGHT_PROMPT_CHARS : promptBudgetFor(reason);
+        : reason === "OPERATOR" ? history : relevantHistory(messages, query, current, retrievedSectionChars(reason, budget));
       // Token audit 10/12: an inbox, decision or heartbeat turn's long batch matched nearly every goal (21k chars a turn); it names Goals, space_goals reads them.
       const lane = extra.lane ? nousLane(extra.lane)! : null;
       // Nous Lanes 1.5: a lane sees only its own sections; Nous's others are named with the tool that reads them.
@@ -1712,9 +1713,10 @@ export function createNousService(deps: NousServiceDeps) {
         // Token plan clipboard:ipO4c7J656Ed (23/11): every INBOX prompt sits at the budget; the kept parts' sizes show what fills it.
         keptParts: selected.filter((part) => part.text).map((part) => `${part.name} ${part.text.length}`) }, "Nous turn prompt cut to fit the model's context.");
       const prompt = fitted.text;
+      // 20/12 (plan clipboard:kDcP47fSxAof 3): the standing line names a stalled plan as "[clipboard:…]", not by its item's line; 128 seen plan items were logged unseen.
       // 19/12 engproj:wwFnhd5Vtsa3: a copilot-round line names its reviews and questions by id, not by the item's own line, so an item counts as seen by its id too.
       // 17/12 NOTHING_NEW diagnosis: the budget labels the 90k/150k A/B; unseen names the carried items the fitted prompt lost (by first line: a utilization item's line adds a need note the batch line does not show).
-      step(owner, "turn.prompt", { turnId, chars: prompt.length, budget, batch: extra.batchIds?.length, unseen: carriedItems.filter((item) => ![item.line.split("\n")[0]!, item.review, ...(item.refs ?? [])].some((mark) => mark && prompt.includes(mark))).map((item) => item.key), answers: waiting.map((message) => message.id), parts: selected.filter((part) => part.text).map((part) => `${part.name} ${part.text.length}`),
+      step(owner, "turn.prompt", { turnId, chars: prompt.length, budget, batch: extra.batchIds?.length, unseen: carriedItems.filter((item) => ![item.line.split("\n")[0]!, item.review, item.plan, ...(item.refs ?? [])].some((mark) => mark && prompt.includes(mark))).map((item) => item.key), answers: waiting.map((message) => message.id), parts: selected.filter((part) => part.text).map((part) => `${part.name} ${part.text.length}`),
         left: left.map((part) => `${part.name} ${part.text.length}`), cuts: fitted.cuts });
       // R30-2: only lessons the fitted prompt still holds whole count as shown (a budget cut leaves the rest to the hold).
       deps.tools.lessonsSeen?.(turnId, recalledLessons.filter((match) => prompt.includes(match.text.trim())).map((match) => match.key));

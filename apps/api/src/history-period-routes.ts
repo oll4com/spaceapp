@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { historyPeriodDays, historySince } from "@space/contracts";
+import { ENGINEER_CLOSED_STATUSES, historyPeriodDays, historySince } from "@space/contracts";
 import { installPollEtag } from "./poll-etag.js";
 
 /**
@@ -46,6 +46,8 @@ export const HISTORY_ROUTES: Record<string, HistoryList[]> = {
   "/api/panes/:id/app-studio/state": ["events"],
   "/api/panes/:id/security-copilot/state": ["actions", "events"],
   "/api/panes/:id/monitoring-copilot/state": ["actions", "events"],
+  // The Engineer board's Landed and Finished projects by when they ended; open projects are work, not history.
+  "/api/panes/:id/engineer-copilot/state": [{ list: "projects", at: "finishedAt", history: (row) => (ENGINEER_CLOSED_STATUSES as readonly unknown[]).includes(row.status) }],
   "/api/space-vault/audit": ["entries"],
   "/api/admin/streaming/bot/activity": ["data"],
   // Copies and pastes are the clipboard's history; notes and plans are records. Finished tasks by when they were last used.

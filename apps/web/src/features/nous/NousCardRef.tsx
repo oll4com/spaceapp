@@ -5,7 +5,8 @@ import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { openNeedsYouCard, useNotificationStore } from "../notifications/notification-store.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
-export const cardIdsIn = (text: string) => [...new Set(text.match(/(?<![\w:-])notification:[A-Za-z0-9_-]{6,80}(?![A-Za-z0-9_-])/g) ?? [])];
+// Only the id form the repository writes (notification:<24 hex>): an id Nous shortened in its text is no card and would fetch a 404.
+export const cardIdsIn = (text: string) => [...new Set(text.match(/(?<![\w:-])notification:[0-9a-f]{24}(?![A-Za-z0-9_-])/g) ?? [])];
 
 /**
  * Operator 8/12 (nous_msg:4035f0c5): Nous named an answered card as open and the id led nowhere. Each card an answer names shows what it

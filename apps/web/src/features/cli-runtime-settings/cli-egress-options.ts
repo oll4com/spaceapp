@@ -15,7 +15,9 @@ export function cliVpnProfileLabel(id: CliVpnProfileId): string {
 }
 
 export function cliEgressOptions(egress: CliGlobalEgressStatus | undefined, hideAddresses: boolean) {
-  return cliEgressRouteIds.filter((id) => id === "direct" || !egress?.removedProfiles.includes(id)).map((id) => {
+  // A disabled VPN is hidden (operator 20/12) unless it is still the selected route, so the select keeps a matching option.
+  const hidden = (id: CliEgressRouteId) => id !== "direct" && id !== egress?.selectedRoute && Boolean(egress?.removedProfiles.includes(id) || egress?.disabledProfiles?.includes(id));
+  return cliEgressRouteIds.filter((id) => !hidden(id)).map((id) => {
     const connection = id === "direct" ? undefined : egress?.profiles[id];
     const disabled = id !== "direct" && Boolean(egress?.disabledProfiles?.includes(id));
     const connected = id === "direct" || (!disabled && connection?.profileConfigured === true && connection.status === "CONNECTED");

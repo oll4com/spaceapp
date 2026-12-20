@@ -19,7 +19,7 @@ export type { BrowserTabsRow, NousCopilotDeps, NousCopilotItem, NousToolContext,
 import { clipText, closeFileItems, LESSONS_FORMS, NOUS_PUBLIC_HIDDEN, NOUS_TEXT_LIMITS, nousToolLabel, openRequestCloseItem, schemas, wordClip, type NousToolName } from "./tool-definitions.js";
 // The tool catalogue's own module (plan clipboard:ZejoseH6JnBe step 2); its names stay importable from here.
 export { closeFileItems, NOUS_PUBLIC_HIDDEN, nousToolDefinitions, nousToolLabel, type NousToolDefinition, type NousToolName } from "./tool-definitions.js";
-import { DESIGN_BRIEF_MAX, MAIL_WARMUP_DAILY, mailCampaignCreateSchema, needsOperatorHandsText, nousProgramCompanyName, pendingRuleTags, holdCodeOf, holdFactsOf } from "@space/contracts";
+import { DESIGN_BRIEF_MAX, MAIL_WARMUP_DAILY, mailCampaignCreateSchema, needsOperatorHandsText, nousProgramCompanyName, pendingRuleTags, holdCodeOf, holdFactsOf, spaceRef, spaceRefText } from "@space/contracts";
 import { nonSiteSigninNote, safeSigninInput, signinReadSite } from "../site-signins.js";
 import { calendarToolHandlers } from "./calendar-tools.js";
 import { youtubeToolHandlers } from "./youtube-tools.js";
@@ -97,6 +97,7 @@ import { allowPaneQueueCommand, lastPromptAt } from "../queue-operator-grants.js
 import { operatorCloseReason } from "./operator-pane-close.js";
 import { phoneRuleHold, phoneTurnRefusal } from "./phone-rule.js";
 import type { MailThread, NousMessage } from "@space/contracts";
+import { creditRunwayText } from "./credit-runway.js";
 import { renderTokenUsage } from "./token-usage.js";
 import { scrubContactDetails } from "../council/ranking.js";
 import { NOUS_FILES_ROOT } from "./files.js";
@@ -121,7 +122,7 @@ export function createNousTools(deps: NousToolDeps) {
     accountNote, supportRefused, ownAddresses, cardWithoutOwnAddresses, sendOrderHold, accountCheck, accountFacts, vaultCodeHold,
     mailCodeHold, checkoutHold, paneSends, workTargets, noteWorkSends, claimWork, queueKey, queueInFlight, noteQueueSend,
     forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailAccountFor, mailLimited, mailFailed, capNote,
-    findRoom, matchPane, openPanes, closedPane, fullDecisionId, closedNamed, paneTextTarget, noBrowserWhy, reopensWithTask,
+    findRoom, matchPane, namesAny, openPanes, closedPane, fullDecisionId, closedNamed, paneTextTarget, noBrowserWhy, reopensWithTask,
     routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, goneReports, goneRoomReports, paneRoom,
     operatorAskStays, needsYouGuard, dueTasks, taskGuard, operatorOrderedClose, operatorOrderedCloseBy, operatorPanesGuard,
     closeAfterTask, quotaGuard, maxRefusals, noRoomGuard, livePools: kitLivePools, paneSince, operatorWorkGuard, openWorkGuard, saveToMemoryGuard,
@@ -1010,12 +1011,13 @@ export function createNousTools(deps: NousToolDeps) {
       }
       // Prompts NOW into a running turn go after it, since Space Control refuses them; pane names become this room's pane ids; a bare task id is task:<id> (17/12 tasks.get ×3).
       const open = roomPanes.filter((pane) => !pane.isClosed);
+      const inRoom = (id: string) => !id.startsWith("pane:") && roomPanes.some((pane) => pane.id === `pane:${id}`) ? `pane:${id}` : id;
       args = { ...args, actions: (args.actions as Array<Record<string, unknown>>).map((action) => {
-        let next = action.kind === "resource" && /^tasks\./.test(String(action.operation)) && /^[A-Za-z0-9_-]{12}$/.test(String(action.id)) ? { ...action, id: `task:${String(action.id)}` } : action;
+        let next = action.kind === "resource" && /^tasks\./.test(String(action.operation)) && typeof action.id === "string" ? { ...action, id: spaceRef("task", action.id) } : action;
         let target = action.target as { paneIds?: string[]; paneNames?: string[] } | undefined;
         // R16-6 (29/10 16:48 BKK: a cancel of VYkYavClDVWO, open in this room, answered "not in this room"): a bare id is this room's pane:<id>.
-        if (target?.paneIds?.some((id) => !id.startsWith("pane:") && roomPanes.some((pane) => pane.id === `pane:${id}`))) {
-          target = { ...target, paneIds: target.paneIds.map((id) => !id.startsWith("pane:") && roomPanes.some((pane) => pane.id === `pane:${id}`) ? `pane:${id}` : id) };
+        if (target?.paneIds?.some((id) => inRoom(id) !== id)) {
+          target = { ...target, paneIds: target.paneIds.map(inRoom) };
           next = { ...next, target };
         }
         const named = target?.paneNames?.map((name) => matchPane(open, name));
@@ -1663,8 +1665,6 @@ export function createNousTools(deps: NousToolDeps) {
           + (link?.closed ? boundClosed(link.closed, task.schedule?.nextRunAt) : "") };
     },
     async space_task_update(args, ctx) {
-      // 13/11 02:42Z (4 failed calls, each retried at once with the prefix): Nous dropped "task:" from ids space_tasks shows as [task:<12>].
-      if (/^[A-Za-z0-9_-]{12}$/.test(args.task)) args = { ...args, task: `task:${args.task}` };
       if (args.status === undefined && args.schedule === undefined && args.bind === undefined && args.title === undefined && args.objective === undefined && args.runtime === undefined && args.plan === undefined) return hold("Nothing to change", taskNoFieldText(args.task));
       let binding: { roomId: string | null; paneId: string | null; paneTitle: string | null } | null = null;
       let closedPane: Pane | null = null;
@@ -2776,7 +2776,7 @@ export function createNousTools(deps: NousToolDeps) {
       if (!deps.files) return fail("File reading is unavailable");
       if (!args.path && !args.artifactId) return fail("Give a path or an artifactId");
       // Workbench review 2026-10-21: ids given without their "artifact:" prefix were refused as unknown.
-      const artifactId = args.artifactId && /^[A-Za-z0-9_-]{6,80}$/.test(args.artifactId) ? `artifact:${args.artifactId}` : args.artifactId;
+      const artifactId = args.artifactId && spaceRefText("artifact", args.artifactId);
       return { ok: true, display: nousToolLabel("space_files_read", args).replace(/^Reading/, "Read"), result: await deps.files.read(ctx.owner, { ...args, ...(artifactId ? { artifactId } : {}) }) };
     },
     async space_files_write(args) {
@@ -3306,6 +3306,7 @@ export function createNousTools(deps: NousToolDeps) {
             .some((field) => field?.toLowerCase().includes(word))));
         return { ok: true, display: `Read ${found.length} programs`, result: found.length ? found.map(programLine).join("\n") : "No program matches." };
       }
+      if (args.action === "runway") return { ok: true, display: "Read the credits runway", result: creditRunwayText(await deps.programs.list(ctx.owner, "startup")) };
       if (args.action === "read") {
         const program = args.id ? await deps.programs.get(ctx.owner, args.id) : null;
         if (program) return { ok: true, display: `Read ${program.program}`, result: programText(program) };
@@ -3621,18 +3622,13 @@ export function createNousTools(deps: NousToolDeps) {
         : /^(?:cancel|remove|delete|clear)$/.test(word) ? "cancel" : word ? raw.op : raw.note !== undefined ? "add" : raw.followup !== undefined ? "cancel" : "list";
       raw = { ...raw, op };
     }
-    // Token audit 21/11 (replaces refused "must match /^nous_followup:…/"): a follow-up id written without its "nous_followup:" is that id.
-    if (tool === "space_nous_followup") for (const key of ["followup", "replaces"] as const) {
-      const id = typeof raw[key] === "string" ? (raw[key] as string).trim().replace(/^(?:followup:)?(?=[A-Za-z0-9_-]{6,80}$)/, "nous_followup:") : raw[key];
-      if (id !== raw[key]) raw = { ...raw, [key]: id };
-    }
     // An outcome written in space_open_requests' close words is read in these (note is the summary, messageId the id), and a bare pane id is that pane.
     if (tool === "space_nous_outcome" && Array.isArray(raw.requests)) raw = { ...raw, requests: raw.requests.map((item) => {
       if (!item || typeof item !== "object") return item;
       const { note, messageId, ...rest } = item as Record<string, unknown>;
       return { ...rest, ...(rest.summary === undefined && note !== undefined ? { summary: note } : note !== undefined ? { note } : {}),
         ...(rest.id === undefined && messageId !== undefined ? { id: messageId } : messageId !== undefined ? { messageId } : {}),
-        ...(typeof rest.pane === "string" && /^[A-Za-z0-9_-]{12}$/.test(rest.pane) ? { pane: `pane:${rest.pane}` } : {}) };
+        ...(typeof rest.pane === "string" ? { pane: spaceRef("pane", rest.pane) } : {}) };
     }) };
     // Token audit 21/11 (pane_reports {pane: ["Kate"]}): one pane given as a list of one is that pane.
     if (Array.isArray(raw.pane) && raw.pane.length === 1 && "pane" in schemas[tool].shape) raw = { ...raw, pane: raw.pane[0] };
@@ -3655,10 +3651,10 @@ export function createNousTools(deps: NousToolDeps) {
     // A ref holding a cli_session id (alone or inside a label) is that session's pane by its id, so it counts as an id for item 42.
     if (deps.cliSessionPane) raw = await withSessionPanes(raw);
     // Daily Nous errors 14/11 (pane_reports {pane: "GLslBwgz8h0W"} 13/11 18:10): a pane id written without "pane:" is that pane, by its id.
-    const bare = (ref: unknown): ref is string => typeof ref === "string" && /^[A-Za-z0-9_-]{12}$/.test(ref);
+    const bare = (ref: unknown) => spaceRef("pane", ref) !== ref;
     if (bare(raw.pane) || (Array.isArray(raw.panes) && raw.panes.some(bare))) {
       const ids = new Set((await Promise.all((await deps.rooms(ctx.owner).catch(() => [] as Room[])).map((room) => deps.listPanes(room.id).catch(() => [] as Pane[])))).flat().map((pane) => pane.id));
-      const fix = (ref: unknown) => bare(ref) && ids.has(`pane:${ref}`) ? `pane:${ref}` : ref;
+      const fix = (ref: unknown) => bare(ref) && ids.has(spaceRef("pane", ref) as string) ? spaceRef("pane", ref) : ref;
       raw = { ...raw, ...(typeof raw.pane === "string" ? { pane: fix(raw.pane) } : {}), ...(Array.isArray(raw.panes) ? { panes: raw.panes.map(fix) } : {}) };
     }
     // Panes named only by id with no room are read in the room holding them; a name open in one room only is read there, open in several the answer names them.
@@ -3675,7 +3671,7 @@ export function createNousTools(deps: NousToolDeps) {
       const rooms = await deps.rooms(ctx.owner).catch(() => [] as Room[]);
       const isRoom = (ref: string) => rooms.find((entry) => entry.id === ref || entry.id === `room:${ref}`) ?? rooms.find((entry) => norm(entry.name) === norm(ref));
       const swapped = isRoom(raw.room) ? undefined : isRoom(raw.pane);
-      if (swapped && matchPane(await openPanes(swapped.id).catch(() => [] as Pane[]), raw.room)) raw = { ...raw, room: swapped.id, pane: raw.room };
+      if (swapped && namesAny(await openPanes(swapped.id).catch(() => [] as Pane[]), raw.room)) raw = { ...raw, room: swapped.id, pane: raw.room };
     }
     const found = "room" in schemas[tool].shape && ("pane" in schemas[tool].shape || "panes" in schemas[tool].shape || tool === "space_execute") ? await paneRoom(ctx.owner, raw) : null;
     // Reports and checks of a pane the named room holds closed read that pane itself, never another room's pane of the name (R28-1).

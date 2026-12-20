@@ -1,5 +1,8 @@
 import { sentryWebBuild } from "./vite.sentry.js";
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { searchForWorkspaceRoot } from "vite";
 import { defineConfig } from "vitest/config";
 import { retainOpenTabAssets } from "./vite.asset-retention.js";
 import { chunkFingerprints } from "./vite.chunk-fingerprints.js";
@@ -21,6 +24,12 @@ export function manualChunkForModule(moduleId: string): string | undefined {
   return undefined;
 }
 
+/** Worktrees link packages to the live checkout's node_modules; Vite denies `?raw` imports of the real files outside its allow list. */
+export function serverFsAllow(): string[] {
+  const iconPackage = dirname(dirname(dirname(createRequire(import.meta.url).resolve("@phosphor-icons/core/assets/regular/rocket.svg"))));
+  return [searchForWorkspaceRoot(process.cwd()), iconPackage];
+}
+
 export default defineConfig(async ({ command }) => {
   const sentry = await sentryWebBuild(process.env, command);
   return {
@@ -40,6 +49,7 @@ export default defineConfig(async ({ command }) => {
   server: {
     host: process.env.SPACE_WEB_HOST ?? "0.0.0.0",
     port: Number.parseInt(process.env.SPACE_WEB_PORT ?? "4911", 10),
+    fs: { allow: serverFsAllow() },
     proxy: {
       "/api": "http://127.0.0.1:4910",
       "/plugins": "http://127.0.0.1:4910",
