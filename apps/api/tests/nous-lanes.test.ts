@@ -10,6 +10,7 @@ import { lightPersona, NOUS_LIGHT_PROMPT_CHARS, PANES_SHORT, STANDING_PANES_RULE
 import type { NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
 import { SpaceRouteError } from "../src/nous/space-provider.js";
+import { laneCatalogRetryAt } from "../src/nous/lane-quota.js";
 import { laneStats } from "../src/nous/lane-stats.js";
 import { readLaneLog } from "../src/nous/lane-log.js";
 import { finishedLineHeld } from "../src/nous/lane-pane-hold.js";
@@ -20,7 +21,7 @@ import { join } from "node:path";
 const owner = "user:operator";
 const FINISHED = "Finished pane Andy (pane:a1) · DONE: tests green";
 
-function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: string | null; lanes?: boolean; selectModel?: Parameters<typeof createNousService>[0]["selectModel"]; checks?: Map<string, { checkedAt: string; nextCheckAt: string | null }>; runner?: NousRunner; now?: () => number } = {}) {
+function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: string | null; lanes?: boolean; selectModel?: Parameters<typeof createNousService>[0]["selectModel"]; checks?: Map<string, { checkedAt: string; nextCheckAt: string | null }>; runner?: NousRunner; now?: () => number; limits?: Parameters<typeof createNousService>[0]["limits"] } = {}) {
   const repository = new InMemoryNousRepository();
   const state = { on: new Set<NousLaneId>(options.on ?? []), mode: options.mode ?? "NORMAL" as NousSpendMode, load: options.load ?? "CALM" };
   const requests: Array<Parameters<NousRunner>[0]> = [];
@@ -40,7 +41,7 @@ function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: stri
     notifications: { raise: vi.fn(async () => ({}) as never), resolve: vi.fn(async () => {}) } as never,
     executeAction: vi.fn(async () => "done"),
     autonomous: false,
-    limits: { inboxDebounceMs: 10 },
+    limits: { inboxDebounceMs: 10, ...(options.limits ?? {}) },
     ...(options.selectModel ? { selectModel: options.selectModel } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.lanes === false ? {} : { lanes: { on: async () => state.on, load: async () => state.load, checked: async (_owner: string, paneId: string) => options.checks?.get(paneId) ?? null } })
@@ -57,6 +58,7 @@ describe("Nous lanes: the registry", () => {
     expect(laneFor({ key: "operator-refusal:t1", line: "Your answer refused" }, both)).toBeNull();
     // Live 19/12: a line that only mentions a copilot is the Steward's (utilization push, a pane's report), and an AGENT card stays Nous's.
     expect(laneFor({ key: "utilization-low", line: "Utilization stayed under the 70% target (mail through the Mail Copilot review)" }, both)).toBe("pane-steward");
+    expect(laneFor({ key: "score-push", line: "Score -1479.3: open or brief a code-fix pane now" }, both)).toBeNull(); // step 26
     expect(laneFor({ key: "report:pane:p1", line: "Room \"Alex\" pane Dana reported done: Security Copilot discovery finished" }, both)).toBe("pane-steward");
     expect(laneFor({ key: "notification:agent:needs-you:pane:p2", line: "AGENT NEEDS_YOU: the Copilots' shared header" }, both)).toBeNull();
     expect(laneFor({ key: "finished:pane:a1", line: FINISHED }, new Set())).toBeNull();
@@ -130,11 +132,11 @@ describe("Nous lanes: the slot", () => {
     await g.service.idle(owner);
   });
 
-  it("a lane whose explicit model has no quota waits for its reset, even after another model's answer ends the shared hold", async () => {
-    // Stable 19/12 16:28-16:54Z: 9 LANE turns FAILED on spent Sonnet 5.5 (back 17:30) because each operator turn answering on Azure/Bedrock ended the hold.
+  it("a lane whose explicit model has no quota waits for its reset without putting Nous in WAITING_QUOTA or holding Nous's own turns", async () => {
+    // Stable 19/12 16:28-16:54Z (9 LANE turns FAILED) + 20/12 07:59Z (copilot-desk explicit Sonnet 5.5 froze Nous in WAITING_QUOTA while Auto had Azure/Codex).
     let clock = Date.parse("2026-12-19T16:28:00.000Z");
     const resetAt = "2026-12-19T17:30:00.000Z";
-    const f = fixture({ on: ["pane-steward"], now: () => clock, runner: async (input) => {
+    const f = fixture({ on: ["pane-steward", "copilot-desk"], now: () => clock, runner: async (input) => {
       if (input.reason !== "LANE") return { text: "Here.", isError: false };
       throw new SpaceRouteError("Space provider, explicit model — quota exhausted or unavailable: Claude Sonnet 5.5 · Claude: No active Claude subscription account.",
         [{ route: "CLAUDE", name: "Claude", model: "claude-sonnet-5-5", kind: "quota", reason: "No active Claude subscription account.", resetAt }], true);
@@ -143,8 +145,16 @@ describe("Nous lanes: the slot", () => {
     await f.service.notice(owner, "finished:pane:a1", FINISHED);
     await vi.waitFor(() => expect(lanes()).toBe(1));
     await f.service.idle(owner);
-    await f.service.send(owner, "Are you there?");
-    await vi.waitFor(() => expect(f.requests.some((request) => request.reason === "OPERATOR")).toBe(true));
+    // Nous stays IDLE and active; only pane-steward waits for its reset (not copilot-desk, not Nous's own INBOX/STANDING turns).
+    expect(await f.service.state(owner)).toMatchObject({ status: "IDLE", lastError: null });
+    expect(await f.service.active(owner)).toBe(true);
+    const views = await f.service.lanesView(owner);
+    expect(views.find((view) => view.id === "pane-steward")?.held).toBe("its model has no quota until 17:30 UTC");
+    expect(views.find((view) => view.id === "copilot-desk")?.held).toBeNull();
+    await f.service.notice(owner, "own:check", "Check the release note");
+    await vi.waitFor(() => expect(f.requests.some((request) => request.reason === "INBOX")).toBe(true));
+    await f.service.idle(owner);
+    expect(await f.service.standing(owner, "STANDING", "# Standing orders\n\n## Your cards on finished panes\n- card")).toBe("STARTED");
     await f.service.idle(owner);
     await f.service.notice(owner, "finished:pane:a2", "Finished pane Bob (pane:a2) · DONE");
     await f.service.lanesTick(owner);
@@ -153,6 +163,109 @@ describe("Nous lanes: the slot", () => {
     clock = Date.parse(resetAt) + 1_000;
     await f.service.lanesTick(owner);
     await vi.waitFor(() => expect(lanes()).toBe(2));
+    await f.service.idle(owner);
+  });
+
+  it("retains untouched lane notices when Auto runs out of quota, without replacing a newer notice or running a callback twice", async () => {
+    const resetAt = "2026-12-20T10:00:00.000Z";
+    let clock = Date.parse(resetAt) - 60_000;
+    let exhausted = true;
+    const f = fixture({ on: ["pane-steward"], now: () => clock, runner: async ({ reason }) => {
+      if (reason === "LANE" && exhausted) throw new SpaceRouteError("Space provider: quota exhausted on every route.",
+        [{ route: "CLAUDE", name: "Claude", model: "claude-sonnet-5-5", kind: "quota", reason: "Full", resetAt }], false);
+      return { text: "Answered.", isError: false };
+    } });
+    const done = vi.fn(async () => {}), discarded = vi.fn(async () => {}), replaced = vi.fn(async () => {});
+    let release!: () => void;
+    f.gates.push(new Promise<void>((resolve) => { release = resolve; }));
+    await f.service.notice(owner, "report:pane:a1:waiting", "Keep this request", done, { onDiscard: discarded });
+    await f.service.notice(owner, "report:pane:a2:waiting", "Stale", undefined, { onDiscard: replaced });
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    await f.service.notice(owner, "report:pane:a2:waiting", "Newer");
+    release();
+    await f.service.idle(owner);
+    const holding = async () => (await f.service.lanesView(owner)).find((lane) => lane.id === "pane-steward")!.holding;
+    expect((await holding()).sort()).toEqual(["Keep this request", "Newer"]);
+    expect(replaced).toHaveBeenCalledTimes(1);
+    expect(discarded).not.toHaveBeenCalled();
+    expect(done).not.toHaveBeenCalled();
+    exhausted = false;
+    clock = Date.parse(resetAt) + 1_000;
+    await f.service.send(owner, "Are you there?");
+    await vi.waitFor(() => expect(f.requests.some((request) => request.reason === "OPERATOR")).toBe(true));
+    await f.service.idle(owner);
+    await f.service.lanesTick(owner);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+    await f.service.idle(owner);
+    expect(await holding()).toEqual([]);
+    expect(discarded).not.toHaveBeenCalled();
+    expect(f.requests.filter((request) => request.reason === "LANE")).toHaveLength(2);
+  });
+
+  it("uses the earlier of a confirmed catalog reset or the existing provider probe; missing routes or real refusals are not catalog waits", () => {
+    const now = Date.parse("2026-12-20T09:23:36Z");
+    const skipped = { route: "CODEX", name: "Codex", model: null, kind: "skipped", reason: "busy", resetAt: new Date(now + 3_600_000).toISOString() } as const;
+    expect(laneCatalogRetryAt([skipped], now, 60_000)).toBe(now + 60_000);
+    expect(laneCatalogRetryAt([], now, 60_000)).toBeNull();
+    expect(laneCatalogRetryAt([{ ...skipped, resetAt: null }], now, 60_000)).toBeNull();
+    expect(laneCatalogRetryAt([skipped, { ...skipped, kind: "auth" }], now, 60_000)).toBeNull();
+    expect(laneCatalogRetryAt([skipped, { ...skipped, resetAt: new Date(now + 500).toISOString() }], now, 60_000)).toBe(now + 500);
+  });
+
+  it("defers an unstarted Auto lane without holding Nous; a newly ready route drains the retained batch once", async () => {
+    const start = Date.parse("2026-12-20T09:23:36Z");
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    try {
+      let ready = false;
+      const f = fixture({ on: ["pane-steward"], limits: { gatewayProbeMs: 60_000 }, runner: async ({ reason }) => {
+        if (reason === "LANE" && !ready) throw new SpaceRouteError("Catalog wait", [{ route: "CODEX", name: "Codex", model: null, kind: "skipped", reason: "busy", resetAt: new Date(start + 3_600_000).toISOString() }], false);
+        return { isError: false, text: "Finished." };
+      } });
+      const done = vi.fn(async () => {}), drop = vi.fn(async () => {});
+      await f.service.notice(owner, "report:pane:a1:waiting", "Keep this request", done, { onDiscard: drop });
+      await vi.advanceTimersByTimeAsync(10);
+      expect((await f.repository.listTurnFacts(owner, new Date(start).toISOString()))[0]).toMatchObject({ status: "STOPPED", error: "Catalog wait" });
+      expect((await f.service.lanesView(owner))[0]).toMatchObject({ holding: ["Keep this request"], held: expect.stringContaining("checking model routes") });
+      expect((await f.service.state(owner)).status).not.toBe("WAITING_QUOTA");
+      await f.service.send(owner, "Are you there?");
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(f.requests.map((r) => r.reason)).toEqual(["LANE", "OPERATOR"]);
+      expect(done).not.toHaveBeenCalled();
+      ready = true;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.requests.map((r) => r.reason)).toEqual(["LANE", "OPERATOR", "LANE"]);
+      expect(done).toHaveBeenCalledTimes(1);
+      expect(drop).not.toHaveBeenCalled();
+      f.service.stopAll();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([false, true])("a refusal after a lane tool never replays the batch; Nous reconciles only an unreported turn (reported %s)", async (reported) => {
+    const f = fixture({ on: ["copilot-desk"], runner: async ({ reason }) => {
+      if (reason === "LANE") throw new SpaceRouteError("HTTP 429", [{ route: "CODEX", name: "Codex", model: "gpt-6.1-sol", kind: "quota", reason: "usage limit", resetAt: null }], false);
+      return { isError: false, text: "Checked." };
+    } });
+    let release!: () => void;
+    f.gates.push(new Promise<void>((resolve) => { release = resolve; }));
+    const done = vi.fn(async () => {}), discard = vi.fn(async () => {});
+    const key = "copilot-round:mail";
+    await f.service.notice(owner, key, "Check the open brief", done, { onDiscard: discard });
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    const lane = f.requests[0]!;
+    expect(lane.acted!()).toBe(false);
+    const call = f.service.callTool(owner, lane.turnId, "space_copilot_brief", { mode: "MAIL" }, "brief");
+    expect(lane.acted!()).toBe(true);
+    await expect(call).resolves.toMatchObject({ ok: true });
+    if (reported) await f.service.callTool(owner, lane.turnId, "space_lane_report", { done: ["Brief sent"], needsNous: [], needsOperator: [] }, "report");
+    release();
+    await f.service.idle(owner);
+    if (!reported) await vi.waitFor(() => expect(f.requests.find((r) => r.reason === "INBOX")?.prompt).toContain(`Check the lane log for ${lane.turnId}`));
+    expect(f.requests.filter((r) => r.reason === "INBOX")).toHaveLength(reported ? 0 : 1);
+    expect(f.requests.filter((r) => r.reason === "LANE")).toHaveLength(1);
+    expect((await f.repository.listTurnFacts(owner, "2000-01-01T00:00:00Z")).find((r) => r.turnId === lane.turnId)).toMatchObject({ status: "FAILED", tools: { space_copilot_brief: { calls: 1 } } });
+    expect(done).not.toHaveBeenCalled();
+    expect(discard).toHaveBeenCalledTimes(1);
     await f.service.idle(owner);
   });
 
@@ -399,6 +512,29 @@ describe("Nous lanes: the Copilot Desk (Phase 3.1-3.2)", () => {
   });
 });
 
+describe("Nous lanes: a copilot round's review with the Desk on (step log 19/12)", () => {
+  it("goes to Nous and holds a turn that passes it in words, though no held card shows it (mktpost:_nFkXOmEoLNB, 4 rounds passed)", async () => {
+    const f = fixture({ on: ["copilot-desk"] });
+    const review: NousTurnItem = { key: "review:mktpost:r1", kind: "REVIEW", line: "MARKETING review mktpost:r1 \"Post\": decide it.", review: "mktpost:r1" };
+    await f.service.notice(owner, "copilot-round:MARKETING", "Copilot round: MARKETING has 1 open item", undefined, { soonMs: 0, items: [review] });
+    await vi.waitFor(() => expect(f.requests.filter((request) => request.reason === "INBOX").length).toBeGreaterThanOrEqual(2), { timeout: 15_000 });
+    expect(f.requests.map((request) => request.reason)).not.toContain("LANE");
+    expect(f.requests[1]!.prompt).toContain("Held: your INBOX turn ended while an item below had no act");
+    expect(f.requests[1]!.prompt).toContain("Copilot round: MARKETING");
+    await f.service.idle(owner);
+  }, 20_000);
+  it("holds no turn for a review the operator was already asked about (mailrev:mSeT9rVqEf-B, 20/12)", async () => {
+    const f = fixture({ on: ["copilot-desk"] });
+    await f.repository.createDecision({ ownerUserId: owner, category: "EXTERNAL", title: "Send the follow-up?", body: "Held for you.", options: [], recommendation: null, refs: {},
+      action: { type: "COPILOT", copilot: "MARKETING", item: "REVIEW", itemId: "mktpost:r1", paneId: "pane:mkt0000001", decision: "approve" } } as never);
+    const review: NousTurnItem = { key: "review:mktpost:r1", kind: "REVIEW", line: "MARKETING review mktpost:r1 \"Post\": decide it.", review: "mktpost:r1" };
+    await f.service.notice(owner, "copilot-round:MARKETING", "Copilot round: MARKETING has 1 open item", undefined, { soonMs: 0, items: [review] });
+    await vi.waitFor(() => expect(f.requests.filter((request) => request.reason === "INBOX")).toHaveLength(1), { timeout: 15_000 });
+    await f.service.idle(owner);
+    expect(f.requests.filter((request) => request.reason === "INBOX")).toHaveLength(1);
+  }, 20_000);
+});
+
 describe("Nous lanes: copilot cards in one summary per window (Phase 3.4)", () => {
   const card = (id: string, extra: Record<string, unknown> = {}) => ({ id, ownerUserId: owner, source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION", payload: {}, ...extra }) as never;
   it("folds a copilot's routine cards into one line per window, emptied by the turn that took it; urgent and held cards keep their own line", async () => {
@@ -420,6 +556,11 @@ describe("Nous lanes: copilot cards in one summary per window (Phase 3.4)", () =
 describe("Nous lanes: the Lanes tab's statistics (operator 19/12)", () => {
   const fact = (startedAt: string, endedAt: string, patch: Partial<NousTurnFacts> = {}) => ({ startedAt, endedAt, reason: "LANE", laneId: "pane-steward", status: "DONE", costUsd: 0.1,
     tokens: { "claude:claude-sonnet-5-5": { outputTokens: 100 } }, tools: { space_lane_report: { calls: 1, failed: 0, refused: 0 } }, ...patch }) as unknown as NousTurnFacts;
+  it("keeps stopped turns visible apart from failures, including timeouts in Failed", () => {
+    const at = "2026-12-19T00:00:00Z";
+    const [lane] = laneStats((["STOPPED", "TIMEOUT", "FAILED", "DONE"] as const).map((status) => fact(at, at, { status })), at, "hour", Date.parse(at)).lanes;
+    expect(lane).toMatchObject({ turns: 4, failed: 2, stopped: 1 });
+  });
   it("counts each lane's turns per hour, the most at once, failures, cost, tokens, reports and tools since the start", () => {
     const stats = laneStats([
       fact("2026-12-18T23:00:00.000Z", "2026-12-18T23:01:00.000Z"),
@@ -490,5 +631,56 @@ describe("Nous lanes: a lighter Nous while a lane is on (Phase 5.1-5.2)", () => 
     expect(lightPersona(lines, new Set(["copilot-desk"]), true)).toEqual(lines);
     expect(lightPersona(lines, new Set(["pane-steward"]), false)).toEqual(lines);
     expect(NOUS_LIGHT_PROMPT_CHARS).toBeLessThan(90_000);
+  });
+});
+
+describe("Nous lanes: debounce and urgent coalescing (tokens daily audit 20/12)", () => {
+  it("batches normal lane lines across inboxDebounceMs without lanesTick firing them early, and drops a routine line over a real waiting one", async () => {
+    const f = fixture({ on: ["pane-steward"], limits: { inboxDebounceMs: 80, urgentAfterTurnMs: 40 } });
+    await f.service.notice(owner, "report:pane:a1:finished", "Room \"Alpha\" pane Andy reported done · ticket q-1");
+    await f.service.notice(owner, "report:pane:a1:finished", "Room \"Alpha\" pane Andy started", undefined, { routine: true });
+    await f.service.notice(owner, "pane-round", "Pane round: 1 closed pane");
+    await f.service.lanesTick(owner);
+    expect(f.requests).toEqual([]);
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]), { timeout: 1_000 });
+    expect(f.requests[0]!.prompt).toContain("reported done · ticket q-1");
+    expect(f.requests[0]!.prompt).toContain("Pane round: 1 closed pane");
+    expect(f.requests[0]!.prompt).not.toContain("Andy started");
+    await f.service.idle(owner);
+    f.service.stopAll();
+  });
+
+  it("coalesces urgent lane lines after a turn ends for urgentAfterTurnMs, while asap bypasses the cooldown", async () => {
+    const f = fixture({ on: ["pane-steward"], limits: { inboxDebounceMs: 500, urgentAfterTurnMs: 90 } });
+    await f.service.notice(owner, "finished:pane:a1", FINISHED, undefined, { soonMs: 5 });
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1), { timeout: 1_000 });
+    await f.service.idle(owner);
+    const t0 = Date.now();
+    await f.service.notice(owner, "finished:pane:a2", "Finished pane Bob (pane:a2) · DONE", undefined, { soonMs: 5 });
+    await f.service.notice(owner, "finished:pane:a3", "Finished pane Cody (pane:a3) · DONE", undefined, { soonMs: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    expect(f.requests).toHaveLength(1);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2), { timeout: 1_000 });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(70);
+    expect(f.requests[1]!.prompt).toContain("Bob");
+    expect(f.requests[1]!.prompt).toContain("Cody");
+    await f.service.idle(owner);
+
+    const tAsap = Date.now();
+    await f.service.notice(owner, "monitor:pane:a4:QUESTION", "Andy waits on a permission prompt", undefined, { soonMs: 5, asap: true });
+    await vi.waitFor(() => expect(f.requests).toHaveLength(3), { timeout: 1_000 });
+    expect(Date.now() - tAsap).toBeLessThan(70);
+    await f.service.idle(owner);
+    f.service.stopAll();
+  });
+
+  it("hands lines sitting in a lane's debounce timer back to Nous when the lane is turned off", async () => {
+    const f = fixture({ on: ["pane-steward"], limits: { inboxDebounceMs: 60_000 } });
+    await f.service.notice(owner, "report:pane:a1:finished", "Room \"Alpha\" pane Andy reported done · ticket q-1");
+    expect(f.requests).toEqual([]);
+    f.state.on.clear();
+    await f.service.lanesTick(owner);
+    expect((await f.service.lanesView(owner))[0]!.holding).toEqual([]);
+    f.service.stopAll();
   });
 });

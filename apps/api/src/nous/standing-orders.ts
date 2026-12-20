@@ -863,7 +863,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     // Kept cadences: the pane round's line (and copilot-round.ts's) every 30 minutes while panes are due; the Away round every 30 minutes with nothing due.
     if (deps.paneRound && deps.notice && at - (lastRound.get(owner) ?? 0) >= RELIST_MS) {
       lastRound.set(owner, at);
-      for (const [key, line, items] of [["pane-round", await deps.paneRound(owner, snapshot.rooms).catch(() => null), undefined] as const, ...await copilotRound(owner, snapshot.copilotItems, at)]) if (line) await deps.notice(owner, key, line, items);
+      for (const [key, line, items] of [["pane-round", await deps.paneRound(owner, snapshot.rooms).catch(() => null), undefined] as const, ...await copilotRound(owner, snapshot.copilotItems, at, snapshot.decisions)]) if (line) await deps.notice(owner, key, line, items);
     }
     // Push: while utilization is under 90 %, calm and CLI panes have room, one line carries every runnable item until dispatched or its wait recorded; a newly finished pane is pushed at once.
     const pushedAt = lastUtilization.get(owner) ?? 0;

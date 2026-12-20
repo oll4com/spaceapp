@@ -260,6 +260,26 @@ describe("SpaceGatewayDialog", () => {
     expect(chip.className).toContain("tone-warn");
     expect(within(list).getByRole("button", { name: /Team A/ }).textContent).not.toContain("Active");
     expect(within(list).getByRole("button", { name: /Team B/ }).textContent).not.toContain("Too many requests upstream");
+
+    // Status filter includes "Verify needed" and narrows to accounts requiring verification.
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "VERIFY_REQUIRED" } });
+    expect(within(list).getByRole("button", { name: /Team A/ })).toBeTruthy();
+    expect(within(list).queryByRole("button", { name: /Team B/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Verify account" })).toBeTruthy();
+  });
+
+  it("opens the verification browser inline and updates when verification finishes", async () => {
+    const verify = "Google: Verify your account to continue. Sign in to this account at accounts.google.com and complete Google's verification.";
+    const accounts = [{ ...account, provider: "ANTIGRAVITY" as const, planType: "free", statusReason: verify }];
+    const startAccountVerify = vi.fn(async () => ({
+      status: "NO_VALIDATION_URL" as const,
+      validationUrl: null,
+      message: verify
+    }));
+    render(<SpaceGatewayDialog client={client({ accounts: async () => ({ data: accounts }), startAccountVerify })} initialTab="accounts" onClose={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Verify account" }));
+    await waitFor(() => expect(startAccountVerify).toHaveBeenCalledWith(account.id));
+    expect(await screen.findByRole("region", { name: "Verify Team A" })).toBeTruthy();
   });
 
   it("shows a paused account switched off and a deactivated one locked off until it signs in again", async () => {

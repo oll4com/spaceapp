@@ -340,7 +340,7 @@ const jobApplyDayCountsSchema = z.object({
   failed: z.number().int().min(0)
 }).strict();
 /** Why a day fell behind its daily target, recorded by the target keeper and the run when they happen (operator 13/11). */
-export const JOB_APPLY_TARGET_MISSES = ["QUEUE_EMPTY", "QUEUE_DEFERRED", "CLI_BUSY", "WAITS_ON_OPERATOR", "NO_CLI", "MODEL_UNAVAILABLE", "NO_PANE"] as const;
+export const JOB_APPLY_TARGET_MISSES = ["QUEUE_EMPTY", "QUEUE_DEFERRED", "CLI_BUSY", "PROMPT_NOT_READY", "WAITS_ON_OPERATOR", "NO_CLI", "MODEL_UNAVAILABLE", "NO_PANE"] as const;
 export type JobApplyTargetMiss = (typeof JOB_APPLY_TARGET_MISSES)[number];
 const jobApplyEarlierCountsSchema = z.object({ sent: z.number().int().min(0), failed: z.number().int().min(0) }).strict();
 /** Applications since the first day (or the last reset), per day, and the earlier history kept apart. */

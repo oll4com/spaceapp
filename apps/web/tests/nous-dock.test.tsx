@@ -1396,6 +1396,32 @@ describe("Nous dock", () => {
     expect(screen.getByRole("region", { name: "Nous" }).className).not.toContain("is-fullscreen");
   });
 
+  it("keeps dock expansion in the hero corner and clears only from the shared conversation controls", async () => {
+    serve();
+    render(<NousDock canRun />);
+    const expand = await screen.findByRole("button", { name: "Open Nous fullscreen" });
+    expect(expand.matches(".nous-hero > .dock-fullscreen-toggle")).toBe(true);
+    expect(expand.querySelector("svg")?.dataset.appIcon).toBe("DockExpand");
+    const controls = () => within(screen.getByRole("group", { name: "Nous controls" }));
+    const clear = { name: "Clear the conversation" };
+    expect(controls().getByRole("button", clear)).toBeTruthy();
+    fireEvent.click(expand);
+    expect(controls().getByRole("button", clear).closest(".nous-rail")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(screen.queryByRole("button", clear)).toBeNull();
+    const exit = screen.getByRole("button", { name: "Exit Nous fullscreen" });
+    expect(exit.querySelector("svg")?.dataset.appIcon).toBe("Minimize2");
+    fireEvent.click(exit);
+    expect(screen.getByRole("button", { name: "Open Nous fullscreen" }).closest(".nous-hero")).toBeTruthy();
+  });
+
+  it("sizes both fullscreen buttons together and keeps the expand arrows visible on Motion's yellow hover", () => {
+    const css = readFileSync(resolve(__dirname, "../src/features/nous/nous.css"), "utf8");
+    expect(css).toMatch(/\.dock-panel\.nous-dock \{[^}]*--nous-fullscreen-size: 2\.5rem;/);
+    expect(css).toMatch(/:is\(\.nous-hero, \.nous-workspace-tools\) > \.dock-fullscreen-toggle \{[^}]*--dock-control: var\(--nous-fullscreen-size\);[^}]*--dock-icon: 1\.4rem;/);
+    expect(css).toMatch(/\.nous-dock \.nous-hero > \.dock-fullscreen-toggle:hover:not\(:disabled\) > svg \{ color: inherit; \}/);
+  });
+
   it("maximizes to the whole window and leaves with Escape", async () => {
     serve();
     render(<NousDock canRun />);
@@ -1909,13 +1935,13 @@ describe("Nous dock", () => {
     } finally { window.removeEventListener(AGENTS_DASHBOARD_OPEN_EVENT, listen); }
   });
 
-  it("full screen: its controls at the far right, live counts without system tiles, no launcher (plan clipboard:wr9yNPJwkDrp; the rail stays in sight since 2026-10-21)", async () => {
+  it("full screen: exit at the far right, live counts without system tiles, no launcher (plan clipboard:wr9yNPJwkDrp; the rail stays in sight since 2026-10-21)", async () => {
     const calls = serve({ live: { rooms: 3, agents: { running: 2, waiting: 1, idle: 4, total: 7 } } });
     render(<NousDock canRun />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Nous fullscreen" }));
     const tools = document.querySelector(".nous-workspace-tools")!;
-    expect(within(tools as HTMLElement).getByRole("button", { name: "Clear the conversation" })).toBeTruthy();
-    expect(within(tools as HTMLElement).getByRole("button", { name: /fullscreen/i })).toBeTruthy();
+    expect(within(tools as HTMLElement).queryByRole("button", { name: "Clear the conversation" })).toBeNull();
+    expect(within(tools as HTMLElement).getByRole("button", { name: "Exit Nous fullscreen" })).toBeTruthy();
     expect(document.querySelector(".nous-stage-head button")).toBeNull();
 
     const stats = await screen.findByRole("region", { name: "Live stats" });

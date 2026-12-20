@@ -30,7 +30,7 @@ export interface GmailClient {
   modifyThread(id: string, change: { addLabelIds: string[]; removeLabelIds: string[] }): Promise<void>;
   modifyMessage(id: string, change: { addLabelIds: string[]; removeLabelIds: string[] }): Promise<void>;
   trashThread(id: string, restore: boolean): Promise<void>;
-  send(raw: string, threadId?: string): Promise<{ id: string; threadId: string }>;
+  send(raw: string, threadId?: string, once?: boolean): Promise<{ id: string; threadId: string }>;
   createDraft(raw: string, threadId?: string): Promise<{ id: string; messageId: string; threadId: string }>;
   /** The id of the draft's current message: Gmail gives an edited draft a new one. */
   draftMessageId(id: string): Promise<string>;
@@ -95,7 +95,8 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
   const fetchImpl = input.fetchImpl ?? fetch;
   const retryDelay = input.retryDelayMs ?? 400;
   const key = input.account?.toLowerCase();
-  async function call(path: string, init: { method?: string; body?: unknown; retryRateLimit?: boolean } = {}): Promise<GmailJson> {
+  type RequestOptions = { method?: string; body?: unknown; retryRateLimit?: boolean; once?: boolean };
+  async function call(path: string, init: RequestOptions = {}): Promise<GmailJson> {
     const scope = gmailCallScope.getStore();
     if (key) scope?.accounts.add(key);
     const started = Date.now();
@@ -108,7 +109,7 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
     }
   }
   type Tries = { attempts: number; status: number };
-  async function held(path: string, init: { method?: string; body?: unknown; retryRateLimit?: boolean }, tries: Tries): Promise<GmailJson> {
+  async function held(path: string, init: RequestOptions, tries: Tries): Promise<GmailJson> {
     if (!key) return send(path, init, tries);
     if (!input.foreground) {
       // Only reads wait (writes are few and may be the operator's own Archive); at most one operator window, so a sync round keeps its budget.
@@ -122,7 +123,7 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       if (left > 0) operatorReads.set(key, left); else operatorReads.delete(key);
     }
   }
-  async function send(path: string, init: { method?: string; body?: unknown; retryRateLimit?: boolean }, tries: Tries): Promise<GmailJson> {
+  async function send(path: string, init: RequestOptions, tries: Tries): Promise<GmailJson> {
     const deadline = Date.now() + GMAIL_FOREGROUND_RETRY_MS;
     const holdLeft = key && !input.foreground ? (limitedUntil.get(key) ?? 0) - Date.now() : 0;
     if (holdLeft > 0) throw new GmailMailboxError(429, `Gmail rate limit reached (this account's background calls wait ${Math.ceil(holdLeft / 1000)} s); try again in a minute.`, true, holdLeft);
@@ -148,11 +149,11 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       const waits = refusal === "RATE_LIMIT" && init.retryRateLimit !== false;
       if (refusal === "RATE_LIMIT" && key) logGmailRateLimit(key);
       // A future Retry-After defers background work; only an operator read waits within its window.
-      if (waits && input.foreground) {
+      if (!init.once && waits && input.foreground) {
         // A Retry-After of 0 or already past (clock skew) still backs off: no tight loop on a spent quota.
         const wait = Math.max(retryAfter ?? 0, retryDelay * 2.5 * 2 ** attempt);
         if (Date.now() + wait <= deadline) { await sleep(wait); continue; }
-      } else if ((waits || response.status >= 500) && attempt < RETRIES && !(waits && (retryAfter ?? 0) > 0)) { await sleep(retryDelay * 2 ** attempt); continue; }
+      } else if (!init.once && (waits || response.status >= 500) && attempt < RETRIES && !(waits && (retryAfter ?? 0) > 0)) { await sleep(retryDelay * 2 ** attempt); continue; }
       if (waits && key && !input.foreground) limitedUntil.set(key, Date.now() + Math.max(retryAfter ?? 0, GMAIL_RATE_LIMIT_HOLD_MS));
       // Only a scope refusal is a missing grant: Gmail answers its per-user rate limits with 403 too.
       throw new GmailMailboxError(response.status, refusal === "SCOPE" ? "Gmail refused the request: the mailbox needs full Gmail access (Allow full Gmail access in Setup → Accounts)."
@@ -222,8 +223,8 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
     async modifyThread(id, change) { await call(`/threads/${encodeURIComponent(id)}/modify`, { method: "POST", body: labelIds(change) }); },
     async modifyMessage(id, change) { await call(`/messages/${encodeURIComponent(id)}/modify`, { method: "POST", body: labelIds(change) }); },
     async trashThread(id, restore) { await call(`/threads/${encodeURIComponent(id)}/${restore ? "untrash" : "trash"}`, { method: "POST" }); },
-    async send(raw, threadId) {
-      const body = await call("/messages/send", { method: "POST", body: { raw, ...(threadId ? { threadId } : {}) } });
+    async send(raw, threadId, once) {
+      const body = await call("/messages/send", { once, method: "POST", body: { raw, ...(threadId ? { threadId } : {}) } });
       return { id: String(body.id ?? ""), threadId: String(body.threadId ?? threadId ?? "") };
     },
     async createDraft(raw, threadId) {

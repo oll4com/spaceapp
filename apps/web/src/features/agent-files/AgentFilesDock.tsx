@@ -818,7 +818,7 @@ export function FilePreviewDialog({ filename, meta, kind, url, pageUrl, closeLab
               onClick={() => setHtmlSource(page)}
             /> : null}
             {actions}
-            <DockFullscreenButton name="file preview" active={fullscreen} onToggle={() => setFullscreen((current) => !current)} />
+            <DockFullscreenButton name="file preview" surface="preview" active={fullscreen} onToggle={() => setFullscreen((current) => !current)} />
             <DockIconButton label={closeLabel} icon={X} autoFocus onClick={onClose} />
           </div>
         </div>

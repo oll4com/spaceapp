@@ -149,7 +149,7 @@ describe("Space Control pane actions", () => {
     expect(long.cleared).toEqual(["room:one"]);
     expect(long.observationCache.has(codexPane.id)).toBe(false);
     const busy = fixture({ observed: { state: "RUNNING" } });
-    await expect(busy.actions.controlSend({ ...codexPane, terminalRuntimeId: "cli:claude" } as never, "hello", "trace:one")).rejects.toThrow("CLI already has an active turn.");
+    await expect(busy.actions.controlSend({ ...codexPane, terminalRuntimeId: "cli:claude" } as never, "hello", "trace:one")).rejects.toMatchObject({ message: "CLI already has an active turn.", holdCode: "PANE_BUSY" });
     expect(busy.cleared).toEqual(["room:one"]);
   });
   it("types a prompt at an idle OpenCode prompt when its server refuses it, never failing the send (3/12 Oscar: \"OpenCode rejected prompt injection\")", async () => {

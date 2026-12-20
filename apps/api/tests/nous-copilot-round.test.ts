@@ -60,3 +60,17 @@ it("step log 18/12 (MARKETING review mktpost:_nFkXOmEoLNB passed in words by 5 t
   expect(itemActed(items[0]!, [act("space_ask_operator", { action: { itemId: "mktpost:p1", decision: "reject" } })])).toBe(true);
   expect(itemActed(items[1]!, [act("space_copilot_brief", { pane: "Kate", text: "about mktq:q1: ..." })])).toBe(true);
 });
+
+it("step log 20/12 (mailrev:mSeT9rVqEf-B already open in nous_decision:60f234c5): an open COPILOT decision keeps its item out of copilot-round", async () => {
+  const open = [
+    { ...item("MAIL", "mailrev:asked", 20.2), kind: "REVIEW" },
+    { ...item("MAIL", "mailrev:fresh", 4.2), kind: "REVIEW" }
+  ];
+  const decision = { action: { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:asked", paneId: "pane:m1", decision: "approve" } };
+  expect(await createCopilotRound()("o", [open[0]!], at, [decision])).toEqual([]);
+  const [[key, line, turnItems]] = await createCopilotRound()("o", open, at, [decision]);
+  expect(key).toBe("copilot-round:MAIL");
+  expect(line).toContain("mailrev:fresh");
+  expect(line).not.toContain("mailrev:asked");
+  expect(turnItems.map((entry) => entry.key)).toEqual(["review:mailrev:fresh"]);
+});

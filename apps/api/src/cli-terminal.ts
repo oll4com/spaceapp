@@ -2605,7 +2605,7 @@ export class CliTerminalManager {
       candidate.transportReady = true;
       const pendingHostEvents = candidate.pendingHostEvents.splice(0);
       for (const event of pendingHostEvents) this.handleHostEvent(candidate, event);
-      if (candidate.closed) throw new SpaceConflictError(`CLI session ${sessionId} closed before input could be sent.`);
+      if (candidate.closed) throw withHoldCode(new SpaceConflictError(`CLI session ${sessionId} closed before input could be sent.`), "NO_SESSION");
     };
     let managed = (await this.getOrSpawnSession(session, runtime, traceId)).managed;
     activateTransport(managed);
@@ -5208,7 +5208,7 @@ export class CliTerminalManager {
     const deadline = Date.now() + (this.options.modelSelectionTimeoutMs ?? codexModelSelectionTimeoutMs);
     while (!managed.closed && Date.now() < deadline) {
       if (this.codexControlWasRejected(managed.controlOutput)) {
-        throw new SpaceConflictError("Codex rejected the requested pre-thread model settings.");
+        throw withHoldCode(new SpaceConflictError("Codex rejected the requested pre-thread model settings."), "MODEL_REFUSED");
       }
       if (predicate(managed.controlOutput)) return;
       await delay(25);

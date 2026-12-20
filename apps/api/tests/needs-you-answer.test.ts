@@ -550,18 +550,12 @@ describe("answering a needs-you record from its card", () => {
     expect((await f.answer(planCard.id, { option: "Done" })).statusCode).toBe(200);
     expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ predicted: null, answer: "Done", match: null, ref: planCard.id }));
 
-    // "Go now" branch with recommendedDefault: true also logs predicted: null and match: null.
-    const defaultGoNow = await f.raise({ question: "Check the tab", options: ["Go now", "Not now"], answer: { kind: "NOUS" } }, "NEEDS_HANDS", "NOUS");
-    expect((await f.notifications.get(owner, defaultGoNow))?.payload).toMatchObject({ recommendedDefault: true, ask: { recommended: "Go now" } });
-    expect((await f.answer(defaultGoNow, { option: "Go now" })).statusCode).toBe(200);
-    expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ predicted: null, answer: "Go now", match: null, ref: defaultGoNow }));
-    // 8/12 audit: no default picks a Decline (CAMPAIGN_REVIEW), a dismissal or a Mail flag's Yes / No.
-    const declineOnly = await f.raise({ question: "Approve the campaign in Mail Copilot", options: ["Decline"], answer: { kind: "NOUS" } }, "NEEDS_YOU", "NOUS");
-    expect((await f.notifications.get(owner, declineOnly))?.payload.recommendedDefault).toBeUndefined();
-    const yesNo = await f.raise({ question: "Pay the bill?", options: ["Yes", "No", "I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", account: "op@example.com", threadId: "t1" } }, "NEEDS_USER", "MAIL_COPILOT");
-    expect((await f.notifications.get(owner, yesNo))?.payload.recommendedDefault).toBeUndefined();
-    // Stable 8/12: the warning names only a default it picked, never a card left without one.
-    expect(f.warn.mock.calls.filter(([, message]) => message.startsWith("Needs you card with options")).map(([meta]) => meta.recommended)).toEqual(["Go now"]);
+    // Operator 19-20/12: no default any more; a card nobody recommended on logs predicted: null and match: null.
+    const unrecommended = await f.raise({ question: "Check the tab", options: ["Go now", "Not now"], answer: { kind: "NOUS" } }, "NEEDS_HANDS", "NOUS");
+    expect((await f.notifications.get(owner, unrecommended))?.payload).not.toHaveProperty("recommendedDefault");
+    expect((await f.answer(unrecommended, { option: "Go now" })).statusCode).toBe(200);
+    expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ predicted: null, answer: "Go now", match: null, ref: unrecommended }));
+    expect(f.warn.mock.calls.filter(([, message]) => message.startsWith("Needs you card with options"))).toEqual([]);
 
     // Real producer recommended still scores match: true and match: false.
     const realHit = await f.raise({ question: "Ship now?", options: ["Ship", "Wait"], recommended: "Ship", answer: { kind: "NOUS" } }, "NEEDS_YOU", "NOUS");

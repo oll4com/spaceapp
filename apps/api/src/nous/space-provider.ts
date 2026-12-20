@@ -173,6 +173,8 @@ const describe = (failure: SpaceRouteFailure) => `${failure.model ? nousModelLab
 
 export interface SpaceRunResult { text: string; isError: boolean; costUsd?: number | null; tokens?: Record<string, unknown> | null }
 export interface SpaceRunHooks {
+  /** Lanes respect a prior quota refusal even for their preferred model; the runner can then use background Auto. */
+  lane?: boolean;
   /** Before each attempt: the route about to run and, after a failover, why; returns text to add to the prompt (earlier attempts' tool results). */
   onAttempt?(attempt: SpaceAttempt, index: number, after: SpaceRouteFailure | null): Promise<string> | string;
   /** False when the failed attempt already acted and nothing guards a repeat (a helper's tool calls): then its failure is the answer. */
@@ -248,7 +250,9 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
           failures.push({ route: attempt.route, name: attempt.name, model: attempt.model, kind: "skipped", reason: "Claude Max has room or is only pace- or reserve-held: the paid Claude API key serves only when every Max account is at 100%", resetAt: null });
           continue;
         }
-        const cool = plan.explicit || deferred.has(attempt) ? null : coolingOf(attempt.route);
+        const prior = coolingOf(attempt.route);
+        const respectCooldown = !plan.explicit || (hooks.lane && prior?.kind === "quota");
+        const cool = respectCooldown && !deferred.has(attempt) ? prior : null;
         // Argon's own quota/model outage leaves Neon/Hydrogen free; a dead Antigravity sign-in is shared by every model on the route.
         if (cool && !(attempt.route === "ANTIGRAVITY" && /hydrogen|neon/.test(attempt.model) && /argon/i.test(cool.reason) && !/sign-in/i.test(cool.reason))) {
           if (choice.lastResort) { deferred.add(attempt); plan.attempts.push(attempt); continue; }

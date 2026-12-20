@@ -1,4 +1,4 @@
-import { cliToggleRuntimeIds, type NousDecision, type NousDecisionAction, type Pane, type Room } from "@space/contracts";
+import { cliToggleRuntimeIds, type NousDecision, type NousHoldCode, type NousDecisionAction, type Pane, type Room } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import { isCliPane } from "../pane-guards.js";
@@ -248,7 +248,7 @@ export function createApprovedPaneDelivery(env: ApprovedPaneWiring) {
      * A turn's end or an open question is never typed into; an answer whose CLI session is gone fails its decision; a decision no longer
      * waiting for this text (withdrawn, settled) drops the item; a dropped item with ok false is a failure the queue names to Nous.
      */
-    heldCheck: async (owner: string, id: string, paneId: string): Promise<{ ok: boolean; result: string; dropped?: true } | null> => {
+    heldCheck: async (owner: string, id: string, paneId: string): Promise<{ ok: boolean; result: string; dropped?: true; holdCode?: NousHoldCode } | null> => {
       const decision = await env.repository.getDecision(owner, id).catch(() => null);
       if (!heldPending(decision)) return { ok: true, dropped: true, result: `Decision ${id} no longer waits for this text; dropped unsent.` };
       const pane = await Promise.resolve().then(() => env.store.getPane(paneId)).catch(() => null);
@@ -268,7 +268,7 @@ export function createApprovedPaneDelivery(env: ApprovedPaneWiring) {
         }
       }
       if (!observed || observed.state === "IDLE") return null;
-      return { ok: false, result: `Waits for an empty prompt: the pane is ${observed.state} now.` };
+      return { ok: false, result: `Waits for an empty prompt: the pane is ${observed.state} now.`, holdCode: "AWAITS_PROMPT" };
     },
     /** The held queue's word on an approved item, written only while the decision still waits for it. */
     heldSettled: async (owner: string, id: string, outcome: string) => {

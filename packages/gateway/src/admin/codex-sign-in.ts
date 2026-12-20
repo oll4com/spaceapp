@@ -29,6 +29,8 @@ export interface ProviderAccountActions {
   refreshUsage(account: GatewayAccountRecord): Promise<void>;
   /** Spends one limit reset (Claude's grants), `requestId` keeping a repeat from spending another. */
   resetCredit?(account: GatewayAccountRecord, requestId: string): Promise<{ outcome: string; windowsReset: string[] }>;
+  /** Fetches a fresh provider verification URL for accounts that require browser verification. */
+  verifyUrl?(account: GatewayAccountRecord): Promise<{ verifyRequired: boolean; validationUrl: string | null; message: string | null; email: string | null }>;
 }
 
 export interface CodexSignInOptions {
@@ -261,6 +263,18 @@ export function registerCodexSignInRoutes(app: FastifyInstance, options: CodexSi
       return { status: "REFRESHED" };
     } catch (error) {
       return reply.code(502).send({ error: { code: "usage_refresh_failed", message: error instanceof Error ? error.message : "Usage refresh failed." } });
+    }
+  });
+
+  app.post("/__space-gateway/admin/accounts/:accountId/verify-url", async (request, reply) => {
+    if (!(await guard(request, reply))) return reply;
+    const account = (await options.repository.listAccounts()).find((item) => item.id === (request.params as { accountId: string }).accountId);
+    const other = account ? options.otherProviders?.[account.provider] : undefined;
+    if (!account || !other?.verifyUrl) return reply.code(404).send({ error: { code: "not_found", message: "Verification link is not available for this account." } });
+    try {
+      return await other.verifyUrl(account);
+    } catch (error) {
+      return reply.code(502).send({ error: { code: "verify_url_failed", message: error instanceof Error ? error.message : "Could not read verification link." } });
     }
   });
 }

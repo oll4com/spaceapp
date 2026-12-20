@@ -1,6 +1,7 @@
 // Daily Nous errors 8/12 (engproj:tlGIKxlGtRw_): a short plan id or a notification's id given as a plan, and space_lessons with no form.
 import { describe, expect, it, vi } from "vitest";
 import type { ClipboardItem } from "@space/contracts";
+import { noClipboardItem } from "@space/runtime";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { createNousLessons } from "../src/nous/lessons.js";
 
@@ -11,7 +12,7 @@ const plans = [plan("clipboard:Gi_zzOto4H1X"), plan("clipboard:Ab12cdEFghIJ"), p
 
 function tools(overrides: Partial<NousToolDeps> = {}) {
   return createNousTools({
-    plans: { list: async () => plans, get: async (_owner: string, id: string) => plans.find((item) => item.id === id) ?? null, update: vi.fn(async (_o: string, id: string) => { const found = plans.find((item) => item.id === id); if (!found) throw new Error(`Clipboard item ${id} was not found.`); return found; }) } as never,
+    plans: { list: async () => plans, get: async (_owner: string, id: string) => plans.find((item) => item.id === id) ?? null, update: vi.fn(async (_o: string, id: string) => { const found = plans.find((item) => item.id === id); return found ?? noClipboardItem(id); }) } as never,
     tasks: { list: async () => [{ id: "task:77aa88bb99cc", title: "Nightly backup" }] } as never,
     notifications: { list: async () => [{ id: "notification:1c084e1fc556494894e20bd5", title: "Approve the promote" }], resolve: async () => true } as never,
     lessons: createNousLessons({ notes: async () => [] }),

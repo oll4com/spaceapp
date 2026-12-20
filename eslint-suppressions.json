@@ -196,7 +196,7 @@
   },
   "apps/api/src/cli-prompt-submit.ts": {
     "space/no-text-heuristics": {
-      "count": 2
+      "count": 1
     }
   },
   "apps/api/src/cli-runtime-process-sweeper.ts": {
@@ -621,7 +621,7 @@
   },
   "apps/api/src/notifications/service.ts": {
     "space/no-text-heuristics": {
-      "count": 2
+      "count": 1
     }
   },
   "apps/api/src/nous-cloud-routes.ts": {
@@ -787,11 +787,6 @@
   "apps/api/src/nous/hands-only.ts": {
     "space/no-text-heuristics": {
       "count": 13
-    }
-  },
-  "apps/api/src/nous/held-dispatch.ts": {
-    "space/no-text-heuristics": {
-      "count": 6
     }
   },
   "apps/api/src/nous/image-edit.ts": {
@@ -1156,7 +1151,7 @@
   },
   "apps/api/src/nous/tool-guards.ts": {
     "space/no-text-heuristics": {
-      "count": 123
+      "count": 113
     }
   },
   "apps/api/src/nous/tool-holds.ts": {
@@ -1166,12 +1161,12 @@
   },
   "apps/api/src/nous/tool-kit.ts": {
     "space/no-text-heuristics": {
-      "count": 29
+      "count": 18
     }
   },
   "apps/api/src/nous/tools.ts": {
     "space/no-text-heuristics": {
-      "count": 98
+      "count": 74
     }
   },
   "apps/api/src/nous/turn-items.ts": {

@@ -1146,7 +1146,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     deliver: async (item) => {
       const ready = item.model ? await heldModelReady(item.paneId, item.model) : "READY";
       if (ready === "RUNNING_IT") return { ok: true, result: `${item.paneName} already runs ${item.model!.modelId}.` };
-      if (ready === "BUSY") return { ok: false, result: "Wait for this CLI turn to finish before changing models." };
+      if (ready === "BUSY") return { ok: false, result: "Wait for this CLI turn to finish before changing models.", holdCode: "PANE_BUSY" as const };
       const check = item.approved ? await approvedPane.heldCheck(item.owner, item.approved, item.paneId) : null; if (check) return check;
       return deliverHeldPane(item, store, options.roomTools, sendChecks, tools.execute);
     },
@@ -2088,7 +2088,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     rooms: async (owner) => (await liveRooms(owner)).filter((room) => room.kind !== "AGENT_PROOF"),
     readActivity: options.readActivity, providerRooms: async (owner) => { const state = await tokens(owner); return nousProviderRooms(state.accounts, state.api ?? null, Date.now(), state.geminiPanes); },
     listPanes: async (roomId) => store.listPanes(roomId, true), execute: async (owner, tool, args) => { const done = await tools.execute(tool, args, { owner, turnId: HANDOVER_TURN, callId: makeSpaceId("call"), traceId: makeSpaceId("trace") });
-      return { ok: done.ok, result: done.result }; },
+      return { ok: done.ok, result: done.result, ...(done.holdCode ? { holdCode: done.holdCode } : {}) }; },
     reports: async (owner, pane) => paneReportsText(paneLabel(pane), await paneReports.list(owner, pane.id), await ownerClock(owner)),
     record: handoverRecords, ...(options.activeSessionPids ? { summary: paneHandoverSummary(options.config, { store, activeSessionPids: options.activeSessionPids }) } : {}),
     notice: (owner, key, text) => service.notice(owner, key, text), ...(options.invoke ? { switchRuntime: switchPaneRuntime(options.invoke) } : {}),

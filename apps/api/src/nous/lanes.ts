@@ -36,7 +36,8 @@ export interface NousLane {
 }
 
 // 2.1: finished and done notices (report:, space-closed:), idle/stuck/free panes, the pane round (parked past date), monitor events (OVERLAP = double work), quota handovers and stops, the utilization push.
-const PANE_KEYS = ["finished:", "report:", "space-closed:", "idle:", "free:", "stuck:", "monitor:", "pane-round", "quota-handover:", "gateway-stop:", "held-stuck:", "held-waiting:", "utilization-low", "score-push"];
+// Step 26 (operator 20/12): the score push stays Nous's: it asks for briefs and follow-ups the Steward lacks (19/12: 15 of 17 Steward turns raised it to Nous).
+const PANE_KEYS = ["finished:", "report:", "space-closed:", "idle:", "free:", "stuck:", "monitor:", "pane-round", "quota-handover:", "gateway-stop:", "held-stuck:", "held-waiting:", "utilization-low"];
 // A copilot's line starts with its Space code (MAIL_COPILOT …); a word "copilot" in the text routes nothing (No Text Heuristics: live 19/12 sent
 // every utilization push, which names the Mail Copilot review, and pane reports that mention a copilot to Nous instead of the Steward).
 const COPILOT_LINE = /^[A-Z]+_COPILOT\b/;

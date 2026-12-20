@@ -275,9 +275,12 @@ export function roomAgentControlRisk(tool: string, args: Record<string, unknown>
   return first ?? { level: "SAFE", category: null, reason: null };
 }
 
+const UNCONFIRMED: ReadonlySet<string> = new Set(["CLI_NOT_CONFIRMED", "STOP_NOT_CONFIRMED"]);
 /** The first hold code a failed control result carries (space-control.ts holdEvidence). */
 export const controlHold = (results: ReadonlyArray<{ evidence?: Record<string, unknown> }> | undefined): { holdCode: NousHoldCode; paneCap?: number } | Record<string, never> => {
-  const evidence = results?.find((result) => isNousHoldCode(result.evidence?.code))?.evidence;
+  // An unconfirmed start or stop never hides a refusal (ROOM_FULL, PANE_BUSY) another result of the batch carries.
+  const coded = (results ?? []).filter((result) => isNousHoldCode(result.evidence?.code));
+  const evidence = (coded.find((result) => !UNCONFIRMED.has(String(result.evidence!.code))) ?? coded[0])?.evidence;
   return evidence ? { holdCode: evidence.code as NousHoldCode, ...holdFactsOf(evidence) } : {};
 };
 
@@ -289,7 +292,9 @@ function operationOutcome(operation: ControlOperation, done: string, failure: st
     ok, ...(ok ? {} : controlHold(failed)),
     display: ok ? `${done}${pending ? " (pending)" : ""}` : `${failure}: ${failed[0]?.detail ?? operation.status}`.slice(0, 300),
     result: json({ status: operation.status, operationId: operation.id,
-      results: operation.results.map((result) => ({ paneId: result.paneId ?? null, status: result.status, detail: result.detail })) })
+      // Each result keeps its guard's code: Nous reads it per pane (DRAFT_LEFT, PANE_BUSY, INPUT_NOT_READY), never the detail's words.
+      results: operation.results.map((result) => ({ paneId: result.paneId ?? null, status: result.status, detail: result.detail,
+        ...(isNousHoldCode(result.evidence?.code) ? { evidence: { code: result.evidence.code } } : {}) })) })
   };
 }
 

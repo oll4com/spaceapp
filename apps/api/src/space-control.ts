@@ -415,9 +415,10 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   const open=panes.filter(p=>!p.isClosed).map(label);
   const shut=target.state==="ALL"||target.state==="CLOSED"?[]:panes.filter(p=>p.isClosed&&target.paneIds?.includes(p.id)).map(label);
   const filter=[target.state==="RUNNING"||target.state==="STOPPED"?`state ${target.state}`:"",target.runtimeId?`runtime ${target.runtimeId}`:""].filter(Boolean).join(", ");
-  return new SpaceConflictError(`No panes match this selection${filter?` (${filter})`:""}.`
+  const error=new SpaceConflictError(`No panes match this selection${filter?` (${filter})`:""}.`
    +`${shut.length?` ${shut.join(", ")} ${shut.length===1?"is":"are"} closed: reopen ${shut.length===1?"it":"them"} first (pane operation reopen), then try again.`:""}`
    +` Open panes in this room: ${open.join(", ")||"none"}.`);
+  return shut.length?withHoldCode(error,"PANE_CLOSED"):error;
  }
  async function select(roomId:string,target:ControlTarget){
   const panes=await store.listPanes(roomId,true);
@@ -1015,7 +1016,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
        // An explicit start is a new session (startCli); only reopen, restart and resume promise the prior native task (EXT-G-6, 2/11).
        if(spec.operation!=="start"&&!fresh&&priorSession?.codexThreadId&&observed.nativeTaskRef!==priorSession.codexThreadId)
         return {index,paneId,status:"UNKNOWN" as const,detail:`The original native task has not been confirmed after resume (expected ${priorSession.codexThreadId}, the pane shows ${observed.nativeTaskRef??"none yet"}).`,evidence:{result:evidence}};
-       if(["EXITED","ERROR","UNKNOWN"].includes(observed.state))return {index,paneId,status:"UNKNOWN" as const,detail:"CLI readiness has not been confirmed.",evidence:{result:evidence}};
+       if(["EXITED","ERROR","UNKNOWN"].includes(observed.state))return {index,paneId,status:"UNKNOWN" as const,detail:"CLI readiness has not been confirmed.",evidence:{result:evidence,code:"CLI_NOT_CONFIRMED"}};
       }
       if(fresh)return {index,paneId,status:"COMPLETED" as const,detail:"Nothing to resume (the CLI never ran a command): a fresh CLI session started.",evidence:{result:evidence}};
      }else{
@@ -1037,7 +1038,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
        let after=await settled();
        // omp: Escape during a pty:true command ends only the command and the turn goes on (step 9, 3/11); once more ends the turn.
        if(after.state==="RUNNING"&&after.runtimeId==="cli:omp"){evidence=await controller.interrupt(pane,traceId);after=await settled();}
-       if(after.state==="RUNNING")return {index,paneId,status:"UNKNOWN" as const,detail:"Native stop is not yet confirmed; process is still yielding.",evidence:{result:evidence}};
+       if(after.state==="RUNNING")return {index,paneId,status:"UNKNOWN" as const,detail:"Native stop is not yet confirmed; process is still yielding.",evidence:{result:evidence,code:"STOP_NOT_CONFIRMED"}};
        return {index,paneId,status:"COMPLETED" as const,detail:"Native execution stopped successfully.",evidence:{result:evidence,state:after.state}};
       }
       else if(spec.kind==="pane"&&spec.operation==="continue"){
@@ -1075,11 +1076,11 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
          if(readyObserved.state==="IDLE"||readyObserved.state==="WAITING_FOR_INPUT")break;
         }
        }
-       if(readyObserved.state!=="IDLE"&&readyObserved.state!=="WAITING_FOR_INPUT")throw new SpaceConflictError("The pane is not confirmed ready for input.");
+       if(readyObserved.state!=="IDLE"&&readyObserved.state!=="WAITING_FOR_INPUT")throw withHoldCode(new SpaceConflictError("The pane is not confirmed ready for input."),"INPUT_NOT_READY");
        // 31/10 Alex/Max: a CLI whose screen still shows it working (or a held composer) gets an after-turn prompt at its next empty prompt, never typed now.
        const notReady=spec.when==="AFTER_TURN"?await options.promptNotReady?.(pane):null;
        if(notReady){
-        const scheduled=await defer(actor,command,{...spec,target:{paneIds:[paneId],state:"OPEN"},when:"NOW"},sourceRequestId).catch(()=>{throw new SpaceConflictError(`The pane is not confirmed ready for input: ${notReady}.`);});
+        const scheduled=await defer(actor,command,{...spec,target:{paneIds:[paneId],state:"OPEN"},when:"NOW"},sourceRequestId).catch(()=>{throw withHoldCode(new SpaceConflictError(`The pane is not confirmed ready for input: ${notReady}.`),"INPUT_NOT_READY");});
         return {index,paneId,status:"PENDING" as const,detail:`Prompt scheduled for the pane's next empty prompt (${notReady}).`,evidence:{scheduleId:scheduled.id}};
        }
        const submittedAt = nowIso();

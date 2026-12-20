@@ -394,6 +394,7 @@ import {
   assertMemoryConsolidationRunTransition,
   assertMemoryRollbackTarget,
   SpaceNotFoundError,
+  noClipboardItem,
   boxCliRuntimeSetting,
   createStaticCatalog,
   starterPaneFor,
@@ -5300,7 +5301,7 @@ export class PostgresSpaceStore implements SpaceStore {
           client.query<PlanDependencyRow>(planDependencySelect, [parsed.ownerUserId, parsed.dependsOn])
         ]);
         const checked = checkPlanDependencies(self.rows[0]?.id ?? null, parsed.dependsOn, plans.rows.map(mapPlanDependency));
-        if (checked.problem) throw new SpaceConflictError(checked.problem);
+        if (checked.problem) throw withHoldCode(new SpaceConflictError(checked.problem), "PLAN_DEPENDENCY");
         parsed.dependsOn = checked.dependsOn;
       }
       const result = await client.query<ClipboardItemRow>(
@@ -5512,7 +5513,7 @@ export class PostgresSpaceStore implements SpaceStore {
       [ownerUserId, clipboardItemId, completed]
     );
     return mapClipboardItem(
-      firstOrNotFound(result.rows, `Clipboard item ${clipboardItemId} was not found.`)
+      (result.rows[0] ?? noClipboardItem(clipboardItemId))
     );
     });
   }
@@ -5531,7 +5532,7 @@ export class PostgresSpaceStore implements SpaceStore {
     const rows = await client.query<ClipboardItemRow>(`${clipboardItemSelect} WHERE owner_user_id=$1 AND id=$2`, [ownerUserId, clipboardItemId]);
     const existing = rows.rows[0] ? mapClipboardItem(rows.rows[0]) : null;
     if (!existing) {
-      throw new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`);
+      noClipboardItem(clipboardItemId);
     }
     const storedStepCount = storedPlanStepCount(rows.rows[0]!.stepsJson);
     // Writing back a list that lost steps on read would delete them for good (19/12, clipboard:G4TViMv5ia8q): refuse the write instead.
@@ -5542,7 +5543,7 @@ export class PostgresSpaceStore implements SpaceStore {
     if (input.dependsOn) {
       const plans = await client.query<PlanDependencyRow>(planDependencySelect, [ownerUserId, input.dependsOn]);
       const checked = checkPlanDependencies(clipboardItemId, input.dependsOn, plans.rows.map(mapPlanDependency));
-      if (checked.problem) throw new SpaceConflictError(checked.problem);
+      if (checked.problem) throw withHoldCode(new SpaceConflictError(checked.problem), "PLAN_DEPENDENCY");
       dependsOn = checked.dependsOn;
     }
     const map = { dependsOn, dueAt: input.dueAt !== undefined ? input.dueAt : existing.dueAt, waitsOn: input.waitsOn !== undefined ? input.waitsOn : existing.waitsOn,
@@ -5555,7 +5556,7 @@ export class PostgresSpaceStore implements SpaceStore {
         [ownerUserId, clipboardItemId, JSON.stringify(map.dependsOn), map.dueAt, map.waitsOn ? JSON.stringify(map.waitsOn) : null, map.parked ? JSON.stringify(map.parked) : null,
           input.minimumModel ?? null, input.minimumReasoning ?? null]
       );
-      return mapClipboardItem(firstOrNotFound(result.rows, `Clipboard item ${clipboardItemId} was not found.`));
+      return mapClipboardItem((result.rows[0] ?? noClipboardItem(clipboardItemId)));
     }
 
     let steps = [...existing.steps];
@@ -5582,7 +5583,8 @@ export class PostgresSpaceStore implements SpaceStore {
         };
       } else {
         // An unknown reference used to append a junk "Step N" (plan clipboard:8KybGR6f9Ms5, 10/12): new steps go only through a full steps list (addSteps).
-        throw new SpaceConflictError(`The plan has no step ${JSON.stringify(stepIdOrOrder)}; its steps are ${steps.map((s) => `${s.order} (id ${s.id})`).join(", ") || "none"}. Add new steps with addSteps.`);
+        const error = new SpaceConflictError(`The plan has no step ${JSON.stringify(stepIdOrOrder)}; its steps are ${steps.map((s) => `${s.order} (id ${s.id})`).join(", ") || "none"}. Add new steps with addSteps.`);
+        throw steps.length ? error : withHoldCode(error, "PLAN_HAS_NO_STEPS");
       }
     }
 
@@ -5661,7 +5663,7 @@ export class PostgresSpaceStore implements SpaceStore {
     }
 
     return mapClipboardItem(
-      firstOrNotFound(result.rows, `Clipboard item ${clipboardItemId} was not found.`)
+      (result.rows[0] ?? noClipboardItem(clipboardItemId))
     );
     });
   }
@@ -5676,7 +5678,7 @@ export class PostgresSpaceStore implements SpaceStore {
       [ownerUserId, clipboardItemId]
     );
     return mapClipboardItem(
-      firstOrNotFound(result.rows, `Clipboard item ${clipboardItemId} was not found.`)
+      (result.rows[0] ?? noClipboardItem(clipboardItemId))
     );
   }
 
@@ -16849,7 +16851,7 @@ export class PostgresSpaceStore implements SpaceStore {
     if (adding === 0 || !room.ownerUserId) return;
     const open = await client.query<CountRow>("SELECT count(*) AS count FROM panes WHERE room_id = $1 AND is_closed = false AND mode = 'BROWSER'", [room.id]);
     const refusal = roomBrowserPaneRefusal(room.id, countValue(open.rows), adding, (await this.getUserSettings(room.ownerUserId)).browserPanesPerRoom);
-    if (refusal) throw withHoldCode(new SpaceConflictError(refusal), "ROOM_FULL");
+    if (refusal) throw new SpaceConflictError(refusal);
   }
 
   private async getRoomForUpdate(client: PgClientLike, roomId: string): Promise<Room> {

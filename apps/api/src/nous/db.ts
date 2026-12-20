@@ -103,13 +103,16 @@ export function nousDbStatement(args: NousDbArgs): { text: string; limit: number
   // DEV3D-047: a quoted name ("set_config"), a comment before ( or a U& escape hid set_config('role','none') from the test; the dynamic
   // SQL of query_to_xml/ts_stat would build the name in a string, so those are refused outright.
   const called = sql.replace(QUOTED, (token) => token.startsWith('"') ? token.slice(1, -1) : token.startsWith("--") || token.startsWith("/*") ? " " : token);
-  if (BLOCKED_CALLS.test(called) || /U&\s*"/i.test(sql)) throw new Error("That function changes sessions, locks, settings or files; space_db_query only reads.");
+  if (BLOCKED_CALLS.test(called) || /U&\s*"/i.test(sql)) throw dbRefused("That function changes sessions, locks, settings or files; space_db_query only reads.");
   // R59 (2026-11-04 REVIEW: 6 of 24 failed reads were a ; syntax error): a ; left inside the text starts a second statement.
-  if (sql.replace(QUOTED, "").includes(";")) throw new Error("space_db_query reads only one statement per call: send each statement as its own space_db_query (a final ; is fine).");
+  if (sql.replace(QUOTED, "").includes(";")) throw dbRefused("space_db_query reads only one statement per call: send each statement as its own space_db_query (a final ; is fine).");
   if (WRAPPED.has(first)) return { text: `${WRAP_HEAD}${sql}${WRAP_TAIL} LIMIT ${limit + 1}`, limit };
   if (PLAIN.has(first)) return { text: sql, limit };
-  throw new Error("space_db_query reads only: start with SELECT, WITH, TABLE, VALUES, EXPLAIN or SHOW.");
+  throw dbRefused("space_db_query reads only: start with SELECT, WITH, TABLE, VALUES, EXPLAIN or SHOW.");
 }
+/** A failed read carries its PostgreSQL code (REFUSED: Space refused it first) and the name PostgreSQL said it lacks: the tool row counts them, never the words (Φ1.1 8). */
+const dbFailed = (message: string, dbCode: string | undefined, dbGuess: string | undefined) => Object.assign(new Error(message), { dbCode: dbCode ?? "other", ...(dbGuess ? { dbGuess } : {}) });
+const dbRefused = (message: string) => dbFailed(message, "REFUSED", undefined);
 
 const cell = (column: string, value: unknown): unknown => {
   if (value === null || value === undefined) return null;
@@ -241,7 +244,7 @@ async function nousDbSlowPlan(client: pg.PoolClient, statement: string): Promise
   return nousDbSlowPlanLines(root, new Map(sizes.rows.map((row) => [row.relname, Number(row.rows)])));
 }
 
-async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: string, statement: string, timeoutMs = TIMEOUT_MS): Promise<{ error: string; corrected: { code: string; sql: string } | null; code?: string; slowPlan?: boolean }> {
+async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: string, statement: string, timeoutMs = TIMEOUT_MS): Promise<{ error: string; corrected: { code: string; sql: string } | null; code?: string; guess?: string; slowPlan?: boolean }> {
   const pgError = error as { message?: string; code?: string; hint?: string; detail?: string; position?: string };
   let corrected: { code: string; sql: string } | null = null;
   let slowPlan = false;
@@ -369,7 +372,10 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
   } catch {
     // The connection may be gone (timeout, server restart): the error itself still answers.
   }
-  return { error: lines.join("\n"), corrected, code: pgError.code, slowPlan };
+  const message = pgError.message ?? "";
+  // format: sql-identifier (the name a 42703, 42P01 or 42702 answer quotes)
+  const guess = (pgError.code === "42703" ? /column "?([\w$.]+)"? does not exist/ : pgError.code === "42P01" ? /relation "([^"]+)" does not exist/ : pgError.code === "42702" ? /column reference "([^"]+)" is ambiguous/ : null)?.exec(message)?.[1];
+  return { error: lines.join("\n"), corrected, code: pgError.code, ...(guess ? { guess: guess.slice(0, 80) } : {}), slowPlan };
 }
 
 /** The tables (and their aliases) a query reads; an alias is never the next clause's word, or the match would swallow the next JOIN. */
@@ -671,6 +677,9 @@ export function nousDbTextCastQuery(sql: string, code: string | undefined, at: n
   if (lists.some((list) => !list) || lists.length < 2) return null;
   const index = lists.flatMap((list) => list!.map((column, position) => ({ ...column, position }))).find((column) => at >= column.start && at <= column.start + column.text.length)?.position;
   if (index === undefined || lists.some((list) => list!.length <= index)) return null;
+  // A column cast already that still mismatches (a CASE inside it, not the UNION) is no UNION mismatch: casting it again would loop.
+  // format: sql-identifier
+  if (lists.every((list) => /\)::text(?:\s+as\s+"?[A-Za-z_][\w$]*"?)?$/i.test(list![index]!.text.trim()))) return null;
   let out = sql;
   for (const column of lists.map((list) => list![index]!).reverse()) {
     const text = column.text.trim();
@@ -722,7 +731,7 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
     if (first.code !== "42501") return first;
     return grantReader(true).then(() => readOnce(args), () => readOnce(args));
   }
-  async function readOnce(args: NousDbArgs): Promise<{ out?: string; error?: string; corrected?: { code: string; sql: string } | null; code?: string; slowPlan?: boolean }> {
+  async function readOnce(args: NousDbArgs): Promise<{ out?: string; error?: string; corrected?: { code: string; sql: string } | null; code?: string; guess?: string; slowPlan?: boolean }> {
     const { text, limit } = nousDbStatement(args);
     try { await grantReader(); } catch (error) { return { error: readerError(error) }; }
     const client = await deps.pool.connect();
@@ -765,7 +774,8 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
       const late = new Promise<string>((resolve) => { timer = setTimeout(resolve, deps.columnsWaitMs ?? COLUMNS_WAIT_MS, ""); timer.unref(); });
       return Promise.race([columns, late]).finally(() => clearTimeout(timer));
     },
-    async query(args: NousDbArgs): Promise<string> {
+    /** onCorrected hears the query Space corrected and ran, so callers never parse the answer text (Φ1.1 12). */
+    async query(args: NousDbArgs, onCorrected?: (corrected: { code: string; query: string }) => void): Promise<string> {
       let first = await read(args);
       // Slice 12 (57014 ×3 in 7 d to 14/11): a timeout whose plan names no slow scan waited on a lock or a busy server, so it runs once more;
       // a slow plan's timeout would only time out again.
@@ -790,9 +800,10 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
         // R51-1 (3/11 13:33 UTC: marketing_posts ran as marketing_copilot_posts and failed on "account"; Nous saw only the first error and
         // failed on account 2 minutes later): a corrected run that fails too answers with what is still wrong in it, then the first error.
         if (retry?.out === undefined && retry?.error) {
-          throw new Error(redactMemoryText(`${retry.error}\n(Space corrected your query and ran: ${ran}\nPostgreSQL first said: ${first.error!.replace(/^Postgres: /, "")})\nFix what is still wrong in the corrected query.`));
+          throw dbFailed(redactMemoryText(`${retry.error}\n(Space corrected your query and ran: ${ran}\nPostgreSQL first said: ${first.error!.replace(/^Postgres: /, "")})\nFix what is still wrong in the corrected query.`), retry.code ?? first.code, retry.guess ?? first.guess);
         }
-        if (retry?.out === undefined) throw new Error(redactMemoryText(first.error!));
+        if (retry?.out === undefined) throw dbFailed(redactMemoryText(first.error!), first.code, first.guess);
+        onCorrected?.({ code: first.code ?? first.corrected?.code ?? "other", query: ran });
         out = `Corrected and run: ${ran}\n(PostgreSQL first said: ${first.error!.split("\n")[0]!.replace(/^Postgres: /, "")})\n${retry.out}`;
       }
       const start = Math.min(args.offset ?? 0, out.length);

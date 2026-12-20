@@ -1569,6 +1569,10 @@ export class SpaceNotFoundError extends Error {
     this.name = "SpaceNotFoundError";
   }
 }
+/** A clipboard id the owner has no item for: coded so Nous names the real ids without reading the text. */
+export function noClipboardItem(clipboardItemId: string): never {
+  throw withHoldCode(new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`), "NO_CLIPBOARD_ITEM", { itemId: clipboardItemId });
+}
 
 const browserHandoffTransitions: Record<BrowserHandoffStatus, readonly BrowserHandoffStatus[]> = {
   REQUESTED: ["REQUESTED", "ACCEPTED", "EXPIRED", "CANCELLED"],
@@ -3525,7 +3529,7 @@ export class InMemorySpaceStore implements SpaceStore {
     const keepsSource = existing !== undefined && isPrunableClip(parsed.source) && !isPrunableClip(existing.item.source);
     if (parsed.dependsOn?.length) {
       const checked = checkPlanDependencies(existing?.item.id ?? null, parsed.dependsOn, this.planDependencies(parsed.ownerUserId));
-      if (checked.problem) throw new SpaceConflictError(checked.problem);
+      if (checked.problem) throw withHoldCode(new SpaceConflictError(checked.problem), "PLAN_DEPENDENCY");
       parsed.dependsOn = checked.dependsOn;
     }
     const item = clipboardItemSchema.parse({
@@ -3763,7 +3767,7 @@ export class InMemorySpaceStore implements SpaceStore {
     if (this.planExecutions.hasManagedPlan(ownerUserId, clipboardItemId)) throw new SpaceConflictError("Managed plan progress is controlled by its execution.");
     const record = this.clipboardItems.get(clipboardItemId);
     if (!record || record.ownerUserId !== ownerUserId) {
-      throw new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`);
+      noClipboardItem(clipboardItemId);
     }
     record.item = { ...record.item, isCompleted: completed, ...(completed && record.item.steps && !planIsParked(record.item) ? { steps: closeOpenPlanSteps(record.item.steps) } : {}) };
     return record.item;
@@ -3794,12 +3798,12 @@ export class InMemorySpaceStore implements SpaceStore {
     if (!mapOnly && this.planExecutions.hasManagedPlan(ownerUserId, clipboardItemId)) throw new SpaceConflictError("Managed plan progress is controlled by its execution.");
     const record = this.clipboardItems.get(clipboardItemId);
     if (!record || record.ownerUserId !== ownerUserId) {
-      throw new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`);
+      noClipboardItem(clipboardItemId);
     }
     let dependsOn = record.item.dependsOn;
     if (input.dependsOn) {
       const checked = checkPlanDependencies(clipboardItemId, input.dependsOn, this.planDependencies(ownerUserId));
-      if (checked.problem) throw new SpaceConflictError(checked.problem);
+      if (checked.problem) throw withHoldCode(new SpaceConflictError(checked.problem), "PLAN_DEPENDENCY");
       dependsOn = checked.dependsOn;
     }
     const map = { dependsOn, dueAt: input.dueAt !== undefined ? input.dueAt : record.item.dueAt, waitsOn: input.waitsOn !== undefined ? input.waitsOn : record.item.waitsOn,
@@ -3833,7 +3837,8 @@ export class InMemorySpaceStore implements SpaceStore {
         };
       } else {
         // An unknown reference used to append a junk "Step N" (plan clipboard:8KybGR6f9Ms5, 10/12): new steps go only through a full steps list (addSteps).
-        throw new SpaceConflictError(`The plan has no step ${JSON.stringify(stepIdOrOrder)}; its steps are ${steps.map((s) => `${s.order} (id ${s.id})`).join(", ") || "none"}. Add new steps with addSteps.`);
+        const error = new SpaceConflictError(`The plan has no step ${JSON.stringify(stepIdOrOrder)}; its steps are ${steps.map((s) => `${s.order} (id ${s.id})`).join(", ") || "none"}. Add new steps with addSteps.`);
+        throw steps.length ? error : withHoldCode(error, "PLAN_HAS_NO_STEPS");
       }
     }
     // Report audit 8/12: a plan with steps reports their percentage; only an explicit 100 (closing the plan) overrides them.
@@ -3885,7 +3890,7 @@ export class InMemorySpaceStore implements SpaceStore {
   deleteClipboardItem(ownerUserId: string, clipboardItemId: string): ClipboardItem {
     const record = this.clipboardItems.get(clipboardItemId);
     if (!record || record.ownerUserId !== ownerUserId) {
-      throw new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`);
+      noClipboardItem(clipboardItemId);
     }
     this.clipboardItems.delete(clipboardItemId);
     return record.item;
@@ -4961,7 +4966,7 @@ export class InMemorySpaceStore implements SpaceStore {
     if (open.length + adding.length > cap) throw withHoldCode(new SpaceConflictError(`Room ${room.id} is capped at ${cap} active panes.`), "ROOM_FULL", { paneCap: cap });
     const browsers = (panes: Array<{ mode?: string }>) => panes.filter((pane) => pane.mode === "BROWSER").length;
     const refusal = settings && roomBrowserPaneRefusal(room.id, browsers(open), browsers(adding), settings.browserPanesPerRoom);
-    if (refusal) throw withHoldCode(new SpaceConflictError(refusal), "ROOM_FULL");
+    if (refusal) throw new SpaceConflictError(refusal);
   }
 
   private nextOpenPaneOrder(roomId: string): number {

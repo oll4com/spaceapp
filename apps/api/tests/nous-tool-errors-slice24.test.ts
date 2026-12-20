@@ -55,13 +55,13 @@ describe("Daily Nous errors 17/12 slice 24", () => {
   });
 
   it("holds a set-returning function in CASE: PostgreSQL's hint names the LATERAL fix", async () => {
-    const query = vi.fn(async () => { throw new Error("Postgres: set-returning functions are not allowed in CASE (code 0A000)\nHint: You might be able to move the set-returning function into a LATERAL FROM item."); });
+    const query = vi.fn(async () => { throw Object.assign(new Error("Postgres: set-returning functions are not allowed in CASE (code 0A000)\nHint: You might be able to move the set-returning function into a LATERAL FROM item."), { dbCode: "0A000" }); });
     expect(await tools({ db: { query } as never }).execute("space_db_query", { sql: "SELECT CASE WHEN true THEN jsonb_object_keys('{}') END" }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("LATERAL") });
   });
 
   it("holds a step of a plan that has no steps, naming addSteps", async () => {
-    const update = vi.fn(async () => { throw new SpaceConflictError("The plan has no step 11; its steps are none. Add new steps with addSteps."); });
+    const update = vi.fn(async () => { throw withHoldCode(new SpaceConflictError("The plan has no step 11; its steps are none. Add new steps with addSteps."), "PLAN_HAS_NO_STEPS"); });
     const plans = { list: async () => [plan], get: async () => plan, update } as never;
     expect(await tools({ plans }).execute("space_plan_update", { plan: plan.id, step: { step: 11, status: "IN_PROGRESS", notes: "rc2 built" } }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("its steps are none. Add new steps with addSteps.") });
