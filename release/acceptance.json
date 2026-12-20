@@ -6,13 +6,12 @@
  "spaceSourceCommit": "0fe1d6504d",
  "launcherVersion": "1.3.0",
  "runtimeVersion": "1.3.0",
- "createdAt": "2026-12-19T23:56:24.177Z",
+ "createdAt": "2026-12-20T12:08:43.022Z",
  "launcherTarballSha256": "870a39b3f03a99f70166e41211ac15bb1038224cb498b487c105e7457af44356",
  "labProof": {
-  "allCasesPass": false,
+  "allCasesPass": true,
   "ci": "rc8-full/out (8cbfd29d, systemd PID1 runner): provenance, export, npm ci, lint, test:public (9756 + 5214 + 355 + 290 + 56 + 28 passed), check, build, pack, audit --audit-level=high all exit 0.",
-  "candidateDelta": "none: images (amd64 and arm64), the npm package and CI were all run on 8cbfd29d itself; only release/acceptance.json is added on top (outside the candidate digest).",
-  "pending": "windows: all six scenarios not run yet (Windows 11 lab VM waits for host memory)."
+  "candidateDelta": "none: images (amd64 and arm64), the npm package and CI were all run on 8cbfd29d itself; only release/acceptance.json is added on top (outside the candidate digest)."
  },
  "knownExceptions": [],
  "checks": [
@@ -207,6 +206,108 @@
    "dataPreserved": true,
    "toVersion": "1.2.7",
    "note": "1.3.0 rc8 -> run-spaceapp rollback 1.2.7 EXIT 0 in 16 s: 1.2.7 images, migrations stay 487 (additive), readyz 200, login 200/200, all 1.2.7 data and the file written on rc8 kept (evB/B3-after-rollback.txt)."
+  },
+  {
+   "platform": "windows",
+   "scenario": "fresh-install",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "interactiveDesktop": true,
+   "artifact": "lab/windows/A/A2-exit.txt",
+   "artifactSha256": "d4e49dd8b59469b9ec9b4026c9796f2e272e46b3e0dfe7486db13f05630cfbf9",
+   "note": "hz-pve VM231 Windows 11 (auto-logon desktop, 8 GiB, from snapshot spaceapp_clean without WSL/Docker): install.ps1 (rc6f, npx on the rc8 tgz) installed WSL (UAC + restart) and Docker Desktop (UAC, Skip) itself; after docker load of the rc8 amd64 images (rev 8cbfd29d) the install ran EXIT 0, Edge opened the setup with the token prefilled, owner created in the UI, Ready (A/A2-install.log, A/A-facts.log)."
+  },
+  {
+   "platform": "windows",
+   "scenario": "upgrade",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "interactiveDesktop": true,
+   "artifact": "lab/windows/B2/2-update.log",
+   "artifactSha256": "0c31acd407342762cec98bb7510c25fc96e17a2661742e5b198655740f615ec7",
+   "dataPreserved": true,
+   "note": "1.2.7 from GHCR with owner, room and workspace files -> update 1.3.0 rc8 --local-images EXIT 0 in 43 s: migrations 487, users/rooms/panes md5 and workspace files identical before and after, markers kept, login 200, same room (B2/snap-pre-*.txt vs snap-post-*.txt)."
+  },
+  {
+   "platform": "windows",
+   "scenario": "repair",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "interactiveDesktop": true,
+   "artifact": "lab/windows/C1/repair.log",
+   "artifactSha256": "8eef398b715b43ce7483429d7d1a754d591c1a9c67a59b456232e513cd2bdda1",
+   "dataPreserved": true,
+   "note": "Core container removed, doctor --fix EXIT 0: readyz 200, rev 8cbfd29d, marker kept, login 200, same room (C1/repair-check.log)."
+  },
+  {
+   "platform": "windows",
+   "scenario": "docker-stopped",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "interactiveDesktop": true,
+   "artifact": "lab/windows/C2/docker-stopped.log",
+   "artifactSha256": "c0dc77d2be92f4b8e569ac626e3a7a6de37fc6c9d1e6ec135b9c12b53dd333b6",
+   "dataPreserved": true,
+   "dockerInitiallyStopped": true,
+   "note": "docker desktop stop: docker info exit 1 and readyz FAIL before; install EXIT 0, the launcher started Docker Desktop, docker info 0, readyz 200, marker kept, login 200 (C2/docker-stopped-check.log). First try (C1) returned EXIT 0 without starting Docker because Windows had a pending reboot (finding W1)."
+  },
+  {
+   "platform": "windows",
+   "scenario": "first-agent",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "interactiveDesktop": true,
+   "artifact": "lab/windows/F/native-session.json",
+   "artifactSha256": "90505ee06a764cf54cb43e0547a57f5fdcb13d6bdda75416155fb760df2cdc88",
+   "uiOpened": true,
+   "responseObserved": true,
+   "freeModel": true,
+   "cli": "opencode",
+   "modelId": "opencode/big-pickle",
+   "nativeTaskId": "ses_d6e256e6cffevlGugYPHpEpUMk",
+   "note": "OpenCode pane opened in the desktop Edge session answered the prompt on the free model opencode/big-pickle, cost 0; session id read from OpenCode's own db (F/opencode.db)."
+  },
+  {
+   "platform": "windows",
+   "scenario": "profiles",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "interactiveDesktop": true,
+   "artifact": "lab/windows/P/large-facts.log",
+   "artifactSha256": "62f600afc823fe18aa0e3c115cb9aa442cbd16506905c02cb14fb5f3ac59a905",
+   "profilesObserved": [
+    "small",
+    "medium",
+    "large"
+   ],
+   "dataPreserved": true,
+   "note": "VM231 at 16 GiB from spaceapp_clean (fresh WSL + Docker Desktop install): small -> medium -> large on one install, each EXIT 0, SPACEAPP_PROFILE switched (temporal on medium, browser + temporal on large), rev 8cbfd29d, marker written on small kept, login 200, same single room (P/*-facts.log). At 8 GiB medium/large were refused by the memory preflight (C1)."
+  },
+  {
+   "platform": "windows",
+   "scenario": "rollback",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "interactiveDesktop": true,
+   "artifact": "lab/windows/B2/3-rollback.log",
+   "artifactSha256": "2a22474f30fc7217d2df15b7142f0f3cabe596182b415b2dff96c47886c6c2a4",
+   "dataPreserved": true,
+   "toVersion": "1.2.7",
+   "note": "1.3.0 rc8 -> run-spaceapp rollback 1.2.7 EXIT 0 in 22 s: users/rooms/panes md5 and workspace files identical to before the update, migrations stay 487, login 200, same room (B2/snap-rb-*.txt)."
   }
  ]
 }
