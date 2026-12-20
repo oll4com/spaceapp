@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { engineerCopilotPaneMetadataSchema, type ControlOperation } from "@space/contracts";
+import { engineerCopilotPaneMetadataSchema, withHoldCode, type ControlOperation } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { controlHold, createRoomAgentTools, roomAgentControlRisk, roomAgentToolDefinitions, type RoomAgentToolDeps } from "../src/room-agent-tools.js";
 
@@ -173,12 +173,12 @@ describe("Room Agent tools", () => {
     const c = fixture();
     c.deps.controlExecute.mockImplementationOnce(async () => {
       c.store.updatePane(c.bob.id, { isClosed: true });
-      throw new Error("No panes match this selection.");
+      throw withHoldCode(new Error("No panes match this selection."), "NO_PANE_MATCH");
     });
     expect(await c.tools.execute("send_to_pane", { panes: ["Bob"], text: "Step 2." }, c.ctx))
       .toEqual({ ok: false, display: "Bob is closed", result: "Bob is closed: reopen it first, then send the text again.", refused: "Bob is closed: reopen it first, then send the text again." });
-    c.deps.controlExecute.mockRejectedValueOnce(new Error("No panes match this selection."));
-    expect(await c.tools.execute("send_to_pane", { panes: ["Dana"], text: "Step 2." }, c.ctx)).toEqual({ ok: false, display: "Sending to Dana failed", result: "No panes match this selection." });
+    c.deps.controlExecute.mockRejectedValueOnce(withHoldCode(new Error("No panes match this selection."), "NO_PANE_MATCH"));
+    expect(await c.tools.execute("send_to_pane", { panes: ["Dana"], text: "Step 2." }, c.ctx)).toEqual({ ok: false, display: "Sending to Dana failed", result: "No panes match this selection.", holdCode: "NO_PANE_MATCH" });
   });
 
   it("answers a question Claude waits on at an empty prompt as its next prompt, and a delivered send settles the wait (daily review 2026-10-22)", async () => {
@@ -211,6 +211,13 @@ describe("Room Agent tools", () => {
     expect(failed.ok).toBe(false);
     expect(JSON.parse(failed.result).results).toEqual([{ paneId: c.bob.id, status: "FAILED", detail: "Kept as a draft.", evidence: { code: "DRAFT_LEFT" } },
       { paneId: c.dana.id, status: "FAILED", detail: "Busy.", evidence: { code: "PANE_BUSY" } }]);
+  });
+
+  it("names the ended state a stop found as paneState, never only in the JSON (Φ1.1 15)", async () => {
+    const c = fixture();
+    expect(await c.tools.execute("stop_pane", { pane: "Bob" }, { ...c.ctx, confirmed: true })).not.toHaveProperty("paneState");
+    c.deps.interruptPane.mockResolvedValueOnce({ interrupted: false, state: "EXITED" });
+    expect(await c.tools.execute("stop_pane", { pane: "Bob" }, { ...c.ctx, confirmed: true })).toMatchObject({ ok: true, paneState: "EXITED" });
   });
 
   it("asks before closing, stopping or restarting and closes only when confirmed", async () => {

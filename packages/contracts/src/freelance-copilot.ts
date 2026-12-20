@@ -4,6 +4,7 @@ import { needsYouAboutWhy } from "./notifications.js";
 import { marketingWordingIssues } from "./marketing-copilot.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
 import { revisionHasNote } from "./copilot-rules.js";
+import { cliEgressRouteIds, cliEgressRouteNames } from "./cli-egress-catalog.js";
 
 // Freelance Copilot pane: finds clients for oll4.com on freelance platforms (Upwork, Contra, Fiverr, Toptal, Arc,
 // Braintrust) through the pane's managed browser, with a CLI agent session that qualifies leads, writes and sends
@@ -60,12 +61,11 @@ export function freelanceChannelAlias(channel: FreelanceChannel, domain: string 
  * in each VPN namespace (space-browser-egress@<namespace>.service), or this server ("direct"). A route that is down
  * fails closed: the page does not load rather than leaving from another country.
  */
-export const FREELANCE_EGRESS_ROUTES = ["direct", "greece", "thailand", "mullvad", "nord"] as const;
+// Every CLI VPN route is a browser route too (operator 20/12): a route added to Settings → CLI VPN shows in the browser's menu.
+export const FREELANCE_EGRESS_ROUTES = cliEgressRouteIds;
 export const freelanceEgressRouteSchema = z.enum(FREELANCE_EGRESS_ROUTES);
 export type FreelanceEgressRoute = z.infer<typeof freelanceEgressRouteSchema>;
-export const FREELANCE_EGRESS_LABELS: Record<FreelanceEgressRoute, string> = {
-  direct: "This server", greece: "Greece WireGuard", thailand: "Thailand", mullvad: "Mullvad", nord: "NordVPN"
-};
+export const FREELANCE_EGRESS_LABELS: Record<FreelanceEgressRoute, string> = { ...cliEgressRouteNames, greece: "Greece WireGuard" };
 /**
  * The SOCKS5 proxy (host:port) of each VPN route: the namespace's eth0 address (scripts/cli-vpn-broker.mjs) and port 1080,
  * set in the local env only (SPACE_VPN_SOCKS_PROXIES, the API's config.vpnSocksProxies).

@@ -2,7 +2,7 @@ import { missingPaneModel } from "./pane-model-catalogue.js";
 import { deferOpenCodeBrief, confirmedOpenCodeModel, heldSendReady } from "./held-opencode.js";
 import { executePaneTargets, unavailableSendTarget } from "./unavailable-send-target.js"; import { laneOperatorPaneHold } from "./lanes.js";
 import { CAPTAIN_STEPS, releaseChannelToolIssue } from "./release-channel.js";
-import { HELD_CONTROL_CODES, closedPromptHold, ACK_OPTION, botCheckHold, BRIEF_MODES, catalogueModel, CLI_PREVIEW_CHARS, clip, controlBatchProblem, councilRunText, DATED_FACTS, datedNotes, memoryWhen, NEWEST_FIRST_NOTE, deferralMeta, DESTRUCTIVE_WORDS, documentAskMissing, previewOnlyAsk, editDistance, effortSuffixed, failedFirst, GUARD_EXTERNAL, GUARD_RELEASE, eachPaneModel, ignoredArgsNote, instanceLine, isClosedPane, localUntil, MAIL_READ_CACHE_MS, missingArgsShape, MOVES_BY_NAME, namedSites, NAMES_NEXT_CALL, nearestIssues, noOutcomeToReport, noQuestionRefusal, norm, NOUS_CONVERSATION_PAGE_CHARS, NOUS_LOOK_MAX_BYTES, NOUS_MEMORY_PAGE, NOUS_NOTES_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbConnectionDropped, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, OLD_MESSAGE_CHARS, operatorAsk, PANE_READY_NEXT, paneIdIn, parityLines, parseResults, physicalAskHold, PLAN_FREEZE, PLAN_HOLD_ORDER, PURE_READS, READS_CLOSED, remoteError, renamedArgs, renamedOptionalArg, REOPENS, REPORT_TITLE, RESULT_PAGES_KEEP_MS, sameDecisionAction, securityAsk, SELF_PAGED, otherCopilotItem, outcomeHold, SIGN_IN_ASK, SUPPORT_ASK, timedFocusSentence, tokenModelReason, unprovenNowHold, VAULT_UNLOCK_ASK, without, withoutOwnAddresses } from "./tool-guards.js";
+import { HELD_CONTROL_CODES, closedPromptHold, ACK_OPTION, botCheckHold, BRIEF_MODES, catalogueModel, CLI_PREVIEW_CHARS, clip, controlBatchProblem, councilRunText, DATED_FACTS, datedNotes, memoryWhen, NEWEST_FIRST_NOTE, deferralMeta, documentAskMissing, previewOnlyAsk, editDistance, effortSuffixed, failedFirst, eachPaneModel, ignoredArgsNote, instanceLine, isClosedPane, localUntil, MAIL_READ_CACHE_MS, missingArgsShape, MOVES_BY_NAME, namedSites, NAMES_NEXT_CALL, nearestIssues, noOutcomeToReport, noQuestionRefusal, norm, NOUS_CONVERSATION_PAGE_CHARS, NOUS_LOOK_MAX_BYTES, NOUS_MEMORY_PAGE, NOUS_NOTES_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbConnectionDropped, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, OLD_MESSAGE_CHARS, operatorAsk, PANE_READY_NEXT, paneIdIn, parityLines, parseResults, physicalAskHold, PLAN_FREEZE, PLAN_HOLD_ORDER, PURE_READS, READS_CLOSED, remoteError, renamedArgs, renamedOptionalArg, REOPENS, REPORT_TITLE, RESULT_PAGES_KEEP_MS, sameDecisionAction, securityAsk, SELF_PAGED, otherCopilotItem, outcomeHold, SIGN_IN_ASK, SUPPORT_ASK, timedFocusSentence, tokenModelReason, unprovenNowHold, VAULT_UNLOCK_ASK, without, withoutOwnAddresses } from "./tool-guards.js";
 import { folderFiles } from "./operator-asks.js";
 import { closeTicketCardsAskedAgain, manualForAutomaticHold, operatorSaidHold, predictedPaneText, REFUSED_SUBJECT, refusedBy, releaseApproveChecked, releaseLeavesOutHold, resetAskHold } from "./decision-checks.js";
 // The top-level ask, hold and argument helpers live in tool-guards.ts (plan clipboard:ZejoseH6JnBe step 2); still importable from here.
@@ -175,6 +175,7 @@ export function createNousTools(deps: NousToolDeps) {
       // Step log 19-20/12: 52 world section reads from a later turn within 10 min came back word for word (152k characters).
       return { ok: true, display: args.section ? `Read the world's ${clipText(args.section, 60)}` : "Looked at everything", result: sinceLastRead(`world\u0000${ctx.owner}\u0000${args.section ?? ""}`, ctx.turnId, await deps.world(ctx.owner, tokenModelReason(ctx), ctx.modelChoice, args.section), "read it again after something in it moved") };
     },
+    async space_ubx_status(_args, ctx) { return deps.unboxexpert ? { ok: true, display: "Read UnboxExpert status", result: JSON.stringify(await deps.unboxexpert.report(ctx.owner)) } : fail("UnboxExpert is unavailable"); },
     /** Eyes (operator request 2026-10-24): the pane's masked screenshot as an image block; the Vault fence holds, nothing is stored by Nous. */
     async space_look(args, ctx) {
       if (args.url) return lookAtUrl(deps.urlLook, args.url, NOUS_LOOK_MAX_BYTES);
@@ -468,12 +469,12 @@ export function createNousTools(deps: NousToolDeps) {
       const sent = fromRoom(await deps.roomTool("send_to_pane", { panes: panes.map((pane) => pane.id), text, ...(when ? { when } : {}) }, roomCtx(ctx, room.id)));
       if (ctx.heldOpenCode && !sent.ok) return sent;
       // A pane closed between this read and Space Control's selection takes the closed-pane path above (reopen, text held for its prompt).
-      if (!sent.ok && /No panes match this selection/.test(sent.result)) {
+      if (!sent.ok && (sent.holdCode === "NO_PANE_MATCH" || sent.holdCode === "PANE_CLOSED")) {
         const latest = await deps.listPanes(room.id).catch(() => [] as Pane[]);
         if (panes.some((pane) => latest.some((entry) => entry.id === pane.id && entry.isClosed))) return handlers.space_send_to_pane({ ...args, room: room.id, panes: panes.map((pane) => pane.id) }, ctx);
       }
       // Panes moved between this read and the send, all now in one other room, get the text there; nothing was sent, as Space Control refuses the whole call.
-      if (!sent.ok && /No pane named "pane:/.test(sent.result)) {
+      if (!sent.ok && sent.holdCode === "NO_PANE_NAMED") {
         const others = (await deps.rooms(ctx.owner).catch(() => [] as Room[])).filter((entry) => entry.id !== room.id);
         const holds = await Promise.all(others.map(async (entry) => ({ entry, ids: new Set((await deps.listPanes(entry.id).catch(() => [] as Pane[])).map((pane) => pane.id)) })));
         const moved = holds.find(({ ids }) => panes.every((pane) => ids.has(pane.id)))?.entry ?? null;
@@ -492,18 +493,14 @@ export function createNousTools(deps: NousToolDeps) {
       // Operator 17/12: no "open a new pane instead" here: the text already waits in the pane's queue, a new pane would do it twice; requests-waiting.ts moves a 3-minute wait with its cancel.
       const busyNote = (busy.length ? `${busy.map(paneLabel).join(", ")} ${busy.length === 1 ? "was" : "were"} busy: the text goes after the current turn (stop the pane first to interrupt it). ` : "");
       // Daily review 2026-10-20: 17 texts in 24 h held by Space's safety guard came back as raw JSON and were sent again as they were.
-      if (!sent.ok && parseResults(sent.result).some((result) => /held by Jev Safety Guard/i.test(result.detail ?? ""))) {
-        // Queue item 28: the guard is a model's score, so name the words that read as destructive; Nous rephrases what the text does, the threshold stays.
-        const words = [...new Set([...args.text.matchAll(DESTRUCTIVE_WORDS)].map((match) => match[0].toLowerCase()))].slice(0, 6);
-        const reword = words.length ? `Words in it that read as destructive: ${words.map((word) => `"${word}"`).join(", ")}; if nothing is deleted or reset, say what it does without them.`
-          : "No single word stands out: say plainly what it does to files, data or services.";
-        // R13-3 (38 held texts in 3 days, retried by Nous): the next call ready to fill in, its category read from the words.
-        const category = GUARD_RELEASE.test(args.text) ? "RELEASE" : GUARD_EXTERNAL.test(args.text) ? "EXTERNAL" : "DESTRUCTIVE";
-        return { ...sent, refused: true, result: `${busyNote}Space's safety guard held this text for the operator; sending it again holds it again. ${reword} `
-          + `${askHint(category, { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: panes[0]!.id, text: args.text.slice(0, 4_000) }, `${paneLabel(panes[0]!)}: ${clipText(args.text, 80)}`)} ${sent.result}` };
+      if (!sent.ok && parseResults(sent.result).some((result) => result.evidence?.code === "SAFETY_HELD")) {
+        // Queue item 28, R13-3: the guard's verdict is DESTRUCTIVE (a model's score; the threshold stays); Nous rephrases or re-categorises, Space reads no words (Φ1.1 16).
+        return { ...sent, refused: true, result: `${busyNote}Space's safety guard held this text for the operator as destructive; sending it again holds it again. `
+          + "If nothing is deleted or reset, say plainly what it does to files, data or services. The category below is the guard's verdict: make it RELEASE if the text publishes or promotes, EXTERNAL if it sends, mails or pays. "
+          + `${askHint("DESTRUCTIVE", { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: panes[0]!.id, text: args.text.slice(0, 4_000) }, `${paneLabel(panes[0]!)}: ${clipText(args.text, 80)}`)} ${sent.result}` };
       }
       // A CLI that exited, before the session lookup or between it and the keystroke, fails with these messages; they mark the pane as exited.
-      const exited = sent.ok ? [] : parseResults(sent.result).filter((result) => /CLI host session .* is EXITED|has no (?:running|active) CLI|CLI session \S+ is not active/i.test(result.detail ?? ""))
+      const exited = sent.ok ? [] : parseResults(sent.result).filter((result) => result.evidence?.code === "CLI_ENDED")
         .map((result) => panes.find((pane) => pane.id === result.paneId)).filter((pane): pane is Pane => Boolean(pane));
       if (exited.length && deps.held) {
         // R17-1 (48 h to 30/10: 5 sends failed "CLI host session … is EXITED"): the text is held and the CLI resumed (a rail CLI started), never a failed send.
@@ -606,7 +603,7 @@ export function createNousTools(deps: NousToolDeps) {
       };
       // Daily Nous errors 28/11 03:38Z (Bruno/Hugo): the idle sweep slept the CLI between the read and the answer; its next message wakes it.
       const stopped = async (pane: Pane, error: unknown): Promise<NousToolOutcome> => {
-        if (!/CLI session \S+ is not active/.test(error instanceof Error ? error.message : String(error))) throw error;
+        if (holdCodeOf(error) !== "CLI_ENDED") throw error;
         return prompt ? sendInstead(pane, "had stopped its CLI (asleep) before the answer landed")
           : hold(`${paneLabel(pane)}'s CLI stopped`, `${paneLabel(pane)}'s CLI stopped (asleep or exited) before the answer landed, so nothing was typed. `
             + "Its next message resumes it: read it (space_read_pane) and send what it needs with space_send_to_pane.");
@@ -822,7 +819,7 @@ export function createNousTools(deps: NousToolDeps) {
       if (state === "IDLE" || state === "EXITED") return nothing(state);
       const stopped = fromRoom(await deps.roomTool("stop_pane", { pane: found.pane.id }, roomCtx(ctx, room.id, true)));
       // Slice 23: the host session had already ended (interruptCli answers state EXITED, interrupted false).
-      if (stopped.ok && /"interrupted":false/.test(stopped.result) && /"state":"EXITED"/.test(stopped.result)) return nothing("EXITED");
+      if (stopped.ok && stopped.paneState === "EXITED") return nothing("EXITED");
       // Queue item 28 (27/10 23:33: an OpenCode turn went on 5 more minutes after "interrupted"): re-check and interrupt again, up to 3 times.
       if (!stopped.ok || found.pane.terminalRuntimeId !== "cli:opencode") return stopped;
       const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -1658,8 +1655,9 @@ export function createNousTools(deps: NousToolDeps) {
       if (args.pane && !args.room) return fail("Name the room", "A pane needs its room.");
       const link = args.room ? await findLink(ctx.owner, { room: args.room, ...(args.pane ? { pane: args.pane } : {}) }, "name") : null;
       if (link && "problem" in link) return fail("Could not find the room or pane", link.problem);
-      const task = await deps.tasks.add(ctx.owner, { title: args.title, objective: args.objective, roomId: link?.roomId ?? null, paneId: link?.paneId ?? null,
-        paneTitle: link?.paneTitle ?? null, schedule: args.schedule ?? null, ...(args.runtime ? { runtimeId: args.runtime } : {}) });
+      // A plan task belongs to no pane: Space opens the plan in a new CLI pane when it is due (operator 20/12).
+      const task = await deps.tasks.add(ctx.owner, { title: args.title, objective: args.objective, roomId: link?.roomId ?? null, paneId: args.plan ? null : link?.paneId ?? null,
+        paneTitle: args.plan ? null : link?.paneTitle ?? null, schedule: args.schedule ?? null, ...(args.runtime ? { runtimeId: args.runtime } : {}), ...(args.plan ? { planId: args.plan } : {}) });
       return { ok: true, display: `Added the task "${task.title.slice(0, 60)}"`,
         result: `Task ${task.id} added${task.schedule?.nextRunAt ? `; next run ${task.schedule.nextRunAt}` : ""}${task.schedule && !task.paneId ? " (no pane: a reminder)" : ""}.`
           + (link?.closed ? boundClosed(link.closed, task.schedule?.nextRunAt) : "") };
@@ -1667,7 +1665,7 @@ export function createNousTools(deps: NousToolDeps) {
     async space_task_update(args, ctx) {
       // 13/11 02:42Z (4 failed calls, each retried at once with the prefix): Nous dropped "task:" from ids space_tasks shows as [task:<12>].
       if (/^[A-Za-z0-9_-]{12}$/.test(args.task)) args = { ...args, task: `task:${args.task}` };
-      if (args.status === undefined && args.schedule === undefined && args.bind === undefined && args.title === undefined && args.objective === undefined && args.runtime === undefined) return hold("Nothing to change", taskNoFieldText(args.task));
+      if (args.status === undefined && args.schedule === undefined && args.bind === undefined && args.title === undefined && args.objective === undefined && args.runtime === undefined && args.plan === undefined) return hold("Nothing to change", taskNoFieldText(args.task));
       let binding: { roomId: string | null; paneId: string | null; paneTitle: string | null } | null = null;
       let closedPane: Pane | null = null;
       if (args.bind) {
@@ -1679,9 +1677,10 @@ export function createNousTools(deps: NousToolDeps) {
       const apply = async (id: string) => {
         let task: TaskItem | null = null;
         if (args.bind !== undefined) task = await deps.tasks.rebind(ctx.owner, id, binding ?? { roomId: null, paneId: null, paneTitle: null });
-        if (args.status !== undefined || args.schedule !== undefined || args.title !== undefined || args.objective !== undefined || args.runtime !== undefined) {
+        if (args.status !== undefined || args.schedule !== undefined || args.title !== undefined || args.objective !== undefined || args.runtime !== undefined || args.plan !== undefined) {
           task = await deps.tasks.update(ctx.owner, id, { ...(args.status ? { status: args.status } : {}), ...(args.schedule !== undefined ? { schedule: args.schedule } : {}),
-            ...(args.title ? { title: args.title } : {}), ...(args.objective ? { objective: args.objective } : {}), ...(args.runtime !== undefined ? { runtimeId: args.runtime } : {}) });
+            ...(args.title ? { title: args.title } : {}), ...(args.objective ? { objective: args.objective } : {}), ...(args.runtime !== undefined ? { runtimeId: args.runtime } : {}),
+            ...(args.plan !== undefined ? { planId: args.plan } : {}) });
         }
         return task!;
       };
@@ -1711,7 +1710,7 @@ export function createNousTools(deps: NousToolDeps) {
         note = ` (${args.task} is no task id: changed [${near.id}] "${clipText(near.title, 80)}"; use that id next time.)`;
       }
       return { ok: true, display: `Task "${task.title.slice(0, 60)}": ${task.status}${task.paneTitle ? ` · ${task.paneTitle}` : ""}`,
-        result: `Task ${task.id} is ${task.status}${task.paneTitle ? `, bound to ${task.paneTitle}` : ", without a pane"}${task.runtimeId ? `, ${task.runtimeId} only` : ""}${task.schedule?.nextRunAt ? `, next run ${task.schedule.nextRunAt}` : ""}.`
+        result: `Task ${task.id} is ${task.status}${task.paneTitle ? `, bound to ${task.paneTitle}` : ", without a pane"}${task.runtimeId ? `, ${task.runtimeId} only` : ""}${task.planId ? `, opens plan ${task.planId}` : ""}${task.schedule?.nextRunAt ? `, next run ${task.schedule.nextRunAt}` : ""}.`
           + (closedPane ? boundClosed(closedPane, task.schedule?.nextRunAt) : "") + note };
     },
     ...calendarToolHandlers(deps.calendarStore), ...youtubeToolHandlers(deps), ...userSkillHandlers(deps), ...contactToolHandlers(deps), ...socialToolHandlers(deps), ...mailSuppressionLiftHandler(deps), ...mailToolHandlers(deps), ...laneToolHandlers(deps), space_nous_image_edit: (args, ctx) => deps.imageEdit?.edit(ctx.owner, args, ctx.traceId) ?? Promise.resolve(fail("Image editing is not configured on this SpaceApp")),

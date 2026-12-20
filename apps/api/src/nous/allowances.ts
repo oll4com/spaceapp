@@ -338,15 +338,16 @@ export function mayRestartHostsCovers(input: { decision: Pick<NousDecision, "cat
  * shortcut: words, not intent, for an ask with no sale kind (a customer buying from the operator could match); give the producer a kind then.
  */
 export const NEVER_BUY_ANSWER = 'No purchase (your "Never buy" rule): take the free route.';
-const BUY = /\b(?:buy|buying|purchas\w*|top[- ]?up|subscrib\w*|renew\w*|pay(?:ment)?|card details)\b|(?<!\p{L})(?:αγορ(?!αστ(?:ης|η|ες|ων|ου)(?!\p{L}))|ανανεω|πληρω)|στοιχεια της καρτας/u;
+const BUY = /\b(?:buy|buying|purchas\w*|top[- ]?up|subscrib\w*|renew\w*|pay(?:ment)?|card details)\b|(?<!\p{L})(?:αγορ(?!αστ(?:ης|η|ες|ων|ου)(?!\p{L}))|ανανεω|πληρω(?!ς(?!\p{L})))|στοιχεια της καρτας/u;
 const PAID_THING = /\b(?:connects?|credits?|licen[cs]e\w*|subscriptions?|membership|seats?|(?:paid|pro|premium|business) (?:plan|tier))\b|συνδρομ|αδει/u;
 const PAID = new RegExp(`${PAID_THING.source}|[€$£]\\s?\\d|\\d\\s?(?:€|eur\\b|usd\\b)|πακετ`, "u");
+// 20/12 (DestockPlus «επανασυμπληρώθηκε πλήρως»): the adverb πλήρως ("fully") is no pay word.
 // shortcut: words, not intent; a passive «πληρώνονται» in a sale still reads as a buy, move to a producer flag if it holds a real offer.
 // DEV3D-050: "renews", "subscribes", "pays" describe the customer's side of a sale ("the licence renews yearly"); "renew it" still buys.
-const SALE_BUY = new RegExp(BUY.source.replace("pay(?:ment)?", "pay(?!s\\b)").replace("renew\\w*", "renew(?!s\\b)\\w*").replace("subscrib\\w*", "subscrib(?!es\\b)\\w*").replace("|πληρω)", "|πληρω(?!μ))"), "u");
+const SALE_BUY = new RegExp(BUY.source.replace("pay(?:ment)?", "pay(?!s\\b)").replace("renew\\w*", "renew(?!s\\b)\\w*").replace("subscrib\\w*", "subscrib(?!es\\b)\\w*").replace("πληρω(?!", "πληρω(?!μ|"), "u");
 const SALE_KIND = /\b(?:lots?|sales?|sell\w*|buyers?|offers?|quotes?|invoices?|listings?|annonces?|destock\w*)\b|αγγελι|πωλησ/u;
 // 14/12 (engproj:Lv09uDlGePNE): an ask with no send kind that names the operator's sale spares the customer's pay words, not "we buy/pay".
-const SALE_TEXT = /\b(?:sales?|sell\w*|listings?|stock ?lots?)\b|(?<!\p{L})(?:αγγελι|πωλησ|πουλ|στοκ)/u;
+const SALE_TEXT = /\b(?:sales?|sell\w*|listings?|stock ?lots?|destock\w*|annonces?|gros)\b|(?<!\p{L})(?:αγγελι|πωλησ|πουλ|στοκ)/u;
 const CUSTOMER_PAYS = /(?<!\p{L})πληρω(?:νει|σει|νουν|σουν)(?!\p{L})/gu;
 // 22/11 (d43fff0e + d4924b41, free OpenAI Codex OSS credits: «δεν πληρώνουν»): a negated buy/pay verb is not a purchase ask.
 // A conditional («αν δεν ανανεώσουμε», "if we don't pay") is still an ask, so it is never stripped.

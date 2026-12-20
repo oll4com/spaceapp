@@ -706,7 +706,7 @@ export const nousSettingsSchema = z.object({
   /** Missing tabs stay on. Conversation is always visible and cannot be switched off. */
   dockTabs: z.object({
     needs: z.boolean().optional(), done: z.boolean().optional(), updates: z.boolean().optional(), decisions: z.boolean().optional(), overview: z.boolean().optional(),
-    panes: z.boolean().optional(), plans: z.boolean().optional(), goals: z.boolean().optional(), startup: z.boolean().optional(), investors: z.boolean().optional(), contacts: z.boolean().optional(), affiliate: z.boolean().optional(), funding: z.boolean().optional(), jobs: z.boolean().optional(), crypto: z.boolean().optional(), marketing: z.boolean().optional(), quotas: z.boolean().optional(), shared: z.boolean().optional(), requests: z.boolean().optional(),
+    panes: z.boolean().optional(), plans: z.boolean().optional(), goals: z.boolean().optional(), startup: z.boolean().optional(), investors: z.boolean().optional(), contacts: z.boolean().optional(), affiliate: z.boolean().optional(), funding: z.boolean().optional(), jobs: z.boolean().optional(), crypto: z.boolean().optional(), marketing: z.boolean().optional(), unboxexpert: z.boolean().optional(), quotas: z.boolean().optional(), shared: z.boolean().optional(), requests: z.boolean().optional(),
     load: z.boolean().optional(), score: z.boolean().optional(), taskRuns: z.boolean().optional(),
     // The Nous app's own tabs (nous_msg:b4fb69589b394a6aa4679dc2, app 0.2.34): its Settings › Tabs saves them here; the web dock has neither tab.
     appointments: z.boolean().optional(), signature: z.boolean().optional(),

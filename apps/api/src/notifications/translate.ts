@@ -44,6 +44,26 @@ function objectIn(content: unknown): Record<string, unknown> | null {
   return null;
 }
 
+/**
+ * Operator 20/12 (Codex 0/4 active, OpenCode missing for the API: 29 cards left unwritten): the card writer's route when the Room Agent's model does
+ * not answer, the translator's own (free pools, then the cheapest Codex model); the Room Agent's decisions keep only its selected model (rule 4/12).
+ */
+export function createCardCompleter(options: { baseUrl: string | null; keyFile: string | null; model?: string; fetchImpl?: typeof fetch;
+  first?: (systemPrompt: string, content: string, traceId?: string) => Promise<string | null> }) {
+  const askGateway = createGatewayFallback(options.fetchImpl);
+  return async (systemPrompt: string, content: string, traceId?: string): Promise<string | null> => {
+    const first = options.first ? await options.first(systemPrompt, content, traceId).catch(() => null) : null;
+    if (first) return first;
+    const key = options.keyFile ? (await readFile(options.keyFile, "utf8").catch(() => "")).trim() : "";
+    if (!options.baseUrl || !key) return null;
+    const headers = { authorization: `Bearer ${key}`, "content-type": "application/json", ...gatewayRequestIdHeader(traceId) };
+    const answer = await askGateway({ root: codexServiceRoot(options.baseUrl), headers, timeoutMs: 30_000, accept: (text) => objectIn(text) !== null,
+      pools: [...GRANTED_POOLS, ...TRANSLATOR_POOLS, ...MORE_FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna", timeoutMs: 90_000 }],
+      body: { messages: [{ role: "system", content: systemPrompt }, { role: "user", content }] } }).catch(() => null);
+    return typeof answer?.content === "string" ? answer.content : null;
+  };
+}
+
 export function createCardTranslator(options: { baseUrl: string | null; keyFile: string | null; model?: string; fetchImpl?: typeof fetch }): CardTranslate {
   const askGateway = createGatewayFallback(options.fetchImpl);
   const cache = new Map<string, string>();

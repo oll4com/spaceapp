@@ -35,9 +35,9 @@ export interface NousLane {
   orders: string;
 }
 
-// 2.1: finished and done notices (report:, space-closed:), idle/stuck/free panes, the pane round (parked past date), monitor events (OVERLAP = double work), quota handovers and stops, the utilization push.
-// Step 26 (operator 20/12): the score push stays Nous's: it asks for briefs and follow-ups the Steward lacks (19/12: 15 of 17 Steward turns raised it to Nous).
-const PANE_KEYS = ["finished:", "report:", "space-closed:", "idle:", "free:", "stuck:", "monitor:", "pane-round", "quota-handover:", "gateway-stop:", "held-stuck:", "held-waiting:", "utilization-low"];
+// 2.1: finished and done notices (report:, space-closed:), idle/stuck/free panes, the pane round (parked past date), monitor events (OVERLAP = double work), quota handovers and stops.
+// Step 26 (operator 20/12): the score push stays Nous's: it asks for briefs and follow-ups the Steward lacks (19/12: 15 of 17 Steward turns raised it to Nous); so does the utilization push (19/12: 32 of 33).
+const PANE_KEYS = ["finished:", "report:", "space-closed:", "idle:", "free:", "stuck:", "monitor:", "pane-round", "quota-handover:", "gateway-stop:", "held-stuck:", "held-waiting:"];
 // A copilot's line starts with its Space code (MAIL_COPILOT …); a word "copilot" in the text routes nothing (No Text Heuristics: live 19/12 sent
 // every utilization push, which names the Mail Copilot review, and pane reports that mention a copilot to Nous instead of the Steward).
 const COPILOT_LINE = /^[A-Z]+_COPILOT\b/;
@@ -62,8 +62,9 @@ export const NOUS_LANES: readonly NousLane[] = [
   {
     id: "pane-steward", title: "Pane Steward", reason: "LANE:pane-steward", model: { model: "claude-sonnet-5-5", effort: "high" },
     sections: ["The world now", "Operator facts and rules", "Rooms and panes", "Panes not checked", "Open plans"],
-    tools: ["space_world", "space_pane_board", "space_pane_reports", "space_pane_checked", "space_send_to_pane", "space_answer_pane", "space_close_pane", "space_open_panes", "space_subagents", "space_lane_report"],
-    helperTools: ["space_world", "space_pane_board", "space_pane_reports"],
+    // 20/12: its orders say "read it" and "the next step the plan already names"; without these reads 82% of its reports went up to Nous.
+    tools: ["space_world", "space_pane_board", "space_pane_reports", "space_read_pane", "space_room_status", "space_plan_read", "space_memory_recall", "space_pane_checked", "space_send_to_pane", "space_answer_pane", "space_close_pane", "space_open_panes", "space_subagents", "space_lane_report"],
+    helperTools: ["space_world", "space_pane_board", "space_pane_reports", "space_read_pane", "space_room_status", "space_plan_read", "space_memory_recall"],
     routes: ({ key, line }) => PANE_KEYS.some((prefix) => key.startsWith(prefix)) && !COPILOT_LINE.test(line),
     orders: PANE_STEWARD_ORDERS,
   },

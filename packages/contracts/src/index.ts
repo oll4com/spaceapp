@@ -1,4 +1,5 @@
 import "./zod-runtime.js";
+export * from "./nous-unboxexpert.js";
 export * from "./nous-hold-codes.js";
 export * from "./nous-shared-memory.js";
 export * from "./nous-shared-memory-seed.js";

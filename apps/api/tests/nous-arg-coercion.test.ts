@@ -39,6 +39,12 @@ describe("coercedScalarArgs on the Nous tool schemas", () => {
     expect(real("space_ask_operator", { ...ask, refs: { planId: "" } })).toMatchObject({ success: true, data: { title: "t" } });
     expect(real("space_ask_operator", { ...ask, title: "" })).toMatchObject({ success: false });
   });
+  it("reads a bare plan id in space_ask_operator refs as clipboard:<id> (20/12: CHtRG1NBudx_ withdrawn as a closed plan)", () => {
+    const ask = { category: "DIRECTION", title: "t", body: "b", recommendation: "r", prediction: "yes (90%)", checked: ["Space Memory: nothing on it"] };
+    expect(schemas.space_ask_operator.parse({ ...ask, refs: { planId: "CHtRG1NBudx_" } }).refs?.planId).toBe("clipboard:CHtRG1NBudx_");
+    expect(schemas.space_ask_operator.parse({ ...ask, refs: { planId: "clipboard:CHtRG1NBudx_" } }).refs?.planId).toBe("clipboard:CHtRG1NBudx_");
+    expect(schemas.space_ask_operator.parse({ ...ask, refs: { planId: "engproj:O8A6p1Bm76Eu" } }).refs?.planId).toBe("engproj:O8A6p1Bm76Eu");
+  });
   it("drops a null the schema refuses (13/12: space_notify_operator items.0.answerKind null)", () => {
     const item = { text: "Choose the account.", about: "Google for Startups Cloud", why: "Only you pick the account", question: "Which account?", options: ["A) one", "B) two"], recommended: "A) one" };
     const card = { title: "t", room: "Felix", pane: "Bob", items: [{ ...item, answerKind: null }], checked: ["Memory: nothing"] };

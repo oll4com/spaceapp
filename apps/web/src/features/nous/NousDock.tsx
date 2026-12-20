@@ -45,6 +45,7 @@ import { NousJobs } from "./NousJobs.js";
 import { NousCrypto } from "./NousCrypto.js";
 import { NousContacts } from "./NousContacts.js";
 import { NousMarketing } from "./NousMarketing.js";
+import { NousUnboxExpert } from "./NousUnboxExpert.js";
 import { useNousHistory } from "./nous-history.js";
 import { keepSame } from "./keep-same.js";
 import { NousTokenUsage } from "./NousTokenUsage.js";
@@ -65,7 +66,7 @@ import "./nous-lanes.css";
 import "./NousTurnTrace.css";
 import { setClientView } from "../../client-context.js";
 
-type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox" | "rules" | "lanes";
+type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "unboxexpert" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox" | "rules" | "lanes";
 const FAST_POLL_MS = 3_000;
 const NOUS_VOICE_OWNER = "nous-dock";
 const SLOW_POLL_MS = 20_000;
@@ -80,10 +81,10 @@ const REASON_LABELS: Record<NonNullable<NousState["running"]>["reason"], string>
   OPERATOR: "Answering you", INBOX: "Reading news from the rooms", DECISION: "Acting on your answer", HEARTBEAT: "Checking every room", STANDING: "Standing orders: finished panes and stalled plans",
   REVIEW: "Daily self-review", GOAL: "Working on your goals", LANE: "A lane at work"
 };
-const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox", rules: "Rules", lanes: "Lanes" };
+const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", unboxexpert: "UnboxExpert", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox", rules: "Rules", lanes: "Lanes" };
 // The maximized rail groups the views (operator 3/11, after the Nous app's grouped tabs): what is his, the work, the system.
 const RAIL_SECTIONS: Array<[string, Tab[]]> = [["Me", ["conversation", "inbox", "shared", "rules"]],
-  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing"]], ["System", ["lanes", "quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
+  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing", "unboxexpert"]], ["System", ["lanes", "quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
 const isTab = (value: unknown): value is Tab => typeof value === "string" && Object.hasOwn(VIEW_TITLES, value);
 // A tab stored on the removed oll4.com funding page (operator 7/11, nous_msg:e9c06cd838de45f4bccda467) opens Startup programs, where its programs went.
 // Needs you, Done, Updates, Requests and Decisions went into the one Inbox (plan clipboard:aE7U1J_gU9OV): a tab stored on one of them opens it.
@@ -713,6 +714,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     { id: "jobs", label: "Job applications", icon: Briefcase }, { id: "crypto", label: "Crypto", icon: TrendingUp },
     // Operator 5/11 10:42 BKK (plan clipboard:netzt-nNvtBL): every marketing post, platform and stats source, scored.
     { id: "marketing", label: "Marketing", icon: Megaphone },
+    { id: "unboxexpert", label: "UnboxExpert", icon: Briefcase },
     ...(isAdmin ? [{ id: "tokens" as const, label: "Token costs", icon: TrendingUp }] : []),
     // Nous Lanes (plan clipboard:CHtRG1NBudx_ 8): each lane, on or off, its turn and the lines it holds.
     { id: "lanes", label: "Lanes", icon: Route }, { id: "quotas", label: "Quotas", icon: Gauge }, { id: "load", label: "Load", icon: ChartSpline },
@@ -841,6 +843,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     <NousCrypto active={isActive && canRun} />
   ) : tab === "marketing" ? (
     <NousMarketing active={isActive && canRun} />
+  ) : tab === "unboxexpert" ? (
+    <NousUnboxExpert active={isActive && canRun} />
   ) : tab === "goals" ? (
     <NousGoals active={isActive && canRun} overview={overview} onChanged={() => void refresh().catch(() => undefined)} onOpenPlan={openPlan} />
   ) : tab === "tokens" && isAdmin ? (

@@ -7,7 +7,7 @@ import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { SpaceEventBus, makeSpaceId } from "@space/runtime";
 import { browserHandoffQuestion } from "../src/notifications/browser-handoff.js";
 import { createNotificationService } from "../src/notifications/service.js";
-import { CARD_TRANSLATOR_VERSION, createCardTranslator, PartialTranslation, foreignLanguage, translateCard, translateMail, translationFlaw } from "../src/notifications/translate.js";
+import { CARD_TRANSLATOR_VERSION, createCardCompleter, createCardTranslator, PartialTranslation, foreignLanguage, translateCard, translateMail, translationFlaw } from "../src/notifications/translate.js";
 
 const GREEK: Record<string, string> = {
   "Approve data delete on qm:207?": "Έγκριση διαγραφής δεδομένων στο qm:207;", "Monitoring Copilot needs you": "Το Monitoring Copilot σε χρειάζεται",
@@ -402,5 +402,21 @@ describe("needs-you mail in a third language", () => {
     expect(record.status).toBe("OPEN");
     expect(record.payload.mailTranslated).toBeUndefined();
     expect(needsYouMailTranslation(record, "el", FRENCH)).toBeNull();
+  });
+
+  it("the card writer takes the Room Agent model's answer first and the translator's gateway route when it has none (operator 20/12)", async () => {
+    const fetchImpl = vi.fn<(url: unknown, init?: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify({ choices: [{ message: { content: "{\"question\": \"from the gateway\"}" } }] })));
+    const keyFile = join(await mkdtemp(join(tmpdir(), "space-card-writer-")), "gateway.key");
+    await writeFile(keyFile, "sk-test\n", "utf8");
+    const first = vi.fn(async () => "{\"question\": \"from the Room Agent\"}");
+    const complete = createCardCompleter({ baseUrl: "http://127.0.0.1:4920/v1", keyFile, fetchImpl: fetchImpl as never, first });
+    expect(await complete("system", "card", "notification:1")).toContain("from the Room Agent");
+    expect(fetchImpl).not.toHaveBeenCalled();
+    first.mockResolvedValueOnce(null as never);
+    expect(await complete("system", "card", "notification:1")).toContain("from the gateway");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body)).messages).toEqual([{ role: "system", content: "system" }, { role: "user", content: "card" }]);
+    first.mockRejectedValueOnce(new Error("down"));
+    expect(await complete("system", "card")).toContain("from the gateway");
+    expect(await createCardCompleter({ baseUrl: null, keyFile, fetchImpl: fetchImpl as never })("system", "card")).toBeNull();
   });
 });

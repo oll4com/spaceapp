@@ -918,6 +918,7 @@ type TaskItemRow = {
   webhookSigning: TaskItem["webhookSigning"];
   workflow: TaskWorkflow | null;
   runtimeId: string | null;
+  planId: string | null;
 };
 
 type UserLinkRow = Omit<UserLink, "createdAt" | "updatedAt"> & {
@@ -1877,7 +1878,7 @@ type PlanDependencyRow = { id: string; dependsOn: unknown; done: boolean };
 const mapPlanDependency = (row: PlanDependencyRow) => ({ id: row.id, dependsOn: Array.isArray(row.dependsOn) ? row.dependsOn as string[] : [], done: row.done });
 
 const taskScheduleColumns = `recurrence, time_zone AS "timeZone", next_run_at AS "nextRunAt", last_run_at AS "lastRunAt", last_outcome AS "lastOutcome", scheduled_since AS "scheduledSince",
-  trigger, approval, trigger_payload AS "triggerPayload", webhook_signing AS "webhookSigning", workflow, runtime_id AS "runtimeId"`;
+  trigger, approval, trigger_payload AS "triggerPayload", webhook_signing AS "webhookSigning", workflow, runtime_id AS "runtimeId", plan_id AS "planId"`;
 
 /** A schedule begins to apply when its next run goes from none to some (set, restored, reopened); right-hand columns read the old row. */
 const scheduledSinceSql = (next: string, old: string) =>
@@ -5704,10 +5705,10 @@ export class PostgresSpaceStore implements SpaceStore {
         `
           INSERT INTO task_items (
             id, owner_user_id, content_hash, title, objective, status, source, room_id, pane_id, pane_title,
-            occurrence_count, character_count, created_at, last_used_at, recurrence, time_zone, next_run_at, trigger, approval, runtime_id
+            occurrence_count, character_count, created_at, last_used_at, recurrence, time_zone, next_run_at, trigger, approval, runtime_id, plan_id
           )
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, char_length($5), clock_timestamp(), clock_timestamp(), $11::jsonb, $12, $13,
-            COALESCE($14, 'SCHEDULE'), COALESCE($15, 'NONE'), $16)
+            COALESCE($14, 'SCHEDULE'), COALESCE($15, 'NONE'), $16, $17)
           ON CONFLICT (owner_user_id, content_hash)
           DO UPDATE SET
             title = EXCLUDED.title,
@@ -5725,6 +5726,7 @@ export class PostgresSpaceStore implements SpaceStore {
             trigger = COALESCE($14, task_items.trigger),
             approval = COALESCE($15, task_items.approval),
             runtime_id = COALESCE($16, task_items.runtime_id),
+            plan_id = CASE WHEN $18::boolean THEN $17 ELSE task_items.plan_id END,
             scheduled_since = ${scheduledSinceSql("EXCLUDED.next_run_at", "task_items.")}
           RETURNING ${taskItemReturning}
         `,
@@ -5744,7 +5746,9 @@ export class PostgresSpaceStore implements SpaceStore {
           nextRunAt,
           parsed.trigger ?? null,
           parsed.approval ?? null,
-          parsed.runtimeId ?? null
+          parsed.runtimeId ?? null,
+          parsed.planId ?? null,
+          parsed.planId !== undefined
         ]
       );
       // Only finished, unscheduled tasks are capped (newest 100); open and scheduled tasks go only by an explicit delete.
@@ -5849,9 +5853,10 @@ export class PostgresSpaceStore implements SpaceStore {
         values.push(parsed[field]);
         updates.push(`${field} = $${values.length}`);
       }
-      if (parsed.runtimeId !== undefined) {
-        values.push(parsed.runtimeId);
-        updates.push(`runtime_id = $${values.length}`);
+      for (const [field, column] of [["runtimeId", "runtime_id"], ["planId", "plan_id"]] as const) {
+        if (parsed[field] === undefined) continue;
+        values.push(parsed[field]);
+        updates.push(`${column} = $${values.length}`);
       }
       updates.push("last_used_at = clock_timestamp()");
       const result = await client.query<TaskItemRow>(

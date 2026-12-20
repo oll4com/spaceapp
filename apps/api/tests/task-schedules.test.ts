@@ -44,7 +44,8 @@ function fixture(screen: Record<string, unknown> = emptyPrompt, options: { reope
       getRoom: async (id) => { if (id === "room:deleted") throw new SpaceNotFoundError(`Room ${id} was not found`); return room(id); },
       bindTaskItem: (owner, id, binding) => store.bindTaskItem(owner, id, binding), listTaskRuns: (id, query) => store.listTaskRuns(id, query),
       listPanes: async (roomId) => Object.values(panes).filter((pane) => pane.roomId === roomId && !pane.isClosed),
-      listRooms: async () => Object.keys(caps).map(room)
+      listRooms: async () => Object.keys(caps).map(room),
+      getClipboardItem: (owner, id) => store.getClipboardItem(owner, id)
     },
     inspect, answer, now: () => Date.now(), ...(options.reopen ? { reopen } : {}), ...(options.openPane ? { openPane } : {}), ...(options.notice ? { notice: options.notice } : {}), ...(options.routines ? { routines: true } : {}), ...(options.routineDone ? { routineDone: options.routineDone } : {}),
     ...(options.brief ? { brief: options.brief } : {}), ...(options.prompt ? { prompt: options.prompt } : {}), ...(options.providerRooms ? { providerRooms: options.providerRooms } : {}),
@@ -563,6 +564,20 @@ describe("scheduled tasks", () => {
     await runner.tick();
     expect(notice).toHaveBeenCalledTimes(1);
     expect(openPane).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a plan task's plan in a new CLI pane of the plan's room, never a reminder, a one-time manual task too (operator 20/12)", async () => {
+    const { store, runner, answer, openPane, get } = fixture(emptyPrompt, { openPane: true });
+    const plan = store.upsertClipboardItem({ ownerUserId: owner, source: "PLAN", text: "Ship it.", title: "Ship", minimumModel: "claude-opus-5-5", roomId: "room:mine" });
+    const task = store.upsertTaskItem({ ownerUserId: owner, title: "Ship", objective: "Run the plan.", status: "OPEN", source: "MANUAL", roomId: null, paneId: null, planId: plan.id,
+      schedule: { recurrence: { kind: "ONCE", at: "2026-10-15T10:00:00.000Z" }, timeZone: "Europe/Athens" } as never });
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await runner.tick()).toMatchObject({ WAITING: 1, REMINDED: 0 });
+    expect(openPane).toHaveBeenCalledWith("room:mine", owner);
+    expect(get(task.id)).toMatchObject({ roomId: "room:mine", paneId: "pane:new", planId: plan.id });
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:40.000Z"));
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    expect(answer).toHaveBeenCalledWith(expect.objectContaining({ id: "pane:new" }), expect.objectContaining({ answer: expect.stringContaining(`Implement the following plan. Plan ID: ${plan.id}`) }), expect.stringMatching(/^task_run:/));
   });
 
   it("finds an unbound agent task's room in its newest run that had one, past reminder runs with none (Mail rounds 17-18/11)", async () => {

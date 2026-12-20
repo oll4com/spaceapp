@@ -20,7 +20,11 @@ export const NOUS_HOLD_CODES = [
   // A clipboard id the owner has no item for (Φ1.1 11); itemId names it.
   "NO_CLIPBOARD_ITEM",
   // Space Control results not yet confirmed (Φ1.1 13): a started/reopened CLI before its prompt, a stop while the turn still yields.
-  "CLI_NOT_CONFIRMED", "STOP_NOT_CONFIRMED"
+  "CLI_NOT_CONFIRMED", "STOP_NOT_CONFIRMED",
+  // Pane selection and the safety guard (Φ1.1 14): no pane matched the target, a named pane is not in the room, Jev held a destructive action.
+  "NO_PANE_MATCH", "NO_PANE_NAMED", "SAFETY_HELD",
+  // A pane's CLI session ended (exited, asleep or failed) before the keystroke (Φ1.1 15); hostState names the host's status when it is known.
+  "CLI_ENDED"
 ] as const;
 export type NousHoldCode = (typeof NOUS_HOLD_CODES)[number];
 const HOLD_CODES: ReadonlySet<string> = new Set(NOUS_HOLD_CODES);

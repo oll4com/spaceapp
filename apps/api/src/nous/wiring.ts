@@ -1,5 +1,6 @@
+import { wireUnboxExpert } from "./unboxexpert-wiring.js";
 import { jsonFileStore } from "./json-file-store.js";
-import { sentryReleaseLines, sentryReleasesDeployedSince, sentryToken } from "../sentry-api.js";
+import { sentryReleaseLines, sentryReleasesDeployedSince, sentryToken } from "../sentry-api.js"; import { assertTaskPlan } from "../task-plan-link.js";
 import { managedBox } from "../app-version.js";
 import { approvedMailUnsendable, nousMailDeps, sendApprovedMail } from "./mail-tools.js"; import { ownAddressesOf } from "./tool-kit.js";
 import { marketingStaleHeld } from "./copilot-actions.js"; import { raisedWaitEnded } from "./unanswered-waits.js";
@@ -151,11 +152,9 @@ import { typeCodeNow } from "./code-delivery.js";
 import { allowPaneQueueCommand, onOperatorLine, operatorCloseHold, operatorTurnPanes } from "../queue-operator-grants.js";
 import { reinstallVaultBroker } from "../service-restarts.js";
 import { askedReportFiles, createPaneReports, endAlreadyReported, PANE_HEARTBEAT_MS, paneReportLine, paneReportsText, planReportLine, WRONG_REPORT, type PaneReports } from "../pane-reports.js";
-
 /** Rooms and CLI panes by state for the dock's live stats; a room whose panes could not be read counts as a room only. */
 /** R20-tok-4: what a goal turn's lean world tells Nous it left out. */
 export const NOUS_GOAL_WORLD_NOTE = "This goal turn sees its goal, the operator's rules, the rooms and panes and the plan map only. Notifications, decisions, tasks, release trains and your notes: call space_world when the goal needs them.";
-
 /** DEV3D-007: the one room filter of Nous's reads (archived, CLI recovery and "Keep Nous out" rooms stay out); every list goes through it. */
 /** Starts `job` unless one for `key` still runs, and never waits for it: a read never stalls on a write it only triggers. */
 export function backgroundOnce(running: Map<string, Promise<void>>, key: string, job: () => unknown, onError: (error: unknown) => void): void {
@@ -1019,6 +1018,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     return commit ? (await spaceRepoContains(commit, "main").catch(() => null)) === true : false;
   };
   const nousRequests = createNousRequests({ repository, notifications: options.notifications, plan: (owner, id) => Promise.resolve(store.getClipboardItem(owner, id)), cloudBox: managedBox(options.config) });
+  const unboxexpert = wireUnboxExpert(app, options, repository, goalsRepository, nousRequests, (request) => nousOwner(options, request));
   // «Εισερχόμενα» v2 step 1 (plan clipboard:aE7U1J_gU9OV): Threads mirrored from the records in shadow mode; a failure only warns.
   const inboxRepository = databaseUrl ? PostgresInboxRepository.fromConnectionString(databaseUrl) : new InMemoryInboxRepository();
   const inbox = createInboxService({ repository: inboxRepository, notifications: options.notifications, requests: nousRequests,
@@ -1419,7 +1419,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const approvedPane = createApprovedPaneDelivery({ store, repository, inspectPane: options.inspectPane, answerCli: options.answerCli, held, executeAction, warn: (err, message) => app.log.warn({ err }, message) });
   const handoverRecords = options.controlRepository ? controlQuotaHandovers(options.controlRepository) : null;
   const tools = createNousTools({
-    lessons,
+    lessons, unboxexpert,
     ...(marketing ? { marketing } : {}), ...(options.copilots.social ? { social: options.copilots.social } : {}),
     // R53 (goal 7365014c): the operator's saved rules answer a decision before it is asked; R65: and a card's item.
     ...(memoryMonthly ? { operatorRules: async () => operatorRules(await monthlyEntries()), cardMemory } : {}),
@@ -1523,10 +1523,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         ...await allPages((page) => store.listTaskItems(owner, { status: "RUNNING", page, pageSize: 100 })),
         ...await allPages((page) => store.listTaskItems(owner, { status: "OPEN", page, pageSize: 100 }))
       ],
-      add: async (owner, input) => store.upsertTaskItem({ ownerUserId: owner, title: input.title, objective: input.objective, status: "OPEN", source: "AGENT",
-        roomId: input.roomId, paneId: input.paneId, paneTitle: input.paneTitle, schedule: input.schedule, ...(input.runtimeId ? { runtimeId: input.runtimeId } : {}) }),
+      add: async (owner, input) => assertTaskPlan(store, owner, input.planId).then(() => store.upsertTaskItem({ ownerUserId: owner, title: input.title, objective: input.objective, status: "OPEN",
+        source: "AGENT", roomId: input.roomId, paneId: input.paneId, paneTitle: input.paneTitle, schedule: input.schedule, ...(input.runtimeId ? { runtimeId: input.runtimeId } : {}), ...(input.planId ? { planId: input.planId } : {}) })),
       async update(owner, id, input) {
-        const task = await store.updateTaskItem(owner, id, input);
+        const task = await assertTaskPlan(store, owner, input.planId).then(() => store.updateTaskItem(owner, id, input));
         // The same record a pane's PATCH writes (task-agent-routes.ts): 0326 found no clear for Nous's 9/11 pause of Temporal rustls without it.
         await Promise.resolve(store.recordAuditEvent({ actorUserId: owner, traceId: makeSpaceId("trace"), action: "task.agent.update", targetType: "task_item", targetId: id,
           metadata: { status: input.status, schedule: input.schedule === undefined ? undefined : Boolean(input.schedule), by: "nous" } }))

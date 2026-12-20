@@ -3937,7 +3937,8 @@ export class InMemorySpaceStore implements SpaceStore {
       approval: parsed.approval ?? existing?.item.approval ?? "NONE",
       triggerPayload: existing?.item.triggerPayload ?? null,
       workflow: existing?.item.workflow ?? null,
-      runtimeId: parsed.runtimeId ?? existing?.item.runtimeId ?? null
+      runtimeId: parsed.runtimeId ?? existing?.item.runtimeId ?? null,
+      planId: parsed.planId !== undefined ? parsed.planId : existing?.item.planId ?? null
     });
     this.taskSequence += 1;
     this.taskItems.set(item.id, {
@@ -4011,6 +4012,7 @@ export class InMemorySpaceStore implements SpaceStore {
       ...(parsed.trigger !== undefined ? { trigger: parsed.trigger } : {}),
       ...(parsed.approval !== undefined ? { approval: parsed.approval } : {}),
       ...(parsed.runtimeId !== undefined ? { runtimeId: parsed.runtimeId } : {}),
+      ...(parsed.planId !== undefined ? { planId: parsed.planId } : {}),
       characterCount: parsed.objective !== undefined ? Array.from(parsed.objective).length : record.item.characterCount,
       lastUsedAt: nowIso(),
       schedule: schedule ? { ...schedule, nextRunAt, lastRunAt: pending?.lastRunAt ?? null, lastOutcome: pending?.lastOutcome ?? null,

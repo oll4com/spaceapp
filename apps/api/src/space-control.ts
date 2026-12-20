@@ -418,7 +418,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   const error=new SpaceConflictError(`No panes match this selection${filter?` (${filter})`:""}.`
    +`${shut.length?` ${shut.join(", ")} ${shut.length===1?"is":"are"} closed: reopen ${shut.length===1?"it":"them"} first (pane operation reopen), then try again.`:""}`
    +` Open panes in this room: ${open.join(", ")||"none"}.`);
-  return shut.length?withHoldCode(error,"PANE_CLOSED"):error;
+  return withHoldCode(error,shut.length?"PANE_CLOSED":"NO_PANE_MATCH");
  }
  async function select(roomId:string,target:ControlTarget){
   const panes=await store.listPanes(roomId,true);
@@ -1221,7 +1221,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
               status: "FAILED",
               detail: `Execution held by Jev Safety Guard: destructive operation detected (${Math.round(guard.confidence * 100)}% confidence). Operator authorization required.`,
               error: "DESTRUCTIVE_OPERATION_HELD",
-              evidence: { safetyGuard: guard }
+              evidence: { safetyGuard: guard, code: "SAFETY_HELD" }
             }];
           }
         } catch { /* Safety guard unavailable: the action runs as it did before the guard. */ }

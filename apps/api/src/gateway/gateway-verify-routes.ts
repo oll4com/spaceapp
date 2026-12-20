@@ -245,7 +245,13 @@ export function registerGatewayVerifyRoutes(app: FastifyInstance, options: {
   });
 
   if (options.websocketRouteOptions) {
-    app.get("/api/admin/gateway/verify/:verifyId/stream", options.websocketRouteOptions, (socket, request) => {
+    // A plain GET (no upgrade) gets a coded 426 instead of the websocket plugin's bare 404.
+    app.route({
+      method: "GET",
+      url: "/api/admin/gateway/verify/:verifyId/stream",
+      config: options.websocketRouteOptions.config,
+      handler: (_request, reply) => sendApiError(reply, 426, "WEBSOCKET_REQUIRED", "This stream needs a websocket connection."),
+      wsHandler: (socket, request) => {
       void (async () => {
         if (request.user?.role !== "ADMIN") {
           socket.close(1008, "Administrator permissions are required.");
@@ -334,6 +340,7 @@ export function registerGatewayVerifyRoutes(app: FastifyInstance, options: {
       })().catch(() => {
         if (socket.readyState === 1) socket.close(1011, "Verification stream failed.");
       });
+      }
     });
   }
 

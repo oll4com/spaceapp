@@ -223,6 +223,7 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "GET /api/nous/goals": read, "GET /api/nous/goals/:id/history": read, "GET /api/nous/pane-board": read, "GET /api/nous/requests": read, "GET /api/nous/shared-files": read,
   // The Startup programs page (plan clipboard:17yLAnH5ZpyF): the Nous app reads it as the dock does.
   "GET /api/nous/programs": read,
+  "GET /api/nous/unboxexpert": read,
   // Nous › Contacts (plan clipboard:D-VJNPQKyV41): companies, addresses and the mail exchanged, read as the dock reads them; pin, note and merge by a person.
   "GET /api/nous/contacts": read, "GET /api/nous/contacts/companies/:id": read, "GET /api/nous/contacts/messages": read, "POST /api/nous/contacts/sync": act,
   "POST /api/nous/contacts/companies": actPerson, "PATCH /api/nous/contacts/companies/:id": actPerson, "POST /api/nous/contacts/companies/:id/domains": actPerson,

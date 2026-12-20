@@ -22,7 +22,7 @@ const days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const time = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function usage(message) {
-  return new Error(`${message}\nUsage: space-task list [--all] | show <task:id> | add --title T --prompt P [--at ISO|--daily HH:MM|--weekly mon,thu@HH:MM|--every 2h|90m] [--tz Zone] | edit <task:id> [--title T] [--prompt P] [--daily|--weekly|--every|--at ...] | done|reopen|unschedule <task:id> | run <task:id> [--step <id>] | trigger <task:id> --check "<command>" [--every 15m] | untrigger <task:id>`);
+  return new Error(`${message}\nUsage: space-task list [--all] | show <task:id> | add --title T --prompt P [--at ISO|--daily HH:MM|--weekly mon,thu@HH:MM|--every 2h|90m] [--tz Zone] [--plan clipboard:<id>] | edit <task:id> [--title T] [--prompt P] [--daily|--weekly|--every|--at ...] [--plan clipboard:<id>|none] | done|reopen|unschedule <task:id> | run <task:id> [--step <id>] | trigger <task:id> --check "<command>" [--every 15m] | untrigger <task:id>`);
 }
 
 function flags(args) {
@@ -99,11 +99,19 @@ async function call(env, path, init = {}) {
   return payload;
 }
 
+/** --plan clipboard:<id> links the plan the task opens when due (in a new CLI pane, never this one); "none" unlinks it. */
+function planOf(options) {
+  if (options.plan === undefined) return {};
+  if (options.plan === "none") return { planId: null };
+  if (!/^clipboard:[A-Za-z0-9_-]+$/.test(options.plan)) throw usage("--plan needs a plan id (clipboard:...) or none.");
+  return { planId: options.plan };
+}
+
 function line(task) {
   const schedule = task.schedule;
   const how = schedule ? ` · ${schedule.recurrence.kind.toLowerCase()}` : "";
   const when = task.trigger === "WEBHOOK" && !schedule?.nextRunAt ? "runs when triggered" : !schedule ? "no time" : schedule.nextRunAt ? `next ${schedule.nextRunAt}` : "no next run";
-  return `${task.id}  [${task.status}]  ${task.title}  (${when}${how}${task.paneTitle ? ` · ${task.paneTitle}` : ""})${schedule?.lastOutcome ? `\n    last: ${schedule.lastOutcome}` : ""}`;
+  return `${task.id}  [${task.status}]  ${task.title}  (${when}${how}${task.paneTitle ? ` · ${task.paneTitle}` : ""}${task.planId ? ` · plan ${task.planId}` : ""})${schedule?.lastOutcome ? `\n    last: ${schedule.lastOutcome}` : ""}`;
 }
 
 /** A workflow as a list (step, kind, what it does, the steps it waits for) and its last run's steps with their whole outputs (plan clipboard:coWUp-NOwDb6 step 6). */
@@ -152,7 +160,7 @@ export async function main(argv, env = process.env) {
     // A wall-clock --at needs a zone: the owner's working time zone, which the bridge's list answer carries.
     const localAt = options.at && !options.tz && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/.test(String(options.at).trim());
     const schedule = parseSchedule(options, localAt ? (await call(env, "?page=1&pageSize=1")).timeZone : undefined);
-    const task = await call(env, "", { method: "POST", body: JSON.stringify({ title: options.title, objective: options.prompt, ...(schedule ? { schedule } : {}) }) });
+    const task = await call(env, "", { method: "POST", body: JSON.stringify({ title: options.title, objective: options.prompt, ...(schedule ? { schedule } : {}), ...planOf(options) }) });
     return `Added ${line(task)}`;
   }
   if (command === "edit") {
@@ -160,8 +168,9 @@ export async function main(argv, env = process.env) {
     const options = flags(more);
     // A new time (--daily/--weekly/--every/--at) reschedules the task in place; its id, pane and runs stay.
     const schedule = parseSchedule(options);
-    if (!/^task:[A-Za-z0-9_-]+$/.test(id || "") || (!options.title && !options.prompt && !schedule)) throw usage("edit needs a task id (task:...) and --title, --prompt or a new time.");
-    const task = await call(env, `/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ ...(options.title ? { title: options.title } : {}), ...(options.prompt ? { objective: options.prompt } : {}), ...(schedule ? { schedule } : {}) }) });
+    const plan = planOf(options);
+    if (!/^task:[A-Za-z0-9_-]+$/.test(id || "") || (!options.title && !options.prompt && !schedule && !("planId" in plan))) throw usage("edit needs a task id (task:...) and --title, --prompt, --plan or a new time.");
+    const task = await call(env, `/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ ...(options.title ? { title: options.title } : {}), ...(options.prompt ? { objective: options.prompt } : {}), ...(schedule ? { schedule } : {}), ...plan }) });
     return `Edited ${line(task)}`;
   }
   if (command === "run") {

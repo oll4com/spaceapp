@@ -63,7 +63,8 @@ const paneRef = z.string().trim().min(1).max(160).describe("A pane's name in tha
 // Empty arguments list the lesson keys, so a helper can audit them before choosing a query.
 export const LESSONS_FORMS = "space_lessons {} lists every lesson key; {\"query\": \"plan id refused\"} reads the lessons about a text; {\"duplicates\": true} finds groups of one cause; "
   + "{\"merge\": {\"into\": \"lessons-plan-ids\", \"from\": [\"lessons-short-ids\"]}} joins lessons of one cause.";
-const planRef = z.preprocess((value) => typeof value === "string" && /^\s*[A-Za-z0-9_-]{6,64}\s*$/.test(value) ? `clipboard:${value.trim()}` : value,
+const barePlanId = (value: unknown) => typeof value === "string" && /^\s*[A-Za-z0-9_-]{6,64}\s*$/.test(value) ? `clipboard:${value.trim()}` : value;
+const planRef = z.preprocess(barePlanId,
   z.string().trim().regex(/^clipboard:[A-Za-z0-9_-]{6,64}$/)).describe("A plan id from the world (clipboard:...).");
 // A date starting YYYY-MM-DD with no offset is taken as UTC; other text still fails, since "Nov 20" would parse as 2001.
 const isoDate = z.preprocess((value) => typeof value === "string" && /^\s*\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value))
@@ -137,6 +138,7 @@ export function closeFileItems(text: string): { items: Array<z.infer<typeof open
 export const schemas = {
   space_shared_memory_read: z.object({ offset: z.number().int().nonnegative().optional().describe("Start at zero; continue with the returned nextOffset until null.") }),
   space_shared_memory_propose: sharedMemoryContentSchema,
+  space_ubx_status: z.object({}).strict(),
   space_world: z.object({ section: z.string().trim().min(1).max(80).optional().describe("One section of the world by its name (e.g. \"Open tasks\", \"Your notes\"): a turn's prompt names the sections it left out. Without it, the whole world.") }),
   space_tool_result: z.object({ call: z.string().trim().min(1).max(1_000).describe("The call id the cut answer named, or the file an answer was saved to (Full output saved to: …/<call id>.txt); a tool name reads that tool's newest kept answer."),
     offset: z.number().int().nonnegative().describe("Character offset to read on from (the cut answer names it).") }),
@@ -162,7 +164,7 @@ export const schemas = {
     show: z.boolean().optional().describe("true: the picture also goes into your answer, for the operator to see (a product, a result, the page they asked to see).") }),
   space_browser_tabs: z.object({ room: roomRef.optional(), pane: paneRef.optional() }),
   space_browser_close_tab: z.object({ room: roomRef, pane: paneRef, tabId: z.string().trim().min(1).max(200).describe("The tab's id from space_browser_tabs.") }),
-  space_browser_set_route: z.object({ room: roomRef, pane: paneRef, route: freelanceEgressRouteSchema.describe("direct (this server), greece (a Greek IP), thailand, mullvad or nord.") }),
+  space_browser_set_route: z.object({ room: roomRef, pane: paneRef, route: freelanceEgressRouteSchema.describe("direct (this server) or a Settings → CLI VPN route: greece (a Greek IP), thailand, mullvad, nord, azure, upcloud, civo-host2.") }),
   space_send_to_pane: z.object({ room: roomRef, panes: z.array(paneRef).min(1), text: z.string().trim().min(1).max(20_000),
     when: z.enum(["after_turn", "now", "calm"]).optional().describe("after_turn (default): after the pane's current turn. now: at once. calm: once the server's load allows (held until then)."),
     priority: z.enum(["normal", "light", "urgent"]).optional().describe("With calm: normal waits for CALM, light also goes when BUSY, urgent at once."),
@@ -282,7 +284,8 @@ export const schemas = {
   space_task_add: z.object({
     title: z.string().trim().min(1).max(200), objective: z.string().trim().min(1).max(4_000).describe("What Space types into the pane when it is due."),
     room: roomRef.optional(), pane: paneRef.optional(), schedule: schedule.optional(),
-    runtime: taskRuntimeIdSchema.optional().describe("Only this CLI runs the task (cli:codex, cli:claude): Space never sends it to a pane of another CLI.")
+    runtime: taskRuntimeIdSchema.optional().describe("Only this CLI runs the task (cli:codex, cli:claude): Space never sends it to a pane of another CLI."),
+    plan: z.string().trim().regex(/^clipboard:[A-Za-z0-9_-]+$/).optional().describe("A clipboard PLAN id: when due, Space opens the plan in a new CLI pane of the room (or the plan's room); the task has no pane.")
   }),
   space_task_update: z.object({
     // Slice 12: an id copied with space_tasks' brackets or quotes ("[task:…]"), and a lowercase status, are the same task and status.
@@ -293,7 +296,8 @@ export const schemas = {
     // Queue item 23 (27/10 23:45): fixing one wrong sentence took archiving the task and adding a new one.
     title: z.string().trim().min(1).max(200).optional().describe("The task's new title."),
     objective: z.string().trim().min(1).max(4_000).optional().describe("What Space types into the pane when it is due, rewritten whole."),
-    runtime: taskRuntimeIdSchema.nullable().optional().describe("Only this CLI runs the task (cli:codex); null: any CLI.")
+    runtime: taskRuntimeIdSchema.nullable().optional().describe("Only this CLI runs the task (cli:codex); null: any CLI."),
+    plan: z.string().trim().regex(/^clipboard:[A-Za-z0-9_-]+$/).nullable().optional().describe("The clipboard PLAN the task opens when due, in a new CLI pane; null unlinks it.")
   }),
   space_appointments: z.object({ when: z.enum(["upcoming", "past", "all"]).optional().describe("upcoming (default), past (within the history period) or all") }),
   space_appointment_add: appointmentWriteSchema,
@@ -370,7 +374,8 @@ export const schemas = {
     // The Needs you card shows up to 6 options as buttons (the operator's card design).
     options: z.array(z.string().trim().min(1).max(200)).max(6).optional().describe("Choices for a decision without an action; with an action the operator approves or declines it."),
     recommendation: z.string().trim().min(1).max(2_000).describe("What you would do and why."),
-    refs: nousDecisionRefsSchema.optional(),
+    // 20/12 nous_decision:52ce15db: a bare plan id ("CHtRG1NBudx_") read as a closed plan and the open question was withdrawn (overtaken.ts planOpen).
+    refs: nousDecisionRefsSchema.extend({ planId: z.preprocess(barePlanId, nousDecisionRefsSchema.shape.planId) }).optional(),
     // Daily Nous errors slice 22 (15/11 14:09Z: decision "revise" on a Mail review, refused): the decisions each copilot item takes, before the call.
     // 6/12 (6 of 7 "invalid action.type"): a whole COPILOT action with no type, or "kind" in its place; only COPILOT carries copilot.
     action: z.preprocess((value) => {
@@ -645,6 +650,7 @@ const descriptions: Record<NousToolName, string> = {
   space_conversation: "Read your dialogue with the operator and the inbox: {q} every message matching the words, best first; without q the newest first. A turn that does not answer the operator sees only the messages about its work and counts the rest.",
   space_notes: "Read your notes: {key} one note whole; {q} every note matching the words, best first; neither: every key. The world shows the notes this turn's text matches and names the others.",
   space_world: "Read the whole world now: every room and pane with its live state, what waits for the operator, open plans, tasks, release trains, your open decisions and notes. With section, only that section (the ones a turn's prompt left out are named there).",
+  space_ubx_status: "Read the same live UnboxExpert dashboard as the operator: traffic, sales and commissions, campaigns, linked plans/tasks/requests, monitoring, site/feed health, deploys and pending decisions. Read-only; timestamps and unread/stale reasons accompany every source. Missing sales are unknown, never zero.",
   space_token_usage: "Read who consumed the tokens (Space Gateway's request logs): per process (each Nous turn kind, each pane and copilot), per provider, per day, the totals against the same span before and the ten processes that grew most. Read only.",
   space_pace_cap_emergency: "Open or close Space Gateway's pace cap for the operator's work (operator 7/11: whatever he asks runs at once). "
     + "While on and unexpired the pace cap does not hold the panes named (or every background request with \"all\"); it ends by itself, off ends it at once. "
@@ -882,6 +888,7 @@ export function nousToolLabel(name: string, args: Record<string, unknown>): stri
   const at = args.room ? ` in ${text(args.room)}` : "";
   switch (name) {
     case "space_world": return "Looking at everything";
+    case "space_ubx_status": return "Reading UnboxExpert status";
     case "space_read_pane": return `Reading ${text(args.pane)}${at}`;
     case "space_look": return args.url ? `Looking at ${text(args.url)}` : args.artifactId ? `Looking at ${text(args.artifactId)}` : `Looking at ${text(args.pane)}${at}`;
     case "space_browser_tabs": return `Reading the browser tabs${args.pane ? ` of ${text(args.pane)}` : ""}${at}`;

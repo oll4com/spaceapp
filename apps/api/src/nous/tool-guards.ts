@@ -366,8 +366,6 @@ export const reportSaysDone = (report: { status: string; summary: string }) => r
 
 /** Queue item 38: a pane close past the working/open-work guards (Space Control knows no `force`); never past a needs-you request (15/11). */
 
-/** Words that make Space's safety guard read a pane text as destructive (named back to Nous when it holds one, queue item 28). */
-export const DESTRUCTIVE_WORDS = /\b(?:delete[sd]?|deleting|drop(?:ped|s)?|remove[sd]?|removing|rm\s+-r\w*|wipe[sd]?|truncate[sd]?|purge[sd]?|destroy(?:ed|s)?|reset|kill(?:ed|s)?|prune[sd]?|erase[sd]?|force[- ]push|overwrite[sd]?|uninstall(?:ed|s)?|format)\b/gi;
 /** R22-5: a DATE wait Nous just set on a plan or goal is a deferral the daily REVIEW weighs (tool row meta). */
 export const deferralMeta = (kind: "PLAN" | "GOAL", id: string, waits: { kind: string; what: string; until: string | null } | null | undefined) =>
   waits?.kind === "DATE" ? { meta: { deferral: { kind, id, until: waits.until, what: waits.what } } } : {};
@@ -423,9 +421,6 @@ export function runNowProblem(what: string, until: string | null | undefined, re
     + "say so in the text or give reason (kept in the record). Nothing was set.";
 }
 
-/** R13-3: what a held pane text asks for, read from its words: a release, a send or payment, else a delete. */
-export const GUARD_RELEASE = /\b(?:npm\s+publish|publish(?:es|ed|ing)?|hotfix|promote[sd]?|space-queue\s+(?:promote|approve))\b/i;
-export const GUARD_EXTERNAL = /\b(?:send|sends|sending|e-?mail|reply|replies|tweet|pay|pays|payment|invoice|refund|transfer|charge)\b/i;
 /** R13-12: the sites an EXTERNAL ask names (refs.site, then hosts in its texts; file names and e-mail addresses' domains left out), at most 5. */
 export const FILE_SUFFIXES = new Set(["md", "json", "txt", "ts", "tsx", "js", "mjs", "cjs", "html", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "csv", "log", "sh", "yml",
   "yaml", "sql", "zip", "toml", "py", "css", "mp4", "mp3", "eml", "lock", "env",

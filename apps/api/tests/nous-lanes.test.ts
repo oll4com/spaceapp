@@ -56,8 +56,8 @@ describe("Nous lanes: the registry", () => {
     expect(laneFor({ key: "finished:pane:a1", line: FINISHED }, both)).toBe("pane-steward");
     expect(laneFor({ key: "notification:mail-1", line: "MAIL_COPILOT NEEDS_USER: approve the reply" }, both)).toBe("copilot-desk");
     expect(laneFor({ key: "operator-refusal:t1", line: "Your answer refused" }, both)).toBeNull();
-    // Live 19/12: a line that only mentions a copilot is the Steward's (utilization push, a pane's report), and an AGENT card stays Nous's.
-    expect(laneFor({ key: "utilization-low", line: "Utilization stayed under the 70% target (mail through the Mail Copilot review)" }, both)).toBe("pane-steward");
+    // Live 19/12: a line that only mentions a copilot is the Steward's (a pane's report), and an AGENT card stays Nous's; the utilization push is Nous's (step 26).
+    expect(laneFor({ key: "utilization-low", line: "Utilization stayed under the 70% target (mail through the Mail Copilot review)" }, both)).toBeNull(); // step 26
     expect(laneFor({ key: "score-push", line: "Score -1479.3: open or brief a code-fix pane now" }, both)).toBeNull(); // step 26
     expect(laneFor({ key: "report:pane:p1", line: "Room \"Alex\" pane Dana reported done: Security Copilot discovery finished" }, both)).toBe("pane-steward");
     expect(laneFor({ key: "notification:agent:needs-you:pane:p2", line: "AGENT NEEDS_YOU: the Copilots' shared header" }, both)).toBeNull();
@@ -348,7 +348,7 @@ const ITEMS: NousTurnItem[] = [
 describe("Nous lanes: the Pane Steward (Phase 2.1-2.3)", () => {
   it("2.1 takes done notices, Space's closes, quota stops, the pane round and double work; a request's wait stays with Nous", () => {
     const on = new Set<NousLaneId>(["pane-steward"]);
-    for (const key of ["report:pane:a1", "report:pane:a1:waiting", "space-closed:pane:a1", "gateway-stop:pane:a1:2026", "pane-round", "monitor:event-1", "quota-handover:pane:a1", "utilization-low", "free:pane:a1"])
+    for (const key of ["report:pane:a1", "report:pane:a1:waiting", "space-closed:pane:a1", "gateway-stop:pane:a1:2026", "pane-round", "monitor:event-1", "quota-handover:pane:a1", "free:pane:a1"])
       expect(laneFor({ key, line: "Room \"Alpha\" pane Andy reported done" }, on)).toBe("pane-steward");
     expect(laneFor({ key: "request-waits:r1", line: "A request waits 3 min" }, on)).toBeNull();
   });
@@ -393,6 +393,8 @@ describe("Nous lanes: the Pane Steward (Phase 2.1-2.3)", () => {
     const steward = nousLane("pane-steward")!;
     expect(laneRefusal(steward, "space_pane_reports", {}, true)).toBeNull();
     expect(laneRefusal(steward, "space_send_to_pane", {}, true)).toMatch(/helpers' reads/);
+    // 20/12: the reads its orders need (a pane's screen, its room, the plan's next step, memory), for it and its helpers.
+    for (const name of ["space_read_pane", "space_room_status", "space_plan_read", "space_memory_recall"]) for (const helper of [true, false]) expect(laneRefusal(steward, name, {}, helper)).toBeNull();
     expect(laneRefusal(steward, "space_close_pane", {}, false)).toBeNull();
     expect(laneRefusal(steward, "space_plan_update", {}, false)).toMatch(/raise it to Nous/);
     expect(laneRefusal(steward, "space_world", { section: "rooms and panes" }, false)).toBeNull();

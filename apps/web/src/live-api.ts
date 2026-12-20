@@ -298,6 +298,7 @@ import type {
   NousLaneStats,
   NousLaneView,
   NousMarketingReport,
+  UnboxExpertReport,
   NousGoalHistoryPage,
   NousStandingApproval,
   NousSettings,
@@ -2030,6 +2031,7 @@ export const api = {
   nousRuleReview: (base = "/api/nous/rules") => request<{ started: boolean }>(`${base}/review`, { method: "POST", body: "{}" }),
   answerNousRuleFinding: (id: string, input: NousRuleAnswer, base = "/api/nous/rules") => request<{ finding: NousRuleFinding }>(`${base}/findings/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(input) }),
   /** Marketing (operator 5/11 10:42 BKK): every post, platform and stats source with their scores. */
+  nousUnboxExpert: () => request<{ report: UnboxExpertReport }>("/api/nous/unboxexpert", { cache: "no-store" }),
   nousMarketingReport: () => request<{ report: NousMarketingReport }>("/api/nous/marketing-report", { cache: "no-store" }),
   /** Operator 2/11 15:08 BKK: Nous is on with "May send", so the copilots' reviews and Mail campaigns are Nous's (panes show "Nous reviewing"). */
   nousApprovals: () => request<{ nousReviewing: boolean }>("/api/nous/approvals"),

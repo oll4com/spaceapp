@@ -59,12 +59,18 @@ describe("needs-you card writer", () => {
   it("writes on a rebuild a card raised before the writer, even when the rebuild changes nothing else", async () => {
     let answer: string | null = null;
     const { repository, service } = setup(async () => answer);
-    const raised = await service.raise(handoff());
+    // A card from before 20/12 that still carries raise()'s fallback Recommended.
+    const old = handoff();
+    const raised = await service.raise({ ...old, payload: { ...old.payload, recommendedDefault: true, ask: { ...(old.payload.ask as object), recommended: "Go now" } } });
     await vi.waitFor(async () => expect((await repository.get(OWNER, raised.id))?.payload.translated).toBeDefined());
     expect((await repository.get(OWNER, raised.id))?.payload).not.toHaveProperty("written");
+    expect(raised.payload.ask).toMatchObject({ recommended: "Go now" });
     answer = JSON.stringify(writing);
     expect(await service.remake((await repository.get(OWNER, raised.id))!, async () => null)).toMatchObject({ remade: false });
     await vi.waitFor(async () => expect(needsYouQuestion((await repository.get(OWNER, raised.id))!)).toBe(writing.question));
+    const card = (await repository.get(OWNER, raised.id))!;
+    expect((card.payload.ask as { recommended?: string }).recommended).toBeUndefined();
+    expect(card.payload.recommendedDefault).toBe(false);
   });
 
   it("takes only the strict JSON with one effect per option", () => {

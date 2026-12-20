@@ -161,8 +161,8 @@ export interface NousToolDeps {
   };
   tasks: {
     list(owner: string): Promise<TaskItem[]>;
-    add(owner: string, input: { title: string; objective: string; roomId: string | null; paneId: string | null; paneTitle: string | null; schedule: TaskScheduleInput | null; runtimeId?: string }): Promise<TaskItem>;
-    update(owner: string, id: string, input: { status?: "OPEN" | "DONE" | "ARCHIVED"; schedule?: TaskScheduleInput | null; runtimeId?: string | null }): Promise<TaskItem>;
+    add(owner: string, input: { title: string; objective: string; roomId: string | null; paneId: string | null; paneTitle: string | null; schedule: TaskScheduleInput | null; runtimeId?: string; planId?: string }): Promise<TaskItem>;
+    update(owner: string, id: string, input: { status?: "OPEN" | "DONE" | "ARCHIVED"; schedule?: TaskScheduleInput | null; runtimeId?: string | null; planId?: string | null }): Promise<TaskItem>;
     /** Binds the task to another pane (or to none): its schedule types into that pane from now on. */
     rebind(owner: string, id: string, binding: { roomId: string | null; paneId: string | null; paneTitle: string | null }): Promise<TaskItem>;
   };
@@ -265,6 +265,7 @@ export interface NousToolDeps {
   social?: Pick<SocialConnections, "read">;
   /** The Marketing page's data (operator 5/11 10:42 BKK, plan clipboard:netzt-nNvtBL): space_marketing_stats. */
   marketing?: { report(owner: string): Promise<NousMarketingReport> };
+  unboxexpert?: { report(owner: string): Promise<import("@space/contracts").UnboxExpertReport> };
   /** Nous › Updates (R73): space_operator_update's entries. */
   operatorUpdates?: OperatorUpdates;
   /** When Nous last checked each pane (plan clipboard:MAongwnxq9Ro). */

@@ -42,7 +42,7 @@ export interface RoomAgentToolOutcome {
   refused?: string;
   /** Why a guard refused, as a code (Φ1.1). */
   holdCode?: NousHoldCode;
-  /** The pane state a PANE_NOT_READY refusal saw. */
+  /** The pane state a PANE_NOT_READY refusal saw, or the ended state a stop found (interrupted false). */
   paneState?: string;
   /** The effective cap a ROOM_FULL refusal saw. */
   paneCap?: number;
@@ -321,6 +321,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
   }
 
   const fail = (display: string, result = display): RoomAgentToolOutcome => ({ ok: false, display, result });
+  const noPane = (display: string, result: string): RoomAgentToolOutcome => ({ ...fail(display, result), holdCode: "NO_PANE_NAMED" });
 
   async function control(ctx: RoomAgentToolContext, actions: unknown[], done: string, failure: string): Promise<RoomAgentToolOutcome> {
     const operation = await deps.controlExecute(ctx.actorId!, { roomId: ctx.roomId, requestId: ctx.requestId, actions,
@@ -357,7 +358,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
     },
     async read_pane(args, ctx) {
       const { panes: [pane], problem } = await resolvePanes(ctx, [args.pane]);
-      if (!pane) return fail(`Could not find ${args.pane}`, problem!);
+      if (!pane) return noPane(`Could not find ${args.pane}`, problem!);
       const observed = await deps.inspectPane(pane);
       const lines = (observed.text ?? "").split("\n").map((line) => line.trimEnd());
       while (lines.length && !lines.at(-1)) lines.pop();
@@ -378,7 +379,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
     },
     async send_to_pane(args, ctx) {
       const { panes, problem } = await resolvePanes(ctx, args.panes);
-      if (problem) return fail(`Could not find ${args.panes.join(", ")}`, problem);
+      if (problem) return noPane(`Could not find ${args.panes.join(", ")}`, problem);
       const closed = closedPanes(panes, "send the text");
       if (closed) return closed;
       let operation: ControlOperation;
@@ -388,7 +389,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
             when: args.when === "now" ? "NOW" : "AFTER_TURN" }] });
       } catch (error) {
         // 15/11 01:40 (Bob closed itself after "save and close" between the check above and the send): name the pane that closed, a refusal.
-        const now = /No panes match this selection/.test(errorText(error)) ? closedPanes((await deps.listPanes(ctx.roomId)).filter((pane) => panes.some((entry) => entry.id === pane.id)), "send the text") : null;
+        const now = holdCodeOf(error) === "NO_PANE_MATCH" || holdCodeOf(error) === "PANE_CLOSED" ? closedPanes((await deps.listPanes(ctx.roomId)).filter((pane) => panes.some((entry) => entry.id === pane.id)), "send the text") : null;
         if (now) return now;
         throw error;
       }
@@ -405,7 +406,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
     async answer_pane_prompt(args, ctx, raw) {
       if (args.answer === undefined && !args.decline) return fail("No answer given", "Give an answer (or an empty string to press Enter) or decline:true.");
       const { panes: [pane], problem } = await resolvePanes(ctx, [args.pane]);
-      if (!pane) return fail(`Could not find ${args.pane}`, problem!);
+      if (!pane) return noPane(`Could not find ${args.pane}`, problem!);
       if (pane.mode !== "TERMINAL") return fail(`${paneName(pane)} has no prompt to answer`, "Only CLI panes have prompts to answer.");
       const observed = await deps.inspectPane(pane);
       if (!observed.sessionId) return fail(`${paneName(pane)} has no running CLI`);
@@ -452,10 +453,10 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
     },
     async stop_pane(args, ctx) {
       const { panes: [pane], problem } = await resolvePanes(ctx, [args.pane]);
-      if (!pane) return fail(`Could not find ${args.pane}`, problem!);
+      if (!pane) return noPane(`Could not find ${args.pane}`, problem!);
       if (!ctx.confirmed) return { ok: false, display: `Stopping ${paneName(pane)} needs your yes`, result: "", needsConfirmation: { action: `Stop ${paneName(pane)}'s current turn`, args } };
-      const result = await deps.interruptPane(pane, ctx.traceId);
-      return { ok: true, display: `Stopped ${paneName(pane)}`, result: json(result) };
+      const result = await deps.interruptPane(pane, ctx.traceId) as { interrupted?: boolean; state?: string } | null;
+      return { ok: true, display: `Stopped ${paneName(pane)}`, result: json(result), ...(result?.interrupted === false && result.state ? { paneState: result.state } : {}) };
     },
     async open_panes(args, ctx) {
       const counts: Record<string, number> = {};
@@ -472,18 +473,18 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
     },
     async close_pane(args, ctx) {
       const { panes, problem } = await resolvePanes(ctx, args.panes);
-      if (problem) return fail(`Could not find ${args.panes.join(", ")}`, problem);
+      if (problem) return noPane(`Could not find ${args.panes.join(", ")}`, problem);
       if (!ctx.confirmed) return { ok: false, display: `Closing ${names(panes)} needs your yes`, result: "", needsConfirmation: { action: `Close ${names(panes)}`, args } };
       return control(ctx, [{ kind: "pane", operation: "close", target: { paneIds: panes.map((pane) => pane.id), state: "ALL" }, when: "NOW" }], `Closed ${names(panes)}`, `Could not close ${names(panes)}`);
     },
     async reopen_pane(args, ctx) {
       const { panes, problem } = await resolvePanes(ctx, args.panes, "CLOSED");
-      if (problem) return fail(`Could not find ${args.panes.join(", ")}`, problem);
+      if (problem) return noPane(`Could not find ${args.panes.join(", ")}`, problem);
       return control(ctx, [{ kind: "pane", operation: "reopen", target: { paneIds: panes.map((pane) => pane.id), state: "ALL" }, when: "NOW" }], `Reopened ${names(panes)}`, `Could not reopen ${names(panes)}`);
     },
     async restart_pane(args, ctx) {
       const { panes, problem } = await resolvePanes(ctx, args.panes);
-      if (problem) return fail(`Could not find ${args.panes.join(", ")}`, problem);
+      if (problem) return noPane(`Could not find ${args.panes.join(", ")}`, problem);
       if (!ctx.confirmed) return { ok: false, display: `Restarting ${names(panes)} needs your yes`, result: "", needsConfirmation: { action: `Restart ${names(panes)}`, args } };
       return control(ctx, [{ kind: "pane", operation: "restart", target: { paneIds: panes.map((pane) => pane.id), state: "ALL" }, when: "NOW" }], `Restarted ${names(panes)}`, `Could not restart ${names(panes)}`);
     },
@@ -497,13 +498,13 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
       }
       if (!args.panes?.length) return fail("No panes given", `Name the panes to ${args.operation}.`);
       const { panes, problem } = await resolvePanes(ctx, args.panes);
-      if (problem) return fail(`Could not find ${args.panes.join(", ")}`, problem);
+      if (problem) return noPane(`Could not find ${args.panes.join(", ")}`, problem);
       const past = { maximize: "Maximized", minimize: "Minimized", restore: "Restored", focus: "Focused" }[args.operation];
       return control(ctx, [{ kind: "pane", operation: args.operation, target: { paneIds: panes.map((pane) => pane.id), state: "OPEN" }, when: "NOW" }], `${past} ${names(panes)}`, `Could not ${args.operation} ${names(panes)}`);
     },
     async set_pane_model(args, ctx) {
       const { panes: [pane], problem } = await resolvePanes(ctx, [args.pane]);
-      if (!pane) return fail(`Could not find ${args.pane}`, problem!);
+      if (!pane) return noPane(`Could not find ${args.pane}`, problem!);
       const closed = closedPanes([pane], "set the model");
       if (closed) return closed;
       // Astra passes here (Claude-shut is the pool's call); quota handover only ever moves an Engineer pane to it.
@@ -550,7 +551,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
       if (!deps.releaseTrain) return fail("Release trains are unavailable");
       const { pane: ref, ...input } = args;
       const { panes: [pane], problem } = ref ? await resolvePanes(ctx, [ref]) : { panes: [], problem: null };
-      if (ref && !pane) return fail(`Could not find ${ref}`, problem!);
+      if (ref && !pane) return noPane(`Could not find ${ref}`, problem!);
       const result = await deps.releaseTrain(input, { roomId: ctx.roomId, pane: pane ? { paneId: pane.id, name: paneName(pane) } : null, paneSelf: false });
       return { ok: true, display: input.op === "status" ? "Read the release trains" : `Release train: ${input.op} done`, result: clip(result) };
     }

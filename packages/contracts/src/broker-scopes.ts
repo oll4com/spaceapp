@@ -95,6 +95,7 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "cli-runtime-enable": ["PATCH /api/cli/runtime-settings/:runtime"],
   "cli-vpn-verify": ["POST /api/cli/egress/profiles/:profile/verify"],
   "cli-vpn-import": ["PUT /api/cli/egress/profiles/:profile"],
+  "cli-vpn-remove": ["DELETE /api/cli/egress/profiles/:profile"],
   "cli-update": ["GET /api/admin/cli-maintenance/update-all/detect", "POST /api/admin/cli-maintenance/update-all/run"],
   "server-ops": ["GET /api/admin/server-ops", "POST /api/admin/server-ops/clean-disk", "POST /api/admin/server-ops/deploy-remotes",
     "POST /api/admin/server-ops/clean-worktrees", "POST /api/admin/server-ops/restart"],

@@ -710,6 +710,14 @@ describe("Never buy (audit §4 item 4, operator rule «Ποτέ αγορά, πά
     expect(purchaseAsk("Τα πεδία είναι συμπληρωμένα, τιμή 749,40 €")).toBe(false);
     expect(purchaseAsk("Απαγορεύεται η εκπλήρωση της παραγγελίας χωρίς Connects")).toBe(false);
     expect(purchaseAsk("Αγγελία πώλησης όλου του στοκ 749 €")).toBe(false);
+    // 20/12 (engproj:9pmNsBIA4U4g): the adverb «πλήρως» is no pay word, in a sale or not; «πληρώστε» still is.
+    expect(purchaseAsk("Η αγγελία στη DestockPlus επανασυμπληρώθηκε πλήρως, τιμή 741,80 EUR")).toBe(false);
+    expect(purchaseAsk("Η φόρμα συμπληρώθηκε πλήρως, σύνολο 741,80 €")).toBe(false);
+    expect(purchaseAsk("Να πληρώσουμε 741,80 € για τη συνδρομή;")).toBe(true);
+    // engproj:2PgZKsEL-m1h: the exact 20/12 card; destock/annonce/gros name a sale.
+    expect(purchaseAsk("Η φόρμα DestockPlus (OllaGR / CLT2026148446) επανασυμπληρώθηκε πλήρως (Team - 26335 - Patras, Téléphonie, Gros, τίτλος/περιγραφή FR, 741,80 EUR, 3 709 τεμ., 2 φωτογραφίες)")).toBe(false);
+    expect(purchaseAsk("Annonce destock en gros, 741,80 EUR, payment due in 7 days")).toBe(false);
+    expect(purchaseAsk("να πληρώσουμε 49 EUR για συνδρομή")).toBe(true);
     expect(purchaseAsk("Νέα τιμή 749 € στην αγγελία", "destockplus-listing")).toBe(false);
     // engproj:Lv09uDlGePNE: sale words in an ask with no kind spare its price and pay words, not a buy of a paid thing.
     expect(purchaseAsk("Αγγελία πώλησης στοκ 749 €: να πληρώσει ο αγοραστής με έμβασμα;")).toBe(false);

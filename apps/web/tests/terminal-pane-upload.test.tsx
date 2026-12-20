@@ -1851,6 +1851,37 @@ describe("TerminalPane uploads and paste", () => {
     }
   });
 
+  it("shows no control-changed bar when a takeover is denied and no input was sent", async () => {
+    MockWebSocket.autoReady = false;
+    MockWebSocket.protocolVersion = 2;
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    const socket = MockWebSocket.instances[0]!;
+    act(() => {
+      socket.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({
+          type: "ready",
+          paneId: "pane:cli-upload",
+          sessionId: "cli_session:test-upload",
+          runtimeId: "cli:codex",
+          protocolVersion: 2,
+          clientMode: "INTERACTIVE",
+          controlState: "HELD_BY_OTHER",
+          holderLeaseId: "cli_control_lease:previous-socket",
+          heartbeatIntervalMs: 10_000
+        })
+      }));
+      // Pane open (live 2026-12-20): the previous socket's lease ended before this socket's takeover arrived.
+      socket.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({ type: "control_denied", code: "CLI_LEASE_STALE", message: "CLI terminal control changed before takeover." })
+      }));
+    });
+
+    expect(socket.sent.map((frame) => JSON.parse(frame) as { type?: string }).filter((frame) => frame.type === "input")).toEqual([]);
+    expect(screen.queryByText("Terminal control changed. Check the prompt before sending again.")).toBeNull();
+  });
+
   it("reconnects the same pane to the NORMAL session announced after LOGIN", async () => {
     const loginSession = cliSessionResponse("terminal-ws-ticket-login", "RUNNING", true, {
       sessionId: "cli_session:login",

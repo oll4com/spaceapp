@@ -23,8 +23,8 @@ const STEP_LABEL: Record<SetupStep, string> = { platforms: "Platforms", mailbox:
 /** A route's name with its state from Settings → CLI VPN route (shown to admins; others see the name only). */
 function routeLabel(route: FreelanceEgressRoute, egress: CliGlobalEgressStatus | null, t: (text: string, vars?: Record<string, string | number>) => string): string {
   const name = t(FREELANCE_EGRESS_LABELS[route]);
-  if (route === "direct" || !egress) return name;
-  const profile = egress.profiles[route];
+  const profile = route === "direct" ? undefined : egress?.profiles[route];
+  if (!profile) return name;
   return `${name} · ${profile.status === "CONNECTED" ? profile.egressIpv4 ? t("connected {ip}", { ip: profile.egressIpv4 }) : t("connected") : t("not connected")}`;
 }
 const clamp = (value: string, min: number, max: number, fallback: number) => Math.max(min, Math.min(max, Number.parseInt(value, 10) || fallback));
