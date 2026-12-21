@@ -10,6 +10,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   writeFile
@@ -463,7 +464,7 @@ export async function run(argv, {
   }
   if (command === "repair" || command === "doctor" && args.includes("--fix")) {
     if (args.some((arg) => !["--dry-run", "--fix"].includes(arg))) throw new Error(`Usage: ${UNIVERSAL_COMMAND} repair [--dry-run] or doctor --fix`);
-    return repairRuntime({ root, config: null, platform, stdin, stdout, stderr, execute, request, sleep, ensureDocker, env, arch, inspectResources, dryRun: args.includes("--dry-run") });
+    return repairRuntime({ root, config: null, platform, stdin, stdout, stderr, execute, request, sleep, ensureDocker, env, arch, inspectResources, dryRun: args.includes("--dry-run"), localImages: globalFlags.localImages });
   }
   // A first install that failed and rolled back leaves volumes and a container but no config.json (1.2.1 Windows lab): purge still clears them.
   const purge = command === "uninstall" && args[0] === "--purge-data";
@@ -519,7 +520,7 @@ export async function run(argv, {
   }
   if (command === "repair") {
     const dryRun = args.includes("--dry-run");
-    return repairRuntime({ root, config, platform, stdin, stdout, stderr, execute: runtimeExecute, request, sleep, dryRun });
+    return repairRuntime({ root, config, platform, stdin, stdout, stderr, execute: runtimeExecute, request, sleep, dryRun, localImages: globalFlags.localImages });
   }
   if (command === "reinstall") {
     assertNoArgs(args, "reinstall");
@@ -556,7 +557,7 @@ export async function run(argv, {
       execute: runtimeExecute,
       request,
       sleep,
-      inspectResources, ensureDocker, env, arch
+      inspectResources, ensureDocker, env, arch, localImages: globalFlags.localImages
     });
   }
   if (command === "rollback") {
@@ -721,8 +722,10 @@ export async function run(argv, {
         return 1;
       }
       if (code === 0) {
+        // W3 (Windows rc8): a kept config.json made a later install of an older version stop at DOWNGRADE with no runtime left.
+        if (config) await rename(join(root, "config.json"), join(root, "config.purged.json")).catch((error) => { if (error?.code !== "ENOENT") throw error; });
         stdout.write("SpaceApp runtime and Docker volumes removed successfully.\n");
-        stdout.write(`Host configuration and backups remain at ${root} for manual review.\n`);
+        stdout.write(`Backups and the old configuration (config.purged.json) remain at ${root} for manual review; a new install starts fresh.\n`);
         stdout.write("A global SpaceApp CLI, if installed, is not removed.\n");
         stdout.write("To remove only the global CLI, run: npm uninstall -g run-spaceapp\n");
       } else {
@@ -791,7 +794,7 @@ async function installSteps(args, {
     stdout,
     stderr,
     execute,
-    inspectResources, request, sleep, ensureDocker, env, arch
+    inspectResources, request, sleep, ensureDocker, env, arch, localImages: globalFlags.localImages
   });
   if (wizard.exit !== undefined) {
     return wizard.exit;
@@ -1169,7 +1172,7 @@ async function installSteps(args, {
     if(upgradeCheckpoint) await markCheckpointVerified(upgradeCheckpoint);
     if (platform === "win32") {
       await consumeRunOnceContinuation(root);
-      await clearWindowsInstallResume({ root, execute });
+      await clearWindowsInstallResume({ root, execute, env });
     }
     runtimeMutationAttempted = false;
     funnel.ended = true;
@@ -1234,7 +1237,7 @@ async function planInteractiveSetup({
   stderr,
   execute,
   inspectResources,
-  request, sleep, ensureDocker, env, arch
+  request, sleep, ensureDocker, env, arch, localImages = false
 }) {
   const parsed = parseInstallArgs(args);
   const rawExisting = await readRawConfig(root);
@@ -1368,7 +1371,7 @@ async function planInteractiveSetup({
     }
     await applyApprovedConfigRepairs(root, rawExisting);
     const config = await loadExistingInstallation(root);
-    const code = await repairRuntime({ root, config, platform, stdin, stdout, stderr, execute, request, sleep, ensureDocker, env, arch, inspectResources });
+    const code = await repairRuntime({ root, config, platform, stdin, stdout, stderr, execute, request, sleep, ensureDocker, env, arch, inspectResources, localImages });
     if(code === 0 && !parsed.noOpen) await openBrowser(`http://${config.bindHost}:${config.port}`, platform, execute, {stdin,stdout,stderr});
     return {exit:code};
   }
@@ -1475,7 +1478,7 @@ async function storeUnattendedContinuation(root, runtimeVersion, stdout, actions
   stdout.write("If Windows must restart for Docker, SpaceApp finishes this same setup by itself after you sign in again (within 24 hours).\n");
 }
 
-async function repairRuntime({ root, config, platform, stdin, stdout, stderr, execute, request, sleep, dryRun = false, ensureDocker = ensureDockerAvailable, env = process.env, arch = process.arch, inspectResources = inspectSystemResources }) {
+async function repairRuntime({ root, config, platform, stdin, stdout, stderr, execute, request, sleep, dryRun = false, ensureDocker = ensureDockerAvailable, env = process.env, arch = process.arch, inspectResources = inspectSystemResources, localImages = false }) {
   const raw = await readRawConfig(root);
   const plan = planConfigRepairs(raw);
   if (dryRun) {
@@ -1489,7 +1492,8 @@ async function repairRuntime({ root, config, platform, stdin, stdout, stderr, ex
     ...plan.actions.map((action) => action.detail)
   ])) return 1;
   const prerequisites = await ensureDocker({platform, arch, env, stdin, stdout, stderr, execute, sleep: sleep || wait,
-    installArgs: {root,requestedProfile:repaired.profile,requestedAccessMode:repaired.accessMode,noOpen:true,autoConfirm:true}});
+    // W2 (Windows rc8): the resume a repair schedules keeps --local-images, else it pulls the images the run loaded.
+    installArgs: {root,requestedProfile:repaired.profile,requestedAccessMode:repaired.accessMode,noOpen:true,autoConfirm:true,localImages}});
   if(prerequisites.reexecuted || prerequisites.code !== 0) return prerequisites.code;
   config = withTelemetryInstallId(repaired);
   if (await verifyStorage({ root, config, existingConfig: config, operation: "repair", inspectResources, execute, stdout, stderr }) !== 0) return 1;
@@ -2496,7 +2500,7 @@ async function factoryResetCommand({
   return 0;
 }
 
-async function updateCommand(args, { root, config, version, platform, stdin, stdout, stderr, execute, request, sleep, inspectResources = inspectSystemResources, ensureDocker = ensureDockerAvailable, env = process.env, arch = process.arch }) {
+async function updateCommand(args, { root, config, version, platform, stdin, stdout, stderr, execute, request, sleep, inspectResources = inspectSystemResources, ensureDocker = ensureDockerAvailable, env = process.env, arch = process.arch, localImages = false }) {
   if (args.length > 1) {
     throw new Error(`Usage: ${UNIVERSAL_COMMAND} update [version]`);
   }
@@ -2530,7 +2534,7 @@ async function updateCommand(args, { root, config, version, platform, stdin, std
         return doctor({ root, platform, stdout, stderr, execute, stdin, inspectResources: inspectSystemResources });
       }
     }
-    return repairRuntime({ root, config, platform, stdin, stdout, stderr, execute, request, sleep, inspectResources, ensureDocker, env, arch });
+    return repairRuntime({ root, config, platform, stdin, stdout, stderr, execute, request, sleep, inspectResources, ensureDocker, env, arch, localImages });
   }
   if (path === "downgrade") {
     if (!continuation) {
@@ -2570,7 +2574,7 @@ async function updateCommand(args, { root, config, version, platform, stdin, std
     }
   }
   const prerequisites = await ensureDocker({ platform, arch, env, stdin, stdout, stderr, execute, sleep,
-    installArgs: { root, requestedProfile: config.profile, noOpen: true, autoConfirm: true } });
+    installArgs: { root, requestedProfile: config.profile, noOpen: true, autoConfirm: true, localImages } });
   if (prerequisites.reexecuted || prerequisites.code !== 0) return prerequisites.code;
   const resources = await inspectResources(root);
   const storagePlan = await inspectStoragePlan({ root, config: { ...config, version: targetVersion }, existingConfig: config, resources, execute, operation: "upgrade" });
