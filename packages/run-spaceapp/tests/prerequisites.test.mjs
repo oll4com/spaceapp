@@ -1278,15 +1278,18 @@ test("a Docker Desktop engine that never starts names Docker's most recent cause
   assert.match(unknown, /docker-cannot-start/);
 });
 
-test("a successful install clears a RunOnce resume left by an earlier run, never the one it was started by (rc5 Windows 19/12)", async () => {
+test("a successful install clears a RunOnce resume left by an earlier run, never the one it was started by (rc5 Windows 19/12, W4)", async () => {
   assert.match(windowsPowerShellArgs("unregister-spaceapp-resume")[4], /Remove-ItemProperty .*'SpaceAppResumeInstall'/);
-  for (const [result, cleared] of [[0, true], [1, false], [new Error("powershell missing"), false]]) {
+  assert.match(windowsResumeScript({ executable: "C:\\node\\node.exe", entrypoint: "C:\\pkg\\bin\\spaceapp.mjs" }), /setlocal\r\nset "SPACEAPP_FROM_RESUME=1"\r\n/);
+  const fromResume = { SPACEAPP_FROM_RESUME: "1" };
+  // [unregister result, env, cleared]: a manual rerun (no resume env) removes a failed resume's files even when Windows already dropped the value.
+  for (const [result, env, cleared] of [[0, fromResume, true], [1, fromResume, false], [new Error("powershell missing"), fromResume, false], [1, {}, true], [new Error("powershell missing"), {}, true]]) {
     const root = await mkdtemp(join(tmpdir(), "spaceapp-resume-clear-"));
     await writeFile(join(root, "resume-install.cmd"), "@echo off\r\n");
     await writeFile(join(root, "resume-answers.json"), "{}");
     const ops = [];
     const execute = async (spec) => { ops.push(spec.operation); if (result instanceof Error) throw result; return result; };
-    assert.equal(await clearWindowsInstallResume({ root, execute }), cleared);
+    assert.equal(await clearWindowsInstallResume({ root, execute, env }), cleared);
     assert.deepEqual(ops, ["unregister-spaceapp-resume"]);
     for (const name of ["resume-install.cmd", "resume-answers.json"]) {
       const left = await readFile(join(root, name), "utf8").then(() => true, () => false);

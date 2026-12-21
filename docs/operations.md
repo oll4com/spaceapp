@@ -245,7 +245,9 @@ npx --yes run-spaceapp@latest uninstall --purge-data
 
 `--purge-data` is destructive to application, database, memory, provider
 state, and workspace-volume data. Host files below `SPACEAPP_HOME`, including
-backups and provider key files, remain and must be reviewed separately.
+backups and provider key files, remain and must be reviewed separately. The
+old `config.json` is renamed to `config.purged.json`, so a later install of
+any version starts fresh.
 
 ## Team accounts
 
