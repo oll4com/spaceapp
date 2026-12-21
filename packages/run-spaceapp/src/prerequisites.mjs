@@ -1113,6 +1113,8 @@ export function windowsResumeScript({
   return [
     "@echo off",
     "setlocal",
+    // The install this script starts must leave the script alone (it deletes itself below); a manual rerun cleans it up (W4).
+    'set "SPACEAPP_FROM_RESUME=1"',
     command,
     'set "SPACEAPP_RESUME_EXIT=%ERRORLEVEL%"',
     ...(answersPath ? [`if "%SPACEAPP_RESUME_EXIT%"=="0" del /f /q ${windowsBatchQuote(answersPath)}`] : []),
@@ -1176,13 +1178,14 @@ async function scheduleWindowsInstallResume({
 /**
  * After a successful install: a resume an earlier run scheduled, but a manual rerun made needless, would reopen the
  * doctor/Repair/Cancel menu at the next sign-in (rc5 Windows 19/12). A run started by that resume finds no value and
- * leaves its script, which deletes itself.
+ * leaves its script, which deletes itself. A manual rerun after a failed resume (Windows already dropped the RunOnce
+ * value) also finds none, yet the failed resume's files are its own to remove (W4, Windows rc8).
  */
-export async function clearWindowsInstallResume({ root, execute }) {
+export async function clearWindowsInstallResume({ root, execute, env = process.env }) {
   const code = await Promise.resolve()
     .then(() => execute({ command: "powershell.exe", operation: "unregister-spaceapp-resume" }, { stdin: null, stdout: null, stderr: null }))
     .catch(() => 1);
-  if (code !== 0) return false;
+  if (code !== 0 && env.SPACEAPP_FROM_RESUME === "1") return false;
   await rm(join(root, "resume-install.cmd"), { force: true });
   await rm(join(root, "resume-answers.json"), { force: true });
   return true;

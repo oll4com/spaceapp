@@ -2017,8 +2017,12 @@ test("confirmed purge reports removed volumes and retained host files", async ()
     stdin: Readable.from(["DELETE\n"])
   }), 0);
   assert.match(stdout.value(), /Docker volumes removed/);
-  assert.match(stdout.value(), /Host configuration and backups remain/);
+  assert.match(stdout.value(), /old configuration \(config\.purged\.json\) remain/);
   assert.match(stdout.value(), /npm uninstall -g run-spaceapp/);
+  // W3 (Windows rc8): no config.json stays behind to make a later older install ask for DOWNGRADE.
+  await assert.rejects(stat(join(root, "config.json")), { code: "ENOENT" });
+  assert.ok((await stat(join(root, "config.purged.json"))).isFile());
+  assert.equal(await run(["uninstall", "--purge-data"], { ...options, stdin: Readable.from(["DELETE\n"]) }), 0, "a second purge without config.json still succeeds");
 });
 
 test("purge after a rolled-back first install without config.json removes the project's containers and volumes", async () => {
@@ -2327,5 +2331,20 @@ test("doctor names the browser's --no-sandbox from the running app's health with
     const stderr = capture();
     assert.equal(await run(["doctor"], options(state, stdout, stderr)), 0);
     assert.match(state === "NO_SANDBOX" ? stderr.value() : stdout.value(), line);
+  }
+});
+
+test("a repair keeps --local-images in the Windows resume it may schedule (W2, Windows rc8)", async () => {
+  for (const localImages of [true, false]) {
+    const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-repair-local-images-"));
+    const options = { env: { SPACEAPP_HOME: root }, platform: "linux", stdout: capture().stream, stderr: capture().stream, stdin: ttyStdin("y"),
+      prepareDockerPath: async () => null, execute: async () => 0 };
+    await run(["init"], options);
+    let installArgs = null;
+    // ensureDocker stops the repair right after it got the resume's arguments.
+    const code = await run([...localImages ? ["--local-images"] : [], "repair"], { ...options, platform: "win32", arch: "x64", stdin: ttyStdin("y"),
+      ensureDocker: async (input) => { installArgs = input.installArgs; return { code: 1, reexecuted: false }; } });
+    assert.equal(code, 1);
+    assert.equal(installArgs?.localImages, localImages);
   }
 });
