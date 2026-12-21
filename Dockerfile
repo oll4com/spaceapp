@@ -25,7 +25,7 @@ LABEL org.opencontainers.image.licenses=MIT
 RUN npm install --global --ignore-scripts --no-audit --no-fund "npm@${NPM_VERSION}" \
     && install -d /tmp/npm-security-patches \
     && npm pack --ignore-scripts --no-audit --no-fund --pack-destination /tmp/npm-security-patches \
-      brace-expansion@5.0.12 tar@7.5.24 ip-address@10.7.4 undici@6.29.1 postcss-selector-parser@7.1.6 glob@13.0.7 \
+      brace-expansion@5.0.12 tar@7.5.24 ip-address@10.7.4 undici@6.29.1 postcss-selector-parser@7.1.6 glob@13.0.7 semver@7.8.6 \
     && rm -rf \
       /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
       /usr/local/lib/node_modules/npm/node_modules/tar \
@@ -33,6 +33,7 @@ RUN npm install --global --ignore-scripts --no-audit --no-fund "npm@${NPM_VERSIO
       /usr/local/lib/node_modules/npm/node_modules/undici \
       /usr/local/lib/node_modules/npm/node_modules/postcss-selector-parser \
       /usr/local/lib/node_modules/npm/node_modules/glob \
+      /usr/local/lib/node_modules/npm/node_modules/semver \
     && install -d \
       /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
       /usr/local/lib/node_modules/npm/node_modules/tar \
@@ -40,6 +41,7 @@ RUN npm install --global --ignore-scripts --no-audit --no-fund "npm@${NPM_VERSIO
       /usr/local/lib/node_modules/npm/node_modules/undici \
       /usr/local/lib/node_modules/npm/node_modules/postcss-selector-parser \
       /usr/local/lib/node_modules/npm/node_modules/glob \
+      /usr/local/lib/node_modules/npm/node_modules/semver \
     && tar -xzf /tmp/npm-security-patches/brace-expansion-5.0.12.tgz \
       -C /usr/local/lib/node_modules/npm/node_modules/brace-expansion --strip-components=1 \
     && tar -xzf /tmp/npm-security-patches/tar-7.5.24.tgz \
@@ -52,6 +54,8 @@ RUN npm install --global --ignore-scripts --no-audit --no-fund "npm@${NPM_VERSIO
       -C /usr/local/lib/node_modules/npm/node_modules/postcss-selector-parser --strip-components=1 \
     && tar -xzf /tmp/npm-security-patches/glob-13.0.7.tgz \
       -C /usr/local/lib/node_modules/npm/node_modules/glob --strip-components=1 \
+    && tar -xzf /tmp/npm-security-patches/semver-7.8.6.tgz \
+      -C /usr/local/lib/node_modules/npm/node_modules/semver --strip-components=1 \
     && rm -rf /tmp/npm-security-patches \
     && npm cache clean --force \
     && apt-get update \
