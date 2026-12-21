@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "candidateDigest": "0ecd9cb24154686b1900aa5f39cd0f2b595b46e43fcf19ccb675d187965639c9",
- "sourceCommit": "1a784ed1",
+ "candidateDigest": "9547c8bb452c9cd500c364c6c82a0486d82cf2a21561dc13472c577772321c84",
+ "sourceCommit": "b1602b69",
  "testedCommit": "028b120b",
  "spaceSourceCommit": "d2d1a2053c",
  "launcherVersion": "1.3.0",
@@ -11,7 +11,7 @@
  "labProof": {
   "allCasesPass": true,
   "ci": "rc11b-full/out (1a784ed1, systemd PID1 runner, hz-vm207): 01-provenance exit 0, 02-export exit 0, 03-npm-ci exit 0, 04-lint exit 0, 05-test-public exit 0, 06-check exit 0, 07-build exit 0, 08-pack exit 0, 09-audit exit 0; RESULT exit 0. rc11 CI on 028b120b: rc11-full/out (028b120b, systemd PID1 runner): provenance, export, npm ci, lint, test:public, check, build, pack, audit --audit-level=high all exit 0 (test:public 2083 s).",
-  "candidateDelta": "028b120b rebased onto public main 6f5fcda8 and re-exported from private d2d1a2053c = 56333e6ace + port of #497 + mammoth 1.12.3, mysql2 3.25.0, parse5 8.1.1 (operator choice A, 21/12): the only changes are PR #497 (mapLimited rejects a non-integer or <1 limit, plus apps/api/tests/map-limited.test.ts; private stable has it as 284e42e919) ; mammoth 1.12.0 -> 1.12.3 (GHSA-fp33-4hh4-xjj5), mysql2 3.24.5 -> 3.25.0 (GHSA-f763-mv98-7rv9) and parse5 8.0.1 -> 8.1.1 (GHSA-wp8c-jm64-5g84, dev via jsdom) in apps/api/package.json and package-lock.json: high advisories published after the rc11 CI, npm audit --audit-level=high failed without them; and their PUBLIC_EXPORT_MANIFEST.json entries. Lab checks below ran on 028b120b images and launcher; the rebased tree passed the full public CI above. Launcher package unchanged (only apps/api and the root lockfile).",
+  "candidateDelta": "028b120b rebased onto public main 6f5fcda8 and re-exported from private d2d1a2053c = 56333e6ace + port of #497 + mammoth 1.12.3, mysql2 3.25.0, parse5 8.1.1 (operator choice A, 21/12): the only changes are PR #497 (mapLimited rejects a non-integer or <1 limit, plus apps/api/tests/map-limited.test.ts; private stable has it as 284e42e919) ; mammoth 1.12.0 -> 1.12.3 (GHSA-fp33-4hh4-xjj5), mysql2 3.24.5 -> 3.25.0 (GHSA-f763-mv98-7rv9) and parse5 8.0.1 -> 8.1.1 (GHSA-wp8c-jm64-5g84, dev via jsdom) in apps/api/package.json and package-lock.json: high advisories published after the rc11 CI, npm audit --audit-level=high failed without them; and their PUBLIC_EXPORT_MANIFEST.json entries. Lab checks below ran on 028b120b images and launcher; the rebased tree passed the full public CI above. Launcher package unchanged (only apps/api and the root lockfile). Dockerfile: npm 11.21.1 bundled semver 7.8.5 -> 7.8.6 (CVE-2026-137201, MEDIUM, failed Trivy in release run 50913589128, cancelled before any publish); runtime-base built on hz-vm207: npm 11.21.1 works, semver 7.8.6, Trivy with .trivyignore exit 0.",
   "knownFindings": [
    "W1 (Windows): with CBS RebootPending=True, install on a stopped Docker Desktop exits 0 without starting Docker; a reboot clears it (also rc8).",
    "W3 (Windows): purge leaves config.json 1.3.0, so a later 1.2.7 install stops at the DOWNGRADE prompt (also rc8)."
@@ -314,5 +314,5 @@
    "note": "1.3.0 rc11 -> run-spaceapp rollback 1.2.7 EXIT 0 in 30 s: 1.2.7 images, migrations stay 489, readyz 200, login 200, users/rooms/panes/nous_shared_memory md5 and workspace files identical to before the update, both markers kept (B2/snap-rb-*.txt). Cycle 1 rollback (B/) EXIT 0 in 63 s, same result."
   }
  ],
- "rebasedAt": "2026-12-21T22:15:57.520Z"
+ "rebasedAt": "2026-12-21T22:56:46.476Z"
 }
