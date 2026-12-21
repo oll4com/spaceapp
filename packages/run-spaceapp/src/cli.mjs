@@ -246,8 +246,13 @@ function runOnceContinuationPath(root) {
   return join(root, "var", "runonce-continuation.json");
 }
 
-async function readRunOnceContinuation(root, { platform, runtimeVersion }) {
+async function readRunOnceContinuation(root, { platform, runtimeVersion, env = process.env }) {
   if (platform !== "win32") {
+    return null;
+  }
+  // Only the resume after sign-in continues the plan; a manual run after a failed install takes its own options (W5, rc11 lab 21/12: --profile large ran the saved medium).
+  if (env.SPACEAPP_FROM_RESUME !== "1") {
+    await consumeRunOnceContinuation(root);
     return null;
   }
   let payload;
@@ -1244,7 +1249,7 @@ async function planInteractiveSetup({
   const repairs = planConfigRepairs(rawExisting);
   const path = upgradePath(rawExisting?.version ?? null, runtimeVersion);
   const interactive = interactiveAvailable(stdin);
-  const continuation = await readRunOnceContinuation(root, { platform, runtimeVersion });
+  const continuation = await readRunOnceContinuation(root, { platform, runtimeVersion, env });
 
   if (!interactive && !continuation && !approvedAutomation(stdin)) {
     stderr.write(
@@ -2507,7 +2512,7 @@ async function updateCommand(args, { root, config, version, platform, stdin, std
   const targetVersion = args[0] || version;
   const path = upgradePath(config.version, targetVersion);
   const interactive = interactiveAvailable(stdin);
-  const continuation = await readRunOnceContinuation(root, { platform, runtimeVersion: targetVersion });
+  const continuation = await readRunOnceContinuation(root, { platform, runtimeVersion: targetVersion, env });
   if (!interactive && !continuation && !approvedAutomation(stdin)) {
     stderr.write(
       "SpaceApp update changes require an interactive terminal (TTY). " +

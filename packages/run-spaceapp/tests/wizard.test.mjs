@@ -207,7 +207,7 @@ test("an approved Windows RunOnce continuation runs the install unattended and i
   }, null, 2)}\n`, { mode: 0o600 });
 
   assert.equal(await run(["install", "--no-open"], {
-    env: { SPACEAPP_HOME: root },
+    env: { SPACEAPP_HOME: root, SPACEAPP_FROM_RESUME: "1" },
     platform: "win32",
     stdout: capture().stream,
     stderr: capture().stream,
@@ -226,6 +226,30 @@ test("an approved Windows RunOnce continuation runs the install unattended and i
     (JSON.parse(await readFile(join(root, "config.json"), "utf8"))).version,
     RUNTIME_VERSION
   );
+  await assert.rejects(() => readFile(join(root, "var", "runonce-continuation.json"), "utf8"));
+});
+
+test("a manual install ignores and removes a valid continuation a failed install left (W5)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-wizard-runonce-manual-"));
+  const username = process.env.USER || userInfo().username;
+  const createdAt = Date.now();
+  await mkdir(join(root, "var"), { recursive: true });
+  await writeFile(join(root, "var", "runonce-continuation.json"), `${JSON.stringify({
+    user: username, installRoot: root, targetVersion: RUNTIME_VERSION, nonce: "n".repeat(40), createdAt,
+    expiresAt: createdAt + 24 * 60 * 60 * 1_000,
+    actions: { profile: "medium", accessMode: "isolated", companionsEnabled: false, telemetry: false, noOpen: true }
+  }, null, 2)}\n`, { mode: 0o600 });
+
+  const stderr = capture();
+  assert.equal(await run(["install", "--no-open"], {
+    env: { SPACEAPP_HOME: root },
+    platform: "win32",
+    stdout: capture().stream,
+    stderr: stderr.stream,
+    stdin: Readable.from([]),
+    execute: async () => 0
+  }), 1);
+  assert.match(stderr.value(), /interactive terminal \(TTY\)/i);
   await assert.rejects(() => readFile(join(root, "var", "runonce-continuation.json"), "utf8"));
 });
 
