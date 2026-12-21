@@ -614,6 +614,29 @@ test("Windows with installed WSL and a pending restart schedules resume before D
   assert.equal(stderr.value(), "");
 });
 
+test("Windows starts an installed Docker Desktop despite a restart pending for another reason, no false WSL2 restart (rc8 W1)", async () => {
+  const stdout = capture();
+  const scheduled = [];
+  let dockerInfoChecks = 0;
+  const result = await ensureDockerAvailable({
+    platform: "win32", arch: "x64", env: { LOCALAPPDATA: "C:\\Users\\Admin\\AppData\\Local" },
+    stdin: Readable.from([]), stdout: stdout.stream, stderr: capture().stream,
+    execute: async (spec) => {
+      if (spec.command === "docker" && spec.args[0] === "info") return ++dockerInfoChecks >= 3 ? 0 : 1;
+      return 0; // wsl.exe ready, windows-restart-pending says a restart is pending
+    },
+    launch: async () => 0,
+    pathExists: async (path) => path.endsWith("Docker Desktop.exe") || path.endsWith("resources\\bin"),
+    sleep: async () => {},
+    scheduleResume: async (options) => { scheduled.push(options); return 0; },
+    confirmRestart: async () => { throw new Error("must not ask to restart"); }
+  });
+  assert.deepEqual(result, { code: 0, reexecuted: false });
+  assert.equal(scheduled.length, 0);
+  assert.doesNotMatch(stdout.value(), /must restart/i);
+  assert.match(stdout.value(), /Docker Desktop is ready/i);
+});
+
 test("--non-interactive declines the Windows restart question instead of waiting on the console (rc3 lab 17/12)", async () => {
   const stdout = capture();
   const stdin = new PassThrough(); // never answers: the old readline path would hang here
