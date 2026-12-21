@@ -62,6 +62,8 @@ const WINDOWS_DOCKER_WINGET_ARGS = Object.freeze([
   "--disable-interactivity"
 ]);
 
+const WINDOWS_UAC_CANCELLED = 1223;
+
 export function windowsPowerShellArgs(operation) {
   const scripts = {
     "install-wsl": [
@@ -70,7 +72,8 @@ export function windowsPowerShellArgs(operation) {
       "-ArgumentList @('--install','--no-distribution')",
       "-Verb RunAs -Wait -PassThru",
       "; exit $process.ExitCode",
-      "} catch { exit 1 }"
+      // ERROR_CANCELLED (1223): the UAC prompt was declined or timed out; Start-Process wraps it in an inner exception.
+      "} catch { $e = $_.Exception; while ($e) { if ($e.NativeErrorCode -eq 1223) { exit 1223 }; $e = $e.InnerException }; exit 1 }"
     ].join(" "),
     "windows-restart-pending": [
       "$pending = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')",
@@ -287,6 +290,12 @@ async function ensureWindowsDocker({
       },
       { stdin, stdout, stderr }
     );
+    if (installWslCode === WINDOWS_UAC_CANCELLED) {
+      stderr.write(
+        `Windows did not get administrator approval to enable WSL2: the prompt was declined or timed out (it closes after about 2 minutes). Run "${UNIVERSAL_INSTALL_COMMAND}" again and select Yes when Windows asks.\n`
+      );
+      return { code: installWslCode, reexecuted: false };
+    }
     if (installWslCode !== 0) {
       stderr.write(
         `Windows could not enable WSL2 automatically. Run "${UNIVERSAL_INSTALL_COMMAND}" from an Administrator Command Prompt, restart Windows if requested, and run it again.\n`

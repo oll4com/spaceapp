@@ -343,6 +343,24 @@ test("Windows schedules the same install to resume after the WSL2 restart", asyn
   assert.equal(stderr.value(), "");
 });
 
+test("a declined or timed-out WSL2 UAC prompt says so and asks to rerun, not for an Administrator Command Prompt (rc6f #2)", async () => {
+  assert.match(windowsPowerShellArgs("install-wsl")[4], /NativeErrorCode -eq 1223\) \{ exit 1223 \}/);
+  const stderr = capture();
+  const result = await ensureDockerAvailable({
+    platform: "win32", arch: "x64", env: { LOCALAPPDATA: "C:\\Users\\Admin\\AppData\\Local" },
+    stdin: Readable.from([]), stdout: capture().stream, stderr: stderr.stream,
+    execute: async (spec) => {
+      if (spec.command === "docker" || spec.command === "wsl.exe") return 1;
+      return spec.operation === "install-wsl" ? 1223 : 0;
+    },
+    launch: async () => 0, pathExists: async () => false, sleep: async () => {},
+    installArgs: { autoConfirm: true }
+  });
+  assert.deepEqual(result, { code: 1223, reexecuted: false });
+  assert.match(stderr.value(), /declined or timed out/);
+  assert.doesNotMatch(stderr.value(), /Administrator Command Prompt/);
+});
+
 test("Windows prefers hash-verified winget Docker Desktop installation over the direct downloader", async () => {
   const stdout = capture();
   const stderr = capture();
