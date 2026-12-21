@@ -296,11 +296,12 @@ async function ensureWindowsDocker({
     wslInstalledNow = true;
   }
 
-  const restartPendingCode = await execute(
+  // A restart pending for another reason (Windows Update) must not stop an installed Docker Desktop from starting (rc8 W1).
+  const restartPending = installingDocker && await execute(
     { command: "powershell.exe", operation: "windows-restart-pending" },
     { stdin, stdout: null, stderr: null }
-  );
-  if (wslInstalledNow || restartPendingCode === 0) {
+  ) === 0;
+  if (wslInstalledNow || restartPending) {
     const scheduleCode = await scheduleResume({
       ...installArgs,
       execute,
