@@ -73,6 +73,9 @@ services:
       - spaceapp-browser-evidence:/var/lib/spaceapp/artifacts/browser-evidence
       # Only Codex's session logs, read-only, to see a Codex pane's turns; never the Codex home or its credentials.
       - spaceapp-codex-sessions:/var/lib/spaceapp-cli/providers/codex/sessions:ro
+      # Only the OpenCode panes' control files, read-only, for the model picker (decision 93231 A), at the API's default
+      # OpenCode state root (packages/opencode-control); never the rest of the CLI state.
+      - spaceapp-opencode-control:/var/lib/spaceapp-user/.codex/space-opencode/state/opencode/space-cli-control:ro
       - ./backups:/backups
       # The Make app's files (space-make-*), copied by the entrypoint for the API's user; empty means the Make routes answer 404.
       - ./secrets/make:/run/spaceapp-secrets/make:ro
@@ -114,6 +117,7 @@ services:
     volumes:
       - spaceapp-cli-state:/var/lib/spaceapp-cli
       - spaceapp-codex-sessions:/var/lib/spaceapp-cli/providers/codex/sessions
+      - spaceapp-opencode-control:/var/lib/spaceapp-cli/providers/opencode/state/opencode/space-cli-control
       - spaceapp-memory:/var/lib/spaceapp/memory
       - spaceapp-cli-socket:/run/spaceapp-cli
       - spaceapp-workspaces:/workspaces
@@ -307,6 +311,7 @@ volumes:
   spaceapp-data:
   spaceapp-cli-state:
   spaceapp-codex-sessions:
+  spaceapp-opencode-control:
   spaceapp-cli-socket:
   spaceapp-browser-socket:
   spaceapp-browser-profiles:

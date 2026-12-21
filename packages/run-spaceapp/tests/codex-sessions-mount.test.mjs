@@ -48,3 +48,14 @@ test("a one-shot init gives the volume to the CLI user and copies earlier sessio
   }
   assert.match(template, /^volumes:\n[\s\S]*^  spaceapp-codex-sessions:$/m);
 });
+
+// Decision 93231 A (1.3.1): the model picker of an OpenCode pane reads that pane's control file. The API gets only the
+// control files (their own volume, read-only), at the default OpenCode state root it reads; the CLI server has no port.
+test("the API reads OpenCode's pane control files from their own volume, read-only; the CLI publishes no port", () => {
+  const control = "spaceapp-opencode-control:/var/lib/spaceapp-user/.codex/space-opencode/state/opencode/space-cli-control:ro";
+  assert.deepEqual(mounts(service("spaceapp-core")).filter((mount) => mount.startsWith("spaceapp-opencode-control:")), [control]);
+  assert.ok(mounts(service("spaceapp-cli")).includes(
+    "spaceapp-opencode-control:/var/lib/spaceapp-cli/providers/opencode/state/opencode/space-cli-control"), "read-write for the CLI");
+  assert.match(template, /^volumes:\n[\s\S]*^  spaceapp-opencode-control:$/m);
+  assert.doesNotMatch(service("spaceapp-cli"), /^    ports:/m);
+});

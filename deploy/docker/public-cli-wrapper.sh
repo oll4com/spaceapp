@@ -286,18 +286,25 @@ fi
 
 if [ "$opencode_pane" = 1 ]; then
   server_url=""
+  session_id=""
   while IFS='=' read -r key value; do
     case "$key" in
       OPENCODE_SERVER_URL) server_url="$value" ;;
       OPENCODE_SERVER_USERNAME) export OPENCODE_SERVER_USERNAME="$value" ;;
       OPENCODE_SERVER_PASSWORD) export OPENCODE_SERVER_PASSWORD="$value" ;;
+      OPENCODE_SESSION_ID) session_id="$value" ;;
     esac
-  done < <(node /app/deploy/docker/opencode-shared-server.mjs || true)
+  done < <(node /app/deploy/docker/opencode-shared-server.mjs "$PWD" "${1:-}" || true)
   if [ -z "$server_url" ]; then
     echo "SpaceApp could not start OpenCode. Reopen this pane; run spaceapp doctor if it keeps failing." >&2
     exit 69
   fi
-  set -- --server "$server_url" "$@" "$PWD"
+  # The pane opens its own session (fresh, or the latest one for --continue), which the core's model picker controls.
+  if [ -n "$session_id" ]; then
+    set -- --server "$server_url" --session "$session_id" "$PWD"
+  else
+    set -- --server "$server_url" "$@" "$PWD"
+  fi
 fi
 
 exec "$command_name" "$@"
