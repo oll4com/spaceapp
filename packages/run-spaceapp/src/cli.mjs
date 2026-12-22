@@ -2853,7 +2853,7 @@ const NOUS_APP_QR = [
   "                                     "
 ];
 
-/** First install only: the QR needs a terminal (black on white, so dark themes scan too); a log gets the link. */
+/** Only until the first owner exists: the QR needs a terminal (black on white, so dark themes scan too); a log gets the link. */
 function nousAppText(isTTY) {
   const qr = isTTY ? NOUS_APP_QR.map((row) => `\x1b[30;107m${row}\x1b[0m\n`).join("") : "";
   return `${qr}Get the Nous app for your phone: ${NOUS_APP_URL}\n` +

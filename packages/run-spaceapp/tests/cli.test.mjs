@@ -340,7 +340,7 @@ test("install waits for readiness, rotates an unclaimed token, and prints exact 
     /If it expires, run: npx(?:\.cmd)? --yes run-spaceapp@latest owner rotate-setup-token/
   );
   assert.ok(stdout.value().lastIndexOf(installedToken) > stdout.value().lastIndexOf("SpaceApp is ready"));
-  assert.ok(stdout.value().indexOf("https://oll4.com/nous/download") < stdout.value().indexOf("SpaceApp is ready"));
+  assert.match(stdout.value(), /https:\/\/oll4\.com\/nous\/download[\s\S]*SpaceApp is ready/);
   assert.doesNotMatch(stdout.value(), /[▀▄█]/, "a log gets the Nous app link, not the QR");
   assert.equal(stderr.value(), "");
 });
