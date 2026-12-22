@@ -157,7 +157,7 @@ test("help and version aliases expose the complete stable command surface", asyn
     ]) {
       assert.match(stdout.value(), new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     }
-    assert.match(stdout.value(), /Usage: npx --yes run-spaceapp@latest <command>/);
+    assert.match(stdout.value(), /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest <command>/);
     assert.match(stdout.value(), /--version, -v\s+Print the launcher version and exit/);
     assert.match(stdout.value(), /\[--access isolated\|host-root\]/);
     assert.match(stdout.value(), /\[--with-companions\]/);
@@ -383,7 +383,7 @@ test("install names the invalid profile or access value instead of printing usag
   // An unknown flag still gets the usage error, not a value message.
   await assert.rejects(
     () => run(["install", "--unknown"], options),
-    /Usage: npx --yes run-spaceapp@latest install/
+    /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest install/
   );
 });
 
@@ -406,7 +406,7 @@ test("commands that need config.json explain how to install when it is missing",
   for (const [command, ...rest] of [["up"], ["status"], ["open"], ["workspace", "list"]]) {
     await assert.rejects(
       () => run([command, ...rest], options),
-      /SpaceApp is not installed at .+\. Run "npx --yes run-spaceapp@latest install" first\./
+      /SpaceApp is not installed at .+\. Run "npx(?:\.cmd)? --yes run-spaceapp@latest install" first\./
     );
   }
   // Purge still works without config.json.
@@ -417,16 +417,16 @@ test("invalid and cancelled command paths fail closed with actionable usage", as
   const { options } = await installation();
   const invalid = [
     [["unknown"], /Unknown command/],
-    [["up", "extra"], /Usage: npx --yes run-spaceapp@latest up/],
+    [["up", "extra"], /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest up/],
     [["workspace"], /workspace <add\|remove\|list>/],
     [["workspace", "add"], /workspace add/],
     [["credentials"], /credentials <set\|remove\|list>/],
     [["credentials", "set", "gemini", "argv-secret"], /read from stdin/],
     [["provider", "install", "unknown"], /provider/i],
     [["owner", "unknown"], /owner <reset-password\|rotate-setup-token>/],
-    [["reinstall", "--profile", "large"], /Usage: npx --yes run-spaceapp@latest reinstall/],
-    [["update", "0.1.6", "extra"], /Usage: npx --yes run-spaceapp@latest update/],
-    [["uninstall", "--unknown"], /Usage: npx --yes run-spaceapp@latest uninstall/]
+    [["reinstall", "--profile", "large"], /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest reinstall/],
+    [["update", "0.1.6", "extra"], /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest update/],
+    [["uninstall", "--unknown"], /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest uninstall/]
   ];
   for (const [args, pattern] of invalid) {
     await assert.rejects(() => run(args, options), pattern);
