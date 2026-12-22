@@ -18,9 +18,11 @@ function install({ version = "9.9.9", tamperManifest = false, tamperLauncher = f
   const root = mkdtempSync(join(tmpdir(), "spaceapp ps1 Γιώργος "));
   try {
     const [served, pkg, old, session] = ["served", "package/bin", "old", "session"].map((name) => join(root, name));
-    for (const dir of [served, pkg, old, session]) mkdirSync(dir, { recursive: true });
+    const earlier = join(root, "local", "run-spaceapp", version);
+    for (const dir of [served, pkg, old, session, earlier]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(earlier, "stale"), "");
     writeFileSync(join(pkg, "spaceapp.mjs"),
-      'import { writeFileSync } from "node:fs"; writeFileSync(process.env.TEST_OUT, JSON.stringify({ args: process.argv.slice(2), entry: process.argv[1], path: process.env.PATH }));');
+      'import { existsSync, writeFileSync } from "node:fs"; writeFileSync(process.env.TEST_OUT, JSON.stringify({ stale: existsSync(new URL("../stale", import.meta.url)), args: process.argv.slice(2), entry: process.argv[1], path: process.env.PATH }));');
     const name = `run-spaceapp-${version}.tgz`;
     assert.equal(spawnSync(join(process.env.SystemRoot, "System32", "tar.exe"), ["-czf", name, "package"], { cwd: root }).status, 0);
     copyFileSync(join(root, name), join(served, name));
@@ -71,10 +73,17 @@ test("install.ps1 and install.sh trust the same key and the same oldest launcher
   assert.equal(shipped.match(/\$MinLauncherVersion = '([^']+)'/)[1], sh.match(/^MIN_LAUNCHER_VERSION=(\S+)$/m)[1]);
 });
 
+test("the launcher runs from its bare tarball, as both installers start it", () => {
+  const pkg = JSON.parse(readFileSync(join(repoRoot, "packages/run-spaceapp/package.json"), "utf8"));
+  assert.equal(pkg.bin["run-spaceapp"], "bin/spaceapp.mjs");
+  assert.deepEqual(Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies }), []);
+});
+
 test("install.ps1 runs the verified launcher from a folder that survives a restart", windowsOnly, () => {
   const { started, output, root } = install();
   assert.ok(started, output);
   assert.deepEqual(started.args, ["install"]);
+  assert.equal(started.stale, false);
   assert.equal(started.entry, join(root, "local", "run-spaceapp", "9.9.9", "bin", "spaceapp.mjs"));
 });
 
