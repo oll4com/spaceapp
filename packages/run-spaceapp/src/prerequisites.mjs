@@ -68,11 +68,10 @@ export function windowsPowerShellArgs(operation) {
   const scripts = {
     "install-wsl": [
       "$ErrorActionPreference = 'Stop'; try {",
-      "$process = Start-Process -FilePath 'wsl.exe'",
-      "-ArgumentList @('--install','--no-distribution')",
-      "-Verb RunAs -Wait -PassThru",
-      "; exit $process.ExitCode",
-      // ERROR_CANCELLED (1223): the UAC prompt was declined or timed out; Start-Process wraps it in an inner exception.
+      "$info = New-Object Diagnostics.ProcessStartInfo 'wsl.exe','--install --no-distribution';",
+      "$info.Verb = 'runas'; $info.UseShellExecute = $true;",
+      "$process = [Diagnostics.Process]::Start($info); $process.WaitForExit(); exit $process.ExitCode",
+      // ERROR_CANCELLED (1223): the UAC prompt was declined or timed out; Start-Process in Windows PowerShell 5.1 drops this code.
       "} catch { $e = $_.Exception; while ($e) { if ($e.NativeErrorCode -eq 1223) { exit 1223 }; $e = $e.InnerException }; exit 1 }"
     ].join(" "),
     "windows-restart-pending": [
