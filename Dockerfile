@@ -1,11 +1,13 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS build
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential liblzma5 python3 pkg-config \
     && rm -rf /var/lib/apt/lists/*
 COPY . .
+# Trivy does not report CVEs of the Node binary itself, so the version is held to .nvmrc.
+RUN test "$(node -v)" = "v$(cat .nvmrc)"
 # TypeScript survives the prune as @t3-oss/env-core's optional peer; nothing loads it at runtime, and TypeScript 7's Go compiler
 # would ship Go stdlib CVEs in every image.
 RUN npm ci --no-audit --no-fund \
@@ -14,7 +16,7 @@ RUN npm ci --no-audit --no-fund \
     && rm -rf node_modules/typescript node_modules/@typescript \
     && find node_modules -type f \( -name '*.js.map' -o -name '*.mjs.map' -o -name '*.cjs.map' -o -name '*.css.map' \) -delete
 
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS runtime-base
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS runtime-base
 ARG TARGETARCH
 ARG NPM_VERSION=11.21.1
 ENV NODE_ENV=production \
