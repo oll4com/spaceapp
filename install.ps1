@@ -19,7 +19,7 @@ if (-not (Test-Node)) {
   if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     throw 'Node.js 20.11 or newer is required. Install it from https://nodejs.org and run this command again.'
   }
-  Write-Host 'Installing Node.js LTS with winget...'
+  Write-Host 'Installing Node.js LTS with winget. Windows will ask for permission: if no window appears, click the shield icon on the taskbar.'
   winget install --id OpenJS.NodeJS.LTS -e --silent --accept-package-agreements --accept-source-agreements
   $wingetExit = $LASTEXITCODE
   # winget updates PATH for new shells only: put that PATH first, so the new Node.js wins over an old one of this session,
