@@ -337,7 +337,7 @@ test("install waits for readiness, rotates an unclaimed token, and prints exact 
   );
   assert.match(
     stdout.value(),
-    /If it expires, run: npx --yes run-spaceapp@latest owner rotate-setup-token/
+    /If it expires, run: npx(?:\.cmd)? --yes run-spaceapp@latest owner rotate-setup-token/
   );
   assert.ok(stdout.value().lastIndexOf(installedToken) > stdout.value().lastIndexOf("SpaceApp is ready"));
   assert.equal(stderr.value(), "");
@@ -458,7 +458,7 @@ test("install explains recovery when the database accepts a token that cannot be
   assert.match(stderr.value(), /accepted a new setup token.*could not be saved locally/is);
   assert.match(
     stderr.value(),
-    /npx --yes run-spaceapp@latest owner rotate-setup-token/i
+    /npx(?:\.cmd)? --yes run-spaceapp@latest owner rotate-setup-token/i
   );
 });
 
@@ -1883,7 +1883,7 @@ test("Docker-backed commands explain exit 127 instead of failing silently", asyn
     execute: async () => 127
   }), 127);
   assert.match(stderr.value(), /could not find the Docker CLI/i);
-  assert.match(stderr.value(), /npx --yes run-spaceapp@latest install/);
+  assert.match(stderr.value(), /npx(?:\.cmd)? --yes run-spaceapp@latest install/);
 });
 
 test("doctor probes Docker CLI, Compose, and Engine once and distinguishes a stopped engine", async () => {
@@ -2188,7 +2188,7 @@ test("restore leaves app writers stopped when the data restore fails", async () 
   ]);
   // A restore that may be partial keeps SpaceApp stopped and says how to go on (1.1.8, 1.1.7 known issue restore-left-stopped).
   assert.match(stderr.value(), /failed and SpaceApp stays stopped/);
-  assert.match(stderr.value(), /run "npx --yes run-spaceapp@[a-z]+ up"/);
+  assert.match(stderr.value(), /run "npx(?:\.cmd)? --yes run-spaceapp@[a-z]+ up"/);
   assert.match(stderr.value(), /kept in the backup spaceapp-backup-/);
 });
 
