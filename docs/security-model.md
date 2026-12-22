@@ -166,16 +166,20 @@ from someone who holds your unlocked phone before you revoke it.
 ### Pairing
 
 1. You press **Pair a phone** on a computer and confirm it is you again. Agents,
-   automation and other phones cannot start a pairing.
+   automation and phones with the Nous app cannot start a pairing. An
+   administrator signed in to the SpaceApp Android app can, after the same check.
 2. SpaceApp shows a QR code with its public keys and a 128-bit code. The code
-   lives for 120 seconds, only in the server's memory, and works once. Five
-   failed tries within 15 minutes lock pairing.
+   lives for 120 seconds, only in the server's memory, and works once. After
+   five failed tries within 15 minutes SpaceApp makes no new code; one already
+   shown works until it is used or expires.
 3. App and server run `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s`, keyed with that
    code. The app stops if the server's key is not the one in the QR code.
 4. The new phone can only read until you allow it in SpaceApp. If you do not
    allow it within 10 minutes, it is revoked. Reading already covers what the
    app shows, such as your Nous chat and your mail in Mail Copilot, so revoke a
-   phone you do not recognise at once. SpaceApp notifies you of each pairing.
+   phone you do not recognise at once. SpaceApp raises a notification for each
+   pairing and mails you when a Gmail account is connected. Neither is
+   guaranteed to arrive, so check Devices too.
 
 ### Every connection after that
 
@@ -194,7 +198,8 @@ refused.
 
 - `read`: see what the app shows.
 - `act`: write to Nous, send a mail you wrote, control a browser pane, set
-  alarms and similar actions.
+  alarms and similar actions. These need no signature, and some delete things,
+  such as a media item or an alarm.
 - `decide`: answer risky decisions and run the few server actions in the app.
 
 The Vault, pairing and the management of devices are not on the list. A phone
@@ -202,9 +207,9 @@ cannot type into a terminal, but `read` includes the screen text of a CLI pane.
 
 ### Risky approvals
 
-A release, a destructive action or something sent to a third party needs
-`decide` and a signature from a P-256 key in the phone's secure hardware (TEE or
-StrongBox). The server accepts such a key only with an Android Key Attestation
+When Nous asks you to approve a release, a destructive action or something sent
+to a third party, the answer needs `decide` and a signature from a P-256 key in
+the phone's secure hardware (TEE or StrongBox). The server accepts such a key only with an Android Key Attestation
 that shows our app, a locked bootloader and a verified boot, and it checks
 Google's list of revoked attestation certificates. A phone without that can
 still pair, but it cannot get `decide`.
@@ -215,5 +220,6 @@ approval, so your phone's screen lock matters.
 
 ### Your server's keys
 
-**Rotate keys** moves paired phones to new keys when they next connect.
+**Rotate keys** moves paired phones to new keys when they next connect. The old
+keys answer for 30 days; a phone that connects later must pair again.
 **Keys exposed** drops the old keys at once and revokes every paired phone.
