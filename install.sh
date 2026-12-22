@@ -13,7 +13,7 @@ PUBKEY='-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAWPfIO3NC6B6W7nblfsAZP4PbviPNSgZlwXErazVaNL4=
 -----END PUBLIC KEY-----'
 # Rollback guard: a replayed older signed manifest cannot install a launcher below this; raise it to each release's version.
-MIN_LAUNCHER_VERSION=1.2.7
+MIN_LAUNCHER_VERSION=1.3.0
 # The first launcher with the web relay and its --no-web-relay option; an older one is LAN-only already.
 WEB_RELAY_LAUNCHER=1.3.0
 # The smallest profile the launcher accepts (2 GB class, light): it re-checks the exact profile itself.
