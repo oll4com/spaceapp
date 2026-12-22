@@ -5,6 +5,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- A first install ends with a link to the Nous app for your phone, and its QR code in a terminal.
+
 ## [1.3.0] - 2026-12-19
 
 - ship latest sanitized Space app source @ 56333e6ace (7199 files, sanitized);

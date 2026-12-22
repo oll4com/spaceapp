@@ -340,7 +340,37 @@ test("install waits for readiness, rotates an unclaimed token, and prints exact 
     /If it expires, run: npx(?:\.cmd)? --yes run-spaceapp@latest owner rotate-setup-token/
   );
   assert.ok(stdout.value().lastIndexOf(installedToken) > stdout.value().lastIndexOf("SpaceApp is ready"));
+  assert.ok(stdout.value().indexOf("https://oll4.com/nous/download") < stdout.value().indexOf("SpaceApp is ready"));
+  assert.doesNotMatch(stdout.value(), /[▀▄█]/, "a log gets the Nous app link, not the QR");
   assert.equal(stderr.value(), "");
+});
+
+test("a first install in a terminal draws the Nous app QR; a later one does not", async () => {
+  for (const setupRequired of [true, false]) {
+    const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-nous-app-qr-"));
+    await initializeInstallation(root, { version: "0.1.23", profile: "light" });
+    const stdout = capture();
+    stdout.stream.isTTY = true;
+    assert.equal(await run(["install", "--no-open"], {
+      home: root,
+      installRoot: root,
+      platform: "linux",
+      arch: "x64",
+      env: { SPACEAPP_HOME: root },
+      stdout: stdout.stream,
+      stderr: capture().stream,
+      stdin: ttyStdin("y"),
+      inspectResources: async () => eightGigabyteClassLinuxGuest,
+      ensureDocker: async () => ({ code: 0, reexecuted: false }),
+      prepareDockerPath: async () => null,
+      sleep: async () => {},
+      execute: async (spec, io) => { if(spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; },
+      request: async (url) => jsonResponse(url.endsWith("/readyz") ? { ok: true } : { setupRequired, expiresAt: null })
+    }), 0);
+    const rows = stdout.value().split("\n").filter((line) => line.startsWith("\x1b[30;107m"));
+    assert.equal(rows.length, setupRequired ? 19 : 0);
+    assert.equal(stdout.value().includes("https://oll4.com/nous/download"), setupRequired);
+  }
 });
 
 test("install recovers when an initial readiness HTTP request times out", async () => {
