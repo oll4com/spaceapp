@@ -22,17 +22,18 @@ if (-not (Test-Node)) {
   Write-Host 'Installing Node.js LTS with winget...'
   winget install --id OpenJS.NodeJS.LTS -e --silent --accept-package-agreements --accept-source-agreements
   $wingetExit = $LASTEXITCODE
-  # winget updates PATH for new shells only: put that PATH first, then the entries only this session has.
+  # winget updates PATH for new shells only: put that PATH first, so the new Node.js wins over an old one of this session,
+  # then the entries only this session has.
   $env:Path = (@([Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User'), $env:Path) -split ';' |
     Where-Object { $_ } | Select-Object -Unique) -join ';'
   if (-not (Test-Node)) {
-    # Not failures: no newer version, package already installed, another version installed, a higher version installed.
-    if ($wingetExit -notin 0, -1978335189, -1978335135, -1978334963, -1978334962) {
+    # Not failures: no newer version, package already installed, another version installed, a higher version installed, restart needed.
+    if ($wingetExit -notin 0, -1978335189, -1978335135, -1978334963, -1978334962, -1978334967) {
       throw "winget could not install Node.js LTS (exit code $wingetExit). Install Node.js 20.11 or newer from https://nodejs.org and run this command again."
     }
     $old = Get-Command node -ErrorAction SilentlyContinue
     if ($old) { throw "An older Node.js comes first on PATH: $($old.Source). Update or remove it, open a new PowerShell window and run this command again." }
-    throw 'Node.js was installed but is not on PATH yet. Open a new PowerShell window and run this command again.'
+    throw 'Node.js was installed but is not on PATH yet. Open a new PowerShell window (restart Windows if winget asked for it) and run this command again.'
   }
 }
 
@@ -52,13 +53,15 @@ $version, $sha256 = $entry.Matches[0].Groups[1, 2].Value
 if ([version]$version -lt [version]$MinLauncherVersion) {
   throw "The launcher manifest names run-spaceapp $version, older than $MinLauncherVersion; nothing was installed."
 }
+Invoke-WebRequest -UseBasicParsing "https://registry.npmjs.org/run-spaceapp/-/run-spaceapp-$version.tgz" -OutFile "$dir\launcher.tgz"
+if ((Get-FileHash "$dir\launcher.tgz" -Algorithm SHA256).Hash -ne $sha256) { throw "Checksum mismatch for run-spaceapp $version; nothing was installed." }
+# A clean folder: only files of the verified package may run.
 $launcher = "$dir\$version"
-New-Item -ItemType Directory -Force $launcher | Out-Null
-Invoke-WebRequest -UseBasicParsing "https://registry.npmjs.org/run-spaceapp/-/run-spaceapp-$version.tgz" -OutFile "$launcher\launcher.tgz"
-if ((Get-FileHash "$launcher\launcher.tgz" -Algorithm SHA256).Hash -ne $sha256) { throw "Checksum mismatch for run-spaceapp $version; nothing was installed." }
+if (Test-Path $launcher) { Remove-Item -Recurse -Force $launcher }
+New-Item -ItemType Directory $launcher | Out-Null
 # Relative paths: tar.exe garbles a user folder name outside the system code page. System32: Git's tar reads C: as a host.
 Push-Location $launcher
-try { & "$env:SystemRoot\System32\tar.exe" -xzf launcher.tgz --strip-components=1 } finally { Pop-Location }
+try { & "$env:SystemRoot\System32\tar.exe" -xzf ..\launcher.tgz --strip-components=1 } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw "Could not unpack run-spaceapp $version (tar exit code $LASTEXITCODE)." }
 Write-Host "run-spaceapp $version verified against the signed manifest."
 
