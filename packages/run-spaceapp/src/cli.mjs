@@ -445,7 +445,7 @@ export async function run(argv, {
   }
   if (command === "init") {
     assertNoArgs(args, "init");
-    const approved = await requireChangeApproval(stdin, stdout, stderr, [
+    const approved = await requireChangeApproval(stdin, stdout, [
       `Create a new SpaceApp installation at ${root}`,
       "This writes configuration, secrets, and runtime files."
     ]);
@@ -579,7 +579,7 @@ export async function run(argv, {
     }
     // Pinned when this installation recorded the previous version's digests; otherwise said before the owner agrees.
     const pinned = PACKAGE_IMAGE_LOCK?.runtimeVersion === config.previousVersion || Boolean((await readRecordedDigests(root))[config.previousVersion]);
-    const approved = await requireChangeApproval(stdin, stdout, stderr, [
+    const approved = await requireChangeApproval(stdin, stdout, [
       `Runtime image version: ${config.version} -> ${config.previousVersion}`,
       "Rollback restores the previously recorded runtime images and configuration.",
       pinned
@@ -684,7 +684,7 @@ export async function run(argv, {
   }
   if (command === "uninstall") {
     if (args.length === 0) {
-      const approved = await requireChangeApproval(stdin, stdout, stderr, [
+      const approved = await requireChangeApproval(stdin, stdout, [
         "Stop and remove SpaceApp containers and network.",
         "Data, configuration, secrets, and backups remain at the installation root.",
         "Docker volumes are retained; a global SpaceApp CLI, if installed, is not removed."
@@ -1501,7 +1501,7 @@ async function repairRuntime({ root, config, platform, stdin, stdout, stderr, ex
   }
   if (!raw) throw new Error(`No installation found. Run "${UNIVERSAL_COMMAND} install" first.`);
   const repaired = applyConfigRepairs(raw);
-  if (!await requireChangeApproval(stdin, stdout, stderr, [
+  if (!await requireChangeApproval(stdin, stdout, [
     "Repair configuration and recreate the current runtime without deleting data.",
     ...plan.actions.map((action) => action.detail)
   ])) return 1;
@@ -1810,10 +1810,10 @@ async function pruneCheckpoints(currentPath) {
   }
 }
 
-async function requireChangeApproval(stdin, stdout, stderr, lines) {
+async function requireChangeApproval(stdin, stdout, lines) {
+  // Thrown, so every command exits 1: a script must not read a refused change as done.
   if (!interactiveAvailable(stdin) && !approvedAutomation(stdin)) {
-    stderr.write("This change requires an interactive terminal (TTY). No changes were made.\n");
-    return false;
+    throw new Error("This change requires an interactive terminal (TTY). No changes were made.");
   }
   return finalConfirmation(stdin, stdout, lines);
 }
@@ -2342,7 +2342,7 @@ async function reinstallCommand({
   request,
   sleep
 }) {
-  const approved = await requireChangeApproval(stdin, stdout, stderr, [
+  const approved = await requireChangeApproval(stdin, stdout, [
     `Clean setup SpaceApp at ${root}`,
     "This recreates managed files, templates, and runtime containers.",
     "Your database, persistent data, and credentials will be preserved."
