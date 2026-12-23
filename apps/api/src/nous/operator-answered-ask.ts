@@ -34,8 +34,16 @@ function sameTarget(left: NousDecisionAction, right: NousDecisionAction): boolea
   return true;
 }
 
+type TrainCandidate = { product: string; sourceSha: string | null; approvedSha?: string | null };
+
+/** A RELEASE_APPROVE acts on its product's one live train at the current candidate: true when that candidate is not the approved one. */
+export function newerCandidate(action: NousDecisionAction | null | undefined, trains: readonly TrainCandidate[]): boolean {
+  return action?.type === "RELEASE_APPROVE" && trains.some((train) => train.product === action.product && !!train.sourceSha && train.approvedSha !== train.sourceSha);
+}
+
 /** The approved decision (last APPROVED_REASK_MS) a new ask names by id and acts on the same target as, else null. */
-export function approvedReask(ask: { title: string; body: string; action: NousDecisionAction | null | undefined }, decisions: readonly NousDecision[], now: number): NousDecision | null {
+export function approvedReask(ask: { title: string; body: string; action: NousDecisionAction | null | undefined }, decisions: readonly NousDecision[], now: number, trains: readonly TrainCandidate[] = []): NousDecision | null {
+  if (newerCandidate(ask.action, trains)) return null;
   const text = `${ask.title}\n${ask.body}`.toLowerCase();
   return decisions.find((earlier) => {
     if (earlier.status !== "APPROVED" || now - Date.parse(earlier.answeredAt ?? earlier.createdAt) > APPROVED_REASK_MS) return false;
@@ -47,8 +55,8 @@ export function approvedReask(ask: { title: string; body: string; action: NousDe
 }
 
 /** space_ask_operator's hold for an ask that re-asks an approval (approvedReask), else null. */
-export function approvedReaskHold(ask: Parameters<typeof approvedReask>[0], decisions: readonly NousDecision[], now: number): { display: string; text: string } | null {
-  const approved = approvedReask(ask, decisions, now);
+export function approvedReaskHold(ask: Parameters<typeof approvedReask>[0], decisions: readonly NousDecision[], now: number, trains: readonly TrainCandidate[] = []): { display: string; text: string } | null {
+  const approved = approvedReask(ask, decisions, now, trains);
   return approved && { display: `${approved.id} already approved this`, text: `The operator approved ${approved.id} ("${clipText(approved.title, 80)}") at `
     + `${(approved.answeredAt ?? approved.createdAt).slice(11, 16)} UTC and this ask names it for the same target: that yes stands (its outcome: ${approved.outcome ?? "none recorded"}). `
     + `Carry it out: when its action did not reach its pane or failed, fix the cause and deliver the approved work yourself (space_send_to_pane citing ${approved.id}); `

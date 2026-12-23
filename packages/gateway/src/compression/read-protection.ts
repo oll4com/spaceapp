@@ -46,7 +46,7 @@ export function isReadCommand(command: string): boolean {
   if (!command) return false;
   const stripped = stripCdPrefix(command);
   // A redirect, tee or heredoc writes a file.
-  if (/(^|\s)(>>?|tee\b|<<)/.test(stripped)) return false;
+  if (/(^|\s)(>>?|tee\b|<<)/.test(stripped)) return false; // format: source-code
   const { name, rest } = program(stripped);
   if (!name) return false;
   if (SHELLS.has(name) && rest.length > 0) {
@@ -75,7 +75,7 @@ export function toolCallCommand(raw: unknown): string {
 }
 
 /** `cmd:` string literals (double, single or backtick quoted) in code-mode source. */
-const CODE_MODE_CMD = /\bcmd\s*:\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`)/g;
+const CODE_MODE_CMD = /\bcmd\s*:\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`)/g; // format: source-code
 const JS_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r" };
 
 /**

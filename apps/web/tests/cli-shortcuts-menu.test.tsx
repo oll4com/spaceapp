@@ -199,7 +199,7 @@ describe("CLI shortcut targeting", () => {
     expect(screen.getByRole("button", { name: "/help" }).getAttribute("title")).toBe('Help — sends "/help" and Enter');
     expect(screen.getByRole("button", { name: "Deploy" }).getAttribute("title")).toBe('Deploy — sends "Deploy the project to Gitea and GitHub." and Enter');
     expect(screen.getByRole("button", { name: "Clean worktree" }).getAttribute("title")).toMatch(/^Clean worktree — sends ".{87}…" and Enter$/);
-    expect(screen.getByRole("button", { name: "Ctrl+T · Full transcript" }).getAttribute("title")).toBe("Ctrl+T · Full transcript — sends Ctrl+T");
+    expect(screen.getByRole("button", { name: "Ctrl+T · Full transcript" }).getAttribute("title")).toBe("Transcript — sends Ctrl+T");
     expect(screen.getByRole("button", { name: "Plan mode" }).getAttribute("title")).toBe("Plan mode");
   });
 

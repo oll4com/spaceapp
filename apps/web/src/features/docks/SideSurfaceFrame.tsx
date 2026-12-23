@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, X } from "../ui-theme/app-icons.js";
 import { desktopActionDescriptions } from "../ui-theme/desktop-navigation.js";
 import type { SideSurface } from "./dock-types.js";
@@ -14,6 +14,17 @@ interface SideSurfaceFrameProps {
   fallback: ReactNode;
 }
 
+/** The width a thin scrollbar takes (0 when it floats over the content), for --dock-pad-end in dock-kit.css. */
+function useDockScrollbarWidth() {
+  useLayoutEffect(() => {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;visibility:hidden;width:50px;height:50px;overflow-y:scroll;scrollbar-width:thin";
+    document.body.append(probe);
+    document.documentElement.style.setProperty("--dock-scrollbar", `${probe.offsetWidth - probe.clientWidth}px`);
+    probe.remove();
+  }, []);
+}
+
 /** The dock's title, its line and its controls in the operator's language (ui-language.ts); English keeps the labels as they were. */
 function DockHeader({ className, sideSurfaces, launcherActions, onClose }: {
   className: string;
@@ -21,6 +32,7 @@ function DockHeader({ className, sideSurfaces, launcherActions, onClose }: {
   launcherActions: readonly { id: string }[];
   onClose: () => void;
 }) {
+  useDockScrollbarWidth();
   const language = useUiLanguage();
   const { navigateDock, activeSideSurface, activeSideSurfaceDockTitle, activeSideSurfaceCloseLabel } = sideSurfaces;
   const title = uiText(language, activeSideSurfaceDockTitle);

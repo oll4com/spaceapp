@@ -281,7 +281,7 @@ export function useManageController({ role, onReadiness, onEnvironment }: Manage
           {
             id: "restart-all-cli-runtimes",
             label: "Restart all CLI runtimes",
-            description: "Sequentially restart sessions for all CLI types (codex, claude, gemini, opencode, kimi).",
+            description: "Sequentially restart sessions for every enabled CLI type.",
             icon: Terminal,
             disabled: cliRuntimeRestartAllPending,
             onSelect: openCliRuntimeRestartAllDialog

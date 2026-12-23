@@ -1,3 +1,4 @@
+import type { Effect } from "../effects.js";
 import { NOUS_RESTART_HOLD_LINE, NOUS_SEND_HOLD_LINE, type NousDecision, type NousTestTarget } from "@space/contracts";
 import type { ReleaseTrain } from "../release-trains.js";
 import { operatorReadsAccount } from "../mail-copilot/operator-reads.js";
@@ -46,8 +47,8 @@ export function maySendKind(decision: Decision): string | null {
   // kind Nous named, so no wording of the ask puts it on the operator's card; a pane instruction still needs EXTERNAL and its sendKind.
   // Audit §4 item 1 (plan USQ6ktIIN_1D): a Marketing campaign (approve, complete, cancel) is covered like a Mail campaign.
   const review = action.type === "COPILOT" && SEND_COPILOTS.has(action.copilot) && (action.item === "REVIEW" || (action.item === "CAMPAIGN" && (action.copilot === "MAIL" || action.copilot === "MARKETING")));
-  if (review && /^(?:reject|decline|revise|cancel|complete)$/i.test(action.decision)) return decision.refs.sendKind ?? `${action.copilot.toLowerCase()}-review-back`;
-  if (review && /^(?:approve|edit)$/i.test(action.decision)) return decision.refs.sendKind ?? `${action.copilot.toLowerCase()}-review`;
+  if (review && REVIEW_BACK.has(action.decision.toLowerCase())) return decision.refs.sendKind ?? `${action.copilot.toLowerCase()}-review-back`;
+  if (review && REVIEW_SENDS.has(action.decision.toLowerCase())) return decision.refs.sendKind ?? `${action.copilot.toLowerCase()}-review`;
   // Operator 18/12 («Όλοι από τον Nous»): a Mail Copilot rule proposal is Nous's to approve or reject, at once.
   if (action.type === "COPILOT" && action.copilot === "MAIL" && action.item === "RULE") return decision.refs.sendKind ?? "mail-rule";
   if (decision.category !== "EXTERNAL" || !decision.refs.sendKind) return null;
@@ -83,17 +84,18 @@ const NOT_FUNDING = new RegExp(`(?:\\b(?:not|no|non)\\b-?|(?<!\\p{L})(?:όχι|�
 const INVESTOR_KIND = /^investors?(?:-[a-z]+)*$/;
 const INVESTOR_PLAN = /\binvestors?\b|επενδυτ/iu;
 const INVESTOR_WORDS = /\b(?:fund(?:ing|s|rais\w*)?|investors?|investments?|venture\s+capital|vc|pre-?seed|seed\s+round)\b|χρηματοδ[όο]τ\p{L}*|επενδυτ\p{L}*/giu;
-const REVIEW_BACK = /^(?:reject|decline|revise|cancel|complete)$/i;
+const REVIEW_BACK = new Set(["reject", "decline", "revise", "cancel", "complete"]);
+export const REVIEW_SENDS = new Set(["approve", "edit"]);
 // 2026-12-15 REVIEW: a "linkedin-reply" to third parties from the operator's personal account ran under maySend unread; any LinkedIn kind is read first.
 const LINKEDIN_KIND = /linkedin/i;
 /** `reviewSenders`: the mailbox and From the review's record names (never Nous's wording); undefined when it is no Mail review. */
 export function operatorReadsFirst(decision: Decision & { title?: string; body?: string }, planTitle?: string | null, reviewSenders?: string[]): boolean {
   if (decision.refs.operatorReadsFirst === true) return true;
-  const back = decision.action?.type === "COPILOT" && REVIEW_BACK.test(decision.action.decision);
+  const back = decision.action?.type === "COPILOT" && REVIEW_BACK.has(decision.action.decision.toLowerCase());
   if (LINKEDIN_KIND.test(decision.refs.sendKind ?? "") && !back) return true;
   const mailReview = decision.action?.type === "COPILOT" && decision.action.copilot === "MAIL";
   if (decision.category !== "EXTERNAL" && !mailReview) return false;
-  if (decision.action?.type === "COPILOT" && (decision.action.item === "REVIEW" || decision.action.item === "CAMPAIGN") && REVIEW_BACK.test(decision.action.decision)) return false;
+  if (decision.action?.type === "COPILOT" && (decision.action.item === "REVIEW" || decision.action.item === "CAMPAIGN") && REVIEW_BACK.has(decision.action.decision.toLowerCase())) return false;
   const investor = INVESTOR_KIND.test(decision.refs.sendKind ?? "") || Boolean(planTitle && INVESTOR_PLAN.test(planTitle));
   const funding = (text?: string | null) => Boolean(text && FUNDING_PLAN.test(investor ? text.replace(INVESTOR_WORDS, "") : text));
   return (mailReview && operatorReadsAccount(reviewSenders ?? []))
@@ -161,6 +163,7 @@ export function testDeleteTargets(decision: Decision): NousTestTarget[] | null {
 
 export const testTargetLabel = (target: NousTestTarget) => `${target.host} ${target.vmid}${target.snapshot ? `@${target.snapshot}` : ""}`;
 /** What the text removes beyond its targets: other VM/CT ids, other snapshots, whole datasets, files, pools, volumes. */
+// format: source-code
 const BROAD_DELETE = /\brm\s+-\w*[rf]|\bzpool\s+(?:destroy|remove)|\blvremove\b|\bvgremove\b|\bwipefs\b|\bmkfs\b|\bpvesm\s+free\b|\bqm\s+disk\s+unlink\b/;
 
 export function mayDeleteTestCovers(input: { decision: Decision; records: TestResourceRecord[] }): { covered: true; ids: string[]; keptIn: string } | { covered: false; reason: string } {
@@ -179,13 +182,17 @@ export function mayDeleteTestCovers(input: { decision: Decision; records: TestRe
   const snapshots = new Set(targets.flatMap((target) => target.snapshot ? [target.snapshot] : []));
   const broad = BROAD_DELETE.exec(text);
   if (broad) return { covered: false, reason: `the text also runs "${broad[0]}"` };
+  // format: source-code
   for (const match of text.matchAll(/\b(?:qm|pct)\s+destroy\s+(\d+)/g)) if (!whole.has(Number(match[1]))) return { covered: false, reason: `the text destroys ${match[1]}, not a whole VM/CT in refs.testDeletes` };
+  // format: source-code
   for (const match of text.matchAll(/\b(?:qm|pct)\s+delsnapshot\s+(\d+)\s+([\w.:-]+)/g)) {
     if (!targets.some((target) => target.vmid === Number(match[1]) && (target.snapshot === match[2] || whole.has(target.vmid)))) return { covered: false, reason: `the text deletes snapshot ${match[2]} of ${match[1]}, not in refs.testDeletes` };
   }
   // ZFS: a snapshot (dataset@name) must be one of the targets'; a dataset of a VM disk must be one of their ids; a dataset without @ is never destroyed.
   for (const match of text.matchAll(/\/[\w.{},/-]*@([A-Za-z0-9_](?:[\w:-]|\.(?=[\w:-]))*)/g)) if (!snapshots.has(match[1]!)) return { covered: false, reason: `the text names snapshot @${match[1]}, not in refs.testDeletes` };
+  // format: id-prefix
   for (const match of text.matchAll(/\b(?:vm|base|subvol)-(\d+)-disk/g)) if (!ids.has(Number(match[1]))) return { covered: false, reason: `the text names a disk of ${match[1]}, not in refs.testDeletes` };
+  // format: source-code
   for (const match of text.matchAll(/\bzfs\s+destroy\s+(?:-\w+\s+)*([^\s`'";,]+)/g)) if (match[1]!.includes("/") && !match[1]!.includes("@")) return { covered: false, reason: `the text destroys the whole ZFS dataset ${match[1]}` };
   return { covered: true, ids: targets.map(testTargetLabel), keptIn: `records ${[...used].join(", ")}` };
 }
@@ -200,6 +207,7 @@ export function mayDeleteTestCovers(input: { decision: Decision; records: TestRe
 export const MAY_CLEAN_SYSTEM_ANSWER = "Approved by allowance mayCleanSystem";
 const CLEAN_TMP = /^\/tmp\/(?:space-|tmp\.)[\w.*-]*(?:\/[\w.*-]+)*\/?$/;
 const CLEAN_DOCKER = new Set(["docker image prune", "docker builder prune"]);
+// format: source-code
 const CLEAN_NEVER = /\b(?:zfs|zpool)\s+destroy|\b(?:qm|pct)\s+(?:destroy|delsnapshot)|\bdocker\s+(?:volume\s+(?:rm|prune)|system\s+prune|container\s+(?:rm|prune)|rm|rmi|image\s+rm)\b|--volumes|\bprune(?:\s+-[-\w=]+)*?\s+(?:-[a-zA-Z]*a[a-zA-Z]*|--all)\b|\bgit\s+(?:clean|reset|branch\s+-D|worktree\s+remove)|\bspace-worktree\s+(?:clean|remove)|\b(?:drop|truncate)\s+(?:table|database|schema)\b|\bdelete\s+from\b|\blvremove\b|\bvgremove\b|\bwipefs\b|\bmkfs\b|\bshred\b|\bunlink\b|\brmdir\b/i;
 
 export function cleanupTargets(decision: Pick<Decision, "category" | "action" | "refs">): string[] | null {
@@ -226,12 +234,14 @@ export function mayCleanSystemCovers(decision: Pick<Decision, "category" | "acti
   // Its words run to the end of the command or the sentence; path-like words only, since the prompt is prose for an agent.
   // DEV3D-033: quoted paths count, find -exec rm is a find -delete, and xargs rm or a cd (relative paths) are the operator's card.
   // DEV3D-041: -exec /bin/rm, -exec sudo rm and -ok rm are -exec rm; a bare cd goes home, so it is a cd away too.
+  // format: source-code
   const away = /\bxargs\b[^\n;&|]*?\brm\b/.exec(text) ?? [...text.matchAll(/(?<![\w/-])cd(?:\s+['"]?([^\s;&|`'"]+)|\s*(?=$|[;&|\n]))/g)].find((match) => !match[1] || !inside(match[1]));
   if (away) return { covered: false, reason: `the text also runs "${away[0]}"` };
   // DEV3D-048: a lookahead, so a second rm later on the same line (next sentence) is checked too, and every start path of a find.
   for (const match of text.matchAll(/\brm\s+(?=([^\n;&|,`]*))/g)) {
     for (const arg of match[1]!.split(/\.(?:['"]?\s|['"]?$)/)[0]!.trim().split(/\s+/).map((word) => word.replace(/['"]/g, ""))) if (/^[/~$.*]|\//.test(arg) && !inside(arg)) return { covered: false, reason: `the text removes ${arg}, not in refs.cleanup` };
   }
+  // format: source-code
   for (const match of text.matchAll(/\bfind\s+([^\n;&|`]*?)(?:\s+(?=-)[^\n;&|]*?)?-(?:delete\b|(?:exec|ok)(?:dir)?\s+(?:sudo\s+)?(?:\S*\/)?rm\b)/g)) {
     for (const start of match[1]!.trim().split(/\s+/).map((word) => word.replace(/['"]/g, ""))) if (!inside(start)) return { covered: false, reason: `the text deletes under ${start}, not in refs.cleanup` };
   }
@@ -377,5 +387,7 @@ export function purchaseAsk(text: string, sendKind?: string | null): boolean {
   if (FREE_ASK.test(folded)) return freeAskBuys(folded);
   return BUY.test(active) && PAID.test(folded);
 }
+/** Φ1.6: an ask that declares its effects is a purchase only when it declares PURCHASE; words judge one that declares none (Space's own asks). */
+export const asksPurchase = (effects: readonly Effect[] | undefined, text: string, sendKind?: string | null): boolean => effects ? effects.includes("PURCHASE") : purchaseAsk(text, sendKind);
 // Operator 29/11: what "May send to third parties" lets Nous lift (a HARD_BOUNCE our setup caused) lives with the other allowances.
 export { mailSuppressionLiftHandler } from "./mail-suppression-lift.js";

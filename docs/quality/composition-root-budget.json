@@ -2,6 +2,11 @@
   "apps/api/src/app.ts": 2009,
   "apps/web/src/App.tsx": 7221,
   "apps/api/src/nous/tools.ts": 3859,
-  "apps/api/src/nous/wiring.ts": 2751,
-  "apps/api/src/nous/standing-orders.ts": 1247
+  "apps/api/src/nous/wiring.ts": 2547,
+  "apps/api/src/nous/standing-orders.ts": 1195,
+  "apps/web/src/features/terminal-pane/TerminalPane.tsx": 9521,
+  "apps/web/src/features/live-pane/live-session.ts": 7923,
+  "packages/db/src/space-store.ts": 18148,
+  "packages/contracts/src/schemas.ts": 11351,
+  "packages/runtime/src/store.ts": 10069
 }

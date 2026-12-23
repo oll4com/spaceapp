@@ -29,8 +29,10 @@ export const parseBridgedCredential = (value: unknown) => {
   const credential = value && typeof value === "object" ? jsonObject(value) : null;
   return credential && typeof credential.id === "string" && credential.response && typeof credential.response === "object" ? credential : null;
 };
-/** Only an error's name reaches the page (NotAllowedError when the name is not a plain DOMException-like name). */
-export const bridgedErrorName = (value: unknown) => typeof value === "string" && /^[A-Za-z]{1,40}Error$/.test(value) ? value : "NotAllowedError";
+/** The error names navigator.credentials gives a page (WebAuthn Level 3) and the bridge's own timeout; only these reach the page. */
+const WEBAUTHN_ERRORS = new Set(["AbortError", "ConstraintError", "DataError", "EncodingError", "InvalidStateError", "NotAllowedError", "NotReadableError", "NotSupportedError",
+  "OperationError", "SecurityError", "TimeoutError", "TypeError", "UnknownError"]);
+export const bridgedErrorName = (value: unknown) => typeof value === "string" && WEBAUTHN_ERRORS.has(value) ? value : "NotAllowedError";
 export interface WebAuthnReport { id: number; kind: "get" | "create"; state: "start" | "settled" | "cancelled" }
 
 /** Names of the binding and the page global, random per browser host so a page cannot count on them. */

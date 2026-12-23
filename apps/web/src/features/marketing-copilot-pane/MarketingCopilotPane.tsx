@@ -89,6 +89,7 @@ export function MarketingCopilotPane({ pane, isVisible, terminal, browser }: Mar
   // A notification click opens what it is about: a post in Posts, anything else in Activity.
   useEffect(() => {
     return onPaneTarget(pane.id, (target) => {
+      // format: id-prefix
       const tab = target.startsWith("post:") ? "posts" : /^(?:browser$|url:|tab:)/.test(target) ? "browser" : "activity";
       setRail((current) => ({ ...current, collapsed: false, tab }));
     });
@@ -159,7 +160,7 @@ export function MarketingCopilotPane({ pane, isVisible, terminal, browser }: Mar
     <div ref={paneRef} className="jc-pane mk-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"} data-browser={browserShown ? "visible" : "hidden"}
       data-handoff={handoff ? handoff.status.toLowerCase() : undefined} style={{ "--jc-rail-width": `${rail.width}px` } as React.CSSProperties}>
       <MarketingCommandBar pane={pane} runtimeOptions={runtimeOptions} autonomy={settings?.autonomy ?? "ASSIST"} channels={channels} paused={settings?.paused ?? false}
-        runState={data.run?.status ?? "IDLE"} counters={data.run?.last24h ?? data.run?.run?.counters ?? null} started={data.run?.started} needsYou={pending.length} backlog={data.run?.backlog ?? 0} runBusy={runBusy} onRun={(action) => void runAction(action)}
+        runState={data.run?.status ?? "IDLE"} counters={data.run?.last24h ?? data.run?.run?.counters ?? null} started={data.run?.started} now={data.events[0]} needsYou={pending.length} backlog={data.run?.backlog ?? 0} runBusy={runBusy} onRun={(action) => void runAction(action)}
         railOpen={railOpen} layout={layout} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()}
         onTogglePaused={togglePaused} onToggleRail={toggleRail} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />

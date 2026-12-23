@@ -110,7 +110,9 @@ From then on:
    returns `waiting: true` (paused, pacing, settings paused) just call it again.
 2. Work the application with "One application, start to finish" below.
 3. Close it with `space_job_report {applicationId, outcome, summary}` where `outcome` matches the
-   tracker row you set: `verified`, `submitted`, `failed`, `needs_user` or `skipped`. Then end your
+   tracker row you set: `verified`, `submitted`, `failed`, `needs_user` or `skipped`. A posting the
+   candidate cannot take (not eligible, closed, already applied) is `skipped`; `failed` is only for an
+   application that should have gone through and did not. Then end your
    turn: one application per turn, and Space types the next kickoff into a fresh session within a
    minute (a session carried across applications re-sent ~200k tokens a request). Never take a
    posting that `space_job_next` did not hand you; never loop on the tracker yourself.

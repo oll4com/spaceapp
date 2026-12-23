@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RoomAgentEvent, RoomAgentEventKind, RoomAgentEventStatus, RoomAgentPaneActivity } from "@space/contracts";
+import type { RoomAgentEvent, RoomAgentEventKind, RoomAgentEventOutcome, RoomAgentEventStatus, RoomAgentPaneActivity } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 
 /** The activity the room monitor last saw in a pane; a restart compares against it instead of repeating events. */
@@ -19,8 +19,12 @@ export interface AddRoomAgentEventInput {
   severity: RoomAgentEvent["severity"];
   title: string;
   detail: string | null;
+  permissionPrompt?: boolean;
   status?: RoomAgentEventStatus;
 }
+
+/** `outcome` says what `decision` says, so a new decision without one clears it. */
+export interface RoomAgentEventPatch { status?: RoomAgentEventStatus; decision?: string | null; outcome?: RoomAgentEventOutcome | null; detail?: string | null }
 
 export interface RoomAgentMonitorRepository {
   /** Rooms whose monitor the operator turned off; every other room is monitored. */
@@ -34,7 +38,7 @@ export interface RoomAgentMonitorRepository {
   savePaneActivity(records: RoomPaneActivityRecord[]): Promise<void>;
   addEvent(input: AddRoomAgentEventInput): Promise<RoomAgentEvent>;
   /** Moves an event only from one of `from` (when given), so concurrent writers never overwrite a decision. */
-  updateEvent(eventId: string, patch: { status?: RoomAgentEventStatus; decision?: string | null; detail?: string | null }, from?: RoomAgentEventStatus[]): Promise<RoomAgentEvent | null>;
+  updateEvent(eventId: string, patch: RoomAgentEventPatch, from?: RoomAgentEventStatus[]): Promise<RoomAgentEvent | null>;
   getEvent(eventId: string): Promise<RoomAgentEvent | null>;
   /** Newest first. */
   /** No limit: every matching event (kept 30 days). */
@@ -69,6 +73,8 @@ function newEvent(input: AddRoomAgentEventInput, at: string): RoomAgentEvent {
     detail: clip(input.detail, 2000),
     status: input.status ?? "OPEN",
     decision: null,
+    outcome: null,
+    permissionPrompt: input.permissionPrompt ?? false,
     createdAt: at,
     updatedAt: at
   };
@@ -92,11 +98,11 @@ export class InMemoryRoomAgentMonitorRepository implements RoomAgentMonitorRepos
   async paneActivity(roomId: string) { return [...this.activity.values()].filter((record) => record.roomId === roomId).map((record) => ({ ...record })); }
   async savePaneActivity(records: RoomPaneActivityRecord[]) { for (const record of records) this.activity.set(record.paneId, { ...record }); }
   async addEvent(input: AddRoomAgentEventInput) { const event = newEvent(input, this.now()); this.events.set(event.eventId, event); return { ...event }; }
-  async updateEvent(eventId: string, patch: { status?: RoomAgentEventStatus; decision?: string | null; detail?: string | null }, from?: RoomAgentEventStatus[]) {
+  async updateEvent(eventId: string, patch: RoomAgentEventPatch, from?: RoomAgentEventStatus[]) {
     const event = this.events.get(eventId);
     if (!event || (from && !from.includes(event.status))) return null;
     const next = { ...event, ...(patch.status ? { status: patch.status } : {}),
-      ...(patch.decision !== undefined ? { decision: clip(patch.decision, 2000) } : {}),
+      ...(patch.decision !== undefined ? { decision: clip(patch.decision, 2000), outcome: patch.outcome ?? null } : {}),
       ...(patch.detail !== undefined ? { detail: clip(patch.detail, 2000) } : {}), updatedAt: this.now() };
     this.events.set(eventId, next);
     return { ...next };
@@ -143,16 +149,17 @@ export class InMemoryRoomAgentMonitorRepository implements RoomAgentMonitorRepos
 interface EventRow {
   event_id: string; room_id: string; pane_id: string | null; pane_name: string | null; kind: RoomAgentEventKind;
   severity: RoomAgentEvent["severity"]; title: string; detail: string | null; status: RoomAgentEventStatus; decision: string | null;
+  outcome: RoomAgentEventOutcome | null; permission_prompt: boolean;
   created_at: Date | string; updated_at: Date | string;
 }
 const iso = (value: Date | string) => (value instanceof Date ? value : new Date(value)).toISOString();
 function eventFromRow(row: EventRow): RoomAgentEvent {
   return {
     eventId: row.event_id, roomId: row.room_id, paneId: row.pane_id, paneName: row.pane_name, kind: row.kind, severity: row.severity,
-    title: row.title, detail: row.detail, status: row.status, decision: row.decision, createdAt: iso(row.created_at), updatedAt: iso(row.updated_at)
+    title: row.title, detail: row.detail, status: row.status, decision: row.decision, outcome: row.outcome, permissionPrompt: row.permission_prompt, createdAt: iso(row.created_at), updatedAt: iso(row.updated_at)
   };
 }
-const eventColumns = "event_id, room_id, pane_id, pane_name, kind, severity, title, detail, status, decision, created_at, updated_at";
+const eventColumns = "event_id, room_id, pane_id, pane_name, kind, severity, title, detail, status, decision, outcome, permission_prompt, created_at, updated_at";
 
 export class PostgresRoomAgentMonitorRepository implements RoomAgentMonitorRepository {
   constructor(private pool: PgPoolLike) {}
@@ -192,17 +199,17 @@ export class PostgresRoomAgentMonitorRepository implements RoomAgentMonitorRepos
   }
   async addEvent(input: AddRoomAgentEventInput) {
     const event = newEvent(input, new Date().toISOString());
-    const result = await this.pool.query<EventRow>(`INSERT INTO room_agent_events (event_id, room_id, pane_id, pane_name, kind, severity, title, detail, status, owner_user_id)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, (SELECT owner_user_id FROM rooms WHERE id = $2)) RETURNING ${eventColumns}`,
-    [event.eventId, event.roomId, event.paneId, event.paneName, event.kind, event.severity, event.title, event.detail, event.status]);
+    const result = await this.pool.query<EventRow>(`INSERT INTO room_agent_events (event_id, room_id, pane_id, pane_name, kind, severity, title, detail, status, permission_prompt, owner_user_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (SELECT owner_user_id FROM rooms WHERE id = $2)) RETURNING ${eventColumns}`,
+    [event.eventId, event.roomId, event.paneId, event.paneName, event.kind, event.severity, event.title, event.detail, event.status, event.permissionPrompt]);
     return eventFromRow(result.rows[0]!);
   }
-  async updateEvent(eventId: string, patch: { status?: RoomAgentEventStatus; decision?: string | null; detail?: string | null }, from?: RoomAgentEventStatus[]) {
+  async updateEvent(eventId: string, patch: RoomAgentEventPatch, from?: RoomAgentEventStatus[]) {
     const result = await this.pool.query<EventRow>(`UPDATE room_agent_events SET status = COALESCE($2, status),
-        decision = CASE WHEN $3::boolean THEN $4 ELSE decision END, detail = CASE WHEN $6::boolean THEN $7 ELSE detail END, updated_at = now()
+        decision = CASE WHEN $3::boolean THEN $4 ELSE decision END, outcome = CASE WHEN $3::boolean THEN $8 ELSE outcome END, detail = CASE WHEN $6::boolean THEN $7 ELSE detail END, updated_at = now()
       WHERE event_id = $1 AND ($5::text[] IS NULL OR status = ANY($5::text[])) RETURNING ${eventColumns}`,
     [eventId, patch.status ?? null, patch.decision !== undefined, patch.decision === undefined ? null : clip(patch.decision, 2000), from ?? null,
-      patch.detail !== undefined, patch.detail === undefined ? null : clip(patch.detail, 2000)]);
+      patch.detail !== undefined, patch.detail === undefined ? null : clip(patch.detail, 2000), patch.outcome ?? null]);
     return result.rows[0] ? eventFromRow(result.rows[0]) : null;
   }
   async getEvent(eventId: string) {

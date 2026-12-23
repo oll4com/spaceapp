@@ -10,6 +10,8 @@ import {
   codexGoalSharedTaskSchema,
   codexGoalStatusSchema,
   memoryEntrySchema,
+  MEMORY_SOURCE,
+  MEMORY_TITLE,
   type CodexGoalSharedTask,
   type CreateMemoryEntryInput,
   type ListMemoryQuery,
@@ -157,9 +159,9 @@ function canonicalAppendBlock(
     : [];
   const lines = [
     `<!-- space-memory:id=${id} -->`,
-    `## ${date} - Space canonical memory: ${title}`,
+    `## ${date} - ${MEMORY_TITLE}${title}`,
     "",
-    `- Source: Space API memory.save; original_scope=${input.scope}${roomSuffix}; provenance=${provenance}; trace=${traceId ?? "none"}.`,
+    `- ${MEMORY_SOURCE}; original_scope=${input.scope}${roomSuffix}; provenance=${provenance}; trace=${traceId ?? "none"}.`,
     `- created_at=${createdAt}`,
     ...tagLine,
     `- ${body.replace(/\r?\n/g, "\n  ")}`,
@@ -170,7 +172,7 @@ function canonicalAppendBlock(
 
 /** An identical title and body already saved this month is returned instead of appended again. */
 function findSavedBlock(existing: string, title: string, body: string): { id: string; createdAt: string } | null {
-  const heading = ` - Space canonical memory: ${title}\n`;
+  const heading = ` - ${MEMORY_TITLE}${title}\n`;
   const bodyLine = `\n- ${body.replace(/\r?\n/g, "\n  ")}\n`;
   for (const block of existing.split(/(?=<!-- space-memory:id=)/)) {
     const firstLines = block.split("\n", 2).join("\n") + "\n";
@@ -315,10 +317,11 @@ function sqliteImmutableUri(dbPath: string): string {
   return uri.href;
 }
 
-function isReadonlySidecarError(error: unknown): boolean {
-  const stderr = (error as { stderr?: unknown }).stderr;
-  const message = error instanceof Error ? error.message : "";
-  return `${typeof stderr === "string" ? stderr : ""}\n${message}`.includes("attempt to write a readonly database");
+/** SQLITE_READONLY (8): the sqlite3 CLI exits with the result code, node:sqlite carries it (or an extended one) in `errcode`. */
+export function isSqliteReadonlyError(error: unknown): boolean {
+  const { errcode, code } = (error ?? {}) as { errcode?: unknown; code?: unknown };
+  const result = errcode ?? code;
+  return typeof result === "number" && (result & 0xff) === 8;
 }
 
 async function execSqliteJson<T>(args: string[]): Promise<T[]> {
@@ -333,7 +336,7 @@ async function sqliteJson<T>(dbPath: string, sql: string, options: { readonly?: 
   try {
     return await execSqliteJson<T>(args);
   } catch (error) {
-    if (!options.readonly || !options.immutableFallback || !isReadonlySidecarError(error)) throw error;
+    if (!options.readonly || !options.immutableFallback || !isSqliteReadonlyError(error)) throw error;
     return execSqliteJson<T>(["-json", sqliteImmutableUri(dbPath), sql]);
   }
 }

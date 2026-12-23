@@ -19,6 +19,7 @@ export function memorySourceIdentityPath(path: string): string {
   const name = basename(path);
   const legacy = name
     .replace(/^space_memory(_\d{4}-\d{2})?\.md$/, "gemini_history$1.md")
+    // format: file-path
     .replace(/^space(_core(?:_[a-z_]+)?)?\.md$/, "gemini$1.md");
   return legacy === name ? path : join(dirname(path), legacy);
 }

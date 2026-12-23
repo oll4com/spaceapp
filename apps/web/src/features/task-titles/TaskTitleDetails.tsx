@@ -7,6 +7,7 @@ import {
   type TaskTopic,
 } from "@space/contracts";
 import { api } from "../../api.js";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { sideSurfaceMeta } from "../docks/side-surface-meta.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 
@@ -127,6 +128,7 @@ export function TaskTitleDetails({
     if (detailsRef.current) detailsRef.current.open = false;
     setOpen(false);
   }, [cancelTimer]);
+  useDismissibleToolbarLayer({ containerRef: detailsRef, active: open, onDismiss: close });
   useEffect(() => {
     if (!hasTitle && open) {
       close();

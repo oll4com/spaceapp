@@ -367,6 +367,9 @@ describe("CLI browser CDP proxy", () => {
       store.createPane = createPane;
       expect(full.statusCode).toBe(409);
       expect(full.body).toMatch(/capped at 3 active panes\. No browser pane was opened\. .*targetPaneId/);
+      const command = (type: string) => app.inject({ method: "POST", url: "/api/cli/browser/commands", headers, payload: { targetPaneId: slots[0]!.paneId, command: { type } } });
+      expect((await command("LIST_ARTIFACTS")).body).not.toContain("Subagent Browser");
+      expect((await command("PAGE_READOUT")).body).toContain("Subagent Browser");
     } finally {
       await app.close();
       await chrome.close();
@@ -453,6 +456,45 @@ describe("CLI browser CDP proxy", () => {
         expect((await act(token, target)).json().results[0]).toMatchObject({ status: "FAILED",
           statusReason: `Browser pane ${target} is closed; call space_browser_start without targetPaneId to open a fresh browser pane. Do not retry on ${target}.` });
       }
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
+  it("restores a copilot's own ended browser for a command, and lets an agent reopen only the pane the idle reaper closed (22/12)", async () => {
+    const chrome = await fakeChrome();
+    const { app, store, manager, config, room, token } = await fixture(chrome.port);
+    try {
+      const copilot = store.createPane({ roomId: room.id, title: "Mia", mode: "MARKETING_COPILOT", terminalRuntimeId: "cli:codex" });
+      const cli = store.createPaneCliSession({ paneId: copilot.id, roomId: room.id, runtimeId: "cli:codex", providerId: "codex", agentId: "codex", status: "RUNNING", purpose: "NORMAL" });
+      const own = issueCliBrowserBridgeToken(config, { roomId: room.id, paneId: copilot.id, cliSessionId: cli.sessionId })!;
+      const start = vi.fn(async (input: { pane: { id: string } }) => ({ frame: null, session: store.createPaneBrowserSession({
+        paneId: input.pane.id, roomId: room.id, agentNumber: 1, profileId: "profile:own", profilePath: "/tmp/own", viewport: "desktop" }) }));
+      Object.assign(manager, { startOrRestore: start, listPages: async () => ({ sessionId: "s", activePageId: "p", pages: [{ pageId: "p", isActive: true }] }) });
+      const post = (auth: string, route: string, payload: Record<string, unknown>) => app.inject({ method: "POST", url: `/api/cli/browser/${route}`,
+        headers: { [cliBrowserBridgeTokenHeader]: auth, "content-type": "application/json" }, payload });
+
+      // A handoff read starts no Chrome; the tab list brings the copilot's own browser back.
+      expect((await post(own, "commands", { targetPaneId: copilot.id, command: { type: "HANDOFF_STATUS" } })).statusCode).toBe(404);
+      expect(start).not.toHaveBeenCalled();
+      expect((await post(own, "commands", { targetPaneId: copilot.id, command: { type: "LIST_PAGES" } })).statusCode).toBe(200);
+      expect(start).toHaveBeenCalledTimes(1);
+
+      const browser = store.createPane({ roomId: room.id, title: "CLI Browser", mode: "BROWSER" });
+      const close = async (closedBy: string) => {
+        store.updatePane(browser.id, { isClosed: true, status: "CLOSED" });
+        await store.recordAuditEvent({ actorUserId: null, traceId: "trace:close", action: "pane.close", targetType: "pane", targetId: browser.id, metadata: { closedBy } });
+      };
+      await close("OPERATOR_UI");
+      expect((await post(token, "commands", { targetPaneId: browser.id, command: { type: "PAGE_READOUT" } })).json().error.message).toContain("without targetPaneId");
+      expect((await post(token, "session", { targetPaneId: browser.id })).statusCode).toBe(404);
+      expect(store.getPane(browser.id).isClosed).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await close("BROWSER_REAPER");
+      expect((await post(token, "commands", { targetPaneId: browser.id, command: { type: "PAGE_READOUT" } })).json().error.message).toContain(`with targetPaneId ${browser.id} to reopen it`);
+      expect((await post(token, "session", { targetPaneId: browser.id })).statusCode).toBe(200);
+      expect(store.getPane(browser.id).isClosed).toBe(false);
     } finally {
       await app.close();
       await chrome.close();

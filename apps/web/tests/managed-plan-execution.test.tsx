@@ -69,6 +69,12 @@ describe("managed plan browser client", () => {
     expect(api.planExecution).toHaveBeenCalledWith("execution:1");
     expect(api.overridePlanExecutionStage.mock.calls[1]).toEqual(["execution:1", "stage-1", { selection, revision: 4 }, "pane:1"]);
   });
+  it("does not send again a 409 that left the revision as it was", async () => {
+    const api = backend(); const client = new ManagedPlanClient(api, "pane:1", "session:1"); await client.refresh();
+    api.overridePlanExecutionStage.mockRejectedValueOnce(Object.assign(new Error("Execution revision is stale."), { status: 409 }));
+    await expect(client.override("stage-1", selection)).rejects.toThrow();
+    expect(api.overridePlanExecutionStage).toHaveBeenCalledTimes(1);
+  });
   it("does not redirect a stale active-stage override to the successor", async () => {
     const api = backend(); const client = new ManagedPlanClient(api, "pane:1", "session:1"); await client.refresh();
     api.overridePlanExecutionStage.mockImplementationOnce(async () => { api.set(execution({ revision: 4, activeStageIndex: 1, completedStageIds: ["stage-1"] })); throw Object.assign(new Error("Execution revision is stale."), { status: 409 }); });

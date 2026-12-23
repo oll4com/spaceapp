@@ -72,12 +72,12 @@ describe.skipIf(unavailable !== null)(`Task run log on PostgreSQL${unavailable ?
         at, paneId: "pane:taskrunlog1", roomId: "room:taskrunlog1", input: "Check it.", runtimeId: "cli:codex", modelId: "gpt-5.5" })).toBe(true);
       return (await store.listTaskRuns(owner, { limit: 1, taskId: task.id })).runs[0]!;
     };
-    const report = (at: string, status: string, summary: string, source: string) => store.noteTaskRunReport(owner, { paneId: "pane:taskrunlog1", at, status, summary, source });
+    const report = (at: string, status: string, summary: string, source: string, quota?: boolean) => store.noteTaskRunReport(owner, { paneId: "pane:taskrunlog1", at, status, summary, source, quota });
 
     const first = await send("2026-12-18T10:00:00.000Z");
     expect(first).toMatchObject({ status: "RUNNING", input: "Check it.", runtimeId: "cli:codex", modelId: "gpt-5.5", reason: null, endedAt: null,
       events: [expect.objectContaining({ status: "RUNNING", from: null, text: "Sent to the CLI.", paneId: "pane:taskrunlog1" })] });
-    expect(await report("2026-12-18T10:30:00.000Z", "BLOCKED", "Run failed 30 min ago: Your requests to gpt-4o have exceeded token rate limit.", "AUTO")).toBe(true);
+    expect(await report("2026-12-18T10:30:00.000Z", "BLOCKED", "Run failed 30 min ago: Your requests to gpt-4o have exceeded token rate limit.", "AUTO", true)).toBe(true);
     const failed = (await store.listTaskRuns(owner, { limit: 1, taskId: task.id })).runs[0]!;
     expect(failed).toMatchObject({ status: "FAILED", reason: "INFRA_QUOTA" });
     expect(failed.endedAt).not.toBeNull();
@@ -112,7 +112,7 @@ describe.skipIf(unavailable !== null)(`Task run log on PostgreSQL${unavailable ?
     const sendAndFail = async () => {
       const due = (await store.getTaskItem(owner, task.id))!.schedule!.nextRunAt!;
       expect(await store.claimTaskSchedule(task.id, due, { nextRunAt: iso(clock + 86_400_000), outcome: "Sent to the CLI.", status: "RUNNING", at: iso(clock), paneId: "pane:taskrunlog2" })).toBe(true);
-      expect(await store.noteTaskRunReport(owner, { paneId: "pane:taskrunlog2", at: iso(clock + 1_000), status: "FAILED", summary: "Run failed: Codex hit its usage limit.", source: "AUTO" })).toBe(true);
+      expect(await store.noteTaskRunReport(owner, { paneId: "pane:taskrunlog2", at: iso(clock + 1_000), status: "FAILED", summary: "Run failed: Codex hit its usage limit.", source: "AUTO", quota: true })).toBe(true);
     };
     await sendAndFail();
     const regular = (await store.getTaskItem(owner, task.id))!.schedule!.nextRunAt!;

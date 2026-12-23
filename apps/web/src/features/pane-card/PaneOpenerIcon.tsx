@@ -9,10 +9,10 @@ import { modeIcons } from "./pane-mode-icons.js";
  */
 export function paneOpener(pane: Pick<Pane, "categoryColor" | "engineerCopilotMetadata">) {
   switch (pane.categoryColor) {
-    case "blue": return { Icon: sideSurfaceMeta.nous.icon, label: "Opened by Nous" };
-    case "red": return pane.engineerCopilotMetadata?.role === "WORKER" ? { Icon: modeIcons.ENGINEER_COPILOT, label: "Opened by the Engineer Copilot" } : null;
-    case "yellow": return { Icon: UserCheck, label: "Opened by you" };
-    case "purple": return { Icon: ListTodo, label: "Opened by a Task or an agent" };
+    case "blue": return { by: "nous", Icon: sideSurfaceMeta.nous.icon, label: "Opened by Nous" };
+    case "red": return pane.engineerCopilotMetadata?.role === "WORKER" ? { by: "copilot", Icon: modeIcons.ENGINEER_COPILOT, label: "Opened by the Engineer Copilot" } : null;
+    case "yellow": return { by: "operator", Icon: UserCheck, label: "Opened by you" };
+    case "purple": return { by: "task", Icon: ListTodo, label: "Opened by a Task or an agent" };
     default: return null;
   }
 }

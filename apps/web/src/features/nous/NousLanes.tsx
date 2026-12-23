@@ -10,6 +10,7 @@ import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { keepSame } from "./keep-same.js";
 import { NousLaneLog } from "./NousLaneLog.js";
 import { useNousUiState } from "./nous-ui-state.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./nous-lanes.css";
 
 /**
@@ -49,11 +50,11 @@ function LaneChart({ stats, label }: { stats: NousLaneStats; label: string }) {
         return (
           <g key={index}>
             <title>{`${bucketLabel(stats, index)}: ${stats.lanes.map((lane) => `${lane.title} ${lane.series[index] ?? 0}`).join(", ")}`}</title>
-            <rect className="nous-lanes-chart-slot" x={index * width + 1} y={0} width={width - 2} height={100} rx={1.5} />
+            <rect className="nous-lanes-chart-slot" x={index * width + 1} y={0} width={width - 2} height={100} />
             {stats.lanes.map((lane) => {
               const height = ((lane.series[index] ?? 0) / most) * 96;
               top -= height;
-              return height ? <rect key={lane.id} className={`nous-lanes-bar is-${lane.id}`} x={index * width + 1} y={top} width={width - 2} height={height} rx={1.5} /> : null;
+              return height ? <rect key={lane.id} className={`nous-lanes-bar is-${lane.id}`} x={index * width + 1} y={top} width={width - 2} height={height} /> : null;
             })}
           </g>
         );
@@ -79,8 +80,7 @@ export function NousLanes({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
   useEffect(() => {
     if (!active) return;
@@ -91,8 +91,8 @@ export function NousLanes({ active }: { active: boolean }) {
     };
     setStats(null);
     read();
-    const timer = window.setInterval(read, STATS_POLL_MS);
-    return () => { stopped = true; window.clearInterval(timer); };
+    const stopPoll = startVisiblePoll(read, STATS_POLL_MS);
+    return () => { stopped = true; stopPoll(); };
   }, [active, range]);
 
   if (error && !lanes) return <div className="nous-decisions nous-lanes"><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></div>;

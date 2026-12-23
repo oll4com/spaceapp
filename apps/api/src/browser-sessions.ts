@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { accessSync, constants, createReadStream, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, readlink, rename, rm, stat, writeFile } from "node:fs/promises";
-import { isIP } from "node:net";
+import { connect as connectSocket, isIP } from "node:net";
 import { totalmem } from "node:os";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { nanoid } from "nanoid";
@@ -52,6 +52,8 @@ import { assertBrowserMaskApplied, BrowserMaskCheckError, type BrowserMaskEvalua
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, makeSpaceId, nowIso, redactMemoryText, type SpaceStore } from "@space/runtime";
 import { WEBAUTHN_BRIDGE_MS, bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, withWebAuthnNote, type WebAuthnBridgeInput, type WebAuthnPending } from "./browser-webauthn.js";
 import { BrowserControlHeldError } from "./browser-errors.js";
+import { startFenceProxy } from "./fence-proxy.js";
+import { CDP_INVALID_PARAMS, CdpGoneError, cdpCommandError } from "./browser-cdp-conflict.js";
 import type { SpaceApiConfig } from "./config.js";
 import { challengeFitScript } from "./challenge-fit.js";
 import { youTubeAdBlockScript } from "./youtube-ad-block.js";
@@ -535,6 +537,15 @@ export function allocateDisplay(): number | null {
 }
 
 // A live X server this process never started holds the display (another API, a parallel test worker): its lock names it.
+/** The Browser Host runs with PrivateTmp, so its X lock files are hidden from other services; its abstract X socket still answers (21/12 queue Xvfb clash). */
+export function xServerAnswers(display: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connectSocket(`\0/tmp/.X11-unix/X${display}`);
+    const done = (answered: boolean) => { socket.destroy(); resolve(answered); };
+    socket.setTimeout(1000, () => done(false)).once("connect", () => done(true)).once("error", () => done(false));
+  });
+}
+
 export function displayHeldElsewhere(display: number): boolean {
   let pid: number;
   try { pid = Number(readFileSync(`/tmp/.X${display}-lock`, "utf8").trim()); } catch { return false; }
@@ -612,10 +623,10 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms: number, error: string | Error): Promise<T> {
   let timeout: NodeJS.Timeout | undefined;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
-    timeout = setTimeout(() => reject(new Error(message)), ms);
+    timeout = setTimeout(() => reject(typeof error === "string" ? new Error(error) : error), ms);
   });
   return Promise.race([promise, timeoutPromise]).finally(() => {
     if (timeout) clearTimeout(timeout);
@@ -1453,7 +1464,7 @@ export async function recordBrowserFramesInSegments(
       frameCount: segments.reduce((sum, segment) => sum + segment.frameCount, 0),
       segmentCount: segments.length,
       skippedSegmentCount: gaps.length,
-      recoveredAfterRestart: gaps.some((gap) => gap.reason.includes("Browser Host restarted")),
+      recoveredAfterRestart: gaps.some((gap) => gap.reason.startsWith(HOST_RESTARTED)),
       gaps,
       durationMs,
       frameBytes,
@@ -1498,7 +1509,7 @@ export async function recoverInterruptedBrowserCaptureJobs(
       if (job.options.kind !== "RECORDING") {
         if (job.status === "QUEUED") requeuedJobs.push(job.jobId);
         if (job.status === "RUNNING") {
-          await store.updateBrowserCaptureJob(job.jobId, { status: "FAILED", statusReason: "Browser Host restarted before the screenshot was taken.", completedAt: nowIso() });
+          await store.updateBrowserCaptureJob(job.jobId, { status: "FAILED", statusReason: `${HOST_RESTARTED} before the screenshot was taken.`, completedAt: nowIso() });
         }
         continue;
       }
@@ -1509,7 +1520,7 @@ export async function recoverInterruptedBrowserCaptureJobs(
       for (const segment of openSegments) {
         await store.updateBrowserCaptureSegment(segment.segmentId, {
           status: "FAILED",
-          statusReason: "Browser Host restarted before the segment was finalized."
+          statusReason: `${HOST_RESTARTED} before the segment was finalized.`
         });
         if (artifactRoot) {
           const recordingDir = join(artifactRoot, "browser-evidence", sanitizeSegment(job.jobId));
@@ -1520,7 +1531,7 @@ export async function recoverInterruptedBrowserCaptureJobs(
       if (job.status === "RUNNING" || job.status === "FAILED") {
         await store.updateBrowserCaptureJob(job.jobId, {
           status: "QUEUED",
-          statusReason: "Browser Host restarted; recording will resume with the next segment.",
+          statusReason: `${HOST_RESTARTED}; recording will resume with the next segment.`,
           completedAt: null
         });
       }
@@ -1740,9 +1751,12 @@ export const CDP_PROBE_TIMEOUT_MS = 3_000;
 /** How long a Chrome stays with nothing holding it before the orphan sweep closes it (longer than any start, check or move). */
 export const ORPHAN_CHROME_GRACE_MS = 10 * 60_000;
 
+/** How the status reason of a capture the last host left unfinished starts. */
+const HOST_RESTARTED = "Browser Host restarted";
+
 export class CdpClient {
   private nextId = 1;
-  private readonly pending = new Map<number, { key: string; resolve: (value: unknown) => void; reject: (reason: Error) => void }>();
+  private readonly pending = new Map<number, { key: string; method: string; resolve: (value: unknown) => void; reject: (reason: Error) => void }>();
   private readonly listeners = new Set<(event: CdpEvent) => void>();
   /** Targets (a page's CDP session, "" for the browser) whose last command timed out with no answer since (API audit 16/11). */
   private readonly stalls = new Set<string>();
@@ -1753,7 +1767,7 @@ export class CdpClient {
       const message = JSON.parse(data) as {
         id?: number;
         result?: unknown;
-        error?: { message?: string };
+        error?: { code?: number; message?: string };
         method?: string;
         params?: Record<string, unknown>;
         sessionId?: string;
@@ -1764,7 +1778,7 @@ export class CdpClient {
         if (!pending) return;
         this.stalls.delete(pending.key);
         if (message.error) {
-          pending.reject(new Error(message.error.message ?? "Chrome DevTools Protocol command failed."));
+          pending.reject(cdpCommandError(pending.method, message.error));
         } else {
           pending.resolve(message.result ?? {});
         }
@@ -1778,7 +1792,7 @@ export class CdpClient {
     });
     this.ws.addEventListener("close", () => {
       for (const pending of this.pending.values()) {
-        pending.reject(new Error("Chrome DevTools Protocol socket closed."));
+        pending.reject(new CdpGoneError("Chrome DevTools Protocol socket closed."));
       }
       this.pending.clear();
     });
@@ -1789,10 +1803,10 @@ export class CdpClient {
     await withTimeout(
       new Promise<void>((resolve, reject) => {
         ws.addEventListener("open", () => resolve(), { once: true });
-        ws.addEventListener("error", () => reject(new Error("Chrome DevTools Protocol socket failed to open.")), { once: true });
+        ws.addEventListener("error", () => reject(new CdpGoneError("Chrome DevTools Protocol socket failed to open.")), { once: true });
       }),
       timeoutMs,
-      "Timed out opening Chrome DevTools Protocol socket."
+      new CdpGoneError("Timed out opening Chrome DevTools Protocol socket.")
     );
     return new CdpClient(ws, sendTimeoutMs);
   }
@@ -1807,7 +1821,7 @@ export class CdpClient {
   }
 
   async send<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, sessionId?: string, timeoutMs = this.sendTimeoutMs): Promise<T> {
-    if (this.ws.readyState !== WebSocket.OPEN) throw new Error("Chrome DevTools Protocol socket is not open.");
+    if (this.ws.readyState !== WebSocket.OPEN) throw new CdpGoneError("Chrome DevTools Protocol socket is not open.");
     const id = this.nextId;
     this.nextId += 1;
     const key = sessionId ?? "";
@@ -1815,11 +1829,12 @@ export class CdpClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         this.stalls.add(key);
-        reject(new Error(`Chrome DevTools Protocol ${method} timed out after ${timeoutMs}ms.`));
+        reject(new CdpGoneError(`Chrome DevTools Protocol ${method} timed out after ${timeoutMs}ms.`));
       }, timeoutMs);
       timer.unref();
       this.pending.set(id, {
         key,
+        method,
         resolve: (value) => { clearTimeout(timer); resolve(value as T); },
         reject: (reason) => { clearTimeout(timer); reject(reason); }
       });
@@ -1856,6 +1871,18 @@ export class CdpClient {
   close() {
     this.ws.close();
   }
+}
+
+/** After the page can be used (DOMContentLoaded), how long its images, ads and trackers may still hold a navigation. */
+export const LOAD_AFTER_DOM_MS = 5_000;
+
+/** Navigates and waits for the load event: 46 of 175 slow agent actions (19-22/12) ran out 15 s on usable pages that never fire it. */
+export async function navigateAndLoad(client: Pick<CdpClient, "send" | "waitFor">, sessionId: string, url: string, afterDomMs = LOAD_AFTER_DOM_MS): Promise<void> {
+  const loaded = client.waitFor("Page.loadEventFired", sessionId, 15_000).catch(() => null);
+  const usable = client.waitFor("Page.domContentEventFired", sessionId, 15_000).then(() => sleep(afterDomMs), () => undefined);
+  const { loaderId, errorText } = await client.send<{ loaderId?: string; errorText?: string }>("Page.navigate", { url }, sessionId);
+  // No loader is the same document (only its #fragment changed); an error is a download or a dead address. Neither fires a load.
+  if (loaderId && !errorText) await Promise.race([loaded, usable]);
 }
 
 export interface BrowserRuntimeCommandClient {
@@ -1907,8 +1934,11 @@ function windowsVirtualKeyCodeFor(key: string, code: string | undefined): number
       NumpadSubtract: 109, NumpadDecimal: 110, NumpadDivide: 111
     };
     if (Object.hasOwn(physical, code)) return physical[code]!;
+    // format: keyboard-layout
     if (/^Key[A-Z]$/.test(code)) return code.charCodeAt(3);
+    // format: keyboard-layout
     if (/^Digit[0-9]$/.test(code)) return code.charCodeAt(5);
+    // format: keyboard-layout
     if (/^Numpad[0-9]$/.test(code)) return 96 + Number(code.slice(6));
     const functionKey = /^F([1-9]|1[0-9]|2[0-4])$/.exec(code);
     if (functionKey) return 111 + Number(functionKey[1]);
@@ -2050,7 +2080,7 @@ export async function dispatchBrowserRuntimeInput(
       cdpSessionId
     ).catch((error: unknown) => {
       // Work/Hugo 20/11: an app that resends an end Chrome already took (its first answer timed out) finds the touch over: nothing is left to end.
-      if (input.eventType !== "touchStart" && error instanceof Error && error.message.startsWith("Must send a TouchStart first")) return;
+      if (input.eventType !== "touchStart" && (input.eventType === "touchMove" || !input.touchPoints.length) && (error as { cdpCode?: unknown }).cdpCode === CDP_INVALID_PARAMS) return;
       throw error;
     });
   } else if (input.type === "DIALOG") {
@@ -2078,7 +2108,7 @@ async function waitForChromeWebSocket(process: ChildProcessWithoutNullStreams, t
       let stderr = "";
       process.stderr.on("data", (chunk: Buffer) => {
         stderr += chunk.toString("utf8");
-        const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        const match = stderr.match(/(ws:\/\/\S+)/);
         if (match?.[1]) resolve(match[1]);
       });
       process.once("error", (error) => reject(error));
@@ -2105,7 +2135,8 @@ async function stopChromeBestEffort(process: ChildProcessWithoutNullStreams, cli
     }
     if (isRunning()) {
       process.kill("SIGKILL");
-      await withTimeout(exited, 1000, "Chrome exit timed out.").catch(() => undefined);
+      // A killed Chrome still finishes its blocked disk writes: under IO pressure (21/12, load 30) that outlived 1 s and every route change failed.
+      await withTimeout(exited, 10_000, "Chrome exit timed out.").catch(() => undefined);
     }
     if (isRunning()) throw new Error("Chrome did not exit; its display remains reserved.");
   } finally {
@@ -2203,14 +2234,16 @@ export async function applyRestoreState(
   const scrollY = restore.scrollY ?? null;
   const scrollX = restore.scrollX ?? null;
   const paused = restore.videoPaused;
-  if (scrollY === null && paused === undefined) return;
+  if (scrollY === null && typeof paused !== "boolean") return;
+  // Only a page that had a video waits for one: every other restore ran out the 8 s (22/12, a quarter of all starts).
+  const hadVideo = typeof paused === "boolean";
   const deadline = Date.now() + 8_000;
   for (;;) {
     const expression = [
       "(() => {",
       `const sx = ${scrollX === null ? "null" : String(scrollX)};`,
       `const sy = ${scrollY === null ? "null" : String(scrollY)};`,
-      `const paused = ${paused === undefined ? "null" : paused ? "true" : "false"};`,
+      `const paused = ${hadVideo ? String(paused) : "null"};`,
       "const ok = { scrolled: false, media: false };",
       "if (sy !== null && Number.isFinite(window.scrollY)) { window.scrollTo(sx === null ? 0 : sx, sy); ok.scrolled = true; }",
       "const v = document.querySelector('video');",
@@ -2226,7 +2259,7 @@ export async function applyRestoreState(
         cdpSessionId
       )) as { result?: { value?: { scrolled?: boolean; media?: boolean } } };
       const value = readRuntimeValue(result);
-      ready = value?.scrolled === true && value?.media === true;
+      ready = (scrollY === null || value?.scrolled === true) && (!hadVideo || value?.media === true);
     } catch {
       ready = false;
     }
@@ -2617,11 +2650,13 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
   const capacity = new BrowserCapacityGate(browserSessionCap(browserMemoryBytes()), 4);
   const captureQueue: string[] = [];
   const captureCommands = new Map<string, "STOP" | "CANCEL">();
-  const requestGuard = new BrowserRequestGuard([
+  const allowedLocalOrigins = [
     config.browserEvidenceTargetOrigin,
     config.harnessOrigin,
     ...googleReturnOrigins(config.browserEvidenceTargetOrigin, process.env.SPACE_GOOGLE_REDIRECT_URI || process.env.GOOGLE_REDIRECT_URI)
-  ]);
+  ];
+  const requestGuard = new BrowserRequestGuard(allowedLocalOrigins);
+  let directFence: ReturnType<typeof startFenceProxy> | undefined;
   let capturePumpRunning = false;
   const webAuthn = webAuthnNames();
   const webAuthnScript = webAuthnPageScript(webAuthn);
@@ -2935,17 +2970,52 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     const pane = await Promise.resolve(store.getPane(paneId)).catch(() => null);
     if (!pane) return null;
     const freelance = pane.mode === "FREELANCE_COPILOT" ? resolveFreelanceCopilotPaneMetadata(pane.freelanceCopilotMetadata).settings : null;
-    const route = freelance ? freelance.browserEgress : await Promise.resolve(store.getPaneBrowserRoute(paneId)).catch(() => null);
+    // An unreadable stored route fails closed: a Browser Host older than the route list opened UpCloud panes direct (operator 21/12).
+    const route = freelance ? freelance.browserEgress : await store.getPaneBrowserRoute(paneId);
     if (!route) return null;
-    const pac = freelance ? freelanceEgressPac(freelance, config.vpnSocksProxies) : browserRoutePac(route, config.vpnSocksProxies);
+    let pac: string | null;
+    try { pac = freelance ? freelanceEgressPac(freelance, config.vpnSocksProxies) : browserRoutePac(route, config.vpnSocksProxies); }
+    catch (error) {
+      console.log(JSON.stringify({ event: "browser_route_unavailable", paneId, route, proxies: Object.keys(config.vpnSocksProxies) }));
+      throw error;
+    }
+    console.log(JSON.stringify({ event: "browser_route_resolved", paneId, route, proxied: Boolean(pac), perPlatform: Boolean(freelance) }));
     if (!pac) return freelance ? null : { args: [], env: {}, key: "direct", route, perPlatform: false };
     const locale = egressLocales[route];
     return {
-      args: [`--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(pac).toString("base64")}`, "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+      args: [`--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(await fencedPac(pac)).toString("base64")}`, "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         ...(locale ? [`--accept-lang=${locale.acceptLang}`] : [])],
       env: locale ? { TZ: locale.timeZone } : {},
       key: createHash("sha256").update(pac).digest("hex"), route, perPlatform: Boolean(freelance)
     };
+  }
+
+  /**
+   * A Chrome on this server's own address resolves a name again after the request guard did, so a short-lived DNS record could move an
+   * http page to a private address (EXT121-G12): http and WebSockets connect through a proxy to the address it checked. https goes
+   * direct: a private server has no certificate for the page's name.
+   * shortcut: a desktop keeps its system proxy, so it is not fenced; add the fence there if it ever serves untrusted users.
+   */
+  const directFencePort = async () => (await (directFence ??= startFenceProxy(undefined, (address) => !isPrivateOrReservedAddress(address), true))).port;
+  // host:port, not the origin: a bypass rule with a scheme would leave out the Space page's own WebSocket.
+  const unfencedHosts = allowedLocalOrigins.filter(Boolean).map((origin) => {
+    const { hostname, port, protocol } = new URL(origin);
+    return `${hostname}:${port || (protocol === "https:" ? 443 : 80)}`;
+  });
+  async function directRouteArgs(): Promise<string[]> {
+    if (config.browserSessionsDesktopWindow) return [];
+    return [`--proxy-server=http=127.0.0.1:${await directFencePort()}`, `--proxy-bypass-list=${["<-loopback>", ...unfencedHosts].join(";")}`];
+  }
+  /** The same fence for the DIRECT hosts of a Freelance PAC that sends only some platforms through a VPN. */
+  async function fencedPac(pac: string): Promise<string> {
+    if (config.browserSessionsDesktopWindow) return pac;
+    return `${pac}
+var spaceRoute = FindProxyForURL;
+FindProxyForURL = function (url, host) {
+  var route = spaceRoute(url, host), at = /^(?:http|ws):\\/\\/([^\\/?#]+)/.exec(url);
+  if (route !== "DIRECT" || !at) return route;
+  return ${JSON.stringify(unfencedHosts)}.indexOf(/:\\d+$/.test(at[1]) ? at[1] : at[1] + ":80") >= 0 ? route : "PROXY 127.0.0.1:${await directFencePort()}";
+};`;
   }
 
   // Chrome's own saved logins are removed before each launch of an agent-driven profile: a saved password is autofilled
@@ -3021,7 +3091,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
           try {
             xvfb = await startXvfb(display, viewport.width, viewport.height, config.browserSessionsXvfbPath);
           } catch (error) {
-            if (displayHeldElsewhere(display)) { heldElsewhere.push(display); continue; }
+            if (displayHeldElsewhere(display) || await xServerAnswers(display)) { heldElsewhere.push(display); continue; }
             releaseDisplay(display);
             throw new SpaceFeatureDisabledError(
               "BROWSER_XVFB_UNAVAILABLE",
@@ -3050,7 +3120,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
         ...(headless ?? []),
         ...(config.browserSessionsDesktopWindow ? [] : PANE_CHROME_GPU_ARGS),
         ...PANE_CHROME_STORAGE_ARGS,
-        ...(egress?.args ?? []),
+        ...(egress?.args.length ? egress.args : await directRouteArgs()),
         "about:blank"
       ],
       { env: { ...childProcessEnv(), HOME: session.profilePath, ...audioEnv, ...egress?.env, ...(xvfb ? { DISPLAY: `:${display}` } : {}) } }
@@ -3279,7 +3349,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
 
   /** After a Chrome or host restart: the pane's tabs in other accounts reopen in those accounts, in the background. */
   async function restoreAccountTabs(session: PaneBrowserSession, runtime: BrowserRuntime): Promise<void> {
-    const tabs = session.pages.filter((page) => page.account && page.url && /^https?:\/\//i.test(page.url)).slice(0, 20);
+    const tabs = session.pages.filter((page) => page.account && page.url && /^https?:\/\//i.test(page.url));
     if (!tabs.length) return;
     const pane = await store.getPane(session.paneId);
     if (pane.mode === "FREELANCE_COPILOT") return;
@@ -3566,7 +3636,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       if (egress && profile && (profile.egressKey ?? "direct") !== egress.key && !(chosen && profile.egressRoute === chosen)) {
         const route = egress.route;
         const others = [...profile.members].filter(member => member.egressKey && member.egressRoute !== route);
-        if (others.length && (!egress.perPlatform || others.some(member => !member.egressRoute))) throw new SpaceConflictError("BROWSER_ROUTE: another pane uses this browser account on another network route; give both the same route, close the other pane, or use another browser account.");
+        if (others.length && (!egress.perPlatform || others.some(member => !member.egressRoute))) throw withHoldCode(new SpaceConflictError("BROWSER_ROUTE: another pane uses this browser account on another network route; give both the same route, close the other pane, or use another browser account."), "BROWSER_ROUTE");
         for (const member of others) await adoptRoute(member.paneId, member.egressRoute, route);
         moved = [...runtimes].filter(([, member]) => member.profile === profile).map(([id]) => id);
         await closeProfile(profile, session.profilePath);
@@ -3609,9 +3679,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       const restore = browserSessionRestoreUrls(session);
       if (restore.activeUrl) {
         const activeUrl = await requestGuard.assertAllowed(restore.activeUrl);
-        const loaded = client.waitFor("Page.loadEventFired", runtime.cdpSessionId, 15_000).catch(() => null);
-        await client.send("Page.navigate", { url: activeUrl }, runtime.cdpSessionId);
-        await loaded;
+        await navigateAndLoad(client, runtime.cdpSessionId, activeUrl);
       }
       for (const rawUrl of restore.backgroundUrls) {
         const url = await requestGuard.assertAllowed(rawUrl);
@@ -3991,9 +4059,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     navigationsInFlight.set(session.sessionId, (navigationsInFlight.get(session.sessionId) ?? 0) + 1);
     try {
       const runtime = await ensureRuntime(current);
-      const load = runtime.client.waitFor("Page.loadEventFired", runtime.cdpSessionId, 15_000).catch(() => null);
-      await runtime.client.send("Page.navigate", { url: targetUrl + fragment }, runtime.cdpSessionId);
-      await load;
+      await navigateAndLoad(runtime.client, runtime.cdpSessionId, targetUrl + fragment);
       await sleep(350);
       const meta = await readPageMetadata(runtime.client, runtime.cdpSessionId);
       current = await store.updatePaneBrowserSession(session.sessionId, {
@@ -4952,6 +5018,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       await Promise.allSettled([...paneStarts.values(), ...runtimeStarts.values(), ...[...googleChecks.values()].map(check => check.promise), ...profileMoves, profileMoveRecovery]);
       await verifyManager.closeAll();
       await Promise.all([...runtimes.keys()].map(dropRuntime));
+      await (await directFence)?.close();
     },
     async recoverCaptureJobs() {
       const recovery = await recoverInterruptedBrowserCaptureJobs(store, config.browserEvidenceArtifactRoot);

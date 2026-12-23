@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { nousDecisionSchema, nousSettingsSchema, type NousTurnFacts } from "@space/contracts";
 import type { NewNousDecision } from "@space/db";
+import { GatewayNoRoomError } from "../src/gateway-fallback.js";
 import { renderNousWorldSections } from "../src/nous/digest.js";
-import { applyMemoryReview, chosenProposals, createMemoryReview, MEMORY_REVIEW_EVERY_TURNS, MEMORY_REVIEW_NO_ROOM_WAIT_MS, parseReview, zenFreeRoutes, type MemoryReviewDeps } from "../src/nous/memory-review.js";
+import { applyMemoryReview, chosenProposals, createMemoryReview, gatewayReviewAsk, MEMORY_REVIEW_EVERY_TURNS, MEMORY_REVIEW_NO_ROOM_WAIT_MS, parseReview, zenFreeRoutes, type MemoryReviewDeps } from "../src/nous/memory-review.js";
 import type { NousToolContext } from "../src/nous/tool-deps.js";
+
+vi.mock("../src/asteroids-arena/providers.js", async (original) => ({ ...await original<object>(), getCodexApiKey: async () => "test-key" }));
+afterEach(() => vi.unstubAllGlobals());
 import { userSkillHandlers } from "../src/nous/user-skills.js";
 
 // Plan clipboard:coWUp-NOwDb6 step 3: a background review proposes memories and skills; nothing is written before the operator's yes.
@@ -79,7 +83,7 @@ describe("Nous memory review", () => {
     const run = harness(turns(MEMORY_REVIEW_EVERY_TURNS));
     run.release();
     const review = createMemoryReview({ ...run.deps, now: () => clock,
-      ask: async (input) => { if (!room) throw new Error("Space Gateway found no route with room: gpt-5.6-luna 429, gemini-3-flash-preview 503."); return run.deps.ask(input); } });
+      ask: async (input) => { if (!room) throw new GatewayNoRoomError("Every route is full."); return run.deps.ask(input); } });
     expect(await review.tick(owner)).toBe(true);
     expect(run.written).toEqual([]);
     expect(run.log[0]).toMatchObject({ ok: false, deferredMs: MEMORY_REVIEW_NO_ROOM_WAIT_MS });
@@ -143,5 +147,12 @@ describe("Nous memory review", () => {
     const fetchImpl = (async () => new Response(JSON.stringify(catalog))) as typeof fetch;
     expect(await zenFreeRoutes(fetchImpl)).toEqual([{ path: "/zen/v1", model: "flint-v1.1-free" }, { path: "/zen/v1", model: "hy4-flash-free" }]);
     expect(await zenFreeRoutes((async () => { throw new Error("down"); }) as typeof fetch)).toEqual([]);
+  });
+
+  it("is still \"no route with room\" when OpenCode Zen's free models refuse too (22/12 03:39Z)", async () => {
+    vi.stubGlobal("fetch", async (url: string) => url.endsWith("/models") ? new Response(JSON.stringify({ data: [{ id: "hy4-flash-free" }] })) : new Response("{}", { status: 429 }));
+    const asked = gatewayReviewAsk({ system: "s", prompt: "p" });
+    await expect(asked).rejects.toBeInstanceOf(GatewayNoRoomError);
+    await expect(asked).rejects.toThrow(/gemini-3-flash-preview 429.*OpenCode Zen: .*hy4-flash-free 429/);
   });
 });

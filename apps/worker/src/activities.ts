@@ -1,10 +1,11 @@
-import { claudeTurnUsage, claudeTurnUsageSource, copilotCliTurnUsage, copilotCliTurnUsageSource, deepSeekCliTurnUsage, deepSeekCliTurnUsageSource, geminiCliTurnUsage, geminiCliTurnUsageSource, hermesCliTurnUsage, hermesCliTurnUsageSource, kimiCliTurnUsage, kimiCliTurnUsageSource, openCodeCliTurnUsage, openCodeCliTurnUsageSource, qwenCliTurnUsage, qwenCliTurnUsageSource } from "./cli-turn-usage.js";
+import { claudeTurnUsage, claudeTurnUsageSource, cliModelUsage, copilotCliTurnUsage, copilotCliTurnUsageSource, deepSeekCliTurnUsage, deepSeekCliTurnUsageSource, geminiCliTurnUsage, geminiCliTurnUsageSource, hermesCliTurnUsage, hermesCliTurnUsageSource, kimiCliTurnUsage, kimiCliTurnUsageSource, openCodeCliTurnUsage, openCodeCliTurnUsageSource, qwenCliTurnUsage, qwenCliTurnUsageSource } from "./cli-turn-usage.js";
 import {
   buildCodexAppServerProcessEnv,
   codexTurnTokenUsage,
   type CodexTokenTotals,
   isCodexAppServerTurnSessionComplete,
   resolveCodexAppServerRequestUserInput,
+  CodexAppServerError,
   runCodexAppServerStdioTurnSession,
   type CodexAppServerJsonRpcMessage,
   type CodexAppServerProviderRoute,
@@ -22,6 +23,7 @@ import type { Artifact, DummyTurnInput, DummyTurnResult, Provider, RoomAgentRoom
 import {
   DOT_TOOL_GATEWAY_VERSION,
   DOT_WORKSPACE_ROOT,
+  dotCliRoute,
   estimateAgentRunCost,
   modelPriceCatalogSchema,
   type AgentRunMeasuredUsage,
@@ -80,8 +82,9 @@ import { evaluateCompletedTaskResult } from "./task-result-evaluation.js";
 import { noteActivityFailureReason } from "./activity-observability.js";
 import { observeTurnActivity, recordTurnStatePersistenceFailure } from "./turn-observability.js";
 import { dotGatewayDeveloperInstructions, dotGatewayDynamicTools, dotGatewayIdentity, handleDotToolCall, nativeChatThreadConfig } from "./dot-tool-gateway.js";
+import { runDotCliTurn } from "./dot-cli-turn.js";
 import { openCodeTurnUsage, openCodeTurnUsageSource, type OpenCodeTurnUsage } from "./opencode-turn-usage.js";
-import { isLightCodexPane, LIGHT_CODEX_RUNTIME_ID, SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { CODEX_RUNTIME_UNAVAILABLE_TEXTS, CODEX_TURN_TIMEOUT_TEXT, isLightCodexPane, LIGHT_CODEX_RUNTIME_ID, SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
 
 let cachedStore: PostgresSpaceStore | null = null;
 
@@ -738,7 +741,7 @@ async function defaultStdioTurnExecutor(
   try {
     return await run(input.agentThreadId ?? null, recovery?.turnId ?? null);
   } catch (error) {
-    if (input.agentThreadId && isCodexAppServerThreadNotFoundError(error)) {
+    if (input.agentThreadId && error instanceof CodexAppServerError && error.code === "THREAD_NOT_FOUND") {
       return run(null, null);
     }
     throw error;
@@ -800,10 +803,6 @@ async function resolveCodexAppServerTurnRuntime(
     runtime: providerRuntimeFromProvider(provider),
     gate: null
   };
-}
-
-function isCodexAppServerThreadNotFoundError(error: unknown): boolean {
-  return error instanceof Error && /thread not found/i.test(error.message);
 }
 
 function isSpaceAgentTurn(input: DummyTurnInput): input is DummyTurnInput & {
@@ -1741,23 +1740,40 @@ async function recordSpaceAgentRunCompleted(
   return roomAgentOutcome;
 }
 
+/** A room is hard-deleted with its runs (SPACEAPP-WORKER-3): nothing is left to record. A run missing from a living room still throws. A turn that completes after the delete lands here too, through its caller's catch. */
+async function unlessRoomDeleted(store: SpaceStore, roomId: string, record: () => Promise<void>): Promise<void> {
+  try {
+    await record();
+  } catch (error) {
+    if (!(error instanceof SpaceNotFoundError)) throw error;
+    try {
+      await store.getRoom(roomId);
+    } catch (roomError) {
+      if (roomError instanceof SpaceNotFoundError) return;
+    }
+    throw error;
+  }
+}
+
 async function recordSpaceAgentRunFailed(input: DummyTurnInput, reasonCode: string, message: string, storeOverride?: SpaceStore): Promise<void> {
   if (!isSpaceAgentTurn(input)) return;
   const store = getCompletionStore(storeOverride);
   if (!store) return;
   const workflowId = buildCodexAppServerTurnWorkflowId(input);
-  // The TURN_FAILED event uses the originating request id as its trace id, so
-  // the failure is found by the same id as the API request and worker logs.
-  await store.updateSpaceAgentRunByWorkflowId(workflowId, {
-    status: "FAILED",
-    errorCode: reasonCode,
-    errorMessage: message,
-    completedAt: new Date().toISOString()
-  }, input.traceId);
-  await store.updateSpaceAgentMessage(input.agentAssistantMessageId, { content: message, status: "FAILED" });
-  await store.updateSpaceAgentSession(input.agentSessionId, {
-    status: reasonCode.endsWith("_DISABLED") || reasonCode.includes("CONFIG") ? "BLOCKED" : "ERROR",
-    lastSyncedAt: new Date().toISOString()
+  await unlessRoomDeleted(store, input.roomId, async () => {
+    // The TURN_FAILED event uses the originating request id as its trace id, so
+    // the failure is found by the same id as the API request and worker logs.
+    await store.updateSpaceAgentRunByWorkflowId(workflowId, {
+      status: "FAILED",
+      errorCode: reasonCode,
+      errorMessage: message,
+      completedAt: new Date().toISOString()
+    }, input.traceId);
+    await store.updateSpaceAgentMessage(input.agentAssistantMessageId, { content: message, status: "FAILED" });
+    await store.updateSpaceAgentSession(input.agentSessionId, {
+      status: reasonCode.endsWith("_DISABLED") || reasonCode.includes("CONFIG") ? "BLOCKED" : "ERROR",
+      lastSyncedAt: new Date().toISOString()
+    });
   });
 }
 
@@ -1767,16 +1783,18 @@ async function recordSpaceAgentRunInterrupted(input: DummyTurnInput, message: st
   const store = getCompletionStore(storeOverride);
   if (!store) return;
   const workflowId = buildCodexAppServerTurnWorkflowId(input);
-  await store.updateSpaceAgentRunByWorkflowId(workflowId, {
-    status: "INTERRUPTED",
-    errorCode,
-    errorMessage: message,
-    completedAt: new Date().toISOString()
-  }, input.traceId);
-  await store.updateSpaceAgentMessage(input.agentAssistantMessageId, { content: message, status: "INTERRUPTED" });
-  await store.updateSpaceAgentSession(input.agentSessionId, {
-    status: "READY",
-    lastSyncedAt: new Date().toISOString()
+  await unlessRoomDeleted(store, input.roomId, async () => {
+    await store.updateSpaceAgentRunByWorkflowId(workflowId, {
+      status: "INTERRUPTED",
+      errorCode,
+      errorMessage: message,
+      completedAt: new Date().toISOString()
+    }, input.traceId);
+    await store.updateSpaceAgentMessage(input.agentAssistantMessageId, { content: message, status: "INTERRUPTED" });
+    await store.updateSpaceAgentSession(input.agentSessionId, {
+      status: "READY",
+      lastSyncedAt: new Date().toISOString()
+    });
   });
 }
 
@@ -1951,7 +1969,7 @@ export async function recordCodexAppServerTurnFailed(input: DummyTurnInput): Pro
 }
 
 function classifyCodexExecutorFailure(error: unknown): { reasonCode: string; message: string; metadata: Record<string, unknown> } {
-  const rawMessage = error instanceof Error ? error.message : "";
+  const code = error instanceof CodexAppServerError ? error.code : null;
   const metadata = {
     executorFailure: {
       name: error instanceof Error ? error.name : typeof error,
@@ -1967,38 +1985,37 @@ function classifyCodexExecutorFailure(error: unknown): { reasonCode: string; mes
       metadata: { executorFailure: { ...metadata.executorFailure, kind: "state_unavailable" } }
     };
   }
-  if (/timed out|timeout/i.test(rawMessage)) {
+  if (code === "TURN_TIMEOUT") {
     return {
       reasonCode: "CODEX_APP_SERVER_TURN_TIMEOUT",
-      message: "Codex App Server turn timed out before completion. The worker now keeps the session fail-closed; inspect worker readiness or increase SPACE_CODEX_APP_SERVER_TURN_TIMEOUT_MS.",
+      message: CODEX_TURN_TIMEOUT_TEXT,
       metadata: { executorFailure: { ...metadata.executorFailure, kind: "timeout" } }
     };
   }
-  if (/enoent|not found|spawn/i.test(rawMessage)) {
+  if (code === "COMMAND_UNAVAILABLE") {
     return {
       reasonCode: "CODEX_APP_SERVER_COMMAND_UNAVAILABLE",
-      message: "Codex App Server command could not be started by the Space worker. Verify SPACE_CODEX_APP_SERVER_COMMAND and the space service-user command path.",
+      message: CODEX_RUNTIME_UNAVAILABLE_TEXTS.COMMAND_UNAVAILABLE,
       metadata: { executorFailure: { ...metadata.executorFailure, kind: "command_unavailable" } }
     };
   }
-  if (/exited before/i.test(rawMessage)) {
+  if (code === "EXITED") {
     return {
       reasonCode: "CODEX_APP_SERVER_EXITED",
-      message: "Codex App Server exited before the turn completed. Run the Codex App Server handshake/turn smoke and inspect space-worker logs.",
+      message: CODEX_RUNTIME_UNAVAILABLE_TEXTS.EXITED,
       metadata: { executorFailure: { ...metadata.executorFailure, kind: "exited" } }
     };
   }
-  if (/invalid json/i.test(rawMessage)) {
+  if (code === "PROTOCOL_ERROR") {
     return {
       reasonCode: "CODEX_APP_SERVER_PROTOCOL_ERROR",
       message: "Codex App Server returned an invalid protocol message before the turn completed. Run the Codex App Server handshake/turn smoke.",
       metadata: { executorFailure: { ...metadata.executorFailure, kind: "protocol" } }
     };
   }
-  const rpcFailure = /^Codex App Server ([a-zA-Z]+\/[a-zA-Z]+) returned an error\.$/.exec(rawMessage);
-  if (rpcFailure) return { reasonCode: "CODEX_APP_SERVER_RPC_FAILED",
-    message: `Codex App Server ${rpcFailure[1]} rejected the request.`,
-    metadata: { executorFailure: { ...metadata.executorFailure, kind: "rpc", method: rpcFailure[1] } } };
+  if (error instanceof CodexAppServerError) return { reasonCode: "CODEX_APP_SERVER_RPC_FAILED",
+    message: `Codex App Server ${error.method} rejected the request.`,
+    metadata: { executorFailure: { ...metadata.executorFailure, kind: "rpc", method: error.method } } };
   return {
     reasonCode: "CODEX_APP_SERVER_EXECUTOR_FAILED",
     message: "Codex App Server worker execution failed before completion. Run the Codex App Server handshake/turn smoke and inspect space-worker logs.",
@@ -2233,47 +2250,52 @@ async function runOpenCodeAgentTurnImplementation(
   try {
     const durableRun = await markSpaceAgentRunStarted(parsed, options.completionStore);
     await ensureCliTurnWorkflowRow(parsed, durableRun, { completionStore: options.completionStore, env: options.env });
-    const control = await readOpenCodeServerControl(
-      parsed.providerSessionId,
-      openCodeAgentTurnStateRoot(parsed.providerSessionId, config.stateRoot)
-    );
-    if (!control) {
-      return recordOpenCodeAgentTurnFailure(
-        parsed,
-        "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
-        `Live OpenCode control for session ${parsed.providerSessionId} is unavailable.`,
-        {},
-        options.completionStore
+    const dotTurn = await executeDotCliTurn(parsed, abortSignal, options.completionStore, options.env);
+    let turn: { text: string | null; usage: OpenCodeTurnUsage | null } | null = dotTurn;
+    if (!turn) {
+      const control = await readOpenCodeServerControl(
+        parsed.providerSessionId,
+        openCodeAgentTurnStateRoot(parsed.providerSessionId, config.stateRoot)
       );
-    }
-    if (!(await openCodeServerIsHealthy(control))) {
-      return recordOpenCodeAgentTurnFailure(
-        parsed,
-        "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
-        "The OpenCode server is not healthy.",
-        {},
-        options.completionStore
-      );
-    }
-    const busy = await readOpenCodeSessionTurnActive(control, control.nativeSessionId);
-    if (busy !== false) {
-      return recordOpenCodeAgentTurnFailure(
-        parsed,
-        busy ? "OPENCODE_SESSION_BUSY" : "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
-        busy ? "The OpenCode session is already busy with another turn." : "The OpenCode session state could not be read.",
-        {},
-        options.completionStore
-      );
-    }
+      if (!control) {
+        return recordOpenCodeAgentTurnFailure(
+          parsed,
+          "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
+          `Live OpenCode control for session ${parsed.providerSessionId} is unavailable.`,
+          {},
+          options.completionStore
+        );
+      }
+      if (!(await openCodeServerIsHealthy(control))) {
+        return recordOpenCodeAgentTurnFailure(
+          parsed,
+          "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
+          "The OpenCode server is not healthy.",
+          {},
+          options.completionStore
+        );
+      }
+      const busy = await readOpenCodeSessionTurnActive(control, control.nativeSessionId);
+      if (busy !== false) {
+        return recordOpenCodeAgentTurnFailure(
+          parsed,
+          busy ? "OPENCODE_SESSION_BUSY" : "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
+          busy ? "The OpenCode session is already busy with another turn." : "The OpenCode session state could not be read.",
+          {},
+          options.completionStore
+        );
+      }
 
-    await ensureOpenCodeTurnModel(control, parsed);
-    const { text, usage } = await executeOpenCodeTurnPrompt(control, parsed, config, abortSignal, options.fetchImpl ?? fetch);
+      await ensureOpenCodeTurnModel(control, parsed);
+      turn = await executeOpenCodeTurnPrompt(control, parsed, config, abortSignal, options.fetchImpl ?? fetch);
+    }
+    const { text, usage } = turn;
     if (abortSignal?.aborted) throw abortSignal.reason;
     const metadata = {
       codexAppServer: {
         agentMessageText: text ?? null,
         turnStatus: "COMPLETED",
-        ...(usage ? { tokenUsage: usage.totals, tokenUsageSource: openCodeTurnUsageSource, tokenUsageModel: usage.model } : {})
+        ...(usage ? { tokenUsage: usage.totals, tokenUsageSource: dotTurn ? openCodeCliTurnUsageSource : openCodeTurnUsageSource, tokenUsageModel: usage.model } : {})
       }
     };
     if (!text) {
@@ -2324,14 +2346,14 @@ async function runOpenCodeAgentTurnImplementation(
 }
 
 export function classifyOpenCodeExecutorFailure(error: unknown): { reasonCode: string; message: string; metadata: Record<string, unknown> } {
-  const rawMessage = error instanceof Error ? error.message : "";
   const metadata = {
     executorFailure: {
       name: error instanceof Error ? error.name : typeof error,
       kind: "unknown"
     }
   };
-  if (/timed out|timeout/i.test(rawMessage)) {
+  // AbortSignal.timeout ends the request with this DOMException.
+  if (error instanceof Error && error.name === "TimeoutError") {
     return {
       reasonCode: "OPENCODE_TURN_TIMEOUT",
       message: "OpenCode turn timed out before completion. The worker now keeps the session fail-closed; inspect worker readiness or increase SPACE_OPENCODE_MESSAGE_TIMEOUT_MS.",
@@ -2564,7 +2586,7 @@ async function runCliAgentTurnImplementation(
     abortSignal?.throwIfAborted();
     const durableRun = await markSpaceAgentRunStarted(parsed, options.completionStore);
     await ensureCliTurnWorkflowRow(parsed, durableRun, options);
-    const { text, usage } = await executeCliAgentTurnPrompt(runtimeId, parsed, config, abortSignal, options.completionStore);
+    const { text, usage } = await executeCliAgentTurnPrompt(runtimeId, parsed, config, abortSignal, options.completionStore, options.env);
     if (abortSignal?.aborted) throw abortSignal.reason;
     const metadata = { codexAppServer: { agentMessageText: text ?? null, turnStatus: "COMPLETED",
       ...(usage ? { tokenUsage: usage.totals, tokenUsageSource: runtimeId === "cli:opencode" ? openCodeCliTurnUsageSource : runtimeId === "cli:gemini" ? geminiCliTurnUsageSource : runtimeId === "cli:qwen" ? qwenCliTurnUsageSource : runtimeId === "cli:deepseek" ? deepSeekCliTurnUsageSource : runtimeId === "cli:kimi" ? kimiCliTurnUsageSource : runtimeId === "cli:copilot" ? copilotCliTurnUsageSource : runtimeId === "cli:hermes" ? hermesCliTurnUsageSource : claudeTurnUsageSource, tokenUsageModel: usage.model } : {}) } };
@@ -2696,13 +2718,30 @@ async function recordCliAgentTurnFailure(
   return result;
 }
 
+/** A Dot's turn with its Space tools on a provider other than Codex; null when this turn has none (its model has no such run). */
+async function executeDotCliTurn(input: DummyTurnInput, abortSignal: AbortSignal | undefined, storeOverride?: SpaceStore, env?: NodeJS.ProcessEnv
+): Promise<{ text: string | null; usage: ReturnType<typeof claudeTurnUsage> } | null> {
+  const store = getCompletionStore(storeOverride);
+  const route = dotCliRoute(input.providerId, input.modelId);
+  const repository = route && input.toolGateway === DOT_TOOL_GATEWAY_VERSION && input.toolGatewayMcpUrl && dotGatewayIdentity(input) ? getDotsRepository(env) : null;
+  if (!route || !repository || !store) return null;
+  const config = getCliAgentTurnActivityConfig(env);
+  const result = await runDotCliTurn({ turnInput: input, config: getCodexAppServerTurnActivityConfig(env), store, repository, canonicalMemory: canonicalMemoryBridgeFromEnv(env) },
+    { mcpUrl: input.toolGatewayMcpUrl!, timeoutMs: config.turnTimeoutMs }, abortSignal ?? new AbortController().signal);
+  if (Buffer.byteLength(result.text, "utf8") > config.maxOutputBytes) throw new CliAgentTurnOutputLimitError(config.maxOutputBytes);
+  return { text: result.text.trim() || null, usage: cliModelUsage(result.tokens, route.provider) };
+}
+
 async function executeCliAgentTurnPrompt(
   runtimeId: string,
   input: DummyTurnInput,
   config: CliAgentTurnActivityConfig,
   abortSignal: AbortSignal | undefined,
-  storeOverride?: SpaceStore
+  storeOverride?: SpaceStore,
+  env?: NodeJS.ProcessEnv
 ): Promise<{ text: string | null; usage: ReturnType<typeof claudeTurnUsage> }> {
+  const dotTurn = await executeDotCliTurn(input, abortSignal, storeOverride, env);
+  if (dotTurn) return dotTurn;
   const workspaceDir = await resolveTurnWorkspace(input, storeOverride);
   const { stdout, stderr } = await runCliAgentTurnProcess(
     runtimeId,

@@ -1,5 +1,6 @@
 import type { Pane } from "@space/contracts";
 import { cliRuntimeLabel } from "../../cli-runtime-presentation.js";
+import { cliPaneTitle } from "../../cli-adapters/terminal-screen.js";
 
 // Display labels for pane modes and the titles of new and minimized panes.
 
@@ -48,7 +49,7 @@ export function paneTitleForMode(mode: Pane["mode"], index: number): string {
 }
 
 export function formatPaneFullTitle(pane: Pick<Pane, "mode" | "title"> & { paneName?: string | null }): string {
-  const baseTitle = pane.mode === "TERMINAL" ? pane.title.replace(/^Terminal\b/i, "CLI") : pane.title;
+  const baseTitle = pane.mode === "TERMINAL" ? cliPaneTitle(pane.title) : pane.title;
   if (!pane.paneName) return baseTitle;
   if (!baseTitle || baseTitle.trim().toLowerCase() === pane.paneName.trim().toLowerCase()) return pane.paneName;
   return `${pane.paneName} · ${baseTitle}`;
@@ -56,7 +57,7 @@ export function formatPaneFullTitle(pane: Pick<Pane, "mode" | "title"> & { paneN
 
 /** Second line of a minimized pane card: the task title, or the CLI / pane type when there is none. */
 export function minimizedPaneSubtitle(pane: Pick<Pane, "mode" | "title" | "terminalRuntimeId"> & { paneName?: string | null }): string {
-  const baseTitle = pane.mode === "TERMINAL" ? pane.title.replace(/^Terminal\b/i, "CLI") : pane.title;
+  const baseTitle = pane.mode === "TERMINAL" ? cliPaneTitle(pane.title) : pane.title;
   if (pane.paneName && baseTitle && baseTitle.trim().toLowerCase() !== pane.paneName.trim().toLowerCase()) return baseTitle;
   if (pane.mode === "TERMINAL") return cliRuntimeLabel(pane.terminalRuntimeId) ?? "CLI";
   return paneModeLabel(pane.mode);

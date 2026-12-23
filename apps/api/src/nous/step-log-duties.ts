@@ -11,6 +11,7 @@ import { markTurnOpened, noteTurnPanes, openWhileBriefHeld } from "./turn-opened
  * by their turn id). Refs, ids, states and dates only: never a prompt, brief or answer text. Read by `space-nous-step-log.mjs --coverage`.
  */
 type Step = [string, Record<string, unknown>];
+// format: id-prefix
 const COPILOT_LINE = /^(MAIL|MARKETING|FREELANCE|JOB|DESIGN|APP_STUDIO|VIDEO|SECURITY|MONITORING|ENGINEER) (\S+) \[[^\]]*\](?: pane (pane:\S+?))?:/gm;
 const COPILOT_KIND_BY_MODE: Partial<Record<Pane["mode"], NousCopilot>> = {
   MAIL_COPILOT: "MAIL", MARKETING_COPILOT: "MARKETING", FREELANCE_COPILOT: "FREELANCE", JOB_APPLY: "JOB", DESIGN: "DESIGN",
@@ -29,7 +30,9 @@ export const copilotItemsMeta = (items: readonly Pick<NousCopilotItem, "copilot"
 });
 // The pool a pane model id draws on (quota-handover.ts quotaPool's names); 1/12 "claude:opus" and "space-gateway-claude/…" read as codex (false RED).
 // shortcut: by model id only (the step has no pane runtime), so a Claude model on an Antigravity pane reads claude; pass the runtime if that case shows up.
+// format: id-prefix
 const modelPool = (id: string) => /^space-gateway-claude[/:]/i.test(id) ? "anthropic" : /^claude[-:]/i.test(id) ? "claude"
+  // format: id-prefix
   : /^gemini[-:]/i.test(id) ? "gemini" : /^(gpt-|o[1-9]|codex)/i.test(id) ? "codex" : null;
 const cut = (value: unknown) => typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 160) : undefined;
 
@@ -75,11 +78,12 @@ export function dutySteps(name: string, args: Record<string, unknown>, ctx: Pick
         panes: Object.fromEntries(items.filter(([, , , pane]) => pane).map(([, copilot, , pane]) => [pane, copilot])) } : {}) }]];
   }
   // Mail campaigns are the marketing program's pipeline: each draft, check, submit, approve or resume is its act.
-  if (/^space_mail_campaign_(draft|lab|submit|approve|resume)$/.test(name)) return [["program", { ...base, action: name.slice("space_mail_campaign_".length),
+  if (CAMPAIGN_ACTS.has(name)) return [["program", { ...base, action: name.slice("space_mail_campaign_".length),
     page: "marketing", program: args.campaign ?? "new campaign" }]];
   return [];
 }
 
+const CAMPAIGN_ACTS = new Set(["draft", "lab", "submit", "approve", "resume"].map((act) => `space_mail_campaign_${act}`));
 function programFields(args: Record<string, unknown>) {
   const entry = (args.entry && typeof args.entry === "object" ? args.entry : {}) as Record<string, unknown>;
   const reapply = (entry.reapply && typeof entry.reapply === "object" ? entry.reapply : {}) as Record<string, unknown>;

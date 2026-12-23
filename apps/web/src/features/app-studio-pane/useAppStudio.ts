@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRuntimeRegistry, AppStudioEvent, AppStudioPaneMetadata, AppStudioPreview, AppStudioRunStatus, CopilotRunStart, Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
+import { useKeptAnswer } from "../copilot-kit/kept-answers.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { subscribeAppStudioLiveEvents } from "./live-events.js";
 
@@ -34,6 +35,10 @@ export function useAppStudioData(pane: Pane, enabled: boolean): AppStudioData {
   const inFlight = useRef<Promise<void> | null>(null);
   const lastJson = useRef("");
 
+  // The settings are not shown from the kept copy: an edit would save old ones back.
+  const show = useCallback(({ run, previews, events }: Pick<AppStudioData, "run" | "previews" | "events">) => { setRun(run); setPreviews(previews); setEvents(events); }, []);
+  const { keep } = useKeptAnswer(`app-studio:${pane.id}`, enabled, show);
+
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
@@ -47,6 +52,7 @@ export function useAppStudioData(pane: Pane, enabled: boolean): AppStudioData {
           setRun(state.run);
           setPreviews(state.previews);
           setEvents(state.events);
+          keep({ run: state.run, previews: state.previews, events: state.events });
         }
         setError(null);
       } catch (caught) {
@@ -56,7 +62,7 @@ export function useAppStudioData(pane: Pane, enabled: boolean): AppStudioData {
       }
     })();
     return inFlight.current;
-  }, [pane.id]);
+  }, [keep, pane.id]);
 
   useEffect(() => {
     if (!enabled) return;

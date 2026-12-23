@@ -11,7 +11,7 @@ import { getApiConfig } from "../src/config.js";
 
 // Sign-in for the Nous Android app (plan clipboard:VLBu2ge110ho step 4, Nous decision 2026-10-23): RFC 8252 with PKCE (S256), a
 // one-time code sent only to com.oll4.spaceapp.nous:/oauth2redirect, redeemed with code + verifier + app for a fixed 30-day device
-// session of its own, listed and revocable in Settings > Account > Devices. The old ?mobile=true and desktop paths stay as they were.
+// session of its own, listed and revocable in Settings > Account > Devices. The desktop path stays as it was.
 const secret = "app-signin-test-secret-1234567890";
 const clientId = "app-signin-client";
 const googleKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -207,10 +207,11 @@ describe("Nous Android app sign-in", () => {
     expect(String(callback.headers.location)).toMatch(/^\/\?authError=/);
   });
 
-  it("leaves the old mobile and plain web sign-ins as they were", async () => {
+  it("puts no session in a spaceapp:// link for the retired ?mobile=true, and leaves the plain web sign-in as it was (EXT121-G3)", async () => {
     const owner = linkedOwner();
     const mobile = await signIn("/api/auth/google/start?mobile=true", owner.token);
-    expect(mobile.callback.body).toContain("spaceapp://auth/callback?token=");
+    expect(mobile.callback.headers.location).toBe("/");
+    expect(mobile.callback.body).not.toContain("spaceapp://");
     const web = await signIn("/api/auth/google/start", owner.token);
     expect(web.callback.headers.location).toBe("/");
     expect(web.callback.cookies.find(c => c.name === "space_session")?.value).toBeTruthy();

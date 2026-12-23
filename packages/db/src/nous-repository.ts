@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   nousDecisionSchema, nousMessageSchema, nousTurnFactsError, nousTurnFactsSchema, nousTurnOutcomeSchema, withoutAccountFacts,
-  type NousDecision, type NousDecisionStatus, type NousMessage, type NousMessageKind, type NousMessageStatus, type NousTurnFacts, type NousTurnOutcome
+  type NousDecision, type NousDecisionStatus, type NousAnswerBy, type NousDecisionClosedAs, type NousDecisionOutcomeCode, type NousDecisionRefs, type NousRefusalScope, type NousMessage, type NousMessageKind, type NousMessageStatus, type NousTurnFacts, type NousTurnOutcome
 } from "@space/contracts";
 import { keptRead } from "./kept-read.js";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
@@ -21,6 +21,10 @@ export interface NousAnswerLink { turnId: string | null; createdAt: string; star
 export type NousTurnOutcomes = { turnId: string; endedAt: string; outcomes: NousTurnOutcome[] };
 /** A page further back (rows older than the `before` message), or the dock's latest page (`sinceClear`: after the owner's last Clear). */
 export interface NousMessagePage { before?: string; sinceClear?: boolean }
+
+/** Φ1.3: an answer and the refs only the server writes with it (who answered, the scope of a no, the npm request it carries). */
+export interface NousDecisionAnswerPatch { status: Exclude<NousDecisionStatus, "OPEN">; answer: string | null; refusal?: NousRefusalScope; by?: NousAnswerBy; closedAs?: NousDecisionClosedAs; npmRequest?: NousDecisionRefs["npmRequest"] }
+const answerRefs = (patch: NousDecisionAnswerPatch) => ({ ...(patch.refusal ? { refusal: patch.refusal } : {}), ...(patch.by ? { answeredBy: patch.by } : {}), ...(patch.npmRequest ? { npmRequest: patch.npmRequest } : {}) });
 
 export interface NousRepository {
   addMessage(message: NewNousMessage): Promise<NousMessage>;
@@ -69,8 +73,9 @@ export interface NousRepository {
   /** `before`: only decisions asked before that time (the dock pages older answered decisions with it). */
   listDecisions(owner: string, options: { statuses?: NousDecisionStatus[]; limit?: number; before?: string }): Promise<NousDecision[]>;
   /** Moves an OPEN decision; null when it is no longer open (answered twice, cancelled). */
-  answerDecision(owner: string, id: string, patch: { status: Exclude<NousDecisionStatus, "OPEN">; answer: string | null }): Promise<NousDecision | null>;
-  setDecisionOutcome(owner: string, id: string, outcome: string): Promise<void>;
+  answerDecision(owner: string, id: string, patch: NousDecisionAnswerPatch): Promise<NousDecision | null>;
+  /** `code` null: a hold line on a decision still open. */
+  setDecisionOutcome(owner: string, id: string, outcome: string, code: NousDecisionOutcomeCode | null): Promise<void>;
   /** The operator's feedback on an answered decision; null when it does not exist or is still open. */
   setDecisionFeedback(owner: string, id: string, couldHaveDecided: boolean): Promise<NousDecision | null>;
   listNotes(owner: string): Promise<NousNote[]>;
@@ -87,9 +92,9 @@ export interface NousRepository {
   /** The owner's turns that started at or after `since`, oldest first. */
   listTurnFacts(owner: string, since: string): Promise<NousTurnFacts[]>;
   latestServedTurn(owner: string): Promise<NousTurnFacts | null>;
-  /** Goal 7365014c-e: one row per operator answer to a decision or needs-you card; rows older than 180 days go (class B). */
+  /** Goal 7365014c-e: one row per operator answer to a decision or needs-you card; rows older than 180 days go (class B). A decision, allowance or rail ref already held adds nothing. */
   appendLedger(row: NewNousLedgerRow): Promise<void>;
-  /** The owner's ledger rows at or after `since`, newest first. */
+  /** Every ledger row of the owner at or after `since`, newest first (read in pages, never cut). */
   listLedger(owner: string, since: string): Promise<NousLedgerRow[]>;
   /** Every answer of one source and these kinds at or after `since` (operator 14/12 acceptance rate; no page: a kind's rows within the 180 days kept). */
   ledgerAnswers(owner: string, source: string, kinds: string[], since: string): Promise<string[]>;
@@ -127,11 +132,16 @@ const SCORE_KEEP_MS = 30 * 86_400_000;
 export interface NewNousFileShare { ownerUserId: string; artifactId: string; note: string | null; sharedBy: string; sharedAt: string; expiresAt: string }
 export interface NousFileShare extends NewNousFileShare { id: string }
 
-export interface NewNousLedgerRow { ownerUserId: string; source: string; kind: string; title: string; predicted: string | null; answer: string; match: boolean | null; ref: string | null }
-export interface NousLedgerRow extends NewNousLedgerRow { at: string }
+export interface NewNousLedgerRow { ownerUserId: string; source: string; kind: string; title: string; predicted: string | null; answer: string; match: boolean | null; ref: string }
+/** `ref` is null only on a repeat migration 0500 found. */
+export interface NousLedgerRow extends Omit<NewNousLedgerRow, "ref"> { ref: string | null; at: string }
 const LEDGER_KEEP_MS = 180 * 86_400_000;
+// Sources whose ref may repeat: a card holds Go now visits and then its answer. The unique index of migration 0500 and the Postgres insert name the same two.
+const REPEATING_LEDGER_SOURCES = ["NEEDS_YOU", "ASKS_BACK"];
+// One query of listLedger; it reads pages until the rows end.
+const LEDGER_PAGE = 500;
 const ledgerRow = (row: NewNousLedgerRow): NewNousLedgerRow => ({ ...row, source: clip(row.source, 60), kind: clip(row.kind, 2_000), title: clip(row.title.trim() || "(untitled)", 300),
-  predicted: row.predicted === null ? null : clip(row.predicted, 200), answer: clip(row.answer.trim() || "(no text)", 500), ref: row.ref === null ? null : clip(row.ref, 200) });
+  predicted: row.predicted === null ? null : clip(row.predicted, 200), answer: clip(row.answer.trim() || "(no text)", 500), ref: clip(row.ref, 200) });
 
 /** Tool rows kept beside the dialogue window: a long turn records hundreds, and the dock polls the list every 1.5 s while Nous writes. */
 const NOUS_TOOL_ROWS = 1_500;
@@ -261,15 +271,15 @@ export class InMemoryNousRepository implements NousRepository {
       .filter((decision) => decision.ownerUserId === owner && (!options.statuses || options.statuses.includes(decision.status)) && (!options.before || decision.createdAt < options.before))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, options.limit));
   }
-  async answerDecision(owner: string, id: string, patch: { status: Exclude<NousDecisionStatus, "OPEN">; answer: string | null }) {
+  async answerDecision(owner: string, id: string, patch: NousDecisionAnswerPatch) {
     const decision = this.decisions.get(id);
     if (!decision || decision.ownerUserId !== owner || decision.status !== "OPEN") return null;
-    Object.assign(decision, { status: patch.status, answer: patch.answer, answeredAt: now() });
+    Object.assign(decision, { status: patch.status, answer: patch.answer, answeredAt: now(), closedAs: patch.closedAs ?? null, refs: { ...decision.refs, ...answerRefs(patch) } });
     return structuredClone(decision);
   }
-  async setDecisionOutcome(owner: string, id: string, outcome: string) {
+  async setDecisionOutcome(owner: string, id: string, outcome: string, code: NousDecisionOutcomeCode | null) {
     const decision = this.decisions.get(id);
-    if (decision && decision.ownerUserId === owner) decision.outcome = clip(outcome, 2_000);
+    if (decision && decision.ownerUserId === owner) Object.assign(decision, { outcome: clip(outcome, 2_000), outcomeCode: code });
   }
   async setDecisionFeedback(owner: string, id: string, couldHaveDecided: boolean) {
     const decision = this.decisions.get(id);
@@ -313,7 +323,11 @@ export class InMemoryNousRepository implements NousRepository {
   }
   async appendLedger(row: NewNousLedgerRow) {
     const keep = new Date(Date.now() - LEDGER_KEEP_MS).toISOString();
-    this.ledger = [...this.ledger.filter((entry) => entry.at >= keep), { ...ledgerRow(row), at: now() }];
+    this.ledger = this.ledger.filter((entry) => entry.at >= keep);
+    const added = ledgerRow(row);
+    const held = !REPEATING_LEDGER_SOURCES.includes(added.source.split(":")[0]!)
+      && this.ledger.some((entry) => entry.ownerUserId === added.ownerUserId && entry.source === added.source && entry.ref === added.ref);
+    if (!held) this.ledger.push({ ...added, at: now() });
   }
   async listLedger(owner: string, since: string) {
     return structuredClone(this.ledger.filter((entry) => entry.ownerUserId === owner && entry.at >= since).reverse());
@@ -376,16 +390,16 @@ interface MessageRow {
 interface DecisionRow {
   id: string; ownerUserId: string; category: NousDecision["category"]; title: string; body: string; options: string[]; recommendation: string | null;
   refs: NousDecision["refs"]; action: NousDecision["action"]; status: NousDecisionStatus; answer: string | null; outcome: string | null;
-  createdAt: Date | string; answeredAt: Date | string | null; couldHaveDecided: boolean;
+  createdAt: Date | string; answeredAt: Date | string | null; couldHaveDecided: boolean; closedAs: NousDecision["closedAs"]; outcomeCode: NousDecision["outcomeCode"];
 }
 const messageColumns = `id, owner_user_id AS "ownerUserId", turn_id AS "turnId", kind, status, content, meta, created_at AS "createdAt", updated_at AS "updatedAt"`;
 const decisionColumns = `id, owner_user_id AS "ownerUserId", category, title, body, options, recommendation, refs, action, status, answer, outcome,
-  created_at AS "createdAt", answered_at AS "answeredAt", could_have_decided AS "couldHaveDecided"`;
+  created_at AS "createdAt", answered_at AS "answeredAt", could_have_decided AS "couldHaveDecided", closed_as AS "closedAs", outcome_code AS "outcomeCode"`;
 const messageOf = (row: MessageRow) => nousMessageSchema.parse({ ...row, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) });
 const decisionOf = (row: DecisionRow) => nousDecisionSchema.parse({ ...row, body: withoutAccountFacts(row.body), createdAt: iso(row.createdAt), answeredAt: row.answeredAt === null ? null : iso(row.answeredAt) });
 interface TurnFactsRow extends Omit<NousTurnFacts, "startedAt" | "endedAt"> { startedAt: Date | string; endedAt: Date | string }
 const turnFactsColumns = `turn_id AS "turnId", owner_user_id AS "ownerUserId", reason, status, tools, plan_points AS "planPoints", outcomes,
-  started_at AS "startedAt", ended_at AS "endedAt", model, effort, cost_usd::float8 AS "costUsd", tokens, goal_id AS "goalId", lane_id AS "laneId", error`;
+  started_at AS "startedAt", ended_at AS "endedAt", model, effort, cost_usd::float8 AS "costUsd", tokens, goal_id AS "goalId", lane_id AS "laneId", error, failure_cause AS "failureCause"`;
 interface FileShareRow extends Omit<NousFileShare, "sharedAt" | "expiresAt"> { sharedAt: Date | string; expiresAt: Date | string }
 const fileShareColumns = `id, owner_user_id AS "ownerUserId", artifact_id AS "artifactId", note, shared_by AS "sharedBy", shared_at AS "sharedAt", expires_at AS "expiresAt"`;
 const fileShareOf = (row: FileShareRow): NousFileShare => ({ ...row, sharedAt: iso(row.sharedAt), expiresAt: iso(row.expiresAt) });
@@ -626,13 +640,13 @@ export class PostgresNousRepository implements NousRepository {
     return this.keep(`decisions\n${owner}\n${JSON.stringify(asked)}`, async () => (await this.pool.query<DecisionRow>(`SELECT ${decisionColumns} FROM nous_decisions WHERE owner_user_id = $1
       AND ($2::text[] IS NULL OR status = ANY($2::text[])) AND ($4::timestamptz IS NULL OR created_at < $4) ORDER BY created_at DESC, id DESC LIMIT $3`, asked)).rows.map(decisionOf));
   }
-  async answerDecision(owner: string, id: string, patch: { status: Exclude<NousDecisionStatus, "OPEN">; answer: string | null }) {
-    const result = await this.wrote(`decisions\n${owner}\n`, this.pool.query<DecisionRow>(`UPDATE nous_decisions SET status = $3, answer = $4, answered_at = now()
-      WHERE owner_user_id = $1 AND id = $2 AND status = 'OPEN' RETURNING ${decisionColumns}`, [owner, id, patch.status, patch.answer]));
+  async answerDecision(owner: string, id: string, patch: NousDecisionAnswerPatch) {
+    const result = await this.wrote(`decisions\n${owner}\n`, this.pool.query<DecisionRow>(`UPDATE nous_decisions SET status = $3, answer = $4, answered_at = now(),
+      refs = refs || $5::jsonb, closed_as = $6 WHERE owner_user_id = $1 AND id = $2 AND status = 'OPEN' RETURNING ${decisionColumns}`, [owner, id, patch.status, patch.answer, JSON.stringify(answerRefs(patch)), patch.closedAs ?? null]));
     return result.rows[0] ? decisionOf(result.rows[0]) : null;
   }
-  async setDecisionOutcome(owner: string, id: string, outcome: string) {
-    await this.wrote(`decisions\n${owner}\n`, this.pool.query("UPDATE nous_decisions SET outcome = $3 WHERE owner_user_id = $1 AND id = $2", [owner, id, clip(outcome, 2_000)]));
+  async setDecisionOutcome(owner: string, id: string, outcome: string, code: NousDecisionOutcomeCode | null) {
+    await this.wrote(`decisions\n${owner}\n`, this.pool.query("UPDATE nous_decisions SET outcome = $3, outcome_code = $4 WHERE owner_user_id = $1 AND id = $2", [owner, id, clip(outcome, 2_000), code]));
   }
   async setDecisionFeedback(owner: string, id: string, couldHaveDecided: boolean) {
     const result = await this.wrote(`decisions\n${owner}\n`, this.pool.query<DecisionRow>(`UPDATE nous_decisions SET could_have_decided = $3 WHERE owner_user_id = $1 AND id = $2 AND status <> 'OPEN'
@@ -701,10 +715,10 @@ export class PostgresNousRepository implements NousRepository {
   }
   async addTurnFacts(facts: NousTurnFacts) {
     const turn = nousTurnFactsSchema.parse(facts);
-    await this.pool.query(`INSERT INTO nous_turn_facts (turn_id, owner_user_id, reason, status, tools, plan_points, outcomes, started_at, ended_at, model, effort, cost_usd, tokens, goal_id, error, lane_id)
-      VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16) ON CONFLICT (turn_id) DO NOTHING`,
+    await this.pool.query(`INSERT INTO nous_turn_facts (turn_id, owner_user_id, reason, status, tools, plan_points, outcomes, started_at, ended_at, model, effort, cost_usd, tokens, goal_id, error, lane_id, failure_cause)
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17) ON CONFLICT (turn_id) DO NOTHING`,
     [turn.turnId, turn.ownerUserId, turn.reason, turn.status, JSON.stringify(turn.tools), turn.planPoints, JSON.stringify(turn.outcomes), turn.startedAt, turn.endedAt,
-      turn.model, turn.effort, turn.costUsd, turn.tokens === null ? null : JSON.stringify(turn.tokens), turn.goalId, nousTurnFactsError(turn), turn.laneId ?? null]);
+      turn.model, turn.effort, turn.costUsd, turn.tokens === null ? null : JSON.stringify(turn.tokens), turn.goalId, nousTurnFactsError(turn), turn.laneId ?? null, turn.failureCause]);
     // A turn older than the tail a kept read fetches again (a backfill): its owner's facts are read whole next time.
     if (Date.parse(turn.startedAt) < Date.now() - TURN_FACTS_REREAD_MS) this.turnFacts.delete(turn.ownerUserId);
   }
@@ -740,14 +754,23 @@ export class PostgresNousRepository implements NousRepository {
   }
   async appendLedger(row: NewNousLedgerRow) {
     const entry = ledgerRow(row);
-    await this.pool.query(`INSERT INTO nous_decision_ledger (owner_user_id, source, kind, title, predicted, answer, match, ref) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [entry.ownerUserId, entry.source, entry.kind, entry.title, entry.predicted, entry.answer, entry.match, entry.ref]);
+    // Pruned first: a row past its 180 days must not hold its ref against the new one.
     await this.pool.query("DELETE FROM nous_decision_ledger WHERE owner_user_id = $1 AND at < now() - interval '180 days'", [entry.ownerUserId]);
+    await this.pool.query(`INSERT INTO nous_decision_ledger (owner_user_id, source, kind, title, predicted, answer, match, ref) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      ON CONFLICT (owner_user_id, source, ref) WHERE split_part(source, ':', 1) NOT IN ('NEEDS_YOU', 'ASKS_BACK') DO NOTHING`,
+      [entry.ownerUserId, entry.source, entry.kind, entry.title, entry.predicted, entry.answer, entry.match, entry.ref]);
   }
   async listLedger(owner: string, since: string) {
-    const result = await this.pool.query<NousLedgerRow & { at: Date | string }>(`SELECT owner_user_id AS "ownerUserId", at, source, kind, title, predicted, answer, match, ref
-      FROM nous_decision_ledger WHERE owner_user_id = $1 AND at >= $2 ORDER BY at DESC, id DESC LIMIT 500`, [owner, since]);
-    return result.rows.map((row) => ({ ...row, at: iso(row.at) }));
+    const rows: NousLedgerRow[] = [];
+    // The cursor keeps the database's own text of `at`: a JS date drops the microseconds and would skip or repeat rows.
+    for (let cursor: { cursorAt: string; id: string } | undefined; ;) {
+      const page = await this.pool.query<NousLedgerRow & { at: Date | string; id: string; cursorAt: string }>(`SELECT id::text AS id, at::text AS "cursorAt", owner_user_id AS "ownerUserId", at, source, kind, title, predicted, answer, match, ref
+        FROM nous_decision_ledger WHERE owner_user_id = $1 AND at >= $2 AND ($3::timestamptz IS NULL OR (at, id) < ($3::timestamptz, $4::bigint))
+        ORDER BY at DESC, nous_decision_ledger.id DESC LIMIT ${LEDGER_PAGE}`, [owner, since, cursor?.cursorAt ?? null, cursor?.id ?? null]);
+      rows.push(...page.rows.map(({ id: _id, cursorAt: _cursorAt, ...row }) => ({ ...row, at: iso(row.at) })));
+      if (page.rows.length < LEDGER_PAGE) return rows;
+      cursor = page.rows.at(-1);
+    }
   }
   async ledgerAnswers(owner: string, source: string, kinds: string[], since: string) {
     const result = await this.pool.query<{ answer: string }>("SELECT answer FROM nous_decision_ledger WHERE owner_user_id = $1 AND source = $2 AND kind = ANY($3) AND at >= $4",

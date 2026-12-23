@@ -1335,7 +1335,7 @@ describe("CliPlansMenu", () => {
       fireEvent.click(button);
       await waitFor(() => {
         expect(screen.getByText("Handoff Plan: Claude Code Multi-Account Profiles")).toBeDefined();
-        expect(screen.getByText("COMPLETED")).toBeDefined();
+        expect(screen.getByText("Completed")).toBeDefined();
       });
       // A completed plan is display-only: the pane never re-binds it.
       expect(api.updatePlanProgress).not.toHaveBeenCalled();
@@ -1356,8 +1356,8 @@ describe("CliPlansMenu", () => {
       expect(button.className).not.toContain("is-plan-completed");
       expect(screen.queryByText("✓ 100%")).toBeNull();
       fireEvent.click(button);
-      await waitFor(() => expect(screen.getByText("PARKED")).toBeDefined());
-      expect(screen.queryByText("COMPLETED")).toBeNull();
+      await waitFor(() => expect(screen.getByText("Parked")).toBeDefined());
+      expect(screen.queryByText("Completed")).toBeNull();
     });
 
     it("reads the pane's completed plan again only when the open plans change, not on every reveal (PERF-001 C-3)", async () => {

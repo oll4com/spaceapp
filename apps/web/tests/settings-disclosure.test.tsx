@@ -56,9 +56,9 @@ it("keeps the search over the dock's top padding and aligns switches and ⓘ", a
   const css = readFileSync(resolve(__dirname, "../src/features/settings/settings-disclosure.css"), "utf8");
   const dockPadding = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8").match(/\n\.dock-panel \{[^}]*padding: (?:var\(--dock-pad, )?([\d.]+)rem\)?;/)?.[1];
   expect(dockPadding).toBe("0.75");
-  expect(css).toMatch(/\.agent-settings-dock:not\(\.is-fullscreen\) > \.settings-dock-toolbar \{ top: -\.75rem; margin-top: -\.75rem; padding-top: \.75rem; \}/);
+  expect(css).toMatch(/\.settings-dock:not\(\.is-fullscreen\) > \.settings-dock-toolbar \{ top: -\.75rem; margin-top: -\.75rem; padding-top: \.75rem; \}/);
   expect(css).toMatch(/\.settings-dock-toolbar \{[^}]*position: sticky;[^}]*background: var\(--modern-surface/);
   expect(css).toMatch(/\.space-toggle-label, \.settings-flat-row-copy > strong\) \{\s*display: flex;/);
   expect(css).toMatch(/> \.info-tip \{\s*flex: none;/);
-  expect(css).toMatch(/\.settings-flat-row\.space-toggle \.space-toggle-state \{ min-width: 6\.2em; \}/);
+  expect(css).toMatch(/\.settings-dock \.space-toggle-state \{ display: none; \}/);
 });

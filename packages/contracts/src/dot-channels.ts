@@ -54,9 +54,9 @@ export function parseChannelCommand(raw: string, dotNames: string[]): ChannelCom
   const text = raw.replace(/\s+/g, " ").trim();
   const link = /^link\s+([A-Za-z0-9-]{8,12})$/i.exec(text);
   if (link) { const code = normalizeChannelLinkCode(link[1]!); if (code) return { kind: "link", code }; }
-  if (/^unlink$/i.test(text)) return { kind: "unlink" };
-  if (/^reply here$/i.test(text)) return { kind: "reply-here", enabled: true };
-  if (/^reply privately$/i.test(text)) return { kind: "reply-here", enabled: false };
+  if (text.toLowerCase() === "unlink") return { kind: "unlink" };
+  if (text.toLowerCase() === "reply here") return { kind: "reply-here", enabled: true };
+  if (text.toLowerCase() === "reply privately") return { kind: "reply-here", enabled: false };
   const addressed = /^@?([\p{L}\p{N} _-]{1,80}?)\s*[:,]\s*([\s\S]+)$/u.exec(raw.trim());
   if (addressed) {
     const name = dotNames.find((candidate) => candidate.toLocaleLowerCase() === addressed[1]!.trim().toLocaleLowerCase());

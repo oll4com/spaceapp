@@ -152,11 +152,15 @@ const RANGE = `${DIGITS}(?:,${DIGITS})?`;
 const HUNK_HEADER = new RegExp(`^(?:@@ -${RANGE} \\+${RANGE} @@|@@@ -${RANGE} -${RANGE} \\+${RANGE} @@@|@@@@ -${RANGE} -${RANGE} -${RANGE} \\+${RANGE} @@@@)`, "u");
 /** First `+N` in a hunk header: the new-file start line, used to restore hunk order. */
 const HUNK_NEW_START = new RegExp(`\\+(${DIGITS})`, "u");
+// format: git
 const DIFF_GIT = /^diff --git a\/.+ b\/.+$/su;
+// format: git
 const DIFF_COMBINED = /^diff --combined .+$/su;
+// format: git
 const DIFF_CC = /^diff --cc .+$/su;
 const OLD_FILE = /^--- (?:a\/.+|\/dev\/null)$/su;
 const NEW_FILE = /^\+\+\+ (?:b\/.+|\/dev\/null)$/su;
+// format: git
 const BINARY = /^Binary files .+ differ$/su;
 
 /** Headroom `PRIORITY_PATTERNS_DIFF`: error, importance and security keywords (Unicode `\b`, `(?i)`). */
@@ -413,9 +417,11 @@ function parseDiff(lines: readonly string[]): ParsedDiff {
     }
 
     // File-level markers are checked on every line (hunk bodies included), exactly like upstream.
+    // format: git
     if (line.startsWith("new file mode")) {
       currentFile.isNewFile = true;
       currentFile.originalNewFileModeLine = line;
+    // format: git
     } else if (line.startsWith("deleted file mode")) {
       currentFile.isDeletedFile = true;
       currentFile.originalDeletedFileModeLine = line;

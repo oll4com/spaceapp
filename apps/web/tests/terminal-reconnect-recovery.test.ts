@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { SpaceApiError } from "../src/runtime/SpaceRuntime.js";
-import {
-  createTerminalReconnectCoordinator,
-  isRetryableCliReconnectError
-} from "../src/features/terminal-pane/TerminalPane.js";
+import { createTerminalReconnectCoordinator } from "../src/features/terminal-pane/TerminalPane.js";
+import { isRetryableCliReconnectError } from "../src/cli-adapters/terminal-screen.js";
 import { api } from "../src/live-api.js";
 
 describe("terminal reconnect recovery and retryability", () => {

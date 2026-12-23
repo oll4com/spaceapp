@@ -4,7 +4,7 @@
   margin: 0 0 0.65rem 0;
   padding: 0.85rem;
   border: 1px solid var(--room-border, #343638);
-  border-radius: 12px;
+  border-radius: var(--space-radius-md);
   background: var(--room-surface, #141617);
   display: flex;
   flex-direction: column;
@@ -27,7 +27,7 @@
 .environment-preset-icon-badge {
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   background: color-mix(in srgb, var(--room-accent, #528bff) 12%, var(--room-surface-soft, #1e2225));
   border: 1px solid color-mix(in srgb, var(--room-accent, #528bff) 28%, transparent);
   display: flex;
@@ -58,28 +58,31 @@
   gap: 0.25rem 0.5rem;
 }
 
+/* The ⓘ stays beside the title instead of wrapping alone. */
 .environment-preset-heading-row strong {
-  font-size: 0.86rem;
+  display: flex;
+  align-items: center;
+  font-size: var(--space-font-size-md);
   font-weight: 600;
-  color: var(--room-text, #f4efe5);
+  color: var(--room-text, #eceef2);
   line-height: 1.25;
 }
 
 .environment-preset-mode-tag {
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   padding: 0.15rem 0.45rem;
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   line-height: 1;
   flex-shrink: 0;
 }
 
 .environment-preset-mode-tag.is-custom {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--room-muted, #a2a7ad);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--dock-soft);
+  color: var(--dock-muted);
+  border: 1px solid var(--dock-border);
 }
 
 .environment-preset-mode-tag.is-max {
@@ -89,7 +92,7 @@
 }
 
 .environment-preset-title-wrap small {
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
   color: var(--room-muted, #949a9b);
   line-height: 1.35;
 }
@@ -101,9 +104,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.4rem;
   padding: 0.25rem;
-  border-radius: 9px;
-  background: var(--room-terminal-bg, #0d0e10);
-  border: 1px solid var(--room-border, #2a2e30);
+  border-radius: var(--space-radius-md);
+  background: var(--dock-soft);
+  border: 1px solid var(--dock-border);
   box-sizing: border-box;
 }
 
@@ -115,7 +118,7 @@
   align-items: center;
   gap: 0.45rem;
   padding: 0.45rem 0.55rem;
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--room-muted, #949a9b);
@@ -128,7 +131,7 @@
 }
 
 .environment-pill:hover:not(:disabled):not(.is-active) {
-  color: var(--room-text, #f4efe5);
+  color: var(--room-text, #eceef2);
   background: rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.06);
 }
@@ -151,7 +154,7 @@
 .environment-pill-icon-box {
   width: 1.85rem;
   height: 1.85rem;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -191,25 +194,21 @@
 }
 
 .environment-pill-name {
-  font-size: 0.8rem;
+  font-size: var(--space-font-size-sm);
   font-weight: 650;
-  color: var(--room-text, #f4efe5);
+  color: var(--room-text, #eceef2);
   letter-spacing: -0.01em;
 }
 
-.environment-pill.is-active .environment-pill-name {
-  color: #ffffff;
-}
-
 .environment-pill-hint {
-  font-size: 0.65rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 500;
   color: var(--room-muted, #949a9b);
   line-height: 1.1;
 }
 
 .environment-pill.is-active .environment-pill-hint {
-  color: color-mix(in srgb, var(--room-accent, #528bff) 65%, #ffffff);
+  color: color-mix(in srgb, var(--room-accent, #528bff) 45%, var(--room-text, #ffffff));
 }
 
 /* Pill Active Dot Indicator */
@@ -229,7 +228,7 @@
   flex-direction: column;
   gap: 0.4rem;
   padding: 0.6rem 0.75rem;
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   background: color-mix(in srgb, var(--room-accent, #528bff) 8%, var(--room-surface, #141617));
   border: 1px solid color-mix(in srgb, var(--room-accent, #528bff) 30%, transparent);
   animation: presetFadeIn 0.2s ease-out;
@@ -239,8 +238,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 0.75rem;
-  color: var(--room-text, #f4efe5);
+  font-size: var(--space-font-size-xs);
+  color: var(--room-text, #eceef2);
   font-weight: 500;
 }
 
@@ -248,14 +247,14 @@
   width: 100%;
   height: 5px;
   background: rgba(255, 255, 255, 0.08);
-  border-radius: 3px;
+  border-radius: var(--space-radius-sm);
   overflow: hidden;
 }
 
 .environment-progress-bar-fill {
   height: 100%;
   background: linear-gradient(90deg, var(--room-accent, #528bff), #2ecc71);
-  border-radius: 3px;
+  border-radius: var(--space-radius-sm);
   transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -269,8 +268,8 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.45rem 0.65rem;
-  border-radius: 8px;
-  font-size: 0.76rem;
+  border-radius: var(--space-radius-md);
+  font-size: var(--space-font-size-xs);
   line-height: 1.35;
   animation: presetFadeIn 0.2s ease-out;
 }
@@ -307,7 +306,7 @@
   height: 1.4rem;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   background: transparent;
   color: currentColor;
   opacity: 0.65;
@@ -349,6 +348,6 @@
 .environment-preset-note {
   margin: 0;
   color: var(--room-muted, #949a9b);
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.4;
 }

@@ -65,6 +65,7 @@ export class InMemoryMcpAppGrantRepository implements McpAppGrantRepository {
 const grantSchema = z.object({
   appId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/),
   subjectKind: z.enum(["PANE", "CUSTOM_AGENT", "ROOM"]),
+  // format: id-prefix
   subjectId: z.string().regex(/^(pane|room|cagent):[A-Za-z0-9_-]{1,150}$/)
 }).strict().refine((g) => g.subjectId.startsWith({ PANE: "pane:", ROOM: "room:", CUSTOM_AGENT: "cagent:" }[g.subjectKind]), "The subject id does not match its kind.");
 

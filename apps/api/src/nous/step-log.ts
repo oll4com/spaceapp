@@ -17,6 +17,7 @@ export let activeStepLog: NousStepLog = () => undefined;
 
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 /** A field named like a credential never reaches the file, whatever its text looks like. */
+// format: secret-redaction
 const SECRET_FIELD = /pass(word|wd|phrase)?$|secret|token|api[-_]?key|authorization|cookie|credential|^(otp|cvv|cvc|pin)$/i;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const safeText = (key: string, value: unknown) => {

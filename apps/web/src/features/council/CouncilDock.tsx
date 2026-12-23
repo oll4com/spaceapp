@@ -105,7 +105,7 @@ export function CouncilDock({ canRun = false }: { canRun?: boolean }) {
     <section className="dock-panel council-dock" aria-label="Council">
       <DockToolbar
         className="council-toolbar"
-        summary={run ? <>Coordinated by <strong>{nameOf(models, run.coordinatorModelId)}</strong> · {STATUS_LABELS[run.status]}</> : "Several models answer, review each other and agree on a Top 3."}
+        summary={run ? <>Coordinated by <strong>{nameOf(models, run.coordinatorModelId)}</strong> · {STATUS_LABELS[run.status]}</> : "New question"}
       >
         {run ? <DockIconButton label="New question" icon={ArrowLeft} onClick={() => { setRun(null); setError(null); void refreshList().catch(() => undefined); }} /> : null}
         <DockIconButton label="Council settings" icon={SlidersHorizontal} aria-expanded={settingsOpen} aria-controls="council-settings"
@@ -179,7 +179,7 @@ function HomeView({ catalog, runs, busy, onAsk, onOpen, onDelete }: {
   const defaultAvailable = available.some((model) => model.id === catalog?.coordinatorDefault);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (question.trim().length >= 3 && !busy) onAsk(question.trim(), coordinator || undefined);
+    if (question.trim().length >= 3 && !busy && available.length) onAsk(question.trim(), coordinator || undefined);
   };
   return (
     <>
@@ -192,12 +192,13 @@ function HomeView({ catalog, runs, busy, onAsk, onOpen, onDelete }: {
           <label className="council-select">
             <span>Coordinator</span>
             <select value={coordinator} onChange={(event) => setCoordinator(event.target.value)} disabled={!catalog}>
-              <option value="">{defaultAvailable ? `${nameOfCatalog(catalog, catalog!.coordinatorDefault)} (default)` : "Best available"}</option>
+              <option value="">{catalog && !available.length ? "No model available" : defaultAvailable ? `${nameOfCatalog(catalog, catalog!.coordinatorDefault)} (default)` : "Best available"}</option>
               {available.map((model) => <option key={model.id} value={model.id}>{model.displayName}</option>)}
             </select>
           </label>
-          <DockButton type="submit" tone="primary" icon={Send} busy={busy} disabled={busy || question.trim().length < 3 || !catalog}>Ask the council</DockButton>
+          <DockButton type="submit" tone="primary" icon={Send} busy={busy} disabled={busy || question.trim().length < 3 || !available.length}>Ask the council</DockButton>
         </div>
+        {catalog && !available.length ? <small className="council-muted">The Council needs Space Gateway, which is not running on this installation.</small> : null}
         {catalog && !catalog.webSearch ? <small className="council-muted">Web search is unavailable here; the models answer from what they know.</small> : null}
       </form>
       <div className="council-history">

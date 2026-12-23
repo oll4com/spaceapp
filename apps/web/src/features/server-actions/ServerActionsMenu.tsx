@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Search, X, Wrench, Link as LinkIcon, ServerCog, Users, type LucideIcon } from "../ui-theme/app-icons.js";
 import { SERVER_ACTIONS_MENU_ID } from "../toolbar-menu-ids.js";
+import { api } from "../../api.js";
+import { maintenanceStatusLine } from "../admin-operations/admin-operation-utils.js";
 import "./manage.css";
 export { SERVER_ACTIONS_MENU_ID } from "../toolbar-menu-ids.js";
 export interface ServerActionCommand {
@@ -35,6 +37,14 @@ export function ServerActionsMenu({ actions, onClose, triggerRef, renderAction, 
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<string | null>(initialAction ? managementGroup(initialAction) : null);
   const [selected, setSelected] = useState<string | null>(initialAction ?? null);
+  const [maintenanceLine, setMaintenanceLine] = useState<string | null>(null);
+  // The card keeps its own description when the status cannot be read; opening the section shows the error.
+  useEffect(() => {
+    if (group || query) return;
+    let current = true;
+    Promise.resolve().then(() => api.maintenanceAutopilotStatus()).then(status => { if (current) setMaintenanceLine(maintenanceStatusLine(status)); }).catch(() => undefined);
+    return () => { current = false; };
+  }, [group, query]);
   const previousInitialAction = useRef(initialAction);
   useEffect(() => {
     if (previousInitialAction.current === initialAction) return;
@@ -66,7 +76,7 @@ export function ServerActionsMenu({ actions, onClose, triggerRef, renderAction, 
     <section ref={ref} id={SERVER_ACTIONS_MENU_ID} className="manage-workspace" role="dialog" aria-modal={embedded ? undefined : true} aria-label="Manage"
       data-ui-theme={source?.dataset.uiTheme} data-color-mode={source?.dataset.colorMode} data-room-theme={source?.dataset.roomTheme}
       onKeyDown={e => {
-        if (e.key === "Escape") { e.stopPropagation(); if (e.defaultPrevented || childBusy()) return; if (selected) back(); else if (group) setGroup(null); else close(); }
+        if (e.key === "Escape") { e.stopPropagation(); if (e.defaultPrevented || childBusy()) return; if (selected) back(); else if (query) setQuery(""); else if (group) setGroup(null); else close(); }
         if (e.key === "Tab" && !embedded) {
           const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),a[href],summary,[tabindex="0"]') ?? []).filter(el => el.getClientRects().length);
           const first = items[0], last = items.at(-1);
@@ -77,8 +87,9 @@ export function ServerActionsMenu({ actions, onClose, triggerRef, renderAction, 
       <header className="manage-header"><div><h2>Manage</h2><p>Tools, services & maintenance</p></div><button type="button" aria-label="Close Manage" onClick={close}><X /></button></header>
       <div className="manage-body">
         {selected && content ? <><button type="button" className="manage-back" onClick={back}>← Back</button>{content}</> : <>
-          <label className="manage-search"><Search aria-hidden="true" /><input aria-label="Find an action" placeholder="Find an action…" value={query} onChange={e => setQuery(e.target.value)} /></label>
-          {!group && !query ? <div className="manage-groups">{groups.map(g => <button type="button" key={g.id} aria-label={g.label} onClick={() => setGroup(g.id)}><g.icon aria-hidden="true" /><span><strong>{g.label}</strong><small>{g.detail}</small></span></button>)}</div> : <>
+          <label className="manage-search"><Search aria-hidden="true" /><input aria-label="Find an action" placeholder="Find an action…" value={query} onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => { const first = filtered.find(a => !a.disabled); if (e.key === "Enter" && query && first) { e.preventDefault(); activate(first); } }} /></label>
+          {!group && !query ? <div className="manage-groups">{groups.map(g => <button type="button" key={g.id} aria-label={g.label} aria-describedby={`manage-group-${g.id}`} onClick={() => setGroup(g.id)}><g.icon aria-hidden="true" /><span><strong>{g.label}</strong><small id={`manage-group-${g.id}`}>{(g.id === "maintenance" && maintenanceLine) || g.detail}</small></span></button>)}</div> : <>
             <button type="button" className="manage-back" onClick={() => { setGroup(null); setQuery(""); }}>← All sections</button>
             {intro ? <>{intro}<h3 className="manage-subheading">Individual tools</h3></> : null}
             <div className="manage-actions">{filtered.map(a => <button type="button" key={a.id} aria-label={a.label} disabled={a.disabled} title={a.title} onClick={() => activate(a)}><a.icon aria-hidden="true" /><span><strong>{a.label}</strong><small>{a.description}</small></span></button>)}{!filtered.length && <p>No matching actions.</p>}</div>

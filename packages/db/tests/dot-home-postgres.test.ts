@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
-import { createSpacePgPool } from "../src/space-store.js";
+import { createSpacePgPool, PostgresSpaceStore } from "../src/space-store.js";
 import { loadMigrations } from "../src/migrations.js";
-import { disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
+import { disposablePostgresImage, disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
 
 const postgresUnavailable = disposablePostgresUnavailableReason();
 
@@ -22,7 +22,7 @@ it.skipIf(postgresUnavailable)("serves one feed per Dot across rooms, with event
   let created = false;
   try {
     docker(["run", "--tmpfs", "/var/lib/postgresql/data", "--detach", "--rm", "--pull=never", "--name", name, "--label", "space.disposable-test=1", "--network", "none", "--mount", `type=bind,source=${socket},target=/var/run/postgresql`,
-      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "pgvector/pgvector:0.8.7-pg17-trixie", "-c", "listen_addresses="]);
+      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", disposablePostgresImage, "-c", "listen_addresses="]);
     created = true;
     let ready = false;
     for (let i = 0; i < 100; i++) {
@@ -40,37 +40,41 @@ it.skipIf(postgresUnavailable)("serves one feed per Dot across rooms, with event
     const [orbit, nova] = [dots[0]!.dotId, dots[1]!.dotId];
     const otherOrbit = (await new PostgresDotsRepository(pool).list("home:b"))[0]!.dotId;
     await pool.query(`INSERT INTO space_agent_sessions(session_id,pane_id,room_id,status,title,is_active,dot_id) VALUES
-      ('home:s1','home:p1','home:r1','READY','One',false,$1),('home:s2','home:p2','home:r2','READY','Two',true,$1),('home:s3','home:p1','home:r1','READY','Nova',true,$2)`, [orbit, nova]);
+      ('home:ses1','home:p1','home:r1','READY','One',false,$1),('home:ses2','home:p2','home:r2','READY','Two',true,$1),('home:ses3','home:p1','home:r1','READY','Nova',true,$2)`, [orbit, nova]);
     const message = (id: string, session: string, role: string, content: string, minute: number, status = "COMPLETED") =>
       pool.query(`INSERT INTO space_agent_messages(message_id,session_id,role,content,status,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$6)`,
         [id, session, role, content, status, new Date(Date.UTC(2026, 9, 12, 8, minute)).toISOString()]);
     const run = (id: string, session: string, pane: string, room: string, prompt: string, answer: string, key: string | null) =>
       pool.query(`INSERT INTO space_agent_runs(run_id,session_id,pane_id,room_id,workflow_id,status,prompt_message_id,response_message_id,client_request_id,request_fingerprint)
         VALUES ($1,$2,$3,$4,$5,'COMPLETED',$6,$7,$8,$9)`, [id, session, pane, room, `wf:${id}`, prompt, answer, key, key ? "a".repeat(64) : null]);
-    await message("home:m1", "home:s1", "user", "Plan my week", 1);
-    await message("home:m2", "home:s1", "assistant", "Here is your week.", 2);
-    await run("home:run1", "home:s1", "home:p1", "home:r1", "home:m1", "home:m2", "4f1d2c90-1111-4222-8333-944445555666");
-    await message("home:m3", "home:s2", "user", "Approved: Create the event “Test”\nResult: COMPLETED\nDetails: {\"x\":1}\nContinue the task.", 3);
-    await message("home:m4", "home:s2", "assistant", "Created.\n```space-memory-actions\n{}\n```", 4);
-    await run("home:run2", "home:s2", "home:p2", "home:r2", "home:m3", "home:m4", "approval-0123456789abcdef");
-    await message("home:m5", "home:s2", "user", "Evaluation case", 5);
-    await message("home:m6", "home:s2", "assistant", "Evaluation answer", 6);
-    await run("home:run3", "home:s2", "home:p2", "home:r2", "home:m5", "home:m6", "eval-run-case-0001");
-    await message("home:m7", "home:s2", "assistant", "", 7, "RUNNING");
-    await message("home:n1", "home:s3", "user", "Nova only", 8);
+    await message("home:msg1", "home:ses1", "user", "Plan my week", 1);
+    await message("home:msg2", "home:ses1", "assistant", "Here is your week.", 2);
+    await run("home:run1", "home:ses1", "home:p1", "home:r1", "home:msg1", "home:msg2", "4f1d2c90-1111-4222-8333-944445555666");
+    await message("home:msg3", "home:ses2", "user", "Approved: Create the event “Test”\nResult: COMPLETED\nDetails: {\"x\":1}\nContinue the task.", 3);
+    await message("home:msg4", "home:ses2", "assistant", "Created.\n```space-memory-actions\n{}\n```", 4);
+    await run("home:run2", "home:ses2", "home:p2", "home:r2", "home:msg3", "home:msg4", "approval-0123456789abcdef");
+    await message("home:msg5", "home:ses2", "user", "Evaluation case", 5);
+    await message("home:msg6", "home:ses2", "assistant", "Evaluation answer", 6);
+    await run("home:run3", "home:ses2", "home:p2", "home:r2", "home:msg5", "home:msg6", "eval-run-case-0001");
+    await message("home:msg7", "home:ses2", "assistant", "", 7, "RUNNING");
+    await message("home:n1", "home:ses3", "user", "Nova only", 8);
     // A photo sent without text: the feed keeps it with the file names from its run receipt.
-    await message("home:i1", "home:s3", "user", "", 9);
-    await message("home:i2", "home:s3", "assistant", "It is a receipt.", 10);
-    await run("home:run4", "home:s3", "home:p1", "home:r1", "home:i1", "home:i2", "5f1d2c90-1111-4222-8333-944445555666");
+    await message("home:i1", "home:ses3", "user", "", 9);
+    await message("home:i2", "home:ses3", "assistant", "It is a receipt.", 10);
+    await run("home:run4", "home:ses3", "home:p1", "home:r1", "home:i1", "home:i2", "5f1d2c90-1111-4222-8333-944445555666");
     await pool.query(`UPDATE space_agent_runs SET execution_context=$1::jsonb WHERE run_id='home:run4'`,
       [JSON.stringify({ attachments: [{ artifactId: "artifact:1", name: "receipt.png", mimeType: "image/png", byteSize: 10, sha256: "a".repeat(64) }] })]);
+
+    // The open conversation knows who started each turn from the run's request key.
+    expect((await new PostgresSpaceStore(pool).listSpaceAgentMessages("home:ses2", 500)).map(item => [item.messageId, item.clientRequestId])).toEqual([
+      ["home:msg3", "approval-0123456789abcdef"], ["home:msg4", null], ["home:msg5", "eval-run-case-0001"], ["home:msg6", null], ["home:msg7", null]]);
 
     const home = new PostgresDotHomeRepository(pool);
     expect(await home.feed("home:b", orbit, { limit: 10 })).toBeNull();
     const all = (await home.feed("home:a", orbit, { limit: 10 }))!;
     expect(all.items.map(item => [item.id, item.kind, item.origin, item.conversationStart])).toEqual([
-      ["home:m1", "MESSAGE", "USER", true], ["home:m2", "MESSAGE", "USER", false],
-      ["home:m3", "EVENT", "APPROVAL", true], ["home:m4", "MESSAGE", "APPROVAL", false]]);
+      ["home:msg1", "MESSAGE", "USER", true], ["home:msg2", "MESSAGE", "USER", false],
+      ["home:msg3", "EVENT", "APPROVAL", true], ["home:msg4", "MESSAGE", "APPROVAL", false]]);
     expect(all.items[0]!.attachments).toEqual([]);
     const novaFeed = (await home.feed("home:a", nova, { limit: 10 }))!;
     expect(novaFeed.items.map(item => item.id)).toEqual(["home:n1", "home:i1", "home:i2"]);
@@ -87,9 +91,9 @@ it.skipIf(postgresUnavailable)("serves one feed per Dot across rooms, with event
     expect(latest.items).toEqual([]);
     expect(latest.nextBefore).not.toBeNull();
     const older = (await home.feed("home:a", orbit, { limit: 3, before: latest.nextBefore! }))!;
-    expect(older.items.map(item => item.id)).toEqual(["home:m2", "home:m3", "home:m4"]);
+    expect(older.items.map(item => item.id)).toEqual(["home:msg2", "home:msg3", "home:msg4"]);
     const oldest = (await home.feed("home:a", orbit, { limit: 3, before: older.nextBefore! }))!;
-    expect(oldest.items.map(item => item.id)).toEqual(["home:m1"]);
+    expect(oldest.items.map(item => item.id)).toEqual(["home:msg1"]);
     expect(oldest.nextBefore).toBeNull();
 
     // A notice the Dot sent on its own joins the feed once per source and counts as unread.
@@ -105,14 +109,14 @@ it.skipIf(postgresUnavailable)("serves one feed per Dot across rooms, with event
     expect(await home.markRead("home:b", orbit, newer.latestCursor!)).toBeNull();
 
     // A turn in room two learns what was said in room one after it last spoke, and the undelivered notice.
-    const context = await home.conversationContext("home:a", orbit, "home:s2");
+    const context = await home.conversationContext("home:a", orbit, "home:ses2");
     expect(context.messages).toEqual([]);
     const fresh = await home.conversationContext("home:a", orbit, "home:s-new");
     expect(fresh.messages.map(item => item.content)).toEqual(["Plan my week", "Here is your week.", "Created."]);
     expect(fresh.notices.map(item => item.content)).toEqual(["Security notice"]);
     await home.markNoticesDelivered(orbit, fresh.notices.map(item => item.entryId));
-    expect((await home.conversationContext("home:a", orbit, "home:s2")).notices).toEqual([]);
-    expect((await home.conversationContext("home:b", orbit, "home:s2"))).toEqual({ messages: [], notices: [] });
+    expect((await home.conversationContext("home:a", orbit, "home:ses2")).notices).toEqual([]);
+    expect((await home.conversationContext("home:b", orbit, "home:ses2"))).toEqual({ messages: [], notices: [] });
 
     // An Agent Proof room sees only itself, never moves the real read marker, and stays out of the real feed and context.
     await pool.query(`INSERT INTO rooms(id,name,trace_id,owner_user_id,room_order,kind) VALUES ('home:proof','Proof','home:tp','home:a',3,'AGENT_PROOF');

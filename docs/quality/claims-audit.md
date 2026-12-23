@@ -116,14 +116,14 @@ this repository).
 
 | ID | Location | Original claim (abridged) | Disposition | Evidence or new wording |
 | --- | --- | --- | --- | --- |
-| S01 | `docs/security-model.md:16-19` | "Immediate Revocation ... instantly invalidating all previously issued tokens ... across all devices" | Corrected | `SessionRevocationStore` is an in-memory map in `apps/api/src/auth.ts`: effective for the running API process, lost on an API restart (every deploy); operator tokens live up to 400 days. Documented as a limit |
+| S01 | `docs/security-model.md:16-19` | "Immediate Revocation ... instantly invalidating all previously issued tokens ... across all devices" | Corrected | `SessionRevocationStore` is an in-memory map in `apps/api/src/auth.ts`: effective for the running API process, lost on an API restart (every deploy); operator tokens live up to 400 days. Documented as a limit. Superseded 2026-10-11: revocations persist in PostgreSQL ([security model](../security-model.md)) |
 | S02 | `docs/security-model.md:30` | PKCE cookie "guarantees token exchange cannot be completed if authorization codes are intercepted" | Reworded | "an intercepted authorization code alone cannot be exchanged for tokens" |
 | S03 | `docs/security-model.md:46` | "CodeQL Static Verification" | Corrected | It is a unit test (`apps/api/tests/route-rate-limits.test.ts`) that keeps limits CodeQL-visible, not a CodeQL run |
 | S04 | `docs/security-model.md:67` | Audit gate "enforced during build and pre-deployment testing, requiring zero high or critical vulnerabilities" | Corrected | Runs in `npm test` (`test:deploy`); `npm run build` and the merge-queue deploy do not run it |
 | S05 | `docs/security-model.md:44` | Login "10 attempts per 15 minutes per IP" | Kept, machine-checked | `POST /api/auth/login` rate limit in `apps/api/src/app.ts`; global key is the client IP |
 | S06 | `docs/security-model.md:11` | Anonymous requests never elevate to `user:operator` | Kept | `apps/api/tests/setup.test.ts` asserts unauthenticated `/api/auth/me` |
 | S07 | `docs/security-model.md:53` | Element screenshot capture never uses `Runtime.evaluate` | Kept | `resolveElementScreenshotClip` uses `DOM.getDocument`, `DOM.querySelector`, `DOM.getBoxModel` (`apps/api/src/browser-sessions.ts`); other browser actions do use `Runtime.evaluate` |
-| S08 | `README.md:335` | "You are 100% free to copy, modify, test, self-host" | Corrected | Licence summary aligned with LICENSE: permitted use, the Additional Use Grant, the competing hosted-service limitation, Change Date 2030-10-01 to Apache License 2.0; "source-available, not open source" |
+| S08 | `README.md:335` | "You are 100% free to copy, modify, test, self-host" | Corrected | Licence summary aligned with LICENSE: permitted use, the Additional Use Grant, the competing hosted-service limitation, Change Date 2030-10-01 to Apache License 2.0; "source-available, not open source". Superseded: the licence is now MIT (LICENSE) |
 
 ### Other absolute or factual statements corrected
 

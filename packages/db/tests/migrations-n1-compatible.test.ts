@@ -6,13 +6,12 @@ import { loadMigrations } from "../src/migrations.js";
 
 /** The last migration in the last published release. The release captain moves it at `release-train published`; a stale
  * value only checks more files, never fewer. run-spaceapp 1.2.5, candidate b94451a5f5 (release-train status, 2026-11-28). */
-const LAST_RELEASED_MIGRATION = "0423_nous_changes.sql";
+const LAST_RELEASED_MIGRATION = "0487_pane_browser_routes_any_cli_route.sql";
 
 /** A non-additive migration after LAST_RELEASED_MIGRATION, allowed on purpose. Each reason names why N-1 still works, or
  * the release the whole fleet already runs (the N+1 half of a change). */
 const EXEMPT: Record<string, string> = {
-  "0464_design_asset_groups.sql": "the CHECK and the partial UNIQUE index only bind group_id/group_index, which the same migration adds: N-1 never writes them, so its rows stay NULL, pass the CHECK and are outside the index",
-  "0475_gateway_disabled_models.sql": "SET NOT NULL is on disabled_models, which the same migration adds with DEFAULT '{}' and fills on the one settings row: N-1 never names the column, its INSERT (settings_id only) takes the default and its UPDATEs leave it alone"
+  "0500_nous_ledger_row_identity.sql": "the partial UNIQUE index only refuses a second row for one decision, allowance or rail event: N-1 answers a decision once and skips rail refs it holds, and every N-1 appendLedger caller catches a refused insert"
 };
 
 /** SQL without comments, string literals and dollar-quoted bodies, so only statements remain. */

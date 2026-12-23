@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getLiveSessionStats } from "../src/features/live-pane/live-stats.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
@@ -54,15 +55,16 @@ function harness(protocol: "google-live" | "gateway-realtime" | "fish-cascade" |
     constructor() { sockets.push(this); }
   }
   vi.stubGlobal("WebSocket", Socket); vi.stubGlobal("AudioContext", Context);
+  const streamingLiveAction = vi.fn(async () => ({ ok: true }));
   const createVoiceRealtimeCall = vi.fn(async () => ({ protocol, model: protocol === "google-live" ? "gemini-3.8-live" : "openai/gpt-realtime-mini", websocketUrl: "/api/voice/ws-proxy/test" }));
   const getUserMedia = vi.fn(async () => stream as unknown as MediaStream);
   const inspectRoomMission = vi.fn(async (roomId: string) => ({ roomId, snapshot: null }));
   const delegateVoiceIntent = vi.fn(async (_input: unknown): Promise<any> => ({ message: "No action" }));
-  installSpaceRuntime({ ...liveRuntime, api: { createVoiceRealtimeCall, inspectRoomMission, delegateVoiceIntent, reportLiveVoiceLog: vi.fn(async () => ({})) } as any, platform: { ...liveRuntime.platform, userMediaSupported: true, getUserMedia } });
+  installSpaceRuntime({ ...liveRuntime, api: { createVoiceRealtimeCall, streamingLiveAction, streamingLiveContext: vi.fn(async () => ({ targets: [] })), inspectRoomMission, delegateVoiceIntent, reportLiveVoiceLog: vi.fn(async () => ({})) } as any, platform: { ...liveRuntime.platform, userMediaSupported: true, getUserMedia } });
   const processAudio = (level = 0) => processors[0].onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(100).fill(level) } });
   const open = () => { sockets[0]!.readyState = 1; sockets[0]!.onopen?.({}); };
   const receive = (data: object) => sockets[0]!.onmessage?.({ data: JSON.stringify(data) });
-  return { contexts, processors, taps, playbackNodes, stream, track, sockets, open, receive, processAudio, createVoiceRealtimeCall, getUserMedia, inspectRoomMission, delegateVoiceIntent };
+  return { contexts, processors, taps, playbackNodes, stream, track, sockets, open, receive, processAudio, createVoiceRealtimeCall, getUserMedia, inspectRoomMission, delegateVoiceIntent, streamingLiveAction };
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); installSpaceRuntime(liveRuntime); });
 
@@ -349,6 +351,22 @@ describe("voice provider readiness and cleanup", () => {
       expect(h.inspectRoomMission).not.toHaveBeenCalled();
       const response = h.sockets[0]!.send.mock.calls.map(call => JSON.parse(call[0])).find(value => value.toolResponse);
       expect(response.toolResponse.functionResponses[0].response.output.result).toContain("LIVE_ROOM_CONTEXT_UNSET");
+    } finally { session.close(); }
+  });
+  it.each([false, true])("runs a confirmed streaming action unless Google cancelled its call meanwhile (cancelled: %s)", async cancelled => {
+    const h = harness("google-live");
+    let click!: (accepted: boolean) => void;
+    const confirmStreamingAction = vi.fn(() => new Promise<boolean>(resolve => { click = resolve; }));
+    const session = await openGoogleGeminiConversationSession({ model: "gemini-3.8-live", streamingMode: true, roomId: "room:a", confirmStreamingAction });
+    try {
+      h.open(); await h.receive({ setupComplete: {} });
+      await session.sendInput?.([{ type: "text", text: "Pause the stream" }]);
+      await h.receive({ toolCall: { functionCalls: [{ id: "pause:1", name: "space_streaming_action", args: { action: "PAUSE" } }] } });
+      await vi.waitFor(() => expect(confirmStreamingAction).toHaveBeenCalledOnce());
+      if (cancelled) await h.receive({ toolCallCancellation: { ids: ["pause:1"] } });
+      click(true);
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      expect(h.streamingLiveAction).toHaveBeenCalledTimes(cancelled ? 0 : 1);
     } finally { session.close(); }
   });
   it.each([false, true])("keeps one Google speech origin across sentence pauses (room changed: %s)", async changed => {
@@ -771,11 +789,12 @@ describe("Fish Audio (S3 Pro) provider", () => {
   it("answers a heard turn through the delegate and a tool, speaks it with S3 Pro and stops on barge-in", async () => {
     const h = harness("fish-cascade");
     h.delegateVoiceIntent
-      .mockResolvedValueOnce({ toolCall: { name: "space_plan_mission", args: { action: "status" } }, message: null })
+      .mockResolvedValueOnce({ toolCall: { name: "space_plan_mission", args: { action: "status" } }, message: null, telemetry: { model: "openai/gpt-4o-mini", latencyMs: 1789 } })
       .mockResolvedValueOnce({ toolCall: null, message: "Η αποστολή προχωράει." });
     const statuses: string[] = [];
+    const onInputEnd = vi.fn();
     const session = await openLiveConversationSession({ provider: "fish", model: "s3-pro", getCommandRoom: () => "room:a" },
-      { onStatusChange: (status) => statuses.push(status) });
+      { onInputEnd, onStatusChange: (status) => statuses.push(status) });
     const sent = () => h.sockets[0]!.send.mock.calls.map(([data]) => data);
     const json = () => sent().filter((data): data is string => typeof data === "string").map((data) => JSON.parse(data));
     try {
@@ -793,7 +812,12 @@ describe("Fish Audio (S3 Pro) provider", () => {
         { type: "agent_speaking", speaking: true },
         { type: "say", text: "Η αποστολή προχωράει.", voice: "c70cfb98867a4bfb9ae20d2401257b92" }
       ]);
+      // The reply time ends when the reply is heard, not when its text is ready.
+      expect(statuses).not.toContain("speaking");
+      expect(onInputEnd).toHaveBeenCalledOnce();
+      expect(getLiveSessionStats()).toMatchObject({ answerModel: "openai/gpt-4o-mini", answerMs: 1789 });
       h.sockets[0]!.onmessage?.({ data: new Int16Array([1000, -1000]).buffer });
+      expect(statuses.at(-1)).toBe("speaking");
       expect(h.playbackNodes).toHaveLength(1);
       await h.receive({ type: "user_turn_taken" });
       expect(h.playbackNodes[0].stop).toHaveBeenCalled();
@@ -820,6 +844,10 @@ describe("startup voice grant providers", () => {
       await h.receive({ type: "committed", user_turn: true, text: "Γεια" });
       for (let i = 0; i < 20; i++) await Promise.resolve();
       expect(json()).toContainEqual({ type: "say", text: "Καλημέρα.", voice: "el-GR-stavros" });
+      h.delegateVoiceIntent.mockResolvedValueOnce({ toolCall: null, message: null });
+      await h.receive({ type: "committed", user_turn: true, text: "Ακούς;" });
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      expect(json().at(-1)).toMatchObject({ type: "say", text: "No model could answer right now. Try again in a minute." });
       await h.receive({ type: "tts_done", reason: "murf_402" });
       expect(errors).toEqual(["Murf AI has no characters left on this key."]);
       h.sockets[0]!.onclose?.({ reason: "assemblyai_1008" });

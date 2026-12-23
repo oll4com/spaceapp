@@ -1,11 +1,13 @@
 import { z } from "zod";
 import {
-  ENGINEER_ACTIVE_STATUSES, ENGINEER_COPILOT_PANE_MODE, ENGINEER_LEASE_MS, engineerAreaConflict, engineerAreaSchema, engineerAreasOverlap, engineerCopilotPaneMetadataSchema, engineerMemoryKindSchema, engineerEvidenceSchema, engineerNeedsEvidence, engineerProjectIdSchema, engineerProjectSubmitSchema, engineerReviewSchema, resolveEngineerCopilotPaneMetadata,
-  type EngineerCopilotPaneMetadata, type EngineerEvidence, type EngineerReview, type EngineerCopilotPaneSettings, type EngineerEventType, type EngineerProject, type EngineerProjectStatus, type Pane
+  ENGINEER_ACTIVE_STATUSES, ENGINEER_CLOSED_STATUSES, ENGINEER_COPILOT_PANE_MODE, ENGINEER_LEASE_MS, engineerAreaConflict, engineerAreaSchema, engineerAreasOverlap, engineerCheckSchema, engineerCopilotOn, engineerCopilotPaneMetadataSchema, engineerDedupeKey, engineerMemoryKindSchema, engineerEvidenceSchema, engineerNeedsEvidence, engineerProjectIdSchema, engineerProjectModelSchema, engineerProjectSubmitSchema, engineerRequiredModel, engineerReviewSchema, engineerSameOrder, resolveEngineerCopilotPaneMetadata,
+  type EngineerCheck, type EngineerCopilotPaneMetadata, type EngineerEvidence, type EngineerReview, type EngineerCopilotPaneSettings, type EngineerEventType, type EngineerProject, type EngineerProjectStatus, type Pane, withHoldCode
 } from "@space/contracts";
 import type { EngineerCopilotRepository, EngineerEventFilter, EngineerProjectFilter, EngineerMemoryQuery, EngineerMovePatch, EngineerTriagePatch } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { ENGINEER_MODEL_RULE, engineerModelAllowed } from "./model-pin.js";
+import { rankByWords } from "../nous/retrieval.js";
+import { PROTECTED_CODE } from "../space-lines.js";
 
 // SpaceApp Engineer Copilot (plan clipboard:Gi_zzOto4H1X S3): the rules the lead's prompt cannot skip. Nous and the intake hooks submit projects
 // (one open project per dedupe key), the lead triages them, the pool leases many at once (operator 5/12 nous_msg:b777c810: 10+ in parallel), and
@@ -22,7 +24,7 @@ export const ENGINEER_PROTECTED_AREAS = [
 ] as const;
 export const engineerProtectedArea = (areas: readonly string[]): string | null =>
   areas.find((area) => ENGINEER_PROTECTED_AREAS.some((protectedArea) => engineerAreasOverlap(area, protectedArea))) ?? null;
-const protectedReason = (area: string) => `Area ${area} touches User-Protected Code (Warm, terminal anti-flicker or the upper-rail toggle): the operator approves this exact change first.`;
+const protectedReason = (area: string) => `Area ${area} touches ${PROTECTED_CODE} (Warm, terminal anti-flicker or the upper-rail toggle): the operator approves this exact change first.`;
 
 export const engineerMemoryCreateSchema = z.object({
   kind: engineerMemoryKindSchema, key: z.string().trim().min(1).max(300).nullable().default(null), text: z.string().trim().min(1).max(4000),
@@ -36,7 +38,10 @@ export const engineerReportSchema = z.object({
 }).strict();
 export const engineerTriageSchema = z.object({
   kind: engineerProjectSubmitSchema.shape.kind.optional(), title: z.string().trim().min(1).max(200).optional(), brief: z.string().trim().min(1).max(20_000).optional(),
-  priority: z.number().int().min(0).max(3).optional(), areas: z.array(engineerAreaSchema).optional(), planId: z.string().trim().min(1).max(80).nullable().optional()
+  priority: z.number().int().min(0).max(3).optional(), areas: z.array(engineerAreaSchema).optional(), planId: z.string().trim().min(1).max(80).nullable().optional(),
+  model: engineerProjectModelSchema.nullable().optional(),
+  /** Required while the project is QUEUED. */
+  check: engineerCheckSchema.optional()
 }).strict();
 
 const CHILD_SETTLED: readonly EngineerProjectStatus[] = ["DONE", "FAILED", "CANCELLED", "NEEDS_DECISION"];
@@ -46,18 +51,25 @@ export const engineerSpawnSchema = z.object({
   areas: z.array(engineerAreaSchema).default([]), key: z.string().trim().min(1).max(200)
 }).strict();
 
-export interface EngineerLeaseOptions { parallelLimit: number; model: string; claudeShut: boolean }
+/** `waitingTabs`: CLIs that still run for projects not active now (they wait for an answer); they take a slot too. */
+export interface EngineerLeaseOptions { parallelLimit: number; model: string; claudeShut: boolean; waitingTabs?: number }
+/** MODEL_PIN: `engineerModelAllowed` (model-pin.ts, operator 5/12) refuses the required model now (Astra while Claude has room); the missing authorization is the operator's approval for `engineerModelAllowed` to accept gpt-6-astra for a project whose typed `model` is gpt-6-astra while Claude has room (today only with `claudeShut`); this field alone never lifts it. MODEL_UNAVAILABLE: allowed, but the pool cannot open it now. */
+export interface EngineerModelHold { project: EngineerProject; model: string; code: "MODEL_PIN" | "MODEL_UNAVAILABLE" }
 /** The cross-family review panel (review-panel.ts); absent where Claude and Gemini cannot run (dev, tests), and then no gate applies. */
 export interface EngineerReviewer {
   head(worktree: string): Promise<string>;
-  read(worktree: string): Promise<{ commit: string; diff: string }>;
+  read(worktree: string, base: string | undefined): Promise<{ commit: string; diff: string; baseCommit: string }>;
+  /** Whether the reviewed merge-base is on the ticket's target (SpaceApp: dev's live HEAD, which only the queue moves). */
+  onTarget(worktree: string, baseCommit: string): Promise<boolean>;
   run(project: EngineerProject, commit: string, diff: string): Promise<EngineerReview>;
   checkEvidence(evidence: readonly EngineerEvidence[]): Promise<void>;
 }
-export const engineerReviewRequestSchema = z.object({ worktree: z.string().trim().min(1).max(500), evidence: z.array(engineerEvidenceSchema).default([]) }).strict();
+// base: the remote ref the diff is measured from (nous-app: origin/rel/nous-<previous>, required there; SpaceApp: only origin/dev, an alias the reader resolves to dev's live clone HEAD); origin/ only, so never a git option; other bases resolve under refs/remotes/.
+export const engineerReviewRequestSchema = z.object({ worktree: z.string().trim().min(1).max(500), base: z.string().trim().regex(/^origin\/[A-Za-z0-9][\w./-]*$/).max(200).refine((ref) => !ref.includes("..")).optional(),
+  evidence: z.array(engineerEvidenceSchema).default([]) }).strict();
 export interface EngineerCopilotServiceDeps {
   repository: EngineerCopilotRepository;
-  store: Pick<SpaceStore, "updateEngineerCopilotMetadata">;
+  store: Pick<SpaceStore, "updateEngineerCopilotMetadata" | "getUserSettings">;
   reviewer?: EngineerReviewer;
 }
 
@@ -98,6 +110,11 @@ export function createEngineerCopilotService({ repository, store, reviewer }: En
     if (!question) return true;
     return (await repository.listEvents(owner, { projectId: id, types: ["ANSWER"] })).some((item) => item.payload.questionId === question.id);
   }
+  /** A worker's stopped project whose question is answered goes back to RUNNING by itself; a protected-code hold has no pane and waits for setStatus. */
+  async function resume(owner: string, found: EngineerProject, by: string | null) {
+    if ((found.status !== "NEEDS_DECISION" && found.status !== "BLOCKED") || !found.paneId || await heldArea(owner, found) || !(await answered(owner, found.id))) return;
+    await move(owner, found.id, "RUNNING", {}, by, `Question answered; back to RUNNING on ${found.paneId}.`);
+  }
   function assertLead(pane: Pane) {
     if (pane.mode !== ENGINEER_COPILOT_PANE_MODE) throw new SpaceConflictError("This belongs to the Engineer Copilot's lead pane.");
   }
@@ -116,18 +133,28 @@ export function createEngineerCopilotService({ repository, store, reviewer }: En
     return null;
   };
   /** A ticket may wait in the queue once the panel shipped this exact commit, or a person answered the gate's question about it. */
-  async function reviewCleared(owner: string, id: string, commit: string) {
+  async function reviewCleared(owner: string, id: string, commit: string, worktree: string) {
     const review = await newestReview(owner, id);
-    if (review?.commit === commit && review.outcome === "SHIP") return true;
+    // MISSING: no family saw the diff, so its base cannot have hidden anything from them (operator 21/12: it passes).
+    if (review?.commit === commit && (review.outcome === "MISSING" || (review.outcome === "SHIP" && review.baseCommit && await reviewer!.onTarget(worktree, review.baseCommit)))) return true;
     const gates = (await repository.listEvents(owner, { projectId: id, types: ["QUESTION"] })).filter((item) => item.payload.kind === "REVIEW_GATE" && item.payload.commit === commit);
     if (!gates.length) return false;
     return (await repository.listEvents(owner, { projectId: id, types: ["ANSWER"] })).some((item) => gates.some((gate) => gate.id === item.payload.questionId));
   }
 
-  /** The one way in (Nous, intake hooks, the lead, the operator). A project that names its areas skips triage when the lead allows it. */
-  async function submit(owner: string, raw: unknown, settings: Pick<EngineerCopilotPaneSettings, "autoTriageSmall"> = { autoTriageSmall: true }, paneId: string | null = null) {
+  /** The one way in (Nous, intake hooks, the lead, the operator). Every project waits in QUEUED for the lead's duplicate check. */
+  async function submit(owner: string, raw: unknown, paneId: string | null = null) {
     const input = engineerProjectSubmitSchema.parse(raw);
-    const { project: found, duplicate } = await repository.submit(owner, input, settings.autoTriageSmall && input.areas.length > 0 ? "READY" : "QUEUED");
+    if (!engineerCopilotOn(await store.getUserSettings(owner))) {
+      // Work the copilot already runs stays its own until it ends, so the old way never starts it a second time.
+      const key = engineerDedupeKey(input);
+      const open = (await repository.listProjects(owner, {})).find((item) => item.dedupeKey === key && !ENGINEER_CLOSED_STATUSES.includes(item.status));
+      if (open) return { project: open, duplicateOf: open.id };
+      throw new SpaceConflictError("The Engineer Copilot is off (Settings → Copilots), so it takes no new project. Nous: hand this work to a pane under the plan rule. A worker: do it inside your own project.");
+    }
+    const { project: found, duplicate } = await repository.submit(owner, input, "QUEUED");
+    // A duplicate never drops a required model silently: the lead changes an open project's model by triage.
+    if (duplicate && input.model && engineerRequiredModel(found) !== input.model) throw new SpaceConflictError(`Engineer project ${found.id} is already open and requires ${engineerRequiredModel(found) ?? "no model"}; set ${input.model} on it with space_engineer_triage.`);
     if (duplicate) return { project: found, duplicateOf: found.id };
     await event(owner, found.id, paneId, "SUBMITTED", found.title, { source: found.source, sourceRef: found.sourceRef, status: found.status });
     return { project: await holdIfProtected(owner, found, paneId), duplicateOf: null };
@@ -147,36 +174,75 @@ export function createEngineerCopilotService({ repository, store, reviewer }: En
     projects: (owner: string, statuses?: EngineerProjectStatus[], page: Omit<EngineerProjectFilter, "statuses"> = {}) => repository.listProjects(owner, statuses ? { ...page, statuses } : page),
     events: (owner: string, filter: EngineerEventFilter) => repository.listEvents(owner, filter),
 
-    async triage(owner: string, pane: Pane, id: string, patch: EngineerTriagePatch) {
+    /** What the lead compares a QUEUED project with: the projects of the same order first, then the ones whose words match best. */
+    async similar(owner: string, found: EngineerProject) {
+      const others = (await repository.listProjects(owner, {})).filter((other) => other.id !== found.id);
+      const same = others.filter((other) => engineerSameOrder(found, other));
+      const words = rankByWords(others.filter((other) => !same.includes(other)), (other) => `${other.title} ${other.brief}`, found.title).map(({ doc }) => doc);
+      return [...same, ...words].map((other) => ({ id: other.id, title: other.title, status: other.status, branch: other.branch, tickets: other.tickets, finishedAt: other.finishedAt, sameOrder: same.includes(other) }));
+    },
+    async triage(owner: string, pane: Pane, id: string, { check, ...patch }: EngineerTriagePatch & { check?: EngineerCheck }) {
       assertLead(pane);
+      const current = await project(owner, id);
+      if (current.status === "QUEUED") {
+        if (!check) throw new SpaceConflictError(`Engineer project ${id} needs your duplicate check: read it with space_engineer_project (its \`similar\` projects) and what is on dev, then triage with check {outcome: NEW | DUPLICATE_OF | ALREADY_DONE, evidence}.`);
+        if (check.outcome === "NEW") {
+          const unread = (await repository.listProjects(owner, {})).filter((other) => engineerSameOrder(current, other) && !check.compared.includes(other.id));
+          if (unread.length) throw new SpaceConflictError(`Engineer project ${id} shares its key, source or plan with ${unread.map((other) => `${other.id} (${other.status}) "${other.title}"`).join("; ")}. Read them, then answer DUPLICATE_OF or ALREADY_DONE, or NEW with their ids in check.compared.`);
+        } else {
+          const twin = check.outcome === "DUPLICATE_OF" ? await project(owner, check.projectId) : null;
+          if (twin?.id === id) throw new SpaceConflictError("A project is not a duplicate of itself.");
+          const cancelled = await move(owner, id, "CANCELLED", {}, pane.id, twin ? `Duplicate of ${twin.id}: ${check.evidence}` : `Already done: ${check.evidence}`);
+          await event(owner, id, pane.id, "TRIAGED", `${check.outcome}: ${current.title}`, { check });
+          if (twin) await event(owner, twin.id, pane.id, "DUPLICATE", current.title, { source: current.source, sourceRef: current.sourceRef, duplicateId: id });
+          return cancelled;
+        }
+      }
       const triaged = await repository.triage(owner, id, patch);
       if (!triaged) throw new SpaceConflictError(`Engineer project ${id} is not QUEUED or READY, so it cannot be triaged.`);
-      await event(owner, id, pane.id, "TRIAGED", `Ready: ${triaged.title}`, { areas: triaged.areas, priority: triaged.priority });
+      await event(owner, id, pane.id, "TRIAGED", `Ready: ${triaged.title}`, { areas: triaged.areas, priority: triaged.priority, model: triaged.model, ...(check ? { check } : {}) });
       return holdIfProtected(owner, triaged, pane.id);
     },
     /** Cancel, retry or requeue (the lead or the operator). Only a person releases a project held for protected code; Nous counts when the warm allowance is on. */
     async setStatus(owner: string, id: string, to: "READY" | "QUEUED" | "CANCELLED", by: { role: "LEAD" | "OPERATOR"; paneId: string | null; warmAllowance?: boolean }, reason: string) {
       const current = await project(owner, id);
+      if (to === "READY" && current.status === "QUEUED" && by.role === "LEAD") throw new SpaceConflictError(`Engineer project ${id} is QUEUED: triage it with your duplicate check (space_engineer_triage) instead.`);
       const area = engineerProtectedArea(current.areas);
       if (to === "READY" && current.status === "NEEDS_DECISION" && area && by.role !== "OPERATOR" && !by.warmAllowance) throw new SpaceConflictError(protectedReason(area));
       return move(owner, id, to, {}, by.paneId, `${by.role === "OPERATOR" ? "Operator" : by.warmAllowance ? "Nous (warm approved)" : "Lead"}: ${reason}`);
     },
 
     /** The pool's lease: never on a model the pin refuses, never past the parallel limit, never on an area another active project holds. */
-    async lease(owner: string, options: EngineerLeaseOptions): Promise<{ project: EngineerProject | null; reason: string | null }> {
+    async lease(owner: string, options: EngineerLeaseOptions): Promise<{ project: EngineerProject | null; reason: string | null; modelHeld?: EngineerModelHold[] }> {
       if (!engineerModelAllowed(options.model, options.claudeShut)) return { project: null, reason: `${options.model} is refused. ${ENGINEER_MODEL_RULE}` };
+      // READY projects that require the other model: reported on every empty lease, so a full pool never hides them.
+      const idle = async (reason: string) => {
+        const modelHeld = (await repository.listProjects(owner, { statuses: ["READY"] })).flatMap((project): EngineerModelHold[] => {
+          const model = engineerRequiredModel(project);
+          return model === null || model === options.model ? [] : [{ project, model, code: engineerModelAllowed(model, options.claudeShut) ? "MODEL_UNAVAILABLE" : "MODEL_PIN" }];
+        });
+        const held = modelHeld.map((hold) => `${hold.project.id} waits for ${hold.model} (${hold.code}${hold.code === "MODEL_PIN" ? ": engineerModelAllowed in model-pin.ts accepts gpt-6-astra only with claudeShut; missing: the operator's approval for it to accept gpt-6-astra for a project whose typed model is gpt-6-astra" : ""})`).join(", ");
+        return { project: null, modelHeld, reason: modelHeld.length ? `${reason} On ${options.model}: ${held}. ${ENGINEER_MODEL_RULE}` : reason };
+      };
       const active = await repository.countActive(owner);
-      if (active >= options.parallelLimit) return { project: null, reason: `${active} projects run, the parallel limit is ${options.parallelLimit}.` };
-      const leased = await repository.leaseNext(owner, ENGINEER_LEASE_MS);
-      if (!leased) return { project: null, reason: "No READY project whose areas are free." };
+      const waiting = options.waitingTabs ?? 0;
+      if (active + waiting >= options.parallelLimit) return idle(`${active} projects run${waiting ? ` and ${waiting} more CLI tabs wait for an answer` : ""}, the parallel limit is ${options.parallelLimit}.`);
+      const leased = await repository.leaseNext(owner, ENGINEER_LEASE_MS, options.model);
+      if (!leased) return idle("No READY project whose areas are free.");
       await event(owner, leased.id, null, "LEASED", `Leased on ${options.model}: ${leased.title}`, { model: options.model, areas: leased.areas });
       return { project: leased, reason: null };
     },
-    /** Leases past their time: back to READY (attempts + 1), BLOCKED after the third. */
-    async expireLeases() {
-      const expiry = await repository.expireLeases();
-      for (const found of [...expiry.requeued, ...expiry.blocked]) {
-        await event(found.ownerUserId, found.id, found.paneId, "LEASE_EXPIRED", found.status === "BLOCKED" ? `Blocked after ${found.attempts} expired leases.` : `Lease expired (attempt ${found.attempts}); back to READY.`,
+    /** Projects whose ticket still waits or runs in the merge queue keep their lease: their worker has nothing to report. */
+    async renewQueued(owner: string, tickets: ReadonlySet<string>) {
+      for (const found of await repository.listProjects(owner, { statuses: ["WAITING_QUEUE"] })) {
+        if (found.paneId && found.tickets.some((ticket) => tickets.has(ticket))) await repository.renewLease(owner, found.id, found.paneId, ENGINEER_LEASE_MS);
+      }
+    },
+    /** Leases past their time (attempts + 1): one more on its own open tab, else back to READY; BLOCKED after the third. */
+    async expireLeases(openPanes: readonly string[] = []) {
+      const expiry = await repository.expireLeases(openPanes);
+      for (const found of [...expiry.requeued, ...expiry.blocked, ...expiry.kept]) {
+        await event(found.ownerUserId, found.id, found.paneId, "LEASE_EXPIRED", found.status === "BLOCKED" ? `Blocked after ${found.attempts} expired leases.` : `Lease expired (attempt ${found.attempts}); ${found.status === "READY" ? "back to READY" : "its tab goes on"}.`,
           { attempts: found.attempts, status: found.status });
       }
       return expiry;
@@ -223,9 +289,9 @@ export function createEngineerCopilotService({ repository, store, reviewer }: En
       // A retry ticket from WAITING_QUEUE passed the gate already.
       if (reviewer && to === "WAITING_QUEUE" && input.ticket && current.status !== "WAITING_QUEUE") {
         const commit = worktree ? await reviewer.head(worktree) : null;
-        if (!commit || !(await reviewCleared(owner, id, commit))) {
+        if (!commit || !(await reviewCleared(owner, id, commit, worktree!))) {
           const review = await newestReview(owner, id);
-          message = `${input.ticket} went to the queue without a unanimous low-risk panel review of ${commit ?? "its commit"} (newest panel: ${review ? `${review.outcome} on ${review.commit.slice(0, 12)}` : "none"}). Ship it anyway, or fix and review again?`;
+          message = `${input.ticket} went to the queue without a low-risk panel review of ${commit ?? "its commit"} against its target (newest panel: ${review ? `${review.outcome} on ${review.commit.slice(0, 12)} from base ${review.baseCommit?.slice(0, 12) ?? "unknown"}` : "none"}; a SHIP counts only from a base on dev). Ship it anyway, or fix (or request space_engineer_review again) and review again?`;
           if (current.status !== "RUNNING") throw new SpaceConflictError(`${message} Resume with RUNNING, request space_engineer_review, then report the ticket.`);
           await event(owner, id, pane.id, "QUESTION", message, { kind: "REVIEW_GATE", commit, ticket: input.ticket });
           to = "NEEDS_DECISION";
@@ -253,12 +319,12 @@ export function createEngineerCopilotService({ repository, store, reviewer }: En
       const parent = await project(owner, id);
       if (parent.paneId !== pane.id || parent.status !== "RUNNING") throw new SpaceConflictError(`Engineer project ${id} is ${parent.status} and not running on this pane.`);
       const result = await submit(owner, { kind: input.kind, title: input.title, brief: `${input.brief}\n\nSplit out of ${id} (${parent.title}).`, source: "LEAD", sourceRef: id,
-        dedupeKey: `child:${id}:${input.key}`.slice(0, 500), priority: parent.priority, areas: input.areas, planId: parent.planId }, { autoTriageSmall: true }, pane.id);
+        dedupeKey: `child:${id}:${input.key}`.slice(0, 500), priority: parent.priority, areas: input.areas, planId: parent.planId }, pane.id);
       if (!result.duplicateOf) await event(owner, id, pane.id, "NOTE", `Spawned ${result.project.id}: ${result.project.title}`, { kind: "CHILD_SPAWNED", childId: result.project.id });
       return result;
     },
     /** Starts the panel on the worktree's committed diff; its verdict lands as a REVIEW note the worker reads with space_engineer_project. */
-    async requestReview(owner: string, pane: Pane, { worktree, evidence }: z.infer<typeof engineerReviewRequestSchema>) {
+    async requestReview(owner: string, pane: Pane, { worktree, base, evidence = [] }: z.input<typeof engineerReviewRequestSchema>) {
       const id = workerProject(pane);
       const current = await project(owner, id);
       if (current.paneId !== pane.id || current.status !== "RUNNING") throw new SpaceConflictError(`Engineer project ${id} is ${current.status} and not running on this pane.`);
@@ -267,14 +333,14 @@ export function createEngineerCopilotService({ repository, store, reviewer }: En
         throw new SpaceConflictError("This project changes the web app: take a screenshot or video of the change in your AGENT_PROOF room, keep it under agent-workspace/reports (never Agent Files), and pass it as evidence.");
       }
       await reviewer.checkEvidence(evidence);
-      const { commit, diff } = await reviewer.read(worktree);
-      const key = `${id}:${commit}`;
+      const { commit, diff, baseCommit } = await reviewer.read(worktree, base);
+      const key = `${id}:${commit}:${base ?? ""}`;
       if (reviewsRunning.has(key)) return { started: false, commit };
       reviewsRunning.add(key);
       void reviewer.run(current, commit, diff)
-        .then((verdicts) => ({ ...verdicts, evidence }))
-        .then((review) => event(owner, id, pane.id, "NOTE", `Panel ${review.outcome} on ${commit.slice(0, 12)}: ${review.reviews.map((item) => item.verdict ? `${item.family} win ${item.verdict.win}, risk ${item.verdict.shippingRisk}` : `${item.family} missing (${item.failure})`).join("; ")}`, review))
-        .catch(() => event(owner, id, pane.id, "NOTE", `Panel review of ${commit.slice(0, 12)} failed; request it again.`, { kind: "REVIEW_FAILED", commit }))
+        .then((verdicts) => ({ ...verdicts, base, baseCommit, evidence }))
+        .then((review) => event(owner, id, pane.id, "NOTE", `Panel ${review.outcome} on ${commit.slice(0, 12)} against ${(base ?? "origin/dev") === "origin/dev" ? "dev" : base}: ${review.reviews.map((item) => item.verdict ? `${item.model} win ${item.verdict.win}, risk ${item.verdict.shippingRisk}` : `${item.model} missing (${item.failure})`).join("; ")}`, review))
+        .catch(() => event(owner, id, pane.id, "NOTE", `Panel review of ${commit.slice(0, 12)} failed; request it again.`, { kind: "REVIEW_FAILED", commit, base }))
         .finally(() => reviewsRunning.delete(key));
       return { started: true, commit };
     },
@@ -284,14 +350,29 @@ export function createEngineerCopilotService({ repository, store, reviewer }: En
     },
     async answer(owner: string, questionId: string, answer: string, by: { role: "LEAD" | "OPERATOR" | "NOUS"; paneId: string | null }) {
       const question = (await repository.listEvents(owner, { types: ["QUESTION"] })).find((item) => item.id === questionId);
-      if (!question) throw new SpaceNotFoundError(`Question ${questionId} was not found.`);
+      if (!question) throw withHoldCode(new SpaceNotFoundError(`Question ${questionId} was not found.`), "QUESTION_GONE");
       const reply = await event(owner, question.projectId, by.paneId, "ANSWER", answer, { questionId, by: by.role });
-      // A worker's project waiting on this answer goes back to RUNNING by itself; a protected-code hold has no pane and waits for setStatus.
       const found = question.projectId ? await repository.getProject(owner, question.projectId) : null;
-      if (found?.status === "NEEDS_DECISION" && found.paneId && !(await heldArea(owner, found)) && await answered(owner, found.id)) {
-        await move(owner, found.id, "RUNNING", {}, by.paneId, `Question answered; back to RUNNING on ${found.paneId}.`);
-      }
+      if (found) await resume(owner, found, by.paneId);
       return { answer: reply };
+    },
+    /** Nous's words to an open project, by its id: the answer its stop waits for, or a message its tab reads next. Null: it ended, or it waits for the operator (User-Protected Code). */
+    async answerProject(owner: string, id: string, answer: string) {
+      const found = await project(owner, id);
+      const held = found.status === "NEEDS_DECISION" && (!found.paneId || (found.blockedReason ?? "").includes(PROTECTED_CODE));
+      if (held || ENGINEER_CLOSED_STATUSES.includes(found.status)) return null;
+      const [question] = await repository.listEvents(owner, { projectId: id, types: ["QUESTION"], limit: 1 });
+      await event(owner, id, null, "ANSWER", answer, { by: "NOUS", ...(question && !(await answered(owner, id)) ? { questionId: question.id } : {}) });
+      await resume(owner, found, null);
+      return project(owner, id);
+    },
+    /** 22/12: an answer that came while another project held the areas was never tried again, so answered projects stood for up to 35 hours. */
+    async resumeAnswered(owner: string) {
+      for (const found of await repository.listProjects(owner, { statuses: ["NEEDS_DECISION", "BLOCKED"] })) {
+        const [answer] = await repository.listEvents(owner, { projectId: found.id, types: ["ANSWER"], limit: 1 });
+        // An answer older than this stop belongs to an earlier question.
+        if (answer && answer.createdAt > found.updatedAt) await resume(owner, found, null);
+      }
     },
     async widenAreas(owner: string, pane: Pane, areas: string[]) {
       const id = workerProject(pane);

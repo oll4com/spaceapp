@@ -1,19 +1,26 @@
+/* In a narrow dock the controls go under the name instead of over it. */
+.settings-flat-card.cli-runtime-settings-card .cli-runtime-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.cli-runtime-settings-card .cli-runtime-settings-name {
+  flex: 1 1 8rem;
+}
+
+.cli-runtime-settings-card .cli-runtime-settings-name strong {
+  display: block;
+}
+
 /* CLI runtime rows use the shared SpaceToggle switch in a compact form:
    the VPN switch keeps its short "VPN" label, the Active switch shows only the track. */
 .settings-flat-card.cli-runtime-settings-card .cli-runtime-settings-actions {
   display: grid;
-  grid-template-columns: 1.45rem 4.6rem 2.55rem;
+  grid-template-columns: 1.45rem 6.4rem 2.55rem;
   align-items: center;
   justify-items: center;
   gap: 0.5rem;
-}
-
-.settings-flat-card.cli-runtime-settings-card .cli-runtime-settings-columns-actions {
-  display: grid;
-  grid-template-columns: 1.45rem 4.6rem 2.55rem;
-  justify-items: center;
-  gap: 0.5rem;
-  padding-right: 0;
+  margin-left: auto;
 }
 
 .cli-runtime-switch.space-toggle {
@@ -32,8 +39,8 @@
   min-width: 1.35rem;
   align-items: center;
   justify-content: center;
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.6rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
   font-weight: 750;
   letter-spacing: 0.03em;
   line-height: 1;

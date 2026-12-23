@@ -147,6 +147,16 @@ describe("freelance copilot scheduler", () => {
     expect(await hunt("empty")).toBe(true);
     expect(await hunt("empty")).toBe(false);
     expect(notice).toHaveBeenCalledTimes(2);
+    // 22/12: the block lasts weeks, so the wait grows (6, 12, 24 hours from the fifth on), and a mail from no platform does not end it.
+    for (let jobless = 2; jobless < 5; jobless += 1) {
+      at += 3 * 60 * 60_000;
+      expect(await hunt("empty")).toBe(true);
+    }
+    at += 3 * 60 * 60_000;
+    await repository.createEvent({ ownerUserId: owner, paneId: dana.id, runId: null, leadId: null, messageId: null, type: "MAIL", status: "DONE", message: "Mail: Newsletter", payload: { channel: null } });
+    expect(await hunt("empty")).toBe(false);
+    at += 3 * 60 * 60_000;
+    expect(await hunt("empty")).toBe(true);
   });
 
   it("pairs every needs-you notification with the decision that resolves it, the client handoff first", () => {

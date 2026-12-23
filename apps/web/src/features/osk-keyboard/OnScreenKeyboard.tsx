@@ -1,5 +1,5 @@
 import { railPopoverPosition, useMenuWheel } from "../rail-popover.js";
-import { OSK_CLI_COMMANDS, type OskCliCommand } from "./cli-shortcuts.js";
+import { OSK_CLI_COMMANDS, cliShortcutOnThisInstall, type OskCliCommand } from "./cli-shortcuts.js";
 import { Keyboard, X, Zap, Sparkles } from "../ui-theme/app-icons.js";
 import { OSK_AUTOCOMPLETE_STORAGE_KEY, getAutocompleteSuggestions } from "./osk-autocomplete.js";
 import { createPortal } from "react-dom";
@@ -285,6 +285,7 @@ function dispatchKeyEvent(target: Element, type: "keydown" | "keyup" | "keypress
 
 function resolveKeyboardInput(oskKey: OskKey, shiftHeld: boolean, ctrlHeld = false): OnScreenKeyboardInput {
   // Ctrl + a letter key (by its physical code, so the Greek layout works too) sends the control character.
+  // format: keyboard-layout
   const ctrlLetter = ctrlHeld ? /^Key([A-Z])$/.exec(oskKey.code)?.[1]?.toLowerCase() : undefined;
   if (ctrlLetter) {
     return { key: ctrlLetter, code: oskKey.code, shiftKey: false, ctrlKey: true, text: null, terminalData: String.fromCharCode(ctrlLetter.charCodeAt(0) - 96) };
@@ -886,7 +887,7 @@ export function OnScreenKeyboard({
         </div>
       ) : null}
       {shortcutsVisible ? <div className="osk-shortcuts-bar" role="toolbar" aria-label="CLI shortcuts">
-        {OSK_CLI_COMMANDS.map((cmd) => (
+        {OSK_CLI_COMMANDS.filter(({ id }) => cliShortcutOnThisInstall(id)).map((cmd) => (
           <button
             key={cmd.id}
             type="button"

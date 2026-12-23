@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SETUP_CATALOG, type SetupExecutionState, type SetupPlan, type SetupTask } from "@space/contracts";
-import type { InstallationNotes } from "./installation-handoff.js";
+import { INSTALLER_ACTIONS, type InstallationNotes } from "./installation-handoff.js";
 
 /** Only server-validated identifiers enter assistant memory; credentials and raw output never do. */
 export function projectSetupInstallationMemory(
@@ -36,7 +36,7 @@ export function projectSetupInstallationMemory(
     // The installer's facts stay next to setup's (review 2026-10-21 #10): the hardware profile sizes the containers, the
     // setup level picks the tools shown; they are separate choices.
     ...(notes ? [`Platform: ${notes.platform}`, `Hardware profile: ${notes.hardwareProfile}`,
-      ...(notes.completedActions.length ? [`Completed installer assistant actions: ${notes.completedActions.join(", ")}`] : [])] : []),
+      ...(notes.completedActions.length ? [`${INSTALLER_ACTIONS}${notes.completedActions.join(", ")}`] : [])] : []),
     `Verified free model: ${modelId}`, `Setup plan: ${plan.id}`,
     `Selection revision: ${draft.revision}`, `Setup persona: ${draft.persona}`, `Setup level: ${draft.level}`,
     "Hardware profile and setup level are separate: the hardware profile sizes the containers, the setup level picks the tools shown.",

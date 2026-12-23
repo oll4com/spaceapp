@@ -53,6 +53,18 @@ describe("Space Gateway request id from Space callers", () => {
     expect(sent.map((call) => call.headers["x-request-id"])).toEqual(["chess_tournament:t1:game:3"]);
   });
 
+  it("a refused Council search says the Gateway's whole message, quotes included", async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), "gw-request-id-"));
+    process.env.SPACE_GATEWAY_KEY_FILE = path.join(dir, "key");
+    await writeFile(process.env.SPACE_GATEWAY_KEY_FILE, "sk-sgw-test\n");
+    const { searchWebThroughGateway } = await import("../src/council/web-search.js");
+    const search = () => searchWebThroughGateway("query", "question", new AbortController().signal);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: 'Model "astra" is busy. Try again in 300s.' } }, { status: 429 })));
+    await expect(search()).rejects.toThrow('Web search HTTP 429: Model "astra" is busy. Try again in 300s.');
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>bad gateway</html>", { status: 502 })));
+    await expect(search()).rejects.toThrow(/^Web search HTTP 502$/);
+  });
+
   it("names the request on a YouTube summary and a Design image (EXT-G-5)", async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), "gw-request-id-"));
     const keyFile = path.join(dir, "key");

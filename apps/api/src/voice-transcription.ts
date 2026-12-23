@@ -18,8 +18,10 @@ import {
 import type { SpaceApiConfig } from "./config.js";
 import { FISH_ASR_URL, FISH_AUDIO_KEY_FILE, fishTtsModel } from "./fish-voice-bridge.js";
 import { grantVoicePlan, isGrantLiveProvider, readGrantKeys, type GrantKeys } from "./voice-grants.js";
+import { FREE_POOLS, GRANTED_POOLS } from "./gateway-fallback.js";
 import { configuredDelegateModel, estimateLiveCost } from "./live-model-policy.js";
-import { isGptLiveModel, resolveDelegatedModel, voiceForModel, voiceModelCandidates, voiceModelUnavailable, type LiveModelFallback } from "./live-openai-model-fallback.js";
+import { codexServiceRoot } from "./room-agent-model-resolver.js";
+import { isGptLiveModel, openAiQuotaSpent, resolveDelegatedModel, voiceForModel, voiceModelCandidates, voiceModelUnavailable, type LiveModelFallback, type OpenAiErrorBody } from "./live-openai-model-fallback.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 import { LIVEKIT_GRANT_CLOSED, liveKitMeter } from "./livekit-meter.js";
 
@@ -272,7 +274,7 @@ export async function createVoiceDelegateResponse(
     tools?: Array<Record<string, unknown>>;
   },
   signal?: AbortSignal
-): Promise<{ toolCall: { name: string; args: Record<string, unknown> } | null; message: string | null; telemetry?: { provider: "google" | "vercel" | "openai" | null; model: string | null; latencyMs: number; attempt: number; estimatedCostUsd: number | null; routing?: "delegate" | "jev-read" } }> {
+): Promise<{ toolCall: { name: string; args: Record<string, unknown> } | null; message: string | null; telemetry?: { provider: "gateway" | "google" | "vercel" | "openai" | null; model: string | null; latencyMs: number; attempt: number; estimatedCostUsd: number | null; routing?: "delegate" | "jev-read" } }> {
   const googleCred = await resolveLiveAudioCredentials(config, "google");
   const vercelCred = await resolveLiveAudioCredentials(config, "vercel");
   const openaiCred = await resolveLiveAudioCredentials(config, "openai");
@@ -295,9 +297,16 @@ export async function createVoiceDelegateResponse(
     "DIRECTIVES:\n" +
     "- If the user asks to perform an action or asks whether you can perform an action, ALWAYS call the corresponding tool immediately in the same turn.\n" +
     "- If and only if the user is having a casual conversation, greeting, or asking a general question that requires no tool, reply naturally and concisely, in the language of the user's latest message, without a tool call.\n" +
+    "- Your reply is read aloud: plain spoken sentences, no markdown, lists, LaTeX, formulas or symbols.\n" +
     "- Strictly adhere to the declared tools and their parameter schemas.";
 
-  const candidates: Array<{ url: string; key: string; model: string; provider: "google" | "vercel" | "openai" }> = [];
+  const candidates: Array<{ url: string; key: string; model: string; provider: "gateway" | "google" | "vercel" | "openai" }> = [];
+  // Space Gateway's granted, then free pools first (22/12: faster and better Greek than gpt-4o-mini; a spent one refuses in ms); an operator's own model policy keeps its order.
+  if (config.codexLbBaseUrl && config.codexLbKeyFile && !config.liveModelPolicy.models.length) {
+    const root = codexServiceRoot(config.codexLbBaseUrl);
+    const key = (await readFile(config.codexLbKeyFile, "utf8").catch(() => "")).trim();
+    if (key) candidates.push(...[...GRANTED_POOLS, ...FREE_POOLS].map((pool) => ({ url: `${root}${pool.path}/chat/completions`, key, model: pool.model, provider: "gateway" as const })));
+  }
   if (googleCred.apiKey) {
     candidates.push({
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -348,6 +357,8 @@ export async function createVoiceDelegateResponse(
             { role: "system", content: systemPrompt },
             { role: "user", content: input.query }
           ],
+          // Little thinking: a spoken reply waits for it, and with no setting it once came back as the reply itself.
+          ...(c.provider === "gateway" ? { reasoning_effort: "low" } : {}),
           ...(formattedTools.length > 0 ? { tools: formattedTools, tool_choice: "auto" } : {})
         }),
         signal: controller.signal
@@ -747,6 +758,7 @@ export async function createVoiceRealtimeCall(
   const normalizedModel = normalizeVoiceTranscriptionModel(input.model);
   const sanitizedSdp = sanitizeOfferSdp(input.offerSdp!);
   const requestedModel = input.model?.trim() || config.voiceTranscriptionModel || "gpt-live-1.1";
+  // format: id-prefix
   const requestedIsRealtime = /^gpt-(?:realtime(?:-|$)|4o(?:-mini)?-realtime)/.test(requestedModel) && requestedModel !== "gpt-realtime-whisper";
   const isTranscription = ["gpt-transcribe", "gpt-live-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"].includes(requestedModel);
   if (!isGptLiveModel(requestedModel) && !requestedIsRealtime && !isTranscription) {
@@ -897,13 +909,15 @@ export async function createVoiceRealtimeCall(
       const rawBody = await response.text();
       if (!response.ok) {
         let message = rawBody || `OpenAI Live session failed with HTTP ${response.status}.`;
+        let body: OpenAiErrorBody = null;
         try {
-          message = parseOpenAiError(JSON.parse(rawBody) as unknown, message);
+          body = JSON.parse(rawBody) as OpenAiErrorBody;
+          message = parseOpenAiError(body, message);
         } catch {
           // Keep raw body fallback.
         }
-        const unavailable = voiceModelUnavailable(response.status, message);
-        if (response.status === 429 || message.includes("credit_balance_exhausted") || message.includes("insufficient_quota")) {
+        const unavailable = voiceModelUnavailable(response.status, body);
+        if (response.status === 429 || openAiQuotaSpent(body)) {
           message = "OpenAI API quota or credit balance exhausted. Please verify API key credits in the active organization.";
         } else if (response.status === 500 && isLive) {
           message = "OpenAI Live session failed with HTTP 500 (Internal Server Error). gpt-live-1 requires an active credit balance for the upfront WebRTC initialization charge (15s). Please verify your API key organization credits, or switch to gpt-transcribe in Settings.";

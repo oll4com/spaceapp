@@ -6,7 +6,7 @@ import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { SpaceEventBus, makeSpaceId } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
 import { cardStems, createNousPaneNotices, ruleRecommendation } from "../src/nous/pane-notices.js";
-import { cardAsk, createNousTools, noQuestionRefusal, type NousToolDeps } from "../src/nous/tools.js";
+import { askRefusal, cardAsk, createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 const owner = "user:operator";
 const ctx = { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" };
@@ -57,7 +57,7 @@ describe("a question only the operator's own person can answer is never held (27
     const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
     const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [pane], paneNotices: { notify }, cardMemory: async () => [rule] } as unknown as NousToolDeps);
     const outcome = await tools.execute("space_notify_operator", { room: "Felix", pane: "Bob", title: "Crosschq identity check", checked: ["Mail: Crosschq reminder, ID.me link unopened"],
-      items: [{ text: "Crosschq asks you to verify your identity through ID.me for a hiring check", question, options: ["I handled it", "Ignore it"], recommended: "I handled it" }] }, ctx);
+      items: [{ hands: "SIGN_IN", text: "Crosschq asks you to verify your identity through ID.me for a hiring check", question, options: ["I handled it", "Ignore it"], recommended: "I handled it" }] }, ctx);
     expect(outcome).toMatchObject({ ok: true });
     expect(notify).toHaveBeenCalledTimes(1);
   });
@@ -73,8 +73,8 @@ describe("a question only the operator's own person can answer is never held (27
       paneNotices: createNousPaneNotices({ notifications: f.notifications }) } as unknown as NousToolDeps);
     // Options with no recommended one: pane-notices refuses the card.
     const refused = await tools.execute("space_notify_operator", { room: "Felix", pane: "Bob", title: "NBG and SK885776", checked: ["NBG: transfer pending", "Mail: Argyro's order"],
-      items: [{ text: "NBG Business: sign in to confirm the Hetzner transfer?", question: "Sign in to NBG Business now?", options: ["Now", "Later"], ref: signIn.id },
-        { text: "Sign in to the shop for SK885776 stock?", question: "Sign in to the shop now?", options: ["Now", "Later"], ref: stock.id }] }, ctx);
+      items: [{ hands: "SIGN_IN", text: "NBG Business: sign in to confirm the Hetzner transfer?", question: "Sign in to NBG Business now?", options: ["Now", "Later"], ref: signIn.id },
+        { hands: "SIGN_IN", text: "Sign in to the shop for SK885776 stock?", question: "Sign in to the shop now?", options: ["Now", "Later"], ref: stock.id }] }, ctx);
     expect(refused).toMatchObject({ ok: false, refused: true });
     expect(refused.result).toContain(`${signIn.id} now shows in the operator's Needs you`);
     expect(refused.result).toContain(`${stock.id} still waits on you, not the operator`);
@@ -148,7 +148,7 @@ describe("a question only the operator's own person can answer is never held (27
   });
 
   it("takes an identity check as the operator's act, however the card words it (the ID.me card took 3 tries)", () => {
-    expect(noQuestionRefusal(cardAsk({ title: "Crosschq identity check", body: null, payload: { items: [{ text: "Crosschq: the ID.me identity verification for the hiring check is still pending, link in the mail" }] } }))).toBeNull();
-    expect(noQuestionRefusal(cardAsk({ title: "Hetzner invoice", body: null, payload: { items: [{ text: "Hetzner invoice 080000000001 arrived" }] } }))).toContain("no question and no act");
+    expect(askRefusal(cardAsk({ title: "Crosschq identity check", body: null, payload: { items: [{ text: "Crosschq: the ID.me identity verification for the hiring check is still pending, link in the mail" }] } }))).toBeNull();
+    expect(askRefusal(cardAsk({ title: "Hetzner invoice", body: null, payload: { items: [{ text: "Hetzner invoice 080000000001 arrived", asks: "NEWS" }] } }))).toContain("no question and no act");
   });
 });

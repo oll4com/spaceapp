@@ -18,6 +18,7 @@ export async function submitCliShortcut(command: OskCliCommand, target: {
   await target.prepare();
   assertCurrent();
   if (!target.write(command.text)) throw new Error("CLI shortcut text could not be sent.");
+  if (command.enter === false) return;
   await new Promise<void>((resolve) => setTimeout(resolve, CLI_SHORTCUT_ENTER_DELAY_MS));
   assertCurrent();
   if (!target.enter()) throw new Error("CLI shortcut Enter could not be sent.");

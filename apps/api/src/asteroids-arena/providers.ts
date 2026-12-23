@@ -42,6 +42,7 @@ export const CLAUDE_BENCHMARK_MODELS = [
   { id: "claude/claude-haiku-5-5", displayName: "Claude Haiku 5.5" },
   { id: "claude/claude-fable-5-1", displayName: "Claude Fable 5.1" }
 ] as const;
+// format: id-prefix
 const CLAUDE_MODEL_PATTERN = /^claude-(?:opus|sonnet|haiku|fable)-[0-9]+(?:-[0-9]+)?$/;
 export const CLAUDE_ACCOUNT_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Run setting: pick the signed-in Claude account with the most quota left at each decision. */

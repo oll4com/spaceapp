@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { makeNeedsYouAsk, type ClipboardItem, type Room, type SpaceNotification } from "@space/contracts";
 import { mailCardAnswer, mailFixOnPane } from "../src/nous/mail-card-answer.js";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 /** Daily Nous errors 18/12 slice 25 (plan E5R_IPYV95RB): the 24 h failures after slice 24, each now a hold that names the next call. */
@@ -52,8 +52,8 @@ describe("slice 25 tool errors", () => {
   });
 
   it("the 24 h samples are holds in the score; a plain missing plan still counts", () => {
-    expect(historicalToolHold("space_plan_read", "No plan clipboard:Ngk1z0dVwsC_. It is the Engineer Copilot project engproj:Ngk1z0dVwsC_ (\"Nous app: pace cap\", DONE): follow it with space_copilot_items, it has no…")).toBe(true);
-    expect(historicalToolHold("space_copilot_answer", "Mail Copilot pane pane:UWL_UiDibp98 is closed: answer its card with one of its options.")).toBe(true);
-    expect(historicalToolHold("space_plan_read", "No plan clipboard:9Spu7v5ChOXV. Find a plan with space_plans or space_clipboard (q: words of its title) and use the id it lists.")).toBe(false);
+    expectStoredHolds("space_plan_read", ["No plan clipboard:Ngk1z0dVwsC_. It is the Engineer Copilot project engproj:Ngk1z0dVwsC_ (\"Nous app: pace cap\", DONE): follow it with space_copilot_items, it has no…"]);
+    expectStoredHolds("space_copilot_answer", ["Mail Copilot pane pane:UWL_UiDibp98 is closed: answer its card with one of its options."]);
+    expectStoredHolds("space_plan_read", [], ["No plan clipboard:9Spu7v5ChOXV. Find a plan with space_plans or space_clipboard (q: words of its title) and use the id it lists."]);
   });
 });

@@ -36,12 +36,17 @@ export function createSpaceControlInspectSections(deps: SpaceControlInspectSecti
     if(input.section==="ROOMS")return store.listRooms();
     if(input.section==="SKILLS")return controlSkillsPage(await store.listSkills(),input);
     if(input.section==="QUOTA"){
-      if(input.paneId){const pane=await store.getPane(input.paneId);if(pane.roomId!==input.roomId)throw new SpaceConflictError("Pane is outside this room.");return controlQuota(pane);}
+      const pane=input.paneId?await store.getPane(input.paneId):null;
+      if(pane&&pane.roomId!==input.roomId)throw new SpaceConflictError("Pane is outside this room.");
+      // queue.md 2026-12-21 REVIEW (space_inspect 4 of 38 failed): only Codex and Gemini CLI panes have a native quota; any other pane gets the account totals.
+      if(pane&&pane.mode==="TERMINAL"&&(pane.terminalRuntimeId==="cli:codex"||pane.terminalRuntimeId==="cli:gemini"))return controlQuota(pane);
       const antiUsage = await antigravityUsageProvider().catch(()=>({data:[]}));
       return {
         accounts:await toolbarUsageProvider(),
         antigravityAccounts:antiUsage.data,
-        paneBinding:"Inspect QUOTA with paneId for native per-session limits. Account totals alone do not authorize automatic continuation."
+        paneBinding:pane
+          ?`${pane.terminalRuntimeId??pane.mode} pane: no native per-session quota (only Codex and Gemini CLI panes have one); these are the account totals.`
+          :"Inspect QUOTA with paneId for native per-session limits. Account totals alone do not authorize automatic continuation."
       };
     }
     if(input.section==="RUNTIMES")return {settings:await store.listCliRuntimeSettings(),runtimes:await discoverAgentRuntimes(config)};

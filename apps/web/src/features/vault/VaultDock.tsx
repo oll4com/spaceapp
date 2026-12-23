@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   VAULT_PASSWORD_SYMBOLS, VaultCryptoError, canonicalVaultOrigin, generateVaultPassword, parseVaultOtp, vaultItemLink, vaultLoginPageProblem, vaultOtpStoredValue,
-  type VaultHandoffKey, type VaultItemMetadata, type VaultItemRecord, type VaultPasswordPolicy, type VaultPendingSecret
+  GATEWAY_FREE_KEY_PROVIDERS, type GatewayFreeKeyProvider, type VaultHandoffKey, type VaultItemMetadata, type VaultItemRecord, type VaultPasswordPolicy, type VaultPendingSecret
 } from "@space/contracts";
 import { api } from "../../api.js";
 import type { GoogleAccountSummary, VaultItemStats, VaultStateResponse } from "../../live-api.js";
@@ -18,6 +18,8 @@ import { handOverToAgents, holdVaultKeys, lockVaultSession, openVaultInbox, subs
 import { useVaultDefaults, type VaultDefaults } from "./vault-defaults.js";
 import { VAULT_IDLE_CHOICES, useVaultAutoLockSettings, type VaultAutoLockSettings } from "./vault-auto-lock.js";
 import { VaultItemTotp, VaultTotpCode, readVaultOtpQr } from "./VaultTotp.js";
+import { providerLabel } from "../space-gateway/space-gateway-model.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./vault.css";
 
 // The Vault dock (plan clipboard:vEYtT6-bEN0J step 5). Everything secret is decrypted in this tab's memory (vault-session.ts)
@@ -229,7 +231,7 @@ function ItemsView({ version, keys, run, confirm, defaults, vaultState, onVaultC
   }, []);
   useEffect(() => { void run(reload, true); }, [reload, version]); // eslint-disable-line react-hooks/exhaustive-deps
   // A login an agent saves while the dock is open shows within 30 s.
-  useEffect(() => { const timer = window.setInterval(() => void reload().catch(() => undefined), 30_000); return () => window.clearInterval(timer); }, [reload]);
+  useEffect(() => startVisiblePoll(() => void reload().catch(() => undefined), 30_000), [reload]);
   const matches = useCallback((text: string) => text.toLowerCase().includes(search.trim().toLowerCase()), [search]);
   const itemIds = useMemo(() => new Set((items ?? []).map((item) => item.id)), [items]);
   const newPassword = useMemo(() => new Map(waiting.filter((entry) => entry.kind === "CHANGE_PASSWORD" && itemIds.has(entry.handle)).reverse().map((entry) => [entry.handle, entry])), [waiting, itemIds]);
@@ -746,6 +748,14 @@ function TransferReseal({ run, busy }: { run: Runner; busy: boolean }) {
 }
 
 const KEY_HOURS = [[0, "Never"], [1, "1 hour"], [24, "1 day"], [168, "7 days"], [720, "30 days"]] as const;
+function GatewayPoolSelect({ value, onChange }: { value: GatewayFreeKeyProvider | null; onChange(value: GatewayFreeKeyProvider | null): void }) {
+  return (
+    <label>Space Gateway pool<select value={value ?? ""} onChange={(event) => onChange((event.target.value || null) as GatewayFreeKeyProvider | null)}>
+      <option value="">None (a password or another key)</option>
+      {GATEWAY_FREE_KEY_PROVIDERS.map((provider) => <option key={provider} value={provider}>{providerLabel(provider)}</option>)}
+    </select></label>
+  );
+}
 const keyState = (key: VaultHandoffKey) => key.kept ? [`Kept for agents${key.savedBy ? `, saved by ${key.savedBy}` : ""}`,
   key.usedAt ? `last written by ${key.usedByPaneId ?? "an agent"} ${formatUserTime(key.usedAt, { withDate: true })}` : null,
   !key.hasValue ? "expired" : key.expiresAt ? `until ${formatUserTime(key.expiresAt, { withDate: true })}` : null].filter(Boolean).join("; ")
@@ -768,11 +778,12 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
   const [value, setValue] = useState("");
   const [hours, setHours] = useState<number>(0);
   const [kept, setKept] = useState(true);
+  const [gatewayProvider, setGatewayProvider] = useState<GatewayFreeKeyProvider | null>(null);
   const [issued, setIssued] = useState<VaultHandoffKey | null>(null);
   const [copied, setCopied] = useState(false);
   const [search, setSearch] = useState("");
   const [shown, setShown] = useState<Record<string, string>>({});
-  const [editing, setEditing] = useState<{ id: string; label: string; value: string; kept: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; label: string; value: string; kept: boolean; gatewayProvider: GatewayFreeKeyProvider | null } | null>(null);
   const [revealEdit, setRevealEdit] = useState(false);
   const reload = useCallback(async () => setKeys((await api.vaultHandoffKeys()).keys), []);
   useEffect(() => { void reload().catch(() => undefined); }, [reload]);
@@ -783,7 +794,7 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
     event.preventDefault();
     const next = editing!;
     void run(async () => {
-      await api.vaultUpdateHandoffKey(next.id, { label: next.label.trim(), value: next.value, kept: next.kept });
+      await api.vaultUpdateHandoffKey(next.id, { label: next.label.trim(), value: next.value, kept: next.kept, gatewayProvider: next.gatewayProvider });
       hide(next.id); setEditing(null); await reload();
     });
   };
@@ -800,6 +811,7 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
           <DockIconButton icon={revealEdit ? EyeOff : Eye} label={revealEdit ? "Hide key" : "Show key"} onClick={() => setRevealEdit(!revealEdit)} />
         </div>
         <SpaceToggle compact checked={editing.kept} label="Keep it for every agent" onChange={(kept) => setEditing({ ...editing, kept })} />
+        <GatewayPoolSelect value={editing.gatewayProvider} onChange={(gatewayProvider) => setEditing({ ...editing, gatewayProvider })} />
         <DockButton type="submit" tone="primary" disabled={busy || !editing.label.trim() || !editing.value}>Save</DockButton>
       </form>
     );
@@ -807,8 +819,8 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
   const add = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      const { key } = await api.vaultCreateHandoffKey({ label: label.trim(), value, expiresInHours: hours || null, kept });
-      setIssued(key); setCopied(false); setLabel(""); setValue("");
+      const { key } = await api.vaultCreateHandoffKey({ label: label.trim(), value, expiresInHours: hours || null, kept, gatewayProvider });
+      setIssued(key); setCopied(false); setLabel(""); setValue(""); setGatewayProvider(null);
       await reload();
     });
   };
@@ -821,6 +833,7 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
         <label>Label<input value={label} onChange={(event) => setLabel(event.target.value)} maxLength={80} required placeholder="vm_lab_o macOS spaceadmin password" /></label>
         <label>Key<input type="password" value={value} onChange={(event) => setValue(event.target.value)} maxLength={4096} required autoComplete="off" spellCheck={false} /></label>
         <SpaceToggle compact checked={kept} label="Keep it for every agent" onChange={setKept} />
+        <GatewayPoolSelect value={gatewayProvider} onChange={setGatewayProvider} />
         <label>Expires in<select value={hours} onChange={(event) => setHours(Number(event.target.value))}>
           {KEY_HOURS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
         </select></label>
@@ -850,7 +863,7 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
                   onClick={() => shown[key.id] !== undefined ? hide(key.id) : void run(async () => { const value = await reveal(key.id); setShown((current) => ({ ...current, [key.id]: value })); })} />
                 <DockIconButton icon={Pencil} disabled={busy} label={`Edit ${key.label}`} onClick={() => void run(async () => {
                   const value = shown[key.id] ?? await reveal(key.id);
-                  setRevealEdit(false); setEditing({ id: key.id, label: key.label, value, kept: key.kept });
+                  setRevealEdit(false); setEditing({ id: key.id, label: key.label, value, kept: key.kept, gatewayProvider: key.gatewayProvider });
                 })} />
               </> : null}
               <DockIconButton icon={Trash2} tone="danger" disabled={busy} label={`Delete the key ${key.label}`} onClick={() => void (async () => {

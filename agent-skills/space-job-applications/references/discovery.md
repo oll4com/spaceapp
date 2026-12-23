@@ -14,7 +14,10 @@
   `jobs.ashbyhq.com/<token>`. Remember every token that works as a `SITE` memory tagged
   `board-token` with text `<ats>:<token>` (`space_job_memory_remember {kind: "SITE", text:
   "greenhouse:acme", tags: ["board-token"]}`); `space_job_discover_search` scans remembered tokens
-  automatically, so the pool grows with every campaign.
+  automatically, so the pool grows with every campaign. It also scans every Greenhouse and Ashby board that
+  a posting in the tracker came from (over 1,000), so no own script is needed; the first query takes about a
+  minute and the next ones answer from the same read for 15 minutes, so run many queries in a row. `scanned`
+  lists known boards only when they have a match or failed.
 - Score each result against the CV 0–5 with a one-line reason (title fit, stack, seniority,
   location/remote, language) and queue only ≥ 3 through `space_job_application_start` (or hand the list
   to the operator, who queues from the Discover panel in the Queue tab).
@@ -44,7 +47,7 @@
 - Ashby: `https://api.ashbyhq.com/posting-api/job-board/{token}` →
   `{jobs: [{id, title, location, jobUrl, isRemote}]}` (large payloads for big boards).
 - Board tokens differ per ATS (a company may be on Greenhouse under one token and absent on
-  Ashby); 404s are normal, skip them. The API scans with a user agent, a 12 s timeout, four
+  Ashby); 404s are normal, skip them. The API scans with a user agent, a 12 s timeout, eight
   boards at a time.
 - Scrapling (`scrapling` MCP server: `stealthy_fetch`, `session_fetch`) reads career pages
   that block plain HTTP; use it for listing pages only, never to bypass application checks.

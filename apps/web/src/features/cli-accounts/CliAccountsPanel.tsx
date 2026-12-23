@@ -19,9 +19,9 @@ import { useAutoDismiss } from "../../use-auto-dismiss.js";
 import { DockNotice } from "../dock-kit/DockKit.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
 import { InfoTip } from "../ui-controls/InfoTip.js";
-import { useUiText } from "../ui-language/ui-language.js";
+import { useUiLanguage, useUiText } from "../ui-language/ui-language.js";
 import { AlertTriangle, Check, CircleHelp, Link2, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from "../ui-theme/app-icons.js";
-import { cliAccountAvailability, cliAccountPlan, type CliAccountAvailability, type CliAccountRuntimeId } from "./cli-account-availability.js";
+import { availabilityLine, availabilityStatus, availabilitySummary, cliAccountAvailability, cliAccountPlan, type CliAccountAvailability, type CliAccountRuntimeId } from "./cli-account-availability.js";
 import {
   accountSuggestions,
   CLI_ACCOUNT_RUNTIME_IDS,
@@ -76,6 +76,7 @@ function RuntimeIcon({ runtimeId, className }: { runtimeId: CliAccountRuntimeId;
 
 export function CliAccountsPanel({ canManage, client }: { canManage: boolean; client: CliAccountsPanelClient }) {
   const t = useUiText();
+  const language = useUiLanguage();
   const [runtimeId, setRuntimeId] = useState<CliAccountRuntimeId>("cli:gemini");
   const [profiles, setProfiles] = useState<CliAccountProfile[] | null>(null);
   const [pending, setPending] = useState(false);
@@ -194,7 +195,7 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
       return;
     }
     if (profiles?.some((profile) => sameAccountName(profile.displayName, name))) {
-      setError(`${name} is already a ${runtimeLabel} account.`);
+      setError(t("{name} is already a {cli} account.", { name, cli: runtimeLabel }));
       return;
     }
     if (!client.createCliAccountProfile) {
@@ -214,8 +215,8 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
       setNewName("");
       afterProfilesChange();
       setFeedback(source === "manual"
-        ? `${name} added. Select it in a ${runtimeLabel} pane to complete sign-in.`
-        : `${name} added from ${CLI_ACCOUNT_RUNTIME_LABELS[source.sources[0]!.runtimeId as CliAccountRuntimeId]}. Select it in a ${runtimeLabel} pane to sign in once.`);
+        ? t("{name} added. Select it in a {cli} pane to complete sign-in.", { name, cli: runtimeLabel })
+        : t("{name} added from {source}. Select it in a {cli} pane to sign in once.", { name, source: CLI_ACCOUNT_RUNTIME_LABELS[source.sources[0]!.runtimeId as CliAccountRuntimeId], cli: runtimeLabel }));
     } catch (createError) {
       setError(errorMessage(createError, "Account profile could not be added."));
     } finally {
@@ -238,9 +239,9 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
       if (result.removed) {
         setProfiles((current) => current?.filter((candidate) => candidate.profileId !== profile.profileId) ?? null);
         afterProfilesChange();
-        setFeedback(`${profile.displayName} removed.`);
+        setFeedback(t("{name} removed.", { name: profile.displayName }));
       } else {
-        setFeedback(`${profile.displayName} was not found.`);
+        setFeedback(t("{name} was not found.", { name: profile.displayName }));
       }
     } catch (removeError) {
       setError(errorMessage(removeError, "Account profile could not be removed."));
@@ -258,7 +259,7 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
       return;
     }
     if (profiles?.some((candidate) => candidate.profileId !== profile.profileId && sameAccountName(candidate.displayName, displayName))) {
-      setError(`${displayName} is already a ${runtimeLabel} account.`);
+      setError(t("{name} is already a {cli} account.", { name: displayName, cli: runtimeLabel }));
       return;
     }
     if (!client.updateCliAccountProfile) {
@@ -273,7 +274,7 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
       setProfiles((current) => current?.map((candidate) => candidate.profileId === profile.profileId ? result.profile : candidate) ?? null);
       setEditingProfileId(null);
       afterProfilesChange();
-      setFeedback(`${displayName} saved.`);
+      setFeedback(t("{name} saved.", { name: displayName }));
     } catch (renameError) {
       setError(errorMessage(renameError, "Account name could not be changed."));
     } finally {
@@ -310,36 +311,36 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
 
   const detailsRow = rows.find((row) => row.profile.profileId === detailsProfileId);
   const detailsModal = detailsProfileId && details && typeof document !== "undefined" ? createPortal(
-    <div className="cli-account-details-modal" role="dialog" aria-modal="true" aria-label={`Account details for ${details.displayName}`} onClick={closeDetails}>
+    <div className="cli-account-details-modal" role="dialog" aria-modal="true" aria-label={t("Account details for {name}", { name: details.displayName })} onClick={closeDetails}>
       <div className="cli-account-details-modal-body" onClick={(event) => event.stopPropagation()}>
         <div className="cli-account-details-modal-head">
-          <strong>{providerLabel === "Gemini" ? "Google" : providerLabel} account details</strong>
-          <button type="button" aria-label="Close account details" onClick={closeDetails}>
+          <strong>{t("{provider} account details", { provider: providerLabel === "Gemini" ? "Google" : providerLabel })}</strong>
+          <button type="button" aria-label={t("Close account details")} onClick={closeDetails}>
             <X aria-hidden="true" />
           </button>
         </div>
         <div className="cli-account-profile-details" role="status">
-          <span><strong>Name</strong> {details.displayName}</span>
-          <span><strong>Email</strong> <span data-sensitive-masked={details.email ? "manual" : undefined}>{detailsLoading ? "Loading…" : details.email ?? "Not available"}</span></span>
+          <span><strong>{t("Name")}</strong> {details.displayName}</span>
+          <span><strong>{t("Email")}</strong> <span data-sensitive-masked={details.email ? "manual" : undefined}>{detailsLoading ? t("Loading…") : details.email ?? t("Not available")}</span></span>
           {details.login ? <span><strong>GitHub</strong> <span data-sensitive-masked="manual">@{details.login}</span></span> : null}
           <span>
-            <strong>Status</strong>{" "}
+            <strong>{t("Status")}</strong>{" "}
             {detailsLoading
-              ? "Checking…"
+              ? t("Checking…")
               : details.authStatus === "CONNECTED"
-                ? "Connected"
+                ? t("Connected")
                 : details.authStatus === "NOT_CONNECTED"
-                  ? "Not connected"
-                  : "Unavailable"}
+                  ? t("Not connected")
+                  : t("Unavailable")}
           </span>
-          {detailsRow ? <span><strong>Availability</strong> {detailsRow.availability.description}</span> : null}
+          {detailsRow ? <span><strong>{t("Availability")}</strong> {availabilitySummary(detailsRow.availability, clock, language)}</span> : null}
           {detailsRow?.linked.length ? (
             <span>
-              <strong>Linked</strong>{" "}
+              <strong>{t("Linked")}</strong>{" "}
               {detailsRow.linked.map((linked) => `${CLI_ACCOUNT_RUNTIME_LABELS[linked.runtimeId as CliAccountRuntimeId]} · ${linked.displayName}`).join(", ")}
             </span>
           ) : null}
-          {detailsError ? <span className="cli-account-details-error" role="alert">{detailsError}</span> : null}
+          {detailsError ? <span className="cli-account-details-error" role="alert">{t(detailsError)}</span> : null}
         </div>
       </div>
     </div>,
@@ -347,8 +348,8 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
   ) : null;
 
   return (
-    <div className="cli-account-profiles cli-accounts-panel settings-flat-vpn" aria-label={`${providerLabel} account profiles`}>
-      <div className="cli-accounts-provider-grid" role="tablist" aria-label="CLI account provider">
+    <div className="cli-account-profiles cli-accounts-panel settings-flat-vpn" aria-label={t("{provider} account profiles", { provider: providerLabel })}>
+      <div className="cli-accounts-provider-grid" role="tablist" aria-label={t("CLI account provider")}>
         {tiles.map((tile) => (
           <button
             key={tile.runtimeId}
@@ -363,7 +364,7 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
               <RuntimeIcon runtimeId={tile.runtimeId} />
               <strong>{CLI_ACCOUNT_RUNTIME_LABELS[tile.runtimeId].replace("GitHub ", "")}</strong>
             </span>
-            <small>{tile.count == null ? "Accounts" : `${tile.ready}/${tile.count} available`}</small>
+            <small>{tile.count == null ? t("Accounts") : t("{ready}/{count} available", { ready: tile.ready, count: tile.count })}</small>
             <span className="cli-accounts-provider-strip" aria-hidden="true">
               {tile.availabilities.length
                 ? tile.availabilities.map((availability, index) => (
@@ -377,18 +378,18 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
 
       <div className="cli-accounts-list-head">
         <span>
-          <strong>{runtimeLabel} accounts<InfoTip text={t("The main profile is the default account. Profiles signed in with the same email are linked across CLIs; each keeps its own native sign-in.")}
-            label={t("About {label}", { label: `${runtimeLabel} accounts` })} /></strong>
+          <strong>{t("{cli} accounts", { cli: runtimeLabel })}<InfoTip text={t("The main profile is the default account. Profiles signed in with the same email are linked across CLIs; each keeps its own native sign-in.")}
+            label={t("About {label}", { label: t("{cli} accounts", { cli: runtimeLabel }) })} /></strong>
           <small>
-            {profiles?.length ?? 0} {profiles?.length === 1 ? "account" : "accounts"}
-            {linkedEmailCount ? ` · ${linkedEmailCount} linked by email` : ""}
+            {profiles?.length === 1 ? t("1 account") : t("{count} accounts", { count: profiles?.length ?? 0 })}
+            {linkedEmailCount ? ` · ${t("{count} linked by email", { count: linkedEmailCount })}` : ""}
           </small>
         </span>
         <button
           type="button"
           className="cli-account-profile-icon"
-          aria-label="Refresh account status"
-          title="Re-read sign-ins and quota"
+          aria-label={t("Refresh account status")}
+          title={t("Re-read sign-ins and quota")}
           onClick={() => load({ refreshIdentities: true, forceQuota: true })}
         >
           <RefreshCw aria-hidden="true" />
@@ -396,9 +397,9 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
       </div>
 
       {profiles === null ? (
-        <small className="cli-account-profiles-note">Loading accounts…</small>
+        <small className="cli-account-profiles-note">{t("Loading accounts…")}</small>
       ) : profiles.length === 0 ? (
-        <small className="cli-account-profiles-note">No {runtimeLabel} accounts yet.</small>
+        <small className="cli-account-profiles-note">{t("No {cli} accounts yet.", { cli: runtimeLabel })}</small>
       ) : (
         <ul className="cli-account-profiles-list cli-accounts-list">
           {rows.map((row) => (
@@ -431,11 +432,11 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
       )}
 
       {suggestions.length ? (
-        <div className="cli-accounts-suggestions" aria-label={`Accounts from other CLIs to add to ${runtimeLabel}`}>
+        <div className="cli-accounts-suggestions" aria-label={t("Accounts from other CLIs to add to {cli}", { cli: runtimeLabel })}>
           <span className="cli-accounts-suggestions-title">
             <Link2 aria-hidden="true" />
             <span>
-              <strong>Already set up in other CLIs<InfoTip text={t("Add with one click; no need to enter them again.")}
+              <strong>{t("Already set up in other CLIs")}<InfoTip text={t("Add with one click; no need to enter them again.")}
                 label={t("About {label}", { label: t("Already set up in other CLIs") })} /></strong>
             </span>
           </span>
@@ -448,8 +449,8 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
                   type="button"
                   className="cli-accounts-suggestion"
                   disabled={pending}
-                  aria-label={`Add ${suggestion.displayName} to ${runtimeLabel}`}
-                  title={`${suggestion.email ? `${suggestion.email} · ` : ""}Set up in ${sourceRuntimes.map((id) => CLI_ACCOUNT_RUNTIME_LABELS[id]).join(", ")}`}
+                  aria-label={t("Add {name} to {cli}", { name: suggestion.displayName, cli: runtimeLabel })}
+                  title={`${suggestion.email ? `${suggestion.email} · ` : ""}${t("Set up in {clis}", { clis: sourceRuntimes.map((id) => CLI_ACCOUNT_RUNTIME_LABELS[id]).join(", ") })}`}
                   onClick={() => void createProfile(suggestion.displayName, suggestion)}
                 >
                   <Plus aria-hidden="true" />
@@ -484,10 +485,10 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
             />
           </label>
           <div className="cli-account-profile-add-actions">
-            <button type="button" disabled={pending} onClick={() => setAddOpen(false)}>Cancel</button>
+            <button type="button" disabled={pending} onClick={() => setAddOpen(false)}>{t("Cancel")}</button>
             <button type="submit" disabled={pending}>
               {pending ? <Loader2 className="spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
-              Add account
+              {t("Add account")}
             </button>
           </div>
         </form>
@@ -504,11 +505,11 @@ export function CliAccountsPanel({ canManage, client }: { canManage: boolean; cl
           }}
         >
           <Plus aria-hidden="true" />
-          Add account
+          {t("Add account")}
         </button>
       )}
 
-      {error ? <DockNotice className="cli-runtime-notice" onDismiss={() => setError(null)}>{error}</DockNotice> : null}
+      {error ? <DockNotice className="cli-runtime-notice" onDismiss={() => setError(null)}>{t(error)}</DockNotice> : null}
       {!readStoredSuppressNotifications() && feedback ? (
         <DockNotice tone="success" className="cli-runtime-notice" onDismiss={() => setFeedback(null)}>{feedback}</DockNotice>
       ) : null}
@@ -566,6 +567,8 @@ function AccountRow({
   onRemove: () => void;
   onOpenLinked: (runtimeId: CliAccountRuntimeId) => void;
 }) {
+  const t = useUiText();
+  const language = useUiLanguage();
   const { profile, availability } = row;
   return (
     <li className="cli-account-profile-row cli-accounts-row" data-tone={availability.tone} style={accountColorStyle(availability)}>
@@ -575,29 +578,29 @@ function AccountRow({
           <form className="cli-account-profile-rename" onSubmit={onRename}>
             <input
               autoFocus
-              aria-label={`New name for ${profile.displayName}`}
+              aria-label={t("New name for {name}", { name: profile.displayName })}
               value={editingName}
               maxLength={80}
               disabled={pending}
               onChange={(event) => onEditingNameChange(event.currentTarget.value)}
             />
-            <button type="submit" aria-label="Save account name" title="Save name" disabled={pending}>
+            <button type="submit" aria-label={t("Save account name")} title={t("Save name")} disabled={pending}>
               {pending ? <Loader2 className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
             </button>
-            <button type="button" aria-label="Cancel account rename" title="Cancel" disabled={pending} onClick={onCancelRename}>
+            <button type="button" aria-label={t("Cancel account rename")} title={t("Cancel")} disabled={pending} onClick={onCancelRename}>
               <X aria-hidden="true" />
             </button>
           </form>
         ) : (
           <span className="cli-accounts-row-title">
             <strong>{profile.displayName}</strong>
-            {row.plan ? <span className="cli-account-plan-badge" title={`Plan: ${row.plan}`}>{row.plan}</span> : null}
-            {profile.profileId === "main" ? <span className="cli-accounts-default-chip">Default</span> : null}
-            <span className="cli-accounts-row-status" title={availability.description}>{availability.label}</span>
+            {row.plan ? <span className="cli-account-plan-badge" title={t("Plan: {plan}", { plan: row.plan })}>{row.plan}</span> : null}
+            {profile.profileId === "main" ? <span className="cli-accounts-default-chip">{t("Default")}</span> : null}
+            <span className="cli-accounts-row-status" title={availabilitySummary(availability, Date.now(), language)}>{availabilityStatus(availability, Date.now(), language)}</span>
           </span>
         )}
         <small className="cli-accounts-row-email" data-sensitive-masked={row.email || row.login ? "manual" : undefined}>
-          {row.email ?? (row.login ? `@${row.login}` : availability.description)}
+          {row.email ?? (row.login ? `@${row.login}` : availabilityLine(availability, Date.now(), language))}
         </small>
         <CliAccountMeter availability={availability} />
         <div className="cli-accounts-row-foot">
@@ -610,8 +613,8 @@ function AccountRow({
                     key={`${linked.runtimeId}/${linked.profileId}`}
                     type="button"
                     className="cli-accounts-linked-chip"
-                    aria-label={`Linked: ${linked.displayName} in ${CLI_ACCOUNT_RUNTIME_LABELS[linked.runtimeId as CliAccountRuntimeId]}`}
-                    title={`Same email in ${CLI_ACCOUNT_RUNTIME_LABELS[linked.runtimeId as CliAccountRuntimeId]} as ${linked.displayName}`}
+                    aria-label={t("Linked: {name} in {cli}", { name: linked.displayName, cli: CLI_ACCOUNT_RUNTIME_LABELS[linked.runtimeId as CliAccountRuntimeId] })}
+                    title={t("Same email in {cli} as {name}", { cli: CLI_ACCOUNT_RUNTIME_LABELS[linked.runtimeId as CliAccountRuntimeId], name: linked.displayName })}
                     onClick={() => onOpenLinked(linked.runtimeId as CliAccountRuntimeId)}
                   >
                     <RuntimeIcon runtimeId={linked.runtimeId as CliAccountRuntimeId} />
@@ -620,9 +623,9 @@ function AccountRow({
               </span>
             ) : null}
             {row.duplicates.length ? (
-              <span className="cli-accounts-duplicate" title="Two profiles of this CLI are signed in with the same email.">
+              <span className="cli-accounts-duplicate" title={t("Two profiles of this CLI are signed in with the same email.")}>
                 <AlertTriangle aria-hidden="true" />
-                Same email as {row.duplicates.map((duplicate) => duplicate.displayName).join(", ")}
+                {t("Same email as {names}", { names: row.duplicates.map((duplicate) => duplicate.displayName).join(", ") })}
               </span>
             ) : null}
           </span>
@@ -630,8 +633,8 @@ function AccountRow({
             <button
               type="button"
               className="cli-account-profile-icon"
-              aria-label={`Rename ${profile.displayName}`}
-              title="Rename account"
+              aria-label={t("Rename {name}", { name: profile.displayName })}
+              title={t("Rename account")}
               disabled={pending || editing}
               onClick={onStartRename}
             >
@@ -640,8 +643,8 @@ function AccountRow({
             <button
               type="button"
               className="cli-account-profile-icon"
-              aria-label={`Show details for ${profile.displayName}`}
-              title="Account details"
+              aria-label={t("Show details for {name}", { name: profile.displayName })}
+              title={t("Account details")}
               aria-expanded={detailsOpen}
               disabled={detailsLoading}
               onClick={onToggleDetails}
@@ -651,15 +654,15 @@ function AccountRow({
             {profile.profileId !== "main" ? (
               removeConfirmation ? (
                 <span className="cli-account-profile-remove-confirm">
-                  <button type="button" disabled={pending} onClick={onCancelRemove}>Cancel</button>
-                  <button type="button" className="is-danger" disabled={pending} onClick={onRemove}>Remove</button>
+                  <button type="button" disabled={pending} onClick={onCancelRemove}>{t("Cancel")}</button>
+                  <button type="button" className="is-danger" disabled={pending} onClick={onRemove}>{t("Remove")}</button>
                 </span>
               ) : (
                 <button
                   type="button"
                   className="cli-account-profile-remove"
-                  aria-label={`Remove ${profile.displayName}`}
-                  title="Remove account"
+                  aria-label={t("Remove {name}", { name: profile.displayName })}
+                  title={t("Remove account")}
                   disabled={pending}
                   onClick={onAskRemove}
                 >

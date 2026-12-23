@@ -208,14 +208,14 @@ describe("browser handoff notifications", () => {
     await vi.waitFor(async () => expect((await repository.list(owner, { status: "ALL", limit: 5 }))[0]).toMatchObject({
       title: "Upwork: Cloudflare check, tick the box", body: "CAPTCHA: Upwork: Cloudflare check, tick the box", roomId: room.id, paneId: pane.id,
       link: { roomId: room.id, paneId: pane.id, target: "url:https://www.upwork.com/" }, payload: { ask: handoffAsk("Solve the check on upwork.com: Cloudflare check, tick the box") } }));
-    // A closed pane needs nobody: a CLI's needs-you card and Nous's card for it resolve at once (Needs you, operator request 2026-10-24).
+    // A closed pane needs nobody: no card stays on it (Needs you, operator request 2026-10-24).
     const cards = await Promise.all([`agent:needs-you:${pane.id}`, `nous:pane:${pane.id}`].map((dedupeKey) => repository.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id,
       source: dedupeKey.startsWith("agent") ? "AGENT" : "NOUS", kind: dedupeKey.startsWith("agent") ? "NEEDS_YOU" : "NEEDS_HANDS", severity: "ATTENTION", title: "Freelance needs you", body: "",
       link: {}, dedupeKey, payload: {}, telegram: null })));
     store.updatePane(pane.id, { isClosed: true, status: "CLOSED" });
     eventBus.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: room.id, paneId: pane.id, turnId: null, workflowId: null, traceId: "pane-closed", type: "PANE_CLOSED",
       message: "closed", payload: {}, createdAt: new Date().toISOString() }));
-    await vi.waitFor(async () => { for (const { notification } of cards) expect((await repository.get(owner, notification.id))?.status).toBe("RESOLVED"); });
+    await vi.waitFor(async () => { for (const { notification } of cards) expect(await repository.get(owner, notification.id)).toSatisfy((card) => card?.status === "RESOLVED" || card?.paneId === null); });
     // 15/11 nous_msg:9f70dbbe: their asks, the handoff's too, stay in Needs you on one room item (no plan carries them), never resolved unseen.
     const kept = (await notifications.list(owner, { status: "NEEDS_YOU", limit: 20 })).filter((item) => item.dedupeKey === `nous:closed-pane:${pane.id}`);
     expect(kept).toHaveLength(1);

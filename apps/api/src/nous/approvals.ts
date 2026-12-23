@@ -4,7 +4,7 @@ import type { JobApplyService } from "../job-apply/service.js";
 import type { MailCampaignsService } from "../mail-campaigns/service.js";
 import type { MailCopilotService } from "../mail-copilot/service.js";
 import type { MarketingCopilotService } from "../marketing-copilot/service.js";
-import { SETTLED_DECISION_OUTCOME } from "./workbench.js";
+import { doneProof, outcomeSettled } from "./decision-outcome.js";
 
 /**
  * Nous Score's «Approved but not done» from rows that already exist (goal 84ba917a, operator 5/11; no task, no turn, no Gmail read):
@@ -108,6 +108,7 @@ export async function copilotItemState(owner: string, action: CopilotAction, sin
 
 // Goal 84ba917a (6/11, nous_decision:482201cb → mktpost:-fRz78yOWFiI): decisions asked as a pane prompt or before refs.copilotItem name their post only in text.
 // Nous 6/11 (nous_msg:d1325a00): a mail campaign (mcamp:<id>) too, so an approved campaign that starts later is not owed now.
+// format: id-prefix
 const ITEM_REF = /\b(mktpost|flmsg|mcamp)[:-]([\w-]+)/;
 const ITEM_KIND = { mktpost: ["MARKETING", "REVIEW"], flmsg: ["FREELANCE", "REVIEW"], mcamp: ["MAIL", "CAMPAIGN"] } as const;
 /** The copilot item a decision decides: its COPILOT action, else refs.copilotItem, a file named mktpost-<id>, or mktpost:<id> (flmsg:, mcamp:) in its action text, title or body. */
@@ -144,7 +145,6 @@ export function titleSendDate(title: string, approvedAt: string, timeZone = "UTC
   return days.length ? new Date(Math.min(...days)).toISOString() : null;
 }
 
-const DONE_MARK = /^Done \(marked by Nous\): (.*?)(?: — |$)/;
 /** Rule 5 of the 6/11 audit: what a decision asked for, so one send or one marked outcome settles its duplicates. */
 const askOf = (decision: NousDecision, item = copilotItemOf(decision)) => item ? `item:${item.itemId.replace(/^[a-z]+:/, "")}`
   : decision.refs.recipients?.length ? `to:${decision.refs.recipients.map((address) => address.toLowerCase()).sort().join(",")}`
@@ -203,12 +203,12 @@ export async function approvalStates(owner: string, decisions: NousDecision[], s
   const done = new Map<string, { id: string; proof: string }>();
   for (const decision of window) {
     const ask = askOf(decision);
-    const proof = settled[decision.id]?.state === "DONE" ? settled[decision.id]!.proof : sends[decision.id] === "SENT" ? "our send" : DONE_MARK.exec(decision.outcome ?? "")?.[1];
+    const proof = settled[decision.id]?.state === "DONE" ? settled[decision.id]!.proof : sends[decision.id] === "SENT" ? "our send" : doneProof(decision);
     if (ask && proof && !done.has(ask)) done.set(ask, { id: decision.id, proof });
   }
   for (const decision of window) {
     const twin = done.get(askOf(decision) ?? "");
-    if (twin && twin.id !== decision.id && !settled[decision.id] && sends[decision.id] !== "SENT" && !SETTLED_DECISION_OUTCOME.test(decision.outcome ?? "")) {
+    if (twin && twin.id !== decision.id && !settled[decision.id] && sends[decision.id] !== "SENT" && !outcomeSettled(decision)) {
       settled[decision.id] = { state: "DONE", proof: `${twin.proof} (the same ask as ${twin.id})` };
     }
   }

@@ -2,6 +2,7 @@ export { StreamingCredentialStore, streamingProviderScopes } from "./credential-
 export type { StreamingProviderClient } from "./credential-store.js";
 export {
   StreamingTokenManager,
+  oauthErrorCode,
   parseStreamingTokenSet,
   serializeStreamingTokenSet
 } from "./token-manager.js";

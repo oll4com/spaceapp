@@ -71,6 +71,7 @@ export function appointmentPrepFile(notes: string | null | undefined): string | 
 /** Every Agent File id the notes name as a prep file, in their order. */
 export function appointmentPrepFileIds(notes: string | null | undefined): string[] {
   const plain = (notes ?? "").normalize("NFD").replace(/\p{M}/gu, "");
+  // format: id-prefix
   return [...plain.matchAll(/(?:PREP\s+FILE|ΑΡΧΕΙΟ\s+ΠΡΟΕΤΟΙΜΑΣΙΑΣ)[^\n]*?\b(artifact:[A-Za-z0-9_-]+)/giu)].map((match) => match[1]!);
 }
 

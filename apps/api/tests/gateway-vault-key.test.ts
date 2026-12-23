@@ -106,17 +106,15 @@ describe("Vault keys reconciled with Space Gateway (7/11: Inception's key, saved
     const log = { info: vi.fn(), warn: vi.fn() };
     const reconcile = gatewayVaultKeyReconciler({ apiKeyKnown, addOpenAiApiKey } as unknown as GatewayAdminService, log);
     const keys = [
-      { owner: "user:operator", id: "vault_key:inception01", label: "Inception Labs API key (free 100M tokens)", value: "inception-key" },
-      { owner: "user:operator", id: "vault_key:jina000001", label: "Jina AI API key (free 10M tokens)", value: "jina-key-already-joined" },
-      { owner: "user:operator", id: "vault_key:silicon001", label: "SiliconFlow API key (space-gateway)", value: "rejected-key" },
-      { owner: "user:operator", id: "vault_key:groq000001", label: "Groq API key", value: "gateway-down" },
-      { owner: "user:operator", id: "vault_key:openai0001", label: "OpenAI API key (paid)", value: "openai-key" },
-      { owner: "user:operator", id: "vault_key:server0001", label: "vm_lab_o macOS spaceadmin password", value: "a-password" }
+      { owner: "user:operator", id: "vault_key:inception01", label: "Inception Labs API key (free 100M tokens)", value: "inception-key", gatewayProvider: "INCEPTION" as const },
+      { owner: "user:operator", id: "vault_key:jina000001", label: "Jina AI API key (free 10M tokens)", value: "jina-key-already-joined", gatewayProvider: "JINA" as const },
+      { owner: "user:operator", id: "vault_key:silicon001", label: "SiliconFlow API key (space-gateway)", value: "rejected-key", gatewayProvider: "SILICONFLOW" as const },
+      { owner: "user:operator", id: "vault_key:groq000001", label: "Groq API key", value: "gateway-down", gatewayProvider: "GROQ" as const }
     ];
     expect(await reconcile(keys)).toEqual({ offered: 2, joined: 1 });
     expect(addOpenAiApiKey.mock.calls.map(([input]) => [input.provider, input.apiKey])).toEqual([["INCEPTION", "inception-key"], ["SILICONFLOW", "rejected-key"]]);
-    // Only free-labelled keys ever reach the gateway, even to ask whether they are known; the log never carries a key.
+    // The log never carries a key; keys without a provider never leave the repository (listGatewayKeySeals).
     expect(apiKeyKnown.mock.calls.map(([provider]) => provider)).toEqual(["INCEPTION", "JINA", "SILICONFLOW", "GROQ"]);
-    expect(JSON.stringify([...log.info.mock.calls, ...log.warn.mock.calls])).not.toMatch(/inception-key|rejected-key|a-password/);
+    expect(JSON.stringify([...log.info.mock.calls, ...log.warn.mock.calls])).not.toMatch(/inception-key|rejected-key/);
   });
 });

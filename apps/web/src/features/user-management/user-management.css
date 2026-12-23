@@ -14,19 +14,21 @@
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   overflow: hidden;
-  border: 1px solid var(--room-border, #343638);
-  border-radius: 8px;
-  background: var(--room-surface, #141617);
-  color: var(--room-text, #f4efe5);
+  border: 1px solid #80808040;
+  border-radius: var(--space-radius-md);
+  background: var(--modern-surface, var(--room-surface, #141617));
+  color: var(--modern-text, var(--room-text, #eceef2));
   box-shadow: 0 1.25rem 4rem rgba(0, 0, 0, 0.45);
 }
+
+.manage-embedded > .user-management-dialog { color: inherit; }
 
 .user-management-header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
-  border-bottom: 1px solid var(--room-border, #343638);
+  border-bottom: 1px solid #80808040;
   padding: 0.85rem 1.1rem;
 }
 
@@ -35,21 +37,21 @@
   place-items: center;
   width: 2.2rem;
   height: 2.2rem;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: rgba(85, 140, 255, 0.12);
-  color: #70a1ff;
+  color: color-mix(in srgb, #3b82f6 70%, currentColor);
 }
 
 .user-management-header h2 {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: var(--space-font-size-lg);
   font-weight: 600;
 }
 
 .user-management-header p {
   margin: 0.15rem 0 0;
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.76rem;
+  color: color-mix(in srgb, currentColor 72%, transparent);
+  font-size: var(--space-font-size-xs);
 }
 
 .user-management-close-btn {
@@ -59,16 +61,16 @@
   min-height: 2.25rem;
   display: grid;
   place-items: center;
-  border: 1px solid var(--room-border, #343638);
-  border-radius: 6px;
+  border: 1px solid #80808040;
+  border-radius: var(--space-radius-sm);
   background: transparent;
-  color: var(--room-muted, #a7a59e);
+  color: color-mix(in srgb, currentColor 72%, transparent);
   cursor: pointer;
 }
 
 .user-management-close-btn:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--room-text, #f4efe5);
+  background: #80808025;
+  color: inherit;
 }
 
 .user-management-toolbar {
@@ -77,8 +79,7 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.65rem 1.1rem;
-  background: rgba(0, 0, 0, 0.2);
-  border-bottom: 1px solid var(--room-border, #343638);
+  border-bottom: 1px solid #80808040;
   flex-wrap: wrap;
 }
 
@@ -93,11 +94,11 @@
 .user-management-search input {
   flex: 1;
   padding: 0.4rem 0.65rem;
-  background: #191b1d;
-  border: 1px solid var(--room-border, #343638);
-  border-radius: 5px;
-  color: #f4efe5;
-  font-size: 0.8rem;
+  background: transparent;
+  border: 1px solid #80808040;
+  border-radius: var(--space-radius-sm);
+  color: inherit;
+  font-size: var(--space-font-size-sm);
 }
 
 .user-management-body {
@@ -108,28 +109,28 @@
 .user-management-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.82rem;
+  font-size: var(--space-font-size-sm);
 }
 
 .user-management-table th {
   text-align: left;
   padding: 0.6rem 0.75rem;
-  color: var(--room-muted, #a7a59e);
+  color: color-mix(in srgb, currentColor 72%, transparent);
   font-weight: 500;
-  border-bottom: 1px solid var(--room-border, #343638);
-  font-size: 0.74rem;
+  border-bottom: 1px solid #80808040;
+  font-size: var(--space-font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .user-management-table td {
   padding: 0.65rem 0.75rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid #80808025;
   vertical-align: middle;
 }
 
 .user-management-table tr:hover td {
-  background: rgba(255, 255, 255, 0.025);
+  background: #80808012;
 }
 
 .user-cell-profile {
@@ -142,12 +143,12 @@
   width: 2rem;
   height: 2rem;
   border-radius: 50%;
-  background: #25282c;
-  color: #f4efe5;
+  background: #80808030;
+  color: inherit;
   display: grid;
   place-items: center;
   font-weight: 600;
-  font-size: 0.85rem;
+  font-size: var(--space-font-size-md);
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -160,15 +161,15 @@
 
 .user-cell-email {
   font-weight: 500;
-  color: #f4efe5;
+  color: inherit;
 }
 
 .user-current-tag {
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
   padding: 0.1rem 0.35rem;
-  border-radius: 3px;
+  border-radius: var(--space-radius-sm);
   background: rgba(140, 200, 255, 0.18);
-  color: #92c5fc;
+  color: color-mix(in srgb, #3b82f6 70%, currentColor);
   margin-left: 0.45rem;
 }
 
@@ -176,19 +177,19 @@
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
   padding: 0.15rem 0.35rem;
-  border-radius: 3px;
+  border-radius: var(--space-radius-sm);
   background: rgba(66, 133, 244, 0.15);
-  color: #72a7f8;
+  color: color-mix(in srgb, #3b82f6 70%, currentColor);
   margin-left: 0.4rem;
 }
 
 .user-role-badge {
   display: inline-block;
   padding: 0.2rem 0.5rem;
-  border-radius: 4px;
-  font-size: 0.72rem;
+  border-radius: var(--space-radius-sm);
+  font-size: var(--space-font-size-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -196,26 +197,24 @@
 
 .user-role-operator {
   background: rgba(255, 170, 0, 0.15);
-  color: #ffbb33;
+  color: color-mix(in srgb, #d98a00 70%, currentColor);
 }
 
 .user-role-admin {
   background: rgba(52, 199, 89, 0.15);
-  color: #4cd964;
+  color: color-mix(in srgb, #22a34a 70%, currentColor);
 }
 
 .user-role-user {
   background: rgba(142, 142, 147, 0.15);
-  color: #aeaeb2;
+  color: color-mix(in srgb, #808080 70%, currentColor);
 }
 
 .role-select {
   padding: 0.28rem 0.5rem;
-  background: #1f2226;
-  border: 1px solid var(--room-border, #343638);
-  border-radius: 4px;
-  color: #f4efe5;
-  font-size: 0.78rem;
+  border: 1px solid #80808040;
+  border-radius: var(--space-radius-sm);
+  font-size: var(--space-font-size-sm);
   cursor: pointer;
 }
 
@@ -226,29 +225,28 @@
 
 .user-management-footer {
   padding: 0.65rem 1.1rem;
-  background: rgba(0, 0, 0, 0.2);
-  border-top: 1px solid var(--room-border, #343638);
+  border-top: 1px solid #80808040;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 0.74rem;
-  color: var(--room-muted, #a7a59e);
+  font-size: var(--space-font-size-xs);
+  color: color-mix(in srgb, currentColor 72%, transparent);
 }
 
 .user-management-loading,
 .user-management-empty {
   text-align: center;
   padding: 3rem 1rem;
-  color: var(--room-muted, #a7a59e);
+  color: color-mix(in srgb, currentColor 72%, transparent);
 }
 
 .user-management-error {
   padding: 0.6rem 0.9rem;
   background: rgba(255, 69, 58, 0.12);
   border: 1px solid rgba(255, 69, 58, 0.3);
-  border-radius: 5px;
-  color: #ff7b72;
-  font-size: 0.78rem;
+  border-radius: var(--space-radius-sm);
+  color: color-mix(in srgb, #e5484d 70%, currentColor);
+  font-size: var(--space-font-size-sm);
   margin-bottom: 0.85rem;
 }
 
@@ -270,11 +268,11 @@
   flex: 1;
   min-width: 12rem;
   padding: 0.4rem 0.65rem;
-  background: #191b1d;
-  border: 1px solid var(--room-border, #343638);
-  border-radius: 5px;
-  color: #f4efe5;
-  font-size: 0.8rem;
+  background: transparent;
+  border: 1px solid #80808040;
+  border-radius: var(--space-radius-sm);
+  color: inherit;
+  font-size: var(--space-font-size-sm);
 }
 
 .user-management-invite-link {
@@ -284,9 +282,9 @@
   gap: 0.5rem;
   padding: 0.6rem 0.75rem;
   border: 1px solid rgba(85, 140, 255, 0.35);
-  border-radius: 5px;
+  border-radius: var(--space-radius-sm);
   background: rgba(85, 140, 255, 0.08);
-  font-size: 0.78rem;
+  font-size: var(--space-font-size-sm);
 }
 
 .user-management-invite-link code {
@@ -311,10 +309,11 @@
 
 .user-management-invite-status {
   flex: 1;
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.74rem;
+  color: color-mix(in srgb, currentColor 72%, transparent);
+  font-size: var(--space-font-size-xs);
 }
 
+/* Every colour is neutral or mixed with the text colour, so light and dark themes share the same rules. */
 /* Phones: full-screen dialog, each user as a card with labelled fields instead of a 5-column table. */
 @media (max-width: 767px) {
   .user-management-backdrop { padding: 0; }
@@ -326,12 +325,12 @@
   .user-management-table tbody,
   .user-management-table tr,
   .user-management-table td { display: block; width: 100%; }
-  .user-management-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--room-border, #343638); }
+  .user-management-table tr { padding: 0.5rem 0; border-bottom: 1px solid #80808040; }
   .user-management-table td { padding: 0.3rem 0.5rem; border-bottom: 0; }
   .user-management-table td[data-label] { display: flex; align-items: center; gap: 0.75rem; min-height: 2.75rem; }
-  .user-management-table td[data-label]::before { content: attr(data-label); flex: 0 0 6.5rem; color: var(--room-muted, #a7a59e); font-size: 0.72rem; }
-  .user-management-table .role-select { min-height: 2.75rem; font-size: 16px; }
+  .user-management-table td[data-label]::before { content: attr(data-label); flex: 0 0 6.5rem; color: color-mix(in srgb, currentColor 72%, transparent); font-size: var(--space-font-size-xs); }
+  .user-management-table .role-select { min-height: 2.75rem; font-size: var(--space-font-size-lg); }
   .user-management-invite-form input,
   .user-management-invite-form .role-select,
-  .user-management-invites .button { min-height: 2.75rem; font-size: 16px; }
+  .user-management-invites .button { min-height: 2.75rem; font-size: var(--space-font-size-lg); }
 }

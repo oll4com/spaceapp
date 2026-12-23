@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { MEMORY_TITLE } from "@space/contracts";
 import { z } from "zod";
 import seed from "./space-memory-seed.json" with { type: "json" };
 import { appendCanonicalMemoryBlocks, canonicalMemoryBlocks } from "./shared-state.js";
@@ -33,10 +34,13 @@ const SCREENS: Array<[string, RegExp]> = [
   ["hidden characters", /[\p{Cf}\p{Cc}]/u],
   ["an email or @", /@/],
   ["a URL, host, domain or IP", /https?:|www\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b|\b[\da-f]{0,4}:[\da-f]{0,4}:[\da-f:]*\b/i],
+  // format: secret-redaction
   ["a key-like string", /\b(?:sk|ghp|gho|github_pat|xox[abprs]|AIza)[-_][\w-]{6,}|\bAKIA[0-9A-Z]{12,}|-----BEGIN|\bbearer\s+\S|\b[A-Za-z0-9_+/=-]{32,}|\b[\da-f]{16,}\b/i],
+  // format: secret-redaction
   ["a secret value", /\b(?:api[ _-]?key|password|passphrase|secret|token|cookie)\s*[:=]/i],
   ["a phone number", /\+?\d[\d\s().-]{6,}\d/],
   ["money or prices", /[$€£¥₹₽₿฿]|\b(?:usd|eur|gbp|euros?|dollars?|baht|thb|btc|usdt|price[sd]?|salary|invoice|revenue)\b/i],
+  // format: id-prefix
   ["an internal id", /\b(?:clipboard|space_memory|room|pane|nous_msg|plan|goal|ticket):[A-Za-z0-9_-]{4,}|\bq-\d{8}|\bvm\s?\d{2,}\b/i]
 ];
 
@@ -71,7 +75,7 @@ export function starterMemoryBlock(entry: StarterMemoryEntry, createdAt: string)
   const older = Array.from({ length: entry.revision - 1 }, (_, n) => `supersedes=${starterMemoryId(entry.key, n + 1)}`);
   return [
     `<!-- space-memory:id=${starterMemoryId(entry.key, entry.revision)} -->`,
-    `## ${createdAt.slice(0, 10)} - Space canonical memory: ${entry.title}`,
+    `## ${createdAt.slice(0, 10)} - ${MEMORY_TITLE}${entry.title}`,
     "",
     `- Source: SpaceApp starter memory; original_scope=SYSTEM; provenance=starter:${entry.key}; trace=none.`,
     `- created_at=${createdAt}`,

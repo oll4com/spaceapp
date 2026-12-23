@@ -1,15 +1,22 @@
 /* Engineer Copilot lead pane: the projects board and rail tabs inside the copilot kit's pane (bar, rail and controls come from copilot-pane.css). */
-.ec-main { overflow: auto; }
+.ec-main { display: flex; flex-direction: column; overflow: hidden; }
+.ec-board { flex: 1 1 auto; min-height: 0; }
+.ec-cli-tabs { display: flex; flex: 0 0 auto; gap: 6px; padding: 6px 10px; overflow-x: auto; border-bottom: 1px solid var(--jc-border); }
+.ec-cli-tabs button { flex: 0 0 auto; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.ec-cli-tabs button[aria-selected="true"] { border-color: var(--jc-accent); }
+.ec-cli-tabs button[data-status="needs_decision"], .ec-cli-tabs button[data-status="blocked"] { color: var(--jc-warn); }
+.ec-cli { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+.ec-cli > * { flex: 1 1 auto; min-height: 0; }
 .ec-board, .ec-activity, .ec-memory { display: grid; gap: 10px; align-content: start; padding: 12px; overflow: auto; }
-.ec-group h3 { margin: 0 0 6px; font-size: 13px; }
+.ec-group h3 { margin: 0 0 6px; font-size: var(--space-font-size-sm); }
 .ec-project-list, .ec-feed { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.ec-project { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--jc-border); border-left-width: 3px; border-radius: 8px; }
+.ec-project { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--jc-border); border-left-width: 3px; border-radius: var(--space-radius-md); }
 .ec-project[data-status="needs_decision"], .ec-project[data-status="blocked"], .ec-project[data-status="failed"] { border-left-color: var(--warning, #f5a524); }
 .ec-project[data-status="running"], .ec-project[data-status="waiting_queue"], .ec-project[data-status="leased"] { border-left-color: var(--jc-accent); }
 .ec-project .jc-row, .ec-feed-item .jc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.ec-project .jc-row-meta, .ec-feed-item .jc-row-meta { margin-left: auto; font-size: 11px; color: var(--jc-muted); }
+.ec-project .jc-row-meta, .ec-feed-item .jc-row-meta { margin-left: auto; font-size: var(--space-font-size-xs); color: var(--jc-muted); }
 .ec-title, .ec-line { overflow-wrap: anywhere; }
-.ec-line { margin: 0; font-size: 12px; white-space: pre-wrap; }
+.ec-line { margin: 0; font-size: var(--space-font-size-xs); white-space: pre-wrap; }
 .ec-reason { color: var(--warning, #f5a524); }
 .ec-feed-item { display: grid; gap: 4px; padding: 8px; border-bottom: 1px solid var(--jc-border); }
 .ec-question { border-color: color-mix(in srgb, var(--jc-accent) 45%, var(--jc-border)); }
@@ -19,8 +26,8 @@
 /* "N need you" opens this list under the bar; each item goes to where it is answered. */
 .ec-pane .jc-bar { position: relative; }
 .ec-needs-list { position: absolute; top: 100%; left: 10px; z-index: 5; display: grid; gap: 2px; width: min(420px, calc(100% - 20px)); max-height: 60vh; overflow: auto;
-  margin: 0; padding: 6px; list-style: none; border: 1px solid var(--jc-border); border-radius: 8px; background: var(--jc-raised); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
-.ec-needs-item { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  margin: 0; padding: 6px; list-style: none; border: 1px solid var(--jc-border); border-radius: var(--space-radius-md); background: var(--jc-raised); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.ec-needs-item { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--space-radius-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ec-needs-item:hover, .ec-needs-item:focus-visible { background: color-mix(in srgb, var(--jc-accent) 14%, transparent); }
 .ec-needs-item .jc-pill { flex: 0 0 auto; }
 .ec-project:focus { outline: 2px solid var(--jc-accent); outline-offset: 1px; }

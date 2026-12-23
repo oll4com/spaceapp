@@ -172,7 +172,7 @@ export function createPublicSitesService(deps: {
         body: [`An agent asks to publish a static site at ${publicSiteUrl(site.slug)} until ${site.expiresAt.slice(0, 10)} (Extend or Take down in Agent Files → Public sites).`,
           `The user's request: «${request.slice(0, 500)}»`, `From ${site.sourcePath}: ${site.fileCount} files, ${(byteSize / 1024).toFixed(0)} KiB.`,
           `Files:\n${listed.slice(0, 40).map((entry) => `- ${entry}`).join("\n")}${listed.length > 40 ? `\n- … ${listed.length - 40} more (Agent Files → Public sites lists them all)` : ""}`,
-          "The site is public to anyone with the link, served without Space cookies, with no access to Space and noindex."].join("\n\n").slice(0, 3_900),
+          "Anyone who can reach this address can open the site; it is served without Space cookies, with no access to Space and noindex."].join("\n\n").slice(0, 3_900),
         options: ["Yes", "No"], recommendation: "Yes if this is the site you asked for; No deletes the staged files.",
         refs: { roomId: input.roomId, paneId: input.paneId, operatorReadsFirst: true }, action: { type: "PUBLIC_SITE", siteId: site.id } })
         .catch(async (error: unknown) => { await repository.update(site.id, { status: "DELETED" }, ["PENDING"]); await rm(dir, { recursive: true, force: true }); throw error; });

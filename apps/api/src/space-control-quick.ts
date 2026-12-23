@@ -1,16 +1,11 @@
 import type { RoomMiniRoute } from "@space/contracts";
-/** Complete control-only phrases. Anything else retains the model's contextual routing. */
-export function parseSpaceControlQuick(input:string):RoomMiniRoute|null{
- const text=input.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim().replace(/[!.]+$/u,"").trim();
- if(text.length>500||/[\n`]/.test(text))return null;
- if(/^(?:ταξινομησε|ταξινομηση|sort) (?:τα |ολα τα )?panes? (?:συμφωνα με |κατα |by )?(?:την |την ωρα |ωρα )?(?:εναρξης|δημιουργιας|ανοιγματος|creation time|start time)$/.test(text))
-  return {type:"CONTROL",actions:[{kind:"layout",operation:"sort",sortBy:"createdAt",direction:"asc"}]};
- if(/^(?:φτιαξε|σχηματισε|δημιουργησε|make|create) (?:ενα |a )?(?:χριστουγεννιατικο δεντρο|christmas tree) (?:με |with |απο )(?:τα )?panes?$/.test(text))
-  return {type:"CONTROL",actions:[{kind:"layout",operation:"tree",sortBy:"createdAt",direction:"asc"}]};
- if(/^(?:κλεισε|close) (?:ολα τα |all (?:the )?)panes? (?:και |and )(?:ανοιξε τα ξανα|ξανανοιξε τα|reopen them)(?: (?:ιδιου τυπου |του ιδιου τυπου )?(?:στις ιδιες θεσεις|in the same positions))?$/.test(text))
-  return {type:"CONTROL",actions:[{kind:"pane",operation:"restart",target:{state:"OPEN"},when:"AFTER_TURN"}]};
- return null;
-}
+const CONTROL_COMMANDS = new Map<string, RoomMiniRoute>([
+ ["/sort", {type:"CONTROL",actions:[{kind:"layout",operation:"sort",sortBy:"createdAt",direction:"asc"}]}],
+ ["/tree", {type:"CONTROL",actions:[{kind:"layout",operation:"tree",sortBy:"createdAt",direction:"asc"}]}],
+ ["/restart all", {type:"CONTROL",actions:[{kind:"pane",operation:"restart",target:{state:"OPEN"},when:"AFTER_TURN"}]}]
+]);
+/** A whole control slash command. Anything else goes to the conversation. */
+export const parseSpaceControlQuick=(input:string):RoomMiniRoute|null=>CONTROL_COMMANDS.get(input.trim())??null;
 /**
  * "@Bob fix the tests" or "@Bob @Dana run the checks": the text goes straight to those panes as their next prompt
  * (after their current turn), without a model in between. Names resolve like Live voice targets.

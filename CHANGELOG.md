@@ -5,6 +5,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-23
+
+- ship latest sanitized Space app source @ afc6365cb7 (7381 files, sanitized);
+- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
+
+
 ### Security
 
 - The web proxy runs as its own user (uid 10002), outside the group that reads the container secrets (SEC-014).

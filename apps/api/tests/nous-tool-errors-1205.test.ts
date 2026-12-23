@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Pane } from "@space/contracts";
 import { sendWorkKeys } from "../src/nous/tools.js";
 import { byShortId } from "../src/nous/short-id.js";
-import { modelSetOrRead, paneModelClaim } from "../src/nous/service.js";
+import { unprovenClaim } from "../src/nous/turn-claims.js";
 import { busyPaneReason, freshPanes } from "../src/nous/busy-pane-guard.js";
 import { classifyNousOutgoing } from "../src/nous/guardrails.js";
 
@@ -26,21 +26,20 @@ describe("Nous tool errors 5/12", () => {
   });
 
   it("reads a model for a pane about to open as the plan, and a model set this turn backs the sentence", () => {
-    expect(paneModelClaim("A new pane will be opened on Opus for this.")).toBeNull();
-    expect(paneModelClaim("Θα ανοίξω νέο pane με Opus.")).toBeNull();
-    expect(paneModelClaim("Alex/Andy runs Opus.")).toBe("Alex/Andy runs Opus.");
-    const act = (name: string, args: Record<string, unknown> = {}) => ({ name, args, ok: true }) as never;
-    expect(modelSetOrRead("", [act("space_set_pane_model")])).toBe(true);
-    expect(modelSetOrRead("", [act("space_execute", { actions: [{ kind: "configure", modelId: "claude-opus-5-5" }] })])).toBe(true);
-    expect(modelSetOrRead("", [act("space_execute", { actions: [{ kind: "pane", operation: "prompt" }] })])).toBe(false);
+    const claim = [{ kind: "model-claim", what: "Alex/Andy: Opus" }];
+    const act = (name: string, args: Record<string, unknown> = {}) => ({ name, args, ok: true, subjects: [] });
+    expect(unprovenClaim(claim, [act("space_set_pane_model")])).toBeNull();
+    expect(unprovenClaim(claim, [act("space_execute", { actions: [{ kind: "configure", modelId: "claude-opus-5-5" }] })])).toBeNull();
+    expect(unprovenClaim(claim, [act("space_execute", { actions: [{ kind: "pane", operation: "prompt" }] })])).toMatchObject({ key: "model-claim" });
   });
 
   it("opens one new pane per CLI type for busy panes and returns the panes that appeared", async () => {
     const pane = (id: string, runtime: string) => ({ id, terminalRuntimeId: runtime, isClosed: false }) as unknown as Pane;
     let panes = [pane("pane:kate", "cli:claude"), pane("pane:bob", "cli:claude"), pane("pane:cody", "cli:codex")];
     const open = vi.fn(async (type: string, count: number) => {
-      panes = [...panes, ...Array.from({ length: count }, (_, i) => pane(`pane:new-${type}-${i}`, `cli:${type}`))];
-      return { ok: type !== "codex", display: "", result: type === "codex" ? "is capped at 4 active panes" : "opened" };
+      const made = Array.from({ length: count }, (_, i) => pane(`pane:new-${type}-${i}`, `cli:${type}`));
+      panes = [...panes, ...made];
+      return { ok: type !== "codex", display: "", result: type === "codex" ? "is capped at 4 active panes" : "opened", ...(type === "codex" ? {} : { paneIds: made.map((entry) => entry.id) }) };
     });
     const fresh = await freshPanes(panes, open, async () => panes);
     expect(open.mock.calls).toEqual([["claude", 2], ["codex", 1]]);

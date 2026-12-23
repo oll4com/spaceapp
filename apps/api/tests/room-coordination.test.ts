@@ -10,7 +10,7 @@ const event: RoomAgentEvent = { eventId: "room_agent_event:overlap1", roomId: "r
 
 function setup(chat: { running?: boolean; pending?: number; tools?: boolean } = {}) {
   const coordination = createRoomCoordination({ store: { listPanes: async () => [], getPane: vi.fn(), getRoom: vi.fn() } as never,
-    controlRepository: new InMemoryControlRepository(), describeRoom: async () => "Room" });
+    controlRepository: new InMemoryControlRepository(), describeRoom: async () => "Room", operatorMessages: async () => [] });
   const send = vi.fn(async () => ({}));
   const room = { owner: async () => "user:operator", send,
     chat: { isRunning: () => chat.running ?? false, pendingConfirmations: () => chat.pending ? [{ expiresAt: Date.now() + chat.pending }] : [],

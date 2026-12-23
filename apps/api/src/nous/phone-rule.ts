@@ -4,13 +4,15 @@
 // own answer, and Away grants are refused in space_nous_away itself; a phone turn's space_ask_operator is never approved by an allowance,
 // an "Always approve" or an Away grant either (`phone` in the service's ask).
 
+import { queueCommands } from "../queue-operator-grants.js";
+
 const VAULT_TOOLS = new Set(["space_vault_fill", "space_vault_save", "space_vault_key_save"]);
-const QUEUE_COMMAND = /space-queue\s+(?:promote|approve|default-target|pause|resume)\b/i;
+const OPERATOR_VERBS = new Set(["promote", "approve", "default-target", "pause", "resume"]);
 
 /** What a phone turn may not do with this call, or null. */
 export function phoneTurnRefusal(tool: string, args: Record<string, unknown>): string | null {
   if (VAULT_TOOLS.has(tool)) return "the Vault";
-  if (tool === "space_send_to_pane" && typeof args.text === "string" && QUEUE_COMMAND.test(args.text)) return "a merge-queue command";
+  if (tool === "space_send_to_pane" && typeof args.text === "string" && queueCommands(args.text).some(({ verb }) => OPERATOR_VERBS.has(verb))) return "a merge-queue command";
   return null;
 }
 

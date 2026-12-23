@@ -160,6 +160,35 @@ describe("Freelance Copilot send gate", () => {
     expect(await take()).toMatchObject({ kind: "FOLLOW_UP", lead: { id: lead.id } });
   });
 
+  it("ends a follow-up nobody can write after three takes (30 minutes, then a day), and a send starts the next round fresh (22/12: 60 empty runs a day)", async () => {
+    const { service, repository, advance } = setup();
+    const target = pane();
+    const { lead } = await service.addLead(owner, target, { ...job, client: null, description: null, score: null, notes: null }, "AGENT");
+    const send = async (kind: "PROPOSAL" | "FOLLOW_UP") => {
+      const { id } = (await service.createMessage(owner, target, { leadId: lead.id, kind, body: proposal, bid: null, connects: null })).message;
+      await service.beginSend(owner, target, id);
+      await service.finishSend(owner, target, { messageId: id, url: "https://www.upwork.com/nx/proposals/3" });
+    };
+    const due = async () => (await service.followUpsDue(owner, target)).length;
+    const take = async () => { await service.startRun(owner, target.id, "SCHEDULE"); return service.nextItem(owner, target, { waitMs: 0 }); };
+    await send("PROPOSAL");
+    advance(3 * 86_400_000 + 1000);
+    expect(await take()).toMatchObject({ kind: "FOLLOW_UP" });
+    advance(30 * 60_000 + 1000);
+    expect(await take()).toMatchObject({ kind: "FOLLOW_UP" });
+    advance(60 * 60_000);
+    expect(await due()).toBe(0);
+    advance(23 * 3_600_000 + 1000);
+    expect(await take()).toMatchObject({ kind: "FOLLOW_UP" });
+    expect((await repository.listEvents(owner, { types: ["NOTE"] }))[0]?.message).toContain("Last try of the follow-up");
+    advance(30 * 86_400_000);
+    expect(await due()).toBe(0);
+    await send("FOLLOW_UP");
+    expect((await service.getLead(owner, lead.id)).payload).not.toHaveProperty("followUpTakes");
+    advance(4 * 86_400_000 + 1000);
+    expect(await due()).toBe(1);
+  });
+
   it("holds a follow-up approved for later until its lead's follow-up time: briefs first, the run ends meanwhile, SEND when due (13/11 Dino/Emma)", async () => {
     const { service, advance } = setup();
     const target = pane();
@@ -219,11 +248,15 @@ describe("Freelance Copilot mail poll: DMARC reports", () => {
     const target = pane();
     await service.connectMailbox(owner, { host: "example.invalid", port: 993, secure: true, user: "work@example.invalid", password: "secret" });
     expect(await service.pollMail(owner, target)).toBe(0);
+    // A report filed on its own is no line in the Activity.
+    mail.push(report(6));
+    expect(await service.pollMail(owner, target)).toBe(0);
+    expect(await repository.listEvents(owner, { types: ["NOTE"] })).toEqual([]);
     // A report that became an item before the rule.
     const old = await repository.createEvent({ ownerUserId: owner, paneId: target.id, runId: null, leadId: null, messageId: null, type: "MAIL", status: "PENDING", message: "Mail: Report domain", payload: { uid: 5, ...google } });
-    mail.push(report(6), { uid: 7, from: "anna@acme.example", subject: "Website migration", receivedAt: "2026-10-14T10:01:00.000Z", snippet: "Hi", text: "Hi" });
+    mail.push(report(8), { uid: 7, from: "anna@acme.example", subject: "Website migration", receivedAt: "2026-10-14T10:01:00.000Z", snippet: "Hi", text: "Hi" });
     expect(await service.pollMail(owner, target)).toBe(1);
-    expect(moved).toEqual([{ uids: [6, 5], folder: "DMARC" }]);
+    expect(moved).toEqual([{ uids: [6], folder: "DMARC" }, { uids: [8, 5], folder: "DMARC" }]);
     const open = await repository.listEvents(owner, { types: ["MAIL"], status: ["PENDING", "TAKEN"] });
     expect(open.map((item) => item.payload.uid)).toEqual([7]);
     expect(open.some((item) => item.id === old.id)).toBe(false);

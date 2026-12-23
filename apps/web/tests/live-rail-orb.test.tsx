@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render, cleanup, fireEvent } from "@testing-library/react";
 import { LiveOrb, LiveRailButton, type LiveRail } from "../src/features/live-pane/useLiveRail.js";
+import { createLevelStore } from "../src/features/live-pane/live-level.js";
 
 afterEach(cleanup);
 
@@ -38,6 +39,14 @@ describe("Live rail orb", () => {
   it("shows only the sphere, without an icon", () => {
     const { container } = render(<LiveOrb status="idle" />);
     expect(container.querySelector("svg")).toBeNull();
+  });
+
+  it("shows a muted microphone, and swells with the voice without a render", () => {
+    const level = createLevelStore();
+    const { container } = render(<LiveOrb status="speaking" muted level={level} />);
+    expect(container.querySelector(".live-orb")!.hasAttribute("data-muted")).toBe(true);
+    level.set(0.6);
+    expect(container.style.getPropertyValue("--orb-voice")).toBe("0.6");
   });
 
   it("does not take focus on a mouse click, so no focus ring appears around it", () => {

@@ -157,6 +157,7 @@ const PROVISION_PREFIX = "/api/nous-cloud/accounts";
 const GATEWAY_ROUTES = [["POST", "messages"], ["POST", "chat/completions"], ["POST", "responses"], ["GET", "models"]] as const;
 /** The box's Gemini step (Antigravity) in the Gemini API's own shape, which OpenCode's google provider speaks (operator 28/11: Claude, then Antigravity). */
 const GEMINI_PREFIX = "/api/nous-cloud/gateway/v1beta";
+// format: url
 const GEMINI_CALL = /^([a-z0-9][a-z0-9.-]{0,80}):(generateContent|streamGenerateContent)$/;
 /** A box's Gmail token requests (its Nous Cloud app's phone accounts): the web client's secret stays on this server. */
 export const NOUS_CLOUD_GOOGLE_TOKEN_PATH = "/api/nous-cloud/gateway/google/token";

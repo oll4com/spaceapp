@@ -378,6 +378,14 @@ describe("DesktopMemoryGraph", () => {
     expect(screen.getByRole("alert").textContent).toContain("needs WebGL");
   });
 
+  it("shows the renderer's own error when WebGL works", () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as never);
+    sigmaMock.construct.mockImplementationOnce(() => { throw new TypeError("Bad node program"); });
+    render(<DesktopMemoryGraph {...common} nodes={[memoryNode("memory:program")]} totalNodes={1} />);
+    expect(screen.getByRole("alert").textContent).toContain("Bad node program");
+    context.mockRestore();
+  });
+
   it("keeps the graph workspace visible and offers Retry after WebGL context loss", () => {
     render(<DesktopMemoryGraph {...common} nodes={[memoryNode("memory:context")]} totalNodes={1} />);
     const lostEvent = new Event("webglcontextlost", { cancelable: true });

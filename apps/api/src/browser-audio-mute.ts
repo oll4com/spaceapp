@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { idSchema } from "@space/contracts";
 import { z } from "zod";
@@ -85,6 +86,11 @@ export async function soundingChromeProfiles(deps: Pick<BrowserAudioMuteDeps, "p
   return new Set(profiles.filter((path): path is string => Boolean(path)).map((path) => resolve(path)));
 }
 
+/** One line of `pactl -f json subscribe`: a stream that just started. */
+export function isNewSinkInput(line: string): boolean {
+  try { const event = JSON.parse(line) as { event?: string; on?: string } | null; return event?.event === "new" && event.on === "sink-input"; } catch { return false; }
+}
+
 export function pulseBrowserAudioMuteDeps(pulseServer: string, profilesOf: BrowserAudioMuteDeps["profilesOf"]): BrowserAudioMuteDeps {
   const env = { ...childProcessEnv(), PULSE_SERVER: pulseServer };
   let warned = false;
@@ -95,11 +101,11 @@ export function pulseBrowserAudioMuteDeps(pulseServer: string, profilesOf: Brows
       let stopped = false;
       let child: ReturnType<typeof spawn> | null = null;
       const start = () => {
-        child = spawn("pactl", ["subscribe"], { env, stdio: ["ignore", "pipe", "ignore"] });
+        child = spawn("pactl", ["-f", "json", "subscribe"], { env, stdio: ["ignore", "pipe", "ignore"] });
         child.on("error", () => undefined);
         // A dead subscription would let new streams play unmuted: start it again and re-check.
         child.on("exit", () => { if (!stopped) setTimeout(() => { if (!stopped) { start(); onNew(); } }, 2_000).unref(); });
-        child.stdout?.setEncoding("utf8").on("data", (text: string) => { if (/'new' on sink-input/.test(text)) onNew(); });
+        if (child.stdout) createInterface({ input: child.stdout }).on("line", (line) => { if (isNewSinkInput(line)) onNew(); });
       };
       start();
       return () => { stopped = true; child?.kill("SIGTERM"); };

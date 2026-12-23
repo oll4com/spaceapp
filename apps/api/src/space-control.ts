@@ -1,4 +1,4 @@
-import { holdCodeOf, holdFactsOf, withHoldCode } from "@space/contracts";
+import { holdCodeOf, holdFactsOf, panesTowardCap, withHoldCode, type NousHoldCode } from "@space/contracts";
 /** A refused action keeps its guard's code in the result (Φ1.1), as ROOM_LOCK_TIMEOUT does. */
 // The MCP gate's reason codes (@space/runtime mcp-policy.ts, mcp-tool-executor.ts): an ask needs the operator's yes, the rest hold until the registry changes.
 const MCP_ASK_CODES: ReadonlySet<string> = new Set(["GATEWAY_ALWAYS_ASK", "RISK_APPROVAL_REQUIRED", "TOOL_APPROVAL_REQUIRED"]);
@@ -15,7 +15,7 @@ import { controlExecuteSchema, controlLayoutSchema, controlOperationSchema, cont
   resolvePaneByName, MAX_ROOMS, pickNextAvailableRoomName, roomLimitReached,
   type ControlAction, type ControlExecute, type ControlInspect, type ControlLayout, type ControlOperation, type ControlResult, type ControlTarget,
   type Pane, type Event } from "@space/contracts";
-import type { ControlRecord, ControlRepository } from "@space/db";
+import { LockTimeoutError, type ControlRecord, type ControlRepository } from "@space/db";
 import { makeSpaceId, nowIso, SpaceConflictError, SpaceNotFoundError, redactMemoryText, type SpaceStore } from "@space/runtime";
 import type { RoomPaneController, RoomPaneObservation } from "./room-pane-control.js";
 import { isCliPane, sameModelId } from "./pane-guards.js";
@@ -25,6 +25,7 @@ import type { DecisionsService } from "./decisions-service.js";
 import type { PluginsService } from "./plugins-service.js";
 import type { ControlCaptureParams } from "./space-control-capture.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { RAIL_CLI_NOT_RESTARTED } from "./space-lines.js";
 
 /** `dotId` attributes operations and schedules to the Space Dot acting for this user. */
 export type { ControlActor } from "./space-control-settings.js";
@@ -43,7 +44,6 @@ type InspectProbeResult = { data?: { runtimes?: unknown[]; uptimeSeconds?: numbe
   runtimes?: unknown[]; uptimeSeconds?: number; installed?: { skills?: unknown[] }; transcription?: unknown; plugins?: unknown[] };
 
 /** A rail CLI that a forced restart could not replace (nous/pane-restart.ts turns it into a refusal with the next step). */
-export const RAIL_CLI_NOT_RESTARTED="The CLI did not restart even when forced:";
 export function supportsControlRuntime(pane: Pane, phase: 1 | 2 = 2) {
   if (pane.mode !== "TERMINAL") return true;
   if (phase === 1) return pane.terminalRuntimeId === "cli:codex";
@@ -59,14 +59,8 @@ function assertControlRuntime(pane: Pane, p: 1 | 2 = 2) {
 }
 
 const FORBIDDEN_SECURITY_PATTERNS = [
-  /password/i,
-  /secret/i,
-  /api[_-]?key/i,
-  /auth[_-]?token/i,
-  /bearer/i,
-  /credential/i,
-  /private[_-]?key/i,
-  /session[_-]?secret/i,
+  // format: secret-redaction
+  /password|secret|api[_-]?key|auth[_-]?token|bearer|credential|private[_-]?key/i,
   /sudo/i,
   /shadow/i,
   /root/i,
@@ -207,11 +201,10 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
      try{return await roomContext.run([...(context??[]),scope],work);}finally{scope.held=false;entry.until??=Date.now();}
     }, 30000);
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes("timed out") || msg.includes("freeze")) {
+    if (error instanceof LockTimeoutError && error.key === key) {
       const describe=(who:RoomLockOwner)=>`${who.source}${who.paneIds?.length?` for ${who.paneIds.join(", ")}`:""}${who.requestId?` (request ${who.requestId})`:""}`;
       // The repository's execution timer: this mutation held the lock itself past the timeout (it keeps running, unlocked).
-      const overran=msg.includes("holding lock");
+      const overran=error.phase==="HOLDING";
       if(overran)entry.until??=Date.now();
       const now=Date.now();
       const during=(h:LockHolder)=>Math.min(h.until??now,now)-Math.max(h.since,waitingSince);
@@ -235,7 +228,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         payload: {
           kind: "ROOM_LOCK_TIMEOUT_ABORT",
           roomId,
-          error: msg,
+          error: error.message,
           blocked,
           holder,
           abortedAt: nowIso()
@@ -243,7 +236,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         createdAt: nowIso()
       };
       // An overrun names only its holder (12/11: journal lines naming one request as both blocked and holder read as a self-deadlock).
-      console.warn(JSON.stringify({level:40,time:Date.now(),event:"space_control.room_lock_timeout",roomId,overran,blocked:overran?null:blocked,holder,retrying:Boolean(owner.retrying),error:msg}));
+      console.warn(JSON.stringify({level:40,time:Date.now(),event:"space_control.room_lock_timeout",roomId,overran,blocked:overran?null:blocked,holder,retrying:Boolean(owner.retrying),error:error.message}));
       // 2/11: a timeout recovers by itself (the caller hears ROOM_LOCK_TIMEOUT, an overrun's lock is free again): the room-hour summary for
       // Nous, never a banner or a room event (50 in an hour stacked red banners and filled the room's 50-event replay).
       if (!owner.retrying) options.reportWatchdog?.(alertEvent);
@@ -361,8 +354,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       }
     }
 
-    const defaultTitleRegex = /^(codex|gemini|antigravity|agy|opencode|terminal|claude|qwen|copilot|hermes|kimi|grok|deepseek|cursor|omp|oh my pi)\s*(cli|agent|code|build)*$/i;
-    const isDefaultTitle = pane.titleSource === "auto" || defaultTitleRegex.test(pane.title.trim());
+    const isDefaultTitle = pane.titleSource === "auto";
     const isLivePane = pane.mode === "LIVE" || pane.terminalRuntimeId === "LIVE" || pane.providerId === "LIVE";
     const hasTask = Boolean(cli?.codexThreadId || chat?.threadId || (pane.status === "RUNNING"));
     const isCliOrChat = pane.mode === "TERMINAL" || pane.mode === "CHAT";
@@ -929,7 +921,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
                      // Daily Nous errors 20/11: the old generic text hid the MCP gate's SCHEMA_HASH_NOT_ALLOWLISTED (held since 16/11); name the status instead.
                      `The protected adapter answered ${outcome?.status??(outcome?.isError?"isError":"ok: false")} with no reason; its result is in this receipt's evidence.`;
     const mcp=typeof outcome?.code==="string"?(MCP_ASK_CODES.has(outcome.code)?"MCP_ASK":MCP_HELD_CODES.has(outcome.code)?"MCP_HELD":null):null;
-    return [{index,status:"FAILED",detail:errorMsg,error:errorMsg,evidence:{result,...(mcp?{code:mcp}:{})}}];
+    return [{index,status:"FAILED",detail:errorMsg,error:errorMsg,evidence:{result,...holdEvidence(outcome),...(mcp?{code:mcp}:{})}}];
    }
    if (["RUNNING", "PENDING", "QUEUED", "UNKNOWN", "CANCELLED"].includes(outcome?.status ?? "")) {
     return [{ index, status: outcome?.status === "CANCELLED" ? "CANCELLED" : "UNKNOWN", detail: "The adapter has not confirmed completion. Inspect its receipt before continuing; do not repeat the mutation.", evidence: { result, adapterStatus: outcome?.status } }];
@@ -984,7 +976,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       if(railRestart)await controller.interrupt(pane,traceId).catch(()=>undefined);
       if(!["TERMINAL","CHAT"].includes(pane.mode)){
        try{evidence=(spec.operation==="start"||railRestart)&&isCliPane(pane)&&options.startRailCli?await options.startRailCli(actor,pane,traceId,railRestart):pane;}
-       catch(error){if(!railRestart)throw error;return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} ${message(error)}`,evidence:{}};}
+       catch(error){if(!railRestart)throw error;return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} ${message(error)}`,evidence:{code:"CLI_NOT_REPLACED" satisfies NousHoldCode}};}
       }
       else if(pane.mode==="CHAT"&&["reopen","start"].includes(spec.operation))evidence=await controller.start(pane,traceId);
        else if(spec.operation==="start"){
@@ -1004,7 +996,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         fresh=true;return controller.start(pane,traceId);
        });
       if(railRestart&&(evidence as {detail?:string}|null)?.detail==="Pane session is already active.")
-       return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} it still runs.`,evidence:{result:evidence}};
+       return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} it still runs.`,evidence:{code:"CLI_NOT_REPLACED" satisfies NousHoldCode,result:evidence}};
       if(pane.mode==="TERMINAL"){
        let observed=await controller.inspect(pane,{fresh:true});
        // Slice 15 (Daily Nous errors, restart_pane UNKNOWN 8/11 Bob): a resumed CLI records its native task id a moment after it starts, so a
@@ -1422,7 +1414,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
  async function recover(){
   // Only a RUNNING receipt can change: locking and rewriting all of them (6,208, 2 RUNNING, 6/11) took 31 s per start and past
   // the 120 s onReady limit on the Greece DR copy's slow disk, so the API exited before it listened.
-  for(const record of (await repository.list("operation",null)).filter(r=>(r.value as {status?:unknown}|null)?.status==="RUNNING")){
+  for(const record of (await listActiveRecords("operation",["RUNNING"])).filter(r=>(r.value as {status?:unknown}|null)?.status==="RUNNING")){
    await withRoomLock(record.roomId,async()=>{
     await updateRecord("operation",record.actorId,record.key,raw=>{
      const value=controlOperationSchema.parse(raw);
@@ -2204,7 +2196,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
     if (effectiveRoomId) {
       try {
         const r = await store.getRoom(effectiveRoomId);
-        const openCount = (await store.listPanes(effectiveRoomId, true)).filter((p) => !p.isClosed).length;
+        const openCount = panesTowardCap((await store.listPanes(effectiveRoomId, true)).filter((p) => !p.isClosed));
         capacityInfo = { openCount, cap: r.paneCap ?? 16 };
         if (openCount >= (r.paneCap ?? 16)) {
           issues.push(`Room has reached maximum capacity (${openCount}/${r.paneCap ?? 16} panes).`);

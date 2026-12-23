@@ -143,10 +143,10 @@ function AccountPickerMenu({
       setOpen(false);
       window.requestAnimationFrame(() => triggerRef.current?.focus());
     };
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown, true);
     document.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [open]);

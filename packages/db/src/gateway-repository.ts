@@ -1,4 +1,4 @@
-import { GATEWAY_DEFAULT_PROVIDER_ORDER, GATEWAY_FREE_PLAN_PAUSE_REASON, GATEWAY_FREE_PLAN_SERVED_PROVIDERS, gatewayApiKeyLimitInputSchema, gatewayCompressionProvidersSchema, gatewayFreePlanPaused, gatewayPaceDay, gatewayProviderOrderOf, isGatewayFreePlan, nousCloudPolicySchema } from "@space/contracts";
+import { GATEWAY_DEFAULT_PROVIDER_ORDER, GATEWAY_FREE_PLAN_PAUSE_REASON, GATEWAY_FREE_PLAN_SERVED_PROVIDERS, gatewayApiKeyLimitInputSchema, gatewayCompressionProvidersSchema, gatewayFreePlanPaused, gatewayLogStatusCategory, gatewayPaceDay, gatewayProviderOrderOf, gatewayRateLimitCodes, isGatewayFreePlan, isRateLimitCode, nousCloudPolicySchema } from "@space/contracts";
 import { rollbackKeepingError } from "./rollback.js";
 import type {
   GatewayAccount, GatewayAccountStatus, GatewayApiKey, GatewayResetGrant, GatewayApiKeyLimit, GatewayCompressionMode, GatewayLimitType,
@@ -7,7 +7,7 @@ import type {
 } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 import {
-  aggregateLogs, aggregateRecord, aggregateSelectSql, gatewayLogStatusCategory, groupSql, logFilterConditions, matchesLogFilter, type GatewayLogGroup
+  aggregateLogs, aggregateRecord, aggregateSelectSql, failedSql, groupSql, logFilterConditions, matchesLogFilter, type GatewayLogGroup
 } from "./gateway-log-aggregates.js";
 
 /**
@@ -456,6 +456,8 @@ export interface GatewayRepository {
   /** Adds waste signal tokens and stage timings to the hourly rollups. */
   recordCompressionSignals(rows: GatewayCompressionSignalRow[]): Promise<void>;
   compressionSignalsSince(since: string): Promise<GatewayCompressionSignalRow[]>;
+  /** `gatewayCacheMisses` over every request since the given time, counted where the rows are. */
+  cacheMissesSince(since: string): Promise<ReturnType<typeof gatewayCacheMisses>>;
   /** Daily savings rows between two UTC dates (inclusive); all days when omitted. */
   savingsDaily(range?: { from?: string; to?: string }): Promise<GatewaySavingsDailyRow[]>;
   speedDefaults(): Promise<GatewaySpeedDefaults>;
@@ -791,10 +793,9 @@ export function savingsDailyKey(row: GatewayRequestLogInsert): { key: string; da
 
 export function savingsDailyDelta(group: GatewayRequestLogInsert[]) {
   const sum = (pick: (row: GatewayRequestLogInsert) => number | null | undefined) => group.reduce((total, row) => total + (pick(row) ?? 0), 0);
-  const rateLimited = new Set(["rate_limit_exceeded", "usage_limit_reached", "rate_limit_error", "http_429"]);
   return {
     requests: group.length, failed: group.filter((row) => row.status !== "success").length,
-    rateLimited: group.filter((row) => rateLimited.has(row.errorCode ?? "")).length,
+    rateLimited: group.filter((row) => isRateLimitCode(row.errorCode)).length,
     cachedRequests: group.filter((row) => (row.cachedInputTokens ?? 0) > 0).length,
     inputTokens: sum((row) => row.inputTokens), cachedInputTokens: sum((row) => row.cachedInputTokens), cacheCreationTokens: sum((row) => row.cacheCreationTokens),
     outputTokens: sum((row) => row.outputTokens), costUsd: sum((row) => row.costUsd),
@@ -850,6 +851,29 @@ function withLegacyIds(query: GatewayRequestLogQuery): GatewayRequestLogFilter {
   if (query.accountId) filter.accountIds = [query.accountId];
   if (query.apiKeyId) filter.apiKeyIds = [query.apiKeyId];
   return filter;
+}
+
+/** Idle time after which a provider prompt cache has expired (Anthropic's default five minutes). */
+export const GATEWAY_CACHE_TTL_MS = 5 * 60_000;
+
+/** Cache misses on conversations (same sticky key) that had cache traffic the time before. */
+export function gatewayCacheMisses(logs: GatewayRequestLog[]) {
+  const misses = { ttlExpiry: 0, accountSwitch: 0, prefixChange: 0 };
+  const byKey = new Map<string, GatewayRequestLog[]>();
+  for (const log of logs) if (log.stickyKeyHash && log.status === "success") byKey.set(log.stickyKeyHash, [...(byKey.get(log.stickyKeyHash) ?? []), log]);
+  for (const series of byKey.values()) {
+    series.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+    for (let index = 1; index < series.length; index += 1) {
+      const previous = series[index - 1]!;
+      const current = series[index]!;
+      const previousCache = (previous.cachedInputTokens ?? 0) + (previous.cacheCreationTokens ?? 0);
+      if (previousCache === 0 || (current.cachedInputTokens ?? 0) > 0) continue;
+      if (Date.parse(current.requestedAt) - Date.parse(previous.requestedAt) > GATEWAY_CACHE_TTL_MS) misses.ttlExpiry += 1;
+      else if (previous.accountId && current.accountId && previous.accountId !== current.accountId) misses.accountSwitch += 1;
+      else misses.prefixChange += 1;
+    }
+  }
+  return misses;
 }
 
 export class PostgresGatewayRepository implements GatewayRepository {
@@ -1327,9 +1351,9 @@ export class PostgresGatewayRepository implements GatewayRepository {
   async usageSince(since: string) {
     const kept = this.usageKept;
     const base = kept && Date.parse(since) >= Date.parse(kept.since) && Date.now() - kept.summedAt < 3_600_000 ? kept : null;
-    const columns = "status, input_tokens, output_tokens, cost_usd, compression_tokens_saved FROM space_gateway_request_logs";
+    const columns = "status, error_code, input_tokens, output_tokens, cost_usd, compression_tokens_saved FROM space_gateway_request_logs";
     const row = (await this.pool.query<Record<string, unknown>>(`SELECT COALESCE(sum(sign),0) AS requests,
-        COALESCE(sum(sign) FILTER (WHERE status <> 'success'),0) AS errors, COALESCE(sum(sign * input_tokens),0) AS input_tokens,
+        COALESCE(sum(sign) FILTER (WHERE ${failedSql}),0) AS errors, COALESCE(sum(sign * input_tokens),0) AS input_tokens,
         COALESCE(sum(sign * output_tokens),0) AS output_tokens, COALESCE(sum(sign * cost_usd),0) AS cost_usd,
         COALESCE(sum(sign * compression_tokens_saved),0) AS compression_tokens_saved,
         (SELECT COALESCE(max(id),0) FROM space_gateway_request_logs) AS last_id
@@ -1353,9 +1377,18 @@ export class PostgresGatewayRepository implements GatewayRepository {
       outputTokens: Number(row.output_tokens), costUsd: Math.round(Number(row.cost_usd) * 1e9) / 1e9 };
   }
 
+  /** Every change of each window, plus its first and last sample of each hour: a busy account repeats the same values 120,000 times a week. */
   async usageHistory(accountId: string, since: string) {
     const rows = (await this.pool.query<Record<string, unknown>>(`SELECT usage_window, quota_key, used_percent, reset_at, recorded_at
-      FROM space_gateway_usage_history WHERE account_id = $1 AND recorded_at >= $2 ORDER BY recorded_at, id LIMIT 20000`, [accountId, since])).rows;
+      FROM (SELECT id, usage_window, quota_key, used_percent, reset_at, recorded_at,
+          lag(id) OVER w AS previous_id, lag(used_percent) OVER w AS previous_percent, lag(reset_at) OVER w AS previous_reset,
+          lead(id) OVER w AS next_id, lead(used_percent) OVER w AS next_percent, lead(reset_at) OVER w AS next_reset
+        FROM space_gateway_usage_history WHERE account_id = $1 AND recorded_at >= $2
+        WINDOW w AS (PARTITION BY usage_window, quota_key, date_trunc('hour', recorded_at) ORDER BY recorded_at, id)) sample
+      WHERE previous_id IS NULL OR next_id IS NULL
+        OR (used_percent, reset_at) IS DISTINCT FROM (previous_percent, previous_reset)
+        OR (used_percent, reset_at) IS DISTINCT FROM (next_percent, next_reset)
+      ORDER BY recorded_at, id`, [accountId, since])).rows;
     return rows.map((row): GatewayUsageHistoryPoint => ({ window: row.usage_window as GatewayUsageHistoryPoint["window"], quotaKey: String(row.quota_key ?? ""),
       usedPercent: Number(row.used_percent), resetAt: iso(row.reset_at), recordedAt: iso(row.recorded_at)! }));
   }
@@ -1398,7 +1431,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
   async requestStatsSince(since: string) {
     const totals = (await this.pool.query<Record<string, unknown>>(`SELECT count(*) AS total,
         count(*) FILTER (WHERE status <> 'success') AS failed,
-        count(*) FILTER (WHERE error_code IN ('rate_limit_exceeded','usage_limit_reached','rate_limit_error')) AS rate_limited,
+        count(*) FILTER (WHERE error_code IN (${gatewayRateLimitCodes.map((code) => `'${code}'`).join(",")})) AS rate_limited,
         count(*) FILTER (WHERE cached_input_tokens > 0) AS cached, COALESCE(sum(cache_creation_tokens),0) AS cache_creation_tokens,
         COALESCE(sum(input_tokens),0) AS input_tokens, COALESCE(sum(cached_input_tokens),0) AS cached_input_tokens,
         COALESCE(sum(output_tokens),0) AS output_tokens, COALESCE(sum(compression_tokens_saved),0) AS compression_tokens_saved,
@@ -1554,6 +1587,18 @@ export class PostgresGatewayRepository implements GatewayRepository {
       ORDER BY hour, mode, provider, kind, name`, [since])).rows;
     return rows.map((row): GatewayCompressionSignalRow => ({ hour: iso(row.hour)!, mode: row.mode as "SHADOW" | "ON", provider: String(row.provider),
       kind: row.kind as "waste" | "stage", name: String(row.name), count: Number(row.count), value: Number(row.value), maxValue: Number(row.max_value) }));
+  }
+
+  async cacheMissesSince(since: string) {
+    const row = (await this.pool.query<Record<string, unknown>>(`SELECT count(*) FILTER (WHERE expired) AS ttl_expiry,
+        count(*) FILTER (WHERE NOT expired AND moved) AS account_switch, count(*) FILTER (WHERE NOT expired AND NOT moved) AS prefix_change
+      FROM (SELECT requested_at - lag(requested_at) OVER w > $2 * interval '1 millisecond' AS expired,
+          COALESCE(account_id <> lag(account_id) OVER w, false) AS moved, COALESCE(cached_input_tokens, 0) AS cached,
+          lag(COALESCE(cached_input_tokens, 0) + COALESCE(cache_creation_tokens, 0)) OVER w AS previous_cache
+        FROM space_gateway_request_logs WHERE requested_at >= $1 AND status = 'success' AND sticky_key_hash <> ''
+        WINDOW w AS (PARTITION BY sticky_key_hash ORDER BY requested_at, id)) s
+      WHERE previous_cache > 0 AND cached = 0`, [since, GATEWAY_CACHE_TTL_MS])).rows[0]!;
+    return { ttlExpiry: Number(row.ttl_expiry), accountSwitch: Number(row.account_switch), prefixChange: Number(row.prefix_change) };
   }
 
   async savingsDaily(range: { from?: string; to?: string } = {}) {
@@ -1923,7 +1968,7 @@ export class InMemoryGatewayRepository implements GatewayRepository {
     const recent = this.logs.filter((log) => log.requestedAt >= since);
     const sum = (pick: (log: GatewayRequestLog) => number | null) => recent.reduce((total, log) => total + (pick(log) ?? 0), 0);
     return {
-      requests: recent.length, errors: recent.filter((log) => log.status !== "success").length, inputTokens: sum((log) => log.inputTokens),
+      requests: recent.length, errors: recent.filter((log) => log.status !== "success" && !isRateLimitCode(log.errorCode)).length, inputTokens: sum((log) => log.inputTokens),
       outputTokens: sum((log) => log.outputTokens), costUsd: sum((log) => log.costUsd), compressionTokensSaved: sum((log) => log.compressionTokensSaved)
     };
   }
@@ -2007,7 +2052,7 @@ export class InMemoryGatewayRepository implements GatewayRepository {
     };
     return {
       total: recent.length, failed: recent.filter((log) => log.status !== "success").length,
-      rateLimited: recent.filter((log) => ["rate_limit_exceeded", "usage_limit_reached", "rate_limit_error"].includes(log.errorCode ?? "")).length,
+      rateLimited: recent.filter((log) => isRateLimitCode(log.errorCode)).length,
       cached: recent.filter((log) => (log.cachedInputTokens ?? 0) > 0).length, cacheCreationTokens: sum((log) => log.cacheCreationTokens),
       byProvider: counts((log) => log.provider), byModel: counts((log) => log.model),
       inputTokens: sum((log) => log.inputTokens), cachedInputTokens: sum((log) => log.cachedInputTokens), outputTokens: sum((log) => log.outputTokens),
@@ -2144,6 +2189,7 @@ export class InMemoryGatewayRepository implements GatewayRepository {
     return this.signals.filter((row) => row.hour >= from.toISOString()).map((row) => ({ ...row }))
       .sort((a, b) => a.hour.localeCompare(b.hour) || a.mode.localeCompare(b.mode) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
   }
+  async cacheMissesSince(since: string) { return gatewayCacheMisses(this.logs.filter((log) => log.requestedAt >= since)); }
   savings: GatewaySavingsDailyRow[] = [];
   async savingsDaily(range: { from?: string; to?: string } = {}) {
     return this.savings.filter((row) => (!range.from || row.day >= range.from) && (!range.to || row.day <= range.to)).map((row) => ({ ...row }))

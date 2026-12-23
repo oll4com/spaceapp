@@ -81,6 +81,23 @@ npx --yes run-spaceapp@latest install
 > For agents that keep working after you close the laptop, install on an always-on Linux server or VPS of that size.
 > SpaceApp listens on `127.0.0.1:4911` only; from your laptop run `ssh -N -L 4911:127.0.0.1:4911 you@your-server` and open `http://127.0.0.1:4911` ([other ways in](https://github.com/oll4com/spaceapp/blob/main/docs/operations.md#exposure-and-reverse-proxies)).
 
+### Data on a second disk (Linux)
+
+SpaceApp keeps its settings and secrets in `SPACEAPP_HOME` and everything else in Docker. To put both on a second disk, here mounted at `/mnt/data`, set this up **before** the first install, with Docker installed and stopped (`sudo systemctl stop docker docker.socket containerd`):
+
+1. Mount the disk through `/etc/fstab` without `nofail`, so Docker never starts on an empty folder when the disk is missing.
+2. Add `"data-root": "/mnt/data/docker"` to `/etc/docker/daemon.json` (a new file is `{ "data-root": "/mnt/data/docker" }`).
+3. Docker 29 and later keeps images outside `data-root` on a fresh install: also set `root = "/mnt/data/containerd"` in `/etc/containerd/config.toml`, above any `[section]`.
+4. Start Docker and install. Keep the `export` line in your shell profile, because every later command needs it:
+   ```bash
+   sudo systemctl start containerd docker
+   sudo install -d -o "$USER" -m 700 /mnt/data/spaceapp
+   export SPACEAPP_HOME=/mnt/data/spaceapp
+   npx --yes run-spaceapp@latest install
+   ```
+
+> **This moves all Docker data on the machine, not only SpaceApp's:** the images, containers and volumes of every other project use the new location too. Docker does not copy what it already holds, so existing containers and volumes seem to be gone until you copy the old folders over. See [Docker's data directory guide](https://docs.docker.com/engine/daemon/#daemon-data-directory).
+
 Copilots and studios are optional modules: turn one on in Settings → Maintenance → Modules, or with `optionalModules` in the launcher's `config.json` and `repair`. What a self-hosted install cannot do yet is in the [Known Limitations](docs/quality/KNOWN_LIMITATIONS.md).
 
 ## 🌅 First 5 minutes → Day 2

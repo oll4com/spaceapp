@@ -8,7 +8,7 @@ import {
   vaultAgentGenerateRequestSchema, vaultAgentListRequestSchema, vaultDirtiedBySchema, vaultAgentListResultSchema, vaultAgentResultSchema, vaultAgentSaveRequestSchema, vaultAgentSaveSite, vaultAgentStatusResultSchema, vaultLoginPageProblem, vaultOriginCovers,
   vaultAgentTotpRequestSchema, vaultBase64url, vaultAgentKeyRequestSchema, vaultAgentKeyTakeResultSchema, vaultAgentKeyListRequestSchema, vaultAgentKeyListResultSchema,
   vaultAgentKeySaveRequestSchema, vaultAgentKeySaveResultSchema, vaultAgentKeyCaptureRequestSchema, vaultAgentOtpSaveRequestSchema, generateVaultTransportKey, openWithVaultPrivateKey, wipeVaultBytes, vaultPasswordPolicyForField, vaultPolicyConstraints, VAULT_ADB_FRAME, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, VAULT_ADB_PANE,
-  type Pane, type VaultGeneratePolicy, type VaultAgentResult, type VaultAuditEvent, type VaultHostFillResult, type VaultHostTarget
+  type Pane, type VaultGeneratePolicy, type VaultAgentResult, type VaultAuditEvent, type VaultHostFillResult, type VaultHostTarget, type GatewayFreeKeyProvider
 } from "@space/contracts";
 import { connectorSealContext, type ConnectorCrypto } from "../dot-connectors.js";
 import { ownBrowserPane, type BrowserControlActivity } from "../browser-control-activity.js";
@@ -73,7 +73,7 @@ export function createVaultAgent(deps: {
   /** The Google account a pane's browser opens with (its id), or null. */
   paneAccount?(owner: string, pane: Pane): Promise<string | null>;
   /** A kept key an agent just saved (Space Gateway takes the free ones). */
-  keySaved?(owner: string, key: { label: string; value: string }): void;
+  keySaved?(owner: string, key: { label: string; value: string; gatewayProvider: GatewayFreeKeyProvider | null }): void;
   /**
    * Whether an agent session scripted or changed this document in the page's own world (the CDP proxy's marks): the host then
    * starts from a fresh document. Absent: the host reloads every time (its safe default).
@@ -495,7 +495,7 @@ export function createVaultAgent(deps: {
     holdFlow(pane, call, target.targetId);
     const reply = await generateVaultTransportKey();
     const scope = { ownerUserId: owner, vaultId: vault.vaultId, keyVersion: 1 };
-    const { label, selector, near } = call.body as { label: string; selector?: string; near?: string };
+    const { label, selector, near, gatewayProvider } = call.body as { label: string; selector?: string; near?: string; gatewayProvider: GatewayFreeKeyProvider | null };
     try {
       const result = await host.vaultFill(pane, { mode: "KEY_CAPTURE", ownerUserId: owner, vaultId: vault.vaultId, paneId: pane.id, targetId: target.targetId, frameId: target.frameId,
         origin: target.origin, replyPublicKey: vaultBase64url.encode(reply.publicKey), ...(selector ? { selector } : { near }) }, traceId).catch((): null => null);
@@ -509,7 +509,7 @@ export function createVaultAgent(deps: {
       const value = new TextDecoder().decode(opened);
       wipeVaultBytes(opened);
       if (!vaultAgentKeySaveRequestSchema.safeParse({ label, value }).success) return blocked("KEY_INVALID");
-      return { ...await keptKeys(repository, { ...call, path: "key-save", body: { label, value } }), origin: target.origin };
+      return { ...await keptKeys(repository, { ...call, path: "key-save", body: { label, value, gatewayProvider } }), origin: target.origin };
     } finally { wipeVaultBytes(reply.privateKey); }
   }
 
@@ -532,11 +532,11 @@ export function createVaultAgent(deps: {
    */
   async function keptKeys(repository: VaultStore, call: VaultAgentCall): Promise<Outcome> {
     if (call.path === "key-save") {
-      const { label, value } = call.body as { label: string; value: string };
+      const { label, value, gatewayProvider } = call.body as { label: string; value: string; gatewayProvider: GatewayFreeKeyProvider | null };
       const id = newVaultHandle("vault_key");
       const stored = await repository.addHandoffKey(call.owner, { id, label, valueSealed: deps.crypto.seal(value, connectorSealContext("vault-handoff-key", call.owner, id)),
-        expiresAt: null, kept: true, savedBy: call.paneId });
-      if (stored) deps.keySaved?.(call.owner, { label, value });
+        expiresAt: null, kept: true, savedBy: call.paneId, gatewayProvider });
+      if (stored) deps.keySaved?.(call.owner, { label, value, gatewayProvider });
       return stored ? { status: "SAVED", reason: null, extra: { id } } : blocked("KEY_NOT_STORED");
     }
     const words = typeof call.body.q === "string" ? call.body.q.toLowerCase().split(/\s+/) : [];

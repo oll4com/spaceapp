@@ -53,11 +53,12 @@ describe("plan-model-resolver", () => {
       );
     });
 
-    it("extracts model from notes if title has none", () => {
+    it("uses the step's own model field before anything else", () => {
       const step = {
-        title: "Setup infrastructure",
-        agent: null,
-        notes: "Recommended model: gpt-6-astra; reasoning: high. Dependencies: none."
+        title: "Setup infrastructure [gpt-6.1-sol]",
+        modelId: "gpt-6-astra",
+        reasoningEffort: "high",
+        agent: null
       };
       expect(resolveStepModel(step, { minimumModel: "gpt-6.1-sol", minimumReasoning: "medium" })).toBe(
         "gpt-6-astra · high"

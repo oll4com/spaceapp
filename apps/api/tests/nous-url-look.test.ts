@@ -2,9 +2,10 @@ import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { SpaceConflictError } from "@space/runtime";
-import { createUrlLook, lookAtUrl, maskedShotRetried, startFenceProxy } from "../src/nous/url-look.js";
+import { startFenceProxy } from "../src/fence-proxy.js";
+import { createUrlLook, lookAtUrl, maskedShotRetried } from "../src/nous/url-look.js";
 import { uiProofMissing, UI_PROOF_HINT } from "../src/nous/request-done.js";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 
 const viaProxy = (port: number, options: { method?: string; path: string }) => new Promise<number>((resolve, reject) => {
   const req = request({ host: "127.0.0.1", port, method: options.method ?? "GET", path: options.path });
@@ -75,8 +76,8 @@ describe("space_look {url} (Response time 28/11: a UI Done refused 11 times for 
     expect(looked).toBe(0);
     expect((await lookAtUrl(look, "example.com/page", 1_000_000)).ok).toBe(true);
     expect((await lookAtUrl(look, "//example.com/page", 1_000_000)).ok).toBe(true);
-    expect(historicalToolHold("space_look", "getaddrinfo ENOTFOUND file Nothing was captured.")).toBe(true);
-    expect(historicalToolHold("space_look", "getaddrinfo ENOTFOUND example.invalid Nothing was captured.")).toBe(false);
+    expectStoredHolds("space_look", ["getaddrinfo ENOTFOUND file Nothing was captured."]);
+    expectStoredHolds("space_look", [], ["getaddrinfo ENOTFOUND example.invalid Nothing was captured."]);
   });
 
   it("answers with the image and a citation that meets the Done screenshot check", async () => {
@@ -90,7 +91,7 @@ describe("space_look {url} (Response time 28/11: a UI Done refused 11 times for 
   });
 
   it("a box with no Chrome sends Nous to the pane or its screenshot, from the look and from the Done gate (fast.16 lab 3/12)", async () => {
-    const missing = Object.assign(new Error("spawn /usr/bin/google-chrome ENOENT"), { code: "ENOENT" });
+    const missing = Object.assign(new Error("Chrome did not start"), { code: "ENOENT" });
     const answer = await lookAtUrl(async () => { throw missing; }, "https://example.invalid", 1_000_000);
     expect(answer).toMatchObject({ ok: false, display: "No page looks here" });
     expect(answer.result).toContain("artifactId");

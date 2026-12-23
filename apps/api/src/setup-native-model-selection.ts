@@ -1,5 +1,6 @@
 import type { CredentialHost } from "./cli-auth-transfer.js";
 
+// format: id-prefix
 const choicePattern = /^(auto|opencode\/[a-z0-9][a-z0-9._-]{0,100})$/;
 // The agent gives a pick or a probe 150 s (catalog plus two tool-call runs); ours outlasts it.
 const probeTimeoutMs = 160_000;

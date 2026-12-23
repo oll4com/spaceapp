@@ -13,7 +13,7 @@ import { createDiscovery, matchesQuery, parseBoardPayload } from "../src/job-app
 import { InMemoryJobApplyRepository } from "../src/job-apply/memory-repository.js";
 import { decodeQuotedPrintable, extractCode, extractLinks, sourceToText, type MailboxFactory, type MailboxReader } from "../src/job-apply/mailbox.js";
 import { createJobApplyService, parseCsv, type JobApplyGoogleAccess, type JobApplyServiceOptions } from "../src/job-apply/service.js";
-import { companyKey, gmailScanQuery, matchConfirmationEmail } from "../src/job-apply/gmail-mailbox.js";
+import { companyKey, gmailScanQuery, matchConfirmationEmail, searchGmail } from "../src/job-apply/gmail-mailbox.js";
 import { JOB_APPLY_IMPORTED_URL_PREFIX, importedJobPostingUrl, jobApplyDiscoverRequestSchema, type ConnectorCapability } from "@space/contracts";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -126,6 +126,18 @@ describe("job apply mailbox decoding", () => {
     const text = sourceToText(greenhouseMail);
     expect(extractCode(text, /security code field on your application[:\s]*([A-Za-z0-9]{8})/i)).toBe("AB12cd34");
     expect(extractLinks(greenhouseMail, "greenhouse.io/verify")).toEqual(["https://boards.greenhouse.io/verify?token=abcdef"]);
+    expect(sourceToText("<p>You&rsquo;re in &#8211; R&amp;D&nbsp;&lt;team&gt;</p>")).toBe("You're in \u2013 R&D <team>");
+  });
+
+  it("reads a Gmail rate limit from its reason or status code, never from the message's words (Φ3 (26))", async () => {
+    const search = async (error: unknown) => {
+      let calls = 0;
+      const failure = await searchGmail({ accessToken: "t", query: "q", max: 5, unitsPerSecond: 1e9, sleep: async () => undefined,
+        fetchImpl: (async () => { calls += 1; return Response.json({ error }, { status: 403 }); }) as typeof fetch }).catch((caught: unknown) => caught);
+      return { calls, rateLimited: (failure as { rateLimited: boolean }).rateLimited };
+    };
+    expect(await search({ message: "Request had insufficient scopes; see the rate limit and quota exceeded pages.", errors: [{ reason: "insufficientPermissions" }] })).toEqual({ calls: 1, rateLimited: false });
+    for (const error of [{ errors: [{ reason: "userRateLimitExceeded" }] }, { errors: [{ reason: "quotaExceeded" }] }, { status: "RESOURCE_EXHAUSTED" }]) expect(await search(error)).toEqual({ calls: 5, rateLimited: true });
   });
 });
 
@@ -321,6 +333,11 @@ describe("job apply service", () => {
     expect(await service.googleTool("user:a", "calendar.create", { title: "Interview", start: "2026-10-20T09:00:00Z", end: "2026-10-20T10:00:00Z" }))
       .toEqual({ toolId: "calendar.create", account: "me@gmail.com" });
     expect(google.calls).toEqual([{ toolId: "calendar.create", args: { title: "Interview", start: "2026-10-20T09:00:00Z", end: "2026-10-20T10:00:00Z", account: "me@gmail.com" } }]);
+    // Φ3 (27): a lapsed grant is the connector's code, never its sentence.
+    google.access.tool = async () => ({ status: "BLOCKED", code: "CONNECTOR_RECONNECT", statusReason: "Sign in again." });
+    await expect(service.googleTool("user:a", "calendar.list", {})).rejects.toThrow("Google access for me@gmail.com expired or was revoked. Allow Gmail & Calendar again");
+    google.access.tool = async () => ({ status: "BLOCKED", code: "CONNECTOR_PROVIDER_ERROR", statusReason: "The event's link expired or was revoked." });
+    await expect(service.googleTool("user:a", "calendar.list", {})).rejects.toThrow("The event's link expired or was revoked.");
     await expect(service.googleTool("user:a", "mail.draft", { to: ["recruiter@example.com"], subject: "Thanks", body: "Hello" }))
       .rejects.toThrow("me@gmail.com has not allowed drafting email for Space. Allow Gmail & Calendar in Job Copilot Setup → Google account.");
     expect(google.calls).toHaveLength(1);
@@ -433,6 +450,7 @@ describe("job copilot data", () => {
 
     const recalled = await service.recallMemory("user:a", { query: "security code greenhouse", site: "greenhouse", limit: 5 });
     expect(recalled.map((memory) => memory.kind)).toEqual(["LESSON"]);
+    await service.recallMemory("user:a", { kinds: ["LESSON"] });
     expect((await service.listMemory("user:a", { kinds: ["LESSON"], limit: 5 }))[0]).toMatchObject({ uses: 1 });
     expect(await service.updateMemory("user:a", lesson.id, { pinned: true, text: "Greenhouse security code: wait, never resubmit." })).toMatchObject({ pinned: true });
     await service.forgetMemory("user:a", lesson.id);
@@ -818,6 +836,15 @@ describe("job copilot discovery", () => {
     expect(result.scanned.filter((entry) => entry.error === null).map((entry) => `${entry.ats}:${entry.board}`).sort()).toEqual(["ashby:initech", "greenhouse:acme", "lever:globex"]);
     expect(result.truncated).toBe(false);
     expect(calls.some((url) => url.includes("job-board/initech"))).toBe(true);
+    // 22/12: the boards of tracked postings are scanned without a memory (Lever and imported rows are not), and a board is read once for a series of queries.
+    for (const url of ["https://job-boards.greenhouse.io/acme/jobs/9", "https://boards.greenhouse.io/embed/job_app?for=hooli&token=5", "https://jobs.ashbyhq.com/Initech/old", "https://space.local/imported/1"]) {
+      await service.createApplication("user:b", { company: "C", role: "R", ats: "other", url });
+    }
+    const before = calls.length;
+    const known = await service.discover("user:b", { query: "backend engineer", tokens: [], sites: ["greenhouse", "lever", "ashby"], limit: 50 });
+    expect(known.postings.map((posting) => posting.board)).toEqual(["acme", "initech"]);
+    expect(known.scanned.map((entry) => entry.board)).toEqual(["initech", "acme"]);
+    expect(calls.slice(before)).toEqual(["https://boards-api.greenhouse.io/v1/boards/hooli/jobs"]);
     const remoteOnly = await service.discover("user:a", { query: "backend", tokens: ["acme", "globex"], sites: ["greenhouse", "lever"], remote: true, limit: 10 });
     expect(remoteOnly.postings.map((posting) => posting.company)).toEqual(["Acme", "Globex"]);
     expect(parseBoardPayload("greenhouse", "acme", { jobs: [{ title: "x" }] })).toEqual([]);
@@ -958,7 +985,7 @@ describe("job copilot discovery", () => {
       if (url.hostname === "www.linkedin.com") {
         const start = Number(url.searchParams.get("start"));
         if (start === 10) return new Response("", { status: 429 });
-        return new Response(Array.from({ length: 10 }, (_, index) => card(index + 1, index === 0 ? "Backend Engineer &amp; SRE" : `Backend Engineer ${index}`, "Athens, Attiki, Greece")).join(""), { status: 200 });
+        return new Response(Array.from({ length: 10 }, (_, index) => card(index + 1, index === 0 ? "Backend Engineer &amp; SRE &#x2013; Europe&rsquo;s team" : `Backend Engineer ${index}`, "Athens, Attiki, Greece")).join(""), { status: 200 });
       }
       const cursor = url.searchParams.get("pageToken");
       return new Response(JSON.stringify(cursor ? { jobs: [workable(3, "remote")] } : { jobs: [workable(1, "remote"), workable(2, "hybrid")], nextPageToken: "next" }), { status: 200 });
@@ -975,7 +1002,7 @@ describe("job copilot discovery", () => {
       { ats: "workable", board: "backend engineer", count: 2, error: null }
     ]);
     expect(result.postings.find((posting) => posting.url === "https://www.linkedin.com/jobs/view/1")).toMatchObject({
-      ats: "linkedin", board: "acme-co", company: "Acme & Co", role: "Backend Engineer & SRE", location: "Athens, Attiki, Greece", remote: true
+      ats: "linkedin", board: "acme-co", company: "Acme & Co", role: "Backend Engineer & SRE – Europe's team", location: "Athens, Attiki, Greece", remote: true
     });
     expect(result.postings.filter((posting) => posting.ats === "workable").map((posting) => [posting.url, posting.company, posting.location]).sort()).toEqual([
       ["https://jobs.workable.com/view/w1/backend", "Flex Compute", "Athens, Greece"], ["https://jobs.workable.com/view/w3/backend", "Flex Compute", "Athens, Greece"]

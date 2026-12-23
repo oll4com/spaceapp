@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { AuthMe } from "@space/contracts";
 import { api, SpaceApiError } from "../../api.js";
+import { plainError } from "../../runtime/SpaceRuntime.js";
 import type { ModernColorMode } from "../../ui-theme.js";
 import { Lock } from "../ui-theme/app-icons.js";
 import { rememberPasswordStepUp } from "../settings/LoginPasswordSettingsCard.js";
@@ -65,7 +66,6 @@ export function LoginScreen({
   }
 
   const linkButton = { background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: "0.78rem", textAlign: "center", color: "var(--room-accent, #67e8f9)" } as const;
-  const plainError = (err: unknown, fallback: string) => (err instanceof Error ? err.message.replace(/^[A-Z_]+: /, "") : fallback);
 
   const shell = (children: ReactNode) => (
     <main
@@ -100,7 +100,7 @@ export function LoginScreen({
               else setForgot(null);
             })
             .catch((err: unknown) => {
-              if (String((err as Error)?.message ?? err).includes("RESET_MAIL_UNAVAILABLE")) { setMailUnavailable(true); return; }
+              if (err instanceof SpaceApiError && err.code === "RESET_MAIL_UNAVAILABLE") { setMailUnavailable(true); return; }
               setError(plainError(err, "The reset link was not sent"));
             });
         }}
@@ -113,7 +113,7 @@ export function LoginScreen({
           </div>
         </div>
         {mailUnavailable ? <>
-          <p className="form-error" role="alert">This server cannot send reset mail.{auth.googleAuthEnabled ? " Sign in with Google instead." : " Ask the owner of this SpaceApp to reset your password."}</p>
+          <p className="form-error" role="alert">This server cannot send reset mail.{auth.googleAuthEnabled ? " Sign in with Google instead." : " Ask the owner of this SpaceApp to reset your password. The owner runs npx --yes run-spaceapp@latest owner reset-password on the computer that hosts it."}</p>
           {auth.googleAuthEnabled ? <a className="button google-login-button" href="/api/auth/google/start">Sign in with Google</a> : null}
         </> : <>
           <label htmlFor="reset-email">
@@ -375,7 +375,7 @@ export function LoginScreen({
                 fontFamily: "monospace",
                 fontSize: "0.72rem",
                 color: "#67e8f9",
-                wordBreak: "break-all"
+                overflowWrap: "anywhere"
               }}
             >
               npx --yes run-spaceapp@latest owner reset-password
@@ -394,11 +394,12 @@ export function LoginScreen({
                 fontFamily: "monospace",
                 fontSize: "0.72rem",
                 color: "#67e8f9",
-                wordBreak: "break-all"
+                overflowWrap: "anywhere"
               }}
             >
               npx --yes run-spaceapp@latest factory-reset
             </code>
+            <div style={{ marginTop: "0.25rem" }}>If Windows PowerShell blocks npx, type npx.cmd instead.</div>
           </div>
         </div>
       </form>

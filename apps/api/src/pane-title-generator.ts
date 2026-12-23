@@ -1,3 +1,4 @@
+import { USER_PROMPT_SEPARATOR } from "./attachment-context.js";
 import { basename } from "node:path";
 import type { Model, Pane, PaneCliTranscriptChunk, Provider, ProviderSettings } from "@space/contracts";
 import type { SpaceApiConfig } from "./config.js";
@@ -63,10 +64,10 @@ function titleModelTokens(model: Model): string {
   return `${model.runtimeId ?? ""} ${model.displayName} ${model.id}`.toLowerCase();
 }
 
+const SMALL_MODEL_TOKENS = new Set(["nano", "mini", "haiku", "flash", "small", "lite", "fast"]);
 function titleModelScore(model: Model): number {
-  const tokens = titleModelTokens(model);
   let score = 0;
-  if (/\b(nano|mini|haiku|flash|small|lite|fast)\b/.test(tokens)) score += 50;
+  if (titleModelTokens(model).split(/\W+/).some((token) => SMALL_MODEL_TOKENS.has(token))) score += 50;
   if (model.supportsReasoning) score += 10;
   if (typeof model.contextWindow === "number") {
     score += Math.max(0, 200_000 - Math.min(model.contextWindow, 200_000)) / 20_000;
@@ -248,8 +249,9 @@ function looksLikeMeaningfulTaskRequest(value: string): boolean {
 function extractTaskRequestCandidate(value: string): string {
   const text = boundedText(value, 1200);
   if (!text) return "";
-  const promptMatch = /(?:^|\s)user prompt:\s*(.+)$/iu.exec(text);
-  return boundedText(promptMatch?.[1] ?? text, 1200);
+  const marker = USER_PROMPT_SEPARATOR.trim();
+  const at = text.indexOf(marker);
+  return boundedText(at < 0 ? text : text.slice(at + marker.length), 1200);
 }
 
 function selectMeaningfulTaskRequest(value: string): string {
@@ -356,7 +358,6 @@ function buildMessages(input: PaneTitleMessageSource, options?: { allowEmpty?: b
 export function sanitizeGeneratedPaneTitle(value: string, fallback = "CLI"): string {
   const firstLine = boundedText(value.split(/\r?\n/u).find((line) => line.trim()) ?? "", 160);
   const stripped = firstLine
-    .replace(/^(title|suggested title)\s*[:-]\s*/i, "")
     .replace(/^["'`]+|["'`]+$/g, "")
     .replace(/[.!?;:,]+$/g, "")
     .trim();
@@ -499,7 +500,8 @@ function extractOpenCodeAssistantText(parts: unknown): string {
 }
 
 export const openCodePlaceholderTitlePattern =
-  /^(New session|Child session) - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+  // format: iso-date
+  /^[A-Za-z]+ session - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 async function fetchOpenCodeFirstUserMessage(
   baseUrl: string,

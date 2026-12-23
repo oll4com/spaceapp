@@ -10,7 +10,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import pg from "pg";
-import { childProcessEnv } from "@space/runtime";
+import { childProcessEnv } from "@space/runtime/child-process-env";
 import { applyPendingMigrations } from "./migration-runner.js";
 import { loadMigrations } from "./migrations.js";
 
@@ -84,7 +84,7 @@ export async function initNativeCluster(options: NativeClusterOptions): Promise<
     // Single-user mode: the template's throwaway password is replaced before any network listener exists.
     source = await singleUser(options, building, `ALTER ROLE ${SUPERUSER} PASSWORD ${pg.escapeLiteral(options.password)};`).then(() => "template" as const, async (error: Error) => {
       // An elevated Windows administrator: postgres --single refuses, initdb drops the rights itself, so only the first start is slower.
-      if (!/administrative permissions/.test(error.message)) throw error;
+      if (process.platform !== "win32") throw error;
       await rm(building, { recursive: true, force: true });
       return "initdb" as const;
     });

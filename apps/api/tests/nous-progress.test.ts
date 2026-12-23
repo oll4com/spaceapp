@@ -3,6 +3,7 @@ import { InMemoryNousRepository } from "@space/db";
 import { createNousService, type NousServiceDeps } from "../src/nous/service.js";
 import { NOUS_TURN_FAILED_NO_ERROR, type NousDecision, type SpaceNotification, type NousTurnFacts, type RoomAgentEvent } from "@space/contracts";
 import { NOUS_BASELINE, NOUS_CATALOG_V1, addToolErrorSample, failureCauses, nousCatalogCoverage, nousProgressText, nousScorecard, waitCloser, waitQuestion } from "../src/nous/progress.js";
+import { turnFailureCause } from "../src/nous/space-provider.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
 import { coordinationLine, operatorAsksByDay, renderDailyReview, waitLines } from "../src/nous/daily-review.js";
 
@@ -16,7 +17,8 @@ const baselineTools = BASELINE_TOOLS.map((name) => ({ name, inputSchema: { prope
 
 const turn = (index: number, extra: Partial<NousTurnFacts> = {}): NousTurnFacts => ({
   turnId: `nous_turn:t${index}`, ownerUserId: "user:operator", reason: "OPERATOR", status: "DONE", tools: {}, planPoints: 0, outcomes: [],
-  startedAt: new Date(Date.parse(at("08:49:00")) + index * 120_000).toISOString(), endedAt: new Date(Date.parse(at("08:50:00")) + index * 120_000).toISOString(), ...extra
+  startedAt: new Date(Date.parse(at("08:49:00")) + index * 120_000).toISOString(), endedAt: new Date(Date.parse(at("08:50:00")) + index * 120_000).toISOString(),
+  failureCause: null, ...extra
 });
 const sampleFacts = (): NousTurnFacts[] => [
   turn(0, {
@@ -38,8 +40,8 @@ const decision = (title: string, createdAt: string, extra: Partial<NousDecision>
 });
 const sampleDecisions = (): NousDecision[] => [
   decision("Warm room list", at("09:10:42"), { category: "DESTRUCTIVE", refs: { paneId: "pane:cody" } }),
-  decision("AGPL license", at("08:52:52"), { refs: { paneId: "pane:nik" }, status: "CANCELLED", answer: "Withdrawn by Nous: answered to Nik", answeredAt: at("09:20:00") }),
-  decision("Reopen the copilots", at("08:50:25"), { status: "CANCELLED", answer: "Withdrawn by Nous: answered in the chat", answeredAt: at("09:20:00") })
+  decision("AGPL license", at("08:52:52"), { refs: { paneId: "pane:nik" }, closedAs: "WITHDRAWN", status: "CANCELLED", answer: "Nik has it", answeredAt: at("09:20:00") }),
+  decision("Reopen the copilots", at("08:50:25"), { closedAs: "WITHDRAWN", status: "CANCELLED", answer: "Said in the chat", answeredAt: at("09:20:00") })
 ];
 const event = (kind: RoomAgentEvent["kind"], status: RoomAgentEvent["status"], createdAt: string, updatedAt: string, paneId: string | null = null) =>
   ({ eventId: `room_agent_event:${kind}${createdAt}`, roomId: "room:dino", paneId, paneName: null, kind, severity: "ATTENTION", title: kind, detail: null,
@@ -110,11 +112,11 @@ describe("Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR)", () => {
   });
 
   it("names the operator for an escalated wait the pane later moved on from, still counts it unanswered, and skips a banner line for its question (goal 401b115b)", () => {
-    const wait = (status: RoomAgentEvent["status"], decision: string | null, createdAt: string, updatedAt: string, detail: string | null = null) =>
-      ({ ...event("WAITING", status, createdAt, updatedAt, null), title: "Jack is waiting: Needs input", decision, detail }) as RoomAgentEvent;
+    const wait = (status: RoomAgentEvent["status"], decision: string | null, createdAt: string, updatedAt: string, detail: string | null = null, outcome: RoomAgentEvent["outcome"] = null) =>
+      ({ ...event("WAITING", status, createdAt, updatedAt, null), title: "Jack is waiting: Needs input", decision, detail, outcome }) as RoomAgentEvent;
     const banner = "     ▄▀▀▄\n    ▀▀▀▀▀▀\n  Welcome to the Antigravity CLI. You are currently not signed in.";
-    const events = [wait("HANDLED", 'Nous answered "1" for you.', "08:40:00", "08:41:00"),
-      wait("RESOLVED", "Needs you: the Room Agent could not find a prompt to answer.", "08:42:00", "08:51:00", banner),
+    const events = [wait("HANDLED", 'Απάντησε "1".', "08:40:00", "08:41:00", null, "NOUS"),
+      wait("RESOLVED", "Δεν βρέθηκε ερώτηση.", "08:42:00", "08:51:00", banner, "ESCALATED"),
       wait("ESCALATED", "Needs you: auto-answer is off in this room.", "08:52:00", "08:52:00"),
       wait("RESOLVED", "The pane moved on.", "08:53:00", "08:58:00")];
     const card = nousScorecard({ now, facts: sampleFacts(), decisions: [], events, tools: baselineTools });
@@ -125,13 +127,13 @@ describe("Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR)", () => {
   });
 
   it("lists every wait of the unblocking sample with its question, minutes and who closed it, never counting the pane or the operator as an agent (round 9 item 3)", () => {
-    const named = (status: RoomAgentEvent["status"], decision: string | null, createdAt: string, updatedAt: string, pane: string, detail: string | null = null) =>
-      ({ ...event("WAITING", status, createdAt, updatedAt, `pane:${pane}`), paneName: pane, title: `${pane} is waiting: Permission prompt`, detail, decision }) as RoomAgentEvent;
-    const events = [named("HANDLED", 'Nous answered "1" for you.', "08:40:00", "08:41:00", "Jack", "Do you want to proceed?\n1. Yes"),
-      named("HANDLED", "The pane continued on its own.", "08:42:00", "08:45:00", "Kate"),
-      named("HANDLED", 'You answered "2" in the Room Agent.', "08:46:00", "08:50:00", "Leo"),
+    const named = (status: RoomAgentEvent["status"], decision: string | null, createdAt: string, updatedAt: string, pane: string, detail: string | null = null, outcome: RoomAgentEvent["outcome"] = null) =>
+      ({ ...event("WAITING", status, createdAt, updatedAt, `pane:${pane}`), paneName: pane, title: `${pane} is waiting: Permission prompt`, detail, decision, outcome }) as RoomAgentEvent;
+    const events = [named("HANDLED", 'Απάντησε "1".', "08:40:00", "08:41:00", "Jack", "Do you want to proceed?\n1. Yes", "NOUS"),
+      named("HANDLED", "Συνέχισε μόνο του.", "08:42:00", "08:45:00", "Kate", null, "PANE_CONTINUED"),
+      named("HANDLED", 'Απάντησες "2".', "08:46:00", "08:50:00", "Leo", null, "OPERATOR"),
       named("RESOLVED", "The pane moved on.", "08:51:00", "08:53:00", "Mia"),
-      named("HANDLED", 'Answered "y": the safe default', "08:54:00", "08:54:40", "Ned"), named("OPEN", null, "08:56:00", "08:56:00", "Ola")];
+      named("HANDLED", 'Answered "y": the safe default', "08:54:00", "08:54:40", "Ned", null, "AUTOPILOT"), named("OPEN", null, "08:56:00", "08:56:00", "Ola")];
     const card = nousScorecard({ now, facts: sampleFacts(), decisions: [], events, tools: baselineTools });
     expect(card.waits!.map((wait) => [wait.pane, wait.question, wait.closer, wait.byAgent, wait.scored])).toEqual([
       ["Ola", "Permission prompt", "nobody yet (open: minutes counted to now)", false, "OPEN"],
@@ -169,10 +171,10 @@ describe("Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR)", () => {
 
   it("lists OVERLAP notices as coordination, not waits, and leaves them out of the adjusted score (R10-6)", () => {
     const overlap = (createdAt: string, updatedAt: string, title: string, decision = "The overlap is gone.") =>
-      ({ ...event("OVERLAP", decision === "The overlap is gone." ? "RESOLVED" : "HANDLED", createdAt, updatedAt), title, decision }) as RoomAgentEvent;
+      ({ ...event("OVERLAP", decision === "The overlap is gone." ? "RESOLVED" : "HANDLED", createdAt, updatedAt), title, decision, outcome: decision === "The overlap is gone." ? null : "AUTOPILOT" }) as RoomAgentEvent;
     const events = [overlap("08:40:00", "08:41:00", "Dana and Emma change the same files"), overlap("08:44:00", "08:49:00", "Dana and Emma change the same files"),
       overlap("08:50:00", "08:56:00", "Emma and Cody change the same files", "The Room Agent is coordinating Emma and Cody."),
-      ({ ...event("WAITING", "HANDLED", "08:58:00", "08:59:00", "pane:jack"), paneName: "Jack", title: "Jack is waiting: Needs input", decision: 'Nous answered "1" for you.' }) as RoomAgentEvent];
+      ({ ...event("WAITING", "HANDLED", "08:58:00", "08:59:00", "pane:jack"), paneName: "Jack", title: "Jack is waiting: Needs input", decision: 'Nous answered "1" for you.', outcome: "NOUS" }) as RoomAgentEvent];
     const card = nousScorecard({ now, facts: sampleFacts(), decisions: [], events, tools: baselineTools });
     expect(card.waits!.map((wait) => wait.kind)).toEqual(["WAITING"]);
     expect(card.coordination).toEqual({ notices: 3, pairs: 2, byAgent: 1, minutes: 5 });
@@ -193,7 +195,7 @@ describe("Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR)", () => {
   });
 
   it("counts turn failures by cause, gateway, timeout or other, in space_nous_progress and the REVIEW; the v1 reliability figure stays (R11-1)", () => {
-    const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "API Error: Connection refused (ECONNREFUSED)" }), turn(21, { status: "FAILED", error: "API Error: Connection refused (ECONNREFUSED)" }),
+    const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "API Error: Connection refused (ECONNREFUSED)", failureCause: "gateway" }), turn(21, { status: "FAILED", error: "API Error: Connection refused (ECONNREFUSED)", failureCause: "gateway" }),
       turn(22, { status: "TIMEOUT", error: "Timed out after 20 minutes." }), turn(23, { status: "FAILED", error: "Claude Code stopped." }), turn(24, { status: "STOPPED" })];
     const card = nousScorecard({ now, facts, decisions: [], events: [], tools: baselineTools });
     expect(card.failures.byCause).toEqual({ gateway: 2, quota: 0, system_prompt: 0, timeout: 1, other: 1 });
@@ -208,9 +210,9 @@ describe("Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR)", () => {
   });
 
   it("counts quota turns as QUOTA and leaves them out of reliability adjusted like OUTAGE turns (R17-2)", () => {
-    const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "API Error: Connection refused (ECONNREFUSED)" }),
-      turn(21, { status: "FAILED", error: "Claude Code has no available tokens/quota right now: the account quota is exhausted." }),
-      turn(22, { status: "FAILED", error: "You've hit your session limit · resets 11:10am (Europe/Athens)" })];
+    const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "API Error: Connection refused (ECONNREFUSED)", failureCause: "gateway" }),
+      turn(21, { status: "FAILED", error: "Claude Code has no available tokens/quota right now: the account quota is exhausted.", failureCause: "quota" }),
+      turn(22, { status: "FAILED", error: "You've hit your session limit · resets 11:10am (Europe/Athens)", failureCause: "quota" })];
     const card = nousScorecard({ now, facts, decisions: [], events: [], tools: baselineTools });
     expect(card.failures.byCause).toEqual({ gateway: 1, quota: 2, system_prompt: 0, timeout: 0, other: 0 });
     expect(nousProgressText(card)).toContain("Turn failures by cause (the v1 reliability figure counts every one): gateway 1, quota 2, timeout 0, other 0");
@@ -219,9 +221,9 @@ describe("Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR)", () => {
   });
 
   it("R24-1 (7 days to 1/11: 28 turns \"No active Claude subscription account\", 2 \"model catalog is unavailable\", 35 \"Invalid system prompt.\" read as other): QUOTA, OUTAGE and SYSTEM_PROMPT", () => {
-    const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "No active Claude subscription account. Claude API credits do not serve Nous." }),
-      turn(21, { status: "FAILED", error: "The provider model catalog is unavailable." }), turn(22, { status: "FAILED", error: "Invalid system prompt." }),
-      turn(23, { status: "FAILED", error: "Invalid system prompt." }), turn(24, { status: "FAILED", error: "Claude Code stopped." })];
+    const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "No active Claude subscription account. Claude API credits do not serve Nous.", failureCause: "quota" }),
+      turn(21, { status: "FAILED", error: "The provider model catalog is unavailable.", failureCause: "gateway" }), turn(22, { status: "FAILED", error: "Invalid system prompt.", failureCause: "system_prompt" }),
+      turn(23, { status: "FAILED", error: "Invalid system prompt.", failureCause: "system_prompt" }), turn(24, { status: "FAILED", error: "Claude Code stopped." })];
     const card = nousScorecard({ now, facts, decisions: [], events: [], tools: baselineTools });
     // R66: when it last happened, so a cause fixed days ago is not read as a live one.
     const last = turn(23).endedAt!;
@@ -234,16 +236,13 @@ describe("Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR)", () => {
   });
 
   it("30/11 (\"other 33\" in 7 d were route faults score.ts excuses): a route's 503, sign-in, OpenCode start or CLI VPN broker fault is an outage", () => {
-    const errors = ["gemini-3.8-flash-high · Gemini 3.8 Flash (Antigravity): Gemini returned HTTP 503. (earlier: gemini-4-neon-high · Gemini Neon (Antigravity): Gemini returned HTTP 503.)",
-      "gemini-3.8-flash-high · Gemini 3.8 Flash (Antigravity): Gemini needs a new sign-in.", "Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server.",
-      "Claude Sonnet 5.5 · Claude: {\"code\":\"BROKER_FAILED\",\"message\":\"The protected CLI VPN operation failed (Error: nsenter failed (1)\"}", "Gemini returned an empty answer.",
-      "Claude Sonnet 5.5 · Claude: Claude Code has no available tokens/quota right now (earlier: Gemini returned HTTP 503.)", "Claude Code stopped.", "Invalid system prompt."];
-    const facts = errors.map((error, index) => turn(40 + index, { status: "FAILED", error }));
-    expect(failureCauses(facts)).toEqual({ gateway: 5, quota: 1, system_prompt: 1, timeout: 0, other: 1, systemPromptLast: turn(47).endedAt });
+    const codes = ["http_503", "SIGN_IN_NEEDED", "START_FAILED", "BROKER_FAILED", "EMPTY_ANSWER", "usage_limit_reached", undefined];
+    const facts = codes.map((code, index) => turn(40 + index, { status: "FAILED", error: "The route failed.", failureCause: turnFailureCause(Object.assign(new Error("The route failed."), { code })) }));
+    expect(failureCauses(facts)).toEqual({ gateway: 5, quota: 1, system_prompt: 0, timeout: 0, other: 1 });
   });
 
   it("R38-1 (1/11 05:00-08:59 UTC: 42 operator turns \"Invalid prompt.\" read as other): the worker's prompt check is SYSTEM_PROMPT, and it stays in reliability adjusted", () => {
-    const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "Invalid prompt." }), turn(21, { status: "FAILED", error: "Invalid system prompt." }),
+    const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "Invalid prompt.", failureCause: "system_prompt" }), turn(21, { status: "FAILED", error: "Invalid system prompt.", failureCause: "system_prompt" }),
       turn(22, { status: "FAILED", error: "Claude Code stopped." })];
     const card = nousScorecard({ now, facts, decisions: [], events: [], tools: baselineTools });
     expect(card.failures.byCause).toEqual({ gateway: 0, quota: 0, system_prompt: 2, timeout: 0, other: 1, systemPromptLast: turn(21).endedAt });
@@ -280,7 +279,7 @@ describe("R19-3: a decision the operator answered in the chat is no stale ask", 
     const service = createNousService({ repository, runner: async () => ({ text: "ok", isError: false }), world: async () => ({ text: "world", overview: {} }),
       settings: async () => ({ enabled: false, maxTurnsPerHour: 20 }), notifications: { raise: vi.fn(async () => null), resolve: vi.fn(async () => 0) }, executeAction: vi.fn() } as unknown as NousServiceDeps);
     const ask = (title: string) => service.ask({ ownerUserId: "user:operator", category: "DIRECTION", title, body: "Which?", options: ["A", "B"],
-      recommendation: "A. Πρόβλεψη: ναι (80%)", refs: {}, action: null }, { checked: ["The plan map: no answer there"] });
+      recommendation: "A.", refs: { prediction: { optionId: "approve", confidence: 80 } }, action: null }, { checked: ["The plan map: no answer there"] });
     const before = await ask("Which hosting for the demo?");
     // No operator message since it was asked: an ordinary withdrawal, whatever Nous says.
     expect((await service.withdraw("user:operator", before.id, "answered elsewhere", true))?.answer).toBe("Withdrawn by Nous: answered elsewhere");
@@ -289,6 +288,8 @@ describe("R19-3: a decision the operator answered in the chat is no stale ask", 
     await service.send("user:operator", "Use Frankfurt for the lab.");
     await service.idle("user:operator");
     const answered = await service.withdraw("user:operator", asked.id, "the operator chose Frankfurt in the chat", true);
+    expect(answered?.inChat).toBe(true);
+    expect(answered?.closedAs).toBeNull();
     expect(answered?.answer).toMatch(/^Answered in the chat \(\d\d:\d\d UTC\), withdrawn by Nous: the operator chose Frankfurt in the chat$/);
     const card = nousScorecard({ now: Date.now(), facts: [], decisions: await repository.listDecisions("user:operator", {}), events: [], tools: [] });
     expect(card.dimensions.escalation.note).toBe("2 asked, 1 stale, 0 it could have decided, 0 missed");
@@ -299,7 +300,7 @@ describe("R19-3: a decision the operator answered in the chat is no stale ask", 
     const service = createNousService({ repository, runner: async () => ({ text: "ok", isError: false }), world: async () => ({ text: "world", overview: {} }),
       settings: async () => ({ enabled: false, maxTurnsPerHour: 20 }), notifications: { raise: vi.fn(async () => null), resolve: vi.fn(async () => 0) }, executeAction: vi.fn() } as unknown as NousServiceDeps);
     const ask = (title: string) => service.ask({ ownerUserId: "user:operator", category: "DIRECTION", title, body: "Which?", options: ["A", "B"],
-      recommendation: "A. Πρόβλεψη: ναι (80%)", refs: {}, action: null }, { checked: ["The plan map: no answer there"] });
+      recommendation: "A.", refs: { prediction: { optionId: "approve", confidence: 80 } }, action: null }, { checked: ["The plan map: no answer there"] });
     const first = await ask("Restart the Browser Host at 9204238ed");
     const second = await ask("Restart the Browser Host at a8e30faf56");
     expect((await service.withdraw("user:operator", first.id, "stable HEAD moved", false, second.id))?.answer).toBe(`Replaced by ${second.id} (Nous): stable HEAD moved`);
@@ -330,8 +331,8 @@ describe("Brief tool-error-samples (8/11): error texts per tool in the turn fact
       turn(2, { tools: { ...tools("space_db_query", 2, ['column "key" does not exist', 'column "x" does not exist']),
         space_execute: { calls: 1, failed: 1, refused: 0, error: "configure: Pane has no active session pane:abc123" } } }),
       turn(3, { tools: { ...tools("space_execute", 1, ["configure: Pane has no active session pane:def456"]), ...tools("t4", 1, ["a"]), ...tools("t5", 1, ["b"]), ...tools("t6", 1, ["c"]) } }),
-      // A recorded cause the score holds (tool-holds.ts) is a gate here too, not a failure or a sample.
-      turn(4, { tools: tools("space_programs", 2, ["Only Nous changes the programs registry", "boom"]) })
+      // A stored hold (refused, its sample in heldErrors: service.ts today, migration 0489 for older rows) is a gate here too, not a failure or a sample.
+      turn(4, { tools: { space_programs: { calls: 2, failed: 2, refused: 1, errors: ["boom"], heldErrors: ["Only Nous changes the programs registry"] } } })
     ];
     const card = nousScorecard({ now, facts, decisions: [], events: [], tools: baselineTools });
     const byName = Object.fromEntries(card.failures.tools.map((tool) => [tool.name, tool]));
@@ -359,9 +360,9 @@ describe("Brief tool-error-samples (8/11): error texts per tool in the turn fact
     const records = [agent, agent, card({ payload: { alertAt: "2026-11-13T02:00:00.000Z" } }), card({ payload: { heldForNous: { until: "x" } } }),
       card({ source: "MAIL_COPILOT", kind: "QUESTION", payload: { heldForNous: { until: "x" }, releasedFromNous: "y" } }), card({ source: "NOUS", kind: "NEEDS_HANDS" }),
       card({ source: "BROWSER_HANDOFF", kind: "HANDOFF", payload: { repeat: true } }), card({ payload: { answer: { by: "ALWAYS" } } }), card({ createdAt: "2026-11-01T00:00:00.000Z" })];
-    const decisions = [decision("Asked", "2026-11-12T04:00:00.000Z", {}), decision("Allowance", "2026-11-12T04:00:00.000Z", { answer: "Approved by allowance x" }),
-      decision("Withdrawn", "2026-11-12T04:00:00.000Z", { answer: "Withdrawn by Space: gone" }),
-      decision("Replaced", "2026-11-12T04:00:00.000Z", { status: "CANCELLED", answer: "Replaced by nous_decision:x (Nous): reworded" })];
+    const decisions = [decision("Asked", "2026-11-12T04:00:00.000Z", {}), decision("Allowance", "2026-11-12T04:00:00.000Z", { answer: "Approved by allowance x", refs: { answeredBy: "ALLOWANCE" } }),
+      decision("Withdrawn", "2026-11-12T04:00:00.000Z", { closedAs: "BY_SPACE", status: "CANCELLED", answer: "Its room is gone" }),
+      decision("Replaced", "2026-11-12T04:00:00.000Z", { closedAs: "REPLACED", status: "CANCELLED", answer: "Reworded" })];
     expect(operatorAsksByDay(records, decisions, "2026-11-10T00:00:00.000Z", (iso) => iso.slice(0, 10))).toEqual([
       { day: "2026-11-12", decisions: 1, nous: 1, agents: 1, copilots: 1, total: 4 }, { day: "2026-11-13", decisions: 0, nous: 0, agents: 1, copilots: 0, total: 1 }]);
     const review = renderDailyReview({ facts: [], decisions, needsYou: records, since: "2026-11-12T00:00:00.000Z", day: "2026-11-12", hour: 3 });

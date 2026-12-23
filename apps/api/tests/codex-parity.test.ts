@@ -8,6 +8,7 @@ import {
   CODEX_IMAGE_ATTACHMENT_SEED_ACKNOWLEDGEMENT,
   CODEX_IMAGE_ATTACHMENT_SEED_PROMPT
 } from "@space/codex-app-server";
+import { SPACE_DOCS_ROOT } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
@@ -354,75 +355,36 @@ describe("Codex VS Code parity API", () => {
     await app.close();
   });
 
-  it("uses short display titles for prompt-mirror history without pane title mappings", async () => {
+  it("shows Codex's own task name, and keeps unnamed tasks apart under their first message", async () => {
     const fixture = await createCodexHomeFixture();
     cleanup.push(fixture.root);
     const dbPath = join(fixture.root, "state_5.sqlite");
-    const floatingPrompt =
-      "For floating-control verification only, run the exact shell command sleep 45. Do not make file changes. After it finishes, reply with exactly SPACE_FLOAT_STOP_PROOF.";
-    const screenshotPrompt =
-      "[Image #1] το x για close θα ειναι παντα πανω δεξια γωνία αμεσως μετα θα ειναι το icon Maximize και αμεσως μετα θα ειναι το εικονιδιο";
-    const reviewPrompt =
-      "Independently review the uncommitted diff in /var/lib/spaceapp-user/agent-workspace/active/example for correctness, races, security, performance, architecture, and test gaps.";
-    const shortPrompt = "πες μου μια πολυ πολυ πολυ μεγαλη ιστορια";
+    const reviewA = "Independently review the uncommitted diff in /srv/example-a for correctness.";
+    const reviewB = "Independently review the uncommitted diff in /srv/example-b for correctness.";
+    const row = (id: string, prompt: string, name: string | null) =>
+      `'${id}', '${sqlText(fixture.rolloutPath)}', 1783330300, 1783330310, 'vscode', 'codex-lb', '/etc', '${sqlText(prompt)}', 'danger-full-access', 'never', '${sqlText(prompt)}', ${name ? `'${name}'` : "null"}`;
     await execFileAsync("sqlite3", [
       dbPath,
       [
-        `insert into threads (id, rollout_path, created_at, updated_at, source, model_provider, cwd, title, sandbox_policy, approval_mode, archived, first_user_message, model, reasoning_effort, created_at_ms, updated_at_ms, thread_source, preview, recency_at, recency_at_ms) values ('019f-prompt-floating', '${sqlText(fixture.rolloutPath)}', 1783330300, 1783330310, 'vscode', 'codex-lb', '/etc', '${sqlText(floatingPrompt)}', 'danger-full-access', 'never', 0, '${sqlText(floatingPrompt)}', 'gpt-5.5', 'high', 1783330300000, 1783330310000, 'user', '', 1783330310, 1783330310000);`,
-        `insert into threads (id, rollout_path, created_at, updated_at, source, model_provider, cwd, title, sandbox_policy, approval_mode, archived, first_user_message, model, reasoning_effort, created_at_ms, updated_at_ms, thread_source, preview, recency_at, recency_at_ms) values ('019f-prompt-screenshot', '${sqlText(fixture.rolloutPath)}', 1783330200, 1783330210, 'vscode', 'codex-lb', '/etc', '${sqlText(screenshotPrompt)}', 'danger-full-access', 'never', 0, '${sqlText(screenshotPrompt)}', 'gpt-5.5', 'high', 1783330200000, 1783330210000, 'user', '', 1783330210, 1783330210000);`,
-        `insert into threads (id, rollout_path, created_at, updated_at, source, model_provider, cwd, title, sandbox_policy, approval_mode, archived, first_user_message, model, reasoning_effort, created_at_ms, updated_at_ms, thread_source, preview, recency_at, recency_at_ms) values ('019f-prompt-review', '${sqlText(fixture.rolloutPath)}', 1783330100, 1783330110, 'vscode', 'codex-lb', '/etc', '${sqlText(reviewPrompt)}', 'danger-full-access', 'never', 0, '${sqlText(reviewPrompt)}', 'gpt-5.5', 'high', 1783330100000, 1783330110000, 'user', '', 1783330110, 1783330110000);`,
-        `insert into threads (id, rollout_path, created_at, updated_at, source, model_provider, cwd, title, sandbox_policy, approval_mode, archived, first_user_message, model, reasoning_effort, created_at_ms, updated_at_ms, thread_source, preview, recency_at, recency_at_ms) values ('019f-prompt-short', '${sqlText(fixture.rolloutPath)}', 1783330000, 1783330010, 'vscode', 'codex-lb', '/etc', '${sqlText(shortPrompt)}', 'danger-full-access', 'never', 0, '', 'gpt-5.5', 'high', 1783330000000, 1783330010000, 'user', '', 1783330010, 1783330010000);`
+        "alter table threads add column name text;",
+        ...[["019f-review-a", reviewA, null], ["019f-review-b", reviewB, null], ["019f-named", "please check the warm rooms", "Warm rooms check"]]
+          .map(([id, prompt, name]) => `insert into threads (id, rollout_path, created_at, updated_at, source, model_provider, cwd, title, sandbox_policy, approval_mode, first_user_message, name) values (${row(id!, prompt!, name!)});`)
       ].join("\n")
     ]);
     const { app, cookie } = await authedApp(fixture.root);
+    const titles = async (q: string) => {
+      const response = await app.inject({ method: "GET", url: `/api/codex/history?page=1&pageSize=50&dedupeTitles=true&q=${q}`, headers: { cookie } });
+      return response.json().data.map((item: { title: string }) => item.title).sort();
+    };
 
-    const floating = await app.inject({
-      method: "GET",
-      url: "/api/codex/history?page=1&pageSize=50&dedupeTitles=true&q=SPACE_FLOAT_STOP_PROOF",
-      headers: { cookie }
-    });
-    expect(floating.statusCode).toBe(200);
-    expect(floating.json().data).toMatchObject([
-      {
-        id: "019f-prompt-floating",
-        title: "Floating Control Verification",
-        firstUserMessage: floatingPrompt
-      }
-    ]);
-
-    const screenshot = await app.inject({
-      method: "GET",
-      url: "/api/codex/history?page=1&pageSize=50&dedupeTitles=true&q=Maximize",
-      headers: { cookie }
-    });
-    expect(screenshot.statusCode).toBe(200);
-    expect(screenshot.json().data[0]?.title).toBe("Screenshot: το x για close");
-
-    const review = await app.inject({
-      method: "GET",
-      url: "/api/codex/history?page=1&pageSize=50&dedupeTitles=true&q=architecture",
-      headers: { cookie }
-    });
-    expect(review.statusCode).toBe(200);
-    expect(review.json().data[0]?.title).toBe("Code Review");
-
-    const shortRequest = await app.inject({
-      method: "GET",
-      url: "/api/codex/history?page=1&pageSize=50&dedupeTitles=true&q=μεγαλη%20ιστορια",
-      headers: { cookie }
-    });
-    expect(shortRequest.statusCode).toBe(200);
-    expect(shortRequest.json().data[0]?.title).toBe("Chat Request");
-    expect(shortRequest.json().data[0]?.firstUserMessage).toBe(shortPrompt);
-    expect(
-      JSON.stringify([
-        floating.json().data[0]?.title,
-        screenshot.json().data[0]?.title,
-        review.json().data[0]?.title,
-        shortRequest.json().data[0]?.title
-      ])
-    ).not.toContain("run the exact shell command");
+    expect(await titles("uncommitted")).toEqual([reviewA, reviewB]);
+    expect(await titles("please")).toEqual(["Warm rooms check"]);
     await app.close();
+
+    const service = createCodexParityService({ codexHome: fixture.root, stateDbPath: dbPath });
+    await expect(service.renameThread("019f-named", "Renamed in Space")).resolves.toMatchObject({ title: "Renamed in Space" });
+    const { stdout } = await execFileAsync("sqlite3", [dbPath, "select name from threads where id = '019f-named'"]);
+    expect(stdout.trim()).toBe("Renamed in Space");
   });
 
   it("renames a Codex thread without changing recency ordering fields", async () => {
@@ -587,7 +549,7 @@ describe("Codex VS Code parity API", () => {
             type: "custom_tool_call",
             name: "exec",
             call_id: "call_bootstrap",
-            input: '{"cmd":"sed -n 1,200p /opt/spaceapp/docs/gemini.md && sed -n 1,40p /opt/spaceapp/docs/gemini_core.md"}'
+            input: `{"cmd":"sed -n 1,200p ${SPACE_DOCS_ROOT}/gemini.md && sed -n 1,40p ${SPACE_DOCS_ROOT}/gemini_core.md"}`
           }
         }),
         JSON.stringify({
@@ -607,7 +569,7 @@ describe("Codex VS Code parity API", () => {
         JSON.stringify({
           type: "response_item",
           timestamp: "2026-07-16T12:00:07.000Z",
-          payload: { type: "function_call_output", call_id: "call_1", output: "focused tests complete" }
+          payload: { type: "function_call_output", call_id: "call_1", output: "Exit code: 1\nfocused tests complete" }
         }),
         JSON.stringify({
           type: "response_item",
@@ -651,6 +613,7 @@ describe("Codex VS Code parity API", () => {
 
     expect(response.statusCode).toBe(200);
     const payload = response.json();
+    expect(payload.items.find((item: { kind: string }) => item.kind === "tool_result").exitCode).toBe(1);
     expect(
       payload.items.map((item: { kind: string; role: string | null; content: string }) => ({
         kind: item.kind,
@@ -661,7 +624,7 @@ describe("Codex VS Code parity API", () => {
       { kind: "message", role: "user", content: "Ship the transcript cleanup." },
       { kind: "reasoning", role: "assistant", content: "Inspecting the focused tests." },
       { kind: "tool_call", role: "tool", content: '{"cmd":"npm test"}' },
-      { kind: "tool_result", role: "tool", content: "focused tests complete" },
+      { kind: "tool_result", role: "tool", content: "Exit code: 1\nfocused tests complete" },
       { kind: "tool_call", role: "tool", content: '{"path":"README.md"}' },
       { kind: "tool_call", role: "tool", content: '{"type":"exec","command":"npm test"}' },
       { kind: "tool_call", role: "tool", content: '{"type":"search","query":"Codex model list"}' },

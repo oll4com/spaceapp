@@ -3,6 +3,7 @@ import { rankedFreePools } from "@space/gateway";
 import { managedBox } from "../app-version.js";
 import { CLAUDE_CLI_WRAPPER } from "../cli-auth-transfer.js";
 import { createNousProviderCatalog } from "./providers.js";
+import { gatewayRefusalCode } from "./gateway-refusal.js";
 import { createSpaceRouter, type SpaceRouter } from "./space-provider.js";
 import { publicHost } from "./turn-runner.js";
 import type { NousWiringOptions } from "./wiring-options.js";
@@ -30,6 +31,7 @@ export function createNousProviderRouting({ config, ops }: Pick<NousWiringOption
     if (!bedrockUsed || Date.now() - bedrockUsed.at > 60_000) {
       const since = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
       bedrockUsed = { at: Date.now(), value: projectUsage(since, new Date(Date.now() + 60_000).toISOString(), "UTC")
+        // format: id-prefix
         .then((rows) => rows.filter((row) => row.provider === "BEDROCK" && /^nous(?:-|$)/.test(row.project)).reduce((sum, row) => sum + tokenUsageTotal(row), 0)) };
       bedrockUsed.value.catch(() => { bedrockUsed = null; });
     }
@@ -60,6 +62,7 @@ export function createNousProviderRouting({ config, ops }: Pick<NousWiringOption
     // The public credential container has no model-list protocol yet; preserve its existing supported Claude choices.
     ...(providerHost ? { modelLoaders: { claude: async () => NOUS_CLAUDE_MODELS.map((id) => ({ id, label: nousModelLabel(id), efforts: ["low", "medium", "high", "xhigh", "max"] })) } } : {})
   });
-  const spaceRouter: SpaceRouter = createSpaceRouter({ routes: () => providerCatalog.routes() });
+  const spaceRouter: SpaceRouter = createSpaceRouter({ routes: () => providerCatalog.routes(),
+    ...(admin?.turnRequestLogs && !providerHost ? { refusalCode: gatewayRefusalCode(admin.turnRequestLogs) } : {}) });
   return { providerCatalog, spaceRouter, readGatewayStatus };
 }

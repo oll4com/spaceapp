@@ -16,6 +16,8 @@ const projectId = id("engproj");
 const areas = { type: "array", items: text(300) };
 const kind = enumeration("UPGRADE AUTOMATION IMPROVEMENT FIX CHECK");
 const priority = { type: "integer", minimum: 0, maximum: 3 };
+const check = { type: "object", additionalProperties: false, required: ["outcome", "evidence"], properties: {
+  outcome: enumeration("NEW DUPLICATE_OF ALREADY_DONE"), evidence: text(1000), projectId, compared: { type: "array", items: projectId } } };
 const memoryKind = enumeration("LESSON RULE AREA_OWNER PLAYBOOK FACT");
 function tool(name, description, properties = {}, required = []) {
   return { name: `space_engineer_${name}`, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
@@ -24,15 +26,15 @@ export const toolDefinitions = [
   tool("projects", "Lead and workers: list the owner's projects, optionally by status. No implicit count limit.", {
     status: enumeration("QUEUED READY LEASED RUNNING WAITING_QUEUE BLOCKED NEEDS_DECISION DONE FAILED CANCELLED")
   }),
-  tool("project", "Read a project and its events, including worker questions and lead answers.", { projectId }, ["projectId"]),
+  tool("project", "Read a project and its events, including worker questions and lead answers. The lead also gets `similar` for a QUEUED one: the projects to compare it with (sameOrder: same key, source or plan).", { projectId }, ["projectId"]),
   tool("submit", "Lead only: submit a project or split out an independent child. Open dedupe keys return the existing project. Include the parent in sourceRef when splitting.", {
     kind, title: text(200), brief: text(20000), source: enumeration("NOUS GOAL REVIEW MONITORING SECURITY QUEUE GITHUB OPERATOR LEAD"),
-    sourceRef: text(500), dedupeKey: text(500), priority, areas, planId: text(80)
+    sourceRef: text(500), dedupeKey: text(500), priority, areas, planId: text(80), model: enumeration("claude:opus gpt-6-astra")
   }, ["kind", "title", "brief"]),
-  tool("triage", "Lead only: set project areas, priority and plan. Use status READY after triage; protected changes remain gated.", {
-    projectId, kind, title: text(200), brief: text(20000), priority, areas, planId: { anyOf: [text(80), { type: "null" }] }
+  tool("triage", "Lead only: set project areas, priority, plan and, when the work needs it, the worker model (the pool leases it only on that model, within the model pin; null clears it). A QUEUED project needs check, your proof that you looked before a worker starts: NEW (compared: the ids of every sameOrder project you read), DUPLICATE_OF (projectId) or ALREADY_DONE (evidence: the commit, ticket or file on dev). NEW makes it READY, the other two close it; protected changes remain gated.", {
+    projectId, kind, title: text(200), brief: text(20000), priority, areas, planId: { anyOf: [text(80), { type: "null" }] }, model: { anyOf: [enumeration("claude:opus gpt-6-astra"), { type: "null" }] }, check
   }, ["projectId"]),
-  tool("status", "Lead only: ready, requeue or cancel a project with a reason. This never approves a protected change.", {
+  tool("status", "Lead only: retry (READY; a QUEUED one goes through triage), requeue or cancel a project with a reason. This never approves a protected change.", {
     projectId, status: enumeration("READY QUEUED CANCELLED"), reason: text(500)
   }, ["projectId", "status", "reason"]),
   tool("answer", "Lead only: answer a worker's question. Operator-only approvals must still go through Nous.", { questionId: id("engevt"), answer: text(2000) }, ["questionId", "answer"]),
@@ -45,8 +47,8 @@ export const toolDefinitions = [
   tool("spawn", "Worker only: split one finding out of your running project as its own child project (a hunt's improvement, an independent fix). key names the finding (a repeat is a duplicate). No cap on how many; each child gets its own worker, review panel and ticket, and its end lands as a CHILD_STATUS note on your project.", {
     kind, title: text(200), brief: text(20000), areas, key: text(200)
   }, ["kind", "title", "brief", "key"]),
-  tool("review", "Worker only: before space-queue submit, start the three-family review panel (Claude, Codex, Gemini) on the worktree's committed diff against dev. It answers at once; read the verdict as the newest REVIEW note with space_engineer_project (poll each minute). Submit only on outcome SHIP; on HOLD fix the findings and review again; on MISSING request it again later. A ticket reported without SHIP for its commit goes to NEEDS_DECISION. A project touching apps/web needs evidence: a screenshot or video of the change from your AGENT_PROOF room, kept under agent-workspace/reports (never Agent Files).", {
-    worktree: text(500), evidence: { type: "array", items: { type: "object", properties: { kind: enumeration("SCREENSHOT VIDEO"), path: text(500) }, required: ["kind", "path"], additionalProperties: false } }
+  tool("review", "Worker only: before space-queue submit, start the three-family review panel (Claude, Codex, Gemini) on the worktree's committed diff against base: a SpaceApp worktree (var/worktrees) is always reviewed against origin/dev; a worktree of another repo (agent-workspace/active) must pass its base, e.g. origin/rel/nous-0.7.6. It answers at once; read the verdict as the newest REVIEW note with space_engineer_project (poll each minute). Families that could not answer (e.g. out of tokens) are skipped: submit on SHIP (every answer low risk) or MISSING (no family answered); on HOLD fix the findings and review again. A ticket reported with HOLD, or no review, for its commit goes to NEEDS_DECISION; so does a SHIP whose merge-base is not on dev's live HEAD, and any SHIP of another repo (a person answers that gate). A project touching apps/web needs evidence: a screenshot or video of the change from your AGENT_PROOF room, kept under agent-workspace/reports (never Agent Files).", {
+    worktree: text(500), base: { type: "string", pattern: "^origin/[A-Za-z0-9][\\w./-]*$", maxLength: 200 }, evidence: { type: "array", items: { type: "object", properties: { kind: enumeration("SCREENSHOT VIDEO"), path: text(500) }, required: ["kind", "path"], additionalProperties: false } }
   }, ["worktree"]),
   tool("ask", "Worker only: ask the lead. For Warm, release, destructive or external decisions also report NEEDS_DECISION so Nous can obtain operator approval.", { question: text(2000) }, ["question"]),
   tool("lock", "Worker only: request all additional file areas before editing them. granted=false names the project holding the conflict; do not edit those files.", { areas: { ...areas, minItems: 1 } }, ["areas"]),

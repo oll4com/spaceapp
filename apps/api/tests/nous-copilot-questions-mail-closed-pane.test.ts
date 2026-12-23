@@ -17,7 +17,7 @@ describe("space_copilot_answer for MAIL with no Mail Copilot pane open", () => {
   it("records the answer on the asking pane, kept closed, for its reopening", async () => {
     const { pane, mail, deps } = fixture((id) => id);
     await deps.answerQuestion("user:operator", { copilot: "MAIL", questionId: "q1", paneId: null, answer: "Yes" });
-    expect(mail.answerQuestion).toHaveBeenCalledWith("user:operator", expect.objectContaining({ id: pane.id }), { questionId: "q1", answer: "Yes" }, "NOUS");
+    expect(mail.answerQuestion).toHaveBeenCalledWith("user:operator", expect.objectContaining({ id: pane.id }), { questionId: "q1", answer: "Yes" }, "NOUS", undefined);
   });
 
   it("says the question was not found when no pane asked it", async () => {

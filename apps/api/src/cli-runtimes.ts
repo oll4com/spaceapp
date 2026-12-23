@@ -370,6 +370,7 @@ async function cliRuntime(
     await readInstalled(detectedCommandPath as string) === null;
   const credentialVerified = (credentialsNotManagedBySpace && !cliMissing) || staticallyVerified ||
     (dynamicCredentialStatus !== null && !noPlan);
+  const notInstalled = Boolean(config.cliEnabled && commandRoot && config.publicDistribution && commandIsDirectParity && commandNameIsSafe(commandName) && !detectedCommandPath);
   const adapterReason = !config.cliEnabled
     ? "SPACE_CLI_ENABLED=true is required before CLI runtimes can start."
     : !commandRoot
@@ -378,7 +379,7 @@ async function cliRuntime(
         ? "Configured command must be a command name inside SPACE_CLI_COMMAND_PATH, not a path."
         : !commandIsDirectParity
           ? `${definition.commandEnv} must be ${definition.commandName} for direct ${definition.key === "codex" ? "VS Code/Codex" : "operator"} parity.`
-        : !detectedCommandPath && config.publicDistribution
+        : notInstalled
           ? publicImageMissingReason(definition.key, definition.agentName)
         : !detectedCommandPath
           ? `Command ${commandName} was not executable inside SPACE_CLI_COMMAND_PATH for the space service user.`
@@ -390,8 +391,9 @@ async function cliRuntime(
       : noPlan
         ? "UNAVAILABLE"
         : definition.missingAuthState;
+  const quotaExhausted = authState === "READY" && dynamicCredentialStatus === "READY_QUOTA_EXHAUSTED";
   const authReason = authState === "READY"
-    ? dynamicCredentialStatus === "READY_QUOTA_EXHAUSTED"
+    ? quotaExhausted
       ? `${definition.agentName} credentials are valid, but the current billing-cycle quota is exhausted (no available tokens). The CLI remains available and usage will resume when the provider refreshes the quota.`
       : definition.credentialVerifiedReason
     : adapterStatus === "ENABLED"
@@ -417,6 +419,8 @@ async function cliRuntime(
     displayName: definition.agentName,
     capabilities: ["CLI"],
     adapterStatus,
+    ...(notInstalled ? { notInstalled } : {}),
+    ...(quotaExhausted ? { quotaExhausted } : {}),
     authMode: definition.authMode,
     authState,
     authReason,

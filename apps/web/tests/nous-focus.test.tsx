@@ -159,7 +159,7 @@ describe("Needs you brings the operator to a pane", () => {
     await advance(300);
     expect(calls).toEqual(["room room:work000001", `max ${EMMA}`, `select ${EMMA}`]);
     const answered = vi.mocked(fetch).mock.calls.find(([url]) => decodeURIComponent(String(url)).includes("/notifications/notification:g1/answer"));
-    expect(JSON.parse(String(answered?.[1]?.body))).toEqual({ option: "Go now" });
+    expect(JSON.parse(String(answered?.[1]?.body))).toEqual({ optionId: "o0" });
     expect(fetched("/notifications/notification:g1/read")).toBe(false);
   });
 
@@ -473,7 +473,7 @@ describe("Needs you brings the operator to a pane", () => {
       // He answers from the bar the way the Needs you card does.
       fireEvent.click(screen.getByRole("button", { name: "Απέτυχε" }));
       await advance(0);
-      expect(vi.mocked(fetch).mock.calls.some(([url, init]) => decodeURIComponent(String(url)).endsWith(`${record.id}/answer`) && JSON.parse(String(init?.body ?? "{}")).option === "Failed")).toBe(true);
+      expect(vi.mocked(fetch).mock.calls.some(([url, init]) => decodeURIComponent(String(url)).endsWith(`${record.id}/answer`) && JSON.parse(String(init?.body ?? "{}")).optionId === "o1")).toBe(true);
       unregister();
     } finally {
       announceUiLanguage("en"); announceAgentLanguage("en");
@@ -941,7 +941,7 @@ describe("Needs you brings the operator to a pane", () => {
     const onBoard = (event: Event) => seen.push((event as CustomEvent).detail);
     window.addEventListener(NOUS_PANE_BOARD_EVENT, onBoard);
     const stop = forwardNousPaneBoardEvents(source as unknown as EventSource);
-    expect([...listeners.keys()].sort()).toEqual(["NOUS_FOCUS_PREVIEW", "NOUS_PANE_BOARD_UPDATED", "replay-complete"]);
+    expect([...listeners.keys()].sort()).toEqual(["NOUS_FOCUS_PREVIEW", "NOUS_PANE_BOARD_UPDATED", "NOUS_UPDATED", "replay-complete"]);
     listeners.get("NOUS_PANE_BOARD_UPDATED")!(new MessageEvent("NOUS_PANE_BOARD_UPDATED", { data: JSON.stringify({ type: "NOUS_PANE_BOARD_UPDATED", paneId: EMMA }) }));
     stop();
     window.removeEventListener(NOUS_PANE_BOARD_EVENT, onBoard);

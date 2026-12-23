@@ -1,4 +1,4 @@
-import { ENGINEER_CLOSED_STATUSES, ENGINEER_COPILOT_PANE_MODE, engineerAreaSchema, type DeployQueueReport, type EngineerFlag, type EngineerProject, type EngineerProjectSubmit, type Pane } from "@space/contracts";
+import { ENGINEER_CLOSED_STATUSES, ENGINEER_COPILOT_PANE_MODE, engineerAreaSchema, engineerCopilotOn, type DeployQueueReport, type EngineerFlag, type EngineerProject, type EngineerProjectSubmit, type Pane } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import { abandonedTickets, FAILED_TICKET_GRACE_MS, type SweepSignal } from "../nous/sweep-signals.js";
 import type { EngineerCopilotService } from "./service.js";
@@ -47,10 +47,10 @@ export async function engineerLead(store: Pick<SpaceStore, "listRooms" | "listPa
   return null;
 }
 
-/** Submits under the lead's settings; null when the owner has no lead (the caller keeps its old path). */
-export async function submitIfLead(service: EngineerCopilotService, store: Pick<SpaceStore, "listRooms" | "listPanes">, owner: string, input: EngineerProjectSubmit) {
+/** Submits to the lead; null when the owner has no lead or turned the copilot off (the caller keeps its old path). */
+export async function submitIfLead(service: EngineerCopilotService, store: Pick<SpaceStore, "listRooms" | "listPanes" | "getUserSettings">, owner: string, input: EngineerProjectSubmit) {
   const lead = await engineerLead(store, owner);
-  return lead ? service.submit(owner, input, service.metadata(lead).settings) : null;
+  return lead && engineerCopilotOn(await store.getUserSettings(owner)) ? service.submit(owner, input) : null;
 }
 
 /** What a copilot's report route calls with a flagged card (submitIfLead bound to the service and store); null = no lead pane. */
@@ -64,24 +64,26 @@ export const flagIntake = (source: "MONITORING" | "SECURITY", sourceRef: string,
 export async function engineerFlagResult(intake: EngineerIntake | undefined, owner: string, input: EngineerProjectSubmit) {
   const result = intake ? await intake(owner, input) : null;
   return result ? { projectId: result.project.id, duplicateOf: result.duplicateOf }
-    : { projectId: null, reason: "No Engineer Copilot lead pane is open: put the needed SpaceApp change in your report for Nous instead." };
+    : { projectId: null, reason: "No Engineer Copilot takes it (no lead pane, or off in Settings): put the needed SpaceApp change in your report for Nous instead." };
 }
 
 /** A piece the Nous push would hand a free pane: a SpaceApp plan (its clipboard id, the key space_copilot_brief uses too) or a backlog line. */
 export type EngineerPushPiece = { key: string; title: string; text: string; planId: string | null };
 
-/** The push's hand-off (S7, design section 8): null without a lead pane (the push keeps its panes); else which pieces a project of any status holds (a closed one is never raised again) and a submit. */
-export async function pushIntake(service: EngineerCopilotService, store: Pick<SpaceStore, "listRooms" | "listPanes">, owner: string) {
+/** The push's hand-off (S7, design section 8): null without a lead pane (the push keeps its panes); else which pieces a project of any status holds (a closed one is never raised again) and a submit.
+ * Off in Settings: only open projects hold theirs, and the service refuses the submit, so the push keeps its panes. */
+export async function pushIntake(service: EngineerCopilotService, store: Pick<SpaceStore, "listRooms" | "listPanes" | "getUserSettings">, owner: string) {
   const lead = await engineerLead(store, owner);
   if (!lead) return null;
-  const held = new Set((await service.projects(owner)).map((project) => project.dedupeKey));
+  const on = engineerCopilotOn(await store.getUserSettings(owner));
+  const held = new Set((await service.projects(owner)).filter((project) => on || !ENGINEER_CLOSED_STATUSES.includes(project.status)).map((project) => project.dedupeKey));
   const keyOf = (pieceKey: string) => pieceKey.replace(/^plan:/, "").trim().slice(0, 500); // the schema's dedupeKey bound
   return {
     holds: (pieceKey: string) => held.has(keyOf(pieceKey)),
     async submit(piece: EngineerPushPiece) {
       const dedupeKey = keyOf(piece.key);
       await service.submit(owner, { kind: piece.planId ? "IMPROVEMENT" : "FIX", source: piece.planId ? "NOUS" : "REVIEW", sourceRef: dedupeKey, dedupeKey, priority: 2,
-        planId: piece.planId, areas: [], title: piece.title.replace(/\s+/g, " ").slice(0, 200), brief: piece.text.slice(0, 20_000) }, service.metadata(lead).settings);
+        planId: piece.planId, areas: [], title: piece.title.replace(/\s+/g, " ").slice(0, 200), brief: piece.text.slice(0, 20_000) });
       held.add(dedupeKey);
     }
   };

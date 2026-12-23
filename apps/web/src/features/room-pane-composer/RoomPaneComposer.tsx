@@ -9,10 +9,10 @@ import {
 import {
   ArrowLeft,
   ChevronUp,
-  Grid3X3,
   Loader2,
   MessageSquare,
   Minus,
+  PanelsTopLeft,
   Plus,
   RefreshCw,
   X,
@@ -316,7 +316,7 @@ export function RoomPaneComposer({
             onClick={() => fillRoomWithType(id)}
             disabled={applying || !available || availableSlots === 0}
           >
-            <Grid3X3 aria-hidden="true" />
+            <PanelsTopLeft aria-hidden="true" />
           </button>
           <div className="room-pane-counter">
             <button
@@ -358,7 +358,7 @@ export function RoomPaneComposer({
       >
         {collapsed ? <Plus aria-hidden="true" /> : <ArrowLeft aria-hidden="true" />}
         <strong id="room-pane-composer-title">{room ? `Add panes to ${room.name}` : "Add panes"}</strong>
-        {room ? <small className="room-pane-composer-free" aria-live="polite">{slotsAfterAdd} free</small> : null}
+        {room ? <small className="room-pane-composer-free" aria-live="polite" title="Free pane slots in this room"><PanelsTopLeft aria-hidden="true" />{slotsAfterAdd} free</small> : null}
         {collapsed ? <ChevronUp className="room-pane-composer-chevron" aria-hidden="true" /> : null}
       </button>
 

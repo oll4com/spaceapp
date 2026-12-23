@@ -49,7 +49,7 @@ function wire(overrides: Record<string, unknown> = {}) {
       toolSend: async () => { throw new Error("chat not found"); }
     } as never,
     dotGoalService: null, dotComputerService: null, dotDelegationService: null, dotMemoryService: null, dotDeliverablesService: null, dotScheduleService: null,
-    designService: undefined, videoService: undefined,
+    designService: undefined, videoService: undefined, nousRef: { current: null },
     ...overrides
   } as never);
   return { deps: captured.deps as Deps, options: captured.options as { authenticatedOwner(request: unknown): Promise<string> }, sendMessage, action };
@@ -57,6 +57,26 @@ function wire(overrides: Record<string, unknown> = {}) {
 
 describe("Dot tool gateway wiring", () => {
   beforeEach(() => { files.clear(); captured.deps = undefined; });
+
+  it("reads Nous per call: an administrator's catalog, and an approved call passes a hold that only asks twice", async () => {
+    const nousRef: { current: unknown } = { current: null };
+    const { deps } = wire({ nousRef });
+    const catalog = (role: string) => deps.catalogContext!({ roomId: "", role } as never) as Promise<{ nousTools: Array<{ name: string }> }>;
+    expect((await catalog("ADMIN")).nousTools).toEqual([]);
+    expect(await deps.nousTool!(...["user:1", "run:1", "space_close_pane", {}, true] as never[])).toMatchObject({ status: "BLOCKED" });
+    const executeTool = vi.fn().mockResolvedValueOnce({ ok: false, heldOnce: true, result: "Are you sure?" }).mockResolvedValue({ ok: true, result: "Closed." });
+    nousRef.current = { executeTool, listTools: async () => [{ name: "space_world", description: "All.", inputSchema: {} }] };
+    expect((await catalog("ADMIN")).nousTools.map((tool) => tool.name)).toEqual(["space_world"]);
+    expect((await catalog("USER")).nousTools).toEqual([]);
+    nousRef.current = { executeTool, listTools: async () => { throw new Error("down"); } };
+    expect((await catalog("ADMIN")).nousTools).toEqual([]);
+    expect(await deps.nousTool!(...["user:1", "run:1", "space_close_pane", {}, true] as never[])).toEqual({ status: "COMPLETED", result: "Closed.\n\nNous first asked for a second look: Are you sure?" });
+    const failing = vi.fn().mockResolvedValueOnce({ ok: false, heldOnce: true, result: "Sure?" }).mockResolvedValue({ ok: false, result: "No such pane." });
+    nousRef.current = { executeTool: failing, listTools: async () => [] };
+    expect(await deps.nousTool!(...["user:1", "run:1", "space_close_pane", {}, true] as never[])).toEqual({ status: "BLOCKED", statusReason: "No such pane." });
+    expect(failing).toHaveBeenCalledTimes(2);
+    expect(executeTool.mock.calls.map(([, , ctx]) => [ctx.owner, ctx.turnId])).toEqual([["user:1", "dot:run:1"], ["user:1", "dot:run:1"]]);
+  });
 
   it("answers unavailable without Dots storage and refuses an unauthenticated owner", async () => {
     const { deps, options } = wire({ dotsRepository: null });

@@ -146,6 +146,7 @@ export async function connectInstanceLink(keys: LinkKeys, appVersion: string, he
     waiting.delete(id);
     const bytes = Buffer.concat(entry.parts);
     const type = entry.headers["content-type"];
+    // format: mime
     const raw = !type || /json|text/i.test(type) ? text(bytes) : "";
     let body: unknown = raw || null;
     try { body = raw ? JSON.parse(raw) : null; } catch { /* not JSON: the text */ }

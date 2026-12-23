@@ -5,37 +5,62 @@ import { questionMemoryTerms, type CopilotMemoryHit } from "@space/db";
 import { QUESTION_ACT_LINE, REVIEW_ACT_LINE, type NousTurnItem } from "./turn-items.js";
 import { recallEntries, type MemoryEntryLite } from "./operator-facts.js";
 import { fitWhole, NOUS_RETRIEVED_SECTION_CHARS } from "./retrieval.js";
+import { NEEDS_YOU } from "../space-lines.js";
 /** 4/12: a Mail Copilot card is answered by its notification id (mail-card-answer.ts). */
 export { MAIL_CARD_HINT, mailCardAnswer, mailFixOnPane } from "./mail-card-answer.js";
 
-const copilotPlain = (text: string) => text.toLowerCase().replace(/^needs you:\s*/, "").replace(/…$/, "").replace(/\s+/g, " ").trim();
+const copilotPlain = (text: string) => text.toLowerCase().replace(NEEDS_YOU.toLowerCase(), "").replace(/…$/, "").replace(/\s+/g, " ").trim();
 const copilotWords = (text: string) => [...new Set(copilotPlain(text).match(/[\p{L}\p{N}]{3,}/gu) ?? [])];
-/** Matches both "The question was not found." and Engineer Copilot's "Question <id> was not found.". */
-export const COPILOT_QUESTION_NOT_FOUND = /\bquestion\b[^\n]*was not found/i;
 
-/** Match a copilot answer target against open QUESTION items (exact id, substring, or every 3+ char word of a 3+ word summary) or a non-QUESTION item of the same copilot. */
-export function matchCopilotQuestion<T extends { copilot: string; kind: string; id: string; paneId: string | null; title: string; detail: string }>(
+/** Each copilot's question id type, where one id generator makes them all (EngineerRepository: newId("engevt")); others are read off the open questions. */
+const COPILOT_QUESTION_ID_PREFIX: Partial<Record<string, string>> = { ENGINEER: "engevt:" };
+
+/** Match a copilot answer target against open QUESTION items (exact id, an open id inside text, substring, or every 3+ char word of a 3+ word summary) or a non-QUESTION item of the same copilot.
+ * `stale`: ids the text names that are no open question (closed or stale, or a non-question item named beside words); the caller refuses them before answering. */
+export function matchCopilotQuestion<T extends { copilot: string; kind: string; id: string; paneId: string | null; title: string; detail: string; projectId?: string }>(
   items: readonly T[],
   copilot: string,
   question: string
-): { open: T[]; matches: T[]; nonQuestion: T | null } {
+): { open: T[]; matches: T[]; nonQuestion: T | null; stale: string[] } {
   const ofCopilot = items.filter((item) => item.copilot === copilot);
   const open = ofCopilot.filter((item) => item.kind === "QUESTION");
-  if (open.some((item) => item.id === question)) return { open, matches: [], nonQuestion: null };
+  if (open.some((item) => item.id === question)) return { open, matches: [], nonQuestion: null, stale: [] };
+  // 21/12 (8 failures): Nous writes the id with words ("engevt:Pb0F6r4oWjM5 Gemini reviewer id"); a named open question id decides, never the words around it.
+  const isOpen = (id: string) => open.some((item) => item.id === id);
+  // Overlapping, so "re:engevt:X" still yields engevt:X.
+  const named = [...new Set([...question.matchAll(/(?<![\w-])(?=([a-z][a-z_]*:[\w-]+))|(?<=[a-z]:)(?=([a-z][a-z_]*:[\w-]+))/g)]
+    .map(([, a, b]) => a ?? b!).map((id) => isOpen(id) || !isOpen(id.replace(/-+$/, "")) ? id : id.replace(/-+$/, "")))];
+  const bare = named.length === 1 && named[0] === question.trim();
+  // Typed ids only: this copilot's question id prefix (engevt:…) or a known item; other tokens (pane:x, localhost:3000) are plain words.
+  const prefix = (id: string) => id.slice(0, id.indexOf(":") + 1);
+  const canonical = COPILOT_QUESTION_ID_PREFIX[copilot];
+  const questionPrefixes = new Set([...open.map((item) => prefix(item.id)), ...canonical ? [canonical] : []]);
+  const known = new Set(ofCopilot.filter((item) => item.kind !== "QUESTION").map((item) => item.id));
+  const direct = open.filter((item) => named.includes(item.id));
+  // 22/12 (12 refusals that day): Nous names the project beside words; its one open question is meant. A bare project id keeps its own path below.
+  const byId = direct.length || (bare && known.has(named[0]!)) ? direct
+    : open.filter((item) => item.projectId && named.includes(item.projectId) && open.filter((other) => other.projectId === item.projectId).length === 1);
+  // A closed or stale question id is refused even beside an open one; a non-question item named with words is refused, never acted on (only its bare id or title reaches it).
+  const stale = named.filter((id) => !isOpen(id) && (questionPrefixes.has(prefix(id)) || (!direct.length && known.has(id) && !byId.some((item) => item.projectId === id))));
+  if (stale.length && !bare) return { open, matches: [], nonQuestion: null, stale };
+  if (byId.length) return { open, matches: byId, nonQuestion: null, stale: [] };
+  // A bare closed id of a canonical question type is refused here; another bare id goes on to the copilot as is, which names why it closed (notification cards).
+  if (bare && canonical && stale.length && prefix(named[0]!) === canonical) return { open, matches: [], nonQuestion: null, stale };
+  if (bare && (stale.length || known.has(named[0]!))) return { open, matches: [], nonQuestion: ofCopilot.find((item) => item.kind !== "QUESTION" && item.id === question) ?? null, stale: [] };
   const said = copilotPlain(question);
   const bySubstring = open.filter((item) => [item.title, item.detail].map(copilotPlain).some((own) => own && (own.includes(said) || said.includes(own))));
-  if (bySubstring.length) return { open, matches: bySubstring, nonQuestion: null };
+  if (bySubstring.length) return { open, matches: bySubstring, nonQuestion: null, stale: [] };
   const words = copilotWords(question);
   if (words.length >= 3) {
     const byWords = open.filter((item) => {
       const hay = copilotPlain(`${item.title} ${item.detail}`);
       return words.every((word) => hay.includes(word));
     });
-    if (byWords.length) return { open, matches: byWords, nonQuestion: null };
+    if (byWords.length) return { open, matches: byWords, nonQuestion: null, stale: [] };
   }
   const nonQuestion = ofCopilot.find((item) => item.kind !== "QUESTION"
     && (item.id === question || (said.length >= 6 && [item.title, item.detail].map(copilotPlain).some((own) => own && (own.includes(said) || said.includes(own)))))) ?? null;
-  return { open, matches: [], nonQuestion };
+  return { open, matches: [], nonQuestion, stale: [] };
 }
 
 /** Which copilot sources a wired copilot service answers for: only their questions can be checked against the open items. */

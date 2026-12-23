@@ -1,4 +1,4 @@
-const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/ς/g, "σ");
+const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ς", "σ");
 const months = [
   ["january", "ιανουαριοσ", "ιανουαριου"], ["february", "φεβρουαριοσ", "φεβρουαριου"],
   ["march", "μαρτιοσ", "μαρτιου"], ["april", "απριλιοσ", "απριλιου"],

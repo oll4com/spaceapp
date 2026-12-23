@@ -28,9 +28,10 @@ export function nousCloudGatewaySteps(gateway: { baseUrl: string; apiKey: string
     // An unreachable Gateway (no route, blackholed) would hang the step to its end: any HTTP answer within the probe's time means it is there.
     reached ??= fetch(`${gateway.baseUrl.replace(/\/$/, "")}/models`, { headers: { authorization: `Bearer ${gateway.apiKey}` }, signal: AbortSignal.any([step, AbortSignal.timeout(NOUS_CLOUD_PROBE_MS)]) })
       .then(async (answer) => { await answer.body?.cancel(); return true; }, () => false);
-    if (!await reached) throw new Error(NOUS_GATEWAY_UNREACHABLE_STEP);
+    if (!await reached) throw Object.assign(new Error(NOUS_GATEWAY_UNREACHABLE_STEP), { code: "GATEWAY_UNREACHABLE" });
     const r = await openCode({ ...tools, system: withModelNote(tools.system, route === "auto" ? AUTO_ROUTE_MODEL : route), gateway: { ...gateway, route } }, step, onText);
     const used = Object.keys(r.tokens ?? {})[0] ?? route;
+    // format: id-prefix
     const model = route === "auto" && /^(space\/)?auto$/.test(used) ? AUTO_ROUTE_MODEL : used;
     // A CLI container older than the Gateway turn (run-spaceapp 1.2.4) ignores `gateway` and answers on OpenCode's free model: never on a box (operator 29/11).
     if (model.startsWith("opencode/")) throw new Error(NOUS_FREE_MODEL_REFUSED);

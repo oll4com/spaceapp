@@ -108,7 +108,7 @@ export function CopilotLaunchDialog({ kind, preselect = null, notice = null, onC
         )}
         {error && options.length > 0 ? <p className="jc-launch-state error" role="alert">{error}</p> : null}
         <SpaceToggle className="jc-launch-remember" label={t("Remember as my default")} checked={remember} disabled={pending} onChange={setRemember}
-          detail={remember ? t("New {kind} panes open with this agent without asking. Change it in {place}.", { kind: kind.label, place: t(kind.settingsPlace) }) : t("The next {kind} pane asks again.", { kind: kind.label })} />
+          detail={remember ? t("New {kind} panes open with this agent without asking. Change it in Settings → Copilots.", { kind: kind.label }) : t("The next {kind} pane asks again.", { kind: kind.label })} />
         <footer className="jc-launch-actions">
           <button type="button" className="jc-button" onClick={onClose} disabled={pending}>{t("Cancel")}</button>
           <button type="button" className="jc-button primary" onClick={() => void create()} disabled={!selected?.ready || !accounts || pending}>

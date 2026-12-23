@@ -171,7 +171,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
             <p className="jc-muted" role="status">
               {launch && !launch.askOnLaunch
                 ? t("New Marketing Copilot panes open with {agent} without asking.", { agent: `${copilotAgentLabel(launch.runtimeId, runtimeOptions.find((option) => option.runtime.id === launch.runtimeId)?.runtime)}${launch.accountProfileId ? ` (${t("{account} account", { account: launch.accountProfileId })})` : ""}` })
-                : t("New Marketing Copilot panes ask which agent to use.")} {t("Change it in Settings → Marketing Copilot.")}
+                : t("New Marketing Copilot panes ask which agent to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

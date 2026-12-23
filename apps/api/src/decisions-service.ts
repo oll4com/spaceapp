@@ -227,14 +227,7 @@ export function createDecisionsService(options: DecisionsServiceOptions = {}) {
         }
       });
       if (!raw.available) {
-        const matchesFail = /(?:Traceback \(most recent call last\)|Fatal error|Unhandled rejection|ECONNREFUSED|ETIMEDOUT|panic:|0 items processed)/i.test(outputSnippet);
-        return {
-          available: false,
-          hasSilentFailure: matchesFail,
-          confidence: matchesFail ? 0.9 : 0.0,
-          reason: raw.reason,
-          degraded: true
-        };
+        return { available: false, hasSilentFailure: false, confidence: 0, reason: raw.reason, degraded: true };
       }
       const answer = raw.answers.has_silent_failure;
       const confidence = answerNumber(answer, "noul") ?? 0;
@@ -379,13 +372,7 @@ export function createDecisionsService(options: DecisionsServiceOptions = {}) {
         }
       });
       if (!raw.available) {
-        const lower = prompt.toLowerCase();
-        const isComplex = lower.length > 500 || /(architect|refactor|security|crypto|orchestrat|concurrent|kernel|driver)/i.test(lower);
-        return {
-          tier: isComplex ? "frontier" : "standard",
-          score: isComplex ? 4 : 3,
-          recommendedModel: isComplex ? "claude-3.5-sonnet" : "gemini-3.8-flash"
-        };
+        return { tier: "standard", score: 3, recommendedModel: "gemini-3.8-flash" };
       }
       const scoreObj = raw.answers.complexity;
       let score = 3;

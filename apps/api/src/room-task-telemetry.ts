@@ -1,3 +1,4 @@
+import { SPACE_CONTEXT_OPENINGS, USER_PROMPT_SEPARATOR } from "./attachment-context.js";
 import type { AgentRunUsage, RoomTaskModelUsage, RoomTaskTiming } from "@space/contracts";
 import type { RolloutReducer } from "./codex-rollout-reader.js";
 
@@ -24,10 +25,8 @@ function time(value: unknown): string | null {
 // operator input before bounding the title, or FIND sees only internal tools.
 // Keep recovery markers intact: native completion matching uses this text.
 function taskTitle(input: string): string {
-  const delimiter = "\n\nUser prompt:\n";
-  const wrapped = /^(?:Space (?:private clipboard|private task|shared chat|managed browser) tools selected:|Attached Space artifacts for this user message:)/.test(input);
-  const split = wrapped ? input.indexOf(delimiter) : -1;
-  return (split >= 0 ? input.slice(split + delimiter.length) : input).slice(0, 2000);
+  const split = SPACE_CONTEXT_OPENINGS.some((opening) => input.startsWith(opening)) ? input.indexOf(USER_PROMPT_SEPARATOR) : -1;
+  return (split >= 0 ? input.slice(split + USER_PROMPT_SEPARATOR.length) : input).slice(0, 2000);
 }
 
 /** Native event timestamps, never the reader's polling clock. */

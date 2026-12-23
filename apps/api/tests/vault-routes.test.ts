@@ -319,13 +319,22 @@ describe("Vault keys and Space Gateway", () => {
       const pane = store.createPane({ roomId: room.id, title: "Agent", mode: "TERMINAL", terminalRuntimeId: "cli:claude" });
       const cli = store.createPaneCliSession({ paneId: pane.id, roomId: room.id, runtimeId: "cli:claude", providerId: "claude", agentId: "claude", status: "RUNNING", purpose: "NORMAL" });
       const headers = { [cliBrowserBridgeTokenHeader]: issueCliBrowserBridgeToken(config, { roomId: room.id, paneId: pane.id, cliSessionId: cli.sessionId })!, "content-type": "application/json" };
-      const save = (label: string, value: string) => app.inject({ method: "POST", url: "/api/cli/space-vault/key-save", headers, payload: { label, value } });
-      expect((await save("Jina AI API key (free 10M tokens)", "jina_SYNTHETIC")).json().status).toBe("SAVED");
-      expect((await save("Mailed DB password", "SYNTHETIC-db")).json().status).toBe("SAVED");
-      await app.inject({ method: "POST", url: "/api/space-vault/keys", headers: alice.headers, payload: { label: "Inception Labs API key (free 100M tokens)", value: "sk_SYNTHETIC", expiresInHours: null, kept: true } });
-      await vi.waitFor(() => expect(addOpenAiApiKey).toHaveBeenCalledTimes(2));
-      expect(addOpenAiApiKey.mock.calls).toEqual([[{ provider: "JINA", apiKey: "jina_SYNTHETIC", label: "Jina AI API key (free 10M tokens)" }],
-        [{ provider: "INCEPTION", apiKey: "sk_SYNTHETIC", label: "Inception Labs API key (free 100M tokens)" }]]);
+      const save = (label: string, value: string, more: object = {}) => app.inject({ method: "POST", url: "/api/cli/space-vault/key-save", headers, payload: { label, value, ...more } });
+      expect((await save("Embeddings key", "jina_SYNTHETIC", { gatewayProvider: "JINA" })).json().status).toBe("SAVED");
+      expect((await save("Mailed DB password", "SYNTHETIC-db", { gatewayProvider: null })).json().status).toBe("SAVED");
+      // A pane on the older tool list names no provider: the key is kept, and its label's words decide nothing. A paid pool is refused.
+      expect((await save("Groq API key", "gsk_SYNTHETIC")).json().status).toBe("SAVED");
+      expect((await save("OpenAI API key", "sk_SYNTHETIC-paid", { gatewayProvider: "OPENAI_API" })).statusCode).toBe(422);
+      const { key } = (await app.inject({ method: "POST", url: "/api/space-vault/keys", headers: alice.headers, payload: { label: "Inception Labs", value: "sk_SYNTHETIC", expiresInHours: null, kept: true, gatewayProvider: "INCEPTION" } })).json();
+      expect(key.gatewayProvider).toBe("INCEPTION");
+      // An edit without the field (an older tab) keeps the stored provider; null takes the key out of the pools.
+      const edit = (payload: object) => app.inject({ method: "PUT", url: `/api/space-vault/keys/${key.id}`, headers: alice.headers, payload: { label: "Renamed", value: "sk_NEW", kept: true, ...payload } });
+      expect((await edit({})).statusCode).toBe(200);
+      expect((await edit({ gatewayProvider: null })).statusCode).toBe(200);
+      expect((await app.inject({ url: "/api/space-vault/keys", headers: alice.headers })).json().keys[0]).toMatchObject({ id: key.id, gatewayProvider: null });
+      await vi.waitFor(() => expect(addOpenAiApiKey).toHaveBeenCalledTimes(3));
+      expect(addOpenAiApiKey.mock.calls).toEqual([[{ provider: "JINA", apiKey: "jina_SYNTHETIC", label: "Embeddings key" }],
+        [{ provider: "INCEPTION", apiKey: "sk_SYNTHETIC", label: "Inception Labs" }], [{ provider: "INCEPTION", apiKey: "sk_NEW", label: "Renamed" }]]);
     } finally {
       await app.close();
     }

@@ -140,6 +140,8 @@ describe("space_look", () => {
     expect(other.refused).toBe(true);
     // Daily Nous errors 13/11 (04:23 UTC: an .apk): an artifact that is no image is refused with the reason.
     expect(await nous.execute("space_look", { artifactId: "artifact:notimage1" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("not an image") });
+    await expect(files.image(owner, "artifact:notimage1", 5_000_000)).rejects.toMatchObject({ holdCode: "NOT_IMAGE" });
+    await expect(files.image(owner, "artifact:preview01", 1)).rejects.toMatchObject({ holdCode: "TOO_BIG" });
     expect((await nous.execute("space_look", { artifactId: "artifact:missing01" }, ctx)).ok).toBe(false);
     expect(await nous.execute("space_look", {}, ctx)).toMatchObject({ ok: false, display: "Name a pane or an artifact" });
     expect(action).not.toHaveBeenCalled();

@@ -12,6 +12,7 @@ import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.j
 import {
   safeBrowserActionRequestForResponse, safeBrowserObservationText, safeBrowserObservationUrl
 } from "./browser-observation.js";
+import { sendApiError } from "./http-errors.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
 import type { SpaceApiConfig } from "./config.js";
 import { assertAgentPaneCompatible, assertBrowserPaneCompatible, getPaneById } from "./pane-guards.js";
@@ -182,15 +183,15 @@ export function registerInternalAgentActionRoutes(app: FastifyInstance, options:
 
     return spaceAgentBrowserActionBridgeResponseSchema.parse({ results });
   });
-  app.post("/api/internal/agent/room-actions", defaultRouteRateLimitOptions, async (request) => {
+  app.post("/api/internal/agent/room-actions", defaultRouteRateLimitOptions, async (request, reply) => {
     const input = parseBody(spaceAgentRoomActionBridgeRequestSchema, request.body ?? {});
     const roomAgentPane = await store.getOrCreateRoomAgentPane(input.roomId, request.requestIdForSpace);
     if (roomAgentPane.id !== input.agentPaneId) {
-      throw new SpaceNotFoundError(`Room Agent pane ${input.agentPaneId} was not found in room ${input.roomId}.`);
+      return sendApiError(reply, 404, "ROOM_AGENT_PANE_MISMATCH", `Room Agent pane ${input.agentPaneId} was not found in room ${input.roomId}.`);
     }
     const agentSession = await store.getSpaceAgentSession(input.agentSessionId);
     if (!agentSession || agentSession.roomId !== input.roomId || agentSession.paneId !== roomAgentPane.id || !agentSession.isActive) {
-      throw new SpaceNotFoundError(`Room Agent session ${input.agentSessionId} was not found in room ${input.roomId}.`);
+      return sendApiError(reply, 404, "ROOM_AGENT_SESSION_UNAVAILABLE", `Room Agent session ${input.agentSessionId} was not found in room ${input.roomId}.`);
     }
     const storedSelectedToolIds = new Set(agentSession.selectedToolIds ?? []);
     const requestedSelectedToolIds = new Set(input.selectedToolIds.filter((toolId) => storedSelectedToolIds.has(toolId)));

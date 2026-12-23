@@ -6,7 +6,7 @@ import { createScenario, type Scenario, type ScenarioSetup } from "./support/nou
 // behaviour shows as a golden diff: review it, then `vitest run tests/nous-scenarios.test.ts -u` writes the new golden.
 // A new scenario is one more entry below.
 const checked = ["Space Memory: no entry on this", "The room: the pane is idle"];
-const prediction = { answer: "yes", confidence: 80 };
+const prediction = { optionId: "approve", confidence: 80 };
 
 const scenarios: Record<string, { setup: ScenarioSetup; run(world: Scenario): Promise<void> }> = {
   // 1) An operator message → a decision card → the operator's answer → the action runs → Nous reports the outcome.
@@ -41,10 +41,10 @@ const scenarios: Record<string, { setup: ScenarioSetup; run(world: Scenario): Pr
       await world.say("Have Andy run the unit tests.");
       const andy = await world.pane("Main", "Andy");
       world.setPane(andy.id, { state: "IDLE" });
-      await world.progress("Main", "Andy", { status: "done", summary: "The unit tests pass: 42 of 42." });
+      await world.progress("Main", "Andy", { status: "done", summary: "The unit tests pass: 42 of 42.", left: [] });
       await world.inbox(`finished:${andy.id}`, `Room "Main" pane Andy reported done (pane data): "The unit tests pass: 42 of 42."`);
       world.setPane(andy.id, { state: "IDLE" });
-      await world.progress("Main", "Andy", { status: "done", summary: "Saved the test result to Space Memory." });
+      await world.progress("Main", "Andy", { status: "done", summary: "Saved the test result to Space Memory.", left: [] });
       await world.inbox(`finished:${andy.id}`, `Room "Main" pane Andy reported done (pane data): "Saved the test result to Space Memory."`);
     }
   },

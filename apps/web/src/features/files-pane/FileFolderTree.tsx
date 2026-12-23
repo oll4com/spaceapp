@@ -17,6 +17,7 @@ import {
 } from "../ui-theme/app-icons.js";
 import { api } from "../../api.js";
 import type { DiskStats } from "@space/contracts";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { useTouchContextMenu } from "../ui-theme/use-touch-context-menu.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -50,9 +51,12 @@ export function FileFolderTree({
   // Quick bookmarks
   const bookmarks = [
     { label: "Workspace", path: root, icon: <HardDrive size={15} color="var(--modern-accent)" /> },
+    // Space's own source folders; a room's folder outside the install has none of them.
+    ...(root.startsWith(SPACE_INSTALL_ROOT) ? [
     { label: "Apps", path: `${root}/apps`, icon: <Layers size={15} color="#4dabf7" /> },
     { label: "Packages", path: `${root}/packages`, icon: <Package size={15} color="#ffa94d" /> },
-    { label: "Docs", path: `${root}/docs`, icon: <FileText size={15} color="#69db7c" /> },
+    { label: "Docs", path: `${root}/docs`, icon: <FileText size={15} color="#69db7c" /> }
+    ] : []),
     ...(mode === "admin"
       ? [
           { label: "Root (/)", path: "/", icon: <Terminal size={15} color="var(--modern-warning)" />, tag: "ADMIN" },
@@ -88,20 +92,13 @@ export function FileFolderTree({
     return () => observer.disconnect();
   }, []);
 
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  useDismissibleToolbarLayer({ containerRef: contextMenuRef, active: Boolean(contextMenu), onDismiss: () => setContextMenu(null) });
   useEffect(() => {
     if (!contextMenu) return;
     const handleClose = () => setContextMenu(null);
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setContextMenu(null);
-    };
-    window.addEventListener("click", handleClose);
-    window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("scroll", handleClose, true);
-    return () => {
-      window.removeEventListener("click", handleClose);
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("scroll", handleClose, true);
-    };
+    return () => window.removeEventListener("scroll", handleClose, true);
   }, [contextMenu]);
 
   function openContextMenu(path: string, label: string, clientX: number, clientY: number) {
@@ -234,7 +231,7 @@ export function FileFolderTree({
             {node.isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           </span>
           {node.isExpanded ? (
-            <FolderOpen size={15} color="var(--modern-accent, #61d2c3)" />
+            <FolderOpen size={15} color="var(--modern-accent, var(--room-accent, #8fabff))" />
           ) : (
             <Folder size={15} color="#ffd43b" />
           )}
@@ -293,7 +290,7 @@ export function FileFolderTree({
             style={{ display: "flex", alignItems: "center", padding: "0 4px 4px 4px" }}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <HardDrive size={13} color="var(--modern-accent, #61d2c3)" />
+              <HardDrive size={13} color="var(--modern-accent, var(--room-accent, #8fabff))" />
               {t("Disk Storage")}
             </span>
           </div>
@@ -309,7 +306,7 @@ export function FileFolderTree({
                       ? "var(--modern-danger, #ff7a8c)"
                       : diskStats.usedPercent > 75
                       ? "var(--modern-warning, #efc56c)"
-                      : "var(--modern-accent, #61d2c3)"
+                      : "var(--modern-accent, var(--room-accent, #8fabff))"
                 }}
               />
             </div>
@@ -332,6 +329,7 @@ export function FileFolderTree({
       {/* Right-click Context Menu */}
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           className="fm-context-menu"
           style={{
             position: "fixed",
@@ -352,7 +350,7 @@ export function FileFolderTree({
             className="fm-context-menu-item primary"
             onClick={() => void handleCopyPath(contextMenu.path)}
           >
-            <Copy size={14} color="var(--modern-accent, #61d2c3)" />
+            <Copy size={14} color="var(--modern-accent, var(--room-accent, #8fabff))" />
             <span>{t("Copy Path")}</span>
           </button>
           <button

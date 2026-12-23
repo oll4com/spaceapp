@@ -1,7 +1,7 @@
-import { ENGINEER_CLOSED_STATUSES, type EngineerCopilotPaneMetadata, type EngineerEvent, type EngineerProject } from "@space/contracts";
+import { ENGINEER_CLOSED_STATUSES, type EngineerCopilotPaneMetadata, type EngineerEvent, type EngineerProject, type Pane } from "@space/contracts";
 
 /** What /api/panes/:id/engineer-copilot/state answers (apps/api/src/engineer-copilot/routes.ts). */
-export interface EngineerCopilotState { metadata: EngineerCopilotPaneMetadata; projects: EngineerProject[]; events: EngineerEvent[]; more?: { events: boolean; finished: boolean } }
+export interface EngineerCopilotState { metadata: EngineerCopilotPaneMetadata; enabled?: boolean; projects: EngineerProject[]; events: EngineerEvent[]; /** The open CLI tabs, one per project that runs or waits for an answer. */ tabs?: Pane[]; more?: { events: boolean; finished: boolean } }
 
 /** Workers' questions no ANSWER event names yet, on projects not closed (as Nous reads them in copilot-deps.ts): a DONE project's question waits on no one. */
 export function openQuestions(events: readonly EngineerEvent[], projects: readonly EngineerProject[]): EngineerEvent[] {

@@ -9,7 +9,8 @@ import type {
 import { api } from "../../api.js";
 import { AlertTriangle, CheckCircle2, Clock, Loader2, Play, XCircle } from "../ui-theme/app-icons.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import { errorMessage } from "./admin-operation-utils.js";
+import { browserTimeZone } from "../date-time-settings/date-time-settings.js";
+import { errorMessage, nextRunLabel, relativeTime } from "./admin-operation-utils.js";
 import "./maintenance-hub.css";
 
 export interface MaintenanceHubClient {
@@ -18,44 +19,17 @@ export interface MaintenanceHubClient {
   updateMaintenanceAutopilotSchedule(input: MaintenanceAutopilotScheduleUpdate): Promise<MaintenanceAutopilotStatus>;
 }
 
-const stepCopy: Record<MaintenanceAutopilotStepId, { label: string; idle: string }> = {
-  cleanup: { label: "Clean up storage", idle: "Empty tasks, orphaned pane homes and temporary files." },
-  memory: { label: "Free memory", idle: "Stops leftover CLIs of closed panes and releases cache under memory pressure." },
-  check: { label: "Check health", idle: "Space and every enabled CLI." },
-  update: { label: "Update & repair", idle: "Updates every CLI that needs it and applies recommended repairs. Custom code is verified and Space settings re-applied; a failed update rolls back." }
+const stepCopy: Record<MaintenanceAutopilotStepId, { label: string; idle: string; tool: string }> = {
+  cleanup: { label: "Clean up storage", idle: "Empty tasks, orphaned pane homes and temporary files.", tool: "cli-session-cleanup" },
+  memory: { label: "Free memory", idle: "Stops leftover CLIs of closed panes and releases cache under memory pressure.", tool: "reclaim-safe-memory" },
+  check: { label: "Check health", idle: "Space and every enabled CLI.", tool: "space-cli-maintenance" },
+  update: { label: "Update & repair", idle: "Updates every CLI that needs it and applies recommended repairs. Custom code is verified and Space settings re-applied; a failed update rolls back.", tool: "cli-update-all" }
 };
 const stepOrder: MaintenanceAutopilotStepId[] = ["cleanup", "memory", "check", "update"];
 const pollMs = 2_000;
 
-function browserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
-
 function hourLabel(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00`;
-}
-
-function relativeTime(iso: string | null, now: number): string {
-  if (!iso) return "";
-  const elapsed = now - Date.parse(iso);
-  if (!Number.isFinite(elapsed)) return "";
-  const minutes = Math.round(elapsed / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
-
-function nextRunLabel(iso: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 function StepIcon({ status }: { status: MaintenanceAutopilotStep["status"] }) {
@@ -156,8 +130,6 @@ export function MaintenanceHub({ client = api, onOpenTool }: {
       : status.lastRun
         ? `${status.lastRun.trigger === "SCHEDULED" ? "Nightly run" : "Last run"} ${relativeTime(status.lastRun.finishedAt ?? status.lastRun.startedAt, now)} · ${status.lastRun.summary}`
         : "Not run yet. One tap runs every step below.";
-  const needsReview = !status?.currentRun && status?.lastRun && status.lastRun.status !== "SUCCEEDED";
-  const otherZone = schedule && schedule.timeZone !== browserTimeZone() ? ` (${schedule.timeZone})` : "";
 
   return (
     <section className="maintenance-hub" aria-label="One-tap maintenance" aria-busy={starting || saving}>
@@ -185,21 +157,19 @@ export function MaintenanceHub({ client = api, onOpenTool }: {
                 <strong>{stepCopy[id].label}{step ? <em> · {statusWord[stepStatus]}</em> : null}</strong>
                 <small>{detail}</small>
               </span>
+              {onOpenTool && !running && (stepStatus === "WARNING" || stepStatus === "FAILED") ? (
+                <button type="button" className="maintenance-hub-link" aria-label={`Open ${stepCopy[id].label}`} onClick={() => onOpenTool(stepCopy[id].tool)}>Open</button>
+              ) : null}
             </li>
           );
         })}
       </ol>
-      {needsReview && onOpenTool ? (
-        <button type="button" className="maintenance-hub-link" onClick={() => onOpenTool("space-cli-maintenance")}>
-          Open check & repair details
-        </button>
-      ) : null}
       <div className="maintenance-hub-schedule">
         <SpaceToggle
           name="maintenance-autopilot-nightly"
           label="Run automatically every night"
           detail={schedule?.enabled
-            ? `Next run ${nextRunLabel(schedule.nextRunAt)}${otherZone}. The same safe steps; history is never purged automatically.`
+            ? `Next run ${nextRunLabel(schedule)}. The same safe steps; history is never purged automatically.`
             : "The same safe steps, while you sleep. History is never purged automatically."}
           checked={Boolean(schedule?.enabled)}
           disabled={!schedule || saving}

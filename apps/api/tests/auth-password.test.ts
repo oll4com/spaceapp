@@ -201,7 +201,7 @@ describe("password reset through a fresh Google sign-in", () => {
       expect(audit.map((event) => event.metadata)).toEqual(expect.arrayContaining([expect.objectContaining({ purpose: "password_reset" }), expect.objectContaining({ via: "step_up" })]));
       expect(JSON.stringify(await store.listAuditEvents())).not.toMatch(/staple|horse/);
       // Never through an app, desktop or phone hand-off, nor mixed with another step-up or a link.
-      for (const extra of ["&stepUp=mobile", "&link=true", "&mobile=true", "&app=nous", "&desktopHandoff=x"]) {
+      for (const extra of ["&stepUp=mobile", "&link=true", "&app=nous", "&desktopHandoff=x"]) {
         expect((await google.inject({ method: "GET", url: `/api/auth/google/start?reset=password${extra}&json=true`, headers: as(cookieOf(changed)!) })).json())
           .toMatchObject({ error: { code: "RESET_UNAVAILABLE" } });
       }

@@ -145,7 +145,7 @@ export async function readReasonixSessionIndex(
   }
 }
 
-const reasonixPromptLeadLabelPattern = /^(?:\[(?:image|screenshot|file|video)\s*#\d+\]\s*)+/iu;
+const reasonixPromptLeadLabelPattern = /^(?:\[[a-z]+\s*#\d+\]\s*)+/iu;
 
 /** Normalizes a pane prompt/session preview for tolerant comparison (labels, case, accents, spacing). */
 export function normalizeReasonixPrompt(text: string | null | undefined): string {

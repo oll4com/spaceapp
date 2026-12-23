@@ -62,7 +62,7 @@ export function renderTokenReview({ facts, projects, accounts, names, since, day
   });
   const total = (rows: NousTurnFacts[]) => usd(rows.reduce((value, turn) => value + (turn.costUsd ?? 0), 0));
   const goals = [sum(now.filter((turn) => turn.goalId), (turn) => turn.goalId!, (turn) => turn.costUsd ?? 0), sum(then.filter((turn) => turn.goalId), (turn) => turn.goalId!, (turn) => turn.costUsd ?? 0)] as const;
-  const goalLine = [...goals[0].entries()].sort((a, b) => b[1].cost - a[1].cost).slice(0, 10).map(([goal, entry]) => {
+  const goalLine = [...goals[0].entries()].sort((a, b) => b[1].cost - a[1].cost).map(([goal, entry]) => {
     const old = goals[1].get(goal);
     return `"${names.get(goal) ?? goal}" ${usd(entry.cost)} / ${entry.count} turns (before ${old ? `${usd(old.cost)} / ${old.count}` : "none"})`;
   });

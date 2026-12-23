@@ -1730,7 +1730,7 @@ describe("TerminalPane uploads and paste", () => {
     });
     await waitFor(() =>
       expect(inputFrames()).toEqual([
-        { type: "input", data: "synthetic-pasted-api-key", leaseId: "cli_control_lease:stale" }
+        { type: "input", data: "\u001b[200~synthetic-pasted-api-key\u001b[201~", leaseId: "cli_control_lease:stale" }
       ])
     );
 
@@ -1769,8 +1769,8 @@ describe("TerminalPane uploads and paste", () => {
 
     await waitFor(() =>
       expect(inputFrames()).toEqual([
-        { type: "input", data: "synthetic-pasted-api-key", leaseId: "cli_control_lease:stale" },
-        { type: "input", data: "synthetic-pasted-api-key", leaseId: "cli_control_lease:fresh" }
+        { type: "input", data: "\u001b[200~synthetic-pasted-api-key\u001b[201~", leaseId: "cli_control_lease:stale" },
+        { type: "input", data: "\u001b[200~synthetic-pasted-api-key\u001b[201~", leaseId: "cli_control_lease:fresh" }
       ])
     );
     expect(screen.queryByText("Terminal control kept changing. Take the terminal again and retry this input.")).toBeNull();
@@ -1880,6 +1880,43 @@ describe("TerminalPane uploads and paste", () => {
 
     expect(socket.sent.map((frame) => JSON.parse(frame) as { type?: string }).filter((frame) => frame.type === "input")).toEqual([]);
     expect(screen.queryByText("Terminal control changed. Check the prompt before sending again.")).toBeNull();
+  });
+
+  it("asks for control again when a denied takeover leaves typed input waiting", async () => {
+    MockWebSocket.autoReady = false;
+    MockWebSocket.protocolVersion = 2;
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    const socket = MockWebSocket.instances[0]!;
+    const receive = (message: object) =>
+      act(() => void socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) })));
+    const sent = (type: string) =>
+      socket.sent.map((frame) => JSON.parse(frame) as { type?: string; data?: string }).filter((frame) => frame.type === type);
+    receive({
+      type: "ready",
+      paneId: "pane:cli-upload",
+      sessionId: "cli_session:test-upload",
+      runtimeId: "cli:codex",
+      protocolVersion: 2,
+      clientMode: "INTERACTIVE",
+      controlState: "HELD_BY_OTHER",
+      leaseId: "cli_control_lease:previous-socket",
+      heartbeatIntervalMs: 10_000
+    });
+    receive({ type: "status", status: "RUNNING", statusReason: "Attached to CLI process.", replayContinuity: "COMPLETE" });
+    await waitFor(() => expect(xtermMock.instances[0]?.textarea).toBeTruthy());
+
+    act(() => xtermMock.instances[0]?.emitData("hello"));
+    await waitFor(() => expect(sent("control_takeover")).toHaveLength(1));
+    expect(sent("control_request")).toHaveLength(0);
+
+    receive({ type: "control_denied", code: "CLI_LEASE_STALE", message: "CLI terminal control changed before takeover." });
+    expect(sent("control_request")).toHaveLength(1);
+    expect(sent("input")).toHaveLength(0);
+
+    receive({ type: "control_granted", leaseId: "cli_control_lease:fresh", expiresAt: "2026-07-05T00:06:00.000Z" });
+    await waitFor(() => expect(sent("input")).toEqual([{ type: "input", data: "hello", leaseId: "cli_control_lease:fresh" }]));
   });
 
   it("reconnects the same pane to the NORMAL session announced after LOGIN", async () => {
@@ -5849,7 +5886,7 @@ describe("TerminalPane uploads and paste", () => {
     });
 
     await waitFor(() =>
-      expect(MockWebSocket.instances[0]?.sent).toContain(JSON.stringify({ type: "input", data: "local demo paste" }))
+      expect(MockWebSocket.instances[0]?.sent).toContain(JSON.stringify({ type: "input", data: "\u001b[200~local demo paste\u001b[201~" }))
     );
     expect(nativeRead).not.toHaveBeenCalled();
     expect(nativeReadText).not.toHaveBeenCalled();
@@ -6119,7 +6156,7 @@ describe("TerminalPane uploads and paste", () => {
       }
     });
 
-    expect(MockWebSocket.instances[0]?.sent).toContain(JSON.stringify({ type: "input", data: "echo hello" }));
+    expect(MockWebSocket.instances[0]?.sent).toContain(JSON.stringify({ type: "input", data: "\u001b[200~echo hello\u001b[201~" }));
   });
 
   it("copies the full CLI buffer and falls back when clipboard permissions reject", async () => {
@@ -6778,11 +6815,11 @@ describe("TerminalPane uploads and paste", () => {
     ["cli:gemini", ["\u001b[Z"], ["/permissions", "\r"]],
     ["cli:qwen", ["/plan", "\r"], ["/approval-mode", "\r"]],
     ["cli:kimi", ["/plan", "\r"], ["/permission", "\r"]],
-    ["cli:grok", ["/plan", "\r"], ["/always-approve", "\r"]],
+    ["cli:grok", ["/plan", "\r"], ["\u001b[Z"]],
     ["cli:cursor", ["/plan", "\r"], ["/settings", "\r"]],
     ["cli:copilot", ["\u001b[Z"], ["/permissions", "\r"]],
     ["cli:deepseek", ["\u001b[Z"], ["\u0019"]],
-    ["cli:opencode", ["\t"], ["\u0010", "auto-approve permissions"]],
+    ["cli:opencode", ["\u001b[Z"], ["\u0010", "permissions"]],
     ["cli:hermes", ["/plan "], ["/yolo", "\r"]]
   ] as const)("routes both mode shortcuts through the owning %s session", async (runtimeId, plan, permissions) => {
     apiMock.activeCliSession.mockResolvedValueOnce(cliSessionResponse("ticket", "IDLE", true, { runtimeId, sessionId: "cli_session:modes" }));
@@ -6802,6 +6839,24 @@ describe("TerminalPane uploads and paste", () => {
     }
   });
 
+  it.each([
+    ["cli:omp", ["/hotkeys", "\r"]],
+    ["cli:codex", ["?"]],
+    ["cli:cursor", []]
+  ] as const)("sends a help shortcut picked by id as %s's own command", async (runtimeId, expected) => {
+    apiMock.activeCliSession.mockResolvedValueOnce(cliSessionResponse("ticket", "IDLE", true, { runtimeId, sessionId: "cli_session:help" }));
+    apiMock.cliTerminalWebSocketUrl.mockImplementation((ticket: { paneId: string; sessionId: string }) =>
+      `ws://space.test/terminal?paneId=${encodeURIComponent(ticket.paneId)}&sessionId=${encodeURIComponent(ticket.sessionId)}&runtimeId=${encodeURIComponent(runtimeId)}`);
+    render(<TerminalPane pane={cliPane({ terminalRuntimeId: runtimeId })} terminalFontSize={12} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "CLI shortcuts" }).hasAttribute("disabled")).toBe(false));
+    const socket = MockWebSocket.instances[0]!;
+    const inputs = () => socket.sent.map(frame => JSON.parse(frame)).filter(frame => frame.type === "input").map(frame => frame.data);
+    socket.sent.length = 0;
+    act(() => window.dispatchEvent(new CustomEvent("space:terminal-pane-action", { detail: { paneId: "pane:cli-upload", action: "cli_shortcut", commandId: "help" } })));
+    if (!expected.length) expect(await screen.findByText("This CLI does not have this command.")).toBeTruthy();
+    await waitFor(() => expect(inputs()).toEqual(expected));
+  });
+
   it.each(["cli:omp", "cli:droid", "cli:muse"] as const)("stops a %s task from the pane menu with Escape, its own interrupt key", async (runtimeId) => {
     apiMock.activeCliSession.mockResolvedValueOnce(cliSessionResponse("ticket", "IDLE", true, { runtimeId, sessionId: "cli_session:stop" }));
     apiMock.cliTerminalWebSocketUrl.mockImplementation((ticket: { paneId: string; sessionId: string }) =>
@@ -6817,7 +6872,7 @@ describe("TerminalPane uploads and paste", () => {
 
   it.each([
     ["cli:codex", ["/plan", "\r"]],
-    ["cli:opencode", ["\t"]],
+    ["cli:opencode", ["\u001b[Z"]],
     ["cli:kimi", ["/plan", "\r"]],
     ["cli:deepseek", ["\u001b[Z"]]
   ] as const)("enables Plan mode from the pane menu with the native %s control", async (runtimeId, expected) => {
@@ -7431,7 +7486,17 @@ describe("TerminalPane uploads and paste", () => {
     expect(socket.sent.filter((frame) => frame === chord)).toHaveLength(1);
     expect(socket.sent).not.toContain(JSON.stringify({ type: "input", data: "\u001b" }));
 
+    // Operator 22/12: a finished turn whose background shells run on still reads as running; the button opens Claude's shell view.
     show(prompt);
+    const shells = await screen.findByRole("button", { name: "Show background shells" });
+    expect(shells.getAttribute("data-state")).toBe("running");
+    expect(workingStates.at(-1)).toBe(true);
+    expect(availabilities.at(-1)?.turnRunning).toBe(false);
+    fireEvent.click(shells);
+    expect(socket.sent).toContain(JSON.stringify({ type: "input", data: "\u001b[B\r" }));
+    expect(socket.sent.filter((frame) => frame === chord)).toHaveLength(1);
+
+    show("────\n❯ \n────\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents");
     await waitFor(() => expect(screen.getByRole("button", { name: "Send prompt" }).getAttribute("data-state")).toBe("idle"));
     expect(workingStates.at(-1)).toBe(false);
 

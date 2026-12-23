@@ -457,11 +457,12 @@ function descendantPids(rootPid: number, children: Map<number, number[]>): Set<n
 }
 
 function runtimeForSharedProcess(row: SystemAnalyticsProcessRow): string | null {
-  if (/chrome[_-]devtools[_-]mcp/i.test(row.commandLine)) return null;
+  if (/chrome[_-]devtools[_-]mcp/i.test(row.commandLine)) return null; // format: file-path
   const processName = row.name.toLocaleLowerCase();
   const executableTokens = row.commandLine.trim().split(/\s+/).slice(0, 8).map((token) => {
     const unquoted = token.replace(/^["']|["']$/g, "");
     const base = unquoted.split(/[\\/]/).at(-1)?.toLocaleLowerCase() ?? "";
+    // format: file-path
     return base.replace(/\.(?:cjs|mjs|js|exe)$/i, "");
   });
   for (const descriptor of cliRuntimeDescriptors) {
@@ -877,7 +878,7 @@ export class SystemAnalyticsService {
     const nowMs = this.now().getTime();
     if (!force && this.metadata && this.metadata.expiresAt > nowMs) return this.metadata;
     const rooms = await this.store.listRooms();
-    const panes = (await Promise.all(rooms.map((room) => this.store.listPanes(room.id, true)))).flat();
+    const panes = (await Promise.all(rooms.map((room) => this.store.listPanes(room.id, true, true)))).flat();
     const active = await Promise.resolve(
       this.store.listActivePaneCliSessionsForRuntimes(cliToggleRuntimeIds)
     ).catch(() => []);
@@ -899,7 +900,7 @@ export class SystemAnalyticsService {
     if (!force && this.historyCache && this.historyCache.expiresAt > nowMs) return this.historyCache;
     const metadata = await this.loadMetadata(force);
     const sessions = (await Promise.all(
-      [...metadata.panes.values()].map((pane) => Promise.resolve(this.store.listPaneCliSessions(pane.id, 100)).catch(() => []))
+      [...metadata.panes.values()].map((pane) => Promise.resolve(this.store.listPaneCliSessions(pane.id)).catch(() => []))
     )).flat();
     const result = {
       sessions,

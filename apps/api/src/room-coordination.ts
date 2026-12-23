@@ -5,6 +5,7 @@ import type { BrowserHostActorContext } from "@space/browser-host";
 import type { RoomAgentEvent } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
 import { SpaceConflictError, makeSpaceId, type SpaceStore } from "@space/runtime";
+import type { OperatorMessageRefs } from "./copilot-operator-order.js";
 import { defaultDeployQueueRoot, readDeployQueue, readDeployQueueTicket } from "./deploy-queue.js";
 import { sendApiError } from "./http-errors.js";
 import { defaultReleasesOptions } from "./instance-releases.js";
@@ -23,10 +24,11 @@ export function createRoomCoordination(deps: {
   devQueueRoot?: string;
   /** The room as the Room Agent describes it; the work blocks are appended. */
   describeRoom(roomId: string): Promise<string>;
+  operatorMessages: OperatorMessageRefs;
 }) {
   const { store, controlRepository } = deps;
   const roomWork = createRoomWork({
-    listPanes: async (roomId) => store.listPanes(roomId, true),
+    listPanes: async (roomId) => store.listPanes(roomId, true, true),
     queueRoots: [deps.deployQueueRoot ?? defaultDeployQueueRoot, deps.devQueueRoot ?? defaultReleasesOptions.devQueueRoot],
     trains: () => listReleaseTrains(controlRepository),
     registry: async () => Object.values((await new WorktreeService().readRegistry()).worktrees)
@@ -100,7 +102,8 @@ export function createRoomCoordination(deps: {
         const pane = await store.getPane(paneId);
         if (pane.roomId !== roomId || pane.isClosed) return sendApiError(reply, 403, "PANE_NOT_IN_ROOM", "The pane is not open in this room.");
         try {
-          return { text: await releaseTrain(input, { roomId, pane: { paneId: pane.id, name: pane.paneName ?? pane.title }, paneSelf: true }) };
+          return { text: await releaseTrain(input, { roomId, pane: { paneId: pane.id, name: pane.paneName ?? pane.title }, paneSelf: true,
+            orders: { owner: request.user.id, messages: deps.operatorMessages } }) };
         } catch (error) {
           if (error instanceof SpaceConflictError) return sendApiError(reply, 409, "RELEASE_TRAIN_CONFLICT", error.message);
           throw error;

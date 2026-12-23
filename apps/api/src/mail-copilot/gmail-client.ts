@@ -3,6 +3,7 @@ import { GmailMailboxError, retryAfterMs } from "../job-apply/gmail-mailbox.js";
 import { gmailCallKind as callKind, gmailErrorMessage, gmailRefusal, logGmailRateLimit, noteGmailCall } from "../job-apply/gmail-organize.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
 import { cachedGmailLabels } from "./gmail-labels-cache.js";
+import { AUTOMATED_MAIL_HEADERS } from "./automated-mail.js";
 export { mapLimited } from "../map-limited.js";
 
 // The Gmail REST calls the mailbox needs, one client per (owner, account) access token. Every call is one
@@ -15,7 +16,7 @@ export type GmailJson = Record<string, unknown>;
 export interface GmailClient {
   profile(): Promise<{ emailAddress: string; historyId: string }>;
   labels(): Promise<Array<{ id: string; name: string; type: string }>>;
-  labelUnread(id: string): Promise<number | null>;
+  labelCounts(id: string): Promise<{ unread: number; total: number } | null>;
   /** Gmail's own count of the label's threads (exact, no paging); throws when Gmail does not answer. */
   labelThreads(id: string): Promise<number>;
   /** `historyIds`: each listed thread's historyId, which changes with any change to the thread. */
@@ -27,7 +28,8 @@ export interface GmailClient {
   message(id: string, format: "metadata" | "full" | "raw"): Promise<GmailJson>;
   /** The account's verified "Send mail as" addresses (the primary one included), lower-case. */
   sendAs(): Promise<Array<{ email: string; name: string; isDefault: boolean }>>;
-  modifyThread(id: string, change: { addLabelIds: string[]; removeLabelIds: string[] }): Promise<void>;
+  /** Answers the thread's new id when the change moved it (IMAP renumbers a moved mail; Gmail never does). */
+  modifyThread(id: string, change: { addLabelIds: string[]; removeLabelIds: string[] }): Promise<string | void>;
   modifyMessage(id: string, change: { addLabelIds: string[]; removeLabelIds: string[] }): Promise<void>;
   trashThread(id: string, restore: boolean): Promise<void>;
   send(raw: string, threadId?: string, once?: boolean): Promise<{ id: string; threadId: string }>;
@@ -145,6 +147,7 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       const refusal = gmailRefusal(response.status, body);
       // Gmail names the time in Retry-After or in its message ("… Retry after 2026-12-03T10:00:00.000Z").
       const retryAfter = refusal !== "RATE_LIMIT" ? null : retryAfterMs(response.headers?.get("retry-after") ?? null, Date.now())
+        // format: iso-date
         ?? retryAfterMs(/Retry after (\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(String((body.error as { message?: unknown } | undefined)?.message ?? ""))?.[1] ?? null, Date.now());
       const waits = refusal === "RATE_LIMIT" && init.retryRateLimit !== false;
       if (refusal === "RATE_LIMIT" && key) logGmailRateLimit(key);
@@ -171,11 +174,12 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
         .filter((label) => label.id && label.name).map((label) => ({ id: label.id!, name: label.name!, type: label.type ?? "user" }));
       return key ? cachedGmailLabels(key, read) : read();
     },
-    async labelUnread(id) {
-      // An unread badge never waits out a rate limit: the 0.4 + 0.8 + 1.6 s ladder rarely clears Gmail's per-minute quota and held /state ~3.7 s (5/12).
+    async labelCounts(id) {
+      // A badge never waits out a rate limit: the 0.4 + 0.8 + 1.6 s ladder rarely clears Gmail's per-minute quota and held /state ~3.7 s (5/12).
       const body = await call(`/labels/${encodeURIComponent(id)}`, { retryRateLimit: false }).catch(() => null);
       const unread = Number(body?.threadsUnread ?? body?.messagesUnread);
-      return body && Number.isFinite(unread) ? unread : null;
+      const total = Number(body?.threadsTotal ?? body?.messagesTotal);
+      return body && Number.isFinite(unread) && Number.isFinite(total) ? { unread, total } : null;
     },
     async labelThreads(id) {
       const total = Number((await call(`/labels/${encodeURIComponent(id)}`)).threadsTotal);
@@ -202,7 +206,7 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       return { ids: ((body.messages as Array<{ id?: unknown }> | undefined) ?? []).flatMap((message) => typeof message.id === "string" ? [message.id] : []),
         nextPageToken: typeof body.nextPageToken === "string" ? body.nextPageToken : null };
     },
-    async thread(id, format, headers = ["From", "To", "Subject", "Date"]) {
+    async thread(id, format, headers = ["From", "To", "Subject", "Date", ...AUTOMATED_MAIL_HEADERS]) {
       const path = `/threads/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? headers.map((name) => `&metadataHeaders=${encodeURIComponent(name)}`).join("") : ""}`;
       if (format !== "metadata" || !key) return call(path);
       const listed = listedHistory.get(`${key}\n${id}`);
@@ -214,7 +218,7 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       return body;
     },
     // A reply needs Cc for its sender and the threading headers: metadata answers only the headers named.
-    message: (id, format) => call(`/messages/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? ["From", "To", "Cc", "Subject", "Date", "Message-ID", "References", "List-Unsubscribe"].map((name) => `&metadataHeaders=${name}`).join("") : ""}`),
+    message: (id, format) => call(`/messages/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? ["From", "To", "Cc", "Subject", "Date", "Message-ID", "References", ...AUTOMATED_MAIL_HEADERS].map((name) => `&metadataHeaders=${name}`).join("") : ""}`),
     async sendAs() {
       return ((await call("/settings/sendAs")).sendAs as Array<{ sendAsEmail?: string; displayName?: string; isDefault?: boolean; isPrimary?: boolean; verificationStatus?: string }> | undefined ?? [])
         .filter((entry) => entry.sendAsEmail && (entry.isPrimary || entry.verificationStatus === "accepted"))

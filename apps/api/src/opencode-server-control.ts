@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   openCodeServerIsHealthy,
+  openCodeSharedServerPort,
   opencodeDirectParityRoot,
   readOpenCodeServerControl,
   resolveOpenCodeTitleFallbackControl,
@@ -14,7 +15,10 @@ import { SpaceFeatureDisabledError } from "@space/runtime";
  * The live OpenCode server control of a pane's CLI session: its control file, else its session mapping on the shared
  * server; refused (OPENCODE_SESSION_CONTROL_UNAVAILABLE) when neither answers, so the session is left unchanged.
  */
-export function createOpenCodeServerControlResolver(options: { opencodeStateRoot?: string }) {
+export function createOpenCodeServerControlResolver(options: {
+  opencodeStateRoot?: string;
+  userHost?: (paneId: string) => Promise<{ stateRoot: string; serverHost: string } | null>;
+}) {
   const readOpenCodeServerControlFromMapping = async (spaceSessionId: string, stateRoot?: string): Promise<OpenCodeServerControl | null> => {
     const resolvedStateRoot = stateRoot ?? join(opencodeDirectParityRoot, "state");
     const safeName = spaceSessionId.replace(/[^A-Za-z0-9_.-]/g, "_");
@@ -37,8 +41,12 @@ export function createOpenCodeServerControlResolver(options: { opencodeStateRoot
     }
   };
   const resolveOpenCodeServerControl = async (session: PaneCliSession): Promise<OpenCodeServerControl> => {
-    let control = await readOpenCodeServerControl(session.sessionId, options.opencodeStateRoot);
-    if (!control) {
+    const userHost = await options.userHost?.(session.paneId);
+    let control = await readOpenCodeServerControl(session.sessionId, userHost?.stateRoot ?? options.opencodeStateRoot);
+    if (userHost) {
+      // The user can write this file: its address would let them point the core at any internal service.
+      if (control) control = { ...control, serverHost: userHost.serverHost, serverPort: openCodeSharedServerPort };
+    } else if (!control) {
       control = await readOpenCodeServerControlFromMapping(session.sessionId, options.opencodeStateRoot);
     }
     if (!control || !(await openCodeServerIsHealthy(control))) {

@@ -485,9 +485,9 @@ describe("room agent monitor", () => {
     // A new shared file is recorded at once, and so is a merge conflict.
     await step([pair(["docs/quality/KNOWN_LIMITATIONS.md", "review-findings.json", "apps/api/src/app.ts"])]);
     expect(await recorded()).toBe(2);
-    await step([{ title: "Dana's queue ticket q-1 hit a merge conflict", detail: "Conflicting files: a.ts.", files: ["a.ts"] }]);
+    await step([{ title: "Dana's queue ticket q-1 hit a merge conflict", detail: "Conflicting files: a.ts.", files: ["a.ts"], conflict: true }]);
     await step([]);
-    await step([{ title: "Dana's queue ticket q-1 hit a merge conflict", detail: "Conflicting files: a.ts.", files: ["a.ts"] }]);
+    await step([{ title: "Dana's queue ticket q-1 hit a merge conflict", detail: "Conflicting files: a.ts.", files: ["a.ts"], conflict: true }]);
     expect(await recorded()).toBe(4);
     // After the hour the same files are recorded again.
     await step([]);

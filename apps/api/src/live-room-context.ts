@@ -13,7 +13,7 @@ export async function buildLiveRoomContext(input: {
     tasks?: Array<{ taskId: string; title: string; status: string; timing?: { source: string } }>;
   }>;
 }): Promise<LiveRoomContext> {
-  const panes = await Promise.all(input.panes.filter(p => !p.isClosed).slice(0, 16).map(async pane => {
+  const panes = await Promise.all(input.panes.filter(p => !p.isClosed).map(async pane => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observed = await Promise.race([
       input.inspect(pane).catch(() => null),

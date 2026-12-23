@@ -31,9 +31,9 @@ export function AgentChip({ kind, pane, runtimeOptions, switching, onSwitchRunti
     if (!menuOpen) return;
     const onPointer = (event: PointerEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false); };
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setMenuOpen(false); };
-    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("pointerdown", onPointer, true);
     window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("pointerdown", onPointer); window.removeEventListener("keydown", onKey); };
+    return () => { window.removeEventListener("pointerdown", onPointer, true); window.removeEventListener("keydown", onKey); };
   }, [menuOpen]);
 
   return (

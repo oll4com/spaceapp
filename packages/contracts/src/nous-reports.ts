@@ -81,6 +81,10 @@ export interface NousJobReport {
 export const NOUS_CRYPTO_VERDICTS = ["PASS", "FAIL", "INSUFFICIENT", "RESEARCH", "SKIP", "PENDING", "OTHER"] as const;
 export type NousCryptoVerdict = (typeof NOUS_CRYPTO_VERDICTS)[number];
 
+/** Why a method was rejected, as the table's "Reasons" column names it (several joined with " · "). */
+export const NOUS_CRYPTO_REASONS = ["Success rate below 70%", "Net result negative after costs", "No trade or opportunity found", "Program closed or nothing open",
+  "Needs capital or the operator", "Reviewed only, never run", "One-off or not repeatable", "Not eligible"] as const;
+
 export interface NousCryptoRow {
   id: string;
   method: string;

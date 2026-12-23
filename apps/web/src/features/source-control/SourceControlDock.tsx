@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { pressedBackdrop } from "../ui-controls/backdrop.js";
 import { ChevronRight, Download, FolderPlus, GitBranch, GitMerge, Minus, Plus, RefreshCw, Settings, Star, Trash2, Undo2, Upload, X } from "../ui-theme/app-icons.js";
 import type { AnyProjectBinding, Pane, GitFileChange, GitFileDiff, GitOperation, GitOperationInput, GitRemoteRepository, GitStatusSnapshot, OpenProjectResult, CreateRoomPanesRequest, ProjectDefaultRepositories, PullRequestStatus, RepositoryIssue, RepositoryProviderId, RepositoryProviderState, SpaceWorktree, WorktreeReview } from "@space/contracts";
 import { normalizeProjectBinding } from "@space/contracts";
@@ -29,6 +30,7 @@ import { SourceControlDiffModal, type DiffReviewNote } from "./SourceControlDiff
 import { draftCommitMessage, draftPullRequest, pullRequestDraftUrl } from "./pull-request-link.js";
 import { writeClipboardText } from "../clipboard-dock/clipboard-events.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { publicInstall } from "../pane-visibility/server-modules.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 interface Project { label: string; path: string }
@@ -62,7 +64,7 @@ function Dialog({ title, children, onClose }: { title: string; children: React.R
     ref.current?.querySelector<HTMLElement>("button")?.focus();
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, []);
-  return <dialog ref={ref} className="source-control-dialog" aria-label={title} onCancel={event => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={ref} className="source-control-dialog" aria-label={title} onCancel={event => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (pressedBackdrop(event)) onClose(); }}>
     <header><strong>{title}</strong><DockIconButton label={`Close ${title}`} icon={X} onClick={onClose} /></header>{children}
   </dialog>;
 }
@@ -758,7 +760,7 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
       {notice ? <DockNotice tone="success" onDismiss={() => setNotice(null)}>{notice}</DockNotice> : null}
 
       <div className="source-control-body">
-        {canViewDeploys ? <DeployActivityPanel client={deployClient} active={isDockActive} refreshKey={deployRefresh} /> : null}
+        {canViewDeploys && !publicInstall() ? <DeployActivityPanel client={deployClient} active={isDockActive} refreshKey={deployRefresh} /> : null}
         <div className="source-control-selectors">
           <label>Project<select aria-label="Project" value={project} disabled={busy || publishBusy} onChange={event => setProject(event.target.value)}>
             {!projectOptions.length ? <option value="">No projects</option> : null}{projectOptions.map(p => <option key={p.path} value={p.path}>{p.label}</option>)}
@@ -828,7 +830,7 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
           <div className="source-control-branch">
             <GitBranch size={14} aria-hidden="true" />
             {snapshot.branch
-              ? <span>{snapshot.branch}</span>
+              ? <span title={snapshot.branch}>{snapshot.branch}</span>
               : <span title={snapshot.initialized ? "No branch is checked out (detached HEAD). Commits made here belong to no branch." : undefined}>{snapshot.initialized ? "Detached (no branch)" : "No repository"}</span>}
             {pullRequest ? <a className={`source-control-pr-link source-control-pr-state is-${pullRequest.checks?.failed ? "failing" : pullRequest.state}`}
               href={pullRequest.checks?.failedUrl ?? pullRequest.url} target="_blank" rel="noopener noreferrer" title={pullRequest.title}>{pullRequestLabel(pullRequest)}</a> : null}
@@ -881,7 +883,7 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
                     {snapshot.comparison?.headDate ? (
                       <span className="source-control-meta-date" title={`Remote commit date: ${snapshot.comparison.headDate}`}>· {formatCommitDate(snapshot.comparison.headDate)}</span>
                     ) : snapshot.comparison?.checkedAt ? (
-                      <span className="source-control-meta-date" title={`Checked at: ${snapshot.comparison.checkedAt}`}>· Checked {formatCommitDate(snapshot.comparison.checkedAt)}</span>
+                      <span className="source-control-meta-date" title={`Checked at: ${snapshot.comparison.checkedAt}`}>Checked {formatCommitDate(snapshot.comparison.checkedAt)}</span>
                     ) : null}
                   </span>
                 </div>

@@ -72,7 +72,7 @@ const SPACE_GATEWAY_FALLBACK_MODELS: Record<string, ChessCliModel[]> = {
   ],
   "space-gateway-adaption": [
     { id: "space-gateway-adaption/glm-5.3-flash", name: "glm-5.3-flash", efforts: ["low", "medium", "high"] },
-    { id: "space-gateway-adaption/deepseek-v4-flash", name: "deepseek-v4-flash", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-adaption/deepseek-v4.1-flash-1017", name: "deepseek-v4.1-flash-1017", efforts: ["low", "medium", "high"] },
     { id: "space-gateway-adaption/glm-5.2", name: "glm-5.2", efforts: ["low", "medium", "high"] },
     { id: "space-gateway-adaption/qwen3.5-397b", name: "qwen3.5-397b", efforts: ["low", "medium", "high"] },
     { id: "space-gateway-adaption/qwen3.8-27b", name: "qwen3.8-27b", efforts: ["low", "medium", "high"] },

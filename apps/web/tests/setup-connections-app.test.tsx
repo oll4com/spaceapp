@@ -263,14 +263,14 @@ describe("Setup & connections App integration", () => {
       await vi.advanceTimersByTimeAsync(2_000);
     });
     expect(screen.queryByRole("heading", { name: "Setup & connections" })).toBeNull();
-    expect(screen.queryByText(/is functional. Continue/)).toBeNull();
+    expect(screen.queryByText(/is ready to use/)).toBeNull();
     verified = true;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000);
     });
     vi.useRealTimers();
 
-    expect(await screen.findByText("Codex CLI is functional. Continue with the next tool when you are ready.")).toBeTruthy();
-    expect(screen.getAllByText("Functional")).toHaveLength(1);
+    expect(await screen.findByText("Codex CLI is ready to use.")).toBeTruthy();
+    expect(screen.getAllByText("Working")).toHaveLength(1);
   });
 });

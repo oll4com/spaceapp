@@ -377,7 +377,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
         {/* Sidebar Folder Tree & Bookmarks */}
         <FileFolderTree
           currentPath={currentPath}
-          workspaceRoot={workspaceRoot}
+          workspaceRoot={isOutsideDefaultWorkspace && mode === "admin" ? effectiveProjectPath! : workspaceRoot}
           mode={mode}
           onNavigate={handleNavigate}
           collapsed={!sidebarVisible}

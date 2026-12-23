@@ -20,7 +20,7 @@ export class SetupSelectedServiceVerification {
   private id(ownerId: string, featureId: SetupFeatureId) { return `setup:service:${hash(ownerId).slice(0, 24)}:${featureId.replace(":", "-")}`; }
   async choices(ownerId: string, featureId: SetupFeatureId) {
     const probe = this.services[featureId]; if (!probe) throw fail();
-    const choices = z.array(choiceSchema).max(100).parse(await probe.list(ownerId));
+    const choices = z.array(choiceSchema).parse(await probe.list(ownerId));
     if (new Set(choices.map(choice => choice.id)).size !== choices.length) throw fail();
     return choices;
   }

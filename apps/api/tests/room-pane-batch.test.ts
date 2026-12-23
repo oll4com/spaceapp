@@ -404,11 +404,11 @@ it("connects a complete pane phrase on the Room Agent message endpoint to the ba
   try {
     const submit = (content: string) => app.inject({ method: "POST", url: `/api/rooms/${room.id}/room-agent/messages`,
       headers: { cookie, [csrfHeaderName]: csrfToken }, payload: { content, clientRequestId: "direct:endpoint" } });
-    const first = await submit("άνοιξε 2 codex panes");
+    const first = await submit("/open 2 codex");
     expect(first.statusCode).toBe(202);
     expect(first.json().directCommand.status).toBe("COMPLETED");
     expect(store.listPanes(room.id)).toHaveLength(2);
-    expect((await submit("άνοιξε 2 codex panes")).json().directCommand.status).toBe("REPLAYED");
+    expect((await submit("/open 2 codex")).json().directCommand.status).toBe("REPLAYED");
     expect((await submit("A different request")).statusCode).toBe(409);
     expect(chatModel.stream).not.toHaveBeenCalled();
   } finally { await app.close(); }

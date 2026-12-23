@@ -32,14 +32,14 @@ describe("1: every open pane comes back, whatever its verdict", () => {
 describe("2-3: idle past 60 min is an item the turn must act on", () => {
   const scored = [{ id: jack.id, label: "Jack", detail: "idle or finished 3 h · -2 an hour past 60 min" }, { id: andy.id, label: "Andy", detail: "idle or finished 2 h" },
     { id: bob.id, label: "Bob", detail: "idle or finished 11 h" }, { id: "pane:gone0001", label: "Gone", detail: "idle or finished 5 h" }];
-  const panes = [input(jack, "idle", { check: { verdict: "WAITING_OPERATOR", note: "asks" } as never }), input(andy, "working"), input(bob, "done")];
+  const panes = [input(jack, "idle", { check: { verdict: "WAITING_OPERATOR", note: "asks\nagain" } as never }), input(andy, "working"), input(bob, "done")];
   const run = (extra: Partial<Parameters<typeof idlePaneItems>[0]> = {}) => idlePaneItems({ scored, panes, now, promptedAt: () => -Infinity, listedAt: () => -Infinity, operatorHold: () => null, ...extra });
 
   it("lists the Score's idle panes still open and not working, with the Score's own count, once an hour, not after a prompt from Nous", () => {
     const { items, section } = run();
     expect(items.map((item) => item.paneName)).toEqual(["Felix/Jack", "Felix/Bob"]);
     expect(section).toContain("no act from you: 2 (Score levers \"Idle open panes\": 4)");
-    expect(items[0]!.line).toContain("your verdict WAITING_OPERATOR \"asks\"");
+    expect(items[0]!.line).toContain("your verdict WAITING_OPERATOR \"asks again\""); // one row per item: stewardStanding splits by line
     expect(run({ promptedAt: (id) => id === jack.id ? now - 10 * 60_000 : -Infinity }).items.map((item) => item.paneName)).toEqual(["Felix/Bob"]);
     expect(run({ listedAt: () => now - 30 * 60_000 }).items).toEqual([]);
   });
@@ -96,13 +96,33 @@ describe("the idle-panes warn is logged when panes are listed, not every tick wh
 describe("18/12 (nous_msg:ce6e1381): panes the close guard holds stay out of the idle round", () => {
   it("leaves a held pane out and names it with its hold, so no save or close is sent to be refused", () => {
     const scored = [{ id: jack.id, label: "Jack", detail: "idle 3 h" }, { id: bob.id, label: "Bob", detail: "idle 2 h" }];
-    const { items, section } = idlePaneItems({ scored, held: new Map([[jack.id, "plan-open"]]), panes: [input(jack, "idle"), input(bob, "done")], now,
+    const { items, section } = idlePaneItems({ scored, held: new Map([[jack.id, "waiting-operator"]]), panes: [input(jack, "idle"), input(bob, "done")], now,
       promptedAt: () => -Infinity, listedAt: () => -Infinity, operatorHold: () => null });
     expect(items.map((item) => item.paneName)).toEqual(["Felix/Bob"]);
-    expect(section).toContain("1 held by Space's close guard left out: Jack (plan-open)");
+    expect(section).toContain("1 held by Space's close guard left out: Jack (waiting-operator)");
   });
 
-  it("the tick reads the guard's own hold: a pane whose last own report is not DONE (plan-open) is not listed", async () => {
+  it("21/12: a plan-open pane is asked for its next step, never a save or close; one whose plan records a wait stays out", () => {
+    const scored = [{ id: jack.id, label: "Jack", detail: "idle 3 h" }];
+    const list = (plan: Record<string, unknown> | null, extra: Partial<Parameters<typeof idlePaneItems>[0]> = {}) => idlePaneItems({ scored, held: new Map([[jack.id, "plan-open"]]),
+      panes: [input(jack, "idle", { plan: plan && { id: "clipboard:planjack0001", ...plan } } as never)], now, promptedAt: () => -Infinity, listedAt: () => -Infinity, operatorHold: () => null, ...extra }).items;
+    const [item] = list({});
+    expect(item!.line).toContain("send its next runnable step or \"continue\"");
+    expect(item!.line).toContain("never \"save to memory\" nor close");
+    expect(item!.line.length).toBeLessThan(500);
+    expect(itemActed(item!, [act("space_send_to_pane", { pane: jack.id, text: "step 3" })])).toBe(true);
+    expect(itemActed(item!, [act("space_plan_update", { id: "clipboard:planjack0001", waitsOn: { kind: "PROMOTE" } })])).toBe(true);
+    expect(list(null)).toHaveLength(1);
+    expect(list({ waitsOn: { kind: "NOUS" } })).toHaveLength(1);
+    expect(list({ waitsOn: { kind: "DATE", until: ago(5) } })).toHaveLength(1);
+    expect(list({ waitsOn: { kind: "PROMOTE" } })).toEqual([]);
+    expect(list({ waitsOn: { kind: "DATE", until: ago(-5) } })).toEqual([]);
+    expect(list({ parked: { reason: "promote", conditions: [], resumedAt: null } })).toEqual([]);
+    expect(list({ parked: { reason: "promote", conditions: [], resumedAt: ago(5) } })).toHaveLength(1);
+    expect(list({}, { operatorHold: () => "their prompt 20 min ago" })[0]!.line).toContain("flag only");
+  });
+
+  it("the tick reads the guard's own hold: a pane whose last own report is not DONE (plan-open) is listed for its next step, not a save", async () => {
     const warn = vi.fn(), standing = vi.fn<StandingOrdersDeps["standing"]>(async () => "STARTED");
     const owned = { ...room, ownerUserId: "user:operator", order: 1 } as unknown as Room;
     const cli = { ...jack, terminalRuntimeId: "cli:claude", createdAt: ago(600), updatedAt: ago(180) } as Pane;
@@ -115,8 +135,8 @@ describe("18/12 (nous_msg:ce6e1381): panes the close guard holds stay out of the
       lastWorkReport: async () => ({ status, at: ago(180), summary: "step 2 of 4" }),
       idleScored: () => [{ id: jack.id, label: "Jack", detail: "idle or finished 3 h" }], log: { warn, info: vi.fn() } as never });
     await make("PROGRESS").tickOwner("user:operator");
-    expect(warn.mock.calls.filter(([, message]) => String(message).startsWith("Nous idle panes past 60 min"))).toHaveLength(0);
+    expect(JSON.stringify(standing.mock.calls[0])).toContain("its work is not finished");
     await make("DONE").tickOwner("user:operator");
-    expect(warn.mock.calls.filter(([, message]) => String(message).startsWith("Nous idle panes past 60 min"))).toHaveLength(1);
+    expect(JSON.stringify(standing.mock.calls[1])).not.toContain("its work is not finished");
   });
 });

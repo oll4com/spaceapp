@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { extractTerminalScreenWorkingTimeMs, isTerminalScreenRunningText } from "../src/features/terminal-pane/TerminalPane.js";
-import { claudeFooterLines, cliBuildModeState } from "../src/features/terminal-pane/cli-build-mode.js";
+import { extractTerminalScreenWorkingTimeMs, isTerminalScreenRunningText } from "../src/cli-adapters/terminal-screen.js";
+import { claudeFooterLines, cliBuildModeState } from "../src/cli-adapters/cli-build-mode.js";
 
 // Full-screen TUIs (OpenCode, Codex) paint every cell, so the scanned screen is mostly spaces.
 function paintedScreen(cols: number, rows: number, lines: Record<number, string>) {

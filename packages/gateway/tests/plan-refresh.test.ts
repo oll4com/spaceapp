@@ -61,7 +61,7 @@ describe("plan re-read on token refresh", () => {
         return json({ cloudaicompanionProject: "project-1", paidTier: { id: "g1-pro-tier", name: "Google AI Pro" }, currentTier: { id: "standard-tier" } });
       }
       if (String(url).includes("retrieveUserQuotaSummary")) {
-        return json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 1 }, { window: "weekly", remainingFraction: 1 }] }] });
+        return json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 1 }, { bucketId: "gemini-weekly", window: "weekly", remainingFraction: 1 }] }] });
       }
       return json({ access_token: "at-2", expires_in: 3600 });
     }) as unknown as typeof fetch;
@@ -97,8 +97,8 @@ describe("plan re-read on token refresh", () => {
       if (String(url).includes("retrieveUserQuota")) return quota();
       return json({ access_token: "at-2", expires_in: 3600 });
     }) as unknown as typeof fetch;
-    const served = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl: google(() => json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 0.5 }] }] })) }));
-    await refreshAntigravityAccountUsage({ repository: served.repository, pool: served.accounts, account: await served.account(), fetchImpl: google(() => json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 0.5 }] }] })) });
+    const served = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl: google(() => json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.5 }] }] })) }));
+    await refreshAntigravityAccountUsage({ repository: served.repository, pool: served.accounts, account: await served.account(), fetchImpl: google(() => json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.5 }] }] })) });
     expect(await served.account()).toMatchObject({ planType: "free", status: "ACTIVE", quotaGroups: [{ key: "gemini", primaryWindow: { usedPercent: 50 } }] });
 
     const refused = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl: google(() => json({}, 403)) }));
@@ -111,7 +111,7 @@ describe("plan re-read on token refresh", () => {
     const fetchImpl = (async (url: string) => {
       if (String(url).includes("loadCodeAssist")) return json({ cloudaicompanionProject: "project-1", currentTier: { id: "free-tier" },
         ...(verify ? { ineligibleTiers: [{ reasonCode: "VALIDATION_REQUIRED", validationErrorMessage: "Verify your account to continue.", tierId: "free-tier" }] } : {}) });
-      if (String(url).includes("retrieveUserQuota")) return quota === 200 ? json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 0.75 }] }] }) : json({}, quota);
+      if (String(url).includes("retrieveUserQuota")) return quota === 200 ? json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.75 }] }] }) : json({}, quota);
       return json({ access_token: "at-2", expires_in: 3600 });
     }) as unknown as typeof fetch;
     const free = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl }));
@@ -159,7 +159,7 @@ describe("plan re-read on token refresh", () => {
         return json({ cloudaicompanionProject: "project-1", currentTier: { id: "free-tier" },
           ...(verify ? { ineligibleTiers: [{ reasonCode: "VALIDATION_REQUIRED", validationErrorMessage: "Verify your account to continue.", validationUrl: continueUrl, tierId: "free-tier" }] } : {}) });
       }
-      if (String(url).includes("retrieveUserQuota")) return json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 1 }] }] });
+      if (String(url).includes("retrieveUserQuota")) return json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 1 }] }] });
       return json({ access_token: "at-2", expires_in: 3600 });
     }) as unknown as typeof fetch;
     const tested = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl }));

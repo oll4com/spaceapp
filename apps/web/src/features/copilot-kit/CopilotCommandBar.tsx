@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { CopilotRunStart, CopilotRunStarter } from "@space/contracts";
+import { relativeTime } from "../job-apply-pane/QueueTab.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { PanelRight, Play, Square } from "../ui-theme/app-icons.js";
 
@@ -32,6 +33,8 @@ export interface CopilotStatusProps {
   needsControls?: string;
   /** Operator 19/12: who started or resumed the active run, and when. */
   started?: CopilotRunStart | null;
+  /** The newest activity: what the copilot does now, or did last. */
+  now?: { message: string; createdAt: string } | null;
 }
 
 const STARTED_BY: Record<CopilotRunStarter, string> = { OPERATOR: "by you {time}", SPACE_CONTROL: "by Space Control {time}", AGENT: "by an agent {time}",
@@ -123,6 +126,7 @@ export function CopilotCommandBar({ ariaLabel, layout, agent, status, run, pause
           ) : null}
         </div>
       </div>
+      {status.now ? <p className="jc-bar-now" title={status.now.message}><time dateTime={status.now.createdAt}>{relativeTime(status.now.createdAt, Date.now(), language)}</time> {status.now.message}</p> : null}
     </header>
   );
 }

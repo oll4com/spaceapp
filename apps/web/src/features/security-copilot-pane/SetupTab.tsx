@@ -148,7 +148,7 @@ export function SetupTab({ pane, settings, hosts, runtimeOptions, switching, acc
                   return launch.accountProfileId ? t("New Security Copilot panes open with {agent} ({account} account) without asking.", { agent, account: launch.accountProfileId })
                     : t("New Security Copilot panes open with {agent} without asking.", { agent });
                 })()
-                : t("New Security Copilot panes ask which security engineer to use.")} {t("Change it in Settings → Security Copilot.")}
+                : t("New Security Copilot panes ask which security engineer to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

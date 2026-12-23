@@ -55,7 +55,7 @@ export function cellTurnBackend(deps: CellTurnDeps, secret: string): (body: Cell
         timeoutMs: body.timeoutMs, shell, mcpUrl: body.mcpUrl, mcpToken: signNousToken(secret, { ...claims, tenant: tenantId }), upstream
       }, signal);
       const parsed = parseNousTurnOutput(out.stdout || out.stderr);
-      return { text: parsed.text, isError: parsed.isError, model: body.model, effort: body.effort, ...(parsed.costUsd !== undefined ? { costUsd: parsed.costUsd } : {}), ...(parsed.tokens ? { tokens: parsed.tokens } : {}) } satisfies NousRunResult;
+      return { text: parsed.text, isError: parsed.isError, code: parsed.code, model: body.model, effort: body.effort, ...(parsed.costUsd !== undefined ? { costUsd: parsed.costUsd } : {}), ...(parsed.tokens ? { tokens: parsed.tokens } : {}) } satisfies NousRunResult;
     } finally {
       clearInterval(heartbeat);
     }

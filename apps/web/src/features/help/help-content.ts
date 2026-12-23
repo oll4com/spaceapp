@@ -37,7 +37,6 @@ import {
   Globe,
   Globe2,
   Grid2X2,
-  Grid3X3,
   GripVertical,
   HardDrive,
   History,
@@ -151,7 +150,7 @@ export const helpSections: HelpSection[] = [
     entries: [
       entry("help", "Help", CircleHelp, "Fixed room controls", "Opens this complete Space guide at the dedicated /help address."),
       entry("back-to-space", "Back to Space", ArrowLeft, "Help header", "Returns to the room you were using without signing out of Space."),
-      entry("first-owner-setup", "First-time setup", Sparkles, "First visit after installing", "Create the owner account with the one-time setup token from the installation. A self-hosted install prints it in the terminal; if it expired, run npx --yes run-spaceapp@latest owner rotate-setup-token.", ["ADMIN"]),
+      entry("first-owner-setup", "First-time setup", Sparkles, "First visit after installing", "Create the owner account with the one-time setup token from the installation. A self-hosted install prints it in the terminal; if it expired, run npx --yes run-spaceapp@latest owner rotate-setup-token. If Windows PowerShell blocks npx, type npx.cmd instead.", ["ADMIN"]),
       entry("guided-setup", "Guided setup", SlidersHorizontal, "Opens after the owner account is created", "Walks through the first tools on every screen size. OpenCode comes first and starts on a free model; other tools and connections can be added later from Room toolbar → Setup wizard.", ["ADMIN"]),
       entry("first-agent-task", "First agent task", Terminal, "Getting Started room", "The Getting Started room opens with an OpenCode pane. When setup finishes, its agent asks what to do first (A code, B research, C mail, D something else); answer, or type what you want to build and press Enter. If no answer arrives, choose another model with /models inside OpenCode."),
       entry("space-workspace", "Space workspace", LayoutDashboard, "Application header", "Represents the room control plane that contains docks, panes, agents, and browser sessions.", ["INFORMATIONAL"]),
@@ -168,7 +167,7 @@ export const helpSections: HelpSection[] = [
     summary: "Create, organize, rename, switch, focus, and remove persistent rooms.",
     entries: [
       entry("create-room", "New room", Plus, "Rooms dock", "Creates and selects an empty, automatically named room so panes can be added from the room composer."),
-      entry("room-pane-composer", "Room pane composer", Grid3X3, "Rooms dock footer", "Adds exactly the selected mix of available non-root CLI runtimes and Chat panes to the room marked as the pane target."),
+      entry("room-pane-composer", "Room pane composer", PanelsTopLeft, "Rooms dock footer", "Adds exactly the selected mix of available non-root CLI runtimes and Chat panes to the room marked as the pane target."),
       entry("open-room", "Open room", Eye, "Rooms dock", "Loads the selected room, its panes, recent turns, events, and room-level state."),
       entry("reorder-room", "Reorder room", GripVertical, "Rooms dock", "Drag this handle to change the persistent order of rooms in the dock."),
       entry("delete-room", "Delete room", Trash2, "Rooms dock", "Asks for confirmation (naming any running CLI sessions), then permanently removes the room after the server accepts the delete request."),
@@ -188,6 +187,7 @@ export const helpSections: HelpSection[] = [
     entries: [
       entry("surface-rooms", "Rooms", PanelLeft, "Room toolbar", "Shows or hides the persistent room list and its room creation action."),
       entry("surface-nous", "Nous", Nous, "Room toolbar", "Opens Nous, the mind of SpaceApp (Claude Opus 5.5 at xhigh): one conversation over every room, pane, copilot and plan. With Work on my behalf on it answers panes and copilots, moves the plans on and brings you only releases, irreversible actions, anything to third parties or with money, and product direction."),
+      entry("pane-filters", "Pane filters", ListFilter, "Room toolbar", "Opens a menu of pane filters next to the rail: running or stopped, created by you, Nous or a copilot, with or without a plan. Pick several at once; each room keeps its own choice, and hidden panes keep running."),
       entry("surface-room-agent", "Room Agent", Bot, "Room toolbar", "Opens the persistent supervisor that can coordinate work across the current room."),
       entry("surface-shared-chat", "Council", MessagesSquare, "Room toolbar", "Opens the Research Council: a coordinator plans, several models answer and score each other, and you get the Top 3 they agree on."),
       entry("surface-media", "Media dock", Images, "Room toolbar", "Opens room images, recordings, uploaded files, and browser evidence artifacts."),
@@ -497,7 +497,7 @@ export const helpSections: HelpSection[] = [
       entry("mode-demos", "Demo Projects pane symbol", modeIcons.DEMOS, "Pane badge", "Identifies an interactive demo projects showcase pane.", ["INFORMATIONAL"]),
       entry("mode-databases", "Databases pane symbol", modeIcons.DATABASES, "Pane badge", "Identifies a database browser and SQL editor pane.", ["INFORMATIONAL"]),
       entry("mode-appointments", "Appointments pane symbol", modeIcons.APPOINTMENTS, "Pane badge", "Identifies the Appointments pane: your calls, interviews, webinars and deadlines, reminded before each.", ["INFORMATIONAL"]),
-      entry("mode-t3code", "T3 Code pane symbol", modeIcons.T3CODE, "Pane badge", "Identifies a T3 Code coding-agent pane.", ["INFORMATIONAL"]),
+      entry("mode-t3code", "T3 Code pane symbol", modeIcons.T3CODE, "Pane badge", "Identifies a T3 Code pane: a separate coding-agent app inside Space that shows an agent's steps and its file changes as visual diffs. On a server that runs the T3 Code service, the owner adds one from Room toolbar → T3 Code; an ADMIN turns its service on or off in the CLI dock → T3 Code.", ["INFORMATIONAL"]),
       entry("mode-jobs", "Job Copilot pane symbol", modeIcons.JOB_APPLY, "Pane badge", "Identifies a Job Copilot pane that works through job applications.", ["INFORMATIONAL"]),
       entry("mode-mail", "Mail Copilot pane symbol", modeIcons.MAIL_COPILOT, "Pane badge", "Identifies a Mail Copilot pane that handles your Gmail accounts.", ["INFORMATIONAL"]),
       entry("mode-marketing", "Marketing Copilot pane symbol", modeIcons.MARKETING_COPILOT, "Pane badge", "Identifies a Marketing Copilot pane that promotes SpaceApp on your own accounts.", ["INFORMATIONAL"]),

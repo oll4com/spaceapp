@@ -97,7 +97,10 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
 
   it("folds the Woken-again line into the inbox batch while the refusal line still runs in seconds (operator yes 28/11, needs-decision 62392)", async () => {
     const f = fixture([async () => ({ text: "Here is your answer.", isError: false }),
-      async () => ({ text: "Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.", isError: false }),
+      async (input, service) => {
+        await service.callTool(owner, input.turnId, "space_reply_now", { text: "Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.", claims: [{ kind: "operator-refusal", what: "τα τεστ της NVIDIA" }] }, "toolu_reply");
+        return { text: "Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.", isError: false };
+      },
       async (input, service) => { await service.callTool(owner, input.turnId, "space_copilot_answer", answer, "toolu_answer"); return { text: "NOTHING_NEW", isError: false }; }],
     { limits: { inboxDebounceMs: 60_000, urgentAfterTurnMs: 0 } });
     const reasons = () => f.requests.map((request) => request.reason);

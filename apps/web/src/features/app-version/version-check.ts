@@ -7,8 +7,9 @@ export function isUpdateAvailable(status: AppVersionStatus | null): boolean {
   return Boolean(status?.updateAvailable);
 }
 
+// The chip shows the running version; a newer tag shows only in the "Update available" badge (operator 21/12).
 export function versionLabel(status: AppVersionStatus | null): string {
-  return status?.githubLatest ?? status?.appRelease ?? "…";
+  return status?.appRelease ?? "…";
 }
 
 export async function fetchAppVersion(): Promise<AppVersionStatus | null> {

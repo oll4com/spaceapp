@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { SiteSignin } from "@space/contracts";
 import { JSDOM } from "jsdom";
 import { SpaceConflictError } from "@space/runtime";
-import { withCdpConflict } from "../src/browser-cdp-conflict.js";
+import { cdpCommandError, withCdpConflict } from "../src/browser-cdp-conflict.js";
 import { authenticatorCodeAsk, FORMS_SCRIPT, mailCodeAsk, maskReadoutPath, maskReadoutText, pageReadout } from "../src/browser-page-readout.js";
 import { DEVICE_APPROVAL, markOriginRefused, markSignin, namedAccounts, namedSignins, otpSwapDoneHold, VAULT_OTP_SWAP_REASON, readBackMissing, RESET_ASK, RESET_URL, RESET_WAIT_MS, resetHold, resetRefusal, VAULT_RESET_REASON, vaultSigninHold, WORKING_SIGNIN_MS } from "../src/signin-readback.js";
 
@@ -191,6 +191,17 @@ describe("masked readout", () => {
       await expect(pageReadout(options, failing("Runtime.evaluate", "Some other CDP failure"))).rejects.not.toBeInstanceOf(SpaceConflictError);
       await expect(pageReadout(options, async () => { throw new Error("Timed out opening Chrome DevTools Protocol socket."); })).rejects.toBeInstanceOf(SpaceConflictError);
     } finally { await rm(profile, { recursive: true }); }
+  });
+
+  it("Φ6 (29): Chrome's error code and the command say whether the tab is gone, never its words", () => {
+    for (const [method, code] of [["Page.navigate", -32001], ["Runtime.evaluate", -32000], ["Target.attachToTarget", -32602]] as const) {
+      expect(cdpCommandError(method, { code, message: "x" }), method).toBeInstanceOf(SpaceConflictError);
+    }
+    for (const [method, code] of [["Page.navigate", -32000], ["Input.dispatchTouchEvent", -32602], ["Runtime.evaluate", -32602], ["Target.attachToTarget", undefined]] as const) {
+      const error = cdpCommandError(method, { ...(code ? { code } : {}), message: "No target with given id found" });
+      expect(error, method).not.toBeInstanceOf(SpaceConflictError);
+      expect(error).toMatchObject({ cdpCode: code });
+    }
   });
 
   it("maps only transient CDP errors through the browser commands route wrapper", async () => {

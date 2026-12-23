@@ -1,3 +1,4 @@
+import { claudeModelLimitFallback } from "./cli-adapters/activity.js";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { needsYou, type GatewayAccount, type NotificationListQuery, type Pane, type PaneCliSession, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
@@ -45,15 +46,6 @@ const MOVED = "hit its Claude usage limit; Space moved it to Space Gateway on th
 export const CLAUDE_LAUNCH_ENV_SINCE = "2026-11-30T13:00:00Z";
 
 export type ClaudeLimitOutcome = "MOVED" | "MODEL_SWITCHED" | "STAYS" | "NOT_CONTINUED";
-
-/**
- * Plan clipboard:ProxdWUf5jYV step 2b: a limit of one model family (Claude's "You've hit your Opus limit") leaves the other family open on the
- * same account, so a pane that cannot move to Space Gateway switches model in its own conversation (/model) and continues. Null for other limits.
- */
-export function claudeModelLimitFallback(screen: string): "sonnet" | "opus" | null {
-  const family = /\bhit your (opus|sonnet) limit\b/i.exec(screen)?.[1]?.toLowerCase();
-  return family === "opus" ? "sonnet" : family === "sonnet" ? "opus" : null;
-}
 
 /**
  * A Claude pane on Space Gateway whose turn the pace cap refused (429 PACE_CAP, plan clipboard:DotwYXVD2N3n; operator 6/11: Cleo/Finn's three
@@ -309,7 +301,7 @@ export function claudeLimitMoveDeps(app: Pick<ClaudeLimitMoveDeps, "inspect" | "
   const { store, monitor } = app;
   return {
     ...app,
-    listPanes: async () => (await Promise.all((await store.listRooms()).filter((room) => !room.archivedAt).map((room) => store.listPanes(room.id)))).flat(),
+    listPanes: async () => (await Promise.all((await store.listRooms()).filter((room) => !room.archivedAt).map((room) => store.listPanes(room.id, false, true)))).flat(),
     activeSession: async (paneId) => (await store.getActivePaneCliSession(paneId)) ?? null,
     switchToGateway: async (pane, session) => { await app.switchAccount(pane, session, CLAUDE_GATEWAY_PROFILE); },
     relaunch: (pane, session) => app.switchAccount(pane, session, session.accountProfileId ?? null, { relaunch: true }),
@@ -331,17 +323,18 @@ export function claudeLimitMoveDeps(app: Pick<ClaudeLimitMoveDeps, "inspect" | "
       const line = `${pane.paneName ?? pane.title} ${text}`;
       const moved = outcome === "MOVED" || outcome === "MODEL_SWITCHED";
       const decision = outcome === "MODEL_SWITCHED" ? "Switched model on the same conversation." : "Moved to Space Gateway.";
+      const closedBy = outcome === "MOVED" ? "GATEWAY" as const : null;
       const added = await monitor.addEvent({ roomId: pane.roomId, paneId: pane.id, paneName: pane.paneName ?? null, kind: "USAGE_LIMIT",
         severity: moved ? "INFO" : "ATTENTION", title: line.slice(0, 200), detail: null });
-      const event = moved ? await monitor.updateEvent(added.eventId, { status: "HANDLED", decision }, ["OPEN"]) ?? added : added;
+      const event = moved ? await monitor.updateEvent(added.eventId, { status: "HANDLED", decision, outcome: closedBy }, ["OPEN"]) ?? added : added;
       // A limit reported earlier (no ready gateway account then) is settled by the move.
       for (const open of moved ? await monitor.listEvents(pane.roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"], limit: 10 }) : []) {
-        const resolved = open.kind === "USAGE_LIMIT" ? await monitor.updateEvent(open.eventId, { status: "RESOLVED", decision }, ["OPEN", "ESCALATED"]) : null;
+        const resolved = open.kind === "USAGE_LIMIT" ? await monitor.updateEvent(open.eventId, { status: "RESOLVED", decision, outcome: closedBy }, ["OPEN", "ESCALATED"]) : null;
         if (resolved) await app.onEvent(resolved);
       }
       await app.onEvent(event);
       if (!moved) app.onAttention(event);
-      await app.paneReports()?.note(await store.getRoom(pane.roomId), pane, moved ? "PROGRESS" : "BLOCKED", line);
+      await app.paneReports()?.note(await store.getRoom(pane.roomId), pane, moved ? "PROGRESS" : "BLOCKED", line, !moved);
     }
   };
 }

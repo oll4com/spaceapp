@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { InboxEvent, InboxPage, InboxTab, InboxThreadView, NousDecision, NousOverview, NousPaneBoard, SpaceNotification } from "@space/contracts";
-import { inboxPlainLine, inboxRowTitle, inboxTabOf, inboxThreadCounts, NEEDS_YOU_ANSWERED_SHOW_MS } from "@space/contracts";
+import type { InboxEvent, InboxPage, InboxTab, InboxThreadView, InboxTrack, NousDecision, NousOverview, NousPaneBoard, SpaceNotification } from "@space/contracts";
+import { inboxPlainLine, inboxRowTitle, inboxTabOf, inboxThreadCounts, NEEDS_YOU_OPTION_IDS } from "@space/contracts";
 import { api } from "../../api.js";
 import { DockButton, DockChips, DockSearch, DockState, useDockConfirm } from "../dock-kit/DockKit.js";
 import { Bell } from "../ui-theme/app-icons.js";
@@ -14,7 +14,8 @@ import { NeedsYouFiles } from "../needs-you/NeedsYouFiles.js";
 import { NOUS_DONE_OPEN_EVENT, consumeInboxView } from "./nous-done-events.js";
 import { planUnblocks } from "./NousNeedsYou.js";
 import { DoneTickets } from "./NousDone.js";
-import { NousRequests, STATUS_LABELS } from "./NousRequests.js";
+import { STATUS_LABELS } from "./NousRequests.js";
+import { RequestPlanSteps, RequestProgress, RequestReportRow } from "./RequestTrack.js";
 import { useNousUiState } from "./nous-ui-state.js";
 import { scrollWithin } from "./nous-scroll.js";
 import "./nous-done.css";
@@ -137,7 +138,7 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate, leave }:
     const decision = event.ref ? sources.decisions.find((item) => item.id === event.ref) : undefined;
     if (decision) return <div key={event.id} style={{ display: "contents" }}>{sources.renderDecision(decision, leaves)}</div>;
     const card = cardOf(event);
-    if (card) return <NeedsYouCard key={event.id} variant="row" facts item={card} pane={card.paneId ? sources.panes?.get(card.paneId) : undefined} unblocks={planUnblocks(card, sources.plans ?? [])}
+    if (card) return <NeedsYouCard key={event.id} variant="row" item={card} pane={card.paneId ? sources.panes?.get(card.paneId) : undefined} unblocks={planUnblocks(card, sources.plans ?? [])}
       {...(sources.openCard ? { open: sources.openCard.id === card.id, onOpenChange: (open: boolean) => sources.openCard!.set(open ? card.id : null) } : {})}
       onOpenPlan={sources.onOpenPlan} onAnswered={onChanged} onSend={leaves} panes={sources.panes} live={event.ask?.live}
       {...(single ? { onDismiss: () => act({ verb: "DISMISS" }), history: <InboxThreadHistory thread={thread} own={card.id} /> } : {})} />;
@@ -147,7 +148,7 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate, leave }:
     const approval = ask.kind === "APPROVAL" && !ask.options.length;
     return (
       <div key={event.id} className="inbox-ask" data-ask-ref={event.ref}>
-        {inboxRowTitle(event.title, event.body) ? <p className="inbox-ask-title">{event.title}</p> : null}
+        {event.title !== thread.title && inboxRowTitle(event.title, event.body) ? <p className="inbox-ask-title">{event.title}</p> : null}
         {event.body ? <div className="inbox-ask-body">{expanded ? <ChatMarkdown content={event.body} /> : inboxPlainLine(event.body)}</div> : null}
         <NeedsYouFiles refs={ask.files} />
         <div className="inbox-ask-actions">
@@ -155,12 +156,12 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate, leave }:
             <DockButton tone="primary" disabled={busy} onClick={() => void act({ verb: "APPROVE", askId: event.ref })}>{t("Approve")}</DockButton>
             {ask.always ? <DockButton disabled={busy} onClick={() => void act({ verb: "APPROVE", askId: event.ref, always: true })}>{t("Always approve")}</DockButton> : null}
             <DockButton disabled={busy} onClick={() => void act({ verb: "DECLINE", askId: event.ref })}>{t("Decline")}</DockButton>
-          </> : ask.options.map((option) => (
-            <DockButton key={option} tone={option === ask.recommended ? "primary" : "default"} disabled={busy} onClick={() => void act({ verb: "ANSWER", askId: event.ref, option })}>{option}</DockButton>
+          </> : ask.options.map((option, index) => (
+            <DockButton key={option} tone={option === ask.recommended ? "primary" : "default"} disabled={busy} onClick={() => void act({ verb: "ANSWER", askId: event.ref, optionId: NEEDS_YOU_OPTION_IDS[index]! })}>{option}</DockButton>
           ))}
         </div>
         <form className="inbox-ask-answer" onSubmit={(submit) => { submit.preventDefault(); if (text.trim()) void act({ verb: "ANSWER", askId: event.ref, text: text.trim() }); }}>
-          <input value={text} onChange={(change) => setText(change.target.value)} maxLength={2_000} aria-label={t("Your answer")} placeholder={t("Answer…")} />
+          <input className="dock-kit-field" value={text} onChange={(change) => setText(change.target.value)} maxLength={2_000} aria-label={t("Your answer")} placeholder={t("Answer…")} />
           <DockButton type="submit" disabled={busy || !text.trim()}>{t("Send")}</DockButton>
         </form>
       </div>
@@ -176,27 +177,30 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate, leave }:
     </article>
   );
   return (
-    <article className={`inbox-thread is-${group}${update ? " is-update" : ""}${thread.priority === "URGENT" && !thread.closedAt ? " is-urgent" : ""}`} data-thread-id={thread.id} aria-label={thread.title}>
+    <article className={`inbox-thread is-${group}${update ? " is-update" : ""}${thread.priority === "URGENT" && !thread.closedAt ? " is-urgent" : ""}${expanded ? " is-open" : ""}`} data-thread-id={thread.id} aria-label={thread.title}>
       <button type="button" className="inbox-thread-head" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <span className="inbox-thread-who">{update ? t("New step on a request in progress") : thread.originLabel}</span>
+        <span className="inbox-thread-top">
+          <span className="inbox-thread-who">{update ? t("New step on a request in progress") : thread.originLabel}</span>
+          <span className="inbox-thread-meta">
+            {status ? <span className={`nous-request-status is-${status.toLowerCase()}`}>{t(STATUS_LABELS[status])}</span> : null}
+            {thread.refs.where ? <span className="nous-request-status">{t(WHERE_LABELS[thread.refs.where])}</span> : null}
+            {/* An open card shows its % in its bar. */}
+            {thread.progress !== null && thread.closedAt ? <span>{thread.progress}%</span> : null}
+            {/* Operator 28/11: when it was sent, then its latest news when later. */}
+            <span><time dateTime={thread.createdAt}>{formatUserTime(thread.createdAt, { withDate: true })}</time>
+              {thread.lastEventAt !== thread.createdAt ? <> · {t("updated")} <time dateTime={thread.lastEventAt}>{formatUserTime(thread.lastEventAt, { withDate: true })}</time></> : null}</span>
+          </span>
+        </span>
         {update ? <><span className="inbox-thread-update">{thread.now}</span><span className="inbox-thread-now">{t("Request: {title}", { title: thread.title })}</span></> : <>
           <span className="inbox-thread-title">{thread.title}</span>
           {/* `now` names the latest ask for the operator, which the card shows below it (plan LkwKdOOh2mXK step 7). */}
           {/* Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): a card he asked back on says whom it waits on and since when. */}
           {back ? <span className="inbox-thread-now">{t(back.kind === "UNCLEAR" ? "You asked for more information · waiting on {who} since {time}" : "You reported a problem · waiting on {who} since {time}",
             { who: back.who, time: formatUserTime(back.since) })}</span>
-            : thread.now && !asks.length ? <span className="inbox-thread-now">{thread.now}</span> : null}
+            : thread.now && !asks.length && inboxRowTitle(thread.title, thread.now) ? <span className="inbox-thread-now">{thread.now}</span> : null}
         </>}
-        <span className="inbox-thread-meta">
-          {/* Operator 28/11: when it was sent, then its latest news when later. */}
-          <time dateTime={thread.createdAt}>{formatUserTime(thread.createdAt, { withDate: true })}</time>
-          {thread.lastEventAt !== thread.createdAt ? <> · {t("updated")} <time dateTime={thread.lastEventAt}>{formatUserTime(thread.lastEventAt, { withDate: true })}</time></> : null}
-          {status ? ` · ${t(STATUS_LABELS[status])}` : ""}
-          {thread.progress !== null ? ` · ${thread.progress}%` : ""}
-          {thread.refs.where ? ` · ${t(WHERE_LABELS[thread.refs.where])}` : ""}
-        </span>
       </button>
-      {thread.progress !== null && !thread.closedAt ? <progress className="inbox-thread-progress" max={100} value={thread.progress} aria-label={t("Progress")} /> : null}
+      {!thread.closedAt ? <InboxWork thread={thread} t={t} onOpenPlan={sources.onOpenPlan} /> : null}
       {/* A Done report: its summary and what was checked, read without opening the timeline. */}
       {thread.report ? <p className="inbox-thread-report"><FileMentionText text={thread.report} /></p> : null}
       {thread.refs.ticketIds?.length ? <DoneTickets ids={thread.refs.ticketIds} /> : null}
@@ -218,7 +222,7 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate, leave }:
       ) : null}
       {thread.refs.requestId && !asks.length ? (
         <form className="inbox-follow-up" onSubmit={(submit) => { submit.preventDefault(); void sendFollowUp(); }}>
-          <input value={prompt} onChange={(change) => setPrompt(change.target.value)} aria-label={t("Follow-up for Nous")} placeholder={t("Add a prompt for Nous…")} />
+          <input className="dock-kit-field" value={prompt} onChange={(change) => setPrompt(change.target.value)} aria-label={t("Follow-up for Nous")} placeholder={t("Add a prompt for Nous…")} />
           <DockButton type="submit" tone="primary" disabled={busy || Boolean(followUp && !followUp.sent) || !prompt.trim()}>{t("Send")}</DockButton>
         </form>
       ) : null}
@@ -228,17 +232,47 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate, leave }:
   );
 }
 
+/** Operator 21/12: how far an open request is (its plan's %, else the mean of its panes') and which panes work on it, each with its own %. */
+function InboxWork({ thread, t, onOpenPlan }: { thread: InboxThreadView; t: (text: string, vars?: Record<string, string | number>) => string; onOpenPlan: (id: string) => void }) {
+  const workers = thread.workers ?? [];
+  const known = workers.flatMap((worker) => worker.progress ?? []);
+  const percent = thread.progress ?? (known.length ? Math.round(known.reduce((sum, value) => sum + value, 0) / known.length) : null);
+  if (percent === null && !workers.length && !thread.track) return null;
+  return (
+    <div className="inbox-work">
+      {thread.track ? <RequestProgress track={thread.track} t={t} /> : percent !== null ? <div className="inbox-work-total">
+        <strong>{percent}%</strong>
+        <progress className="inbox-thread-progress" max={100} value={percent} aria-label={t("Progress")} />
+      </div> : null}
+      {workers.length ? <ul className="inbox-work-panes" aria-label={t("Panes on it")}>
+        {workers.map((worker) => (
+          <li key={worker.paneId} className={worker.closed ? "is-closed" : `is-${(worker.status ?? "STARTED").toLowerCase()}`}>
+            <span className="inbox-work-dot" aria-hidden="true" />
+            <span className="inbox-work-pane" title={[worker.room, worker.pane, worker.plan].filter(Boolean).join(" · ")}>
+              <b>{worker.pane}</b>{worker.room ? ` · ${worker.room}` : ""}{worker.closed ? ` · ${t("Pane closed")}` : ""}
+              {worker.planId ? <button type="button" className="inbox-work-plan" onClick={() => onOpenPlan(worker.planId!)}>{worker.plan}</button> : null}
+            </span>
+            <b className="inbox-work-bar" aria-hidden="true"><i style={{ width: `${worker.progress ?? 0}%` }} /></b>
+            <em>{worker.progress !== undefined ? `${worker.progress}%` : "—"}</em>
+          </li>
+        ))}
+      </ul> : null}
+    </div>
+  );
+}
+
 /** A Thread's timeline, loaded when shown (Details, or More on a Thread that is its card); Nous's notes folded. */
 function InboxThreadHistory({ thread, own }: { thread: InboxThreadView; own?: string }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [events, setEvents] = useState<InboxEvent[] | null>(null);
+  const [track, setTrack] = useState<InboxTrack | undefined>();
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    api.inboxThread(thread.id).then((answer) => { if (!cancelled) setEvents(answer.events); }, (failure: unknown) => { if (!cancelled) setError(messageOf(failure, "The thread could not be loaded.")); });
+    api.inboxThread(thread.id).then((answer) => { if (!cancelled) { setEvents(answer.events); setTrack(answer.thread.track); } }, (failure: unknown) => { if (!cancelled) setError(messageOf(failure, "The thread could not be loaded.")); });
     return () => { cancelled = true; };
-  }, [thread.id, thread.lastEventAt]);
+  }, [thread.id, thread.lastEventAt, thread.track?.percent, thread.track?.hold?.since]);
   // The card's own ask and alert are the card itself: shown again here they said its heading and why twice (stable 30/11: aaa8621a, 596b98bc).
   const shown = events?.filter((event) => !(own && event.ref === own && (event.type === "ASK" || event.type === "ALERT"))) ?? null;
   const notes = shown?.filter((event) => event.type === "NOTE") ?? [];
@@ -249,43 +283,19 @@ function InboxThreadHistory({ thread, own }: { thread: InboxThreadView; own?: st
       {event.body ? <div><ChatMarkdown content={event.body} /></div> : null}
     </li>
   );
-  if (!error && shown?.length === 0) return null;
+  // The panes' own reports and the request's records in one line of time, newest first; PROGRESS records only repeat those reports.
+  const history = track?.history?.length ? [...track.history.map((entry) => ({ at: entry.at, row: <RequestReportRow key={entry.id} entry={entry} t={t} /> })),
+    ...(shown ?? []).filter((event) => event.type !== "NOTE" && event.type !== "PROGRESS").map((event) => ({ at: event.at, row: eventRow(event) }))].sort((left, right) => right.at.localeCompare(left.at)) : null;
+  if (!error && shown?.length === 0 && !history) return null;
   return (
     <div className="inbox-thread-timeline">
       {error ? <p role="alert" className="inbox-thread-error">{t(error)}</p> : shown === null ? <DockState kind="loading" title={t("Loading the thread")} /> : null}
-      <ol>{shown?.filter((event) => event.type !== "NOTE").map(eventRow)}</ol>
+      {track ? <RequestPlanSteps track={track} t={t} /> : null}
+      {history ? <h4>{t("History")}</h4> : null}
+      <ol>{history ? history.map((entry) => entry.row) : shown?.filter((event) => event.type !== "NOTE").map(eventRow)}</ol>
       {notes.length ? <details><summary>{t("Nous notes ({count})", { count: notes.length })}</summary><ol>{notes.map(eventRow)}</ol></details> : null}
     </div>
   );
-}
-
-/**
- * Operator nous_msg:4035f0c5 (8/12): a card he answered stays in Needs you as Answered (his answer, who it went to) for NEEDS_YOU_ANSWERED_SHOW_MS,
- * then leaves; its Thread keeps it. Each row goes when its own window ends.
- */
-export function InboxAnswered({ threads, panes }: { threads: InboxThreadView[]; panes?: Map<string, NeedsYouBoardPane> }) {
-  const language = useUiLanguage();
-  const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const [now, setNow] = useState(() => Date.now());
-  const rows = threads.flatMap((thread) => (thread.answered ?? []).filter((event) => now - Date.parse(event.at) < NEEDS_YOU_ANSWERED_SHOW_MS).map((event) => ({ thread, event })));
-  const next = Math.min(...rows.map(({ event }) => Date.parse(event.at) + NEEDS_YOU_ANSWERED_SHOW_MS));
-  useEffect(() => {
-    if (!Number.isFinite(next)) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()) + 50);
-    return () => window.clearTimeout(timer);
-  }, [next]);
-  if (!rows.length) return null;
-  return <>{rows.sort((left, right) => right.event.at.localeCompare(left.event.at)).map(({ thread, event }) => (
-    <article key={event.id} className="inbox-thread is-closed is-answered" data-thread-id={thread.id} data-answered-ref={event.ref} aria-label={thread.title}>
-      <div className="inbox-thread-head">
-        <span className="inbox-thread-who">{t("Answered")}</span>
-        <span className="inbox-thread-title">{thread.title}</span>
-        <span className="inbox-thread-meta"><time dateTime={event.at}>{formatUserTime(event.at, { withDate: true })}</time></span>
-      </div>
-      <p className="inbox-thread-report">{t("Your answer: {answer}", { answer: event.title })}</p>
-      <p className="inbox-thread-now">{t("It went to {who}, who takes it from here.", { who: (thread.refs.paneId ? panes?.get(thread.refs.paneId)?.name : undefined) ?? thread.originLabel })}</p>
-    </article>
-  ))}</>;
 }
 
 /** The pane board's panes, for the needs-you cards' place lines; read once while a card is shown. */
@@ -371,9 +381,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
     work.then(() => mark(true), (failure: unknown) => { mark(null); setFailed(t("Not done: {title} ({reason}). It is back in the Inbox.", { title, reason: messageOf(failure, t("That did not work. Try again.")) })); })
       .finally(() => { reload(); void refreshNotifications(); });
   };
-  // The answered cards still in their window: open Threads carry theirs, closed ones come apart (page.answered).
-  const answered = useMemo(() => [...threads.filter((thread) => !thread.closedAt), ...page?.answered ?? []].filter((thread) => thread.answered?.length), [threads, page]);
-  const panes = useNeedsYouPanes(active && (answered.length > 0 || threads.some((thread) => thread.openAsks.some((event) => event.ref?.startsWith("notification:")))));
+  const panes = useNeedsYouPanes(active && threads.some((thread) => thread.openAsks.some((event) => event.ref?.startsWith("notification:"))));
   const counts = page?.summary.tabs;
   const countOf = (id: InboxTabChoice) => id === "ARCHIVE" ? 0 : Math.max(0, (counts?.[id.toLowerCase() as Lowercase<InboxTab>] ?? 0)
     - loaded.filter((thread) => leaving.has(thread.id) && !thread.closedAt && !thread.held && (thread.tab ?? inboxTabOf(thread)) === id).length);
@@ -400,9 +408,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
     // Technical: the route takes 500 ids a call (inboxDoneAllInputSchema), so more go in turns.
     for (let at = 0; at < ids.length; at += 500) await api.inboxDoneAll(ids.slice(at, at + 500));
   })());
-  const seenAllBar = (ids: string[]) => ids.length ? <div className="nous-inbox-summary">
-    <DockButton className="nous-inbox-done-all" onClick={() => seenAll(ids)}>{t("Seen all")}</DockButton>
-  </div> : null;
+  const seenAllButton = (list: InboxThreadView[]) => list.length ? <DockButton className="nous-inbox-done-all" onClick={() => seenAll(list.map((thread) => thread.id))}>{t("Seen all")}</DockButton> : null;
   // Needs you plan step 11 (12/12): every waiting card written again as today's producers write it; nothing is closed and nothing alerts.
   const rebuildCards = async () => {
     if (!(await confirm({ title: t("Rebuild every Needs you card?"), message: t("Each waiting card is written again with its subject, question and details. Nothing is closed and nothing alerts again."),
@@ -415,24 +421,25 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
       reload(); void refreshNotifications();
     } catch (failure) { setError(messageOf(failure, "That did not work. Try again.")); } finally { setRebuilding(false); }
   };
-  const rebuildBar = <div className="nous-inbox-summary">
-    <DockButton className="nous-inbox-rebuild" disabled={rebuilding} busy={rebuilding} onClick={() => void rebuildCards()}>{t("Rebuild cards")}</DockButton>
-    {rebuilt ? <span role="status">{rebuilt}</span> : null}
-  </div>;
   const cardSources: InboxCardSources = { ...sources, panes, openCard: { id: openCard, set: setOpenCard } };
   // A search keeps its relevance order; every tab sorts by the chosen order (the Archive over the pages loaded so far).
-  const cards = (list: InboxThreadView[], asUpdate = false) => (asked ? list : [...list].sort(byInboxSort[sort])).map((thread) => <InboxThreadCard key={thread.id} thread={thread} sources={cardSources} onChanged={reload} asUpdate={asUpdate} leave={(work) => leave([thread.id], thread.title, work)} />);
+  const cards = (list: InboxThreadView[], asUpdate = false) => list.length ? <div className="nous-inbox-cards">{(asked ? list : [...list].sort(byInboxSort[sort])).map((thread) => <InboxThreadCard key={thread.id} thread={thread} sources={cardSources} onChanged={reload} asUpdate={asUpdate} leave={(work) => leave([thread.id], thread.title, work)} />)}</div> : null;
   const empty = (title: string) => <DockState kind="empty" icon={Bell} title={t(title)} />;
   const shown = inTab(tab);
   return (
     <AgentFileMentions>
     <div className="nous-decisions nous-inbox" ref={rootRef} data-inbox-tab={asked ? "search" : tab}>
-      <DockSearch value={query} onChange={setQuery} label={t("Search the inbox")} placeholder={t("Search every thread")} />
-      {!asked ? <DockChips className="nous-inbox-tabs" label={t("Inbox tabs")} value={tab} onChange={setChosen}
-        options={INBOX_TABS.map((id) => ({ id, label: t(TAB_LABELS[id]), ...(countOf(id) ? { count: countOf(id) } : {}), ...(id === "NEEDS" ? { tone: "attention" as const } : {}) }))} /> : null}
-      {!asked ? <select className="dock-kit-select nous-inbox-sort" aria-label={t("Sort")} value={sort} onChange={(event) => setSort(event.currentTarget.value as InboxSort)}>
-        {Object.entries(INBOX_SORTS).map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
-      </select> : null}
+      <div className="nous-inbox-bar">
+        {!asked ? <DockChips className="nous-inbox-tabs" label={t("Inbox tabs")} value={tab} onChange={setChosen}
+          options={INBOX_TABS.map((id) => ({ id, label: t(TAB_LABELS[id]), ...(countOf(id) ? { count: countOf(id) } : {}), ...(id === "NEEDS" ? { tone: "attention" as const } : {}) }))} /> : null}
+        <DockSearch value={query} onChange={setQuery} label={t("Search the inbox")} placeholder={t("Search every thread")} />
+        {!asked ? <select className="dock-kit-select nous-inbox-sort" aria-label={t("Sort")} value={sort} onChange={(event) => setSort(event.currentTarget.value as InboxSort)}>
+          {Object.entries(INBOX_SORTS).map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
+        </select> : null}
+        {!asked && page ? tab === "UPDATES" ? seenAllButton([...updates, ...alerts]) : tab === "DONE" ? seenAllButton(shown) : tab === "NEEDS"
+          ? <DockButton className="nous-inbox-rebuild" disabled={rebuilding} busy={rebuilding} onClick={() => void rebuildCards()}>{t("Rebuild cards")}</DockButton> : null : null}
+      </div>
+      {rebuilt && tab === "NEEDS" && !asked ? <p role="status" className="inbox-track-note">{rebuilt}</p> : null}
       {confirmDialog}
       {error ? <div><p role="alert">{t(error)}</p><DockButton onClick={reload}>{t("Retry")}</DockButton></div> : null}
       {failed ? <p role="alert" className="inbox-thread-error">{failed}</p> : null}
@@ -440,22 +447,19 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
       {/* shortcut: a tab's cards unmount when another tab shows, so an answer typed and not sent is lost on a tab switch; keep the tabs mounted if the operator asks. */}
       {!page ? null : asked ? <>{threads.length ? null : empty("No thread matches")}{cards(threads)}</>
         : tab === "UPDATES" ? <>
-          {seenAllBar([...updates, ...alerts].map((thread) => thread.id))}
           {updates.length || alerts.length ? null : empty(TAB_EMPTY.UPDATES)}
           {cards(updates, true)}
           {alerts.length ? <details className="nous-inbox-alerts"><summary>{t("Alerts from copilots and the system ({count})", { count: alerts.length })}</summary>{cards(alerts)}</details> : null}
         </>
         : tab === "ARCHIVE" ? <>{read.length ? null : empty(TAB_EMPTY.ARCHIVE)}{cards(read)}{loadEarlier}</>
         : tab === "REQUESTS" ? <>
-          {cards(shown)}
+          {shown.length ? null : empty(TAB_EMPTY.REQUESTS)}{cards(shown)}
           {/* Plan LkwKdOOh2mXK step 1: what Nous or an agent decides (held for Nous) is one folded line each, never a card. */}
           {held.length ? <details className="nous-inbox-held"><summary>{t("Nous handles these ({count})", { count: held.length })}</summary>
             <ul>{held.map((thread) => <li key={thread.id} data-thread-id={thread.id} title={thread.now || thread.title}><span>{thread.originLabel}</span> {thread.now || thread.title}</li>)}</ul></details> : null}
           {queue}
-          <h3 className="nous-inbox-group-title">{t("All requests")}</h3>
-          <NousRequests active={active} onOpenPlan={sources.onOpenPlan} />
         </>
-        : <>{tab === "DONE" ? seenAllBar(shown.map((thread) => thread.id)) : tab === "NEEDS" ? rebuildBar : null}{shown.length ? null : empty(TAB_EMPTY[tab])}{cards(shown)}{tab === "NEEDS" ? <><InboxAnswered threads={answered} panes={panes} />{trailing}</> : null}</>}
+        : <>{shown.length ? null : empty(TAB_EMPTY[tab])}{cards(shown)}{tab === "NEEDS" ? trailing : null}</>}
     </div>
     </AgentFileMentions>
   );

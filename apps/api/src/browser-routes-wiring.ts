@@ -7,13 +7,14 @@ import { browserCensus, registerBrowserCensusRoutes } from "./browser-census-rou
 import { browserAgentOf, type BrowserControlActivity } from "./browser-control-activity.js";
 import { submitCliPrompt } from "./cli-prompt-submit.js";
 import { pageHasTypedText } from "./browser-page-readout.js";
-import { BROWSER_START_GRACE_MS, idleRoomBrowser, operatorFirstBrowsers, scheduledPanes, startBrowserReaper, type ReleaseDeps } from "./browser-reaper.js";
+import { BROWSER_START_GRACE_MS, heldPanes, idleRoomBrowser, operatorFirstBrowsers, startBrowserReaper, type NeedsYouCards, type ReleaseDeps } from "./browser-reaper.js";
 import { registerCliBrowserBridgeRoutes } from "./cli-browser-bridge-routes.js";
 import { browserHandoffPendingReason, createCliBrowserCdpProxy, createCliBrowserDocumentMarks } from "./cli-browser-cdp.js";
 import type { SpaceApiConfig } from "./config.js";
 import { CliVpnBrokerClient, type CliVpnBroker } from "./cli-vpn.js";
 import { registerInternalAgentActionRoutes } from "./internal-agent-action-routes.js";
 import { createNeedsYouPageWatch } from "./needs-you-page-watch.js";
+import { allNotifications } from "./nous/pane-notices.js";
 import { settleBrowserHandoffNotifications } from "./notifications/browser-handoff.js";
 import type { NotificationService } from "./notifications/service.js";
 import { registerPaneBrowserRoutes } from "./pane-browser-routes.js";
@@ -102,8 +103,9 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
       return !session || pageHasTypedText({ config, pane, session });
     }
   };
+  const needsYou: NeedsYouCards = (owner) => allNotifications(notificationService.list, owner, { status: "NEEDS_YOU" });
   registerCliBrowserBridgeRoutes(app, {
-    idleBrowser: async (roomId) => idleRoomBrowser((await census()).sessions, roomId, { store, usedAt, scheduled: await scheduledPanes(store), release }),
+    idleBrowser: async (roomId) => idleRoomBrowser((await census()).sessions, roomId, { store, usedAt, scheduled: await heldPanes(store, needsYou), release }),
     // The reaper is made below; a report reads it long after start.
     releaseOwnBrowsers: (paneId) => reaper.releaseFor(paneId),
     options, config, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity: browserControlActivity, vault, nous: nousRef, publicSites,
@@ -145,7 +147,9 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     warn: (error) => app.log.warn({ err: error }, "A browser could not yield to the operator.") });
   // usedAt lives in memory: after a restart the reaper counts the restart as the operator's last use, so a click just before a deploy is not lost.
   const reaperFloor = Date.now();
-  const reaper = startBrowserReaper({ store, census, usedAt: (paneId) => usedAt(paneId) ?? reaperFloor, stopPane: (paneId, traceId) => browserSessionManager.stopPane(paneId, traceId),
+  // A running Job Copilot run's last event per pane: its search and mail steps between drives keep its own browser (W52 plan step 2).
+  const jobWorkAt = new Map<string, number>();
+  const reaper = startBrowserReaper({ store, census, usedAt: (paneId) => usedAt(paneId) ?? reaperFloor, workedAt: (paneId) => jobWorkAt.get(paneId) ?? null, needsYou, stopPane: (paneId, traceId) => browserSessionManager.stopPane(paneId, traceId),
     warn: (error, paneId) => app.log.warn({ err: error, paneId }, "Browser reaper failed."),
     // Dev runs no browser host: its panes' browsers all read as stopped, so it closes none.
     ...(config.browserSessionsEnabled ? { closePane: async (paneId: string, traceId: string) => {
@@ -164,6 +168,10 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
   // 4/12 Marketing Copilot 13 (8 reaps), 6/12 Freelance Copilot 13 & 4 (12 reaps in 7 d): RUN_STOPPED releases their own browser the same way.
   const stopRunEnds = eventBus.subscribe((event) => {
     const job = event.type === "JOB_APPLY_UPDATED" ? (event.payload as { event?: JobApplyEvent }).event : undefined;
+    if (job?.paneId) {
+      if (job.type === "RUN_FINISHED" || job.type === "RUN_STOPPED" || job.type === "RUN_PAUSED") jobWorkAt.delete(job.paneId);
+      else jobWorkAt.set(job.paneId, Date.parse(job.createdAt));
+    }
     const copilot = (event.payload as { type?: string } | null)?.type === "RUN_STOPPED" && event.paneId
       ? (event.type === "MARKETING_COPILOT_UPDATED" ? "Marketing" as const : event.type === "FREELANCE_COPILOT_UPDATED" ? "Freelance" as const : null)
       : null;

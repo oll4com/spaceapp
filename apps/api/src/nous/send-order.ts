@@ -15,9 +15,9 @@ const FILLS = /\b(?:fill|complete|replace)\b|συμπλ[ηή]ρω/iu;
 
 function marketplace(order: string) {
   const lower = order.toLowerCase();
-  // Short labels (Arc, Guru) are common words: only their hosts name them.
-  return FREELANCE_CHANNELS.find((channel) => (FREELANCE_CHANNEL_LABELS[channel].length >= 5 && new RegExp(`\\b${FREELANCE_CHANNEL_LABELS[channel]}\\b`, "i").test(order))
-    || FREELANCE_CHANNEL_HOSTS[channel].some((host) => lower.includes(host)));
+  // Short labels (Arc, Guru) are common words: only their hosts name them. So is "freelancer": its host or exact upper-case id names it.
+  return FREELANCE_CHANNELS.find((channel) => (FREELANCE_CHANNEL_LABELS[channel].length >= 5 && new RegExp(`\\b${FREELANCE_CHANNEL_LABELS[channel].replaceAll(".", "\\.")}\\b`, "i").test(order))
+    || (channel.length >= 5 && new RegExp(`\\b${channel}\\b`).test(order)) || FREELANCE_CHANNEL_HOSTS[channel].some((host) => lower.includes(host)));
 }
 /** A draft's "---- TEXT TO SEND ----" section (the drafts' own layout), else all of it. */
 function textToSend(body: string): string {

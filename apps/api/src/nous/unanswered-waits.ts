@@ -2,7 +2,7 @@ import { cutAtBoundary, NEEDS_YOU_BACK_REPLY_MS, NEEDS_YOU_TITLE_MAX, needsYouBa
 import { agentNeedsYouKey, askQuestion } from "../pane-reports.js";
 import { paneLabel } from "./digest.js";
 import type { BoardPaneInput } from "./pane-board.js";
-import { awaitsOperator, STALE_WAIT_MS } from "./save-request.js";
+import { STALE_WAIT_MS } from "./save-request.js";
 import type { NousTurnItem } from "./turn-items.js";
 
 /**
@@ -72,11 +72,10 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
         // Cheap first: the board's newest report is the ask itself or the turn end that follows it, and at least STALE_WAIT_MS old.
         const board = input.report;
         if (!board || now - Date.parse(board.at) < STALE_WAIT_MS) continue;
-        // Operator 3/12 («δεν μου εχει ερθει κανενα need you», 9 panes held on a closing question with no card): an answer ending on a question asks too.
-        const question = board.status === "TURN_END" || board.status === "DONE" ? awaitsOperator({ status: board.status, summary: board.summary, body: board.body ?? null }, false) : null;
-        if (!question && !(ASKS.has(board.status) || board.status === "TURN_END")) continue;
-        const report = question ? board : ASKS.has(board.status) && board.source === "AGENT" ? board : await deps.lastWorkReport(owner, pane.id).catch(() => null);
-        if (!report || (!question && !ASKS.has(report.status))) continue;
+        // Φ1.5 (operator 19/12): only its own report asks (needs-decision, blocked …); an answer's text is never read (the 3/12 closing-question case reports needs-you now).
+        if (!(ASKS.has(board.status) || board.status === "TURN_END")) continue;
+        const report = ASKS.has(board.status) && board.source === "AGENT" ? board : await deps.lastWorkReport(owner, pane.id).catch(() => null);
+        if (!report || !ASKS.has(report.status)) continue;
         const asked = Date.parse(report.at);
         // Operator 4/12 (Bruno/Iris idle since 2/12 with a text left in its composer): a prompt that ran brings a newer report; one with none for 90 min never moved the pane.
         const prompted = deps.promptedAt(pane.id);
@@ -87,13 +86,13 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
         const key = `${owner}\u0000${pane.id}`, last = listed.get(key);
         // Nothing moved for STALE_WAIT_MS + WAIT_RELIST_MS (Nous was told at STALE_WAIT_MS; counted from the report, since stable restarts every few minutes on promotes):
         // a question or decision for the operator becomes their card (out of Nous's hold); its answer is the pane's next prompt. An open card skips the pane above.
-        const escalate = Boolean(!(last?.at === report.at && last.raised) && deps.raise && (question || report.status === "NEEDS_DECISION")
+        const escalate = Boolean(!(last?.at === report.at && last.raised) && deps.raise && report.status === "NEEDS_DECISION"
           // Operator 5/12 («πρεπει πρωτα να ρωτείτε το Nous»): time alone never brings an ask Nous can answer; only one needing the operator's hands.
-          && Boolean(deps.needsHands?.(`${report.summary}\n${question ?? ""}`)) && now - asked >= STALE_WAIT_MS + WAIT_RELIST_MS);
+          && Boolean(deps.needsHands?.(report.summary)) && now - asked >= STALE_WAIT_MS + WAIT_RELIST_MS);
         if (last && last.at === report.at && now - last.listedAt < WAIT_RELIST_MS && !escalate) continue;
         const label = `${room.name}/${paneLabel(pane)}`;
         if (escalate && deps.raise) {
-          const whole = (/\("([\s\S]*)"\)$/.exec(question ?? "")?.[1] ?? report.summary).replace(/\s+/g, " ").trim();
+          const whole = report.summary.replace(/\s+/g, " ").trim();
           const ask = askQuestion(whole);
           // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): the card says what the pane works on and keeps the whole question, not only Space's sentence.
           const raised = await deps.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: cutAtBoundary(`${label} needs you`, NEEDS_YOU_TITLE_MAX),
@@ -108,10 +107,10 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
         }
         pending.set(`wait:${pane.id}:${report.at}`, { key, at: report.at });
         items.push({ key: `wait:${pane.id}:${report.at}`, kind: "WAIT", pane: pane.id, paneName: label,
-          line: `${label} (${pane.id}) · ${question ?? `reported ${report.status.toLowerCase().replace("_", " ")}`} at ${hhmm(report.at)} UTC ("${report.summary.replace(/\s+/g, " ")}"), `
+          line: `${label} (${pane.id}) · reported ${report.status.toLowerCase().replace("_", " ")} at ${hhmm(report.at)} UTC ("${report.summary.replace(/\s+/g, " ")}"), `
             + `${Math.round((now - asked) / 60_000)} min with nothing sent to it and no wait recorded → help it now: fix what blocks it (send it the fix or its next step, `
             + "or brief a pane that can), answer its decision (space_send_to_pane / space_answer_pane, or space_ask_operator with your recommendation when it is the operator's), "
-            + "or record its wait (space_pane_checked WAITING_DATE with nextCheckInMinutes; WAITING_OPERATOR only behind the operator's Needs you card or decision), "
+            + "or record its wait (space_pane_checked WAITING_DATE with nextCheckInMinutes; WAITING_OTHER for someone else with no date; WAITING_OPERATOR only behind the operator's Needs you card or decision), "
             + "or, its task done and nothing left to wait on, save and close it (a future step goes into a task bound to it, which reopens it when due)" });
       }
       return items;
@@ -122,7 +121,7 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
       pending.clear();
     },
     section: (items: readonly NousTurnItem[]) => items.length
-      ? ["## Panes asking for help (their own blocked or needs-decision report, or an answer ending on a question, 30+ min with nothing sent to them and no wait recorded)", ...items.map((item) => `- ${item.line}`)].join("\n") : "",
+      ? ["## Panes asking for help (their own blocked or needs-decision report, 30+ min with nothing sent to them and no wait recorded)", ...items.map((item) => `- ${item.line}`)].join("\n") : "",
   };
 }
 export type UnansweredWaits = ReturnType<typeof createUnansweredWaits>;

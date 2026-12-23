@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { browserSelectStateSchema, type BrowserFrame, type BrowserSelectState } from "@space/contracts";
 import { api } from "../../api.js";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { fitViewportIntoRect, type BrowserCanvasInput, type BrowserViewportSize } from "./BrowserCanvas.js";
 
@@ -72,6 +73,9 @@ export function BrowserSelectList({ state, viewport, onChoose, onDismiss }: {
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const idBase = useId();
   const ref = useRef<HTMLDivElement | null>(null);
+  // A click on the page itself goes to the page, which closes its dropdown; one anywhere else closes it here.
+  const surfaceRef = useRef<HTMLElement | null>(null);
+  useDismissibleToolbarLayer({ containerRef: surfaceRef, active: true, onDismiss });
   const enabled = state.labels.map((_, index) => index).filter((index) => !state.disabled.includes(index));
   const [active, setActive] = useState(() => (enabled.includes(state.selectedIndex) ? state.selectedIndex : enabled[0] ?? -1));
   const [place, setPlace] = useState<{ left: number; top: number; minWidth: number; maxHeight: number } | null>(null);
@@ -80,6 +84,7 @@ export function BrowserSelectList({ state, viewport, onChoose, onDismiss }: {
   useLayoutEffect(() => {
     const list = ref.current;
     const surface = list?.parentElement;
+    surfaceRef.current = surface ?? null;
     const container = list?.offsetParent ?? surface;
     if (!list || !surface || !container) return;
     const bounds = surface.getBoundingClientRect();

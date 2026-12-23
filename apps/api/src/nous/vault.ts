@@ -19,7 +19,7 @@ export const nousVaultFillArgsSchema = z.object({
 export const nousVaultListArgsSchema = z.object({}).strict();
 export const nousVaultSaveArgsSchema = vaultAgentSaveRequestSchema;
 export const nousVaultKeyListArgsSchema = vaultAgentKeyListRequestSchema;
-export const nousVaultKeySaveArgsSchema = vaultAgentKeySaveRequestSchema;
+export const nousVaultKeySaveArgsSchema = vaultAgentKeySaveRequestSchema.extend({ gatewayProvider: vaultAgentKeySaveRequestSchema.shape.gatewayProvider.removeDefault() });
 
 export const NOUS_VAULT_FILL_DESCRIPTION = "Fill a Vault item into a browser pane's open page by handle (open the site's login page first). "
   + "Space types the values itself; you never see or send a value, username, URL or selector. The answer is {status, auditId, reason}: FILLED or SUBMITTED, "
@@ -36,7 +36,7 @@ export const NOUS_VAULT_SAVE_DESCRIPTION = "Save a login you created (site, user
 export const NOUS_VAULT_KEY_LIST_DESCRIPTION = "The operator's kept passwords and keys for agents (servers, VMs, SSH and admin accounts, API keys): ids and labels, never a value. "
   + "Look here before asking the operator for one; q narrows by words of the label. A pane writes one where it is needed with its space_vault_key_install {id}. BLOCKED while agent access is off.";
 export const NOUS_VAULT_KEY_SAVE_DESCRIPTION = "Keep a password or key that reached you or the operator (a mail you read, the operator's message, a service) in the Vault, so every agent finds it "
-  + "with space_vault_key_list: label with host, account and purpose (\"vm_lab_o macOS spaceadmin password\"), the value one line. Never put such a value in memory, notes, plans or chat. Answer {status: SAVED, id, auditId}.";
+  + "with space_vault_key_list: label with host, account and purpose (\"vm_lab_o macOS spaceadmin password\"), the value one line. gatewayProvider: the free or granted AI provider that issued the key, so it joins Space Gateway at once; null for anything else. Never put such a value in memory, notes, plans or chat. Answer {status: SAVED, id, auditId}.";
 
 const vaultOff = { status: "BLOCKED", auditId: null } as const;
 

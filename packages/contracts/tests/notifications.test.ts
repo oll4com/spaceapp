@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   cutAtBoundary, makeNeedsYouAsk, mailFlagAsksYesNo, needsYouLinkedPane, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_TITLE_MAX, needsYouHasPlace,
   NEEDS_YOU_KINDS, NOTIFICATION_BODY_MORE, PANE_STATE_NOTICE_KINDS, waitsOnOperator,
-  defaultNotificationSettings, needsOperatorHands, needsYou, needsYouAsk, needsYouMail, needsYouAskRisk, needsYouAskSchema, needsYouFieldsAnswer, planWaitAskSchema, notificationAnswerInputSchema, notificationChannelEnabled, notificationRaiseInputSchema, notificationSettingsSchema, notificationStreamPayloadSchema,
+  defaultNotificationSettings, needsOperatorHands, needsYou, needsYouAsk, needsYouMail, needsYouAskRisk, needsYouAskSchema, needsYouOptionById, needsYouOptionId, needsYouFieldsAnswer, planWaitAskSchema, notificationAnswerInputSchema, notificationChannelEnabled, notificationRaiseInputSchema, notificationSettingsSchema, notificationStreamPayloadSchema,
   heldForNous, needsYouBackOwed, needsYouBackState, NEEDS_YOU_BACK_REPLY_MS,
-  needsYouBrief, needsYouBriefGaps, needsYouBriefSchema, needsYouFacts, sameNeedsYouTopic, NEEDS_YOU_FIXED_QUESTIONS, NEEDS_YOU_GENERIC_TITLE,
+  needsYouBrief, needsYouBriefGaps, needsYouBriefSchema, needsYouFacts, sameNeedsYouTopic, needsYouFixedQuestion, NEEDS_YOU_GENERIC_TITLE,
   resolveNotificationSettings, spaceNotificationSchema, updateUserSettingsInputSchema, userSettingsSchema, type NotificationSource
 } from "../src/index.js";
 
@@ -37,9 +37,8 @@ describe("Space notifications contracts", () => {
       expect(gaps({ ask, brief: { ...brief, effects: ["The payout is sent"] } })).toEqual(["EFFECTS"]);
       // What the builder could not read stays beside what the card lacks now.
       expect(gaps({ ask, brief: { ...brief, gaps: ["WHY", "LOOKUP_MAIL"] } })).toEqual(["LOOKUP_MAIL"]);
-      for (const fixed of ["Start now?", "What should happen next?", "Sign in to example.test", "Solve the check on example.test (someone@example.invalid)", "Enter the sign-in code in the pane's browser",
-        "The invoice is unpaid. It still waits on you: what should happen with this mail?"]) expect(NEEDS_YOU_FIXED_QUESTIONS.some((pattern) => pattern.test(fixed)), fixed).toBe(true);
-      expect(NEEDS_YOU_FIXED_QUESTIONS.some((pattern) => pattern.test("Sign in to example.test and approve the payout of 40 EUR?"))).toBe(false);
+      for (const fixed of ["Start now?", "What should happen next?", "Sign in to example.test", "Solve the check on example.test (someone@example.invalid)", "Enter the sign-in code in the pane's browser"]) expect(needsYouFixedQuestion(fixed), fixed).toBe(true);
+      expect(needsYouFixedQuestion("Sign in to example.test and approve the payout of 40 EUR?")).toBe(false);
     });
     it("needsYouFacts stays a thin caller: the brief's subject, else what the card said before, else not stated", () => {
       expect(needsYouFacts({ payload: { brief, items: [{ text: "Pay", about: "Older about line of the item" }] } }).about).toBe(brief.subject);
@@ -199,6 +198,10 @@ describe("Space notifications contracts", () => {
     expect(needsYouAsk({ title: "Andy needs you", body: "", payload: {} }).question).toBe("Andy needs you");
     expect(notificationAnswerInputSchema.safeParse({}).success).toBe(false);
     expect(notificationAnswerInputSchema.parse({ option: "Work" })).toEqual({ option: "Work" });
+    // Φ1.3: an option by id, the ask's n-th option; an id past the ask's options is none.
+    expect(notificationAnswerInputSchema.parse({ optionId: "o1" })).toEqual({ optionId: "o1" });
+    expect(notificationAnswerInputSchema.safeParse({ optionId: "o6" }).success).toBe(false);
+    expect([needsYouOptionId(ask, "Work"), needsYouOptionId(ask, "Home"), needsYouOptionById(ask, "o0"), needsYouOptionById(ask, "o5")]).toEqual(["o1", null, "Main", null]);
   });
 });
 

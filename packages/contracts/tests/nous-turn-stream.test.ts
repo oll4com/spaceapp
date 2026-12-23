@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createNousTurnReader, NOUS_TURN_MAX_OUTPUT_BYTES, type NousTurnEvent } from "../src/nous-turn-stream.js";
+import { createNousTurnReader, NOUS_CLI_KILLED, NOUS_TURN_MAX_OUTPUT_BYTES, type NousTurnEvent } from "../src/nous-turn-stream.js";
 
 const result = (extra: Record<string, unknown> = {}) => JSON.stringify({ type: "result", subtype: "success", result: "Done.", num_turns: 3, total_cost_usd: 0.42, modelUsage: { "claude-sonnet-5-5": { inputTokens: 10 } }, ...extra });
 const delta = (text: string) => JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
@@ -36,13 +36,29 @@ describe("a Nous turn's output, read the same in the worker and from the CLI con
   it("names a quota stop, else the first line that says something", () => {
     const quota = createNousTurnReader(true);
     quota.push(`${result()}\n`);
-    expect(() => quota.finish(1, "warn\nClaude Code has no available tokens/quota right now: the account quota is exhausted.\n")).toThrow(/^Claude Code has no available tokens\/quota/);
+    expect(() => quota.finish(1, 'warn\n{"code":"usage_limit_reached","message":"Claude Code has no available tokens/quota right now: the account quota is exhausted."}\n'))
+      .toThrow(expect.objectContaining({ code: "usage_limit_reached", message: expect.stringMatching(/^Claude Code has no available tokens\/quota/) }));
+    // The CLI VPN broker's line may follow a plain one.
+    expect(() => createNousTurnReader(true).finish(1, 'Waiting for the selected VPN connection...\n{"code":"VPN_NOT_READY","message":"The VPN is not ready."}\n'))
+      .toThrow(expect.objectContaining({ code: "VPN_NOT_READY", message: "The VPN is not ready." }));
     // A finished turn may quote a quota report: only a failed run is a quota stop.
     const done = createNousTurnReader(true);
     done.push(`${result()}\n`);
-    expect(done.finish(0, "no available tokens/quota").text).toBe("Done.");
+    expect(done.finish(0, '{"code":"usage_limit_reached","message":"quoted"}').text).toBe("Done.");
     expect(() => createNousTurnReader(true).finish(77, "sudo: unable to mkdir /run/sudo\nClaude Code is not signed in.\n")).toThrow("Claude Code is not signed in.");
     expect(() => createNousTurnReader(false).finish(9, "")).toThrow(/^The CLI exited with code 9 before it returned a result\.$/);
+  });
+
+  it("names Claude Code's API failure by its status, or as a lost connection", () => {
+    const failed = (extra: Record<string, unknown>) => {
+      const reader = createNousTurnReader(true);
+      reader.push(`${result({ is_error: true, terminal_reason: "api_error", ...extra })}\n`);
+      return reader.finish(1, "").code;
+    };
+    expect(failed({ api_error_status: 429 })).toBe("http_429");
+    expect(failed({ api_error_status: null, api_error: "connection_failed" })).toBe("GATEWAY_UNREACHABLE");
+    expect(failed({ api_error_status: null })).toBe("CONNECTION_LOST");
+    expect(failed({ terminal_reason: "completed" })).toBeUndefined();
   });
 
   it("never quotes the turn's own stream-json when the CLI was killed mid-stream", () => {
@@ -51,13 +67,17 @@ describe("a Nous turn's output, read the same in the worker and from the CLI con
     const killed = (code: number | null, stderr = "", signal: string | null = null) => {
       const reader = createNousTurnReader(true);
       reader.push(cut);
-      try { reader.finish(code, stderr, signal); } catch (error) { return (error as Error).message; }
+      try { reader.finish(code, stderr, signal); } catch (error) { codes.push((error as { code?: string }).code); return (error as Error).message; }
       return "no error";
     };
+    const codes: Array<string | undefined> = [];
     expect(killed(143, "sudo: unable to mkdir /run/sudo/ts: Read-only file system\n")).toBe("The CLI was stopped by SIGTERM (likely a server restart) before it returned a result.");
     expect(killed(null, "", "SIGKILL")).toBe("The CLI was stopped by SIGKILL (likely a server restart) before it returned a result.");
     expect(killed(1)).toBe("The CLI exited with code 1 before it returned a result.");
     expect(killed(1, "API Error: 500 Internal server error\n")).toBe("API Error: 500 Internal server error");
+    // Φ2: the kill is a code the API reads (spaceFailedUnderTurn), never its words.
+    expect(NOUS_CLI_KILLED).toBe("CLI_KILLED");
+    expect(codes).toEqual([NOUS_CLI_KILLED, NOUS_CLI_KILLED, undefined, undefined]);
     // A success record followed by a failed exit is still a failure, said plainly.
     const late = createNousTurnReader(true);
     late.push(`${result()}\n`);

@@ -1,4 +1,5 @@
 import { jobApplyDiscoverRequestSchema, type JobApplyDiscoverRequest, type JobApplyDiscoveredPosting, type JobApplyDiscoverResult, type JobApplyDiscoverySite } from "@space/contracts";
+import { decodeHtmlEntities } from "../mail-html-text.js";
 
 /**
  * Public ATS job-board APIs (JSON, no auth), scanned by board token. The API does the fetching so
@@ -48,7 +49,7 @@ function nextPage(site: SearchSite, payload: unknown, parsed: number): { more: b
 }
 
 /** A remote board's own location text as the residency the role asks for ("Remote (USA)"); geofenced() reads it. */
-const remoteAt = (place: string | null) => place && !/^(?:anywhere|worldwide|remote)$/i.test(place) ? `Remote (${place})` : "Remote";
+const remoteAt = (place: string | null) => place && !["anywhere", "worldwide", "remote"].includes(place.toLowerCase()) ? `Remote (${place})` : "Remote";
 
 function titleCase(token: string): string {
   return token.split(/[-_.]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
@@ -74,7 +75,7 @@ function looksRemote(...values: Array<string | null | boolean | undefined>): boo
 type RawPosting = Omit<JobApplyDiscoveredPosting, "tracked">;
 
 function htmlText(value: string | undefined): string | null {
-  const decoded = value?.replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ");
+  const decoded = value && decodeHtmlEntities(value).replace(/\s+/g, " ");
   return text(decoded);
 }
 
@@ -142,7 +143,7 @@ export function parseBoardPayload(ats: JobApplyDiscoverySite, board: string, pay
       if (typeof entry.expiryDate === "number" && entry.expiryDate * 1000 < now) return [];
       // Goal 91e45be1: 54 of 55 "Worldwide"-labelled jobs were closed to Greece, so only the country list decides: empty, or naming Greece/the EU.
       const places = Array.isArray(entry.locationRestrictions) ? entry.locationRestrictions.filter((place): place is string => typeof place === "string") : [];
-      const eligible = places.find((place) => /^(?:greece|eu|europe|european union)$/i.test(place.trim()));
+      const eligible = places.find((place) => ["greece", "eu", "europe", "european union"].includes(place.trim().toLowerCase()));
       if (places.length > 0 && !eligible) return [];
       const slug = text(entry.companySlug) ?? board;
       return [{
@@ -233,16 +234,21 @@ export function matchesQuery(posting: RawPosting, input: Pick<JobApplyDiscoverRe
   return true;
 }
 
+/** Two scans of ~1,150 boards in a row met 147 HTTP 429 (22/12): a board read for one query answers the discovery's next queries too. */
+const BOARD_CACHE_MS = 15 * 60_000;
+const NO_BOARD = "no board";
+
 export function createDiscovery(options: DiscoveryOptions = {}) {
+  const boards = new Map<string, { at: number; postings: RawPosting[]; error: string | null }>();
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 12_000;
-  const concurrency = Math.max(1, Math.min(options.concurrency ?? 4, 8));
+  const concurrency = Math.max(1, Math.min(options.concurrency ?? 8, 8));
   const userAgent = options.userAgent ?? "SpaceJobCopilot/2.0 (+http://127.0.0.1:4911)";
 
   async function fetchBody(url: string, html = false): Promise<{ payload: unknown; error: string | null }> {
     try {
       const response = await fetchImpl(url, { headers: { accept: html ? "text/html" : "application/json", "user-agent": userAgent }, signal: AbortSignal.timeout(timeoutMs) });
-      if (response.status === 404) return { payload: null, error: "no board" };
+      if (response.status === 404) return { payload: null, error: NO_BOARD };
       if (!response.ok) return { payload: null, error: `HTTP ${response.status}` };
       return { payload: html ? await response.text() : await response.json(), error: null };
     } catch (error) {
@@ -254,8 +260,14 @@ export function createDiscovery(options: DiscoveryOptions = {}) {
    *  is truncated. A failed page keeps what the earlier pages found (LinkedIn answers 429 after about 3 pages). */
   async function board(ats: JobApplyDiscoverySite, token: string, input: SearchInput, keep: (posting: RawPosting) => boolean, limit: number): Promise<{ postings: RawPosting[]; error: string | null }> {
     if (!SEARCH_SITES.includes(ats)) {
-      const { payload, error } = await fetchBody(BOARD_URL[ats as BoardSite](token));
-      return { postings: error ? [] : parseBoardPayload(ats, token, payload).filter(keep), error };
+      const key = `${ats}:${token}`;
+      let read = boards.get(key);
+      if (!read || Date.now() - read.at > BOARD_CACHE_MS) {
+        const { payload, error } = await fetchBody(BOARD_URL[ats as BoardSite](token));
+        read = { at: Date.now(), postings: error ? [] : parseBoardPayload(ats, token, payload), error };
+        if (!error || error === NO_BOARD) boards.set(key, read);
+      }
+      return { postings: read.postings.filter(keep), error: read.error };
     }
     const site = ats as SearchSite;
     const postings: RawPosting[] = [];
@@ -272,12 +284,16 @@ export function createDiscovery(options: DiscoveryOptions = {}) {
   }
 
   return {
-    /** `tokensByAts` are the boards to scan; `isTracked` marks URLs already in the tracker. */
+    /** `extraTokens` are the boards the owner already knows, listed in `scanned` only with a match or a failure (over 1,000 of them);
+     *  `isTracked` marks URLs already in the tracker. */
     async search(raw: JobApplyDiscoverRequest, extraTokens: Array<{ ats: JobApplyDiscoverySite; token: string }>, isTracked: (url: string) => Promise<boolean>): Promise<JobApplyDiscoverResult> {
       const input = jobApplyDiscoverRequestSchema.parse(raw);
-      const targets = new Map<string, { ats: JobApplyDiscoverySite; token: string }>();
+      const targets = new Map<string, { ats: JobApplyDiscoverySite; token: string; known?: boolean }>();
       for (const ats of input.sites) if (!SEARCH_SITES.includes(ats)) for (const token of input.tokens) targets.set(`${ats}:${token.toLowerCase()}`, { ats, token: token.toLowerCase() });
-      for (const extra of extraTokens) if (input.sites.includes(extra.ats)) targets.set(`${extra.ats}:${extra.token.toLowerCase()}`, { ats: extra.ats, token: extra.token.toLowerCase() });
+      for (const extra of extraTokens) {
+        const token = extra.token.toLowerCase(), key = `${extra.ats}:${token}`;
+        if (input.sites.includes(extra.ats) && !targets.has(key)) targets.set(key, { ats: extra.ats, token, known: true });
+      }
       const scanned: JobApplyDiscoverResult["scanned"] = [];
       // The search sites are one search by the query each, not a board per token.
       for (const ats of SEARCH_SITES) if (input.sites.includes(ats)) {
@@ -292,7 +308,7 @@ export function createDiscovery(options: DiscoveryOptions = {}) {
           const target = queue[index++];
           if (!target) return;
           const result = await board(target.ats, target.token, { query: target.token, location: input.location, remote: input.remote }, (posting) => matchesQuery(posting, input), input.limit);
-          scanned.push({ ats: target.ats, board: target.token, count: result.postings.length, error: result.error });
+          if (!target.known || result.postings.length || (result.error && result.error !== NO_BOARD)) scanned.push({ ats: target.ats, board: target.token, count: result.postings.length, error: result.error });
           found.push(...result.postings);
         }
       }));

@@ -1,7 +1,7 @@
 import { modelUnavailable } from "../model-unavailable.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  heldForNous, needsYouBrowserPage, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_QUOTA_EXHAUSTED, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema, nousPaneSummaryModelItemSchema,
+  heldForNous, needsYouBrowserPage, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema, nousPaneSummaryModelItemSchema,
   type ClipboardItem, type NousDecision, type NousPaneBoard, type NousPaneBoardPane, type NousPaneBoardSettings, type NousPaneSummary, type NousPaneWaitsOn,
   type Pane, type Room, type SpaceNotification, type TaskItem
 } from "@space/contracts";
@@ -10,7 +10,6 @@ import { redactMemoryText } from "@space/runtime";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import { nextPlanStep, paneLabel } from "./digest.js";
 import { CLOSEOUT_NEXT } from "./save-request.js";
-import { NOUS_GATEWAY_PACE_HOLD } from "./space-provider.js";
 import type { RoomCloseout } from "./tool-deps.js";
 import type { NousCopilotItem } from "./tools.js";
 
@@ -206,6 +205,7 @@ function plainFallback(input: BoardPaneInput, now: number): NousPaneSummary {
   let waitsOn: NousPaneWaitsOn = "NONE";
   if (operatorItems || input.report?.status === "NEEDS_YOU") waitsOn = "OPERATOR";
   else if (input.check?.verdict === "WAITING_DATE" || input.check?.verdict === "KEEP_OPEN") waitsOn = "DATE";
+  else if (input.check?.verdict === "WAITING_OTHER") waitsOn = "THIRD_PARTY";
   else if (input.state !== "working" && PROMOTE.test(`${input.report?.summary ?? ""} ${input.report?.needs ?? ""}`)) waitsOn = "PROMOTE";
   else if (input.state === "waiting" || input.report?.status === "BLOCKED" || input.report?.status === "NEEDS_DECISION") waitsOn = "NOUS";
   return { line, waitsOn, needsOperator: waitsOn === "OPERATOR", until: waitsOn === "DATE" ? input.check?.nextCheckAt ?? null : null,
@@ -371,7 +371,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
         // 15/12 stable: 33 of 41 failed runs in 24 h were Space Gateway's pace hold (429), retried every 5 min; it holds like a quota refusal.
         // 17/12 stable: an exhausted account refused every 35-min probe for 22 h (39 warns); a hold warns once, until a run answers again.
         const held = quotaUntil.has(owner);
-        const refused = NOUS_QUOTA_EXHAUSTED.test(message) || NOUS_GATEWAY_PACE_HOLD.test(message);
+        const refused = (error as { code?: unknown } | null)?.code === "QUOTA";
         if (refused) quotaUntil.set(owner, now() + PANE_BOARD_QUOTA_HOLD_MS);
         if (!(held && refused)) deps.log?.warn({ owner, traceId, panes: batch.length, err: message }, "Pane board summary run failed; Space's own lines stand in.");
         await storeFallbacks(owner, batch, lastAny);

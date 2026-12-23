@@ -411,7 +411,9 @@ export function summarizeUpdateAll(result: CliUpdateAllResult): MaintenanceAutop
   if (customFailures.length) {
     parts.push(`Custom code needs attention for ${listLabels(customFailures.map((runtime) => runtime.displayName))}: a tracked custom procedure changed or could not be re-applied. Open Update all CLIs for details.`);
   }
-  const status = failed.length === 0 ? (deferred.length ? "WARNING" : "DONE") : failed.length === result.runtimes.length ? "FAILED" : "WARNING";
+  // A pinned CLI waits for a reviewed Space change, so it is told but is no warning every night.
+  const attention = deferred.some((runtime) => runtime.code !== "PATCH_REBASE_REQUIRED");
+  const status = failed.length === 0 ? (attention ? "WARNING" : "DONE") : failed.length === result.runtimes.length ? "FAILED" : "WARNING";
   return { status, summary: parts.join(" ") || "Nothing changed." };
 }
 
@@ -569,7 +571,7 @@ export function createStorageCleanupStep(options: StorageCleanupStepOptions): Ma
         sessions > 0 ? `${plural(sessions, "empty session")} removed` : null,
         `${formatBytes(result.totalBytes)} freed`
       ].filter(Boolean).join(" · ");
-      if (result.status === "PARTIAL") return { status: "WARNING", summary: `${parts}. ${plural(result.failures.length, "item")} could not be removed.` };
+      if (result.status === "PARTIAL") return { status: "WARNING", summary: `${parts}. ${plural(result.failures.length, "item")} could not be removed (${result.failures[0]}).` };
       return { status: "DONE", summary: result.status === "NOOP" ? "Already clean. Nothing to remove." : `${parts}.` };
     });
   };

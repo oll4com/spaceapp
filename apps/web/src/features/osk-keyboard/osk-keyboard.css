@@ -39,7 +39,7 @@
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  color: #a7a59e;
+  color: #a9adb6;
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -54,7 +54,7 @@
   width: 1rem;
   height: 1rem;
   flex: 0 0 auto;
-  color: var(--room-accent, #6db7aa);
+  color: var(--room-accent, #8fabff);
 }
 
 .osk-drag-handle > span {
@@ -146,7 +146,7 @@
 .osk-shortcuts-btn:focus-visible,
 .osk-autocomplete-btn:hover:not(:disabled),
 .osk-autocomplete-btn:focus-visible {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
   background: #26302e;
   color: #ffffff;
 }
@@ -156,9 +156,9 @@
 .osk-symbol-btn[aria-pressed="true"],
 .osk-shortcuts-btn[aria-pressed="true"],
 .osk-autocomplete-btn[aria-pressed="true"] {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
   background: #26302e;
-  color: var(--room-accent, #6db7aa);
+  color: var(--room-accent, #8fabff);
 }
 
 .osk-controls .voice-input-control {
@@ -182,7 +182,7 @@
 
 .osk-controls .voice-input-control:hover:not(:disabled),
 .osk-controls .voice-input-control:focus-visible {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
   background: #26302e;
   color: #ffffff;
 }
@@ -281,7 +281,7 @@
 
 .osk-chip:hover:not(:disabled),
 .osk-chip:focus-visible {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
   background: #242c2b;
   color: #ffffff;
 }
@@ -291,14 +291,14 @@
 }
 
 .osk-chip[data-enter="true"] {
-  border-color: color-mix(in srgb, var(--room-accent, #6db7aa) 35%, #354044);
+  border-color: color-mix(in srgb, var(--room-accent, #8fabff) 35%, #354044);
   color: #d6e8e2;
 }
 
 .osk-chip[data-enter="true"]:hover:not(:disabled),
 .osk-chip[data-enter="true"]:focus-visible {
-  border-color: var(--room-accent, #6db7aa);
-  background: color-mix(in srgb, var(--room-accent, #6db7aa) 18%, #242c2b);
+  border-color: var(--room-accent, #8fabff);
+  background: color-mix(in srgb, var(--room-accent, #8fabff) 18%, #242c2b);
   color: #ffffff;
 }
 
@@ -341,7 +341,7 @@
 
 .osk-autocomplete-chip:hover:not(:disabled),
 .osk-autocomplete-chip:focus-visible {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
   background: #26302e;
   color: #ffffff;
 }
@@ -351,7 +351,7 @@
 }
 
 .osk-autocomplete-chip.is-primary {
-  border-color: color-mix(in srgb, var(--room-accent, #6db7aa) 60%, #354044);
+  border-color: color-mix(in srgb, var(--room-accent, #8fabff) 60%, #354044);
   color: #6ee7b7;
   background: #1d2825;
 }
@@ -400,7 +400,7 @@
 
 .osk-key:hover:not(:disabled),
 .osk-key:focus-visible {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
   background: #26302e;
 }
 
@@ -409,9 +409,9 @@
 }
 
 .osk-key.is-active {
-  border-color: var(--room-accent, #6db7aa);
-  background: color-mix(in srgb, var(--room-accent, #6db7aa) 22%, #1d2122);
-  color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
+  background: color-mix(in srgb, var(--room-accent, #8fabff) 22%, #1d2122);
+  color: var(--room-accent, #8fabff);
 }
 
 .osk-sheet-backdrop {

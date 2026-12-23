@@ -40,7 +40,6 @@ import type {
   Room,
   Skill,
   StorageReadiness,
-  SwarmState,
   SystemAnalyticsCliSessionsResponse,
   SystemAnalyticsModelsResponse,
   SystemAnalyticsOverviewResponse,
@@ -115,7 +114,6 @@ export type DemoFixture = {
   };
   storageReadiness: StorageReadiness;
   launchReadiness: LaunchReadiness;
-  swarm: Record<string, SwarmState>;
 };
 
 function pane(input: Pick<Pane, "id" | "roomId" | "title" | "mode" | "order"> & Partial<Pane>): Pane {
@@ -585,29 +583,6 @@ export function createDemoFixture(): DemoFixture {
     pane({ id: "pane:demo-ops-health", roomId: rooms[2]!.id, title: "Health Review", mode: "REVIEW", order: 0 }),
     pane({ id: "pane:demo-ops-cli", roomId: rooms[2]!.id, title: "OpenCode CLI", mode: "TERMINAL", order: 1, terminalRuntimeId: "cli:opencode" })
   ];
-  const emptySwarm = (roomId: string): SwarmState => ({
-    tasks: roomId === rooms[0]!.id ? [{
-      id: "swarm_task:demo-launch",
-      roomId,
-      parentTaskId: null,
-      role: "PLANNER",
-      title: "Verify public launch",
-      goal: "Review the sanitized launch fixture and report locally.",
-      status: "RUNNING",
-      assignee: "Demo planner",
-      dependsOnTaskIds: [],
-      lockIds: [],
-      resultSummary: null,
-      createdAt: DEMO_FIXED_AT,
-      updatedAt: DEMO_FIXED_AT,
-      completedAt: null
-    }] : [],
-    locks: [],
-    messages: [],
-    reconciles: [],
-    executionStatus: "READY",
-    statusReason: "Demo swarm state is simulated locally."
-  });
   const clipboardSafetyText = "No production credential or customer data is included in this public demo.";
   const systemAnalytics = createDemoSystemAnalytics();
   return {
@@ -1464,6 +1439,6 @@ export function createDemoFixture(): DemoFixture {
         }
       ]
     },
-    swarm: Object.fromEntries(rooms.map((room) => [room.id, emptySwarm(room.id)]))
+
   };
 }

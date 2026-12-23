@@ -34,7 +34,7 @@ export function watch429(d: Checks): AfterWatch {
       if (!detail?.sessionId || detail.status !== "waiting" || detail.resetsAt || !["Usage limit", "Needs input"].includes(detail.reason ?? "")) continue;
       if (input.notifications.length || input.decisions.length || input.copilotItems.length || snapshot.prompts.has(id)
         || snapshot.executions.some(e => e.paneId === id) || snapshot.tasks?.some(t => t.paneId === id)
-        || (check && ["WAITING_OPERATOR", "WAITING_DATE", "BLOCKED", "KEEP_OPEN"].includes(check.verdict ?? ""))) continue;
+        || (check && ["WAITING_OPERATOR", "WAITING_DATE", "BLOCKED", "KEEP_OPEN", "WAITING_OTHER"].includes(check.verdict ?? ""))) continue;
       if (plan && (plan.isCompleted || plan.progressPercentage >= 100 || plan.executionStatus !== "IN_PROGRESS")) continue;
       if ((!plan && !report && !pane.taskMetadata) || (report && !["STARTED", "PROGRESS"].includes(report.status))) continue;
       const session = await d.store.getActivePaneCliSession(id);

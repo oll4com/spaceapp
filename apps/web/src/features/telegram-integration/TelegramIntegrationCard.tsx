@@ -72,7 +72,7 @@ function TelegramSetupGuide({
     <div className="telegram-setup-guide">
       <div className="telegram-setup-step">
         <span aria-hidden="true">1</span>
-        <p>In Telegram, open BotFather, create a bot and copy the token it gives you.</p>
+        <p>{t("In Telegram, open BotFather, create a bot and copy the token it gives you.")}</p>
         <a
           href={botFatherHref}
           target="_blank"
@@ -85,14 +85,14 @@ function TelegramSetupGuide({
             if (disabled) event.preventDefault();
           }}
         >
-          Open BotFather
+          {t("Open BotFather")}
           <ExternalLink aria-hidden="true" />
         </a>
       </div>
       <form className="telegram-token-form" aria-label="Connect Telegram bot" onSubmit={onSubmit}>
         <div className="telegram-token-input-row">
           <label>
-            <span>Bot token<InfoTip text={t("Space checks the token and never shows it again. Then pair your private chat in the next step.")}
+            <span>{t("Bot token")}<InfoTip text={t("Space checks the token and never shows it again. Then pair your private chat in the next step.")}
               label={t("About {label}", { label: t("Bot token") })} /></span>
             <input
               type="password"
@@ -107,7 +107,7 @@ function TelegramSetupGuide({
               onChange={(event) => onTokenChange(event.target.value)}
               disabled={disabled || isBusy}
               title={disabled ? "Enable Codex in Settings" : undefined}
-              placeholder="Paste token once"
+              placeholder={t("Paste token once")}
             />
           </label>
           <button
@@ -118,7 +118,7 @@ function TelegramSetupGuide({
             aria-label={hasPairedBot ? "Submit Telegram reconnect token" : "Connect Telegram bot"}
           >
             {pendingAction === "connect" ? <Loader2 className="telegram-spinner" aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
-            <span>{hasPairedBot ? "Reconnect" : "Connect"}</span>
+            <span>{t(hasPairedBot ? "Reconnect" : "Connect")}</span>
           </button>
         </div>
       </form>
@@ -140,12 +140,12 @@ function TelegramPairingPanel({
   return (
     <div className="telegram-pairing-panel">
       <div>
-        <strong>Finish in a private Telegram chat<InfoTip text={t("The pairing code is single-use and expires after ten minutes.")}
+        <strong>{t("Finish in a private Telegram chat")}<InfoTip text={t("The pairing code is single-use and expires after ten minutes.")}
           label={t("About {label}", { label: t("Finish in a private Telegram chat") })} /></strong>
       </div>
       {pairingExpiresAt ? (
         <small>
-          Expires <time dateTime={pairingExpiresAt}>{pairingExpiryLabel(pairingExpiresAt)}</time>
+          {t("Expires")} <time dateTime={pairingExpiresAt}>{pairingExpiryLabel(pairingExpiresAt)}</time>
         </small>
       ) : null}
       {pairing ? (
@@ -162,10 +162,10 @@ function TelegramPairingPanel({
           }}
         >
           <Send aria-hidden="true" />
-          <span>Open private Telegram pairing</span>
+          <span>{t("Open private Telegram pairing")}</span>
         </a>
       ) : (
-        <small>Use the pairing link created in this browser, or reconnect to create a new one.</small>
+        <small>{t("Use the pairing link created in this browser, or reconnect to create a new one.")}</small>
       )}
     </div>
   );
@@ -192,6 +192,7 @@ function TelegramConnectedControls({
   onConfirmDisconnect: () => void;
   onCancelDisconnect: () => void;
 }) {
+  const t = useUiText();
   return (
     <>
       <SpaceToggle
@@ -207,7 +208,7 @@ function TelegramConnectedControls({
       />
       {confirmingDisconnect ? (
         <div className="telegram-disconnect-confirmation" role="alertdialog" aria-label="Confirm Telegram disconnect">
-          <p>Disconnecting deletes the bot credential and cancels pending Telegram deliveries.</p>
+          <p>{t("Disconnecting deletes the bot credential and cancels pending Telegram deliveries.")}</p>
           <div className="telegram-action-row">
             <button
               ref={confirmDisconnectRef}
@@ -219,7 +220,7 @@ function TelegramConnectedControls({
               aria-label="Confirm Telegram disconnect"
             >
               {pendingAction === "disconnect" ? <Loader2 className="telegram-spinner" aria-hidden="true" /> : <Unplug aria-hidden="true" />}
-              <span>Disconnect</span>
+              <span>{t("Disconnect")}</span>
             </button>
             <button
               className="compact-action"
@@ -229,7 +230,7 @@ function TelegramConnectedControls({
               title={disabled ? "Enable Codex in Settings" : undefined}
             >
               <X aria-hidden="true" />
-              <span>Cancel</span>
+              <span>{t("Cancel")}</span>
             </button>
           </div>
         </div>
@@ -259,6 +260,7 @@ export function TelegramIntegrationCard({
   );
   const presentation = status ? statusPresentation[status.connectionStatus] : null;
   const pairingExpiresAt = pairing?.expiresAt ?? status?.pairingExpiresAt ?? null;
+  const t = useUiText();
   const menuActions: SettingsActionMenuItem[] = [{
     id: "refresh",
     label: "Refresh status",
@@ -307,8 +309,8 @@ export function TelegramIntegrationCard({
       <div className="agent-settings-section-title settings-flat-heading telegram-integration-title">
         <Bot aria-hidden="true" />
         <span>
-          <strong>Telegram notifications</strong>
-          <small data-sensitive-masked={status?.chatDisplayName || status?.botUsername ? "manual" : undefined}>{connectionSummary(status, pendingAction === "load")}</small>
+          <strong>{t("Telegram notifications")}</strong>
+          <small data-sensitive-masked={status?.chatDisplayName || status?.botUsername ? "manual" : undefined}>{t(connectionSummary(status, pendingAction === "load"))}</small>
         </span>
         <div className="settings-flat-heading-actions">
           {!isCodexEnabled ? <span className="status muted">OFF</span> : null}
@@ -320,27 +322,27 @@ export function TelegramIntegrationCard({
         </div>
       </div>
 
-      <div className="settings-flat-row telegram-status-panel" role="status" aria-live="polite">
+      <div className="settings-flat-row settings-flat-toggle-row telegram-status-panel" role="status" aria-live="polite">
         <span className="settings-flat-row-copy">
           <strong data-sensitive-masked={status?.botUsername ? "manual" : undefined}>{status?.botUsername ? `@${status.botUsername}` : "Space bot"}</strong>
-          <small data-sensitive-masked={status?.chatDisplayName ? "manual" : undefined}>{status?.chatDisplayName ?? "Messages go to one private Telegram chat."}</small>
+          {status?.chatDisplayName ? null : <small>{t("Messages go to one private Telegram chat.")}</small>}
         </span>
         <span className="telegram-status-value">
           <span className={`status ${presentation?.tone ?? "muted"}`}>
-            {presentation?.label ?? (pendingAction === "load" ? "Loading" : "Unavailable")}
+            {t(presentation?.label ?? (pendingAction === "load" ? "Loading" : "Unavailable"))}
           </span>
         </span>
       </div>
 
       {status?.connectionStatus === "ERROR" && status.errorCode ? (
         <div className="validation-result bad" role="status">
-          <strong>{status.errorCode}</strong>
-          <small>Delivery is paused until the integration is reconnected or repaired.</small>
+          <strong>{t("Telegram messages are not being sent")}</strong>
+          <small>{t("Delivery is paused until the integration is reconnected or repaired.")} {t("Error code: {code}", { code: status.errorCode })}</small>
         </div>
       ) : null}
       {integration.actionError ? (
         <div className="validation-result bad" role="alert">
-          <strong>TELEGRAM_INTEGRATION_ERROR</strong>
+          <strong>{t("The Telegram action failed")}</strong>
           <small>{integration.actionError}</small>
           <button type="button" className="notice-close" aria-label="Dismiss message" onClick={integration.dismissActionError}><X aria-hidden="true" /></button>
         </div>
@@ -352,7 +354,7 @@ export function TelegramIntegrationCard({
         </div>
       ) : null}
 
-      {!canManage ? <p className="telegram-admin-note">Admin access is required to change this integration.</p> : null}
+      {!canManage ? <p className="telegram-admin-note">{t("Admin access is required to change this integration.")}</p> : null}
       {canManage && (isDisconnected || integration.showTokenForm) ? (
         <TelegramSetupGuide
           botToken={integration.botToken}

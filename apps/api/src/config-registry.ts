@@ -164,7 +164,6 @@ export const apiConfigRegistry = {
   browserToolBridgeEnabled: field(["SPACE_BROWSER_TOOL_BRIDGE_ENABLED"], "public", "boolean"),
   browserHostTransport: field(["SPACE_BROWSER_HOST_TRANSPORT"], "public", "parser"),
   browserHostSocketPath: field(["SPACE_BROWSER_HOST_SOCKET"], "sensitive", "parser"),
-  swarmExecutionEnabled: field(["SPACE_SWARM_EXECUTION_ENABLED"], "public", "boolean"),
   internalApiToken: field(["SPACE_INTERNAL_API_TOKEN"], "secret", "parser"),
   agentTokenSecret: field(["SPACE_AGENT_TOKEN_SECRET"], "secret", "parser"),
   gatewayAdminToken: field(["SPACE_GATEWAY_ADMIN_TOKEN"], "secret", "parser"),

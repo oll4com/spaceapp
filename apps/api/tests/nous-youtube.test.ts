@@ -47,6 +47,18 @@ describe("Nous YouTube search and play (operator 1/12, nous_msg:4cf7e1db)", () =
     expect(String(vi.mocked(refused).mock.calls.at(-1)![0])).toContain("sp=EgIYAg%3D%3D");
   });
 
+  it("reads the results pages YouTube serves as lockupViewModel, videos only", async () => {
+    const lockup = (contentId: string, badge: string, owner: object, contentType = "LOCKUP_CONTENT_TYPE_VIDEO") => ({ lockupViewModel: { contentId, contentType,
+      contentImage: { thumbnailViewModel: { overlays: [{ thumbnailBottomOverlayViewModel: { badges: [{ thumbnailBadgeViewModel: { text: badge } }] } }] } },
+      metadata: { lockupMetadataViewModel: { title: { content: `Title ${contentId}` }, metadata: { contentMetadataViewModel: { metadataRows: [{ metadataParts: [owner, { text: { content: "2M views" } }] }] } } } } } });
+    const named = { text: { content: "Sky Channel" } };
+    const data = { contents: [lockup("GGGGGGGGGGG", "1:28:30", { avatarStack: { avatarStackViewModel: named } }), lockup("PLplaylist", "12 videos", named, "LOCKUP_CONTENT_TYPE_PLAYLIST"), lockup("HHHHHHHHHHH", "LIVE", named)] };
+    const fetchImpl = vi.fn(async () => new Response(`<script>var ytInitialData = ${JSON.stringify(data)};</script>`)) as unknown as typeof fetch;
+    expect((await searchYouTube("stars", false, null, fetchImpl)).hits).toEqual([
+      { url: "https://www.youtube.com/watch?v=GGGGGGGGGGG", title: "Title GGGGGGGGGGG", channel: "Sky Channel", minutes: 89 },
+      { url: "https://www.youtube.com/watch?v=HHHHHHHHHHH", title: "Title HHHHHHHHHHH", channel: "Sky Channel", minutes: null }]);
+  });
+
   it("a Nous Cloud box searches through its SpaceApp (E2B egress gets google.com/sorry), and reads the page itself when that fails", async () => {
     const boxKey = "sk-sgw-boxkeyboxkeyboxkeyboxkeyboxkey01";
     const stablePage = vi.fn(async () => new Response(page([{ id: "EEEEEEEEEEE", title: "Night sky", length: "1:30:00" }]))) as unknown as typeof fetch;

@@ -273,6 +273,28 @@ describe("Marketing Copilot reviews, briefs and runs", () => {
     expect((await service.runView(owner, target)).backlog).toBe(1);
   });
 
+  it("22/12: a taken brief comes back before the run ends; only the publishing pane fails a post, hands it to another pane, and a failed one found live is published", async () => {
+    const { service } = setup();
+    const mine = pane();
+    const other = { ...pane(), id: "pane:mkt000002", title: "Marketing Copilot 2" } as Pane;
+    await service.startRun(owner, mine.id);
+    await service.createBrief(owner, mine, { text: "A thread" });
+    const first = await service.nextItem(owner, mine, { waitMs: 0 }) as { item: { id: string } };
+    expect(await service.nextItem(owner, mine, { waitMs: 0 })).toMatchObject({ kind: "BRIEF", item: { id: first.item.id } });
+    await service.reportBrief(owner, mine, { eventId: first.item.id, outcome: "drafted", summary: "Drafted" });
+    const { post } = await service.createPost(owner, mine, { channel: "X", kind: "POST", body, assets: [] });
+    await service.requestReview(owner, mine, { postId: post.id });
+    await service.decideReview(owner, mine, post.id, { decision: "approve" });
+    await service.beginPublish(owner, mine, post.id);
+    await expect(service.failPublish(owner, other, { postId: post.id, reason: "not mine" })).rejects.toThrow("only it reports the failure");
+    expect(await service.failPublish(owner, mine, { postId: post.id, reason: "BROWSER_ROUTE", otherPane: true })).toMatchObject({ status: "APPROVED" });
+    expect(await service.duePosts(owner, mine)).toEqual([]);
+    expect((await service.duePosts(owner, other)).map((due) => due.id)).toEqual([post.id]);
+    await service.beginPublish(owner, other, post.id);
+    expect(await service.failPublish(owner, other, { postId: post.id, reason: "No URL shown" })).toMatchObject({ status: "FAILED" });
+    expect(await service.finishPublish(owner, other, { postId: post.id, url: "https://x.com/spaceapp/status/1" })).toMatchObject({ status: "PUBLISHED" });
+  });
+
   // Stable 2026-10-23: the briefs Nous gave Bruno's Marketing pane (12:09-17:21 UTC) were taken by Dino's: one queue per owner.
   it("gives a brief to the pane it names, a brief without a pane to any, and serves both before a due post", async () => {
     const { service } = setup();

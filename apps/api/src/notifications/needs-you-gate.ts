@@ -5,6 +5,9 @@ import { INBOX_DEADLINE_URGENT_MS, NEEDS_YOU_BRIEF_LINE_MAX, needsYouAsk, needsY
  * gets the error back is refused at its entry point; a card that arrives anyway is never refused, it is held for Nous to complete.
  * Notes and the producer table: docs/agents/needs-you.md.
  */
+/** The labels Space tells such a tool to write its lines with. */
+const BRIEF_LABELS = { about: "About", why: "Why you", effects: "Effects" };
+const BRIEF_LINE = new RegExp(`^[ \\t>*•-]*(?:${Object.values(BRIEF_LABELS).join("|")}):.*(?:\\n|$)`, "gim");
 const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 /**
@@ -13,9 +16,9 @@ const clip = (text: string, max: number) => text.length > max ? `${text.slice(0,
  */
 export function statedBrief(fields: NeedsYouStated, text = "", clean = (value: string) => value): NeedsYouStated {
   const line = (label: string) => new RegExp(`^[ \\t>*•-]*${label}:[ \\t]*(\\S.*)$`, "im").exec(text)?.[1]?.trim();
-  const about = fields.about ? clean(fields.about) : line("About");
-  const why = fields.why ? clean(fields.why) : line("Why you");
-  const effects = fields.effects?.map(clean) ?? line("Effects")?.split("|").map((part) => part.trim()).filter(Boolean);
+  const about = fields.about ? clean(fields.about) : line(BRIEF_LABELS.about);
+  const why = fields.why ? clean(fields.why) : line(BRIEF_LABELS.why);
+  const effects = fields.effects?.map(clean) ?? line(BRIEF_LABELS.effects)?.split("|").map((part) => part.trim()).filter(Boolean);
   // The ask's `about` takes 10-200 characters (needsYouDataFields): a shorter line states nothing, a longer one keeps its start.
   return { ...(about && about.length >= 10 ? { about: clip(about, 200) } : {}), ...(why && why.length >= 10 ? { why: clip(why, NEEDS_YOU_BRIEF_LINE_MAX) } : {}),
     ...(effects?.length ? { effects: effects.map((effect) => clip(effect, NEEDS_YOU_BRIEF_LINE_MAX)) } : {}) };
@@ -23,7 +26,7 @@ export function statedBrief(fields: NeedsYouStated, text = "", clean = (value: s
 
 /** How one entry point names the three fields, and where a tool without them writes their lines. */
 export interface EntryNames { about: string; why: string; effects: string; lines: string }
-export const briefLinesNote = (field: string) => `A tool that has no such fields writes them as lines of ${field}: "About: …", "Why you: …", "Effects: … | …".`;
+export const briefLinesNote = (field: string) => `A tool that has no such fields writes them as lines of ${field}: "${BRIEF_LABELS.about}: …", "${BRIEF_LABELS.why}: …", "${BRIEF_LABELS.effects}: … | …".`;
 
 /** The refusal an author reads: each missing field by its name here, with an example; null when the ask is complete. */
 export function entryRefusal(source: NotificationSource, ask: { question: string; options?: readonly string[] | undefined }, stated: NeedsYouStated, names: EntryNames): string | null {
@@ -44,25 +47,25 @@ export const statedPayload = (source: NotificationSource, stated: NeedsYouStated
 
 const COPILOT_FIELDS: EntryNames = { about: "`about`", why: "`why`", effects: "`effects`", lines: briefLinesNote("the question (a report or note: its summary or message)") };
 /** The question without the brief lines a tool with no such fields wrote into it. */
-export const withoutBriefLines = (text: string) => text.replace(/^[ \t>*•-]*(?:About|Why you|Effects):.*(?:\n|$)/gim, "").trim() || text;
+export const withoutBriefLines = (text: string) => text.replace(BRIEF_LINE, "").trim() || text;
 /**
  * A copilot's ask at its route, where its agent reads the error: its input with what it stated (`stated`, kept on the event's payload) in place
- * of the two fields, or the 422 naming the missing one. No `question` means no card, so nothing is asked of it. Effects are not asked of copilots.
+ * of its fields, or the 422 naming the missing one. No `question` means no card, so nothing is asked of it. Effects are not asked of copilots.
  */
-export function statedAsk<T extends NeedsYouStated>(source: NotificationSource, input: T, question: string | undefined, text: string): Omit<T, "about" | "why"> & { stated?: NeedsYouStated } {
-  const { about, why, ...rest } = input;
+export function statedAsk<T extends NeedsYouStated>(source: NotificationSource, input: T, question: string | undefined, text: string): Omit<T, "about" | "why" | "hands"> & { stated?: NeedsYouStated } {
+  const { about, why, hands, ...rest } = input;
   if (!question) return rest;
   const stated = statedBrief({ about, why }, text);
   const lacks = entryRefusal(source, { question: withoutBriefLines(question) }, stated, COPILOT_FIELDS);
   if (lacks) throw Object.assign(new Error(`${lacks} Nothing asked.`), { statusCode: 422 });
-  return { ...rest, stated };
+  return { ...rest, stated: { ...stated, ...(hands ? { hands } : {}) } };
 }
-/** A copilot event's stated brief on the card raised from it: `about` on its ask, `why` in its payload, where buildBrief reads them. */
+/** A copilot event's stated brief on the card raised from it: `about` on its ask, `why` in its payload, where buildBrief reads them, and `hands` where `declaredHands` does. */
 export function withStated<T extends { payload?: Record<string, unknown> | undefined }>(card: T, event: { payload: Record<string, unknown> }): T {
   const stated = event.payload.stated as NeedsYouStated | undefined;
   const ask = card.payload?.ask as Record<string, unknown> | null | undefined;
   if (!stated || !ask) return card;
-  return { ...card, payload: { ...card.payload, ...(typeof stated.why === "string" ? { why: stated.why } : {}), ask: { ...ask, ...(typeof stated.about === "string" ? { about: stated.about } : {}) } } };
+  return { ...card, payload: { ...card.payload, ...(typeof stated.why === "string" ? { why: stated.why } : {}), ...(stated.hands ? { hands: stated.hands } : {}), ask: { ...ask, ...(typeof stated.about === "string" ? { about: stated.about } : {}) } } };
 }
 
 const BRIEF_HOLD = "brief incomplete: ";

@@ -7,10 +7,13 @@ import { clearIdleClaudeSession, submitCliPrompt } from "./cli-prompt-submit.js"
 import { copilotKickWaitReason } from "./copilot-run-kick.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
+import { claudeTextRead } from "./claude-text-read.js";
+import { createTextClassifier, createTextReader } from "./text-classifier.js";
 import type { ConnectorCrypto, createConnectorService } from "./dot-connectors.js";
 import { createImapMailboxFactory, type MailboxFactory } from "./job-apply/mailbox.js";
 import { scheduleJobApplyMailTriage } from "./job-apply/mail-triage-timer.js";
 import { InMemoryJobApplyRepository } from "./job-apply/memory-repository.js";
+import { createPostingPrecheck } from "./job-apply/posting-precheck.js";
 import { askHoldsRunKick, registerJobApplyRoutes } from "./job-apply/routes.js";
 import { createJobApplyService, jobApplyNeedsYouAsk, type JobApplyGoogleAccess, type JobApplyService, type JobApplyServiceOptions } from "./job-apply/service.js";
 import { browserHandoffFocus, browserHandoffTitle } from "./notifications/browser-handoff.js";
@@ -28,12 +31,14 @@ type JobApplyWiringDeps = {
   store: SpaceStore;
   /** Plan clipboard:7L5KyWp3kQsP step 3: the operator's pinned Space Memory entries sharing a question's words. */
   operatorMemory?: JobApplyServiceOptions["operatorMemory"];
-  config: Pick<SpaceApiConfig, "databaseUrl" | "browserEvidenceArtifactRoot" | "jobApplyRoot" | "instanceJobs" | "optionalModules">;
+  config: Pick<SpaceApiConfig, "databaseUrl" | "browserEvidenceArtifactRoot" | "jobApplyRoot" | "instanceJobs" | "optionalModules" | "codexLbBaseUrl" | "codexLbKeyFile" | "instance" | "publicDistribution">;
   options: {
     jobApplyService?: JobApplyService;
     jobApplyMailboxes?: MailboxFactory;
     jobApplyGoogle?: JobApplyGoogleAccess;
     jobApplyGmailFetch?: typeof fetch;
+    jobApplyMailClassify?: import("./text-classifier.js").TextClassify;
+    jobApplyMailRead?: import("./text-classifier.js").TextRead;
     jobApplyMailTriage?: boolean;
     jobApplyKickoff?: (pane: Pane, run: JobApplyRun, discover: boolean) => Promise<void>;
   };
@@ -66,6 +71,7 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
     if (row && patch.status) emitMakeEvent(owner, "job_application.status", `${row.id}:${row.status}`, { id: row.id, company: row.company, role: row.role, ats: row.ats,
       url: row.url, status: row.status, appliedAt: row.appliedAt, externalConfirmation: row.externalConfirmation, updatedAt: row.updatedAt });
   });
+  const haiku = claudeTextRead(config);
   const jobApplyPaneRooms = new Map<string, string>();
   const jobApplyService = options.jobApplyService ?? createJobApplyService({
     repository: jobApplyRepository,
@@ -77,6 +83,10 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
     // Gmail and Calendar of the Google account chosen in the pane, through the owner's Google connector.
     google: () => options.jobApplyGoogle ?? connectorServiceRef.current,
     gmailFetch: options.jobApplyGmailFetch, notifications: () => notificationService,
+    classify: options.jobApplyMailClassify ?? createTextClassifier({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: haiku }),
+    read: options.jobApplyMailRead ?? createTextReader({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: haiku }),
+    precheck: haiku ? createPostingPrecheck(haiku)
+      : config.codexLbKeyFile ? createPostingPrecheck(createTextReader({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, model: "gpt-5.6-luna" })) : undefined,
     operatorMemory: deps.operatorMemory,
     // Every activity event reaches the pane's room over the event stream; "needs you" moments and run
     // summaries also go to Telegram when the pane settings ask for it.

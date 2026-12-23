@@ -67,17 +67,19 @@ export function registerAuthSessionRoutes(app: FastifyInstance, options: {
       user,
       isAuthenticated: Boolean(user),
       isSetupRequired: setupStatus.setupRequired,
-      googleAuthEnabled: Boolean(auth.googleClientId), optionalModules: [...config.optionalModules],
+      googleAuthEnabled: Boolean(auth.googleClientId), optionalModules: [...config.optionalModules], publicInstall: config.publicDistribution,
       settings
     };
   });
 
   // The user owner-scoped records (clipboard, Nous, Agent Files) land on for this session, resolved the way those routes do (upsertUser,
-  // e-mail first; it writes nothing for an unchanged row). /api/auth/me cannot show it: it names the session id. `space-admin-action whoami`
-  // reads it so the access check fails when a stable broker session lands on another row again (12/11: user:dev-operator).
+  // e-mail first) but only read: getControlActor matches the e-mail, in any case as upsertUser does, when no user has it as an id
+  // (as in room-shares.ts). /api/auth/me cannot show it: it names the session id. `space-admin-action whoami` reads it so the access check
+  // fails when a stable broker session lands on another row again (12/11: user:dev-operator).
   app.get("/api/auth/owner", defaultRouteRateLimitOptions, async (request, reply) => {
     if (!request.user) return sendApiError(reply, 401, "UNAUTHENTICATED", "Authentication is required.");
-    return { ownerId: (await store.upsertUser(request.user)).id };
+    const { id, email } = request.user;
+    return { ownerId: (await store.getControlActor(email, email))?.id ?? id };
   });
 
   app.get("/api/auth/csrf", defaultRouteRateLimitOptions, async (request, reply) => {
