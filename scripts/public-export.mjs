@@ -224,6 +224,8 @@ const publicScripts = new Set([
   // Runs only on the maintainer's cloud host and holds no key; shipped because space-security-inventory.mjs loads it.
   "scripts/space-security-e2b.mjs",
   "scripts/lib/mcp-result.mjs",
+  "scripts/lib/space-settings-category.mjs",
+  "scripts/lib/stated-ask.mjs",
   // Pure helpers apps/api/tests/support/needs-you-fixed.ts imports (six API test files).
   "scripts/lib/space-needs-you-audit.mjs",
   // Public-owned: signs install.sh's launcher manifest; install-sh.test.mjs imports it.

@@ -78,6 +78,7 @@ if [ -f /run/spaceapp-secrets/nous-cloud/gateway-url ] && [ -f /run/spaceapp-sec
   export SPACE_NOUS_CLOUD_GATEWAY_URL SPACE_NOUS_CLOUD_GATEWAY_KEY_FILE
 fi
 
+sh deploy/docker/web-relay-state.sh /var/lib/spaceapp/web-relay "${SPACE_WEB_RELAY_STATE_DIR:-/var/lib/spaceapp-web}"
 sh deploy/docker/memory-names.sh "$SPACE_MEMORY_ROOT"
 if [ ! -e "$SPACE_MEMORY_ROOT/space_memory.md" ]; then
   install -o spaceapp -g spaceapp -m 0600 \
