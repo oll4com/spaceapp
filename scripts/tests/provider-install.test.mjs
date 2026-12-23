@@ -109,7 +109,7 @@ printf '%s\\n' '#!/bin/sh' 'printf "%s\\n" "$0" "$@"' > "$file"
   for (const name of ["qoder", "droid", "gemini"]) await writeFile(join(root, `${name}-vscode-parity`), wrapper);
   function run(name, result = "success", args = ["--run-inner", "--continue"]) {
     return spawnSync("/bin/bash", [join(root, `${name}-vscode-parity`), ...args], {
-      cwd: root, encoding: "utf8", env: { PATH: bin, EXPECTED_BIN: providers[name].bin, RESULT: result }
+      cwd: root, encoding: "utf8", env: { PATH: bin, EXPECTED_BIN: providers[name]?.bin, RESULT: result }
     });
   }
   return { root, run };
@@ -139,6 +139,17 @@ test("Qoder, Droid and Gemini only install on use and never reuse an incomplete 
     assert.equal(cached.status, 0, cached.stderr);
     assert.doesNotMatch(cached.stderr, /npm ci/);
     assert.equal(cached.stdout, repaired.stdout);
+  }
+});
+
+test("a signed-out CLI answers MISSING, so its login pane can open", async (t) => {
+  // 1.3.1 Windows lab (2026-12-23): exit 1 here kept every CLI's login pane closed.
+  const { root, run } = await cliFixture(t);
+  const wrapper = await readFile(join(root, "gemini-vscode-parity"), "utf8");
+  for (const name of ["claude", "codex"]) await writeFile(join(root, `${name}-vscode-parity`), wrapper);
+  for (const name of ["claude", "codex", "gemini"]) {
+    const { status, stdout } = run(name, "success", ["credential-observation"]);
+    assert.deepEqual({ status, stdout }, { status: 0, stdout: "OBSERVATION:MISSING\n" }, name);
   }
 });
 
