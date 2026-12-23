@@ -5,6 +5,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- A backup with more than about 40,000 files restores; its file list has no size limit.
+- A second `restore` takes the same backup again instead of undoing the first one, and the confirmation names the backup. `restore <backup-id>` restores a chosen backup, also the pre-restore one.
+- First setup says that the free OpenCode usage limit is reached instead of showing a general failure.
+
 ## [1.3.1] - 2026-12-23
 
 - ship latest sanitized Space app source @ 8002c342e0 (7381 files, sanitized);
