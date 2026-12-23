@@ -1968,6 +1968,7 @@ test("uninstall reports progress, retained state, global CLI removal, and idempo
 
   assert.equal(await run(["uninstall"], { ...options, stdin: ttyStdin("y") }), 0);
   assert.equal(await run(["uninstall"], { ...options, stdin: ttyStdin("y") }), 0);
+  await assert.rejects(run(["uninstall"], { ...options, stdin: Readable.from([]) }), /No changes were made/, "without a terminal it is an error, never exit 0");
   assert.match(stdout.value(), /Stopping and removing SpaceApp containers and network/);
   assert.match(stdout.value(), /Data, configuration, secrets, and backups remain/);
   assert.match(stdout.value(), /npm uninstall -g run-spaceapp/);
