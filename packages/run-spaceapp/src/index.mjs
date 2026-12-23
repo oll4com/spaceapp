@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
@@ -1015,14 +1016,17 @@ export function composeProjectName(root) {
   return `spaceapp-${createHash("sha256").update(resolve(root)).digest("hex").slice(0, 12)}`;
 }
 
-export async function selectLatestBackupId(root) {
+// Marks the backup "restore" makes of the data it replaces.
+export const PRE_RESTORE_MARKER = "pre-restore";
+
+export async function selectLatestBackupId(root, { skipPreRestore = false } = {}) {
   validateHome(root);
   const entries = await readdir(join(root, "backups"), { withFileTypes: true });
-  const backupId = entries
+  const ids = entries
     .filter((entry) => entry.isDirectory() && BACKUP_ID_PATTERN.test(entry.name))
     .map((entry) => entry.name)
-    .sort()
-    .at(-1);
+    .sort();
+  const backupId = (skipPreRestore && ids.findLast((id) => !existsSync(join(root, "backups", id, PRE_RESTORE_MARKER)))) || ids.at(-1);
   if (!backupId) {
     throw new Error(
       `No portable backup exists. Run "${UNIVERSAL_COMMAND} backup" before restore.`

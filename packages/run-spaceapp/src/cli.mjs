@@ -49,6 +49,7 @@ import {
   upgradePath,
   userSlug,
   BACKUP_ID_PATTERN,
+  PRE_RESTORE_MARKER,
   writeCredential,
   writeRuntimeFiles,
   writeSetupToken,
@@ -635,24 +636,29 @@ export async function run(argv, {
     return 0;
   }
   if (command === "restore") {
-    assertNoArgs(args, command);
+    if (args.length > 1 || (args[0] && !BACKUP_ID_PATTERN.test(args[0]))) throw new Error(`Usage: ${UNIVERSAL_COMMAND} restore [backup-id]`);
+    // Without an id a second restore must not take the backup the first one made of the data it replaced.
+    const backupId = args[0] ?? await selectLatestBackupId(root, { skipPreRestore: true });
+    if (!await stat(join(root, "backups", backupId)).then((entry) => entry.isDirectory(), () => false)) {
+      throw new Error(`No backup ${backupId} in ${join(root, "backups")}.`);
+    }
     // Automation types it only through --non-interactive --answers '{"confirm":true,"restore":"RESTORE"}', never by default.
     const confirmation = await readSecret(
       stdin,
       stdout,
-      "Type RESTORE to replace current SpaceApp data with the latest backup: ",
+      `Type RESTORE to replace current SpaceApp data with the backup ${backupId}: `,
       { mask: false, answerKey: approvedAutomation(stdin) ? "restore" : null }
     );
     if (confirmation !== "RESTORE") {
       throw new Error("Restore cancelled.");
     }
-    const backupId = await selectLatestBackupId(root);
     const backupCode = await backupWithWritersPaused(runtimeExecute, root, config, { stdin, stdout, stderr });
     if (backupCode !== 0) return backupCode;
+    // The backup just made holds the data from before the restore.
+    const safetyBackupId = await selectLatestBackupId(root);
+    if (safetyBackupId !== backupId) await writeFile(join(root, "backups", safetyBackupId, PRE_RESTORE_MARKER), "", { mode: 0o600 });
     const stopCode = await runtimeExecute(composeCommand("stopForPortableRestore", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), { stdin, stdout, stderr });
     if (stopCode !== 0) return stopCode;
-    // The backup just made holds the data from before the restore.
-    const safetyBackupId = await selectLatestBackupId(root).catch(() => "the newest backup");
     const restoreCode = await runtimeExecute(
       composeCommand("restore", root, { backupId, profile: config.profile }),
       { stdin, stdout, stderr }
@@ -666,13 +672,14 @@ export async function run(argv, {
           : `The restore of ${backupId} did not happen and SpaceApp could not be started again; run "${UNIVERSAL_COMMAND} up". Its data from before the restore is kept in the backup ${safetyBackupId}.\n`);
         return restoreCode;
       }
-      stderr.write(`The restore of ${backupId} failed and SpaceApp stays stopped: the messages above say what is left at the backup's state. To start SpaceApp anyway, run "${UNIVERSAL_COMMAND} up"; to try again, run "${UNIVERSAL_COMMAND} restore". The data from before the restore is kept in the backup ${safetyBackupId}.\n`);
+      stderr.write(`The restore of ${backupId} failed and SpaceApp stays stopped: the messages above say what is left at the backup's state. To start SpaceApp anyway, run "${UNIVERSAL_COMMAND} up"; to try again, run "${UNIVERSAL_COMMAND} restore ${backupId}". The data from before the restore is kept in the backup ${safetyBackupId}.\n`);
       return restoreCode;
     }
     const upCode = await runtimeExecute(composeCommand("up", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), { stdin, stdout, stderr });
     if (upCode !== 0) return upCode;
     await restoreBackupExtras({ root, config, backupId, stdin, stdout, stderr, execute: runtimeExecute })
       .catch((error) => stderr.write(`The data was restored; the CLI settings of the backup were not: ${error.message}\n`));
+    stdout.write(`Restored ${backupId}. To go back to the data from before it, run "${UNIVERSAL_COMMAND} restore ${safetyBackupId}".\n`);
     return 0;
   }
   if (command === "uninstall") {
@@ -3003,7 +3010,7 @@ Usage: ${UNIVERSAL_COMMAND} <command>
   support-bundle [--out <file>]     Generate a diagnostic bundle JSON for support
   selftest [--json]                 One Nous test answer; writes nothing to the chat
   update [version] | rollback       Update or roll back images
-  backup | restore                  Back up or restore persistent state
+  backup | restore [backup-id]      Back up or restore persistent state
   factory-reset                     Safety backup, purge all volumes/data, and reset
   workspace add <path> [--read-only]
   workspace remove <id-or-path>

@@ -103,15 +103,17 @@ data.
 ## Restore
 
 ```bash
-npx --yes run-spaceapp@latest restore
+npx --yes run-spaceapp@latest restore [backup-id]
 ```
 
 The launcher:
 
 1. requires an explicit `RESTORE` confirmation (unattended:
    `--non-interactive --answers '{"confirm":true,"restore":"RESTORE"}'`);
-2. selects the newest valid portable backup;
-3. creates a fresh pre-restore backup;
+2. restores the backup you name, or without an id the newest one that is not a
+   pre-restore backup; the confirmation names it;
+3. creates a fresh pre-restore backup, which only `restore <backup-id>` brings
+   back (the output names its id);
 4. stops the core, CLI, and browser services;
 5. validates the selected manifest, checksums, archive paths, and format;
 6. replaces application data, memory, and PostgreSQL state (each database is
