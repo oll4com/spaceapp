@@ -2195,6 +2195,44 @@ test("restore creates a safety backup, stops app writers, restores offline, and 
   assert.deepEqual(calls[5].slice(-3), ["up", "-d", "--remove-orphans"]);
 });
 
+test("a second restore takes the same backup, never the pre-restore one, which comes back by its id", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-restore-twice-"));
+  const stdout = capture();
+  const id = (n) => `spaceapp-backup-20260723T1${n}0000000Z`;
+  const restored = [];
+  let made = 0;
+  let restoreCode = 0;
+  const stderr = capture();
+  const options = {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdout: stdout.stream,
+    stderr: stderr.stream,
+    execute: async (spec, io) => {
+      if (spec.args?.includes("pg_dump")) { io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
+      if (spec.args?.includes("scripts/portable-backup.mjs")) await mkdir(join(root, "backups", id(++made)));
+      if (!spec.args?.includes("scripts/portable-restore.mjs")) return 0;
+      restored.push(spec.args[spec.args.indexOf("--backup-id") + 1]);
+      return restoreCode;
+    }
+  };
+  const restore = (...args) => run(["restore", ...args], { ...options, stdin: Readable.from(["RESTORE\n"]) });
+  await run(["init"], { ...options, stdin: ttyStdin("y") });
+  await mkdir(join(root, "backups", id(0)));
+  restoreCode = 47;
+  assert.equal(await restore(), 47);
+  assert.match(stderr.value(), new RegExp(`to try again, run "[^"]+ restore ${id(0)}"`));
+  restoreCode = 0;
+  assert.equal(await restore(), 0);
+  assert.match(stdout.value(), new RegExp(`with the backup ${id(0)}: `));
+  assert.match(stdout.value(), new RegExp(`Restored ${id(0)}\\. .* restore ${id(2)}"`));
+  assert.equal(await restore(id(2)), 0);
+  assert.deepEqual(restored, [id(0), id(0), id(2)]);
+  await assert.rejects(restore(id(9)), /No backup spaceapp-backup-/);
+  await assert.rejects(restore("../secrets"), /Usage: .* restore \[backup-id\]/);
+  assert.equal(made, 3);
+});
+
 test("restore leaves app writers stopped when the data restore fails", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-restore-failure-"));
   const stdout = capture();

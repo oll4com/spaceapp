@@ -439,6 +439,8 @@ test("invalid and cancelled command paths fail closed with actionable usage", as
     () => run(["rollback"], rollbackFixture.options),
     /No previous SpaceApp version/
   );
+  // The question names the backup, so one must exist.
+  await mkdir(join(options.env.SPACEAPP_HOME, "backups", "spaceapp-backup-20261128T120000000Z"), { recursive: true });
   await assert.rejects(
     () => run(["restore"], {
       ...options,
