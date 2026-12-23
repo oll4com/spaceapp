@@ -26,6 +26,7 @@ works from any directory.
 | `open` | Open the local web application in the default browser |
 | `doctor [--fix]` | Diagnose the host and Docker; `--fix` repairs existing config and runtime |
 | `support-bundle [--out <file>]` | Write a diagnostic JSON bundle for support, to `<file>` or a timestamped file |
+| `selftest [--json]` | Ask Nous for one test answer that writes nothing to the chat; exits 0 only when it answers |
 | `update [version]` | Update the images, to the latest or the named version ([update](#update)) |
 | `rollback` | Return to the previously recorded image version ([rollback](#rollback)) |
 | `backup` · `restore` | Back up or restore persistent state ([backup](#backup), [restore](#restore)) |
@@ -107,7 +108,8 @@ npx --yes run-spaceapp@latest restore
 
 The launcher:
 
-1. requires an explicit `RESTORE` confirmation;
+1. requires an explicit `RESTORE` confirmation (unattended:
+   `--non-interactive --answers '{"confirm":true,"restore":"RESTORE"}'`);
 2. selects the newest valid portable backup;
 3. creates a fresh pre-restore backup;
 4. stops the core, CLI, and browser services;
@@ -206,7 +208,8 @@ npx --yes run-spaceapp@latest rollback
 npx --yes run-spaceapp@latest status
 ```
 
-Rollback returns to the single previously recorded image version. It does not
+Rollback returns to the single previously recorded image version, waits for it
+to become ready, and exits 1 when it does not. It does not
 reverse database or data-format changes by itself. If a release migration is
 not backward-compatible, follow that release's notes and restore the
 pre-update backup.
