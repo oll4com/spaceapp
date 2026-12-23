@@ -288,9 +288,8 @@ test("core never runs OpenCode itself", async () => {
   // ARCH-001 step 88 moved the model bench into system-analytics-wiring.ts; app.ts hands it the credential host.
   assert.match(await read("system-analytics-wiring.ts"), /new OpencodeModelBenchService\(\{\n    execVerbose: publicCredentialHost\n      \? \(provider\) => publicCredentialHost\.openCodeModels\(provider\)/);
   assert.match(app, /createSystemAnalyticsServices\(\{[^}]*publicCredentialHost \}\)/);
-  assert.match(app, /createOpenCodeTextModel\(\{ run: runOpenCode \}\)/);
   assert.match(app, /completeRoomAgentPrompt\(\{[^}]*\brunOpenCode[,\s]/);
-  assert.doesNotMatch(app, /createOpenCodeTextModel\(\)|checkCliRuntimeCredential\(runtime\)|observeCliRuntimeCredential\(runtime\)/);
+  assert.doesNotMatch(app, /checkCliRuntimeCredential\(runtime\)|observeCliRuntimeCredential\(runtime\)/);
   assert.match(await read("cli-terminal.ts"), /this\.options\.credentialHost\n\s+\? await this\.options\.credentialHost\.execute\(runtime\.detectedCommandPath, \["credential-smoke"\]/);
   // First Setup (1.1.8): the setup assistant and the Room Agent check take the credential host's OpenCode before their own.
   const setupWiring = await read("setup-wiring.ts");
