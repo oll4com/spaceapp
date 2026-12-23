@@ -807,12 +807,13 @@ export function renderWorkspaceCompose(config, { cliSandbox = false } = {}) {
       "      SPACE_CLI_HOST_SOCKET: /run/spaceapp-cli/host.sock",
       "    volumes:",
       `      - spaceapp-cli-state-${slug}:/var/lib/spaceapp-cli`,
+      `      - spaceapp-opencode-control-${slug}:/var/lib/spaceapp-cli/providers/opencode/state/opencode/space-cli-control`,
       `      - spaceapp-memory-${slug}:/var/lib/spaceapp/memory`,
       `      - spaceapp-cli-socket-${slug}:/run/spaceapp-cli`,
       `      - spaceapp-workspaces-${slug}:/workspaces`,
       `      - ./secrets/users/${slug}/providers:/run/spaceapp-secrets/providers:ro`,
       ...user.workspaces.flatMap(bind),
-      // Its own network: internet only, never the owner's internal services (temporal, companions) or other users.
+      // Its own network: internet and the core's web port, never the owner's internal services (temporal, companions) or other users.
       "    networks:",
       `      - spaceapp-user-${slug}`
     ];
@@ -826,13 +827,19 @@ export function renderWorkspaceCompose(config, { cliSandbox = false } = {}) {
     "    volumes:",
     ...(mounts.length > 0 ? mounts : []),
     "      - ./cli-hosts.json:/etc/spaceapp/cli-hosts.json:ro",
-    ...users.map((user) => `      - spaceapp-cli-socket-${userSlug(user.id)}:/run/spaceapp-cli-users/${userSlug(user.id)}`),
+    ...users.flatMap((user) => [
+      `      - spaceapp-cli-socket-${userSlug(user.id)}:/run/spaceapp-cli-users/${userSlug(user.id)}`,
+      `      - spaceapp-opencode-control-${userSlug(user.id)}:/run/spaceapp-opencode-users/${userSlug(user.id)}/opencode/space-cli-control:ro`
+    ]),
+    // Compose adds these to the core's own networks: the model picker calls the OpenCode server in the user's container.
+    ...(users.length > 0 ? ["    networks:"] : []),
+    ...users.map((user) => `      - spaceapp-user-${userSlug(user.id)}`),
     "  spaceapp-cli:",
     ...service,
     ...(cliSandbox ? CLI_SANDBOX_OPTIONS : []),
     ...userServices,
     ...(users.length > 0 ? ["volumes:"] : []),
-    ...users.flatMap((user) => ["cli-state", "memory", "cli-socket", "workspaces"].map((kind) => `  spaceapp-${kind}-${userSlug(user.id)}: {}`)),
+    ...users.flatMap((user) => ["cli-state", "opencode-control", "memory", "cli-socket", "workspaces"].map((kind) => `  spaceapp-${kind}-${userSlug(user.id)}: {}`)),
     ...(users.length > 0 ? ["networks:"] : []),
     ...users.map((user) => `  spaceapp-user-${userSlug(user.id)}: {}`),
     ""
