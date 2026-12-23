@@ -100,6 +100,7 @@ services:
         condition: service_completed_successfully
     networks:
       - spaceapp
+      - workflows
 
   spaceapp-cli:
     image: ghcr.io/oll4com/spaceapp-cli:${SPACEAPP_IMAGE_TAG}${SPACEAPP_CLI_IMAGE_DIGEST:-}
@@ -262,6 +263,7 @@ services:
       retries: 10
     networks:
       - spaceapp
+      - workflows
 
   temporal:
     image: temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
@@ -289,11 +291,14 @@ services:
       timeout: 10s
       retries: 10
     networks:
-      - spaceapp
+      - workflows
 
 networks:
   spaceapp:
     internal: false
+  # Temporal has no sign-in: only the core and Postgres share its network, never the agents' CLI or the browser.
+  workflows:
+    internal: true
 
 secrets:
   setup-token:
