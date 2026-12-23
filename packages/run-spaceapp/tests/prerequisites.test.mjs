@@ -345,7 +345,7 @@ test("Windows schedules the same install to resume after the WSL2 restart", asyn
 
 test("a declined or timed-out WSL2 UAC prompt says so and asks to rerun, not for an Administrator Command Prompt (rc6f #2)", async () => {
   assert.match(windowsPowerShellArgs("install-wsl")[4], /NativeErrorCode -eq 1223\) \{ exit 1223 \}/);
-  assert.doesNotMatch(windowsPowerShellArgs("install-wsl")[4], /Start-Process/); // Windows PowerShell 5.1 drops the 1223 there (VM231 22/12)
+  assert.doesNotMatch(windowsPowerShellArgs("install-wsl")[4], /Start-Process/); // Windows PowerShell 5.1 drops the 1223 there
   const stderr = capture();
   const result = await ensureDockerAvailable({
     platform: "win32", arch: "x64", env: { LOCALAPPDATA: "C:\\Users\\Admin\\AppData\\Local" },
