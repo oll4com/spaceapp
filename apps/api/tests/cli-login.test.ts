@@ -1,4 +1,5 @@
 import { chmod, mkdtemp as createTempDir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -690,6 +691,81 @@ describe("CLI login endpoint", () => {
     expect(store.listPaneCliTranscriptChunks(created.session.session.sessionId)).toEqual([]);
     socket.terminate();
     await app.close();
+  });
+
+  it("opens a public install's LOGIN on the CLI container's observation, never on this container's wrapper", async () => {
+    // 1.3.1 Windows lab (2026-12-23): the core's own wrapper sees no CLI state, so no signed-out CLI could open its login.
+    const commandDir = await mkdtemp(join(tmpdir(), "space-public-login-"));
+    const commandPath = join(commandDir, "grok-vscode-parity");
+    await writeFile(commandPath, "#!/bin/sh\nexit 1\n", "utf8");
+    await chmod(commandPath, 0o755);
+    const actions: string[] = [];
+    const agent = createServer({ allowHalfOpen: true }, (client) => {
+      client.once("data", (raw) => {
+        const { action } = JSON.parse(raw.toString("utf8")) as { action: string };
+        actions.push(action);
+        client.end(`${JSON.stringify(action === "credential-observation"
+          ? { exitCode: 0, stdout: "OBSERVATION:MISSING\n" }
+          : { exitCode: 1, stdout: "NOT_READY\n" })}\n`);
+      });
+    });
+    await new Promise<void>((resolve) => agent.listen(join(commandDir, "credentials.sock"), resolve));
+    try {
+      const store = new InMemorySpaceStore();
+      const room = store.createRoom({ name: "Public login", initialPaneCount: 0 });
+      const attach = vi.fn(async (request: CliHostAttachInput) => ({
+        attachmentId: "attachment:public-login",
+        session: {
+          ...request.identity, generationId: "00000000-0000-4000-8000-000000000203", pid: 9203, status: "RUNNING" as const,
+          statusReason: "Login is running.", exitCode: null, signal: null, nextOutputSequence: 0, attachmentCount: 1,
+          startedAt: new Date().toISOString(), endedAt: null
+        },
+        replay: []
+      }));
+      const app = await createApp({
+        store,
+        config: getApiConfig({
+          SPACE_CLI_ENABLED: "true",
+          SPACE_PUBLIC_DISTRIBUTION: "true",
+          SPACE_CLI_COMMAND_PATH: commandDir,
+          SPACE_CLI_HOST_SOCKET: join(commandDir, "host.sock"),
+          SPACE_CONNECTOR_KEY_FILE: join(commandDir, "connector.key"),
+          SPACE_CLI_WORKSPACE_ROOT: await mkdtemp(join(tmpdir(), "space-public-login-workspaces-"))
+        }),
+        cliHostClient: {
+          health: async () => ({ hostPid: 1, startedAt: new Date().toISOString(), buildCommit: null, sessions: [] }),
+          inspect: async () => null, attach, input: async () => ({ accepted: true, acceptedAtMs: Date.now() }),
+          resize: async () => undefined, detach: async () => true, terminate: async () => true, close: async () => undefined
+        } as CreateAppOptions["cliHostClient"],
+        auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false }
+      });
+      const login = await app.inject({
+        method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" }
+      });
+      const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
+      const csrf = await app.inject({ method: "GET", url: "/api/auth/csrf", headers: { cookie } });
+      const created = cliLoginResponseSchema.parse((await app.inject({
+        method: "POST",
+        url: `/api/rooms/${encodeURIComponent(room.id)}/cli-login`,
+        headers: { cookie, [csrfHeaderName]: csrf.json().csrfToken as string },
+        payload: { runtimeId: "cli:grok" }
+      })).json());
+      const messages: PaneCliWebSocketServerMessage[] = [];
+      const socket = await app.injectWS(
+        `/api/panes/${encodeURIComponent(created.pane.id)}/cli/terminal` +
+        `?sessionId=${encodeURIComponent(created.session.session.sessionId)}` +
+        `&token=${encodeURIComponent(created.session.websocket?.token ?? "")}`,
+        { headers: { cookie } },
+        { onInit(ws) { ws.on("message", (raw) => messages.push(decodeWsMessage(raw))); } }
+      );
+      await waitForWsMessage(messages, (message) => message.type === "ready");
+      expect(actions).toContain("credential-observation");
+      expect(attach.mock.calls[0]?.[0].spawn?.args).toEqual(["login"]);
+      socket.terminate();
+      await app.close();
+    } finally {
+      await new Promise((resolve) => agent.close(resolve));
+    }
   });
 
   it("replaces Grok LOGIN with NORMAL only after its foreground smoke exits successfully", async () => {
