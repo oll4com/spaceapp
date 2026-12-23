@@ -68,6 +68,16 @@ test('the 1.2.0 Zen exception (decision nous-20261106-report-25457) covers only 
  // A lab stamp is not 1.2.0: the exception names the release version only.
  for(const version of ['1.2.0-nous.c14','1.2.1']){const e=without(version);e.knownExceptions=named(['linux','windows','macos']);assert.equal(validateEvidence(e,{...v120,version,runtime:version}).length,3,version);}
 });
+test('the 1.3.1 Zen exception (decision nous-20261223-report-102044) covers only a named Windows first-agent proof of 1.3.1',()=>{
+ const v131={digest:'source',version:'1.3.1',runtime:'1.3.1',now};
+ const withoutWindows=(version)=>{const e=complete();e.launcherVersion=version;e.runtimeVersion=version;e.checks=e.checks.filter(x=>!(x.platform==='windows'&&x.scenario==='first-agent'));e.knownExceptions=[{platform:'windows',scenario:'first-agent',decision:'nous-20261223-report-102044',reason:'OpenCode Zen free limit (provider.quota) on the lab address'}];return e;};
+ assert.deepEqual(validateEvidence(withoutWindows('1.3.1'),v131),[]);
+ const unnamed=withoutWindows('1.3.1');delete unnamed.knownExceptions;
+ assert.deepEqual(validateEvidence(unnamed,v131),['windows/first-agent: missing real successful proof']);
+ const macToo=withoutWindows('1.3.1');macToo.checks=macToo.checks.filter(x=>!(x.platform==='macos'&&x.scenario==='first-agent'));
+ assert.deepEqual(validateEvidence(macToo,v131),['macos/first-agent: missing real successful proof']);
+ assert.equal(validateEvidence(withoutWindows('1.3.2'),{...v131,version:'1.3.2',runtime:'1.3.2'}).length,1);
+});
 test('the 1.2.7 macOS exception (engevt:zOXuCZlEnrQ0) covers only a named, untested macOS of 1.2.7',()=>{
  const v127={digest:'source',version:'1.2.7',runtime:'1.2.7',now};
  const noMac=(version)=>{const e=complete();e.launcherVersion=version;e.runtimeVersion=version;e.checks=e.checks.filter(x=>x.platform!=='macos');return e;};

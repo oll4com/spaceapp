@@ -17,9 +17,12 @@ export function candidateDigest(root=process.cwd()) {
 // - 1.2.0: decision nous-20261106-report-25457 (2026-11-06), covered by the operator's RELEASE yes on the candidate, all three
 //   systems: Zen refused every free model (provider.quota, inkling-2-small-free provider.auth) from the lab's address on
 //   2026-11-09/10 (candidate c14); everything up to the answer ran and the Codex first agent passed on the same installs.
+// - 1.3.1: decision nous-20261223-report-102044 (2026-12-23), Windows only, as for 1.1.9: OpenCode launched on Windows and reached
+//   Zen, which refused with provider.quota "Free usage limit reached" for the lab's address at 13:54 UTC on 2026-12-23; the
+//   macOS and Linux arm64 first answers passed on the same candidate.
 // Every other version, platform and check stays as strict as before. (1.1.7's unused entry zen-refusal-1.1.7 was removed in
 // 1.1.8: every 1.1.7 first-agent check passed on a free Zen model.)
-const zenFirstAnswerExceptions=Object.freeze({'1.1.6':'efc30984','1.1.9':'54b65a84','1.2.0':'nous-20261106-report-25457'});
+const zenFirstAnswerExceptions=Object.freeze({'1.1.6':'efc30984','1.1.9':'54b65a84','1.2.0':'nous-20261106-report-25457','1.3.1':'nous-20261223-report-102044'});
 function zenExceptionApplies(evidence,version,platform){
   const decision=Object.hasOwn(zenFirstAnswerExceptions,version)?zenFirstAnswerExceptions[version]:null;
   return Boolean(decision)&&evidence?.launcherVersion===version&&Array.isArray(evidence?.knownExceptions)&&
