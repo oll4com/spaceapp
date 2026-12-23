@@ -174,7 +174,11 @@ case "${1:-}" in
     credential_ready || exit 1
     if [ "$runtime_name" = "opencode" ]; then
       ensure_runtime_dirs
-      node /app/deploy/docker/opencode-first-run.mjs
+      status=0
+      node /app/deploy/docker/opencode-first-run.mjs || status=$?
+      # 75 is opencode-first-run.mjs's QUOTA_EXIT_CODE.
+      if [ "$status" -eq 75 ]; then printf 'SPACE_OPENCODE_QUOTA_LIMITED\n'; exit 0; fi
+      [ "$status" -eq 0 ] || exit "$status"
     fi
     printf '%s\n' "SPACE_$(printf '%s' "$runtime_name" | tr '[:lower:]' '[:upper:]')_OK"
     exit 0
