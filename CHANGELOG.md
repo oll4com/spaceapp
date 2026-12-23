@@ -7,7 +7,7 @@ Semantic Versioning.
 
 ### Security
 
-- The web proxy runs as its own user (`spaceapp-web`), outside the group that reads the container secrets (SEC-014).
+- The web proxy runs as its own user (uid 10002), outside the group that reads the container secrets (SEC-014).
 - Temporal moved to its own internal network, shared only with the core and Postgres; the agents' CLI and the browser no longer reach it (EXT121-C2).
 - Node.js 26.15.1 (CVE-2026-143945) and postcss-selector-parser 7.1.8 (CVE-2026-144684) in the images.
 
