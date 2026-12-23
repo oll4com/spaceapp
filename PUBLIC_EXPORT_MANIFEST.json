@@ -1,7 +1,7 @@
 {
   "format": "spaceapp-public-export",
   "schemaVersion": 2,
-  "sourceCommit": "afc6365cb7f267c9d1c3908c80edd6dca5740ee2",
+  "sourceCommit": "5700658232d47c76cd5f760c0c1693b42ff57f31",
   "fileCount": 7381,
   "transformations": 695,
   "files": [
@@ -10243,9 +10243,9 @@
     },
     {
       "path": "apps/api/src/cli-terminal.ts",
-      "sourceObjectId": "1048b401e8829cd9d328a9abe1d538de0856b681",
-      "sha256": "9311819e99fc9502963d98ce9b02aaa6b63ea5837f04a033399240e1869b273c",
-      "size": 237092
+      "sourceObjectId": "abf6e745befebfa2abd6085933469fcaf575b289",
+      "sha256": "f10ed846b55ce0a0a9f8e18530087aa5928aa714b9f1f31f0064b0303153befd",
+      "size": 237430
     },
     {
       "path": "apps/api/src/cli-user-hosts.ts",
@@ -16837,9 +16837,9 @@
     },
     {
       "path": "apps/api/tests/cli-login.test.ts",
-      "sourceObjectId": "2c88bb212f01d48daa31bd12dd676fe46e01d3f5",
-      "sha256": "58772a07ae416be791fa3aa9466812a8ffe9ff06fb6e25e0d1bf822bcfb37e0b",
-      "size": 50053
+      "sourceObjectId": "424bd35a16db1aaecacaaf9da650d2a3ac4c2341",
+      "sha256": "8d0f9ea0b93410e563863ba951d96486b9c917b3a72707c3ffa456ecd5be4140",
+      "size": 54265
     },
     {
       "path": "apps/api/tests/cli-maintenance.test.ts",

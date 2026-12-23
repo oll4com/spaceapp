@@ -7,7 +7,7 @@ Semantic Versioning.
 
 ## [1.3.1] - 2026-12-23
 
-- ship latest sanitized Space app source @ afc6365cb7 (7381 files, sanitized);
+- ship latest sanitized Space app source @ 5700658232 (7381 files, sanitized);
 - cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
 
 
@@ -28,6 +28,7 @@ Semantic Versioning.
 
 ### Fixed
 
+- Signing in to Claude Code, Codex, Gemini and the other account CLIs opens from Create in a Docker install that has no login yet.
 - Pages in Chinese, Japanese, Korean, Arabic, Hindi and other scripts, and emoji, show their characters in the browser pane instead of boxes.
 - `run-spaceapp rollback` waits for `/readyz` and exits 1 when the runtime is not ready.
 - The model picker works for OpenCode panes in Docker installs, also for team accounts.

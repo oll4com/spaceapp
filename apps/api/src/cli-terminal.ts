@@ -516,7 +516,7 @@ export interface CliTerminalManagerOptions {
   /** Resumes a pane's last task in the same conversation; called only for a pane the hibernate sweep stopped (pane-hibernate-sweep.ts). */
   wakeHibernatedPane?: (pane: Pane, traceId: string) => Promise<boolean>;
   config: SpaceApiConfig;
-  /** Public installs: runs credential-smoke in the CLI container (cli-auth-transfer.ts). */
+  /** Public installs: runs credential-smoke and credential-observation in the CLI container (cli-auth-transfer.ts). */
   credentialHost?: Pick<CredentialHost, "execute"> | null;
   discoverRuntimes: () => Promise<AgentRuntimeRegistry>;
   discoverRuntimesForAttach?: () => Promise<AgentRuntimeRegistry>;
@@ -1572,13 +1572,17 @@ export class CliTerminalManager {
     const descriptor = findCliRuntimeDescriptor(runtime.id);
     if (!descriptor?.credentialObservationAction || !runtime.detectedCommandPath) return null;
     try {
-      const launch = buildCliProcessLaunch(this.options.config, runtime, [descriptor.credentialObservationAction]);
-      const { stdout } = await execFileAsync(launch.command, launch.args, {
-        encoding: "utf8",
+      const execOptions = {
+        encoding: "utf8" as const,
         env: this.controlledCredentialActionEnvironment(descriptor.environment),
         timeout: cliCredentialObservationTimeoutMs,
         maxBuffer: 256
-      });
+      };
+      const launch = buildCliProcessLaunch(this.options.config, runtime, [descriptor.credentialObservationAction]);
+      // Public installs: the CLIs and their logins live in the CLI container, not here.
+      const { stdout } = this.options.credentialHost
+        ? await this.options.credentialHost.execute(runtime.detectedCommandPath, [descriptor.credentialObservationAction], execOptions)
+        : await execFileAsync(launch.command, launch.args, execOptions);
       if (
         stdout === `${cliCredentialNotReadyObservation}\n` ||
         stdout === `${cliCredentialNotReadyObservation}\r\n`
