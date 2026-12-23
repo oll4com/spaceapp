@@ -14,6 +14,7 @@ Semantic Versioning.
 ### Added
 
 - `run-spaceapp selftest [--json]`; unattended `restore` with explicit answers.
+- Turn optional modules on and off in Settings → Maintenance → Modules, without editing `config.json`.
 
 ### Changed
 
