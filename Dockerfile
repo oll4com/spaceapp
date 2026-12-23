@@ -113,10 +113,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -c 'import sqlite3, sys; assert sys.version_info >= (3, 12)'
-# The web proxy's own user, outside the spaceapp group: it reads no credential file nor the api's environ (SEC-014).
-RUN groupadd --gid 10002 spaceapp-web \
-    && useradd --uid 10002 --gid 10002 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin spaceapp-web \
-    && install -d -o spaceapp -g spaceapp -m 0700 \
+RUN install -d -o spaceapp -g spaceapp -m 0700 \
       /var/lib/spaceapp \
       /var/lib/spaceapp/artifacts \
       /var/lib/spaceapp/memory \
