@@ -373,7 +373,7 @@ test("web-relay-state copies the 1.3.0 relay identity once and leaves the old fo
     run();
     assert.equal(await readFile(join(state, "identity.pem"), "utf8"), "old-identity");
     assert.equal(await readFile(join(state, "cert.pem"), "utf8"), "old-cert");
-    assert.deepEqual([...new Set((await readFile(join(dir, "owners"), "utf8")).trim().split("\n"))], ["spaceapp-web"]);
+    assert.deepEqual([...new Set((await readFile(join(dir, "owners"), "utf8")).trim().split("\n"))], ["10002"]);
     await writeFile(join(state, "cert.pem"), "renewed-cert");
     run();
     assert.equal(await readFile(join(state, "cert.pem"), "utf8"), "renewed-cert");
@@ -417,9 +417,7 @@ async function standInGosu(dir) {
   await chmod(join(dir, "bin", "gosu"), 0o755);
 }
 
-test("core supervisor starts the web proxy as spaceapp-web without Space credentials and the api as spaceapp with them (INT5-C-F5, SEC-014)", async () => {
-  const core = (await readFile(join(root, "Dockerfile"), "utf8")).split(/^(?=FROM )/m).find((stage) => / AS core$/m.test(stage));
-  assert.match(core, /groupadd --gid 10002 spaceapp-web\s.*useradd --uid 10002 --gid 10002 /s);
+test("core supervisor starts the web proxy as uid 10002 without Space credentials and the api as spaceapp with them (INT5-C-F5, SEC-014)", async () => {
   // The image's policy module: packages/runtime builds it into dist (export from Space dev after 6b0a6cebe9).
   assert.match(await readFile(join(root, "packages", "runtime", "src", "child-process-env.ts"), "utf8"), /export function childProcessEnv\(/);
   const dir = await mkdtemp(join(tmpdir(), "spaceapp-supervisor-"));
@@ -455,7 +453,7 @@ test("core supervisor starts the web proxy as spaceapp-web without Space credent
     supervisor.kill("SIGTERM");
     assert.equal(await exited, 0);
     assert.deepEqual(await read("api"), { user: "spaceapp", secret: "fixture-session-secret", filtered: null });
-    assert.deepEqual(await read("web"), { user: "spaceapp-web", secret: null, filtered: "1" });
+    assert.deepEqual(await read("web"), { user: "10002:10002", secret: null, filtered: "1" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

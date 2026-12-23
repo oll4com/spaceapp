@@ -7,7 +7,7 @@ A security and reliability release for every 1.3.0 installation. Full history: [
 
 ## Security
 
-- The web proxy runs as its own user (`spaceapp-web`) and can no longer read the container's secrets or the API's environment.
+- The web proxy runs as its own user (uid 10002) and can no longer read the container's secrets or the API's environment.
 - Temporal, which has no sign-in, moved to its own internal network. Agents and the browser can no longer reach it.
 - The images ship Node.js 26.15.1 (CVE-2026-143945) and postcss-selector-parser 7.1.8 (CVE-2026-144684).
 
