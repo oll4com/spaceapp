@@ -132,8 +132,10 @@ RUN apt-get update \
       /var/lib/spaceapp \
       /var/lib/spaceapp/artifacts \
       /run/spaceapp-browser
+# This image has no Xvfb: without the switch a browser pane on a Google account asks for a headed Chromium and never opens.
 ENV SPACE_BROWSER_CHROME_PATH=/usr/bin/chromium \
-    SPACE_BROWSER_SESSIONS_CHROME_PATH=/usr/bin/chromium
+    SPACE_BROWSER_SESSIONS_CHROME_PATH=/usr/bin/chromium \
+    SPACE_BROWSER_SESSIONS_XVFB_ENABLED=false
 ENTRYPOINT ["/app/deploy/docker/browser-entrypoint.sh"]
 
 FROM runtime-base AS cli
