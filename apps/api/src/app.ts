@@ -162,10 +162,7 @@ import { messageKeepingBrowserHostClient, withHostBoundBrowserInput } from "./br
 import { withBrowserPageLifecycle } from "./browser-page-lifecycle.js";
 import { paneBrowserRelaunch, relaunchIfUnresponsive, withUnresponsiveReport } from "./browser-unresponsive.js";
 import { createConfiguredBrowserSessionManager, type BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.js";
-import {
-  codexDirectParityCodexHome,
-  isCodexDirectParityRuntime,
-} from "./cli-parity.js";
+import { codexDirectParityCodexHome, isCodexDirectParityRuntime, publicLoginCwd } from "./cli-parity.js";
 import { createOpenCodePaneModel } from "./opencode-pane-model.js";
 import { createPaneCliModel } from "./pane-cli-model.js";
 import { createPaneCliResume } from "./pane-cli-resume.js";
@@ -720,7 +717,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
           reasoningEffort,
           launchMode: "FRESH",
           purpose: "NORMAL",
-          cwd: "/etc",
+          cwd: config.publicDistribution
+            ? await publicLoginCwd(pane, (await store.getRoom(pane.roomId)).projectPath, config.cliWorkspaceRoot, await cliUserHosting.onUserCliHost(pane.id))
+            : "/etc",
           codexThreadId: null,
           status: "IDLE",
           statusReason: "CLI login verified; normal session allocated in the same pane."
