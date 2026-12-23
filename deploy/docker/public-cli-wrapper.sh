@@ -164,7 +164,8 @@ case "${1:-}" in
     exit 1
     ;;
   credential-observation)
-    credential_ready || exit 1
+    # Not signed in yet is an answer, not a failure: the API opens a CLI's login only after one (cli-terminal.ts).
+    credential_ready || { printf 'OBSERVATION:MISSING\n'; exit 0; }
     printf 'OBSERVATION:%s\n' \
       "$(printf '%s' "$runtime_name:ready" | sha256sum | cut -d ' ' -f 1)"
     exit 0
