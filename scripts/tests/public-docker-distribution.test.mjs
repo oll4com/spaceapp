@@ -383,7 +383,9 @@ test("web-relay-state copies the 1.3.0 relay identity once and leaves the old fo
   }
   // The web proxy cannot enter spaceapp-data, so its folder is a volume of its own.
   const compose = await readFile(join(root, "packages", "run-spaceapp", "templates", "compose.yml"), "utf8");
-  assert.match(compose, /SPACE_WEB_RELAY_STATE_DIR: \/var\/lib\/spaceapp-web\n/);
+  // A rollback runs the 1.3.0 image, which needs the variable, with this compose file: it names the old folder, the new image its own.
+  assert.match(compose, /SPACE_WEB_RELAY_STATE_DIR: \/var\/lib\/spaceapp\/web-relay\n/);
+  assert.match(await readFile(join(root, "deploy", "docker", "core-entrypoint.sh"), "utf8"), /^export SPACE_WEB_RELAY_STATE_DIR=\/var\/lib\/spaceapp-web$/m);
   assert.match(compose, /- spaceapp-web:\/var\/lib\/spaceapp-web\n/);
 });
 
