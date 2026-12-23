@@ -41,7 +41,7 @@ export function PanesSettingsCard({
         <PanelsTopLeft aria-hidden="true" />
         <span>
           <strong>{t("Workspace panes")}</strong>
-          <small>{t("Choose which non-CLI panes appear in your workspace creation menu and toolbar.")}</small>
+          <small>{t("{count} of {total} panes visible.", { count: visibleCount, total: displayedPanes.length })}</small>
         </span>
         <div className="settings-flat-heading-actions">
           <button
@@ -65,14 +65,12 @@ export function PanesSettingsCard({
           let isDisabled = false;
           let detail: string | undefined;
           let title: string | undefined;
-          let badge = null;
 
           if (isHarnessDisabled) {
             isChecked = false;
             isDisabled = true;
             detail = t("Default hidden: DeepSeek Harness is not enabled in settings.");
             title = t("Default hidden because DeepSeek Harness is disabled in settings.");
-            badge = <span className="dock-status-badge is-warning">{t("Harness disabled")}</span>;
           }
 
           return (
@@ -86,7 +84,6 @@ export function PanesSettingsCard({
                   <span className="docks-toggle-label-wrap">
                     <pane.icon className="dock-toggle-icon" aria-hidden="true" />
                     <span>{t(pane.label)}</span>
-                    {badge}
                   </span>
                 }
                 detail={detail}
@@ -106,10 +103,6 @@ export function PanesSettingsCard({
           );
         })}
       </div>
-
-      <p className="docks-summary-note">
-        {t("{count} of {total} panes visible.", { count: visibleCount, total: displayedPanes.length })}
-      </p>
     </section>
   );
 }

@@ -48,6 +48,7 @@ export const APP_STUDIO_DEVICES: readonly AppStudioDevice[] = [
 ];
 export const APP_STUDIO_DEFAULT_DEVICE_IDS = ["android-412x915", "iphone-402x874"] as const;
 /** Format only (the presets may grow without a migration); `appStudioDevice` says whether one exists. */
+// format: id-prefix
 export const appStudioDeviceIdSchema = z.string().regex(/^(android|iphone)-\d{3,4}x\d{3,4}$/);
 export function appStudioDevice(id: string): AppStudioDevice | null {
   return APP_STUDIO_DEVICES.find((device) => device.id === id) ?? null;

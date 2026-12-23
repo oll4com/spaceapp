@@ -25,7 +25,7 @@ export const releasesReportSchema = z.object({
   pending: z.array(releasePendingChangeSchema).max(200),
   pendingCount: z.number().int().min(0),
   promotion: deployQueueTicketSchema.nullable(),
-  hotfixes: z.array(deployQueueTicketSchema).max(50),
+  hotfixes: z.array(deployQueueTicketSchema),
   devQueue: deployQueueReportSchema
 }).strict();
 

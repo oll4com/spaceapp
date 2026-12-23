@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
-import type { RoomAgentPaneStripItem } from "@space/contracts";
+import { ROOM_SLASH_COMMANDS, type RoomAgentPaneStripItem } from "@space/contracts";
 import { CircleStop, Keyboard, Send, X } from "../ui-theme/app-icons.js";
 import { DockButton } from "../dock-kit/DockKit.js";
 import { VoiceInputButton } from "../voice-input/VoiceInputButton.js";
@@ -29,7 +29,7 @@ export interface RoomAgentComposerVoice {
   onPrewarm?: () => void;
 }
 
-/** The message box: "@Bo" offers the room's panes by name, Enter sends, and Stop replaces Send while an answer runs. */
+/** The message box: "@Bo" offers the room's panes by name, "/" the commands, Enter sends, and Stop replaces Send while an answer runs. */
 export function RoomAgentComposer({ composerRef, draft, onDraftChange, onSubmit, onStop, onKeyboardSend, running, canSend, canStop, stopping, disabled, panes, voice }: {
   composerRef: RefObject<HTMLTextAreaElement | null>;
   draft: string;
@@ -98,6 +98,11 @@ export function RoomAgentComposer({ composerRef, draft, onDraftChange, onSubmit,
     onDraftChange((current) => current.replace(/@([\p{L}\p{N}_-]*)$/u, `@${name} `));
     composerRef.current?.focus();
   }
+  const slashMatches = draft.startsWith("/") ? ROOM_SLASH_COMMANDS.filter(({ command }) => command.startsWith(draft)) : [];
+  function completeSlash(command: string) {
+    onDraftChange(`${command} `);
+    composerRef.current?.focus();
+  }
 
   function toggleLayout(textarea: HTMLTextAreaElement | null) {
     const selStart = textarea?.selectionStart ?? 0;
@@ -124,6 +129,11 @@ export function RoomAgentComposer({ composerRef, draft, onDraftChange, onSubmit,
     if (event.key === "Tab" && !event.shiftKey && mentionMatches[0]?.paneName) {
       event.preventDefault();
       completeMention(mentionMatches[0].paneName);
+      return;
+    }
+    if (event.key === "Tab" && !event.shiftKey && slashMatches[0]) {
+      event.preventDefault();
+      completeSlash(slashMatches[0].command);
       return;
     }
     const isGKey = event.code === "KeyG" || event.key.toLowerCase() === "g" || event.key === "γ" || event.key === "Γ" || event.key === "©";
@@ -166,6 +176,17 @@ export function RoomAgentComposer({ composerRef, draft, onDraftChange, onSubmit,
               <span className="room-agent-pane-dot" aria-hidden="true" />
               <strong>{item.paneName}</strong>
               <span>{item.taskTitle ?? item.title}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {slashMatches.length ? (
+        <div className="room-agent-mentions" role="listbox" aria-label="Commands">
+          {slashMatches.map(({ command, hint }) => (
+            <button key={command} type="button" role="option" aria-selected={false} className="room-agent-mention"
+              onMouseDown={(mouseEvent) => mouseEvent.preventDefault()} onClick={() => completeSlash(command)}>
+              <strong>{command}</strong>
+              <span>{hint}</span>
             </button>
           ))}
         </div>
@@ -213,7 +234,7 @@ export function RoomAgentComposer({ composerRef, draft, onDraftChange, onSubmit,
             window.clearTimeout(layoutCheckTimerRef.current);
             layoutCheckTimerRef.current = null;
           }
-          if (!autocorrectSettings.enabled || !val.trim()) {
+          if (!autocorrectSettings.enabled || !val.trim() || val.startsWith("/")) {
             setLayoutSuggestion(null);
             return;
           }
@@ -229,7 +250,7 @@ export function RoomAgentComposer({ composerRef, draft, onDraftChange, onSubmit,
           }, 150);
         }}
         onKeyDown={handleKeyDown}
-        placeholder={disabled ? "Select a room first" : "Message the Room Agent, or @name a pane"}
+        placeholder={disabled ? "Select a room first" : "Message the Room Agent, @name a pane, or / for commands"}
         disabled={disabled}
         rows={2}
         autoComplete="off"

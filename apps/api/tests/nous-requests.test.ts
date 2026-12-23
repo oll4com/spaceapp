@@ -36,6 +36,18 @@ describe("Nous Requests", () => {
     expect(result[d.id]!.doneAt).toBeUndefined();
   });
 
+  it("Φ1.4 (5): a message one of whose requests reads DONE is Done by that one status, though its Done record named another identity; a plain close is not Done", () => {
+    const [a, b] = [message(1, "Φτιάξε το Inbox"), message(2, "Φτιάξε το Score")];
+    const note = (key: string, messageId: string, status?: string) => ({ key, updatedAt: "2026-10-31T05:00:00.000Z",
+      text: JSON.stringify({ summary: "x", messageId, turnId: "turn:x", openedAt: "2026-10-31T03:00:00.000Z", reportedAt: "2026-10-31T03:00:00.000Z", closedAt: "2026-10-31T05:00:00.000Z", closedReason: "recorded in Done", ...(status ? { status } : {}) }) });
+    // Open requests 30/11: the Done record went to another message's identity, so this one read Not done until a receipt was patched in.
+    const value = links({ answers: [answer("turn:a", [a.id], "2026-10-31T01:10:00.000Z"), answer("turn:b", [b.id], "2026-10-31T02:10:00.000Z")],
+      done: [done("nous:done:nous_msg:other", { summary: "Inbox fixed." })], notes: [note("request-done:open:a1", a.id, "DONE"), note("request-done:open:b1", b.id, "CLOSED")] });
+    const result = status([a, b], value);
+    expect(result[a.id]!.status).toBe("DONE");
+    expect(result[b.id]!.status).toBe("NOT_DONE");
+  });
+
   it("keeps the close note of a Done closed with no alert as its summary (W49 audit: 21 of 22 Done without a summary)", () => {
     const e = message(5, "Πού είναι η 1.2.5;");
     const value = links({ notes: [{ key: requestDoneReceiptKey(e.id), text: "closed 2026-10-31T06:00:00.000Z with no alert: Η 1.2.5 είναι latest στο npm.\nΔεύτερη γραμμή.", updatedAt: "2026-10-31T06:00:00.000Z" }] });
@@ -52,10 +64,10 @@ describe("Nous Requests", () => {
         { key: requestDoneReceiptKey(plan), text: "notification:x", updatedAt: "2026-10-31T09:30:00.000Z" }]
     });
     const open = status([c, d], value, new Map([[plan, { progressPercentage: 78, isCompleted: false, executionStatus: "IN_PROGRESS" }]]));
-    expect(open[c.id]).toMatchObject({ status: "ANSWERED", planId: plan });
-    expect(open[d.id]).toMatchObject({ status: "ANSWERED", planId: plan });
+    expect(open[c.id]).toMatchObject({ status: "IN_PROGRESS", planId: plan });
+    expect(open[d.id]).toMatchObject({ status: "IN_PROGRESS", planId: plan });
     // The receipt alone (record pruned) holds nothing either while the plan is open.
-    expect(status([c], links({ ...value, done: [] }), new Map([[plan, { progressPercentage: 78, isCompleted: false, executionStatus: "IN_PROGRESS" }]]))[c.id]!.status).toBe("ANSWERED");
+    expect(status([c], links({ ...value, done: [] }), new Map([[plan, { progressPercentage: 78, isCompleted: false, executionStatus: "IN_PROGRESS" }]]))[c.id]!.status).toBe("IN_PROGRESS");
     const completed = status([c, d], value, new Map([[plan, { progressPercentage: 100, isCompleted: true, executionStatus: "COMPLETED" }]]));
     expect(completed[c.id]).toMatchObject({ status: "DONE", doneSummary: "Plan done." });
     expect(completed[d.id]).toMatchObject({ status: "DONE" });
@@ -146,7 +158,7 @@ describe("Nous Requests", () => {
     expect(status([g], value, plans, "2026-10-31T00:00:00.000Z")[g.id]!.status).toBe("WAITS_FOR_YOU");
     // The newest turn's outcome counts: the earlier OPERATOR became PENDING, which no open request tracks: not done.
     expect(result[b.id]!.status).toBe("NOT_DONE");
-    expect(result[c.id]).toMatchObject({ status: "ANSWERED", planId: "clipboard:plan00open", planPercent: 40 });
+    expect(result[c.id]).toMatchObject({ status: "IN_PROGRESS", planId: "clipboard:plan00open", planPercent: 40 });
     expect(result[d.id]).toMatchObject({ status: "ANSWERED", answeredAt: "2026-10-31T05:30:00.000Z" });
     expect(result[e.id]).toMatchObject({ status: "WAITS_FOR_YOU", planId: "clipboard:plan0dec1" });
     expect(result[f.id]!.status).toBe("NOT_ANSWERED");
@@ -190,7 +202,7 @@ describe("Nous Requests", () => {
       outcomes: [{ summary: "Running", outcome: "PENDING", messageIds: [a.id] }, { summary: "Answered", outcome: "SELF", answerOnly: true, messageIds: [b.id] }],
       model: null, effort: null, costUsd: null, tokens: null, goalId: null, error: null });
     await repository.setNote(owner, "request-done:open:000000000000000000000001", JSON.stringify({ messageId: b.id, summary: "Ρώτα με", turnId: "nous_turn:old", openedAt: at, reportedAt: at }));
-    const requests = createNousRequests({ repository, notifications: { list: async () => [] }, plan: async () => null });
+    const requests = createNousRequests({ repository, notifications: { list: async () => [] }, plans: async () => [] });
     expect(await requests.statuses(owner, [a.id, b.id, "nous_msg:unknown00001"])).toEqual(new Map([[a.id, "IN_PROGRESS"], [b.id, "ANSWERED"]]));
     expect(Object.fromEntries((await requests.page(owner, { limit: 10 })).requests.map((request) => [request.messageId, request.status]))).toEqual({ [a.id]: "NOT_DONE", [b.id]: "IN_PROGRESS" });
     // History period (plan clipboard:8riKjb1krKyL): past `since` an answered request leaves the tab and its count; one in progress or not done stays.
@@ -224,8 +236,8 @@ describe("Nous Requests", () => {
     expect(status([a], links({ ...value, done: [done(`nous:done:${a.id}`, { summary: "Closed and done." })] }))[a.id]).toMatchObject({ status: "DONE", doneSummary: "Closed and done." });
   });
 
-  // Operator 11/11 09:10 BKK (nous_msg:bd13f6b2): Requests cover only what waits in the chat; the Plans tab tracks plans.
-  it("reads a message held only by its open plan Answered, also a PENDING one", () => {
+  // Operator 23/12 (replaces 11/11 nous_msg:bd13f6b2): 88 unfinished requests read Answered behind open plans.
+  it("reads a task on an open plan In progress; a question about it and a dropped one stay Answered", () => {
     const [a, b, c] = [message(1, "Ολοκληρώθηκε;"), message(2, "Άσ' το"), message(3, "Τρέξε το βήμα")];
     const plan = "clipboard:planOpen0003";
     const value = links({
@@ -234,8 +246,18 @@ describe("Nous Requests", () => {
       notes: [{ key: "request-done:open:dropped3", text: JSON.stringify({ messageId: b.id, summary: "x", turnId: "turn:1", openedAt: "2026-10-31T06:00:00.000Z",
         reportedAt: "2026-10-31T06:00:00.000Z", closedAt: "2026-10-31T07:00:00.000Z", closedReason: "DROPPED: no" }), updatedAt: "2026-10-31T07:00:00.000Z" }] });
     const result = status([c, b, a], value, new Map([[plan, { progressPercentage: 40, isCompleted: false, executionStatus: "IN_PROGRESS" }]]));
-    expect([a, b, c].map((entry) => result[entry.id]!.status)).toEqual(["ANSWERED", "ANSWERED", "ANSWERED"]);
+    expect([a, b, c].map((entry) => result[entry.id]!.status)).toEqual(["ANSWERED", "ANSWERED", "IN_PROGRESS"]);
     expect(result[c.id]).toMatchObject({ planId: plan, planPercent: 40 });
+  });
+
+  it("does not hide a closed PENDING behind another job's completed plan (23/12 nous_msg:e5dcac0f, lost 13 days)", () => {
+    const [a, b] = [message(1, "Δες το AMD"), message(2, "Τρέξε το πλάνο")];
+    const plan = "clipboard:planDone0001";
+    const value = links({
+      turns: [{ turnId: "turn:0", endedAt: "2026-10-31T05:00:00.000Z", outcomes: [{ summary: "On the plan", outcome: "SELF", messageIds: [a.id], plan }] },
+        { turnId: "turn:1", endedAt: "2026-10-31T06:00:00.000Z", outcomes: [{ summary: "AMD waits", outcome: "PENDING", messageIds: [a.id] }, { summary: "Running", outcome: "PENDING", messageIds: [b.id], plan }] }] });
+    const result = status([b, a], value, new Map([[plan, { progressPercentage: 100, isCompleted: true, executionStatus: "COMPLETED" }]]));
+    expect([result[a.id]!.status, result[b.id]!.status]).toEqual(["NOT_DONE", "ANSWERED"]);
   });
 
   // Operator 31/10 16:12 BKK: 99 messages read In progress from PENDING outcomes no open request ever tracked (11 open requests existed); 6/11: they read Not done.
@@ -280,7 +302,7 @@ describe("Nous Requests", () => {
       outcomes: [{ summary: "Running", outcome: "PENDING", messageIds: [added[0]!.id, added[2]!.id] }], model: null, effort: null, costUsd: null, tokens: null, goalId: null, error: null });
     for (const [n, entry] of [added[0]!, added[2]!].entries()) await repository.setNote(owner, `request-done:open:00000000000000000000000${n}`,
       JSON.stringify({ messageId: entry.id, summary: entry.content, turnId: "nous_turn:pg000001", openedAt: at, reportedAt: at }));
-    const requests = createNousRequests({ repository, notifications: { list: async () => [] }, plan: async () => null });
+    const requests = createNousRequests({ repository, notifications: { list: async () => [] }, plans: async () => [] });
     const counts = { DONE: 0, ANSWERED: 0, IN_PROGRESS: 2, WAITS_FOR_YOU: 0, NOT_DONE: 0, NOT_ANSWERED: 1 };
     expect(await requests.page(owner, { limit: 1, status: "IN_PROGRESS" })).toEqual({ requests: [expect.objectContaining({ messageId: added[2]!.id })], hasMore: true, counts });
     expect(await requests.page(owner, { limit: 1, status: "IN_PROGRESS", before: added[2]!.id })).toEqual({ requests: [expect.objectContaining({ messageId: added[0]!.id })], hasMore: false, counts });
@@ -296,7 +318,7 @@ describe("Nous Requests", () => {
     const at = new Date(Date.now() + 1_000).toISOString();
     await repository.setNote(owner, "request-done:open:000000000000000000000001", JSON.stringify({ messageId: added[1]!.id, summary: "Azure", turnId: "nous_turn:sr000001", openedAt: at, reportedAt: at }));
     const record = done(`nous:done:${added[3]!.id}`, { request: "site", summary: "Ανέβηκε στο AZURE" }, at);
-    const requests = createNousRequests({ repository, notifications: { list: async () => [record] }, plan: async () => null });
+    const requests = createNousRequests({ repository, notifications: { list: async () => [record] }, plans: async () => [] });
     const texts = async (options: Partial<Parameters<typeof requests.page>[1]>) => (await requests.page(owner, { limit: 10, ...options })).requests.map((request) => request.text);
     expect(await texts({ q: "αιτηματα" })).toEqual(["Δες τα αιτήματα"]);
     expect(await texts({ q: "  azure   ΑΙΤΗΜΑΤΑ " })).toEqual(["Μετέφερε το site", "Azure VM", "Δες τα αιτήματα"]);
@@ -311,7 +333,7 @@ describe("Nous Requests", () => {
   it("reads as a fresh instance after a new message, answer, outcome and Done record, and shares one derive between calls that meet", async () => {
     const repository = new InMemoryNousRepository();
     const records: SpaceNotification[] = [];
-    const deps = { repository, notifications: { list: async () => records }, plan: async () => null };
+    const deps = { repository, notifications: { list: async () => records }, plans: async () => [] };
     const requests = createNousRequests(deps);
     const fresh = () => createNousRequests(deps).page(owner, { limit: 10 });
     const add = (content: string) => repository.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content });
@@ -341,7 +363,7 @@ describe("Nous Requests", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-11-14T08:00:00.000Z") });
     try {
       const repository = new InMemoryNousRepository();
-      const deps = { repository, notifications: { list: async () => [] }, plan: async () => null };
+      const deps = { repository, notifications: { list: async () => [] }, plans: async () => [] };
       const requests = createNousRequests(deps);
       const turn = async (turnId: string) => {
         const asked = await repository.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: `Task ${turnId}` });
@@ -377,7 +399,7 @@ describe("Nous Requests", () => {
     const allDone = [done(`nous:done:${first.id}`, { summary: "First done." }, t1)];
     const list = vi.fn(async (_owner: string, query: { since?: string }) =>
       allDone.filter((record) => !query.since || record.createdAt >= query.since).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
-    const requests = createNousRequests({ repository, notifications: { list }, plan: async () => null });
+    const requests = createNousRequests({ repository, notifications: { list }, plans: async () => [] });
     expect((await requests.page(owner, { limit: 10 })).counts.DONE).toBe(1);
     allDone.push(done(`nous:done:${second.id}`, { summary: "Second done." }, t2));
     list.mockClear();
@@ -423,7 +445,7 @@ describe("Nous Requests", () => {
     const requests = createNousRequests({
       repository,
       notifications: { list: async () => [] },
-      plan: async (_owner, id) => id === "clipboard:plan1" ? { progressPercentage: planPercent, isCompleted: planPercent >= 100, executionStatus: planPercent >= 100 ? "COMPLETED" : "IN_PROGRESS" } as never : null
+      plans: async (_owner, ids) => ids.map((id) => ({ id, progressPercentage: planPercent, isCompleted: planPercent >= 100, executionStatus: planPercent >= 100 ? "COMPLETED" as const : "IN_PROGRESS" as const }))
     });
     const first = await requests.page(owner, { limit: 10 });
     const second = await requests.page(owner, { limit: 10 });

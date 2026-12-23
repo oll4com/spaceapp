@@ -1,6 +1,6 @@
 /**
  * Utility functions to prevent floating windows, menus, dialogs, and popovers
- * from automatically closing when the user clicks the Snip Tool or while Snip Tool is active.
+ * from automatically closing when the user clicks the Snip Tool or while it captures.
  *
  * This ensures the user can capture open menus/plans (e.g. Open Plans in CLI tools,
  * shortcuts, launchers, settings, etc.) without them being dismissed upon clicking Snip Tool.
@@ -40,13 +40,9 @@ export function isSnipToolTarget(target: EventTarget | null): boolean {
   );
 }
 
+/** Only while the capture layer or the editor covers the page: the idle capsule stays up for hours and must not hold menus open. */
 export function isSnipToolActive(): boolean {
-  if (typeof document === "undefined") return false;
-  return Boolean(
-    document.body?.hasAttribute("data-snip-tool-active") ||
-    document.querySelector(".snip-tool-overlay") ||
-    document.querySelector(".snip-tool-float-icon")
-  );
+  return typeof document !== "undefined" && Boolean(document.querySelector(".snip-tool-overlay"));
 }
 
 export function shouldPreserveForSnipTool(

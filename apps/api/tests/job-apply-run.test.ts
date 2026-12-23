@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, InMemoryTelegramPersistence, SpaceEventBus, TelegramIntegrationManager, TelegramSecretStore } from "@space/runtime";
-import type { Event, JobApplication, JobApplyRun, Pane } from "@space/contracts";
+import type { Event, JobApplication, JobApplyRun, Pane, Room } from "@space/contracts";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
@@ -102,6 +102,26 @@ describe("job copilot run supervisor", () => {
     } finally {
       await app.close();
     }
+  });
+
+  // 22/12 (jobrun:X0xE00np-hj8): the next application started a median 95 s after the last one's report; a minute of it was this wait.
+  it("kicks the next application 15 seconds after the last one, but not within a minute of a kickoff", async () => {
+    const at = Date.parse("2026-12-22T12:00:00.000Z");
+    const pane = { id: "pane:between", mode: "JOB_APPLY", isClosed: false } as Pane;
+    const run = { id: "jobrun:between", status: "RUNNING", currentApplicationId: null, startedAt: new Date(at - 3_600_000).toISOString(),
+      kickoffSentAt: new Date(at - 50_000).toISOString(), lastActivityAt: new Date(at).toISOString(), counters: { taken: 1 } } as unknown as JobApplyRun;
+    let clock = at;
+    const kickoff = vi.fn(async () => undefined);
+    const kick = createJobApplyRunKick({ runView: async () => ({ run, queue: [{ id: "jobapp:1", company: "Acme", ats: "greenhouse", notBefore: null }] }), markKickoff: vi.fn(async () => undefined),
+      pacing: vi.fn(async () => ({ nextAllowedAt: null }) as never), targetPace: vi.fn(async () => ({ target: 0, applied: 0, due: 0 })) } as never,
+      { store: { listRooms: () => [{ id: "room:1", ownerUserId: "user:a" } as Room], listPanes: () => [pane] }, kickoff, log: { warn: () => undefined }, now: () => clock,
+        inspect: async () => ({ sessionId: "cli_session:1", promptFingerprint: "f", state: "IDLE", usageLimited: false, text: "✻ Done.\n────\n❯ \n────" }) as RoomPaneObservation });
+    expect(await kick.tick()).toBe(0); // the report just came in
+    clock = at + 9_000;
+    expect(await kick.tick()).toBe(0); // 59 s after the kickoff
+    clock = at + 16_000;
+    expect(await kick.tick()).toBe(1);
+    expect(kickoff).toHaveBeenCalledTimes(1);
   });
 
   it("waits 10 idle minutes before kicking while an application is in progress", async () => {
@@ -232,10 +252,58 @@ describe("job copilot run supervisor", () => {
       expect(finished.json()).toMatchObject({ done: true, reason: "QUEUE_EMPTY", run: { status: "STOPPED", counters: { taken: 2, verified: 1, failed: 1 } } });
       expect((await app.inject({ method: "GET", url: `${paneUrl}/run`, headers })).json().status).toBe("IDLE");
 
-      const events = (await app.inject({ method: "GET", url: `/api/job-apply/events?paneId=${encodeURIComponent(pane.id)}&limit=50`, headers })).json().events as Array<{ type: string }>;
-      expect(events.map((event) => event.type)).toEqual(["RUN_FINISHED", "NOTE", "FAILED", "STARTED", "RUN_RESUMED", "RUN_PAUSED", "NOTE", "VERIFIED", "SUBMITTED", "FIELD_FILLED", "STARTED", "RUN_RESUMED", "RUN_STARTED", "NOTE", "NOTE"]);
+      // A wrong verification goes to FAILED only with a note; reporting it again, even after the run stopped, gives the verified count back once.
+      const correct = (payload: object) => app.inject({ method: "PATCH", url: `/api/cli/job-apply/applications/${globex!.id}`, headers: agent, payload });
+      expect((await correct({ status: "FAILED" })).statusCode).toBe(409);
+      expect((await correct({ status: "FAILED", notes: "  " })).statusCode).toBe(409);
+      expect((await correct({ status: "QUEUED", notes: "again" })).statusCode).toBe(409);
+      expect((await correct({ status: "FAILED", notes: "not eligible: German" })).json().application).toMatchObject({ status: "FAILED", notes: "not eligible: German" });
+      const reportSkipped = async () => (await app.inject({ method: "POST", url: "/api/cli/job-apply/job/report", headers: agent,
+        payload: { runId: started.json().run.id, applicationId: globex!.id, outcome: "skipped", summary: "Never sent: German required." } })).json().run.counters;
+      expect(await reportSkipped()).toMatchObject({ taken: 2, submitted: 0, verified: 0, failed: 1, skipped: 1 });
+      expect(await reportSkipped()).toMatchObject({ submitted: 0, verified: 0 });
+
+      const events = (await app.inject({ method: "GET", url: `/api/job-apply/events?paneId=${encodeURIComponent(pane.id)}&limit=50`, headers })).json().events as Array<{ type: string; payload: Record<string, unknown> }>;
+      expect(events.map((event) => event.type)).toEqual(["NOTE", "NOTE", "FAILED", "RUN_FINISHED", "NOTE", "FAILED", "STARTED", "RUN_RESUMED", "RUN_PAUSED", "NOTE", "VERIFIED", "SUBMITTED", "FIELD_FILLED", "STARTED", "RUN_RESUMED", "RUN_STARTED", "NOTE", "NOTE"]);
+      expect(events.slice(0, 2).map((event) => event.payload)).toEqual([{ outcome: "skipped" }, { outcome: "skipped", corrected: "verified" }]);
       expect(roomEvents.length).toBe(events.length);
       expect(roomEvents[0]).toMatchObject({ roomId: pane.roomId, paneId: pane.id, type: "JOB_APPLY_UPDATED" });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("refuses FAILED to QUEUED while a confirmation or evidence says it may have been sent, until both are cleared", async () => {
+    const { app, pane, headers, agent } = await fixture();
+    try {
+      const urls = [51, 52, 53].map((job) => `https://boards.greenhouse.io/acme/jobs/${job}`);
+      const queued = (await app.inject({ method: "POST", url: `/api/panes/${encodeURIComponent(pane.id)}/job-apply/queue`, headers, payload: { urls } })).json().queued as Array<{ id: string }>;
+      const [verified, submitted, unsent] = queued.map((row) => row.id) as [string, string, string];
+      const patch = async (id: string, payload: object) => (await app.inject({ method: "PATCH", url: `/api/cli/job-apply/applications/${id}`, headers: agent, payload })).statusCode;
+      for (const id of [verified, submitted]) {
+        expect(await patch(id, { status: "FILLING" })).toBe(200);
+        await app.inject({ method: "POST", url: `/api/cli/job-apply/applications/${id}/fields`, headers: agent, payload: { fields: [{ label: "Full name", value: "N", source: "PROFILE" }] } });
+      }
+      expect(await patch(verified, { status: "SUBMITTED" })).toBe(200);
+      expect(await patch(verified, { status: "VERIFIED", externalConfirmation: "Thank you page", evidenceArtifactIds: ["artifact:shot0002"] })).toBe(200);
+      expect(await patch(submitted, { status: "SUBMITTED", evidenceArtifactIds: ["artifact:shot0001"] })).toBe(200);
+      // A VERIFIED row never loses its last proof.
+      expect(await patch(verified, { externalConfirmation: null, evidenceArtifactIds: [] })).toBe(409);
+      for (const id of queued.map((row) => row.id)) expect(await patch(id, { status: "FAILED", notes: "not sent" })).toBe(200);
+
+      expect(await patch(verified, { status: "QUEUED" })).toBe(409);
+      expect(await patch(submitted, { status: "QUEUED" })).toBe(409);
+      expect(await patch(unsent, { status: "QUEUED" })).toBe(200);
+      // Clearing is its own update, both fields, and the history keeps what was cleared.
+      expect(await patch(verified, { status: "QUEUED", externalConfirmation: null, evidenceArtifactIds: [] })).toBe(409);
+      expect(await patch(verified, { externalConfirmation: null })).toBe(200);
+      expect(await patch(verified, { status: "QUEUED" })).toBe(409);
+      expect(await patch(verified, { evidenceArtifactIds: [] })).toBe(200);
+      expect(await patch(verified, { status: "QUEUED" })).toBe(200);
+      const events = (await app.inject({ method: "GET", url: `/api/job-apply/events?applicationId=${encodeURIComponent(verified)}`, headers })).json().events as Array<{ payload: object }>;
+      expect(events.map((event) => event.payload)).toContainEqual({ externalConfirmation: "Thank you page", evidenceArtifactIds: ["artifact:shot0002"] });
+      expect(await patch(submitted, { evidenceArtifactIds: [] })).toBe(200);
+      expect(await patch(submitted, { status: "QUEUED" })).toBe(200);
     } finally {
       await app.close();
     }

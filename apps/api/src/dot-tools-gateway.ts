@@ -17,6 +17,7 @@ import {
   dotMemoryContext,
   dotNativeActionRisk,
   dotWorkspaceRelativePathSchema,
+  DOT_DECLINED_REQUEST_PREFIX,
   dotToolSourceSchema,
   isDotProactiveRequest,
   needsDotApproval,
@@ -38,6 +39,7 @@ import { redactMemoryText, type SpaceStore } from "@space/runtime";
 import type { DotsRepository } from "@space/db";
 import type { ControlActor } from "./space-control.js";
 import { sanitizeControlExecute } from "./space-control-routes.js";
+import { describeDotNousCall, dotNousToolRisk } from "./nous/dot-tools.js";
 
 /**
  * Space Dots tool gateway (Stage 3).
@@ -98,6 +100,8 @@ export type DotApprovalPayload =
   | { kind: "delegate"; tool: "dot.delegate"; arguments: Record<string, unknown> }
   /** Binding email and calendar actions (send, create event) run only after the owner approves them. */
   | { kind: "connector"; tool: string; arguments: Record<string, unknown> }
+  /** One of Nous's tools (nous/dot-tools.ts). */
+  | { kind: "nous"; tool: string; arguments: Record<string, unknown> }
   /** A native tool the worker runs: approval lets the Dot run this exact call once. */
   | { kind: "native"; tool: string; arguments: Record<string, unknown> };
 export interface DotToolGatewayDeps {
@@ -150,6 +154,9 @@ export interface DotToolGatewayDeps {
   evaluationSession?(sessionId: string): Promise<boolean>;
   /** Starts the Dot's next turn after its owner decides an approval. */
   continueAfterApproval?(input: { sessionId: string; paneId: string; ownerUserId: string; content: string; requestKey: string }): Promise<boolean>;
+  /** `nous.*`: one of Nous's tools, with its own guards. `approved`: the owner approved this exact call. */
+  nousTool?(owner: string, runId: string, tool: string, args: Record<string, unknown>, approved: boolean):
+    Promise<{ status: "COMPLETED"; result: unknown } | { status: "BLOCKED"; statusReason: string }>;
   audit(request: FastifyRequest, action: string, roomId: string, metadata: Record<string, unknown>): Promise<void>;
 }
 interface ResolvedIdentity {
@@ -253,6 +260,7 @@ function describeAction(action: ControlAction): string {
 }
 export function describeDotApproval(payload: DotApprovalPayload): string {
   if (payload.kind === "schedule") return payload.summary;
+  if (payload.kind === "nous") return describeDotNousCall(payload.tool, payload.arguments);
   if (payload.kind === "delegate") {
     return `Ask ${String(payload.arguments.to ?? "another Dot").slice(0, 80)} to work on: “${String(payload.arguments.task ?? "").slice(0, 300)}”`;
   }
@@ -514,6 +522,20 @@ export async function executeDotGatewayCall(deps: DotToolGatewayDeps, request: F
       if (proposed.status !== "PROPOSED") return blocked(entry.id, proposed.statusReason);
       return parkForApproval(deps, resolved, entry.id, input.invocationId, { kind: "schedule", scheduleId: proposed.schedule.scheduleId, summary: proposed.summary });
     }
+    case "NOUS": {
+      if (!deps.nousTool) return blocked(entry.id, "Nous's tools are unavailable.");
+      const tool = entry.id.slice("nous.".length);
+      if (needsDotApproval(dotNousToolRisk(tool, args), mode)) {
+        const payload = { kind: "nous" as const, tool, arguments: args };
+        // shortcut: a call over the 1,000 characters of approval_summary is refused, never cut unseen; widen the column if owners need longer ones.
+        const { length } = describeDotApproval(payload);
+        if (length > 1000) return blocked(entry.id, `The user must read the whole call before approving it: it is ${length} characters, at most 1000. Shorten or split it.`);
+        return parkForApproval(deps, resolved, entry.id, input.invocationId, payload);
+      }
+      const outcome = await deps.nousTool(resolved.actor.id, resolved.run.runId, tool, args, false);
+      return outcome.status === "COMPLETED" ? { status: "COMPLETED", statusReason: null, toolId: entry.id, result: bounded(outcome.result) }
+        : blocked(entry.id, outcome.statusReason);
+    }
     case "INSTALLED_MCP":
       return blocked(entry.id, "Installed MCP servers are called through space_dispatcher (space_mcp_server_info, then space_call_mcp_tool).");
     default:
@@ -556,6 +578,8 @@ export async function decideDotApproval(deps: DotToolGatewayDeps, request: Fasti
         : payload.kind === "memory" && deps.memoryTool ? await deps.memoryTool(target, input.owner, payload.tool, payload.arguments)
         : payload.kind === "connector" && payload.tool.startsWith("channel.") && deps.channelTool ? await deps.channelTool(target, input.owner, payload.tool, payload.arguments)
         : payload.kind === "connector" && deps.connectorTool ? await deps.connectorTool(input.owner, payload.tool, payload.arguments)
+        : payload.kind === "nous" && actor.role === "ADMIN" && deps.nousTool
+          ? await deps.nousTool(input.owner, invocation.runId ?? invocation.invocationId, payload.tool, payload.arguments, true)
         : payload.kind === "delegate" && deps.delegate ? await deps.delegate(target, input.owner, payload.arguments)
         : payload.kind === "design" && deps.designRequest ? await deps.designRequest(target, input.owner, payload.arguments)
         : payload.kind === "video" && deps.videoRequest ? await deps.videoRequest(target, input.owner, payload.arguments) : null;
@@ -591,7 +615,7 @@ export async function decideDotApproval(deps: DotToolGatewayDeps, request: Fasti
   const session = await deps.store.getSpaceAgentSession(invocation.sessionId);
   const continued = deps.continueAfterApproval && session?.isActive ? await deps.continueAfterApproval({ sessionId: invocation.sessionId,
     paneId: session.paneId, ownerUserId: input.owner, content,
-    requestKey: `approval-${createHash("sha256").update(invocation.invocationId).digest("hex").slice(0, 32)}` }).catch(() => false) : false;
+    requestKey: `${input.decision === "APPROVE" ? "approval-" : DOT_DECLINED_REQUEST_PREFIX}${createHash("sha256").update(invocation.invocationId).digest("hex").slice(0, 32)}` }).catch(() => false) : false;
   return { invocation: finished, continued };
 }
 

@@ -7,7 +7,7 @@ import { cardCase, correctionCases, createNousEvalCases, decisionCase, evalSplit
 const owner = "user:operator";
 const decision = (id: string, status: string, answeredAt: string | null, patch: Partial<NousDecision> = {}) => ({ id, ownerUserId: owner, title: id, category: "EXTERNAL", options: [],
   action: null, status, createdAt: "2026-11-01T00:00:00.000Z", answeredAt, recommendation: "Send it.\nΠρόβλεψη: ναι (90%)", body: "The mail to Lexroom. Prediction: yes (80%). It is ready.", answer: null,
-  refs: {}, ...patch }) as unknown as NousDecision;
+  refs: { prediction: { optionId: "approve", confidence: 90 } }, ...patch }) as unknown as NousDecision;
 const card = (id: string, text: string, patch: Record<string, unknown> = {}, status = "RESOLVED") => ({ id, ownerUserId: owner, source: "NOUS", status, title: "Card added?", body: "Azure asks for a card.",
   createdAt: "2026-11-02T00:00:00.000Z", updatedAt: "2026-11-02T02:00:00.000Z",
   payload: { ask: { question: "Add the card?", options: ["Έγινε", "Όχι τώρα"], recommended: "Έγινε" }, answer: { text, at: "2026-11-02T01:00:00.000Z" }, ...patch } }) as unknown as SpaceNotification;
@@ -17,19 +17,19 @@ describe("Nous RSI evaluation set", () => {
     const made = decisionCase(decision("nous_decision:a", "ANSWERED", "2026-11-03T10:00:00.000Z", { answer: "ναι αλλά αύριο" }))!;
     expect(made).toMatchObject({ kind: "PREDICT", source: "nous_decision:a", occurredAt: "2026-11-03T10:00:00.000Z",
       input: { form: "DECISION", recommendation: "Send it.", body: "The mail to Lexroom.  It is ready." },
-      expected: { status: "ANSWERED", answer: "ναι αλλά αύριο", incumbent: "yes" } });
+      expected: { status: "ANSWERED", answer: "ναι αλλά αύριο", incumbent: "approve" } });
     expect(JSON.stringify(made.input)).not.toMatch(/Πρόβλεψη|Prediction/);
     // Still open, cancelled, or approved by a standing grant: not the operator's own answer.
     expect(decisionCase(decision("nous_decision:b", "OPEN", null))).toBeNull();
     expect(decisionCase(decision("nous_decision:c", "CANCELLED", "2026-11-03T10:00:00.000Z"))).toBeNull();
-    expect(decisionCase(decision("nous_decision:d", "APPROVED", "2026-11-03T10:00:00.000Z", { answer: "Approved by allowance mail" }))).toBeNull();
+    expect(decisionCase(decision("nous_decision:d", "APPROVED", "2026-11-03T10:00:00.000Z", { answer: "Approved by allowance mail", refs: { answeredBy: "ALLOWANCE" } }))).toBeNull();
   });
 
   it("a card the operator answered is a case; Space's own answers and a visit still waiting are not", () => {
     expect(cardCase(card("notification:a", "το εβαλα"))).toMatchObject({ kind: "PREDICT", source: "notification:a", occurredAt: "2026-11-02T01:00:00.000Z",
       input: { form: "CARD", question: "Add the card?", options: ["Έγινε", "Όχι τώρα"] }, expected: { answer: "το εβαλα", incumbent: "Έγινε" } });
     expect(cardCase(card("notification:b", "Έγινε", { recommendedDefault: true }))!.expected.incumbent).toBeNull();
-    expect(cardCase(card("notification:c", "Έγινε", { answer: { text: "Έγινε", by: "ALWAYS" } }))).toBeNull();
+    for (const by of ["ALWAYS", "TIMING", "HANDLED", "NEVER_BUY", "LEARNED"]) expect(cardCase(card("notification:c", "Έγινε", { answer: { text: "Έγινε", by } })), by).toBeNull();
     expect(cardCase(card("notification:d", NEEDS_YOU_GO_NOW, {}, "OPEN"))).toBeNull();
     expect(cardCase({ ...card("notification:e", "x"), payload: {} } as SpaceNotification)).toBeNull();
   });

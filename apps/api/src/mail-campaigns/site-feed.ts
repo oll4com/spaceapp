@@ -56,12 +56,9 @@ export function registerMailSiteFeed(app: FastifyInstance, service: MailCampaign
     if (request.ip !== MAIL_TRACKING_RELAY_IP && request.ip !== `::ffff:${MAIL_TRACKING_RELAY_IP}`) return reply.code(403).send({ error: "Only the site's server reads this feed." });
     const given = Buffer.from(String(request.headers["x-space-site-key"] ?? ""));
     if (given.length !== key.length || !timingSafeEqual(given, key)) return reply.code(401).send({ error: "Wrong site key." });
-    // The owner whose sender writes from the site's domain (one operator per instance).
-    let owner: string | null = null;
-    for (const candidate of await repository.contactOwners()) {
-      if ((await repository.listSenders(candidate)).some(isSiteSender)) { owner = candidate; break; }
-    }
-    if (!owner) return reply.code(404).send({ error: `No sender writes from ${MAIL_SITE_FEED_SITE}.` });
+    // The operator's account only: any member can add a sender with the site's address, unproven (REV1127-007).
+    const owner = "user:operator";
+    if (!(await repository.listSenders(owner)).some(isSiteSender)) return reply.code(404).send({ error: `No sender writes from ${MAIL_SITE_FEED_SITE}.` });
     // Scope (plan step 3): the site's senders, their campaigns and those campaigns' lists, templates and opens, plus the lists named for the
     // site ("example.invalid customers …", "UnboxExpert …"). public-host hosts other sites, so the owner's other outreach never leaves Space.
     const senders = (await service.senders(owner)).filter(isSiteSender);
@@ -72,9 +69,8 @@ export function registerMailSiteFeed(app: FastifyInstance, service: MailCampaign
     // Newsletter archive and admin preview (plan vxtgxdSGE586 step 4): mails for nobody in particular (`archiveVersion`). `archive` lists the DONE
     // campaigns whose mail needs no recipient's values (the public archive shows only these); `html` is one campaign's mail, any status (admin preview).
     if (query.archive !== undefined) {
-      const siteOwner = owner;
       const done = await Promise.all(campaigns.filter((campaign) => campaign.status === "DONE")
-        .map(async (campaign) => ({ campaign, mail: await service.archiveVersion(siteOwner, campaign) })));
+        .map(async (campaign) => ({ campaign, mail: await service.archiveVersion(owner, campaign) })));
       return { campaigns: done.flatMap(({ campaign, mail }) => mail ? [{ id: campaign.id, doneAt: campaign.updatedAt, subject: mail.subject, preheader: mail.preheader, language: mail.language }] : []) };
     }
     if (typeof query.html === "string") {

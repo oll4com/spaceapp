@@ -73,6 +73,6 @@ describe("Google account settings", () => {
   it("explains how to reconnect a browser profile without claiming Google sign-in", async () => {
     render(<GoogleAccountsManager enabled onAuthRefresh={vi.fn(async () => {})} />);
     expect(await screen.findByText(/Browser not connected/)).toBeTruthy();
-    expect(screen.getByText(/Select this account in a Browser or YouTube pane/)).toBeTruthy();
+    expect(document.body.textContent).toMatch(/select its account in a Browser or YouTube pane/);
   });
 });

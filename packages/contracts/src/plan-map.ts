@@ -25,12 +25,24 @@ export const planWaitAskSchema = z.object({
   fields: z.array(needsYouFieldSchema).min(1).optional()
 }).strict().refine((ask) => !ask.fields || ask.answer === "TEXT", { message: "fields only with answer TEXT", path: ["fields"] });
 export type PlanWaitAsk = z.infer<typeof planWaitAskSchema>;
+/**
+ * What holds a wait on a clock (a plan's or goal's DATE wait, a follow-up on a time): declared by whoever sets it, never read from its words
+ * (no-text-heuristics.md). PANE_TURN is a job a pane runs; QUOTA_RESET a provider pool or a site's cap that is used up.
+ */
+export const WAIT_HOLDS = ["TIME", "TICKET", "PANE_TURN", "OPERATOR", "THIRD_PARTY", "QUOTA_RESET"] as const;
+export const waitHoldSchema = z.enum(WAIT_HOLDS);
+export type WaitHold = z.infer<typeof waitHoldSchema>;
+/** The provider pools (tokens.ts keys) a pane's work can run on. */
+export const waitPoolsSchema = z.array(z.enum(["claude", "codex", "gemini"])).min(1);
+export type WaitPools = z.infer<typeof waitPoolsSchema>;
 export const planWaitsOnSchema = z.object({
   kind: planWaitsOnKindSchema,
   // Whole since 31/10 (was 200): what a plan or goal waits on is stored as JSON, with no column bound.
   what: z.string().trim().min(1),
   until: z.string().datetime({ offset: true }).nullable().default(null),
-  ask: planWaitAskSchema.optional()
+  ask: planWaitAskSchema.optional(),
+  hold: waitHoldSchema.optional().describe("With DATE, required over an hour: what holds it until then. TIME: a fixed date or hour; TICKET: a merge-queue ticket (its q- id in what); PANE_TURN: a job the plan's pane runs; OPERATOR; THIRD_PARTY; QUOTA_RESET: a used-up cap or quota (give pools when it is a provider's)."),
+  pools: waitPoolsSchema.optional().describe("With hold QUOTA_RESET on a provider: every pool that can do this work (claude, codex, gemini; code is never gemini). When one has room now, the work runs there instead of waiting.")
   // Nous review 05/12 (space_goal_update, "expected object"): a string has no kind to guess, so the refusal names the shape.
 }, { error: (issue) => issue.code === "invalid_type" ? `takes {"kind": "${planWaitsOnKindSchema.options.join("|")}", "what": "the words", "until": "ISO date (DATE)"}, not a string` : undefined }).strict();
 export type PlanWaitsOn = z.infer<typeof planWaitsOnSchema>;
@@ -96,6 +108,32 @@ export function planShownStatus(plan: {
 /** Operator 22/11 (50 plans closed at 100% with steps still PENDING/IN_PROGRESS/BLOCKED): a plan that closes takes its open steps with it. */
 export function closeOpenPlanSteps<S extends { status: string; progress: number; completedAt?: string | null }>(steps: S[], at = new Date().toISOString()): S[] {
   return steps.map((step) => step.status === "COMPLETED" || step.status === "FAILED" ? step : { ...step, status: "COMPLETED", progress: 100, completedAt: at });
+}
+
+/** A plan's own task still to run: the check the plan waits for. `nextRunAt` null: its trigger starts it, not a date. */
+export type PlanCheck = { id: string; title: string; nextRunAt: string | null };
+/** A run is ahead: a date, or an armed trigger (firing it writes a schedule, arming it clears the schedule). */
+export const taskRunIsAhead = (task: { trigger?: string; schedule?: { nextRunAt: string | null } | null }) =>
+  Boolean(task.schedule?.nextRunAt) || (task.trigger === "WEBHOOK" && !task.schedule);
+const planCheckLine = (check: PlanCheck) => `${check.id} · ${check.nextRunAt ?? "when its trigger fires"} · ${check.title}`;
+/** Why a plan with a check ahead cannot be closed. */
+export const planChecksProblem = (checks: PlanCheck[]) => `The plan stays open: it has a check ahead (${checks.map(planCheckLine).join("; ")}). It can close once that task has run, or is done, deleted or unlinked from the plan.`;
+/**
+ * Operator 23/12: a plan with a check ahead is not closed, and names the task that runs it. Each check is one BLOCKED step whose id is
+ * the task's (the pane that runs it closes the step), and the plan waits until the first one. `checks` come soonest first, triggers last.
+ */
+export function holdPlanForChecks<S extends { id: string; order: number }>(steps: S[], checks: PlanCheck[]) {
+  const waiting = { status: "BLOCKED" as const, progress: 0, completedAt: null };
+  const last = Math.max(0, ...steps.map((step) => step.order));
+  const { nextRunAt: until } = checks[0]!, what = planCheckLine(checks[0]!);
+  const waitsOn: PlanWaitsOn = until ? { kind: "DATE", what, until, hold: "TIME" } : { kind: "SERVER", what, until };
+  const added = checks.filter((check) => !steps.some((step) => step.id === check.id)).map((check, index) => ({
+    id: check.id, order: last + index + 1, title: planCheckLine(check).slice(0, 200), agent: null, notes: null, proof: null, startedAt: null, ...waiting }));
+  return {
+    // A plan without steps keeps none: its percentage would restart from 0.
+    steps: steps.length ? [...steps.map((step) => checks.some((check) => check.id === step.id) ? { ...step, ...waiting } : step), ...added] : steps,
+    waitsOn
+  };
 }
 
 /** Never report 100% when open steps remain unclosed (for example on a parked plan). */

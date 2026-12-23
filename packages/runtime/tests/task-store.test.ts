@@ -87,6 +87,9 @@ describe("task store", () => {
     expect(store.listTaskItems("user:one", { page: 1, pageSize: 25 }).items).toEqual([one]);
     expect(store.getTaskItem("user:one", two.id)).toBeNull();
     expect(() => store.updateTaskItem("user:one", two.id, { status: "DONE" })).toThrow(SpaceNotFoundError);
+    const other = store.upsertTaskItem({ ownerUserId: "user:two", title: "Other", objective: "Other", status: "OPEN", source: "MANUAL" });
+    expect(() => store.updateTaskItem("user:two", other.id, { objective: two.objective })).toThrow(expect.objectContaining({ holdCode: "OBJECTIVE_TAKEN" }));
+    store.deleteTaskItem("user:two", other.id);
     expect(() => store.deleteTaskItem("user:one", two.id)).toThrow(SpaceNotFoundError);
     expect(store.clearTaskItems("user:one")).toBe(1);
     expect(store.getTaskItem("user:two", two.id)).toEqual(two);

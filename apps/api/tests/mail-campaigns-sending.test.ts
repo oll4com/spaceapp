@@ -6,9 +6,11 @@ import { describe, expect, it } from "vitest";
 import { mailCampaignCreateSchema, mailCampaignFingerprintInput, mailSenderCreateSchema, mailSuppressionInputSchema, mailTemplateCreateSchema, notificationRaiseInputSchema, nousDecisionKind, type NotificationRaiseInput } from "@space/contracts";
 import { InMemoryMailCampaignsRepository } from "@space/db";
 import { inSendWindow } from "../src/mail-campaigns/campaigns.js";
+import { databaseDown } from "../src/error-cause.js";
 import { buildCampaignMime, campaignOpenToken, readUnsubscribeToken, trackLinks, unsubscribeToken } from "../src/mail-campaigns/mime.js";
 import { unsubscribeBases } from "../src/mail-campaigns/wiring.js";
 import { createMailCampaignsService } from "../src/mail-campaigns/service.js";
+import { parseCsv } from "../src/mail-campaigns/import.js";
 import { buildBrief } from "../src/notifications/needs-you-brief.js";
 import { SmtpError, smtpSubmit } from "../src/mail-campaigns/smtp.js";
 import type { MailTransports } from "../src/mail-campaigns/transports.js";
@@ -119,7 +121,9 @@ async function fixture(options: { fail?: (to: string) => Error | null; csv?: str
   const { template } = await service.createTemplate(owner, mailTemplateCreateSchema.parse({ name: "Kits", language: "el", subject: "Γεια {{firstName}}", html: options.templateHtml ?? "<p>Γεια {{firstName}}</p>",
     text: "Γεια {{firstName}}", variables: [{ name: "firstName", default: "σας" }, ...(options.templateHtml?.includes("{{webVersionUrl}}") ? [{ name: "webVersionUrl", default: "https://brand.example/newsletter/" }] : [])] }), { by: "OPERATOR" }, null);
   const list = await service.createList(owner, { name: "Buyers", description: "", source: "CSV", consentBasis: "CUSTOMER" });
-  await service.importContacts(owner, list.id, { csv: options.csv ?? "email,name\nalice@shop.gr,Alice A\nbob@shop.gr,\ncarol@shop.gr,Carol\ndave@shop.gr,Dave\n" }, "test");
+  const csv = options.csv ?? "email,name\nalice@shop.gr,Alice A\nbob@shop.gr,\ncarol@shop.gr,Carol\ndave@shop.gr,Dave\n";
+  // Φ3 (10): the name column is named, typed (an address-only CSV has none).
+  await service.importContacts(owner, list.id, { csv, ...(parseCsv(csv)[0]!.length > 1 ? { columns: { name: "name" } } : {}) }, "test");
   const campaign = await service.createCampaign(owner, mailCampaignCreateSchema.parse({ name: "Kits offer", templateId: template.id, senderId: sender.id, listIds: [list.id],
     pacing: { perMinute: options.perMinute ?? 2, perDay: 300 }, testSeeds: ["operator@gmail.com"] }), "test", null);
   return { service, repository, owner, sender, list, campaign, sent, cards, resolved, checks, tick: async (minutes = 1) => { clock += minutes * 60_000; await service.tick(); }, setClock: (iso: string) => { clock = Date.parse(iso); } };
@@ -534,9 +538,10 @@ describe("the campaign gate and the sender job", () => {
     await service.submit(owner, campaign.id);
     await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
     const take = repository.takeNextSend.bind(repository);
-    let failure: Error | null = new Error("timeout exceeded when trying to connect");
+    // Φ3 (22): the pool layer's typed causeCode decides, whatever pg's words say.
+    let failure: Error | null = databaseDown(new Error("the pool gave no connection"));
     repository.takeNextSend = async (...args) => { if (failure) throw failure; return take(...args); };
-    await expect(tick(0)).rejects.toThrow(/timeout exceeded/);
+    await expect(tick(0)).rejects.toThrow(/the pool gave no connection/);
     expect((await service.campaign(owner, campaign.id)).status).toBe("SENDING");
     expect(cards.filter((card) => card.kind === "CAMPAIGN_PAUSED")).toHaveLength(0);
     failure = null;
@@ -557,7 +562,7 @@ describe("the campaign gate and the sender job", () => {
     await service.submit(owner, campaign.id);
     await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
     await tick(0);
-    expect(await service.campaign(owner, campaign.id)).toMatchObject({ status: "PAUSED", pauseReason: expect.stringMatching(/^the route of offers@brand\.example failed;/) });
+    expect(await service.campaign(owner, campaign.id)).toMatchObject({ status: "PAUSED", pauseCode: "ROUTE", pauseReason: expect.stringMatching(/^the route of offers@brand\.example failed;/) });
     const checksBefore = checks.length;
     await tick(15);
     expect(checks).toHaveLength(checksBefore); // allowance off: the operator resumes, the server leaves it
@@ -574,10 +579,10 @@ describe("the campaign gate and the sender job", () => {
     expect(resolved).toContain(`mail-copilot:campaign-paused:${campaign.id}`);
     expect((await service.events(owner, { campaignId: campaign.id })).map((row) => row.message))
       .toContain("\"Kits offer\" resumed by the server, after its sender's route failure cleared.");
-    // A database outage's pause from before such passes were skipped resumes at once; a bad signal never does.
-    await repository.updateCampaign(owner, campaign.id, { status: "PAUSED", pauseReason: "the sender job failed: timeout exceeded when trying to connect" });
-    await tick(1);
-    expect((await service.campaign(owner, campaign.id)).status).not.toBe("PAUSED");
+    // Φ3 (22): only the typed pauseCode resumes; a pause with a route failure's words but no code waits for a person, as a bad signal does.
+    await repository.updateCampaign(owner, campaign.id, { status: "PAUSED", pauseReason: "the route of offers@brand.example failed; check the sender (space_mail_sender_check)" });
+    await tick(30);
+    expect((await service.campaign(owner, campaign.id)).status).toBe("PAUSED");
     await repository.updateCampaign(owner, campaign.id, { status: "PAUSED", pauseReason: "4 hard bounces and 0 complaints in 40 sent: check the list's health before resuming" });
     await tick(30);
     expect((await service.campaign(owner, campaign.id)).status).toBe("PAUSED");

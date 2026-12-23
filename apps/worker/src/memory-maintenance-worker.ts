@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { NativeConnection, Worker } from "@temporalio/worker";
 import * as activities from "./memory-maintenance-activities.js";
 import {
@@ -10,6 +9,7 @@ import { DEFAULT_TEMPORAL_ADDRESS, DEFAULT_TEMPORAL_NAMESPACE } from "./constant
 import { otlpSpanExporterFromEnv, redactSecretText } from "@space/runtime";
 import { createActivityObservabilityInterceptors } from "./activity-observability.js";
 import { resolveWorkerMetricsListen, startWorkerMetricsServer } from "./worker-metrics.js";
+import { workflowSource } from "./workflow-source.js";
 import { reloadWhenServicesCommitChanges } from "./deployed-code-reload.js";
 
 const service = "space-memory-maintenance-worker";
@@ -19,7 +19,6 @@ if (!memoryMaintenanceEnabled(process.env)) {
 } else {
   const address = process.env.SPACE_TEMPORAL_ADDRESS ?? DEFAULT_TEMPORAL_ADDRESS;
   const namespace = process.env.SPACE_TEMPORAL_NAMESPACE ?? DEFAULT_TEMPORAL_NAMESPACE;
-  const workflowsPath = fileURLToPath(new URL("./memory-maintenance-workflows.js", import.meta.url));
 
   try {
     const connection = await NativeConnection.connect({ address });
@@ -28,7 +27,7 @@ if (!memoryMaintenanceEnabled(process.env)) {
       connection,
       namespace,
       taskQueue: MEMORY_MAINTENANCE_TASK_QUEUE,
-      workflowsPath,
+      ...workflowSource("memory-maintenance-workflows"),
       activities,
       ...memoryMaintenanceWorkerOptions,
       interceptors: { activity: [createActivityObservabilityInterceptors({ spans })] }

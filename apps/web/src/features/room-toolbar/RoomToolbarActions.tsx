@@ -54,7 +54,7 @@ export function RoomToolbarActions({
   } = popovers;
   const {
     workspaceNavigationActions, renderWorkspaceAction, setWorkspaceNavigationDetail, workspaceDetailActionIds, isAdminMode, canAdmin,
-    availablePanes, onModeChange, runDesktopAction, renderDesktopCreateTools, emptySlots
+    availablePanes, onModeChange, runDesktopAction, renderDesktopCreateTools, emptySlots, searchTargets
   } = navigation;
   const { minimizedCount, minimizedPaneRunningCount, showMinimizedBar, showMinimizedBarToggle, setMinimizedBarExpanded } = minimizedBar;
   const { roomTheme, setRoomTheme, terminalFontSize, setTerminalFontSize, maskSensitiveData, toggleMaskSensitiveData } = preferences;
@@ -73,6 +73,7 @@ export function RoomToolbarActions({
           onAction={runDesktopAction}
           renderCreateTools={renderDesktopCreateTools}
           emptySlots={emptySlots}
+          searchTargets={searchTargets}
           footer={footer}
         />
       </div>

@@ -3,14 +3,14 @@ import type { FreelanceCopilotAutonomy, FreelanceRunCounters, FreelanceRunView, 
 import { AgentChip } from "../copilot-kit/AgentChip.js";
 import { FREELANCE_COPILOT_KIND } from "../copilot-kit/copilot-kind.js";
 import type { CopilotRuntimeOption } from "../copilot-kit/copilot-runtimes.js";
-import { CopilotCommandBar } from "../copilot-kit/CopilotCommandBar.js";
+import { CopilotCommandBar, type CopilotStatusProps } from "../copilot-kit/CopilotCommandBar.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { AUTONOMY_TEXT } from "./SetupTab.js";
 
 const RUN_LABEL = { IDLE: "Idle", RUNNING: "Running", PAUSED: "Paused", STOPPED: "Stopped" } as const;
 
 /** Agent chip with runtime picker, run state and autonomy, the platforms in use, run controls and the compact toggles. */
-export function FreelanceCommandBar({ pane, runtimeOptions, autonomy, started, channels, paused, runState, counters, needsYou, backlog, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: {
+export function FreelanceCommandBar({ pane, runtimeOptions, autonomy, started, now, channels, paused, runState, counters, needsYou, backlog, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: {
   pane: Pane;
   runtimeOptions: CopilotRuntimeOption[];
   autonomy: FreelanceCopilotAutonomy;
@@ -19,6 +19,7 @@ export function FreelanceCommandBar({ pane, runtimeOptions, autonomy, started, c
   paused: boolean;
   runState: FreelanceRunView["status"];
   started?: CopilotRunStart | null;
+  now?: CopilotStatusProps["now"];
   counters: FreelanceRunCounters | null;
   /** Ready clients, reviews, questions and accounts waiting for the operator. */
   needsYou: number;
@@ -42,7 +43,7 @@ export function FreelanceCommandBar({ pane, runtimeOptions, autonomy, started, c
       status={{ tone: runState === "RUNNING" ? "running" : runState === "PAUSED" ? "paused" : "idle", label: `${t(RUN_LABEL[runState])} · ${t(AUTONOMY_TEXT[autonomy].label)}`,
         details: <><span className="jc-run-queue" title={t("Platforms the copilot may use")}>{t("{enabled}/{total} platforms", { enabled: channels.enabled, total: channels.total })}</span>
           {backlog ? <span className="jc-run-queue" title={t("Briefs, mails, approved messages and follow-ups waiting for the copilot")}>{t("{count} queued", { count: backlog })}</span> : null}</>,
-        needsYou, needsTitle: t("Ready clients, reviews, questions or accounts waiting for you"), started }}
+        needsYou, needsTitle: t("Ready clients, reviews, questions or accounts waiting for you"), started, now }}
       run={{ state: runState, busy: runBusy, onRun, titles: { start: t("Work through briefs, new mail, approved messages and due follow-ups") } }}
       counters={counters ? (
         <div className="jc-counters" aria-label={t("Last 24 hours, every run")} title={t("Last 24 hours, every run")}>

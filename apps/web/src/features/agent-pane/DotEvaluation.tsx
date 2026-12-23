@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import type { DotEvalReport, DotEvalRunSummary, DotProfile } from "@space/contracts";
 import { api, SpaceApiError } from "../../api.js";
+import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 type Split = "holdout" | "tuning" | "all";
 const splitLabels: Record<Split, string> = { holdout: "Holdout", tuning: "Tuning", all: "All" };
@@ -38,8 +40,7 @@ export function DotEvaluationSection({ dot, roomId, readRuns = api.dotEvalRuns, 
   }, [dot.dotId, readRuns, revision, language]);
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => setRevision((value) => value + 1), pollMs);
-    return () => clearInterval(timer);
+    return startVisiblePoll(() => setRevision((value) => value + 1), pollMs);
   }, [active, pollMs]);
 
   if (hidden) return null;
@@ -78,7 +79,7 @@ export function DotEvaluationSection({ dot, roomId, readRuns = api.dotEvalRuns, 
     {message ? <p role="status">{message}</p> : null}
     {runs?.length ? <ul className="dots-evaluation-runs">
       {runs.map((item) => <li key={item.evalRunId}>
-        <span>{t("{when} · {done} done · {skipped} skipped · {failed} failed", { when: new Date(item.createdAt).toLocaleString("en-US"), done: item.counts.DONE,
+        <span>{t("{when} · {done} done · {skipped} skipped · {failed} failed", { when: formatAppDateTime(item.createdAt), done: item.counts.DONE,
           skipped: item.counts.SKIPPED, failed: item.counts.FAILED })}
           {item.counts.CANCELLED ? ` · ${t("{count} stopped", { count: item.counts.CANCELLED })}` : ""}
           {item.counts.PENDING + item.counts.RUNNING ? ` · ${t("{count} left", { count: item.counts.PENDING + item.counts.RUNNING })}` : ""}</span>

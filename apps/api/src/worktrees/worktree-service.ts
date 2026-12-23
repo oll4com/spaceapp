@@ -609,6 +609,7 @@ export class WorktreeService {
             wtPath = line.substring(9).trim();
           } else if (line.startsWith("HEAD ")) {
             headSha = line.substring(5).trim();
+          // format: git
           } else if (line.startsWith("branch refs/heads/")) {
             branch = line.substring(18).trim();
           } else if (line.startsWith("detached")) {

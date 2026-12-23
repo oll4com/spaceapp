@@ -81,6 +81,17 @@ const T3_0_1_0_GRANTED_METHODS = [
   "terminal.observe",
 ];
 const allowed: ReadonlySet<string> = new Set([...T3_0_0_45_METHODS, ...T3_0_1_0_CHAT_METHODS, ...T3_0_1_0_GRANTED_METHODS]);
+// What a read-only session (a screenshot or a Media Studio capture) may send: the reads that draw a project and its threads.
+const READ_ONLY_METHODS: ReadonlySet<string> = new Set([
+  "orchestration.getArchivedShellSnapshot", "orchestration.getFullThreadDiff", "orchestration.getThreadProjection",
+  "orchestration.getTurnDiff", "orchestration.getTurnItem", "orchestration.subscribeArchivedShell",
+  "orchestration.subscribeShell", "orchestration.subscribeThread",
+  "projects.list", "projects.listEntries", "projects.readFile",
+  "server.getBackgroundPolicy", "server.getConfig", "server.getSettings",
+  "subscribeBackgroundPolicy", "subscribeProjectClones", "subscribeServerConfig", "subscribeServerLifecycle",
+  "subscribeTerminalEvents", "subscribeTerminalMetadata", "subscribeVcsStatus", "subscribeWorktreeSetup",
+  "terminal.observe", "vcs.listRefs",
+]);
 // messages() checks _tag; the server side reads only exit._tag and exit.value.
 type Message = Record<string, unknown> & { _tag: string; exit?: { _tag?: unknown; value?: { relativeUrl?: unknown; expiresAt?: unknown } | null } };
 function messages(raw: string): { batch: boolean; messages: Message[] } {
@@ -94,7 +105,7 @@ function messages(raw: string): { batch: boolean; messages: Message[] } {
 // Arbitrary text, files, and stream chunks are never searched or rewritten.
 export class T3RpcBoundary {
   private readonly pending = new Map<string, string>();
-  constructor(private readonly handles: T3AssetHandles, private readonly scope: T3HandleScope) {}
+  constructor(private readonly handles: T3AssetHandles, private readonly scope: T3HandleScope, private readonly readOnly = false) {}
   client(raw: string, reject: (response: string) => void = () => {}): string | null {
     const parsed = messages(raw);
     const forwarded: Message[] = [];
@@ -107,7 +118,7 @@ export class T3RpcBoundary {
       const id = String(message.id);
       if (!["string", "number"].includes(typeof message.id) || !/^[A-Za-z0-9_-]{1,128}$/.test(id) || typeof message.tag !== "string" ||
           this.pending.has(id) || this.pending.size >= 1024 || message.isNotification) throw new T3GatewayError(403, "T3_RPC_REJECTED");
-      if (!allowed.has(message.tag)) {
+      if (!allowed.has(message.tag) || (this.readOnly && !READ_ONLY_METHODS.has(message.tag))) {
         reject(JSON.stringify({ _tag: "Exit", requestId: message.id, exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: {
           _tag: "EnvironmentAuthorizationError", message: "This operation is managed by Space.", requiredScope: "access:write",
         } }] } }));

@@ -405,6 +405,7 @@ export function convertQwertyToGreekCharByChar(input: string): string {
   }
 
   // Convert non-terminal sigma 'σ' to final sigma 'ς' at word boundaries
+  // format: keyboard-layout
   return result.replace(/σ(?=[^\p{L}]|$)/gu, "ς");
 }
 
@@ -461,6 +462,7 @@ export function smartTransliterateWord(token: string): string {
       // In all other positions (middle of word, or following a consonant at end of verb e.g. thelw), it is omega 'ω'.
       if (i === s.length - 1) {
         const prev = i > 0 ? s[i - 1]! : "";
+        // format: keyboard-layout
         if (/[aehiouyvαεηιουω]/.test(prev)) {
           res += "ς";
         } else {
@@ -475,6 +477,7 @@ export function smartTransliterateWord(token: string): string {
     res += mapped;
   }
 
+  // format: keyboard-layout
   res = res.replace(/σ(?=[^\p{L}]|$)/gu, "ς");
 
   if (isAllUpper) return res.toUpperCase();
@@ -616,6 +619,7 @@ export function convertQwertyToGreek(
     // provided it forms valid Greek morphology or Greeklish.
     if (hasGreekContext) {
       const isGreekCandidate = isRecognizedGreekLayout(lower) || GREEKLISH_WORDS.has(lower) ||
+        // format: keyboard-layout
         (!qwertyChar.includes(";") && !qwertyChar.includes(":") && !/[a-zA-Z]/.test(qwertyChar) && /[αεηιουωάέήίόύώ]/u.test(qwertyChar) && /(?:[αειοωάέίόώ]|[αειοωάέίόώ][ςν])$/u.test(qwertyChar) && (COMMON_GREEK_WORDS.has(qwertyChar) || RECOGNIZED_GREEK_LAYOUT_WORDS.has(qwertyChar) || scoreGreekMismatch(token) >= 3));
       if (isGreekCandidate) {
         const transliterated = smartTransliterateWord(token);
@@ -811,10 +815,15 @@ export function isRecognizedGreekLayout(token: string): boolean {
   const greek = convertQwertyToGreekCharByChar(token).replace(/;$/, "");
   if (greek.includes(";") || /[a-zA-Z]/.test(greek)) return false;
   if (RECOGNIZED_GREEK_LAYOUT_WORDS.has(greek)) return true;
+  // format: keyboard-layout
   const hasGreekEnding = /(?:mata|ma|seis|shs|sh|smo|smos|smous|smwn|etai|ontai|otan|ontan|hke|hka|hkes|hkame|hkate|hkan|hkane|hxe|hxa|hxan|hsei|hsw|hsoun|isei|isw|isoun|wsei|wsw|wsoun|hxe|yxe|yxa|exe|exa|apse|apsa|wse|wsa|ise|isa|oume|oun|oune|oun|ete|ei|eis|ika|iko|ikos|ikhs|ikwn|ia|io|ios|ias|iwn|eia|eies|eiwn|othta|othtes|os|h|as|hs|es|ous|wn|w|ou|an|ane|ame|ate|[aiowAIOW])$/i.test(token) ||
+    // format: keyboard-layout
     /(?:omata|ματα|μα|σεις|σης|ση|σμο|σμος|σμους|σμων|εται|ονται|οταν|ονταν|ηκε|ηκα|ηκες|ηκαμε|ηκατε|ηκαν|ηκανε|ηξε|ηξα|ηξαν|ησει|ησω|ησουν|ισει|ισω|ισουν|ωσει|ωσω|ωσουν|ηχε|υχε|υχα|εξε|εξα|αψε|αψα|ωσε|ωσα|ισε|ισα|ουμε|ουν|ουνε|οθν|ετε|ει|εις|ικα|ικο|ικος|ικης|ικων|ια|ιο|ιος|ιας|ιων|εια|ειες|ειων|οτητα|οτητες|ος|η|ας|ης|ες|ους|ων|ω|ου|αν|ανε|αμε|ατε|[αειοωάέίόώ]|[αειοωάέίόώ][ςν])$/u.test(greek);
+  // format: keyboard-layout
   const hasGreekPhonotactics = /(?:gx|xt|xrh|mnh|lhm|rhm|phm|[txkpdmnbgz]v|v[wsrktpxmn]|[a-zA-Z]+v\b|[aehioyuvw]w\b)/i.test(token);
+  // format: keyboard-layout
   const hasVerbEndingE = /[βγδζθκλμνξπρστφχψ]ε$/u.test(greek) && greek.length >= 3;
+  // format: keyboard-layout
   const hasVowel = /[αεηιουωάέήίόύώ]/u.test(greek);
   return (hasGreekEnding || hasGreekPhonotactics || hasVerbEndingE) && hasVowel && greek.length >= 2;
 }
@@ -845,6 +854,7 @@ export function detectKeyboardLayoutMismatch(input: string): LayoutMismatchDetec
   let finalDetection = detection;
   // The same proposal drives preview, button and shortcut; applying it is
   // always explicit. Spelling correction never rewrites code/literals.
+  // format: keyboard-layout
   if (!detection.hasMismatch && !/for\s*\(|let\s+|const\s+|import\s+|\bfunction\b|=>|[{}]/.test(input)) {
     const corrected = correctEnglishProse(input);
     if (corrected !== input) {
@@ -904,12 +914,14 @@ export function scoreGreekMismatch(text: string): number {
 
   // Greek-specific consonant clusters that do not appear in standard English words:
   // gx, xt, xrh, mnh, lhm, rhm, phm, sx, thx
+  // format: keyboard-layout
   if (/\b[a-zA-Z]*(?:gx|xt|xrh|mnh|lhm|rhm|phm|sx|thx)[a-zA-Z]*\b/i.test(text)) {
     score += 4;
   }
 
   // Common Greek morphological endings in Latin layout:
   // -oume, -oun, -oune, -oyme, -oyn, -mata, -seis, -smos, -smous, -smwn, -ontas, -wntas, -hke, -hkan, -hsan, -ate, -ame, -aste, -este
+  // format: keyboard-layout
   const greekEndings = /\b[a-zA-Z]+(?:oume|oun|oune|oyme|oyn|mata|seis|smos|smous|smwn|ontas|wntas|hke|hkan|hsan|ate|ame|aste|este)\b/gi;
   const endingMatches = text.match(greekEndings);
   if (endingMatches) {
@@ -952,6 +964,7 @@ function detectLayoutMismatch(input: string): LayoutMismatchDetection {
   }
 
   // Avoid false positives in code snippets like "for(let i=0;i<10;i++)" or CSS
+  // format: keyboard-layout
   const looksLikeCode = /for\s*\(|let\s+|const\s+|import\s+|\bfunction\b|=>|[{}]/.test(trimmed);
 
   if (looksLikeCode) return negative;
@@ -1102,6 +1115,7 @@ function detectLayoutMismatch(input: string): LayoutMismatchDetection {
  */
 export function toggleKeyboardLayout(input: string): string {
   if (!input) return "";
+  // format: keyboard-layout
   if (/for\s*\(|let\s+|const\s+|import\s+|\bfunction\b|=>|[{}]/.test(input)) return input;
   const detection = detectKeyboardLayoutMismatch(input);
   if (detection.hasMismatch) {
@@ -1416,6 +1430,7 @@ export function handleEnglishKeyInput(
   }
 
   // Check event.code first: event.code indicates the physical key on QWERTY layout
+  // format: keyboard-layout
   if (event.code && /^Key[A-Z]$/.test(event.code)) {
     const letter = event.code.slice(3);
     const char = event.shiftKey ? letter.toUpperCase() : letter.toLowerCase();

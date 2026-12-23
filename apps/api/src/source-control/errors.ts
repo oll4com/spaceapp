@@ -3,5 +3,7 @@ export class GitControlError extends Error {
   createAttempted?: boolean;
   /** Set when a create failed before its request was sent: nothing was created. */
   createNotSent?: boolean;
+  /** Set when the remote refused the sign-in of a Git command. */
+  authentication?: boolean;
   constructor(readonly code: string, message: string, readonly statusCode = 400) { super(message); }
 }

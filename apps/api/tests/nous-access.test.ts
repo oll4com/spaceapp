@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Artifact, CouncilRun, Room } from "@space/contracts";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { GmailMailboxError, withMailCode } from "../src/job-apply/gmail-mailbox.js";
-import { createNousFiles } from "../src/nous/files.js";
+import { createNousFiles, NOUS_FILE_SLICE } from "../src/nous/files.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
 import { mailFailureLines, renderDailyReview } from "../src/nous/daily-review.js";
 
@@ -26,7 +26,7 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 mkdirSync(join(root, "active", "study", "final"), { recursive: true });
 mkdirSync(join(root, "secrets"), { recursive: true });
 mkdirSync(join(root, "active", "app", ".config"), { recursive: true });
-writeFileSync(join(root, "active", "study", "final", "STUDY.md"), `# Study\n${"x".repeat(20_000)}\nAuthorization: Bearer abc.def.ghi\nend`);
+writeFileSync(join(root, "active", "study", "final", "STUDY.md"), `# Study\n${"x".repeat(50_000)}\nAuthorization: Bearer abc.def.ghi\nend`);
 writeFileSync(join(root, "secrets", "key.txt"), "secret");
 writeFileSync(join(root, "active", "app", ".env"), "TOKEN=1");
 writeFileSync(join(root, "active", "app", ".config", "settings.json"), "{}");
@@ -63,9 +63,9 @@ describe("Nous files (space_files_list, space_files_read)", () => {
 
     const first = await nous.execute("space_files_read", { path: `${root}/active/study/final/STUDY.md` }, ctx);
     expect(first.ok).toBe(true);
-    expect(first.result).toMatch(/characters 0-11500 of \d+; the rest: space_files_read with the same path and "offset": 11500 \(not space_tool_result\)/);
-    expect(first.result.length).toBeLessThanOrEqual(12_000);
-    const last = await nous.execute("space_files_read", { path: "~/agent-workspace/active/study/final/STUDY.md", offset: 11_500 }, ctx);
+    expect(first.result).toContain(`; the rest: space_files_read with the same path and "offset": ${NOUS_FILE_SLICE} (not space_tool_result)`);
+    expect(first.result.length).toBeLessThanOrEqual(40_000);
+    const last = await nous.execute("space_files_read", { path: "~/agent-workspace/active/study/final/STUDY.md", offset: NOUS_FILE_SLICE }, ctx);
     expect(last.result).toContain("(end)");
     expect(last.result).toContain("Bearer [REDACTED]");
     expect(last.result).not.toContain("abc.def.ghi");
@@ -278,7 +278,7 @@ describe("Nous Council and mail tools", () => {
     const inbox = await nous.execute("space_mail_search", {}, ctx);
     expect(inbox.result.split("\n")[0]).toBe("INBOX threads now (Gmail's count, every page): op@example.com 104, info@example.com ? (Gmail rate limit reached) = 104 in all.");
     // Daily Nous errors 14/11 (20:39 crew@spaceapp.dev): an address that is no account of the pane is searched as mail to it in every account.
-    mail.search.mockRejectedValueOnce(withMailCode(new Error("crew@example.dev is not a mail account of this pane."), "NOT_MAIL_ACCOUNT"));
+    mail.search.mockRejectedValueOnce(withMailCode(new Error("Unknown address."), "NOT_MAIL_ACCOUNT"));
     const forwarded = await nous.execute("space_mail_search", { account: "crew@example.dev", q: "stripe" }, ctx);
     expect(mail.search).toHaveBeenLastCalledWith(owner, { account: "all", q: "to:crew@example.dev stripe", labelId: "ALL", max: 25 });
     expect(forwarded).toMatchObject({ ok: true, result: expect.stringContaining("crew@example.dev is not a connected account: searched mail to it in every account") });

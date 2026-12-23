@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { readRoomHostScreen } from "../src/room-host-screen.js";
-import { projectRoomTerminalScreen, roomTerminalMode, roomTerminalState, restoreRoomTerminalGeometry, roomComposerEmpty } from "../src/room-terminal-screen.js";
+import { projectRoomTerminalScreen, restoreRoomTerminalGeometry } from "../src/room-terminal-screen.js";
+import { roomTerminalMode, roomTerminalState, roomComposerEmpty } from "../src/cli-adapters/screen.js";
 import { CliTerminalManager } from "../src/cli-terminal.js";
 import { getApiConfig } from "../src/config.js";
-import { dashboardScreenState } from "../src/agents-dashboard.js";
+import { dashboardScreenState } from "../src/cli-adapters/activity.js";
 import { InMemorySpaceStore } from "@space/runtime";
 
 const identity = { cliSessionId: "cli_session:proof", paneId: "pane:proof", roomId: "room:proof", runtimeId: "cli:opencode", codexThreadId: null, modelId: null, reasoningEffort: null };

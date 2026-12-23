@@ -74,9 +74,9 @@ export async function checkSetupVncHandshake(target: Target): Promise<{ protocol
 
 export function createSetupVncAdapter(options: { listTargets: (ownerId: string) => Promise<Array<Target & { id: string; label: string }>> }): NonNullable<SetupSelectedServices["pane:vnc"]> {
   return {
-    list: async ownerId => (await options.listTargets(ownerId)).slice(0, 100).map(({ id, label }) => ({ id, label })),
+    list: async ownerId => (await options.listTargets(ownerId)).map(({ id, label }) => ({ id, label })),
     inspect: async (ownerId, choiceId) => {
-      const target = (await options.listTargets(ownerId)).slice(0, 100).find(item => item.id === choiceId);
+      const target = (await options.listTargets(ownerId)).find(item => item.id === choiceId);
       if (!target) throw failed();
       const result = await checkSetupVncHandshake(target);
       return createHash("sha256").update(JSON.stringify({ version: "vnc-setup:v1", ownerId, choiceId,
@@ -89,12 +89,11 @@ export function createSetupVncAdapter(options: { listTargets: (ownerId: string) 
 export function createStoredSetupVncAdapter(store: Pick<SpaceStore, "listRooms" | "listPanes">) {
   return createSetupVncAdapter({ listTargets: async ownerId => {
     const targets: Array<Target & { id: string; label: string }> = [];
-    for (const room of (await store.listRooms(ownerId)).slice(0, 100)) {
+    for (const room of await store.listRooms(ownerId)) {
       if (room.ownerUserId !== ownerId && !(ownerId === "user:operator" && !room.ownerUserId)) continue;
       for (const pane of await store.listPanes(room.id)) {
         if (pane.mode !== "VNC" || !pane.vncTarget) continue;
         targets.push({ id: pane.id, label: `Saved Remote Desktop connection ${targets.length + 1}`, ...pane.vncTarget });
-        if (targets.length >= 100) return targets;
       }
     }
     return targets;

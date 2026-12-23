@@ -29,7 +29,7 @@ export function PaneModuleOffNotice({ mode }: { mode: Pane["mode"] }) {
   return (
     <div role="status" className="pane-module-off">
       <p>{uiText(language, "{name} is turned off on this server.", { name: entry?.name ?? mode })}</p>
-      <p>{uiText(language, "An administrator turns it on with SPACE_OPTIONAL_MODULES; this pane works again after the restart.")}</p>
+      <p>{uiText(language, "An administrator turns it on in Settings → Maintenance → Modules, or with SPACE_OPTIONAL_MODULES; this pane works again after the restart.")}</p>
     </div>
   );
 }

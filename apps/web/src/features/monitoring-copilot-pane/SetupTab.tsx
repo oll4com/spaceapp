@@ -139,7 +139,7 @@ export function SetupTab({ pane, settings, collectorConfig, runtimeOptions, swit
             <p className="jc-muted" role="status">
               {launch && !launch.askOnLaunch
                 ? t("New Monitoring Copilot panes open with {agent} without asking.", { agent: `${copilotAgentLabel(launch.runtimeId, runtimeOptions.find((option) => option.runtime.id === launch.runtimeId)?.runtime)}${launch.accountProfileId ? ` (${t("{account} account", { account: launch.accountProfileId })})` : ""}` })
-                : t("New Monitoring Copilot panes ask which watch officer to use.")} {t("Change it in Settings → Monitoring Copilot.")}
+                : t("New Monitoring Copilot panes ask which watch officer to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

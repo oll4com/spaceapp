@@ -84,9 +84,7 @@ export function WidgetsSettingsCard() {
         <Sparkles aria-hidden="true" />
         <span>
           <strong>{t("Desktop widgets")}</strong>
-          <small>
-            {t("Choose which desktop widgets appear in your tools menu and workspace ({count} enabled).", { count: visibleCount })}
-          </small>
+          <small>{t("{count} of {total} widgets visible.", { count: visibleCount, total: WIDGET_DEFINITIONS.length })}</small>
         </span>
         <div className="settings-flat-heading-actions">
           <button

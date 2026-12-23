@@ -3,6 +3,7 @@ import { GripVertical, Pin, X } from "../ui-theme/app-icons.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clipboardTextMaxCharacters } from "@space/contracts";
 import { api } from "../../api.js";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { useRailMenuDodge } from "../rail-popover.js";
 import {
   clipboardCharacterCount,
@@ -54,6 +55,8 @@ export function StickyNoteWindow({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showColorPicker, setShowColorPicker] = useState(false);
+  const colorPickerRef = useRef<HTMLDivElement>(null);
+  useDismissibleToolbarLayer({ containerRef: colorPickerRef, active: showColorPicker, onDismiss: () => setShowColorPicker(false) });
   const [isDragging, setIsDragging] = useState(false);
 
   const initialTextRef = useRef(initialText);
@@ -229,7 +232,7 @@ export function StickyNoteWindow({
           {error ? <span className="sticky-error" title={error}>! Error</span> : null}
         </div>
 
-        <div className="sticky-note-color-picker-wrapper">
+        <div ref={colorPickerRef} className="sticky-note-color-picker-wrapper">
           <button
             type="button"
             className="sticky-note-color-toggle"

@@ -1,24 +1,26 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { scoreQuery, scoreHistoryQuery } from "./nous-score-query.js";
-import { NOUS_TEXT_CHANGED_LINE, nousModelLabel, planShownStatus, withoutNothingNew } from "@space/contracts";
+import { NOUS_TEXT_CHANGED_LINE, withoutAccountFacts, nousDecisionOptions, nousModelLabel, planShownStatus, withoutNothingNew, type NousDecisionOptionId, type NousRefusalScope } from "@space/contracts";
+import { pressedBackdrop } from "../ui-controls/backdrop.js";
 import { openSettingsSection } from "../settings/settings-section-request.js";
 import { NousRemoteMark } from "./NousRemoteMark.js";
 import { cardIdsIn, NousCardRef } from "./NousCardRef.js";
 import { StepUpConfirm } from "../auth/StepUpConfirm.js";
 import { markStepUpResume, type StepUpResume } from "../auth/step-up-resume.js";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type ComponentProps, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { NEEDS_YOU_CHECKED_HEADER, nousDecisionKind, parseNousGoalCommand, type ClipboardItem, type InboxTab, type NousAttachment, type NousDecision, type NousMessage, type NousOverview, type NousPlanHold, type NousState,
   type NousProgramPage, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api, SpaceApiError } from "../../api.js";
+import { nousTabOnThisInstall, serverModuleOn } from "../pane-visibility/server-modules.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
 import { AgentFileMentions } from "../terminal-pane/AgentFileLinks.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockFullscreenButton, DockIconButton, DockNotice, DockSearch, DockState, useDockConfirm, type DockChipOption } from "../dock-kit/DockKit.js";
 import { useIsDockActive } from "../docks/dock-active-context.js";
-import { requestNousFocus, useLeaveDuringNousFocus } from "../nous-focus/nous-focus-events.js";
+import { NOUS_UPDATED_EVENT, requestNousFocus, useLeaveDuringNousFocus } from "../nous-focus/nous-focus-events.js";
 import { NousAppointments } from "./NousAppointments.js";
 import { clearConversationMatches, findConversationText, paintConversationMatches, searchPlans } from "./nous-search.js";
-import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, Cpu, CreditCard, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, ListChecks, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Power, Rocket, Route, ScrollText, Search, Send, Star, Target, Trash2, Users, X, Zap } from "../ui-theme/app-icons.js";
+import { Activity, ArrowLeft, Bell, CalendarCheck, ChartColumn, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, Cpu, CreditCard, EyeOff, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, ListChecks, Mail, Maximize2, Megaphone, MessageSquare, Nous, Package, PanelRight, Paperclip, Power, Rocket, Route, ScrollText, Search, Send, Star, Target, Trash2, Users, X, Zap } from "../ui-theme/app-icons.js";
 import { NousBrain3D, type NousBrainSignals } from "./NousBrain3D.js";
 import { applyCorrection, autocorrect, desktopSpell, undoCorrection, type Correction } from "./nous-autocorrect.js";
 import { NousLiveStats } from "./NousLiveStats.js";
@@ -30,8 +32,9 @@ import { NousInboxQueue } from "./NousInboxQueue.js";
 import { NousShared, useSharedFiles } from "./NousShared.js";
 import { NousRules } from "./NousRules.js";
 import { NousLanes } from "./NousLanes.js";
+import { NousModels } from "./NousModels.js";
 import { NousCredits } from "./NousCredits.js";
-import { decisionMarkdown, needsYouMarkdown, PlanNeedsYou, useNeedsYouRequests } from "./NousNeedsYou.js";
+import { needsYouMarkdown, PlanNeedsYou, useNeedsYouRequests } from "./NousNeedsYou.js";
 import { NeedsYouFiles } from "../needs-you/NeedsYouFiles.js";
 import { useNeedsYouView } from "../needs-you/needs-you-view.js";
 import { consumePlanView, NOUS_COMPOSE_EVENT, NOUS_DONE_OPEN_EVENT } from "./nous-done-events.js";
@@ -66,26 +69,33 @@ import "./nous.css";
 import "./nous-lanes.css";
 import "./NousTurnTrace.css";
 import { setClientView } from "../../client-context.js";
+import { PlanScheduledTasks } from "../terminal-pane/PlanScheduledTasks.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
-type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "unboxexpert" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox" | "rules" | "lanes" | "credits";
+type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "unboxexpert" | "tokens" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox" | "rules" | "lanes" | "credits" | "models";
 const FAST_POLL_MS = 3_000;
 const NOUS_VOICE_OWNER = "nous-dock";
 const SLOW_POLL_MS = 20_000;
 /** While Nous writes (a streamed draft exists) the dock reads it more often; back to the thinking cadence otherwise. */
-const DRAFT_POLL_MS = 1_500;
+const DRAFT_POLL_MS = 500;
+/** The draft's text lives beside the dock's state, so a growing draft re-renders only what shows it, never the conversation. */
+const DRAFT_KEY = ["nous", "draft"];
+const useDraftText = () => useQuery<string>({ queryKey: DRAFT_KEY, queryFn: skipToken }).data ?? "";
+const NO_FILES: NousAttachment[] = [];
+const NO_QUOTES: NousMessage[] = [];
 const STATUS_LABELS: Record<NousState["status"], string> = {
   OFF: "Off: answers you only", IDLE: "On: watching every room", THINKING: "Thinking…", PAUSED_MODEL: "Paused: its model is not available",
-  WAITING_QUOTA: "Waiting for quota: your messages are still answered",
+  WAITING_QUOTA: "Waiting for quota: background work is paused",
   UNAVAILABLE: "Unavailable: it cannot run here now"
 };
 const REASON_LABELS: Record<NonNullable<NousState["running"]>["reason"], string> = {
   OPERATOR: "Answering you", INBOX: "Reading news from the rooms", DECISION: "Acting on your answer", HEARTBEAT: "Checking every room", STANDING: "Standing orders: finished panes and stalled plans",
   REVIEW: "Daily self-review", GOAL: "Working on your goals", LANE: "A lane at work"
 };
-const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", unboxexpert: "UnboxExpert", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox", rules: "Rules", lanes: "Lanes", credits: "Credits" };
+const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", unboxexpert: "UnboxExpert", tokens: "Token costs", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox", rules: "Rules", lanes: "Lanes", credits: "Credits", models: "Models" };
 // The maximized rail groups the views (operator 3/11, after the Nous app's grouped tabs): what is his, the work, the system.
 const RAIL_SECTIONS: Array<[string, Tab[]]> = [["Me", ["conversation", "inbox", "shared", "rules"]],
-  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing", "unboxexpert"]], ["System", ["lanes", "credits", "quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
+  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing", "unboxexpert"]], ["System", ["lanes", "credits", "models", "quotas", "tokens", "load", "score", "taskRuns", "trace"]]];
 const isTab = (value: unknown): value is Tab => typeof value === "string" && Object.hasOwn(VIEW_TITLES, value);
 // A tab stored on the removed oll4.com funding page (operator 7/11, nous_msg:e9c06cd838de45f4bccda467) opens Startup programs, where its programs went.
 // Needs you, Done, Updates, Requests and Decisions went into the one Inbox (plan clipboard:aE7U1J_gU9OV): a tab stored on one of them opens it.
@@ -130,8 +140,12 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const { confirm, confirmDialog } = useDockConfirm();
   // The view, fullscreen and the open plan stay as the operator left them on this device (plan clipboard:d8nCNBw2mzDK).
   const [isFullscreen, setIsFullscreen] = useNousUiState("fullscreen", false, isFlag);
+  // shortcut: kept by the shown title, so changing the UI language opens every group again; key by id if that matters.
+  const closedSections = useNousUiIds("rail.closed");
   const [planView, setPlanView] = useNousUiState("plan", null, isIdOrNull);
   const restoredPlanRef = useRef(planView);
+  // Operator 23/12: only the dialogue, without steps, room news, model names and trace links.
+  const [compact, setCompact] = useNousUiState("compact", false, isFlag);
   // On a phone the right column cannot fit beside the stage: its button opens it over the stage (nous_msg:b44f379a).
   const [boardOpen, setBoardOpen] = useState(false);
   const [plans, setPlans] = useState<Record<string, ClipboardItem | null>>({});
@@ -147,7 +161,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const tab: Tab = storedTab === "funding" ? "startup" : isTab(storedTab) ? storedTab : "inbox";
   // The turn the Turn trace tab shows (null: the day's list); a conversation row opens it for an ADMIN.
   const [traceTurn, setTraceTurn] = useState<string | null>(null);
-  const openTrace = isAdmin ? (turnId: string) => { setTraceTurn(turnId); setPlanView(null); setTab("trace"); } : undefined;
+  const showTrace = useCallback((turnId: string) => { setTraceTurn(turnId); setPlanView(null); setTab("trace"); }, [setPlanView, setTab]);
+  const openTrace = isAdmin ? showTrace : undefined;
   const [programFocus, setProgramFocus] = useState<NousProgramFocus | null>(null);
   const [everything, setEverything] = useNousUiState("everything", null, isIdOrNull);
   // The typed text lives in the field and this ref: a key re-renders the dock (every message row) only when Send turns on or off
@@ -262,18 +277,24 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   }, [tab, dockTabs, stateLoaded, isAdmin, setPlanView, setTab]);
 
   const latestHistory = history.latest;
+  const queries = useQueryClient();
+  const takeState = useCallback((next: NousState) => {
+    const draft = next.running?.draft ?? "";
+    queries.setQueryData(DRAFT_KEY, draft);
+    setDraftLive(draft !== "");
+    setState(keepSame<NousState | null>(next.running ? { ...next, running: { ...next.running, draft: null } } : next));
+  }, [queries]);
   const refresh = useCallback(async () => {
     const [next, list, open] = await Promise.all([api.nous(), latestHistory(), api.nousDecisions()]);
-    setState(keepSame<NousState | null>(next.state));
+    takeState(next.state);
     setWaiting(keepSame(list.waiting ?? []));
     setDecisions(keepSame(open.decisions));
-  }, [latestHistory]);
+  }, [latestHistory, takeState]);
 
   const thinking = state?.status === "THINKING" || sending;
   // The answer as Nous writes it (streamed from its turn, operator request 2026-10-24); the final ANSWER message replaces it.
-  const writing = state?.running?.draft ? state.running.draft : null;
   // The poll cadence depends on whether a draft exists, never on its text: a growing draft must not restart the timer each read.
-  const draftLive = writing !== null;
+  const [draftLive, setDraftLive] = useState(false);
   const fullscreen = isFullscreen || planView !== null;
   const lastFullRead = useRef(0);
   useEffect(() => {
@@ -281,21 +302,33 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     let cancelled = false;
     let timer: number | null = null;
     let reading = false;
-    // PROBLEMS Π2 18/12: the draft lives in the state, so between full reads a draft tick reads only /api/nous; a hidden page reads at the slow cadence.
-    const readState = async () => setState(keepSame<NousState | null>((await api.nous()).state));
+    let again = false;
+    // PROBLEMS Π2 18/12: between full reads a draft tick reads only the draft's text; a hidden page reads at the slow cadence.
+    // No text left: the full read brings the answer and takes the draft away together.
+    const readDraft = async () => { const { draft } = await api.nousDraft(); if (draft) queries.setQueryData(DRAFT_KEY, draft); else await refresh(); };
     const tick = async () => {
-      const stateOnly = draftLive && Date.now() - lastFullRead.current < FAST_POLL_MS;
-      if (!stateOnly) lastFullRead.current = Date.now();
+      const draftOnly = draftLive && Date.now() - lastFullRead.current < FAST_POLL_MS;
+      if (!draftOnly) lastFullRead.current = Date.now();
       reading = true;
-      try { await (stateOnly ? readState() : refresh()); } catch (err) { if (!cancelled) setError(messageOf(err, "Nous could not be reached.")); }
+      try { await (draftOnly ? readDraft() : refresh()); } catch (err) { if (!cancelled) setError(messageOf(err, "Nous could not be reached.")); }
       reading = false;
+      if (again && !cancelled) { again = false; void tick(); return; }
       if (!cancelled) timer = window.setTimeout(() => void tick(), document.hidden ? SLOW_POLL_MS : draftLive ? DRAFT_POLL_MS : thinking ? FAST_POLL_MS : SLOW_POLL_MS);
     };
     const onVisible = () => { if (document.hidden || cancelled || reading) return; if (timer !== null) window.clearTimeout(timer); void tick(); };
+    // The server says something changed (operator 23/12); the timer stays for a broken stream. A change during a read is read right after it.
+    const onUpdated = (event: Event) => {
+      if (document.hidden || (event as CustomEvent<{ ownerUserId?: unknown }>).detail.ownerUserId !== peekNotificationStore().userId) return;
+      lastFullRead.current = 0;
+      if (reading) { again = true; return; }
+      if (timer !== null) window.clearTimeout(timer);
+      void tick();
+    };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener(NOUS_UPDATED_EVENT, onUpdated);
     void tick();
-    return () => { cancelled = true; document.removeEventListener("visibilitychange", onVisible); if (timer !== null) window.clearTimeout(timer); };
-  }, [isActive, canRun, refresh, thinking, draftLive]);
+    return () => { cancelled = true; document.removeEventListener("visibilitychange", onVisible); window.removeEventListener(NOUS_UPDATED_EVENT, onUpdated); if (timer !== null) window.clearTimeout(timer); };
+  }, [isActive, canRun, refresh, queries, thinking, draftLive]);
 
   useEffect(() => {
     // Every view feeds the emblem's orbit, the panes at work (operator 19/12); the views that show it and, maximized, the board take the overview.
@@ -306,8 +339,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     const load = () => api.nousOverview().then((result) => { if (cancelled) return; setOrbit(keepSame({ working: result.overview.live?.agents.running ?? 0, waiting: result.overview.live?.agents.waiting ?? 0 })); if (shows) setOverview(result.overview); })
       .catch((err: unknown) => { if (!cancelled) setError(messageOf(err, "The overview could not be loaded.")); });
     void load();
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    const stopPoll = startVisiblePoll(() => void load(), 30_000);
+    return () => { cancelled = true; stopPoll(); };
   }, [isActive, canRun, tab, fullscreen]);
 
   useEffect(() => setBoardOpen(false), [tab, planView]);
@@ -325,6 +358,18 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   // While Nous takes the operator to a pane the dock leaves fullscreen (it would cover the pane) and returns to it after.
   useLeaveDuringNousFocus({ fullscreen: isFullscreen, plan: planView }, () => { setIsFullscreen(false); setPlanView(null); },
     (saved) => { setIsFullscreen(saved.fullscreen); setPlanView(saved.plan); });
+
+  // An answer quotes the operator's messages it answers, as in a chat (meta.replyTo). Operator 29/10 22:13 BKK «γιατι αναπαραγετε 3 φορες το
+  // μηνυμα μου?»: a turn's interim replies and its final answer all name the same message, so each message is quoted once, above the first.
+  const quotesById = useMemo(() => {
+    const byId = new Map((messages ?? []).map((entry) => [entry.id, entry]));
+    const quoted = new Set<string>();
+    return new Map([...(messages ?? [])].filter((entry) => entry.kind === "ANSWER").sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((entry) => {
+      const fresh = (Array.isArray(entry.meta.replyTo) ? entry.meta.replyTo : []).map(String).filter((id) => !quoted.has(id) && byId.has(id));
+      fresh.forEach((id) => quoted.add(id));
+      return [entry.id, fresh.map((id) => byId.get(id)!)] as const;
+    }));
+  }, [messages]);
 
   // Plans Nous asks about (refs.planId) or names in a reply.
   const planIds = useMemo(() => [...new Set([
@@ -386,7 +431,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [planView, setPlanView]);
-  const planCard = (id: string, key: string) => <NousPlanCard key={key} plan={plans[id]} open={false} onToggle={() => openPlan(id)} />;
+  const planCard = useCallback((id: string, key: string) => <NousPlanCard key={key} plan={plans[id]} open={false} onToggle={() => openPlanRef.current(id)} />, [plans]);
 
   const count = messages?.length ?? 0;
   const measureRead = useCallback(() => {
@@ -413,6 +458,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   useEffect(() => () => window.cancelAnimationFrame(readFrameRef.current), []);
   const toLatest = useCallback(() => { const list = listRef.current; readSweptRef.current.at = null; if (list) list.scrollTop = list.scrollHeight; }, []);
   useEffect(() => { stickRef.current = true; toLatest(); }, [tab, fullscreen, isActive, toLatest]);
+  // The rail scrolls on a laptop screen: the open view's row stays in sight, also once its tab settings arrive.
+  useEffect(() => { document.querySelector(".nous-rail .nous-views [aria-pressed='true']")?.scrollIntoView?.({ block: "nearest" }); }, [tab, fullscreen, dockTabs]);
   useEffect(() => { if (stickRef.current) toLatest(); }, [count, toLatest]);
   // Every open lands on the newest message (operator nous_msg:ad2b3a6a): rows, images, step groups and history pages settle after the
   // first scroll and a hidden dock measures nothing, so while the list sticks to the end it follows each size change.
@@ -524,10 +571,10 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   }, [search, searchBack, messages, decisions, tab, planView, fullscreen]);
   const stepSearch = (by: number) => setSearchBack((back) => searchFound ? (back + by + searchFound) % searchFound : 0);
   const closeSearch = () => { setSearch(null); setSearchBack(0); };
-  const showMessage = (id: string) => {
+  const showMessage = useCallback((id: string) => {
     const row = listRef.current?.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
     if (row) scrollWithin(row, "center", "smooth", listRef.current);
-  };
+  }, []);
 
   const canSend = (hasDraft || pending.readyIds.length > 0) && !pending.uploading && !sending;
   const send = async (event?: FormEvent, spoken?: string) => {
@@ -606,7 +653,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     try { await work(); await refresh(); } catch (err) { setError(messageOf(err, fallback)); }
   };
 
-  const answerDecision = (decision: NousDecision, onSend?: (work: Promise<unknown>) => void) => (input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; always?: boolean }) =>
+  const answerDecision = (decision: NousDecision, onSend?: (work: Promise<unknown>) => void) => (input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; optionId?: NousDecisionOptionId; always?: boolean; scope?: NousRefusalScope }) =>
     act(() => { const work = api.answerNousDecision(decision.id, input); onSend?.(work); return work; }, "Your answer could not be saved.");
   const inboxSources = { decisions, needs, plans: overview?.plans ?? [], onOpenPlan: openPlan,
     // The same card as in the conversation (E5): short, and a plan decision carries its plan card.
@@ -620,26 +667,17 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     );
   }
 
-  const byId = new Map((messages ?? []).map((entry) => [entry.id, entry]));
   // "Queued" only while another turn runs (not an operator turn begun after it); with no turn read yet it is answered next, so "Queued" no
   // longer flashes for the ms before the read brings the turn (operator 30/11 nous_msg:ef621b08).
   const queueOf = (entry: NousMessage) => !waiting.includes(entry.id) ? null
     : state?.running && (state.running.reason !== "OPERATOR" || entry.createdAt > state.running.startedAt) ? "queued" : "answering";
-  // An answer quotes the operator's messages it answers, as in a chat (meta.replyTo). Operator 29/10 22:13 BKK «γιατι αναπαραγετε 3 φορες το
-  // μηνυμα μου?»: a turn's interim replies and its final answer all name the same message, so each message is quoted once, above the first.
-  const quoted = new Set<string>();
-  const quotesById = new Map([...(messages ?? [])].filter((entry) => entry.kind === "ANSWER").sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((entry) => {
-    const fresh = (Array.isArray(entry.meta.replyTo) ? entry.meta.replyTo : []).map(String).filter((id) => !quoted.has(id) && byId.has(id));
-    fresh.forEach((id) => quoted.add(id));
-    return [entry.id, fresh.map((id) => byId.get(id)!)] as const;
-  }));
   const oldestLoaded = messages?.[0]?.createdAt;
   const shownFrom = history.clearedAt && oldestLoaded && oldestLoaded < history.clearedAt ? oldestLoaded : history.clearedAt;
   const entries = messages === null ? [] : [
     // An answer that was only Space's NOTHING_NEW token says nothing to the operator (stable 2/11, rows stored before the server dropped it).
     ...messages.filter((entry) => entry.kind !== "ANSWER" || withoutNothingNew(entry.content) || (messageFiles[entry.id]?.length ?? 0) > 0).map((entry) => ({ at: entry.createdAt, fold: entry.kind === "TOOL" || entry.kind === "INBOX" ? entry : null, node: (
-      <NousMessageRow key={entry.id} message={entry} files={messageFiles[entry.id] ?? []} planCard={planCard} onTrace={openTrace}
-        queue={entry.kind === "OPERATOR" ? queueOf(entry) : null} quotes={quotesById.get(entry.id) ?? []} onShowMessage={showMessage} />
+      <NousMessageRow key={entry.id} message={entry} files={messageFiles[entry.id] ?? NO_FILES} planCard={planCard} onTrace={openTrace} compact={compact}
+        queue={entry.kind === "OPERATOR" ? queueOf(entry) : null} quotes={quotesById.get(entry.id) ?? NO_QUOTES} onShowMessage={showMessage} />
     ) })),
     // Every decision sits where Nous asked it; one about a plan carries the plan card that opens it. Clear conversation hides the ones asked
     // before it (operator 2/11: they stay in the Inbox); "Load earlier messages" brings back those of the window it loads. One still asked
@@ -650,6 +688,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
         : <NousDecisionCard key={decision.id} inline decision={decision} onAnswer={answerDecision(decision)} plan={decision.refs.planId ? planCard(decision.refs.planId, "plan") : null} /> };
     })
   ].sort((a, b) => a.at.localeCompare(b.at));
+  const shown = compact ? entries.filter((entry) => !entry.fold) : entries;
   // Model first: the narrow dock cuts the line's end (stable 29/10 read "Claude (Ar…" with the provider first).
   const served = state?.execution && !state.execution.model.startsWith("auto") ? state.execution : null;
   const modelLabel = served ? `${nousModelLabel(served.model)}${served.effort && served.effort !== "none" ? ` · ${served.effort}` : ""}${served.phase === "starting" ? ` · ${t("Connecting…")}` : ""}`
@@ -683,7 +722,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const newest = (kind: NousMessage["kind"]) => messages?.findLast((entry) => entry.kind === kind)?.createdAt ?? "";
   const brainSignals: NousBrainSignals | undefined = state && messages ? {
     tone: state.status === "OFF" ? "off" : thinking ? "thinking" : state.status === "IDLE" ? "idle" : state.status === "UNAVAILABLE" ? "error" : "warn",
-    turbo: turboOn, steps: newest("TOOL"), answers: newest("ANSWER"), inbox: inboxBadge(notificationStore), writing: writing?.length ?? 0,
+    turbo: turboOn, steps: newest("TOOL"), answers: newest("ANSWER"), inbox: inboxBadge(notificationStore), writing: 0,
     ...orbit
   } : undefined;
   // Why it cannot run (dev, or Claude Code not connected on a self-hosted install) takes the last problem's place.
@@ -714,14 +753,16 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     // Operator 3/11 22:33 BKK (nous_msg:e734994004dd): every job applied to and every crypto method tested, each as one picture.
     { id: "jobs", label: "Job applications", icon: Briefcase }, { id: "crypto", label: "Crypto", icon: TrendingUp },
     // Operator 5/11 10:42 BKK (plan clipboard:netzt-nNvtBL): every marketing post, platform and stats source, scored.
-    { id: "marketing", label: "Marketing", icon: Megaphone },
-    { id: "unboxexpert", label: "UnboxExpert", icon: Briefcase },
-    ...(isAdmin ? [{ id: "tokens" as const, label: "Token costs", icon: TrendingUp }] : []),
+    // Mac rc6f: without the marketing-copilot module its routes do not exist and the tab said only HTTP_ERROR.
+    ...(serverModuleOn("marketing-copilot") ? [{ id: "marketing" as const, label: "Marketing", icon: Megaphone }] : []),
+    { id: "unboxexpert", label: "UnboxExpert", icon: Package },
+    ...(isAdmin ? [{ id: "tokens" as const, label: "Token costs", icon: ChartColumn }] : []),
     // Nous Lanes (plan clipboard:CHtRG1NBudx_ 8): each lane, on or off, its turn and the lines it holds.
     { id: "lanes", label: "Lanes", icon: Route },
     // Operator 20/12: each approved program's credits, their pace and expiry, and what to pause; ADMIN only, as Token costs.
     ...(isAdmin ? [{ id: "credits" as const, label: "Credits", icon: CreditCard }] : []),
-    { id: "quotas", label: "Quotas", icon: Gauge }, { id: "load", label: "Load", icon: ChartSpline },
+    // Operator 20/12: every SpaceApp model, its scores by category and its kind (text, voice, multimodal).
+    { id: "models", label: "Models", icon: Cpu }, { id: "quotas", label: "Quotas", icon: Gauge }, { id: "load", label: "Load", icon: ChartSpline },
     // Operator 3/11 23:11 BKK (plan clipboard:1NF6u6gcCwtj): Nous's performance score, which open plans and requests pull down.
     { id: "score", label: "Score", icon: Star },
     // Every run of the scheduled tasks (plan clipboard:GA__W4qBxSPR): ADMIN only, as its route.
@@ -729,7 +770,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     // Plan clipboard:coWUp-NOwDb6 step 4: a turn's steps from the step log, ADMIN only as its route.
     ...(isAdmin ? [{ id: "trace" as const, label: "Turn trace", icon: ScrollText }] : [])
   ];
-  const shownTabs = tabs.filter(({ id }) => id === "conversation" || id === "inbox" || id === "trace" || id === "tokens" || id === "credits" || state?.settings.dockTabs?.[id] !== false).map((option) => ({ ...option, label: t(option.label) }));
+  const shownTabs = tabs.filter(({ id }) => nousTabOnThisInstall(id)).filter(({ id }) => id === "conversation" || id === "inbox" || id === "trace" || id === "tokens" || id === "credits" || state?.settings.dockTabs?.[id] !== false).map((option) => ({ ...option, label: t(option.label) }));
   const goTo = (next: Tab) => { setPlanView(null); setTab(next); };
   // The hero's Lanes icon (operator 19/12): how many lanes run at once; it opens the Lanes tab.
   const lanesMark = state?.lanes?.on && dockTabs?.lanes !== false ? (
@@ -743,7 +784,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   // The Agents Dashboard is an ADMIN's only (App.tsx mounts it for them).
   const openAgents = isAdmin ? openAgentsDashboard : undefined;
   const views = <DockChips label={t("Nous views")} className="nous-views" value={tab} onChange={goTo} options={shownTabs} />;
-  const railViews = <DockChips label={t("Nous views")} className="nous-views" value={tab} onChange={goTo}
+  const railViews = <DockChips label={t("Nous views")} className="nous-views" value={tab} onChange={goTo} closed={closedSections}
     options={RAIL_SECTIONS.flatMap(([section, ids]) => ids.flatMap((id) => shownTabs.filter((option) => option.id === id)).map((option) => ({ ...option, section: t(section) })))} />;
   const controls = (
     <div className="nous-controls" role="group" aria-label={t("Nous controls")}>
@@ -760,12 +801,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   );
   const fullscreenButton = <DockFullscreenButton name="Nous" active={fullscreen} onToggle={() => { setPlanView(null); setIsFullscreen(!fullscreen); }} />;
   const notice = error ? <DockNotice onDismiss={() => setError(null)}>{error}</DockNotice> : null;
-  const draftNode = writing ? (
-    <div className="nous-message is-answer is-draft" aria-live="polite">
-      <ChatMarkdown content={writing} />
-      <p className="nous-queue is-answering">{t("Nous is writing…")}</p>
-    </div>
-  ) : null;
+  const draftNode = draftLive ? <NousDraft /> : null;
   const view = (items: ReactNode[], trailing: ReactNode) => planView ? (
     <NousPlanView plan={plans[planView]} decisions={decisions} needs={needs} hold={overview?.plans.find((row) => row.id === planView)?.hold}
       onClose={() => setPlanView(null)} answerDecision={answerDecision} onDelete={deletePlan} />
@@ -774,7 +810,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
       <div className="nous-messages" ref={setList} aria-live="polite" onScroll={onScroll}>
         {history.hasMore ? <DockButton className="nous-load-earlier" onClick={loadEarlier}>{t("Load earlier messages")}</DockButton> : null}
         {messages === null ? <DockState kind="loading" title={t("Loading the conversation")} /> : null}
-        {messages?.length === 0 ? <DockState kind="empty" icon={Nous} title={t("Talk to Nous")} detail={t("Ask what is happening in every room, give it a goal, or switch it on to work on your behalf.")} /> : null}
+        {messages && (!messages.length || !shown.length) ? <DockState kind="empty" icon={Nous} title={t("Talk to Nous")} detail={t("Ask what is happening in every room, give it a goal, or switch it on to work on your behalf.")} /> : null}
         {items}
         {trailing}
       </div>
@@ -815,6 +851,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
           <span className="nous-composer-jump">
             <DockIconButton label={t("Go to where I stopped reading (press again for my messages before it)")} icon={ChevronsUp} disabled={!count} onClick={jumpToMine} />
             <DockIconButton label={t("Go to the latest message")} icon={ChevronsDown} disabled={!count} onClick={jumpToLatest} />
+            <DockIconButton label={t("Compact chat")} title={t("Compact chat: only the messages, without steps, room news, plan cards and model details")} icon={EyeOff} aria-pressed={compact}
+              onClick={() => setCompact(!compact)} />
             <DockIconButton label={t("Search the conversation")} icon={Search} aria-pressed={search !== null} data-nous-search-toggle
               onClick={() => search === null ? setSearch("") : closeSearch()} />
           </span>
@@ -861,6 +899,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     <NousLoad active={isActive} />
   ) : tab === "score" ? (
     <NousScore active={isActive} />
+  ) : tab === "models" ? (
+    <NousModels active={isActive} />
   ) : tab === "taskRuns" && isAdmin ? (
     <NousTaskRuns active={isActive} />
   ) : tab === "trace" && isAdmin ? (
@@ -880,12 +920,12 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   // folds into one line that opens to the whole list; so does each run of news from the rooms (operator 16/11 05:24Z: 25 rows in a row).
   const folded: ReactNode[] = [];
   const foldedAts: string[] = [];
-  for (let index = 0; index < entries.length;) {
-    const kind = entries[index]!.fold?.kind;
-    if (!kind) { foldedAts.push(entries[index]!.at); folded.push(entries[index++]!.node); continue; }
+  for (let index = 0; index < shown.length;) {
+    const kind = shown[index]!.fold?.kind;
+    if (!kind) { foldedAts.push(shown[index]!.at); folded.push(shown[index++]!.node); continue; }
     const run: NousMessage[] = [];
-    while (entries[index]?.fold?.kind === kind) run.push(entries[index++]!.fold!);
-    foldedAts.push(entries[index - 1]!.at);
+    while (shown[index]?.fold?.kind === kind) run.push(shown[index++]!.fold!);
+    foldedAts.push(shown[index - 1]!.at);
     folded.push(kind === "TOOL" ? <NousSteps key={run[0]!.id} steps={run} onTrace={openTrace} /> : <NousInbox key={run[0]!.id} messages={run} />);
   }
   // Each folded item is one row of the list, after "Load earlier" and before the draft answer (measureRead maps them from the end).
@@ -901,7 +941,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
         <AgentFileMentions>
         <aside className="nous-rail" aria-label="Nous status">
           <div className="nous-rail-identity">
-            <div className="nous-rail-brain"><NousBrain3D size={96} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
+            <div className="nous-rail-brain"><NousDockBrain size={96} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
             <div className="nous-rail-name"><h2>Nous</h2><p className="nous-tagline">{t("The mind of SpaceApp")}</p></div>
             {controls}
             <div className="nous-rail-state">
@@ -947,7 +987,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     <section className="dock-panel nous-dock" aria-label="Nous">
       <AgentFileMentions>
       <header className={`nous-hero${turboOn ? " is-turbo" : ""}`}>
-        <div className={`nous-hero-orb is-${brainSignals?.tone ?? "off"}`}><NousBrain3D size={104} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
+        <div className={`nous-hero-orb is-${brainSignals?.tone ?? "off"}`}><NousDockBrain size={104} animate={isActive} thinking={thinking} signals={brainSignals} /></div>
         <div className="nous-hero-text">
           <h2>Nous</h2>
           {statusLine}
@@ -1065,8 +1105,25 @@ function NousBoard({ overview, openPlan, live, onOpenLoad, onOpenAgents }: {
   );
 }
 
-function NousMessageRow({ message, files, planCard, queue, quotes, onShowMessage, onTrace }: {
-  message: NousMessage; files: NousAttachment[]; planCard(id: string, key: string): ReactNode; onTrace?(turnId: string): void;
+/** The answer as Nous writes it. */
+function NousDraft() {
+  const language = useUiLanguage();
+  return (
+    <div className="nous-message is-answer is-draft" aria-live="polite">
+      <ChatMarkdown content={useDraftText()} />
+      <p className="nous-queue is-answering">{uiText(language, "Nous is writing…")}</p>
+    </div>
+  );
+}
+
+/** The emblem, which lights up as the draft grows. */
+function NousDockBrain({ signals, ...props }: ComponentProps<typeof NousBrain3D>) {
+  const writing = useDraftText().length;
+  return <NousBrain3D {...props} signals={signals && { ...signals, writing }} />;
+}
+
+const NousMessageRow = memo(function NousMessageRow({ message, files, planCard, queue, quotes, onShowMessage, onTrace, compact }: {
+  message: NousMessage; compact: boolean; files: NousAttachment[]; planCard(id: string, key: string): ReactNode; onTrace?(turnId: string): void;
   queue: "queued" | "answering" | null; quotes: NousMessage[]; onShowMessage(id: string): void;
 }) {
   const language = useUiLanguage();
@@ -1091,19 +1148,19 @@ function NousMessageRow({ message, files, planCard, queue, quotes, onShowMessage
         ))}
         <ChatMarkdown content={withoutNothingNew(message.content)} />
         <NousMessageFiles files={files} />
-        {planIdsIn(message.content).map((id) => planCard(id, id))}
+        {compact ? null : planIdsIn(message.content).map((id) => planCard(id, id))}
         {cardIdsIn(message.content).map((id) => <NousCardRef key={id} id={id} />)}
-        {typeof message.meta.model === "string" && !message.meta.model.startsWith("auto") && <small className="nous-muted nous-message-model"
+        {!compact && typeof message.meta.model === "string" && !message.meta.model.startsWith("auto") && <small className="nous-muted nous-message-model"
           title={`${nousModelLabel(message.meta.model)}${typeof message.meta.effort === "string" && message.meta.effort !== "none" ? ` · ${message.meta.effort}` : ""}`}>
           {nousModelLabel(message.meta.model)}</small>}
-        {onTrace && message.turnId ? <button type="button" className="nous-trace-link" onClick={() => onTrace(message.turnId!)}><ScrollText aria-hidden="true" />{uiText(language, "Turn trace")}</button> : null}
+        {!compact && onTrace && message.turnId ? <button type="button" className="nous-trace-link" onClick={() => onTrace(message.turnId!)}><ScrollText aria-hidden="true" />{uiText(language, "Turn trace")}</button> : null}
       </div>
     );
     case "TOOL": return <div className={`nous-tool is-${message.status.toLowerCase()}`}>{message.content}</div>;
     case "DECISION": return <div className="nous-message is-decision"><p>{message.content}</p></div>;
     default: return <div className="nous-message is-error" role="alert"><ProblemText text={message.content} /></div>;
   }
-}
+});
 
 /** A run of news Nous read, folded into one line; open ones stay open on this device (keyed on the run's first message). */
 function NousInbox({ messages }: { messages: NousMessage[] }) {
@@ -1162,19 +1219,18 @@ function LinkedNousDecisions() {
 
 /** The Decisions tab's card; inline (in the conversation) it keeps the body short. */
 function NousDecisionCard({ decision, onAnswer, inline = false, plan = null, remote }: {
-  decision: NousDecision; onAnswer(input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; always?: boolean }): Promise<void>; inline?: boolean; plan?: ReactNode;
-  /** A linked SpaceApp's decision (its label): no Always approve or Show everything here; its files stay there. */
+  decision: NousDecision; onAnswer(input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; optionId?: NousDecisionOptionId; always?: boolean; scope?: NousRefusalScope }): Promise<void>; inline?: boolean; plan?: ReactNode;
+  /** A linked SpaceApp's decision (its label): no Always approve, Never ask again (the signed answer carries no scope) or Show everything here; its files stay there. */
   remote?: string;
 }) {
   const language = useUiLanguage();
-  const agents = useAgentLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useNousUiState("everything", null, isIdOrNull);
   const everything = openId === decision.id;
   const setEverything = (open: boolean) => setOpenId((current) => open ? decision.id : current === decision.id ? null : current);
-  const answer = async (input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; always?: boolean }) => {
+  const answer = async (input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; optionId?: NousDecisionOptionId; always?: boolean; scope?: NousRefusalScope }) => {
     setBusy(true);
     try { await onAnswer(input); setText(""); setEverything(false); } finally { setBusy(false); }
   };
@@ -1193,12 +1249,12 @@ function NousDecisionCard({ decision, onAnswer, inline = false, plan = null, rem
         <DockButton onClick={() => requestNousFocus({ roomId: decision.refs.roomId!, paneId: decision.refs.paneId!, immediate: true })}>{t("Take me there")}</DockButton>
       ) : null}
       {/* With an action, Approve runs it; an option button would only answer in words and leave the action unrun (stable 2026-10-17). */}
-      {(decision.action ? [] : decision.options).map((option) => (
-        <DockButton key={option} disabled={busy} onClick={() => void answer({ answer: "ANSWER", text: option })}>{t(option)}</DockButton>
+      {(decision.action ? [] : nousDecisionOptions(decision).filter((option) => option.effect === "CUSTOM")).map((option) => (
+        <DockButton key={option.id} disabled={busy} onClick={() => void answer({ answer: "ANSWER", optionId: option.id })}>{t(option.label)}</DockButton>
       ))}
       {/* Operator 8/12: next to its own options Approve said nothing (no action runs; which option?): it shows only with an action or no options, and Decline says "None of these". */}
       {yesNo ? <>
-      {/* Stable 2026-10-22: a typed "yes" closed the card as answered with its action unrun; since 2026-10-24 the server reads a bare yes/no in words as the decision (nousAnswerIntent), Approve takes a note. */}
+      {/* Plan eGnPLOrIPPAU Φ1.3: words never decide on the server; with an action they reach Nous, which records the answer they give (space_record_operator_answer). Approve takes a note. */}
       <DockButton tone="primary" icon={Check} disabled={busy} onClick={() => void answer({ answer: "APPROVE", ...(text.trim() ? { text: text.trim() } : {}) })}>{t("Approve")}</DockButton>
       {/* Operator request 2026-10-18: this kind never asks again; Settings → Assistants & AI → Nous removes it. */}
       {kind ? (
@@ -1207,8 +1263,10 @@ function NousDecisionCard({ decision, onAnswer, inline = false, plan = null, rem
       </> : null}
       {/* 29/11 17:07Z (e32de309): inline "Not now" sent DECLINE, so a "later" was recorded and charged as a no; the button says what it does. */}
       <DockButton icon={X} disabled={busy} onClick={() => void answer({ answer: "DECLINE" })}>{t(yesNo ? "Decline" : "None of these")}</DockButton>
+      {/* Plan eGnPLOrIPPAU Φ1.3 (4): the reach of a no is its button, never read from words. */}
+      {remote ? null : <DockButton disabled={busy} title={t("Decline, and Nous does not ask about this again until you raise it")} onClick={() => void answer({ answer: "DECLINE", scope: { until: "ALWAYS", subject: "TOPIC" } })}>{t("Never ask again")}</DockButton>}
       <form className="nous-decision-answer" onSubmit={(event) => { event.preventDefault(); if (text.trim()) void answer({ answer: "ANSWER", text: text.trim() }); }}>
-        <input value={text} onChange={(event) => setText(event.target.value)} maxLength={2_000} placeholder={t(decision.action ? "Yes/no runs it, or answer in your words" : "Or answer in your words")} aria-label={t("Your answer")} />
+        <input value={text} onChange={(event) => setText(event.target.value)} maxLength={2_000} placeholder={t("Or answer in your words")} aria-label={t("Your answer")} />
         <DockIconButton label={t("Send answer")} icon={Send} type="submit" disabled={busy || !text.trim()} />
       </form>
     </div>
@@ -1220,7 +1278,7 @@ function NousDecisionCard({ decision, onAnswer, inline = false, plan = null, rem
         <h3>{decision.title}</h3>
         {remote ? <small className="nous-muted">{t("From {label}", { label: remote })}</small> : null}
       </header>
-      {own ? <ChatMarkdown content={decisionMarkdown(agents, own)} /> : null}
+      {own ? <ChatMarkdown content={withoutAccountFacts(own)} /> : null}
       {open && !remote && decision.action?.type === "COPILOT" ? <NousDecisionDraft id={decision.id} /> : null}
       <NeedsYouFiles refs={decision.refs.files} />
       {checked ? <details className="nous-needs-checked" open={checkedOpen.has(decision.id)} onToggle={(event) => checkedOpen.setOpen(decision.id, event.currentTarget.open)}>
@@ -1270,7 +1328,6 @@ function NousDecisionDraft({ id }: { id: string }) {
 /** "Show everything" (operator request 2026-10-21): the whole body, the whole action, every file it sends, and the answers at the end. */
 function NousDecisionEverything({ decision, answers, onClose }: { decision: NousDecision; answers: ReactNode; onClose(): void }) {
   const language = useUiLanguage();
-  const agents = useAgentLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const ref = useRef<HTMLDialogElement>(null);
   const [files, setFiles] = useState<NousDecisionFile[] | null>(null);
@@ -1294,7 +1351,7 @@ function NousDecisionEverything({ decision, answers, onClose }: { decision: Nous
   }, [decision.id, namedKey, review]);
   return (
     <dialog ref={ref} className="nous-everything" aria-modal="true" aria-label={`Everything about: ${decision.title}`}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onCancel={(event) => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (pressedBackdrop(event)) onClose(); }}
       onKeyDown={(event) => { if (event.key !== "Escape") return; event.preventDefault(); event.stopPropagation(); onClose(); }}>
       <AgentFileMentions>
       <header className="nous-everything-head">
@@ -1303,7 +1360,7 @@ function NousDecisionEverything({ decision, answers, onClose }: { decision: Nous
         <DockIconButton label={t("Close")} icon={X} onClick={onClose} />
       </header>
       <div className="nous-everything-body">
-        {decision.body ? <ChatMarkdown content={decisionMarkdown(agents, decision.body)} /> : null}
+        {decision.body ? <ChatMarkdown content={withoutAccountFacts(decision.body)} /> : null}
         {decision.recommendation ? <p className="nous-recommendation"><strong>{t("Nous recommends:")}</strong> {decision.recommendation}</p> : null}
         {decision.action ? <section><h4>{t("On approval Space runs")}</h4><p className="nous-everything-action">{describeAction(language, decision.action, Infinity)}</p></section> : null}
         <section aria-label={t("What it sends")}>
@@ -1354,7 +1411,7 @@ function NousPlanCard({ plan, open, onToggle }: { plan: ClipboardItem | null | u
 /** The plan fullscreen inside the dock: what it needs from the operator, its steps, its full text and the decisions Nous asked about it. */
 function NousPlanView({ plan, decisions, needs, hold, onClose, answerDecision, onDelete }: {
   plan: ClipboardItem | null | undefined; decisions: NousDecision[]; needs: SpaceNotification[] | null; hold: NousPlanHold | null | undefined; onClose(): void; onDelete(id: string): Promise<void>;
-  answerDecision(decision: NousDecision): (input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; always?: boolean }) => Promise<void>;
+  answerDecision(decision: NousDecision): (input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; optionId?: NousDecisionOptionId; always?: boolean; scope?: NousRefusalScope }) => Promise<void>;
 }) {
   const language = useUiLanguage();
   return (
@@ -1369,6 +1426,7 @@ function NousPlanView({ plan, decisions, needs, hold, onClose, answerDecision, o
           ))}
         </ol>
       ) : null}
+      {plan ? <PlanScheduledTasks planId={plan.id} /> : null}
       {plan ? <div className="nous-plan-text"><ChatMarkdown content={plan.text} /></div> : null}
       {/* Its open decisions are under "What it needs from you"; the answered ones stay here. */}
       {decisions.filter((decision) => decision.refs.planId === plan?.id && decision.status !== "OPEN").map((decision) => (

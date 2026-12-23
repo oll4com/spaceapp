@@ -2,7 +2,7 @@ import { codexThreadIdSchema, resumePaneCliSessionResponseSchema, type AuthUser,
 import { notePaneEndIntent } from "./pane-end-log.js";
 import { makeSpaceId, nowIso, SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import type { FastifyRequest } from "fastify";
-import { claudeCopilotLaunch } from "./cli-native-model-picker.js";
+import { claudeCopilotLaunch } from "./cli-adapters/model-picker.js";
 import { resolveNativeTaskResume } from "./cli-native-task-resume.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
 import { discoverAgentRuntimes, findRuntime, isCliRuntimeTerminalLaunchable } from "./cli-runtimes.js";
@@ -26,6 +26,9 @@ import { assertCodexAzureReady, isCodexAzureProfile } from "./codex-azure-profil
  * another pane is focused there instead), else a fresh session of the pane's CLI given the task's bounded context. The pane's
  * old session is held for its successor, and its terminals follow the new one; a resume that fails sends the old exit at once.
  */
+/** The task has no native reference to resume; the pane was left as it was. */
+export class NativeResumeUnavailableError extends SpaceConflictError {}
+
 /** The session whose account a resumed task keeps. Job Copilot keeps the task's account; a Gemini conversation lives in its
  * account's store, so `agy --conversation <id>` finds it only there (EXT-G-6, 2/11 dev: a resume on main opened another conversation). */
 export function resumeAccountSource<S>(pane: Pick<Pane, "mode">, runtimeId: string, sourceTask: { runtimeId: string; session: S }): S | null {
@@ -86,7 +89,7 @@ export function createPaneCliResume(options: {
     // Exact task-history resume for every other runtime comes from its registered resolver.
     const nativeResume = await resolveNativeTaskResume(runtime.id, { sourceTask, pane });
     const exactNativeResume = Boolean(nativeThreadId || nativeResume);
-    if (requireNative && !exactNativeResume) throw new SpaceConflictError("Exact native resume is unavailable; the existing pane was preserved.");
+    if (requireNative && !exactNativeResume) throw new NativeResumeUnavailableError("Exact native resume is unavailable; the existing pane was preserved.");
     const mode = exactNativeResume
       ? "NATIVE_RESUME" as const
       : sourceTask.runtimeId === runtime.id

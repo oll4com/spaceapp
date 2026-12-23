@@ -33,6 +33,8 @@ export interface TaskScheduleRunnerDeps {
   language?(ownerUserId: string): Promise<AgentLanguage | null>;
   /** The owner's provider pools and their room now (Nous's provider advice): a pane whose pool has none hands its run over. */
   providerRooms?(ownerUserId: string): Promise<NousProviderRoom[]>;
+  /** Whether Space Gateway answers OpenCode on this paid model now (gateway-no-accounts.ts): no run opens or takes a pane on one it does not. */
+  openCodeRouteServes?(modelId: string): Promise<boolean>;
   /** C22: why an idle pane still has an unfinished task (its newest work report open), else null: such a pane takes no rerouted run. */
   paneUnfinished?(ownerUserId: string, pane: Pane): Promise<string | null>;
   /** One line to Nous's inbox when an occurrence stays untyped on an idle pane (TASK_RETRY_MS), with the cause. */

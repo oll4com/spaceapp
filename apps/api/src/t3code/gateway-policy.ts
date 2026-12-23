@@ -11,8 +11,10 @@ export const T3_IMMUTABLE_CACHE = "private, max-age=31536000, immutable";
 // Authentic app needs same-origin scripts, workers, fonts and blob previews,
 // but cannot frame other origins or connect outside Space.
 export const T3_APP_CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
+// format: file-path
 export const T3_ASSET_EXTENSION = /\.(?:js|css|woff2?|ttf|otf|wasm|json|svg|png|webp|gif|jpe?g|mp3|wav|glb)$/;
 const PANE = /^pane:[A-Za-z0-9_-]{6,80}$/;
+// format: url
 const PRIVATE_QUERY = /(?:token|ticket|secret|password|credential|authorization|csrf|^target$|^url$|^host$|^origin$)/i;
 
 export class T3GatewayError extends Error {
@@ -52,10 +54,12 @@ export function isAllowedT3Http(method: string, rawPath: string): boolean {
   if (method !== "GET" && method !== "HEAD") return false;
   if (["/.well-known/t3/environment", "/api/auth/session", "/api/orchestration/snapshot", "/api/orchestration/shell"].includes(path)) return true;
   // T3 0.1.0 reads a thread's bounded snapshot, history pages and transcript separately.
+  // format: url
   if (/^\/api\/orchestration\/threads\/[^/]+(?:\/(?:bounded|history|transcript))?$/.test(path)) return true;
   if (/^\/assets\/[A-Za-z0-9_./-]+$/.test(path) && T3_ASSET_EXTENSION.test(path)) return true;
   if (/^\/(?:favicon\.ico|favicon-\d+x\d+\.png|apple-touch-icon\.png|manifest\.webmanifest|third-party-licenses\.json|icon-[a-z0-9-]+\.png)$/.test(path)) return true;
   return ["/", "/welcome", "/usage", "/pull-requests"].includes(path) ||
+    // format: url
     /^\/(?:settings(?:\/[a-z-]+)?|projects\/[A-Za-z0-9_-]+|draft\/[A-Za-z0-9_-]+|(?:primary|[a-f0-9-]{36})\/[A-Za-z0-9_:-]+)$/.test(path);
 }
 
@@ -74,6 +78,7 @@ export function t3RedirectLocation(location: string, basePath: string, fromPath 
 export interface T3HandleScope { sessionId: string; paneId: string }
 type HandleKind = "read" | "upload";
 const HANDLE_PATTERNS: Record<HandleKind, RegExp> = { read: /^\/api\/assets\/[A-Za-z0-9_.-]+\/[^/?#]+$/, upload: /^\/api\/attachments\/upload\/[A-Za-z0-9_.-]+$/ };
+// format: url
 const HANDLE_PATH = /^\/__space\/(assets|uploads)\/([A-Za-z0-9_-]{40,3000})$/;
 // Handles are sealed (AES-256-GCM) with a key derived from the Space session
 // secret, so they survive API restarts: the browser keeps a read URL until the

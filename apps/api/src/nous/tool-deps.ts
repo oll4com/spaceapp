@@ -1,9 +1,11 @@
+import type { Effect } from "../effects.js";
 import type { NousHoldCode } from "@space/contracts";
 import type { OwnerQuietState } from "../owner-clock.js";
-import type { NousMessage, FreelanceEgressRoute } from "@space/contracts";
+import type { NousMessage, FreelanceEgressRoute, NousDecisionAnswerInput } from "@space/contracts";
 import type { MailCampaignsService } from "../mail-campaigns/service.js";
 import type { SocialConnections } from "../social-connections.js";
 import type { SiteSigninsRepository } from "@space/db";
+import type { TextClassify } from "../text-classifier.js";
 import type { ListPages } from "../site-signin-account.js";
 import type { NousReportedOutcome, NousRequestDone } from "./request-done.js";
 import type { NousRequests } from "./requests.js";
@@ -22,16 +24,17 @@ import type { ClipboardItem, ClipboardSource, CreateMemoryEntryInput, MemoryEntr
   Pane, Room, SpaceNotification, NotificationSource, TaskItem, TaskScheduleInput, UpdatePlanProgressRequest,
   UpsertClipboardItemInput, NousTurnReason, NousGoal, NousGoalUpdateArgs
 } from "@space/contracts";
-import type { NewNousDecision, NousLedgerRow, RailDecisionCount } from "@space/db";
+import type { NewNousDecision, NousLedgerRow, RailAnswerBy, RailDecisionCount } from "@space/db";
 import type { NousProviderRoom } from "./tokens.js";
 import type { NousSelectedModel } from "./model-choice.js";
 import type { ReleaseTrainActor, ReleaseTrainInput } from "../release-trains.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { RoomAgentToolContext, RoomAgentToolOutcome } from "../room-agent-tools.js";
+import type { ErrorCauseCode } from "../error-cause.js";
 import type { VaultProtection } from "../vault/protection.js";
 import type { NousAllowances } from "./guardrails.js";
 import type { NousFollowups } from "./followups.js";
-import type { CloseoutSkip } from "./save-request.js";
+import type { CloseoutSkip, PlanOpenCause } from "./save-request.js";
 import type { NousPaneNotices
 } from "./pane-notices.js";
 import type { NousPaneWatch } from "./pane-watch.js";
@@ -79,6 +82,10 @@ export interface NousToolOutcome {
   play?: { url: string; title: string };
   /** A gate held the call back for the operator: a refusal, not a mistake (Nous's scorecard). */
   refused?: boolean;
+  /** This refusal passes when the same call is sent again. */
+  heldOnce?: true;
+  /** Φ2: what a failed call's error said by its codes (error-cause.ts); service.ts reads it, never `result`'s words. */
+  errorCause?: ErrorCauseCode;
   /** Why a guard refused, as a code (Φ1.1): callers branch on it, never on `result`'s words. */
   holdCode?: NousHoldCode;
   /** The pane state a PANE_NOT_READY refusal saw. */
@@ -87,6 +94,8 @@ export interface NousToolOutcome {
   paneCap?: number;
   /** The pane a NO_BROWSER refusal named. */
   paneId?: string;
+  /** space_open_panes: the ids of the panes this call opened (busyHandOff sends only to these). */
+  paneIds?: string[];
   /** Plan progress points this call recorded (increases only). */
   planPoints?: number;
   /** space_nous_outcome: how the operator's requests ended, with the request id, plan and answer-only flag Nous gave. */
@@ -96,10 +105,11 @@ export interface NousToolOutcome {
 }
 
 export interface NousEngineerBriefProject { kind?: EngineerProject["kind"]; title?: string; sourceRef?: string; priority?: number; areas?: string[]; planId?: string }
-export interface NousCopilotItem { copilot: NousCopilot; kind: string; id: string; paneId: string | null; title: string; detail: string; /** When the item last went up for a decision (a review requested again moves it). */ createdAt?: string }
+export interface NousCopilotItem { copilot: NousCopilot; kind: string; id: string; paneId: string | null; title: string; detail: string; /** The Engineer project a question is about. */ projectId?: string; /** When the item last went up for a decision (a review requested again moves it). */ createdAt?: string }
 export interface NousCopilotDeps {
   items(owner: string): Promise<NousCopilotItem[]>;
-  answerQuestion(owner: string, input: { copilot: NousCopilot; questionId: string; paneId: string | null; answer: string; by?: "USER" | "NOUS" }): Promise<string>;
+  /** `railBy`: a needs-you card's answer, by the operator ("card") or by Space's standing rule ("space"); the rail event records it. */
+  answerQuestion(owner: string, input: { copilot: NousCopilot; questionId: string; paneId: string | null; answer: string; by?: "USER" | "NOUS"; railBy?: RailAnswerBy }): Promise<string>;
   /** A Freelance or Marketing Copilot pane's run and its newest events, as text. */
   state(owner: string, pane: Pane, offset?: number): Promise<string>;
   /** A brief to a Marketing or Freelance Copilot pane (they take work as briefs, not as CLI prompts); to the Engineer lead pane a project, with its fields. */
@@ -110,6 +120,8 @@ export interface NousCopilotDeps {
   control?(owner: string, pane: Pane, action: CopilotControlAction): Promise<string>;
   /** A mail handed to the Mail Copilot of that pane (its card's Send to AI), with Nous's words as the note. */
   mailFix?(owner: string, paneId: string, fix: { account: string; threadId: string; note: string }): Promise<void>;
+  /** Nous's words to an open Engineer project by its id; null when it takes none (ended, or held for User-Protected Code). */
+  answerProject?(owner: string, projectId: string, answer: string): Promise<string | null>;
   /** Release a NEEDS_DECISION Engineer project to READY (Nous with warm allowance). */
   releaseProject?(owner: string, projectId: string, reason: string): Promise<string>;
   /** Every Engineer project, so an id that is no plan can say it is one. */
@@ -199,10 +211,14 @@ export interface NousToolDeps {
   /** R10-17, R13-12: the mail of 30 days for a decision's recipients and the sites it names, per connected account. */
   mailContext?(owner: string, refs: NousDecision["refs"], named?: string[]): Promise<string[]>;
   setNote(owner: string, key: string, text: string | null): Promise<void>;
+  /** Keeps a protected note's old text before the operator's edit replaces it; a failed write stops the edit. */
+  auditNoteReplaced?(owner: string, key: string, change: { operatorMessageId: string; previousText: string }): Promise<void>;
   /** The lesson memory (lessons.ts): every lesson recalled by relevance, merged by cause. */
   lessons?: NousLessons;
   /** The owner's dialogue with Nous, oldest first (space_conversation). */
   listConversation?(owner: string): Promise<NousMessage[]>;
+  /** What a text means, asked of the model as one typed kind (text-classifier.ts). */
+  classify?: TextClassify;
   /** The operator message asking to see this send first (preview-first.ts), null when none holds it. */
   previewHold?(owner: string, ask: Pick<NousDecision, "category" | "title" | "body" | "refs" | "action">): Promise<string | null>;
   /** Every note of the owner (space_notes). */
@@ -218,12 +234,16 @@ export interface NousToolDeps {
   /** Types an answer into a pane's prompt bound to its fingerprint, for prompts the operator's allowances let Nous answer. */
   answerPrompt(pane: Pane, input: { sessionId: string; answer: string; fingerprint?: string }, traceId: string): Promise<unknown>;
   /** operatorMessageId comes only from the current human turn, never tool arguments. */
-  ask(input: NewNousDecision, options?: { urgent?: boolean; checked?: string[]; sites?: string[]; phone?: boolean; replaces?: string; operatorMessageId?: string }): Promise<NousDecision>;
+  ask(input: NewNousDecision, options?: { effects?: readonly Effect[]; urgent?: boolean; checked?: string[]; sites?: string[]; phone?: boolean; replaces?: string; operatorMessageId?: string }): Promise<NousDecision>;
   /** Cancels one of Nous's open decisions; false when it is not open any more. */
   /** "IN_CHAT": recorded as answered in the chat (an operator message came after the ask). */
   withdraw(owner: string, id: string, reason: string, answeredInChat?: boolean, replacedBy?: string): Promise<boolean | "IN_CHAT">;
   /** One of the owner's decisions, whatever its status (a withdraw of an answered decision says how it ended). */
   decision?(owner: string, id: string): Promise<NousDecision | null>;
+  /** space_record_operator_answer: the operator's answer as the dock's buttons give it (service.answer). */
+  answerDecision?(owner: string, id: string, input: NousDecisionAnswerInput): Promise<NousDecision>;
+  /** Φ1.3 (3c): the operator's card option, given in words and recorded by Nous, takes the card button's path (pane-board-routes answerNeedsYou). */
+  answerCard?(owner: string, card: SpaceNotification, option: string): Promise<{ display: string }>;
   /** space_settle_decision (goal 84ba917a): writes the outcome and audits it only when the decision is APPROVED; answers the decision as it was. */
   settleDecision?(owner: string, id: string, settlement: { state: "DONE" | "VOID"; proof: string | null; reason: string }): Promise<NousDecision | null>;
   /**
@@ -265,15 +285,13 @@ export interface NousToolDeps {
   social?: Pick<SocialConnections, "read">;
   /** The Marketing page's data (operator 5/11 10:42 BKK, plan clipboard:netzt-nNvtBL): space_marketing_stats. */
   marketing?: { report(owner: string): Promise<NousMarketingReport> };
-  unboxexpert?: { report(owner: string): Promise<import("@space/contracts").UnboxExpertReport> };
+  unboxexpert?: { status(owner: string, source?: string): Promise<NousToolOutcome> };
   /** Nous › Updates (R73): space_operator_update's entries. */
   operatorUpdates?: OperatorUpdates;
   /** When Nous last checked each pane (plan clipboard:MAongwnxq9Ro). */
   paneWatch?: NousPaneWatch;
   /** A pane's newest report (status, source, time), for refusing OK_WORKING on a pane idle after its done report (operator 28/10). */
-  /** Operator 18/12: the second reading of a pane's last answer before its "save to memory" goes out (save-second-check.ts). */
-  saveSecondCheck?(owner: string, panes: Pane[]): Promise<NousToolOutcome | null>;
-  paneLastReport?(owner: string, paneId: string): Promise<{ status: string; source: string; at: string; summary: string; body?: string | null; planId?: string | null } | null>;
+  paneLastReport?(owner: string, paneId: string): Promise<{ status: string; source: string; at: string; summary: string; body?: string | null; planId?: string | null; needs?: string | null } | null>;
   /** One report by id, of the given pane (else of the given plan); space_resolve_notification's proof that an operator ask is done (15/11). */
   findReport?(owner: string, reportId: string, where: { paneId: string | null; planId: string | null }): Promise<{ id: string; status: string; at: string; summary: string; body?: string | null } | null>;
   /** A browser handoff of the pane is still requested or held (browser-handoff.ts `handoffActive`). */
@@ -285,7 +303,9 @@ export interface NousToolDeps {
   /** 2026-11-15 REVIEW: a pane's newest report of its own (AGENT, no TURN_END/TODO/HEARTBEAT), for refusing to close a pane whose work is open. */
   /** Prompts Space Control holds for after each pane's turn in the room (busy-pane-guard.ts `queuedAfterTurn`). */
   queuedPrompts?(owner: string, roomId: string): Promise<Map<string, number>>;
-  paneLastWorkReport?(owner: string, paneId: string): Promise<{ id?: string; status: string; at: string; summary: string; planId?: string | null } | null>;
+  paneLastWorkReport?(owner: string, paneId: string): Promise<{ id?: string; status: string; at: string; summary: string; planId?: string | null; needs?: string | null; left?: string[] | null } | null>;
+  /** The panes whose agent added the task (audit `task.agent.create`). */
+  taskMakers?(taskId: string): Promise<unknown[]>;
   /** Each pane's worktree with uncommitted or unmerged work (standing-orders.ts `panePendingWorktreePaths`): the note of a close that leaves one names it. */
   pendingWorktreePaths?(panes: Pane[]): Promise<Map<string, string>>;
   /** When the dashboard last saw the pane's state change: the tick's clock for a settled report (save-request.ts `reportSettled`), null when unread. */
@@ -319,7 +339,9 @@ export interface NousToolDeps {
     /** Panes whose save is asked and not verified yet, with no new work since: each with why it is not asked again (standing-orders.ts `saveRepeats`). */
     saveRepeats?(owner: string, paneIds: readonly string[]): Promise<Map<string, string>>;
     /** Panes whose save is verified with no prompt since (standing-orders.ts `savedUnprompted`). */
-    savedUnprompted?(owner: string, paneIds: readonly string[]): Promise<Set<string>> };
+    savedUnprompted?(owner: string, paneIds: readonly string[]): Promise<Set<string>>;
+    /** Pane id → its verified memory save, for the reopen task (date-park-reopen.ts). */
+    saveIds?(owner: string): Promise<Map<string, string>> };
   /** A pane's progress reports as text, newest first, with the full newest final report (plan clipboard:ot6-jLKOWDNC). */
   paneReports?(owner: string, pane: Pick<Pane, "id" | "paneName" | "title">, limit: number): Promise<string>;
   /** CORE-016: whether a pane reported done or failed after a time (ms), so work sent to it may go to another pane. */
@@ -424,7 +446,8 @@ export interface NousToolDeps {
     attachmentText?(owner: string, account: string, messageId: string, attachmentId: string, filename?: string): Promise<{ status: string; reason: string | null; text: string }>;
     /** Nous's mail writes (plan pmNfryW0N_6D): a Gmail draft, a thread's labels, one attachment's bytes (sending goes through a MAIL_SEND decision). */
     draft?(owner: string, input: MailComposeInput): Promise<{ draftId: string; messageId: string }>;
-    modify?(owner: string, threadId: string, input: MailThreadAction): Promise<unknown>;
+    /** ordered: the operator's own order (operatorOrder), so what they once restored does not hold it. */
+    modify?(owner: string, threadId: string, input: MailThreadAction, ordered?: boolean): Promise<unknown>;
     /** The sender resolveSender picks for a mail's recipients (programs, sign-ins, every mailbox's history). */
     sender?(owner: string, input: MailComposeInput): Promise<{ from: string | null; reason: string; candidates: string[] }>;
     /** The From a send of this mail uses and why it cannot go (null when it can), as the send itself decides. */
@@ -442,4 +465,4 @@ export interface BrowserTabsRow {
   tabs: Array<{ fenced: true; isActive: boolean } | { pageId: string; title: string | null; url: string | null; isActive: boolean }>;
 }
 /** A room's finished pane as the standing orders see it (`roomCloseouts`); declared here so the tool modules import no standing-orders module (cycle). */
-export interface RoomCloseout { pane: Pane; state: string; since: string | null; idleMinutes: number | null; save: string; savedAsk?: number; closable: boolean; skip: CloseoutSkip | null; reopenAt?: string | null }
+export interface RoomCloseout { pane: Pane; state: string; since: string | null; idleMinutes: number | null; save: string; savedAsk?: number; /** Its save was asked under NOUS_SAVE_WAIT_MS ago and is not verified yet. */ saveAskedAt?: string; closable: boolean; skip: CloseoutSkip | null; /** Why its skip is plan-open. */ planOpen?: PlanOpenCause; reopenAt?: string | null }

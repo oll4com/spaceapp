@@ -9,6 +9,7 @@ import { NOUS_PANE_BOARD_EVENT, requestNousFocus } from "../nous-focus/nous-focu
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import { ChevronDown, ChevronRight, Nous, RefreshCw, Send, Terminal, X } from "../ui-theme/app-icons.js";
 import { useNousUiIds, useNousUiState } from "./nous-ui-state.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Nous's pane board (operator request 2026-10-19, plan clipboard:Y9cgKVHFaHrr): every open pane by room with its live line
@@ -63,11 +64,11 @@ export function NousPaneBoard({ active, decisions, overview, renderDecision, onS
     let timer: number | null = null;
     const soon = () => { if (timer === null) timer = window.setTimeout(() => { timer = null; void load(); }, REFETCH_DEBOUNCE_MS); };
     void load();
-    const poll = window.setInterval(() => void load(), POLL_MS);
+    const stopPoll = startVisiblePoll(() => void load(), POLL_MS);
     window.addEventListener(NOUS_PANE_BOARD_EVENT, soon);
     window.addEventListener(NOTIFICATION_STREAM_EVENT, soon);
     return () => {
-      window.clearInterval(poll);
+      stopPoll();
       if (timer !== null) window.clearTimeout(timer);
       window.removeEventListener(NOUS_PANE_BOARD_EVENT, soon);
       window.removeEventListener(NOTIFICATION_STREAM_EVENT, soon);

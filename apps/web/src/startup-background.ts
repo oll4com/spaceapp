@@ -7,6 +7,7 @@ const NON_CRITICAL_STARTUP_DELAY_MS = 4_000;
 // failed it at random viewports (2026-10-15).
 export function startupBackgroundDelay(): number {
   if (getSpaceRuntimeKind() === "demo") return 0;
+  // format: http-header (User-Agent)
   return typeof navigator !== "undefined" && /\bjsdom\b/i.test(navigator.userAgent)
     ? 0
     : NON_CRITICAL_STARTUP_DELAY_MS;

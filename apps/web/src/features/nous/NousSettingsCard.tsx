@@ -8,7 +8,7 @@ import { cliResetWhen } from "../cli-accounts/cli-account-availability.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockNotice } from "../dock-kit/DockKit.js";
 import { readNousFocusEnabled, writeNousFocusEnabled } from "../nous-focus/nous-focus-events.js";
-import { SettingsLabel } from "../settings/SettingsLabel.js";
+import { SettingsFold, SettingsLabel } from "../settings/SettingsLabel.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiText } from "../ui-language/ui-language.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
@@ -23,6 +23,28 @@ export function NousSettingsToggles({ settings, onChange, className }: {
       <SpaceToggle className={className} label="Work on my behalf" ariaLabel="Nous works on my behalf"
         help="Nous answers panes and copilots in every room, moves the plans on and holds your notifications. Releases, irreversible actions and anything to third parties still come to you."
         checked={Boolean(settings?.enabled)} disabled={!settings} onChange={(enabled) => onChange({ enabled })} />
+      <SpaceToggle className={className} label="Memory review" ariaLabel="Nous memory review"
+        help="After every 20 of Nous's turns for you (background turns do not count), a cheap model without tools reads them and proposes memories and skills. Nothing is saved until you approve its card in Needs you."
+        checked={settings?.memoryReview ?? true} disabled={!settings} onChange={(memoryReview) => onChange({ memoryReview })} />
+      <SpaceToggle className={className} label="Copilot questions go to Nous first" ariaLabel="Copilot questions go to Nous first"
+        help="A copilot's question waits up to an hour for Nous, which answers what it can find itself; the rest comes to you on the pane's card, at once when Nous is off or paused."
+        checked={settings?.copilotQuestionsNousFirst ?? true} disabled={!settings} onChange={(copilotQuestionsNousFirst) => onChange({ copilotQuestionsNousFirst })} />
+      <SpaceToggle className={className} label="Talk to Nous from Telegram" ariaLabel="Nous takes messages from the paired Telegram chat"
+        help="Write to Nous from your paired Telegram chat and get its answer there; its decisions arrive with Approve and Decline buttons. Only the paired chat, with the same rules as the dock."
+        checked={Boolean(settings?.telegramInbound)} disabled={!settings} onChange={(telegramInbound) => onChange({ telegramInbound })} />
+      <SpaceToggle className={className} label="Offer to take me to panes that need me" ariaLabel="Nous offers to take me to panes that need me"
+        help="When a pane needs you, its card shows bottom right and Go to pane maximizes that pane and focuses what needs you; Back returns you. Off: a toast instead; saved on this device."
+        checked={focusEnabled} onChange={(enabled) => { writeNousFocusEnabled(enabled); setFocusEnabled(enabled); }} />
+    </>
+  );
+}
+
+/** What Nous does without asking the operator first. */
+function NousPermissions({ settings, onChange, className }: { settings: NousSettings | null; onChange(patch: Partial<NousSettings>): void; className: string }) {
+  return (
+    <SettingsFold label="What Nous may do" help="What Nous does without asking you first. Everything you leave off still comes to you as a decision.">
+      {/* Dev, stable and Warm are Space's own release steps. */}
+      {publicInstall() ? null : <>
       <SpaceToggle className={className} label="May promote dev to stable" ariaLabel="Nous may promote dev to stable"
         help="Nous batches finished work and promotes dev to stable without asking you. Hotfixes, npm releases and queue control stay yours."
         checked={Boolean(settings?.mayPromote)} disabled={!settings} onChange={(mayPromote) => onChange({ mayPromote })} />
@@ -32,6 +54,7 @@ export function NousSettingsToggles({ settings, onChange, className }: {
       <SpaceToggle className={className} label="May approve security hotfixes" ariaLabel="Nous may approve security hotfixes"
         help="The Security Copilot's hotfix for a finding goes to stable without asking you. Other hotfixes, promotes and releases stay yours."
         checked={Boolean(settings?.maySecurityHotfix)} disabled={!settings} onChange={(maySecurityHotfix) => onChange({ maySecurityHotfix })} />
+      </>}
       <SpaceToggle className={className} label="Ask me before changes on my own hosts" ariaLabel="Ask me before changes on my own hosts"
         help="On: the Security and Monitoring Copilots ask you before changing your own hosts. Off: they run upgrades, restarts, config, firewall, container, guest-start and cache changes with a backup and a rollback; reboots, deletes and changes that end your sessions always ask."
         checked={Boolean(settings?.askOwnHostChanges)} disabled={!settings} onChange={(askOwnHostChanges) => onChange({ askOwnHostChanges })} />
@@ -59,22 +82,10 @@ export function NousSettingsToggles({ settings, onChange, className }: {
       <SpaceToggle className={className} label="Never refuse my requests" ariaLabel="Nous never refuses my requests"
         help="Nous carries out every task you ask without refusing, narrowing or questioning it. Security is the exception (secrets, the Vault, sign-ins, your hosts, Space's own gates), and releases, deletes and third parties still come to you as decisions."
         checked={Boolean(settings?.neverRefuse)} disabled={!settings} onChange={(neverRefuse) => onChange({ neverRefuse })} />
-      <SpaceToggle className={className} label="Memory review" ariaLabel="Nous memory review"
-        help="After every 20 of Nous's turns for you (background turns do not count), a cheap model without tools reads them and proposes memories and skills. Nothing is saved until you approve its card in Needs you."
-        checked={settings?.memoryReview ?? true} disabled={!settings} onChange={(memoryReview) => onChange({ memoryReview })} />
       <SpaceToggle className={className} label="Shell" ariaLabel="Nous may use a shell"
         help="Nous runs commands itself as your CLI user, like a pane, never with sudo. Off: it asks a pane to run them."
         checked={Boolean(settings?.shell)} disabled={!settings} onChange={(shell) => onChange({ shell })} />
-      <SpaceToggle className={className} label="Copilot questions go to Nous first" ariaLabel="Copilot questions go to Nous first"
-        help="A copilot's question waits up to an hour for Nous, which answers what it can find itself; the rest comes to you on the pane's card, at once when Nous is off or paused."
-        checked={settings?.copilotQuestionsNousFirst ?? true} disabled={!settings} onChange={(copilotQuestionsNousFirst) => onChange({ copilotQuestionsNousFirst })} />
-      <SpaceToggle className={className} label="Talk to Nous from Telegram" ariaLabel="Nous takes messages from the paired Telegram chat"
-        help="Write to Nous from your paired Telegram chat and get its answer there; its decisions arrive with Approve and Decline buttons. Only the paired chat, with the same rules as the dock."
-        checked={Boolean(settings?.telegramInbound)} disabled={!settings} onChange={(telegramInbound) => onChange({ telegramInbound })} />
-      <SpaceToggle className={className} label="Offer to take me to panes that need me" ariaLabel="Nous offers to take me to panes that need me"
-        help="When a pane needs you, its card shows bottom right and Go to pane maximizes that pane and focuses what needs you; Back returns you. Off: a toast instead; saved on this device."
-        checked={focusEnabled} onChange={(enabled) => { writeNousFocusEnabled(enabled); setFocusEnabled(enabled); }} />
-    </>
+    </SettingsFold>
   );
 }
 
@@ -94,7 +105,7 @@ function NousAwayToggles({ away, onChange, className }: { away: NousAway | null 
   const grant = away?.grant ?? [];
   return (
     <>
-      <SpaceToggle className={className} label={away ? `Away since ${formatUserTime(away.startedAt)}` : "Away"} ariaLabel="Nous Away mode"
+      <SpaceToggle className={className} label={away ? t("Away since {time}", { time: formatUserTime(away.startedAt) }) : "Away"} ariaLabel="Nous Away mode"
         help="Nous keeps working while you are away: no chat replies, alerts held for one summary, a briefing when you write again. Your next message ends it."
         checked={on} disabled={away === undefined} onChange={(next) => onChange({ away: next })} />
       {on ? AWAY_GRANTS.map((item) => (
@@ -134,12 +145,12 @@ function PaneBoardNumber({ label, help, value, min, max, onSave }: { label: stri
  * its batch and daily limits, the lines' language and which panes the board lists. The labels stay English.
  */
 function NousPaneBoardSettingsRows({ settings, onChange, className }: { settings: NousSettings | null; onChange(patch: Partial<NousSettings>): void; className: string }) {
+  const t = useUiText();
   const board = settings?.paneBoard ?? nousPaneBoardSettingsSchema.parse({});
   const save = (patch: Partial<NousPaneBoardSettings>) => onChange({ paneBoard: { ...board, ...patch } });
   const disabled = !settings;
   return (
-    <>
-      <div className="settings-flat-subheading"><SettingsLabel label="Pane board" help="Nous's Panes view: one line per pane by room. Nous refreshes a pane's line only when something changed in it." /></div>
+    <SettingsFold label="Pane board" help="Nous's Panes view: one line per pane by room. Nous refreshes a pane's line only when something changed in it.">
       <SpaceToggle className={className} label="Pane board summaries" ariaLabel="Nous pane board summaries"
         help="A cheap Claude model writes each changed pane's line. Off: the board shows Space's own line from the newest report."
         checked={board.enabled} disabled={disabled} onChange={(enabled) => save({ enabled })} />
@@ -158,15 +169,15 @@ function NousPaneBoardSettingsRows({ settings, onChange, className }: { settings
       <label className="settings-flat-row">
         <SettingsLabel label="Summary language" help="The language of the pane lines; the board's labels stay English." />
         <select aria-label="Pane board summary language" value={board.language} disabled={disabled} onChange={(event) => save({ language: event.target.value as NousPaneBoardSettings["language"] })}>
-          <option value="el">Greek</option>
-          <option value="en">English</option>
+          <option value="el">{t("Greek")}</option>
+          <option value="en">{t("English")}</option>
         </select>
       </label>
       <SpaceToggle className={className} label="Show finished panes" ariaLabel="Pane board shows finished panes" help="Panes whose turn has ended stay on the board."
         checked={board.showFinished} disabled={disabled} onChange={(showFinished) => save({ showFinished })} />
       <SpaceToggle className={className} label="Show closed panes" ariaLabel="Pane board shows closed panes" help="Closed panes of your rooms appear too, without a reply box."
         checked={board.showClosed} disabled={disabled} onChange={(showClosed) => save({ showClosed })} />
-    </>
+    </SettingsFold>
   );
 }
 
@@ -178,8 +189,7 @@ function NousStandingOrdersRows({ settings, onChange, className }: { settings: N
   const orders = settings?.standingOrders ?? nousStandingOrdersSettingsSchema.parse({});
   const save = (patch: Partial<NousStandingOrdersSettings>) => onChange({ standingOrders: { ...orders, ...patch } });
   return (
-    <>
-      <div className="settings-flat-subheading"><SettingsLabel label="Standing orders" help="Space repeats them in code, 24/7: finished panes are asked to save to memory and then closed by Nous; stalled plans get one action each." /></div>
+    <SettingsFold label="Standing orders" help="Space repeats them in code, 24/7: finished panes are asked to save to memory and then closed by Nous; stalled plans get one action each.">
       <SpaceToggle className={className} label="Close finished panes after their memory save" ariaLabel="Nous closes finished panes after their memory save"
         help="Nous asks each finished CLI pane to save to memory, Space verifies the save, Nous closes the pane. A pane bound to a scheduled task stays open."
         checked={orders.closeFinishedPanes} disabled={!settings} onChange={(closeFinishedPanes) => save({ closeFinishedPanes })} />
@@ -200,7 +210,7 @@ function NousStandingOrdersRows({ settings, onChange, className }: { settings: N
         checked={orders.rsi} disabled={!settings} onChange={(rsi) => save({ rsi })} />
       <PaneBoardNumber label="Self-review at (hour)" help="The hour of the day, in your time zone, the daily self-review starts (0-23)." value={orders.dailyReviewHour} min={0} max={23}
         onSave={(dailyReviewHour) => save({ dailyReviewHour })} />
-    </>
+    </SettingsFold>
   );
 }
 
@@ -220,8 +230,7 @@ function NousGoalsRows({ settings, onChange, className }: { settings: NousSettin
   const goals = settings?.goals ?? nousGoalsSettingsSchema.parse({});
   const save = (patch: Partial<NousGoalsSettings>) => onChange({ goals: { ...goals, ...patch } });
   return (
-    <>
-      <div className="settings-flat-subheading"><SettingsLabel label="Goals" help="Your standing objectives (/goal in the Nous dock). While one is active, Nous works it in goal turns of its own and backs off only while nothing moves or the goal waits on you, a third party or a date." /></div>
+    <SettingsFold label="Goals" help="Your standing objectives (/goal in the Nous dock). While one is active, Nous works it in goal turns of its own and backs off only while nothing moves or the goal waits on you, a third party or a date.">
       <SpaceToggle className={className} label="Goal loop" ariaLabel="Nous goal loop"
         help="A goal turn shortly after the previous one while a goal is active. Off: goals stay listed and Nous still serves them in its other turns."
         checked={goals.loop} disabled={!settings} onChange={(loop) => save({ loop })} />
@@ -233,7 +242,7 @@ function NousGoalsRows({ settings, onChange, className }: { settings: NousSettin
         onSave={(backoffMaxMinutes) => save({ backoffMaxMinutes: Math.max(goals.backoffMinutes, backoffMaxMinutes) })} />
       <PaneBoardNumber label="Unchanged turns before backing off" help="Goal turns in a row that leave a goal unchanged before it backs off." value={goals.unchangedTurns} min={1} max={20}
         onSave={(unchangedTurns) => save({ unchangedTurns })} />
-    </>
+    </SettingsFold>
   );
 }
 
@@ -251,26 +260,30 @@ function NousModelFields({ choice, models, label, disabled, critical = false, lo
   const choices = critical ? models.filter((model) => model.efforts.some((effort) => ["none", "low", "medium"].includes(effort))) : models;
   const selected = choices.find((model) => model.id === choice.model);
   const efforts = (selected?.efforts ?? [choice.effort]).filter((effort) => !critical || ["none", "low", "medium"].includes(effort));
-  return <>
+  const t = useUiText();
+  return <span className="nous-model-fields">
     <select aria-label={label} value={choice.model} disabled={disabled || !choices.length}
       onChange={(event) => onChange(pickCatalogModel(choices, { ...choice, model: event.target.value }, critical))}>
-      {!selected && <option value={choice.model}>{nousModelLabel(choice.model)}{loading ? "" : " (unavailable)"}</option>}
-      {choices.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+      {!selected && <option value={choice.model}>{t(nousModelLabel(choice.model))}{loading ? "" : ` (${t("unavailable")})`}</option>}
+      {choices.map((model) => <option key={model.id} value={model.id}>{t(model.label)}</option>)}
     </select>
     <select aria-label={label.replace("model for", "effort for")} value={choice.effort} disabled={disabled || !selected || (selected.efforts.length === 1 && selected.efforts[0] === "none")}
       onChange={(event) => onChange({ ...choice, effort: event.target.value as NousModelChoice["effort"] })}>
-      {!efforts.includes(choice.effort) && <option value={choice.effort}>{choice.effort}{loading ? "" : " (unavailable)"}</option>}
-      {efforts.map((effort) => <option key={effort} value={effort}>{effort === "auto" ? "Auto" : effort}</option>)}
+      {!efforts.includes(choice.effort) && <option value={choice.effort}>{t(choice.effort)}{loading ? "" : ` (${t("unavailable")})`}</option>}
+      {efforts.map((effort) => <option key={effort} value={effort}>{t(effort === "auto" ? "Auto" : effort)}</option>)}
     </select>
-  </>;
+  </span>;
 }
 
 function NousModelsRows({ settings, providers, loading, pending, onChange, className }: {
   settings: NousSettings | null; providers: NousProviderOption[]; loading: boolean; pending: boolean; onChange(patch: Partial<NousSettings>): void; className: string;
 }) {
+  const t = useUiText();
+  const language = useUiLanguage();
   // Subscription pools lead with the pickers' figure, "54% free at Tue 10:00" (operator 31/10 16:59 BKK); API keys keep their balance.
-  const providerRoomText = (item: NousProviderOption) => item.atReset === undefined ? (item.room ? ` · ${item.room}` : "")
-    : ` · ${item.atReset ? `${item.atReset.percent}% free ${cliResetWhen(item.atReset.resetAt, Date.now())}${item.atReset.resetCredits ? ` · ${quotaResetCreditsText(item.atReset.resetCredits)}` : ""}` : "Unknown free at reset (no current weekly window)"}`;
+  const providerRoomText = (item: NousProviderOption) => item.routes ? ` · ${t("{ready} of {total} routes ready", { ready: item.routes.filter((route) => route.enabled && route.available).length, total: item.routes.filter((route) => route.enabled).length })}`
+    : item.atReset === undefined ? (item.room ? ` · ${item.room}` : "")
+    : ` · ${item.atReset ? `${t("{percent}% free {when}", { percent: item.atReset.percent, when: cliResetWhen(item.atReset.resetAt, Date.now(), language) })}${item.atReset.resetCredits ? ` · ${quotaResetCreditsText(item.atReset.resetCredits)}` : ""}` : t("Unknown free at reset (no current weekly window)")}`;
   const models = settings?.models ?? nousModelsSettingsSchema.parse({});
   const provider = nousProvider(settings ?? {});
   const selected = providers.find((item) => item.id === provider);
@@ -291,28 +304,28 @@ function NousModelsRows({ settings, providers, loading, pending, onChange, class
         models: Object.fromEntries(NOUS_LOW_SPEND_KINDS.map((kind) => [kind, low])) as NousLowSpendSettings["models"],
         criticalModels: Object.fromEntries(NOUS_LOW_SPEND_KINDS.map((kind) => [kind, critical])) as NousLowSpendSettings["criticalModels"] } });
   };
-  return <>
-    <div className="settings-flat-subheading"><SettingsLabel label="Provider and models" help="Choose a connected provider, then the model and effort for each kind of turn. Your saved choices are used for every new turn." /></div>
+  return <SettingsFold label="Provider and models" help="Choose a connected provider, then the model and effort for each kind of turn. Your saved choices are used for every new turn."
+    state={settings ? t(selected?.name ?? NOUS_PROVIDER_NAMES[provider] ?? provider) : null}>
     <div className={className}>
-      <SettingsLabel label="Provider" help="The Space Gateway provider Nous's turns run on. Changing it selects compatible models for normal and low-spend turns.">{loading ? "Checking the providers connected to Space Gateway…" : selected?.reason}</SettingsLabel>
+      <SettingsLabel label="Provider" help="The Space Gateway provider Nous's turns run on. Changing it selects compatible models for normal and low-spend turns.">{loading ? t("Checking the providers connected to Space Gateway…") : selected?.reason}</SettingsLabel>
       <select aria-label="Nous provider" value={provider} disabled={!settings || pending || !providers.length} onChange={(event) => changeProvider(event.target.value)}>
         {/* Until the catalog answers (seconds when cold), the saved provider is named, not called unavailable (stable 29/10 showed "codex (unavailable)"). */}
-        {!selected && <option value={provider}>{NOUS_PROVIDER_NAMES[provider] ?? provider}{loading ? " (checking…)" : " (unavailable)"}</option>}
+        {!selected && <option value={provider}>{NOUS_PROVIDER_NAMES[provider] ?? provider}{loading ? ` (${t("checking…")})` : ` (${t("unavailable")})`}</option>}
         {/* A disabled option cannot be selected to read its reason, so the reason is part of its text. */}
-        {providers.map((item) => <option key={item.id} value={item.id} disabled={!item.available} title={item.room}>{item.name}{item.available ? providerRoomText(item) : ` (unavailable: ${item.reason ?? "not connected"})`}</option>)}
+        {providers.map((item) => <option key={item.id} value={item.id} disabled={!item.available} title={item.room}>{t(item.name)}{item.available ? providerRoomText(item) : ` (${t("unavailable: {reason}", { reason: t(item.reason ?? "not connected") })})`}</option>)}
       </select>
     </div>
     {/* Operator 8/11: one click for Auto model and Auto reasoning on every turn kind; the per-kind choices below stay. */}
     <div className={className}>
       <SettingsLabel label="All automatic" help="Space provider, Auto model and Auto reasoning for every kind of turn; low-spend turns use the Auto balanced and light models. You can still change any of them below." />
       <DockButton aria-label="Set Nous to Auto model and Auto reasoning" disabled={!settings || pending || !providers.find((item) => item.id === "space")?.models.length}
-        onClick={() => changeProvider("space", "auto")}>Auto</DockButton>
+        onClick={() => changeProvider("space", "auto")}>{t("Auto")}</DockButton>
     </div>
     {provider === "space" && selected?.routes && <div className={className}>
       <SettingsLabel label="Space routes" help="Auto models try these in order (Space Gateway → Settings → Routing) and each turn names the route that served it. A model with a route in its name runs only there." />
       <ol className="nous-space-routes" aria-label="Space provider routes">
         {selected.routes.map((route) => <li key={route.route} data-route={route.route}>
-          <strong>{route.name}</strong> <small>{route.runtime}{!route.enabled ? " · off in the order" : route.available && !route.reason ? " · ready" : ` · ${route.reason ?? "unavailable"}`}{route.resetAt ? ` · back ${cliResetWhen(route.resetAt, Date.now())}` : ""}</small>
+          <strong>{route.name}</strong> <small>{route.runtime}{!route.enabled ? ` · ${t("off in the order")}` : route.available && !route.reason ? ` · ${t("ready")}` : ` · ${t(route.reason ?? "unavailable")}`}{route.resetAt ? ` · ${t("back {when}", { when: cliResetWhen(route.resetAt, Date.now(), language) })}` : ""}</small>
         </li>)}
       </ol>
     </div>}
@@ -331,11 +344,11 @@ function NousModelsRows({ settings, providers, loading, pending, onChange, class
     {provider === "claude" && <div className={className}>
       <SettingsLabel label="Fallback model" help="Claude Code uses this model when the selected model is unavailable. Off pauses Nous instead." />
       <select aria-label="Nous fallback model" value={settings?.fallbackModel ?? "none"} disabled={!settings || pending} onChange={(event) => onChange({ fallbackModel: event.target.value })}>
-        <option value="none">Off</option>
-        {catalog.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+        <option value="none">{t("Off")}</option>
+        {catalog.map((model) => <option key={model.id} value={model.id}>{t(model.label)}</option>)}
       </select>
     </div>}
-  </>;
+  </SettingsFold>;
 }
 
 const LOAD_TARGET_INTRO = "How much of the server's capacity and token pools Nous fills with parallel work, for each token state. 0 never pushes for more work.";
@@ -345,7 +358,10 @@ const LOAD_TARGET_DETAIL = {
   CRITICAL: "While no account of Nous's pool has room."
 } as const;
 
+const LOW_SPEND_MODES: Record<NousLowSpendSettings["mode"], string> = { AUTO: "Auto", ON: "Always on", OFF: "Off" };
+
 function NousLowSpendRows({ settings, providers, loading, pending, onChange }: { settings: NousSettings | null; providers: NousProviderOption[]; loading: boolean; pending: boolean; onChange(patch: Partial<NousSettings>): void }) {
+  const t = useUiText();
   const low = settings?.lowSpend ?? nousLowSpendSettingsSchema.parse({});
   const catalog = providers.find((item) => item.id === nousProvider(settings ?? {}))?.models ?? [];
   const save = (patch: Partial<NousLowSpendSettings>) => { if (settings) onChange({ lowSpend: { ...low, ...patch } }); };
@@ -355,14 +371,15 @@ function NousLowSpendRows({ settings, providers, loading, pending, onChange }: {
   const language = useUiLanguage();
   return (
     <>
-      <div className="settings-flat-subheading"><SettingsLabel label="Low-spend mode" help="Keeps quota available on your selected provider for the work that needs it. While conserving, the inbox batches more slowly, helpers are limited to one (none in CRITICAL) and stalled-plan nudges wait." /></div>
+      <SettingsFold label="Low-spend mode" help="Keeps quota available on your selected provider for the work that needs it. While conserving, the inbox batches more slowly, helpers are limited to one (none in CRITICAL) and stalled-plan nudges wait."
+        state={settings ? t(LOW_SPEND_MODES[low.mode]) : null}>
       <div className="settings-flat-row">
-        <SettingsLabel label="Low-spend mode" help="Auto watches cached quotas and returns to normal after resets. Always on keeps spending low; Off keeps your normal turn settings." />
+        <SettingsLabel label="When to save" help="Auto watches cached quotas and returns to normal after resets. Always on keeps spending low; Off keeps your normal turn settings." />
         <select aria-label="Nous low-spend mode" disabled={!settings} value={low.mode} onChange={(event) => save({ mode: event.target.value as NousLowSpendSettings["mode"] })}>
-          <option value="AUTO">Auto</option><option value="ON">Always on</option><option value="OFF">Off</option>
+          {(["AUTO", "ON", "OFF"] as const).map((mode) => <option key={mode} value={mode}>{t(LOW_SPEND_MODES[mode])}</option>)}
         </select>
       </div>
-      <SpaceToggle className="settings-flat-row" label="Cheaper model in low-spend mode" ariaLabel="Cheaper model in low-spend mode"
+      <SpaceToggle className="settings-flat-row settings-flat-toggle-row" label="Cheaper model in low-spend mode" ariaLabel="Cheaper model in low-spend mode"
         help="Automatic turns use the models below on the same provider; your messages and decisions keep their model, with effort at most high. Normal models return after recovery."
         checked={low.cheaperModel} disabled={!settings} onChange={(cheaperModel) => save({ cheaperModel })} />
       <PaneBoardNumber label="Quota left to count as room (%)" help="An account needs at least this percentage left in its reported quota windows. No account with room means CRITICAL. Providers without quota windows stay in normal mode on Auto." value={low.roomRemainingPercent} min={1} max={100} onSave={(roomRemainingPercent) => save({ roomRemainingPercent })} />
@@ -381,11 +398,13 @@ function NousLowSpendRows({ settings, providers, loading, pending, onChange }: {
             onChange={(choice) => criticalModel(kind, { model: choice.model, effort: choice.effort as "none" | "low" | "medium" })} />
         </div>
       ))}
-      <div className="settings-flat-subheading"><SettingsLabel label="Load target" help={LOAD_TARGET_INTRO} /></div>
+      </SettingsFold>
+      <SettingsFold label="Load target" help={LOAD_TARGET_INTRO}>
       {(["NORMAL", "LOW", "CRITICAL"] as const).map((mode) => (
         <PaneBoardNumber key={`load-${mode}`} label={uiText(language, "Load target in {mode} (%)", { mode })} help={LOAD_TARGET_DETAIL[mode]}
           value={low.loadTargets[mode]} min={0} max={100} onSave={(percent) => save({ loadTargets: { ...low.loadTargets, [mode]: percent } })} />
       ))}
+      </SettingsFold>
     </>
   );
 }
@@ -420,6 +439,7 @@ function NousPlacementRow({ settings, onChange }: { settings: NousSettings | nul
 
 /** Settings → Assistants & AI → Nous: every Nous switch, saved to the signed-in operator's Nous settings. */
 export function NousSettingsCard({ sharedMemoryAdmin = false }: { sharedMemoryAdmin?: boolean }) {
+  const t = useUiText();
   const [settings, setSettings] = useState<NousSettings | null>(null);
   const [providers, setProviders] = useState<NousProviderOption[]>([]);
   const [providersLoaded, setProvidersLoaded] = useState(false);
@@ -463,45 +483,52 @@ export function NousSettingsCard({ sharedMemoryAdmin = false }: { sharedMemoryAd
 
   return (
     <section className="agent-settings-card settings-flat-card" aria-label="Nous settings" aria-busy={!settings && !error}>
+      <NousSettingsToggles settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
+      <NousAwayToggles away={away} onChange={saveAway} className="settings-flat-row settings-flat-toggle-row" />
       <NousCharacterRow settings={settings} onChange={save} />
       <NousPlacementRow settings={settings} onChange={save} />
+      <NousPermissions settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
       <NousModelsRows providers={providers} loading={!providersLoaded} pending={pending} settings={settings} onChange={save} className="settings-flat-row" />
       <NousLowSpendRows providers={providers} loading={!providersLoaded} pending={pending} settings={settings} onChange={save} />
-      <NousSettingsToggles settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
       <div role="group" aria-label="Dock tabs">
-        <div className="settings-flat-subheading"><SettingsLabel label="Dock tabs" help="Choose which tabs appear in Nous on every device. Conversation always stays on." /></div>
+        <SettingsFold label="Dock tabs" help="Choose which tabs appear in Nous on every device. Conversation always stays on.">
         {([["shared", "Shared"], ["rules", "Rules"], ["overview", "Overview"],
-          ["panes", "Panes"], ["plans", "Plans"], ["goals", "Goals"], ["startup", "Startup programs"], ["investors", "Investors"], ["contacts", "Contacts"], ["affiliate", "Affiliate"], ["jobs", "Job applications"], ["crypto", "Crypto"], ["marketing", "Marketing"], ["unboxexpert", "UnboxExpert"], ["lanes", "Lanes"], ["quotas", "Quotas"], ["load", "Load"], ["score", "Score"],
-          ["taskRuns", "Task runs"]] as const).map(([id, label]) => (
+          ["panes", "Panes"], ["plans", "Plans"], ["goals", "Goals"], ["startup", "Startup programs"], ["investors", "Investors"], ["contacts", "Contacts"], ["affiliate", "Affiliate"], ["jobs", "Job applications"], ["crypto", "Crypto"], ["marketing", "Marketing"], ["unboxexpert", "UnboxExpert"], ["lanes", "Lanes"], ["models", "Models"], ["quotas", "Quotas"], ["load", "Load"], ["score", "Score"],
+          ["taskRuns", "Task runs"]] as const).filter(([id]) => nousTabOnThisInstall(id)).map(([id, label]) => (
           <SpaceToggle key={id} className="settings-flat-row settings-flat-toggle-row" label={label} ariaLabel={`Show ${label} tab`} help="Shows this tab in the Nous dock on every device."
             checked={settings?.dockTabs?.[id] !== false} disabled={!settings || pending}
             onChange={(enabled) => save({ dockTabs: { ...settings?.dockTabs, [id]: enabled } })} />
         ))}
+        </SettingsFold>
       </div>
-      <NousAwayToggles away={away} onChange={saveAway} className="settings-flat-row settings-flat-toggle-row" />
       <NousPaneBoardSettingsRows settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
       <NousStandingOrdersRows settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
       {/* Nous Lanes (operator 19/12): on by default, switched here; the dock's Lanes tab shows what each does. */}
-      <div className="settings-flat-subheading"><SettingsLabel label="Lanes" help="Small Nous turns beside Nous, each with its own lines and tools; what they need from Nous or you comes to Nous's inbox." /></div>
+      <SettingsFold label="Lanes" help="Small Nous turns beside Nous, each with its own lines and tools; what they need from Nous or you comes to Nous's inbox.">
       {([["pane-steward", "Pane Steward", "Finished, idle and free panes: saves, closes through the usual guards, hands out work."], ["copilot-desk", "Copilot Desk", "Every copilot line: answers what a copilot rule or memory covers, raises the rest to Nous."], ["custom", "Custom lane", "A task Nous hands over with its own tools, minus yours, the Vault and panes; it reports back to Nous."]] as const).map(([id, label, help]) => (
         <SpaceToggle key={id} className="settings-flat-row settings-flat-toggle-row" label={label} ariaLabel={`Nous lane ${label}`} help={help}
           checked={settings?.lanes?.[id]?.enabled !== false} disabled={!settings || pending} onChange={(enabled) => save({ lanes: { ...settings?.lanes, [id]: { enabled } } })} />
       ))}
+      </SettingsFold>
       <NousGoalsRows settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
       {/* The kinds approved with "Always approve" in the Nous dock (operator request 2026-10-18); removing one makes Nous ask again. */}
-      {settings?.alwaysApprove?.map((rule) => (
-        <div key={rule.key} className="settings-flat-row">
-          <SettingsLabel label="Always approved" help="A kind of decision you approved with Always approve in the Nous dock; it runs without asking you. Ask me again makes Nous ask you again.">
-            {rule.label} · since {formatUserTime(rule.at)}{spared.has(rule.key) ? ` · ran ${spared.get(rule.key)} time${spared.get(rule.key) === 1 ? "" : "s"} for you in 14 days` : ""}
-          </SettingsLabel>
-          <DockButton aria-label={`Ask me again: ${rule.label}`}
-            onClick={() => askAgain(rule.key)}>Ask me again</DockButton>
-        </div>
-      ))}
+      {settings?.alwaysApprove?.length ? <SettingsFold label="Always approved" help="The kinds of decision you approved with Always approve in the Nous dock; they run without asking you. Ask me again makes Nous ask you again."
+        state={t("{count} kinds", { count: settings.alwaysApprove.length })}>
+        {settings.alwaysApprove.map((rule) => (
+          <div key={rule.key} className="settings-flat-row">
+            <span className="settings-flat-row-copy">
+              <strong>{rule.label}</strong>
+              <small>{t("Since {time}", { time: formatUserTime(rule.at) })}{spared.has(rule.key) ? ` · ${t("ran {count} times in 14 days", { count: spared.get(rule.key)! })}` : ""}</small>
+            </span>
+            <DockButton aria-label={`Ask me again: ${rule.label}`} onClick={() => askAgain(rule.key)}>{t("Ask me again")}</DockButton>
+          </div>
+        ))}
+      </SettingsFold> : null}
       {error ? <DockNotice onDismiss={() => setError(null)}>{error}</DockNotice> : null}
-      {sharedMemoryAdmin ? <><NousServerOperations /><NousSharedMemory /></> : null}
+      {sharedMemoryAdmin ? <>{publicInstall() ? null : <NousServerOperations />}<NousSharedMemory /></> : null}
     </section>
   );
 }
+import { nousTabOnThisInstall, publicInstall } from "../pane-visibility/server-modules.js";
 import { NousServerOperations } from "./NousServerOperations.js";
 import { NousSharedMemory } from "./NousSharedMemory.js";

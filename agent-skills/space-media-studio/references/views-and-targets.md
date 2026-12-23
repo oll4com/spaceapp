@@ -73,7 +73,7 @@ With `--scene` the mock loads in showcase mode (Motion theme). Without it you ge
 | `--theme` | `uiTheme` | modern, classic, codex (Graphite), motion, aurora, liquid-glass |
 | `--mode` | `modernAppearance` | system, light, dark (Modern theme only) |
 | `--icons` | `modernIconPack` | space (Space Duotone), lucide, material-rounded, motion, aurora |
-| `--background` | `uiBackground` | spaceapp, aurora, liquid-glass (Glass Planet), none |
+| `--background` | `uiBackground` | spaceapp, aurora, liquid-glass, jarvis, aira, none |
 | `--tint` | `liquidGlassTint` | 0-100 |
 | `--room-theme` | `roomTheme` | graphite, forest, copper, steel, contrast, motion |
 | `--zoom` | `uiZoom` | 50-200 |

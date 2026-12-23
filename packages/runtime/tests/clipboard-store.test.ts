@@ -195,6 +195,31 @@ describe("clipboard store", () => {
     expect(updatedParked.progressPercentage).toBe(0);
   });
 
+  it("operator 23/12: a plan with a dated check ahead stays open and names its task, until the task is over", () => {
+    const store = new InMemorySpaceStore(), owner = "user:one";
+    const plan = store.upsertClipboardItem({ ownerUserId: owner, text: "the plan", source: "PLAN", title: "Plan", minimumModel: "gpt-5.6-sol" });
+    const at = new Date(Date.now() + 86_400_000).toISOString();
+    const task = store.upsertTaskItem({ ownerUserId: owner, title: "Check the refresh", objective: "check", status: "OPEN", source: "AGENT", planId: plan.id, schedule: { recurrence: { kind: "ONCE", at }, timeZone: "UTC" } });
+    // Without a date, or of another plan: it holds nothing.
+    store.upsertTaskItem({ ownerUserId: owner, title: "No date", objective: "no date", status: "OPEN", source: "AGENT", planId: plan.id });
+    const step = { id: "s1", order: 1, title: "Build", status: "COMPLETED" as const, progress: 100, agent: null, notes: null, proof: null, startedAt: null, completedAt: null };
+    const held = store.updateClipboardItemProgress(owner, plan.id, { steps: [step], progressPercentage: 100, executionStatus: "COMPLETED" });
+    expect(held).toMatchObject({ isCompleted: false, executionStatus: "IN_PROGRESS", progressPercentage: 50, waitsOn: { kind: "DATE", until: at } });
+    expect(held.steps).toMatchObject([{ id: "s1", status: "COMPLETED" }, { id: task.id, order: 2, status: "BLOCKED", title: expect.stringContaining(task.id) }]);
+    // Closing its step early, or the plan's checkbox, does not get around the date; the step is not added twice.
+    expect(store.updateClipboardItemProgress(owner, plan.id, { stepUpdate: { stepIdOrOrder: 2, status: "COMPLETED" } }).steps).toMatchObject([{ status: "COMPLETED" }, { status: "BLOCKED", progress: 0 }]);
+    expect(() => store.setClipboardItemCompleted(owner, plan.id, true)).toThrow(task.id);
+    // Space parks a plan that waits on a date: parked, it is held the same and stays parked.
+    store.updateClipboardItemProgress(owner, plan.id, { parked: { reason: "Waits on date", since: at, resumedAt: null, conditions: [{ who: "DATE", what: "the check", check: { kind: "DATE", at } }] } as never });
+    expect(store.updateClipboardItemProgress(owner, plan.id, { stepUpdate: { stepIdOrOrder: 2, status: "COMPLETED" } })).toMatchObject({ isCompleted: false, executionStatus: "IN_PROGRESS", parked: { reason: "Waits on date", resumedAt: null } });
+    // The same task started by a trigger instead of a date: held until it has run.
+    store.updateTaskItem(owner, task.id, { schedule: null });
+    store.setTaskWebhookTokenHash(owner, task.id, "hash");
+    expect(store.updateClipboardItemProgress(owner, plan.id, { executionStatus: "COMPLETED" })).toMatchObject({ isCompleted: false, waitsOn: { kind: "SERVER", what: expect.stringContaining(task.id), until: null } });
+    store.updateTaskItem(owner, task.id, { status: "DONE" });
+    expect(store.updateClipboardItemProgress(owner, plan.id, { stepUpdate: { stepIdOrOrder: 2, status: "COMPLETED" } })).toMatchObject({ isCompleted: true, progressPercentage: 100 });
+  });
+
   it("marks plans completed, hides them by request, and keeps the flag on re-save", () => {
     const store = new InMemorySpaceStore();
     const plan = store.upsertClipboardItem({

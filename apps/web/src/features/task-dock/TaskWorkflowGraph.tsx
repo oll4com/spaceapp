@@ -6,6 +6,7 @@ import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton } from "../dock-kit/DockKit.js";
 import { TASK_WORKFLOW_TEMPLATES } from "./task-workflow-templates.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./TaskWorkflowGraph.css";
 
 type Kind = TaskWorkflowNode["kind"];
@@ -82,8 +83,7 @@ export default function TaskWorkflowGraph({ item, onSaved, onOpenTrace }: { item
   const running = runs?.some((run) => ACTIVE.has(run.status)) ?? false;
   useEffect(() => {
     if (!running) return;
-    const timer = window.setInterval(() => void loadRuns(), 10_000);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void loadRuns(), 10_000);
   }, [running, loadRuns]);
   useEffect(() => { void api.rooms({ all: true }).then((page) => setRooms(page.data.filter((room) => room.kind !== "AGENT_PROOF")), () => undefined); }, []);
   const paneRoom = selected?.kind === "PANE_PROMPT" ? selected.config.roomId : null;

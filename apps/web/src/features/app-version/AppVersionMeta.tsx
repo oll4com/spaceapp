@@ -85,10 +85,10 @@ function UpdateCommandBadge({ latest, command, notesUrl }: { latest: string; com
       if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
     };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("pointerdown", onPointer, true);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("pointerdown", onPointer, true);
     };
   }, [open]);
   const copy = async () => {

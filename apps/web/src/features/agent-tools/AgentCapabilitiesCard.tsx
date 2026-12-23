@@ -4,6 +4,7 @@ import { api } from "../../api.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { ToolRoutingSettings } from "./ToolRoutingSettings.js";
 import type { AgentToolsUsage } from "./agent-tools-usage.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import "./agent-capabilities.css";
 
 /** GET /api/agent-tools/usage: written every 10 minutes by the inventory job (identifiers and counts only). */
@@ -21,6 +22,7 @@ function runtimeLabel(runtimeId: string): string {
 }
 
 export function AgentCapabilitiesCard() {
+  const t = useUiText();
   const [tab, setTab] = useState<Tab>("skills");
   const [catalog, setCatalog] = useState<AgentToolsCatalogResponse | null>(null);
   const [usage, setUsage] = useState<AgentToolsUsage | null>(null);
@@ -100,7 +102,7 @@ export function AgentCapabilitiesCard() {
     try {
       const result = await api.applyAgentTools(assignments);
       const changed = result.results.filter((runtime) => runtime.files.some((file) => file.changed)).map((runtime) => runtimeLabel(runtime.runtimeId));
-      setMessage(changed.length ? `Applied to ${changed.join(", ")}. New CLI sessions pick it up.` : "Applied; no CLI configuration needed a change.");
+      setMessage(changed.length ? t("Applied to {list}. New CLI sessions pick it up.", { list: changed.join(", ") }) : "Applied; no CLI configuration needed a change.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Applying the skill changes failed.");
@@ -115,38 +117,35 @@ export function AgentCapabilitiesCard() {
       <div className="agent-capabilities-tabs" role="tablist" aria-label="Agent capabilities">
         {tabs.map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-            {label}
+            {t(label)}
           </button>
         ))}
       </div>
-      {error ? <div className="agent-capabilities-error" role="alert">{error}</div> : null}
+      {error ? <div className="agent-capabilities-error" role="alert">{t(error)}</div> : null}
 
       {tab === "skills" ? (
         <section aria-label="Skills">
-          <div className="agent-capabilities-intro">
-            Skills are ready-made instructions an agent reads only when a task needs them. Switch one off to stop every agent from using it.
-          </div>
           <div className="agent-capabilities-note">
             {usage?.available
-              ? `Counts how often Claude Code, Codex and Space's tool dispatcher used each skill in the last ${usage.windowDays ?? 30} days.${usage.complete === false ? " Older sessions are still being counted." : ""}`
-              : usage?.reason ?? "Usage is not available yet."}
+              ? usage.complete === false ? t("Older sessions are still being counted.") : null
+              : t(usage?.reason ?? "Usage is not available yet.")}
           </div>
           <div className="agent-capabilities-toolbar">
             <SpaceToggle
               compact
               name="agent-capabilities-unused-only"
-              label={`Only unused in 30 days (${unusedCount})`}
+              label={t("Only unused in 30 days ({count})", { count: unusedCount })}
               checked={unusedOnly}
               onChange={setUnusedOnly}
               help="Shows only the skills no agent used in the last 30 days, to find ones you can switch off."
             />
             {drafts.size || applying ? (
               <button type="button" className="agent-capabilities-apply" disabled={applying} onClick={() => void apply()}>
-                {applying ? "Applying..." : `Apply ${drafts.size} change${drafts.size === 1 ? "" : "s"}`}
+                {applying ? t("Applying...") : t(drafts.size === 1 ? "Apply 1 change" : "Apply {count} changes", { count: drafts.size })}
               </button>
             ) : null}
           </div>
-          {message ? <div className="agent-capabilities-note" role="status">{message}</div> : null}
+          {message ? <div className="agent-capabilities-note" role="status">{t(message)}</div> : null}
           <ul className="agent-capabilities-list">
             {visibleSkills.map((skill) => {
               const pending = drafts.has(skill.toolId);
@@ -158,8 +157,8 @@ export function AgentCapabilitiesCard() {
                     <div className="agent-capabilities-description" title={skill.description}>{skill.description}</div>
                     <div className="agent-capabilities-meta">
                       {skill.usage?.uses
-                        ? `${skill.usage.uses} use${skill.usage.uses === 1 ? "" : "s"}, last ${day(skill.usage.lastUsedAt)} (${Object.keys(skill.usage.byRuntime).map(runtimeLabel).join(", ")})`
-                        : "Not used in 30 days"}
+                        ? t(skill.usage.uses === 1 ? "1 use, last {day} ({clis})" : "{count} uses, last {day} ({clis})", { count: skill.usage.uses, day: day(skill.usage.lastUsedAt), clis: Object.keys(skill.usage.byRuntime).map(runtimeLabel).join(", ") })
+                        : t("Not used in 30 days")}
                     </div>
                   </div>
                   <SpaceToggle compact className={pending ? "agent-capabilities-pending" : undefined} checked={enabled}
@@ -175,10 +174,6 @@ export function AgentCapabilitiesCard() {
 
       {tab === "backends" ? (
         <section aria-label="Tool servers">
-          <div className="agent-capabilities-intro">
-            Tool servers (MCP) give agents extra abilities, such as a browser or Space operations. Each one starts only when a task needs it.
-            To keep one away from a specific agent, use Routing.
-          </div>
           <ul className="agent-capabilities-list">
             {backends.map((backend) => (
               <li key={backend.id} data-backend={backend.id}>
@@ -187,17 +182,17 @@ export function AgentCapabilitiesCard() {
                   <div className="agent-capabilities-description" title={backend.description}>{backend.description}</div>
                   <div className="agent-capabilities-meta">
                     {backend.stale
-                      ? "Tool list could not be refreshed; agents see the last known tools."
-                      : `${backend.toolCount ?? 0} tools cached ${day(backend.schemaBuiltAt)}`}
+                      ? t("Tool list could not be refreshed; agents see the last known tools.")
+                      : t("{count} tools cached {day}", { count: backend.toolCount ?? 0, day: day(backend.schemaBuiltAt) })}
                     {" · "}
                     {backend.usage?.calls
-                      ? `${backend.usage.calls} calls, ${backend.usage.errors} failed, p95 ${backend.usage.p95Ms ?? "?"} ms, last ${day(backend.usage.lastUsedAt)}`
-                      : "No calls in 30 days"}
+                      ? t("{calls} calls, {errors} failed, p95 {ms} ms, last {day}", { calls: backend.usage.calls, errors: backend.usage.errors, ms: backend.usage.p95Ms ?? "?", day: day(backend.usage.lastUsedAt) })
+                      : t("No calls in 30 days")}
                   </div>
                 </div>
               </li>
             ))}
-            {backends.length === 0 ? <li className="agent-capabilities-empty">No tool server information has been collected yet.</li> : null}
+            {backends.length === 0 ? <li className="agent-capabilities-empty">{t("No tool server information has been collected yet.")}</li> : null}
           </ul>
         </section>
       ) : null}

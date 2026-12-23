@@ -65,6 +65,7 @@ export function AppStudioPane({ pane, isVisible, terminal }: AppStudioPaneProps)
   // A notification click (a question, a finished brief) opens Activity.
   useEffect(() => {
     return onPaneTarget(pane.id, (target) => {
+      // format: id-prefix
       if (/^(question|brief):/.test(target)) setRail((current) => ({ ...current, collapsed: false, tab: "activity" }));
     });
   }, [pane.id]);

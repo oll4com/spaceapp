@@ -1,5 +1,6 @@
 .t3code-service-status-row .pill {
-  margin-inline-start: 0.4rem;
+  display: inline-block;
+  margin: 0.2rem 0.25rem 0.2rem 0;
   vertical-align: middle;
 }
 

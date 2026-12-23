@@ -1,6 +1,8 @@
 import { readAzureCodexCapabilities } from '../codex-azure-catalog.js';
 import { gatewayModelDisabled, azureModelName, withoutAzureCreditSuffix, codexModelCatalogOptionSchema, type PaneCliModelSettings } from '@space/contracts';
 
+/** The description the gateway's catalog gives an Azure OpenAI deployment. */
+export const AZURE_DEPLOYMENT = 'Azure OpenAI deployment';
 type Model = PaneCliModelSettings['models'][number];
 export type ManagedCatalog = {status:'managed'|'legacy'|'unavailable'; models:Model[]; reason?:string};
 export function managedCatalogModels(raw: unknown, legacyProbes: Awaited<ReturnType<typeof readAzureCodexCapabilities>> = [], disabled?: string[]): Model[] {
@@ -9,11 +11,11 @@ export function managedCatalogModels(raw: unknown, legacyProbes: Awaited<ReturnT
   return raw.filter(row => row?.visibility !== 'hide' && !gatewayModelDisabled(row?.slug, disabled)).map(row => {
     if (!Array.isArray(row?.supported_reasoning_levels)) throw new Error('Invalid Codex efforts');
     const description = typeof row.description === 'string' ? withoutAzureCreditSuffix(row.description) : row.description;
-    const verified = description === 'Azure OpenAI deployment' ? probes.get(row.slug) : undefined;
+    const verified = description === AZURE_DEPLOYMENT ? probes.get(row.slug) : undefined;
     const levels = verified?.map(effort => ({effort, description:effort})) ?? row.supported_reasoning_levels;
     const options = levels.map((level: {effort:string;description?:string}) => ({reasoningEffort:level.effort,description:level.description}));
     const efforts: string[] = options.map((level: {reasoningEffort:string}) => level.reasoningEffort);
-    const name = description === 'Azure OpenAI deployment' && typeof row.slug === 'string' && typeof row.display_name === 'string'
+    const name = description === AZURE_DEPLOYMENT && typeof row.slug === 'string' && typeof row.display_name === 'string'
       ? azureModelName(row.slug, row.display_name) : row.display_name || row.slug;
     return codexModelCatalogOptionSchema.parse({id:row.slug,displayName:name,description,
       defaultReasoningEffort:efforts.includes(row.default_reasoning_level) ? row.default_reasoning_level : efforts[0] ?? 'none',

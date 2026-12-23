@@ -501,7 +501,6 @@ function HealthWindow({
   onClose,
   thresholds,
   onThresholds,
-  allowChanges = true,
   isAdmin = false,
   onReopenPane, onReopenAllDetached, onCloseSession,
 }: {
@@ -516,7 +515,6 @@ function HealthWindow({
   onClose: () => void;
   thresholds: HealthThresholds;
   onThresholds: (thresholds: HealthThresholds) => boolean;
-  allowChanges?: boolean;
   isAdmin?: boolean;
   onManage?: (id: "accounts" | "provider" | "cli") => void;
 }) {
@@ -635,7 +633,9 @@ function HealthWindow({
       ? [`${metric.id.slice(0, -3)}:rx`, `${metric.id.slice(0, -3)}:tx`]
       : metric?.id.endsWith(":read") || metric?.id.endsWith(":write")
         ? [
+            // format: id-prefix
             `${metric.id.replace(/:(read|write)$/, "")}:read`,
+            // format: id-prefix
             `${metric.id.replace(/:(read|write)$/, "")}:write`,
           ]
         : [metric?.id];
@@ -746,11 +746,11 @@ function HealthWindow({
                 <b className="resources-summary-value">{item.value}</b>
               </button>)}
               <button type="button" className="resources-alert-summary" onClick={() => onSection("alerts")}>
-                {issues.length ? `${issues.length} alerts need attention` : unavailable.length ? "Some measurements are unavailable" : "Alerts & thresholds"}
+                {issues.length ? `${issues.length} ${issues.length === 1 ? "alert needs" : "alerts need"} attention` : unavailable.length ? "Some measurements are unavailable" : "Alerts & thresholds"}
               </button>
             </div>}
             {(section === "ai" || section === "sessions") && <ToolbarMetrics
-              presentation="embedded" allowChanges={allowChanges} sharedTelemetry={telemetry} initialPanel={section === "ai" ? "accounts" : "cli"}
+              presentation="embedded" sharedTelemetry={telemetry} initialPanel={section === "ai" ? "accounts" : "cli"}
               environment={telemetry.environment} onReopenPane={onReopenPane} onReopenAllDetached={onReopenAllDetached} onCloseSession={onCloseSession}
               onOpenAnalytics={tab => { onSelect(tab); onSection("analytics"); }}
             />}
@@ -996,7 +996,6 @@ export function SystemHealth({
   indicatorsVisible = true,
   environment,
   onManage,
-  allowChanges = true,
   isAdmin = false,
   minimizedBarToggle,
   onOpenAgentsDashboard,
@@ -1014,7 +1013,6 @@ export function SystemHealth({
   railVisible: boolean;
   indicatorsVisible?: boolean;
   environment: CodexEnvironment | null;
-  allowChanges?: boolean;
   /** Admin-only views (Nous Cloud). */
   isAdmin?: boolean;
   onManage?: (id: "accounts" | "provider" | "cli") => void;
@@ -1265,7 +1263,6 @@ export function SystemHealth({
                 onClose={close}
                 thresholds={thresholds}
                 onThresholds={save}
-                allowChanges={allowChanges}
                 isAdmin={isAdmin}
                 onManage={
                   onManage

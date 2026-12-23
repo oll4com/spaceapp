@@ -1,9 +1,10 @@
 import {
   ACCOUNT_SOON_WINDOW_MS, bestAvailability, classifyQuota, type AvailabilityState
 } from "../toolbar-metrics/account-availability.js";
+import { GATEWAY_VERIFY_TAIL } from "@space/contracts";
 import type {
-  GatewayAccount, GatewayCompressionMode, GatewayCompressionProviderId, GatewayOutputPolicy, GatewayProvider, GatewayRoutingStrategy, GatewayServiceState,
-  GatewayTrafficClass
+  GatewayAccount, GatewayCompressionMode, GatewayCompressionProviderId, GatewayDashboard, GatewayHealth, GatewayOutputPolicy, GatewayPool, GatewayProvider,
+  GatewayRequestLogFilter, GatewayRoutingStrategy, GatewayServiceState, GatewayTrafficClass, GatewayUsageAggregate
 } from "@space/contracts";
 
 export const routingStrategyOptions: { value: GatewayRoutingStrategy; label: string; description: string }[] = [
@@ -78,7 +79,7 @@ export function formatTokens(value: number): string {
 
 export function formatCost(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "$0.00";
-  return value < 0.01 ? "<$0.01" : `$${value.toFixed(2)}`;
+  return value < 0.01 ? "<$0.01" : `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export function formatPercent(value: number): string {
@@ -94,8 +95,18 @@ export function formatDateTime(value: string | null, timeFormat: GatewayTimeForm
   if (Number.isNaN(date.getTime())) return "Unknown";
   return date.toLocaleString("en-US", {
     ...(options.date === false ? {} : { month: "short", day: "numeric" }),
-    hour: "2-digit", minute: "2-digit", ...(options.seconds ? { second: "2-digit" } : {}), hour12: timeFormat === "12H"
+    hour: "2-digit", minute: "2-digit", ...(options.seconds ? { second: "2-digit" } : {}), hourCycle: timeFormat === "12H" ? "h12" : "h23"
   });
+}
+
+/** "3d 4h", "2h 14m", "under a minute". */
+export function formatTimeLeft(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "under a minute";
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const rest = minutes % 60;
+  return days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h ${rest}m` : `${rest}m`;
 }
 
 /** Time left until a reset: "in 2h 14m", "in 3d 4h", "now". */
@@ -103,13 +114,9 @@ export function formatCountdown(resetAt: string | null, now = Date.now()): strin
   if (!resetAt) return "No reset time";
   const ms = Date.parse(resetAt) - now;
   if (!Number.isFinite(ms)) return "No reset time";
-  if (ms <= 0) return "Resetting now";
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return "Resets in under a minute";
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const rest = minutes % 60;
-  return `Resets in ${days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h ${rest}m` : `${rest}m`}`;
+  // A provider reports the new window within minutes; an older reset time is a reading nothing has replaced (a paused account).
+  if (ms <= 0) return ms > -600_000 ? "Resetting now" : "Reset since the last reading";
+  return `Resets in ${formatTimeLeft(ms)}`;
 }
 
 /** How long ago: "12s ago", "5 min ago", "3 h ago", or the date. */
@@ -131,8 +138,11 @@ export function formatMs(value: number | null): string {
 /** Precise cost for small amounts (four decimals under one dollar). */
 export function formatCostPrecise(value: number | null): string {
   if (value === null || !Number.isFinite(value) || value <= 0) return "$0.00";
-  return value < 1 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;
+  return value < 1 ? `$${value.toFixed(4)}` : formatCost(value);
 }
+
+/** The API value of some requests: a dash, not $0.00, when none of them has a known price. */
+export const formatRequestsCost = (costUsd: number, requests: number, format = formatCost): string => (requests > 0 && costUsd <= 0 ? "—" : format(costUsd));
 
 /** Plus-equivalent credits ("12.4"). */
 export function formatCredits(value: number): string {
@@ -144,7 +154,7 @@ const statusLabels: Record<string, string> = {
 };
 // 17/12: Google refuses an Active account until it is verified (gateway verifyReason); its chip says so, not "Active".
 export const chipStatus = (account: { status: string; statusReason?: string | null }) =>
-  account.status === "ACTIVE" && account.statusReason?.includes("Verify your account") ? "VERIFY_REQUIRED" : account.status;
+  account.status === "ACTIVE" && account.statusReason?.endsWith(GATEWAY_VERIFY_TAIL) ? "VERIFY_REQUIRED" : account.status;
 export function accountStatusLabel(status: string): string { return statusLabels[status] ?? status; }
 export function accountStatusTone(status: string): "ok" | "warn" | "muted" { return status === "ACTIVE" ? "ok" : status === "PAUSED" ? "muted" : "warn"; }
 
@@ -157,9 +167,20 @@ export function planLabel(planType: string | null): string {
 
 export function accountName(account: { alias: string | null; label: string }): string { return account.alias ?? account.label; }
 
+/** Hides the addresses in a name (many accounts are named after their e-mail); its first two letters and the last one still tell them apart. */
+export function maskEmails(text: string): string {
+  // format: e-mail address (RFC 5322 addr-spec, simplified)
+  return text.replace(/([^\s@]{1,2})(?:[^\s@]*([^\s@]))?@[^\s@]+/g, "$1•••$2@•••");
+}
+
+/** False for an account whose provider reports no 5-hour or weekly limit (API keys, free pools). */
+export const reportsLimits = (account: GatewayAccount): boolean =>
+  [account, ...(account.quotaGroups ?? [])].some((group) => group.primaryWindow.usedPercent !== null || group.secondaryWindow.usedPercent !== null);
+
 /**
  * An account's availability in the vocabulary of Resources › Accounts & quotas: available, back soon, exhausted
- * (weekly window used up), unknown (no sample yet) or offline (paused, deactivated, signing in again). A gateway
+ * (weekly window used up) or offline (paused, deactivated, signing in again). An account without a limit reading
+ * serves requests, so it is available. A gateway
  * block (rate limited, quota used up) counts even when the last sample still shows room, until its window resets.
  */
 export function gatewayAccountAvailability(account: GatewayAccount, clock: number): AvailabilityState {
@@ -178,5 +199,63 @@ export function gatewayAccountAvailability(account: GatewayAccount, clock: numbe
     const backAt = [account.primaryWindow.resetAt, account.secondaryWindow.resetAt].find((resetAt) => resetAt !== null && !lapsed(resetAt)) ?? null;
     return { state: account.status === "QUOTA_EXCEEDED" && backAt !== null && Date.parse(backAt) - clock > ACCOUNT_SOON_WINDOW_MS ? "exhausted" : "soon", backAt };
   }
-  return best;
+  return best.state === "unknown" ? { state: "available", backAt: null } : best;
+}
+
+export interface GatewayProviderRow {
+  provider: string; accounts: number; ready: number;
+  /** When no account is ready: the first one's return, if known. */
+  backAt: string | null;
+  usage: GatewayUsageAggregate | null; pool: GatewayPool | null;
+}
+
+/** One row per provider that has accounts or had traffic, busiest first. */
+export function gatewayProviderRows(dashboard: GatewayDashboard, accounts: GatewayAccount[], clock: number): GatewayProviderRow[] {
+  const names = new Set<string>([...dashboard.providers.map((row) => row.key), ...accounts.map((account) => account.provider)]);
+  return [...names].map((provider) => {
+    const own = accounts.filter((account) => account.provider === provider);
+    const states = own.map((account) => gatewayAccountAvailability(account, clock));
+    return {
+      provider, accounts: own.length, ready: states.filter((state) => state.state === "available").length,
+      backAt: states.flatMap((state) => (state.backAt ? [state.backAt] : [])).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null,
+      usage: dashboard.providers.find((row) => row.key === provider) ?? null, pool: dashboard.pools.find((pool) => pool.provider === provider) ?? null
+    };
+  }).sort((a, b) => (b.usage?.requests ?? 0) - (a.usage?.requests ?? 0) || b.accounts - a.accounts);
+}
+
+export interface GatewayAttention {
+  key: string; tone: "critical" | "warning"; title: string; detail: string;
+  action: { label: string; accountId: string } | { label: string; logs: GatewayRequestLogFilter } | null;
+}
+
+/** What the operator should look at now, most urgent first; empty when the gateway needs nothing. */
+export function gatewayAttention(input: { dashboard: GatewayDashboard; accounts: GatewayAccount[]; health: GatewayHealth | null; clock: number }): GatewayAttention[] {
+  const { dashboard, accounts, health, clock } = input;
+  const items: GatewayAttention[] = [];
+  for (const account of accounts) {
+    const status = chipStatus(account);
+    if (status !== "REAUTH_REQUIRED" && status !== "VERIFY_REQUIRED" && status !== "DEACTIVATED") continue;
+    items.push({ key: account.id, tone: "critical", title: `${providerLabel(account.provider)}: ${accountName(account)}`,
+      detail: status === "REAUTH_REQUIRED" ? "The provider rejected this account's sign-in or key." : status === "VERIFY_REQUIRED" ? "Google wants this account verified before it answers." : "The provider deactivated this account.",
+      action: { label: status === "REAUTH_REQUIRED" ? "Sign in again" : status === "VERIFY_REQUIRED" ? "Verify" : "Open account", accountId: account.id } });
+  }
+  for (const signal of health?.signals ?? []) {
+    if (signal.status === "DEGRADED" || signal.status === "UNAVAILABLE") {
+      items.push({ key: signal.key, tone: signal.status === "UNAVAILABLE" ? "critical" : "warning", title: `${signal.label} is ${signal.status === "UNAVAILABLE" ? "unavailable" : "slow"}`, detail: signal.detail, action: null });
+    }
+  }
+  const rows = gatewayProviderRows(dashboard, accounts, clock);
+  // Limited accounts come back on their own; paused and signed-out ones are the operator's choice or listed above.
+  const full = rows.filter((row) => row.ready === 0 && accounts.some((account) => account.provider === row.provider && gatewayAccountAvailability(account, clock).state !== "offline"));
+  for (const { provider, usage } of rows.filter((row) => !full.includes(row))) {
+    if (usage && usage.errors > 0 && usage.errors + usage.rateLimited === usage.requests) {
+      items.push({ key: `failed:${provider}`, tone: "critical", title: `${providerLabel(provider)} answered nothing`,
+        detail: `None of its ${usage.requests.toLocaleString("en-US")} requests in this period succeeded.`, action: { label: "See requests", logs: { providers: [provider as GatewayProvider] } } });
+    }
+  }
+  if (full.length > 0) {
+    items.push({ key: "full", tone: "warning", title: full.length === 1 ? `${providerLabel(full[0]!.provider)} is at its limit` : `${full.length} providers are at their limit`,
+      detail: full.map((row) => `${full.length === 1 ? "" : `${providerLabel(row.provider)} · `}${row.backAt ? formatCountdown(row.backAt, clock) : "no reset time reported"}`).join("; "), action: null });
+  }
+  return items;
 }

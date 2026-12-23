@@ -144,7 +144,7 @@ session, login or provider request.
 
 Modes: `--cli <key> --version <v>` (one candidate), `--cli <key> --binary <path>`
 (an already staged binary, for the five CLIs Space does not version), `--scheduled`
-(every managed CLI whose stable version differs from its `current` target) and
+(every managed CLI: its newer stable version, else its installed binary, so a verdict never goes stale; since 2026-12-22) and
 `--inventory` (the binaries the wrappers resolve today). Tests:
 `node --test scripts/tests/cli-canary.test.mjs` (13 tests, including an
 end-to-end run of a fake binary inside the namespace).
@@ -203,6 +203,12 @@ unchanged; SRI (equal to the registry's), SHA-256 `6d6889ae…` and git head `04
 from and rolls back to. The canary from the change's worktree: `0.26.6-space.1` `PASS` 19/19,
 `ELIGIBLE_FOR_REVIEWED_PROMOTION`. As on 2026-10-28, stable's live deploy refuses the new inputs until a stable hotfix moves
 its three Qwen pins (`qwen_package_json_sha256`, `qwen_package_lock_sha256`, `qwen_patcher_sha256`); that hotfix lands
+before the promote that carries this change.
+
+**Qwen rebased onto 0.31.0 on 2026-12-22** (the scheduled canary blocked Qwen with `PATCH_REBASE_REQUIRED`): the same
+byte-identical chunk (pre-image `768e031a…`) and patch; SRI, SHA-256 `c93765fe…` and git head `32afa1eea9` are re-pinned as
+`0.31.0-space.1`. New optional `@qwen-code/native-*` packages hold helper binaries only (ripgrep, landlock, session scan), not
+the CLI. `0.29.4-space.1` becomes `QWEN_PREVIOUS_PATCHED_VERSION`. As before, a pins-only stable hotfix sets `qwen_next_*_sha256`
 before the promote that carries this change.
 
 **Qwen rebased onto 0.29.4 on 2026-12-06** (`engproj:OfWJmEkFgJbV`; the scheduled canary blocked Qwen with `PATCH_REBASE_REQUIRED`):

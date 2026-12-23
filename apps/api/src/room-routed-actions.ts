@@ -3,6 +3,7 @@ import type { BrowserHostActorContext } from "@space/browser-host";
 import { SpaceConflictError } from "@space/runtime";
 import type { createRoomPaneCommands } from "./room-pane-commands.js";
 import type { createRoomQuickActions, RoomQuickActionResult } from "./room-quick-actions.js";
+import { withCauseCode } from "./error-cause.js";
 
 /** Decisions arrive only after Room Agent has durably claimed the original request. */
 export function createRoomRoutedActions(options: {
@@ -14,7 +15,7 @@ export function createRoomRoutedActions(options: {
   return async (roomId: string, command: Exclude<RoomMiniRoute, { type: "ADVANCED" | "CHAT" }>, requestId: string,
     traceId: string, actor?: BrowserHostActorContext): Promise<RoomQuickActionResult> => {
     if (command.type === "CONTROL") {
-      if (!options.control) throw new SpaceConflictError("Space control is unavailable.");
+      if (!options.control) throw withCauseCode(new SpaceConflictError("Space control is unavailable."), "RUNTIME_NOT_READY");
       return options.control(roomId,command,requestId,actor);
     }
     if (command.type === "CLARIFY") return { summary: command.reason };

@@ -177,12 +177,9 @@ export async function authenticateLogin(input: LoginInput, config: AuthConfig): 
     return null;
   }
 
-  if (input.email.toLowerCase() !== config.operatorEmail.toLowerCase()) {
-    return null;
-  }
-
+  // Hashed before the email is compared, so the answer's time does not name the operator's address.
   const ok = await verifyPassword(input.password, config.operatorPasswordHash);
-  return ok ? { id: "user:operator", email: config.operatorEmail, role: "ADMIN" } : null;
+  return ok && input.email.toLowerCase() === config.operatorEmail.toLowerCase() ? { id: "user:operator", email: config.operatorEmail, role: "ADMIN" } : null;
 }
 
 const maximumEphemeralSessionTtlSeconds = 60 * 60 * 12;

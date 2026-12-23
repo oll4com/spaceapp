@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./native-cluster": {
+      "types": "./dist/native-cluster.d.ts",
+      "import": "./dist/native-cluster.js"
     }
   },
   "scripts": {

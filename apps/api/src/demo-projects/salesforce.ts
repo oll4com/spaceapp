@@ -390,9 +390,7 @@ export class SalesforceApi {
     } catch (error) {
       if (
         error instanceof SalesforceError &&
-        (error.code === "DUPLICATES_DETECTED" ||
-          /duplicate/i.test(error.message) ||
-          /Use one of these records/i.test(error.message))
+        (error.code === "DUPLICATES_DETECTED" || error.code === "DUPLICATE_VALUE")
       ) {
         let matchedId: string | null = null;
 

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppUpdateNotice, loadedEntry, servedEntry } from "../src/features/instance-badge/AppUpdateNotice.js";
 
-const page = (entry: string) => `<!doctype html><html><head><script type="module" crossorigin src="${entry}"></script></head><body></body></html>`;
+const page = (entry: string) => `<!doctype html><html><head><script type="importmap">{"imports":{"/assets/index-stable00.js":"/assets/index-other000.js"}}</script><script type="module" crossorigin src="${entry}"></script></head><body></body></html>`;
 const served = (entry: string) => vi.fn(async () => new Response(page(entry))) as unknown as typeof fetch;
 
 describe("AppUpdateNotice", () => {

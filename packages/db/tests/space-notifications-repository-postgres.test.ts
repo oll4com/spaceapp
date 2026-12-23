@@ -68,6 +68,19 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
     }
   });
 
+  it("operator-approved 22/12: a waiting card moves to another key in place, never onto a waiting card's key nor once closed, in both stores", async () => {
+    for (const [name, store] of [["pg", repository], ["memory", new InMemorySpaceNotificationsRepository()]] as const) {
+      const { notification: card } = await store.raise({ ...raise("pane:open", "room:a"), dedupeKey: `move:${name}:a` });
+      const { notification: other } = await store.raise({ ...raise("pane:open", "room:a"), dedupeKey: `move:${name}:b` });
+      const change = { roomId: "room:b", paneId: null, source: "NOUS" as const, kind: "NEEDS_HANDS", title: "Moved", body: "b", link: { roomId: "room:b" }, dedupeKey: `move:${name}:c`, payload: { carried: [{ id: card.id }] } };
+      expect(await store.move(owner, card.id, { ...change, dedupeKey: other.dedupeKey })).toBeNull();
+      expect(await store.move("user:else", card.id, change)).toBeNull();
+      expect(await store.move(owner, card.id, change)).toMatchObject({ ...change, id: card.id, status: "OPEN", createdAt: card.createdAt });
+      for (const id of [card.id, other.id]) await store.setStatus(owner, id, "RESOLVED"); // the later counts in this file stay their own
+      expect(await store.move(owner, card.id, change)).toBeNull();
+    }
+  });
+
   it("12/12 (plan clipboard:wPbwNNNHg2q7 stage 7): a refresh keeps the translation, recall and history (a mail translation only on its link), and earlierCard finds a subject's closed card, in both stores", async () => {
     for (const [name, store] of [["pg", repository], ["memory", new InMemorySpaceNotificationsRepository()]] as const) {
       const key = `mail-copilot:s7-${name}`;

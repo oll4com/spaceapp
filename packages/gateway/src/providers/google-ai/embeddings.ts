@@ -5,6 +5,7 @@
  */
 export const GOOGLE_AI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 /** AI Studio's classic `AIza…` keys and its newer `AQ.…` keys (6/11: new keys come only in that form). */
+// format: id-prefix
 export const GOOGLE_AI_KEY_PATTERN = /^(?:AIza[0-9A-Za-z_-]{35}|AQ\.[0-9A-Za-z_.-]{20,200})$/;
 /** Gemini embedding models served on Google AI key accounts; every other model stays on the OpenAI keys. */
 export const GEMINI_EMBEDDING_MODELS = new Set(["gemini-embedding-001"]);
@@ -67,7 +68,7 @@ export async function geminiEmbed(apiKey: string, model: string, request: Gemini
 
 /** What a failed answer says about the key: a refused key, an empty prepay or billing account, a rate limit, or a provider fault. */
 export function classifyGoogleAiFailure(status: number, text: string): "rejected" | "quota" | "rate_limit" | "transient" | "surface" {
-  if (status === 401 || status === 403 || /API_KEY_INVALID|API key not valid/i.test(text)) return "rejected";
+  if (status === 401 || status === 403 || text.includes("API_KEY_INVALID")) return "rejected";
   if (status === 402 || /prepayment credits|billing/i.test(text)) return "quota";
   if (status === 429) return "rate_limit";
   if (status >= 500) return "transient";
@@ -81,7 +82,7 @@ export function classifyGoogleAiFailure(status: number, text: string): "rejected
 export function googleRetrySeconds(text: string, nowMs = Date.now()): number | null {
   let details: { "@type"?: string; retryDelay?: string; violations?: { quotaId?: string }[] }[] = [];
   try { details = (JSON.parse(text) as { error?: { details?: typeof details } }).error?.details ?? []; } catch { return null; }
-  if (details.some((detail) => detail.violations?.some((violation) => /PerDay/i.test(violation.quotaId ?? "")))) {
+  if (details.some((detail) => detail.violations?.some((violation) => violation.quotaId?.includes("PerDay")))) {
     const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "numeric", minute: "numeric", second: "numeric" })
       .formatToParts(new Date(nowMs)).map((part) => [part.type, Number(part.value)]));
     return 24 * 3600 - ((parts.hour ?? 0) * 3600 + (parts.minute ?? 0) * 60 + (parts.second ?? 0)) + 60;

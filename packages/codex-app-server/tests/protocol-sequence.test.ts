@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildCodexAppServerProcessEnv,
+  CodexAppServerError,
   createCodexAppServerControlService,
   resolveCodexAppServerRequestUserInput,
   runCodexAppServerStdioGoalSession,
@@ -590,6 +591,17 @@ class GoalParityFakeProcess extends EventEmitter implements CodexAppServerStdioP
 }
 
 describe("Codex App Server bounded turn sequence", () => {
+  it("answers EXITED instead of an uncaught EPIPE when the process dies before the first write", async () => {
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true,
+      stdin: Object.assign(new EventEmitter(), { write: () => {
+        // An "error" event without a listener throws, as the stream's own would outside any promise.
+        queueMicrotask(() => { child.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" })); child.emit("exit", 1); });
+        return true;
+      } }) });
+    await expect(runCodexAppServerStdioTurnSession({ command: "codex", env: testEnv(), prompt: "x", spawnProcess: () => child }))
+      .rejects.toMatchObject({ code: "EXITED" });
+  });
+
   it("acknowledges user-input requests without fabricating user authorization", () => {
     expect(resolveCodexAppServerRequestUserInput({
       method: "item/tool/requestUserInput",
@@ -1459,7 +1471,17 @@ describe("Codex App Server bounded turn sequence", () => {
 
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toBe("Codex App Server thread/start returned an error.");
+    expect(error).toMatchObject({ code: "RPC_FAILED", method: "thread/start" });
     expect((error as Error).message).not.toContain("secret thread failure detail");
+  });
+
+  it.each([["error", "COMMAND_UNAVAILABLE"], ["exit", "EXITED"], ["garbage", "PROTOCOL_ERROR"], ["silence", "TURN_TIMEOUT"]])(
+    "Φ3 (38): tags a session that ended by %s with %s", async (fault, code) => {
+    const fake = new ProtocolFakeProcess();
+    fake.stdin.write = () => { if (fault === "garbage") fake.stdout.emit("data", "not json\n"); else if (fault !== "silence") fake.emit(fault, new Error("spawn codex ENOENT")); return true; };
+    const error = await runCodexAppServerStdioTurnSession({ command: "codex", env: testEnv(), prompt: "p", timeoutMs: 50, spawnProcess: () => fake }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(CodexAppServerError);
+    expect(error).toMatchObject({ code });
   });
 
   it("retries a rejected resume once on the same thread before submitting input", async () => {

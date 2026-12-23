@@ -13,7 +13,8 @@ import {
 } from "@space/contracts";
 import { readAzureAccountCredits } from "./gateway/azure-account-credits.js";
 import { GATEWAY_FREE_POOL_NAMES } from "./gateway/free-ledger.js";
-import { anthropicMonthSpendUsd } from "./claude-usage-services.js";
+import type { GatewayAccountRecord } from "@space/db";
+import { anthropicMonthSpendUsd, claudeApiKeyStopped } from "./claude-usage-services.js";
 import { getLastKnownJevCredits } from "./room-decisions.js";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
 
@@ -1017,12 +1018,12 @@ async function queryMake(apiKey: string): Promise<ApiProviderAccount[]> {
  * The Claude API (operator request 2026-10-24) from Space Gateway's Anthropic bill sync: a day Anthropic has not posted yet
  * counts the gateway's estimate. Anthropic's Admin API has no credit balance, so with the credits set in Space Gateway the
  * balance is those credits minus the recorded bill (`postedUsd`: every posted cost row); without them `usage` is this UTC
- * month's spend and `limit` the monthly budget.
+ * month's spend and `limit` the monthly budget. `stopped`: Anthropic refuses the key now, so the budget set in Space is not shown as money left.
  * shortcut: every recorded day counts against the credits, so a bill paid by card before the grants would lower the balance;
  * add a start date to the credits if that happens.
  */
 export function anthropicProviderAccount(report: GatewayAnthropicBillingReport, settings: { budgetUsd: number | null; creditsUsd: number | null },
-  postedUsd: number, nowMs: number): ApiProviderAccount {
+  postedUsd: number, nowMs: number, stopped: { statusReason?: string | null } | null = null): ApiProviderAccount {
   const base = { id: "anthropic", providerId: "anthropic", label: "Claude API (Anthropic)", currency: "USD" } as const;
   if (!report.status.configured) {
     return { ...base, status: "UNCONFIGURED", balance: null,
@@ -1034,7 +1035,8 @@ export function anthropicProviderAccount(report: GatewayAnthropicBillingReport, 
   const weekStart = new Date(nowMs - 6 * 86_400_000).toISOString().slice(0, 10);
   const spent = (keep: (day: string) => boolean) => report.days.filter((day) => keep(day.day))
     .reduce((sum, day) => sum + (day.reported ? day.organizationUsd : day.gatewayEstimateUsd), 0);
-  const { budgetUsd, creditsUsd } = settings;
+  const { creditsUsd } = settings;
+  const budgetUsd = stopped ? null : settings.budgetUsd;
   const month = anthropicMonthSpendUsd(report, nowMs) ?? 0;
   const budgetLeft = budgetUsd === null ? null : budgetUsd - month;
   const used = postedUsd + report.days.filter((day) => !day.reported).reduce((sum, day) => sum + day.gatewayEstimateUsd, 0);
@@ -1048,8 +1050,10 @@ export function anthropicProviderAccount(report: GatewayAnthropicBillingReport, 
   return {
     ...base,
     ...meter,
-    status: (creditsLeft !== null && creditsLeft <= 0) || (budgetLeft !== null && budgetLeft <= 0) ? "EXHAUSTED" : "CONNECTED",
+    ...(stopped ? { remainingPercent: 0 } : {}),
+    status: stopped || (creditsLeft !== null && creditsLeft <= 0) || (budgetLeft !== null && budgetLeft <= 0) ? "EXHAUSTED" : "CONNECTED",
     detail: [
+      ...(stopped ? [`Stopped by Anthropic: ${stopped.statusReason ?? "usage limit reached"}`] : []),
       ...(creditsUsd !== null ? [`Credits used ${money(used)}`] : []),
       `Today ${money(spent((day) => day === today))}${posted ? "" : " (estimate)"}`,
       `7 days ${money(spent((day) => day >= weekStart))}`,
@@ -1091,16 +1095,16 @@ export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount,
     const meter = row ? { balance: usd && row.left !== null ? `$${row.left.toFixed(2)}${row.spent.estimated ? " (estimate)" : ""}` : null, currency: usd ? "USD" : null,
       usage: row.spent.tokens ? `${row.spent.tokens} tokens` : null,
       limit: row.granted?.amount != null ? (usd ? `$${row.granted.amount.toFixed(2)}` : `${row.granted.amount} tokens`) : null,
-      remainingPercent: row.leftPercent, ...(row.models.length ? { models: row.models.slice(0, 30) } : {}),
+      remainingPercent: row.leftPercent, ...(row.models.length ? { models: row.models } : {}),
       // The real billing balance of the whole shared credit is the card (nous_msg:d6183c9a, e5dcac0f); the pool's own $200 stop stays in the detail.
       ...(row.sharedCredit ? { sharedBalance: row.sharedCredit, currency: row.sharedCredit.currency, balance: money(row.sharedCredit.left),
         usage: money(Math.max(0, row.sharedCredit.granted - row.sharedCredit.left)), limit: money(row.sharedCredit.granted),
         remainingPercent: Math.max(0, Math.min(100, Math.round((row.sharedCredit.left / row.sharedCredit.granted) * 1000) / 10)) } : {}) } : { balance: null, currency: null };
     // The provider's own words beside ours (7/12: Inception said "Free tier limit reached" while the 100M grant ledger showed 89M left).
     const said = reasons.get(provider) ? ` (provider said: ${reasons.get(provider)})` : "";
-    // AMD Token Lab's 403 access_expired (6/12): the key is fine, the access period ended (key-pools.ts keeps it QUOTA_EXCEEDED).
-    const ended = spent && /access_expired|access period has ended/i.test(reasons.get(provider) ?? "")
-      ? ` · Access period ended${row?.validUntil ? ` (${Number(row.validUntil.slice(8, 10))}/${Number(row.validUntil.slice(5, 7))})` : ""}, waiting for ${GATEWAY_POOL_LABELS[provider]} to add points` : null;
+    // AMD Token Lab's 403 access_expired (6/12): the key is fine, its grant's last day passed (key-pools.ts keeps it QUOTA_EXCEEDED).
+    const ended = spent && row?.validUntil && row.validUntil < sampledAt.slice(0, 10)
+      ? ` · Access period ended (${Number(row.validUntil.slice(8, 10))}/${Number(row.validUntil.slice(5, 7))}), waiting for ${GATEWAY_POOL_LABELS[provider]} to add points` : null;
     // Space Gateway refuses a dollar grant at 90% spent (key-pools.ts CREDIT_STOP; 11/12: Z.AI $270.58 of $300 refused while advice said "use now").
     const stopped = usd && row.left !== null && row.left <= row.granted!.amount! * 0.1;
     const state = serving ? (stopped ? " · at Space Gateway's 90% stop: it sends nothing more there" : "")
@@ -1140,7 +1144,7 @@ export function createApiProviderAccountProvider(
       configured: () => Promise<boolean>;
     };
     /** Space Gateway's accounts; its key pools join the list (gatewayPoolProviderAccounts). */
-    gatewayAccounts?: () => Promise<Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null; label?: string; id?: string }>>;
+    gatewayAccounts?: () => Promise<Array<Pick<GatewayAccount, "provider" | "status"> & Partial<Pick<GatewayAccountRecord, "statusReason" | "label" | "id" | "source" | "blockedUntil">>>>;
     /** The free-token ledger the pool rows show (granted, spent, left). */
     freeLedger?: () => Promise<GatewayFreeLedger>;
   } = {}
@@ -1165,10 +1169,11 @@ export function createApiProviderAccountProvider(
         const queries: Promise<ApiProviderAccount | ApiProviderAccount[]>[] = [];
 
         if (anthropic) {
-          queries.push(Promise.all([anthropic.billing(), anthropic.settings(), anthropic.usage()])
-            .then(([report, settings, rows]) => anthropicProviderAccount(report,
+          queries.push(Promise.all([anthropic.billing(), anthropic.settings(), anthropic.usage(), options.gatewayAccounts?.().catch(() => []) ?? []])
+            .then(([report, settings, rows, accounts]) => anthropicProviderAccount(report,
               { budgetUsd: settings.anthropicMonthlyBudgetUsd ?? null, creditsUsd: settings.anthropicCreditsUsd ?? null },
-              rows.filter((row) => row.source === "COST").reduce((sum, row) => sum + row.value, 0) / 100, now().getTime()))
+              rows.filter((row) => row.source === "COST").reduce((sum, row) => sum + row.value, 0) / 100, now().getTime(),
+              claudeApiKeyStopped(accounts, now().getTime())))
             // A clean install (no key) whose read fails, e.g. before the gateway is ready, stays hidden as UNCONFIGURED (1.2.0 lab).
             .catch(async (err: unknown): Promise<ApiProviderAccount> => ({
               id: "anthropic", providerId: "anthropic", label: "Claude API (Anthropic)", balance: null, currency: "USD",

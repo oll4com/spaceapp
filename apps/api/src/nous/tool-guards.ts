@@ -5,12 +5,12 @@ import { GmailMailboxError } from "../job-apply/gmail-mailbox.js";
 import { SpaceNotFoundError } from "@space/runtime";
 import { clipText } from "./tool-definitions.js";
 import type { OwnerQuietState } from "../owner-clock.js";
-import { DEVICE_APPROVAL, namedSignins, OPERATOR_HANDS, OPERATOR_ORDER_ID, RESET_ASK, resetRefusal, VAULT_SIGNIN_ASK, vaultSigninHold } from "../signin-readback.js";
-import { siteSigninDomain, publicSiteHost } from "@space/contracts";
+import { namedSignins, OPERATOR_HANDS, OPERATOR_ORDER_ID, RESET_ASK, resetRefusal, VAULT_SIGNIN_ASK, vaultSigninHold } from "../signin-readback.js";
+import { siteSigninDomain, publicSiteHost, type PlanWaitsOn } from "@space/contracts";
 import type { SiteSigninsRepository } from "@space/db";
 import { type InstanceLinkView, type LinkParity } from "../instance-link/routes.js";
 import type { LinkSyncCategory } from "../instance-link/settings-sync.js";
-import { needsOperatorHandsText } from "@space/contracts";
+import { NEEDS_YOU_ASKS, NEEDS_YOU_GO_NOW, NEEDS_YOU_HANDS_EXTRAS, needsOperatorHandsText, type NeedsYouAsks, type NeedsYouEvidence, type OperatorHands } from "@space/contracts";
 import { z } from "zod";
 import { resolveControlSettingsAction } from "../space-control-settings.js";
 import {
@@ -20,16 +20,18 @@ import {
   type NousDecisionCategory, type Pane, type SpaceNotification, type TaskItem,
   type NousTurnReason
 } from "@space/contracts";
-import { DEFERRAL_FOLLOWUP_MIN_MS, deferralHold } from "./daily-review.js";
+import { DEFERRAL_FOLLOWUP_MIN_MS } from "./daily-review.js";
 import { roomAgentControlRisk } from "../room-agent-tools.js";
-import { CLAUDE_PANE_MODEL_PREFIX, claudePaneModelFamily } from "../cli-native-model-picker.js";
-import { classifyNousOutgoing, type NousAllowances } from "./guardrails.js";
+import { CLAUDE_PANE_MODEL_PREFIX, claudePaneModelFamily } from "../cli-adapters/model-picker.js";
+import type { Effect } from "../effects.js";
+import type { NousAllowances } from "./guardrails.js";
+import { paneTextVerdict, type BriefScope } from "./pane-text-effects.js";
 import {
   sameCardSubject
 } from "./pane-notices.js";
 import type { CouncilRun } from "@space/contracts";
 import { type NotificationRaiseInput } from "@space/contracts";
-import { pathPattern, SPACE_INSTALL_ROOT, type NousHoldCode } from "@space/contracts";
+import { CLAUDE_MODEL_FAMILIES, pathPattern, SPACE_INSTALL_ROOT, type NousHoldCode } from "@space/contracts";
 
 /** R20-fail-1 (a): why Space Control would refuse a decision's batch on the operator's yes (its schema, settings.update's domains), or null. */
 export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknown>>): string | null {
@@ -53,7 +55,7 @@ export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknow
 
 // Designed refusals, not mistakes: the throw sites mark private or mode-700 files, the workspace boundary and answers that name the next call (nearest paths, branches, the repo holding it) with these codes (R84).
 export const NAMES_NEXT_CALL: ReadonlySet<NousHoldCode> = new Set(["SECRET_PATH", "PRIVATE_FILE", "SCHEMA", "NOT_FOUND", "AMBIGUOUS_REF", "OPERATOR_RESTORED",
-  "IS_FOLDER", "BINARY_FILE", "TOO_BIG", "FILE_EXISTS", "NOT_WRITABLE", "NOT_REGULAR_FILE", "PLAN_DEPENDENCY", "PLAN_HAS_NO_STEPS"]);
+  "IS_FOLDER", "BINARY_FILE", "TOO_BIG", "FILE_EXISTS", "NOT_WRITABLE", "NOT_REGULAR_FILE", "PLAN_DEPENDENCY", "PLAN_HAS_NO_STEPS", "ALREADY_DONE"]);
 /** Space Control failure codes (space-control.ts holdEvidence) that are refusals naming the fix: a missing watch or profile, a CLI restarted under the switch, a wrong shape, a busy or unsupported model change, a model the menu lacks, the Vault fence and the MCP gate. */
 export const HELD_CONTROL_CODES: ReadonlySet<string> = new Set(["NOT_FOUND", "SESSION_CHANGED", "SCHEMA", "PANE_BUSY", "MODEL_UNSUPPORTED", "MODEL_NOT_IN_MENU", "EFFORT_NOT_IN_MENU", "VAULT_FILL", "MCP_HELD", "MCP_ASK"]);
 export const PANE_READY_NEXT = " Read the pane (space_read_pane) and act on what it shows now: answer its current question, or try again in a minute if it is still starting.";
@@ -121,13 +123,14 @@ export const datedNotes = (notes: Array<{ updatedAt: string }>) => notes.some((n
 export { eachPaneModel } from "./set-pane-model-panes.js";
 
 import { literalArgs } from "./literal-args.js";
+import { declaredHands, HANDS_LABEL, SECURITY_HANDS } from "./operator-hands.js";
 type ZodIssue = z.ZodError["issues"][number];
 /** A union's refusal lists the issues of the branch nearest the input (fewest issues, the last on a tie), each with its full path, so the next call is right (R17-4). */
-export function nearestIssues(issues: readonly ZodIssue[], path: PropertyKey[] = []): Array<{ path: string; message: string }> {
+export function nearestIssues(issues: readonly ZodIssue[], path: PropertyKey[] = []): Array<{ path: string; message: string; unknownKeys?: string[] }> {
   return issues.flatMap((issue) => {
     const at = [...path, ...issue.path];
     if (issue.code === "invalid_union" && issue.errors.length) return nearestIssues(issue.errors.reduce((best, branch) => branch.length <= best.length ? branch : best), at);
-    return [{ path: at.join(".") || "arguments", message: issue.message }];
+    return [{ path: at.join(".") || "arguments", message: issue.message, ...(issue.code === "unrecognized_keys" ? { unknownKeys: issue.keys } : {}) }];
   });
 }
 
@@ -228,7 +231,7 @@ function namesArg(stray: string, key: string): boolean {
 
 /** Step log 5-7/12 (4 INBOX turns refused "requests: expected array, received string"): an outcome naming no request in a turn that answers no operator message has nothing to record. */
 export function noOutcomeToReport(tool: string, raw: Record<string, unknown>, turn: { operatorMessage?: unknown; replyTo?: readonly string[] } | undefined): { ok: true; display: string; result: string } | null {
-  return tool === "space_nous_outcome" && raw.requests === undefined && !turn?.operatorMessage && !turn?.replyTo?.length
+  return tool === "space_nous_outcome" && (raw.requests === undefined || (Array.isArray(raw.requests) && !raw.requests.length)) && !turn?.operatorMessage && !turn?.replyTo?.length
     ? { ok: true, display: "No outcome to report", result: "Nothing recorded: this turn answers no operator message, so it needs no outcome." } : null;
 }
 
@@ -321,15 +324,14 @@ export function ignoredArgsNote(schema: unknown, raw: Record<string, unknown>): 
 
 // A card recommending a quiet-hours slot while another option is a daytime slot is held; ruleDiffers says why the night one.
 // Shortcut: the offered options are taken as before the deadline (the card names none); read a deadline from the item when a card carries one.
-export function nightSlotNote(item: { options?: string[]; recommended?: string }, quiet: Pick<OwnerQuietState, "enabled" | "zoneSet" | "start" | "end" | "night">): string | null {
-  if (!item.recommended || !item.options?.length || !quiet.enabled || !quiet.zoneSet || quiet.start === quiet.end) return null;
+export function nightSlotNote(item: { options?: string[]; recommended?: string; slots?: string[] }, quiet: Pick<OwnerQuietState, "enabled" | "zoneSet" | "start" | "end" | "night">): string | null {
+  if (!item.recommended || !item.options?.length || !item.slots?.length || !quiet.enabled || !quiet.zoneSet || quiet.start === quiet.end) return null;
   const minutesOf = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
   const [from, to] = [minutesOf(quiet.start), minutesOf(quiet.end)];
   const inQuiet = (at: number) => from < to ? at >= from && at < to : at >= from || at < to;
-  const time = (text: string) => { const match = /\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/.exec(text); return match ? Number(match[1]) * 60 + Number(match[2]) : null; };
-  const night = (text: string) => { const at = time(text); return at !== null ? inQuiet(at) : /\b(?:tonight|overnight)\b|απόψε|αποψε/i.test(text) || (quiet.night && /\bnow\b|τώρα|τωρα/i.test(text)); };
-  if (!night(item.recommended)) return null;
-  const day = item.options.find((option) => option !== item.recommended && time(option) !== null && !night(option));
+  const slots = item.slots, night = (slot: string | undefined) => slot === "NOW" ? quiet.night : slot !== undefined && slot !== "ANY" && inQuiet(minutesOf(slot));
+  if (!night(slots[item.options.indexOf(item.recommended)])) return null;
+  const day = item.options.find((option, index) => option !== item.recommended && slots[index] !== undefined && slots[index] !== "NOW" && slots[index] !== "ANY" && !night(slots[index]));
   return day ? `The card recommends "${clipText(item.recommended, 80)}", inside the operator's quiet hours (${quiet.start}-${quiet.end}), while "${clipText(day, 80)}" is a daytime slot. `
     + "Recommend the daytime slot; nothing was raised. Only if the night slot is needed (the deadline falls before the day one), raise the item again with ruleDiffers saying so." : null;
 }
@@ -340,6 +342,7 @@ export const HANDOFF_ASK = /^(HANDOFF_REQUESTED|BROWSER_HANDOFF_REQUESTED)$/;
 export const ASK_PANE_KEY = /^(?:nous:pane:|nous:closed-pane:|browser-handoff:|job-apply:handoff:)(pane:[A-Za-z0-9_-]+)$/;
 export const operatorAsk = (item: Pick<SpaceNotification, "kind" | "source" | "dedupeKey" | "payload">) => HANDS_ASK.test(item.kind)
   || Boolean((item.payload.ask as { code?: unknown } | undefined)?.code)
+  // format: id-prefix
   || (item.source === "NOUS" && /^nous:(pane|plan|closed-pane):/.test(item.dedupeKey ?? ""));
 /** Null when Nous may close a Needs you item with a reason, else what makes it the operator's: a sign-in or code, pairing, a Vault change, payment or KYC, their own interview or test (nous_msg:6573b247). */
 export const PAIRING_ASK = /\bpairing\b|\bpair (?:a |the |this |my |his )?(?:device|phone|app|browser)\b|σύζευξ/i;
@@ -350,9 +353,15 @@ export const VAULT_ASK = new RegExp(String.raw`\bopen (?:the |your )?${VAULT_WOR
 const PAYMENT_ASK = /\b(?:pay(?:ment|ing)?|paid|invoice|billing|checkout|purchase|credit card|debit card|card details|bank transfer|wire transfer|top[- ]?up|kyc|identity verification|verify (?:your|my|his) identity|passport|id document)\b|πληρω|ταυτοποίησ/i;
 const OWN_TEST_ASK = /\binterview|\bassessment\b|\bexam\b|\b(?:coding|skills?|online|technical|take[- ]home|aptitude|personality) (?:test|challenge|quiz)\b|συνέντευξ/i;
 export const securityAsk = (item: Pick<SpaceNotification, "kind" | "source" | "title" | "body" | "payload">): string | null => {
+  const declared = declaredHands(item.payload), security = declared.find((hands) => SECURITY_HANDS.has(hands));
+  if (security) return HANDS_LABEL[security];
+  if (item.kind === "SIGN_IN" || HANDOFF_ASK.test(item.kind)) return "a sign-in";
+  if ((item.payload.ask as { code?: unknown } | undefined)?.code) return "a one-time code";
+  // Φ1.6: declared hands decide alone. Words stay for cards that declare none (copilots, older cards) or only OPERATOR_ORDER, which names no kind.
+  if (declared.length && !declared.includes("OPERATOR_ORDER")) return null;
   const text = `${item.title}\n${item.body ?? ""}`;
-  if (item.kind === "SIGN_IN" || HANDOFF_ASK.test(item.kind) || /\bsign[- ]?in\b|\blog[- ]?in\b|captcha/i.test(text)) return "a sign-in";
-  if ((item.payload.ask as { code?: unknown } | undefined)?.code || codeAsk([text]) || MFA_ASK.test(text)) return "a one-time code";
+  if (/\bsign[- ]?in\b|\blog[- ]?in\b|captcha/i.test(text)) return "a sign-in";
+  if (codeAsk([text]) || MFA_ASK.test(text)) return "a one-time code";
   if (PAIRING_ASK.test(text)) return "device pairing";
   if (VAULT_ASK.test(text)) return "a Vault change";
   if (PAYMENT_ASK.test(text)) return "a payment or KYC";
@@ -360,21 +369,18 @@ export const securityAsk = (item: Pick<SpaceNotification, "kind" | "source" | "t
   // Operator 27/11 (nous_msg:766ca4f6): Nous closed a held Crosschq ID.me check with a reason; an identity check is theirs alone too.
   return needsOperatorHandsText(`${text}\n${(item.payload.ask as { question?: unknown } | undefined)?.question ?? ""}`) ? "the operator's own identity check" : null;
 };
-/** A report that says the ask's work is done: a DONE report, or one that is no wait and says done or ok. */
-export const reportSaysDone = (report: { status: string; summary: string }) => report.status === "DONE"
-  || (!/^(WAITING|BLOCKED|NEEDS_DECISION|NEEDS_YOU|QUESTION|FAILED)$/.test(report.status) && /\b(done|ok|okay)\b/i.test(report.summary) && !/\bnot (done|ok|okay)\b/i.test(report.summary));
 
 /** Queue item 38: a pane close past the working/open-work guards (Space Control knows no `force`); never past a needs-you request (15/11). */
 
 /** R22-5: a DATE wait Nous just set on a plan or goal is a deferral the daily REVIEW weighs (tool row meta). */
-export const deferralMeta = (kind: "PLAN" | "GOAL", id: string, waits: { kind: string; what: string; until: string | null } | null | undefined) =>
-  waits?.kind === "DATE" ? { meta: { deferral: { kind, id, until: waits.until, what: waits.what } } } : {};
+export const deferralMeta = (kind: "PLAN" | "GOAL", id: string, waits: PlanWaitsOn | null | undefined) =>
+  waits?.kind === "DATE" ? { meta: { deferral: { kind, id, until: waits.until, what: waits.what, waitsOn: waits.hold ?? null } } } : {};
 
-const EFFORT_SUFFIX = /^(.+)-(minimal|low|medium|high|xhigh|max|ultra)$/i;
+const EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 /** The catalogue entry an asked id names: the same id in any case, or on a Claude Code pane the family a full id or bare name gives, as the room controller's findNativeCliModel maps it. */
 export function catalogueModel<T extends { id: string }>(modelId: string, models: readonly T[]): T | undefined {
   const wanted = modelId.trim().toLowerCase();
-  const family = claudePaneModelFamily(wanted) ?? /^(opus|sonnet|haiku|fable)$/.exec(wanted)?.[1];
+  const family = claudePaneModelFamily(wanted) ?? CLAUDE_MODEL_FAMILIES.find((known) => known === wanted);
   const exact = models.find((entry) => entry.id.toLowerCase() === wanted) ?? (family ? models.find((entry) => entry.id === `${CLAUDE_PANE_MODEL_PREFIX}${family}`) : undefined);
   if (exact) return exact;
   // Daily Nous errors 10/12 (×5): bare "claude-sonnet-5-5" asked of an OpenCode pane listing "space-gateway-claude/claude-sonnet-5-5"; only one provider's id is that model.
@@ -384,8 +390,8 @@ export function catalogueModel<T extends { id: string }>(modelId: string, models
 /** A modelId with a -high/-xhigh/-max suffix moves the suffix into reasoningEffort when the base model id is in the CLI's catalogue. */
 export function effortSuffixed(modelId: string, models?: ReadonlyArray<{ id: string; supportedReasoningEfforts: readonly string[] }>): { modelId: string; reasoningEffort: string } | null {
   if (!models?.length || models.some((entry) => entry.id.toLowerCase() === modelId.toLowerCase())) return null;
-  const match = EFFORT_SUFFIX.exec(modelId.trim());
-  if (!match) return null;
+  const match = /^(.+)-([a-z]+)$/i.exec(modelId.trim());
+  if (!match || !EFFORTS.has(match[2]!.toLowerCase())) return null;
   const base = match[1]!, rawEffort = match[2]!;
   const found = catalogueModel(base, models);
   if (!found) return null;
@@ -396,29 +402,22 @@ export function effortSuffixed(modelId: string, models?: ReadonlyArray<{ id: str
     : (effort === "xhigh" || effort === "max" || effort === "ultra") && supported.includes("high") ? "high" : effort;
   return { modelId: found.id, reasoningEffort: mapped };
 }
-/** 2026-11-06 REVIEW: the pools a quota-reset wait may name, by tokens.ts' pool keys (room is tokens.ts poolLocked). */
-export const QUOTA_POOLS: Array<[string, RegExp]> = [["claude", /\bclaude\b|\bopus\b|\bsonnet\b/i], ["codex", /\bcodex\b/i], ["gemini", /\bgemini\b|\bantigravity\b/i]];
-/** A pool the words rule out ("refused Gemini", "no Codex", "Gemini barred"): deferralProblem drops it before naming the waited pool. */
-export const RULED_OUT_POOL = /\b(?:refused|barred|no|not|without|except)\s+(?:the\s+)?(?:gemini|antigravity|claude|codex|opus|sonnet)\b|\b(?:gemini|antigravity|claude|codex|opus|sonnet)(?:\s*\([^)]*\))?\s+(?:is\s+|are\s+)?(?:barred|refused|excluded|not allowed)\b/gi;
 /** Work only Claude or Codex may do (CODE_MODEL_RULE): code, worktrees, the merge queue, builds. */
 // engproj:fTcGfVDycY6L: model names, MFA/one-time codes and the ops commands "space-queue promote|status" are not code work.
 export const CODE_WORK = /\b(?:(?<!\b(?:mfa|2fa|otp|one[- ]time|verification|security|login|sign[- ]in|auth(?:entication)?|confirmation|access|backup|recovery)\s)code|coding|fix(?:es)?|worktree|merge[- ]queue|space-queue(?!\s+(?:promote|status)\b)|apk|build|engineer[- ]copilot|test:deploy)\b/i;
-/** A wait on a provider's room that names no reset ("when Claude has room", "no provider room now", noRoomGuard's refusal). */
-export const ROOM_WAIT = /\bno (?:provider )?room\b|\bhas room\b|\bnoRoomGuard\b|\bwithout room\b|χωρίς (?:όριο|χώρο)/i;
 /** A freeze names a period work must not run and only the operator sets one; a freeze with no period (a UI freeze bug) passes. */
+export const PLAN_FREEZE = /\b(?:code|deploy(?:ment)?|release|change|merge|sales?|bf|cm|holiday)[ -]freeze\b|\bfreeze (?:until|till|through|ends?)\b|\bfreeze\b[^.\n]{0,20}\d{1,2}\/\d{1,2}|\d{1,2}\/\d{1,2}[^.\n]{0,20}\bfreeze\b|\bembargo\b|(?:μετά|πριν|λόγω)(?: (?:το|του))? π[άα]γ[ωώ]μ|π[άα]γωμα (?:έως|μέχρι|ως) |π[άα]γ[ωώ]μ[^.\n]{0,20}\d{1,2}\/\d{1,2}|\d{1,2}\/\d{1,2}[^.\n]{0,20}π[άα]γ[ωώ]μ/i;
 /** An operator message that holds work back: a freeze, pause, wait or stop, or a date it waits for (the loose check on a cited freeze order). */
 export const PLAN_HOLD_ORDER = /freez|pause|\bhold|\bstop|\bwait|\buntil\b|\bafter\b|\bembargo|π[άα]γ[ωώ]|σταμ[άα]τ|περ[ίι]μεν|μ[έε]χρι|μετ[άα]|\d{1,2}\/\d{1,2}/i;
-export const PLAN_FREEZE = /\b(?:code|deploy(?:ment)?|release|change|merge|sales?|bf|cm|holiday)[ -]freeze\b|\bfreeze (?:until|till|through|ends?)\b|\bfreeze\b[^.\n]{0,20}\d{1,2}\/\d{1,2}|\d{1,2}\/\d{1,2}[^.\n]{0,20}\bfreeze\b|\bembargo\b|(?:μετά|πριν|λόγω)(?: (?:το|του))? π[άα]γ[ωώ]μ|π[άα]γωμα (?:έως|μέχρι|ως) |π[άα]γ[ωώ]μ[^.\n]{0,20}\d{1,2}\/\d{1,2}|\d{1,2}\/\d{1,2}[^.\n]{0,20}π[άα]γ[ωώ]μ/i;
-/** A time wait over an hour whose words name no real hold (R31's classifier) is refused; an explicit reason overrides it (goal 35813e48). */
-export function runNowProblem(what: string, until: string | null | undefined, reason: string | undefined): string | null {
+/** A time wait over an hour that declares no hold is work for now; an explicit reason overrides it (goal 35813e48). */
+export function runNowProblem(what: string, until: string | null | undefined, held: boolean): string | null {
   // 14/11 REVIEW item 6: a wait whose time already passed holds nothing, whatever its words or reason (a follow-up's past time fails in followups.ts).
   if (until && Date.parse(until) <= Date.now()) return `Run it now: ${until} already passed, so "${what.replace(/\s+/g, " ").trim().slice(0, 160)}" waits on nothing. `
-    + "Do it in this turn, or set the time it really waits for (clear the wait when nothing holds it). Nothing was set.";
-  // A DATE wait with no time is held only by a hold its words name or a reason; the REVIEW counts each one naming no hold as a miss (deferralLines).
-  if (reason || (until && Date.parse(until) - Date.now() <= DEFERRAL_FOLLOWUP_MIN_MS) || deferralHold(what)) return null;
-  return `Run it now: nothing here needs a later time. "${what.replace(/\s+/g, " ").trim().slice(0, 160)}" names no fixed date or time from a third party or a deadline, `
-    + "no quota or allowance reset, no merge-queue ticket, no running job's ETA and not the operator's hands. Do it in this turn; if something real holds it, "
-    + "say so in the text or give reason (kept in the record). Nothing was set.";
+    + "Do it in this turn, or set the time it really waits for (clear the wait when nothing holds it).";
+  // A DATE wait with no time is held only by its hold or a reason; the REVIEW counts each one with neither as a miss (deferralLines).
+  if (held || (until && Date.parse(until) - Date.now() <= DEFERRAL_FOLLOWUP_MIN_MS)) return null;
+  return `Run it now: nothing here needs a later time. "${what.replace(/\s+/g, " ").trim().slice(0, 160)}" gives no hold, so nothing named holds it past the hour. `
+    + "Do it in this turn; if something real holds it, give waitsOn.hold (TIME, TICKET, PANE_TURN, OPERATOR, THIRD_PARTY, QUOTA_RESET) or reason (kept in the record).";
 }
 
 /** R13-12: the sites an EXTERNAL ask names (refs.site, then hosts in its texts; file names and e-mail addresses' domains left out), at most 5. */
@@ -430,7 +429,7 @@ export const FILE_SUFFIXES = new Set(["md", "json", "txt", "ts", "tsx", "js", "m
 export function withoutOwnAddresses<T>(value: T, own: readonly string[], keep: readonly string[] = []): T {
   if (!own.length) return value;
   const pattern = new RegExp(`(?<![\\w.+-])(?:${own.map((address) => address.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-]|\\.\\w)`, "gi");
-  const label = (address: string) => /@(?:gmail|googlemail)\.com$/i.test(address) ? "your Gmail" : `your ${address.split("@")[1]!.toLowerCase()} mailbox`;
+  const label = (address: string) => ["gmail.com", "googlemail.com"].includes(address.split("@")[1]!.toLowerCase()) ? "your Gmail" : `your ${address.split("@")[1]!.toLowerCase()} mailbox`;
   const walk = (entry: unknown): unknown => typeof entry === "string" ? entry.replace(pattern, label)
     : Array.isArray(entry) ? entry.map(walk)
     : entry && typeof entry === "object" ? Object.fromEntries(Object.entries(entry).map(([key, inner]) => [key, keep.includes(key) ? inner : walk(inner)])) : entry;
@@ -440,10 +439,6 @@ export const CARD_KEEP = ["room", "pane", "ref", "target", "steps"];
 export const ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 /** An account a text names: a Reddit user (u/name) or an e-mail address. */
 export const ACCOUNT_NAMED = /(?<![\w/@.+-])(?:u\/[\w-]{3,}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)/gi;
-// A sign-up or enrolment brief for a company domain with no email named (nous_msg:fa4290a8).
-// Not bare "partner"/"application": 16/12 a Temu EU Partner API brief for the existing example.invalid account was held as a sign-up (engproj:oV-NBladTTCP).
-export const ENROLL_ACCOUNT_ACTION = /\b(?:sign[- ]?up|enrol(?:l|ment|ling)?|register|registration|create (?:an? )?(?:\S+ ){0,2}account|apply|onboard(?:ing)?)\b|(?<!\p{L})(?:εγγραφ|δημιουργ\p{L}* λογαριασμ|αιτησ)/iu;
-
 export function namedSites(site: string | undefined, texts: string[]): string[] {
   const found = new Set<string>();
   const add = (host: string) => { const named = FILE_SUFFIXES.has(host.split(".").at(-1)!.toLowerCase()) ? null : publicSiteHost(host); if (named) found.add(named); };
@@ -487,6 +482,7 @@ const ONE_TIME_CODE = /\bcodes?\b|\botp\b|\b2fa\b|\bmfa\b|passcode|κωδικ/i;
 /** A `checked` item saying the account exists, or how. */
 const ACCOUNT_KNOWN = /\baccount (?:exists|is open|was created|created)\b|\bsigned up\b|\bregistered\b|λογαριασμ[όο]ς υπάρχει/i;
 /** An applicant tracking system's guest apply page takes an application with no account, so its bot check is no account's (Lever, Greenhouse, Ashby, Workable, BambooHR, iCIMS, Workday). */
+// format: url
 const ATS_GUEST_APPLY = /^https?:\/\/(?:jobs\.lever\.co\/[^?#\s]+\/apply\b|(?:boards|job-boards)\.greenhouse\.io\/|jobs\.ashbyhq\.com\/|apply\.workable\.com\/|[a-z0-9-]+\.bamboohr\.com\/careers\b|(?:[a-z0-9-]+\.)*icims\.com\/|(?:[a-z0-9-]+\.)+myworkdayjobs\.com\/[^?#\s]*\/apply\b)/i;
 /** A `checked` item naming a guest form (no account there): "guest form: <url>". */
 const GUEST_FORM = /^\s*guest form:\s*https?:\/\//i;
@@ -504,14 +500,10 @@ export const CHECKOUT_PAYMENT_ASK = new RegExp([
 ].join("|"), "iu");
 /** 18/12: freezing, blocking, cancelling, replacing or reporting lost a card in the bank app is no card entry, even when the text names the shop or "CVC". */
 export const CARD_FREEZE_ASK = /\b(?:freez|block|cancel|replac)\w*\b[^.\n]{0,60}?\bcard\b|\bcard\b[^.\n]{0,40}?\b(?:freez|block|cancel|replac|lost|stolen)|(?<!\p{L})(?:π[άα]γω|μπλ[οό]κ[άα]ρ|ακ[υύ]ρω|αντικατ[άαέε]στ)\p{L}*[^.\n]{0,60}?κ[άα]ρτ/iu;
-/** R83-1: intermediate steps an agent must complete before bringing the operator to the card-input form. */
-export const CHECKOUT_INTERMEDIATE_STEP = /\b(?:log[ -]?in|sign[ -]?in|cloudflare|turnstile|captcha|bot check|select\b[^.\n]*(?:package|bundle|tier|plan)|choose\b[^.\n]*(?:package|bundle|tier|plan))\b|σύνδεσ|συνδεθ|επιλογή πακέτου/i;
 /** R83-1: a `checked` item confirming the browser is already at the final card-input form. */
 export const CHECKOUT_CARD_FORM_READY = /\b(?:final\b[^.\n]*(?:card|payment|checkout|form)|card(?:[ -]?input)?\b[^.\n]*(?:form|fields?|page)|at the (?:card|checkout|payment)|page open at (?:card|checkout|payment)|card details|form open)\b|φόρμα κάρτας|πεδία κάρτας/i;
 /** A card entry is handed over as focus on the card field, never as steps for the operator (enter it yourself, open the page, a new tab, press Pay) (nous_msg:866da6d6). */
 export const CARD_ENTRY_STEPS = /\benter (?:it|them|the card|your card) yourself\b|\bopen (?:the|its|a|this)\b[^.\n]{0,30}\b(?:page|tab|link|url)\b|\bnew tab\b|\b(?:press|click|tap|hit)\s+(?:the\s+)?["«“']?(?:pay|subscribe|buy|purchase|place order)\b|(?:^|\s)1[.)]\s[\s\S]*?(?:^|\s)2[.)]\s/i;
-/** R83-1: a `checked` item naming the verified amount or package/tier on the live page. */
-export const CHECKOUT_VERIFIED_AMOUNT_TIER = /\b(?:\$|€|£|\b(?:usd|eur)\b|\d+\s*(?:connects?|credits?|tokens?)|amount|total|tier|package)\b/i;
 export interface AccountEvidence {
   /** Mail with the site's domain in the connected mailboxes: null when that cannot be told (an own or mail-provider domain, a failed read). */
   mail?(owner: string, site: string): Promise<boolean | null>;
@@ -540,18 +532,18 @@ export async function accountHold(evidence: AccountEvidence, owner: string, card
     + "refuses before asking for a bot check (6/11: the operator ticked one five times while the site rejected the address). Then raise only the "
     + "step that needs the operator. If the account exists, say how in `checked` (\"account exists: …\"). Nothing raised.";
 }
+/** What a card's `checked` lines prove, as its asker declared it (contracts NEEDS_YOU_EVIDENCE). */
+export interface CardEvidence { evidence?: readonly NeedsYouEvidence[] | undefined }
 /** 7/11 REVIEW item 1: a card asking for a bot check (CAPTCHA, "I am human", Turnstile, a puzzle). */
 export const BOT_CHECK_ASK = /captcha|i am human|i'm human|(?:verify|confirm) (?:that )?you are human|not a robot|bot check|turnstile|puzzle|παζλ|ρομπότ/i;
-/** A line saying the page's fields are filled and only the bot check is left. */
-const FORM_FILLED = /\b(?:all|every|each)\b[^.\n]{0,20}\bfields?\b[^.\n]{0,20}\bfilled|\b(?:form|fields?)\b[^.\n]{0,30}\b(?:filled|completed)\b|\bonly (?:the )?(?:captcha|bot check|puzzle|check)\b[^.\n]{0,20}\b(?:left|remains)|συμπληρώθηκ|συμπληρωμέν/i;
-/** A bot-check card goes to the operator only once its text or `checked` says every field is filled; the operator gives focus only for the CAPTCHA. */
-export function botCheckHold(card: { text: string; checked?: readonly string[] }): string | null {
-  if (!BOT_CHECK_ASK.test(card.text) || [card.text, ...card.checked ?? []].some((line) => FORM_FILLED.test(line))) return null;
+/** A bot-check card goes to the operator only once its evidence says every field is filled; the operator gives focus only for the CAPTCHA. */
+export function botCheckHold(card: { text: string; checked?: readonly string[] } & CardEvidence): string | null {
+  if (!BOT_CHECK_ASK.test(card.text) || card.evidence?.includes("FORM_FILLED")) return null;
   // Live box 4/12 (nous_msg:079c3d91): a show-me Teleport card saying "no CAPTCHA" was held here; the operator's order raises it, as in physicalAskHold.
   if ((card.checked ?? []).some((item) => OPERATOR_ORDER_ID.test(ORDER_ITEM.exec(item)?.[1] ?? ""))) return null;
   return "Not raised: a bot check comes last. Fill every field of the page yourself first (the Vault, Space Memory, the task's facts; what none of them "
     + "holds goes to the operator as one list before the page), up to the bot check, and keep the page fresh. Then raise the card for the bot check "
-    + "alone and say so in `checked` (\"all fields filled: …\") (7/11: the operator answered «fill everything, give focus only for the CAPTCHA» on "
+    + "alone, with evidence FORM_FILLED (a pane: --evidence FORM_FILLED) (7/11: the operator answered «fill everything, give focus only for the CAPTCHA» on "
     + "UpCloud, YZi, lablab, Oracle and Vonage cards). Nothing raised.";
 }
 /** An ask that needs the operator's hands on hardware: USB or other physical media, or a server's own screen or console. */
@@ -568,118 +560,60 @@ export const DOCUMENT_ASK = /\b(?:download|send|upload|give|provide|share|attach
 // The card-shape rules (focus-need.ts's (c) and the 21/11 no-question gate) live here so tools.ts imports no focus-need module (cycle).
 export const FOCUS_REFUSED = (why: string) => `Not raised: ${why} (operator rule 13/11 nous_msg:83c0acb8: focus only when it is needed, for a CAPTCHA the internal solver cannot pass or data the agent cannot know, such as a card). Nothing raised.`;
 export const DATA_ASK = /\b(?:your|the operator'?s)\s+(?:(?:full|legal)\s+name|(?:phone|mobile|telephone)\s+number|(?:home\s+|postal\s+|billing\s+|street\s+)?address|post\s?code|zip(?:\s+code)?|iban|vat(?:\s+(?:number|id))?|tax\s+(?:id|number)|date\s+of\s+birth|birth\s?date|passport(?:\s+number)?|id\s+(?:card\s+)?number|national\s+id|bank\s+account(?:\s+number)?|e-?mail\s+address)\b|τηλέφωνό\s+σου|διεύθυνσή\s+(?:σου|σας)|(?<!\p{L})(?:ΑΦΜ|ΑΜΚΑ)(?!\p{L})|ημερομηνία\s+γέννησης|διαβατηρίου|αριθμό\s+ταυτότητας/iu;
-const STEP_VERB = String.raw`(?:open|go\s+to|visit|navigate|click|tap|press|hit|select|choose|pick|enter|type|paste|fill|sign\s+in|log\s+in|copy|scroll|approve|confirm|accept|tick|upload|download|install|run|switch|ανοίξτε|άνοιξε|πήγαινε|πάτα|πατήστε|πάτησε|επίλεξε|επιλέξτε|γράψε|πληκτρολόγησε|συνδέσου|μπες|κάνε\s+κλικ|αντίγραψε|επικόλλησε|βάλε)(?!\p{L})`;
-const NUMBERED_STEP = new RegExp(String.raw`(?:^|\s)(?:\d{1,2}[.)]|step\s+\d{1,2}:?|βήμα\s+\d{1,2}:?)\s*(?:then\s+)?${STEP_VERB}`, "giu");
-const STEPS_LABEL = /(?:^|\n)\s*(?:steps|instructions|βήματα|οδηγίες)\s*:/iu;
-const WHEN_QUESTION = /\b(?:when|what time)\b[^?\n]{0,60}\b(?:focus|bring you|hand (?:it )?over|(?:are|will) you (?:be )?(?:free|available|around))\b|(?:πότε|τι ώρα)(?!\p{L})[^?\n]{0,60}(?:focus|διαθέσιμ|ελεύθερ|μπορείς)/iu;
-const NOW_OPTION = /^\s*(?:(?:right|go)\s+)?now(?![a-z])|^\s*τώρα/i;
-const TIME_OPTION = /\b(?:later|tonight|tomorrow|this (?:evening|afternoon|morning)|in the (?:evening|afternoon|morning)|batch|\d{1,2}:\d{2}|\d{1,2}\s?(?:am|pm))\b|(?:^|\s)at \d{1,2}\b|αργότερα|απόψε|αύριο|το (?:βράδυ|πρωί|απόγευμα)|στις \d/i;
-// Cards asking whether the operator is ready now miss: the operator wants the act and its link (nous_msg:d1f0bc5e).
-const READY_QUESTION = /(?:\bare\s+you\s+ready\b|\bready\s+now\b|(?:^|[:\n]\s*)ready\s+to\b|(?:είσαι|είστε)\s+[εέ]τοιμ\p{L}*|[εέ]τοιμ(?:ος|η|οι)\s+τώρα)[^?;\u037e\n]{0,240}[?;\u037e]/iu;
-// Readiness offered as an option ("Ready now") still predicts readiness, so a card asking the act itself missed too.
-const READY_OPTION = /^\s*(?:i'?m\s+|i\s+am\s+|είμαι\s+)?(?:ready\s+(?:now|to)\b|[εέ]τοιμ(?:ος|η|οι)(?!\p{L})|[εέ]τοιμ\p{L}*\s+τώρα)/iu;
-// Cards asking whether or when the operator will do the act always missed; the operator wants it opened with focus, done by the agent, or its link (plan clipboard:USQ6ktIIN_1D).
-const WILL_YOU_QUESTION = /(?:\bwill\s+you\b|\bwhen\s+(?:do|can|could|would|are)\s+you\b|(?:^|[\s«"(])πότε\s+\p{L}+(?:εις|είς|άς)(?!\p{L})|\b(?:can|could)\s+you\b[^?\n]{0,200}\bnow\b|(?:^|[\s«"(])θα\s+\p{L}+εις(?!\p{L})|\p{L}+(?:εις|είς|άς)\s+(?:ξανά|τώρα)(?!\p{L}))[^?;\u037e\n]{0,240}[?;\u037e]/iu;
 const stringList = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 /** What the card asks the operator, without what it says was checked: Nous's items, or the agent's summary, needs and options. */
-export function cardAsk(input: Pick<NotificationRaiseInput, "title" | "body" | "payload">): { texts: string[]; options: string[][]; steps: string[] } {
+export function cardAsk(input: Pick<NotificationRaiseInput, "title" | "body" | "payload">): { texts: string[]; steps: string[]; asks: NeedsYouAsks[] } {
   const items = Array.isArray(input.payload?.items) ? input.payload.items as Array<Record<string, unknown>> : null;
+  const asks = (items ?? [input.payload ?? {}]).flatMap((item) => NEEDS_YOU_ASKS.find((kind) => kind === item.asks) ?? []);
   if (items) return { texts: [input.title, ...items.flatMap((item) => [item.text, item.question].filter((text): text is string => typeof text === "string"))],
-    options: items.map((item) => stringList(item.options)), steps: items.flatMap((item) => stringList(item.steps)) };
-  return { texts: [input.title, input.body], options: [stringList(input.payload?.options)], steps: [] };
-}
-
-/** (c) Steps for the operator or a time of day for the focus; the operator's own order in `checked` overrides. */
-export function stepsOrTimingRefusal(ask: ReturnType<typeof cardAsk>): string | null {
-  const text = ask.texts.join("\n");
-  if (ask.steps.length || (text.match(NUMBERED_STEP)?.length ?? 0) >= 2 || STEPS_LABEL.test(text)) {
-    return FOCUS_REFUSED("a card carries no steps for the operator. Do every step yourself up to the one only they can do, then hand them focus there with no list");
-  }
-  if (WHEN_QUESTION.test(text) || ask.options.some((options) => options.some((option) => NOW_OPTION.test(option)) && options.some((option) => TIME_OPTION.test(option)))) {
-    return FOCUS_REFUSED("focus is never scheduled for a time of day. Raise the card when the step is ready, and only then");
-  }
-  if (READY_QUESTION.test(text) || ask.options.some((options) => options.some((option) => READY_OPTION.test(option)))) {
-    return FOCUS_REFUSED("a card never asks whether the operator is ready. Ask for the act itself with its link or target (a fresh code, link or QR made the moment they press Go now is fine); they answer by doing it");
-  }
-  if (WILL_YOU_QUESTION.test(text)) {
-    return FOCUS_REFUSED("a card never asks whether or when the operator will do the act. Do it yourself when the Vault, mail or memory hold what it needs; otherwise bring the page to the one step only they can do and ask for that act with its link (\"Enter the card at the Cartesia checkout\"); they answer by doing it");
-  }
-  return null;
+    steps: items.flatMap((item) => stringList(item.steps)), asks };
+  return { texts: [input.title, input.body], steps: [], asks };
 }
 
 // A card asks a concrete question or names the act only the operator can do; status, FYI, words for Nous or an after-the-fact "did you do it?" are no card.
 const NO_ASK = (why: string) => `Not raised: ${why} (operator 21/11: a card asks the operator something, a concrete question with options and your recommendation, `
   + "or the act only they can do with its link; status, FYI and what is done or decided go to a report or log, never a card). Nothing raised.";
-// A Greek question often ends in a plain semicolon, after a Latin word too («…για την INTRATRADE;»).
-const QUESTION = /\?(?![\w%.-]*=)|\u037e|\p{Script=Greek}[»"')]?;(?=\s|$)|;[»"')]*\s*$/mu;
-const ACT_VERB = String.raw`(?:${STEP_VERB}|(?:solve|scan|pair|link|pay|sign|give|send|provide|reply|answer|review|decide|allow|grant|verify|complete|enable|turn\s+on|insert|plug|touch|record|join|attend|take|call|add|set|connect|authori[sz]e|unlock|reset|renew|top\s+up|share|forward|check|read|decline|reject|δώσε|δώστε|στείλε|στείλτε|σάρωσε|σκάναρε|έγκρινε|εγκρίνετε|άναψε|ανάψτε|ενεργοποίησε|ενεργοποιήστε|απάντησε|απαντήστε|συμπλήρωσε|πλήρωσε|υπόγραψε|επιβεβαίωσε|επιβεβαιώστε|αποδέξου|διάλεξε|σύνδεσε|συνδέστε|έλεγξε|ελέγξτε|ανέβασε|κατέβασε|τρέξε|ακύρωσε|διάβασε)(?!\p{L}))`;
-// An imperative at the start of a sentence: "Approve the npm sign-in…", "The build is ready. Press Link SpaceApp…".
-const ACT = new RegExp(String.raw`(?:^|[\n.!:—–]\s*)(?:please\s+|παρακαλώ\s+)?${ACT_VERB}`, "iu");
-// The act named as what the card waits for: "The key needs your approval on the site".
-const YOUR_ACT = /\b(?:needs?|waits?\s+(?:for|on))\s+your\s+(?:approval|sign[- ]?in|log[- ]?in|signature|consent|security\s+key|passkey|fingerprint|code)\b/i;
-// After the fact: "Did you turn both switches on?", «Άναψαν και οι δύο διακόπτες;» (card fc39ac2e). The operator acted or not; the pane reads it.
-const DONE_QUESTION = /(?:\bdid\s+you\b|\bhave\s+you\s+(?:already\s+)?\p{L}+(?:ed|en|t)\b|\bis\s+it\s+(?:done|on|set)\b|(?:^|[\s«"(])(?:το\s+)?(?:έκανες|εκανες|έγινε|εγινε|άναψαν|άναψε|ολοκλήρωσες|πάτησες|ενεργοποίησες|ενεργοποιήθηκ\p{L}*|μπήκες|συνδέθηκες)(?!\p{L}))[^?;;\n]{0,240}[?;;]/iu;
-// A note addressed to Nous or an agent ("Nous: through space_remote act, hand Nik…", card 32dff8fe): their work, never the operator's card.
-const TO_AGENT = /^\s*(?:nous|agent)\s*[:,]|\b(?:through|via)\s+(?:the\s+)?space_[a-z_]+/i;
-
-/** A card with no question and no act only the operator can do; the operator's own order in `checked` overrides (as in focusNeedHold). */
-export function noQuestionRefusal(ask: ReturnType<typeof cardAsk>): string | null {
-  const texts = ask.texts.filter(Boolean);
-  if (texts.some((text) => TO_AGENT.test(text))) return NO_ASK("these words are for Nous or an agent. Do that work yourself (or send it to the pane); the operator gets a card only for what they must answer or do");
-  const text = [...texts, ...ask.steps].join("\n");
-  if (DONE_QUESTION.test(text)) return NO_ASK("a card never asks whether the operator did something. Read the page, setting or pane yourself; if it is not done, ask for the act itself with its link");
-  if (QUESTION.test(text) || ACT.test(text) || YOUR_ACT.test(text) || CHECKOUT_PAYMENT_ASK.test(text) || BOT_CHECK_ASK.test(text) || DATA_ASK.test(text) || DOCUMENT_ASK.test(text)
-    // 27/11 (the Crosschq ID.me card took 3 tries): an identity check or the operator's own interview or test is an act only they can do, however worded.
-    || needsOperatorHandsText(text)) return null;
-  return NO_ASK("it has no question and no act for the operator. Put the concrete question (\"Which plan do we buy?\") with options and your recommendation, or the act only they can do (\"Approve the npm sign-in at the link\")");
-}
-const DOCUMENT_SOURCES: Array<[string, RegExp]> = [["a mail search", /\bmail|inbox|gmail|αλληλογραφ/i],
-  ["a try at the portal that issues it (AADE, the bank's e-banking)", /portal|\baade\b|taxis|e-?banking|web\s?banking|internet\s+banking|gov\.gr|signed\s+in|logged\s+in/i]];
-/** An agent fetches a document itself: why an ask for one waits (sources `checked` does not name yet) or null; the operator's order overrides. One rule for agents' cards (focusNeedHold) and Nous's decisions. */
-export function documentAskMissing(text: string, checked: readonly string[] = []): string | null {
+const NO_STEPS = FOCUS_REFUSED("a card carries no steps for the operator. Do every step yourself up to the one only they can do, then hand them focus there with no list");
+/** The asks that are never a card, each with what to do instead. */
+const ASK_REFUSED: Partial<Record<NeedsYouAsks, string>> = {
+  STEPS: NO_STEPS,
+  SCHEDULE: FOCUS_REFUSED("focus is never scheduled for a time of day. Raise the card when the step is ready, and only then"),
+  READINESS: FOCUS_REFUSED("a card never asks whether the operator is ready, or whether or when they will do the act. Do it yourself when the Vault, mail or memory hold what it needs; otherwise bring the page to the one step only they can do "
+    + "and ask for that act with its link (a fresh code, link or QR made the moment they press Go now is fine); they answer by doing it"),
+  FORM_CLICKS: FOCUS_REFUSED("ticking a form's boxes and pressing its button are yours, with no sign-in, code, payment, CAPTCHA or test of the operator's in it. Do them yourself; "
+    + "a send to a third party the allowances do not cover goes to Nous as needs-decision, never as a hands card"),
+  DONE_CHECK: NO_ASK("a card never asks whether the operator did something. Read the page, setting or pane yourself; if it is not done, ask for the act itself with its link"),
+  NEWS: NO_ASK("it has no question and no act for the operator. Words for Nous or an agent are your own work; else put the concrete question (\"Which plan do we buy?\") with options and your recommendation, "
+    + "or the act only they can do (\"Approve the npm sign-in at the link\")")
+};
+/** Why what the card declares it asks is no card, or null; the operator's own order in `checked` overrides (focusNeedHold). */
+export const askRefusal = (ask: { steps?: readonly string[]; asks: readonly NeedsYouAsks[] }): string | null =>
+  ask.steps?.length ? NO_STEPS : ask.asks.map((kind) => ASK_REFUSED[kind]).find(Boolean) ?? null;
+const DOCUMENT_SOURCES: Array<[string, NeedsYouEvidence]> = [["a mail search (MAIL)", "MAIL"], ["a try at the portal that issues it, AADE or the bank's e-banking (PORTAL)", "PORTAL"]];
+/** An agent fetches a document itself: why an ask for one waits (sources `evidence` does not name yet) or null; the operator's order overrides. One rule for agents' cards (focusNeedHold) and Nous's decisions. */
+export function documentAskMissing(text: string, checked: readonly string[] = [], evidence: readonly NeedsYouEvidence[] = []): string | null {
   if (!DOCUMENT_ASK.test(text) || checked.some((item) => OPERATOR_ORDER_ID.test(ORDER_ITEM.exec(item)?.[1] ?? ""))) return null;
-  const missing = DOCUMENT_SOURCES.filter(([, named]) => !checked.some((line) => named.test(line))).map(([name]) => name);
-  return missing.length ? `an agent fetches a document itself. Name ${missing.join(" and ")} and what each showed in \`checked\`; ask only for the step only the operator can do there (a sign-in, a code)` : null;
+  const missing = DOCUMENT_SOURCES.filter(([, source]) => !evidence.includes(source)).map(([name]) => name);
+  return missing.length ? `an agent fetches a document itself. Name ${missing.join(" and ")} in \`evidence\` (a pane: --evidence) and what each showed in \`checked\`; ask only for the step only the operator can do there (a sign-in, a code)` : null;
 }
-const SLIDER_ASK = /\bslider\b|\bslide (?:to|the|it)\b|\bdrag (?:the )?(?:slider|piece|bar|puzzle)|σύρ[εσ]|ολισθ/i;
-/** Options that only acknowledge ("OK", "Noted", «Εντάξει»): no choice, so the card still needs a question. */
-export const ACK_OPTION = /^\s*(?:ok(?:ay)?|got it|noted|seen|thanks|fine|ack(?:nowledged)?|εντάξει|οκ|ok|το είδα|ενημερώθηκα|ευχαριστώ)\s*[.!]?\s*$/iu;
-/** A decision's title is its yes/no proposal ("Restart the build VM"); a title that reports ("… are on", "… waits on you", "FYI") proposes nothing. */
-export const REPORT_TITLE = /\b(?:is|are|was|were|has|have|had|did|waits?\s+on\s+you|fyi|status|update|done|finished|completed|ready)\b|για\s+ενημέρωση|είναι|έγινε|ολοκληρώθηκε|περιμένει/iu;
-export const FAILED_ANSWER = /^(?:failed|απέτυχε)/i;
-const AT_COMPUTER = /\b(?:computer|desktop|pc|laptop)\b|υπολογιστ/i;
-/** A slider card the operator answered "Failed" within 7 days waits for a computer; `form` is the answering device, a desktop "Failed" holds nothing, one with no device counts. */
-export async function phoneSliderHold(card: { text: string; checked?: readonly string[] },
+const FAILED_ANSWERS: readonly string[] = [NEEDS_YOU_HANDS_EXTRAS.en[0], NEEDS_YOU_HANDS_EXTRAS.el[0]];
+/** The card's own "Failed" option, in either language. */
+export const answeredFailed = (answer: string) => FAILED_ANSWERS.includes(answer.trim());
+/** A card on a subject the operator answered "Failed" within 7 days fails the same way and waits for evidence CHANGED; one that failed off a computer (`form` is the answering device: a drag slider on a phone) also passes AT_COMPUTER. */
+export async function failedRepeatHold(card: { text: string } & CardEvidence,
   answers: () => Promise<ReadonlyArray<{ title: string; answer: string; at: string; form?: string | null }>>): Promise<string | null> {
-  if (!SLIDER_ASK.test(card.text) || (card.checked ?? []).some((line) => AT_COMPUTER.test(line))) return null;
-  const failed = (await answers()).find((row) => FAILED_ANSWER.test(row.answer.trim()) && row.form !== "DESKTOP" && sameCardSubject(row.title, card.text));
-  if (!failed) return null;
-  return `Not raised: the operator answered "Failed" to "${clipText(failed.title, 100)}" at ${failed.at.slice(0, 16).replace("T", " ")} UTC${failed.form ? ` from a ${failed.form.toLowerCase()}` : ""}; a drag slider fails on a phone's touch screen. `
-    + "Solve it in the pane (space_browser_slider_captcha), or hold the card until they are at a computer and raise it then with `checked` saying so "
-    + "(\"at a computer: …\"). Nothing raised.";
+  if (card.evidence?.includes("CHANGED")) return null;
+  const failed = (await answers()).find((row) => answeredFailed(row.answer) && sameCardSubject(row.title, card.text));
+  if (!failed || (failed.form !== "DESKTOP" && card.evidence?.includes("AT_COMPUTER"))) return null;
+  return `Not raised: the operator answered "Failed" to "${clipText(failed.title, 100)}" at ${failed.at.slice(0, 16).replace("T", " ")} UTC${failed.form ? ` from a ${failed.form.toLowerCase()}` : ""}; the same ask fails the same way. `
+    + "Find why it failed (the site's error, the open case, the mail it waits on) and clear that first; raise it again only with evidence CHANGED and a `checked` line saying what is different now"
+    + `${failed.form === "DESKTOP" ? "" : ", or, for what a phone's touch screen cannot do (a drag slider: try space_browser_slider_captcha first), with AT_COMPUTER once they are at one"}. Nothing raised.`;
 }
-const CHANGED_LINE = /^\s*(?:changed|what changed|(?:τι )?(?:αλλαξε|άλλαξε))\s*:/i;
-/** A card on a subject the operator answered "Failed" within 7 days fails the same way and waits until `checked` names what changed ("changed: …"); sliders stay with phoneSliderHold. */
-export async function failedRepeatHold(card: { text: string; checked?: readonly string[] },
-  answers: () => Promise<ReadonlyArray<{ title: string; answer: string; at: string }>>): Promise<string | null> {
-  if (SLIDER_ASK.test(card.text) || (card.checked ?? []).some((line) => CHANGED_LINE.test(line))) return null;
-  const failed = (await answers()).find((row) => FAILED_ANSWER.test(row.answer.trim()) && sameCardSubject(row.title, card.text));
-  if (!failed) return null;
-  return `Not raised: the operator answered "Failed" to "${clipText(failed.title, 100)}" at ${failed.at.slice(0, 16).replace("T", " ")} UTC; the same ask fails the same way. `
-    + "Find why it failed (the site's error, the open case, the mail it waits on) and clear that first; raise it again only with a `checked` line "
-    + "\"changed: <what is different now>\". Nothing raised.";
-}
-const SITE_BLOCKED = /\bblock(?:s|ed|ing)?\b|security risk|unusual activity|μπλοκ/i;
-const BLOCKED_WHERE = /\b(?:server|ip|network|connection|datacenter|data center|(?:your|own|another) (?:own )?(?:device|pc|computer))\b|σέρβερ|δίκτυ|συσκευ/i;
-// DEV3D-017: the block is a site's on an account or sign-in, not an ops card's "deploy blocked … server".
-const SITE_ACCESS = /sign[- ]?(?:up|in|on)|log[- ]?in|\baccount|captcha|registration|εγγραφ|σύνδεσ|λογαριασμ/i;
-const VPN_ROUTE = /\b(?:vpn|mullvad|nord(?:vpn)?|greece|thailand)\b/i;
 /** A card handing the operator a site that blocked this server waits until the pane tried a CLI VPN route. */
-export function vpnRouteHold(card: { text: string; checked?: readonly string[] }): string | null {
-  const text = [card.text, ...card.checked ?? []].join("\n");
-  if (!SITE_BLOCKED.test(card.text) || !BLOCKED_WHERE.test(card.text) || !SITE_ACCESS.test(card.text) || DEVICE_APPROVAL.test(card.text) || VPN_ROUTE.test(text)) return null;
+export function vpnRouteHold(card: CardEvidence): string | null {
+  if (!card.evidence?.includes("SITE_BLOCKED") || card.evidence.includes("VPN_TRIED")) return null;
   return "Not raised: the site blocked this server, and no CLI VPN route was tried. Have the pane retry on the routes (space_browser_set_route mullvad, nord, "
-    + "greece, thailand, with a fresh profile); raise it again only if every route is blocked, naming them in `checked` (\"vpn: mullvad, nord … blocked\"). Nothing raised.";
+    + "greece, thailand, with a fresh profile); raise it again only if every route is blocked, with evidence VPN_TRIED and the routes in `checked` (\"vpn: mullvad, nord … blocked\"). Nothing raised.";
 }
 export const CARD_ENTRY_STEPS_REFUSAL = "Not raised: a card entry is never a list of steps for the operator (open the page, a new tab, enter it yourself, press Pay). "
   + "The pane does every step up to the card field; once the card field is open, it hands them focus on that field (space_focus_pane, a browser handoff) with no steps. Nothing raised.";
@@ -687,126 +621,51 @@ export const CARD_ENTRY_STEPS_REFUSAL = "Not raised: a card entry is never a lis
 export function cardEntryStepsHold(card: { text: string; report?: string }): string | null {
   return CHECKOUT_PAYMENT_ASK.test(card.text) && CARD_ENTRY_STEPS.test(`${card.text}\n${card.report ?? ""}`) ? CARD_ENTRY_STEPS_REFUSAL : null;
 }
-/** The first sentence setting focus for a time of day or after an event, or null; quoted and negated sentences set none, and a bare "at HH:MM" is left out as past events read the same (nous_msg:83c0acb8). */
-const TIMED_FOCUS_WHEN = new RegExp([
-  String.raw`(?<!\p{L})(?:γυρω|περιπου|μετα|ως|εως|πριν)(?: απο)? (?:(?:τις|στις) \d{1,2}(?:[:.]\d{2})?(?!\d)|\d{1,2}[:.]\d{2})`,
-  // DEV3D-040: English times take a colon or am/pm (DEV3D-051: "6.30pm"); "about 12.50 USD" or "after 1.12 shipped" is a price or a version.
-  String.raw`\b(?:around|about|after|by|until|before)\s+\d{1,2}(?::\d{2}|(?:[:.]\d{2})?\s?[ap]\.?m\b)`,
-  String.raw`\bafter (?:the |your |his |her |their )?(?:interviews?|meetings?|calls?)\b|(?<!\p{L})(?:μετα (?:τις|τη|την|το|τα)|αφου τελειωσ\p{L}* (?:οι |τα |η |το )?) ?(?:συνεντευξ|συναντησ|κλησ|ραντεβου)`,
-  String.raw`\b(?:later today|tonight|tomorrow|this (?:evening|afternoon|morning))\b|(?<!\p{L})(?:αποψε|αυριο|αργοτερα σημερα)`,
-].join("|"), "u");
-// A space_nous_outcome summary (accents folded) that opens by calling itself a repeat: "Duplicate of …", "Same correction: …", "Again?! …" or the Greek forms.
-export const SELF_REPEAT = /^[^\p{L}\p{N}]*(?:duplicate|repeat(?:ed|s)?|same (?:correction|complaint|request|mistake)|again|ιδι[αοε]\p{L}* (?:διορθωσ|παραπον|αιτημ|λαθ)\p{L}*|επαναληψ\p{L}*|ξανα)(?!\p{L})/u;
-/** space_nous_outcome's hold: a correction calling itself a repeat must name the first complaint (the score charges one mistake once); a request never waits on the operator's test (operator 4/12, 5/12). */
+/** space_nous_outcome's hold: a correction says in `repeats` whether it repeats an earlier complaint (the score charges one mistake once); a request never waits on the operator's test (operator 4/12, 5/12). */
 export function outcomeHold(requests: ReadonlyArray<{ summary: string; correction?: boolean | undefined; repeats?: string | undefined }>): [string, string] | null {
-  const selfRepeat = requests.find((request) => request.correction && !request.repeats && SELF_REPEAT.test(request.summary.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()));
-  if (selfRepeat) return ["Not recorded: a correction that calls itself a repeat", `"${clipText(selfRepeat.summary, 160)}" says it repeats one. The score charges one mistake once: `
-    + "set repeats to the operator message of the first complaint (space_conversation). A request asked again while its work was still pending is no correction: drop correction. "
-    + "If you had reported it fixed and it broke again, it is a new correction: start the summary with what was wrong. Nothing was recorded."];
+  const unsaid = requests.find((request) => request.correction && !request.repeats);
+  if (unsaid) return ["Not recorded: a correction that does not say if it repeats one", `"${clipText(unsaid.summary, 160)}": the score charges one mistake once, so `
+    + "set repeats to the operator message of the first complaint (space_conversation), or NEW for a new mistake. A request asked again while its work was still pending is no correction: drop correction. "
+    + "If you had reported it fixed and it broke again, it is NEW: say in the summary what was wrong. Nothing was recorded."];
   return labTestHold(requests.map((request) => request.summary), "Report it PENDING on the pane running its test. Nothing was recorded.");
 }
-// The operator's "only"/"just" clause (Greek forms too) limits the act and "nothing else" limits the clause before it; "by yourself", "not only", "only if" and "only <number>" limit nothing.
-const SCOPE_LIMIT = /(?<![\p{L}\p{N}])(?:μ[οό]ν[οό]|only|απλ[αά]|απλ[ωώ]ς)(?![\p{L}\p{N}])/giu;
-const SCOPE_NOTHING_ELSE = /(?<![\p{L}\p{N}])(?:τ[ιί]π[οό]τα [αά]λλο|nothing else)(?![\p{L}\p{N}])/giu;
-const SCOPE_SIGN_OFF = /^(?:ok|οκ|ενταξει|thanks?|thank you|ευχαριστω|ναι|yes|no|οχι)$/u;
-const SCOPE_CUT = /[.!?;:,()·\n]|\s-{2,}|-{3,}/u;
-const SCOPE_NOT_BEFORE = /(?:^|[^\p{L}])(?:οχι|not|απο|δεν (?:ειναι|ηταν))\s*$/u;
-// «απλά δεν δουλεύει» ("it simply doesn't work") is a complaint, not a limit; «απλά μην …» still limits.
-const SCOPE_NOT_AFTER = /^(?:(?:σου|του|της|μου|τους|εσυ|αν|οταν|if|when|δεν|δε)(?![\p{L}\p{N}])|(?:\p{L}+\s+)?\d+\s*%)/u;
-const SCOPE_STOP = new Set(["για", "στο", "στα", "στη", "στην", "στον", "στις", "των", "τον", "την", "της", "του", "τις", "και", "απο", "που", "οτι", "μου", "σου", "μας", "σας",
-  "τους", "the", "for", "and", "with", "from", "that", "this"]);
-const foldScope = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-/** The operator's limit clauses (as written) a brief keeps under half of the words of (a stem: a long word's first 4 letters). */
-export function scopeLimitsLost(message: string, brief: string): string[] {
-  const own = message.split("[[Attachments")[0]!;
-  const said = foldScope(brief);
-  const lost = (clause: string, label: string) => {
-    const words = foldScope(clause).split(/[^\p{L}\p{N}]+/u).filter((word) => /\d/.test(word) || (word.length >= 3 && !SCOPE_STOP.has(word)));
-    const kept = words.filter((word) => said.includes(word.length >= 5 ? word.slice(0, 4) : word)).length;
-    return words.length && kept * 2 <= words.length ? [label] : [];
-  };
-  const after = [...own.matchAll(SCOPE_LIMIT)].flatMap((match) => {
-    const clause = own.slice(match.index + match[0].length).split(SCOPE_CUT)[0]!.trim().split(/\s+/).slice(0, 6).join(" ");
-    const folded = foldScope(clause);
-    if (!folded || SCOPE_NOT_AFTER.test(folded) || SCOPE_NOT_BEFORE.test(foldScope(own.slice(0, match.index)))) return [];
-    return lost(clause, `${match[0]} ${clause}`);
-  });
-  const before = [...own.matchAll(SCOPE_NOTHING_ELSE)].flatMap((match) => {
-    const clause = own.slice(0, match.index).replace(/[\s.!?;:,·\-–—]+$/u, "").split(SCOPE_CUT).at(-1)!.trim().split(/\s+/).slice(-6).join(" ");
-    // A clause already holding "only"/"just" was named above; "Thanks, nothing else" closes a message and limits nothing.
-    return !clause || SCOPE_SIGN_OFF.test(foldScope(clause)) || new RegExp(SCOPE_LIMIT.source, "iu").test(clause) ? [] : lost(clause, `${clause} ${match[0]}`);
-  });
-  return [...after, ...before];
+const foldQuote = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
+/** The operator's limits (quoted in scope.limits) that the brief does not hold in their words. */
+export const scopeLimitsLost = (limits: readonly string[], brief: string): string[] => limits.filter((limit) => !foldQuote(brief).includes(foldQuote(limit)));
+/** Correction 28/11 2ea8dcda: a brief for every host or service quotes the operator's words that say so; the quote their message does not hold, or null. */
+export const scopeWidened = (message: string, everywhere: string | undefined): string | null =>
+  everywhere !== undefined && !foldQuote(message).includes(foldQuote(everywhere)) ? everywhere : null;
+/** The scope note for a brief that drops the operator's limit, widens their order or says neither, or null. */
+export function scopeHoldText(message: string, brief: string, scope: BriefScope): string | null {
+  if (!scope) return "this call gives no scope: quote the operator's limits on this order in scope.limits ([] when they set none), and in scope.everywhere their words when it acts on every host, service or page.";
+  const lost = scopeLimitsLost(scope.limits, brief);
+  if (lost.length) return `The operator limited this order: ${lost.map((clause) => `«${clipText(clause, 120)}»`).join(", ")}. Briefs without the limit made panes act beyond the order `
+    + "(B2 off on every host for «μονο για το azure server»). Send the pane the limit now, in their words (a translation may follow).";
+  const widened = scopeWidened(message, scope.everywhere);
+  return widened === null ? null : `The brief acts everywhere on «${clipText(widened, 120)}», which the operator's message does not say. A widened brief made a pane act beyond the order `
+    + "(28/11 2ea8dcda: «ο περιορισμός στο api» became no IO caps on the whole host). Name the pane the target in the operator's words now.";
 }
-// Correction 28/11 2ea8dcda: «ο περιορισμός στο api» (e7eb5e7c) became "NO IO write caps on vm_lab_j … every deploy" (dc7cfbe6b0); a brief may say all only when the operator did.
-const SCOPE_ALL_SAID = /\b(?:every\w*|all|any\w*|each)\b|(?<!\p{L})(?:παντου|οπουδηποτε|καθε|ολ(?:α|ες|ους|οι|ων|η|ο|ου|ης))(?!\p{L})/u;
-const SCOPE_WIDENED = /\b(?:everywhere|anywhere|across the board|(?:every|all(?: the)?|each) (?:hosts?|servers?|vms?|machines?|services?|units?|drop-?ins?|instances?|nodes?|places?|paths?|sites?|pages?|accounts?|repos?))\b|(?<!\p{L})(?:παντου|οπουδηποτε)(?!\p{L})/u;
-/** The brief's "everywhere"/"every host" when the operator's message names no such scope, or null. */
-export function scopeWidened(message: string, brief: string): string | null {
-  if (SCOPE_ALL_SAID.test(foldScope(message.split("[[Attachments")[0]!))) return null;
-  return foldScope(brief).match(SCOPE_WIDENED)?.[0].trim() ?? null;
-}
-/** The scope hold's title and text for a brief that drops the operator's limit or widens their order, or null. */
-export function scopeHoldText(message: string, brief: string): [string, string] | null {
-  const lost = scopeLimitsLost(message, brief);
-  const widened = lost.length ? null : scopeWidened(message, brief);
-  const again = (when: string) => `(a translation may follow) and send again; if ${when}, send it again unchanged (in this turn it passes). Nothing sent.`;
-  if (widened) return ["Held once: the brief widens the operator's order", `The brief says «${widened}»; the operator's message names no such scope. A widened brief `
-    + `made a pane act beyond the order (28/11 2ea8dcda: «ο περιορισμός στο api» became no IO caps on the whole host). Name the target in their words ${again("they meant all of it")}`];
-  return lost.length ? ["Held once: the brief leaves out the operator's limit", `The operator limited this order: ${lost.map((clause) => `«${clipText(clause, 120)}»`).join(", ")}. `
-    + `Briefs without the limit made panes act beyond the order (B2 off on every host for «μονο για το azure server»). Put the limit in the brief in their words ${again("it already says the same")}`] : null;
-}
-// Corrections 23/11 fa4290a8 (oll4.com's Google Partners) and 28/11 42da77ca (an Azure account): panes signed up under the operator's personal Google
-// because the brief named no address. A sign-up brief names the address it signs up with.
-// "open" only as "open a/an (new) X account": "open account acct_…" and "open the 'Verify your account' page" are navigation (7/12 step log).
-const SIGN_UP = /\bsign(?:ing)?[ -]?up\b|\b(?:create|register)\b[^.\n]{0,30}\baccount\b|\bopen an? (?:new )?(?:[\w-]+ )?account\b|δημιουργ[^.\n]{0,30}λογαριασμ|(?<!\p{L})εγγραφ(?:η|ειτε|ου)(?!\p{L})/gu;
-// 4-7/12 step log: "no new signup", "Do NOT create any new account", "Create no new account" were held as sign-ups (a negation in the same clause).
-const SIGN_UP_NEGATED = /(?<!\p{L})(?:no|not|never|without|nor|don['’]?t|δεν|μην?|χωρις|οχι|ουτε)(?!\p{L})/u;
+/** Correction 180: a pane is never told to give the operator focus at a time; it raises focus when the step is ready. */
+export const focusTimeHold = (scope: BriefScope): string | null => !scope?.focusAt ? null
+  : `Not sent: it tells the pane to give the operator focus at a time of day or after an event ("${clipText(scope.focusAt, 200)}"). `
+    + "Operator rule 13/11 nous_msg:83c0acb8: focus comes when and if it is needed, once the step only they can do is ready (a CAPTCHA the solver "
+    + "cannot pass, data the agent cannot know). Tell the pane to bring the page to that step and raise focus then; if the operator asked for that time, schedule the send for it instead.";
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
-/** The hold's title and text for a brief that has a pane sign up with no address named, or null. */
-export function signUpIdentityHold(brief: string): [string, string] | null {
-  const said = foldScope(brief);
-  const signsUp = [...said.matchAll(SIGN_UP)].some((match) => !SIGN_UP_NEGATED.test(`${said.slice(0, match.index).split(/[.;:,!?\n()]/).at(-1)} ${match[0]}`));
-  if (!signsUp || EMAIL.test(brief)) return null;
-  return ["Held once: the sign-up names no address", "The brief has the pane sign up or create an account and names no address to use. Panes then used the operator's "
-    + "personal Google (23/11 fa4290a8 Google Partners for oll4.com, 28/11 42da77ca Azure, never asked). Name the address it signs up with: the company's mailbox "
-    + "for a company account, the operator's personal one only when they said so; and send again. If it creates no account, send it again unchanged (in this turn it passes). Nothing sent."];
-}
-// "Focus on step 3 until 14:00" is the pane's own work, not the operator's focus.
-const TIMED_FOCUS_WORD = /(?<![\p{L}_])focus(?![\p{L}_])(?! on (?!(?:the |το |στο )?(?:card|field|form|pane|page|checkout)))|εστιασ/u;
-const TIMED_FOCUS_NEGATED = /(?:^|\s)(?:δεν|μην|οχι|ουτε|not|never|no longer|instead of)(?=\s|$)/u;
-// A negation counts only before the time ("δεν βάζω ώρα 13:00"); one after it ("... και μετά θα ελέγξω ότι δεν πάγωσε") negates something else.
-const timedSentence = (word: RegExp) => (text: string): string | null => {
-  const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").replace(/[*_`]/g, "").toLowerCase();
-  return text.replace(/«[^»]*»|"[^"\n]*"|“[^”]*”/g, "\"\"").split(/(?<=[.!?;…])\s+|\n+/).map((sentence) => sentence.trim()).find((sentence) => {
-    const plain = fold(sentence);
-    const when = TIMED_FOCUS_WHEN.exec(plain);
-    return word.test(plain) && when !== null && !TIMED_FOCUS_NEGATED.test(plain.slice(0, when.index));
-  }) ?? null;
-};
-export const timedFocusSentence = timedSentence(TIMED_FOCUS_WORD);
-/** Nous must not delay a promote without reason, e.g. by timing it after the operator's interviews (correction 87b8e25d). */
-// At most one promote an hour, so a sentence tying the next one to that hour is not a timed promote.
-const PROMOTE_HOURLY = /(?:μια|1|60) (?:ωρα|λεπτ)\p{L}* (?:μετα|απο) (?:το |τον |την )?(?:τελευται|προηγουμεν)|ανα ωρα|την ωρα|ωριαι|\b(?:an?|one|1) hour (?:after|since) the (?:last|previous)|\b60 min\p{L}* (?:after|since) the (?:last|previous)|\bper hour\b|\bhourly\b|\bone an hour\b/u;
-// Step log 30/11 06:58Z: «το προηγούμενο στο stable έγινε περίπου στις 06:50Z» says when a promote went, it sets none (a bare "στις 06:50" already passed).
-const PROMOTE_PAST = /(?<!\p{L})(?:εγινε|περασε|μπηκ(?:ε|αν)|βγηκε|ολοκληρωθηκε|went live|deployed|landed|ran)(?: \S+)? (?:γυρω|περιπου|around|about)(?!\p{L})/u;
-const timedPromote = timedSentence(/(?<![\p{L}_])promot/u);
-export const timedPromoteSentence = (text: string): string | null => {
-  const sentence = timedPromote(text);
-  const plain = sentence?.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase() ?? "";
-  return PROMOTE_HOURLY.test(plain) || PROMOTE_PAST.test(plain) ? null : sentence;
-};
+/** Corrections 23/11 fa4290a8 and 28/11 42da77ca: the note for a brief that creates an account and names no address, or null. */
+export const signUpIdentityHold = (brief: string, scope: BriefScope): string | null => !scope?.createsAccount || EMAIL.test(brief) ? null
+  : "The brief has the pane create an account and names no address to use. Panes then used the operator's personal Google (oll4.com's Google Partners, an Azure account, never asked). "
+    + "Send the pane the address now: the company's mailbox for a company account, the operator's personal one only when they said so.";
 /** An error code a flow answered (STEP_UP_REQUIRED, PAIRING_FAILED, ...); upper case only, so prose about a failure does not count. */
 const FLOW_ERROR_CODE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:REQUIRED|FAILED|DENIED|FORBIDDEN|INVALID|EXPIRED|ERROR|UNAUTHORI[SZ]ED)\b/;
-const FLOW_PROVEN = /\b(?:passe[sd]|works|worked|succeeded|verified|fixed)\b/i;
-/** A card recommending acting now waits while its text or `checked` names an error code and no `checked` line shows the flow passing since; `ruleDiffers` lets it through. */
-export function unprovenNowHold(items: ReadonlyArray<{ text: string; question?: string; recommended?: string; ruleDiffers?: string }>, checked: readonly string[] = []): string | null {
+/** A card recommending acting now waits while its text or `checked` names an error code and no FLOW_PASSES evidence says it passes since; `ruleDiffers` lets it through. */
+export function unprovenNowHold(items: ReadonlyArray<{ text: string; question?: string; options?: string[]; recommended?: string; slots?: string[]; ruleDiffers?: string }>, checked: readonly string[] = [], evidence: readonly NeedsYouEvidence[] = []): string | null {
+  if (evidence.includes("FLOW_PASSES")) return null;
   for (const item of items) {
-    if (!item.recommended || item.ruleDiffers || !/\bnow\b|τώρα|τωρα/i.test(item.recommended)) continue;
+    if (!item.recommended || item.ruleDiffers || (item.recommended !== NEEDS_YOU_GO_NOW && item.slots?.[item.options?.indexOf(item.recommended) ?? -1] !== "NOW")) continue;
     const code = [item.text, item.question ?? "", ...checked].map((line) => FLOW_ERROR_CODE.exec(line)?.[0]).find(Boolean);
-    if (!code || checked.some((line) => FLOW_PROVEN.test(line) && !FLOW_ERROR_CODE.test(line))) continue;
-    return `The card recommends "${clipText(item.recommended, 80)}" while the flow it names answered ${code} and nothing in \`checked\` shows it passing since. `
-      + "Fix it and prove it passes (say so in `checked`), or recommend waiting; nothing was raised. Only if going now is right despite it, raise the item again with ruleDiffers saying why.";
+    if (!code) continue;
+    return `The card recommends "${clipText(item.recommended, 80)}" while the flow it names answered ${code} and no evidence says it passes since. `
+      + "Fix it and prove it passes (evidence FLOW_PASSES), or recommend waiting; nothing was raised. Only if going now is right despite it, raise the item again with ruleDiffers saying why.";
   }
   return null;
 }
@@ -839,6 +698,7 @@ export async function vaultReadBackHold(evidence: { signins?: Pick<SiteSigninsRe
   return null;
 }
 /** A `checked` item carrying the operator's explicit order for a reset: "operator order nous_msg:<id>". */
+// format: id-prefix
 export const ORDER_ITEM = /\boperator order (nous_msg:[A-Za-z0-9_-]{6,80})\b/i;
 /** A card, decision or support message asking a password reset or account recovery at a site whose stored sign-in works is refused unless `checked` holds the operator's order (nous_msg:fe72e061). */
 export async function workingSigninHold(signins: Pick<SiteSigninsRepository, "list"> | undefined, owner: string,
@@ -872,29 +732,20 @@ export { MFA_ASK };
 export const SUPPORT_ASK = /\b(?:password|reset|locked|access|support|recover(?:y)?)\b|υποστήριξ|υποστηριξ|κωδικ|επαναφορ/i;
 // Handlers answer whole; a long answer is paged in execute (space_tool_result reads on), never cut (operator 31/10 «Βγάλε όλα τα όρια»).
 export const clip = (text: string, max = Infinity) => text.length > max ? `${text.slice(0, max - 20)}\n…(truncated)` : text;
-/** R65: what only the operator's hands do (sign in, a code, camera, ID, a call, pay, upload, video): a memory fact never answers such an item. */
-export const CARD_HANDS = /sign[- ]?in|log[- ]?in|\bsign\b|signature|captcha|password|passcode|\b2fa\b|\botp\b|\bcode\b|camera|selfie|\bid\b|passport|\bcall\b|\bpay|upload|video|install|handoff|authenticator|ready|συνδ[εέ]σ|υπογρ|κωδικ|κ[αά]μερα|ταυτ[οό]τ|διαβατ|κλ[ηή]σ|τηλεφ[ωώ]ν[ηή]σ|τηλεφωνικ|πλ[ηή]ρω|αν[εέ]βα|β[ιί]ντεο|[εέ]τοιμ/i;
-/** An item asking someone to send or approve a drafted mail, message or post (a dispatch verb with a draft word, or a thread: target); narrow on purpose. */
-export const DRAFT_DISPATCH = /\b(?:send|dispatch|approve|post|publish|submit)\b|στ[εέ][ιί]λ|αποστολ|αποστ[εέ][ιί]λ|[εέ]γκρι|εγκρ[ιί]ν|δημοσ[ιί]ευ/i;
-export const DRAFT_WORD = /\bdrafts?\b|πρ[οό]χειρ/i;
+/** R65: the hands whose answer a memory fact may already hold; what the others do (sign in, a code, pay, a call) no memory does. */
+export const MEMORY_HANDS: ReadonlySet<OperatorHands> = new Set(["PERSONAL_DATA", "OPERATOR_ORDER"]);
 // 3/12 REVIEW (ElevenLabs sent, HeyGen "preview before send"): a draft the operator wants to see first is never turned into a send maySend runs.
 // Also the operator's own words in the dialogue (preview-first.ts): «Να δω το κείμενο πριν σταλεί», «Να δω το εμαιλ πριν φυγει», «να το δω πρώτα».
 export const PREVIEW_ONLY = /\b(?:preview|draft)[- ]only\b|\bpreview\b[^.?!\n]{0,40}\b(?:before|first)\b|\b(?:show|let) me (?:see )?(?:\w+ ){0,3}?(?:first|before)\b|\b(?:do not|don't|never) send\b|\bwithout sending\b|δε[ίι]ξ\p{L}* μου[^.?!\n]{0,30}πρ[ώω]τα|μην (?:το |τα |την |τις )?στε[ίι]λ|πριν (?:να )?(?:το |τα |την )?(?:στε[ίι]λ|σταλ|φ[ύυ]γ)|(?<!\p{L})να (?:το |τα |την |τις )?(?:δω|διαβ[άα]σω)(?!\p{L})[^.?!\n]{0,40}?(?:πρ[ώω]τα|πριν)/iu;
 /** space_ask_operator: such a draft is stored with refs.operatorReadsFirst and is not refused for lacking a send action, so it stays the operator's card. */
 export const previewOnlyAsk = (args: { title: string; body: string; refs?: { operatorReadsFirst?: true } | null }) => args.refs?.operatorReadsFirst === true || PREVIEW_ONLY.test(`${args.title}\n${args.body}`);
-/** What stays the operator's hands even beside a draft: sign-in, 2FA, a CAPTCHA, a camera, a payment. */
-export const DRAFT_HANDS = new RegExp(`${HANDS_SIGN_IN.source}|captcha|${OPERATOR_ONLY.source}`, "i");
 /** An item asking for a phone number, and a labelled number in a memory, so a card never asks for a number memory holds (R66). */
 export const PHONE_ASK = /\b(?:phone|mobile|telephone)\b|τηλ[εέ]φων|κινητ[οόή]/i;
 export const PHONE_VALUE = /(?:phone|mobile|\btel\b|τηλ[εέ]φων\p{L}*|κινητ\p{L}*)[^\d+\n]{0,40}(\+?\d[\d ().-]{6,18}\d)/giu;
-/** R66 (4/11 «δεν μου εμφανισε εκδοση σε κανενα απο τα 2 app»): a question about which app version is installed. */
-export const APP_VERSION_ASK = /\bversion\b|\bv?\d+\.\d+\.\d+\b|[εέ]κδοσ/i;
-// An item asking someone to run a command on a host, the hosts it names, and a memory entry's access words, so a card never asks for access memory holds.
+// The hosts a ROOT_HOST item names and a memory entry's access words, so a card never asks for access memory holds.
 // shortcut: hosts are IPs, dotted names and pve/vm/ct ids, add a fleet name the cards write otherwise.
-export const RUN_ASK = /\b(?:run|execute|ssh|sudo|as root|root shell|command|shell)\b|εκτ[εέ]λεσ|τρ[εέ]ξ|εντολ/i;
 export const HOST_NAMED = /(?<![\w.-])(?:\d{1,3}(?:\.\d{1,3}){3}|pve(?:-\w+)?|(?:vm|ct)\d+|[a-z][\w-]*(?:\.[a-z][\w-]+)+)(?![\w-])/gi;
 export const ACCESS_WORDS = /\bssh\b|\broot\b|\bsudo\b|\baccess\b|πρόσβασ|προσβασ/i;
-export const APP_WORD = /\b(?:app|apk|application)\b|εφαρμογ/i;
 /** R66 (4/11 X @oll4com: σύνδεση while the Vault held an x.com login): an item asking someone to sign in (accents folded; «σύνδεσμος» is a link). */
 export const SIGN_IN_ITEM = /\bsign(?:ing)?[ -]?in\b|\blog(?:ging)?[ -]?in\b|\blogin\b|συνδεσ(?!μ)|συνδεθ|συνδεου|\b(?:enter|type)\s+(?:in\s+)?(?:your\s+|the\s+)?(?:password|credentials)\b/;
 /** An account's name (a login label), not an ask to sign in; case-sensitive on purpose. */
@@ -1002,10 +853,12 @@ export const sameWorkKey = (a: string, b: string) => a === b || b.startsWith(`${
   || (a.startsWith("nous_msg:") && b.startsWith("nous_msg:") && (a.startsWith(b) || b.startsWith(a)));
 export function sendWorkKeys(text: string): string[] {
   const keys = new Set<string>();
+  // format: id-prefix
   for (const match of text.matchAll(/clipboard:([A-Za-z0-9_-]{6,})[^\n]{0,40}?(?<!\p{L})(?:step|βήμα)\s*(\d+)/giu)) keys.add(`plan clipboard:${match[1]} step ${match[2]}`);
   // Operator 5/12 (Kate refused for Bob's other step): a send naming its plan step is keyed by that step alone, so other steps of the plan, and the order they cite, go to other panes freely.
   if (keys.size) return [...keys];
   // A handoff can name its step far from "Plan ID: clipboard:X", so key the plan by its id.
+  // format: id-prefix
   for (const match of text.matchAll(/Plan ID:\s*clipboard:([A-Za-z0-9_-]{6,})/gi)) keys.add(`plan clipboard:${match[1]}`);
   for (const match of text.matchAll(/nous_msg:[A-Za-z0-9_-]{8,}/g)) keys.add(match[0]);
   // 16/11 03:44: the Space Memory file (space_memory_2026-11.md) held Finn as Jack's work: an absolute path is a repo path only under a Space checkout.
@@ -1065,9 +918,10 @@ export function nousExecuteTarget(action: unknown): unknown {
   return { ...rest, target: into({}, found) };
 }
 
+/** A read whose connection dropped: db.ts's CONNECTION_DROPPED or node's socket errno, never the error's words. */
 export function nousDbConnectionDropped(error: unknown): boolean {
-  return (error !== null && typeof error === "object" && "code" in error && error.code === "ECONNRESET")
-    || /Connection terminated unexpectedly|\bECONNRESET\b/i.test(String(error));
+  const { dbCode, code } = (error && typeof error === "object" ? error : {}) as { dbCode?: unknown; code?: unknown };
+  return dbCode === "CONNECTION_DROPPED" || code === "ECONNRESET";
 }
 
 /** A failed read's PostgreSQL code and guessed name as db.ts put them on the error (R17-3: REFUSED when Space refused it first), never read from the words. */
@@ -1138,10 +992,11 @@ export const READS_CLOSED = new Set(["space_pane_reports", "space_pane_checked"]
 // Daily Nous errors 14/11 (notify_operator ×2 "No open pane named"): a card about a pane follows its name like a read.
 export const MOVES_BY_NAME = new Set(["space_read_pane", "space_pane_reports", "space_look", "space_browser_tabs", "space_pane_checked", "space_send_to_pane", "space_notify_operator"]);
 
-export function nousControlRisk(actions: Array<Record<string, unknown>>, allow?: NousAllowances): { level: "RUN" | "ASK" | "REFUSE"; category: NousDecisionCategory | null; reason: string | null } {
+export function nousControlRisk(actions: Array<Record<string, unknown>>, allow?: NousAllowances, effects?: readonly Effect[]): { level: "RUN" | "ASK" | "REFUSE"; category: NousDecisionCategory | null; reason: string | null } {
   const all = roomAgentControlRisk("space_execute", { actions });
   if (all.level === "PROTECTED") return { level: "REFUSE", category: null, reason: all.reason };
-  const critical = classifyNousOutgoing(actions.flatMap((action) => strings(without(action, "kind", "operation"))).join("\n"), allow);
+  const critical = paneTextVerdict(actions.flatMap((action) => strings(without(action, "kind", "operation"))).join("\n"), effects, allow);
+  if (critical?.refused) return { level: "REFUSE", category: null, reason: "The batch declares a purchase, which the operator's \"Never buy\" rule declines. Carry the task on without paying." };
   if (critical) return { level: "ASK", category: critical.category, reason: critical.reasons.join(", ") };
   const rest = roomAgentControlRisk("space_execute", { actions: actions.filter((action) => !nousRunsItself(action)) });
   if (rest.level === "DESTRUCTIVE") return { level: "ASK", category: rest.category ?? "DESTRUCTIVE", reason: rest.reason };

@@ -7,7 +7,7 @@ import { createSpacePgPool, PostgresSpaceStore } from "../src/space-store.js";
 import { loadMigrations } from "../src/migrations.js";
 import { applyMigration } from "../src/migration-runner.js";
 import type { CreateSpaceAgentRunInput } from "@space/contracts";
-import { disposablePostgresUnavailableReason } from "./support/disposable-postgres.js";
+import { disposablePostgresImage, disposablePostgresUnavailableReason } from "./support/disposable-postgres.js";
 
 const postgresUnavailable = disposablePostgresUnavailableReason();
 
@@ -20,7 +20,7 @@ it.skipIf(postgresUnavailable)("atomically accepts Chat submissions across Postg
   const pool = createSpacePgPool(`postgresql://postgres@localhost/postgres?host=${encodeURIComponent(socket)}`, { max: 6 });
   let created = false;
   try {
-    const image = "pgvector/pgvector:0.8.7-pg17-trixie";
+    const image = disposablePostgresImage;
     docker(["image", "inspect", image]);
     docker(["run", "--tmpfs", "/var/lib/postgresql/data", "--detach", "--rm", "--pull=never", "--name", name, "--label", "space.disposable-test=1", "--network", "none",
       "--mount", `type=bind,source=${socket},target=/var/run/postgresql`, "--env", "POSTGRES_HOST_AUTH_METHOD=trust",

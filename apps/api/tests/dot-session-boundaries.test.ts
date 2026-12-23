@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type DummyTurnInput, type TurnStartResult } from "@space/contracts";
+import { DOT_PROACTIVE_REQUEST_PREFIX, type DummyTurnInput, type TurnStartResult } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import type { AutoRouteShadowRepository } from "@space/db";
 import { createApp } from "../src/app.js";
@@ -214,23 +214,42 @@ describe("Stage 5 Dot turns: attachment coverage and proactive work", () => {
     expect((await failing.store.getLatestSpaceAgentRun(other.binding.sessionId!))?.execution?.autoRoute).toBeUndefined();
     expect(failing.starter.started).toHaveLength(1);
   });
-  it("gives a Dot on a CLI runtime its identity and personality in the prompt", async () => {
+  it.each([true, false])("gives a Dot on Claude Code its Space tools, or its identity in the prompt without them (gateway %s)", async (toolGateway) => {
     const store = new InMemorySpaceStore(); useVerifiedDefaultProvider(store);
     const room = store.createRoom({ name: "Dot on Claude", initialPaneCount: 1 });
     const pane = store.listPanes(room.id)[0]!;
     const starter = new FakeCodexTurnStarter();
-    const dotTurnContext = vi.fn(async () => ({ toolGateway: true, developerContext: "Codex only" }));
+    const dotTurnContext = vi.fn(async () => ({ toolGateway, developerContext: "You are Nova, with tools." }));
     const dotIdentity = vi.fn(async () => "You are Nova.\nYour personality: Warm encourager.");
     const adapter = createSpaceAgentAdapter({ store, config: enabledConfig(), codexTurnStarter: starter, codexAgentControl: new FakeCodexAgentControl(),
       validateDot: async () => undefined, dotTurnContext, dotIdentity,
       cliChatProviderAdapters: [cliRuntimeModelsChatProviderAdapter({ runtimeId: "cli:claude",
         executeModels: async () => "claude-opus-5-5\tClaude Opus 5.5\thigh\thigh", resolveState: async () => ({ enabled: true, reason: null }) })] });
     await adapter.createOrRestoreSession({ pane, dotId: orbit, selectedModelConfigId: "cli:claude-v1|claude-opus-5-5|high" });
+    await expect(adapter.sendMessage({ pane, content: "Check my mail", operatorUserId: "user:owner", clientRequestId: `${DOT_PROACTIVE_REQUEST_PREFIX}1`, traceId: "trace:cli-dot-0" }))
+      .rejects.toThrow("Proactive work runs only in a Codex conversation");
     await adapter.sendMessage({ pane, content: "Fix it now!!", operatorUserId: "user:owner", clientRequestId: "request:cli-dot-1", traceId: "trace:cli-dot-1" });
     expect(starter.started[0]).toMatchObject({ providerId: "cli:claude" });
+    if (toolGateway) {
+      expect(starter.started[0]).toMatchObject({ prompt: "Fix it now!!", toolGateway: "space-dot-tools-v1", developerContext: "You are Nova, with tools.", selectedToolIds: [],
+        toolGatewayMcpUrl: expect.stringMatching(/^https?:\/\/[^/]+\/api\/cli\/nous\/mcp$/) });
+      return;
+    }
     expect(starter.started[0]!.prompt).toMatch(/^You are Nova\.\nYour personality: Warm encourager\.\n\n[\s\S]*User prompt:\nFix it now!!$/);
     expect(starter.started[0]!.developerContext).toBeUndefined();
-    expect(dotTurnContext).not.toHaveBeenCalled();
+    expect(starter.started[0]!.toolGatewayMcpUrl).toBeUndefined();
+  });
+  it("gives a Dot on Gemini its Space tools too", async () => {
+    const store = new InMemorySpaceStore(); useVerifiedDefaultProvider(store);
+    const pane = store.listPanes(store.createRoom({ name: "Dot on Gemini", initialPaneCount: 1 }).id)[0]!;
+    const starter = new FakeCodexTurnStarter();
+    const adapter = createSpaceAgentAdapter({ store, config: enabledConfig(), codexTurnStarter: starter, codexAgentControl: new FakeCodexAgentControl(),
+      validateDot: async () => undefined, dotTurnContext: async () => ({ toolGateway: true, developerContext: "You are Nova, with tools." }),
+      cliChatProviderAdapters: [cliRuntimeModelsChatProviderAdapter({ runtimeId: "cli:gemini",
+        executeModels: async () => "gemini-4-hydrogen-low\tGemini\thigh\thigh", resolveState: async () => ({ enabled: true, reason: null }) })] });
+    await adapter.createOrRestoreSession({ pane, dotId: orbit, selectedModelConfigId: "cli:gemini-v1|gemini-4-hydrogen-low|high" });
+    await adapter.sendMessage({ pane, content: "Hello", operatorUserId: "user:owner", clientRequestId: "request:gemini-1", traceId: "trace:gemini-1" });
+    expect(starter.started[0]).toMatchObject({ providerId: "cli:gemini", toolGateway: "space-dot-tools-v1", toolGatewayMcpUrl: expect.stringMatching(/\/api\/cli\/nous\/mcp$/) });
   });
   it("reads attachments before a gateway turn and records what was read", async () => {
     const f = fixture(true);
@@ -428,6 +447,20 @@ describe("Stage 8: Dot settings from SpaceApp and one conversation per Dot", () 
     quota = "Codex has no tokens until 2026-11-22 10:00 UTC.";
     await adapter.sendMessage({ pane, content: "Hello", operatorUserId: "user:owner", clientRequestId: "request:quota-1", traceId: "trace:quota-1" });
     expect(starter.started[0]).toMatchObject({ providerId: "cli:claude" });
+  });
+  it("opens on the next provider at once when Codex has no tokens and nothing is loaded yet, and lists every provider in Settings", async () => {
+    const store = new InMemorySpaceStore(); useVerifiedDefaultProvider(store);
+    const pane = store.listPanes(store.createRoom({ name: "Dot cold", initialPaneCount: 1 }).id)[0]!;
+    const cli = (runtimeId: string, executeModels: () => Promise<string>) => cliRuntimeModelsChatProviderAdapter({ runtimeId, executeModels, resolveState: async () => ({ enabled: true, reason: null }) });
+    const adapter = createSpaceAgentAdapter({ store, config: enabledConfig(), codexTurnStarter: new FakeCodexTurnStarter(), codexAgentControl: new FakeCodexAgentControl(),
+      validateDot: async () => undefined, codexQuotaReason: async () => "Codex has no tokens until 2026-12-26 21:59 UTC.",
+      cliChatProviderAdapters: [cli("cli:gemini", async () => { throw new Error("offline"); }),
+        cli("cli:claude", async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); return "sonnet\tSonnet\thigh\thigh"; })] });
+    const session = await adapter.createOrRestoreSession({ pane, dotId: orbit });
+    expect(session.modelOptions.length).toBeGreaterThan(0);
+    expect(session.selectedModelConfigId).toMatch(/^cli:claude-v1\|sonnet/);
+    const { providers } = await adapter.listModelChoices!();
+    expect(providers.map(({ providerId, options, statusReason }) => [providerId, options.length > 0, statusReason !== null])).toEqual([["codex", false, true], ["cli:gemini", false, true], ["cli:claude", true, false]]);
   });
   it("gives the turn what was said in the Dot's other conversations without storing it as the user's message", async () => {
     const f = fixture({ context: "Context from Space, not written by the user in this message:\n- Notice: new sign-in" });

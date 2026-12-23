@@ -1,5 +1,5 @@
 // Find in the Nous conversation (operator nous_msg:a44eacc4): what the list shows, ignoring case and Greek accents, as the house fold does.
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ς/g, "σ");
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ς", "σ");
 
 /** The board's Plans search (operator 13/11 07:51 BKK, nous_msg:ceb66b0357124a2d8586e795): every word somewhere in the title, the pane, the room or the next step. */
 export function searchPlans<T extends { title: string; pane?: string | null; room?: string | null; nextStep?: string | null }>(plans: T[], query: string): T[] {

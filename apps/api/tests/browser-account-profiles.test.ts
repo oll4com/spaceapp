@@ -222,7 +222,7 @@ describe('verified account browser profiles', () => {
         if (method === 'Browser.getWindowForTarget') return { result: { windowId: 7, bounds: { left: 0, top: 0, windowState: 'normal' } } };
         if (method === 'Browser.setWindowBounds' && ++moves === 2) painted();
         if (method !== 'Input.dispatchTouchEvent') return undefined;
-        if (params.type !== 'touchStart' && !active) return { error: { code: -32000, message: 'Must send a TouchStart first to start a new touch.' } };
+        if (params.type !== 'touchStart' && !active) return { error: { code: -32602, message: 'Must send a TouchStart first to start a new touch.' } };
         active = params.type === 'touchStart';
         await frame;
         return { result: {} };

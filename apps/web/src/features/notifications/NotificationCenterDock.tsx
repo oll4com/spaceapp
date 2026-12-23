@@ -50,7 +50,9 @@ export function NotificationCenterDock() {
         <DockChips<Filter> label="Show" value={filter} onChange={setFilter} options={[{ id: "unread", label: "Unread", count: pendingTotal }, { id: "all", label: "All" }]} />
         {sources.length > 2 || source !== "ALL" ? <DockChips<NotificationSource | "ALL"> label="Source" className="notification-source-chips" value={source} onChange={setSource} options={sources} /> : null}
       </div>
-      {!store.loaded ? <DockState kind="loading" title="Loading notifications…" /> : null}
+      {!store.loaded ? store.failed
+        ? <DockState kind="error" title="Notifications could not be loaded" action={{ label: "Try again", onClick: () => void refreshNotifications() }} />
+        : <DockState kind="loading" title="Loading notifications…" /> : null}
       {store.loaded && !items.length ? <DockState kind="empty" icon={Bell} title={filter === "unread" ? "All caught up" : "No notifications yet"} detail={filter === "unread" ? "New mail, questions and alerts show up here." : "What panes and services want you to see lands here."} /> : null}
       <ul className="notification-list dock-kit-list" role="list">
         {rows.map((item) => {

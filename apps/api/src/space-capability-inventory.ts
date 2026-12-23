@@ -68,7 +68,6 @@ export async function collectDefaultSpaceCapabilityInventory(context: {
     })),
     skills: skills
       .filter((skill) => skill.source === "CODEX_SKILL")
-      .slice(0, 300)
       .map((skill) => ({
         id: skill.id,
         displayName: skill.displayName,

@@ -18,6 +18,8 @@ import type { createDotMemoryService } from "./dot-memory.js";
 import type { createDotScheduleService } from "./dot-schedules.js";
 import { registerDotToolGatewayRoutes, type DotToolGatewayDeps } from "./dot-tools-gateway.js";
 import type { createMcpToolExecutor } from "./mcp-tool-executor.js";
+import { dotNousTools } from "./nous/dot-tools.js";
+import type { NousWiring } from "./nous/wiring.js";
 import { assertBrowserPaneCompatible, getPaneById } from "./pane-guards.js";
 import { recordAudit } from "./request-audit.js";
 import { GitControlError } from "./source-control/errors.js";
@@ -52,6 +54,8 @@ type DotToolGatewayWiringDeps = {
   dotScheduleService: ReturnType<typeof createDotScheduleService> | null;
   designService: Parameters<typeof dotDesignRequest>[0] | undefined;
   videoService: Parameters<typeof dotVideoRequest>[0] | undefined;
+  /** Registered after the Dot routes; read per call. */
+  nousRef: { readonly current: Pick<NousWiring, "listTools" | "executeTool"> | null };
 };
 
 /**
@@ -64,7 +68,7 @@ export function registerDotToolGatewayWiring(app: FastifyInstance, deps: DotTool
   const { store, config, auth, cookieName, defaultRouteRateLimitOptions, dotsRepository, dotHomeRepository, dotEvalsRepository, controlUser,
     spaceControlRoutes, executeMcpToolWithPolicy, browserSessionManager, vault, spaceAgentAdapter, connectorService, dotChannelService,
     dotGoalService, dotComputerService, dotDelegationService, dotMemoryService, dotDeliverablesService, dotScheduleService, designService,
-    videoService } = deps;
+    videoService, nousRef } = deps;
   const installedMcpRegistryPath = `${SPACE_INSTALL_ROOT}/bin/tool-routing-current/mcp-registry.json`;
   const mcpResultRoot = resolve(config.browserEvidenceArtifactRoot, "mcp-executions");
   registerDotToolGatewayRoutes(app, dotsRepository ? {
@@ -80,8 +84,9 @@ export function registerDotToolGatewayWiring(app: FastifyInstance, deps: DotTool
         dotChannelService && ownerUserId ? dotChannelService.status(ownerUserId).catch(() => null) : Promise.resolve(null)
       ]);
       const serverById = new Map(servers.map((server) => [server.id, server]));
+      const nousTools = role === "ADMIN" ? dotNousTools(await nousRef.current?.listTools().catch(() => []) ?? []) : [];
       return {
-        role,
+        role, nousTools,
         ...(channels ? { channels: channels.providers.map((provider) => ({ provider: provider.provider, configured: provider.configured,
           linked: channels.identities.some((identity) => identity.provider === provider.provider) })) } : {}),
         ...(connectors ?? (connectorService ? { connectorAccounts: [], connectorProviders: { google: Boolean(connectorService.client("GOOGLE")),
@@ -147,6 +152,17 @@ export function registerDotToolGatewayWiring(app: FastifyInstance, deps: DotTool
       try { return await dotChannelService.toolSend(session, owner, toolId, args); }
       catch (error) { return { status: "BLOCKED" as const, statusReason: `Sending failed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}` }; }
     } : undefined,
+    nousTool: async (owner, runId, tool, args, approved) => {
+      const nous = nousRef.current;
+      if (!nous) return { status: "BLOCKED", statusReason: "Nous is still starting; try again in a moment." };
+      const run = () => nous.executeTool(tool, args, { owner, turnId: `dot:${runId}`, callId: makeSpaceId("call"), traceId: makeSpaceId("trace") });
+      const first = await run();
+      // A hold that passes when the same call comes again asks Nous to think twice; the owner already did.
+      const held = approved && first.heldOnce;
+      const outcome = held ? await run() : first;
+      if (!outcome.ok) return { status: "BLOCKED", statusReason: outcome.result };
+      return { status: "COMPLETED", result: held ? `${outcome.result}\n\nNous first asked for a second look: ${first.result}` : outcome.result };
+    },
     continueAfterApproval: async ({ sessionId, paneId, ownerUserId, content, requestKey }) => {
       const pane = await getPaneById(store, paneId);
       const active = await store.getActiveSpaceAgentSession(pane.id);

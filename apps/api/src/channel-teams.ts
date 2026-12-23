@@ -29,6 +29,7 @@ export function createBotFrameworkVerifier(input: { appId: string; fetchImpl?: t
   const decode = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
   /** Returns true only for a valid token for this app and service URL. */
   return async function verify(authorization: string | undefined, serviceUrl: string | null): Promise<boolean> {
+    // format: http-header
     const token = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(authorization ?? "")?.[1];
     if (!token) return false;
     const [headerPart, payloadPart, signaturePart] = token.split(".") as [string, string, string];

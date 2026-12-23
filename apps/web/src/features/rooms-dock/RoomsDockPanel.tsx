@@ -1,5 +1,5 @@
 import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { isTestRoom, type AuthMe, type Pane, type Room } from "@space/contracts";
+import { isTestRoom, panesTowardCap, type AuthMe, type Pane, type Room } from "@space/contracts";
 import { api } from "../../api.js";
 import { cliRuntimePresentation } from "../../cli-runtime-presentation.js";
 import type { SpaceRuntime } from "../../runtime/SpaceRuntime.js";
@@ -10,7 +10,9 @@ import { SPACE_PANE_CONTEXT_MIME, readPaneContextDragPayload } from "../pane-dra
 import { RecoverableSurface } from "../SurfaceErrorBoundary.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { DockButton, DockChips, DockIconButton, DockSearch } from "../dock-kit/DockKit.js";
-import { ArrowUpDown, Bot, ChevronRight, EyeOff, Folder, FolderOpen, GitBranch, LayoutGrid, MoreHorizontal, Pencil, Plus, Rocket, Save, Terminal, Trash2, X, type LucideIcon } from "../ui-theme/app-icons.js";
+import { ArrowUpDown, Bot, ChevronRight, CircleStop, EyeOff, FolderOpen, GitBranch, ListFilter, MoreHorizontal, PanelsTopLeft, Plus, RectangleHorizontal, Save, Terminal, Trash2, type LucideIcon } from "../ui-theme/app-icons.js";
+import type { PaneFilterId, PaneFiltersByRoom } from "../pane-filters/pane-filters.js";
+import { useRoomMatchCounts } from "../pane-filters/use-room-match-counts.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import { paneModeLabel } from "../pane-float/pane-mode-labels.js";
 import type { AdminUsers } from "./useAdminUsers.js";
@@ -46,6 +48,9 @@ export interface RoomsDockPanelProps {
     roomCliRuntimeIds: Record<string, string[]>;
     /** Distinct open pane modes per room, from the cli-activity sample (rooms without live panes). */
     roomPaneModes: Record<string, Pane["mode"][]>;
+    paneFiltersByRoom: PaneFiltersByRoom;
+    /** paneMatchCount of the active room, from its live panes. */
+    activeRoomMatchCount: string | undefined;
   };
   access: {
     auth: AuthMe | null;
@@ -89,6 +94,8 @@ const adminRoomFilterOptions: { id: AdminRoomFilterMode; label: string }[] = [
   { id: "user", label: "Selected account" }
 ];
 const ATTENTION_FIRST_KEY = "space.roomsDock.attentionFirst";
+const STOPPED_ONLY_KEY = "space.roomsDock.stoppedOnly";
+const STOPPED_HUMAN: PaneFilterId[] = ["stopped", "operator"];
 // The project folder rooms get when none is chosen; the row names only another one.
 const DEFAULT_PROJECT_PATH = "/opt/spaceapp";
 // The row stays one line in the dock's width; the rest is "+N" with their names on hover (operator ask 14/11).
@@ -108,6 +115,14 @@ export function roomPaneTypeIcons(cliRuntimeIds: string[], paneModes: Pane["mode
   ];
 }
 
+/** An on/off choice of the dock, kept in this browser. */
+function useStoredToggle(key: string): [boolean, () => void] {
+  const [on, setOn] = useState(() => { try { return window.localStorage.getItem(key) === "1"; } catch { return false; } });
+  return [on, () => {
+    setOn(!on);
+    try { window.localStorage.setItem(key, on ? "0" : "1"); } catch { /* the choice then lasts this visit */ }
+  }];
+}
 
 /** The Rooms dock: room list with filters, per-room project settings and the pane composer. */
 export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, catalog, access, actions, composer }: RoomsDockPanelProps) {
@@ -120,21 +135,19 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
     testRoomsOpen, setTestRoomsOpen
   } = dock;
   const { adminUsersList, adminUsersListWithLiveCounts, userEmailById } = adminUsers;
-  const { rooms, setRooms, selectedRoomId, panes, roomRuntimes, roomPaneLoadStates, warmRoomIds, warmRoomEnabled, roomPaneCounts, roomCliRuntimeIds, roomPaneModes } = catalog;
+  const { rooms, setRooms, selectedRoomId, panes, roomRuntimes, roomPaneLoadStates, warmRoomIds, warmRoomEnabled, roomPaneCounts, roomCliRuntimeIds, roomPaneModes, paneFiltersByRoom, activeRoomMatchCount } = catalog;
   const { auth, isAdminMode, runtimeKind } = access;
   const {
     createRoom, roomCreationPending, selectRoom, requestRoomDelete, requestTestRoomsDelete, deletePendingRoomId, setSelectedPaneId, addFilesPane, addRootAdminPane,
     isRoomWorktreeEnabled, setRoomWorktreeEnabled, projectPresets, reportError: setError, roomDeleteConfirmDialog, movePaneToRoom
   } = actions;
+  const matchCounts = useRoomMatchCounts(entries.map(({ room }) => room.id), paneFiltersByRoom, selectedRoomId, activeRoomMatchCount);
   const [paneDropRoomId, setPaneDropRoomId] = useState<string | null>(null);
-  const [attentionFirst, setAttentionFirst] = useState(() => { try { return window.localStorage.getItem(ATTENTION_FIRST_KEY) === "1"; } catch { return false; } });
-  const toggleAttentionFirst = () => {
-    const next = !attentionFirst;
-    setAttentionFirst(next);
-    try { window.localStorage.setItem(ATTENTION_FIRST_KEY, next ? "1" : "0"); } catch { /* the choice then lasts this visit */ }
-  };
+  const [attentionFirst, toggleAttentionFirst] = useStoredToggle(ATTENTION_FIRST_KEY);
+  const [stoppedOnly, toggleStoppedOnly] = useStoredToggle(STOPPED_ONLY_KEY);
+  const stoppedCounts = useRoomMatchCounts(entries.map(({ room }) => room.id), stoppedOnly ? Object.fromEntries(entries.map(({ room }) => [room.id, STOPPED_HUMAN])) : {}, null, undefined);
   // Drag reorder writes the stored order, so it works only on the list in that order.
-  const reorderLocked = isRoomListFiltered || attentionFirst;
+  const reorderLocked = isRoomListFiltered || attentionFirst || stoppedOnly;
   const [roomNameDrafts, setRoomNameDrafts] = useState<Record<string, string>>({});
   const [roomNameSavingId, setRoomNameSavingId] = useState<string | null>(null);
 
@@ -157,7 +170,8 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
     }
   };
   const { preparingRoomId, presentationPanes, presentationRoom, addRoomPanes, openSettingsSurface } = composer;
-  const filteredRoomEntries = entries;
+  // A room not read yet stays listed.
+  const filteredRoomEntries = stoppedOnly ? entries.filter(({ room }) => stoppedCounts[room.id]?.split("/")[0] !== "0") : entries;
   const attentionRank = ({ activity }: RoomEntry) => activity.urgent ? 0 : activity.attention ? 1 : 2;
   const workspaceEntries = filteredRoomEntries.filter(({ room }) => !isTestRoom(room)).sort((a, b) => attentionFirst ? attentionRank(a) - attentionRank(b) : 0);
   const testEntries = filteredRoomEntries.filter(({ room }) => isTestRoom(room));
@@ -212,6 +226,10 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
     const effectivePath = room.projectPath || DEFAULT_PROJECT_PATH;
     const folderName = effectivePath.split("/").filter(Boolean).pop() || effectivePath;
     const isActive = room.id === selectedRoomId;
+    const matchCount = paneFiltersByRoom[room.id]?.length ? matchCounts[room.id] : undefined;
+    const [openCount, minimizedCount] = matchCount?.split("/") ?? [];
+    const pathDraft = dockProjectPathDrafts[room.id] ?? effectivePath;
+    const isPathChanged = pathDraft.trim() !== effectivePath && pathDraft.trim() !== (room.projectPath ?? "");
     return (
       <div
         key={room.id}
@@ -247,8 +265,8 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
           void movePaneToRoom(payload.id, room.id).catch((err: unknown) => setError(err instanceof Error ? err.message : "Pane move failed"));
         }}
         onAnimationEnd={(event) => {
-          if (event.animationName.includes("room-card-press-pop") || event.animationName.includes("shockwave")) {
-            event.currentTarget.classList.remove("is-clicked");
+          if (event.target === event.currentTarget && event.animationName === event.currentTarget.dataset.pressAnimation) {
+            delete event.currentTarget.dataset.pressAnimation;
           }
         }}
       >
@@ -274,13 +292,12 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
             className="room-select"
             data-room-id={room.id}
             onClick={(event) => {
+              void selectRoom(room.id, { keepCompactSurfaceOpen: true });
               const item = event.currentTarget.closest<HTMLElement>(".room-item");
               if (item) {
-                item.classList.remove("is-clicked");
-                void item.offsetWidth;
-                item.classList.add("is-clicked");
+                // A different animation name replays a rapid press without forcing layout.
+                item.dataset.pressAnimation = item.dataset.pressAnimation === "room-card-press-pop" ? "room-card-press-pop-repeat" : "room-card-press-pop";
               }
-              void selectRoom(room.id, { keepCompactSurfaceOpen: true });
             }}
             disabled={deletePendingRoomId === room.id || roomReorderPending}
             aria-label={`Open ${room.name}`}
@@ -288,10 +305,10 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
           >
             <span className="room-select-text">
               <span className="room-name">{room.name}</span>
+              {activity.attention ? <span className="sr-only">Needs attention</span> : null}
               <span className="room-meta">
-                {activity.attention ? <span className="sr-only">Needs attention</span> : null}
-                {room.nousExcluded ? <span className="room-nous-off" title="Nous does not read or act in this room"><EyeOff aria-hidden="true" /> Nous off</span> : null}
-                {room.copilotsOnly ? <span className="room-nous-off" title="Nous opens only copilot panes in this room"><Bot aria-hidden="true" /> Copilots only</span> : null}
+                {room.nousExcluded ? <span className="room-flag" title="Nous off: Nous does not read or act in this room"><EyeOff aria-hidden="true" /></span> : null}
+                {room.copilotsOnly ? <span className="room-flag" title="Copilots only: Nous opens only copilot panes in this room"><Bot aria-hidden="true" /></span> : null}
                 {effectivePath === DEFAULT_PROJECT_PATH ? null : <span className="room-folder" title={`Project: ${effectivePath}`}>{folderName}</span>}
                 {roomTypeIcons.length ? (
                   <span
@@ -331,12 +348,21 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
                 ) : null}
               </span>
             </span>
-            <span className="room-cli-badge" title="Panes in this room">
-              <LayoutGrid aria-hidden="true" />
+            <span
+              className={`room-cli-badge${matchCount === undefined ? "" : " is-filtered"}`}
+              title={matchCount === undefined ? "Panes in this room" : "Open panes that match this room's filters / minimized panes / all its panes"}
+            >
+              {matchCount === undefined ? null : <ListFilter aria-hidden="true" />}
               <span className="sr-only">Panes </span>
-              {roomPaneCounts[room.id] ?? (isActive && roomPaneLoadStates[room.id] === "loaded"
+              {matchCount === undefined ? null : <>
+                <strong>{openCount}</strong><span className="sr-only">/</span>
+                <RectangleHorizontal aria-hidden="true" />
+                <span className="room-pane-minimized">{minimizedCount}</span><span className="sr-only">/</span>
+              </>}
+              <PanelsTopLeft aria-hidden="true" />
+              <span className="room-pane-total">{roomPaneCounts[room.id] ?? (isActive && roomPaneLoadStates[room.id] === "loaded"
                 ? panes.filter((pane) => !pane.isClosed).length
-                : roomRuntimes[room.id]?.panes.filter((pane) => !pane.isClosed).length ?? "—")}
+                : roomRuntimes[room.id]?.panes.filter((pane) => !pane.isClosed).length ?? "—")}</span>
             </span>
           </button>
           {room.sharePermission ? null : <button
@@ -356,9 +382,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
         {isExpanded && (
           <div className="room-dock-expansion" onClick={(e) => e.stopPropagation()}>
             <div className="room-dock-field-header">
-              <span className="room-dock-field-title">
-                <Pencil aria-hidden="true" /> Room name
-              </span>
+              <span className="room-dock-field-title">Room name</span>
             </div>
             <div className="room-dock-input-row">
               <input
@@ -380,25 +404,19 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
                   }
                 }}
               />
-              <button
-                type="button"
-                className="room-dock-save-btn dock-kit-icon-button is-primary"
+              {(roomNameDrafts[room.id] ?? room.name) === room.name ? null : <DockIconButton
+                tone="primary"
+                icon={Save}
                 disabled={roomNameSavingId === room.id || !roomNameDrafts[room.id]?.trim() || roomNameDrafts[room.id]?.trim() === room.name}
-                title="Save room name"
-                aria-label="Save room name"
+                label="Save room name"
                 onClick={() => void saveRoomName(room)}
-              >
-                <Save aria-hidden="true" />
-              </button>
+              />}
             </div>
             <div className="room-dock-field-header">
-              <span className="room-dock-field-title">
-                <Folder aria-hidden="true" /> Project folder
-              </span>
+              <span className="room-dock-field-title">Project folder</span>
               {runtimeKind === "live" && auth?.isAuthenticated ? (
                 <DockButton
                   tone="ghost"
-                  icon={FolderOpen}
                   className="room-dock-choose-project-btn"
                   disabled={dockProjectSavingRoomId === room.id}
                   title="Choose a new project, local folder, Git URL or repository"
@@ -411,7 +429,6 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
               {room.projectPath ? (
                 <DockButton
                   tone="ghost"
-                  icon={X}
                   className="room-dock-clear-btn"
                   disabled={dockProjectSavingRoomId === room.id}
                   title="Clear project directory"
@@ -439,7 +456,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
                 className="room-dock-project-input dock-kit-field"
                 aria-label={`Project folder of ${room.name}`}
                 placeholder="e.g. /opt/spaceapp"
-                value={dockProjectPathDrafts[room.id] ?? effectivePath}
+                value={pathDraft}
                 disabled={dockProjectSavingRoomId === room.id}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -448,20 +465,19 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    void saveDockProject(room.id);
+                    if (isPathChanged) void saveDockProject(room.id);
+                  } else if (e.key === "Escape") {
+                    setDockProjectPathDrafts((prev) => ({ ...prev, [room.id]: effectivePath }));
                   }
                 }}
               />
-              <button
-                type="button"
-                className="room-dock-save-btn dock-kit-icon-button is-primary"
+              {isPathChanged ? <DockIconButton
+                tone="primary"
+                icon={Save}
                 disabled={dockProjectSavingRoomId === room.id}
-                title="Save project directory"
-                aria-label="Save project directory"
+                label="Save project directory"
                 onClick={() => void saveDockProject(room.id)}
-              >
-                <Save aria-hidden="true" />
-              </button>
+              /> : null}
             </div>
             <PublicFolderHint />
             {roomProjectSources[room.id] && room.projectPath ? (
@@ -469,8 +485,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
             ) : null}
             <div className="room-dock-presets-row" role="group" aria-label="Project presets">
               {projectPresets.map((preset) => {
-                const currentVal = dockProjectPathDrafts[room.id] ?? effectivePath;
-                const isActivePreset = currentVal === preset.path || (preset.label === "olla" && currentVal === "/srv/olla");
+                const isActivePreset = pathDraft === preset.path || (preset.label === "olla" && pathDraft === "/srv/olla");
                 return (
                   <button
                     key={preset.label}
@@ -549,93 +564,93 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
                 </DockButton>
               </div>
             ) : null}
-            <SpaceToggle
-              className="room-dock-worktree-toggle"
-              label={<span className="room-dock-worktree-label"><GitBranch aria-hidden="true" /> Isolated Git worktrees</span>}
-              detail="New CLI panes in this room each get their own Git branch."
-              checked={isRoomWorktreeEnabled(room.id)}
-              onChange={(enabled) => setRoomWorktreeEnabled(room.id, enabled)}
-            />
-            <SpaceToggle
-              className="room-dock-worktree-toggle"
-              label={<span className="room-dock-worktree-label"><EyeOff aria-hidden="true" /> Keep Nous out</span>}
-              detail="Nous does not read, watch or act in this room."
-              checked={Boolean(room.nousExcluded)}
-              onChange={async (enabled) => {
-                try {
-                  const updated = await api.updateRoom(room.id, { name: room.name, nousExcluded: enabled });
-                  setRooms((current) => current.map((r) => (r.id === room.id ? updated : r)));
-                } catch (err) {
-                  setError(err instanceof Error ? `The Nous setting could not be saved: ${err.message}` : "The Nous setting could not be saved.");
-                }
-              }}
-            />
-            <SpaceToggle
-              className="room-dock-worktree-toggle"
-              label={<span className="room-dock-worktree-label"><Bot aria-hidden="true" /> Copilots only</span>}
-              detail="Nous opens only copilot panes in this room, so copilots stay apart."
-              checked={Boolean(room.copilotsOnly)}
-              onChange={async (enabled) => {
-                try {
-                  const updated = await api.updateRoom(room.id, { name: room.name, copilotsOnly: enabled });
-                  setRooms((current) => current.map((r) => (r.id === room.id ? updated : r)));
-                } catch (err) {
-                  setError(err instanceof Error ? `The copilots setting could not be saved: ${err.message}` : "The copilots setting could not be saved.");
-                }
-              }}
-            />
-            {room.projectPath || dockProjectPathDrafts[room.id] ? (
-              <div className="room-dock-actions-row">
-                <DockButton
-                  icon={FolderOpen}
-                  className="room-dock-action-btn"
-                  onClick={async () => {
-                    await selectRoom(room.id);
-                    const effective = room.projectPath || dockProjectPathDrafts[room.id];
-                    if (effective) {
-                      await ensureProjectFolder(effective);
-                    }
-                    const existingFiles = (room.id === selectedRoomId ? panes : roomRuntimes[room.id]?.panes ?? []).find((p) => !p.isClosed && p.mode === "FILES");
-                    if (existingFiles) {
-                      setSelectedPaneId(existingFiles.id);
-                      if (effective) {
-                        window.dispatchEvent(new CustomEvent("space:files:navigate", { detail: { path: effective } }));
-                      }
-                    } else {
-                      await addFilesPane(1, room.id);
-                    }
-                  }}
-                >
-                  Open files
-                </DockButton>
-                <DockButton
-                  icon={Terminal}
-                  className="room-dock-action-btn"
-                  onClick={async () => {
-                    await selectRoom(room.id);
-                    const effective = room.projectPath || dockProjectPathDrafts[room.id];
-                    if (effective) {
-                      await ensureProjectFolder(effective);
-                    }
-                    await addRootAdminPane(room.id);
-                  }}
-                >
-                  Open terminal
-                </DockButton>
-              </div>
-            ) : null}
+            <div className="room-dock-toggles">
+              <SpaceToggle
+                compact
+                label={<span className="room-dock-worktree-label"><GitBranch aria-hidden="true" /> Isolated Git worktrees</span>}
+                detail="New CLI panes in this room each get their own Git branch."
+                checked={isRoomWorktreeEnabled(room.id)}
+                onChange={(enabled) => setRoomWorktreeEnabled(room.id, enabled)}
+              />
+              <SpaceToggle
+                compact
+                label={<span className="room-dock-worktree-label"><EyeOff aria-hidden="true" /> Keep Nous out</span>}
+                detail="Nous does not read, watch or act in this room."
+                checked={Boolean(room.nousExcluded)}
+                onChange={async (enabled) => {
+                  try {
+                    const updated = await api.updateRoom(room.id, { name: room.name, nousExcluded: enabled });
+                    setRooms((current) => current.map((r) => (r.id === room.id ? updated : r)));
+                  } catch (err) {
+                    setError(err instanceof Error ? `The Nous setting could not be saved: ${err.message}` : "The Nous setting could not be saved.");
+                  }
+                }}
+              />
+              <SpaceToggle
+                compact
+                label={<span className="room-dock-worktree-label"><Bot aria-hidden="true" /> Copilots only</span>}
+                detail="Nous opens only copilot panes in this room, so copilots stay apart."
+                checked={Boolean(room.copilotsOnly)}
+                onChange={async (enabled) => {
+                  try {
+                    const updated = await api.updateRoom(room.id, { name: room.name, copilotsOnly: enabled });
+                    setRooms((current) => current.map((r) => (r.id === room.id ? updated : r)));
+                  } catch (err) {
+                    setError(err instanceof Error ? `The copilots setting could not be saved: ${err.message}` : "The copilots setting could not be saved.");
+                  }
+                }}
+              />
+            </div>
             <RoomSharing roomId={room.id} />
-            <DockButton
-              tone="ghost"
-              icon={Trash2}
-              className="room-delete"
-              onClick={() => void requestRoomDelete(room)}
-              disabled={deletePendingRoomId === room.id || roomReorderPending}
-              title={`Delete ${room.name}`}
-              aria-label={`Delete ${room.name}`}
-            >
-              Delete room
-            </DockButton>
+            <div className="room-dock-actions-row">
+              <DockButton
+                icon={FolderOpen}
+                className="room-dock-action-btn"
+                title="Open files"
+                aria-label="Open files"
+                onClick={async () => {
+                  await selectRoom(room.id);
+                  const effective = room.projectPath || dockProjectPathDrafts[room.id];
+                  if (effective) {
+                    await ensureProjectFolder(effective);
+                  }
+                  const existingFiles = (room.id === selectedRoomId ? panes : roomRuntimes[room.id]?.panes ?? []).find((p) => !p.isClosed && p.mode === "FILES");
+                  if (existingFiles) {
+                    setSelectedPaneId(existingFiles.id);
+                    if (effective) {
+                      window.dispatchEvent(new CustomEvent("space:files:navigate", { detail: { path: effective } }));
+                    }
+                  } else {
+                    await addFilesPane(1, room.id);
+                  }
+                }}
+              >
+                Files
+              </DockButton>
+              <DockButton
+                icon={Terminal}
+                className="room-dock-action-btn"
+                title="Open terminal"
+                aria-label="Open terminal"
+                onClick={async () => {
+                  await selectRoom(room.id);
+                  const effective = room.projectPath || dockProjectPathDrafts[room.id];
+                  if (effective) {
+                    await ensureProjectFolder(effective);
+                  }
+                  await addRootAdminPane(room.id);
+                }}
+              >
+                Terminal
+              </DockButton>
+              <DockIconButton
+                tone="danger"
+                icon={Trash2}
+                onClick={() => void requestRoomDelete(room)}
+                disabled={deletePendingRoomId === room.id || roomReorderPending}
+                label={`Delete ${room.name}`}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -654,6 +669,13 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
             label="Rooms that need you first"
             title={attentionFirst ? "Rooms that need you are first (drag reorder is off). Click for your own order." : "Put rooms that need you first"}
             onClick={toggleAttentionFirst}
+          />
+          <DockIconButton
+            icon={CircleStop}
+            aria-pressed={stoppedOnly}
+            label="Only rooms with a stopped human pane"
+            title={stoppedOnly ? "Only rooms with a stopped pane you opened are listed (drag reorder is off). Click for all rooms." : "Hide rooms without a stopped pane you opened"}
+            onClick={toggleStoppedOnly}
           />
           <DockButton
             tone="primary"
@@ -736,19 +758,6 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
             </div>
           </div>
         ) : null}
-        <a
-          className="spaceapp-download-banner"
-          href="https://spaceapp.dev"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Download SpaceApp from SpaceApp.dev"
-        >
-          <span className="spaceapp-download-card">
-            <Rocket aria-hidden="true" />
-            <span className="spaceapp-download-title"><strong>SpaceApp</strong> is open source (MIT)</span>
-            <span>and <strong>free</strong> to self-host.</span>
-          </span>
-        </a>
         {draggedRoomId && !rooms.find((room) => room.id === draggedRoomId)?.sharePermission ? (
           <div className="room-delete-zone" data-room-delete-zone="" role="note">
             <Trash2 aria-hidden="true" />
@@ -769,7 +778,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
       ) : null}
       {isViewOnlyRoom(presentationRoom) ? null : <div className="room-pane-composer-slot" inert={preparingRoomId ? true : undefined}>
         <RoomPaneComposer
-          activePaneCount={presentationPanes.length}
+          activePaneCount={panesTowardCap(presentationPanes)}
           onApply={addRoomPanes}
           onOpenSettings={openSettingsSurface}
           room={presentationRoom}

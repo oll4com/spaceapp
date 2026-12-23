@@ -2,6 +2,7 @@ import type { FastifyInstance, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import type { SpaceStore } from "@space/runtime";
 import { defaultOnModuleIds, optionalModuleIds, type OptionalModuleId, type SpaceApiConfig } from "./config.js";
+import { managedBox } from "./app-version.js";
 import { sendApiError } from "./http-errors.js";
 import { recordAudit } from "./request-audit.js";
 import { parseBody } from "./route-parsing.js";
@@ -74,15 +75,20 @@ export function nextModules(current: ReadonlySet<OptionalModuleId>, id: Optional
 
 export const MODULES_RESTART_EXIT_CODE = 75;
 
-/** Only the desktop app (SPACE_LOCAL_AUTH_SECRET) turns modules on from the UI; a server takes SPACE_OPTIONAL_MODULES. */
-export const modulesChangeable = (env: NodeJS.ProcessEnv) => Boolean(env.SPACE_LOCAL_AUTH_SECRET);
+/**
+ * The desktop app (SPACE_LOCAL_AUTH_SECRET) and a public install turn modules on from the UI. A public install that names its
+ * modules in SPACE_OPTIONAL_MODULES ("none" is the installer's default) keeps them from there, as does a Nous Cloud box or any other server.
+ */
+export const modulesChangeable = (env: NodeJS.ProcessEnv) => Boolean(env.SPACE_LOCAL_AUTH_SECRET) ||
+  (env.SPACE_PUBLIC_DISTRIBUTION === "true" && ["", "none"].includes(env.SPACE_OPTIONAL_MODULES?.trim().toLowerCase() ?? "") &&
+    !managedBox({ nousCloudGatewayUrl: env.SPACE_NOUS_CLOUD_GATEWAY_URL, nousCloudGatewayKeyFile: env.SPACE_NOUS_CLOUD_GATEWAY_KEY_FILE }));
 
-/** The desktop's one account, whose settings keep the modules (as local-auth.ts signs it in). */
+/** The owner's account, whose settings keep the modules (on the desktop, the one local-auth.ts signs in). */
 async function moduleOwnerId(store: SpaceStore): Promise<string> {
   return (await store.getOwnerCredentials())?.user.id ?? "user:operator";
 }
 
-/** The desktop's saved choice, or null when it never chose (SPACE_OPTIONAL_MODULES then decides); unknown ids are dropped. */
+/** The saved choice, or null when nobody chose (SPACE_OPTIONAL_MODULES then decides); unknown ids are dropped. */
 export async function storedModules(store: SpaceStore): Promise<Set<OptionalModuleId> | null> {
   const saved = (await store.getUserSettings(await moduleOwnerId(store))).optionalModules;
   // A default-on module is off only when saved as "!id", so a choice saved before it was split out keeps it on.
@@ -118,7 +124,7 @@ export function registerModuleRoutes(app: FastifyInstance, options: {
   });
   app.put("/api/admin/modules/:id", options.routeOptions, async (request, reply) => {
     if (request.user?.role !== "ADMIN") return sendApiError(reply, 403, "ADMIN_REQUIRED", "Modules require the ADMIN role.");
-    if (!modulesChangeable(env)) return sendApiError(reply, 409, "MODULES_FROM_ENVIRONMENT", "On a server, SPACE_OPTIONAL_MODULES sets the modules.");
+    if (!modulesChangeable(env)) return sendApiError(reply, 409, "MODULES_FROM_ENVIRONMENT", "SPACE_OPTIONAL_MODULES sets the modules on this server.");
     const { id } = parseBody(z.object({ id: z.enum(optionalModuleIds) }), request.params);
     const { enabled } = parseBody(z.object({ enabled: z.boolean() }), request.body);
     const manifest = MODULES[id];

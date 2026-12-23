@@ -8,12 +8,14 @@ import type { NousAttachment, NousDecision, NousMessage, NousState } from "@spac
 import { NOUS_TURN_KINDS, NOUS_CODEX_MODELS, NOUS_CLAUDE_MODELS, nousModelLabel, nousSettingsSchema, nousSettingsWithProvider, nousGoalsSettingsSchema, nousLowSpendSettingsSchema, nousModelsSettingsSchema, nousPaneBoardSettingsSchema, nousStandingOrdersSettingsSchema } from "@space/contracts";
 import { formatUserTime } from "../src/features/date-time-settings/date-time-settings.js";
 import { NousDock } from "../src/features/nous/NousDock.js";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 import { AGENTS_DASHBOARD_OPEN_EVENT } from "../src/features/agents-dashboard/dashboard-model.js";
 import { NousSettingsCard } from "../src/features/nous/NousSettingsCard.js";
 import { announceNousFocusPhase, NOUS_FOCUS_EVENT, type NousFocusDetail } from "../src/features/nous-focus/nous-focus-events.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { requestDoneView, requestNousCompose } from "../src/features/nous/nous-done-events.js";
+import { NOUS_UPDATED_EVENT } from "../src/features/nous-focus/nous-focus-events.js";
 import { resetNotificationStore } from "../src/features/notifications/notification-store.js";
 import { defaultVoiceComposerSettings } from "../src/voice-settings.js";
 import { announceAgentLanguage, announceUiLanguage } from "../src/features/ui-language/ui-language.js";
@@ -66,7 +68,7 @@ const attachment = (id: string, kind: NousAttachment["kind"], filename: string, 
 function serve(overrides: {
   state?: NousState; messages?: NousMessage[]; readUpTo?: string; waiting?: string[]; decisions?: NousDecision[]; files?: Record<string, NousAttachment[]>;
   upload?: (file: File) => Response | Promise<Response>; live?: unknown; panes?: unknown; board?: unknown; plans?: unknown[]; closedPlans?: unknown[]; planHolds?: unknown; decisionFiles?: unknown[]; persistSettings?: boolean;
-  needs?: () => unknown[]; alwaysCounts?: unknown[]; providersGate?: Promise<void>; inProgress?: () => number; notDone?: () => number; taskRuns?: unknown; updates?: () => unknown[];
+  needs?: () => unknown[]; alwaysCounts?: unknown[]; providersGate?: Promise<void>; taskRuns?: unknown; updates?: () => unknown[];
 } = {}) {
   const calls: Array<{ url: string; method: string; body: unknown }> = [];
   let savedSettings = structuredClone((overrides.state ?? state()).settings);
@@ -81,6 +83,7 @@ function serve(overrides: {
     const body = init?.body instanceof FormData ? init.body : init?.body ? JSON.parse(String(init.body)) : null;
     calls.push({ url, method, body });
     if (url === "/api/auth/csrf") return Response.json({ csrfToken: "csrf:nous", headerName: "x-space-csrf-token" });
+    if (url === "/api/nous?draft=1") return Response.json({ draft: overrides.state?.running?.draft ?? "" });
     if (url === "/api/nous") return Response.json({ state: overrides.persistSettings ? { ...(overrides.state ?? state()), settings: savedSettings } : overrides.state ?? state() });
     if (url === "/api/nous/attachments" && method === "POST") {
       const file = (body as FormData).get("file") as File;
@@ -148,6 +151,7 @@ function serve(overrides: {
       return Response.json({ threads: [...operator, ...updates], cursor: null, summary: { operator: operator.length, unseen: updates.length, working: 0, tabs: { needs: operator.length, done: 0, updates: updates.length, requests: 0 } },
         badge: operator.length + updates.length, attention: operator.length > 0 });
     }
+    if (url.startsWith("/api/inbox/threads/") && !url.endsWith("/act")) return Response.json({ thread: {}, events: [] });
     if (url.startsWith("/api/notifications?status=NEEDS_YOU")) return Response.json({ notifications: overrides.needs?.() ?? [] });
     if (url.startsWith("/api/mail-copilot/threads/")) return Response.json({ thread: { account: "space_mailbox_1@gmail.com", threadId: "1a1925b124bb7cb8", subject: "Your Zinc check is ready",
       messages: [{ from: { name: "Mercor", address: "team@mercor.com" }, to: [{ name: "", address: "space_mailbox_1@gmail.com" }], cc: [], subject: "Your Zinc check is ready",
@@ -162,7 +166,6 @@ function serve(overrides: {
     if (url.startsWith("/api/notifications?")) return Response.json({ notifications: [] });
     if (url === "/api/nous/away") return Response.json({ away: body.away ? { ...away, grant: body.grant ?? [] } : null });
     if (url === "/api/nous/shared-files") return Response.json([]);
-    if (url.startsWith("/api/nous/requests")) return Response.json({ requests: [], hasMore: false, counts: { DONE: 0, ANSWERED: 0, IN_PROGRESS: overrides.inProgress?.() ?? 0, WAITS_FOR_YOU: 0, NOT_DONE: overrides.notDone?.() ?? 0, NOT_ANSWERED: 0 } });
     if (url.startsWith("/api/nous/turns?")) return Response.json({ day: "2026-10-17", turns: [] });
     if (url.startsWith("/api/nous/turns/")) return Response.json({ turnId: decodeURIComponent(url.split("/")[4]!), turn: null, text: null, external: [],
       steps: [{ at, step: "tool", name: "space_list_rooms", status: "DONE", ms: 20 }], totals: { tools: 1, failed: 0, ms: null, costUsd: null } });
@@ -219,7 +222,7 @@ describe("Nous dock", () => {
     const savedViews = await screen.findByRole("group", { name: "Nous views" });
     await waitFor(() => expect(within(savedViews).queryByRole("button", { name: "Shared" })).toBeNull());
     expect(within(savedViews).queryByRole("button", { name: "Quotas" })).toBeNull();
-    expect(within(savedViews).getAllByRole("button")).toHaveLength(18);
+    expect(within(savedViews).getAllByRole("button")).toHaveLength(19);
   });
 
   it("switches the lanes in Settings › Nous, on by default, one lane per PATCH (operator 19/12)", async () => {
@@ -260,8 +263,25 @@ describe("Nous dock", () => {
     expect(within(await screen.findByRole("group", { name: "Nous controls" })).getByRole("button", { name: "Lanes: 1 of 2 running" })).toBeTruthy();
   });
 
+  it("hides Marketing without its module and says Token costs need Space Gateway on a 404 (public install, Mac rc6f)", async () => {
+    serve();
+    const served = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).startsWith("/api/nous/token-usage")
+      ? Response.json({ error: "NOT_FOUND", message: "Token usage needs Space Gateway's request logs." }, { status: 404 }) : served(input, init)));
+    noteServerModules({ optionalModules: [] });
+    try {
+      render(<NousDock canRun isAdmin />);
+      const views = await screen.findByRole("group", { name: "Nous views" });
+      expect(within(views).queryByRole("button", { name: "Marketing" })).toBeNull();
+      fireEvent.click(within(views).getByRole("button", { name: "Token costs" }));
+      expect(await screen.findByText(/this installation does not run Space Gateway/)).toBeTruthy();
+    } finally {
+      noteServerModules({ optionalModules: ["games", "job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video", "security-copilot", "monitoring-copilot", "engineer-copilot", "mail-campaigns", "channels", "telegram", "waitlist", "desktop-updates", "browser"] });
+    }
+  });
+
   it("shows Conversation and the Inbox alone when every optional tab is off", async () => {
-    serve({ state: state({ settings: { ...state().settings, dockTabs: { needs: false, done: false, updates: false, requests: false, shared: false, rules: false, overview: false, panes: false, plans: false, goals: false, startup: false, investors: false, contacts: false, affiliate: false, funding: false, jobs: false, crypto: false, marketing: false, unboxexpert: false, lanes: false, quotas: false, load: false, score: false } } }) });
+    serve({ state: state({ settings: { ...state().settings, dockTabs: { needs: false, done: false, updates: false, requests: false, shared: false, rules: false, overview: false, panes: false, plans: false, goals: false, startup: false, investors: false, contacts: false, affiliate: false, funding: false, jobs: false, crypto: false, marketing: false, unboxexpert: false, lanes: false, models: false, quotas: false, load: false, score: false } } }) });
     render(<NousDock canRun />);
     const views = await screen.findByRole("group", { name: "Nous views" });
     await waitFor(() => expect(within(views).getAllByRole("button")).toHaveLength(2));
@@ -389,27 +409,77 @@ describe("Nous dock", () => {
     expect(within(failed).getByText(dump)).toBeTruthy();
   });
 
-  it("shows the answer as Nous writes it and reads it every 1.5 s while the draft lasts (operator request 2026-10-24)", async () => {
+  it("shows the answer as Nous writes it and reads it every 0.5 s while the draft lasts (operator requests 24/10, 23/12)", async () => {
     vi.useFakeTimers();
     try {
-      const calls = serve({ state: state({ status: "THINKING", running: { turnId: "nous_turn:draft0001", startedAt: at, reason: "OPERATOR", draft: "Μισή απάντηση" } }) });
+      const options = { state: state({ status: "THINKING", running: { turnId: "nous_turn:draft0001", startedAt: at, reason: "OPERATOR", draft: "Μισή απάντηση" } }), messages: [] as NousMessage[] };
+      const calls = serve(options);
       render(<NousDock canRun />);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(screen.getByText("Μισή απάντηση")).toBeTruthy();
       expect(screen.getByText("Nous is writing…")).toBeTruthy();
       const reads = () => calls.filter((call) => call.url === "/api/nous").length;
+      const draftReads = () => calls.filter((call) => call.url === "/api/nous?draft=1").length;
       const messageReads = () => calls.filter((call) => call.url.startsWith("/api/nous/messages")).length;
       const before = reads();
       const messagesBefore = messageReads();
-      await act(async () => { await vi.advanceTimersByTimeAsync(1_600); });
-      expect(reads()).toBe(before + 1);
-      // PROBLEMS Π2: the draft tick between full reads leaves the conversation and decisions alone.
+      const draftsBefore = draftReads();
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+      expect(draftReads()).toBe(draftsBefore + 1);
+      // PROBLEMS Π2: the draft tick between full reads leaves the state, the conversation and decisions alone.
+      expect(reads()).toBe(before);
       expect(messageReads()).toBe(messagesBefore);
-      await act(async () => { await vi.advanceTimersByTimeAsync(1_600); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
       expect(messageReads()).toBe(messagesBefore + 1);
+      // The answer is stored: the next draft tick finds no text and brings the answer in its place.
+      options.state = state();
+      options.messages.push(message("ANSWER", "Ολόκληρη απάντηση", "draft0002"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+      expect(screen.getByText("Ολόκληρη απάντηση")).toBeTruthy();
+      expect(screen.queryByText("Nous is writing…")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("a growing draft re-renders only the draft, never the conversation (operator 23/12)", async () => {
+    vi.useFakeTimers();
+    try {
+      const running = (draft: string) => ({ turnId: "nous_turn:draft0002", startedAt: at, reason: "OPERATOR" as const, draft });
+      const snapshot = state({ status: "THINKING", running: running("Word 0") });
+      serve({ state: snapshot, messages: Array.from({ length: 120 }, (_, index) => message(index % 2 ? "ANSWER" : "OPERATOR", `Row ${index} **bold**`, `a1b2${String(index).padStart(4, "0")}`)) });
+      let ms = 0;
+      render(<Profiler id="nous" onRender={(_id, _phase, actual) => { ms += actual; }}><NousDock canRun /></Profiler>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const first = ms;
+      ms = 0;
+      for (let poll = 1; poll <= 10; poll += 1) {
+        snapshot.running = running(`Word ${poll}`);
+        await act(async () => { await vi.advanceTimersByTimeAsync(510); });
+        expect(screen.getByText(`Word ${poll}`)).toBeTruthy();
+      }
+      expect(ms).toBeLessThan(first / 2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("reads at once when the stream says Nous changed, also during a read, and ignores another user's change (operator 23/12)", async () => {
+    vi.useFakeTimers();
+    try {
+      resetNotificationStore("user:operator");
+      const options = { state: state(), messages: [message("OPERATOR", "Τι τρέχει;", "push0001")] };
+      const calls = serve(options);
+      render(<NousDock canRun />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const reads = () => calls.filter((call) => call.url === "/api/nous").length;
+      const before = reads();
+      const changed = (ownerUserId: string) => window.dispatchEvent(new CustomEvent(NOUS_UPDATED_EVENT, { detail: { ownerUserId } }));
+      await act(async () => { changed("user:other"); await vi.advanceTimersByTimeAsync(0); });
+      expect(reads()).toBe(before);
+      options.messages.push(message("ANSWER", "Όλα έτοιμα.", "push0002"));
+      await act(async () => { changed("user:operator"); changed("user:operator"); changed("user:operator"); await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByText("Όλα έτοιμα.")).toBeTruthy();
+      expect(reads()).toBe(before + 2);
+    } finally { vi.useRealTimers(); }
   });
 
   it("shows the current real route live and keeps each answer's own model with Auto only in settings", async () => {
@@ -423,7 +493,8 @@ describe("Nous dock", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(screen.getByRole("button", { name: "Model: GPT-6 Astra · Codex · high" })).toBeTruthy();
       options.state.execution = { turnId: "nous_turn:next", model: "claude:claude-opus-5-5", effort: "high", phase: "responding" };
-      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      // The full read's 3 s: the draft ticks between bring only the text.
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
       expect(screen.getByRole("button", { name: "Model: Claude Opus 5.5 · Claude · high" })).toBeTruthy();
       expect(screen.getByTitle("GPT-6 Astra · Codex · high").textContent).toBe("GPT-6 Astra · Codex");
       expect(screen.queryByText(/Auto: best/)).toBeNull();
@@ -589,6 +660,24 @@ describe("Nous dock", () => {
     render(<NousDock canRun />);
     await screen.findAllByText("Listed the rooms", { exact: false });
     expect(document.querySelector(".nous-trace-link")).toBeNull();
+  });
+
+  it("Compact chat hides steps, room news, plan cards, the model and the trace link, stays on after a remount, and off shows them again (operator 23/12)", async () => {
+    serve({ messages: [message("OPERATOR", "How are the rooms?", "c0000001"), { ...message("TOOL", "Listed the rooms", "c0000002"), turnId: "nous_turn:abc" },
+      message("INBOX", "Cody is done", "c0000003"), { ...message("ANSWER", "All is well. clipboard:plan1", "c0000004"), turnId: "nous_turn:abc", meta: { model: "claude-sonnet-5-5" } }] });
+    const details = () => [".nous-steps", ".nous-inbox", ".nous-message-model", ".nous-trace-link", ".nous-plan-card"].map((selector) => document.querySelector(selector) !== null);
+    const view = render(<NousDock canRun isAdmin />);
+    await screen.findByText(/All is well\./);
+    expect(details()).toEqual([true, true, true, true, true]);
+    fireEvent.click(screen.getByRole("button", { name: "Compact chat" }));
+    expect(details()).toEqual([false, false, false, false, false]);
+    view.unmount();
+    render(<NousDock canRun isAdmin />);
+    await screen.findByText(/All is well\./);
+    expect(document.querySelector(".nous-message.is-operator")?.textContent).toContain("How are the rooms?");
+    expect(details()).toEqual([false, false, false, false, false]);
+    fireEvent.click(screen.getByRole("button", { name: "Compact chat", pressed: true }));
+    expect(details()).toEqual([true, true, true, true, true]);
   });
 
   it("keeps only the dialogue open: steps and helpers fold, an answer quotes what it answers, a waiting message says it is queued", async () => {
@@ -815,6 +904,28 @@ describe("Nous dock", () => {
     await waitFor(() => expect(calls.find((call) => call.url.endsWith("/answer"))?.body).toEqual({ answer: "DECLINE" }));
   });
 
+  it("Φ1.3 (4): «Never ask again» declines with its scope, chosen on the button and never read from words", async () => {
+    const calls = serve();
+    render(<NousDock canRun />);
+    const card = await screen.findByRole("article", { name: decision.title });
+    fireEvent.click(within(card).getByRole("button", { name: "Never ask again" }));
+    await waitFor(() => expect(calls.find((call) => call.url.endsWith("/answer"))?.body).toEqual({ answer: "DECLINE", scope: { until: "ALWAYS", subject: "TOPIC" } }));
+  });
+
+  it("offers no «Never ask again» on a linked SpaceApp's decision: the signed answer carries no scope (400)", async () => {
+    const calls = serve({ decisions: [] });
+    const served = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input) === "/api/instance-links/decisions"
+      ? Response.json({ decisions: [{ linkId: "link:office", label: "Office", decision }] }) : served(input, init)));
+    render(<NousDock canRun />);
+    fireEvent.click(within(await screen.findByRole("group", { name: "Nous views" })).getByRole("button", { name: /^Inbox/ }));
+    const card = await screen.findByRole("article", { name: decision.title });
+    expect(within(card).getByText("From Office")).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: "Never ask again" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(calls.find((call) => call.url.startsWith("/api/instance-links/link") && call.url.endsWith("/answer"))?.body).toEqual({ answer: "DECLINE" }));
+  });
+
   it("takes the operator to the pane a decision names", async () => {
     const named: NousDecision = { ...decision, id: "nous_decision:pane00000001", title: "Solve the Upwork CAPTCHA?", refs: { roomId: "room:work000001", paneId: "pane:emma0000001" } };
     serve({ decisions: [named] });
@@ -878,7 +989,7 @@ describe("Nous dock", () => {
       expect(within(other).getByRole("heading", { name: "Sign in to GitHub" })).toBeTruthy();
       expect(within(other).getByRole("alert").textContent).toBe("Last try failed: The mail copilot could not send: Gmail answered 403.");
       expect(within(card).getByRole("heading", { name: "Which colour?" })).toBeTruthy();
-      expect(within(card).getByText("Agent")).toBeTruthy();
+      expect(within(card).getByText("Agent", { selector: ".ny-source" })).toBeTruthy();
       expect(await within(card).findByText("Work · Emma")).toBeTruthy();
       expect(within(card).queryByText("Steps")).toBeNull();
       fireEvent.click(within(card).getByRole("button", { name: "Details" }));
@@ -909,7 +1020,7 @@ describe("Nous dock", () => {
       fireEvent.change(within(card).getByRole("textbox", { name: "Your answer" }), { target: { value: "the darker one" } });
       expect((within(card).getByRole("menuitem", { name: "Always answer like this" }) as HTMLButtonElement).disabled).toBe(true);
       fireEvent.click(within(card).getByRole("button", { name: "Blue Recommended" }));
-      await waitFor(() => expect(calls.find((call) => call.url === "/api/notifications/notification%3Aneeds000001/answer")?.body).toEqual({ option: "Blue", text: "the darker one" }));
+      await waitFor(() => expect(calls.find((call) => call.url === "/api/notifications/notification%3Aneeds000001/answer")?.body).toEqual({ optionId: "o1", text: "the darker one" }));
       // Operator 14/12: the answered card leaves the Inbox at once; the answer runs in the background.
       expect(card.isConnected).toBe(false);
       waiting = [];
@@ -1114,7 +1225,7 @@ describe("Nous dock", () => {
     render(<NousSettingsCard />);
     const askAgain = await screen.findByRole("button", { name: `Ask me again: ${rule.label}` });
     // Goal 7365014c-c: what the kind spared the operator in 14 days.
-    expect(await screen.findByText(/ran 3 times for you in 14 days/)).toBeTruthy();
+    expect(await screen.findByText(/ran 3 times in 14 days/)).toBeTruthy();
     // A kind approved in the dock after the card loaded is not removed with the one asked again (Record Retention Invariant).
     const newer = { key: "SPACE_CONTROL:resource media.unpublish", label: "run in Space Control: resource media.unpublish", at };
     served.state = state({ settings: { enabled: true, maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend: nousLowSpendSettingsSchema.parse({}), mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: false, alwaysApprove: [rule, newer], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals } });
@@ -1491,7 +1602,7 @@ describe("Nous dock", () => {
     expect(within(steps).getByText("in progress")).toBeTruthy();
     fireEvent.click(within(view).getByRole("button", { name: "Start after the release" }));
     await waitFor(() => expect(calls.find((call) => call.url === "/api/nous/decisions/nous_decision%3Aplan00000001/answer")?.body)
-      .toEqual({ answer: "ANSWER", text: "Start after the release" }));
+      .toEqual({ answer: "ANSWER", optionId: "o0" }));
 
     // The header's Back leaves the plan view; no "Close the plan" button reads as closing the plan itself (operator 23/11).
     expect(within(view).queryByRole("button", { name: "Close the plan" })).toBeNull();
@@ -1677,9 +1788,12 @@ describe("Nous dock", () => {
     const calls = serve();
     render(<NousDock canRun />);
     const views = await screen.findByRole("group", { name: "Nous views" });
-    expect(within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent)).toEqual(["Conversation", "Inbox", "Shared", "Rules", "Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing", "UnboxExpert", "Lanes", "Quotas", "Load", "Score"]);
+    expect(within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent)).toEqual(["Conversation", "Inbox", "Shared", "Rules", "Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing", "UnboxExpert", "Lanes", "Models", "Quotas", "Load", "Score"]);
     // One line of icon tabs (operator request 2026-10-27): every tab has its icon, its name as the tooltip, and the chosen one is pressed.
     expect(within(views).getAllByRole("button").every((button) => button.querySelector("svg.dock-kit-chip-icon") && button.getAttribute("title") === button.querySelector(".dock-kit-chip-label")?.textContent)).toBe(true);
+    // The bar shows icons only: two tabs with one icon cannot be told apart (UnboxExpert and Job applications, Token costs and Crypto, 22/12).
+    const icons = within(views).getAllByRole("button").map((button) => button.querySelector("svg.dock-kit-chip-icon")!.innerHTML);
+    expect(new Set(icons).size).toBe(icons.length);
     expect(within(views).getByRole("button", { name: "Conversation" }).getAttribute("aria-pressed")).toBe("true");
     expect(calls.some((call) => call.url.startsWith("/api/admin/") || call.url === "/api/codex/environment")).toBe(false);
     fireEvent.click(within(views).getByRole("button", { name: /^Inbox/ }));
@@ -2011,14 +2125,23 @@ describe("Nous dock", () => {
   });
 
   it("groups the maximized rail under Me, Work and System, colours only what waits on the operator and opens a view from its count", async () => {
-    serve({ state: state({ inbox: 3, turnsThisHour: 4, inboxItems: [{ key: "pane:a", text: "Pane A finished its step.", at }] }), inProgress: () => 2 });
+    serve({ state: state({ inbox: 3, turnsThisHour: 4, inboxItems: [{ key: "pane:a", text: "Pane A finished its step.", at }] }) });
     render(<NousDock canRun isAdmin />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Nous fullscreen" }));
     const views = screen.getByRole("group", { name: "Nous views" });
     const section = (name: string) => [...within(views).getByRole("group", { name }).querySelectorAll(".dock-kit-chip-label")].map((label) => label.textContent);
     expect(section("Me")).toEqual(["Conversation", "Inbox", "Shared", "Rules"]);
     expect(section("Work")).toEqual(["Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing", "UnboxExpert"]);
-    expect(section("System")).toEqual(["Lanes", "Credits", "Quotas", "Token costs", "Load", "Score", "Task runs", "Turn trace"]);
+    expect(section("System")).toEqual(["Lanes", "Credits", "Models", "Quotas", "Token costs", "Load", "Score", "Task runs", "Turn trace"]);
+    // Operator 22/12: each group closes from its heading and stays closed on this device.
+    const system = within(views).getByRole("button", { name: "System" });
+    fireEvent.click(system);
+    expect(system.getAttribute("aria-expanded")).toBe("false");
+    expect(system.closest(".is-closed")).toBeTruthy();
+    expect(within(views).getByRole("button", { name: "Work" }).getAttribute("aria-expanded")).toBe("true");
+    expect(Object.keys(localStorage).some((key) => key.endsWith("rail.closed") && localStorage.getItem(key) === '["System"]')).toBe(true);
+    fireEvent.click(system);
+    expect(system.closest(".is-closed")).toBeNull();
     const inbox = await within(views).findByRole("button", { name: /^Inbox\s*1$/ });
     expect(inbox.querySelector(".dock-kit-chip-count")!.classList.contains("is-attention")).toBe(true);
     const counts = screen.getByRole("group", { name: "Live counts" });

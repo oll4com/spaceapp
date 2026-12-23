@@ -94,9 +94,9 @@ export function SourceControlPublishingCard({
     try {
       updateConnection(await client.replaceSourceControlConnection(provider, token));
       setEditingProvider(null);
-      setFeedback(`${providerLabel(provider)} publishing credential was verified and stored securely.`);
+      setFeedback(t("{name} publishing credential was verified and stored securely.", { name: providerLabel(provider) }));
     } catch (reason) {
-      setError(errorMessage(reason, `${providerLabel(provider)} publishing credential was rejected.`));
+      setError(errorMessage(reason, t("{name} publishing credential was rejected.", { name: providerLabel(provider) })));
     } finally {
       setTokens((current) => ({ ...current, [provider]: "" }));
       setPendingProvider(null);
@@ -110,10 +110,10 @@ export function SourceControlPublishingCard({
     setFeedback(null);
     try {
       updateConnection(await client.verifySourceControlConnection(provider));
-      setFeedback(`${providerLabel(provider)} publishing credential is valid.`);
+      setFeedback(t("{name} publishing credential is valid.", { name: providerLabel(provider) }));
     } catch (reason) {
       await load();
-      setError(errorMessage(reason, `${providerLabel(provider)} verification failed.`));
+      setError(errorMessage(reason, t("{name} verification failed.", { name: providerLabel(provider) })));
     } finally {
       setPendingProvider(null);
     }
@@ -126,10 +126,10 @@ export function SourceControlPublishingCard({
     setFeedback(null);
     try {
       updateConnection(await client.disconnectSourceControlConnection(provider));
-      setFeedback(`${providerLabel(provider)} publishing credential was removed.`);
+      setFeedback(t("{name} publishing credential was removed.", { name: providerLabel(provider) }));
       setConfirmDisconnect(null);
     } catch (reason) {
-      setError(errorMessage(reason, `${providerLabel(provider)} could not be disconnected.`));
+      setError(errorMessage(reason, t("{name} could not be disconnected.", { name: providerLabel(provider) })));
     } finally {
       setPendingProvider(null);
     }
@@ -140,15 +140,16 @@ export function SourceControlPublishingCard({
       <div className="agent-settings-section-title settings-flat-heading source-control-publishing-title">
         <GitBranch aria-hidden="true" />
         <span>
-          <strong>Source control publishing<InfoTip text={t("Lets Space publish its own code to these repositories. Space checks each token before saving it and never shows it again.")}
+          <strong>{t("Source control publishing")}<InfoTip text={t("Lets Space publish its own code to these repositories. Space checks each token before saving it and never shows it again.")}
             label={t("About {label}", { label: t("Source control publishing") })} /></strong>
+          <small>{t("Connected: {count} of {total}", { count: connections.filter((connection) => connection.status === "CONNECTED").length, total: providers.length })}</small>
         </span>
         <SettingsActionMenu
-          label="Source control publishing actions"
+          label={t("Source control publishing actions")}
           disabled={loading || Boolean(pendingProvider)}
           actions={[{
             id: "refresh",
-            label: "Refresh connections",
+            label: t("Refresh connections"),
             icon: RefreshCw,
             onSelect: () => void load()
           }]}
@@ -171,16 +172,16 @@ export function SourceControlPublishingCard({
                 <div className="settings-flat-heading-actions">
                   <span className={`source-control-status ${connection?.status.toLowerCase() ?? "disconnected"}`}>
                     {connected ? <CheckCircle2 aria-hidden="true" /> : <Unplug aria-hidden="true" />}
-                    {connection?.status === "ERROR" ? "Error" : connected ? "Connected" : "Disconnected"}
+                    {t(connection?.status === "ERROR" ? "Error" : connected ? "Connected" : "Disconnected")}
                   </span>
                   {connection?.secretConfigured ? (
                     <SettingsActionMenu
-                      label={`${label} publishing actions`}
+                      label={t("{name} publishing actions", { name: label })}
                       disabled={Boolean(pendingProvider)}
                       actions={[
                         {
                           id: "replace",
-                          label: `Replace ${label} token`,
+                          label: t("Replace {name} token", { name: label }),
                           icon: Lock,
                           onSelect: () => {
                             setTokens({ gitea: "", github: "" });
@@ -189,13 +190,13 @@ export function SourceControlPublishingCard({
                         },
                         {
                           id: "verify",
-                          label: `Verify ${label}`,
+                          label: t("Verify {name}", { name: label }),
                           icon: RefreshCw,
                           onSelect: () => void verify(provider)
                         },
                         {
                           id: "disconnect",
-                          label: `Disconnect ${label}`,
+                          label: t("Disconnect {name}", { name: label }),
                           icon: Unplug,
                           danger: true,
                           onSelect: () => setConfirmDisconnect(provider)
@@ -208,18 +209,18 @@ export function SourceControlPublishingCard({
 
               {connection?.secretConfigured ? (
                 <p className="source-control-account">
-                  Account <strong>{connection.accountLogin}</strong> · credential stored securely
+                  {t("Account")} <strong>{connection.accountLogin}</strong> · {t("credential stored securely")}
                 </p>
               ) : null}
 
               {editingProvider === provider ? <form aria-label={`Connect ${label} publishing`} onSubmit={(event) => void save(provider, event)}>
                 <label>
-                  <span>{label} access token<InfoTip text={t("Create an access token in that account's settings and paste it here (at least 20 characters).")}
-                    label={t("About {label}", { label: `${label} access token` })} /></span>
+                  <span>{t("{name} access token", { name: label })}<InfoTip text={t("Create an access token in that account's settings and paste it here (at least 20 characters).")}
+                    label={t("About {label}", { label: t("{name} access token", { name: label }) })} /></span>
                   <input
                     type="password"
                     name={`source-control-${provider}-token`}
-                    aria-label={`${label} access token`}
+                    aria-label={t("{name} access token", { name: label })}
                     autoComplete="new-password"
                     spellCheck={false}
                     autoFocus
@@ -233,29 +234,28 @@ export function SourceControlPublishingCard({
                 </label>
                 <button
                   type="submit"
-                  aria-label={`${connected ? "Replace and verify" : "Save and verify"} ${label} credential`}
-                  title={connected ? "Replace and verify credential" : "Save and verify credential"}
+                  aria-label={`${t(connected ? "Replace and verify" : "Save and verify")}: ${label}`}
                   disabled={Boolean(pendingProvider) || tokens[provider].trim().length < 20}
                 >
                   {pending ? <Loader2 className="spin" aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
-                  {connected ? "Replace and verify" : "Save and verify"}
+                  {t(connected ? "Replace and verify" : "Save and verify")}
                 </button>
                 <button type="button" disabled={Boolean(pendingProvider)} onClick={() => {
                   setTokens(current => ({ ...current, [provider]: "" }));
                   setEditingProvider(null);
-                }}>Cancel</button>
+                }}>{t("Cancel")}</button>
               </form> : !connection?.secretConfigured ? <button type="button" disabled={Boolean(pendingProvider)}
                 onClick={() => {
                   setTokens({ gitea: "", github: "" });
                   setEditingProvider(provider);
-                }}>Connect {label}</button> : null}
+                }}>{t("Connect {name}", { name: label })}</button> : null}
 
               {confirmDisconnect === provider ? (
                 <div className="source-control-disconnect-confirmation" role="alertdialog" aria-label={`Confirm ${label} disconnect`}>
-                  <p>Remove the stored {label} publishing credential?</p>
+                  <p>{t("Remove the stored {name} publishing credential?", { name: label })}</p>
                   <div>
                     <button type="button" disabled={Boolean(pendingProvider)} onClick={() => setConfirmDisconnect(null)}>
-                      Cancel
+                      {t("Cancel")}
                     </button>
                     <button
                       type="button"
@@ -264,7 +264,7 @@ export function SourceControlPublishingCard({
                       disabled={Boolean(pendingProvider)}
                       onClick={() => void disconnect(provider)}
                     >
-                      Disconnect
+                      {t("Disconnect")}
                     </button>
                   </div>
                 </div>
@@ -274,7 +274,7 @@ export function SourceControlPublishingCard({
         })}
       </div>
 
-      {error ? <p className="source-control-feedback error" role="alert">{error}</p> : null}
+      {error ? <p className="source-control-feedback error" role="alert">{t(error)}</p> : null}
       {feedback ? <p className="source-control-feedback success" role="status" aria-live="polite">{feedback}</p> : null}
     </section>
   );

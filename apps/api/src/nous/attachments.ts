@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { NOUS_ATTACHMENTS_MARKER, type NousAttachment, type NousAttachmentKind } from "@space/contracts";
+import { NOUS_ATTACHMENTS_END, NOUS_ATTACHMENTS_MARKER, type NousAttachment, type NousAttachmentKind } from "@space/contracts";
 import type { NousAttachmentMeta, NousAttachmentRecord, NousAttachmentRepository, NousMediaQuery, NousMediaRecord } from "@space/db";
 import { SpaceNotFoundError } from "@space/runtime";
 import { safeCliFilename, safeStorageSegment } from "../artifact-storage.js";
@@ -339,7 +339,7 @@ export function createNousAttachments(deps: {
         lines.push(`<<<${record.id} text, ${excerpt.length < text.length ? `first ${excerpt.length} of ${text.length} characters; the rest with space_nous_attachment_read {"id":"${record.id}","offset":${excerpt.length}}` : "complete"}>>>`,
           neutral(excerpt), "<<<end of file text>>>");
       }
-      lines.push("[[End of attachments]]");
+      lines.push(NOUS_ATTACHMENTS_END);
       return { attachments: records.map(shown), block: lines.join("\n") };
     },
 

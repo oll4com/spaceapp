@@ -607,7 +607,7 @@ export function DataTab({
 
       {/* Add Row Modal */}
       {showAddRowModal && (
-        <div className="db-modal-overlay">
+        <div className="db-modal-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAddRowModal(false); }}>
           <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={addRowTitleId}>
             <div className="db-modal-header">
               <span id={addRowTitleId}>{t("Insert New Row")}</span>

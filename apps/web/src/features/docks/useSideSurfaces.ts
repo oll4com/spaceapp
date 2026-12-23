@@ -103,7 +103,7 @@ export function useSideSurfaces({
   // The visible title uses the same short name as the dock button and Docks settings.
   const activeSideSurfaceDockTitle = useMemo(() => {
     const definition = DOCK_DEFINITIONS.find((dock) => dock.id === activeSideSurface);
-    return definition?.label ?? (sideSurfaceMeta[activeSideSurface]?.surfaceLabel || activeSideSurface).replace(/ dock$/i, "");
+    return definition?.label ?? sideSurfaceMeta[activeSideSurface].surfaceLabel;
   }, [activeSideSurface]);
   const activeSideSurfaceCloseLabel = `Close ${sideSurfaceMeta[activeSideSurface].label}`;
   const showInlineSideSurface = !isCompactShell && isDesktopSideSurfaceOpen;
@@ -252,6 +252,7 @@ export function useSideSurfaceEffects(
     const trigger = compactSideSurfaceTriggerRef.current;
     const drawer = compactSideSurfaceRef.current;
     const focusableSelector = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+    // format: http-header (User-Agent)
     const isJSDOM = /\bjsdom\b/i.test(navigator.userAgent);
     const focusableElements = () => Array.from(drawer?.querySelectorAll<HTMLElement>(focusableSelector) ?? [])
       .filter((element) => isJSDOM || element.getClientRects().length > 0);

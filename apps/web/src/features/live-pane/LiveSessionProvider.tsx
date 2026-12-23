@@ -2,6 +2,7 @@ import { createLiveHistorySync } from "./live-history-sync.js";
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "../../api.js";
 import { createLiveCoordinator } from "./live-coordinator.js";
+import { meterStream } from "./live-level.js";
 import { loadLivePaneConfig } from "./live-pane-config.js";
 import type { LiveSessionOptions } from "./live-session.js";
 import { loadLiveConversationSession } from "./live-session-loader.js";
@@ -80,6 +81,7 @@ export function LiveSessionProvider({ ownerId, roomId, roomName = "", children }
     onStream: stream => {
       if (audio.current) { audio.current.srcObject = stream; void audio.current.play().catch(() => undefined); }
     },
+    meterVoice: typeof AudioContext === "undefined" ? undefined : meterStream,
     onState: state => {
       const signature = `${state.roomId}:${state.status}:${state.muted}`;
       if (lastBroadcast.current !== signature) {

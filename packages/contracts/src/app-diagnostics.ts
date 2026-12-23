@@ -101,7 +101,19 @@ export const appDiagnosticsLongTaskScriptSchema = z.object({
   frameLayoutMs: z.number().finite().min(0).max(120_000).optional()
 }).strict();
 
+// One place in the code whose layout reads were slow inside a room switch: the read and its call stack, never an element or a URL.
+export const appDiagnosticsLayoutReadSchema = z.object({
+  property: safeTechnicalNameSchema,
+  frames: z.array(z.object({
+    sourceFile: safeTechnicalNameSchema.optional(),
+    sourceFunctionName: safeTechnicalNameSchema.optional(),
+    line: z.number().int().min(1).max(10_000_000),
+    column: z.number().int().min(1).max(1_000_000_000)
+  }).strict()).max(8)
+}).strict();
+
 const performanceEventSchema = z.object({
+  layoutRead: appDiagnosticsLayoutReadSchema.optional(),
   terminalResizeTrace: terminalResizeTraceSchema.optional(),
   longTaskScript: appDiagnosticsLongTaskScriptSchema.optional(),
   terminalRender: terminalRenderObservationSchema.optional(),
@@ -124,7 +136,8 @@ const performanceEventSchema = z.object({
     "RECORDER",
     "TERMINAL_OUTPUT_PRESSURE",
     "WARM_ROOM_CAPACITY",
-    "ROOM_REVEAL_PROGRESS"
+    "ROOM_REVEAL_PROGRESS",
+    "ROOM_LAYOUT_READ"
   ]),
   roomId: diagnosticsIdSchema.optional(),
   paneId: diagnosticsIdSchema.optional(),

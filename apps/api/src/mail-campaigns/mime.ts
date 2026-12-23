@@ -59,7 +59,7 @@ export function htmlWithFooter(message: Pick<CampaignMessage, "language" | "preh
   const footer = `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ddd;font-size:12px;color:#666;font-family:Arial,sans-serif">`
     + `${words.line} ${escapeHtml(message.fromName)} &lt;${escapeHtml(message.from)}&gt;. ${escapeHtml(message.footerAddress)}<br>${optOut}${isNoReply(message.from) && message.unsubscribeUrl ? "" : ` ${words.reply}`}</div>${message.openPixel ?? ""}`;
   const html = message.html.trim() ? message.html : textAsHtml(message.text);
-  const bodyOpen = /<body[^>]*>/i.exec(html);
+  const bodyOpen = /<body[^>]*>/i.exec(html); // format: html
   const withPreheader = bodyOpen ? html.replace(bodyOpen[0], `${bodyOpen[0]}${preheader}`) : `${preheader}${html}`;
   return /<\/body>/i.test(withPreheader) ? withPreheader.replace(/<\/body>/i, `${footer}</body>`) : `${withPreheader}${footer}`;
 }
@@ -134,8 +134,8 @@ export function trackLinks(html: string, relay: string, token: string, own = fal
   const links: string[] = [];
   const base = new URL(relay);
   const relayBase = `${base.origin}${base.pathname}`;
-  const wrapped = html.replace(/(<a\b[^>]*?\shref\s*=\s*)(["'])(https:\/\/[^"']+)\2/gi, (whole: string, start: string, quote: string, url: string) => {
-    const original = url.replace(/&amp;/g, "&");
+  const wrapped = html.replace(/(<a\b[^>]*?\shref\s*=\s*)(["'])(https:\/\/[^"']+)\2/gi, (whole: string, start: string, quote: string, url: string) => { // format: html
+    const original = url.replace(/&amp;/g, "&"); // format: html
     // a link already on the relay is never wrapped twice
     if (original === skip || original.startsWith(relayBase)) return whole;
     const n = links.push(original) - 1;

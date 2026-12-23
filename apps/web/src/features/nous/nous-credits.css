@@ -11,8 +11,8 @@
 .nous-credit-verdict.is-warning, .nous-lane-last.is-warning { color: var(--dock-warning); }
 .nous-credit-verdict.is-success { color: var(--dock-success); }
 .nous-credit-what { margin: 0; font-size: var(--dock-font-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nous-credit-lane { position: relative; height: 0.6rem; border-radius: 999px; background: var(--dock-soft); }
-.nous-credit-used { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--dock-accent); transition: width 0.4s ease; }
+.nous-credit-lane { position: relative; height: 0.6rem; border-radius: var(--space-radius-full); background: var(--dock-soft); }
+.nous-credit-used { position: absolute; inset: 0 auto 0 0; border-radius: var(--space-radius-full); background: var(--dock-accent); transition: width 0.4s ease; }
 .nous-credit-today, .nous-credit-runout { position: absolute; top: -0.2rem; bottom: -0.2rem; width: 2px; transform: translateX(-1px); }
 .nous-credit-today { background: var(--dock-text); }
 .nous-credit-runout { background: var(--dock-danger); }

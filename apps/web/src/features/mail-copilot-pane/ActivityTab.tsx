@@ -125,6 +125,8 @@ function ReviewCard({ item, paneId, onDone, onShowThread, nousReviewing = false,
       <header><CircleHelp aria-hidden="true" /> <strong>{t(nousReviewing ? "Nous reviewing" : "Review a reply")}</strong><span className="jc-muted">{draft.account} → {draft.to.join(", ")}</span></header>
       {answered ? <MailSection label={t("Mail")} mail={answered} t={t} /> : null}
       <p className="mc-review-subject"><strong>{draft.subject || t("(no subject)")}</strong></p>
+      {draft.cc?.length ? <p className="jc-muted">{t("Cc")}: {draft.cc.join(", ")}</p> : null}
+      {draft.bcc?.length ? <p className="jc-muted">{t("Bcc")}: {draft.bcc.join(", ")}</p> : null}
       {typeof item.payload.reasoning === "string" && item.payload.reasoning ? <p className="jc-muted">{item.payload.reasoning}</p> : null}
       {/* A reply Nous decides under "May send" is read only here (operator 2/11 15:08 BKK). */}
       {nousReviewing ? <p className="mc-review-text">{draft.text}</p>

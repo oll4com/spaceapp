@@ -1,3 +1,6 @@
+import { claudeModelFamily } from "@space/contracts";
+import { TURN_FAILED } from "../space-lines.js";
+
 /**
  * A Nous Cloud operator turn's tools (28/11: every request re-sent 108 tool schemas, ~160k characters, and a box question took 52–80k input tokens a
  * step): what the Nous phone app does (conversation, memory and notes, files, appointments, alarms, YouTube in Media, tasks, plans, goals, panes, mail), listed slim.
@@ -79,7 +82,7 @@ export const NOUS_CLOUD_BROWSER = "This box has a web browser. Web work on a pag
   + "the picture goes into your answer with what it is (name, price, link). "
   // Live box 4/12 (nous_msg:079c3d91): a card only to see a page needs no hands, so space_focus_pane refused it (hands-only gate) and no Go ever came.
   + "When they asked to see it live or with Teleport, also space_focus_pane on that pane once it says the page is open, with the page as target and "
-  + "checked naming their ask (\"operator order nous_msg:<id of their message>\"): without that order a card only to see a page is refused. "
+  + "hands OPERATOR_ORDER and checked naming their ask (\"operator order nous_msg:<id of their message>\"): without that order a card only to see a page is refused. "
   // fast.22 lab 4/12: «δεν υπάρχει captcha ή σύνδεση» in the reason read as a bot-check card and was held.
   + "Its reason says only what the page shows (name, price) and that Go opens it live; never name a CAPTCHA, sign-in or handoff there. "
   + "A handoff is only for a page that needs the person. "
@@ -93,7 +96,7 @@ export const NOUS_CLOUD_NO_MODEL: Record<"en" | "el" | "th", string> = {
   th: "ตอนนี้ทุกโมเดลไม่ว่าง Nous จะลองใหม่ในอีกหนึ่งนาที"
 };
 export const isCloudBusyMessage = (row: { kind: string; content: string; meta: Record<string, unknown> }) =>
-  row.kind === "ERROR" && (row.meta.cloudBusy === true || Object.values(NOUS_CLOUD_NO_MODEL).includes(row.content.replace(/^The turn failed: /, "")));
+  row.kind === "ERROR" && (row.meta.cloudBusy === true || Object.values(NOUS_CLOUD_NO_MODEL).includes(row.content.replace(TURN_FAILED, "")));
 // The message promises a retry in one minute. Three missed minutes make even a legacy row stale.
 export const CLOUD_BUSY_VISIBLE_MS = 3 * 60_000;
 /** Written at once into a box's empty conversation (operator 29/11: a fresh box showed only "Thinking…"); no model turn writes it. */
@@ -106,5 +109,8 @@ export const NOUS_CLOUD_WELCOME: Record<"en" | "el" | "th", string> = {
  * What a box shows of a model: its family, never the exact model (operator 29/11 «δεν θελω να βλεπω το ακριβες μοντελο, απλα claude»).
  * `auto*` stays (the dock hides it); the Gateway's Claude route reports its pick as `space/auto`; anything else on a box is the OpenCode free step.
  */
-export const nousCloudModelFamily = (model: string): string => model.startsWith("auto") ? model : /gemini/i.test(model) ? "Gemini"
-  : /claude|opus|sonnet|haiku|fable|(^|\/)auto$/i.test(model) ? "Claude" : /gpt|codex/i.test(model) ? "Codex" : "OpenCode";
+export const nousCloudModelFamily = (model: string): string => {
+  const id = model.toLowerCase();
+  return model.startsWith("auto") ? model : id.includes("gemini") ? "Gemini"
+    : id.includes("claude") || claudeModelFamily(id) || id.endsWith("/auto") ? "Claude" : id.includes("gpt") || id.includes("codex") ? "Codex" : "OpenCode";
+};

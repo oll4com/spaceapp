@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Bookmark,
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
   Clock3,
-  ExternalLink,
-  File,
   RotateCcw,
   Sparkles,
   X
 } from "../ui-theme/app-icons.js";
 import { api, type MemoryCalendarResponse } from "../../api.js";
+import { MemoryCard } from "./MemoryCard.js";
 import "./memory-calendar.css";
 import { memoryErrorText } from "./memory-errors.js";
 
@@ -40,15 +38,6 @@ function formatDisplayDate(dateStr: string): string {
   }
 }
 
-function formatTime(isoString: string): string {
-  try {
-    const d = new Date(isoString);
-    return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC";
-  } catch {
-    return "";
-  }
-}
-
 function getHeatLevel(count: number, max: number): number {
   if (count <= 0) return 0;
   if (count === 1) return 1;
@@ -64,11 +53,14 @@ function getHeatLevel(count: number, max: number): number {
 export function MemoryCalendarView({
   onSelectNode,
   selectedNodeId,
-  onCloseDetail
+  onCloseDetail,
+  refreshToken = 0
 }: {
   onSelectNode: (nodeId: string) => void;
   selectedNodeId: string | null;
   onCloseDetail: () => void;
+  /** Changes after a save: the Calendar reads again. */
+  refreshToken?: number;
 }) {
   const now = useMemo(() => new Date(), []);
   const currentMonthKey = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -79,27 +71,30 @@ export function MemoryCalendarView({
   const [selectedYear, setSelectedYear] = useState<number>(now.getUTCFullYear());
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [data, setData] = useState<MemoryCalendarResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [day, setDay] = useState<{ date: string; records: MemoryCalendarResponse["records"] } | null>(null);
+  const [retry, setRetry] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchCalendar = useCallback((month?: string, year?: number, date?: string) => {
-    setLoading(true);
+  // The heat map covers every date: moving between months needs no request, only another year's totals do.
+  useEffect(() => {
+    let active = true;
     setError(null);
-    void api.memoryCalendar({ month, year, date })
-      .then((res) => {
-        setData(res.data);
-      })
-      .catch((err) => {
-        setError(memoryErrorText(err, "Failed to load memory calendar."));
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, []);
+    void api.memoryCalendar({ year: selectedYear })
+      .then((res) => { if (active) setData(res.data); })
+      .catch((err) => { if (active) setError(memoryErrorText(err, "Failed to load memory calendar.")); });
+    return () => { active = false; };
+  }, [selectedYear, refreshToken, retry]);
 
   useEffect(() => {
-    fetchCalendar(selectedMonth, selectedYear, selectedDate || undefined);
-  }, [fetchCalendar, selectedMonth, selectedYear, selectedDate]);
+    if (!selectedDate) return;
+    let active = true;
+    setError(null);
+    setDay((current) => current?.date === selectedDate ? current : null);
+    void api.memoryCalendar({ date: selectedDate })
+      .then((res) => { if (active) setDay({ date: selectedDate, records: res.data.records }); })
+      .catch((err) => { if (active) setError(memoryErrorText(err, "Failed to load this day's memories.")); });
+    return () => { active = false; };
+  }, [selectedDate, refreshToken, retry]);
 
   // Navigate month
   const handlePrevMonth = () => {
@@ -142,7 +137,7 @@ export function MemoryCalendarView({
     const parts = selectedMonth.split("-").map(Number);
     const y = parts[0] ?? 2026;
     const m = parts[1] ?? 1;
-    const totalDays = new Date(Date.UTC(y, m, 0)).getDate();
+    const totalDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
     // Monday as first day: 0 = Mon, ..., 6 = Sun
     const firstDayIndex = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;
     return {
@@ -155,15 +150,17 @@ export function MemoryCalendarView({
   }, [selectedMonth]);
 
   // Month-scoped maximum daily count for balanced local contrast
-  const monthMax = useMemo(() => {
-    if (!data?.heatMap) return 1;
+  const { monthMax, monthTotal } = useMemo(() => {
+    if (!data?.heatMap) return { monthMax: 1, monthTotal: 0 };
     let max = 0;
+    let total = 0;
     for (let d = 1; d <= monthCalendarData.totalDays; d++) {
       const key = `${monthCalendarData.year}-${String(monthCalendarData.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
       const c = data.heatMap[key]?.count ?? 0;
       if (c > max) max = c;
+      total += c;
     }
-    return max > 0 ? max : (data?.stats.maxDailyCount ?? 1);
+    return { monthMax: max > 0 ? max : data.stats.maxDailyCount, monthTotal: total };
   }, [data, monthCalendarData]);
 
   // Year-scoped maximum daily count
@@ -179,11 +176,7 @@ export function MemoryCalendarView({
     return max > 0 ? max : (data?.stats.maxDailyCount ?? 1);
   }, [data, selectedYear]);
 
-  // Selected date records
-  const dayRecords = useMemo(() => {
-    if (!selectedDate || !data) return [];
-    return data.records.filter((r) => r.createdAt.startsWith(selectedDate));
-  }, [selectedDate, data]);
+  const dayRecords = day?.date === selectedDate ? day.records : null;
 
   // Find busiest day in current selected year
   const busiestDay = useMemo(() => {
@@ -300,13 +293,13 @@ export function MemoryCalendarView({
         )}
 
         {/* Legend */}
-        <div className="memory-calendar-legend" aria-label="Heatmap intensity legend">
+        <div className="memory-calendar-legend" aria-label="Heatmap intensity legend" title="Compared with the busiest day shown">
           <span className="legend-label">Less</span>
-          <span className="legend-cell level-0" title="0 memories" />
-          <span className="legend-cell level-1" title="1-4 memories" />
-          <span className="legend-cell level-2" title="5-11 memories" />
-          <span className="legend-cell level-3" title="12-24 memories" />
-          <span className="legend-cell level-4" title="25+ memories" />
+          <span className="legend-cell level-0" title="No memories" />
+          <span className="legend-cell level-1" />
+          <span className="legend-cell level-2" />
+          <span className="legend-cell level-3" />
+          <span className="legend-cell level-4" />
           <span className="legend-label">More</span>
         </div>
       </div>
@@ -314,7 +307,7 @@ export function MemoryCalendarView({
       {error ? (
         <div className="memory-calendar-error" role="alert">
           <span>{error}</span>
-          <button type="button" onClick={() => fetchCalendar(selectedMonth, selectedYear, selectedDate || undefined)}>
+          <button type="button" onClick={() => setRetry((count) => count + 1)}>
             Retry
           </button>
         </div>
@@ -330,7 +323,7 @@ export function MemoryCalendarView({
                 {monthCalendarData.monthName} <span>{monthCalendarData.year}</span>
               </h2>
               <div className="memory-calendar-month-meta">
-                <span>{data?.records.length ?? 0} memories in this view</span>
+                <span>{monthTotal.toLocaleString("en")} memories in this month</span>
               </div>
             </div>
 
@@ -415,7 +408,7 @@ export function MemoryCalendarView({
               {MONTH_NAMES.map((mName, mIdx) => {
                 const monthNum = mIdx + 1;
                 const mKey = `${selectedYear}-${String(monthNum).padStart(2, "0")}`;
-                const totalDays = new Date(Date.UTC(selectedYear, monthNum, 0)).getDate();
+                const totalDays = new Date(Date.UTC(selectedYear, monthNum, 0)).getUTCDate();
                 const firstDayIndex = (new Date(Date.UTC(selectedYear, mIdx, 1)).getUTCDay() + 6) % 7;
 
                 // Monthly count
@@ -489,7 +482,7 @@ export function MemoryCalendarView({
                 </span>
                 <h3>{formatDisplayDate(selectedDate)}</h3>
                 <p>
-                  {dayRecords.length} {dayRecords.length === 1 ? "memory" : "memories"} recorded
+                  {dayRecords ? `${dayRecords.length} ${dayRecords.length === 1 ? "memory" : "memories"} recorded` : ""}
                 </p>
               </div>
               <button
@@ -506,13 +499,13 @@ export function MemoryCalendarView({
             </div>
 
             <div className="memory-calendar-drawer-body">
-              {loading && !dayRecords.length ? (
+              {!dayRecords && !error ? (
                 <div className="memory-drawer-loading" role="status">
                   Loading day memories…
                 </div>
               ) : null}
 
-              {!loading && dayRecords.length === 0 ? (
+              {dayRecords?.length === 0 ? (
                 <div className="memory-drawer-empty">
                   <Clock3 aria-hidden="true" />
                   <h4>No memories on this date</h4>
@@ -521,52 +514,7 @@ export function MemoryCalendarView({
               ) : null}
 
               <div className="memory-drawer-list">
-                {dayRecords.map((item) => (
-                  <article key={item.id} className="memory-drawer-card">
-                    <div className="card-top">
-                      <span className="card-time">
-                        <Clock3 aria-hidden="true" />
-                        {formatTime(item.createdAt)}
-                      </span>
-                      {item.sourcePath ? (
-                        <span className="card-source" title={item.sourcePath}>
-                          <File aria-hidden="true" />
-                          {item.sourcePath.split("/").pop()}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <h4 className="card-title">{item.title}</h4>
-
-                    {item.excerpt ? <p className="card-excerpt">{item.excerpt}</p> : null}
-
-                    {item.tags?.length || item.topics?.length ? (
-                      <div className="card-tags">
-                        {item.tags.map((tag) => (
-                          <span key={tag} className="tag-pill">
-                            <Bookmark aria-hidden="true" />
-                            {tag}
-                          </span>
-                        ))}
-                        {item.topics.map((topic) => (
-                          <span key={topic} className="topic-pill">
-                            #{topic}
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-
-                    <div className="card-actions">
-                      <button
-                        type="button"
-                        className={`card-inspect-btn ${selectedNodeId === item.id ? "is-inspecting" : ""}`}
-                        onClick={() => onSelectNode(item.id)}
-                      >
-                        {selectedNodeId === item.id ? "Viewing Details" : "Inspect Details"} <ExternalLink aria-hidden="true" />
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                {dayRecords?.map((item) => <MemoryCard key={item.id} item={item} selected={selectedNodeId === item.id} onOpen={onSelectNode} />)}
               </div>
             </div>
           </aside>

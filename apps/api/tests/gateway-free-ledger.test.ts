@@ -32,8 +32,8 @@ describe("free-token ledger", () => {
       left: 98_766_000, leftPercent: 98.8, lastUsedAt: "2026-11-07", accounts: 1, models: ["mercury-3", "mercury-2.5"] });
     expect(gatewayFreeLedgerLine(row("INCEPTION"))).toBe("100M tokens granted · 1.23M tokens used · 98.77M tokens left (99%) · last used 2026-11-07");
     // A dollar grant whose provider reports no cost: its tokens, and no "left" made up.
-    expect(row("ADAPTION")).toMatchObject({ granted: { amount: 1500, unit: "usd" }, spent: { tokens: 21_965, costUsd: 0 }, left: null });
-    expect(gatewayFreeLedgerLine(row("ADAPTION"))).toContain("$1500 granted · 22k tokens used · left: the provider reports no cost");
+    expect(row("ADAPTION")).toMatchObject({ granted: { amount: 2481.88, unit: "usd" }, spent: { tokens: 21_965, costUsd: 0 }, left: null });
+    expect(gatewayFreeLedgerLine(row("ADAPTION"))).toContain("$2482 granted · 22k tokens used · left: the provider reports no cost");
     // A grant not yet joined is still listed (0 accounts); a free tier counts its last 30 days; a deactivated pool without a grant is not ours.
     expect(row("JINA")).toMatchObject({ accounts: 0, spent: { requests: 0 }, left: 10_000_000 });
     expect(row("GROQ")).toMatchObject({ kind: "FREE_TIER", granted: null, spent: { requests: 5 }, left: null });
@@ -49,7 +49,7 @@ describe("free-token ledger", () => {
     const inception = rows.find((entry) => entry.id === "gateway-inception")!;
     expect(inception).toMatchObject({ label: "Inception Labs", status: "CONNECTED", remainingPercent: 98.8, models: ["mercury-3", "mercury-2.5"] });
     expect(inception.detail).toBe(gatewayFreeLedgerLine(ledger.rows.find((entry) => entry.provider === "INCEPTION")!));
-    expect(rows.find((entry) => entry.id === "gateway-adaption")).toMatchObject({ balance: null, limit: "$1500.00" });
+    expect(rows.find((entry) => entry.id === "gateway-adaption")).toMatchObject({ balance: null, limit: "$2481.88" });
     const advice = renderNousProviderAdvice(nousProviderRooms([], rows, now), (value) => value, "UTC");
     expect(advice).toContain("Inception Labs");
     expect(advice).toContain("100M tokens granted");

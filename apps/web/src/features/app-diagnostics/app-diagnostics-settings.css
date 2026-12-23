@@ -12,26 +12,8 @@
   border-color: color-mix(in srgb, var(--room-danger, #df6d68) 68%, var(--room-border, #343638));
 }
 
-.app-diagnostics-title > .status {
-  margin-left: auto;
-  white-space: nowrap;
-}
-
-/* The storage numbers are for troubleshooting, so they wait behind "Technical details". */
-.app-diagnostics-details {
-  border-top: 1px solid var(--room-border, #343638);
-  padding: 0.5rem 0 0.2rem;
-}
-
-.app-diagnostics-details > summary {
-  width: fit-content;
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.72rem;
-  cursor: pointer;
-}
-
-.app-diagnostics-details[open] > summary {
-  margin-bottom: 0.4rem;
+.app-diagnostics-title .status {
+  justify-self: start;
 }
 
 .app-diagnostics-details .app-diagnostics-metrics.settings-flat-metrics {
@@ -56,9 +38,10 @@
 .app-diagnostics-metrics > div {
   min-width: 0;
   display: grid;
+  align-content: start;
   gap: 0.12rem;
   border: 1px solid var(--room-border, #343638);
-  border-radius: 5px;
+  border-radius: var(--space-radius-sm);
   background: var(--room-surface-soft, #151718);
   padding: 0.4rem 0.45rem;
 }
@@ -69,18 +52,16 @@
 }
 
 .app-diagnostics-metrics dt {
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.66rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
 }
 
 .app-diagnostics-metrics dd {
   min-width: 0;
   margin: 0;
-  overflow: hidden;
-  color: var(--room-text, #f4efe5);
-  font-size: 0.74rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-xs);
+  overflow-wrap: anywhere;
 }
 
 .app-diagnostics-actions {
@@ -97,8 +78,8 @@
 .app-diagnostics-consent {
   display: grid;
   gap: 0.55rem;
-  border: 1px solid var(--room-accent, #6db7aa);
-  border-radius: 6px;
+  border: 1px solid var(--room-accent, #8fabff);
+  border-radius: var(--space-radius-sm);
   background: var(--room-terminal-bg, #101112);
   padding: 0.65rem;
   margin-top: 0.5rem;
@@ -113,13 +94,13 @@
 .app-diagnostics-consent-heading svg {
   width: 1rem;
   height: 1rem;
-  color: var(--room-accent, #6db7aa);
+  color: var(--room-accent, #8fabff);
 }
 
 .app-diagnostics-consent p {
   margin: 0;
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.72rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
   line-height: 1.4;
 }
 
@@ -132,14 +113,15 @@
 .app-diagnostics-error {
   margin: 0;
   color: var(--room-danger, #df6d68);
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .app-diagnostics-indicators {
   position: fixed;
-  /* Below the desktop title bar (0px in fullscreen) and above every dock, drawer and the bar itself, so it never hides. */
-  top: calc(var(--desktop-titlebar-height, 0px) + 0.55rem);
-  left: 0.65rem;
+  /* In the empty middle of the desktop title bar, above it and every dock, so it never hides nor covers a dock's or pane's title. */
+  top: max(0.2rem, env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 1000001;
   display: inline-flex;
   align-items: center;
@@ -153,10 +135,10 @@
   gap: 0.3rem;
   min-height: 1.55rem;
   border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   padding: 0.15rem 0.45rem;
   color: #fff;
-  font-size: 0.66rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 750;
   letter-spacing: 0.06em;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
@@ -185,11 +167,6 @@
 @media (max-width: 520px) {
   .app-diagnostics-metrics {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .app-diagnostics-indicators {
-    top: calc(var(--desktop-titlebar-height, 0px) + 0.35rem);
-    left: 0.4rem;
   }
 }
 

@@ -1,6 +1,7 @@
 import type { NousDecision, NousMessage } from "@space/contracts";
 import type { NousRepository } from "@space/db";
 import { maySendKind } from "./allowances.js";
+import { autoAnswered } from "./predictions.js";
 import { NO_SUBJECT, NOT_THEIR_WORDS } from "./decision-checks.js";
 import { cardStems, foldText } from "./pane-notices.js";
 import { PREVIEW_ONLY } from "./tool-guards.js";
@@ -88,7 +89,7 @@ export function previewAskedFor(found: PreviewRequests, ask: { title: string; bo
   for (const request of found.requests) {
     const at = request.message.createdAt;
     if (!`${ask.title}\n${ask.body}`.includes(request.message.id) && !onSubject(request)) continue;
-    const yes = found.approved.some((decision) => decision.createdAt > at && !/^Approved by /.test(decision.answer ?? "")
+    const yes = found.approved.some((decision) => decision.createdAt > at && !autoAnswered(decision)
       && (about(decision.title, decision.refs.recipients ?? []) || (!names.length && words(decision.title))))
       || found.orders.some((order) => order.message.createdAt > at && onSubject(order));
     if (!yes) return request.message.id;

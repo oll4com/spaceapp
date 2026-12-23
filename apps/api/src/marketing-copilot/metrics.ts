@@ -38,7 +38,7 @@ async function json(fetchImpl: typeof fetch, url: string, token?: string, accept
   if (!response.ok) {
     // GitHub says why (7/12: "Resource not accessible by personal access token" hid behind a bare 403 since the stargazers read shipped).
     const reason = await response.json().then((body) => (body as { message?: unknown })?.message, () => undefined);
-    throw new Error(`${new URL(url).host} answered HTTP ${response.status}${typeof reason === "string" && reason ? `: ${reason.slice(0, 200)}` : ""}`);
+    throw Object.assign(new Error(`${new URL(url).host} answered HTTP ${response.status}${typeof reason === "string" && reason ? `: ${reason.slice(0, 200)}` : ""}`), { status: response.status });
   }
   return response.json();
 }
@@ -129,8 +129,8 @@ export async function fetchPublicMetrics(day: string, fetchImpl: typeof fetch = 
 /**
  * The repository's traffic over GitHub's 14-day window: views, unique visitors, clones, unique cloners and the top 5
  * referrers. GitHub keeps traffic for 14 days and shows it only with push access, so it needs a token; a daily
- * record turns it into history. With it, the real stars by their starred_at (the stargazers list needs a token too):
- * all of them and those of the 30 days to `day`, the `exclude` logins left out.
+ * record turns it into history. With it, the real stars, all and those of the 30 days to `day`: the star history's daily
+ * counts minus the stars the `exclude` logins show on their own pages (GitHub names stargazers only to a token that may write).
  */
 export async function fetchRepoTraffic(day: string, token: string, fetchImpl: typeof fetch = fetch, repo = GITHUB_DEFAULT_REPO, exclude = marketingStarExclude()): Promise<{ metrics: MarketingMetric[]; errors: string[] }> {
   const metrics: MarketingMetric[] = [];
@@ -149,13 +149,21 @@ export async function fetchRepoTraffic(day: string, token: string, fetchImpl: ty
         if (typeof referrer === "string" && referrer) add("GITHUB_REFERRERS", referrer.slice(0, 80), numberAt(entry, "count"));
       }
     }).catch((error: unknown) => { errors.push(`GitHub referrers: ${error instanceof Error ? error.message : String(error)}`); }),
-    githubAll(fetchImpl, `https://api.github.com/repos/${repo}/stargazers`, false, token, "application/vnd.github.star+json").then((body) => {
-      const skip = new Set(exclude.map((login) => login.toLowerCase()));
+    Promise.all([
+      githubAll(fetchImpl, `https://api.github.com/repos/${repo}/stargazers/history`, false, token),
+      ...exclude.map((login) => githubAll(fetchImpl, `https://api.github.com/users/${encodeURIComponent(login)}/starred`, false, token, "application/vnd.github.star+json")
+        // A deleted account's star is gone from the history too.
+        .catch((error: unknown) => { if ((error as { status?: unknown }).status === 404) return []; throw error; }))
+    ]).then(([weeks, ...starred]) => {
       const since = Date.parse(`${day}T23:59:59Z`) - 30 * DAY_MS;
-      const real = (body as Array<{ starred_at?: unknown; user?: { login?: unknown } }>)
-        .filter((entry) => typeof entry.user?.login === "string" && !skip.has(entry.user.login.toLowerCase()) && typeof entry.starred_at === "string");
-      add("GITHUB", "stars_real", real.length);
-      add("GITHUB", "stars_gained_30d", real.filter((entry) => Date.parse(entry.starred_at as string) > since).length);
+      const own = starred.flat().flatMap((entry) => {
+        const { starred_at, repo: on } = entry as { starred_at?: unknown; repo?: { full_name?: unknown } };
+        return typeof starred_at === "string" && typeof on?.full_name === "string" && on.full_name.toLowerCase() === repo.toLowerCase() ? [Date.parse(starred_at)] : [];
+      });
+      const days = (weeks as Array<{ week: number; days: number[] }>).flatMap((row) => row.days.map((count, index) => ({ at: row.week * 1000 + index * DAY_MS, count })));
+      const real = (from: number) => days.reduce((sum, entry) => entry.at > from ? sum + entry.count : sum, 0) - own.filter((at) => at > from).length;
+      add("GITHUB", "stars_real", real(0));
+      add("GITHUB", "stars_gained_30d", real(since));
     }).catch((error: unknown) => { errors.push(`GitHub stargazers: ${error instanceof Error ? error.message : String(error)}`); })
   ]);
   return { metrics, errors };

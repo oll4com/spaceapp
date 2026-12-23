@@ -9,6 +9,7 @@ import { execGit, WORKTREES_ROOT } from "../worktrees/worktree-service.js";
 export async function worktreeHasPendingDeliverables(worktreePath: string): Promise<boolean> {
   if (!existsSync(worktreePath)) return false;
   const status = await execGit(worktreePath, ["status", "--porcelain"], 3_000);
+  // format: git
   if (status.code !== 0) return !/not a git repository \(or any/i.test(status.stderr);
   if (status.stdout.trim().length > 0) return true;
   const refs = await execGit(worktreePath, ["for-each-ref", "--format=%(refname)", "refs/heads/dev", "refs/heads/main"], 3_000);

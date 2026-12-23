@@ -94,4 +94,12 @@ describe("shared operational recall", () => {
     expect(result.length).toBeLessThanOrEqual(300);
     expect(body).toContain(result.replace(/^…|…$/g, ""));
   });
+  it("falls back to two thirds of the words only when no document has them all, and never without the identifier", () => {
+    const wanted = doc("memory:wanted", "Verified on host207.", "Queue deploy finished"), other = doc("memory:other", "queue only");
+    expect(searchMemoryDocuments([wanted, other], "queue deploy tomatoes")).toEqual([wanted]);
+    expect(searchMemoryDocuments([wanted, other], "queue tomatoes")).toEqual([]);
+    expect(searchMemoryDocuments([wanted, other], "queue deploy host208")).toEqual([]);
+    const whole = doc("memory:whole", "queue deploy tomatoes");
+    expect(searchMemoryDocuments([wanted, whole], "queue deploy tomatoes")).toEqual([whole]);
+  });
 });

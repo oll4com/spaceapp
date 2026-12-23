@@ -3,6 +3,13 @@
  * prompt builder and the transcript cleanup share these exact lines; earlier wordings stay recognized for old turns.
  */
 export const artifactContextOpening = "Attached Space artifacts for this user message:";
+export const clipboardContextOpening = "Space private clipboard tools selected:";
+export const sharedChatContextOpening = "Space shared chat tools selected:";
+export const taskContextOpening = "Space private task tools selected:";
+/** Turns before the browser context was dropped still open with it. */
+export const SPACE_CONTEXT_OPENINGS = [clipboardContextOpening, taskContextOpening, sharedChatContextOpening, "Space managed browser tools selected:", artifactContextOpening];
+export const USER_PROMPT_SEPARATOR = "\n\nUser prompt:\n";
+export const ROOM_ACTION_MARKER_NOTE = "Internal recovery marker; ignore and do not mention.";
 export const artifactImageGuidance =
   "Use image artifacts directly when available. For other file kinds, use the artifact id/uri as the safe Space reference; do not guess raw file contents unless a mediated file-reading tool exposes them.";
 export const artifactReadGuidance =

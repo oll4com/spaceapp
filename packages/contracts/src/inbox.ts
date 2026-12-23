@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { NousRequestStatus } from "./nous.js";
+import { nousDecisionOptionIdSchema, type NousRequestStatus } from "./nous.js";
 import type { NeedsYouField } from "./notifications.js";
 
 /**
@@ -239,6 +239,8 @@ export const inboxActInputSchema = z.object({
   verb: z.enum(INBOX_VERBS),
   askId: z.string().min(1).max(200).optional(),
   option: z.string().trim().min(1).max(500).optional(),
+  /** Φ1.3: the answer by its id: a decision's (nousDecisionOptions) or a card's o<n>; `option` stays for older clients. */
+  optionId: nousDecisionOptionIdSchema.optional(),
   text: z.string().trim().min(1).max(2_000).optional(),
   always: z.boolean().optional(),
   /** Stage 4 (12/12): as the card's own answer route takes it (notificationAnswerInputSchema `back`). */
@@ -247,7 +249,7 @@ export const inboxActInputSchema = z.object({
   prompt: z.string().trim().min(1).optional(),
   clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional()
 }).strict().refine((input) => !["APPROVE", "DECLINE", "ANSWER"].includes(input.verb) || Boolean(input.askId), { message: "An answer names its ask.", path: ["askId"] })
-  .refine((input) => input.verb !== "ANSWER" || Boolean(input.option || input.text), { message: "An answer needs an option or text.", path: ["text"] })
+  .refine((input) => input.verb !== "ANSWER" || Boolean(input.option || input.optionId || input.text), { message: "An answer needs an option or text.", path: ["text"] })
   .refine((input) => input.verb !== "FOLLOW_UP" || Boolean(input.prompt), { message: "Write what Nous should do next.", path: ["prompt"] });
 export type InboxActInput = z.infer<typeof inboxActInputSchema>;
 // Technical: the ids a select-all sends at once (the list's own page size).
@@ -257,14 +259,34 @@ export const inboxDoneAllInputSchema = z.object({ ids: z.array(z.string().min(1)
 /** `openRequest`: an operator's request on it is still open; it shows under In progress, news or not, and leaves only when the work is done. */
 /** `tab`: an open Thread's tab, counted by the server; `requestNews`: a request under Requests that shows under Updates too until its news is seen. */
 /** `report`: an unseen Done report's text (the summary, then its "Checked: …" line). */
-/** Operator nous_msg:4035f0c5 (8/12): an answered card stays in Needs you as Answered this long (a display window, not retention), then only its Thread keeps it. */
-export const NEEDS_YOU_ANSWERED_SHOW_MS = 15 * 60_000;
-/** The operator's answers (ANSWER events by "You") to asks of this Thread that no longer wait, from the last NEEDS_YOU_ANSWERED_SHOW_MS. */
-export const inboxRecentAnswers = (events: readonly InboxEvent[], openRefs: ReadonlySet<string>, now: number): InboxEvent[] =>
-  events.filter((event) => event.type === "ANSWER" && event.actor === "You" && Boolean(event.ref) && !openRefs.has(event.ref!) && now - Date.parse(event.at) < NEEDS_YOU_ANSWERED_SHOW_MS);
 export type InboxThreadView = InboxThread & { openAsks: InboxEvent[]; held?: boolean; openRequest?: boolean; tab?: InboxTab; news?: InboxNews; requestNews?: boolean; report?: string;
-  /** inboxRecentAnswers: shown in Needs you as Answered until their window ends. */
-  answered?: InboxEvent[] };
+  /** An open request's panes (its open-request records and plans; read when listed, never stored): who works on it and how far (operator 21/12). */
+  workers?: InboxWorker[];
+  /** A request's steps, true % and what holds it (request-track.ts; read when listed, never stored; operator 22/12). */
+  track?: InboxTrack };
+/** `progress`: its plan's %, else the pane's latest report's about this request; `status`: that report's (STARTED, PROGRESS, BLOCKED, DONE…); `closed`: the pane is gone. */
+export interface InboxWorker { paneId: string; pane: string; room?: string; planId?: string; plan?: string; progress?: number; status?: string; closed?: boolean }
+/** A request's way to Done. LIVE only when it waits on tickets or an app release. */
+export type InboxTrackStepCode = "SENT" | "TAKEN" | "ASSIGNED" | "WORK" | "LIVE" | "CONFIRMED";
+export interface InboxTrackStep { code: InboxTrackStepCode; state: "DONE" | "NOW" | "TODO"; at?: string; percent?: number }
+/** Where a request stands, most telling first: what it waits on, or WORKING. A client says it in its own language. */
+export const INBOX_TRACK_HOLDS = ["OPERATOR", "FAILED", "DECISION", "BLOCKED", "PANE_CLOSED", "PANE_ELSEWHERE", "PANE_SILENT", "WAITING", "NOT_STARTED",
+  "WORKING", "TICKET_FAILED", "TICKET_QUEUED", "PROMOTE", "RELEASE", "NOT_CONFIRMED", "NO_OWNER", "NOT_TRACKED", "NOT_TAKEN"] as const;
+export type InboxTrackHold = typeof INBOX_TRACK_HOLDS[number];
+/** One line of a request's history: a pane's own report. */
+export interface InboxTrackEntry { id: string; at: string; pane: string; status: string; summary: string; percent?: number; step?: number; ticket?: string; needs?: string; next?: string }
+export interface InboxTrack {
+  /** Its work's % (plans, projects, panes), four fifths of the whole when it must also go live; 100 only once Nous recorded it done. */
+  percent: number;
+  /** Some of its work reported no %: that part counts as 0. */
+  unreported?: boolean;
+  steps: InboxTrackStep[];
+  /** Null once done. `who`: the pane; `detail`: its own words, the plan's wait, the tickets or the release; `since`: from when. */
+  hold: { code: InboxTrackHold; who?: string; detail?: string; since?: string } | null;
+  /** Opened threads only: its plans' steps and every report of its panes about it, newest first. */
+  plans?: Array<{ id: string; title: string; steps: Array<{ title: string; status: string; progress: number; at?: string }> }>;
+  history?: InboxTrackEntry[];
+}
 export interface InboxBadge { badge: number; attention: boolean }
 export interface InboxPage extends InboxBadge {
   /** Waiting on the operator (URGENT first, then the oldest ask), unseen, working, then the closed page (newest first). */
@@ -273,8 +295,6 @@ export interface InboxPage extends InboxBadge {
   /** `working` counts the operator's own work in progress; `held` what Nous or an agent decides (shown folded, never in the header). */
   /** `tabs`: the four tabs' counters; needs + done + updates is the badge (an INFO Thread shows in its tab and is not counted). */
   summary: { operator: number; unseen: number; working: number; held?: number; tabs?: Record<"needs" | "done" | "updates" | "requests", number> };
-  /** First page only: the closed Threads with an answer inside NEEDS_YOU_ANSWERED_SHOW_MS (open ones carry theirs in `threads`). */
-  answered?: InboxThreadView[];
 }
 /** `messageId`: FOLLOW_UP's new operator message (nous_msg:…); `reopened`: whether the request went back to In progress (false: it already was). */
 export interface InboxActResult extends InboxBadge { thread: InboxThreadView | null; display: string | null; messageId?: string; reopened?: boolean }

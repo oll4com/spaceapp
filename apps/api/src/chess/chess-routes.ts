@@ -72,17 +72,18 @@ export async function checkChessProvider(contestant: ChessContestant, requestMov
     error,
     checkedAt: new Date().toISOString(),
   });
+  const signal = AbortSignal.timeout(PROVIDER_CHECK_TIMEOUT_MS);
   try {
     const reply = await requestMove({
       contestant,
       system: CHESS_SYSTEM_PROMPT,
       prompt: buildMovePrompt(position, legal, [], null),
-      signal: AbortSignal.timeout(PROVIDER_CHECK_TIMEOUT_MS),
+      signal,
     });
     return findMoveInText(position, reply.text, legal) ? result(true, null) : result(false, "Answered without a legal move.");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return result(false, /abort|timeout/i.test(message) ? `No answer within ${PROVIDER_CHECK_TIMEOUT_MS / 1000} s.` : message.slice(0, 180));
+    return result(false, signal.aborted ? `No answer within ${PROVIDER_CHECK_TIMEOUT_MS / 1000} s.` : message.slice(0, 180));
   }
 }
 
@@ -189,6 +190,7 @@ export function registerChessBenchmarkRoutes(
 
   app.get<{ Params: { gameId: string } }>("/api/chess/benchmark/games/:gameId", rateLimitOptions, async (request, reply) => {
     const gameId = request.params?.gameId ?? "";
+    // format: id-prefix
     if (!/^r\d{1,3}-(?:g\d{1,4}|bye)$/.test(gameId)) {
       return reply.code(400).send({ error: { code: "BAD_REQUEST", message: "Invalid game id." } });
     }

@@ -36,6 +36,9 @@ describe.skipIf(unavailable !== null)(`Owner password from .env${unavailable ? `
     const operator = await store.upsertUser({ id: "user:operator", email: "operator@example.com", role: "ADMIN" });
     await store.upsertUser({ id: "user:other", email: "other@example.com", role: "ADMIN" });
     expect(await store.getOwnerCredentials()).toBeNull();
+    // Only the desktop's local owner counts as set up without a claim.
+    await expect(store.getOwnerOnboarding()).rejects.toThrow("has not been claimed");
+    expect(await new PostgresSpaceStore(pool, { localOwner: true }).getOwnerOnboarding()).toMatchObject({ isComplete: true, starterRoomId: null });
     expect(await store.adoptOwnerPassword(operator.id, "scrypt$1$1$1$a$b", "a".repeat(64))).toBe(true);
     expect(await store.getOwnerCredentials()).toEqual({ user: operator, passwordHash: "scrypt$1$1$1$a$b", envPasswordSha256: "a".repeat(64) });
     expect(await store.adoptOwnerPassword("user:other", "scrypt$1$1$1$c$d", "b".repeat(64))).toBe(false);

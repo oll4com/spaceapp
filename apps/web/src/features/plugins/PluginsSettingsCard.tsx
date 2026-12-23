@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useId } from "react";
+import React, { useState, useEffect, useId } from "react";
 import {
   Search,
   Sparkles,
@@ -29,7 +29,7 @@ import { isRepositoryProviderId, type PluginWithState } from "@space/contracts";
 import "./plugins-settings.css";
 import { SOURCE_CONTROL_CONNECTION_EVENT } from "../source-control/client.js";
 import { RepositoryProvidersSection } from "../source-control/RepositoryProvidersSection.js";
-import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { useUiText } from "../ui-language/ui-language.js";
 
 const CATEGORIES: Array<{ id: string; label: string }> = [
   { id: "all", label: "All" },
@@ -131,7 +131,7 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
   const [activeCategory, setActiveCategory] = useState("all");
   const [, setLoading] = useState(false);
   const [selectedPlugin, setSelectedPlugin] = useState<PluginWithState | null>(null);
-  const language = useUiLanguage();
+  const t = useUiText();
   const modalTitleId = useId();
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [accountLabel, setAccountLabel] = useState("");
@@ -158,17 +158,17 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
     void fetchPlugins();
   }, []);
 
-  const filteredPlugins = useMemo(() => {
+  const filteredPlugins =
     // Repository providers have their own group with personal enable toggles and credentials.
-    return plugins.filter((p) => !isRepositoryProviderId(p.id)).filter((p) => {
+    plugins.filter((p) => !isRepositoryProviderId(p.id)).filter((p) => {
       const matchesSearch =
         p.displayName.toLowerCase().includes(search.toLowerCase()) ||
-        p.description.toLowerCase().includes(search.toLowerCase());
+        p.description.toLowerCase().includes(search.toLowerCase()) ||
+        t(p.description).toLowerCase().includes(search.toLowerCase());
       const matchesCategory =
         activeCategory === "all" || p.category === activeCategory;
       return matchesSearch && matchesCategory;
     });
-  }, [plugins, search, activeCategory]);
 
   const handleOpenConnect = (plugin: PluginWithState) => {
     setSelectedPlugin(plugin);
@@ -240,7 +240,7 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
       const res = await authedPost(`/api/plugins/${selectedPlugin.id}/test`);
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
-        setTestResult(data.message || `Active (${data.toolCount} tools ready)`);
+        setTestResult(data.message || t("Active ({count} tools ready)", { count: data.toolCount }));
       } else {
         const errorMsg = data.error?.message || data.message || "Test failed";
         setActionError(errorMsg);
@@ -259,15 +259,15 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
   return (
     <div className="plugins-settings-container">
       {/* The Settings section above already names and explains Plugins. */}
-      {canManage ? null : <p className="plugins-readonly-note" role="note">Only an administrator can change installation plugins.</p>}
+      {canManage ? null : <p className="plugins-readonly-note" role="note">{t("Only an administrator can change installation plugins.")}</p>}
 
       <div className="plugins-search-bar-wrap">
         <Search className="plugins-search-icon" />
         <input
           type="text"
           className="plugins-search-input"
-          aria-label="Search plugins"
-          placeholder="Search plugins"
+          aria-label={t("Search plugins")}
+          placeholder={t("Search plugins")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -281,7 +281,7 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
             onClick={() => setActiveCategory(cat.id)}
             type="button"
           >
-            {cat.label}
+            {t(cat.label)}
           </button>
         ))}
       </div>
@@ -309,15 +309,15 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                       type="button"
                       className="plugin-status-badge connected"
                       onClick={() => handleOpenConnect(plugin)}
-                      title="Connected • Click to inspect or configure"
+                      title={t("Connected • Click to inspect or configure")}
                     >
                       <span className="plugin-status-dot-pulse" />
-                      <span>Connected</span>
+                      <span>{t("Connected")}</span>
                     </button>
                   ) : plugin.preview ? (
                     <span className="plugin-preview-badge">
                       <Sparkles size={11} className="plugin-preview-sparkle" />
-                      <span>Preview</span>
+                      <span>{t("Preview")}</span>
                     </span>
                   ) : canManage ? (
                     <button
@@ -326,20 +326,16 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                       onClick={() => handleOpenConnect(plugin)}
                     >
                       <Plus size={13} className="plugin-connect-icon" />
-                      <span>Connect</span>
+                      <span>{t("Connect")}</span>
                     </button>
                   ) : null}
                 </div>
               </div>
 
-              <p className="plugin-card-desc">{plugin.description}</p>
+              <p className="plugin-card-desc">{t(plugin.description)}</p>
             </div>
           );
         })}
-      </div>
-
-      <div className="plugins-footer-banner">
-        A connected plugin works for every agent on this Space; built-in ones (such as Context7) start only when a task needs them. Repository providers (GitHub, Gitea and others) are personal: each person connects their own account.
       </div>
 
       {selectedPlugin && (
@@ -358,11 +354,11 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                 </div>
                 <h3 id={modalTitleId}>
                   {selectedPlugin.connection.status === "CONNECTED"
-                    ? `${selectedPlugin.displayName} Settings`
-                    : `Connect ${selectedPlugin.displayName}`}
+                    ? t("{name} Settings", { name: selectedPlugin.displayName })
+                    : t("Connect {name}", { name: selectedPlugin.displayName })}
                 </h3>
               </div>
-              <button type="button" className="plugin-modal-close-btn" aria-label={uiText(language, "Close")} onClick={handleCloseModal}>
+              <button type="button" className="plugin-modal-close-btn" aria-label={t("Close")} onClick={handleCloseModal}>
                 <X size={18} />
               </button>
             </div>
@@ -371,16 +367,16 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
               <div className="plugin-modal-body">
                 {/* Status & Active Tools */}
                 <div className="plugin-modal-field">
-                  <label>Status</label>
+                  <label>{t("Status")}</label>
                   <div style={{ color: "#34d399", fontSize: "0.9rem", fontWeight: 500, display: "flex", alignItems: "center", gap: "0.45rem" }}>
                     <span className="plugin-status-dot-pulse" />
-                    <span>Connected ({selectedPlugin.connection.toolCount} tools active)</span>
+                    <span>{t("Connected ({count} tools active)", { count: selectedPlugin.connection.toolCount })}</span>
                   </div>
                 </div>
 
                 {selectedPlugin.connection.accountLabel && (
                   <div className="plugin-modal-field">
-                    <label>Account / Workspace</label>
+                    <label>{t("Account / Workspace")}</label>
                     <div style={{ color: "#c5c9ce", fontSize: "0.85rem" }}>
                       {selectedPlugin.connection.accountLabel}
                     </div>
@@ -390,14 +386,14 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                 {/* Overview & GitHub link */}
                 <div className="plugin-modal-field">
                   <div className="plugin-field-header-row">
-                    <label>Overview</label>
+                    <label>{t("Overview")}</label>
                     {selectedPlugin.githubUrl && (
                       <a
                         href={selectedPlugin.githubUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="plugin-github-badge-link"
-                        title="Open GitHub Repository in a new tab"
+                        title={t("Open GitHub Repository in a new tab")}
                       >
                         <GitBranch size={13} />
                         <span>GitHub</span>
@@ -407,7 +403,7 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                   </div>
                   <div className="plugin-overview-box">
                     <p className="plugin-overview-text">
-                      {selectedPlugin.overview || selectedPlugin.description}
+                      {t(selectedPlugin.overview || selectedPlugin.description)}
                     </p>
                   </div>
                 </div>
@@ -415,15 +411,15 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                 {/* Built-in plugins are pinned in the repository and update with SpaceApp releases. */}
                 {selectedPlugin.installedVersion ? (
                   <div className="plugin-modal-field">
-                    <label>Version</label>
+                    <label>{t("Version")}</label>
                     <div className="plugin-version-card">
                       <div className="plugin-version-info">
                         <div className="plugin-version-row">
-                          <span className="plugin-version-label">Pinned to:</span>
+                          <span className="plugin-version-label">{t("Pinned to:")}</span>
                           <span className="plugin-version-value">{selectedPlugin.installedVersion}</span>
                         </div>
                         <div className="plugin-version-row">
-                          <span className="plugin-version-label">Updates with SpaceApp releases.</span>
+                          <span className="plugin-version-label">{t("Updates with SpaceApp releases.")}</span>
                         </div>
                       </div>
                     </div>
@@ -433,14 +429,14 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                 {testResult && (
                   <div className="plugin-success-alert">
                     <CheckCircle2 size={16} className="plugin-alert-icon" />
-                    <span>{testResult}</span>
+                    <span>{t(testResult)}</span>
                   </div>
                 )}
 
                 {actionError && (
                   <div className="plugin-error-alert">
                     <CircleAlert size={16} className="plugin-alert-icon" />
-                    <span>{actionError}</span>
+                    <span>{t(actionError)}</span>
                   </div>
                 )}
 
@@ -451,7 +447,7 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                     onClick={handleDisconnect}
                     disabled={submitting}
                   >
-                    {submitting ? "Disconnecting..." : "Disconnect"}
+                    {t(submitting ? "Disconnecting..." : "Disconnect")}
                   </button> : null}
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <button
@@ -461,14 +457,14 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                       disabled={submitting}
                     >
                       <RefreshCw size={14} className={submitting ? "plugin-spin" : ""} style={{ display: "inline", marginRight: "4px" }} />
-                      {submitting ? "Testing..." : "Test Connection"}
+                      {t(submitting ? "Testing..." : "Test Connection")}
                     </button>
                     <button
                       type="button"
                       className="plugin-btn-secondary"
                       onClick={handleCloseModal}
                     >
-                      Close
+                      {t("Close")}
                     </button>
                   </div>
                 </div>
@@ -478,14 +474,14 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                 {/* Overview & GitHub link */}
                 <div className="plugin-modal-field">
                   <div className="plugin-field-header-row">
-                    <label>Overview</label>
+                    <label>{t("Overview")}</label>
                     {selectedPlugin.githubUrl && (
                       <a
                         href={selectedPlugin.githubUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="plugin-github-badge-link"
-                        title="Open GitHub Repository in a new tab"
+                        title={t("Open GitHub Repository in a new tab")}
                       >
                         <GitBranch size={13} />
                         <span>GitHub</span>
@@ -495,24 +491,24 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                   </div>
                   <div className="plugin-overview-box">
                     <p className="plugin-overview-text">
-                      {selectedPlugin.overview || selectedPlugin.description}
+                      {t(selectedPlugin.overview || selectedPlugin.description)}
                     </p>
                   </div>
                 </div>
 
                 {/* MCP Version Preview */}
                 <div className="plugin-modal-field">
-                  <label>MCP Version</label>
+                  <label>{t("MCP Version")}</label>
                   <div className="plugin-version-card">
                     <div className="plugin-version-info">
                       <div className="plugin-version-row">
-                        <span className="plugin-version-label">Available:</span>
+                        <span className="plugin-version-label">{t("Available:")}</span>
                         <span className="plugin-version-value">v{selectedPlugin.latestVersion || selectedPlugin.installedVersion || "1.0.0"}</span>
                       </div>
                     </div>
                     <span className="plugin-up-to-date-badge">
                       <CheckCircle2 size={13} />
-                      <span>Ready to connect</span>
+                      <span>{t("Ready to connect")}</span>
                     </span>
                   </div>
                 </div>
@@ -520,7 +516,7 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                 {selectedPlugin.authFields.map((field) => (
                   <div key={field.key} className="plugin-modal-field">
                     <label>
-                      {field.label} {field.required && "*"}
+                      {t(field.label)} {field.required && "*"}
                     </label>
                     <input
                       type={field.type}
@@ -531,15 +527,15 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                       }
                       required={field.required}
                     />
-                    {field.description && <small>{field.description}</small>}
+                    {field.description && <small>{t(field.description)}</small>}
                   </div>
                 ))}
 
                 <div className="plugin-modal-field">
-                  <label>Workspace / Account Label (Optional)</label>
+                  <label>{t("Workspace / Account Label (Optional)")}</label>
                   <input
                     type="text"
-                    placeholder="e.g. My Team Workspace"
+                    placeholder={t("e.g. My Team Workspace")}
                     value={accountLabel}
                     onChange={(e) => setAccountLabel(e.target.value)}
                   />
@@ -548,7 +544,7 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                 {actionError && (
                   <div className="plugin-error-alert">
                     <CircleAlert size={16} className="plugin-alert-icon" />
-                    <span>{actionError}</span>
+                    <span>{t(actionError)}</span>
                   </div>
                 )}
 
@@ -559,14 +555,14 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
                     onClick={handleCloseModal}
                     disabled={submitting}
                   >
-                    Cancel
+                    {t("Cancel")}
                   </button>
                   <button
                     type="submit"
                     className="plugin-btn-primary"
                     disabled={submitting}
                   >
-                    {submitting ? "Connecting..." : "Connect"}
+                    {t(submitting ? "Connecting..." : "Connect")}
                   </button>
                 </div>
               </form>

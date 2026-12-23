@@ -118,7 +118,7 @@ it("refuses links that are not web addresses and thread ids that would break the
   const programs = createNousPrograms({ repository: new InMemoryNousProgramsRepository() });
   expect(await programs.upsert(owner, { ...google, id: "x1", url: "javascript:alert(1)" })).toMatchObject({ problem: expect.stringMatching(/url/) });
   expect(await programs.upsert(owner, { ...google, id: "x2", mails: [{ ...mail, threadId: "a/../b" }] })).toMatchObject({ problem: expect.stringMatching(/threadId/) });
-  expect(await programs.addMail(owner, "missing", mail)).toEqual({ problem: "No program missing" });
+  expect(await programs.addMail(owner, "missing", mail)).toEqual({ problem: "No program missing", holdCode: "NOT_FOUND" });
 });
 
 it("answers the pages' routes: the list per page, one program, and an upsert only a person makes", async () => {
@@ -149,6 +149,28 @@ it("answers the pages' routes: the list per page, one program, and an upsert onl
     expect((await app.inject({ method: "DELETE", url: "/api/nous/programs/meta-hackathon" })).json()).toEqual({ removed: true });
     expect((await app.inject({ method: "DELETE", url: "/api/nous/programs/meta-hackathon" })).statusCode).toBe(404);
   } finally { await app.close(); }
+});
+
+it("keeps the operator's order for an account typed, only from their own message, and drops it when the account changes (Φ3 (24))", async () => {
+  const programs = createNousPrograms({ repository: new InMemoryNousProgramsRepository() });
+  await programs.upsert(owner, inception);
+  const order = "nous_msg:a57d4911";
+  const tools = createNousTools({ programs, listConversation: async () => [{ id: order, ownerUserId: owner, kind: "OPERATOR", meta: { person: true } }] } as never);
+  const ctx = { owner, turnId: "turn:order", callId: "call:order", traceId: "trace:order" };
+  const upsert = (entry: Record<string, unknown>) => tools.execute("space_programs", { action: "upsert", entry: { id: "nvidia-inception", ...entry } }, ctx);
+  const stored = async () => (await programs.get(owner, "nvidia-inception"))!.accountOrder ?? null;
+  expect(await upsert({ account: "a@gmail.example", accountOrder: "nous_msg:notheirs" })).toMatchObject({ ok: false, refused: true });
+  expect(await upsert({ account: "a@gmail.example", accountOrder: "the operator said so" })).toMatchObject({ ok: false, refused: true });
+  expect(await stored()).toBeNull();
+  expect(await upsert({ account: "a@gmail.example", accountOrder: order })).toMatchObject({ ok: true });
+  expect(await upsert({ account: "a@gmail.example", notes: "same account" })).toMatchObject({ ok: true });
+  expect(await stored()).toBe(order);
+  expect(programText((await programs.get(owner, "nvidia-inception"))!)).toContain(`Account ordered by: ${order}`);
+  expect(await upsert({ account: "b@gmail.example" })).toMatchObject({ ok: true });
+  expect(await stored()).toBeNull();
+  // A data file never sets one.
+  await programs.upsert(owner, { id: "nvidia-inception", accountOrder: order }, { notAfter: "2099-01-01T00:00:00.000Z" });
+  expect(await stored()).toBeNull();
 });
 
 it("gives Nous space_programs to list with filters, read, upsert and add mails; helpers only read", async () => {
@@ -245,7 +267,7 @@ it("lays the daily usage report on the stored benefit lines, and a data file wri
     { id: "nobody", benefits: [] }, { id: "nvidia-inception", benefits: [{ status: "ACTIVE" }] }] };
   await write("usage.json", usage);
   const results = await programs.importFiles(owner, dir, join(dir, "usage.json"));
-  expect(results.map(({ page, written, problems }) => [page, written, problems.length])).toEqual([["startup", 1, 0], ["usage", 1, 2]]);
+  expect(results.map(({ page, written, problems, missing }) => [page, written, problems.length, missing])).toEqual([["startup", 1, 0, []], ["usage", 1, 1, ["nobody"]]]);
   let stored = (await programs.get(owner, "nvidia-inception"))!;
   // Usage only: the stored total stays, the program's updatedAt stays, a line not stored yet is added.
   expect(stored.benefits.map((line) => [line.what, line.total?.text, line.used?.text, line.allocations.length])).toEqual([
@@ -632,11 +654,22 @@ it("tells once that an entry still in the file stopped parsing, never that it le
   expect(alerts).toHaveLength(1);
 });
 
-it("records the company that applied: an upsert's company or the notes' line, kept by later writes, and space_programs lists by it (operator 16/11, nous_msg:52aab269)", async () => {
+it("keeps declared categories until new tags replace what they described (Φ6 (26))", async () => {
+  const programs = createNousPrograms({ repository: new InMemoryNousProgramsRepository() });
+  const categories = async () => (await programs.get(owner, "nvidia-inception"))!.categories;
+  await programs.upsert(owner, { ...inception, tags: ["cash-grants", "perks"], categories: ["perks"] });
+  await programs.upsert(owner, { id: "nvidia-inception", nextAction: "Claim", tags: ["cash-grants", "perks"] });
+  expect(await categories()).toEqual(["perks"]);
+  await programs.upsert(owner, { id: "nvidia-inception", tags: ["ai-tokens"] });
+  expect(await categories()).toBeNull();
+  expect(await programs.upsert(owner, { id: "nvidia-inception", categories: ["money"] })).toHaveProperty("problem");
+});
+
+it("records the company that applied: an upsert's company, never the notes' words, kept by later writes, and space_programs lists by it (operator 16/11, nous_msg:52aab269)", async () => {
   const programs = createNousPrograms({ repository: new InMemoryNousProgramsRepository() });
   await programs.upsert(owner, { ...inception, company: "Intratrade Single Member P.C." });
-  await programs.upsert(owner, { ...google, notes: "Εταιρεία αίτησης: TOP IMPORTS\nApplied through the console." });
-  await programs.upsert(owner, { id: "microsoft-founders-hub", page: "startup", parent: "Microsoft", program: "Founders Hub", status: "APPLIED" });
+  await programs.upsert(owner, { ...google, company: "TOP IMPORTS" });
+  await programs.upsert(owner, { id: "microsoft-founders-hub", page: "startup", parent: "Microsoft", program: "Founders Hub", status: "APPLIED", notes: "Applicant company: EXAMPLECO" });
   expect((await programs.get(owner, "nvidia-inception"))!.company).toBe("INTRATRADE");
   expect((await programs.get(owner, "google-cloud-startups"))!.company).toBe("TOP IMPORTS");
   expect((await programs.get(owner, "microsoft-founders-hub"))!.company).toBeNull();

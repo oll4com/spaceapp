@@ -6,6 +6,11 @@ import { desktopActionGroup } from "../src/features/ui-theme/desktop-navigation.
 import { Terminal } from "../src/features/ui-theme/app-icons.js";
 import { writeHiddenWidgetIds } from "../src/features/desktop-widgets/index.js";
 import type { IconToolbarAction } from "../src/icon-toolbar.js";
+import type { WorkspaceSearchTargets } from "../src/features/ui-theme/workspace-search.js";
+import { OPEN_SETTINGS_SECTION_EVENT } from "../src/features/settings/settings-section-request.js";
+
+const panesOf = vi.hoisted(() => vi.fn());
+vi.mock("../src/api.js", async (importOriginal) => ({ ...await importOriginal<typeof import("../src/api.js")>(), api: { panes: panesOf } }));
 
 afterEach(cleanup);
 afterEach(() => {
@@ -1106,22 +1111,21 @@ describe("Workspace Quick access, memory and keyboard", () => {
     expect(screen.getByRole("button", { name: "Help" })).toBeTruthy();
   });
 
-  it("opens Workspace with Ctrl+K except inside terminals and text fields, and Enter runs the first grouped result", () => {
+  it("opens Workspace with Ctrl+K except inside terminals, and Enter runs the first grouped result", () => {
     const onAction = vi.fn();
     const list = actions();
     render(<><div className="xterm"><textarea aria-label="Terminal input" /></div><input aria-label="Note" />
       <DesktopNavigation {...base} actions={list} onAction={onAction} /></>);
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Terminal input" }), { key: "k", ctrlKey: true });
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Note" }), { key: "k", ctrlKey: true });
     expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Note" }), { key: "k", ctrlKey: true });
     expect(screen.getByRole("dialog", { name: "Workspace" })).toBeTruthy();
     const search = screen.getByRole("textbox", { name: "Find an action" });
     expect(document.activeElement).toBe(search);
     // Proof tooling locates the trigger by title="Workspace", so the shortcut lives in aria-keyshortcuts and a visible hint.
     const trigger = screen.getByRole("button", { name: "Workspace" });
     expect(trigger.getAttribute("title")).toBe("Workspace");
-    expect(trigger.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
+    expect(trigger.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K Control+Shift+K");
     expect(screen.getByRole("dialog").querySelector(".desktop-menu-shortcut")?.textContent).toMatch(/^(Ctrl\+K|⌘K)$/);
     fireEvent.change(search, { target: { value: "li" } });
     const groups = Array.from(document.querySelectorAll(".workspace-search-group")).map(node => node.getAttribute("data-category"));
@@ -1130,6 +1134,47 @@ describe("Workspace Quick access, memory and keyboard", () => {
     fireEvent.keyDown(search, { key: "Enter" });
     expect(onAction).toHaveBeenCalledWith(list[4], screen.getByRole("button", { name: "Workspace" }));
   });
+});
+
+it("shows Create as most used, then CLIs, copilots, tools and media, with unknown panes under tools", () => {
+  render(<DesktopNavigation createOnly adminMode={false} canAdmin={false} onModeChange={vi.fn()} onAction={vi.fn()}
+    actions={["add-youtube", "add-vnc", "add-mail", "add-something-new", "add-browser"].map(id => action(id, id))}
+    renderCreateTools={() => <button type="button">CLIs</button>} />);
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  const rows = Array.from(document.querySelectorAll(".desktop-menu-actions > *")).map(node => node.getAttribute("data-action-id") ?? node.textContent);
+  expect(rows).toEqual(["Most used", "add-browser", "CLIs", "Copilots", "add-mail", "Tools", "add-vnc", "add-something-new", "Media", "add-youtube"]);
+});
+
+it("finds rooms, panes of every room and settings from a terminal, and Enter opens the first", async () => {
+  const pane = { id: "pane:a", roomId: "room:b", title: "Terminal", paneName: "Έλεγχος αποθήκης", mode: "TERMINAL", isClosed: false };
+  panesOf.mockImplementation(async (roomId: string) => {
+    if (roomId === "room:a") throw new Error("offline");
+    return { data: [pane] };
+  });
+  const targets = { rooms: [{ id: "room:a", name: "Alpha" }, { id: "room:b", name: "Beta" }], openRoom: vi.fn(), openPane: vi.fn() };
+  const settings = vi.fn();
+  window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, settings);
+  render(<><div className="xterm"><textarea aria-label="Terminal input" onKeyDown={event => event.stopPropagation()} /></div>
+    <DesktopNavigation actions={[action("memory-workspace", "Open memory workspace")]} adminMode={false} canAdmin={false} onModeChange={vi.fn()} onAction={vi.fn()}
+      searchTargets={targets as unknown as WorkspaceSearchTargets} /></>);
+  const search = (text: string) => {
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Terminal input" }), { key: "Κ", ctrlKey: true, shiftKey: true });
+    const input = screen.getByRole("textbox", { name: "Find an action" });
+    fireEvent.change(input, { target: { value: text } });
+    return input;
+  };
+  const input = search("ελεγχος beta");
+  expect((await screen.findByRole("button", { name: /Έλεγχος αποθήκης/ })).getAttribute("data-search-first")).toBe("true");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(targets.openPane).toHaveBeenCalledWith(pane);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  search("alpha");
+  fireEvent.click(screen.getByRole("button", { name: /Alpha/ }));
+  expect(targets.openRoom).toHaveBeenCalledWith("room:a");
+  search("dark");
+  fireEvent.click(screen.getByRole("button", { name: /Search settings for “dark”/ }));
+  expect(settings.mock.calls[0]![0].detail).toMatchObject({ query: "dark" });
+  window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, settings);
 });
 
 it("closes the Workspace menu when an action opens a full-screen view", () => {

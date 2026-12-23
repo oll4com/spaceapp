@@ -127,20 +127,22 @@ const normalizedErrorNames = new Set([
   "NetworkError", "NotAllowedError", "RangeError", "ReferenceError", "ResourceError",
   "SyntaxError", "TypeError", "URIError", "UnhandledRejection"
 ]);
+// format: secret-redaction
 const sensitiveTechnicalNamePattern = /(api[_-]?key|authorization|bearer|cookie|credential|password|secret|session|token)/i;
+// format: id-prefix
 const safeCorrelationIdPattern = /^(?:correlation|req|request|trace):[A-Za-z0-9_-]{3,80}$/;
 
 // Anchored at a word start so a long token without spaces stays linear (no rescans from each of its characters).
 const supportLogSecretAssignment = new RegExp(String.raw`(?<![\w.-])(["']?[\w.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|pwd|cookie|session|private[_-]?key|preshared[_-]?key|authorization|credential)[\w.-]*["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]*)`, "gi");
 const supportReportIdPattern = /^support_report:[0-9a-f]{32}$/;
-const supportReportErrorLinePattern = /\b(?:error|exception|fail(?:ed|ure)?|fatal|crash(?:ed)?|timeout|timed out)\b/i;
 // The Nous notice quotes this many error lines; the whole log is read with GET /api/admin/app-diagnostics/support-reports/:reportId.
-const supportReportNoticeErrorLines = 5;
+const supportReportNoticeLines = 5;
 
 /** The server's own redaction of a support log (the app redacts first): private keys, Bearer/Basic, key=value secrets. */
 export function redactSupportLog(text: string): string {
   return text
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted private key]")
+    // format: secret-redaction
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
     .replace(supportLogSecretAssignment, "$1[redacted]");
 }
@@ -275,11 +277,10 @@ function sanitizeTechnicalEvent(event: AppDiagnosticsTechnicalEvent): AppDiagnos
 }
 
 function supportReportNotice(report: AppDiagnosticsSupportReport): string {
-  const errors = report.logText.split(/\r?\n/).filter((line) => supportReportErrorLinePattern.test(line))
-    .slice(0, supportReportNoticeErrorLines).map((line) => line.trim().slice(0, 300));
+  const tail = report.logText.split(/\r?\n/).filter((line) => line.trim()).slice(-supportReportNoticeLines).map((line) => line.trim().slice(0, 300));
   return `Support report ${report.reportId} from ${report.app} ${report.appVersion} (${report.versionCode}), ${report.device}, Android ${report.osVersion}` +
     `${report.comment?.trim() ? `; user's comment: "${report.comment.trim()}"` : ""}` +
-    `; ${errors.length ? `first error lines:\n${errors.join("\n")}` : "no error lines in the log"}` +
+    `; ${tail.length ? `last lines of the log:\n${tail.join("\n")}` : "the log is empty"}` +
     `\nFull log: GET /api/admin/app-diagnostics/support-reports/${report.reportId}`;
 }
 

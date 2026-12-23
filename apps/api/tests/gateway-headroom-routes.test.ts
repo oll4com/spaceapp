@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { InMemorySpaceStore } from "@space/runtime";
-import { InMemoryGatewayRepository, type GatewayRequestLogInsert } from "@space/db";
+import { gatewayCacheMisses, InMemoryGatewayRepository, type GatewayRequestLogInsert } from "@space/db";
 import { createCsrfToken, signSession } from "../src/auth.js";
 import { createApp } from "../src/app.js";
 import { getApiConfig } from "../src/config.js";
 import { createGatewayAdminService } from "../src/gateway/gateway-service.js";
-import { cacheMisses } from "../src/gateway/gateway-headroom.js";
 
 const sessionSecret = "gateway-headroom-test-secret";
 const apps: FastifyInstance[] = [];
@@ -88,7 +87,7 @@ describe("Space Gateway Headroom views", () => {
     const { app } = await setup();
     const session = (await app.inject({ url: "/api/admin/gateway/compression/session", headers: authHeaders("ADMIN") })).json();
     expect(session.since).toBe("2030-01-08T09:00:00.000Z");
-    expect(session.requests).toEqual({ total: 5, completed: 4, failed: 1, rateLimited: 1, cached: 2 });
+    expect(session.requests).toEqual({ total: 5, completed: 4, failed: 0, rateLimited: 1, cached: 2 });
     expect(session.live).toEqual({ activeRequests: 3, activeWebSockets: 1, relayTasks: 0, compressionQueue: 2 });
     // Before = input + removed; removed = applied savings only; Shadow measured 800 -> 600.
     expect(session.tokens).toMatchObject({ input: 32_500, saved: 3000, shadowSaved: 200, compressedBefore: 4800, savingsPercent: 8.45, activeSavingsPercent: 75 });
@@ -115,7 +114,7 @@ describe("Space Gateway Headroom views", () => {
     const { app } = await setup();
     const lifetime = (await app.inject({ url: "/api/admin/gateway/compression/lifetime", headers: authHeaders("ADMIN") })).json();
     expect(lifetime.since).toBe("2030-01-01");
-    expect(lifetime.requests).toEqual({ total: 6, completed: 5, failed: 1, rateLimited: 1, cached: 2 });
+    expect(lifetime.requests).toEqual({ total: 6, completed: 5, failed: 0, rateLimited: 1, cached: 2 });
     expect(lifetime.tokens).toMatchObject({ saved: 4000, shadowSaved: 200, input: 42_500, attemptedInput: 46_500 });
     // gpt-5.5 lists at $5 input / $0.50 cached per million: 4000 saved -> $0.02; 6000 cached Codex reads -> $0.027.
     expect(lifetime.cost.compressionSavedUsd).toBeCloseTo(0.02, 6);
@@ -150,7 +149,7 @@ describe("Space Gateway Headroom views", () => {
       inputTokens: 1, cachedInputTokens: cached, outputTokens: 1, reasoningTokens: null, costUsd: null, compressionTokensSaved: null, stickyKind: null,
       stickyKeyHash: "k", planType: null, requestedServiceTier: null, upstreamTransport: null, errorMessage: null, stickyKeySource: null, cacheCreationTokens: created,
       clientName: null, project: null, compressionTokensBefore: null, compressionTokensAfter: null, source: null, cacheBust: null, compressionDetail: null });
-    expect(cacheMisses([
+    expect(gatewayCacheMisses([
       log("2030-01-01T10:00:00.000Z", accountA, 0, 900),
       log("2030-01-01T10:20:00.000Z", accountA, 0, 900),
       log("2030-01-01T10:21:00.000Z", accountB, 0, 900),

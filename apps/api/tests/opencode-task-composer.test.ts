@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { atEmptyPrompt } from "../src/room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
-import { roomComposerEmpty } from "../src/room-terminal-screen.js";
+import { roomComposerEmpty } from "../src/cli-adapters/screen.js";
 
 // 9-10/12 Bruno/Dana and Kate (OpenCode, GLM): after a pane's first turn its observation text is the native transcript, so every
 // later scheduled task (task:XLv_ofX-egAV) read as "holding a draft Space did not type" and was skipped.

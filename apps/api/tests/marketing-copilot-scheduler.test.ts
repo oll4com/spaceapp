@@ -113,6 +113,7 @@ describe("briefs that wait (review 10/12)", () => {
 describe("marketing copilot scheduler", () => {
   it("starts a run for due posts when the pane's agent runs, else notifies once per pane; paused, busy and not-due panes wait", async () => {
     const service = createMarketingCopilotService({ repository: new InMemoryMarketingCopilotRepository() });
+    let agentUp = true;
     const withAgent = pane("pane:mkt000001");
     const withoutAgent = pane("pane:mkt000002");
     const paused = pane("pane:mkt000003", true);
@@ -123,17 +124,36 @@ describe("marketing copilot scheduler", () => {
     const scheduler = createMarketingCopilotScheduler({
       service, log: { warn: vi.fn() },
       store: { listRooms: () => [room], listPanes: () => [withAgent, withoutAgent, paused, { ...pane("pane:closed01"), isClosed: true }] },
-      hasAgent: async (target) => target.id === withAgent.id,
+      hasAgent: async (target) => agentUp && target.id === withAgent.id,
       hasActiveRun: async (target) => Boolean(await service.activeRun(target.id)),
       startRun: async (_owner, target) => { await service.startRun(owner, target.id); started.push(target.id); },
       notifyDue: async (_owner, _room, target, due) => { notified.push({ paneId: target.id, count: due.length }); }
     });
-    // Posts are owner-wide: the pane without an agent sees the same due post and only notifies.
-    expect(await scheduler.tick()).toEqual({ started: 1, notified: 1 });
+    // Posts are owner-wide: the started run serves them all, so the pane without an agent asks nothing (22/12).
+    expect(await scheduler.tick()).toEqual({ started: 1, notified: 0 });
     expect(started).toEqual([withAgent.id]);
-    expect(notified).toEqual([{ paneId: withoutAgent.id, count: 2 }]);
-    // The started run is active: the next tick leaves that pane alone.
-    expect(await scheduler.tick()).toEqual({ started: 0, notified: 1 });
+    // The started run is active: the next tick leaves both panes alone.
+    expect(await scheduler.tick()).toEqual({ started: 0, notified: 0 });
+    // Its agent gone, nobody serves them: the pane without one notifies.
+    await service.stopRun(owner, withAgent.id, "Stopped");
+    agentUp = false;
+    expect(await scheduler.tick()).toEqual({ started: 0, notified: 2 });
+    expect(notified).toEqual([withAgent.id, withoutAgent.id].map((paneId) => ({ paneId, count: 2 })));
+  });
+
+  it("22/12: one run per due post, in the pane that drafted it; readings alone start a run at most every 12 hours", async () => {
+    const service = createMarketingCopilotService({ repository: new InMemoryMarketingCopilotRepository() });
+    const first = pane("pane:mkt000001"), author = pane("pane:mkt000002");
+    await approvedPost(service, author, null);
+    const started: string[] = [];
+    const scheduler = createMarketingCopilotScheduler({ service, log: { warn: vi.fn() }, store: { listRooms: () => [room], listPanes: () => [first, author] },
+      hasAgent: async () => true, hasActiveRun: async () => false, startRun: async (_owner, target) => { started.push(target.id); }, notifyDue: async () => {} });
+    expect(await scheduler.tick()).toEqual({ started: 1, notified: 0 });
+    expect(started).toEqual([author.id]);
+    const reading = createMarketingCopilotScheduler({ service: { ...service, duePosts: async () => [], postsToMeasure: async () => service.listPosts(owner, {}) }, log: { warn: vi.fn() }, store: { listRooms: () => [room], listPanes: () => [first, author] },
+      hasAgent: async () => true, hasActiveRun: async () => false, startRun: async () => {}, notifyDue: async () => {} });
+    expect(await reading.tick()).toEqual({ started: 1, notified: 0 });
+    expect(await reading.tick()).toEqual({ started: 0, notified: 0 });
   });
 
   // Daily upgrade 2026-10-27 (plan clipboard:1NF6u6gcCwtj step 4): four Reddit replies approved in the rail at 11:53 UTC with no schedule waited 3 hours.

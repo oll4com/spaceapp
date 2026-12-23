@@ -2,11 +2,11 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { appendFile, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { NOUS_PROGRAM_PAGES, NOUS_PROGRAM_STATUSES, nousProgramBenefitKey, nousProgramCompanyFromNotes, nousProgramGmailUrl, nousProgramInputSchema, nousProgramMailKey, nousProgramMailSchema, nousProgramPageSchema,
+import { NOUS_PROGRAM_PAGES, NOUS_PROGRAM_STATUSES, nousProgramBenefitKey, nousProgramGmailUrl, nousProgramInputSchema, nousProgramMailKey, nousProgramMailSchema, nousProgramPageSchema,
   nousProgramsFileSchema, nousProgramUsageEntrySchema, type NousProgram, type NousProgramBenefit, type NousProgramFields, type NousProgramMail,
   type NousProgramPage } from "@space/contracts";
 import type { NousProgramsRepository } from "@space/db";
-import { SPACE_AGENT_HOME } from "@space/contracts";
+import { SPACE_AGENT_HOME, type NousHoldCode } from "@space/contracts";
 import { emitMakeEvent } from "../make-webhooks.js";
 
 /**
@@ -34,22 +34,22 @@ export const programsToolArgsSchema = z.object({
   page: nousProgramPageSchema.optional().describe("list: startup (every startup program, oll4.com projects' ones included), affiliate (every affiliate application and approval) or investors (VC funds, accelerators, angels, pre-seed funds)."),
   status: z.enum(NOUS_PROGRAM_STATUSES).optional().describe("list: only this status."),
   // The MCP client delivers booleans as "true"/"false"; z.coerce.boolean would read "false" as true.
-  reapply: z.preprocess((value) => typeof value === "string" && /^\s*(?:true|false)\s*$/i.test(value) ? value.trim().toLowerCase() === "true" : value, z.boolean()).optional().describe("list: only the programs flagged to apply again."),
+  reapply: z.preprocess((value) => typeof value === "string" && ["true", "false"].includes(value.trim().toLowerCase()) ? value.trim().toLowerCase() === "true" : value, z.boolean()).optional().describe("list: only the programs flagged to apply again."),
   company: z.string().trim().min(1).optional().describe("list: only the programs this company applied to (e.g. INTRATRADE, TOP IMPORTS, EXAMPLECO)."),
   query: z.string().trim().min(1).optional().describe("list: words in the parent, program, project, account, contacts or notes."),
   id: z.string().trim().min(1).optional().describe("read, add_mail, delete: the program's id (its slug, e.g. nvidia-inception)."),
   entry: z.record(z.string(), z.unknown()).optional().describe("upsert: the program's fields as the data files write them: id (slug, required), page "
-    + "(startup, the default; an oll4.com project's program goes there with its project; affiliate: an affiliate application, with affiliate below), parent (e.g. NVIDIA), program, project, url, company (the company that applied: INTRATRADE, TOP IMPORTS, EXAMPLECO..., its short name; 'INTRATRADE SINGLE MEMBER P.C.' is stored as INTRATRADE; left out, a 'Εταιρεία αίτησης: …' line in notes sets it; only from the application, its mails or notes, else leave it out), status (APPROVED = the program said yes (approved, accepted, welcome, ready to move forward), even while activation, a code, card verification "
+    + "(startup, the default; an oll4.com project's program goes there with its project; affiliate: an affiliate application, with affiliate below), parent (e.g. NVIDIA), program, project, url, company (the company that applied: INTRATRADE, TOP IMPORTS, EXAMPLECO..., its short name; 'INTRATRADE SINGLE MEMBER P.C.' is stored as INTRATRADE; always name it: notes are never read for it; only from the application, its mails or notes, else leave it out), status (APPROVED = the program said yes (approved, accepted, welcome, ready to move forward), even while activation, a code, card verification "
     + "or the credit itself is still pending: put what remains in nextAction and set awaitingCompletion true (the page lists it under Waiting too; false once the credit or access is in); APPLIED = no yes yet, waiting for a reply; IN_PROGRESS = no yes yet, "
     + "the process is moving (forms, calls, reviews); REJECTED, DRAFT, NOT_APPLIED, EXPIRED, CANCELLED), statusReason, appliedAt, decidedAt, expectedReplyBy, validUntil (ISO dates), amount {text, value, currency}, "
-    + "commitments, account, contacts [addresses], mails [{date, direction SENT|RECEIVED, from, to [..], subject, gmailAccount, threadId}], nextAction, "
+    + "commitments, account, accountOrder (nous_msg:… of the operator's own message ordering mail from this account, free mail included; a changed account clears it), contacts [addresses], mails [{date, direction SENT|RECEIVED, from, to [..], subject, gmailAccount, threadId, meeting (true: a calendar invitation or a mail that sets a meeting)}], nextAction, "
     + "reapply {needed, why, when}, sources [space_memory:…, clipboard:…, paths], notes, givesMoney (true: cash, investment or spendable credits "
-    + "with a value such as API usage, cloud, GPU or storage credits; false: courses, memberships, free tiers or services, seats only; mixed with money = true), tags [ai-tokens, server-access, cash-grants, dev-tools, perks: the pages' tag chips; choose: worth joining (AI tokens or servers SpaceApp uses, over $1,000, nothing to pay), with the reason in notes], "
+    + "with a value such as API usage, cloud, GPU or storage credits; false: courses, memberships, free tiers or services, seats only; mixed with money = true), tags [ai-tokens, server-access, cash-grants, dev-tools, perks: the pages' tag chips; choose: worth joining (AI tokens or servers SpaceApp uses, over $1,000, nothing to pay), with the reason in notes], categories [cash-grants, ai-tokens, server-access, dev-tools, perks: what the page files it under when that is not simply its tags; cash-grants only for money paid into our account, never credits, seats or plans; a cloud provider's program is server-access only; new tags without categories clear them], "
     + "whatItIs (what the service or program is, one line) and howWeUse (how SpaceApp/oll4 uses it and what that needs: a card, a paid plan, setup such as a DSN, "
     + "a deadline), both in the operator's language: write them with every approval (an approval without them is still saved as APPROVED and counted, the answer warns and his report waits for them). affiliate (page affiliate): what the approval gives, {network (Awin, CJ, Impact, Admitad, direct...), "
     + "publisherId, commission, cookieDays (number), trackingLink (the link or deep-link format with our id), couponFeed, payout (threshold and method), signIn (a Vault "
     + "handle vault_item:..., never a password)}, replaced whole when given; its terms and restrictions go in commitments, the approval mail in mails. investor (page investors: a VC fund, accelerator that invests, angel, angel network or pre-seed fund; "
-    + "a prospect we have not approached is NOT_APPLIED with the source it was found in): {kind VC|ACCELERATOR|ANGEL|ANGEL_NETWORK|INCUBATOR|CORPORATE_VC|STUDIO|PUBLIC_FUND, stages [pre-seed, seed...], checkSize, geography, focus, "
+    + "a prospect we have not approached is NOT_APPLIED with the source it was found in): {kind VC|ACCELERATOR|ANGEL|ANGEL_NETWORK|INCUBATOR|CORPORATE_VC|STUDIO|PUBLIC_FUND, stages [idea, angel, pre-seed, seed, series-a, series-b-plus, growth], checkSize, geography, focus, "
     + "partnerOf [startup program ids its backing unlocks, e.g. vercel-for-startups], fit HIGH|MEDIUM|LOW}, replaced whole when given. "
     + "usage {state USED|UNUSED, evidence (one line: the server, bucket, live key or gateway call read, or what proves nothing uses it), checkedAt}: the verified usage, only "
     + "from evidence read now (never a guess; with no proof either way leave it out or null, the page shows usage unknown); it wins over the usage the page derives from benefit lines. A new program needs parent, program and status, and is refused "
@@ -57,7 +57,7 @@ export const programsToolArgsSchema = z.object({
     + "left out keeps its value, null clears it; mails are added to the ones kept. locked [field names, e.g. amount]: fields the operator locked; the data files never "
     + "change them and an upsert changes or unlocks them only with a new source in sources (the operator's message or mail that says so). An approval, rejection or new approved amount sends the operator his full "
     + "report by itself (Updates and his chat): do not write it to him again."),
-  mail: z.record(z.string(), z.unknown()).optional().describe("add_mail: {date, direction SENT|RECEIVED, from, to [..], subject, gmailAccount, threadId}, "
+  mail: z.record(z.string(), z.unknown()).optional().describe("add_mail: {date, direction SENT|RECEIVED, from, to [..], subject, gmailAccount, threadId, meeting (true: a calendar invitation or a mail that sets a meeting)}, "
     + "read from the thread itself (space_mail_read), never from memory.")
 });
 
@@ -121,7 +121,7 @@ export function mergeUsage(kept: NousProgramBenefit[], measured: NousProgramBene
 }
 
 /** `report`: the operator's full report this write posted to Updates (an approval, rejection or new amount, R73). */
-export type UpsertOutcome = { program: NousProgram; created: boolean; report?: string; warning?: string } | { problem: string };
+export type UpsertOutcome = { program: NousProgram; created: boolean; report?: string; warning?: string } | { problem: string; holdCode?: NousHoldCode };
 /** Before a decision: a data file never moves an approved program back to one of these (operator 7/11 14:11 BKK, nous_msg:f4e5cdfaffa440a8bd7ad0d6). */
 const UNDECIDED = new Set<NousProgram["status"]>(["IN_PROGRESS", "APPLIED", "DRAFT", "NOT_APPLIED"]);
 /** One program once (R73, 4/11: sentry-for-startups and sentry-startups were the same program): its parent, program and project. */
@@ -154,8 +154,8 @@ export function createNousPrograms(deps: { repository: NousProgramsRepository; n
     const parsed = nousProgramInputSchema.safeParse(raw);
     if (!parsed.success) return { problem: `${typeof (raw as { id?: unknown })?.id === "string" ? `${(raw as { id: string }).id}: ` : ""}${issues(parsed.error)}` };
     const fields = { ...parsed.data };
-    // Only space_programs locks (the operator's word); a data file's list is ignored.
-    if (options.notAfter) delete fields.locked;
+    // Only space_programs locks or orders an account (the operator's word); a data file's are ignored.
+    if (options.notAfter) { delete fields.locked; delete fields.accountOrder; }
     const unknownLocks = (fields.locked ?? []).filter((key) => !FIELDS.includes(key));
     if (unknownLocks.length) return { problem: `${fields.id}: locked names no field: ${unknownLocks.join(", ")} (fields: ${FIELDS.join(", ")})` };
     const at = options.at ?? new Date(now()).toISOString();
@@ -173,43 +173,45 @@ export function createNousPrograms(deps: { repository: NousProgramsRepository; n
       // The file's money flag and tags fill a row that has none yet (the classification arrived after the row); set ones stay.
       const givesMoney = kept.givesMoney ?? fields.givesMoney ?? null;
       const tags = kept.tags.length || !fields.tags?.length ? kept.tags : fields.tags;
-      // ...and so does its applying company (operator 16/11, nous_msg:52aab269), from the field or its notes' line.
-      const company = kept.company ?? fields.company ?? nousProgramCompanyFromNotes(fields.notes) ?? nousProgramCompanyFromNotes(kept.notes);
+      // ...and so does its applying company (operator 16/11, nous_msg:52aab269).
+      const company = kept.company ?? fields.company ?? null;
       const added = sources ?? kept.sources;
       if (mails.length === kept.mails.length && added.length === kept.sources.length && givesMoney === kept.givesMoney && tags === kept.tags
         && company === (kept.company ?? null)) return { program: kept, created: false };
-      return { program: await repository.put(owner, { ...kept, mails, sources: added, givesMoney, tags, company }), created: false };
+      return { program: await repository.put(owner, { ...kept, mails, sources: added, givesMoney, tags, categories: tags === kept.tags ? kept.categories : null, company }), created: false };
     }
     if (!kept && (!fields.parent || !fields.program || !fields.status)) {
       return { problem: `${fields.id}: a new program needs parent, program and status` };
     }
     if (!kept) {
       const twin = (await repository.list(owner)).find((other) => sameProgram(other) === sameProgram({ parent: fields.parent!, program: fields.program!, project: fields.project ?? null }));
-      if (twin) return { problem: `${fields.id}: ${twin.parent} › ${twin.program}${twin.project ? ` (${twin.project})` : ""} is already recorded as ${twin.id}; update ${twin.id} instead (nothing was saved)` };
+      if (twin) return { problem: `${fields.id}: ${twin.parent} › ${twin.program}${twin.project ? ` (${twin.project})` : ""} is already recorded as ${twin.id}; update ${twin.id} instead` };
     }
     const base: NousProgram = kept ?? { id: fields.id, page: fields.page, parent: fields.parent!, program: fields.program!, project: null, url: null,
       status: fields.status!, statusReason: null, appliedAt: null, decidedAt: null, expectedReplyBy: null, validUntil: null, amount: null, commitments: null,
-      account: null, contacts: [], mails: [], nextAction: null, reapply: null, sources: [], notes: null, givesMoney: null, tags: [], whatItIs: null, howWeUse: null, benefits: [], tiers: [],
-      locked: [], affiliate: null, investor: null, company: null, usage: null, createdAt: at, updatedAt: at };
+      account: null, contacts: [], mails: [], nextAction: null, reapply: null, sources: [], notes: null, givesMoney: null, tags: [], categories: null, whatItIs: null, howWeUse: null, benefits: [], tiers: [],
+      locked: [], affiliate: null, investor: null, company: null, accountOrder: null, usage: null, createdAt: at, updatedAt: at };
     const program: NousProgram = { ...base, ...definedOnly({ ...fields, sources }), mails: mergeMails(base.mails, fields.mails ?? []),
       benefits: fields.benefits ? keepUsage(base.benefits, fields.benefits) : base.benefits, createdAt: base.createdAt, updatedAt: at };
     // An affiliate program never sits on the Startup programs page (operator 18/11, nous_msg:38500dff).
     if (program.page === "startup" && (program.affiliate != null || program.project === "UnboxExpert (Oll4.com)")) {
-      return { problem: `${fields.id}: an affiliate program (affiliate details or project UnboxExpert (Oll4.com)) goes on page affiliate, not startup; nothing was saved` };
+      return { problem: `${fields.id}: an affiliate program (affiliate details or project UnboxExpert (Oll4.com)) goes on page affiliate, not startup` };
     }
     // Operator 7/11: the provider's yes is APPROVED even while activation steps remain (card, promo, billing go in nextAction);
     // an active or used benefit, or a reached tier, is that yes.
     const promoted = (program.status === "IN_PROGRESS" || program.status === "APPLIED")
       && (program.benefits.some((line) => line.status === "ACTIVE" || line.status === "USED_UP") || program.tiers.some((tier) => tier.status === "REACHED"));
     if (promoted) program.status = "APPROVED";
-    // The applying company the notes name ("Εταιρεία αίτησης: TOP IMPORTS", Cody 16/11) fills an empty one; a given or stored one stays.
-    if (!program.company && fields.company !== null) program.company = nousProgramCompanyFromNotes(program.notes);
+    // The order named the old account: a changed one needs its own.
+    if (kept && fields.accountOrder === undefined && program.account !== kept.account) program.accountOrder = null;
+    // New tags without categories: the old categories no longer describe them.
+    if (kept && fields.categories === undefined && same(program.tags) !== same(kept.tags)) program.categories = null;
     const field = (row: NousProgram | null, key: string) => (row as Record<string, unknown> | null)?.[key] ?? null;
     const changed = FIELDS.filter((key) => same(field(kept, key)) !== same(field(program, key)));
     // A locked field (operator 9/11 20:59 BKK: UpCloud's €5,000) changes or unlocks only with the source that says so.
     const touched = (kept?.locked ?? []).filter((key) => changed.includes(key) || !(program.locked ?? []).includes(key));
     if (kept && touched.length && !(fields.sources ?? []).some((source) => !kept.sources.includes(source))) {
-      return { problem: `${fields.id}: ${touched.join(", ")} locked by the operator; change or unlock it only with a new source in sources (the operator's message or mail that says so); nothing was saved` };
+      return { problem: `${fields.id}: ${touched.join(", ")} locked by the operator; change or unlock it only with a new source in sources (the operator's message or mail that says so)` };
     }
     const approving = program.status === "APPROVED" && (!kept || kept.status !== "APPROVED" || amountOf(kept) !== amountOf(program));
     // An approval is saved whatever is missing (operator 7/11, nous_msg:f4e5cdfaffa440a8bd7ad0d6: every approved program shows and counts); the report waits for the two use fields.
@@ -283,19 +285,19 @@ export function createNousPrograms(deps: { repository: NousProgramsRepository; n
   /** The usage report: only existing programs, only their benefit lines; the program's updatedAt stays (a data file written since still applies). */
   async function importUsage(owner: string, document: unknown) {
     const file = nousProgramsFileSchema.safeParse(document);
-    if (!file.success) return { written: 0, problems: [`The file is not {generatedAt, entries}: ${issues(file.error)}`] };
+    if (!file.success) return { written: 0, problems: [`The file is not {generatedAt, entries}: ${issues(file.error)}`], missing: [] };
     let written = 0;
-    const problems: string[] = [];
+    const problems: string[] = [], absent: string[] = [];
     for (const entry of file.data.entries) {
       const parsed = nousProgramUsageEntrySchema.safeParse(entry);
       const id = typeof (entry as { id?: unknown })?.id === "string" ? (entry as { id: string }).id : "entry";
       if (!parsed.success) { problems.push(`${id}: ${issues(parsed.error)}`); continue; }
       const kept = await repository.get(owner, parsed.data.id);
-      if (!kept) { problems.push(`${parsed.data.id}: no such program`); continue; }
+      if (!kept) { absent.push(parsed.data.id); continue; }
       await repository.put(owner, { ...kept, benefits: mergeUsage(kept.benefits, parsed.data.benefits) });
       written += 1;
     }
-    return { written, problems };
+    return { written, problems, missing: absent };
   }
 
   const seen = new Map<string, number>();
@@ -323,7 +325,7 @@ export function createNousPrograms(deps: { repository: NousProgramsRepository; n
   // SPACE_NOUS_PROGRAMS_DIR / _USAGE_FILE: the API tests' own (tests/support/isolate-programs.ts), never this server's files.
   async function importFiles(owner: string, dir = process.env.SPACE_NOUS_PROGRAMS_DIR || NOUS_PROGRAMS_IMPORT_DIR,
     usageFile = process.env.SPACE_NOUS_PROGRAMS_USAGE_FILE || NOUS_PROGRAMS_USAGE_FILE) {
-    const results: Array<{ page: NousProgramPage | "usage"; written: number; problems: string[] }> = [];
+    const results: Array<{ page: NousProgramPage | "usage"; written: number; problems: string[]; missing: string[] }> = [];
     if (deps.journalDir) await (restored ??= restore(owner, deps.journalDir));
     // The usage last: its lines land on the programs the files just wrote.
     for (const page of [...NOUS_PROGRAM_PAGES, "usage" as const]) {
@@ -336,9 +338,10 @@ export function createNousPrograms(deps: { repository: NousProgramsRepository; n
       let document: unknown, text: string;
       try { text = await readFile(path, "utf8"); document = JSON.parse(text); } catch (error) { deps.warn?.(error, `Programs file ${path} could not be read.`); continue; }
       // A failed write (the database away) is tried again on the next call.
-      const result = await (page === "usage" ? importUsage(owner, document) : importDocument(owner, page, document, new Date(mtime).toISOString())).catch((error: unknown) => { seen.delete(key); throw error; });
-      const problems = result.problems.join("\n");
-      if (problems && warnedProblems.get(key) !== problems) deps.warn?.(new Error(problems), `Programs file ${path}: ${result.problems.length} entries not imported.`);
+      const result = await (page === "usage" ? importUsage(owner, document) : importDocument(owner, page, document, new Date(mtime).toISOString()).then((done) => ({ ...done, missing: [] as string[] }))).catch((error: unknown) => { seen.delete(key); throw error; });
+      const notImported = [...result.problems, ...result.missing.map((id) => `${id}: no such program`)];
+      const problems = notImported.join("\n");
+      if (problems && warnedProblems.get(key) !== problems) deps.warn?.(new Error(problems), `Programs file ${path}: ${notImported.length} entries not imported.`);
       warnedProblems.set(key, problems);
       results.push({ page, ...result });
       if (page !== "usage" && deps.journalDir) await writeFile(join(deps.journalDir, nousProgramsRevisionFile(page)), text)
@@ -361,7 +364,7 @@ export function createNousPrograms(deps: { repository: NousProgramsRepository; n
     async addMail(owner: string, id: string, mail: unknown): Promise<UpsertOutcome> {
       const parsed = nousProgramMailSchema.safeParse(mail);
       if (!parsed.success) return { problem: `mail: ${issues(parsed.error)}` };
-      if (!await repository.get(owner, id)) return { problem: `No program ${id}` };
+      if (!await repository.get(owner, id)) return { problem: `No program ${id}`, holdCode: "NOT_FOUND" };
       return upsert(owner, { id, mails: [parsed.data] });
     }
   };
@@ -394,7 +397,7 @@ export function programText(program: NousProgram): string {
     ...row("Gives money", program.givesMoney === null ? null : program.givesMoney ? "yes" : "no"), ...row("Tags", program.tags.join(", ")),
     ...row("Investor", program.investor ? [program.investor.kind, program.investor.stages.join("/"), program.investor.checkSize, program.investor.geography, program.investor.focus,
       program.investor.fit && `fit ${program.investor.fit}`, program.investor.partnerOf.length && `unlocks ${program.investor.partnerOf.join(", ")}`].filter(Boolean).join(" · ") : null),
-    ...row("Commitments", program.commitments), ...row("Account", program.account), ...row("Contacts", program.contacts.join(", ")),
+    ...row("Commitments", program.commitments), ...row("Account", program.account), ...row("Account ordered by", program.accountOrder), ...row("Contacts", program.contacts.join(", ")),
     ...row("Next", program.nextAction), ...row("Usage", program.usage ? `${program.usage.state} (checked ${day(program.usage.checkedAt)}): ${program.usage.evidence}` : null),
     ...row("Re-apply", program.reapply?.needed ? `yes${program.reapply.why ? `: ${program.reapply.why}` : ""}${program.reapply.when ? ` (from ${program.reapply.when})` : ""}` : null),
     ...row("Sources", program.sources.join(", ")), ...row("Notes", program.notes), `Updated ${program.updatedAt}`,

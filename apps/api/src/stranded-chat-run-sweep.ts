@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
-import { Client, Connection, WorkflowNotFoundError } from "@temporalio/client";
+import { Client, type Connection, WorkflowNotFoundError } from "@temporalio/client";
 import { nowIso, type SpaceStore } from "@space/runtime";
 import type { SpaceApiConfig } from "./config.js";
+import { connectTemporal } from "./temporal-client.js";
 import { sweepStrandedChatRuns as sweepStrandedChatRunsOnce, type StrandedChatRunSweepDeps } from "./stranded-chat-runs.js";
 
 /**
@@ -28,7 +29,7 @@ export function createStrandedChatRunSweep(app: FastifyInstance, options: {
           if (temporal.unreachable) return "UNKNOWN";
           try {
             if (!temporal.client) {
-              temporal.connection = await Connection.connect({ address: config.temporalAddress, connectTimeout: "5s" })
+              temporal.connection = await connectTemporal(config.temporalAddress)
                 .catch((error: unknown) => { temporal.unreachable = true; throw error; });
               temporal.client = new Client({ connection: temporal.connection, namespace: config.temporalNamespace });
             }

@@ -30,7 +30,7 @@ export interface MarketRow {
   source: "payscale" | "paylab"; url: string; scope: "city" | "country"; matched: string; fetchedAt: string;
   currency: string; period: SalaryPeriod; figures: Figures; medianEstimated?: boolean; sampleCount: number | null;
 }
-export interface SkippedSource { source: string; url: string | null; reason: string }
+export interface SkippedSource { source: string; url: string | null; reason: string; missing?: true }
 type Yearly = { p25: number | null; median: number; p75: number | null };
 export interface SalaryResearchResult {
   query: { title: string; seniority: string | null; city: string; country: string; currency: string; paymentsPerYear: number };
@@ -68,16 +68,18 @@ const COUNTRY_CURRENCY = new Map<string, string>([
 
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+// Intl names a retired code (DD, YU, SU) after today's country; CLDR's canonical locale gives today's code (codes Intl cannot name, like CT and NT, stay unknown).
+const currentCode = (code: string) => Intl.getCanonicalLocales(`und-${code}`)[0]!.slice(4);
 const COUNTRY_BY_NAME = new Map<string, string>([["uk", "GB"], ["usa", "US"], ["united states of america", "US"], ["hellas", "GR"], ["ελλαδα", "GR"]]);
 for (let first = 65; first <= 90; first += 1) for (let second = 65; second <= 90; second += 1) {
-  const code = String.fromCharCode(first, second);
+  const code = currentCode(String.fromCharCode(first, second));
   const name = regionNames.of(code);
   if (name && name !== code && !COUNTRY_BY_NAME.has(fold(name))) COUNTRY_BY_NAME.set(fold(name), code);
 }
 export function countryCode(input: string): string | null {
   const upper = input.trim().toUpperCase();
   if (upper === "UK") return "GB";
-  if (/^[A-Z]{2}$/.test(upper) && regionNames.of(upper) !== upper) return upper;
+  if (/^[A-Z]{2}$/.test(upper) && regionNames.of(upper) !== upper) return currentCode(upper);
   return COUNTRY_BY_NAME.get(fold(input)) ?? null;
 }
 
@@ -159,7 +161,7 @@ export function salaryRangeFromJsonLd(html: string, level?: string): SalaryRange
     if (node["@type"] === "JobPosting" || (Array.isArray(node["@type"]) && node["@type"].includes("JobPosting"))) nodes.push(node);
     if (node["@graph"]) visit(node["@graph"]);
   };
-  for (const block of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+  for (const block of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) { // format: html
     try { visit(JSON.parse(block[1]!)); } catch { /* a broken block is no data */ }
   }
   for (const node of nodes) {
@@ -172,7 +174,7 @@ export function salaryRangeFromJsonLd(html: string, level?: string): SalaryRange
   }
   for (const node of nodes) if (typeof node.description === "string") { const range = salaryRangeFromText(plainText(node.description), level); if (range) return range; }
   // RedStone 16/11: a career page with no JobPosting data still writes its range on the page.
-  return salaryRangeFromText(plainText(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")), level);
+  return salaryRangeFromText(plainText(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")), level); // format: html
 }
 
 /** Greenhouse's job API with pay_transparency=true: pay_input_ranges, else a range in the content. */
@@ -190,7 +192,7 @@ export function greenhouseSalaryRange(payload: unknown): SalaryRange | null {
 
 /** Payscale research pages (Next.js data): base salary percentiles, the page's job title and its city pages. */
 export function parsePayscale(html: string): { currency: string; figures: Figures; sampleCount: number | null; matched: string; cities: Array<{ name: string; url: string }> } | null {
-  const script = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1];
+  const script = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1]; // format: html
   if (!script) return null;
   let data: { compensation?: { salary?: Record<string, unknown> }; currencyCode?: unknown; byDimension?: Record<string, { rows?: unknown[] } | undefined>; dimensions?: { job?: unknown } };
   try { data = JSON.parse(script)?.props?.pageProps?.pageData ?? {}; } catch { return null; }
@@ -209,7 +211,7 @@ export function parsePayscale(html: string): { currency: string; figures: Figure
 /** Paylab's Information Technology category page: every position with its p10-p90 monthly gross range. */
 export function parsePaylabCategory(html: string): Array<{ slug: string; name: string; currency: string; p10: number; p90: number }> {
   return [...html.matchAll(/<a href="https:\/\/www\.paylab\.com\/[a-z]{2}\/salaryinfo\/information-technology\/([a-z0-9-]+)\?lang=en"[^>]*>([\s\S]*?)<\/a>/g)].flatMap((match) => {
-    const name = label(plainText(/<div class="col">([\s\S]*?)<\/div>/.exec(match[2]!)?.[1] ?? ""));
+    const name = label(plainText(/<div class="col">([\s\S]*?)<\/div>/.exec(match[2]!)?.[1] ?? "")); // format: html
     const range = /([\d,]+)\s*-\s*([\d,]+)\s*([A-Z]{3})\s*$/.exec(plainText(match[2]!).trim());
     const p10 = range ? amount(range[1]!, undefined) : 0; const p90 = range ? amount(range[2]!, undefined) : 0;
     return name && range && plausible("MONTH", p10, p90) ? [{ slug: match[1]!, name, currency: range[3]!, p10, p90 }] : [];
@@ -258,7 +260,7 @@ export function createSalaryResearch(options: SalaryResearchOptions) {
   async function get(source: string, url: string): Promise<{ text: string } | SkippedSource> {
     try {
       const response = await fetchText(url);
-      if (response.status === 404 || response.status === 410) return { source, url, reason: "no page for this query" };
+      if (response.status === 404 || response.status === 410) return { source, url, reason: "no page for this query", missing: true };
       if (response.status < 200 || response.status >= 300) return { source, url, reason: `blocked or unavailable (HTTP ${response.status})` };
       return { text: response.text };
     } catch (error) {
@@ -269,6 +271,7 @@ export function createSalaryResearch(options: SalaryResearchOptions) {
 
   async function postingRange(url: string, level?: string): Promise<{ range: PostingRange } | SkippedSource> {
     const parsed = new URL(url);
+    // format: url
     const greenhouse = /^(?:job-boards|boards)(\.eu)?\.greenhouse\.io$/.exec(parsed.hostname);
     const greenhousePath = /^\/([A-Za-z0-9_-]+)\/jobs\/(\d+)/.exec(parsed.pathname);
     const greenhouseEmbed = parsed.searchParams.get("for") && /^\d+$/.test(parsed.searchParams.get("token") ?? "") ? [parsed.searchParams.get("for")!, parsed.searchParams.get("token")!] as const : null;
@@ -295,7 +298,7 @@ export function createSalaryResearch(options: SalaryResearchOptions) {
     for (const title of titles) {
       const url = `https://www.payscale.com/research/${country}/Job=${encodeURIComponent(title.replace(/(^| )(\p{Ll})/gu, (_, space: string, letter: string) => space + letter.toUpperCase()).replace(/ /g, "_"))}/Salary`;
       const page = await get("payscale", url);
-      if (failed(page)) { last = page; if (!page.reason.startsWith("no page")) return page; continue; }
+      if (failed(page)) { last = page; if (!page.missing) return page; continue; }
       const data = parsePayscale(page.text);
       if (!data) { last = { source: "payscale", url, reason: "no salary figures on the page" }; continue; }
       const row = (pageUrl: string, scope: MarketRow["scope"], parsed: NonNullable<ReturnType<typeof parsePayscale>>, place = ""): MarketRow => ({

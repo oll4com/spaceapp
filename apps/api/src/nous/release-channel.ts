@@ -26,24 +26,13 @@ export function operatorNpmRequest(message: NousAwayTurn["operatorMessage"], tra
     && /\bnpm\b/.test(text) && /(?:^|[.!\n]\s*|\bplease\s+)(?:publish\b|release\b|(?:run\s+)?npm\s+publish\b|δημοσιευ\p{L}*|βγαλε(?=\s))/u.test(text.trim());
 }
 
-const versionPattern = (version: string) => new RegExp(`(?<![\\w.])${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.+-])`);
-/** The operator's own answer to a Nous decision is a human request when it says yes, names npm, the product and this exact version, and negates nothing. */
-export function operatorNpmAnswer(answer: string, train: Train, title = ""): boolean {
-  const text = fold(answer).trim(), named = (t: string) => t.includes(train.product) && versionPattern(train.version ?? "").test(t);
-  return !!train.version && /^(?:yes|ok(?:ay)?|approved?|ναι|ζητω|ζηταω|θελω|εγκρινω)(?!\p{L})/u.test(text) && !/[?;]\s*$/.test(text) && !/[«»“”]/u.test(text)
-    && !/(?<!\p{L})(?:no|not|never|without|don['’]t|οχι|μη|μην|δεν|χωρις)(?!\p{L})/u.test(text)
-    && /(?<!\p{L})npm(?!\p{L})/u.test(text)
-    // «Ναι, στο npm» answers a question whose title names the product and version; an answer naming any version must name this one.
-    && (named(text) || !/\d+\.\d+/.test(text) && named(fold(title)));
-}
-
 export const npmRequestAnswer = (messageId: string, train: Train) => `Approved by operator npm request ${messageId} (${train.product} ${train.version})`;
+/** Φ1.3 (6): the npm request an approval carries (refs.npmRequest), or the operator's own tap on a RELEASE card asking npm for this exact version. */
 export function explicitNpmApproval(decisions: readonly NousDecision[], train: Train): boolean {
   return decisions.some((decision) => decision.status === "APPROVED" && decision.action?.type === "RELEASE_APPROVE" && decision.action.product === train.product
     && Date.parse(decision.answeredAt ?? decision.createdAt) >= FAST_CHANNEL_ORDER_AT
-    && (decision.answer?.startsWith("Approved by operator npm request nous_msg:") && decision.answer.endsWith(`(${train.product} ${train.version})`)
-      || !decision.answer?.startsWith("Approved by") && operatorNpmRequest({ id: decision.id, person: true, content: decision.title ?? "" }, train))
-    || ["ANSWERED", "APPROVED"].includes(decision.status) && Date.parse(decision.answeredAt ?? "") >= FAST_CHANNEL_ORDER_AT && operatorNpmAnswer(decision.answer ?? "", train, decision.title ?? ""));
+    && (decision.refs?.npmRequest?.product === train.product && decision.refs?.npmRequest.version === train.version
+      || decision.refs?.answeredBy === "OPERATOR" && decision.action.channel === "NPM" && decision.action.version === train.version));
 }
 
 export const CAPTAIN_STEPS = new Set(["an npm or GitHub release", "a push or tag"]);

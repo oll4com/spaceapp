@@ -3,19 +3,16 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { ZodError } from "zod";
-import { eventSchema, makeNeedsYouAsk, needsYouAsk, NEEDS_YOU_FIXED_QUESTIONS, NEEDS_YOU_START_NOW, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { eventSchema, makeNeedsYouAsk, needsYouAsk, needsYouFixedQuestion, NEEDS_YOU_START_NOW, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import { InMemoryInboxRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { SpaceConflictError, SpaceEventBus, SpaceNotFoundError, makeSpaceId } from "@space/runtime";
 import { registerInboxRoutes } from "../src/inbox/routes.js";
 import { createInboxService } from "../src/inbox/service.js";
-import { reaskQuestion } from "../src/mail-copilot/notify.js";
 import { browserHandoffQuestion, browserHandoffTitle, withHandoffAccount } from "../src/notifications/browser-handoff.js";
 import type { BriefLookups } from "../src/notifications/needs-you-brief.js";
 import { briefMissing, remakeNeedsYouCard } from "../src/notifications/needs-you-remake.js";
-import { needsUserBody } from "../src/notifications/needs-user-split.js";
 import { createNotificationService } from "../src/notifications/service.js";
 import { handsKind } from "../src/nous/hands-only.js";
-import { withCheckedBlock } from "../src/nous/pane-notices.js";
 import { spaceWaitBody } from "../src/nous/unanswered-waits.js";
 import { parseBody, parseQuery } from "../src/route-parsing.js";
 
@@ -30,12 +27,8 @@ const lookups = (): BriefLookups => ({
   handsKind, room: async () => ({ name: "Test room" }), pane: async (id) => PANES[id] ?? null, plan: async () => null, tabUrl: async () => null, request: async () => null,
   lastReport: async (_owner, paneId) => paneId === "pane:cli" ? { summary: "Test shop deploy to staging" } : null
 });
-const CHECKED = ["Read the whole thread"];
-const OLD_REASK = `The hosting invoice is due. It still waits on you: what should happen with this mail?`;
 const card = (source: NotificationRaiseInput["source"], kind: string, paneId: string, title: string, body: string, rest: Partial<NotificationRaiseInput> = {}): NotificationRaiseInput =>
   ({ ownerUserId: OWNER, roomId: "room:1", paneId, source, kind, severity: "ATTENTION", title, body, link: { roomId: "room:1", paneId }, payload: {}, telegram: null, ...rest }) as NotificationRaiseInput;
-const twin = (dedupeKey: string, eventId: string, details: string, question: string): NotificationRaiseInput =>
-  card("MAIL_COPILOT", "REPORT", "pane:mail", `Mail 1: ${details}`, `${details}\n\nWhat you need to do: ${question} (asked in its own card)`, { severity: "INFO", dedupeKey, payload: { eventId } });
 
 /** One stored card per old shape, raised the way its producer did before stage 5. */
 const OLD: Record<string, NotificationRaiseInput> = {
@@ -43,12 +36,6 @@ const OLD: Record<string, NotificationRaiseInput> = {
     { dedupeKey: "agent:needs-you:pane:cli", payload: { ask: makeNeedsYouAsk(NEEDS_YOU_START_NOW, { kind: "PANE" }, ["Start now"]) } }),
   handoff: card("BROWSER_HANDOFF", "BROWSER_HANDOFF_REQUESTED", "pane:browser", "The browser needs you", "LOGIN: The shop's admin asks for the password again. Open the tab and sign in.",
     { dedupeKey: "browser-handoff:pane:browser", link: { roomId: "room:1", paneId: "pane:browser", target: "tab:page-1" }, payload: { ask: makeNeedsYouAsk(`Sign in to shop.example.test (${ACCOUNT})`, { kind: "PANE" }) } }),
-  copilot: card("MAIL_COPILOT", "NEEDS_USER", "pane:mail", "Pay the hosting invoice now?", withCheckedBlock("Pay the hosting invoice now?", CHECKED, 2_000),
-    { dedupeKey: "mail-copilot:ask:1", link: { roomId: "room:1", paneId: "pane:mail", target: `thread:${ACCOUNT}:thread-1` },
-      payload: { eventId: "mail_event:1", ask: makeNeedsYouAsk("Pay the hosting invoice now?", { kind: "MAIL_FIX", account: ACCOUNT, threadId: "thread-1" }, ["Now", "Later"]) } }),
-  reask: card("MAIL_COPILOT", "NEEDS_USER", "pane:mail", OLD_REASK, withCheckedBlock(OLD_REASK, CHECKED, 2_000),
-    { dedupeKey: "mail-copilot:reask:2", link: { roomId: "room:1", paneId: "pane:mail", target: `thread:${ACCOUNT}:thread-2` },
-      payload: { reasked: true, ownTopic: true, eventId: "mail_event:2", ask: makeNeedsYouAsk(OLD_REASK, { kind: "MAIL_FIX", account: ACCOUNT, threadId: "thread-2" }, ["I handled it", "Ignore it"]) } }),
   spaceWait: card("AGENT", "NEEDS_YOU", "pane:wait", "Test room/Bea needs you",
     "The migration is ready\n\nIt asked at 09:00 UTC; Nous was told and did not answer it or record a wait, so Space brings it to you. Your answer goes to the pane as its next prompt.",
     { dedupeKey: "agent:needs-you:pane:wait", payload: { releasedFromNous: true, spaceRaisedWait: "2026-12-12T09:00:00.000Z", ask: { question: "Run the migration now?", answer: { kind: "PANE" } } } }),
@@ -64,7 +51,6 @@ function setup() {
   const service = createNotificationService({ repository, eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never, push: push as never,
     recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }) });
   service.setBriefLookups(lookups());
-  service.setMail(async (_owner, named) => named.threadId === "thread-2" ? { subject: "Invoice 4411 for hosting", text: "The invoice is attached.", at: "2026-12-10T08:15:00.000Z", from: "Billing Example" } : null);
   service.setDossierReaders({ reports: async (_owner, paneId) => paneId === "pane:cli"
     ? [{ at: "2000-01-01T09:00:00.000Z", status: "NEEDS_YOU", summary: "Test shop deploy to staging", needs: QUESTION, next: null, body: null }] as never : [] });
   const inbox = createInboxService({ repository: new InMemoryInboxRepository(), notifications: service, decisions: { list: async () => [], get: async () => null },
@@ -72,8 +58,6 @@ function setup() {
   return { repository, service, inbox, push };
 }
 async function seed(f: ReturnType<typeof setup>) {
-  await f.service.raise(twin("mail-copilot:ask:1:report", "mail_event:1", "Hosting invoice 4411 is due on 20/12.", "Pay the hosting invoice now?"));
-  await f.service.raise(twin(`mail-copilot:report:${ACCOUNT}:thread-2`, "mail_event:2", "The hosting invoice is due.", OLD_REASK));
   const ids: Record<string, string> = {};
   for (const [name, input] of Object.entries(OLD)) ids[name] = (await f.service.raise(input))!.id;
   return ids;
@@ -91,12 +75,12 @@ describe("needs-you rebuild (plan step 11)", () => {
     f.push.send.mockClear();
 
     const numbers = await f.inbox.rebuild(OWNER);
-    expect(numbers).toMatchObject({ cards: 7, remade: 7 });
+    expect(numbers).toMatchObject({ cards: 5, remade: 5 });
     expect(raise).not.toHaveBeenCalled();
     expect(telegram).not.toHaveBeenCalled();
     expect(f.push.send).not.toHaveBeenCalled();
     const after = await all(f);
-    // Nothing is closed or deleted, the INFO twins included; order and times stay.
+    // Nothing is closed or deleted; order and times stay.
     expect(after.map((item) => item.id)).toEqual([...before.keys()]);
     for (const item of after) expect([item.status, item.createdAt, item.payload.alertAt]).toEqual([before.get(item.id)!.status, before.get(item.id)!.createdAt, before.get(item.id)!.payload.alertAt]);
     const get = async (name: string) => (await f.service.get(OWNER, ids[name]!))!;
@@ -107,18 +91,8 @@ describe("needs-you rebuild (plan step 11)", () => {
 
     const handoff = await get("handoff");
     expect(needsYouAsk(handoff).question).toBe(withHandoffAccount(browserHandoffQuestion("LOGIN: The shop's admin asks for the password again. Open the tab and sign in.", "shop.example.test"), ACCOUNT));
-    expect(NEEDS_YOU_FIXED_QUESTIONS.some((fixed) => fixed.test(needsYouAsk(handoff).question))).toBe(false);
+    expect(needsYouFixedQuestion(needsYouAsk(handoff).question)).toBe(false);
     expect(needsYouAsk(handoff).question.endsWith(`(${ACCOUNT})`)).toBe(true);
-
-    const copilot = await get("copilot");
-    expect([copilot.title, copilot.body]).toEqual(["Pay the hosting invoice now?", needsUserBody("Hosting invoice 4411 is due on 20/12.", "Pay the hosting invoice now?", CHECKED)]);
-    expect(needsYouAsk(copilot).options).toEqual(["Now", "Later"]);
-
-    const reask = await get("reask");
-    const asked = reaskQuestion({ message: "The hosting invoice is due.", payload: {} }, "Billing Example", "Invoice 4411 for hosting");
-    expect(asked).toBe(`What should happen with the mail from Billing Example about "Invoice 4411 for hosting"?`);
-    expect([reask.title, needsYouAsk(reask).question, needsYouAsk(reask).options]).toEqual([asked, asked, ["I handled it", "Ignore it"]]);
-    expect(reask.body).toContain("Asked again: this mail waits in the inbox since 2026-12-10 08:15 UTC. No earlier card on it was found.");
 
     const wait = await get("spaceWait");
     expect(wait.body).toBe(spaceWaitBody({ paneName: "Bea", title: "Codex 1" }, "Run the migration now?", "The migration is ready", "2026-12-12T09:00:00.000Z"));
@@ -128,8 +102,6 @@ describe("needs-you rebuild (plan step 11)", () => {
     const job = await get("job");
     expect([job.title, needsYouAsk(job).question]).toEqual([browserHandoffTitle("OTHER: The job board shows a consent page before the application form."),
       "The browser needs you: The job board shows a consent page before the application form"]);
-    // The twins stay as they were.
-    for (const item of after.filter((entry) => entry.kind === "REPORT")) expect(item).toEqual(before.get(item.id));
   });
 
   it("a second run changes nothing, and a later remake never overwrites the first original words", async () => {
@@ -138,7 +110,7 @@ describe("needs-you rebuild (plan step 11)", () => {
     await f.inbox.rebuild(OWNER);
     const once = await all(f);
     const rewrite = vi.spyOn(f.repository, "rewrite");
-    expect(await f.inbox.rebuild(OWNER)).toMatchObject({ cards: 7, remade: 0 });
+    expect(await f.inbox.rebuild(OWNER)).toMatchObject({ cards: 5, remade: 0 });
     expect(rewrite).not.toHaveBeenCalled();
     expect(await all(f)).toEqual(once);
     // The pane's lookup changes: the brief is written again, the first remake's words stay.
@@ -162,7 +134,7 @@ describe("needs-you rebuild (plan step 11)", () => {
     await f.inbox.rebuild(OWNER);
     const made = (await f.service.get(OWNER, review.id))!;
     expect(needsYouAsk(made).question).toBe("Send this reply to shop@example.test from someone@example.invalid?");
-    expect(made.body).toBe("Review: a corrected draft of an earlier one. The shop only asks for the next step.");
+    expect(made.body).toBe("Review: Replaces an earlier draft. The shop only asks for the next step.");
     expect(made.status).toBe(review.status);
     const titled = (await f.service.get(OWNER, nous.id))!;
     expect(titled.title).toBe("Rotate the shop key on shop.example.test");
@@ -194,7 +166,7 @@ describe("needs-you rebuild (plan step 11)", () => {
     await f.repository.addPayload(OWNER, ids.startNow!, { heldForNous: { at: "2026-12-12T09:00:00.000Z" } });
     await f.repository.addPayload(OWNER, ids.handoff!, { back: [{ kind: "UNCLEAR", text: "Which account?", at: new Date().toISOString(), to: { kind: "AGENT", name: "Andy" } }] });
     const numbers = await f.inbox.rebuild(OWNER);
-    expect(numbers).toMatchObject({ cards: 7, remade: 7 });
+    expect(numbers).toMatchObject({ cards: 5, remade: 5 });
     const waiting = (await all(f)).filter((item) => item.kind !== "REPORT");
     expect(numbers.incomplete).toBe(waiting.filter((item) => briefMissing(item).length > 0).length);
     expect(numbers.incomplete).toBeGreaterThan(0);
@@ -222,10 +194,10 @@ describe("needs-you rebuild (plan step 11)", () => {
     expect((await post(ids.startNow!)).json()).toMatchObject({ remade: false });
     await f.repository.setStatus(OWNER, ids.handoff!, "RESOLVED");
     expect((await post(ids.handoff!)).statusCode).toBe(409);
-    const twinId = (await all(f)).find((item) => item.kind === "REPORT")!.id;
-    expect((await post(twinId)).statusCode).toBe(409);
+    const report = (await f.service.raise(card("AGENT", "REPORT", "pane:cli", "Deploy report", "The deploy is done.", { severity: "INFO" })))!;
+    expect((await post(report.id)).statusCode).toBe(409);
     const all1 = await app.inject({ method: "POST", url: "/api/inbox/rebuild" });
-    expect(all1.json()).toMatchObject({ cards: 6, remade: 5, rebuilt: expect.any(Number), threads: expect.any(Number), incomplete: expect.any(Number) });
+    expect(all1.json()).toMatchObject({ cards: 4, remade: 3, rebuilt: expect.any(Number), threads: expect.any(Number), incomplete: expect.any(Number) });
     await app.close();
   });
 });

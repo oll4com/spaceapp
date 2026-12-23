@@ -17,7 +17,7 @@ describe("task title settings: SpaceApp Model toggle (plan G4TViMv5ia8q step 9)"
   });
   it("explains how to install it where it is not, instead of a toggle that does nothing", async () => {
     show(false, false);
-    expect(await screen.findByText(/not installed/)).toBeTruthy();
+    expect(await screen.findByText(/Not installed/)).toBeTruthy();
     expect(screen.queryByRole("switch", { name: /SpaceApp Model/ })).toBeNull();
   });
   it("keeps a toggle already on visible so it can be turned off", async () => {

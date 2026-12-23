@@ -6,9 +6,10 @@ import type { NotificationService } from "../notifications/service.js";
 import { titleWords } from "./pane-notices.js";
 import { phoneTestWaitClaim, waitsOnOperatorClaim } from "./pane-watch.js";
 import { followUpOf } from "./request-follow-up.js";
-import { closedRequestsOf, OPEN_REQUEST_PREFIX, openRequestsOf, reopenedAtOf, REQUEST_DONE_NOTE_PREFIX, requestDoneReceiptKey } from "./request-done.js";
+import { closedRequestsOf, OPEN_REQUEST_PREFIX, openRequestsOf, reopenedAtOf, REQUEST_DONE_NOTE_PREFIX, requestDoneReceiptKey, requestMessageIds } from "./request-done.js";
 import { byShortId } from "./short-id.js";
 import { cardAnswerOnly } from "./progress.js";
+import { CLOSED_QUIETLY } from "../space-lines.js";
 
 /**
  * The Requests tab (operator 31/10 09:55 BKK, plan clipboard:2NOOFNJDUIMO): every message the operator sent Nous, newest first, with how
@@ -83,15 +84,18 @@ function buildIndex(links: NousRequestLinks) {
   }
   // A request Nous left PENDING stays open until closed (operator 31/10 10:17 BKK): its message reads In progress, its plan is linked.
   const openMessages = new Set<string>();
-  for (const entry of openRequestsOf(links.notes)) if (entry.messageId) { openMessages.add(entry.messageId); if (entry.plan) push(plans, entry.messageId, entry.plan); }
+  for (const entry of openRequestsOf(links.notes)) for (const id of requestMessageIds(entry)) { openMessages.add(id); if (entry.plan) push(plans, id, entry.plan); }
   // A closed one (space_open_requests close, a Done record, its later outcome) ends the PENDING that opened it (operator 31/10 13:03 BKK: closed requests read In progress).
   const closedAt = new Map<string, string>();
   // An explicit DROPPED close (space_open_requests) ends a request without a Done record; any other close without one leaves it Not done.
   const dropped = new Set<string>();
-  for (const entry of closedRequestsOf(links.notes)) if (entry.messageId) {
-    if (entry.closedAt! > (closedAt.get(entry.messageId) ?? "")) closedAt.set(entry.messageId, entry.closedAt!);
-    if (entry.closedReason?.startsWith("DROPPED")) dropped.add(entry.messageId);
-    if (entry.plan) push(plans, entry.messageId, entry.plan);
+  // Φ1.4 (5): a message one of whose requests reads DONE (request-status.ts) is Done; older notes have no status and read Done the older way below.
+  const doneByStatus = new Set<string>();
+  for (const entry of closedRequestsOf(links.notes)) for (const id of requestMessageIds(entry)) {
+    if (entry.status === "DONE") doneByStatus.add(id);
+    if (entry.closedAt! > (closedAt.get(id) ?? "")) closedAt.set(id, entry.closedAt!);
+    if (entry.closedReason?.startsWith("DROPPED")) dropped.add(id);
+    if (entry.plan) push(plans, id, entry.plan);
   }
   // A plan Nous created in an operator turn belongs to the messages that turn answered (request-done.ts's plan mark).
   for (const note of links.notes) {
@@ -105,7 +109,7 @@ function buildIndex(links: NousRequestLinks) {
       for (const id of named.length ? named : ids) push(plans, id, mark.planId);
     } catch { /* a mark that does not parse links nothing */ }
   }
-  return { turnMessages, outcomes, plans, openMessages, closedAt, dropped };
+  return { turnMessages, outcomes, plans, openMessages, closedAt, dropped, doneByStatus };
 }
 
 /**
@@ -159,7 +163,8 @@ export function requestPlanIds(messages: NousMessage[], links: NousRequestLinks)
 }
 
 /** The note of a request-done receipt written by space_open_requests ("closed <at> with no alert: <note>", request-done.ts). */
-const receiptSummary = (note: NousNote | undefined) => note?.text.match(/^closed \S+ with no alert: ([\s\S]+)$/)?.[1];
+const QUIET_RECEIPT = new RegExp(`^closed \\S+ ${CLOSED_QUIETLY}([\\s\\S]+)$`);
+const receiptSummary = (note: NousNote | undefined) => note?.text.match(QUIET_RECEIPT)?.[1];
 /**
  * `latestOperatorAt`: the operator's newest message overall; null when a newer one exists than the given messages (an earlier page).
  * `untrackedPending`: a PENDING outcome with no open request counts as in progress (the one-time cleanup judges messages without their open requests).
@@ -167,7 +172,7 @@ const receiptSummary = (note: NousNote | undefined) => note?.text.match(/^closed
  */
 export function deriveNousRequests(messages: NousMessage[], links: NousRequestLinks, planInfo: NousRequestPlans,
   latestOperatorAt: string | null = messages[0]?.createdAt ?? null, untrackedPending = false, quickAnswers = false): NousOperatorRequest[] {
-  const { turnMessages, outcomes, plans, openMessages, closedAt, dropped } = index(links);
+  const { turnMessages, outcomes, plans, openMessages, closedAt, dropped, doneByStatus } = index(links);
   const receipts = new Map(links.notes.filter((note) => note.key.startsWith(`${REQUEST_DONE_NOTE_PREFIX}sent:`)).map((note) => [note.key, note]));
   const reopened = reopenedAtOf(links.notes);
   const identity = (record: SpaceNotification) => record.dedupeKey?.startsWith(DONE_KEY) ? record.dedupeKey.slice(DONE_KEY.length) : null;
@@ -227,17 +232,21 @@ export function deriveNousRequests(messages: NousMessage[], links: NousRequestLi
     // The Score's first answer: an operator turn's space_reply_now reaches the chat before its final answer (operator 20/10 «answer me at once, then continue»).
     const replied = answerOf(id, message.createdAt, false)?.createdAt;
     // Answered only for a pure question: its latest outcome items are all answerOnly (operator 6/11 nous_msg:2c610048: an answer is not completion).
-    // A message with a plan reads Answered: the Plans tab follows it, Requests only what still waits here in the chat (operator 11/11 09:10 BKK
-    // nous_msg:bd13f6b2, after 144 In progress, ~131 held by open plans).
+    // 23/12 (replaces 11/11 nous_msg:bd13f6b2): a task on an open plan reads In progress, never Answered; judged without open requests, its plan follows it.
+    // A completed plan covers its messages, but not a PENDING that was not about it (nous_msg:e5dcac0f was lost behind another job's plan).
+    const planOpen = !untrackedPending && open(plan ? planInfo.get(plan) : undefined);
+    const planCovers = Boolean(plan) && !last?.items.some((item) => item.outcome === "PENDING" && !(item.plan && planInfo.get(item.plan)));
     // A box's greeting got its one reply and no outcome (operator 30/11 nous_msg:b8a59809: «καλημέρα» stayed «Σε εξέλιξη» in the Inbox).
     // W51: a card answer answers Nous's own question (nous_msg:5f496e48), and a stop or correction Nous carried out is answered even when the turn
     // also bound another request's PENDING to it (nous_msg:62aac9ab); an open request of the message still reads In progress first.
     const answered = Boolean(last?.items.every((item) => item.answerOnly)) || Boolean(last?.items.some((item) => item.correction && item.answerOnly && item.outcome === "SELF"))
-      || cardAnswerOnly(message.content) || dropped.has(id) || Boolean(plan) || (quickAnswers && !last && Boolean(covered));
-    const status: NousRequestStatus = done || receipted ? "DONE"
+      || cardAnswerOnly(message.content) || dropped.has(id) || (quickAnswers && !last && Boolean(covered));
+    const status: NousRequestStatus = doneByStatus.has(id) || done || receipted ? "DONE"
       : asked || waits ? "WAITS_FOR_YOU"
       : pending || openMessages.has(id) ? "IN_PROGRESS"
       : answered ? "ANSWERED"
+      : planOpen ? "IN_PROGRESS"
+      : planCovers ? "ANSWERED"
       : covered || closed || last ? "NOT_DONE" : "NOT_ANSWERED";
     const payload = done ? payloadOf(done) : null;
     // W49 audit (22 of 225 Done had no summary, nous_msg:7377c0e9): a Done closed "with no alert" keeps its close note as the summary.
@@ -257,7 +266,7 @@ export function deriveNousRequests(messages: NousMessage[], links: NousRequestLi
 export function createNousRequests(deps: {
   repository: Pick<NousRepository, "listOperatorMessages" | "listAnswerLinks" | "listTurnOutcomes" | "listNotes" | "listDecisions">;
   notifications: Pick<NotificationService, "list">;
-  plan(owner: string, id: string): Promise<ClipboardItem | null>;
+  plans(owner: string, ids: string[]): Promise<Array<PlanInfo & { id: string }>>;
   /** A Nous Cloud box (managedBox): see deriveNousRequests' `quickAnswers`. */
   cloudBox?: boolean;
 }) {
@@ -354,7 +363,7 @@ export function createNousRequests(deps: {
     const cacheKey = `${owner}|${withOpen}`;
     const cached = lastDerived.get(cacheKey);
     const planIds = cached?.preFp === preFp ? cached.planIds : requestPlanIds(messages, links);
-    const plans: NousRequestPlans = new Map(await Promise.all(planIds.map(async (id) => [id, await deps.plan(owner, id).catch(() => null)] as const)));
+    const plans: NousRequestPlans = new Map((await deps.plans(owner, planIds)).map((plan) => [plan.id, plan]));
     const planFp = planIds.map((id) => {
       const info = plans.get(id);
       return info ? `${id}:${info.progressPercentage}:${info.isCompleted}:${info.executionStatus}` : `${id}:null`;

@@ -29,6 +29,14 @@ describe("Codex quotas and reset credits from Space Gateway", () => {
     expect(JSON.stringify(list)).not.toContain("v1.secret");
   });
 
+  it("lists every account past the hundredth", async () => {
+    const repository = new InMemoryGatewayRepository();
+    for (let index = 0; index < 101; index += 1) await repository.upsertAccount({ accountId: `gw_account:${String(index).padStart(32, "0")}`, provider: "CODEX", label: `Account ${index}`,
+      email: null, externalAccountId: String(index), planType: "plus", credentialsEncrypted: "v1.secret", credentialsExpiresAt: null, source: "OAUTH", sourceRef: null, lastRefreshAt: null });
+    expect(await createGatewayCodexUsageProvider({ repository, now })()).toMatchObject({ error: null, data: { length: 101 }, pagination: { totalItems: 101 } });
+    expect((await createGatewayCodexResetCreditsService({ repository, admin: { gatewayAdmin: vi.fn() }, now }).availability()).data).toHaveLength(101);
+  });
+
   it("shows a weekly-only window as the week, not as the 5h window", async () => {
     const repository = new InMemoryGatewayRepository();
     const id = `gw_account:${"8".repeat(32)}`;

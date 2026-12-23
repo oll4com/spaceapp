@@ -67,6 +67,19 @@ describe("Nous RSI step-log metrics", () => {
     expect(lines[0]).toBe("## Step log 2026-11-30 (UTC; node scripts/space-nous-step-log.mjs --coverage, --cost or --turn <id> --day 2026-11-30 reads it all)");
     expect(lines).toContainEqual(expect.stringMatching(/^- RED +repeated calls: space_queue_status 24/));
     expect(lines).toContain("- Cost: $0.50 in 1 turns");
-    expect(lines.at(-1)).toMatch(/metric:steplog:repeat:<tool>/);
+    expect(lines.at(-1)).toMatch(/metric:steplog:resent:<tool>/);
+  });
+
+  it("engproj:F7nxWaZBx0nl: reads repeated with a new answer are no cause, the same whole answer again is, and steplog:resent counts it", async () => {
+    const day = deployed - DAY, from = deployed - NOUS_CHANGE_WINDOW_MS;
+    const reads = (result: (index: number) => string) => Array.from({ length: 25 }, (_, index) =>
+      ({ at: at(day + index * MIN), step: "tool", name: "space_queue_status", status: "DONE", args: {}, turnId: "t1", result: result(index) }));
+    root = await mkdtemp(join(tmpdir(), "nous-steplog-"));
+    await write(reads((index) => `${"x".repeat(400)}${index}`));
+    expect((await stepLogReview(root, owner, deployed)).slice(0, -1).join("\n")).not.toContain("space_queue_status");
+    expect(await countStepLog(root, owner, "steplog:resent:space_queue_status", from, deployed)).toEqual({ count: 0, turns: 0 });
+    await write(reads(() => "x".repeat(400)));
+    expect(await stepLogReview(root, owner, deployed)).toContain("- same whole answer sent again within 10 min: space_queue_status 24");
+    expect(await countStepLog(root, owner, "steplog:resent:space_queue_status,steplog:repeat:space_queue_status", from, deployed)).toEqual({ count: 48, turns: 0 });
   });
 });

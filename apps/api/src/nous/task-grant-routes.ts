@@ -25,3 +25,10 @@ export function paneGrant(rooms: Rooms, modelId: string | null | undefined): { r
   const route = TASK_GRANT_ROUTES.find((entry) => (modelId ?? "").startsWith(`${entry.modelId!.split("/")[0]}/`));
   return route ? { route, open: grantOpen(rooms, route.pool) } : null;
 }
+
+/** The rooms without the granted routes OpenCode gets no answer on now (openCodeRouteServes), so no run opens or takes a pane there. */
+export async function servingGrants<T extends Rooms[number]>(rooms: T[], serves?: (modelId: string) => Promise<boolean>): Promise<T[]> {
+  if (!serves) return rooms;
+  const closed = await Promise.all(TASK_GRANT_ROUTES.filter((route) => grantOpen(rooms, route.pool)).map(async (route) => await serves(route.modelId!) ? null : route.pool));
+  return rooms.filter((room) => !closed.includes(room.key));
+}

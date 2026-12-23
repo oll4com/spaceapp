@@ -139,7 +139,8 @@ async function readUncached(kind: AttachmentReaderKind, input: AttachmentReadInp
     const failure = error as { killed?: boolean; signal?: string | null; code?: number | string; stderr?: string; message?: string };
     const timedOut = failure.killed || failure.signal === "SIGTERM";
     const lines = (failure.stderr ?? "").split("\n").map((line) => line.trim()).filter((line) => line && !/^Node\.js v/.test(line));
-    const errorLine = (lines.find((line) => /error/i.test(line)) ?? lines.at(-1))?.slice(0, 200);
+    // format: stack-trace
+    const errorLine = (lines.find((line) => /^(?:\w*Error\b|FATAL ERROR:)/.test(line)) ?? lines.at(-1))?.slice(0, 200);
     const cause = [failure.signal ?? (failure.code !== undefined ? `exit ${failure.code}` : null), errorLine ?? (failure.stderr === undefined ? failure.message?.slice(0, 200) : null)]
       .filter(Boolean).join(": ");
     return { coverage: unavailable(kind.toLowerCase(), timedOut ? "Reading the file timed out." : `The file could not be read${cause ? ` (reader ${cause})` : ""}.`), outputPath: null, transient: true };
@@ -165,6 +166,7 @@ async function readVideo(input: AttachmentReadInput, base: string, options: Atta
   const folder = join(options.outputDir, `${base}-frames`);
   await rm(folder, { recursive: true, force: true });
   await mkdir(folder, { recursive: true, mode: 0o770 });
+  // Technical: frames the image model reads from one video (its input budget); the whole video stays the attachment.
   const frames = 6;
   try {
     await execFileAsync(options.ffmpegPath ?? "/usr/bin/ffmpeg", ["-v", "error", "-nostdin", "-i", input.sourcePath, "-vf",

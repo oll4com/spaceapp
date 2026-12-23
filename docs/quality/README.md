@@ -131,12 +131,12 @@ Unknown HTTP paths no longer become metric labels. They aggregate as `unmatched`
 which bounds cardinality and prevents raw private paths from entering metrics.
 Registered route templates, request totals and status classes remain available.
 
-`verification-results.json` holds the current status under `current` (live SHA, completion estimate, deploy path, independent reviews, open gates) and the 2026-10-03 pause checkpoint under `history`, which records passing scoped checks and broad-suite failures
+`verification-results.json` holds the current status under `current` (live SHA, public release, deploy path, last independent review round, open gates) and the older records under `history`; its 2026-10-03 pause checkpoint records passing scoped checks and broad-suite failures
 separately. Full CI is not green. The frontend observer-control guard was
 explicitly approved and committed as `aa61f205a0`; five scoped checks and web
 typecheck pass. Real browser/performance acceptance remains pending.
 Independent reviews since then are listed under
-`current.independentReview` in `verification-results.json`.
+`independentReview` (`current` and `history`) in `verification-results.json`.
 
 ## Ambiguous artifact acknowledgements
 

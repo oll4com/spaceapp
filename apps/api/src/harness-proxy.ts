@@ -114,7 +114,9 @@ const HTML_REWRITE_RULES: ReadonlyArray<{ pattern: RegExp; replacement: string }
   { pattern: /href="\/assets\//g, replacement: 'href="/api/harness/assets/' },
   { pattern: /href="\/plugins\//g, replacement: 'href="/api/harness/plugins/' },
   { pattern: /href="plugins\//g, replacement: 'href="/api/harness/plugins/' },
+  // format: url
   { pattern: /"url":"\/plugins\//g, replacement: '"url":"/api/harness/plugins/' },
+  // format: url
   { pattern: /"url":"plugins\//g, replacement: '"url":"/api/harness/plugins/' },
   { pattern: /src="\/plugins\//g, replacement: 'src="/api/harness/plugins/' },
   { pattern: /src="plugins\//g, replacement: 'src="/api/harness/plugins/' },
@@ -496,8 +498,9 @@ function rewriteHarnessHtml(body: string, paneSessionId?: string): string {
     ? harnessDebugBootstrap(paneSessionId) + harnessPaneStorageBootstrap(paneSessionId) + harnessSharedEventsBootstrap
     : "";
   const bootstrap = `${harnessTransportBootstrap}${paneBootstrap}`;
+  // format: html
   out = /<head(?:\s[^>]*)?>/i.test(out)
-    ? out.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${bootstrap}`)
+    ? out.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${bootstrap}`) // format: html
     : `${bootstrap}${out}`;
   return out;
 }
@@ -790,16 +793,8 @@ async function ensureHarnessPaneSession(
     ) as { sessionId?: string };
     if (sessionResult.sessionId === sessionId) return sessionId;
   } catch (caught) {
-    const error = caught as { code?: unknown; message?: unknown } | null;
-    if (
-      error?.code === "session-conflict" ||
-      error?.code === "session/conflict" ||
-      String(error?.code).includes("conflict") ||
-      String(error?.message).includes("conflict") ||
-      String(error?.message).includes("already exists with cwd")
-    ) {
-      return sessionId;
-    }
+    const code = (caught as { code?: unknown } | null)?.code;
+    if (code === "session-conflict" || code === "session/conflict") return sessionId;
     throw caught;
   }
   return sessionId;

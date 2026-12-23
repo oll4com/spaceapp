@@ -10,6 +10,7 @@ import { SpaceConflictError } from "@space/runtime";
 // messages, which the watcher parses into its own fields.
 
 const TIMEOUT_MS = 10_000;
+/** Technical: an answer is read whole into the API process; a larger one is refused naming it (every alert and target of an answer within it is kept). */
 const BODY_MAX = 5 * 1024 * 1024;
 /** pve's guardian_notify.log as pve's promtail ships it. */
 export const GUARDIAN_LOG_SELECTOR = '{host="pve",service_name="guardian"}';
@@ -48,7 +49,7 @@ async function getJson(url: string): Promise<unknown> {
 
 const asRecord = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const stringLabels = (value: unknown): Record<string, string> =>
-  Object.fromEntries(Object.entries(asRecord(value)).filter(([key, entry]) => typeof entry === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(key)).slice(0, 30)
+  Object.fromEntries(Object.entries(asRecord(value)).filter(([key, entry]) => typeof entry === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(key))
     .map(([key, entry]) => [key, (entry as string).slice(0, 300)]));
 
 /** Prometheus-style `data` (vector, matrix or scalar) as series, at most MONITORING_QUERY_MAX_SERIES of them. */
@@ -89,7 +90,7 @@ export function createMonitoringCollector(options: { network?: string | null; no
     async alerts(alertmanagerUrl) {
       const body = await getJson(`${base(alertmanagerUrl)}/api/v2/alerts?active=true&silenced=false&inhibited=false`);
       if (!Array.isArray(body)) throw new SpaceConflictError("Alertmanager did not answer a list of alerts.");
-      return body.slice(0, 2000).flatMap((entry) => {
+      return body.flatMap((entry) => {
         const parsed = alertmanagerAlertSchema.safeParse(entry);
         return parsed.success ? [parsed.data] : [];
       });
@@ -123,7 +124,7 @@ export function createMonitoringCollector(options: { network?: string | null; no
     async targets(prometheusUrl) {
       const data = asRecord(asRecord(await getJson(`${base(prometheusUrl)}/api/v1/targets?state=active`)).data);
       const active = Array.isArray(data.activeTargets) ? data.activeTargets : [];
-      return active.slice(0, 1000).map((entry) => {
+      return active.map((entry) => {
         const item = asRecord(entry);
         const labels = stringLabels(item.labels);
         const health = item.health === "up" || item.health === "down" ? item.health : "unknown";

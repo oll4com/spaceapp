@@ -144,7 +144,8 @@ export function startWebRelay({ url, stateDir, server, acmeDirectory = LETS_ENCR
       let message;
       try { message = JSON.parse(String(data)); } catch { return; }
       if (message.t === "challenge" && typeof message.nonce === "string") {
-        ws.send(JSON.stringify({ t: "listen-web", identity: identity.publicB64,
+        // The open relay refuses an instance without a version: run-spaceapp 1.3.0 has a Node with CVE-2026-143945 and sends none.
+        ws.send(JSON.stringify({ t: "listen-web", identity: identity.publicB64, version: process.env.SPACE_APP_VERSION,
           sig: identity.sign("spaceapp-web-relay-listen-v1", Buffer.from(message.nonce, "base64url")) }));
       } else if (message.t === "listening") {
         host = message.host;

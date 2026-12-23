@@ -25,7 +25,7 @@ describe("an agent browser a full room refused (operator goal 17/12)", () => {
 
   it("knows the store's full-room refusals and nothing else", () => {
     expect(isRoomFullRefusal(withHoldCode(new SpaceConflictError("Room room:x is capped at 16 active panes."), "ROOM_FULL"))).toBe(true);
-    expect(isRoomFullRefusal(withHoldCode(new SpaceConflictError(roomBrowserPaneRefusal("room:x", 4, 1, 4)!), "ROOM_FULL"))).toBe(true);
+    expect(isRoomFullRefusal(withHoldCode(new SpaceConflictError(roomBrowserPaneRefusal("room:x", 4, 1, 4)!), "BROWSER_PANES_FULL"))).toBe(true);
     // Φ1.1: the code decides, never the words.
     expect(isRoomFullRefusal(new SpaceConflictError("Room room:x is capped at 16 active panes."))).toBe(false);
     expect(isRoomFullRefusal(new Error("Room room:x is capped at 16 active panes."))).toBe(false);

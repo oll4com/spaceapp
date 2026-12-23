@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costUsd, geminiCostUsd, priceForModel } from "../src/pricing/pricing.js";
+import { claudeCostUsd, costUsd, geminiCostUsd, inputPrices, priceForModel } from "../src/pricing/pricing.js";
 
 describe("request cost (codex-lb parity)", () => {
   it("resolves exact, dated and aliased models, and refuses unknown gpt-5.x", () => {
@@ -44,10 +44,33 @@ describe("Gemini prices", () => {
     const usage = { promptTokens: 1_000_000, cachedTokens: 800_000, outputTokens: 10_000, thoughtsTokens: 30_000 };
     const expected = 0.2 * 0.75 + 0.8 * 0.075 + 0.04 * 3.75;
     for (const model of ["gemini-3.8-flash", "gemini-3.8-flash-n", "gemini-3.8-flash-high", "models/gemini-3.8-flash"]) {
-      expect(geminiCostUsd(usage, model)).toBeCloseTo(expected, 10);
+      expect(geminiCostUsd(usage, model, Date.UTC(2026, 11, 31))).toBeCloseTo(expected, 10);
+      expect(geminiCostUsd(usage, model, Date.UTC(2027, 0, 1))).toBeCloseTo(expected * 2, 10);
     }
     expect(geminiCostUsd({ promptTokens: 300_000, cachedTokens: 0, outputTokens: 0, thoughtsTokens: null }, "gemini-3.1-pro-preview")).toBeCloseTo(0.3 * 4);
     expect(geminiCostUsd(usage, "gemini-9-flash")).toBeNull();
     expect(geminiCostUsd({ ...usage, outputTokens: null }, "gemini-3.8-flash")).toBeNull();
+  });
+});
+
+describe("prices of the December 2026 models", () => {
+  const million = { inputTokens: 1_000_000, cacheReadInputTokens: 1_000_000, cacheCreationInputTokens: 0, outputTokens: 1_000_000 };
+  it("prices Claude 5.6 and Sonnet's cache reads at 0.05x input, and leaves an unknown model unpriced", () => {
+    expect(claudeCostUsd(million, "claude-opus-5-6")).toBeCloseTo(4 + 0.2 + 20, 10);
+    expect(claudeCostUsd(million, "claude-sonnet-5-6")).toBeCloseTo(2 + 0.1 + 10, 10);
+    expect(claudeCostUsd(million, "claude-sonnet-5-5")).toBeCloseTo(2 + 0.1 + 10, 10);
+    expect(claudeCostUsd({ ...million, speed: "fast" }, "claude-fable-5-2")).toBeCloseTo((8 + 0.2 + 40) * 2, 10);
+    expect(claudeCostUsd(million, "claude-opus-5-9")).toBeNull();
+  });
+  it("prices GPT-6.3 Astra, long context and Fast mode included", () => {
+    expect(costUsd({ inputTokens: 200_000, cachedInputTokens: 100_000, outputTokens: 10_000 }, "gpt-6.3-astra", null)).toBeCloseTo(0.8 + 0.04 + 0.4, 10);
+    expect(costUsd({ inputTokens: 1_000_000, cachedInputTokens: 0, outputTokens: 0 }, "gpt-6.3-astra", "fast")).toBeCloseTo(32, 10);
+  });
+  it("prices Gemini 4 and Antigravity's Claude models, for savings too", () => {
+    const usage = { promptTokens: 1_000_000, cachedTokens: 500_000, outputTokens: 0, thoughtsTokens: 1_000_000 };
+    expect(geminiCostUsd(usage, "gemini-4-neon")).toBeCloseTo(1.5 + 0.075 + 15, 10);
+    expect(geminiCostUsd(usage, "gemini-4-helium")).toBeCloseTo(0.75 + 0.0375 + 7.5, 10);
+    expect(geminiCostUsd(usage, "claude-opus-5-5-high")).toBeCloseTo(2 + 0.1 + 20, 10);
+    expect(inputPrices("gemini-4-neon", "ANTIGRAVITY")).toEqual({ input: 3, cachedInput: 0.15, cacheWrite: 3 });
   });
 });

@@ -5,9 +5,7 @@ import { join } from "node:path";
 import type { CodexAppServerSocketControlService, CodexAppServerSocketModelOption } from "@space/codex-app-server";
 import { reasoningEffortSchema, withHoldCode, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { SpaceConflictError, SpaceFeatureDisabledError, type SpaceStore } from "@space/runtime";
-import {
-  claudePaneModelFamily, createNativeCliModelCatalog, findNativeCliModel, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, withOmpSessionModel
-} from "./cli-native-model-picker.js";
+import { claudePaneModelFamily, createNativeCliModelCatalog, findNativeCliModel, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, withOmpSessionModel } from "./cli-adapters/model-picker.js";
 import { codexDirectParityCodexHome, isCodexDirectParityRuntime, isDirectOperatorParityRuntime } from "./cli-parity.js";
 import { findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
 import { findRuntime, type createAgentRuntimeRegistryCache } from "./cli-runtimes.js";
@@ -19,7 +17,7 @@ import { codexStaleTurnActivity } from "./codex-rollout-diagnostics.js";
 import type { createCodexThreadSettings } from "./codex-thread-settings.js";
 import { findCodexWriterThreads } from "./codex-thread-writer.js";
 import { resolvePaneCodexThreadId } from "./pane-codex-thread.js";
-import { roomTerminalState } from "./room-terminal-screen.js";
+import { roomTerminalState } from "./cli-adapters/screen.js";
 import type { ClaudeNativeTurns } from "./claude-native-turns.js";
 
 /**
@@ -106,6 +104,7 @@ export function createPaneCliModel(options: {
       throw withHoldCode(new SpaceConflictError("The selected model settings are not advertised by this CLI."), "MODEL_NOT_LISTED");
     }
     if (active.runtimeId === 'cli:gemini' && model.reasoningOptions?.length) {
+      // format: id-prefix
       const variantId = model.id.replace(/-(minimal|low|medium|high|xhigh|max)$/, `-${input.reasoningEffort}`);
       model = before.models.find(entry => entry.id === variantId) ?? model;
     }

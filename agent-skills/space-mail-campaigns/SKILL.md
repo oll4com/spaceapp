@@ -41,8 +41,8 @@ Bulk e-mail is reputation work: one careless send can put the operator's domains
 
 ## Lists and contacts
 
-- `space_mail_list_create` (name, consentBasis), then `space_mail_list_import` with ONE source: `csvPath` (a CSV with an email column;
-  a name column and other columns become attributes usable as variables), `text`, `rows` or `thread {account, threadId}`.
+- `space_mail_list_create` (name, consentBasis), then `space_mail_list_import` with ONE source: `csvPath` (a CSV with a column of addresses;
+  name its name column by the exact header in `columns {name}` or `{firstName, lastName}`, every other column becomes an attribute usable as a variable), `text`, `rows` or `thread {account, threadId}`.
   The answer counts what was added, already there, invalid and suppressed.
 - A contact is one per address and its `health` is shared by every list: VALID, RISKY, UNKNOWN (sendable); INVALID, BOUNCED,
   COMPLAINED, UNSUBSCRIBED (never mailed). `space_mail_list_get` shows each list's health counts.

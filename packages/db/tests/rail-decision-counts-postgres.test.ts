@@ -42,13 +42,26 @@ describe.skipIf(unavailable !== null)(`Rail decision counts on PostgreSQL${unava
     // USQ6 step 4: a needs-you card's click is its own NEEDS_YOU ledger row, the Security rail counts too.
     await event("marketing_copilot_events", "mktevt:review0003", owner, "REVIEW_DECIDED", "You approved the LinkedIn post", { decision: "approve", by: "card" });
     await event("security_copilot_events", "secevt:review0001", owner, "REVIEWED", "You approved the change", { reviewId: "secrev:1", decision: "approve" });
-    await event("freelance_copilot_events", "flevt:answer0001", owner, "ANSWERED", "Nous answered: yes", { questionId: "q1" });
-    await event("job_apply_events", "jobevt:answer0001", owner, "ANSWERED", "You answered: 10260", {});
+    // 20/12: Space answering a card by the operator's standing rule ("Always answer like this") is no operator answer.
+    await event("security_copilot_events", "secevt:review0002", owner, "REVIEWED", "You approved the change", { reviewId: "secrev:2", decision: "approve", by: "space" });
+    await event("freelance_copilot_events", "flevt:answer0001", owner, "ANSWERED", "Nous answered: yes", { questionId: "q1", answeredBy: "NOUS" });
+    await event("job_apply_events", "jobevt:answer0001", owner, "ANSWERED", "You answered: 10260", { answeredBy: "USER" });
+    // The actor is typed: words that start with "Nous" are the operator's answer, and one with no or another actor is nobody's known answer.
+    await event("job_apply_events", "jobevt:answer0002", owner, "ANSWERED", "Nous should decide", { answeredBy: "USER" });
+    await event("job_apply_events", "jobevt:answer0003", owner, "ANSWERED", "You answered: 10110", {});
+    // 22/12: a needs-you card's answer to a copilot question, by Space's standing rule or by the operator's click (its own NEEDS_YOU row).
+    await event("freelance_copilot_events", "flevt:answer0002", owner, "ANSWERED", "You answered: No purchase", { answeredBy: "USER", by: "space" });
+    await event("freelance_copilot_events", "flevt:answer0003", owner, "ANSWERED", "You answered: Greek", { answeredBy: "USER", by: "card" });
+    await event("mail_copilot_events", "mailevt:review0005", owner, "REVIEW_DECIDED", "You approved the reply", { decision: "approve", by: "other" });
     await event("job_apply_events", "jobevt:other00001", "user:other", "REVIEW_DECIDED", "You approved the submission", { decision: "approve" });
     await pool.query(`INSERT INTO space_notifications(id, owner_user_id, source, kind, severity, title, status, payload) VALUES
       ('notification:ny0001', $1, 'AGENT', 'NEEDS_YOU', 'ATTENTION', 'Bob needs you', 'ACKED', $2::jsonb),
-      ('notification:ny0002', $1, 'AGENT', 'NEEDS_YOU', 'ATTENTION', 'Bob needs you', 'OPEN', '{}'::jsonb)`,
-    [owner, JSON.stringify({ answer: { text: "A", at: "2026-10-27T11:00:00.000Z", routed: "PANE" } })]);
+      ('notification:ny0002', $1, 'AGENT', 'NEEDS_YOU', 'ATTENTION', 'Bob needs you', 'OPEN', '{}'::jsonb),
+      ('notification:ny0003', $1, 'AGENT', 'NEEDS_YOU', 'ATTENTION', 'Bob needs you', 'READ', $3::jsonb),
+      ('notification:ny0004', $1, 'AGENT', 'NEEDS_YOU', 'ATTENTION', 'Bob needs you', 'ACKED', $4::jsonb),
+      ('notification:ny0005', $1, 'AGENT', 'NEEDS_YOU', 'ATTENTION', 'Bob needs you', 'RESOLVED', $3::jsonb),
+      ('notification:ny0006', $1, 'AGENT', 'NEEDS_YOU', 'ATTENTION', 'Bob needs you', 'ACKED', $5::jsonb)`,
+    [owner, ...[{ text: "A" }, { text: "Go now" }, { text: "Approve", by: "LEARNED" }, { text: "Go now", visit: true }].map((answer) => JSON.stringify({ answer: { ...answer, at: "2026-10-27T11:00:00.000Z", routed: "PANE" } }))]);
   }, 120_000);
 
   afterAll(async () => {
@@ -58,15 +71,22 @@ describe.skipIf(unavailable !== null)(`Rail decision counts on PostgreSQL${unava
 
   it("counts the owner's answers per rail, type and decision since the given time, a question's answer by who answered it", async () => {
     expect(await countRailDecisions(pool, owner, "2026-10-26T12:00:00Z")).toEqual([
+      { source: "Freelance Copilot", type: "ANSWERED", decision: "answered", count: 1 },
       { source: "Freelance Copilot", type: "ANSWERED", decision: "Nous", count: 1 },
-      { source: "Job Copilot", type: "ANSWERED", decision: "answered", count: 1 },
+      { source: "Freelance Copilot", type: "ANSWERED", decision: "Space", count: 1 },
+      { source: "Job Copilot", type: "ANSWERED", decision: "answered", count: 2 },
+      { source: "Job Copilot", type: "ANSWERED", decision: "unknown", count: 1 },
       { source: "Mail Copilot", type: "REVIEW_DECIDED", decision: "approve", count: 1 },
       { source: "Mail Copilot", type: "REVIEW_DECIDED", decision: "edit", count: 1 },
       { source: "Mail Copilot", type: "REVIEW_DECIDED", decision: "Nous", count: 1 },
+      { source: "Mail Copilot", type: "REVIEW_DECIDED", decision: "unknown", count: 1 },
       { source: "Marketing Copilot", type: "REVIEW_DECIDED", decision: "approve", count: 2 },
       { source: "Marketing Copilot", type: "REVIEW_DECIDED", decision: "reject", count: 1 },
       { source: "Needs you", type: "AGENT", decision: "answered", count: 1 },
-      { source: "Security Copilot", type: "REVIEWED", decision: "approve", count: 1 }
+      { source: "Needs you", type: "AGENT", decision: "Go now", count: 3 },
+      { source: "Needs you", type: "AGENT", decision: "Space", count: 1 },
+      { source: "Security Copilot", type: "REVIEWED", decision: "approve", count: 1 },
+      { source: "Security Copilot", type: "REVIEWED", decision: "Space", count: 1 }
     ]);
     expect(await countRailDecisions(pool, "user:other", "2026-10-28T00:00:00Z")).toEqual([]);
   });
@@ -74,12 +94,38 @@ describe.skipIf(unavailable !== null)(`Rail decision counts on PostgreSQL${unava
   it("lists the owner's own rail answers for the decision ledger, Nous's answers and decisions left out (R11-3)", async () => {
     expect((await listRailDecisions(pool, owner, "2026-10-26T12:00:00Z")).map(({ source, id, type, decision, title }) => [source, id, type, decision, title])).toEqual([
       ["Job Copilot", "jobevt:answer0001", "ANSWERED", "answered", "You answered: 10260"],
+      ["Job Copilot", "jobevt:answer0002", "ANSWERED", "answered", "Nous should decide"],
       ["Mail Copilot", "mailevt:review0001", "REVIEW_DECIDED", "approve", "You approved the reply; it was sent"],
       ["Mail Copilot", "mailevt:review0002", "REVIEW_DECIDED", "edit", "You edited the reply; your version was sent"],
       ["Marketing Copilot", "mktevt:review0001", "REVIEW_DECIDED", "approve", "You approved the X post"],
       ["Marketing Copilot", "mktevt:review0002", "REVIEW_DECIDED", "reject", "You rejected the X post"],
       ["Security Copilot", "secevt:review0001", "REVIEWED", "approve", "You approved the change"]
     ]);
+  });
+
+  it("keeps a needs-you card's answer to a copilot question out of the ledger, whoever gave it (answeredBy stays USER)", async () => {
+    const ids = (await listRailDecisions(pool, owner, "2026-10-26T12:00:00Z")).map((row) => row.id);
+    expect(ids).toContain("jobevt:answer0001");
+    expect(ids.filter((id) => ["flevt:answer0002", "flevt:answer0003"].includes(id))).toEqual([]);
+  });
+
+  it("lists every answer (23/12: the newest past the oldest 500 were left out)", async () => {
+    await pool.query("INSERT INTO users(id, email, role) VALUES ('user:busy', 'busy@space.local', 'OPERATOR')");
+    await Promise.all(Array.from({ length: 501 }, (_, index) => event("mail_copilot_events", `mailevt:busy${String(index).padStart(5, "0")}`, "user:busy", "REVIEW_DECIDED", "Approved",
+      { decision: "approve" }, new Date(Date.parse("2026-10-27T00:00:00Z") + index * 1000).toISOString())));
+    expect((await listRailDecisions(pool, "user:busy", "2026-10-26T12:00:00Z")).at(-1)?.id).toBe("mailevt:busy00500");
+  });
+
+  it("counts no answer with a time still to come or a value that is no time, and still counts the rest", async () => {
+    const since = "2026-10-26T12:00:00Z";
+    const before = await countRailDecisions(pool, owner, since);
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    await event("mail_copilot_events", "mailevt:future001", owner, "REVIEW_DECIDED", "You approved the reply", { decision: "approve" }, future);
+    for (const [id, answer] of [["ny0101", { at: future }], ["ny0102", { at: "yesterday-ish" }], ["ny0103", {}], ["ny0104", "A"], ["ny0105", { at: "now" }], ["ny0106", { at: "2026-13-45T00:00:00.000Z" }]] as const)
+      await pool.query(`INSERT INTO space_notifications(id, owner_user_id, source, kind, severity, title, status, payload) VALUES ($1, $2, 'AGENT', 'NEEDS_YOU', 'ATTENTION', 'Bob needs you', 'ACKED', $3::jsonb)`,
+        [`notification:${id}`, owner, JSON.stringify({ answer })]);
+    expect(await countRailDecisions(pool, owner, since)).toEqual(before);
+    expect((await listRailDecisions(pool, owner, since)).map((row) => row.id)).not.toContain("mailevt:future001");
   });
 
   it("0323 marks the rail decisions a Nous decision ran and removes their RAIL ledger rows (USQ6 step 4)", async () => {

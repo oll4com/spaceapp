@@ -314,7 +314,7 @@ describe("Design pane request loop", () => {
     expect(notifications.at(-1)).toMatchObject({ action: "raise", key: `design:question:${created.request.id}` });
     await service.answer(owner, created.request.id, "Dark");
     expect(notifications.at(-1)).toEqual({ action: "resolve", key: `design:question:${created.request.id}` });
-    await expect(service.answer(owner, created.request.id, "Again")).rejects.toThrow(/no open question/);
+    await expect(service.answer(owner, created.request.id, "Again")).rejects.toMatchObject({ holdCode: "NOT_WAITING" });
 
     const held = await service.deliver(owner, approvalPane, created.request.id, { assetIds: [asset.id] });
     expect(held.request).toMatchObject({ status: "NEEDS_APPROVAL", resultAssetIds: [asset.id] });

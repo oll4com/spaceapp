@@ -1,9 +1,9 @@
-import { type BrowserHandoffRequest, NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, needsYouBackOwed, sameNeedsYouTopic, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { type BrowserHandoffRequest, NEEDS_YOU_GO_NOW, needsYouBackOwed, type NeedsYouEvidence, sameNeedsYouTopic, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import { OPERATOR_ORDER_ID } from "../signin-readback.js";
 import { CHALLENGE_FENCED, type ChallengeAttempt } from "../browser-challenge-attempt.js";
 import { neededSolvers } from "../browser-solver-first.js";
 export { CHALLENGE_ATTEMPT_ACTION, pageAddress, type ChallengeAttempt } from "../browser-challenge-attempt.js";
-import { BOT_CHECK_ASK, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_PAYMENT_ASK, DATA_ASK, documentAskMissing, FOCUS_REFUSED, handsKind, noQuestionRefusal, ORDER_ITEM, stepsOrTimingRefusal } from "./tools.js";
+import { askRefusal, BOT_CHECK_ASK, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_PAYMENT_ASK, DATA_ASK, documentAskMissing, FOCUS_REFUSED, ORDER_ITEM } from "./tools.js";
 
 /**
  * Operator rule 13/11 11:21 BKK (nous_msg:83c0acb8, request nous_msg:40c57252): «μου δινει focus οταν και αν χρειαζεται!! -- που αφορα captcha
@@ -35,11 +35,7 @@ const SOLVED = new Set(["CLEARED", "ALREADY_VERIFIED", "TOKEN_ISSUED"]);
 /** Statuses that hand the next step back to the agent (choose tiles, read the text, inspect again), never a failure. */
 const IN_LOOP = new Set(["IMAGE_CHALLENGE", "AUDIO_CHALLENGE", "TEXT_CHALLENGE", "STALE_CHALLENGE", "CHALLENGE_CHANGED", "IMAGE_NOT_READY", "SUBMITTED", "INVISIBLE_IDLE", "ACTION_REQUIRED"]);
 const SOLVERS = "space_browser_cloudflare, space_browser_hcaptcha, space_browser_recaptcha, space_browser_press_hold, space_browser_slider_captcha, space_browser_text_captcha or space_browser_audio_captcha";
-const SOLVER_FAILED = /\bsolver failed\b/i;
-const SOURCES: Array<[string, RegExp]> = [["the Vault", /vault|θησαυροφυλάκ/i], ["mail", /\bmail|inbox|gmail|αλληλογραφ/i], ["Space Memory", /memory|μνήμη/i]];
-const ANSWER_CHANGED = /since (?:the|their|that) answer|answer no longer holds/i;
-// Ticking boxes or pressing a form's button ("tick 'I have read…', press Create", «τικάρισμα 4 κουτιών και Create»): clicks any agent makes.
-const FORM_CLICKS = /\b(?:un)?(?:tick|check)(?:s|ed)?\s+(?:the\s+)?(?:\d+\s+)?(?:['"‘“«]|(?:check)?box)|\bcheckbox(?:es)?\b|\b(?:press|click|hit)\s+(?:the\s+)?['"‘“«]?(?:create|submit|send|save|post|publish|confirm)\b|τικάρ|τσεκάρ/iu;
+const SOURCES: Array<[string, NeedsYouEvidence]> = [["the Vault", "VAULT"], ["mail", "MAIL"], ["Space Memory", "MEMORY"]];
 const BANK_APPROVAL = /3-?d ?secure|\b3ds\b|bank(?:ing)?(?: |')?app|in the \S+ app\b|τράπεζ|τραπεζ/i;
 /** The agent filled the Vault card (or the fill was refused, which it names). */
 const VAULT_CARD_TRIED = /card[- _]?fill|fill\S*[^.\n|]*\bvault|vault[^.\n|]*\bfill|CARD_NEEDS_HOST_RESTART|CARD_NEEDS_HTTPS|NOT_DELEGATED|ORIGIN_MISMATCH/i;
@@ -57,7 +53,9 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
   if (checked.some((line) => OPERATOR_ORDER_ID.test(ORDER_ITEM.exec(line)?.[1] ?? ""))) return null;
   const ask = cardAsk(input);
   const text = ask.texts.join("\n");
-  const shape = stepsOrTimingRefusal(ask);
+  const evidence = strings(input.payload?.evidence) as NeedsYouEvidence[];
+  // (c) What the card declares it asks: steps, a time, readiness, a form's clicks and news are no card.
+  const shape = askRefusal(ask);
   if (shape) return shape;
   // (b) A card number or CVC is data no agent holds, handed over at the card field only.
   const card = CHECKOUT_PAYMENT_ASK.test(text);
@@ -70,11 +68,11 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
   }
   // shortcut: the Vault, mail and memory are searched by the agent and named in `checked`; a server-side lookup would need each store's search here.
   if (!card && DATA_ASK.test(text)) {
-    const missing = SOURCES.filter(([, named]) => !checked.some((line) => named.test(line))).map(([name]) => name);
-    if (missing.length) return REFUSED(`this data may already be known. Search ${missing.join(", ")} for it and name each one and what it showed in \`checked\`; ask only for what none of them holds`);
+    const missing = SOURCES.filter(([, source]) => !evidence.includes(source)).map(([name]) => name);
+    if (missing.length) return REFUSED(`this data may already be known. Search ${missing.join(", ")} for it and name each one in \`evidence\` (VAULT, MAIL, MEMORY; a pane: --evidence) and what it showed in \`checked\`; ask only for what none of them holds`);
   }
   // 2026-11-15 REVIEW (AADE/bank document card answered "download it yourself / search mail"): a document is fetched by the agent first.
-  const fetchFirst = card ? null : documentAskMissing(text, checked);
+  const fetchFirst = card ? null : documentAskMissing(text, checked, evidence);
   if (fetchFirst) return REFUSED(fetchFirst);
   // (a) A CAPTCHA goes to the operator once the internal solver tried this page and could not pass it.
   // 14/12 DestockPlus: a Vault/handoff fence refuses the solver before it runs; its open CAPTCHA handoff is the proof instead.
@@ -91,19 +89,12 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
     // FENCED: the fence refused every solver on this tab, the check's own one too.
     if (input.paneId && own.length && attempt?.status !== CHALLENGE_FENCED && !own.some((solver) => solver.label === attempt?.solver)) return REFUSED(`run ${own[0]!.tool} on this page first; raise the card only if it cannot pass`);
     if (attempt && samePage && SOLVED.has(attempt.status)) return REFUSED(`the solver answered ${attempt.status} on this page. Look at the page and go on`);
-    if (attempt && samePage && IN_LOOP.has(attempt.status) && !checked.some((line) => SOLVER_FAILED.test(line))) {
-      return REFUSED(`the solver answered ${attempt.status}: its next step is yours (choose the tiles, read the text, inspect again). Finish its loop; if it still cannot pass, say "solver failed: …" in \`checked\``);
+    if (attempt && samePage && IN_LOOP.has(attempt.status) && !evidence.includes("SOLVER_FAILED")) {
+      return REFUSED(`the solver answered ${attempt.status}: its next step is yours (choose the tiles, read the text, inspect again). Finish its loop; if it still cannot pass, give evidence SOLVER_FAILED (a pane: --evidence SOLVER_FAILED)`);
     }
   }
-  // Operator 7/12 (Dana's awesome-claude-code card: tick 4 boxes and press Create): a form's clicks with no hands item are the pane's work.
-  const asks = [...ask.texts, (input.payload?.ask as { question?: unknown } | undefined)?.question].filter((entry): entry is string => typeof entry === "string")
-    .map((entry) => entry.split(NEEDS_YOU_CHECKED_HEADER)[0]!).join("\n");
-  if (FORM_CLICKS.test(asks) && !handsKind(asks)) {
-    return REFUSED("ticking a form's boxes and pressing its button are yours, with no sign-in, code, payment, CAPTCHA or test of the operator's in it. Do them yourself; "
-      + "a send to a third party the allowances do not cover goes to Nous as needs-decision, never as a hands card");
-  }
   // (d) An agent's card about what the operator answered on this pane in the last 2 hours (Nous's cards have heldAnswer and R16-2).
-  if (input.source === "AGENT" && input.paneId && !checked.some((line) => ANSWER_CHANGED.test(line))) {
+  if (input.source === "AGENT" && input.paneId && !evidence.includes("CHANGED")) {
     const answered = (await deps.agentCards(input.ownerUserId, input.paneId)).filter((item) => item.source === "AGENT" && item.kind === "NEEDS_YOU");
     // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): the reply to what the operator asked back on this pane's open card is no second ask.
     const owed = answered.some((item) => (item.status === "OPEN" || item.status === "READ") && needsYouBackOwed(item));
@@ -111,12 +102,9 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
       const answer = item.payload.answer as { text?: unknown; at?: unknown } | undefined;
       if (typeof answer?.text !== "string" || answer.text === NEEDS_YOU_GO_NOW || typeof answer.at !== "string" || Date.parse(answer.at) < now - ANSWER_HOLDS_MS) continue;
       if (sameNeedsYouTopic({ ...input, link: input.link ?? {} }, item)) {
-        return REFUSED(`the operator answered this at ${answer.at.slice(11, 16)} UTC: "${answer.text.slice(0, 160)}". Act on that answer; if something changed since, say what in \`checked\` ("since the answer: …")`);
+        return REFUSED(`the operator answered this at ${answer.at.slice(11, 16)} UTC: "${answer.text.slice(0, 160)}". Act on that answer; if something changed since, say what in \`checked\`, with evidence CHANGED (a pane: --evidence CHANGED)`);
       }
     }
   }
-  // Last, so a card's more specific refusal (a document to fetch, a solver to run) names what to do first.
-  // A copilot's or pane's card carries its question in payload.ask ("What should Mail Copilot do with this mail?").
-  const asked = (input.payload?.ask as { question?: unknown } | undefined)?.question;
-  return noQuestionRefusal(typeof asked === "string" ? { ...ask, texts: [...ask.texts, asked] } : ask);
+  return null;
 }

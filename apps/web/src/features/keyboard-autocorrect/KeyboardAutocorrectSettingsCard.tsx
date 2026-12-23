@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Keyboard, Volume2, RotateCcw } from "../ui-theme/app-icons.js";
+import { RotateCcw, Volume2 } from "../ui-theme/app-icons.js";
+import { DockButton } from "../dock-kit/DockKit.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import {
   defaultKeyboardAutocorrectSettings,
   playLayoutSuggestionBeep,
@@ -11,6 +13,7 @@ import "./keyboard-autocorrect-settings.css";
 
 export function KeyboardAutocorrectSettingsCard() {
   const { settings, updateSettings } = useKeyboardAutocorrectSettings();
+  const t = useUiText();
   const [isTestingSound, setIsTestingSound] = useState(false);
 
   function toggleLanguage(code: string, enabled: boolean) {
@@ -37,25 +40,6 @@ export function KeyboardAutocorrectSettingsCard() {
       className="agent-settings-card settings-flat-card keyboard-autocorrect-settings-card"
       aria-label="Keyboard layout and autocorrection settings"
     >
-      <div className="agent-settings-section-title settings-flat-heading">
-        <Keyboard aria-hidden="true" />
-        <span>
-          <strong>Keyboard layout</strong>
-          <small>Detection, suggestions, and auto-corrections.</small>
-        </span>
-        <div className="settings-flat-heading-actions">
-          <button
-            type="button"
-            className="keyboard-autocorrect-reset-btn"
-            title="Reset to defaults"
-            aria-label="Reset keyboard autocorrection settings to defaults"
-            onClick={() => updateSettings(defaultKeyboardAutocorrectSettings)}
-          >
-            <RotateCcw aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
       <SpaceToggle
         className="settings-flat-row settings-flat-toggle-row keyboard-autocorrect-master-toggle"
         name="keyboard-autocorrect-master"
@@ -109,7 +93,7 @@ export function KeyboardAutocorrectSettingsCard() {
                 }}
               >
                 <Volume2 aria-hidden="true" className={isTestingSound ? "is-playing" : ""} />
-                <span>{isTestingSound ? "Playing…" : "Test sound"}</span>
+                <span>{t(isTestingSound ? "Playing…" : "Test sound")}</span>
               </button>
             </div>
           ) : null}
@@ -133,6 +117,10 @@ export function KeyboardAutocorrectSettingsCard() {
             checked={isEnglishEnabled}
             onChange={(checked) => toggleLanguage("en", checked)}
           />
+          <div className="settings-flat-actions">
+            <DockButton icon={RotateCcw} aria-label="Reset keyboard autocorrection settings to defaults"
+              onClick={() => updateSettings(defaultKeyboardAutocorrectSettings)}>{t("Reset to defaults")}</DockButton>
+          </div>
         </>
       ) : null}
     </section>

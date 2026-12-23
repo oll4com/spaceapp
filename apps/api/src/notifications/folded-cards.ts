@@ -4,13 +4,12 @@ import type { NotificationRaiseInput, SpaceNotification } from "@space/contracts
  * Operator 7/12 (Mail Copilot card 7621b605 closed as a "Duplicate of browser handoff notification:f8519ba9…" and lost when that handoff
  * ended): a card closed as a duplicate of a waiting card rides on it (`payload.folded`) and is raised again when that card closes.
  */
-const FOLD_TARGET = /duplicate\b[^]*?\b(notification:[A-Za-z0-9_-]+)/iu;
+// format: id-prefix
+const CARD_ID = /\bnotification:[A-Za-z0-9_-]+/g;
 
-/** The waiting card a close reason folds into, or null. */
-export const foldTargetOf = (reason: unknown, selfId: string): string | null => {
-  const id = typeof reason === "string" ? FOLD_TARGET.exec(reason)?.[1] ?? null : null;
-  return id && id !== selfId ? id : null;
-};
+/** The other card a close reason names, or null: the id decides, whatever the words ("Duplicate of", "Moved to my card"). */
+export const foldTargetOf = (reason: unknown, selfId: string): string | null =>
+  (typeof reason === "string" ? reason.match(CARD_ID) : null)?.find((id) => id !== selfId) ?? null;
 
 export type FoldedCard = Pick<NotificationRaiseInput, "roomId" | "paneId" | "source" | "kind" | "severity" | "title" | "body" | "link" | "dedupeKey" | "payload"> & { id: string };
 
@@ -29,3 +28,12 @@ export const decidesOneItem = (card: Pick<SpaceNotification, "payload">) =>
 /** 18/12 (lab VM, card cf743ece): the operator's answer on a Nous card that names a folded card among its items answers that card too, so it is not raised again. */
 export const answeredOn = (card: Pick<SpaceNotification, "payload">, foldedId: string): boolean =>
   Boolean(card.payload.answer) && Array.isArray(card.payload.items) && (card.payload.items as Array<{ ref?: unknown }>).some((item) => item?.ref === foldedId);
+/** The operator answered this card themselves (an answer Space gave carries `by`). */
+export const operatorAnswered = (card: Pick<SpaceNotification, "payload">): boolean => {
+  const answer = card.payload.answer as { text?: unknown; by?: unknown } | undefined;
+  return typeof answer?.text === "string" && answer.by === undefined;
+};
+/** What Nous reads when the card writer found two waiting cards with one ask: the cards' ids only, their words are theirs to read. */
+export const sameAskNotice = (card: Pick<SpaceNotification, "id">, other: Pick<SpaceNotification, "id">) =>
+  `Needs you cards ${card.id} and ${other.id} look like the same ask (the card writer's reading, not checked). Read both. If doing it once settles both, close the one that says less with `
+  + "space_resolve_notification and the reason \"Duplicate of <the other card's id>\": it rides on the other. If they differ in any step, document or account, leave both.";

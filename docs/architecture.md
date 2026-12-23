@@ -336,9 +336,9 @@ The detailed table is [state-ownership.md](quality/state-ownership.md). In short
 - Temporal owns workflow progress; activities record outcomes back to
   PostgreSQL.
 - Artifact metadata and bytes have separate owners and a reconciliation journal.
-- The warm-room cache is derived browser state: six warm rooms with the
-  default/maximum 96 connected panes and timed parking disabled.
-- Session revocations are process memory (see [security model](security-model.md)).
+- The warm-room cache is derived browser state: six warm rooms by default, including the active room.
+  The saved Workspace room limit sets residency; the connected-pane setting (default/maximum 96) does not evict rooms. Timed parking stays disabled.
+- Session revocations persist in PostgreSQL and are held in process memory (see [security model](security-model.md)).
 
 ## Feature status
 
@@ -364,7 +364,6 @@ Status labels:
 | Room pane commands | Experimental | `SPACE_ROOM_PANE_COMMANDS_ENABLED` | Off by default; room-agent v3 notes. The Room Agent's mini router was removed on 2026-10-13: its conversation (Room Agent v2) runs every message that is not a direct command. |
 | Chat pane over Codex app-server | Implemented (opt-in) | `codexAppServerTurnWorkflow`, `packages/codex-app-server` | `SPACE_CODEX_APP_SERVER_ENABLED`, `SPACE_ENABLE_CODEX_TURNS` |
 | CLI chat turns | Implemented (opt-in) | `runCliAgentTurn` | `SPACE_ENABLE_CLI_CHAT_TURNS`; one attempt per turn |
-| Swarm execution | Experimental | `apps/api/src/swarm-routes.ts` | `SPACE_SWARM_EXECUTION_ENABLED`; stdio Codex turns only |
 | Space Dots stages 1 and 3 (identity, tool catalog) | Implemented | `apps/api/src/dots-routes.ts`, `dot-tools-gateway.ts` | Needs the PostgreSQL store; see roadmap |
 | Space Dots stage 4 (Goals) | Implemented (opt-in) | `apps/api/src/dot-goals.ts`, `dotGoalWorkflow` | `SPACE_ENABLE_CODEX_TURNS` and the PostgreSQL store |
 | Space Dots stage 2 (Chat UI) | Experimental | Chat pane | Final authenticated proof pending |
@@ -385,7 +384,7 @@ Status labels:
 | Authenticated proof broker | Implemented | `deploy/space-auth-broker`, `scripts/space-authenticated-ui-proof.mjs` | Operator host only; not part of the public installer |
 | Merge queue | Implemented | `scripts/space-queue.mjs` | Operator host only; merge commits from the resolver need owner review |
 | Desktop (Windows, Linux) and Android clients | Implemented | `apps/desktop`, `apps/mobile`, `version.json` pillars | Separate release versions |
-| Persistent session revocation | Planned | — | Today revocation is in memory per API process |
+| Persistent session revocation | Implemented | `apps/api/src/auth.ts` (`SessionRevocationStore`), migration `0154_session_revocations.sql` | While the database is unreachable, new revocations apply in memory only |
 | Per-version CLI canary | Experimental | `scripts/cli-canary.mjs`, `deploy/space-cli-canary.service`/`.timer` (repository only, not installed) | Isolated `--version`/`--help` and launch-gate checks; never promotes ([runtime compatibility](quality/runtime-compatibility.md)) |
 | Real-provider compatibility matrix | Planned | Version and static evidence in [runtime compatibility](quality/runtime-compatibility.md) | Live start/send/interrupt/resume/reconnect proofs per runtime |
 | Temporal time-skipping tests and worker-kill recovery proof | Planned | — | CORE-006 |

@@ -73,7 +73,7 @@ const GOOGLE_STATUS: Record<number, string> = { 400: "INVALID_ARGUMENT", 401: "U
   409: "ABORTED", 426: "FAILED_PRECONDITION", 429: "RESOURCE_EXHAUSTED", 503: "UNAVAILABLE" };
 /** The error in the shape the route's clients parse: Anthropic's, Google's, else OpenAI's. */
 const errorBody = (provider: TenantProvider | null, envelope: GatewayErrorEnvelope, status: number) =>
-  provider === "CLAUDE" ? { type: "error", error: { type: envelope.error.type, message: envelope.error.message, code: envelope.error.code } }
+  provider === "CLAUDE" ? { type: "error", error: envelope.error }
     : provider === "GEMINI" ? { error: { code: status, message: envelope.error.message, status: GOOGLE_STATUS[status] ?? "UNKNOWN", reason: envelope.error.code } }
       : envelope;
 const AI_UNAVAILABLE = gatewayError("ai_unavailable", "Your AI is not available right now. Try again in a minute.", "server_error");

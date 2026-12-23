@@ -218,6 +218,8 @@ export const eventTypeSchema = z.enum([
   "NOTIFICATION_CREATED",
   "NOTIFICATION_UPDATED",
   "NOUS_PANE_BOARD_UPDATED",
+  // The Nous conversation or its status changed (operator 23/12): `{ownerUserId}` only, never stored; the stream is shared, so the draft's text never travels here.
+  "NOUS_UPDATED",
   // The visit bar's test message (operator 13/12): `{ownerUserId, notificationId}` only, never stored or replayed.
   "NOUS_FOCUS_PREVIEW",
   // «Εισερχόμενα» v2: ids only ({threadId, ownerUserId}); the stream is shared, so clients read the Thread and the badge from /api/inbox.
@@ -293,7 +295,7 @@ export const cliToggleRuntimeIds = [
 export const cliToggleRuntimeIdSchema = z.enum(cliToggleRuntimeIds);
 
 // CLI runtimes offered as native-chat providers (model picker). Codex uses its measured
-// app-server route; OpenCode is offered here as well as through its separate HTTP route.
+// app-server route and OpenCode its own HTTP route (its launcher lists no models).
 export const cliChatTurnDefaultRuntimeIds = [
   "cli:claude",
   "cli:gemini",
@@ -303,8 +305,7 @@ export const cliChatTurnDefaultRuntimeIds = [
   "cli:deepseek",
   "cli:cursor",
   "cli:copilot",
-  "cli:hermes",
-  "cli:opencode"
+  "cli:hermes"
 ] as const;
 
 // Fixed dev diagnostic fixtures; no caller-controlled pane modes or launch arguments.
@@ -791,6 +792,7 @@ export const roomPanesResultSchema = z.object({
 
 const persistedTranscriptTokenPattern = /\bsk-[A-Za-z0-9_-]{8,}\b/g;
 const persistedTranscriptLabeledSecretPattern =
+  // format: secret-redaction
   /\b(api[_-]?key|secret|token|password)\s*[:=]\s*([^\s,;]+)/gi;
 // Space Control tokens (space-control-token.ts) are self-identifying: prefix.payload.sig in base64url. Redact them by
 // shape so they vanish even when a CLI echoes the bare value or the SPACE_CONTROL_TOKEN= name (the _TOKEN= label has no
@@ -1010,6 +1012,8 @@ export const agentPaneMessageSchema = z.object({
   role: agentPaneMessageRoleSchema,
   content: z.string(),
   status: agentPaneMessageStatusSchema,
+  /** The request key of the run a user message started (dotFeedOrigin reads who started it). */
+  clientRequestId: requestIdSchema.nullable().optional(),
   createdAt: isoDateTimeSchema.nullable()
 });
 
@@ -1179,6 +1183,9 @@ export const roomAgentPaneStripItemSchema = z.object({
 export const roomAgentEventKindSchema = z.enum(["FINISHED", "WAITING", "QUESTION", "ERROR", "USAGE_LIMIT", "SIGN_IN", "STUCK", "OVERLAP"]);
 /** OPEN: new; HANDLED: the Room Agent acted; ESCALATED: needs the operator; RESOLVED: cleared by itself; ACKED: dismissed. */
 export const roomAgentEventStatusSchema = z.enum(["OPEN", "HANDLED", "ESCALATED", "RESOLVED", "ACKED"]);
+/** What `decision` says, typed: who ended the event. ESCALATED and CONTINUE_MISSED outlive the pane moving on; a RESOLVED event without one ended with the pane itself. */
+export const roomAgentEventOutcomeSchema = z.enum(["ESCALATED", "CONTINUE_MISSED", "ROOM_DELETED", "NOUS", "SENT_TEXT", "COORDINATION_TEXT", "PANE_CONTINUED", "OPERATOR", "ROOM_AGENT", "AUTOPILOT", "GATEWAY"]);
+export type RoomAgentEventOutcome = z.infer<typeof roomAgentEventOutcomeSchema>;
 export const roomAgentEventSchema = z.object({
   eventId: idSchema,
   roomId: idSchema,
@@ -1190,6 +1197,8 @@ export const roomAgentEventSchema = z.object({
   detail: z.string().max(2000).nullable(),
   status: roomAgentEventStatusSchema,
   decision: z.string().max(2000).nullable(),
+  outcome: roomAgentEventOutcomeSchema.nullish(),
+  permissionPrompt: z.boolean().optional(),
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema
 });
@@ -1995,6 +2004,10 @@ export const agentRuntimeSchema = z.object({
   capabilities: z.array(agentRuntimeCapabilitySchema).min(1).max(4),
   cliAdapter: cliAdapterContractSchema.optional(),
   adapterStatus: agentRuntimeAdapterStatusSchema,
+  /** DISABLED because this SpaceApp image does not ship the CLI, not because it is switched off. */
+  notInstalled: z.literal(true).optional(),
+  /** Signed in, but its plan's quota is used up: the CLI opens, Chat does not offer it. */
+  quotaExhausted: z.literal(true).optional(),
   authMode: agentRuntimeAuthModeSchema,
   authState: agentRuntimeAuthStateSchema,
   authReason: z.string().min(1).max(500),
@@ -2154,7 +2167,8 @@ export const cliVpnProfilesSchema = z.object({
   azure: cliVpnConnectionSchema.optional(),
   upcloud: cliVpnConnectionSchema.optional(),
   "civo-host2": cliVpnConnectionSchema.optional(),
-  hetzner: cliVpnConnectionSchema.optional()
+  hetzner: cliVpnConnectionSchema.optional(),
+  azure2: cliVpnConnectionSchema.optional()
 }).strict();
 
 export const cliEgressRuntimeStatusSchema = z
@@ -3645,7 +3659,7 @@ export const browserFrameSchema = z.object({
   viewport: browserSessionViewportSchema,
   currentUrl: z.string().url().nullable(),
   title: z.string().max(500).nullable(),
-  screenshotDataUrl: z.string().startsWith("data:image/png;base64,").max(10 * 1024 * 1024).nullable(),
+  screenshotDataUrl: z.string().startsWith("data:image/png;base64,").max(10 * 1024 * 1024).nullable(), // format: mime
   capturedAt: isoDateTimeSchema
 });
 
@@ -4217,12 +4231,14 @@ export const spaceAgentMessageRecordSchema = z.object({
   role: agentPaneMessageRoleSchema,
   content: z.string(),
   status: agentPaneMessageStatusSchema,
+  clientRequestId: requestIdSchema.nullable().optional(),
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema
 });
 
 export const createSpaceAgentMessageInputSchema = spaceAgentMessageRecordSchema
   .omit({
+    clientRequestId: true,
     dotId: true,
     messageId: true,
     createdAt: true,
@@ -4515,7 +4531,7 @@ export const voiceRealtimeDelegateResponseSchema = z.object({
   }).nullable(),
   message: z.string().nullable(),
   telemetry: z.object({
-    provider: z.enum(["google", "vercel", "openai"]).nullable(),
+    provider: z.enum(["gateway", "google", "vercel", "openai"]).nullable(),
     model: z.string().nullable(),
     latencyMs: z.number().int().min(0),
     attempt: z.number().int().min(0),
@@ -4836,6 +4852,8 @@ export const codexThreadItemSchema = z.object({
   content: z.string(),
   toolName: z.string().min(1).max(200).nullable().default(null),
   rawType: z.string().min(1).max(120).nullable().default(null),
+  /** The exit code a command's output names. */
+  exitCode: z.number().int().optional(),
   createdAt: isoDateTimeSchema.nullable()
 });
 
@@ -4963,7 +4981,7 @@ export const codexUsageAccountSchema = z
 
 export const codexUsageAccountListSchema = z
   .object({
-    data: z.array(codexUsageAccountSchema).max(100),
+    data: z.array(codexUsageAccountSchema),
     pagination: paginationSchema,
     source: z.string().min(1).max(160),
     isStale: z.boolean(),
@@ -5047,7 +5065,7 @@ export const claudeUsageAccountSchema = z
     weeklyScope: z.string().max(60).nullable(),
     sampledAt: isoDateTimeSchema.nullable(),
     // GATEWAY only: the accounts the gateway routes to (paused and deactivated ones excluded); absent when unknown.
-    pool: z.array(claudeGatewayPoolAccountSchema).max(50).optional(),
+    pool: z.array(claudeGatewayPoolAccountSchema).optional(),
     // The Space Gateway account holding this profile's e-mail (the Resources "Resets N" button spends on it) and its
     // reset credits that give a fresh week (`gatewayWeekResetCredits`, operator nous_msg:2cdc2f9a); absent when the gateway holds none.
     gatewayAccountId: z.string().nullable().optional(),
@@ -5075,7 +5093,7 @@ export const claudeUsageAccountSchema = z
 
 export const claudeUsageAccountListSchema = z
   .object({
-    data: z.array(claudeUsageAccountSchema).max(100),
+    data: z.array(claudeUsageAccountSchema),
     pagination: paginationSchema,
     source: z.string().min(1).max(160),
     isStale: z.boolean(),
@@ -5129,7 +5147,7 @@ export const codexResetCreditAvailabilityAccountSchema = z
 
 export const codexResetCreditAvailabilitySchema = z
   .object({
-    data: z.array(codexResetCreditAvailabilityAccountSchema).max(100),
+    data: z.array(codexResetCreditAvailabilityAccountSchema),
     source: z.literal("space-gateway"),
     isStale: z.boolean(),
     error: z.string().min(1).max(500).nullable(),
@@ -5268,9 +5286,9 @@ export const toolbarModelStatsSchema = z
   .object({
     windowMinutes: z.number().int().min(1).max(1440),
     sampledAt: isoDateTimeSchema,
-    models: z.array(toolbarModelStatsModelSchema).max(50),
+    models: z.array(toolbarModelStatsModelSchema),
     sources: z.array(z.string().min(1)),
-    errors: z.array(z.string()).max(20)
+    errors: z.array(z.string())
   })
   .strict();
 
@@ -5921,6 +5939,10 @@ export const systemServiceUnitSchema = z.object({
   activeState: z.string().min(1).max(80),
   subState: z.string().min(1).max(80),
   unitFileState: z.string().max(80).nullable(),
+  /** Last start: a running service's last restart, a one-shot's last run. */
+  lastStartedAt: z.string().datetime().nullable().optional(),
+  /** Restarts systemd did on its own after a crash since the last manual start. */
+  automaticRestarts: z.number().int().min(0).optional(),
   timerActivates: z.string().min(1).max(300).nullable(),
   timerNextElapse: z.string().datetime().nullable(),
   timerLastTrigger: z.string().datetime().nullable()
@@ -6212,7 +6234,9 @@ export const cliUpdateAllEndpointSchema = z
     custom: z.array(cliUpdateAllCustomProcedureSchema).max(64),
     installedVersion: z.string().trim().min(1).max(160).nullable().optional(),
     availableVersion: z.string().trim().min(1).max(160).nullable().optional(),
-    updateAvailable: z.boolean().optional()
+    updateAvailable: z.boolean().optional(),
+    /** A newer version exists that the update never installs until a reviewed Space change ships. */
+    updateHeld: z.boolean().optional()
   })
   .strict();
 export const cliUpdateAllDetectionSchema = z
@@ -6600,6 +6624,7 @@ export const mcpToolSchema = z.object({
 });
 
 const capabilityBridgeStatusSchema = z.enum(["VERIFIED", "ENABLED", "DISABLED", "WARN", "ERROR"]);
+// format: secret-redaction
 const capabilityBridgeSensitivePattern = /api[_-]?key|secret|password|token/gi;
 const capabilityBridgeTextSchema = (maxLength: number) =>
   z
@@ -6676,7 +6701,7 @@ export const spaceCapabilitySnapshotSchema = z.object({
   statusReason: capabilityBridgeTextSchema(500),
   sources: z.array(spaceCapabilitySourceSchema).max(50),
   mcpServers: z.array(spaceCapabilityMcpServerSchema).max(100),
-  skills: z.array(spaceCapabilitySkillSchema).max(300),
+  skills: z.array(spaceCapabilitySkillSchema),
   memory: spaceCapabilityMemorySchema,
   vscode: z.object({
     extensions: z.array(spaceCapabilityVsCodeExtensionSchema).max(200)
@@ -7016,6 +7041,8 @@ export const dummyTurnInputSchema = z.object({
   // Space Dots Stage 3 (additive): a gateway-enabled native Chat turn.
   dotId: dotIdSchema.optional(),
   toolGateway: z.literal("space-dot-tools-v1").optional(),
+  /** Where a Claude Code turn calls the gateway; a Codex turn has it in the thread. */
+  toolGatewayMcpUrl: z.string().url().optional(),
   developerContext: z.string().trim().min(1).max(16000).optional(),
   // Stage 4: work the Dot proposed itself runs read-only, whatever the session's mode.
   dotWorkMode: z.literal("PROACTIVE").optional()
@@ -7427,6 +7454,7 @@ export const memoryGraphSnapshotSchema = z
     });
   });
 
+// format: iso-date
 export const memoryGraphMonthSchema = z.string().regex(/^(?:20\d{2}-(?:0[1-9]|1[0-2])|all)$/);
 
 export const memoryGraphFiltersSchema = z.object({
@@ -7468,9 +7496,9 @@ export const memoryGraphOverviewPayloadSchema = memoryGraphPayloadSchema
 export const memoryGraphNodeDetailSchema = z.object({
   node: memoryGraphNodeSchema,
   record: memoryGraphRecordSchema.nullable(),
-  relatedNodes: z.array(memoryGraphNodeSchema).max(500),
-  relatedEdges: z.array(memoryGraphEdgeSchema).max(1000).default([]),
-  issues: z.array(memoryGraphIssueSchema).max(500)
+  relatedNodes: z.array(memoryGraphNodeSchema),
+  relatedEdges: z.array(memoryGraphEdgeSchema).default([]),
+  issues: z.array(memoryGraphIssueSchema)
 });
 
 export const listMemoryGraphQuerySchema = paginationRequestSchema.extend({
@@ -7494,7 +7522,7 @@ export const listMemoryGraphOverviewQuerySchema = listMemoryGraphQuerySchema.omi
 
 export const memoryCalendarQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100).optional(),
-  month: z.string().regex(/^(?:20\d{2}-(?:0[1-9]|1[0-2])|all)$/).optional(),
+  month: memoryGraphMonthSchema.optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
 });
 
@@ -7776,8 +7804,8 @@ export const memoryConsolidationCommandResponseSchema = z
 export const memoryConsolidationDetailSchema = z
   .object({
     run: memoryConsolidationRunSchema,
-    findings: z.array(memoryConsolidationFindingSchema).max(500),
-    operations: z.array(memoryConsolidationOperationSchema).max(500),
+    findings: z.array(memoryConsolidationFindingSchema),
+    operations: z.array(memoryConsolidationOperationSchema),
     maintenanceEnabled: z.boolean(),
     mutationsEnabled: z.boolean()
   })
@@ -8923,28 +8951,28 @@ export const defaultVoiceComposerSettings = voiceComposerSettingsSchema.parse({}
 export const defaultKeyboardAutocorrectSettings = keyboardAutocorrectSettingsSchema.parse({});
 export const defaultLivePaneSettings = livePaneSettingsSchema.parse({});
 
-/** The agent new Job Copilot panes open with, chosen once in the launch dialog; Settings → Job Copilot and Setup → Agent change it. */
+/** The agent new Job Copilot panes open with, chosen once in the launch dialog; Settings → Copilots and Setup → Agent change it. */
 export const jobCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export type JobCopilotLaunchSettings = z.infer<typeof jobCopilotLaunchSettingsSchema>;
-/** The same for Mail Copilot panes (Settings → Mail Copilot). */
+/** The same for Mail Copilot panes (Settings → Copilots). */
 export const mailCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export type MailCopilotLaunchSettings = z.infer<typeof mailCopilotLaunchSettingsSchema>;
-/** The same for Marketing Copilot panes (Settings → Marketing Copilot). */
+/** The same for Marketing Copilot panes (Settings → Copilots). */
 export const marketingCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export type MarketingCopilotLaunchSettings = z.infer<typeof marketingCopilotLaunchSettingsSchema>;
-/** The same for Freelance Copilot panes (Settings → Freelance Copilot). */
+/** The same for Freelance Copilot panes (Settings → Copilots). */
 export const freelanceCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export type FreelanceCopilotLaunchSettings = z.infer<typeof freelanceCopilotLaunchSettingsSchema>;
-/** The same for Design panes (Settings → Design); the designer defaults to Claude Code. */
+/** The same for Design panes (Settings → Copilots); the designer defaults to Claude Code. */
 export const designLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export type DesignLaunchSettings = z.infer<typeof designLaunchSettingsSchema>;
-/** The same for App Studio panes (Settings → App Studio); the agent defaults to Claude Code. */
+/** The same for App Studio panes (Settings → Copilots); the agent defaults to Claude Code. */
 export const appStudioLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export type AppStudioLaunchSettings = z.infer<typeof appStudioLaunchSettingsSchema>;
 export const securityCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export const monitoringCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export const engineerCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
-/** The same for Video panes (Settings → Video); the agent defaults to Claude Code. */
+/** The same for Video panes (Settings → Copilots); the agent defaults to Claude Code. */
 export const videoLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export type VideoLaunchSettings = z.infer<typeof videoLaunchSettingsSchema>;
 
@@ -9011,6 +9039,8 @@ export const userSettingsSchema = z.object({
   optionalModules: z.array(z.string()).optional(),
   /** Open tabs each Browser pane may hold; a new tab from an agent or the operator waits for one to close. */
   tabsPerBrowser: z.number().int().min(1).max(MAX_TABS_PER_BROWSER).default(MAX_TABS_PER_BROWSER),
+  /** CLI panes that may run together; a pane started past it waits for one to stop. 0 = No limit. */
+  cliPanesAtOnce: z.number().int().min(0).default(0),
   cliImagePreviewLimit: z.number().int().min(1).max(24).default(12),
   terminalFontSize: z.number().int().min(8).max(48).default(13),
   showSessionDebugIds: z.boolean().default(false),
@@ -9055,6 +9085,8 @@ export const userSettingsSchema = z.object({
   securityCopilot: securityCopilotLaunchSettingsSchema.nullable().optional(),
   monitoringCopilot: monitoringCopilotLaunchSettingsSchema.nullable().optional(),
   engineerCopilot: engineerCopilotLaunchSettingsSchema.nullable().optional(),
+  /** Unset reads as On (engineerCopilotOn). */
+  engineerCopilotEnabled: z.boolean().optional().catch(undefined),
   video: videoLaunchSettingsSchema.nullable().optional(),
   /** The operator's own colour combinations in the Design Studio (the built-in ones are DESIGN_COLOR_PRESETS). */
   designColorPresets: z.array(designColorPresetSchema).optional(),
@@ -9106,6 +9138,7 @@ export const updateUserSettingsInputSchema = z.object({
   browserPanesPerRoom: z.number().int().min(1).max(MAX_BROWSER_PANES_PER_ROOM).optional(),
   optionalModules: z.array(z.string()).optional(),
   tabsPerBrowser: z.number().int().min(1).max(MAX_TABS_PER_BROWSER).optional(),
+  cliPanesAtOnce: z.number().int().min(0).optional(),
   cliImagePreviewLimit: z.number().int().min(1).max(24).optional(),
   terminalFontSize: z.number().int().min(8).max(48).optional(),
   showSessionDebugIds: z.boolean().optional(),
@@ -9156,6 +9189,7 @@ export const updateUserSettingsInputSchema = z.object({
   securityCopilot: securityCopilotLaunchSettingsSchema.nullable().optional(),
   monitoringCopilot: monitoringCopilotLaunchSettingsSchema.nullable().optional(),
   engineerCopilot: engineerCopilotLaunchSettingsSchema.nullable().optional(),
+  engineerCopilotEnabled: z.boolean().optional(),
   video: videoLaunchSettingsSchema.nullable().optional(),
   designColorPresets: z.array(designColorPresetSchema).optional(),
   designStudioMode: z.enum(["SIMPLE", "ADVANCED"]).optional(),
@@ -9179,6 +9213,8 @@ export const authMeSchema = z.object({
   googleAuthEnabled: z.boolean().optional(),
   /** Optional modules the server has on (SPACE_OPTIONAL_MODULES); absent from older servers. */
   optionalModules: z.array(z.string()).optional(),
+  /** The public SpaceApp install, not Space's own server; absent from older servers. */
+  publicInstall: z.boolean().optional(),
   settings: userSettingsSchema.nullable().optional()
 });
 
@@ -9277,7 +9313,8 @@ export const setupClaimResponseSchema = z.object({
   onboardingVersion: z.number().int().positive(),
   isOnboardingComplete: z.boolean(),
   starterRoomId: idSchema,
-  optionalModules: z.array(z.string()).optional()
+  optionalModules: z.array(z.string()).optional(),
+  publicInstall: z.boolean().optional()
 });
 
 export const setupConnectionStateSchema = z.enum(["CONNECTED", "NEEDS_SETUP", "UNAVAILABLE", "CHECKING"]);
@@ -9334,6 +9371,7 @@ export const setupConnectionCheckStageSchema = z.enum([
   "Confirming credential identity",
   "Saving result",
   "Verified",
+  "Ready",
   "Quota limited",
   "Timed out",
   "Needs setup",
@@ -9900,14 +9938,13 @@ export const TASK_QUOTA_RETRY_GAP_MS = 10 * 60_000;
 /** Technical: failures older than this are history, never retried (a deploy does not rerun the backfilled past; the task's next run covers it). */
 export const TASK_QUOTA_RETRY_WINDOW_MS = 12 * 3_600_000;
 export type TaskRunReason = z.infer<typeof taskRunReasonSchema>;
-const QUOTA_TEXT = /limit|quota|no.?accounts|credit|spent|rate.?limit|no room|429/i;
-/** source: the report's (AUTO: Space saw the pane's model or host fail; AGENT: the pane's own); none: Space's dispatcher decided it. */
-export function taskRunReasonOf(status: TaskRunStatus, text: string, source?: string): TaskRunReason | null {
+/** source: the report's (AUTO: Space saw the pane's model or host fail; AGENT: the pane's own); none: Space's dispatcher decided it. quota: they said a provider had no room. */
+export function taskRunReasonOf(status: TaskRunStatus, { source, quota }: { source?: string | undefined; quota?: boolean | undefined }): TaskRunReason | null {
   if (status === "NO_REPORT") return "NO_REPORT_TIMEOUT";
   if (status === "SKIPPED") return "SKIPPED";
   if (status !== "FAILED") return null;
   if (source === "AGENT") return "TASK_FAILED";
-  return QUOTA_TEXT.test(text) ? "INFRA_QUOTA" : "ROUTE";
+  return quota ? "INFRA_QUOTA" : "ROUTE";
 }
 /** One step of a run's log, written by the database on each change of its status, reason, pane, detail or report. */
 export const taskRunEventSchema = z.object({

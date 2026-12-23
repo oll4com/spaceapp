@@ -43,7 +43,8 @@ describe("responses that answer NOOP exactly when nothing is removed", () => {
       expect(issues("NOOP", 2)).toEqual(refused);
       for (const status of item.statuses) {
         expect(issues(status, 2)).toEqual([]);
-        expect(issues(status, 0)).toEqual(refused);
+        // PARTIAL reports failures, so it may have removed nothing.
+        expect(issues(status, 0)).toEqual(status === "PARTIAL" ? [] : refused);
       }
     });
   }

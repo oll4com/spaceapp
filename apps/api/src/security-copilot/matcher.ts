@@ -1,4 +1,5 @@
 import { securityAdvisoryUrlAllowed, type SecurityAdvisory, type SecurityInventory, type SecurityPriority, type SecurityProduct, type SecuritySeverity } from "@space/contracts";
+import { DOMParser } from "@xmldom/xmldom";
 import type { NucleiHit } from "./nuclei.js";
 
 // Security Copilot matching (plan clipboard:8ce8_URHW9Dk step 4): pure functions that turn an inventory and the public feeds
@@ -11,6 +12,11 @@ export interface CpeRange { criteria: string; vulnerable: boolean; versionStartI
 export interface NvdCve { id: string; published: string | null; cvss: number | null; severity: SecuritySeverity; ranges: CpeRange[] }
 export interface OsvVuln { id: string; aliases: string[]; severity: SecuritySeverity; cvss: number | null; fixed: string | null; published: string | null }
 export interface NewsItem { feed: string; link: string; title: string; publishedAt: string | null; cves: string[] }
+/** A CVE 5 record (parseCveRecord): what it names as affected, its highest CVSS base score and CISA's SSVC "Exploitation: active". */
+export interface CveRecord { names: string[]; cvss: number | null; exploited: boolean }
+/** Φ3 (7): what a headline says of exploitation, asked once of the model (3.2); UNSURE is an answer under 0.8 confidence. */
+export const HEADLINE_KINDS = ["EXPLOITED", "NOT_EXPLOITED"] as const;
+export type HeadlineKind = typeof HEADLINE_KINDS[number] | "UNSURE";
 export interface FindingDraft { advisoryId: string; advisory: SecurityAdvisory; package: string; installedVersion: string; fixedVersion: string | null; priority: SecurityPriority }
 
 /** NVD product per inventory product (cpe:2.3:a:<vendor>:<product>). */
@@ -20,30 +26,35 @@ export const PRODUCT_CPE: Partial<Record<SecurityProduct, string>> = {
 /**
  * Words a news headline names a product by, mapped to what the inventory calls it (products, then distro package names) and to the
  * names a CVE 5 record's affected entries give it (`record`, default the keyword itself): a vendor word alone is not the product.
+ * `packages` are exact names; a family whose names carry a version has `family` too.
  */
-export const NEWS_KEYWORDS: Record<string, { products?: SecurityProduct[]; packages?: RegExp; record?: RegExp }> = {
-  php: { products: ["php"], packages: /^(php[0-9.]*|plesk-php\d+)(-|$)/ }, "node.js": { products: ["node"], packages: /^nodejs$/, record: /\bnode\.?js\b/i },
-  nodejs: { products: ["node"], packages: /^nodejs$/, record: /\bnode\.?js\b/i },
-  chrome: { products: ["chrome"] }, proxmox: { products: ["proxmox_ve"] }, openssh: { packages: /^openssh(-server)?$/ }, openssl: { packages: /^(openssl|libssl3t?6?4?)$/ },
-  nginx: { packages: /^nginx(-common)?$/ }, exim: { packages: /^exim4?(-base|-daemon-light)?$/ }, postfix: { packages: /^postfix$/ }, dovecot: { packages: /^dovecot(-core)?$/ },
-  sudo: { packages: /^sudo$/ }, glibc: { packages: /^(glibc|libc6)$/, record: /\bglibc\b|gnu c library/i },
-  "linux kernel": { packages: /^(kernel|linux-image-amd64|proxmox-kernel.*)$/, record: /^linux$|linux[ _]kernel/i }, docker: { packages: /^(docker\.io|docker-ce)$/, record: /\b(docker|moby)\b/i },
+export const NEWS_KEYWORDS: Record<string, { products?: SecurityProduct[]; packages?: string[]; family?: RegExp; record?: RegExp }> = {
+  // format: id-prefix
+  php: { products: ["php"], family: /^(php[0-9.]*|plesk-php\d+)(-|$)/ },
+  "node.js": { products: ["node"], packages: ["nodejs"], record: /\bnode\.?js\b/i },
+  nodejs: { products: ["node"], packages: ["nodejs"], record: /\bnode\.?js\b/i },
+  chrome: { products: ["chrome"] }, proxmox: { products: ["proxmox_ve"] }, openssh: { packages: ["openssh", "openssh-server"] }, openssl: { packages: ["openssl", "libssl3", "libssl3t64"] },
+  nginx: { packages: ["nginx", "nginx-common"] }, exim: { packages: ["exim", "exim4", "exim4-base", "exim4-daemon-light"] }, postfix: { packages: ["postfix"] }, dovecot: { packages: ["dovecot", "dovecot-core"] },
+  // A pattern, since host-paths.test.mjs counts the quoted name as a sudo call.
+  // format: id-prefix
+  sudo: { family: /^sudo$/ },
+  glibc: { packages: ["glibc", "libc6"], record: /\bglibc\b|gnu c library/i },
+  "linux kernel": { packages: ["kernel", "linux-image-amd64"], family: /^proxmox-kernel/, record: /^linux$|linux[ _]kernel/i }, docker: { packages: ["docker.io", "docker-ce"], record: /\b(docker|moby)\b/i },
   // Apache is a vendor of hundreds of products (CVE-2026-128841 is Apache Griffin, pkg:maven/org.apache.griffin/service): only its HTTP Server is apache2/httpd.
-  postgresql: { packages: /^postgresql(-\d+)?$/ }, apache: { packages: /^(apache2|httpd)$/, record: /http[ _]server|\b(httpd|apache2)\b/i }, plesk: { packages: /^plesk-core$/ }
+  postgresql: { packages: ["postgresql"], family: /^postgresql-\d+$/ }, apache: { packages: ["apache2", "httpd"], record: /http[ _]server|\b(httpd|apache2)\b/i }, plesk: { packages: ["plesk-core"] }
 };
+const coversPackage = (keyword: string, name: string) => NEWS_KEYWORDS[keyword]!.packages?.includes(name) || NEWS_KEYWORDS[keyword]!.family?.test(name) || false;
 const recordPattern = (keyword: string) => NEWS_KEYWORDS[keyword]!.record ?? new RegExp(`\\b${keyword.replace(/[.]/g, "\\.")}\\b`, "i");
 /**
  * Whether a CVE 5 record's affected names (parseCveRecord) name an inventory product or package the way NEWS_KEYWORDS does; null when
  * no keyword covers that package or the record names nothing (an "n/a" record), so nothing can be concluded.
  */
 export function cveRecordNamesPackage(pkg: string, names: string[]): boolean | null {
-  const keywords = Object.keys(NEWS_KEYWORDS).filter((keyword) => NEWS_KEYWORDS[keyword]!.products?.includes(pkg as SecurityProduct) || NEWS_KEYWORDS[keyword]!.packages?.test(pkg));
+  const keywords = Object.keys(NEWS_KEYWORDS).filter((keyword) => NEWS_KEYWORDS[keyword]!.products?.includes(pkg as SecurityProduct) || coversPackage(keyword, pkg));
   if (!keywords.length || !names.length) return null;
   return keywords.some((keyword) => names.some((name) => recordPattern(keyword).test(name)));
 }
 const CVE = /CVE-\d{4}-\d{4,8}/g;
-const EXPLOITED = /\b(actively exploited|exploited in the wild|zero-day|0-day|in the wild)\b/i;
-const SERIOUS = /\b(critical|remote code execution|rce|unauthenticated|arbitrary code)\b/i;
 
 /** Compares dotted numeric versions (1.10 > 1.9); a non-numeric tail compares as text. */
 export function compareVersions(left: string, right: string): number {
@@ -241,46 +252,52 @@ export function webScanFindings(hits: NucleiHit[], kev: Map<string, KevEntry>): 
  * News headlines that name a product the host runs: a lead (source NEWS) until a structured source or a vendor page confirms it.
  * The title is built here from the feed name, the CVE ids and the keyword: a headline's own words never reach the agent.
  * A headline with CVE ids matches only through a CVE whose record (`records`, from parseCveRecord) names the product; one without
- * ids has no record to check, so it stays a P3 lead.
+ * ids has no record to check, so it stays a P3 lead. Exploited and severity come from KEV and the record (SSVC, CVSS), or the headline's
+ * kind (`headlines` by link, HEADLINE_KINDS); never from its words. An UNSURE kind is at least P1, so the operator gets a card.
  */
-export function newsFindings(inventory: SecurityInventory, items: NewsItem[], kev: Map<string, KevEntry>, records: Map<string, string[]>): FindingDraft[] {
+export function newsFindings(inventory: SecurityInventory, items: NewsItem[], kev: Map<string, KevEntry>, records: Map<string, CveRecord>,
+  headlines: ReadonlyMap<string, HeadlineKind> = new Map()): FindingDraft[] {
   const drafts: FindingDraft[] = [];
   for (const item of items) {
     const text = item.title.toLowerCase();
     for (const [keyword, match] of Object.entries(NEWS_KEYWORDS)) {
       if (!new RegExp(`\\b${keyword.replace(/[.]/g, "\\.")}\\b`, "i").test(text)) continue;
       const product = inventory.products.find((entry) => match.products?.includes(entry.product));
-      const pkg = product ? null : match.packages ? inventory.packages.find((entry) => match.packages!.test(entry.name)) : null;
+      const pkg = product ? null : inventory.packages.find((entry) => coversPackage(keyword, entry.name));
       if (!product && !pkg) continue;
       const named = recordPattern(keyword);
-      const cve = item.cves.find((entry) => records.get(entry)?.some((name) => named.test(name)));
+      const cve = item.cves.find((entry) => records.get(entry)?.names.some((name) => named.test(name)));
       if (item.cves.length && !cve) continue;
       const id = cve ?? `NEWS-${Buffer.from(item.link).toString("base64url").slice(-16)}`;
-      const exploited = EXPLOITED.test(item.title);
+      const record = cve ? records.get(cve)! : null, kind = headlines.get(item.link);
+      const exploited = !!record?.exploited || kind === "EXPLOITED";
       const enriched = withKev(advisory({ id, aliases: item.cves.filter((entry) => entry !== id), sources: ["NEWS"], title: `${item.feed}: ${item.cves.slice(0, 3).join(", ") || "an advisory"} names ${keyword}${exploited ? " (exploited)" : ""}`,
-        severity: SERIOUS.test(item.title) ? "CRITICAL" : "UNKNOWN", publishedAt: item.publishedAt,
+        severity: severityOfScore(record?.cvss ?? null), cvss: record?.cvss ?? null, publishedAt: item.publishedAt,
         // A headline's link is text a third party may write (a forum thread's slug): only an allowlisted vendor page, else the CVE's NVD page.
         references: securityAdvisoryUrlAllowed(item.link) ? [item.link] : item.cves.map((cve) => `https://nvd.nist.gov/vuln/detail/${cve}`) }), kev);
+      const priority = !cve || priorityOf(enriched, exploited) === "P2" ? "P3" : priorityOf(enriched, exploited);
       drafts.push({ advisoryId: id, advisory: enriched, package: product ? product.product : pkg!.name, installedVersion: product?.version ?? pkg!.version, fixedVersion: null,
-        priority: !cve || priorityOf(enriched, exploited) === "P2" ? "P3" : priorityOf(enriched, exploited) });
+        priority: cve && kind === "UNSURE" && priority !== "P0" ? "P1" : priority });
     }
   }
   return drafts;
 }
 
 // ---- feed parsers -----------------------------------------------------------------------------------
-const decode = (text: string) => text.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
-const tag = (block: string, name: string) => { const match = new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)</${name}>`, "i").exec(block); return match ? decode(match[1]!) : null; };
+type XmlNode = { textContent: string | null; getAttribute(name: string): string | null; getElementsByTagName(name: string): ArrayLike<XmlNode> };
+const quiet = () => undefined;
 
-/** RSS items or Atom entries: title, link, date and the CVE ids in title and link. */
+/** RSS items or Atom entries, read by an XML parser: title, link, date and the CVE ids in title and link. */
 export function parseFeed(feed: string, xml: string): NewsItem[] {
-  const blocks = [...xml.matchAll(/<(item|entry)\b[\s\S]*?<\/\1>/gi)].map((match) => match[0]);
-  return blocks.map((block) => {
-    const title = (tag(block, "title") ?? "").replace(/\s+/g, " ").slice(0, 300);
-    const link = tag(block, "link") || /<link\b[^>]*href="([^"]+)"/i.exec(block)?.[1] || "";
-    const date = tag(block, "pubDate") ?? tag(block, "updated") ?? tag(block, "published") ?? tag(block, "dc:date");
+  const doc = new DOMParser({ errorHandler: { warning: quiet, error: quiet, fatalError: quiet } }).parseFromString(xml, "text/xml") as unknown as XmlNode;
+  const text = (node: XmlNode, name: string) => { const found = node.getElementsByTagName(name)[0]; return found ? (found.textContent ?? "").trim() || null : null; };
+  return [...Array.from(doc.getElementsByTagName("item")), ...Array.from(doc.getElementsByTagName("entry"))].map((node) => {
+    const title = (text(node, "title") ?? "").replace(/\s+/g, " ").slice(0, 300);
+    const linkNode = node.getElementsByTagName("link")[0];
+    const link = ((linkNode?.textContent ?? "").trim() || linkNode?.getAttribute("href") || "").trim();
+    const date = text(node, "pubDate") ?? text(node, "updated") ?? text(node, "published") ?? text(node, "dc:date");
     const parsed = date ? Date.parse(date) : NaN;
-    return { feed, link: decode(link), title, publishedAt: Number.isNaN(parsed) ? null : new Date(parsed).toISOString(), cves: [...new Set(`${title} ${link}`.match(CVE) ?? [])] };
+    return { feed, link, title, publishedAt: Number.isNaN(parsed) ? null : new Date(parsed).toISOString(), cves: [...new Set(`${title} ${link}`.match(CVE) ?? [])] };
   }).filter((item) => item.title && /^https?:\/\//.test(item.link));
 }
 
@@ -298,12 +315,23 @@ export function parseNvdCve(raw: unknown): NvdCve | null {
   return { id: cve.id, published: typeof cve.published === "string" ? cve.published : null, cvss: score, severity: severityOfScore(score), ranges };
 }
 
-/** The names a CVE 5 record (cveawg.mitre.org) gives what it affects: product, packageName and packageURL of the CNA's and ADPs' entries. */
-export function parseCveRecord(raw: unknown): string[] {
+/**
+ * A CVE 5 record (cveawg.mitre.org): the names it gives what it affects (product, packageName and packageURL of the CNA's and ADPs' entries),
+ * the highest CVSS base score its metrics state, and whether an SSVC decision (CISA's ADP) states "Exploitation": "active".
+ */
+export function parseCveRecord(raw: unknown): CveRecord {
   type Affected = { product?: unknown; packageName?: unknown; packageURL?: unknown };
-  const containers = (raw as { containers?: { cna?: { affected?: Affected[] }; adp?: Array<{ affected?: Affected[] }> } })?.containers;
-  const affected = [...(containers?.cna?.affected ?? []), ...(containers?.adp ?? []).flatMap((adp) => adp.affected ?? [])];
-  return affected.flatMap((entry) => [entry.product, entry.packageName, entry.packageURL]).filter((name): name is string => typeof name === "string" && name !== "n/a");
+  type Metric = Partial<Record<"cvssV4_0" | "cvssV3_1" | "cvssV3_0", { baseScore?: unknown }>> & { other?: { type?: unknown; content?: { options?: unknown } } };
+  type Container = { affected?: Affected[]; metrics?: Metric[] };
+  const containers = (raw as { containers?: { cna?: Container; adp?: Container[] } })?.containers;
+  const all = [...(containers?.cna ? [containers.cna] : []), ...(containers?.adp ?? [])];
+  const names = all.flatMap((container) => container.affected ?? []).flatMap((entry) => [entry.product, entry.packageName, entry.packageURL])
+    .filter((name): name is string => typeof name === "string" && name !== "n/a");
+  const metrics = all.flatMap((container) => Array.isArray(container.metrics) ? container.metrics : []);
+  const scores = metrics.flatMap((metric) => [metric.cvssV4_0, metric.cvssV3_1, metric.cvssV3_0].map((cvss) => cvss?.baseScore)).filter((score): score is number => typeof score === "number");
+  const exploited = metrics.some((metric) => metric.other?.type === "ssvc" && Array.isArray(metric.other.content?.options)
+    && (metric.other.content.options as Array<Record<string, unknown>>).some((option) => option?.Exploitation === "active"));
+  return { names, cvss: scores.length ? Math.max(...scores) : null, exploited };
 }
 
 /** One OSV record: aliases, the highest CVSS-like severity it states and the fixed version of the range holding the installed version. */

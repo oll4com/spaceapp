@@ -88,8 +88,10 @@ export function requestProvider(path: string, anthropicVersion: boolean, keyOnly
   if (/^\/v1\/messages(?:\/|$)/.test(path)) return keyOnlyClaude ? "claude_opencode" : "claude";
   // /pools/space lists CLAUDE_OPENCODE's models through the same hand-off as its messages (space-pool.ts forwardHeaders).
   if (path === "/v1/models") return keyOnlyClaude ? "claude_opencode" : anthropicVersion ? "claude" : "codex";
+  // format: url
   if (/^\/(?:v1\/(?:responses|chat\/completions)|backend-api\/codex)(?:\/|$)/.test(path)) return "codex";
   // The pooled Antigravity model calls a key reaches (antigravity-proxy.ts antigravityKeyTenant).
+  // format: url
   if (/^\/v1internal:(?:generateContent|streamGenerateContent)$/.test(path)) return "antigravity";
   if (path === "/images/v1/generate") {
     return model && Object.hasOwn(IMAGE_MODELS, model) ? IMAGE_MODELS[model as ImageModel].toLowerCase() : null;
@@ -179,7 +181,7 @@ export function checkKeyLimits(key: GatewayApiKeyRecord | null, model: string | 
       throw new PolicyRejection(429, gatewayError("rate_limit_exceeded",
         `API key ${kind} ${limit.limitWindow.toLowerCase()} limit exceeded${limit.modelFilter ? ` for model ${limit.modelFilter}` : ""}`
         + ` (key "${key.name}": ${amount(limit.currentValue)} used of its ${amount(limit.maxValue)} cap; an admin raises it in Space Gateway > API keys). Try again in ${wait}s`,
-        "rate_limit_error"));
+        "rate_limit_error", "gateway_key"));
     }
   }
 }

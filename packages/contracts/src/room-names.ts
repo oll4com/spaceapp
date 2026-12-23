@@ -1,3 +1,5 @@
+import { isEngineerTab } from "./engineer-copilot.js";
+
 export const MAX_ROOMS = 6;
 /** Highest room limit Settings offers: one per room name. */
 export const MAX_ROOM_LIMIT = 16;
@@ -7,6 +9,17 @@ export const MAX_PANES_PER_ROOM = 16;
 export const MAX_BROWSER_PANES_PER_ROOM = 6;
 /** Most tabs Settings → Workspace → Rooms lets one browser hold (operator 13/12: «έως 6 … ανά browser»). */
 export const MAX_TABS_PER_BROWSER = 6;
+
+/** Titles of the Browser panes Space opens for agents: a plain start and a subagent slot. */
+export const CLI_BROWSER_TITLE = "CLI Browser";
+export const SLOT_BROWSER_TITLE = "Subagent Browser";
+
+/**
+ * Open panes that count toward Panes per room. Agents' Browser panes do not (operator 22/12: full rooms left agents without a browser
+ * 29 times in 3 days); Browser panes per room limits them. Nor do the Engineer Copilot's CLI tabs, which its parallel limit holds.
+ */
+export const panesTowardCap = (panes: readonly { mode?: string; title?: string; engineerCopilotMetadata?: { role?: string } | null }[]) =>
+  panes.filter((pane) => !isEngineerTab(pane) && (pane.mode !== "BROWSER" || (pane.title !== CLI_BROWSER_TITLE && pane.title !== SLOT_BROWSER_TITLE))).length;
 
 /** Why a room refuses `adding` more Browser panes over its owner's Browser panes per room setting, or null. */
 export const roomBrowserPaneRefusal = (roomId: string, openBrowsers: number, adding: number, limit: number) =>

@@ -1,9 +1,8 @@
-import { NOUS_TURN_FAILED_NO_ERROR, nousDecisionRunsWhen, nousFailureCause, type NousDecision, type NousTurnFacts, type RoomAgentEvent } from "@space/contracts";
+import { NOUS_TURN_FAILED_NO_ERROR, nousDecisionRunsWhen, nousFailureCause, type NousDecision, type NousTurnFacts, type RoomAgentEvent, type RoomAgentEventOutcome } from "@space/contracts";
 import { redactMemoryText } from "@space/runtime";
 import { predictionText } from "./predictions.js";
-import { classifySpaceFailure } from "./space-provider.js";
 import { correctionCounter } from "./correction-count.js";
-import { heldToolFailures, historicalToolHold, toolErrorSamples } from "./tool-holds.js";
+import { toolErrorSamples } from "./tool-holds.js";
 export { toolErrorSamples };
 
 export { NOUS_CARD_ANSWER, cardAnswerOnly } from "./correction-count.js";
@@ -60,24 +59,32 @@ export interface NousDimensionScore { score: number; baseline: number; change: n
  * Goal 401b115b: the monitor turns an ESCALATED wait RESOLVED when the pane moves on and keeps its "Needs you:" decision, so the closer
  * names the operator. Only a wait still ESCALATED leaves the unblocking sample: one closed later stays a wait no agent unblocked (plan step 2).
  */
-export const escalatedWait = (event: Pick<RoomAgentEvent, "status" | "decision">) => event.status === "ESCALATED" || (event.decision ?? "").startsWith("Needs you:");
+type WaitEnd = Pick<RoomAgentEvent, "status" | "decision" | "outcome">;
+export const escalatedWait = (event: WaitEnd) => event.status === "ESCALATED" || event.outcome === "ESCALATED" || event.outcome === "CONTINUE_MISSED";
+export const paneMovedOn = (event: WaitEnd) => event.outcome === "PANE_CONTINUED" || (event.status === "RESOLVED" && !event.outcome);
 
-export function waitCloser(event: Pick<RoomAgentEvent, "status" | "decision">): { who: string; byAgent: boolean } {
-  const decision = event.decision ?? "";
+const WAIT_CLOSERS: Record<RoomAgentEventOutcome, { who: string; byAgent: boolean }> = {
+  ESCALATED: { who: "the operator (escalated to them)", byAgent: false },
+  CONTINUE_MISSED: { who: "the operator (escalated to them)", byAgent: false },
+  ROOM_DELETED: { who: "nobody (the room was deleted)", byAgent: false },
+  NOUS: { who: "Nous (a send or an answer)", byAgent: true },
+  SENT_TEXT: { who: "a text Space sent for Nous or the Room Agent", byAgent: true },
+  COORDINATION_TEXT: { who: "a coordination text Space sent for Nous or the Room Agent", byAgent: true },
+  PANE_CONTINUED: { who: "the pane itself (it continued on its own)", byAgent: false },
+  OPERATOR: { who: "the operator (in the Room Agent)", byAgent: false },
+  ROOM_AGENT: { who: "the Room Agent (a send or an answer)", byAgent: true },
+  AUTOPILOT: { who: "the Room Agent autopilot", byAgent: true },
+  GATEWAY: { who: "Space (moved to Space Gateway)", byAgent: true }
+};
+
+export function waitCloser(event: WaitEnd): { who: string; byAgent: boolean } {
   if (event.status === "OPEN") return { who: "nobody yet (open: minutes counted to now)", byAgent: false };
   if (event.status === "ACKED") return { who: "the operator (acknowledged)", byAgent: false };
-  if (escalatedWait(event)) return { who: "the operator (escalated to them)", byAgent: false };
-  if (event.status === "RESOLVED" && decision === "The room was deleted.") return { who: "nobody (the room was deleted)", byAgent: false };
-  if (event.status === "RESOLVED") return { who: /Space Gateway/.test(decision) ? "Space (moved to Space Gateway)" : "the pane itself (it moved on)", byAgent: false };
-  if (/^Nous (sent|answered|declined)/.test(decision)) return { who: "Nous (a send or an answer)", byAgent: true };
-  if (/^A text Space sent for Nous or the Room Agent reached the pane/.test(decision)) return { who: "a text Space sent for Nous or the Room Agent", byAgent: true };
-  if (/^A coordination text Space sent for Nous or the Room Agent/.test(decision)) return { who: "a coordination text Space sent for Nous or the Room Agent", byAgent: true };
-  if (/^The pane continued on its own/.test(decision)) return { who: "the pane itself (it continued on its own)", byAgent: false };
-  if (/^You (answered|declined)/.test(decision)) return { who: "the operator (in the Room Agent)", byAgent: false };
-  if (/^The Room Agent (sent|answered|declined)/.test(decision)) return { who: "the Room Agent (a send or an answer)", byAgent: true };
-  if (/^(Answered "|Told the pane to continue|The Room Agent is coordinating)/.test(decision)) return { who: "the Room Agent autopilot", byAgent: true };
-  if (/Space Gateway/.test(decision)) return { who: "Space (moved to Space Gateway)", byAgent: true };
-  return { who: `unknown (${decision || "no decision recorded"})`, byAgent: false };
+  if (escalatedWait(event)) return WAIT_CLOSERS.ESCALATED;
+  // A limit an earlier event reported, settled by a later move: no agent ended that one.
+  if (event.outcome) return event.status === "RESOLVED" ? { ...WAIT_CLOSERS[event.outcome], byAgent: false } : WAIT_CLOSERS[event.outcome];
+  if (event.status === "RESOLVED") return { who: "the pane itself (it moved on)", byAgent: false };
+  return { who: `unknown (${event.decision || "no decision recorded"})`, byAgent: false };
 }
 
 /** A wait's question: the first line with a letter of what the pane asked (its detail; a CLI's ASCII-art banner is no question), else its title without "<pane> is waiting: ". */
@@ -97,13 +104,12 @@ export const NOUS_CLI_CLOSED_MS = 3 * 60_000;
  * happened, so a count that only waits to leave the window is not read as a live cause.
  */
 export interface NousFailureCauses { gateway: number; quota: number; system_prompt: number; timeout: number; other: number; systemPromptLast?: string }
-export function failureCauses(facts: Array<Pick<NousTurnFacts, "status" | "error"> & Partial<Pick<NousTurnFacts, "tools" | "startedAt" | "endedAt">>>): NousFailureCauses {
+export function failureCauses(facts: Array<Pick<NousTurnFacts, "status" | "error" | "failureCause"> & Partial<Pick<NousTurnFacts, "tools" | "startedAt" | "endedAt">>>): NousFailureCauses {
   const causes: NousFailureCauses = { gateway: 0, quota: 0, system_prompt: 0, timeout: 0, other: 0 };
   const outage = outageSignature(facts);
   for (const turn of facts) {
     // 30/11 (scorecard "other 33" in 7 d: Gemini HTTP 503 ×24, sign-in ×5, OpenCode not started ×2, CLI VPN broker, empty answer): a route fault score.ts excuses is an outage here too.
-    const route = turn.status === "FAILED" && turn.error ? classifySpaceFailure(turn.error.replace(/ \(earlier: [\s\S]*$/, "")) : null;
-    const cause = outage.has(turn) || route === "unavailable" || route === "throttle" ? "gateway" : route === "quota" ? "quota" : nousFailureCause(turn);
+    const cause = outage.has(turn) ? "gateway" : nousFailureCause(turn);
     if (cause) causes[cause] += 1;
     const at = cause === "system_prompt" ? turn.endedAt ?? turn.startedAt : undefined;
     if (at && (!causes.systemPromptLast || at > causes.systemPromptLast)) causes.systemPromptLast = at;
@@ -288,7 +294,7 @@ export function nousScorecard(input: NousScorecardInput): NousScorecard {
     const share = closed.length ? handled / closed.length : speed;
     return { score: 100 * (speed + share) / 2, sample: sample.length, note: `median ${round(minutes)} min, ${handled} of ${closed.length} answered by Nous` };
   };
-  const closedByCli = (event: RoomAgentEvent) => event.kind !== "OVERLAP" && waitCloser(event).who.startsWith("the pane itself") && end(event) - Date.parse(event.createdAt) < NOUS_CLI_CLOSED_MS;
+  const closedByCli = (event: RoomAgentEvent) => event.kind !== "OVERLAP" && paneMovedOn(event) && end(event) - Date.parse(event.createdAt) < NOUS_CLI_CLOSED_MS;
   let unblockingAdjusted: NousScorecard["unblockingAdjusted"];
   if (waits.length) {
     measured.unblocking = unblockingOf(waits);
@@ -318,11 +324,11 @@ export function nousScorecard(input: NousScorecardInput): NousScorecard {
     measured.planMovement = { score: Math.min(100, points / days), sample: facts.length, note: `${points} plan points in ${round(days)} days` };
   }
 
-  const stale = decisions.filter((decision) => (decision.status === "CANCELLED" && (decision.answer ?? "").startsWith("Withdrawn by Nous"))
+  const stale = decisions.filter((decision) => decision.closedAs === "WITHDRAWN"
     || (decision.status === "OPEN" && !nousDecisionRunsWhen(decision) && now - Date.parse(decision.createdAt) > DAY_MS));
   const small = decisions.filter((decision) => decision.couldHaveDecided && !stale.includes(decision));
   // R37: an ask replaced by its corrected one (space_ask_operator replaces) is counted on its own line, not as stale.
-  const replaced = decisions.filter((decision) => decision.status === "CANCELLED" && (decision.answer ?? "").startsWith("Replaced by "));
+  const replaced = decisions.filter((decision) => decision.closedAs === "REPLACED");
   const missed = outcomes.filter((item) => counted.has(item) && item.outcome === "OPERATOR");
   if (decisions.length + missed.length) {
     measured.escalation = { score: 100 * (decisions.length - stale.length - small.length) / (decisions.length + missed.length), sample: decisions.length + missed.length,
@@ -332,8 +338,7 @@ export function nousScorecard(input: NousScorecardInput): NousScorecard {
   const corrections = outcomes.filter((item) => counted.has(item) && item.outcome !== "OPERATOR");
   let reliabilityAdjusted: NousScorecard["reliabilityAdjusted"];
   if (facts.length) {
-    // Slice 9 (14/11: 453 tool mistakes here, 29 in the score): a recorded cause today's rules hold is a refusal here too (tool-holds.ts).
-    const toolMistakes = facts.reduce((sum, turn) => sum + Object.entries(turn.tools).reduce((inner, [name, tool]) => inner + tool.failed - tool.refused - heldToolFailures(name, tool), 0), 0);
+    const toolMistakes = facts.reduce((sum, turn) => sum + Object.values(turn.tools).reduce((inner, tool) => inner + tool.failed - tool.refused, 0), 0);
     const failedTurns = facts.filter((turn) => turn.status === "FAILED" || turn.status === "TIMEOUT").length;
     const mistakes = toolMistakes + failedTurns + corrections.length;
     measured.reliability = { score: 100 * Math.max(0, 1 - mistakes / facts.length), sample: facts.length,
@@ -358,10 +363,9 @@ export function nousScorecard(input: NousScorecardInput): NousScorecard {
   const toolErrors = new Map<string, Map<string, { text: string; count: number; last: string }>>();
   const gates = new Map<string, number>();
   for (const turn of facts) for (const [name, tool] of Object.entries(turn.tools)) {
-    const held = heldToolFailures(name, tool);
-    if (tool.failed > tool.refused + held) toolFailures.set(name, (toolFailures.get(name) ?? 0) + tool.failed - tool.refused - held);
-    if (tool.refused + held) gates.set(name, (gates.get(name) ?? 0) + tool.refused + held);
-    for (const text of toolErrorSamples(tool).filter((error) => !historicalToolHold(name, error))) {
+    if (tool.failed > tool.refused) toolFailures.set(name, (toolFailures.get(name) ?? 0) + tool.failed - tool.refused);
+    if (tool.refused) gates.set(name, (gates.get(name) ?? 0) + tool.refused);
+    for (const text of toolErrorSamples(tool)) {
       const kinds = toolErrors.get(name) ?? new Map<string, { text: string; count: number; last: string }>();
       const kind = kinds.get(toolErrorKey(text)) ?? { text, count: 0, last: turn.startedAt };
       kind.count += 1;

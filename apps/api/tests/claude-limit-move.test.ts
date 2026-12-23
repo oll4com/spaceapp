@@ -6,7 +6,8 @@ import type { Pane, PaneCliSession } from "@space/contracts";
 import { InMemoryControlRepository, InMemoryRoomAgentMonitorRepository } from "@space/db";
 import type { GatewayAccount, RoomAgentEvent, SpaceNotification } from "@space/contracts";
 import { switchClaudePaneAccount, type ClaudeAccountSwitchDeps } from "../src/claude-account-switch.js";
-import { CLAUDE_LAUNCH_ENV_SINCE, CLAUDE_LIMIT_CONTINUE, claudeLimitMoveDeps, claudeModelLimitFallback, controlPaceHolds, createClaudeDirectPins, createClaudeLimitMove, type ClaudeLimitMoveDeps } from "../src/claude-limit-move.js";
+import { CLAUDE_LAUNCH_ENV_SINCE, CLAUDE_LIMIT_CONTINUE, claudeLimitMoveDeps, controlPaceHolds, createClaudeDirectPins, createClaudeLimitMove, type ClaudeLimitMoveDeps } from "../src/claude-limit-move.js";
+import { claudeModelLimitFallback } from "../src/cli-adapters/activity.js";
 import { atEmptyPrompt } from "../src/room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
 

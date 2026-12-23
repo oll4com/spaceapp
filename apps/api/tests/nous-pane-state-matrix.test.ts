@@ -34,6 +34,8 @@ type World = {
   /** Its reports, newest first: minutes ago, who wrote it, status, summary. */
   reports?: Array<[number, "AGENT" | "AUTO", PaneReport["status"], string]>;
   mode?: Pane["mode"];
+  /** Φ1.5: its DONE reports' left[] ([] when not given: nothing left); null is a done from before left[]. */
+  left?: string[] | null;
   /** Minutes since Space last prompted it, and since the operator typed a line into it. */
   prompted?: number; operator?: number;
   /** Its close-out row: minutes since the ask, the second ask and the verified save. */
@@ -57,8 +59,8 @@ type State = World & {
 };
 
 const done = (minutes = 31): World["reports"] => [[minutes, "AGENT", "DONE", "Finished the export."]];
-// Operator 18/12: the line asks Nous to judge the pane's last answer before the save.
-const ASK = 'judge its last answer first: anything it leaves to do (findings, errors or risks to fix, a next step it names) is work, send it that work (space_send_to_pane), no save; only when nothing is left, send it exactly "save to memory" (space_send_to_pane, when now)';
+// Φ1.5 (operator 19/12): the save is asked only on a done report whose left is [], never on a reading of its answer.
+const ASK = 'send it exactly "save to memory" (space_send_to_pane, when now)';
 const NOT_READY = "no: 1 of 1 pane is not ready to close";
 /** 7/12: a close held only for the unasked save asks it; Space closes the pane once the save is verified. */
 const ASKED = "later: Asked Andy to save; close once verified";
@@ -66,7 +68,7 @@ const QUESTION = "no: Not sent: its question is open";
 /** Operator 28/11 (nous_msg:347b005c): a pane with an unfinished task takes no other task (busy-pane-guard.ts). */
 const BUSY = "no: Not sent: busy pane";
 /** Operator 15/12 (engproj:rzMtx3ZQ3w8o): finished = no open plan step AND its last own report DONE; a settled progress or waiting report gets its next step, never a save or close. */
-const OPEN_LINE = "send its next step or \"continue\" (space_send_to_pane), or record its wait (space_pane_checked WAITING_OPERATOR, WAITING_DATE or BLOCKED with nextCheckInMinutes)";
+const OPEN_LINE = "send its next step or \"continue\" (space_send_to_pane), or record its wait (space_pane_checked WAITING_OPERATOR, WAITING_DATE, WAITING_OTHER or BLOCKED with nextCheckInMinutes)";
 const NO_ROOM = "no: claude: no room now";
 /** The operator's own message of the turn. */
 const ordered = { turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:order001", person: true, content: "close Andy" } } };
@@ -75,15 +77,19 @@ const states: State[] = [
   { name: "1 working, its turn runs", state: "working", since: 10, running: true, reports: [[10, "AGENT", "STARTED", "Started the export."]], open: "work", onceSaved: "no no no",
     answers: [BUSY, "no: Andy still works", "no: Andy still works", "no: Andy still works", "nothing"], next: { says: /wait for its done report/, then: { state: "done", since: 1, running: false, reports: done(1) }, probe: "work" } },
   { name: "2 finished, no save asked", state: "done", since: 31, reports: done(), open: "unsaved", onceSaved: "yes yes yes", answers: ["yes", "yes", ASKED, ASKED, ASK] },
+  { name: "2c finished, its done report leaves work", state: "done", since: 31, reports: done(), left: ["Fix the failing login test"], open: "work", onceSaved: "no no no", answers: ["yes", "no: Andy has open work", "no: Andy has open work", "no: Andy has open work", "send it that work (space_send_to_pane); no save or close until it reports done with --left none"],
+    next: { says: /until it reports done with --left none/, then: { left: [] }, probe: "save" } },
+  { name: "2d finished, its done report names no left", state: "done", since: 31, reports: done(), left: null, open: "unsaved", onceSaved: "yes yes no", answers: ["yes", "no: Andy has work left", NOT_READY, NOT_READY, "ask it to report done again with --left \"a | b\" or --left none (space_send_to_pane); no save until it does"],
+    next: { says: /report done again with --left/, then: { left: [] }, probe: "save" } },
   { name: "3 progress report, fresh", state: "idle", since: 5, reports: [[5, "AGENT", "PROGRESS", "Half of the export is written."]], open: "work", onceSaved: "no no no",
     answers: [BUSY, "no: Andy has open work", "no: Andy has open work", "no: Andy has open work", "nothing"], next: { says: /its last report is progress/, then: { reports: done(1) }, probe: "work" } },
   { name: "4 progress report, its turn ended 30+ min ago", state: "done", since: 40, reports: [[40, "AUTO", "TURN_END", "The export is written."], [45, "AGENT", "PROGRESS", "Half of the export is written."]], open: "work", onceSaved: "no no no",
     answers: ["yes", "no: Andy is not ready to close", NOT_READY, NOT_READY, OPEN_LINE] },
-  { name: "5 waiting report under 30 min", state: "idle", since: 10, reports: [[10, "AGENT", "WAITING", "Waiting for the staging deploy."]], open: "question", onceSaved: "no no no",
-    answers: [QUESTION, "no: Andy has open work", "no: Andy has open work", "no: Andy has open work", "nothing"], next: { says: /answer it with space_answer_pane/, probe: "answer" } },
+  { name: "5 waiting report under 30 min", state: "idle", since: 10, reports: [[10, "AGENT", "WAITING", "Waiting for the staging deploy."]], open: "work", onceSaved: "no no no", // operator 22/12: it takes other work while it waits
+    answers: ["yes", "no: Andy has open work", "no: Andy has open work", "no: Andy has open work", "nothing"] },
   { name: "6 waiting report over 30 min", state: "idle", since: 45, reports: [[45, "AGENT", "WAITING", "Waiting for the staging deploy."]], open: "work", onceSaved: "no no no", answers: ["yes", "no: Andy is not ready to close", NOT_READY, NOT_READY, OPEN_LINE] },
-  { name: "7 its turn ended on a question", state: "idle", since: 45, reports: [[45, "AUTO", "TURN_END", "Which of the two layouts do you want?"]], open: "question", onceSaved: "no no no",
-    answers: [QUESTION, "no: Andy is not ready to close", NOT_READY, NOT_READY, "nothing"], next: { says: /answer it \(space_answer_pane\)/, probe: "answer" } },
+  { name: "7 its turn ended on a question", state: "idle", since: 45, reports: [[45, "AUTO", "TURN_END", "Which of the two layouts do you want?"]], open: "work", onceSaved: "no no no", // Φ1.5 (operator 19/12): its answer is never read; with no report of its own Nous asks it
+    answers: ["yes", "no: Andy is not ready to close", NOT_READY, NOT_READY, "send its next step or \"continue\" (space_send_to_pane), or record its wait (space_pane_checked WAITING_OPERATOR, WAITING_DATE, WAITING_OTHER or BLOCKED with nextCheckInMinutes)"] },
   { name: "8 an open Needs you item", state: "idle", since: 45, card: true, reports: [[45, "AGENT", "NEEDS_YOU", "Needs the bank's one-time code."]], open: "card", onceSaved: "no no no",
     answers: [QUESTION, "no: Andy has open work", "no: Left a pane the operator still has to answer open", "no: Left a pane the operator still has to answer open", "nothing"],
     next: { says: /stays open until they answer/, then: { card: false, since: 1, reports: done(1) }, probe: "save" } },
@@ -114,7 +120,7 @@ const states: State[] = [
   { name: "14 save verified before its last work", state: "done", since: 31, prompted: 50, reports: done(), row: { state: "VERIFIED", asked: 60, verified: 58 }, open: "unsaved", onceSaved: "yes yes yes", answers: ["yes", "yes", NOT_READY, NOT_READY, ASK] },
   { name: "15 the operator's pane", state: "done", since: 2, operator: 3, reports: [[2, "AUTO", "TURN_END", "Fixed the login form."]],
     answers: ["no: Not sent: the operator's pane", "no: Andy is not ready to close", "no: The operator's pane stays open", "no: The operator's pane stays open", "nothing"],
-    next: { says: /asks you to in their own message: this turn's/, probe: "force", ctx: ordered } },
+    next: { says: /only on their own close order: this turn's/, probe: "force", ctx: ordered } },
   { name: "16 a task due within the hour", state: "done", since: 31, taskInMinutes: 30, reports: done(),
     answers: ["yes", "no: Andy is not ready to close", "later: Set a close for after the task runs", "later: Set a close for after the task runs", "nothing"] },
   { name: "17 an open plan step", state: "done", since: 31, plan: true, reports: done(), answers: [BUSY, "no: Andy is not ready to close", NOT_READY, NOT_READY, "nothing"], next: { says: /has open step/, then: { plan: false }, probe: "work" } },
@@ -151,7 +157,8 @@ async function start(first: boolean): Promise<Api> {
 async function answer(api: Api, id: string, world: World, probe: Probe, ctxExtra: Record<string, unknown> = {}, text = probe === "save" ? NOUS_SAVE_TEXT : WORK) {
   const pane = { id, roomId: room.id, paneName: "Andy", title: "Andy", mode: world.mode ?? "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false, createdAt: at(180), updatedAt: at(180) } as unknown as Pane;
   const reports = (world.reports ?? []).map(([minutes, source, status, summary], index) =>
-    ({ id: `report:${index}`, roomId: room.id, paneId: id, at: at(minutes), source, status, summary, body: null, planId: null, step: null, percent: null, ticket: null, next: null, needs: null }) as PaneReport);
+    ({ id: `report:${index}`, roomId: room.id, paneId: id, at: at(minutes), source, status, summary, body: null, planId: null, step: null, percent: null, ticket: null, next: null, needs: null,
+      left: status === "DONE" ? world.left === undefined ? [] : world.left : null }) as PaneReport);
   // wiring.ts lastWorkReport: the pane's own newest report of work.
   const lastWork = async () => reports.find((report) => report.source === "AGENT" && !["TURN_END", "TODO", "HEARTBEAT"].includes(report.status)) ?? null;
   const cards = world.card ? [{ id: "notification:ask00001", source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", status: "OPEN", paneId: id, roomId: room.id, dedupeKey: null,

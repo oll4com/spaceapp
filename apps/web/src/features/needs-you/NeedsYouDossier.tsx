@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { NeedsYouDossier as Dossier, NeedsYouDossierKey, SpaceNotification } from "@space/contracts";
+import { pressedBackdrop } from "../ui-controls/backdrop.js";
 import { api } from "../../api.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
@@ -55,7 +56,7 @@ export default function NeedsYouDossier({ item, onClose }: { item: SpaceNotifica
   const translated = dossier?.sections.some((section) => section.entries.some((entry) => entry.translated)) ?? false;
   return (
     <dialog ref={ref} className="nous-everything" aria-modal="true" aria-label={t("Everything about this card")}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onCancel={(event) => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (pressedBackdrop(event)) onClose(); }}
       onKeyDown={(event) => { if (event.key !== "Escape") return; event.preventDefault(); event.stopPropagation(); onClose(); }}>
       <AgentFileMentions>
       <header className="nous-everything-head">

@@ -207,34 +207,22 @@ export function ConfigurationMigrationCard({ canManageInstallation = false }: { 
 
         {canManageInstallation ? <div className="config-migration-options-group">
           <SpaceToggle
-            className="config-migration-toggle-row"
+            className="settings-flat-row settings-flat-toggle-row"
             help="Adds your AI service keys (OpenAI, Anthropic, DeepSeek and others) to the file. Keep the file private."
             name="export-include-api-keys"
             ariaLabel={t("Include Provider API Keys")}
-            label={
-              <span className="config-migration-toggle-title">
-                <Key size={14} color="#f59e0b" />
-                <span>{t("Include Provider API Keys")}</span>
-                <span className="config-migration-badge sensitive">{t("Sensitive")}</span>
-              </span>
-            }
+            label={t("Include Provider API Keys")}
             checked={includeApiKeys}
             disabled={isExporting}
             onChange={setIncludeApiKeys}
           />
 
           <SpaceToggle
-            className="config-migration-toggle-row"
+            className="settings-flat-row settings-flat-toggle-row"
             help="Adds the sign-ins of the AI coding tools you pick below, so they start signed in on the other computer."
             name="export-include-credentials"
             ariaLabel={t("Include CLI logins")}
-            label={
-              <span className="config-migration-toggle-title">
-                <Lock size={14} color="#f59e0b" />
-                <span>{t("Include CLI logins")}</span>
-                <span className="config-migration-badge sensitive">{t("Sensitive")}</span>
-              </span>
-            }
+            label={t("Include CLI logins")}
             checked={includeCredentials}
             disabled={isExporting}
             onChange={toggleIncludeCredentials}
@@ -314,39 +302,6 @@ export function ConfigurationMigrationCard({ canManageInstallation = false }: { 
           </div>
         </div>
 
-        {/* Mode Selector */}
-        <div className="config-migration-mode-selector">
-          <label className={`config-migration-mode-option ${importMode === "replace" ? "selected" : ""}`}>
-            <input
-              type="radio"
-              name="config-import-mode"
-              value="replace"
-              checked={importMode === "replace"}
-              onChange={() => setImportMode("replace")}
-              disabled={isImporting}
-            />
-            <div className="config-migration-mode-info">
-              <strong>{t("Replace everything")}</strong>
-              <small>{t("Deletes your current rooms, panes, links, clipboard and tasks, then sets everything up exactly as in the backup. You confirm before anything is deleted.")}</small>
-            </div>
-          </label>
-
-          <label className={`config-migration-mode-option ${importMode === "merge" ? "selected" : ""}`}>
-            <input
-              type="radio"
-              name="config-import-mode"
-              value="merge"
-              checked={importMode === "merge"}
-              onChange={() => setImportMode("merge")}
-              disabled={isImporting}
-            />
-            <div className="config-migration-mode-info">
-              <strong>{t("Merge with what I have")}</strong>
-              <small>{t("Keeps your current rooms, panes and bookmarks and adds the ones from the backup.")}</small>
-            </div>
-          </label>
-        </div>
-
         {/* File Dropzone */}
         <input
           ref={fileInputRef}
@@ -373,7 +328,7 @@ export function ConfigurationMigrationCard({ canManageInstallation = false }: { 
             }
           }}
         >
-          <FileJson size={32} color="var(--text-muted, #888)" />
+          <FileJson size={24} color="var(--text-muted, #888)" />
           <div>
             <strong>{selectedFileName ? selectedFileName : t("Choose a backup file (.json or .spaceapp)")}</strong>
             <p className="config-migration-desc">{t("Click to browse, or drop the file here.")}</p>
@@ -480,16 +435,11 @@ export function ConfigurationMigrationCard({ canManageInstallation = false }: { 
                 ) : null}
                 {(inspection.summary.apiKeysCount ?? 0) > 0 ? (
                   <SpaceToggle
-                    className="config-migration-toggle-row"
+                    className="settings-flat-row settings-flat-toggle-row"
                     help="Restores the AI service keys saved in the backup."
                     name="import-api-keys"
                     ariaLabel={t("Import Provider API Keys ({count} found)", { count: inspection.summary.apiKeysCount ?? 0 })}
-                    label={
-                      <span className="config-migration-toggle-title">
-                        <Key size={14} color="#f59e0b" />
-                        <span>{t("Import Provider API Keys ({count} found)", { count: inspection.summary.apiKeysCount ?? 0 })}</span>
-                      </span>
-                    }
+                    label={t("Import Provider API Keys ({count} found)", { count: inspection.summary.apiKeysCount ?? 0 })}
                     checked={importApiKeys}
                     disabled={isImporting}
                     onChange={setImportApiKeys}
@@ -499,16 +449,11 @@ export function ConfigurationMigrationCard({ canManageInstallation = false }: { 
                 {inspection.secrets?.cliAuthRuntimes?.length ? (
                   <>
                     <SpaceToggle
-                      className="config-migration-toggle-row"
+                      className="settings-flat-row settings-flat-toggle-row"
                       help="Restores the sign-ins of the AI coding tools you pick below, so they start signed in here."
                       name="import-credentials"
                       ariaLabel={t("Import CLI logins ({count} found)", { count: inspection.secrets.cliAuthRuntimes.length })}
-                      label={
-                        <span className="config-migration-toggle-title">
-                          <Lock size={14} color="#f59e0b" />
-                          <span>{t("Import CLI logins ({count} found)", { count: inspection.secrets.cliAuthRuntimes.length })}</span>
-                        </span>
-                      }
+                      label={t("Import CLI logins ({count} found)", { count: inspection.secrets.cliAuthRuntimes.length })}
                       detail={t(rotationWarning)}
                       checked={importCredentials}
                       disabled={isImporting}
@@ -537,6 +482,39 @@ export function ConfigurationMigrationCard({ canManageInstallation = false }: { 
                 ) : null}
               </div>
             ) : null}
+
+            {/* Mode Selector */}
+            <div className="config-migration-mode-selector" role="radiogroup" aria-label={t("Restore from a backup")}>
+              <label className={`config-migration-mode-option ${importMode === "replace" ? "selected" : ""}`}>
+                <input
+                  type="radio"
+                  name="config-import-mode"
+                  value="replace"
+                  checked={importMode === "replace"}
+                  onChange={() => setImportMode("replace")}
+                  disabled={isImporting}
+                />
+                <div className="config-migration-mode-info">
+                  <strong>{t("Replace everything")}</strong>
+                  <small>{t("Deletes your current rooms, panes, links, clipboard and tasks first; you confirm before that.")}</small>
+                </div>
+              </label>
+
+              <label className={`config-migration-mode-option ${importMode === "merge" ? "selected" : ""}`}>
+                <input
+                  type="radio"
+                  name="config-import-mode"
+                  value="merge"
+                  checked={importMode === "merge"}
+                  onChange={() => setImportMode("merge")}
+                  disabled={isImporting}
+                />
+                <div className="config-migration-mode-info">
+                  <strong>{t("Merge with what I have")}</strong>
+                  <small>{t("Keeps everything you have and adds what the backup holds.")}</small>
+                </div>
+              </label>
+            </div>
 
             <div className="config-migration-actions">
               <button

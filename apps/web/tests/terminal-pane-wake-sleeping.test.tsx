@@ -323,3 +323,23 @@ it("sends nothing new for a dead pane seen again within the recheck interval", a
     expect({wakes: calls.wakeCalls.length, reads: calls.sessionReads.length - reads}).toEqual({wakes: 1, reads: 0});
   } finally {view.unmount();vi.unstubAllGlobals();vi.restoreAllMocks();}
 });
+
+// 23/12: while a new Claude or Gemini pane waited for its account list it counted as asleep, so it loaded its own new session twice (two sockets).
+it("never asks to wake a new pane whose own start still waits for its account list", async () => {
+  const calls = sleepingPaneFetch(false, true);
+  const original = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/account-profiles")) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return json({ profiles: [], gatewayProfile: null });
+    }
+    const response = await original(input, init);
+    return json(JSON.parse(JSON.stringify(await response.json()).replaceAll("cli:codex", "cli:claude")));
+  });
+  const view = renderPane({ ...terminalPane(new Date().toISOString()), terminalRuntimeId: "cli:claude" });
+  try {
+    await waitFor(() => expect(calls.posts).toHaveLength(1), { timeout: 5000 });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    expect({ wakes: calls.wakeCalls.length, reads: calls.sessionReads.length }).toEqual({ wakes: 0, reads: 1 });
+  } finally { view.unmount(); vi.unstubAllGlobals(); }
+});

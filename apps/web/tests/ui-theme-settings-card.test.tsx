@@ -5,19 +5,19 @@ import { UiThemeSettingsCard } from "../src/features/ui-theme/UiThemeSettingsCar
 describe("UiThemeSettingsCard", () => {
   it.each(["classic", "codex", "motion"] as const)("changes icon packs while preserving the %s theme", (theme) => {
     const onChange = vi.fn();
-    render(<UiThemeSettingsCard currentAppearance="dark" currentIconPack="lucide" currentTheme={theme} onChange={onChange} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "Icon pack" }), { target: { value: "material-rounded" } });
+    const { container } = render(<UiThemeSettingsCard currentAppearance="dark" currentIconPack="lucide" currentTheme={theme} onChange={onChange} />);
+    fireEvent.click(container.querySelector("[data-icon-pack-preview=material-rounded]")!);
     expect(onChange).toHaveBeenCalledWith({ theme, appearance: "dark", background: "spaceapp", iconPack: "material-rounded" });
-    expect(screen.getByRole("option", { name: "Graphite" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Motion" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Graphite" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Motion", hidden: true })).toBeTruthy();
   });
 
   it("previews every icon pack, Space Duotone included, and marks the current one", () => {
     const { container } = render(<UiThemeSettingsCard currentAppearance="dark" currentIconPack="space" currentTheme="modern" onChange={vi.fn()} />);
-    expect(screen.getByRole("option", { name: "Space Duotone (default)" })).toBeTruthy();
     const rows = [...container.querySelectorAll<HTMLElement>("[data-icon-pack-preview]")];
     expect(rows.map((row) => row.dataset.iconPackPreview)).toEqual(["space", "lucide", "material-rounded", "motion", "aurora"]);
-    expect(container.querySelector(".is-current")?.textContent).toBe("Space Duotone (default) (current)");
+    expect(rows.map((row) => row.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false", "false"]);
+    expect(rows[0]!.textContent).toBe("Space Duotone (default)");
   });
 
   it("enables icon packs in Classic while keeping its fixed dark appearance", () => {
@@ -30,9 +30,9 @@ describe("UiThemeSettingsCard", () => {
       />
     );
 
-    expect((screen.getByRole("combobox", { name: "Interface theme" }) as HTMLSelectElement).value).toBe("classic");
-    expect((screen.getByRole("combobox", { name: "Modern color mode" }) as HTMLSelectElement).disabled).toBe(true);
-    expect((screen.getByRole("combobox", { name: "Icon pack" }) as HTMLSelectElement).disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Classic" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("combobox", { name: "Modern color mode" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Icon pack" })).getAllByRole("button")).toHaveLength(5);
     expect(screen.queryByRole("button", { name: "Apply and reload" })).toBeNull();
   });
 
@@ -47,9 +47,7 @@ describe("UiThemeSettingsCard", () => {
       />
     );
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Interface theme" }), {
-      target: { value: "modern" }
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Modern" }));
 
     expect(onChange).toHaveBeenCalledWith({
       appearance: "system",
@@ -73,9 +71,7 @@ describe("UiThemeSettingsCard", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Modern color mode" }), {
       target: { value: "light" }
     });
-    fireEvent.change(screen.getByRole("combobox", { name: "Icon pack" }), {
-      target: { value: "material-rounded" }
-    });
+    fireEvent.click(within(screen.getByRole("group", { name: "Icon pack" })).getAllByRole("button")[2]!);
 
     expect(onChange).toHaveBeenNthCalledWith(1, {
       appearance: "light",
@@ -103,12 +99,8 @@ describe("UiThemeSettingsCard", () => {
       />
     );
 
-    const select = screen.getByRole("combobox", { name: "Background" }) as HTMLSelectElement;
-    expect(select.value).toBe("spaceapp");
-    expect(screen.getByRole("option", { name: "SpaceApp" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Theme default (no background)" })).toBeTruthy();
-
-    fireEvent.change(select, { target: { value: "none" } });
+    expect(screen.getByRole("button", { name: "SpaceApp" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "None" }));
     expect(onChange).toHaveBeenCalledWith({
       appearance: "dark",
       background: "none",
@@ -120,34 +112,31 @@ describe("UiThemeSettingsCard", () => {
   it("brings the Aurora background and icon pack along with the Aurora theme", () => {
     const onChange = vi.fn();
     render(<UiThemeSettingsCard currentAppearance="dark" currentBackground="none" currentIconPack="lucide" currentTheme="modern" onChange={onChange} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "Interface theme" }), { target: { value: "aurora" } });
+    fireEvent.click(within(screen.getByRole("group", { name: "More themes", hidden: true })).getByRole("button", { name: "Aurora", hidden: true }));
     expect(onChange).toHaveBeenCalledWith({ appearance: "dark", background: "aurora", iconPack: "aurora", theme: "aurora" });
   });
 
-  it("brings the Jarvis HUD and Aira Core backgrounds with their themes, keeps the icon pack and stays dark", () => {
+  it("brings the Jarvis and Aira backgrounds with their themes, keeps the icon pack and stays dark", () => {
     const onChange = vi.fn();
     const { rerender } = render(<UiThemeSettingsCard currentAppearance="system" currentBackground="spaceapp" currentIconPack="space" currentTheme="modern" onChange={onChange} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "Interface theme" }), { target: { value: "jarvis" } });
+    fireEvent.click(within(screen.getByRole("group", { name: "More themes", hidden: true })).getByRole("button", { name: "Jarvis", hidden: true }));
     expect(onChange).toHaveBeenLastCalledWith({ appearance: "system", background: "jarvis", iconPack: "space", theme: "jarvis" });
-    fireEvent.change(screen.getByRole("combobox", { name: "Interface theme" }), { target: { value: "aira" } });
+    fireEvent.click(within(screen.getByRole("group", { name: "More themes", hidden: true })).getByRole("button", { name: "Aira", hidden: true }));
     expect(onChange).toHaveBeenLastCalledWith({ appearance: "system", background: "aira", iconPack: "space", theme: "aira" });
-    expect(screen.getByRole("option", { name: "Jarvis HUD" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Aira Core" })).toBeTruthy();
     rerender(<UiThemeSettingsCard currentAppearance="system" currentBackground="aira" currentIconPack="space" currentTheme="aira" onChange={onChange} />);
-    expect((screen.getByRole("combobox", { name: "Modern color mode" }) as HTMLSelectElement).disabled).toBe(true);
+    expect(screen.queryByRole("combobox", { name: "Modern color mode" })).toBeNull();
   });
 
-  it("brings the Glass Planet wallpaper with Liquid Glass, keeps the icon pack and allows light and dark", () => {
+  it("brings the Liquid Glass wallpaper with its theme, keeps the icon pack and allows light and dark", () => {
     const onChange = vi.fn();
     const { rerender } = render(<UiThemeSettingsCard currentAppearance="system" currentBackground="spaceapp" currentIconPack="lucide" currentTheme="modern" onChange={onChange} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "Interface theme" }), { target: { value: "liquid-glass" } });
+    fireEvent.click(within(screen.getByRole("group", { name: "Theme previews" })).getByRole("button", { name: "Liquid Glass" }));
     expect(onChange).toHaveBeenCalledWith({ appearance: "system", background: "liquid-glass", iconPack: "lucide", theme: "liquid-glass" });
-    expect(screen.getByRole("option", { name: "Glass Planet" })).toBeTruthy();
     rerender(<UiThemeSettingsCard currentAppearance="system" currentBackground="liquid-glass" currentIconPack="lucide" currentTheme="liquid-glass" onChange={onChange} />);
     expect((screen.getByRole("combobox", { name: "Modern color mode" }) as HTMLSelectElement).disabled).toBe(false);
   });
 
-  it("shows the iOS 27 tint slider only for Liquid Glass and reports each change", () => {
+  it("shows the tint slider only for Liquid Glass and reports each change", () => {
     const onGlassTintChange = vi.fn();
     const { rerender } = render(<UiThemeSettingsCard currentAppearance="dark" currentIconPack="space" currentTheme="modern" currentGlassTint={50} onGlassTintChange={onGlassTintChange} onChange={vi.fn()} />);
     expect(screen.queryByRole("slider", { name: "Liquid Glass tint" })).toBeNull();
@@ -160,18 +149,25 @@ describe("UiThemeSettingsCard", () => {
 
   it("previews every theme and background and applies a tile like its select", () => {
     const onChange = vi.fn();
-    render(<UiThemeSettingsCard currentAppearance="dark" currentBackground="spaceapp" currentIconPack="lucide" currentTheme="modern" onChange={onChange} />);
+    const { container } = render(<UiThemeSettingsCard currentAppearance="dark" currentBackground="spaceapp" currentIconPack="lucide" currentTheme="modern" onChange={onChange} />);
     const themes = within(screen.getByRole("group", { name: "Theme previews" })).getAllByRole("button");
     expect(themes.map((tile) => [tile.textContent, tile.getAttribute("aria-pressed")])).toEqual([
-      ["Classic", "false"], ["Modern", "true"], ["Graphite", "false"], ["Motion", "false"], ["Aurora", "false"], ["Liquid Glass", "false"], ["Jarvis", "false"], ["Aira", "false"]
+      ["Modern", "true"], ["Graphite", "false"], ["Liquid Glass", "false"]
     ]);
-    fireEvent.click(themes[1]!);
+    const more = [...container.querySelectorAll<HTMLElement>(".ui-theme-more .ui-theme-preview")];
+    expect(more.map((tile) => tile.textContent)).toEqual(["Classic", "Motion", "Aurora", "Jarvis", "Aira"]);
+    fireEvent.click(themes[0]!);
     expect(onChange).not.toHaveBeenCalled();
-    fireEvent.click(themes[5]!);
+    fireEvent.click(themes[2]!);
     expect(onChange).toHaveBeenLastCalledWith({ appearance: "dark", background: "liquid-glass", iconPack: "lucide", theme: "liquid-glass" });
     const backgrounds = within(screen.getByRole("group", { name: "Background previews" })).getAllByRole("button");
-    expect(backgrounds.map((tile) => tile.textContent)).toEqual(["SpaceApp", "Aurora", "Glass Planet", "Jarvis HUD", "Aira Core", "None"]);
+    expect(backgrounds.map((tile) => tile.textContent)).toEqual(["SpaceApp", "Aurora", "Liquid Glass", "Jarvis", "Aira", "None"]);
     fireEvent.click(backgrounds[2]!);
     expect(onChange).toHaveBeenLastCalledWith({ appearance: "dark", background: "liquid-glass", iconPack: "lucide", theme: "modern" });
+  });
+
+  it("keeps a saved theme from More themes in sight (operator 22/12)", () => {
+    render(<UiThemeSettingsCard currentAppearance="dark" currentIconPack="lucide" currentTheme="jarvis" onChange={vi.fn()} />);
+    expect(within(screen.getByRole("group", { name: "Theme previews" })).getByRole("button", { name: "Jarvis" }).getAttribute("aria-pressed")).toBe("true");
   });
 });

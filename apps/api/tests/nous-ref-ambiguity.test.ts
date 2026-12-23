@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { roomsByRef } from "../src/nous/tool-kit.js";
 
 /** Φ1.2: a name that fits two rooms or two open panes is refused with their ids (AMBIGUOUS_REF), never guessed. */
 
@@ -17,6 +18,17 @@ const tools = (rooms: Room[], panes: Pane[]) => createNousTools({
 } as unknown as NousToolDeps);
 
 describe("Φ1.2 ambiguous refs", () => {
+  it("roomsByRef: one room by id with or without its prefix, else every room of the name, with a heading note or a room: prefix", () => {
+    const mail = room("room:mailAAAAAAAA", "Mail Operations"), felix = room("room:felixAAAAAAA", "Felix"), twin = room("room:felixBBBBBBB", "felix");
+    const rooms = [mail, felix, twin];
+    expect(roomsByRef(rooms, "room:mailAAAAAAAA")).toEqual([mail]);
+    expect(roomsByRef(rooms, "mailAAAAAAAA")).toEqual([mail]);
+    expect(roomsByRef(rooms, "Mail Operations (copilots only)")).toEqual([mail]);
+    expect(roomsByRef(rooms, "room:Mail Operations")).toEqual([mail]);
+    expect(roomsByRef(rooms, "Felix")).toEqual([felix, twin]);
+    expect(roomsByRef(rooms, "gone")).toEqual([]);
+  });
+
   it("refuses a room name two rooms share, naming both ids, and takes either by its id", async () => {
     const rooms = [room("room:felixAAAAAAA", "Felix"), room("room:felixBBBBBBB", "felix")];
     const panes = [pane("pane:andyAAAAAAAA", "room:felixAAAAAAA", "Andy", "Andy")];

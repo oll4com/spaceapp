@@ -9,6 +9,9 @@ import {
   resolveDotGatewayIdentity,
   type DotToolGatewayDeps
 } from "../src/dot-tools-gateway.js";
+import { dotNousToolRisk, dotNousTools } from "../src/nous/dot-tools.js";
+import { NOUS_TOOL_EFFECTS } from "../src/nous/tool-effects.js";
+import { nousToolDefinitions } from "../src/nous/tool-definitions.js";
 
 const dotId = `dot:${"a".repeat(32)}`;
 const otherDot = `dot:${"b".repeat(32)}`;
@@ -435,7 +438,8 @@ describe("Dot approvals", () => {
     const declined = await server.inject({ method: "POST", url: `/api/dots/${dotId}/approvals/dot_tool:2`, payload: { decision: "DECLINE" } });
     expect(declined.json()).toMatchObject({ invocation: { status: "DECLINED" } });
     expect(value.callControl).not.toHaveBeenCalled();
-    expect(value.continueAfterApproval).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringMatching(/^Declined: .*\nDo not retry/) }));
+    expect(value.continueAfterApproval).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringMatching(/^Declined: .*\nDo not retry/),
+      requestKey: expect.stringMatching(/^approval-declined-[a-f0-9]{32}$/) }));
   });
 
   it("refuses approvals for another owner's Dot and invalid decisions", async () => {
@@ -486,6 +490,75 @@ describe("Dot approvals", () => {
     const decided = await server.inject({ method: "POST", url: `/api/dots/${encodeURIComponent(dotId)}/approvals/dot_tool:4`, payload: { decision: "APPROVE" } });
     expect(decided.json()).toMatchObject({ invocation: { status: "COMPLETED" } });
     expect(value.computerBrowser).toHaveBeenCalledWith({ sessionId: "agent_session:one", dotId, roomId: "room:own" }, "user:owner", {});
+  });
+});
+
+describe("Nous's tools for a Dot (operator 22/12)", () => {
+  const nousTools = dotNousTools(nousToolDefinitions({ copilots: true }));
+  function nous(role: "ADMIN" | "USER" = "ADMIN") {
+    const gateway = deps({ role });
+    const nousTool = vi.fn(async (_owner: string, _run: string, tool: string) => ({ status: "COMPLETED" as const, result: `${tool} ran` }));
+    Object.assign(gateway.value, { nousTool, catalogContext: async () => ({ role, browserSessionsEnabled: false, browserPaneIds: [], mcpTools: [], installedMcpServers: [], nousTools }) });
+    return { ...gateway, nousTool };
+  }
+  it("reads at once, and only for an administrator", async () => {
+    const admin = nous();
+    expect((await call(await app(admin.value), "nous.space_world")).json()).toMatchObject({ status: "COMPLETED", result: "space_world ran" });
+    expect(admin.nousTool).toHaveBeenCalledWith("user:owner", "agent_run:one", "space_world", {}, false);
+    const user = nous("USER");
+    expect((await call(await app(user.value), "nous.space_world")).json()).toMatchObject({ status: "BLOCKED", statusReason: "Requires an administrator." });
+    expect(user.nousTool).not.toHaveBeenCalled();
+  });
+  it("waits for the owner before instructing a pane, shows the text and runs that exact call once", async () => {
+    const { value, repository, nousTool } = nous();
+    const server = await app(value, { id: "user:owner", role: "ADMIN" });
+    repository.approvals.set("inv:nous", { status: "RUNNING", payload: null, summary: null });
+    const args = { room: "Alex", panes: ["Codex 1"], text: "Run the tests" };
+    expect((await call(server, "nous.space_send_to_pane", args, { invocationId: "inv:nous" })).json()).toMatchObject({ status: "APPROVAL_REQUIRED" });
+    expect(nousTool).not.toHaveBeenCalled();
+    expect(repository.approvals.get("inv:nous")!.summary).toBe("Sending to Codex 1 in Alex\nroom: Alex\npanes: [\"Codex 1\"]\ntext: Run the tests");
+    const url = `/api/dots/${dotId}/approvals/inv:nous`;
+    await server.inject({ method: "POST", url, payload: { decision: "APPROVE" } });
+    await server.inject({ method: "POST", url, payload: { decision: "APPROVE" } });
+    expect(nousTool.mock.calls).toEqual([["user:owner", "inv:nous", "space_send_to_pane", args, true]]);
+  });
+  it("refuses a call too long to show whole instead of asking for an approval of its start", async () => {
+    const { value, repository, nousTool } = nous();
+    repository.approvals.set("inv:nous", { status: "RUNNING", payload: null, summary: null });
+    const long = { room: "Alex", panes: ["Codex 1"], text: "x".repeat(1000) };
+    expect((await call(await app(value), "nous.space_send_to_pane", long, { invocationId: "inv:nous" })).json()).toMatchObject({ status: "BLOCKED" });
+    expect(repository.approvals.get("inv:nous")!.status).toBe("RUNNING");
+    expect(nousTool).not.toHaveBeenCalled();
+  });
+  it("runs no approval after the owner stopped being an administrator", async () => {
+    const { value, repository, nousTool } = nous("USER");
+    repository.approvals.set("inv:nous", { status: "APPROVAL_REQUIRED", payload: { kind: "nous", tool: "space_mail_compose", arguments: {} }, summary: "x" });
+    await (await app(value)).inject({ method: "POST", url: `/api/dots/${dotId}/approvals/inv:nous`, payload: { decision: "APPROVE" } });
+    expect(nousTool).not.toHaveBeenCalled();
+    expect(repository.approvals.get("inv:nous")!.status).toBe("FAILED");
+  });
+  it("asks for what it does not know, by one argument where a tool has several effects, and leaves out Nous's own, releases and secrets", () => {
+    expect(dotNousToolRisk("space_brand_new", {})).toBe("SENSITIVE");
+    expect(dotNousToolRisk("space_mail_modify", { action: "archive" })).toBe("WRITE");
+    for (const action of ["trash", "label", "move", "Archive", "constructor", undefined]) expect(dotNousToolRisk("space_mail_modify", { action })).toBe("SENSITIVE");
+    for (const tool of ["space_vault_list", "space_vault_key_list", "space_site_signin_get", "space_db_query", "space_council_answer", "space_link_parity",
+      "space_task_add", "space_task_update", "space_council_clipboard_plan"]) expect(dotNousToolRisk(tool, {})).toBe("SENSITIVE");
+    expect(dotNousToolRisk("space_remote", { method: "GET" })).toBe("SENSITIVE");
+    const names = nousTools.map((tool) => tool.name);
+    expect(nousTools.find((tool) => tool.name === "space_mail_modify")!.description).toContain("any action other than archive or unarchive or");
+    expect(nousTools.find((tool) => tool.name === "space_files_write")!.description).toContain("any mode other than write or append always waits");
+    for (const name of ["space_release", "space_nous_outcome", "space_vault_save", "space_vault_key_save", "space_execute"]) expect(names).not.toContain(name);
+    expect(nousTools.find((tool) => tool.name === "space_close_pane")?.risk).toBe("DESTRUCTIVE");
+  });
+  it("runs no tool with a declared effect (deletes, sends, account changes) before the owner's tap", () => {
+    // Declared at most: a composed mail is not sent, a shared file is shown to its owner, the reset credits are only listed.
+    const harmless = ["space_mail_compose", "space_nous_share_file", "space_codex_reset_credits"];
+    const unasked = Object.entries(NOUS_TOOL_EFFECTS).filter(([name, effects]) => effects.length && dotNousToolRisk(name, {}) !== "SENSITIVE").map(([name]) => name);
+    expect(unasked.sort()).toEqual(harmless.sort());
+    expect(dotNousToolRisk("space_alarm_update", { id: "alarm:1", delete: true })).toBe("SENSITIVE");
+    for (const mode of ["write", "append"]) expect(dotNousToolRisk("space_files_write", { mode })).toBe("WRITE");
+    // Nous's execute may read a misnamed argument as the mode, so a call without one asks.
+    for (const mode of ["replace", undefined]) expect(dotNousToolRisk("space_files_write", { mode })).toBe("SENSITIVE");
   });
 });
 

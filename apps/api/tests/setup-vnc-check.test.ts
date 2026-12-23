@@ -66,6 +66,11 @@ describe("selected Remote Desktop setup check", () => {
     finally { await denied.close(); }
   });
 
+  it("offers every saved connection, past the hundredth", async () => {
+    const adapter = vnc.createSetupVncAdapter({ listTargets: async () => Array.from({ length: 101 }, (_, index) => ({ id: `pane:${index}`, label: `Saved ${index}`, host: "127.0.0.1", port: 5900 })) });
+    expect(await adapter.list("user:owner")).toHaveLength(101);
+  });
+
   it("does not accept an open non-VNC port or probe an unlisted owner's target", async () => {
     const s = await server("garbage");
     try {

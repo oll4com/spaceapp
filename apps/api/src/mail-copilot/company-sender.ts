@@ -6,12 +6,14 @@ import type { SenderEvidence } from "./sender-resolution.js";
  * Operator 19/12 (BytePlus, mailrev:y_l72zfyJa8p): a EXAMPLECO/Nous application was answered from space_owner@spaceapp.example, INTRATRADE's address, because our older
  * SpaceApp mail to the same person outranked the thread's own address. Each company writes only from its own domains; a domain not listed binds no company.
  */
-// Operator 19/12 (later): nousapp.dev and the Nous app are TOP IMPORTS' only; EXAMPLECO has no address until its new site, and Exampleco.gr (no site) sends nothing.
-export const COMPANY_DOMAINS: Record<string, readonly string[]> = { "spaceapp.dev": ["INTRATRADE"], "intratrade.gr": ["INTRATRADE"], "nousapp.dev": ["TOP IMPORTS"] };
+// Operator 21/12 (reverses 19/12): the Nous app is mainly EXAMPLECO's (the first company on nousapp.dev); TOP IMPORTS speaks from it only where its program or mail names it
+// (Huawei, GreenAI, Scaleway: the under-5-years programs EXAMPLECO fails); Exampleco.gr (no site) sends nothing.
+export const COMPANY_DOMAINS: Record<string, readonly string[]> = { "spaceapp.dev": ["INTRATRADE"], "intratrade.gr": ["INTRATRADE"], "nousapp.dev": ["EXAMPLECO", "TOP IMPORTS"] };
 export const NEVER_FROM = ["Exampleco.gr"];
 export const OUR_COMPANIES = ["INTRATRADE", "EXAMPLECO", "TOP IMPORTS"];
 const companyOf = (name: string | null | undefined) => name?.replace(/\(.*?\)/g, "").trim().toUpperCase() ?? "";
 export const domainCompanies = (address: string) => COMPANY_DOMAINS[address.toLowerCase().split("@")[1] ?? ""] ?? [];
+const mainCompany = (address: string) => domainCompanies(address).slice(0, 1);
 
 /** Which of our companies a mail speaks for: its thread's program, else the companies it names, else the addresses the counterpart wrote to in this thread, else the ones we wrote it from
  * (`threadEvidence`: historyEvidence, whose INBOUND rows come only from the thread answered). */
@@ -20,12 +22,12 @@ export function mailCompanies(programs: NousProgram[], threadId: string | undefi
   if (ofThread.length) return ofThread;
   const named = companiesNamed(text, programs, OUR_COMPANIES).filter((company) => OUR_COMPANIES.includes(company));
   if (named.length) return named;
-  const reached = [...new Set(threadEvidence.filter((row) => row.kind === "INBOUND").flatMap((row) => domainCompanies(row.address)))];
+  const reached = [...new Set(threadEvidence.filter((row) => row.kind === "INBOUND").flatMap((row) => mainCompany(row.address)))];
   // A thread they never wrote into (our SpaceApp follow-ups to BytePlus, program company unset) speaks for the company we already wrote it from.
-  return reached.length ? reached : [...new Set(threadEvidence.filter((row) => row.inThread).flatMap((row) => domainCompanies(row.address)))];
+  return reached.length ? reached : [...new Set(threadEvidence.filter((row) => row.inThread).flatMap((row) => mainCompany(row.address)))];
 }
 
-/** The domains `companies` may write from; none for a company without a domain of its own (EXAMPLECO). */
+/** The domains `companies` may write from; none for a company without a domain of its own. */
 export const companyDomains = (companies: readonly string[]) => Object.keys(COMPANY_DOMAINS).filter((domain) => COMPANY_DOMAINS[domain]!.some((company) => companies.includes(company)));
 /** Whether `address` may speak for `companies`: never from a NEVER_FROM domain, never for a company with no domain, else a domain binding none of ours or one of theirs. */
 export const fitsCompanies = (address: string, companies: readonly string[]) => {

@@ -92,7 +92,7 @@ export function createDotComputerService(deps: DotComputerDeps) {
     const dot = await owned(owner, dotId);
     const [workspace, runs, goals, browsers] = await Promise.all([
       readDotWorkspace(dotWorkspacePath(dotId, deps.workspaceRoot)),
-      deps.dots.listActiveRuns(owner, dotId, 20),
+      deps.dots.listActiveRuns(owner, dotId),
       deps.goals ? deps.goals.list(owner, dotId) : Promise.resolve([]),
       deps.dots.listDotBrowserPanes(owner, dotId)
     ]);
@@ -102,7 +102,7 @@ export function createDotComputerService(deps: DotComputerDeps) {
       dotId, workspace,
       runs: runs.map((run) => ({ sessionId: run.sessionId, runId: run.runId, roomId: run.roomId, roomName: run.roomName?.slice(0, 200) ?? null,
         paneId: run.paneId, title: run.title?.slice(0, 300) ?? null, status: run.status, kind: runKind(run), startedAt: run.startedAt })),
-      goals: goals.filter((goal) => goal.status === "ACTIVE" || goal.status === "PAUSED" || goal.status === "BLOCKED").slice(0, 20)
+      goals: goals.filter((goal) => goal.status === "ACTIVE" || goal.status === "PAUSED" || goal.status === "BLOCKED")
         .map((goal) => ({ goalId: goal.goalId, objective: goal.objective, status: goal.status, steps: goal.usage.steps, maxSteps: goal.budget.maxSteps })),
       browsers: browserStates.map((browser) => ({ roomId: browser.roomId, roomName: browser.roomName?.slice(0, 200) ?? null, paneId: browser.paneId,
         active: browser.active, currentUrl: browser.currentUrl?.slice(0, 2000) ?? null, title: browser.title?.slice(0, 500) ?? null,
@@ -119,7 +119,7 @@ export function createDotComputerService(deps: DotComputerDeps) {
       if (goal.status === "ACTIVE" && await deps.pauseGoal(owner, dotId, goal.goalId, request).catch(() => false)) pausedGoals += 1;
     }
     let interruptedRuns = 0;
-    const runs = (await deps.dots.listActiveRuns(owner, dotId, 20)).filter((run) => !sessionId || run.sessionId === sessionId);
+    const runs = (await deps.dots.listActiveRuns(owner, dotId)).filter((run) => !sessionId || run.sessionId === sessionId);
     for (const run of runs) {
       if (await deps.interrupt(run, "Stopped from the Dot's Computer view.").catch(() => false)) interruptedRuns += 1;
     }

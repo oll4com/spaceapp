@@ -16,7 +16,7 @@ const pane = (id: string, paneName: string, ageMs: number) =>
   ({ id, roomId: dino.id, paneName, title: paneName, mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false, createdAt: new Date(Date.now() - ageMs).toISOString() } as unknown as Pane);
 
 function tools(panes: Pane[], states: Record<string, string> = {}, extra: Partial<NousToolDeps> = {}) {
-  const roomTool = vi.fn(async (name: string) => ({ ok: true, display: `ran ${name}`, result: `ran ${name}` }));
+  const roomTool = vi.fn(async (name: string) => ({ ok: true, display: `ran ${name}`, result: `ran ${name}`, ...(name === "open_panes" ? { paneIds: ["pane:new0000a"] } : {}) }));
   const deps: NousToolDeps = {
     world: async () => "world",
     rooms: async () => [dino],
@@ -69,7 +69,7 @@ describe("operator's panes close guard", () => {
     const viaExecute = (paneId: string, id: string) => f.tools.execute("space_execute", { room: "Dino", actions: [{ kind: "pane", operation: "close", target: { paneIds: [paneId] }, force: true, operatorMessageId: `nous_msg:${id}` }] }, ctx);
     // A Nous note, their "do not close", an order that names neither (the match is as written: "dino" is not the room), another pane's order, or no force: refused.
     for (const id of ["nousnote", "keepfinn", "closeother"]) expect(await close(["Finn"], id)).toMatchObject(refused);
-    expect(await close(["Kate"], "closefinn")).toMatchObject({ ...refused, result: expect.stringMatching(/^Kate \(.*names the pane or its room as written, passed as operatorMessageId with force/) });
+    expect(await close(["Kate"], "closefinn")).toMatchObject({ ...refused, result: expect.stringMatching(/^Kate \(.*names the pane \(its name or pane:<id>\) or its room as written, passed as operatorMessageId with force/) });
     expect(await close(["Finn"], "closefinn", false)).toMatchObject(refused);
     expect(await viaExecute(kate.id, "closefinn")).toMatchObject(refused);
     expect(await viaExecute(finn.id, "keepfinn")).toMatchObject(refused);
@@ -95,7 +95,7 @@ describe("operator's panes close guard", () => {
     expect(await close(["Cody"])).toMatchObject({ ok: true });
   });
 
-  it("refuses a pane the operator prompted last, or gave its first prompt, however old", async () => {
+  it("with Close your own panes too off, refuses a pane the operator prompted last, or gave its first prompt, however old", async () => {
     const bob = pane("pane:bob00002", "Bob", 5 * 60 * MIN);
     const ada = pane("pane:ada00002", "Ada", 5 * 60 * MIN);
     noteSpacePrompt(bob.id, Date.now() - 10 * MIN);
@@ -138,13 +138,31 @@ describe("operator's panes close guard", () => {
     expect(await close(tools([leo], {}, { ...deps(true), paneIdleMs: async () => 5 * MIN }), "Leo")).toMatchObject({ ok: true });
   });
 
+  // 22/12: the operator's idle panes come to Nous's own Standing orders turn (stewardStanding), so that turn meets the same guards.
+  it("a Standing orders turn neither closes nor texts a pane of theirs that is fresh, just prompted or running, nor any with Close your own panes too off", async () => {
+    const now = Date.now(), standing = { ...ctx, turn: { reason: "STANDING" } } as never;
+    const fresh = pane("pane:fre02212", "Fay", MIN), recent = pane("pane:rec02212", "Rex", 6 * 60 * MIN), running = pane("pane:run02212", "Ria", 6 * 60 * MIN), old = pane("pane:old02212", "Oto", 6 * 60 * MIN);
+    for (const p of [recent, running, old]) noteSpacePrompt(p.id, now - 5 * 60 * MIN);
+    noteOperatorPaneInput(recent.id, "ok\r", now - 5 * MIN);
+    noteOperatorPaneInput(running.id, "ok\r", now - 3 * 60 * MIN);
+    noteOperatorPaneInput(old.id, "ok\r", now - 3 * 60 * MIN);
+    const f = (closeOwn: boolean) => tools([fresh, recent, running, old], { [running.id]: "RUNNING" }, { closeOperatorPanes: async () => closeOwn, paneSince: async (_room, id) => new Date(now - (id === recent.id ? 2 : 170) * MIN).toISOString() });
+    const on = f(true), off = f(false);
+    for (const [set, name] of [[on, "Fay"], [on, "Rex"], [on, "Ria"], [off, "Oto"]] as const)
+      expect(await set.tools.execute("space_close_pane", { room: "Dino", panes: [name] }, standing), name).toMatchObject(refused);
+    for (const name of ["Rex", "Ria"])
+      expect(await on.tools.execute("space_send_to_pane", { room: "Dino", panes: [name], text: "Run the next step now" }, standing), name).toMatchObject({ refused: true });
+    expect([on, off].flatMap((set) => set.roomTool.mock.calls.filter(([name]) => name !== "open_panes"))).toEqual([]);
+    expect(await on.tools.execute("space_close_pane", { room: "Dino", panes: ["Oto"] }, standing)).toMatchObject({ ok: true });
+  });
+
   it("upgrade:2026-12-13 REVIEW: Nous's work for the operator's pane goes to a new pane of its CLI, never to theirs, and a resend opens no second one", async () => {
     const eve = pane("pane:eve0000b", "Eve", 5 * 60 * MIN), bob = pane("pane:bob0000b", "Bob", 0);
     noteOperatorPaneInput(eve.id, "fix it\r", Date.now() - 2 * MIN);
     let opened = false;
     const f = tools([], {}, { listPanes: async () => [eve, ...opened ? [bob] : []] });
-    f.roomTool.mockImplementation(async (name: string) => { if (name === "open_panes") opened = true; return { ok: true, display: `ran ${name}`, result: `ran ${name}` }; });
-    const sent = await f.tools.execute("space_send_to_pane", { room: "Dino", panes: ["Eve"], text: "Run the next step of the plan now" }, ctx);
+    f.roomTool.mockImplementation(async (name: string) => { if (name === "open_panes") opened = true; return { ok: true, display: `ran ${name}`, result: `ran ${name}`, ...(name === "open_panes" ? { paneIds: [bob.id] } : {}) }; });
+    const sent = await f.tools.execute("space_send_to_pane", { room: "Dino", panes: ["Eve"], text: "Run the next step of the plan now", newWork: true }, ctx);
     expect(sent).toMatchObject({ ok: true, result: expect.stringContaining("Eve busy, so Space opened Bob in Dino for this work.") });
     expect(f.roomTool).toHaveBeenCalledWith("open_panes", { panes: [{ type: "claude", count: 1 }] }, expect.anything());
     expect(f.roomTool).toHaveBeenLastCalledWith("send_to_pane", expect.objectContaining({ panes: [bob.id] }), expect.anything());
@@ -178,14 +196,14 @@ describe("operator's panes close guard", () => {
     expect(f.roomTool.mock.calls).toHaveLength(2);
   });
 
-  it("12/12 Jack correction: Nous's work stays out of an operator pane even after its turn's grace", async () => {
+  it("operator 22/12: Nous's work stays out of a pane while the operator works there and 5 minutes after, and no older line of theirs holds it", async () => {
     const eve = pane("pane:eve0000a", "Eve", 5 * 60 * MIN), ian = pane("pane:ian0000a", "Ian", 5 * 60 * MIN), ned = pane("pane:ned0000a", "Ned", MIN);
     noteOperatorPaneInput(eve.id, "fix it\r", Date.now() - 40 * MIN);
     noteSpacePrompt(ian.id, Date.now() - 50 * MIN);
     const since: Record<string, number> = { [eve.id]: 2 * MIN, [ian.id]: 45 * MIN, [ned.id]: MIN };
     const states: Record<string, string> = {};
     const f = tools([eve, ian, ned], states, { paneSince: async (_room, id) => new Date(Date.now() - since[id]!).toISOString() });
-    const send = (panes: string[], turn: object = ctx) => f.tools.execute("space_send_to_pane", { room: "Dino", panes, text: "Run the next step of the plan now" }, turn as never);
+    const send = (panes: string[], turn: object = ctx) => f.tools.execute("space_send_to_pane", { room: "Dino", panes, text: "Run the next step of the plan now", newWork: true }, turn as never);
     const viaExecute = (target: object) => f.tools.execute("space_execute", { room: "Dino", actions: [{ kind: "pane", operation: "prompt", target, text: "Run the next step of the plan now" }] }, ctx);
     const theirs = { ok: false, refused: true, result: expect.stringMatching(/^Not sent to Eve \(the operator prompted it last\): the operator works there.*open a new pane for it with space_open_panes\. Nothing was (sent|done)\.$/) };
     // Settled 2 min ago: refused through either tool, by id or by runtime; the pane Nous prompted and the fresh one it opened take the work.
@@ -202,21 +220,32 @@ describe("operator's panes close guard", () => {
     expect(await send(["Eve"], { ...ctx, turn: { reason: "OPERATOR", operatorMessage: { person: true, content: "πες στο Eve να συνεχίσει" } } })).toMatchObject({ ok: true });
     expect(await send(["Eve"], { ...ctx, answering: true })).toMatchObject({ ok: true });
     expect(f.roomTool.mock.calls.length).toBe(calls + 2);
-    // Space's prompt is now its newest (the real submit marks it), yet their first prompt keeps it theirs: its turn runs, however long ago it started.
-    noteSpacePrompt(eve.id);
+    // Their turn still runs, however long ago it started: held. Settled past the 5 minutes: a pane like any other, though they prompted it last.
     since[eve.id] = 20 * MIN; states[eve.id] = "RUNNING";
-    expect(await send(["Eve"])).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Eve (the operator gave it its first prompt)") });
-    // An idle gap in the operator's thread never authorizes unrelated Nous work (nous_msg:3a665da35aa3487ebba95a9d).
+    expect(await send(["Eve"])).toMatchObject(theirs);
     states[eve.id] = "IDLE";
-    expect(await send(["Eve"])).toMatchObject({ ok: false, refused: true });
-    expect(await viaExecute({ paneIds: [eve.id] })).toMatchObject({ ok: false, refused: true });
-    since[eve.id] = 120 * MIN;
-    expect(await send(["Eve"])).toMatchObject({ ok: false, refused: true });
+    expect(await send(["Eve"])).toMatchObject({ ok: true });
+    // Space's prompt is now its newest: their first prompt of long ago holds nothing, even while Nous's own turn runs.
+    noteSpacePrompt(eve.id);
+    expect(operatorWorkHold(eve.id, true, null)).toBeNull();
+    expect(operatorCloseHold(eve, true, true, null)).toBeNull();
     // The clock is the later of the pane settling and their last line; a pane they never prompted is never held.
-    const now = Date.now();
+    const now = Date.now() + 2 * MIN;
     noteOperatorPaneInput(eve.id, "and this\r", now - MIN);
     expect([operatorWorkHold(eve.id, false, new Date(now - 60 * MIN).toISOString(), now), operatorWorkHold(eve.id, false, null, now + 6 * MIN), operatorWorkHold(ned.id, true, null, now)])
-      .toEqual(["the operator gave it its first prompt", null, null]);
+      .toEqual(["the operator prompted it last", null, null]);
+  });
+
+  it("engproj:XvqAgFoWRgBE: their earlier close order may name the pane by its whole id; one over 2 h old, or of another id, closes nothing they work in", async () => {
+    const emma = pane("pane:emma2212", "Emma", 5 * 60 * MIN);
+    noteOperatorPaneInput(emma.id, "fix it\r", Date.now() - MIN);
+    const message = (id: string, content: string, minutes: number) => ({ id, ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content, createdAt: new Date(Date.now() - minutes * MIN).toISOString() });
+    const conversation = [message("nous_msg:byid2212", "κλείσε το pane:emma2212", 10), message("nous_msg:old2212", "κλείσε το pane:emma2212", 121), message("nous_msg:other2212", "κλείσε το pane:emma2212-x", 10)];
+    const f = tools([emma], {}, { listConversation: async () => conversation as never });
+    const close = (id: string) => f.tools.execute("space_close_pane", { room: "Dino", panes: [emma.id], force: true, operatorMessageId: id }, ctx);
+    for (const id of ["nous_msg:old2212", "nous_msg:other2212"]) expect(await close(id), id).toMatchObject(refused);
+    expect(f.roomTool).not.toHaveBeenCalled();
+    expect(await close("nous_msg:byid2212")).toMatchObject({ ok: true });
   });
 
   it("still closes a finished pane Nous opened and prompted, and standing orders list only that one", async () => {
@@ -231,6 +260,11 @@ describe("operator's panes close guard", () => {
     const input = (p: Pane): BoardPaneInput => ({ room: dino, pane: p, state: "done", model: null, report: null, plan: null, check: null, notifications: [], decisions: [], copilotItems: [] }) as BoardPaneInput;
     expect(closeoutSkipReason(input(finn), base as never)).toBe("operator-pane");
     expect(closeoutSkipReason(input(zed), base as never)).toBeNull();
+    // engproj:XvqAgFoWRgBE (Cody): a dated wait closes for its reopen task though the operator prompted it last and its last report waits.
+    const dated = { ...input(zed), report: { status: "WAITING", at: new Date(now - 5 * MIN).toISOString() }, check: { verdict: "WAITING_DATE", nextCheckAt: new Date(now + 300 * MIN).toISOString() } } as never;
+    const promptedLast = { ...base, operatorPane: undefined, operatorPromptedLast: () => true };
+    expect(closeoutSkipReason(dated, promptedLast as never)).toBeNull();
+    expect(closeoutSkipReason({ ...(dated as object), check: null } as never, promptedLast as never)).toBe("awaits-operator");
   });
 
   it("closes the stopped panes by state while another pane still works (DEV3D-045)", async () => {

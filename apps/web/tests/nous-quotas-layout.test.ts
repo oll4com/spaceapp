@@ -16,4 +16,8 @@ describe("Nous dock quota card layout", () => {
   it("wraps the At reset line instead of clipping it", () => {
     expect(css("quota-at-reset.css")).toMatch(/\.quota-at-reset-values > span \{\s*min-width: 0;\s*overflow-wrap: anywhere;/);
   });
+
+  it("writes the unknown state in the muted text colour of each theme (its own grey had 3.62 contrast, 22/12)", () => {
+    expect([...css("ai-quota-widget.css").matchAll(/--aiq-gray:\s*([^;]+);/g)].map((match) => match[1])).toEqual(["var(--aiq-muted)"]);
+  });
 });

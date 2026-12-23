@@ -89,6 +89,8 @@ describe("Space control tick", () => {
     const listActive = vi.spyOn(repository, "listActive");
     const c = fixture(repository);
     await c.service.start();
+    expect(listActive.mock.calls).toEqual([["operation", ["RUNNING"]]]); // the restart recovery
+    listActive.mockClear();
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(listActive).toHaveBeenCalledTimes(3);
@@ -128,7 +130,7 @@ describe("Space control tick", () => {
       { kind: "watch", actorId: "a", key: "k", roomId: "r", version: 2, value: { status: "RUNNING" } }
     ]);
     expect(query).toHaveBeenCalledWith(
-      "SELECT kind,actor_id,record_key,room_id,version,value,dot_id FROM space_control_records WHERE kind=$1 AND value->>'status'=ANY($2::text[]) ORDER BY updated_at DESC LIMIT 1000",
+      "SELECT kind,actor_id,record_key,room_id,version,value,dot_id FROM space_control_records WHERE kind=$1 AND value->>'status'=ANY($2::text[]) ORDER BY updated_at DESC",
       ["watch", ["PENDING", "RUNNING"]]
     );
   });

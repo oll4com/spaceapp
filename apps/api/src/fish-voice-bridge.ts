@@ -114,17 +114,18 @@ export function unpackMsg(buf: Buffer): unknown {
 export type FishConnect = (url: string, headers: Record<string, string>) => WebSocket;
 const connectFish: FishConnect = (url, headers) => new WsClient(url, { headers, maxPayload: 4 * 1024 * 1024, handshakeTimeout: 15_000 });
 const asBuffer = (data: RawData) => Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
-/** "Unexpected server response: 402" becomes fish_402; any other failure a fixed class. */
-const failureCode = (error: unknown) => {
-  const status = /Unexpected server response: (\d{3})/.exec(error instanceof Error ? error.message : "")?.[1];
-  return status ? `fish_${status}` : "fish_unreachable";
-};
+/** A refused handshake becomes fish_<HTTP status>; any other failure fish_unreachable. */
+const onFailure = (socket: WebSocket, fail: (reason: string) => void) => socket
+  .on("unexpected-response", (_request, response) => fail(`fish_${response.statusCode}`))
+  .on("error", () => fail("fish_unreachable"));
 
 /** Bridges one browser socket to Fish speech to text (for the session) and text to speech (one connection per reply). */
 export function bridgeFishVoice(client: WebSocket, options: {
   apiKey: string;
   /** A Fish registry model id; anything else gets the SPACE_FISH_* env models. */
   model?: string;
+  /** Only "el" (Greek only) is a hint; Auto and English hear both languages. transcribe-stream-1 ignores hints. */
+  language?: string;
   connect?: FishConnect;
   onClose?: (metadata: { reason: string; replies: number }) => void;
 }): () => void {
@@ -178,13 +179,14 @@ export function bridgeFishVoice(client: WebSocket, options: {
       if (message.event === "audio" && message.audio instanceof Uint8Array) toClient(Buffer.from(message.audio));
       else if (message.event === "finish") done(message.reason === "stop" ? "stop" : "error");
     });
-    socket.on("error", (error) => done(failureCode(error)));
+    onFailure(socket, done);
     socket.on("close", () => done("error"));
   };
 
   const asr = connect(FISH_ASR_URL, { ...auth, model: models.asr });
   asr.on("open", () => {
-    if (!stopped) asr.send(packMsg({ type: "config", audio: { format: "pcm_s16le", sample_rate: 16000, channels: 1 }, results: { diarize: false } }));
+    if (!stopped) asr.send(packMsg({ type: "config", audio: { format: "pcm_s16le", sample_rate: 16000, channels: 1 },
+      ...(options.language === "el" ? { language_hints: ["el"] } : {}), results: { diarize: false } }));
   });
   asr.on("message", (data: RawData) => {
     let message: Record<string, unknown>;
@@ -194,7 +196,7 @@ export function bridgeFishVoice(client: WebSocket, options: {
     for (const field of ASR_FIELDS) if (field in message) event[field] = message[field];
     toClient(JSON.stringify(event));
   });
-  asr.on("error", (error) => stop(failureCode(error)));
+  onFailure(asr, stop);
   asr.on("close", () => stop("fish_closed"));
 
   client.on("message", (data: RawData, isBinary: boolean) => {

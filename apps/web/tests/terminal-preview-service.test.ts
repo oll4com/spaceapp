@@ -9,7 +9,7 @@ import {
   getTerminalPreviewSummary,
   summarizeTerminalPreviewLines,
   classifyTerminalPreviewLine
-} from "../src/features/terminal-pane/terminal-preview-service.js";
+} from "../src/cli-adapters/terminal-preview-service.js";
 
 describe("terminal-preview-service", () => {
   const paneId = "test-pane-1";

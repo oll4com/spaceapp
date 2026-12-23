@@ -1,5 +1,4 @@
 import { initNodeSentry, captureSentryException, flushSentry } from "@space/contracts/sentry-node";
-import { fileURLToPath } from "node:url";
 import { hostname } from "node:os";
 import { assertDevInstanceIsolated, instanceBackgroundJobEnabled } from "@space/contracts";
 import { PostgresSpaceStore, PostgresStreamingBotRepository, PostgresStreamingRepository } from "@space/db";
@@ -16,6 +15,8 @@ import { runTelegramNotificationCycle, TelegramNotificationLoop } from "./telegr
 import { StreamingBotLoop, createSpaceBotMemoryStore, runStreamingBotCycle } from "./streaming-bot-runtime.js";
 import { CHESS_MOVE_SOCKET, startChessMoveServer } from "./chess-cli-move.js";
 import { NOUS_TURN_MAX_BODY_BYTES, NousTurnInputError, runNousTurn, validateNousTurnInput } from "./nous-turn.js";
+import { handleDotMcp } from "./dot-cli-turn.js";
+import { workflowSource } from "./workflow-source.js";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
 
 assertDevInstanceIsolated(process.env, "worker");
@@ -23,7 +24,6 @@ initNodeSentry("worker");
 const address = process.env.SPACE_TEMPORAL_ADDRESS ?? DEFAULT_TEMPORAL_ADDRESS;
 const namespace = process.env.SPACE_TEMPORAL_NAMESPACE ?? DEFAULT_TEMPORAL_NAMESPACE;
 const taskQueue = process.env.SPACE_TEMPORAL_TASK_QUEUE ?? DEFAULT_TASK_QUEUE;
-const workflowsPath = fileURLToPath(new URL("./workflows.js", import.meta.url));
 
 function boundedInterval(value: string | undefined): number {
   const parsed = Number.parseInt(value ?? "2000", 10);
@@ -44,7 +44,7 @@ const worker = await Worker.create({
   connection,
   namespace,
   taskQueue,
-  workflowsPath,
+  ...workflowSource("workflows"),
   activities,
   // Structured, correlated activity records and worker metrics. Activity-side
   // only: the workflow sandbox and its replay behaviour are unchanged.
@@ -167,7 +167,8 @@ const chessMoveServer = process.env.SPACE_CHESS_MOVE_SOCKET === "disabled"
   ? null
   : await startChessMoveServer(process.env.SPACE_CHESS_MOVE_SOCKET || CHESS_MOVE_SOCKET, undefined, {
     "/nous-turn": { maxBodyBytes: NOUS_TURN_MAX_BODY_BYTES, isInputError: (error) => error instanceof NousTurnInputError,
-      handle: (body, signal, emit) => runNousTurn(validateNousTurnInput(body), signal, emit) }
+      handle: (body, signal, emit) => runNousTurn(validateNousTurnInput(body), signal, emit) },
+    "/dot-mcp": { maxBodyBytes: NOUS_TURN_MAX_BODY_BYTES, isInputError: () => false, handle: (body) => handleDotMcp(body) }
   }, spans).catch((error: unknown) => {
       workerLog("warn", "worker.chess_move_server", { status: "UNAVAILABLE", error: error instanceof Error ? error.message : String(error) });
       return null;

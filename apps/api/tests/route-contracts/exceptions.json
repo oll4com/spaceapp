@@ -154,12 +154,6 @@
     "GET /api/databases/connections/:id/tables/:tableName/data": {
       "admin": "known bug: an unknown connection id answers 500 with { ok, error: { message } } (no code), the message of the internal pool's connect error"
     },
-    "GET /api/admin/gateway/azure-limits": {
-      "admin": "known bug: without a configured gateway it answers 500 INTERNAL_ERROR, not a 4xx/503 code"
-    },
-    "GET /api/admin/gateway/pool-models": {
-      "admin": "known bug: without a configured gateway it answers 500 INTERNAL_ERROR, not a 4xx/503 code"
-    },
     "GET /api/links/inspect": {
       "admin": "known bug: missing url answers 400 { message } without error.code"
     },

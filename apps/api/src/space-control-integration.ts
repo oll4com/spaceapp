@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { cliToggleRuntimeIdSchema, withHoldCode, type ControlAction, type ControlInspect, type Pane } from "@space/contracts";
+import { cliToggleRuntimeIdSchema, isEngineerTab, withHoldCode, type ControlAction, type ControlInspect, type Pane } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
 import { SpaceConflictError, makeSpaceId, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { z } from "zod";
@@ -160,6 +160,7 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
       if(route.path.includes(":id")&&!effectiveId)throw withHoldCode(new SpaceConflictError(`${action.operation} needs id: the ${route.scope === "artifact" ? "artifact id (artifact:...), not a file path (space_files_read reads a path)" : route.scope === "pane" ? "pane id, as id or input.paneId (inspect STATE or space_room_status lists each pane's id)" : "resource id"}.`), "MISSING_ID");
       if(route.scope==="pane"){
         const pane=await store.getPane(effectiveId!);
+        if(isEngineerTab(pane))throw withHoldCode(new SpaceConflictError(`${pane.id} is a CLI tab inside the Engineer Copilot, which alone opens, moves and closes it. Words for its project: space_copilot_answer with ${pane.engineerCopilotMetadata!.projectId}.`), "SCHEMA");
         // 9/12 REVIEW (panes.move "Pane is outside this room." 8/12): name the pane's room so the retry sends that room.
         if(pane.roomId!==roomId)throw new SpaceConflictError(`Pane is outside this room: it is in ${pane.roomId}; send room ${pane.roomId} with this action.`);
         // Move, split and update are layout/metadata ops that never drive the CLI: a shell pane (no runtime) moves too (22/11).

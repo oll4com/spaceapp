@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dummyTurnInputSchema } from "@space/contracts";
+import { cliChatTurnDefaultRuntimeIds, dummyTurnInputSchema } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { runCliAgentTurn } from "../src/activities.js";
 import { buildCodexAppServerTurnWorkflowId } from "../src/ids.js";
@@ -47,7 +47,9 @@ function executionFixture(prompt = "Answer the fixture question.") {
   return { store, session, input, response };
 }
 
-const env = { SPACE_ENABLE_CLI_CHAT_TURNS: "true", SPACE_CLI_CHAT_TURN_MAX_OUTPUT_BYTES: "5000" };
+// cli:opencode is off by default (its launcher lists no models); its broker ledger stays covered.
+const env = { SPACE_ENABLE_CLI_CHAT_TURNS: "true", SPACE_CLI_CHAT_TURN_MAX_OUTPUT_BYTES: "5000",
+  SPACE_CLI_CHAT_TURN_RUNTIME_IDS: [...cliChatTurnDefaultRuntimeIds, "cli:opencode"].join(",") };
 beforeEach(() => spawn.mockReset());
 afterEach(() => vi.restoreAllMocks());
 

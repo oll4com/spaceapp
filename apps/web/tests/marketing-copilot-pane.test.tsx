@@ -137,6 +137,7 @@ describe("MarketingCopilotPane", () => {
     window.addEventListener("space:browser-pane-action", tabs);
     const unregister = registerBrowserPaneEventTarget(pane.id);
     render(<MarketingCopilotPane pane={pane} isVisible terminal={<div />} browser={<div />} />);
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(await screen.findByRole("tab", { name: /Bookmarks/ }));
     // With no bookmarks yet the form is open at once.
     const account = await screen.findByRole("combobox", { name: "Google account" }) as HTMLSelectElement;
@@ -166,6 +167,7 @@ describe("MarketingCopilotPane", () => {
       { id: "mktbm:def456", ownerUserId: "user:operator", title: "GitHub", url: "https://github.com/oll4com/spaceapp", profileId: null, accountLabel: null, createdAt: "2026-10-16T10:01:00.000Z" }
     ] });
     render(<MarketingCopilotPane pane={pane} isVisible terminal={<div />} browser={<div />} />);
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(await screen.findByRole("tab", { name: /Bookmarks/ }));
     const card = await screen.findByRole("button", { name: "Open SpaceApp.dev on X: a long post title with space_mailbox_2@gmail.com" });
     expect(card.textContent).toBe("xSpaceApp.dev on X: a long post titlex.comSspace_mailbox_2@gmail.com");

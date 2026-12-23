@@ -12,7 +12,8 @@ import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.j
 import type { ChromeSandboxState } from "./browser-sandbox.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
-import type { WorkerReadinessChecker } from "./worker-readiness.js";
+import { isNativeServiceIdle } from "./native-demand.js";
+import { isWorkerIdle, type WorkerReadinessChecker } from "./worker-readiness.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -127,7 +128,7 @@ export function registerHealthRoutes(app: FastifyInstance, options: {
       databaseCheck
     ]);
     const [cliHost, cliAdminHost] = await Promise.all([cliHostCheck, cliAdminHostCheck]);
-    let browserHost: "in-process" | "RUNNING" | "UNAVAILABLE" | "DISABLED" | "CAPACITY_MISMATCH" = "in-process";
+    let browserHost: "in-process" | "RUNNING" | "UNAVAILABLE" | "DISABLED" | "CAPACITY_MISMATCH" | "IDLE" = "in-process";
     let browserHostBuildCommit: string | null = null;
     let browserHostCaptureMetrics: BrowserHostCaptureMetrics | null = null;
     // INT5-C-F3: where the sandbox ladder ends, health names --no-sandbox (NO_SANDBOX); `run-spaceapp doctor` reads it here.
@@ -144,15 +145,16 @@ export function registerHealthRoutes(app: FastifyInstance, options: {
         browserHost = !health.status.enabled ? "DISABLED"
           : health.capacity && health.capacity.maxSessions >= 1 && health.capacity.maxLiveWorkloads >= 4 ? "RUNNING" : "CAPACITY_MISMATCH";
       } catch {
-        browserHost = "UNAVAILABLE";
+        browserHost = await isNativeServiceIdle({ path: config.browserHostSocketPath }) ? "IDLE" : "UNAVAILABLE";
       }
     } else if (!config.browserSessionsEnabled) {
       browserHost = "DISABLED";
     }
     // Sessions are refused until the persisted logouts load (auth.ts, fail closed).
     const sessionRevocations = defaultSessionRevocationStore.isReady() ? "RUNNING" : "UNAVAILABLE";
-    const ok = database !== "UNAVAILABLE" && sessionRevocations === "RUNNING" && (config.workflowsEnabled === false || worker?.status === "RUNNING") && cliHost !== "UNAVAILABLE" && cliAdminHost !== "UNAVAILABLE" &&
-      (browserHost === "in-process" || browserHost === "RUNNING" || browserHost === "DISABLED");
+    const workerIdle = worker ? isWorkerIdle(worker) : false;
+    const ok = database !== "UNAVAILABLE" && sessionRevocations === "RUNNING" && (config.workflowsEnabled === false || worker?.status === "RUNNING" || workerIdle) && cliHost !== "UNAVAILABLE" && cliAdminHost !== "UNAVAILABLE" &&
+      (browserHost === "in-process" || browserHost === "RUNNING" || browserHost === "DISABLED" || browserHost === "IDLE");
     // Default responses stay 200 with an ok flag for existing consumers (web
     // proxy recovery, live guard). Orchestrators that only read status codes
     // use ?strict=1 and receive 503 while a dependency is not ready.
@@ -167,7 +169,7 @@ export function registerHealthRoutes(app: FastifyInstance, options: {
         sessionRevocations,
         eventBus: "in-process",
         temporal: config.workflowsEnabled === false ? "disabled" : config.enableDummyTurns ? "enabled" : "disabled",
-        worker: config.workflowsEnabled === false ? "disabled" : worker?.status,
+        worker: config.workflowsEnabled === false ? "disabled" : workerIdle ? "IDLE" : worker?.status,
         cliHost,
         cliAdminHost,
         browserHost,

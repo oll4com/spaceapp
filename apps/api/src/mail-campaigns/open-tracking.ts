@@ -4,7 +4,8 @@ import { isIP } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { MailCampaignsRepository, MailHitDetails } from "@space/db";
-import { mailCampaignIdSchema, type SpaceInstance } from "@space/contracts";
+import { MAIL_HIT_AGENT_KINDS, MAIL_HIT_NETWORK_KINDS, mailCampaignIdSchema, type SpaceInstance } from "@space/contracts";
+import type { TextClassify } from "../text-classifier.js";
 import { textToHtml } from "../mail-copilot/gmail-mime.js";
 import { openPixel, trackLinks } from "./mime.js";
 import type { MailCampaignsRouteDependencies } from "./routes.js";
@@ -63,33 +64,50 @@ export async function trackedMailHtml(repository: Pick<MailCampaignsRepository, 
   input: { ownerUserId: string; recipient: string; recipientName: string; subject: string; text: string }, own = false) {
   const token = randomBytes(24).toString("base64url");
   // the text's https links become anchors (a trailing full stop or bracket stays text), then trackLinks wraps them
+  // format: url
   const linked = textToHtml(input.text).replace(/https:\/\/(?:(?!&(?:quot|lt|gt);)[^\s<>"'])+?(?=[.,;:!?)\]]*(?:[\s<]|$))/g, (url) => `<a href="${url}">${url}</a>`);
   const { html, links } = trackLinks(linked, relay, token, own);
   await repository.trackMessage({ token, ownerUserId: input.ownerUserId, recipient: input.recipient, recipientName: input.recipientName, subject: input.subject, links });
   return { token, html: html + openPixel(relay, token) };
 }
 
+// format: http-header — User-Agent (RFC 9110 §10.1.5): product tokens name/version and comments of ";"-separated items, split to their names.
+const userAgentTokens = (ua: string) => {
+  const parts = ua.toLowerCase().split(/[\s;()]+/).filter(Boolean);
+  return { products: new Set(parts.filter((part) => part.includes("/")).map((part) => part.split("/")[0]!)), words: new Set(parts.map((part) => part.split("/")[0]!)) };
+};
+// The networks whose ipinfo.io org ("AS<number> <name>") is a mail service's fetcher, not the reader's.
+const APPLE_ASNS = new Set([714, 6185]);
+const MICROSOFT_ASNS = new Set([8075, 8068, 8069, 3598, 12076]);
+const GOOGLE_ASNS = new Set([15169, 396982]);
+const asnOf = (isp: string | null) => Number(/^AS(\d+)\b/.exec(isp ?? "")?.[1] ?? NaN);
+const under = (host: string | null, domain: string) => !!host && (host.toLowerCase() === domain || host.toLowerCase().endsWith(`.${domain}`));
+
 /** The mail client or browser and the device a user agent names. */
 export function describeClient(userAgent: string | null): Pick<MailHitDetails, "client" | "device"> {
-  const ua = userAgent ?? "";
-  const client = /GoogleImageProxy|ggpht\.com/i.test(ua) ? "Gmail" : /YahooMailProxy/i.test(ua) ? "Yahoo Mail" : /Thunderbird\//.test(ua) ? "Thunderbird"
-    : /Microsoft Outlook|ms-office|MSOffice|Outlook-(iOS|Android)/i.test(ua) ? "Outlook" : /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera"
-      : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Version\/[\d.]+.*Safari\//.test(ua) ? "Safari"
-        : /AppleWebKit/.test(ua) && /iPhone|iPad|Macintosh/.test(ua) ? "Apple Mail" : null;
-  const device = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) && !/GoogleImageProxy/.test(ua) ? "Windows"
-    : /Macintosh|Mac OS X/.test(ua) ? "Mac" : /Linux|X11/.test(ua) ? "Linux" : null;
+  const { products, words } = userAgentTokens(userAgent ?? "");
+  const has = (...names: string[]) => names.some((name) => words.has(name.toLowerCase()));
+  const product = (name: string) => products.has(name.toLowerCase());
+  const google = has("GoogleImageProxy", "ggpht.com");
+  const client = google ? "Gmail" : has("YahooMailProxy") ? "Yahoo Mail" : product("Thunderbird") ? "Thunderbird"
+    : (has("Microsoft") && has("Outlook")) || has("ms-office", "MSOffice", "Outlook-iOS", "Outlook-Android") ? "Outlook" : product("Edg") ? "Edge" : product("OPR") ? "Opera"
+      : product("Firefox") ? "Firefox" : product("Chrome") ? "Chrome" : product("Version") && product("Safari") ? "Safari"
+        : product("AppleWebKit") && (has("iPhone") || has("iPad") || has("Macintosh")) ? "Apple Mail" : null;
+  const device = has("iPhone") ? "iPhone" : has("iPad") ? "iPad" : has("Android") ? "Android" : has("Windows") && !google ? "Windows"
+    : has("Macintosh", "Mac") ? "Mac" : has("Linux", "X11") ? "Linux" : null;
   return { client, device };
 }
 
 /** The mail proxy behind a hit, when the IP is a mail service's and not the reader's. */
 export function mailProxy(userAgent: string | null, rdns: string | null, isp: string | null): string | null {
-  const ua = userAgent ?? "";
-  if (/GoogleImageProxy|ggpht\.com/i.test(ua) || /(^|\.)google(usercontent)?\.com$/i.test(rdns ?? "")) return "Google Image Proxy";
-  if (/YahooMailProxy/i.test(ua)) return "Yahoo proxy";
+  const { words } = userAgentTokens(userAgent ?? "");
+  const asn = asnOf(isp);
+  if (words.has("googleimageproxy") || words.has("ggpht.com") || under(rdns, "google.com") || under(rdns, "googleusercontent.com")) return "Google Image Proxy";
+  if (words.has("yahoomailproxy")) return "Yahoo proxy";
   // Apple Mail Privacy Protection fetches as a bare "Mozilla/5.0" from Apple's (or its relay partners') network.
-  if (ua === "Mozilla/5.0" || /\bApple\b/i.test(isp ?? "")) return "Apple Mail Privacy";
-  if (/outlook\.com$/i.test(rdns ?? "") || /\bMicrosoft\b/i.test(isp ?? "")) return "Outlook proxy";
-  if (/\bAS(15169|396982)\b/.test(isp ?? "")) return "Google link check";   // Gmail/Chrome checking a link: not counted as a click
+  if (userAgent === "Mozilla/5.0" || APPLE_ASNS.has(asn)) return "Apple Mail Privacy";
+  if (under(rdns, "outlook.com") || MICROSOFT_ASNS.has(asn)) return "Outlook proxy";
+  if (GOOGLE_ASNS.has(asn)) return "Google link check";   // Gmail/Chrome checking a link: not counted as a click
   return null;
 }
 
@@ -108,9 +126,33 @@ export async function lookupIp(ip: string, fetchImpl: typeof fetch = fetch): Pro
   return { rdns: names[0] ?? info?.hostname ?? null, isp: info?.org ?? null, geo: geo || null };
 }
 
+const NETWORK_QUESTION = "The text names an IP network's owner as ipinfo.io does (\"AS<number> <organisation>\"). DATACENTRE: a cloud, hosting, data-centre, CDN or "
+  + "mail-security network, whose traffic is servers'; ACCESS: a home, business or mobile internet provider whose traffic is people's; UNSURE when you cannot tell.";
+const AGENT_QUESTION = "The text is the User-Agent header of a request that fetched a mail's image or followed a mail's link. AUTOMATED: a bot, crawler, link scanner, "
+  + "preview fetcher, headless browser or HTTP library; PERSON: a mail client or browser a person reads with; UNSURE when you cannot tell.";
+// Below this the kind is stored UNSURE, so a guess never turns a reader's open into a machine's (mail-hit-verdict.ts).
+const SURE_KIND = 0.8;
+
+/** Asks the classifier the kind of every ISP and user agent not judged yet, one run at a time; a failed answer stops the run, the next hit tries again. */
+export function mailHitKindJudge(repository: Pick<MailCampaignsRepository, "pendingHitValues" | "setHitKind">, classify: TextClassify) {
+  let running: Promise<void> | null = null;
+  return () => running ??= (async () => {
+    for (const value of await repository.pendingHitValues()) {
+      const answer = value.field === "isp" ? await classify({ question: NETWORK_QUESTION, kinds: MAIL_HIT_NETWORK_KINDS, text: value.value })
+        : await classify({ question: AGENT_QUESTION, kinds: MAIL_HIT_AGENT_KINDS, text: value.value });
+      if (!answer) return;
+      await repository.setHitKind(value, answer.confidence >= SURE_KIND ? answer.kind : "UNSURE");
+    }
+  })().finally(() => { running = null; });
+}
+
 export function registerMailOpenTracking(app: FastifyInstance, repository: MailCampaignsRepository, deps: Pick<MailCampaignsRouteDependencies, "authenticatedOwner" | "routeOptions" | "parseQuery">
-  & { lookup?: typeof lookupIp }) {
+  & { lookup?: typeof lookupIp; classify?: TextClassify }) {
   const lookup = deps.lookup ?? lookupIp;
+  const judgeKinds = deps.classify ? mailHitKindJudge(repository, deps.classify) : null;
+  const judge = () => void judgeKinds?.().catch((error: unknown) => app.log.warn({ err: error }, "Mail hit kinds not judged."));
+  // The hits stored before the classifier (migration 0490) and those a failed run left are judged once the server is up.
+  app.addHook("onReady", async () => judge());
   // The relay's post of one open or click: the hit is stored, then what its user agent and IP tell (a lookup failure is only logged).
   app.post(MAIL_HIT_ROUTE, { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (request.ip !== MAIL_TRACKING_RELAY_IP && request.ip !== `::ffff:${MAIL_TRACKING_RELAY_IP}`) return reply.code(403).send({ error: "Only the mail relay posts hits." });
@@ -124,6 +166,7 @@ export function registerMailOpenTracking(app: FastifyInstance, repository: MailC
       void (async () => {
         const where = ip ? await lookup(ip) : { rdns: null, isp: null, geo: null };
         await repository.describeOpen(hit.id, { ...describeClient(userAgent), ...where, geo: where.geo ?? (country || null), proxy: mailProxy(userAgent, where.rdns, where.isp) });
+        judge();
       })().catch((error: unknown) => app.log.warn({ err: error }, "Mail open details not recorded."));
     }
     // Only a link that mail's approved text carries, so the relay redirects nowhere else.

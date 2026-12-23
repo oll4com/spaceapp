@@ -117,6 +117,14 @@ describe("UnifiedCliTaskRegistry", () => {
     ]));
   });
 
+  it("strips whole OSC sequences from the preview, an unfinished one too (rc11: \"66;w=1;\")", async () => {
+    const store = new InMemorySpaceStore();
+    appendTask(store, { runtimeId: "cli:opencode", providerId: "opencode", title: "Escapes", firstUserMessage: "Hello",
+      response: "\u001b]66;w=1;\u0007Ready \u001b]8;;https://x.test\u001b\\now\u001b]66;w=1" });
+    const { tasks } = await new UnifiedCliTaskRegistry(store).listAllTasks({ page: 1, pageSize: 1, runtimeIds: ["cli:opencode"] });
+    expect(tasks[0]?.preview).toBe("Ready now");
+  });
+
   it("searches Space transcript content literally and paginates the matching tasks", async () => {
     const store = new InMemorySpaceStore();
     appendTask(store, {

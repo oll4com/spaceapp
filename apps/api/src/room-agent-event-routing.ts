@@ -5,8 +5,10 @@ import { createHeldTab } from "./needs-you-browser-page.js";
 import { needsYouAlert } from "./notifications/needs-you-alert.js";
 import { roomEventNeed } from "./room-agent-autopilot.js";
 import type { NotificationService } from "./notifications/service.js";
+import type { CardComplete } from "./notifications/needs-you-writer.js";
 import { readRoomQuestion, type RoomQuestion } from "./room-question-reader.js";
 import { z } from "zod";
+import { NEEDS_YOU } from "./space-lines.js";
 
 /**
  * Where a Room Agent monitor event goes besides the room's feed (plan clipboard:xEQOrVRQgeAn). While the room owner's Nous
@@ -18,11 +20,12 @@ import { z } from "zod";
 export const ROOM_QUESTION_HOLD_MS = 10 * 60_000;
 /** How long a usage-limit toast is news: older events are replays left for Nous (3/12 05:52Z 24 and 6/12 12:21Z 54 days-old limits raised at once when Nous stopped taking the room). */
 export const PANE_STATE_NOTICE_FRESH_MS = 10 * 60_000;
-const NOUS_LATE = "Needs you: Nous did not answer it within 10 minutes. Answer its question in the pane.";
+/** The Room Agent's own opening on an escalated decision. */
+const NOUS_LATE = `${NEEDS_YOU}Nous did not answer it within 10 minutes. Answer its question in the pane.`;
 const NO_QUESTION = "The pane shows no question any more (answered, closed, or no longer a CLI).";
 // Stage 10 (plan clipboard:wPbwNNNHg2q7, stable 13-17/12: 6 of 6 question cards had no why and an English "Needs you:" line under a Greek title): the hold's line is the card's why.
 const questionWhy = (decision: string | null | undefined) => decision === NOUS_LATE ? "Nous left this question unanswered for 10 minutes; the pane waits for your answer."
-  : decision?.replace(/^Needs you:?\s*/i, "").trim() || "Nous is not taking this room's questions now; the pane waits for your answer.";
+  : (decision?.startsWith(NEEDS_YOU) ? decision.slice(NEEDS_YOU.length) : decision)?.trim() || "Nous is not taking this room's questions now; the pane waits for your answer.";
 /**
  * What reaches the operator whatever Nous does: a sign-in only they can do, and a CLI's question Nous left unanswered for 10 minutes
  * (the 24/10 rule sent every question to the operator at once; the operator's goal of 27/10 has Nous look first).
@@ -76,8 +79,8 @@ export function createRoomAgentEventRouting(deps: {
   events: Pick<RoomAgentMonitorRepository, "listEvents" | "updateEvent">;
   /** A waiting CLI pane's screen; null when there is no CLI pane to answer (none, closed, not a terminal), throws when unreadable. */
   question(event: RoomAgentEvent): Promise<string | null>;
-  /** The Room Agent's low-cost model, which reads that screen as the card's question (`readRoomQuestion`). */
-  complete(systemPrompt: string, content: string, traceId?: string): Promise<string | null>;
+  /** The Room Agent's low-cost model, then the card writer's fallback route (operator 22/12, questions only), which reads that screen as the card's question (`readRoomQuestion`). */
+  complete: CardComplete;
   /** What the asking pane works on (its about line, required for a question card) and the browser tab a Vault fence or handoff holds near it. */
   context(event: RoomAgentEvent): Promise<{ about: string | null; browserPage: NeedsYouBrowserPage | null }>;
   log: { warn(details: Record<string, unknown>, message: string): void };

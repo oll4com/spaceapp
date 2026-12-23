@@ -34,7 +34,8 @@ const SUPPORTED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp"])
 // Stay safely under Space Gateway's 10 MB base64 reference cap (~7.5 MB raw).
 const MAX_REFERENCE_RAW_BYTES = 7 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 50_000;
-const FALLBACK_TEXT = /\b(?:quota|rate.?limit|too many requests|unavailable|overloaded|exhausted|no.?account|capacity|not_found|model_not_supported|model_not_allowed|provider_not_allowed|temporarily)\b/i;
+// The request itself or the key is refused: another model would refuse it too. Any other failure (a spent, busy or not allowed model) tries the next one.
+const NO_FALLBACK_STATUS = new Set([400, 401, 422]);
 
 export interface NousImageEditConfig {
   nousCloudGatewayUrl?: string | null;
@@ -57,13 +58,6 @@ export interface NousImageEditService {
 
 const extensionFor = (mimeType: "image/png" | "image/jpeg" | "image/webp") =>
   mimeType === "image/jpeg" ? "jpg" : mimeType === "image/webp" ? "webp" : "png";
-
-const shouldFallback = (status: number, message: string): boolean => {
-  if (status === 400 || status === 401 || status === 422) return false;
-  if (status === 429 || status === 404 || status >= 500) return true;
-  if (status === 403) return FALLBACK_TEXT.test(message);
-  return FALLBACK_TEXT.test(message);
-};
 
 async function resolveGateway(config: NousImageEditConfig): Promise<{ url: string; key: string } | null> {
   if (config.nousCloudGatewayUrl && config.nousCloudGatewayKeyFile) {
@@ -147,14 +141,13 @@ export function createNousImageEdit(deps: {
         }
 
         const rawText = await response.text().catch(() => "");
-        let body: { images?: Array<{ mimeType?: string; base64?: string }>; model?: string; text?: string | null; error?: { message?: string; code?: string } } | null;
+        let body: { images?: Array<{ mimeType?: string; base64?: string }>; model?: string; text?: string | null; error?: { message?: string } } | null;
         try { body = JSON.parse(rawText); } catch { body = null; }
 
         if (!response.ok) {
           const message = body?.error?.message ?? (rawText.slice(0, 240) || `HTTP ${response.status}`);
-          const code = body?.error?.code ?? "";
           errors.push(`${model} (${response.status}): ${message}`);
-          if (shouldFallback(response.status, `${code} ${message}`)) continue;
+          if (!NO_FALLBACK_STATUS.has(response.status)) continue;
           return { ok: false, display: "Image edit failed", result: `Image editing failed (${response.status}): ${message}`.slice(0, 500) };
         }
 

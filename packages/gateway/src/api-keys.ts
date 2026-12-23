@@ -17,6 +17,7 @@ export function readPresentedApiKey(headers: Record<string, string | string[] | 
   const pick = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value)?.trim() || null;
   const authorization = pick(headers.authorization);
   if (authorization) {
+    // format: http-header
     const match = /^Bearer\s+(\S{8,512})$/i.exec(authorization);
     return match ? match[1]! : null;
   }

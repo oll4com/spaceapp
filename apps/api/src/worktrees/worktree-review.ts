@@ -6,12 +6,14 @@ const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-colo
 
 /** Splits `git diff --no-renames` output into one read-only file diff per `diff --git` section. */
 export function splitUnifiedDiff(text: string, version: string): WorktreeReview["files"] {
+  // format: git
   const sections = text.split(/^(?=diff --git )/m).filter(section => section.startsWith("diff --git "));
   return sections.map((section) => {
     const lines = section.split("\n");
     // Without renames both sides name the same path: "diff --git a/<p> b/<p>".
     const header = lines[0]!.slice("diff --git ".length);
     const path = header.startsWith("a/") ? header.slice(2, 2 + (header.length - 5) / 2) : header;
+    // format: git
     const status = /^new file mode /m.test(section) ? "A" : /^deleted file mode /m.test(section) ? "D" : "M";
     const hunks: GitDiffHunk[] = [];
     for (const line of lines) {
@@ -19,6 +21,7 @@ export function splitUnifiedDiff(text: string, version: string): WorktreeReview[
       else if (hunks.length) hunks.at(-1)!.lines.push(line);
     }
     for (const hunk of hunks) while (hunk.lines.at(-1) === "") hunk.lines.pop();
+    // format: git
     return { path, status, staged: false, text: section, binary: /^(Binary files|GIT binary patch)/m.test(section), hunks, version };
   });
 }

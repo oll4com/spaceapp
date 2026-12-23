@@ -9,6 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
+      "@space/contracts/sentry-node": resolve(__dirname, "../contracts/src/sentry-node.ts"),
       "@space/contracts": resolve(__dirname, "../contracts/src/index.ts"),
       "@space/memory-graph": resolve(__dirname, "../memory-graph/src/index.ts"),
       "@space/runtime/child-process-env": resolve(__dirname, "../runtime/src/child-process-env.ts"),

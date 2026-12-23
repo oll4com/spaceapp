@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AppVersionStatus } from "../../live-api.js";
 import { APP_VERSION_POLL_INTERVAL_MS, fetchAppVersion } from "./version-check.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 export function useAppVersion(): AppVersionStatus | null {
   const [status, setStatus] = useState<AppVersionStatus | null>(null);
@@ -13,10 +14,10 @@ export function useAppVersion(): AppVersionStatus | null {
       });
     };
     update();
-    const interval = setInterval(update, APP_VERSION_POLL_INTERVAL_MS);
+    const stopPoll = startVisiblePoll(update, APP_VERSION_POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      stopPoll();
     };
   }, []);
 

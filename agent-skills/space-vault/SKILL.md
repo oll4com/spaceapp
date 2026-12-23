@@ -31,7 +31,7 @@ one-time code or seed: Space types them into the page and tells you only the res
   it as the item's authenticator key; you never see the key. Never snapshot, screenshot or read the setup page (the key is printed there);
   after this call the page is fenced blind. Then confirm the enrolment with `space_vault_request_totp_fill`. `OTP_QR_NEEDS_HOST_RESTART`:
   the Browser Host needs the operator's guarded restart; `QR_NOT_FOUND`: scroll the QR into the page and retry.
-- `space_vault_capture_key {label, near | selector, targetPaneId?}`: a page shows an API key or secret (often once: Stripe's "Your new
+- `space_vault_capture_key {label, near | selector, gatewayProvider, targetPaneId?}`: a page shows an API key or secret (often once: Stripe's "Your new
   secret key"): Space reads it in the page, also a fenced one, and keeps it as a kept key (`id`, for `space_vault_key_install`); you never
   see it. Call it as soon as the key shows, before any snapshot; the page is fenced blind from then on. `near`: words next to the key or its
   start ("Secret key", "sk_live_"); `KEY_AMBIGUOUS`: narrower words or a `selector`; `KEY_MASKED`: reveal it first;
@@ -56,8 +56,9 @@ one-time code or seed: Space types them into the page and tells you only the res
 - `space_vault_key_list {q?}`: the operator's kept passwords and keys (servers, VMs, SSH and admin accounts, API keys): ids
   (`vault_key:...`) and labels, never a value. Look here before you ask the operator for any password or key; `q` is words of
   the label (`"vm_lab_o spaceadmin"`).
-- `space_vault_key_save {label, value}`: keep a password or key that reached you (a mail, the operator, a service) in the Vault
+- `space_vault_key_save {label, value, gatewayProvider}`: keep a password or key that reached you (a mail, the operator, a service) in the Vault
   for every agent; label it with host, account and purpose (`"vm_lab_o macOS spaceadmin password"`). Answer `{status: SAVED, id}`.
+  `gatewayProvider`: the free or granted AI provider that issued an API key (`JINA`, `GROQ`, ...), so it joins Space Gateway at once; `null` for anything else.
   Never put such a value in Space Memory, notes, plans, chat or a file of your own.
 - `space_vault_key_install {id, path, content, mode?}`: write a key or password (an id from `space_vault_key_list`, or one the
   operator handed to you from the Vault dock's Passwords & keys) into the file it belongs in. Pass the absolute path and that

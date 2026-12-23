@@ -18,14 +18,13 @@ export function DotPersonalityPanel({ dot }: { dot: DotProfile }) {
     <div className="dots-personality-head">
       <DotAvatar character={character} mood={hovered ?? picked ?? "idle"} size={88} />
       <div>
-        <strong>{personality.archetype}</strong>
-        <p>{personality.summary}</p>
-        <ul className="dots-personality-traits" aria-label={t("Traits")}>{personality.traits.map((trait) => <li key={trait}>{trait}</li>)}</ul>
+        <strong>{t(personality.archetype)}</strong>
+        <p>{t(personality.summary)}</p>
       </div>
     </div>
     <h4>{t("How {name} answers your tone", { name: dot.name })}</h4>
     <dl className="dots-personality-tones">
-      {tones.map(([tone, label]) => <div key={tone}><dt>{t(label)}</dt><dd>{personality.towards[tone]}</dd></div>)}
+      {tones.map(([tone, label]) => <div key={tone}><dt>{t(label)}</dt><dd>{t(personality.towards[tone])}</dd></div>)}
     </dl>
     <p className="dots-panel-hint">{t("{name} reads how each message is written and reacts in character. Your communication style in Profile wins where they differ.", { name: dot.name })}</p>
     <h4>{t("Expressions")}</h4>

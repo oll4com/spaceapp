@@ -13,8 +13,9 @@ export const paneTurnEnded = (key: string): string | null => /^monitor:(pane:[^:
 export const finishedPane = (key: string): string | null => key.startsWith(FINISHED_KEY) ? key.slice(FINISHED_KEY.length) || null : null;
 
 /** Why a finished pane's line waits for the Steward's next check; null when it goes in now. */
-export function finishedLineHeld(check: { checkedAt: string; nextCheckAt: string | null } | null, lastTurnEnd: number | undefined, now: number): string | null {
-  if (!check?.nextCheckAt) return null;
+export function finishedLineHeld(check: { checkedAt: string; nextCheckAt: string | null; verdict?: string | null } | null, lastTurnEnd: number | undefined, now: number): string | null {
+  // Operator-approved 21/12: a dated wait is closed now with its reopen task (18/12 rule), not left open until the date.
+  if (!check?.nextCheckAt || check.verdict === "WAITING_DATE") return null;
   const next = Date.parse(check.nextCheckAt);
   if (!(next > now) || (lastTurnEnd ?? 0) > Date.parse(check.checkedAt)) return null;
   return `checked ${check.checkedAt}; next check ${check.nextCheckAt}`;

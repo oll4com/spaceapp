@@ -57,7 +57,7 @@ import type { SetupClientRuntimeFeatureId, SetupClientRuntimeChallenge, SetupCli
 import type { MaintenancePlanRequest, MaintenanceApplyRequest, MaintenanceAutopilotStatus, MaintenanceAutopilotScheduleUpdate } from "@space/contracts";
 import { singleFlightRequest } from "./single-flight-request.js";
 import type { TaskTitleSettings, TaskTitleCandidateStatus } from "@space/contracts";
-import type { VaultHandoffKey, VaultPendingSecret, VaultSignupGrant, VaultSignupGrantRequest, VaultAuditRecord, VaultItemMetadata, VaultItemRecord, VaultItemRecordInput, VaultKdfParams, VaultRecovery, VaultSymmetricEnvelope, VaultTransportEnvelope } from "@space/contracts";
+import type { GatewayFreeKeyProvider, VaultHandoffKey, VaultPendingSecret, VaultSignupGrant, VaultSignupGrantRequest, VaultAuditRecord, VaultItemMetadata, VaultItemRecord, VaultItemRecordInput, VaultKdfParams, VaultRecovery, VaultSymmetricEnvelope, VaultTransportEnvelope } from "@space/contracts";
 import type {
   DemoAccountsResponse,
   DemoConnection,
@@ -257,7 +257,6 @@ import type {
   NousDecisionAnswerInput,
   NousMessage,
   NousTurnFacts,
-  NousOperatorRequest,
   NousRequestStatus,
   TaskRunListResponse,
   TaskRunReason,
@@ -297,6 +296,7 @@ import type {
   NousLaneLogPage,
   NousLaneStats,
   NousLaneView,
+  NousModelsView,
   NousMarketingReport,
   UnboxExpertReport,
   NousGoalHistoryPage,
@@ -532,14 +532,6 @@ import type {
   UpdateStreamingBotSettingsInput,
   SourceControlConnection,
   SourceControlProvider,
-  SwarmLock,
-  SwarmMessage,
-  SwarmReconcile,
-  SwarmReconcileDecision,
-  SwarmState,
-  SwarmTask,
-  SwarmTaskRole,
-  SwarmTaskStatus,
   TaskItem,
   TaskWorkflow,
   TaskStatus,
@@ -562,6 +554,7 @@ import type {
   UpdateUserSettingsInput,
   UpdateStreamingOverlaySettingsInput,
   VoiceRealtimeSessionRequest,
+  VoiceRealtimeDelegateResponse,
   VoiceRealtimeSessionResponse,
   VoiceRealtimeHistoryItem,
   VoiceTranscriptionSettings,
@@ -588,6 +581,7 @@ import {
   readCliRuntimeVisibilityChange
 } from "./cli-runtime-visibility-events.js";
 
+import { forgetKeptAnswers } from "./features/copilot-kit/kept-answers.js";
 import { gatewayLogFilterParams } from "./features/space-gateway/gateway-log-query.js";
 import { clientHeader } from "./client-context.js";
 
@@ -1001,7 +995,7 @@ function formatHttpFailure(status: number, payload: unknown): string {
   }
   if (typeof payload === "string") {
     const compact = payload.replace(/\s+/g, " ").trim();
-    if (compact.startsWith("<!doctype html") || compact.startsWith("<html")) {
+    if (compact.startsWith("<!doctype html") || compact.startsWith("<html")) { // format: html
       return `Request failed: ${status} (received HTML error page from the proxy or web server).`;
     }
     if (compact.length > 0) {
@@ -1144,7 +1138,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
         code: payload.error.code,
         status: response.status,
         requestId: payload.error.requestId,
-        details: payload.error.details
+        details: payload.error.details,
+        plainMessage: payload.error.message
       });
     }
     throw new SpaceApiError(formatHttpFailure(response.status, payload), { status: response.status });
@@ -1657,7 +1652,7 @@ export const api = {
   completeOwnPasswordReset: (token: string, newPassword: string) =>
     request<{ ok: true }>("/api/auth/password-reset/mine/complete", { method: "POST", body: JSON.stringify({ token, newPassword }) }),
   logout: async () => {
-    const result = await request<{ ok: true }>("/api/auth/logout", { method: "POST" });
+    const result = await request<{ ok: true }>("/api/auth/logout", { method: "POST" }).finally(forgetKeptAnswers);
     csrfToken = null;
     resetCliRuntimeSettingsCache();
     return result;
@@ -1885,10 +1880,10 @@ export const api = {
   vaultRevokeSignupGrant: (id: string) => request<{ revoked: true }>(`/api/space-vault/signup-grants/${encodeURIComponent(id)}`, { method: "DELETE" }),
   // API keys handed to agents (plan clipboard:-qvpC_Q0rAVg): the value goes in once and never comes back out here.
   vaultHandoffKeys: () => request<{ keys: VaultHandoffKey[] }>("/api/space-vault/keys"),
-  vaultCreateHandoffKey: (body: { label: string; value: string; expiresInHours: number | null; kept: boolean }) => request<{ key: VaultHandoffKey }>("/api/space-vault/keys", { method: "POST", body: JSON.stringify(body) }),
+  vaultCreateHandoffKey: (body: { label: string; value: string; expiresInHours: number | null; kept: boolean; gatewayProvider: GatewayFreeKeyProvider | null }) => request<{ key: VaultHandoffKey }>("/api/space-vault/keys", { method: "POST", body: JSON.stringify(body) }),
   vaultDeleteHandoffKey: (id: string) => request<{ deleted: true }>(`/api/space-vault/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
   vaultRevealHandoffKey: (body: { id: string; epoch: number; operatorSignature: string }) => request<{ value: string }>("/api/space-vault/keys/reveal", { method: "POST", body: JSON.stringify(body) }),
-  vaultUpdateHandoffKey: (id: string, body: { label: string; value: string; kept: boolean }) => request<{ updated: true }>(`/api/space-vault/keys/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
+  vaultUpdateHandoffKey: (id: string, body: { label: string; value: string; kept: boolean; gatewayProvider: GatewayFreeKeyProvider | null }) => request<{ updated: true }>(`/api/space-vault/keys/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
   vaultAudit: (beforeSeq?: number) => request<{ entries: Array<{ id: string; seq: number; event: VaultAuditRecord; createdAt: string }>; nextBeforeSeq: number | null }>(
     `/api/space-vault/audit?limit=50${beforeSeq ? `&beforeSeq=${beforeSeq}` : ""}`),
   councilModels: () => request<CouncilModelsResponse>("/api/council/models"),
@@ -1904,6 +1899,8 @@ export const api = {
   deleteCouncilRun: (id: string) => request<void>(`/api/council/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   nousProviders: () => request<{ providers: NousProviderOption[] }>("/api/nous/providers"),
   nous: () => request<{ state: NousState }>("/api/nous"),
+  /** Only the text Nous is writing; an older server answers with the whole state, so no `draft`. */
+  nousDraft: () => request<{ draft?: string }>("/api/nous?draft=1"),
   nousSharedMemory: () => request<{ entries: SharedMemoryEntry[]; policy: SharedMemoryPolicy }>("/api/nous/shared-memory"),
   createNousSharedMemory: (input: SharedMemoryContent) => request<{ entry: SharedMemoryEntry }>("/api/nous/shared-memory", { method: "POST", body: JSON.stringify(input) }),
   updateNousSharedMemory: (id: string, input: Partial<SharedMemoryContent> & { revision: number; status?: SharedMemoryEntry["status"] }) =>
@@ -1915,11 +1912,6 @@ export const api = {
     `/api/nous/messages${page.before ? `?before=${encodeURIComponent(page.before)}` : page.cleared ? "?cleared=1" : page.since ? `?since=${encodeURIComponent(page.since)}` : ""}`),
   /** Moves the Conversation's shared last-read mark forward (nous_msg:443bb5d5); answers the mark now. */
   nousReadMark: (at: string) => request<{ readUpTo: string }>("/api/nous/read-mark", { method: "PUT", body: JSON.stringify({ at }) }),
-  /** The Requests tab: every operator message, newest first, with how it ended; `before` a message id pages further back, `status` filters; `q` keeps those holding any of its words; `counts` cover every message `q` keeps. */
-  nousRequests: (before?: string, status?: NousRequestStatus, limit?: number, q?: string) => {
-    const query = new URLSearchParams({ ...(before ? { before } : {}), ...(status ? { status } : {}), ...(limit ? { limit: String(limit) } : {}), ...(q ? { q } : {}) }).toString();
-    return request<{ requests: NousOperatorRequest[]; hasMore: boolean; counts: Record<NousRequestStatus, number> }>(`/api/nous/requests${query ? `?${query}` : ""}`, { cache: "no-cache" });
-  },
   /** Signature from the phone (plan clipboard:2qSLIT_csvPm): the owner's saved signatures and phone, agents' requests, signing a PDF of Agent Files. */
   signatures: () => request<{ signatures: SavedSignature[] }>("/api/signatures"),
   savedSignatureImageUrl: (id: string) => `/api/signatures/${encodeURIComponent(id)}/image`,
@@ -2026,6 +2018,7 @@ export const api = {
   nousCryptoReport: () => request<{ report: NousCryptoReport }>("/api/nous/crypto-report", { cache: "no-store" }),
   nousRules: (base = "/api/nous/rules") => request<NousRulesView>(base, { cache: "no-cache" }),
   nousLanes: () => request<{ lanes: NousLaneView[] }>("/api/nous/lanes", { cache: "no-cache" }),
+  nousModels: () => request<NousModelsView>("/api/nous/models", { cache: "no-cache" }),
   nousLaneLog: (query: { since: string; before?: string; lane?: string; problems?: boolean }) => request<NousLaneLogPage>(`/api/nous/lanes/log?${new URLSearchParams({ since: query.since, ...(query.before ? { before: query.before } : {}), ...(query.lane ? { lane: query.lane } : {}), ...(query.problems ? { problems: "true" } : {}) })}`, { cache: "no-cache" }),
   nousLaneStats: (since: string, bucket: "hour" | "day") => request<{ stats: NousLaneStats }>(`/api/nous/lanes/stats?since=${encodeURIComponent(since)}&bucket=${bucket}`, { cache: "no-cache" }),
   nousRuleReview: (base = "/api/nous/rules") => request<{ started: boolean }>(`${base}/review`, { method: "POST", body: "{}" }),
@@ -3117,7 +3110,7 @@ export const api = {
   promoteRelease: () => request<ReleaseActionResponse>("/api/admin/releases/promote", { method: "POST" }),
   serverOps: () => request<ServerOpsStatus>("/api/admin/server-ops", { cache: "no-store" }),
   runServerOp: (op: "clean-disk" | "deploy-remotes" | "clean-worktrees" | "restart", service?: ServerOpsService) =>
-    request<{ status: string; message: string }>(`/api/admin/server-ops/${op}`, { method: "POST", body: JSON.stringify(service ? { service } : {}) }),
+    request<{ status: string; message: string; service?: string; cleaned?: unknown[]; preserved?: unknown[] }>(`/api/admin/server-ops/${op}`, { method: "POST", body: JSON.stringify(service ? { service } : {}) }),
   approveHotfix: (ticketId: string) =>
     request<ReleaseActionResponse>(`/api/admin/releases/hotfixes/${encodeURIComponent(ticketId)}/approve`, { method: "POST" }),
   updateAppDiagnosticsStatus: (isEnabled: boolean) =>
@@ -3689,21 +3682,25 @@ export const api = {
         runtime: input.runtime ?? "DUMMY_TEMPORAL"
       })
     }),
-  memory: (query?: { roomId?: string; q?: string; scope?: MemoryEntry["scope"]; searchMode?: MemorySearchMode }) => {
+  memory: (query?: { roomId?: string; q?: string; scope?: MemoryEntry["scope"]; searchMode?: MemorySearchMode; page?: number; pageSize?: number }) => {
     const params = new URLSearchParams();
     if (query?.roomId) params.set("roomId", query.roomId);
     if (query?.q) params.set("q", query.q);
     if (query?.scope) params.set("scope", query.scope);
     if (query?.searchMode && query.searchMode !== "keyword") params.set("searchMode", query.searchMode);
+    if (query?.page) params.set("page", String(query.page));
+    if (query?.pageSize) params.set("pageSize", String(query.pageSize));
     const suffix = params.toString();
     return request<MemoryPayload>(`/api/memory${suffix ? `?${suffix}` : ""}`);
   },
+  memoryEntry: (id: string) => request<MemoryEntry>(`/api/memory/${encodeURIComponent(id)}`),
   createMemory: (input: {
     scope: MemoryEntry["scope"];
     roomId?: string | null;
     title: string;
     body: string;
     provenance: string;
+    tags?: string[];
   }) =>
     request<MemoryEntry>("/api/memory", {
       method: "POST",
@@ -4083,7 +4080,7 @@ export const api = {
       body: form
     });
   },
-  liveSearch: (input: { query: string; limit?: number }) =>
+  liveSearch: (input: { query: string; limit?: number; weatherPlace?: string }) =>
     request<{ results: Array<{ title: string; snippet: string; url?: string }> }>("/api/live/search", {
       method: "POST",
       body: JSON.stringify(input)
@@ -4108,7 +4105,7 @@ export const api = {
     return request<{ text: string }>("/api/voice/realtime/attachments", { method: "POST", body: form });
   },
   delegateVoiceIntent: (input: { query: string; roomId?: string; tools?: Array<Record<string, unknown>> }) =>
-    request<{ toolCall: { name: string; args: Record<string, unknown> } | null; message: string | null }>("/api/voice/realtime/delegate", {
+    request<VoiceRealtimeDelegateResponse>("/api/voice/realtime/delegate", {
       method: "POST",
       body: JSON.stringify(input)
     }),
@@ -4180,74 +4177,6 @@ export const api = {
     summary: string;
   }) =>
     request<ReviewDiffSummary>("/api/review-diffs", {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
-  swarm: (roomId?: string | null) => {
-    const params = new URLSearchParams();
-    if (roomId) params.set("roomId", roomId);
-    const suffix = params.toString();
-    return request<SwarmState>(`/api/swarm${suffix ? `?${suffix}` : ""}`);
-  },
-  createSwarmTask: (input: {
-    roomId: string;
-    parentTaskId?: string | null;
-    role: SwarmTaskRole;
-    title: string;
-    goal: string;
-    assignee?: string | null;
-    dependsOnTaskIds?: string[];
-  }) =>
-    request<SwarmTask>("/api/swarm/tasks", {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
-  updateSwarmTask: (taskId: string, input: {
-    status?: SwarmTaskStatus;
-    assignee?: string | null;
-    dependsOnTaskIds?: string[];
-    lockIds?: string[];
-    resultSummary?: string | null;
-  }) =>
-    request<SwarmTask>(`/api/swarm/tasks/${encodeURIComponent(taskId)}`, {
-      method: "PATCH",
-      body: JSON.stringify(input)
-    }),
-  claimSwarmLock: (input: {
-    roomId: string;
-    taskId?: string | null;
-    resource: string;
-    holder: string;
-    reason: string;
-  }) =>
-    request<SwarmLock>("/api/swarm/locks", {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
-  releaseSwarmLock: (lockId: string, reason: string) =>
-    request<SwarmLock>(`/api/swarm/locks/${encodeURIComponent(lockId)}/release`, {
-      method: "POST",
-      body: JSON.stringify({ reason })
-    }),
-  postSwarmMessage: (input: {
-    roomId: string;
-    taskId?: string | null;
-    fromRole: SwarmTaskRole;
-    toRole?: SwarmTaskRole | null;
-    body: string;
-  }) =>
-    request<SwarmMessage>("/api/swarm/messages", {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
-  createSwarmReconcile: (input: {
-    roomId: string;
-    taskIds: string[];
-    decision: SwarmReconcileDecision;
-    summary: string;
-    nextSteps: string;
-  }) =>
-    request<SwarmReconcile>("/api/swarm/reconciles", {
       method: "POST",
       body: JSON.stringify(input)
     }),

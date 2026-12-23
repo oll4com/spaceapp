@@ -64,7 +64,8 @@ describe("job applications pane contracts", () => {
     expect(canTransitionJobApplication("FILLING", "SUBMITTED")).toBe(true);
     expect(canTransitionJobApplication("SUBMITTED", "VERIFIED")).toBe(true);
     expect(canTransitionJobApplication("QUEUED", "VERIFIED")).toBe(false);
-    expect(canTransitionJobApplication("VERIFIED", "FAILED")).toBe(false);
+    expect(canTransitionJobApplication("VERIFIED", "FAILED")).toBe(true);
+    for (const next of ["QUEUED", "FILLING", "NEEDS_USER", "SUBMITTED"] as const) expect(canTransitionJobApplication("VERIFIED", next)).toBe(false);
     expect(jobApplicationSchema.safeParse({ ...application, evidenceArtifactIds: ["not-an-artifact"] }).success).toBe(false);
   });
 });

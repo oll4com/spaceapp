@@ -101,7 +101,7 @@ export class PostgresDotEvalsRepository implements DotEvalsRepository {
          FROM space_agent_runs WHERE session_id=$1 ORDER BY created_at`, [sessionId])).rows;
       if (!runs.length) continue;
       const tools = (await this.pool.query<{ toolId: string; status: string }>(`SELECT tool_id AS "toolId", status FROM dot_tool_invocations
-        WHERE session_id=$1 ORDER BY started_at LIMIT 200`, [sessionId])).rows;
+        WHERE session_id=$1 ORDER BY started_at`, [sessionId])).rows;
       const answer = (await this.pool.query<{ content: string }>(`SELECT content FROM space_agent_messages WHERE session_id=$1 AND role='assistant'
         AND status='COMPLETED' ORDER BY created_at DESC LIMIT 1`, [sessionId])).rows[0]?.content ?? "";
       const goal = item.goalId ? (await this.pool.query<{ status: string }>(`SELECT status FROM dot_goals WHERE goal_id=$1`, [item.goalId])).rows[0] ?? null : null;
@@ -113,7 +113,7 @@ export class PostgresDotEvalsRepository implements DotEvalsRepository {
       const known = costs.every((cost) => cost && cost.status !== "UNKNOWN") && versions.size === 1;
       receipts.push({ caseId: item.caseId, runId: runs.at(-1)!.runId, status: runs.at(-1)!.status, result: answer.slice(0, 50_000),
         ...(item.status === "FAILED" ? { unfinished: true } : {}),
-        tools: tools.map((tool) => ({ toolId: tool.toolId, status: tool.status })), attachments: attachments.slice(0, 8), goal: goal ? { status: goal.status } : null,
+        tools: tools.map((tool) => ({ toolId: tool.toolId, status: tool.status })), attachments, goal: goal ? { status: goal.status } : null,
         model: first.model,
         cost: known ? { status: costs.some((cost) => cost!.status === "ESTIMATED") ? "ESTIMATED" : "ACTUAL",
           amountUsd: Math.round(costs.reduce((sum, cost) => sum + (cost!.amountUsd ?? 0), 0) * 1_000_000) / 1_000_000, priceCatalogVersion: [...versions][0] ?? null }

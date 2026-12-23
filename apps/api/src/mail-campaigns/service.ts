@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { consumerMailDomain, mailAddressDomain, mailSenderCapsSchema, mailAttachmentInfo, mailTemplateContentSchema, mailTemplateFingerprintInput, mailTemplateVariablesUsed, renderMailTemplate,
   type MailCampaignEvent, type MailCampaignEventType, type MailDeliveryReport, type MailListCreate, type MailMadeBy, type MailSenderCreate, type MailSenderUpdate, type MailSuppressionInput, type MailEgressRouteCreate, type MailEgressRouteUpdate,
-  type MailTemplateContent, type MailTemplateCreate } from "@space/contracts";
+  type MailTemplateContent, type MailTemplateCreate, type NotificationRaiseInput } from "@space/contracts";
 import type { MailCampaignsRepository, MailListPatch } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
-import { contactsFromCsv, contactsFromRows, contactsFromText, type ParsedContacts } from "./import.js";
+import { contactsFromCsv, contactsFromRows, contactsFromText, type CsvColumns, type ParsedContacts } from "./import.js";
 import { sanitizeTemplateHtml } from "./template-html.js";
 import { mailSite } from "./site.js";
 import type { MailTransports } from "./transports.js";
@@ -14,6 +14,7 @@ import { checkContactHealth, createDomainCheck } from "./health.js";
 import { systemDns } from "./lab.js";
 import { parseCampaignSignal, type CampaignSignal } from "./signals.js";
 import { vm110Maildirs, type Vm110Signals } from "./vm_lab_f-signals.js";
+import type { TextClassify } from "../text-classifier.js";
 
 // Mail Campaigns (plan clipboard:IJ2ovfLg1Lbw): templates, lists, contacts and suppressions for the operator, Nous and every agent.
 // Nothing here sends mail; campaigns, the approval gate and the sender job build on it.
@@ -31,17 +32,20 @@ export interface MailCampaignsServiceOptions {
   vm_lab_f?: Vm110Signals;
   /** The API log: one line per public-host read. */
   log?: { info(details: unknown, message: string): void; warn(details: unknown, message: string): void };
+  /** The 3.2 classifier: whether a reply to our mail asks to stop (Φ3 (8)); absent, every reply is unsure and raises a card. */
+  classify?: TextClassify;
   /** The room stream learns that the owner's campaign data changed (ids only). */
   changed?(owner: string, event: MailCampaignEvent): void;
   /** Campaigns: review cards, the Mail Copilot pane they show in, the owner's own seed mailboxes, unsubscribe tokens. */
   campaigns?: Pick<CampaignEngineDeps, "notify" | "mailPane" | "ownMailboxes" | "unsubscribeKey" | "unsubscribeBase" | "unsubscribeBases" | "dns" | "seedMessage" | "coversApproval" | "trackingRelay" | "trackingRelays">;
 }
 
-export type ImportSource = { csv: string; overwrite?: boolean } | { text: string } | { rows: Array<{ address: string; name?: string; attributes?: Record<string, string> }>; overwrite?: boolean }
+export type ImportSource = { csv: string; columns?: CsvColumns; overwrite?: boolean } | { text: string } | { rows: Array<{ address: string; name?: string; attributes?: Record<string, string> }>; overwrite?: boolean }
   | { thread: { account: string; threadId: string } };
 export interface ImportResult { received: number; invalid: number; duplicates: number; suppressed: number; added: number; alreadyMembers: number }
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const REPLY_KINDS = ["OPT_OUT", "OTHER"] as const;
 
 /** A template's content cleaned for sending, with every variable it uses declared. */
 export function prepareTemplate(raw: MailTemplateContent): { content: MailTemplateContent; fingerprint: string } {
@@ -143,6 +147,8 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
     }
     if ((signal.kind === "HARD_BOUNCE" || signal.kind === "SOFT_BOUNCE") && (signal.recipient || signal.originalRecipient)
       && !(await Promise.all(signal.messageIds.map((id) => repository.findSendByMessageId(owner, id)))).some(Boolean)) return bounceByRecipient(owner, signal, source);
+    // A reply's own first lines go to the classifier once, as data, and only when they answer one of our sends (Φ3 (8), plan 3.2).
+    let replyKind: (typeof REPLY_KINDS)[number] | "UNSURE" | undefined;
     for (const messageId of signal.messageIds) {
       const send = await repository.findSendByMessageId(owner, messageId);
       const contact = send ? await repository.getContact(owner, send.contactId) : null;
@@ -165,7 +171,7 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
         await repository.updateSend(owner, send.campaignId, send.contactId, { complainedAt: at });
         await repository.updateContactHealth(owner, contact.id, { health: "COMPLAINED", reasons: ["marked our mail as spam"] });
         await repository.addSuppressions(owner, [{ pattern: contact.address, reason: "COMPLAINT", source, note: send.campaignId }]);
-      } else if (signal.kind === "UNSUBSCRIBE") {
+      } else if (signal.kind === "UNSUBSCRIBE" || (signal.kind === "REPLY" && (replyKind ??= await askReply(signal.text)) === "OPT_OUT")) {
         await repository.updateSend(owner, send.campaignId, send.contactId, { unsubscribedAt: at, repliedAt: at });
         await repository.updateContactHealth(owner, contact.id, { health: "UNSUBSCRIBED", reasons: ["replied asking to stop"] });
         await repository.addSuppressions(owner, [{ pattern: contact.address, reason: "UNSUBSCRIBE", source, note: `reply to ${send.campaignId}` }]);
@@ -173,11 +179,28 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
         await repository.updateSend(owner, send.campaignId, send.contactId, { repliedAt: at });
         await repository.updateContactHealth(owner, contact.id, { health: contact.health === "UNKNOWN" || contact.health === "RISKY" ? "VALID" : contact.health,
           reasons: contact.health === "UNKNOWN" || contact.health === "RISKY" ? ["replied to our mail"] : contact.healthReasons, engagedAt: at });
+        if (replyKind === "UNSURE") await unsureReply(owner, send.campaignId, contact, messageId);
       }
       applied++;
     }
-    if (applied) await event(owner, "HEALTH", `${signal.kind.replace("_", " ").toLowerCase()} for ${applied} send${applied === 1 ? "" : "s"} (${source}).`, { kind: signal.kind });
+    const kind = replyKind === "OPT_OUT" ? "UNSUBSCRIBE" : signal.kind;
+    if (applied) await event(owner, "HEALTH", `${kind.replace("_", " ").toLowerCase()} for ${applied} send${applied === 1 ? "" : "s"} (${source}).`, { kind });
     return applied;
+  }
+  async function askReply(text: string): Promise<(typeof REPLY_KINDS)[number] | "UNSURE"> {
+    const answer = text ? await options.classify?.({ question: "Does this reply to our marketing mail ask us to stop mailing them (unsubscribe, remove me, no thanks)?", kinds: REPLY_KINDS, text }) : null;
+    return answer && answer.confidence >= 0.8 ? answer.kind : "UNSURE";
+  }
+  /** A reply the classifier could not judge: it counts as engagement and suppresses nothing, and the card asks whether it was an opt-out. */
+  async function unsureReply(owner: string, campaignId: string, contact: { id: string; address: string }, messageId: string) {
+    const notify = options.campaigns?.notify;
+    if (!notify) return;
+    const where = await options.campaigns?.mailPane?.(owner) ?? null;
+    await notify.raise({ ownerUserId: owner, roomId: where?.roomId ?? null, paneId: where?.id ?? null, source: "MAIL_COPILOT", kind: "CAMPAIGN_REPLY_UNSURE", severity: "ATTENTION",
+      title: `Does ${contact.address}'s reply ask to stop our mail?`,
+      body: `Space could not tell whether ${contact.address}'s reply to a campaign asks to stop. If it does, add the address to the do-not-mail list (reason UNSUBSCRIBE).`,
+      link: where ? { roomId: where.roomId, paneId: where.id, target: `campaign:${campaignId}` } : {}, dedupeKey: `mail-copilot:campaign-reply:${campaignId}:${contact.id}`,
+      payload: { campaignId, contactId: contact.id, address: contact.address, messageId }, telegram: null } as NotificationRaiseInput);
   }
   /**
    * A bounce that names none of our sends (mail sent outside a campaign, or a DSN that does not quote our Message-ID), applied by its failed
@@ -262,7 +285,7 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
   }
   function parse(source: ImportSource): ParsedContacts | null {
     try {
-      if ("csv" in source) return contactsFromCsv(source.csv);
+      if ("csv" in source) return contactsFromCsv(source.csv, source.columns);
       if ("text" in source) return contactsFromText(source.text);
       if ("rows" in source) return contactsFromRows(source.rows);
       return null;

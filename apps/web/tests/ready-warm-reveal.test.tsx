@@ -40,7 +40,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 async function readyRooms() {
   installFetchFixture({
     rooms: [{ id: "room:alpha", name: "Alpha" }, { id: "room:beta", name: "Beta" }],
-    panesByRoom: { "room:alpha": terminalPanes("room:alpha", 2), "room:beta": terminalPanes("room:beta", 2) }
+    panesByRoom: { "room:alpha": terminalPanes("room:alpha", 2).map((pane, index) => ({ ...pane, categoryColor: index ? "blue" as const : "yellow" as const })), "room:beta": terminalPanes("room:beta", 2) }
   });
   const { container } = render(<App />);
   await screen.findByRole("button", { name: "Open Beta" });
@@ -66,6 +66,19 @@ it("makes an already attached and fully prefilled resident CLI room interactive 
   expect(alpha.hasAttribute("inert")).toBe(false);
   expect(beta.dataset.presentationState).toBe("hidden");
   expect([...alpha.querySelectorAll(".xterm-screen")]).toEqual(screens);
+});
+
+it("reveals a filtered resident room at once, with its filtered-out panes hidden but still mounted (operator 22/12)", async () => {
+  localStorage.setItem("space.paneFilters.v1", JSON.stringify({ "room:alpha": ["nous"] }));
+  const { alpha, beta } = await readyRooms();
+  const screens = [...alpha.querySelectorAll(".xterm-screen")];
+  expect(screens).toHaveLength(2);
+  vi.spyOn(window, "requestAnimationFrame").mockReturnValue(123);
+  fireEvent.click(screen.getByRole("button", { name: "Open Alpha" }));
+  expect(alpha.dataset.presentationState).toBe("displayed");
+  expect([...alpha.querySelectorAll(".pane-card")].map((card) => card.classList.contains("is-shell-hidden"))).toEqual([true, false]);
+  expect([...alpha.querySelectorAll(".xterm-screen")]).toEqual(screens);
+  expect(beta.querySelectorAll(".pane-card")).toHaveLength(2);
 });
 
 it("keeps resident room layers in place in the DOM when switching rooms", async () => {
@@ -158,6 +171,37 @@ it.each([
   expect(alpha.dataset.presentationState).toBe("preparing");
   expect(beta.dataset.presentationState).toBe("held");
   expect(alpha.hasAttribute("inert")).toBe(true);
+});
+
+it("ignores a second click on a room that is already being prepared, and still follows a click on another room", async () => {
+  const { alpha, beta } = await readyRooms();
+  alpha.querySelector(".terminal-xterm")!.setAttribute("data-terminal-socket-parked", "true");
+  beta.querySelector(".terminal-xterm")!.setAttribute("data-terminal-socket-parked", "true");
+  const starts: string[] = [];
+  const onMetric = (event: Event) => {
+    const { metric, phase, roomId } = (event as CustomEvent<{ metric: string; phase?: string; roomId: string }>).detail;
+    if (metric === "ROOM_PRESENTATION" && phase === "START") starts.push(roomId);
+  };
+  window.addEventListener("space:app-diagnostics-performance", onMetric);
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => frames.push(frame));
+  const runFrame = () => act(() => { for (const frame of frames.splice(0)) frame(performance.now()); });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Open Alpha" }));
+    runFrame();
+    fireEvent.click(screen.getByRole("button", { name: "Open Alpha" }));
+    expect(starts).toEqual(["room:alpha"]);
+    expect(alpha.dataset.presentationState).toBe("preparing");
+    // The first click's second frame reveals the room: a restarted reveal would need two more.
+    runFrame();
+    expect(alpha.dataset.presentationState).toBe("displayed");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Beta" }));
+    expect(beta.dataset.presentationState).toBe("preparing");
+    fireEvent.click(screen.getByRole("button", { name: "Open Alpha" }));
+    expect(starts).toEqual(["room:alpha", "room:beta", "room:alpha"]);
+    expect(alpha.dataset.presentationState).toBe("displayed");
+  } finally { window.removeEventListener("space:app-diagnostics-performance", onMetric); }
 });
 
 it("retains the outgoing room while a cold CLI room is still loading", async () => {

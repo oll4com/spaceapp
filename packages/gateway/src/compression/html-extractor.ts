@@ -5,9 +5,12 @@
  * paragraphs and link targets stay, as plain text. It is lossy, so the engine runs it only when lossy transforms are
  * allowed (Token profile, never a file read). Null when nothing worth keeping was found: the page passes through.
  */
+// format: html
 const DROPPED_ELEMENTS = /<(script|style|noscript|svg|template|iframe|object|canvas|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+// format: html
 const CHROME_ELEMENTS = /<(nav|footer|aside|form)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
 const COMMENTS = /<!--[\s\S]*?-->/g;
+// format: html
 const TITLE = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i;
 const MIN_TEXT_CHARS = 50;
 
@@ -32,6 +35,7 @@ function inner(html: string, tag: string): string | null {
 
 function textOf(html: string): string {
   return html
+    // format: html
     .replace(/<a\b[^>]*\bhref\s*=\s*["']?(https?:\/\/[^"'\s>]+)["']?[^>]*>([\s\S]*?)<\/a\s*>/gi, (_match, href: string, label: string) => {
       const text = label.replace(/<[^>]+>/g, "").trim();
       return text && decodeEntities(text) !== href ? `${text} (${href})` : href;
@@ -39,6 +43,7 @@ function textOf(html: string): string {
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<h([1-6])\b[^>]*>/gi, (_match, level: string) => `\n${"#".repeat(Number(level))} `)
     .replace(/<li\b[^>]*>/gi, "\n- ")
+    // format: html
     .replace(/<\/(p|div|section|article|main|header|h[1-6]|li|ul|ol|tr|table|pre|blockquote|dd|dt|figure|figcaption)\s*>/gi, "\n")
     .replace(/<(td|th)\b[^>]*>/gi, " ")
     .replace(/<[^>]+>/g, "");

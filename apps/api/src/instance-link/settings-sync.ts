@@ -17,14 +17,16 @@ import type { InstanceLinkReply } from "./client.js";
 // first account), never a browser profile or its cookies, which stay on their host; on B the recipe names the account to sign in to once.
 
 /** Never carried: this host's own addresses, resource limits and room-local state (rule d46b9e48: each side keeps its own). */
-const HOST_KEYS = ["warmRoomEnabled", "warmRoomConnectedPaneLimit", "roomLimit", "paneHibernate", "browserIdle", "vibeMusicPlaylistLinkId", "roomExtraEmptySlots",
+const HOST_KEYS = ["warmRoomEnabled", "warmRoomConnectedPaneLimit", "roomLimit", "cliPanesAtOnce", "paneHibernate", "browserIdle", "engineerCopilotEnabled", "vibeMusicPlaylistLinkId", "roomExtraEmptySlots",
   "roomWorktreeOverrides", "updatedAt", "optionalModules",
   // Host paths, and free-text values people fill with tokens (secrets travel only Vault to Vault; security review 15/11).
   "projectPresets", "promptVariables"] as const;
 /** Nous's operator allowances and this host's own loops: the link never decides them, B's person does. */
-const HOST_NOUS_KEYS = ["enabled", "maxTurnsPerHour", "mayPromote", "mayApproveWarm", "maySecurityHotfix", "askOwnHostChanges", "autoResetCredits", "maySend",
+export const HOST_NOUS_KEYS = ["enabled", "maxTurnsPerHour", "mayPromote", "mayApproveWarm", "maySecurityHotfix", "askOwnHostChanges", "autoResetCredits", "maySend",
   "mayDeleteOwn", "mayPublish", "mayRestartHosts", "neverBuy", "learnedApprovePercent", "mayCleanSystem", "neverRefuse", "shell", "alwaysApprove", "telegramInbound", "standingOrders", "goals",
-  "copilotQuestionsNousFirst", "turboMode", "turboSince"] as const;
+  "copilotQuestionsNousFirst", "turboMode", "turboSince",
+  // Raised by a person only (security review 23/12): A's level replaced the observe or propose B's person chose.
+  "autonomy"] as const;
 /** Technical: how often A looks for a change (one stat per month file and one small read per link). */
 const KEEP_MS = 30_000;
 /** Technical: a month A confirmed is asked again after an hour, so a block B lost comes back without A's file changing. */

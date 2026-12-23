@@ -10,7 +10,7 @@ import {
   type AuthUser, cliToggleRuntimeIdSchema, createPaneInputSchema, createRoomPanesRequestSchema, eventSchema,
   type HarnessMaintenanceStatus, listPanesQuerySchema, movePaneInputSchema, type Pane, type PaneCliSession,
   type PaneBrowserSessionResponse, type PaneCapabilityGroup, type PaneCapabilityItem, type PaneCapabilityMatrix,
-  paneCapabilityMatrixSchema, type Room, roomCommandSchema, roomPanesResultSchema, taskTitleSettingsSchema,
+  paneCapabilityMatrixSchema, panesTowardCap, type Room, roomCommandSchema, roomPanesResultSchema, taskTitleSettingsSchema,
   updatePaneInputSchema
 } from "@space/contracts";
 import type { InMemoryTaskTitleRepository, PostgresTaskTitleRepository } from "@space/db";
@@ -208,7 +208,7 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
     const params = parseQuery(idParamSchema, request.params);
     const room = await store.getRoom(params.id);
     const panes = await store.listPanes(params.id);
-    return { version: roomPaneCommands.version, availableSlots: Math.max(0, room.paneCap - panes.filter(pane => !pane.isClosed).length),
+    return { version: roomPaneCommands.version, availableSlots: Math.max(0, room.paneCap - panesTowardCap(panes.filter(pane => !pane.isClosed))),
       data: await roomPaneCommands.catalog() };
   });
   app.post("/api/rooms/:id/commands", defaultRouteRateLimitOptions, async (request) => {

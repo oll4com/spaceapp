@@ -1,6 +1,7 @@
 import { autoPaneRoom } from "./nous/pane-placement.js";
 import { readFile } from "node:fs/promises";
-import { slackAppUrl } from "@space/contracts";
+import { join } from "node:path";
+import { SPACE_AGENT_HOME, slackAppUrl } from "@space/contracts";
 import { PostgresChannelsRepository, PostgresSpaceStore, type ChannelsRepository, type PostgresDotHomeRepository } from "@space/db";
 import { SpaceConflictError, makeSpaceId } from "@space/runtime";
 import type { FastifyInstance } from "fastify";
@@ -21,7 +22,7 @@ import { getPaneById } from "./pane-guards.js";
 import { GitControlError } from "./source-control/errors.js";
 
 type DotChannelsProactiveWiringDeps = Omit<Parameters<typeof registerDotLiveAndEvals>[1], "channelsRepository" | "dotChannelService"> & {
-  config: Pick<SpaceApiConfig, "optionalModules" | "modelPriceCatalogPath" | "codexLbBaseUrl" | "codexLbKeyFile" | "enableCodexTurns" | "instanceJobs">;
+  config: Pick<SpaceApiConfig, "optionalModules" | "modelPriceCatalogPath" | "codexLbBaseUrl" | "codexLbKeyFile" | "enableCodexTurns" | "instanceJobs" | "instance">;
   options: { channelsRepository?: ChannelsRepository };
   auth: Pick<AuthConfig, "sessionSecret" | "googleRedirectUri">;
   dotHomeRepository: PostgresDotHomeRepository | null;
@@ -48,6 +49,11 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
   const teamsAppId = process.env.SPACE_TEAMS_APP_ID || null;
   const teamsClient = teamsAppId && process.env.SPACE_TEAMS_APP_PASSWORD
     ? createTeamsClient({ appId: teamsAppId, appPassword: process.env.SPACE_TEAMS_APP_PASSWORD, tenant: process.env.SPACE_TEAMS_TENANT || null }) : null;
+  // The keys can sit outside /srv (space_vault_key_install refuses it), one file per instance; the instance .env still wins.
+  const whatsappEnvFile = process.env.SPACE_WHATSAPP_ENV_FILE || join(SPACE_AGENT_HOME, ".local", "share", "space-whatsapp", `${config.instance}.env`);
+  try { process.loadEnvFile(whatsappEnvFile); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") app.log.warn({ err: error, file: whatsappEnvFile }, "WhatsApp env file unreadable");
+  }
   // WhatsApp stays off until all four exist (Meta app secret, webhook verify token, Cloud API token, business phone number id).
   const whatsappAppSecret = process.env.SPACE_WHATSAPP_APP_SECRET || null, whatsappVerifyToken = process.env.SPACE_WHATSAPP_VERIFY_TOKEN || null;
   const whatsappClient = whatsappAppSecret && whatsappVerifyToken && process.env.SPACE_WHATSAPP_ACCESS_TOKEN && process.env.SPACE_WHATSAPP_PHONE_NUMBER_ID

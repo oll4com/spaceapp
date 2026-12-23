@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCliModelsTsv } from "../src/chat-providers.js";
-import { modelsTsv } from "../src/desktop-cli-models.js";
+import { modelsTsv } from "../src/cli-adapters/desktop-models.js";
 
 const fake = (answers: Record<string, string>) => (args: string[]) => Promise.resolve(answers[args.join(" ")] ?? "");
 

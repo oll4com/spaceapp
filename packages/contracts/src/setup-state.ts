@@ -6,6 +6,7 @@ import { orderedRange } from "./range-rules.js";
 
 export const setupProtocolVersion = 2 as const;
 export const setupFeatureIdSchema = z.string()
+  // format: id-prefix
   .regex(/^(agent|dock|pane|widget|utility):[a-z0-9][a-z0-9-]{0,79}$/)
   .transform((value) => value as SetupFeatureId);
 const uniqueIds = z.array(setupFeatureIdSchema).max(100)

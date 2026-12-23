@@ -4,9 +4,11 @@ import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
 import {
-  closeInterviewTask, completeAppointment, interviewStage, parseDeadline, recordInterviewTask, remindInterviews, renderInterviewReminder, setInterviewDeadline, siblingDeadline, taskDeadline, threadAppointments, type InterviewRequest, type PassMail
+  closeInterviewTask, completeAppointment, interviewStage, readMailRequest, recordInterviewTask, remindInterviews, renderInterviewReminder, setInterviewDeadline, siblingDeadline, taskDeadline, taskThread, threadAppointments, type InterviewRequest, type PassMail
 } from "../src/job-apply/interview-tasks.js";
+import { flexibleSlot } from "../src/job-apply/interview-appointment.js";
 import { classifyApplicationMail } from "../src/job-apply/mail-triage.js";
+import type { TextClassify, TextRead } from "../src/text-classifier.js";
 
 // Operator 2026-10-27 13:41 Bangkok: tests and interviews become reminder tasks with their deadline, reminded every day.
 const owner = "user:operator";
@@ -20,6 +22,27 @@ const request = (overrides: Partial<InterviewRequest> = {}): InterviewRequest =>
   account: "space_mailbox_1@gmail.com", threadId: "1a17b854ae8ffb10", subject: "[Due 7 days] Your HackerRank Agoda's Technical Assessment (Back End) - Software Engineering Invitation",
   from: "HackerRank <support@hackerrankforwork.com>", text: hackerRank, sentAt: "2026-10-27T04:01:00.000Z", application: null, ...overrides
 });
+
+// Φ3 (17), plan 3.2: the model's typed reading of a mail (kind and the time it states); the fake answers as told, through the real schema, and records what it was asked.
+type Reading = { kind: "TEST" | "INTERVIEW" | "NEITHER"; dueAt: string | null; confidence?: number };
+const reads = (answer: (text: string) => Reading | null, asked: string[] = []): TextRead => (async ({ text, parse }) => {
+  asked.push(text);
+  const said = answer(text);
+  const parsed = said ? parse.safeParse({ confidence: 0.95, ...said }) : null;
+  return parsed?.success ? parsed.data : null;
+}) as TextRead;
+// What the model says of each operator mail below (by its body); any other mail is NEITHER.
+const FIXTURE_READINGS: Record<string, Reading> = {
+  [hackerRank]: { kind: "TEST", dueAt: "2026-11-03T09:31:00+05:30" }, "Reminder: you have been invited to attend the challenge.": { kind: "TEST", dueAt: null },
+  "Please answer the screening questions below.": { kind: "TEST", dueAt: null }, "Ewa Services has invited you to take the test.": { kind: "TEST", dueAt: null },
+  "You have been invited to take the test. Interview Duration: 65 minutes": { kind: "TEST", dueAt: null },
+  "Look for an email from HackerRank Chakra, please complete it within: 7 days": { kind: "TEST", dueAt: "2026-11-02T07:01:00Z" },
+  "I've just resent the Hireflix video interview invitation to your email.": { kind: "INTERVIEW", dueAt: null },
+  "The next step is a short video interview. Please note the link is valid for 48 hours.": { kind: "INTERVIEW", dueAt: "2026-11-07T13:42:00Z" }
+};
+const fixtureRead = reads((text) => FIXTURE_READINGS[text.split("\n\n").slice(1).join("\n\n")] ?? { kind: "NEITHER", dueAt: null });
+// The model's answer where the case's expectation is the code's check of it: a date before the mail was sent is a quoted header.
+const SAID: Record<string, string> = { "a date before the mail is a quoted header": "2026-10-20T09:00:00Z" };
 
 describe("deadline parser", () => {
   it.each([
@@ -47,29 +70,46 @@ describe("deadline parser", () => {
     ["a link that expires after 2 days", "Your interview link expires after 2 days.", "2026-11-05T13:42:00.000Z", "2026-11-07T13:42:00.000Z"],
     ["48h to record", "You have 48h to record your answers.", "2026-11-05T13:42:00.000Z", "2026-11-07T13:42:00.000Z"],
     ["a recruiter's resend states no deadline (Flosum)", "Thank you for letting me know, and no need to apologize. I've just resent the Hireflix video interview invitation to your email.", "2026-11-05T13:39:59.000Z", null]
-  ] as const)("%s", (_name, text, sentAt, expected) => {
-    expect(parseDeadline(text, sentAt)).toBe(expected);
+  ] as const)("%s", async (name, text, sentAt, expected) => {
+    const asked: string[] = [];
+    const reading = await readMailRequest(reads(() => ({ kind: "TEST", dueAt: SAID[name] ?? expected }), asked), { subject: "Next step", text, sentAt });
+    expect(reading).toEqual({ kind: "Test", dueAt: expected });
+    expect(asked).toEqual([`Sent at: ${sentAt}\nSubject: Next step\n\n${text}`]);
   });
 
-  it("does not count a relative deadline without the mail's time", () => {
-    expect(parseDeadline("Please complete the test within 7 days.", null)).toBeNull();
+  it("does not count a relative deadline without the mail's time", async () => {
+    const asked: string[] = [];
+    expect(await readMailRequest(reads(() => ({ kind: "TEST", dueAt: null }), asked), { subject: "Test", text: "Please complete the test within 7 days.", sentAt: null })).toEqual({ kind: "Test", dueAt: null });
+    expect(asked[0]).toMatch(/^Sent at: unknown\n/);
+  });
+
+  it("reads a test or interview mail's kind and time as the model's typed answer, never its words (Φ3 (17), plan 3.2)", async () => {
+    const mail = { subject: "Your interview", text: "See you then.", sentAt: "2026-10-27T04:00:00.000Z" };
+    expect(await readMailRequest(reads(() => ({ kind: "INTERVIEW", dueAt: "2026-11-03T11:00:00+07:00" })), mail)).toEqual({ kind: "Interview", dueAt: "2026-11-03T04:00:00.000Z" });
+    // Unsure, neither, no answer, or a time without its zone (outside the schema): no kind and no time, nothing guessed.
+    for (const reading of [{ kind: "INTERVIEW", dueAt: "2026-11-03T11:00:00+07:00", confidence: 0.6 }, { kind: "NEITHER", dueAt: null }, null, { kind: "TEST", dueAt: "2026-11-03T09:31:00" }] as const) {
+      expect(await readMailRequest(reads(() => reading as Reading | null), mail)).toEqual({ kind: null, dueAt: null });
+    }
+    expect(await readMailRequest(undefined, mail)).toEqual({ kind: null, dueAt: null });
   });
 });
 
 describe("test and interview tasks", () => {
   it("keeps one task per Gmail thread with the deadline in the operator's zone, updated by a later mail", async () => {
     const store = bangkokStore();
-    const first = await recordInterviewTask(store, owner, request());
+    const first = await recordInterviewTask(store, owner, request(), { read: fixtureRead });
     expect(first).toMatchObject({ status: "OPEN", source: "AGENT", paneId: null });
     expect(first.title).toBe("Test: [Due 7 days] Your HackerRank Agoda's Technical Assessment (Back End) - Software Engineering Invitation, due Tue 3 Nov 11:01 GMT+7");
     expect(taskDeadline(first)).toBe("2026-11-03T04:01:00.000Z");
+    expect(taskThread(first)).toEqual({ threadId: expect.stringMatching(/^\S+$/), account: expect.stringContaining("@") });
+    expect([taskThread({ objective: "Mail\nGmail thread: t1" }), taskThread({ objective: "No thread" })]).toEqual([{ threadId: "t1", account: null }, null]);
     expect(first.objective).toContain("Gmail thread: 1a17b854ae8ffb10 (space_mailbox_1@gmail.com)");
     // A second mail of the thread with no deadline keeps the one already known; another thread is another task.
-    const second = await recordInterviewTask(store, owner, request({ text: "Reminder: you have been invited to attend the challenge." }));
+    const second = await recordInterviewTask(store, owner, request({ text: "Reminder: you have been invited to attend the challenge." }), { read: fixtureRead });
     expect(second.id).toBe(first.id);
     expect(taskDeadline(second)).toBe("2026-11-03T04:01:00.000Z");
     const tracked = await recordInterviewTask(store, owner, request({ threadId: "1a15e9a301e6df08", subject: "Next step", text: "Please answer the screening questions below.",
-      application: { id: "jobapp:axis", company: "Axis Global", role: "Software Engineer" } }));
+      application: { id: "jobapp:axis", company: "Axis Global", role: "Software Engineer" } }), { read: fixtureRead });
     expect(tracked.title).toBe("Test: Axis Global: Next step, deadline not stated");
     expect(taskDeadline(tracked)).toBeNull();
     expect(tracked.objective).toContain("space_job_mail_deadline");
@@ -81,16 +121,16 @@ describe("test and interview tasks", () => {
     expect(taskDeadline(recorded!)).toBe("2026-11-05T10:00:00.000Z");
     expect(await setInterviewDeadline(store, owner, "unknown-thread", "2026-11-05T17:00:00+07:00")).toBeNull();
     expect((await closeInterviewTask(store, owner, "1a17b854ae8ffb10"))?.status).toBe("DONE");
-    expect((await recordInterviewTask(store, owner, request()))).toMatchObject({ id: first.id, status: "OPEN" });
+    expect((await recordInterviewTask(store, owner, request(), { read: fixtureRead }))).toMatchObject({ id: first.id, status: "OPEN" });
   });
 
   // Seen on stable 2026-10-27: "Test: agoda Title not recorded" (an imported tracker row) and FINN's React test named after its DevOps application.
   it("names the task after the mail's subject, not a tracked application's role", async () => {
     const store = bangkokStore();
-    const agoda = await recordInterviewTask(store, owner, request({ application: { id: "jobapp:P3b2mYUiLAOp", company: "agoda", role: "Title not recorded" } }));
+    const agoda = await recordInterviewTask(store, owner, request({ application: { id: "jobapp:P3b2mYUiLAOp", company: "agoda", role: "Title not recorded" } }), { read: fixtureRead });
     expect(agoda.title).toBe("Test: [Due 7 days] Your HackerRank Agoda's Technical Assessment (Back End) - Software Engineering Invitation, due Tue 3 Nov 11:01 GMT+7");
     const finn = await recordInterviewTask(store, owner, request({ threadId: "1a17703e474931dc", subject: "FINN Frontend Engineer - React Assessment - Remote at Ewa Services",
-      text: "Ewa Services has invited you to take the test.", application: { id: "jobapp:jp1oD_ojikBF", company: "FINN", role: "Senior Platform Engineer (DevOps)" } }));
+      text: "Ewa Services has invited you to take the test.", application: { id: "jobapp:jp1oD_ojikBF", company: "FINN", role: "Senior Platform Engineer (DevOps)" } }), { read: fixtureRead });
     expect(finn.title).toBe("Test: FINN Frontend Engineer - React Assessment - Remote at Ewa Services, deadline not stated");
     expect(`${agoda.objective}\n${finn.objective}`).not.toMatch(/Title not recorded|DevOps|Application:/);
   });
@@ -103,19 +143,19 @@ describe("test and interview tasks", () => {
       text: "You have been invited to take the test. Interview Duration: 65 minutes", sentAt: "2026-10-26T07:01:10.000Z", application: finn });
     const recruiter: PassMail = { threadId: "1a177036652c1ee9", company: "FINN", sentAt: "2026-10-26T07:01:00.000Z", from: "recruiter@ewa-services.example",
       subject: "Your FINN interview journey starts here, 15", text: "Look for an email from HackerRank Chakra, please complete it within: 7 days" };
-    const sibling = siblingDeadline(invite, [recruiter]);
+    const sibling = await siblingDeadline(invite, [recruiter], fixtureRead);
     expect(sibling).toEqual({ dueAt: "2026-11-02T07:01:00.000Z", from: "recruiter@ewa-services.example", threadId: "1a177036652c1ee9" });
     // Another company, another hour, or the invite's own thread do not count.
-    expect(siblingDeadline(invite, [{ ...recruiter, company: "Agoda" }])).toBeNull();
-    expect(siblingDeadline(invite, [{ ...recruiter, sentAt: "2026-10-26T09:30:00.000Z" }])).toBeNull();
-    expect(siblingDeadline(invite, [{ ...recruiter, threadId: invite.threadId }])).toBeNull();
-    const task = await recordInterviewTask(store, owner, invite, sibling);
+    expect(await siblingDeadline(invite, [{ ...recruiter, company: "Agoda" }], fixtureRead)).toBeNull();
+    expect(await siblingDeadline(invite, [{ ...recruiter, sentAt: "2026-10-26T09:30:00.000Z" }], fixtureRead)).toBeNull();
+    expect(await siblingDeadline(invite, [{ ...recruiter, threadId: invite.threadId }], fixtureRead)).toBeNull();
+    const task = await recordInterviewTask(store, owner, invite, { read: fixtureRead, passMails: [recruiter] });
     expect(task.title).toBe("Test: FINN Frontend Engineer - React Assessment - Remote at Ewa Services, due Mon 2 Nov 14:01 GMT+7");
-    expect(task.objective).toContain("Deadline stated in: recruiter@ewa-services.example (thread 1a177036652c1ee9); this mail states none.");
+    expect(task.objective).toContain(", stated in recruiter@ewa-services.example (thread 1a177036652c1ee9); this mail states none");
     // The deadline belongs to the invite's thread only: the recruiter's thread has no task of its own.
     expect((await store.listTaskItems(owner, { q: "1a177036652c1ee9 (", page: 1, pageSize: 5 })).items).toHaveLength(0);
     const corrected = await setInterviewDeadline(store, owner, invite.threadId, "2026-11-02T18:00:00+07:00");
-    expect(corrected?.objective).not.toContain("Deadline stated in:");
+    expect(corrected?.objective).not.toContain("stated in");
   });
 
   it("takes Flosum's deadline from the Hireflix invite of the pass, in the operator's zone", async () => {
@@ -125,16 +165,18 @@ describe("test and interview tasks", () => {
       text: "I've just resent the Hireflix video interview invitation to your email.", sentAt: "2026-11-05T13:39:59.000Z", application: flosum });
     const hireflix: PassMail = { threadId: "1a1abf22d07df18f", company: "Flosum", sentAt: "2026-11-05T13:42:00.000Z", from: "Flosum via Hireflix <users@hireflix.com>",
       subject: "Alex, great news! You're moving forward to the next step", text: "The next step is a short video interview. Please note the link is valid for 48 hours." };
-    const task = await recordInterviewTask(store, owner, resend, siblingDeadline(resend, [hireflix]));
+    const task = await recordInterviewTask(store, owner, resend, { read: fixtureRead, passMails: [hireflix] });
     expect(taskDeadline(task)).toBe("2026-11-07T13:42:00.000Z");
     expect(task.title).toBe("Interview: Re: Senior Node.js Developer (Romania) - Flosum, Sat 7 Nov 20:42 GMT+7");
   });
 
-  it("files a 'completed' receipt as a confirmation, never an invitation that mentions completing", () => {
+  it("files a 'completed' receipt as a confirmation, never an invitation that mentions completing", async () => {
     const now = Date.parse("2026-10-27T05:00:00.000Z");
-    const mail = (text: string) => classifyApplicationMail({ from: "HackerRank <support@hackerrankforwork.com>", subject: "HackerRank", text, receivedAt: "2026-10-27T04:00:00.000Z" }, now);
-    expect(mail("Thank you for completing the Agoda Back End assessment. The hiring team will review it.")).toBe("CONFIRMATION");
-    expect(mail("You have been invited to attend the challenge. Once you have completed the test, your results go to Agoda.")).toBe("ACTION_NEEDED");
+    // Φ3 (14), plan 3.2: the classifier's typed kind decides; an assessment service's mail is a request unless it is a receipt.
+    const mail = (text: string, kind: "TEST_DONE" | "ACTION_NEEDED") => classifyApplicationMail({ from: "HackerRank <support@hackerrankforwork.com>", subject: "HackerRank", text, receivedAt: "2026-10-27T04:00:00.000Z" }, now,
+      (async () => ({ kind, confidence: 0.95 })) as TextClassify);
+    expect(await mail("Thank you for completing the Agoda Back End assessment. The hiring team will review it.", "TEST_DONE")).toBe("CONFIRMATION");
+    expect(await mail("You have been invited to attend the challenge. Once you have completed the test, your results go to Agoda.", "ACTION_NEEDED")).toBe("ACTION_NEEDED");
   });
 });
 
@@ -160,7 +202,7 @@ describe("daily test and interview reminder", () => {
 
   it("raises one ATTENTION reminder a day at 10:00 in the operator's zone, also across a restart", async () => {
     const store = bangkokStore();
-    await recordInterviewTask(store, owner, request());
+    await recordInterviewTask(store, owner, request(), { read: fixtureRead });
     const raised: NotificationRaiseInput[] = [];
     const notifications = {
       async raise(input: NotificationRaiseInput) { raised.push(input); },
@@ -220,6 +262,18 @@ describe("an appointment marked completed", () => {
   });
 });
 
+describe("booking a test or interview (operator 23/12)", () => {
+  const hours = { start: "09:00", end: "22:00", timeZone: "Asia/Bangkok" };
+  const nowMs = Date.parse("2026-12-23T14:10:00.000Z"); // 21:10 Bangkok
+  it("picks the first free half hour within the hours, a taken one when all are, none past the deadline", () => {
+    const pick = (deadline: string, taken: Array<{ startsAt: string; endsAt: string | null }> = []) => flexibleSlot({ deadline: Date.parse(deadline), minutes: 30, nowMs, hours, taken })?.startsAt ?? null;
+    expect(pick("2026-12-25T05:00:00Z")).toBe("2026-12-24T02:00:00.000Z");
+    expect(pick("2026-12-25T05:00:00Z", [{ startsAt: "2026-12-24T02:00:00.000Z", endsAt: null }, { startsAt: "2026-12-24T02:30:00.000Z", endsAt: "2026-12-24T03:15:00.000Z" }])).toBe("2026-12-24T03:30:00.000Z");
+    expect(pick("2026-12-24T02:30:00Z", [{ startsAt: "2026-12-24T01:00:00.000Z", endsAt: "2026-12-24T04:00:00.000Z" }])).toBe("2026-12-24T02:00:00.000Z");
+    expect(pick("2026-12-24T02:00:00Z")).toBeNull();
+  });
+});
+
 describe("interview stage of an Action-needed thread (operator 27/11)", () => {
   const nowMs = Date.parse("2026-11-27T05:00:00.000Z");
   const day = 86_400_000;
@@ -254,6 +308,8 @@ describe("interview stage of an Action-needed thread (operator 27/11)", () => {
     // Under Interview: over once its time passed (also with the task left open), kept while nothing says so.
     expect(stage({ filed: "INTERVIEW", task: task("OPEN"), appointments: [appt("task:t1", nowMs - day)] })).toBe("OLD_INTERVIEW");
     expect(stage({ filed: "INTERVIEW", task: task("OPEN"), appointments: [appt("task:t1", nowMs + day)] })).toBe("INTERVIEW");
+    // An AI interview whose chosen slot passed can still be taken until its deadline (23/12).
+    expect(stage({ filed: "INTERVIEW", task: task("OPEN"), appointments: [{ ...appt("task:t1", nowMs - day), timing: "FLEXIBLE", deadlineAt: new Date(nowMs + day).toISOString() }] })).toBe("INTERVIEW");
     expect(stage({ filed: "INTERVIEW", task: task("OPEN") })).toBe("INTERVIEW");
     expect(stage({ filed: "INTERVIEW", task: task("DONE") })).toBe("OLD_INTERVIEW");
   });

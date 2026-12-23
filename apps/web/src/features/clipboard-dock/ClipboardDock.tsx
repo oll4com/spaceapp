@@ -37,6 +37,7 @@ import {
 import { useIsDockActive } from "../docks/dock-active-context.js";
 import { canOpenPlanPane, openPlanPane, planAssignee, useOpenPaneNames, useRoomNames } from "./plan-assignee.js";
 import { isLikelyModelDescriptor, isSameModel, resolveStepModel } from "../terminal-pane/plan-model-resolver.js";
+import { PlanScheduledTasks } from "../terminal-pane/PlanScheduledTasks.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import {
   DockButton,
@@ -50,6 +51,7 @@ import {
   useDockConfirm,
   useDockFullscreen
 } from "../dock-kit/DockKit.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 const RichNoteEditor = lazy(() => import("./RichNoteEditor.js"));
 
@@ -271,8 +273,7 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
     const refresh = () => void loadItems();
     // Operator 15/12: a dock shown again read its cached list for up to 5 s (a plan at 0% until clicked); read it at once.
     refresh();
-    const poll = window.setInterval(refresh, 5_000);
-    return () => window.clearInterval(poll);
+    return startVisiblePoll(refresh, 5_000);
   }, [isDockActive, loadItems]);
 
   const [, setDateTimeTick] = useState(0);
@@ -542,6 +543,8 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
                         ) : null}
                       </div>
                     ) : null}
+                    {/* Only an open card lists its tasks: each list reads the task items once. */}
+                    {expanded ? <PlanScheduledTasks planId={item.id} /> : null}
                   </div>
                 ) : null}
                 <button

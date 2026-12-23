@@ -1,5 +1,5 @@
 import { cutAtBoundary, heldForNous, NEEDS_YOU_GO_NOW, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_TITLE_MAX, NEEDS_YOU_KINDS, NEEDS_YOU_START_NOW, needsYou, needsYouBrief, planIsParked, type ClipboardItem, type NeedsYouBrowserPage, type NeedsYouField, type NotificationListQuery, type NotificationRaiseInput, type NousDecision, type PlanResumeCondition, type SpaceNotification } from "@space/contracts";
-import type { NousRepository } from "@space/db";
+import type { NotificationMove, NousRepository } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
 import { agentNeedsYouKey } from "../pane-reports.js";
 import { decidesOneItem } from "../notifications/folded-cards.js";
@@ -17,6 +17,7 @@ import { allNotifications, CLOSED_PANE_NOTICE_PREFIX, NOUS_PANE_NOTICE_PREFIX, N
  * answered (`answeredWait`); Space raises no card for that wait again until it is reopened or its words change.
  */
 export const PLAN_NOTICE_PREFIX = NOUS_PLAN_NOTICE_PREFIX;
+const NO_PAGE = "no browser pane can show ";
 export const planNoticeKey = (planId: string) => `${PLAN_NOTICE_PREFIX}${planId}`;
 // Stage 7 (12/12: one plan card raised again every 30 s for 134 minutes): Postgres jsonb stores a field as {type, label}, so compare values, not key order.
 const fieldsKey = (fields: unknown) => JSON.stringify(Array.isArray(fields) ? fields.map((field: { label?: unknown; type?: unknown }) => [field.label, field.type]) : null);
@@ -26,6 +27,8 @@ export const closedPaneNoticeKey = (paneId: string) => `${CLOSED_PANE_NOTICE_PRE
 type Notifications = Partial<Pick<LostDecisionDeps["notifications"], "get" | "addPayload">> & {
   list(owner: string, query: NotificationListQuery): Promise<SpaceNotification[]>;
   raise(input: NotificationRaiseInput, options?: { realert?: boolean }): Promise<SpaceNotification>;
+  /** Moves a waiting card to another key, its id and time kept and no alert sent (notifications/service.ts); null when it cannot. */
+  move?(card: SpaceNotification, change: NotificationMove): Promise<SpaceNotification | null>;
   resolve(owner: string, dedupeKey: string, reason?: string): Promise<number>;
 };
 export interface PlanNeedsYouDeps {
@@ -105,7 +108,7 @@ export const waitInfoFields = (what: string): NeedsYouField[] | undefined => {
 /**
  * Operator 30/11 00:06 (card 8a19976d «This plan waits on you: [mail3] SES account: …» with no link and no explanation): Space's plan card says
  * why (the open step), where (the plan's pane) and, for a wait about a site, which page (`page`); with any of them missing it raises nothing and
- * the Score's lever has Nous raise a real card. A typed answer (`waitAsksForInfo`) is answered on the card itself, so it needs no pane.
+ * the Score's lever has Nous raise a real card. A typed answer (`waitAsksForInfo`) is answered on the card itself, so it needs no pane; nor does `waitsOn.ask`, but for a code.
  */
 const clipLine = (text: string | null | undefined, max: number) => { const line = (text ?? "").replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 /**
@@ -123,9 +126,11 @@ export function planWaitAbout(plan: ClipboardItem, what = ""): string | null {
 /** The wait as one plain question: no `(reason: …)`, `(you mark it)` or leading `[tag]` (38 of 63 cards 16-30/11 carried them). */
 export const planWaitQuestion = (what: string): string => what.replace(/\s*\(reason:[^)]*\)?\s*$/i, "").replace(/\s*\(you mark it\)/gi, "").replace(/^\s*\[[\w-]+\]\s*/, "").trim() || what;
 /** The cards and decisions a wait names by id (full or the 8-hex short form after "card"/"κάρτα"/"decision"/"απόφαση"). */
+// format: id-prefix
 export const waitNamedIds = (what: string): string[] => [...new Set([...what.matchAll(/(?:notification|nous_decision):([0-9a-f]{8})[0-9a-f]*|(?<!\p{L})(?:card|κάρτα|decision|απόφαση)\s+([0-9a-f]{8})\b/giu)]
   .map((match) => (match[1] ?? match[2])!.toLowerCase()))];
 // File names (model.md, weekly.json) are no sites.
+// format: file-path
 const FILE_NAME = /\.(?:md|json|[cm]?[jt]sx?|txt|csv|py|sh|log|pdf|png|jpe?g|html?|ya?ml|sql|toml)$/i;
 /** The page a wait is about: an address the wait or its step names, else a host the wait names; null when none. */
 export function planWaitPage(what: string, about: string | null): string | null {
@@ -142,6 +147,7 @@ const plansOf = (card: SpaceNotification) => [card.payload.planId, ...(Array.isA
 const ties = (plan: ClipboardItem, ask: { id: string; planIds: string[]; paneId: string | null }) => ask.planIds.includes(plan.id)
   || Boolean(plan.paneId && ask.paneId === plan.paneId) || Boolean(plan.waitsOn?.what.includes(ask.id))
   // A wait names a card or a decision by its short id too («Card e13f3e9c …» 16/11; 2026-11-27 REVIEW: «Απόφαση 61db5eaf …» got a second card beside its decision).
+  // format: id-prefix
   || Boolean(/^(?:notification|nous_decision):/.test(ask.id) && plan.waitsOn?.what.includes(ask.id.split(":")[1]!.slice(0, 8)));
 const askOf = (card: SpaceNotification) => ({ id: card.id, paneId: card.paneId,
   planIds: [...plansOf(card), ...(card.dedupeKey?.startsWith(PLAN_NOTICE_PREFIX) ? [card.dedupeKey.slice(PLAN_NOTICE_PREFIX.length)] : [])] });
@@ -224,15 +230,16 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
         const stale = named.length && !named.some((id) => openIds.has(id)) ? named : null;
         const url = stale ? null : structured?.url ?? planWaitPage(what, about);
         const page = url && plan.roomId && plan.paneId ? await deps.page?.(owner, { roomId: plan.roomId, paneId: plan.paneId, text: `${what}\n${about ?? ""}`, target: `url:${url}` }).catch(() => null) ?? null : null;
-        const vague = stale ? `the wait names ${stale.join(", ")}, which is no longer open` : !about ? "no open step or plan text says why it waits on you" : !plan.paneId && !typed ? "the plan has no pane to act in"
-          : url && !page ? `no browser pane can show ${url}` : code && !plan.paneId ? "a code has no pane to go to" : null;
+        // Operator 22/12 (nous_decision:7e4616e0): a structured ask needs no pane; its page is then a link in the text. A code still needs one.
+        const vague = stale ? `the wait names ${stale.join(", ")}, which is no longer open` : !about ? "no open step or plan text says why it waits on you" : !plan.paneId && !typed && !structured ? "the plan has no pane to act in"
+          : url && !page && (plan.paneId || !structured) ? `${NO_PAGE}${url}` : code && !plan.paneId ? "a code has no pane to go to" : null;
         if (vague) {
           failed.set(plan.id, vague);
-          if (current) resolved += await notifications.resolve(owner, key, stale ? "the card or decision it names is closed" : `Space's card would not say ${vague.startsWith("no browser") ? "which page" : "why or where"}`);
+          if (current) resolved += await notifications.resolve(owner, key, stale ? "the card or decision it names is closed" : `Space's card would not say ${vague.startsWith(NO_PAGE) ? "which page" : "why or where"}`);
           continue;
         }
         const steps = structured?.steps?.length ? structured.steps.map((step, index) => `${index + 1}. ${step}`).join("\n") : null;
-        const body = [question, steps, `Why: ${about}`, plan.paneId ? `Where: ${plan.paneTitle ?? plan.paneId}${url ? `, page ${url}` : ""}` : null].filter(Boolean).join("\n\n");
+        const body = [question, !plan.paneId && url ? `Page: ${url}` : null, steps, `Why: ${about}`, plan.paneId ? `Where: ${plan.paneTitle ?? plan.paneId}${url ? `, page ${url}` : ""}` : null].filter(Boolean).join("\n\n");
         try {
           await notifications.raise({
             ownerUserId: owner, roomId: plan.roomId, paneId: null, source: "NOUS", kind: "NEEDS_YOU", severity: "ATTENTION", title: titleOf(plan),
@@ -305,6 +312,7 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
         const key = plan ? planNoticeKey(plan.id) : closedPaneNoticeKey(paneId);
         groups.set(key, { plan, cards: [...(groups.get(key)?.cards ?? []), card] });
       }
+      const inPlace = new Set<string>();
       for (const [dedupeKey, { plan, cards: [first, ...more] }] of groups) {
         // The pane is gone: an answer goes to Nous (never into the closed pane), and a one-time code has nowhere to go.
         const ask = first!.payload.ask as { code?: boolean; question?: string; recommended?: string; answer?: { kind: string; [k: string]: unknown } } | undefined;
@@ -312,20 +320,27 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
         const staleGoNow = Boolean(ask && !ask.code && (ask.question === NEEDS_YOU_START_NOW || ask.recommended === NEEDS_YOU_GO_NOW));
         const body = [first!, ...more].map((card) => more.length ? `${card.title}\n${card.body}` : card.body).join("\n\n");
         const roomId = first!.roomId ?? plan?.roomId ?? null;
-        await notifications.raise({
-          ownerUserId: owner, roomId, paneId: null, source: "NOUS", kind: "NEEDS_HANDS", severity: first!.severity === "INFO" ? "ATTENTION" : first!.severity,
+        const moved = {
+          roomId, paneId: null, source: "NOUS" as const, kind: "NEEDS_HANDS",
           // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): titled by what it is about; its copied brief names the pane that asked (origin, "Asked by").
-          title: cutAtBoundary(needsYouBrief(first!).subject || first!.title, NEEDS_YOU_TITLE_MAX), body: body.length > 2000 ? `${body.slice(0, 1999)}…` : body, link: roomId ? { roomId, ...(first!.link.target ? { target: first!.link.target } : {}) } : {}, dedupeKey, telegram: null,
+          title: cutAtBoundary(needsYouBrief(first!).subject || first!.title, NEEDS_YOU_TITLE_MAX), body: body.length > 2000 ? `${body.slice(0, 1999)}…` : body, link: roomId ? { roomId, ...(first!.link.target ? { target: first!.link.target } : {}) } : {}, dedupeKey,
           // Carried, never `derived`: it stays until the plan closes or it is answered, whatever the plan's waitsOn says.
           payload: { ...first!.payload, ...(plan ? { planId: plan.id } : {}), ...(staleGoNow ? { recommendedDefault: true } : {}), derived: false,
             carried: [first!, ...more].map((card) => ({ paneId, dedupeKey: card.dedupeKey, id: card.id })),
             ask: ask && !ask.code ? { ...ask, ...(staleGoNow ? { recommended: undefined } : {}),
               // Pane-independent targets (COPILOT_DECISION, COPILOT_QUESTION, MAIL_FIX) work with paneId null; keep them so the answer reaches the copilot.
               answer: ask.answer && typeof ask.answer === "object" && "kind" in ask.answer && ask.answer.kind !== "PANE" ? ask.answer : { kind: "NOUS" } } : undefined }
-        });
+        };
+        // Operator-approved 22/12: the same card moves, with its id and time and no new alert (46 of a closed Mail Copilot pane came back as new at once).
+        // A new one is raised only when that key already has a waiting card (they join) or the card no longer waits.
+        if (first!.severity !== "INFO" && await notifications.move?.(first!, moved)) { inPlace.add(first!.id); continue; }
+        await notifications.raise({ ownerUserId: owner, ...moved, severity: first!.severity === "INFO" ? "ATTENTION" : first!.severity, telegram: null });
       }
       // The pane's own keys close in the caller (closedPaneNeedsYou, settle); the others here, now that their ask waits on the plan's or room's item.
-      for (const key of new Set(others.map((card) => card.dedupeKey).filter((key): key is string => Boolean(key)))) await notifications.resolve(owner, key, "moved: its pane was closed");
+      for (const key of new Set(others.filter((card) => !inPlace.has(card.id)).map((card) => card.dedupeKey).filter((key): key is string => Boolean(key)))) {
+        // A lost answer's replay carries a card already closed: resolving its key again would close the one it just moved to.
+        if ((await notifications.list(owner, { status: "WAITING", dedupeKey: key, limit: 1 })).length) await notifications.resolve(owner, key, "moved: its pane was closed");
+      }
       return carriedCount;
     },
 
@@ -333,10 +348,11 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
      * Operator 8/12: a deleted room's panes took their unanswered cards out of Needs you (pane_id SET NULL, never carried): 66 copilot cards of
      * 13/10–4/12 stayed READ and unseen. A card with an ask moves like a closed pane's (`carry`); an older one without (October copilot runs, before
      * cards carried an ask) resolves, kept in history. Run at start.
-     * shortcut: a room deleted between starts hides its asks until the next start (every deploy); sweep on ROOM_DELETED if that wait matters.
+     * Since 21/12 a room delete carries its open panes' cards first (room-routes.ts closePaneWork); this catches older deletes and direct store.deleteRoom calls.
      */
     async carryOrphans(owner: string): Promise<{ carried: number; resolved: number }> {
       const orphans = (await allNotifications(notifications.list, owner, { status: "WAITING", aboveInfo: true }))
+        // format: id-prefix
         .filter((card) => !card.paneId && card.link?.paneId && live(card) && NEEDS_YOU_KINDS.test(card.kind) && !/^nous:(?:plan|closed-pane):/.test(card.dedupeKey ?? ""));
       let carried = 0;
       let resolved = 0;

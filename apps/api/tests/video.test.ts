@@ -70,7 +70,9 @@ function fakeEngine() {
 async function fixture(options: { kickoff?: boolean } = {}) {
   const root = await mkdtemp(join(tmpRoot, "space-video-routes-"));
   roots.push(root);
-  const config = getApiConfig({ SPACE_ARTIFACT_ROOT: root, SPACE_VIDEO_WORK_ROOT: join(root, "video-work"), SPACE_VIDEO_TOOLS_DIR: join(root, "tools"), SPACE_LOG_LEVEL: "silent" });
+  // An empty Space Memory: Nous indexes the host's real one at startup in main-thread slices, and the AI twin job took ~1.03 s on hz, 25-45 ms without it (2026-12-22).
+  const config = getApiConfig({ SPACE_ARTIFACT_ROOT: root, SPACE_VIDEO_WORK_ROOT: join(root, "video-work"), SPACE_VIDEO_TOOLS_DIR: join(root, "tools"), SPACE_LOG_LEVEL: "silent",
+    SPACE_MEMORY_INDEX_PATH: join(root, "space_memory.md"), SPACE_MEMORY_MONTHLY_PATH: join(root, "space_memory_monthly.md") });
   const store = new InMemorySpaceStore();
   const eventBus = new SpaceEventBus();
   const roomEvents: Event[] = [];
@@ -129,7 +131,7 @@ describe("Video pane routes", () => {
       const started = await app.inject({ method: "POST", url: `${url}/twin`, headers, payload: { text: "Γεια σας", aspect: "9:16" } });
       expect(started.statusCode).toBe(200);
       let job = started.json().job;
-      for (let i = 0; i < 50 && job.status !== "DONE" && job.status !== "FAILED"; i += 1) {
+      for (let i = 0; i < 500 && job.status !== "DONE" && job.status !== "FAILED"; i += 1) {
         await new Promise((resolve) => setTimeout(resolve, 20));
         job = (await app.inject({ method: "GET", url: `${url}/jobs/${encodeURIComponent(job.id)}`, headers })).json().job;
       }

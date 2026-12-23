@@ -9,9 +9,20 @@ import {
 } from "../src/room-runtime-cache.js";
 
 describe("warm room runtime policy", () => {
-  it("uses the fixed six-room budget with a user-configurable pane limit", () => {
+  it("defaults to six resident rooms independently of the stored pane limit", () => {
     expect(warmRoomLimits(undefined)).toEqual({ maxRooms: 6, maxAttachedPanes: 96 });
     expect(warmRoomLimits(24)).toEqual({ maxRooms: 6, maxAttachedPanes: 24 });
+  });
+
+  it("keeps nine visited rooms at a saved limit of sixteen, and keeps the active room first when lowered", () => {
+    const roomIds = Array.from({ length: 9 }, (_, i) => `room:${i}`);
+    const input = {
+      roomIds, activeRoomId: roomIds[0]!, preferredRoomIds: [...roomIds].reverse(), maxAttachedPanes: 6,
+      candidates: roomIds.map((roomId, i) => ({ roomId, attachedPaneCount: 8, lastAccessedAt: i }))
+    };
+    expect(selectWarmRoomIds({ ...input, roomLimit: 16 })).toEqual([roomIds[0], ...roomIds.slice(1).reverse()]);
+    expect(selectWarmRoomIds({ ...input, roomLimit: 3 })).toEqual([roomIds[0], roomIds[8], roomIds[7]]);
+    expect(selectWarmRoomIds({ ...input, roomLimit: 1 })).toEqual([roomIds[0]]);
   });
 
   it("counts enabled terminal panes and live browser panes without charging chat or review panes", () => {

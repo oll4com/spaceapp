@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { NOUS_ATTACHMENTS_MARKER, type NousAttachment } from "@space/contracts";
 import { api } from "../../api.js";
+import { plainError } from "../../runtime/SpaceRuntime.js";
 import { DockIconButton } from "../dock-kit/DockKit.js";
 import { Download, File, FileText, Film, Loader2, X } from "../ui-theme/app-icons.js";
 
@@ -38,12 +39,6 @@ export interface PendingFile {
   previewUrl: string | null;
 }
 
-// The API's message without its code prefix ("UNSUPPORTED_MEDIA_TYPE: fake.png is not a valid PNG image.").
-const messageOf = (error: unknown, fallback: string) => {
-  if (!(error instanceof Error) || !error.message) return fallback;
-  const code = (error as { code?: unknown }).code;
-  return typeof code === "string" && error.message.startsWith(`${code}: `) ? error.message.slice(code.length + 2) : error.message;
-};
 let pendingKey = 0;
 
 /** The composer's files: each uploads on its own, so one refused file leaves the others attached. */
@@ -66,7 +61,7 @@ export function usePendingFiles(onError: (message: string) => void) {
       setFiles((current) => [...current, { key, name: file.name || "Pasted image", size: file.size, status: "uploading", attachment: null, error: null, previewUrl }]);
       queue.current = queue.current.then(() => api.uploadNousAttachments([file]).then(
         ({ attachments: [attachment] }) => setFiles((current) => current.map((entry) => entry.key === key ? { ...entry, status: "ready", attachment: attachment ?? null } : entry)),
-        (error: unknown) => setFiles((current) => current.map((entry) => entry.key === key ? { ...entry, status: "failed", error: messageOf(error, "The file could not be uploaded.") } : entry))
+        (error: unknown) => setFiles((current) => current.map((entry) => entry.key === key ? { ...entry, status: "failed", error: plainError(error, "The file could not be uploaded.") } : entry))
       ));
     }
   }, [onError]);

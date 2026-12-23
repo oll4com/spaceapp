@@ -44,7 +44,7 @@
 .agent-files-folder-tabs.is-sub .agent-files-folder-chip {
   min-height: 1.55rem;
   padding: 0 0.6rem;
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .agent-files-folder-chip-group {
@@ -75,7 +75,7 @@
   width: 1.5rem;
   height: 1.5rem;
   min-height: 1.5rem;
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
 }
 
 .agent-files-folder-remove.dock-kit-icon-button svg {
@@ -161,7 +161,7 @@
   padding: 0 0.25rem;
   background: var(--dock-accent);
   color: var(--dock-on-accent);
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   line-height: 1rem;
   pointer-events: none;
@@ -318,7 +318,7 @@
   height: 1.05rem;
   display: grid;
   place-items: center;
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: var(--dock-accent);
 }
 
@@ -411,7 +411,7 @@
   place-items: stretch;
   gap: 0.7rem;
   border: 1px solid var(--dock-border);
-  border-radius: 12px;
+  border-radius: var(--space-radius-md);
   background: var(--dock-surface);
   color: var(--dock-text);
   padding: 0.8rem;
@@ -509,7 +509,7 @@
   overflow: auto;
   padding: 1rem;
   color: #e7eee9;
-  font: 0.78rem/1.5 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font: var(--space-font-size-sm)/1.5 ui-monospace, "SFMono-Regular", Consolas, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -531,7 +531,7 @@
   width: min(100% - 2rem, 54rem);
   margin: 1rem auto;
   padding: 2.5rem 3rem;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: #fdfdfb;
   box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
   color: var(--codex-text);
@@ -595,7 +595,7 @@
   background: var(--dock-raised);
   color: var(--dock-text);
   font: inherit;
-  font-size: 0.78rem;
+  font-size: var(--space-font-size-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -635,7 +635,7 @@
   margin-left: auto;
   overflow: hidden;
   color: var(--dock-muted);
-  font-size: 0.65rem;
+  font-size: var(--space-font-size-xs);
   opacity: 0.8;
   text-overflow: ellipsis;
   white-space: nowrap;

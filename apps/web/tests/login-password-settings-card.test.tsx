@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 class FakeApiError extends Error {
-  constructor(message: string, readonly code: string) { super(message); }
+  constructor(message: string, readonly code: string, readonly plainMessage?: string) { super(message); }
 }
 const apiMock = vi.hoisted(() => ({ changePassword: vi.fn(), requestStepUpMail: vi.fn(), stepUpWithMail: vi.fn(), stepUpWithPassword: vi.fn(),
   passwordStatus: vi.fn(() => Promise.resolve<{ hasPassword: boolean; stepUpUntil: string | null }>({ hasPassword: true, stepUpUntil: null })) }));
@@ -94,7 +94,7 @@ describe("LoginPasswordSettingsCard", () => {
   });
 
   it("names a refused mail without its error code", async () => {
-    apiMock.requestStepUpMail.mockRejectedValue(new FakeApiError("STEP_UP_MAIL_RATE_LIMITED: Three links were sent in the last hour.", "STEP_UP_MAIL_RATE_LIMITED"));
+    apiMock.requestStepUpMail.mockRejectedValue(new FakeApiError("STEP_UP_MAIL_RATE_LIMITED: Three links were sent in the last hour.", "STEP_UP_MAIL_RATE_LIMITED", "Three links were sent in the last hour."));
     render(<LoginPasswordSettingsCard />);
     fireEvent.click(await screen.findByRole("button", { name: "Email me a link" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Three links were sent in the last hour.");

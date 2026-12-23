@@ -2,8 +2,8 @@
   display: grid;
   gap: 10px;
   min-width: 0;
-  color: var(--room-text, #f4efe5);
-  font-size: .78rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-sm);
 }
 
 .agent-capabilities section {
@@ -16,11 +16,12 @@
    button surface rule (specificity 0,4,0). */
 .agent-capabilities-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Longer names (Greek) wrap to a second row instead of running over each other. */
+  grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
   gap: 3px;
   padding: 3px;
   border: 1px solid var(--room-border, #32363b);
-  border-radius: 10px;
+  border-radius: var(--space-radius-md);
   background: color-mix(in srgb, var(--room-surface-soft, #202425) 60%, transparent);
 }
 
@@ -29,26 +30,18 @@
   min-height: 2rem;
   padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   background: transparent;
   color: var(--room-muted, #9ea3a8);
-  font-size: .76rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
 }
 
 .space-shell .agent-capabilities .agent-capabilities-tabs > button[aria-selected="true"] {
   border-color: var(--room-border, #32363b);
   background: var(--room-surface, #1b1d1f);
-  color: var(--room-text, #f4efe5);
-}
-
-.agent-capabilities-intro {
-  color: var(--room-text, #f4efe5);
-  line-height: 1.45;
+  color: var(--room-text, #eceef2);
 }
 
 .agent-capabilities-note,
@@ -56,13 +49,13 @@
 .agent-capabilities-description,
 .agent-capabilities-empty {
   color: var(--room-muted, #9ea3a8);
-  font-size: .72rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.4;
 }
 
 .agent-capabilities-error {
   color: var(--room-danger, #f0abb4);
-  font-size: .74rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .agent-capabilities-toolbar {
@@ -77,11 +70,11 @@
 .space-shell .agent-capabilities button.agent-capabilities-apply[type="button"] {
   min-height: 2rem;
   padding: 0 12px;
-  border: 1px solid var(--room-accent, #6db7aa);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--room-accent, #6db7aa) 22%, transparent);
-  color: var(--room-text, #f4efe5);
-  font-size: .76rem;
+  border: 1px solid var(--room-accent, #8fabff);
+  border-radius: var(--space-radius-md);
+  background: color-mix(in srgb, var(--room-accent, #8fabff) 22%, transparent);
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-xs);
   font-weight: 650;
   cursor: pointer;
 }
@@ -90,6 +83,8 @@
   opacity: 0.5;
   cursor: default;
 }
+
+.agent-capabilities-note:empty { display: none; }
 
 .agent-capabilities-pending .space-toggle-label {
   font-style: italic;
@@ -111,11 +106,11 @@
   gap: 10px;
   padding: 9px 10px;
   border: 1px solid var(--room-border, #2d3033);
-  border-radius: 10px;
+  border-radius: var(--space-radius-md);
 }
 
 .agent-capabilities-list li[data-pending] {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
 }
 
 /* The switch keeps its full width; the text column wraps instead. */
@@ -131,15 +126,15 @@
 }
 
 .agent-capabilities-name {
-  color: var(--room-text, #f4efe5);
-  font-size: .8rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-sm);
   font-weight: 650;
   overflow-wrap: anywhere;
 }
 
 .agent-capabilities-name code {
   color: var(--room-muted, #9ea3a8);
-  font-size: .68rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 500;
 }
 
@@ -162,7 +157,7 @@
   gap: 4px;
   min-width: 0;
   color: var(--room-muted, #9ea3a8);
-  font-size: .72rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 600;
 }
 
@@ -171,8 +166,8 @@
   min-width: 0;
   min-height: 2rem;
   padding: 0 8px;
-  border-radius: 7px;
-  font-size: .76rem;
+  border-radius: var(--space-radius-sm);
+  font-size: var(--space-font-size-xs);
 }
 
 .agent-tools-routing-list li {
@@ -187,14 +182,14 @@
 .agent-tools-routing details > summary {
   width: fit-content;
   color: var(--room-muted, #9ea3a8);
-  font-size: .7rem;
+  font-size: var(--space-font-size-xs);
   cursor: pointer;
 }
 
 .agent-tools-routing-legend {
   padding: 8px 10px;
   border: 1px solid var(--room-border, #2d3033);
-  border-radius: 10px;
+  border-radius: var(--space-radius-md);
 }
 
 .agent-tools-routing-legend dl {
@@ -210,7 +205,7 @@
 .agent-tools-routing-legend dd {
   margin: 0 0 6px;
   color: var(--room-muted, #9ea3a8);
-  font-size: .72rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .agent-tools-routing-actions {
@@ -223,4 +218,13 @@
 
 .agent-tools-routing-actions > .agent-capabilities-note {
   flex: 1 1 12rem;
+}
+
+.settings-dock:not(.is-fullscreen) :is(.agent-tools-routing-filters, .agent-tools-routing-list li) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-dock:not(.is-fullscreen) .agent-tools-routing-list li > select {
+  width: 100%;
+  max-width: none;
 }

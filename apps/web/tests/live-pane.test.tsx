@@ -223,6 +223,47 @@ describe("LivePane component", () => {
     expect(bubbles[0]?.textContent).toContain("Ναι, σε ακούω.");
   });
 
+  it("sends typed text on Enter and keeps it when Live refuses it", async () => {
+    const sendInput = vi.fn().mockRejectedValueOnce(new Error("Voice session is not ready.")).mockResolvedValue(undefined);
+    vi.spyOn(liveSessionModule, "openLiveConversationSession").mockImplementation(async (_opts, callbacks) => {
+      callbacks?.onStatusChange?.("active");
+      return { close: vi.fn(), setMuted: vi.fn(), isMuted: () => false, sendTextMessage: vi.fn(), sendInput };
+    });
+    render(<LivePane pane={mockPane} />);
+    const composer = screen.getByRole("textbox", { name: "Message to Live" }) as HTMLTextAreaElement;
+    expect(composer.disabled).toBe(true);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start session" })); });
+    fireEvent.change(composer, { target: { value: "Check the backup" } });
+    await act(async () => { fireEvent.keyDown(composer, { key: "Enter", shiftKey: true }); });
+    expect(sendInput).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.keyDown(composer, { key: "Enter" }); });
+    expect(composer.value).toBe("Check the backup");
+    expect(screen.getByRole("alert").textContent).toContain("Voice session is not ready.");
+    await act(async () => { fireEvent.keyDown(composer, { key: "Enter" }); });
+    expect(sendInput).toHaveBeenLastCalledWith([{ type: "text", text: "Check the backup" }]);
+    expect(composer.value).toBe("");
+  });
+
+  it("stops following the conversation while the reader has scrolled up", async () => {
+    let callbacks: liveSessionModule.LiveSessionCallbacks | undefined;
+    vi.spyOn(liveSessionModule, "openLiveConversationSession").mockImplementation(async (_opts, next) => {
+      callbacks = next;
+      return { close: vi.fn(), setMuted: vi.fn(), isMuted: () => false, sendTextMessage: vi.fn() };
+    });
+    render(<LivePane pane={mockPane} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start session" })); });
+    const say = (id: string) => act(async () => { callbacks?.onTranscriptUpdate?.({ id, role: "assistant", text: id, timestamp: "" }); });
+    await say("one");
+    const feed = screen.getByRole("log");
+    Object.defineProperties(feed, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
+    feed.scrollTop = 100; fireEvent.scroll(feed);
+    await say("two");
+    expect(feed.scrollTop).toBe(100);
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(feed.scrollTop).toBe(1000);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  });
+
   it("renders language selector with Greek and Auto options", () => {
     render(<LivePane pane={mockPane} />);
     const langSelect = screen.getByLabelText("Language") as HTMLSelectElement;
@@ -733,19 +774,18 @@ describe("LivePane component", () => {
     expect(toggle.checked).toBe(true);
   });
 
-  it("renders the clean telemetry LiveStatsWindow without MCP debugger clutter", async () => {
+  it("shows who hears, answers and speaks on a cascade, with the measured replies", async () => {
     const { LiveStatsWindow } = await import("../src/features/live-pane/LiveStatsWindow.js");
-    render(<LiveStatsWindow onClose={vi.fn()} />);
-
-    expect(screen.getByText("Live Voice Telemetry")).toBeDefined();
-    expect(screen.getByText("Voice & Upstream Models")).toBeDefined();
-    expect(screen.getByText("Network & Audio Telemetry")).toBeDefined();
-    expect(screen.getByText("DataChannel Traffic")).toBeDefined();
-    expect(screen.getByRole("button", { name: "Copy Report" })).toBeDefined();
-
-    expect(screen.queryByText("Inspect Room State")).toBeNull();
-    expect(screen.queryByText("Run Space Debug")).toBeNull();
-    expect(screen.queryByText("Test MCP Tools (Fast)")).toBeNull();
+    const { initialLiveSessionStats, updateLiveSessionStats } = await import("../src/features/live-pane/live-stats.js");
+    updateLiveSessionStats({ model: "s3-pro+transcribe-stream-1", voice: "c70cfb98867a4bfb9ae20d2401257b92", delegatedModel: "gpt-5.6-terra",
+      answerModel: "openai/gpt-4o-mini", answerMs: 1789, replyMs: [3000, 1000] });
+    render(<LiveStatsWindow onClose={vi.fn()} position={{ left: 0, top: 0 }} onPositionChange={vi.fn()} />);
+    for (const text of ["transcribe-stream-1", "openai/gpt-4o-mini", "1.8 s", "s3-pro", "Delia", "1.0 s", "2.0 s"]) expect(screen.getByText(text)).toBeDefined();
+    // The delegated model setting is not what answers on a cascade.
+    expect(screen.queryByText("gpt-5.6-terra")).toBeNull();
+    act(() => updateLiveSessionStats({ ...initialLiveSessionStats, delegatedModel: "gpt-5.6-terra" }));
+    expect(screen.getByText("gpt-5.6-terra")).toBeDefined();
+    act(() => updateLiveSessionStats(initialLiveSessionStats));
   });
 
   it("does not render 'Voice-only mode active.' subtitle when voice-only mode is enabled", async () => {

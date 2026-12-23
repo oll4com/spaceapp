@@ -43,8 +43,8 @@ export function createMcpStaleWatch(deps: { changedAt(): Promise<{ at: number; f
       for (const owner of new Set(stale.map((entry) => entry.owner))) {
         const mine = stale.filter((entry) => entry.owner === owner);
         lines.set(owner, `Space's MCP tools changed on stable at ${hhmm} UTC (${changed.files.join(", ")}): ${mine.length} open CLI `
-          + `pane${mine.length === 1 ? "" : "s"} started before and still run${mine.length === 1 ? "s" : ""} the old code: ${mine.slice(0, 12).map((entry) => `${paneLabel(entry.pane)} in ${entry.room.name} (${entry.pane.id})`).join(", ")}`
-          + `${mine.length > 12 ? ", …" : ""}. Restart each at an empty prompt (space_restart_pane; a copilot pane: space_copilot_control stop_agent then start_agent) so its tools load the new code.`);
+          + `pane${mine.length === 1 ? "" : "s"} started before and still run${mine.length === 1 ? "s" : ""} the old code: ${mine.map((entry) => `${paneLabel(entry.pane)} in ${entry.room.name} (${entry.pane.id})`).join(", ")}`
+          + `. Restart each at an empty prompt (space_restart_pane; a copilot pane: space_copilot_control stop_agent then start_agent) so its tools load the new code.`);
       }
       return lines;
     }

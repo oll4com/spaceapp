@@ -178,6 +178,8 @@ async function openCodeV2Fetch(
 ): Promise<Response> {
   return fetch(`${openCodeServerBaseUrl(control.serverPort, control.serverHost)}${path}`, {
     ...init,
+    // A team user's container answers here too: a redirect could send the core to an internal service.
+    redirect: "error",
     headers: { ...(init.headers ?? {}), authorization: openCodeV2Authorization(control) },
     signal: init.signal ?? AbortSignal.timeout(timeoutMs)
   });
@@ -189,6 +191,11 @@ function openCodeLocationQuery(directory: string): string {
 
 type JsonRecord = Record<string, unknown>;
 const jsonRecord = (value: unknown): JsonRecord => value && typeof value === "object" && !Array.isArray(value) ? value as JsonRecord : {};
+
+/** The provider's own error code in the response body OpenCode keeps with a failed answer (Space Gateway: `no_accounts`, `credit_spent`). */
+function responseErrorCode(response: unknown): unknown {
+  try { return jsonRecord(jsonRecord(JSON.parse(String(jsonRecord(response).body))).error).code; } catch { return undefined; }
+}
 
 /** OpenCode 2 messages (oldest first) in the v1 {info, parts} shape Space reads; an answer's parentID is the user turn before it. */
 export function openCodeV2MessagesAsV1(messages: unknown[]): Array<{ info: JsonRecord; parts: JsonRecord[] }> {
@@ -207,7 +214,7 @@ export function openCodeV2MessagesAsV1(messages: unknown[]): Array<{ info: JsonR
         info: { id: message.id, role: "assistant", parentID, time: { created: time.created, completed: time.completed },
           modelID: model.id, providerID: model.providerID, variant: model.variant, mode: message.agent, finish: message.finish,
           cost: message.cost, tokens: message.tokens,
-          ...(message.error ? { error: { name: error.type === "aborted" ? "MessageAbortedError" : String(error.type ?? "Error"), data: { message: error.message } } } : {}) },
+          ...(message.error ? { error: { name: error.type === "aborted" ? "MessageAbortedError" : String(error.type ?? "Error"), data: { message: error.message, code: responseErrorCode(error.response) } } } : {}) },
         parts: (Array.isArray(message.content) ? message.content : []).map(jsonRecord).map((content) => content.type === "tool"
           ? { type: "tool", tool: content.name, callID: content.id, state: content.state }
           : { type: content.type, text: content.text })
@@ -389,7 +396,9 @@ export async function readOpenCodeSessionTurnActive(
     // OpenCode 2 lists only the sessions that are running.
     const response = await openCodeV2Fetch(control, "/api/session/active");
     if (!response.ok) return null;
-    return Object.hasOwn(jsonRecord(jsonRecord(await response.json()).data), nativeSessionId);
+    const active = jsonRecord(await response.json()).data;
+    if (!active || typeof active !== "object" || Array.isArray(active)) return null;
+    return Object.hasOwn(active, nativeSessionId);
   } catch {
     return null;
   }

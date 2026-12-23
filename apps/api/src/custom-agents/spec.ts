@@ -28,7 +28,7 @@ export type GeneratorAnswer = { questions: string[] } | { spec: CustomAgentSpec 
 export interface CustomAgentCatalog { runtimes: string[]; skills: string[]; tools: string[] }
 
 /** Vault and Space Control reach secrets and every pane: only the operator adds them, never the generator. */
-export const isSensitiveTool = (name: string) => /vault|space[-_]control/i.test(name);
+export const isSensitiveTool = (name: string) => ["vault", "space-control", "space_control"].some((id) => name.toLowerCase().includes(id));
 
 /**
  * Keeps a spec inside the catalog: unknown skills and tools are dropped, an unknown runtime becomes the default one.

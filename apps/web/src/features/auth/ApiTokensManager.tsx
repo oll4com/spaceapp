@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type UserApiToken } from "../../api.js";
 import { SPACE_CLIPBOARD_CAPTURE_OPT_OUT_ATTRIBUTE } from "../clipboard-dock/clipboard-events.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
-import { SettingsLabel } from "../settings/SettingsLabel.js";
+import { SettingsFold } from "../settings/SettingsLabel.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 
 const WRAP = { display: "flex", flexWrap: "wrap", gap: "0.5rem 0.75rem", alignItems: "center" } as const;
@@ -51,9 +51,8 @@ export function ApiTokensManager() {
 
   if (hidden) return null;
   return <section aria-label={t("API tokens")} className="google-accounts-manager" {...{ [SPACE_CLIPBOARD_CAPTURE_OPT_OUT_ATTRIBUTE]: "off" }}>
-    <div className="settings-flat-row" style={{ gridTemplateColumns: "1fr" }}>
-      <SettingsLabel label="API tokens" help="Personal tokens for the SpaceApp MCP server (npx spaceapp-mcp) and your scripts. A token reads your rooms, panes and their status. It acts as you, so keep it secret and revoke it when you no longer use it." />
-    </div>
+    <SettingsFold label="API tokens" state={tokens?.length ? t("{count} active", { count: tokens.length }) : tokens ? t("No API token yet.") : null}
+      help="Personal tokens for the SpaceApp MCP server (npx spaceapp-mcp) and your scripts. A token reads your rooms, panes and their status. It acts as you, so keep it secret and revoke it when you no longer use it.">
     <form onSubmit={(event) => { event.preventDefault(); void create(); }}>
       <div className="settings-flat-row" style={WRAP}>
         <label className="settings-flat-row-copy" style={{ flex: "1 1 14rem" }}><small>{t("Token name")}</small>
@@ -75,7 +74,6 @@ export function ApiTokensManager() {
       <button type="button" className="button" onClick={() => void navigator.clipboard?.writeText(created)}>{t("Copy")}</button>
       <button type="button" className="button" onClick={() => setCreated(null)}>{t("Done")}</button>
     </div> : null}
-    {tokens !== null && tokens.length === 0 ? <p className="settings-flat-note">{t("No API token yet.")}</p> : null}
     {(tokens ?? []).map((entry) => <div key={entry.id} className="settings-flat-row" style={WRAP}>
       <span className="settings-flat-row-copy" style={{ flex: "1 1 14rem", minWidth: 0 }}>
         <strong>{entry.name}</strong>
@@ -84,5 +82,6 @@ export function ApiTokensManager() {
       <button type="button" className="button" disabled={busy} aria-label={`${t("Revoke")} ${entry.name}`} onClick={() => void revoke(entry)}>{t("Revoke")}</button>
     </div>)}
     {error ? <p className="settings-flat-note" role="alert">{error}</p> : null}
+    </SettingsFold>
   </section>;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 /** Nous errors 24/11: a reopen whose CLI readiness Space Control could not confirm is read again and answered from the read. */
@@ -30,8 +30,8 @@ describe("Nous errors 24/11: reopen readiness", () => {
   });
 
   it("reads the counted samples as the holds they are now", () => {
-    expect(historicalToolHold("space_execute", "NOT CONFIRMED reopen pane:ytcyv03WEvR9: CLI readiness has not been confirmed. "
-      + "(it may have run: read the pane with space_read_pane before repeating it)\n{\"status\":\"UNKNOWN\"}")).toBe(true);
-    expect(historicalToolHold("space_execute", "NOT CONFIRMED reopen pane:ytcyv03WEvR9: Pane is closed.")).toBe(false);
+    expectStoredHolds("space_execute", ["NOT CONFIRMED reopen pane:ytcyv03WEvR9: CLI readiness has not been confirmed. "
+      + "(it may have run: read the pane with space_read_pane before repeating it)\n{\"status\":\"UNKNOWN\"}"]);
+    expectStoredHolds("space_execute", [], ["NOT CONFIRMED reopen pane:ytcyv03WEvR9: Pane is closed."]);
   });
 });

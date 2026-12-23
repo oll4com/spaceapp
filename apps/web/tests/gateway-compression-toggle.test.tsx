@@ -36,7 +36,7 @@ describe("context compression quick toggle", () => {
     fireEvent.click(trigger);
     let dialog = await screen.findByRole("dialog", { name: "Turn off context compression?" });
     expect(dialog.textContent).toContain("send every request to the providers unchanged");
-    expect(dialog.textContent).toContain("account quotas run out sooner");
+    expect(dialog.textContent).toContain("mostly read from the providers' prompt cache");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(client.update).not.toHaveBeenCalled();
@@ -52,6 +52,7 @@ describe("context compression quick toggle", () => {
     fireEvent.click(screen.getByRole("button", { name: "Context compression OFF" }));
     dialog = await screen.findByRole("dialog", { name: "Turn on context compression?" });
     expect(dialog.textContent).toContain("compress tool output");
+    expect(dialog.textContent).toContain("not a lower cost");
     expect(dialog.textContent).toContain("File reads and your own messages are never changed");
     fireEvent.click(within(dialog).getByRole("button", { name: "Turn on compression" }));
     await waitFor(() => expect(client.update).toHaveBeenLastCalledWith("ON"));

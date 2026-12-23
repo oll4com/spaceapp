@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import type { NousDecision, NousHoldCode, Pane, Room } from "@space/contracts";
+import { holdCodeOf, withHoldCode, type NousDecision, type NousHoldCode, type Pane, type Room } from "@space/contracts";
 import { InMemoryControlRepository } from "@space/db";
-import { APPROVAL_REUSE_MS, approvedRerunOutcome, createApprovedPaneDelivery, createApprovedRedeliver, deliverApprovedAnswer, SESSION_GONE, undeliveredPaneApproval, type ApprovedAnswerDeps,
+import { APPROVAL_REUSE_MS, approvedRerunOutcome, createApprovedPaneDelivery, createApprovedRedeliver, deliverApprovedAnswer, undeliveredPaneApproval, type ApprovedAnswerDeps,
   type ApprovedPaneWiring } from "../src/nous/approved-pane-delivery.js";
 import { createHeldDispatch, type HeldDelivery } from "../src/nous/held-dispatch.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
-import { roomPromptFingerprint } from "../src/room-terminal-screen.js";
+import { roomPromptFingerprint } from "../src/cli-adapters/screen.js";
 import { sameDecisionAction } from "../src/nous/tool-guards.js";
 
 // Operator nous_msg:1d430271 (3/12 13:32 BKK): an approved text that does not reach its pane is a bug, and a failed delivery never makes
@@ -55,22 +55,24 @@ describe("an approved pane answer reaches its pane (Fix 1)", () => {
     const outcome = await deliverApprovedAnswer(deps, decision(), room, pane());
     expect(calls).toEqual(["prompt"]);
     expect(deps.sendPrompt).toHaveBeenCalledWith(room, expect.objectContaining({ id: "pane:eva00001" }), "Approved: go all the way now.");
-    expect(outcome).toMatch(/^Eva's screen changed since the ask \(same CLI session, idle at its prompt\), so the approved text went as its prompt: Sent to Eva/);
-    expect(outcome).not.toMatch(/^Not answered/);
+    expect(outcome).toEqual({ outcomeCode: "OK", outcome: expect.stringMatching(/^Eva's screen changed since the ask \(same CLI session, idle at its prompt\), so the approved text went as its prompt: Sent to Eva/) });
+    // Φ3 (51): the prompt held for a busy pane keeps its HELD code under the line that names the changed screen, so the queue does not drop it.
+    vi.mocked(deps.sendPrompt).mockResolvedValueOnce({ outcome: "Held for Eva's prompt: typed after its turn.", outcomeCode: "HELD" });
+    expect(await deliverApprovedAnswer(deps, decision(), room, pane())).toMatchObject({ outcomeCode: "HELD" });
   });
 
   it("answers the same question as before; a working pane keeps it for the next empty prompt", async () => {
     const same = delivery({ state: "WAITING_FOR_INPUT", promptFingerprint: "dc49bcc13d35f039" });
-    expect(await deliverApprovedAnswer(same.deps, decision(), room, pane())).toBe("Answered Eva's prompt in Main.");
+    expect(await deliverApprovedAnswer(same.deps, decision(), room, pane())).toEqual({ outcome: "Answered Eva's prompt in Main.", outcomeCode: "ANSWERED" });
     expect(same.deps.answerCli).toHaveBeenCalledWith(expect.anything(), { sessionId: "cli_session:y1sa8BDfA2IW", answer: "Approved: go all the way now.", fingerprint: "dc49bcc13d35f039" }, "nous:nous_decision:7528797ff355");
     // The question went between the read and the keystroke: the text still reaches the pane by its state.
     const raced = delivery({ state: "IDLE", promptFingerprint: "dc49bcc13d35f039" });
-    raced.deps.answerCli = vi.fn(async () => { throw new Error("The CLI question changed; inspect it again."); });
-    expect(await deliverApprovedAnswer(raced.deps, decision(), room, pane())).toContain("idle at its prompt), so the approved text went as its prompt");
+    raced.deps.answerCli = vi.fn(async () => { throw withHoldCode(new Error("Inspect it again."), "PROMPT_CHANGED"); });
+    expect(await deliverApprovedAnswer(raced.deps, decision(), room, pane())).toMatchObject({ outcome: expect.stringContaining("idle at its prompt), so the approved text went as its prompt") });
     expect(raced.calls).toEqual(["prompt"]);
     // A working pane is never sent an after-turn prompt that could land in the question its turn ends with.
     const working = delivery({ state: "RUNNING", promptFingerprint: "1c380784e6353d7a" });
-    expect(await deliverApprovedAnswer(working.deps, decision(), room, pane())).toMatch(/^Held for Eva's next empty prompt: it is working/);
+    expect(await deliverApprovedAnswer(working.deps, decision(), room, pane())).toMatchObject({ outcomeCode: "HELD", outcome: expect.stringMatching(/^Held for Eva's next empty prompt: it is working/) });
     expect(working.calls).toEqual(["hold"]);
   });
 
@@ -78,9 +80,9 @@ describe("an approved pane answer reaches its pane (Fix 1)", () => {
   it("never types the approved text into another question or holds it behind one: Failed, but not as a gone session", async () => {
     for (const state of ["WAITING_FOR_INPUT", "UNKNOWN"]) {
       const { deps, calls } = delivery({ state, promptFingerprint: "ffffffffffffffff" });
-      const failed = await deliverApprovedAnswer(deps, decision(), room, pane()).then(() => "", (error: Error) => error.message);
-      expect(failed).toMatch(/^Eva shows another question than the one the operator approved this answer for .*nothing typed/);
-      expect(failed).not.toContain(SESSION_GONE);
+      const failed = await deliverApprovedAnswer(deps, decision(), room, pane()).then(() => null, (error: Error) => error);
+      expect(failed?.message).toMatch(/^Eva shows another question than the one the operator approved this answer for .*nothing typed/);
+      expect(holdCodeOf(failed)).toBeNull();
       expect(calls).toEqual([]);
     }
     // A re-run of an approval with no fingerprint never takes today's question for the one the operator saw.
@@ -104,7 +106,7 @@ describe("an approved pane answer reaches its pane (Fix 1)", () => {
     await expect(deliverApprovedAnswer(delivery({ state: "IDLE", sessionId: null }).deps, decision(), room, pane())).rejects.toThrow(/not running/);
     await expect(deliverApprovedAnswer(delivery({ state: "IDLE", promptFingerprint: "x" }).deps, decision(), room, pane({ isClosed: true }))).rejects.toThrow(/not running/);
     const restarted = delivery({ state: "IDLE", promptFingerprint: "x" }, "2026-12-03T06:40:00.000Z");
-    await expect(deliverApprovedAnswer(restarted.deps, decision(), room, pane())).rejects.toThrow(/another CLI session.*the approved question went with that CLI session/);
+    await expect(deliverApprovedAnswer(restarted.deps, decision(), room, pane())).rejects.toMatchObject({ holdCode: "SESSION_GONE", message: expect.stringMatching(/another CLI session.*the approved question went with that CLI session/) });
     await expect(deliverApprovedAnswer(restarted.deps, decision(), room, pane(), true)).rejects.toThrow(/another CLI session/);
     expect(restarted.calls).toEqual([]);
   });
@@ -115,13 +117,13 @@ describe("an answer counts as delivered only when its question left the screen",
   it("fails (re-runnable) when the same question is still on screen after the keys", async () => {
     const open = { state: "WAITING_FOR_INPUT", promptFingerprint: "dc49bcc13d35f039" };
     const { deps } = delivery(open, undefined, open);
-    const failed = await deliverApprovedAnswer(deps, decision(), room, pane()).then(() => "", (error: Error) => error.message);
-    expect(failed).toMatch(/^Eva's question was still on screen after the approved answer was typed/);
-    expect(failed).not.toContain(SESSION_GONE);
+    const failed = await deliverApprovedAnswer(deps, decision(), room, pane()).then(() => null, (error: Error) => error);
+    expect(failed?.message).toMatch(/^Eva's question was still on screen after the approved answer was typed/);
+    expect(holdCodeOf(failed)).toBeNull();
   });
 
   it("re-runs an 'Answered' approval only while its question is on screen, and types nothing once it is gone", async () => {
-    const answered = decision({ outcome: "Answered Eva's prompt in Main." });
+    const answered = decision({ outcome: "Answered Eva's prompt in Main.", outcomeCode: "ANSWERED" });
     const fp = "dc49bcc13d35f039", want = { roomId: room.id, paneId: "pane:eva00001", text: "Approved: go all the way now." };
     const now = Date.parse("2026-12-03T06:40:00.000Z");
     expect(undeliveredPaneApproval({ ...want, fingerprint: fp }, [answered], now)?.id).toBe(answered.id);
@@ -130,7 +132,7 @@ describe("an answer counts as delivered only when its question left the screen",
     expect(await deliverApprovedAnswer(gone.deps, answered, room, pane(), true)).toMatch(/question is no longer on screen: the earlier answer took it; nothing typed again/);
     expect(gone.calls).toEqual([]);
     const still = delivery({ state: "WAITING_FOR_INPUT", promptFingerprint: fp });
-    expect(await deliverApprovedAnswer(still.deps, answered, room, pane(), true)).toBe("Answered Eva's prompt in Main.");
+    expect(await deliverApprovedAnswer(still.deps, answered, room, pane(), true)).toEqual({ outcome: "Answered Eva's prompt in Main.", outcomeCode: "ANSWERED" });
     expect(still.calls).toEqual(["answer"]);
   });
 
@@ -157,7 +159,7 @@ describe("the held queue carries an approved text to an empty prompt only", () =
     expect(settled).not.toHaveBeenCalled();
     waits = null;
     expect(await held.tick()).toEqual({ delivered: 1, failed: 0 });
-    expect(settled).toHaveBeenCalledWith("user:operator", "nous_decision:7528797ff355", "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC).");
+    expect(settled).toHaveBeenCalledWith("user:operator", "nous_decision:7528797ff355", "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC).", "OK");
     expect(await held.queued("user:operator", "pane:eva00001", "nous_decision:7528797ff355")).toBe(false);
   });
 
@@ -181,7 +183,7 @@ describe("the held queue carries an approved text to an empty prompt only", () =
     answer = { ok: false, result: "Eva: the text was left as an unsent draft in its composer.", holdCode: "DRAFT_LEFT" };
     await held.hold("user:operator", eva, "Approved: go all the way now.", "light", undefined, undefined, "nous_decision:7528797ff355");
     await held.tick();
-    expect(settled).toHaveBeenCalledWith("user:operator", "nous_decision:7528797ff355", expect.stringMatching(/^Left as an unsent draft in Main\/Eva's composer \(held since 06:30 UTC\)/));
+    expect(settled).toHaveBeenCalledWith("user:operator", "nous_decision:7528797ff355", expect.stringMatching(/^Left as an unsent draft in Main\/Eva's composer \(held since 06:30 UTC\)/), "UNCONFIRMED");
   });
 });
 
@@ -197,13 +199,13 @@ describe("the held queue's check of an approved item (wiring)", () => {
     };
     return { delivery: createApprovedPaneDelivery(wiring), setDecisionOutcome };
   }
-  const waiting = decision({ outcome: "Held for Eva's next empty prompt: it is working, so …" });
+  const waiting = decision({ outcome: "Held for Eva's next empty prompt: it is working, so …", outcomeCode: "HELD" });
 
   it("lets it go at an idle prompt, keeps it waiting otherwise, and drops it once the decision no longer waits for it", async () => {
     expect(await env(waiting, { state: "IDLE" }).delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toBeNull();
     expect(await env(decision(), { state: "IDLE" }).delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toBeNull();
     expect(await env(waiting, { state: "WAITING_FOR_INPUT" }).delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toEqual({ ok: false, result: "Waits for an empty prompt: the pane is WAITING_FOR_INPUT now.", holdCode: "AWAITS_PROMPT" });
-    for (const gone of [{ ...waiting, status: "DECLINED" as const }, decision({ outcome: "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC)." }), null]) {
+    for (const gone of [{ ...waiting, status: "DECLINED" as const }, decision({ outcome: "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC).", outcomeCode: "OK" }), null]) {
       expect(await env(gone, { state: "IDLE" }).delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toMatchObject({ ok: true, dropped: true });
     }
   });
@@ -211,33 +213,33 @@ describe("the held queue's check of an approved item (wiring)", () => {
   it("fails an answer whose CLI session is gone, once, and lets a prompt to a closed pane use its tries", async () => {
     const restarted = env(waiting, { state: "IDLE" }, {}, "2026-12-03T06:40:00.000Z");
     expect(await restarted.delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toMatchObject({ ok: false, dropped: true, result: expect.stringMatching(/^the approved answer of decision .* failed: Eva runs another CLI session/) });
-    expect(restarted.setDecisionOutcome).toHaveBeenCalledWith("user:operator", waiting.id, expect.stringMatching(new RegExp(`^Failed: Eva runs another CLI session.*${SESSION_GONE}`)));
+    expect(restarted.setDecisionOutcome).toHaveBeenCalledWith("user:operator", waiting.id, expect.stringMatching(/^Failed: Eva runs another CLI session/), "SESSION_GONE");
     const closed = env(waiting, { state: "IDLE" }, { isClosed: true });
     expect(await closed.delivery.heldCheck("user:operator", waiting.id, "pane:eva00001")).toMatchObject({ ok: false, dropped: true });
-    const prompt = decision({ outcome: "Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: "Go." } });
+    const prompt = decision({ outcome: "Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.", outcomeCode: "HELD", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: "Go." } });
     const closedPrompt = env(prompt, { state: "IDLE" }, { isClosed: true });
     expect(await closedPrompt.delivery.heldCheck("user:operator", prompt.id, "pane:eva00001")).toBeNull();
     expect(closedPrompt.setDecisionOutcome).not.toHaveBeenCalled();
   });
 
   it("keeps an approved prompt held after a reopen at a CLI not yet idle, lets it go at the idle prompt, and settles it (9/12 Bruno/Andy)", async () => {
-    const reopened = decision({ outcome: "Reopened Eva; Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.",
+    const reopened = decision({ outcome: "Reopened Eva; Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.", outcomeCode: "HELD",
       action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: "Go." } });
     expect(await env(reopened, { state: "STARTING" }).delivery.heldCheck("user:operator", reopened.id, "pane:eva00001")).toEqual({ ok: false, result: "Waits for an empty prompt: the pane is STARTING now.", holdCode: "AWAITS_PROMPT" });
     const idle = env(reopened, { state: "IDLE" });
     expect(await idle.delivery.heldCheck("user:operator", reopened.id, "pane:eva00001")).toBeNull();
-    await idle.delivery.heldSettled("user:operator", reopened.id, "Delivered.");
-    expect(idle.setDecisionOutcome).toHaveBeenCalledWith("user:operator", reopened.id, "Delivered.");
+    await idle.delivery.heldSettled("user:operator", reopened.id, "Delivered.", "OK");
+    expect(idle.setDecisionOutcome).toHaveBeenCalledWith("user:operator", reopened.id, "Delivered.", "OK");
   });
 
   it("writes the held queue's outcome only while the decision still waits for the text", async () => {
     const open = env(waiting, { state: "IDLE" });
-    await open.delivery.heldSettled("user:operator", waiting.id, "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC).");
+    await open.delivery.heldSettled("user:operator", waiting.id, "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC).", "OK");
     expect(open.setDecisionOutcome).toHaveBeenCalledTimes(1);
     const withdrawn = env({ ...waiting, status: "DECLINED" }, { state: "IDLE" });
-    await withdrawn.delivery.heldSettled("user:operator", waiting.id, "Delivered.");
-    const answered = env(decision({ outcome: "Answered Eva's prompt in Main." }), { state: "IDLE" });
-    await answered.delivery.heldSettled("user:operator", waiting.id, "Delivered.");
+    await withdrawn.delivery.heldSettled("user:operator", waiting.id, "Delivered.", "OK");
+    const answered = env(decision({ outcome: "Answered Eva's prompt in Main.", outcomeCode: "ANSWERED" }), { state: "IDLE" });
+    await answered.delivery.heldSettled("user:operator", waiting.id, "Delivered.", "OK");
     expect(withdrawn.setDecisionOutcome).not.toHaveBeenCalled();
     expect(answered.setDecisionOutcome).not.toHaveBeenCalled();
   });
@@ -247,17 +249,14 @@ describe("a missed approval is carried out, never asked again (Fix 2)", () => {
   const now = Date.parse("2026-12-03T06:40:00.000Z");
   const want = { roomId: room.id, paneId: "pane:eva00001", text: "Approved: go all the way now." };
   it("finds the newest approval of the pane's last 24 h for the same text whose text did not arrive", () => {
-    const missed = decision({ outcome: "Not answered: Eva's prompt changed after you decided." });
+    const missed = decision({ outcome: "Not answered: Eva's prompt changed after you decided.", outcomeCode: "FAILED" });
     expect(undeliveredPaneApproval(want, [missed], now)?.id).toBe(missed.id);
     expect(undeliveredPaneApproval({ ...want, text: "  approved: GO all the way   now. " }, [missed], now)?.id).toBe(missed.id);
-    // A "Held for" outcome the held queue never settled did not arrive (9/12 Bruno/Andy); a re-run checks the queue first.
-    for (const outcome of ["Failed: x", "Not run: the API restarted before the approved action finished.", "Held for Eva's next empty prompt: it is working, so …",
-      "Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.", "Reopened Eva; Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.",
-      "Failed: closed (re-run on the operator's approval of 2026-12-03 06:26 UTC, no new ask)"]) expect(undeliveredPaneApproval(want, [decision({ outcome })], now)).not.toBeNull();
-    // Delivered or gone with its CLI session: never again.
-    for (const outcome of ["Answered Eva's prompt in Main.", "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC).",
-      "Failed: Eva runs another CLI session than the one the operator saw (started 06:40 UTC, after the ask): nothing typed; the approved question went with that CLI session."]) {
-      expect(undeliveredPaneApproval(want, [decision({ outcome })], now)).toBeNull();
+    // A HELD outcome the held queue never settled did not arrive (9/12 Bruno/Andy); a re-run checks the queue first.
+    for (const outcomeCode of ["FAILED", "NOT_RUN", "HELD"] as const) expect(undeliveredPaneApproval(want, [decision({ outcome: "x", outcomeCode })], now)).not.toBeNull();
+    // Delivered, maybe delivered, settled or gone with its CLI session: never again. The words decide nothing.
+    for (const outcomeCode of ["OK", "ANSWERED", "UNCONFIRMED", "NOT_SENT", "DONE", "VOID", "SESSION_GONE", null] as const) {
+      expect(undeliveredPaneApproval(want, [decision({ outcome: "Failed: x", outcomeCode })], now)).toBeNull();
     }
     expect(undeliveredPaneApproval({ ...want, paneId: "pane:other001" }, [missed], now)).toBeNull();
     expect(undeliveredPaneApproval(want, [{ ...missed, status: "DECLINED" }], now)).toBeNull();
@@ -266,35 +265,35 @@ describe("a missed approval is carried out, never asked again (Fix 2)", () => {
     expect(undeliveredPaneApproval({ ...want, text: "yes" }, [missed], now)).toBeNull();
     expect(undeliveredPaneApproval({ ...want, fingerprint: "ffffffffffffffff" }, [missed], now)).toBeNull();
     expect(undeliveredPaneApproval({ ...want, fingerprint: "dc49bcc13d35f039" }, [missed], now)?.id).toBe(missed.id);
-    expect(undeliveredPaneApproval({ ...want, fingerprint: "dc49bcc13d35f039" }, [decision({ outcome: "Failed: x", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: want.text } })], now)).toBeNull();
+    expect(undeliveredPaneApproval({ ...want, fingerprint: "dc49bcc13d35f039" }, [decision({ outcome: "Failed: x", outcomeCode: "FAILED", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: want.text } })], now)).toBeNull();
     expect(undeliveredPaneApproval(want, [{ ...missed, category: "RELEASE" }], now)).toBeNull();
   });
 
   it("re-runs the approved action, cites the approval in the outcome and the audit, and never twice while held", async () => {
-    let stored = decision({ outcome: "Not answered: Eva's prompt changed after you decided." });
+    let stored = decision({ outcome: "Not answered: Eva's prompt changed after you decided.", outcomeCode: "FAILED" });
     const audit = vi.fn(async () => undefined);
     const executeAction = vi.fn(async () => "Sent to Eva in Main.");
     let queued = false;
-    const redeliver = createApprovedRedeliver({ getDecision: async () => stored, executeAction, setOutcome: async (_owner, _id, outcome) => { stored = { ...stored, outcome }; },
+    const redeliver = createApprovedRedeliver({ getDecision: async () => stored, executeAction, setOutcome: async (_owner, _id, outcome, outcomeCode) => { stored = { ...stored, outcome, outcomeCode }; },
       audit, queued: async (_owner, _pane, id) => queued && id === stored.id });
     const done = await redeliver("user:operator", stored.id, "trace:1");
     expect(executeAction).toHaveBeenCalledWith(expect.objectContaining({ id: stored.id }), true);
     expect(done.outcome).toBe("Sent to Eva in Main. (re-run on the operator's approval of 2026-12-03 06:26 UTC, no new ask)");
     expect(audit).toHaveBeenCalledWith("user:operator", "trace:1", stored.id, expect.objectContaining({ paneId: "pane:eva00001", previousOutcome: "Not answered: Eva's prompt changed after you decided.", approvedAt: "2026-12-03T06:26:56.398Z" }));
     await expect(redeliver("user:operator", stored.id, "trace:2")).rejects.toThrow(/not an approved pane text its pane missed/);
-    stored = decision({ outcome: "Held for Eva's next empty prompt: it shows another question, so …" });
+    stored = decision({ outcome: "Held for Eva's next empty prompt: it shows another question, so …", outcomeCode: "HELD" });
     queued = true;
     expect((await redeliver("user:operator", stored.id, "trace:3")).outcome).toContain("It still waits there; nothing sent twice.");
     expect(executeAction).toHaveBeenCalledTimes(1);
     queued = false;
     executeAction.mockRejectedValueOnce(new Error("Eva is closed and did not reopen"));
     await expect(redeliver("user:operator", stored.id, "trace:4")).rejects.toThrow(/^Failed: Eva is closed and did not reopen \(re-run on the operator's approval/);
-    expect(stored.outcome).toMatch(/^Failed: Eva is closed/);
+    expect(stored).toMatchObject({ outcome: expect.stringMatching(/^Failed: Eva is closed/), outcomeCode: "FAILED" });
     audit.mockImplementationOnce(() => { throw new Error("audit down"); });
-    stored = decision({ outcome: "Failed: x" });
+    stored = decision({ outcome: "Failed: x", outcomeCode: "FAILED" });
     await expect(redeliver("user:operator", stored.id, "trace:5")).resolves.toMatchObject({ outcome: expect.stringMatching(/^Sent to Eva/) });
     // 9/12 Bruno/Andy: the queue dropped the reopened pane's approved prompt; the decision's own text goes again on that approval.
-    stored = decision({ outcome: "Reopened Eva; Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: "Go." } });
+    stored = decision({ outcome: "Reopened Eva; Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.", outcomeCode: "HELD", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: "Go." } });
     await expect(redeliver("user:operator", stored.id, "trace:6")).resolves.toMatchObject({ outcome: expect.stringMatching(/^Sent to Eva/) });
     expect(executeAction).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ text: "Go." }) }), true);
   });
@@ -304,7 +303,7 @@ describe("Nous's tools carry out a missed approval instead of asking again (Fix 
   const ctx = { owner: "user:operator", turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1" };
   const approvedText = "Run space-queue promote --wait.";
   function tools(withApproval: boolean, screen = "Edit apps/web/src/features/rooms/use-warm-rooms.ts?\n❯ 1. Yes  2. No", fingerprint = "fp-1") {
-    const missed = decision({ outcome: "Not answered: Eva's prompt changed after you decided.", answeredAt: new Date(Date.now() - 60_000).toISOString(),
+    const missed = decision({ outcome: "Not answered: Eva's prompt changed after you decided.", outcomeCode: "FAILED", answeredAt: new Date(Date.now() - 60_000).toISOString(),
       action: { type: "PANE_TEXT", mode: "ANSWER", roomId: room.id, paneId: "pane:eva00001", text: approvedText, fingerprint } });
     const ask = vi.fn(async (input: Parameters<NousToolDeps["ask"]>[0]) => ({ ...input, id: "nous_decision:abcdef123456", status: "OPEN" as const, answer: null, outcome: null, createdAt: new Date().toISOString(), answeredAt: null }));
     const redeliver = vi.fn(async () => ({ decision: missed, outcome: "Sent to Eva in Main. (re-run on the operator's approval of 2026-12-03 06:26 UTC, no new ask)" }));
@@ -331,7 +330,7 @@ describe("Nous's tools carry out a missed approval instead of asking again (Fix 
     };
     return { tools: createNousTools(deps), ask, redeliver, roomTool, deps };
   }
-  const askArgs = (text = approvedText) => ({ category: "DIRECTION", title: "Warm fixes again", body: "The approved Warm answer did not reach Eva/Paul.", recommendation: "Yes. Πρόβλεψη: ναι (90%)",
+  const askArgs = (text = approvedText) => ({ category: "DIRECTION", title: "Warm fixes again", body: "The approved Warm answer did not reach Eva/Paul.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 90 },
     checked: ["nous_decision:7528797ff355: approved"], action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text } });
 
   it("space_ask_operator for the same text and pane re-runs the approval and creates no new decision", async () => {

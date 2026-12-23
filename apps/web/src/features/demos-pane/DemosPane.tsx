@@ -29,6 +29,8 @@ type TabKey = "overview" | "preview" | "code" | "guide" | "connections" | "logs"
 interface Notice {
   tone: "ok" | "error" | "warn";
   message: string;
+  /** The error's own code. */
+  code?: string;
 }
 
 const tabs: Array<{ key: TabKey; label: string }> = [
@@ -170,7 +172,7 @@ export function DemosPane({ pane, isVisible = true }: DemosPaneProps) {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not start the demo.";
       setNotice({ tone: "warn", message });
-      if (/connection/i.test(message)) setTab("connections");
+      if ((error as { code?: string }).code === "DEMO_CONNECTION_REQUIRED") setTab("connections");
     } finally {
       setBusy(null);
     }
@@ -348,7 +350,7 @@ export function DemosPane({ pane, isVisible = true }: DemosPaneProps) {
             className={`demos-tab-v2 ${tab === candidate.key ? "active" : ""}`}
             aria-selected={tab === candidate.key}
             onClick={() => {
-              if (notice?.message.includes("DEMO_FILE_NOT_FOUND")) {
+              if (notice?.code === "DEMO_FILE_NOT_FOUND") {
                 setNotice(null);
               }
               setTab(candidate.key);

@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { accessSync, constants, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { WebSocketServer } from 'ws';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { InMemorySpaceStore } from '@space/runtime';
 import { createBrowserSessionManager, googleBrowserProfilePathFor } from '../src/browser-sessions.js';
@@ -42,10 +43,12 @@ describe.skipIf(missingBrowser)('full profile persistence in real Chrome', () =>
         await new Promise((ok,no)=>{const t=db.transaction('data','readwrite');t.objectStore('data').put('retained','fixture');t.oncomplete=ok;t.onerror=no});
       }
       const value=await new Promise(ok=>{const r=db.transaction('data').objectStore('data').get('fixture');r.onsuccess=()=>ok(r.result)});
-      document.body.textContent=JSON.stringify({local:localStorage.getItem('fixture'),idb:value??null,cookie:document.cookie.includes('fixture=retained')});
+      const socket=await new Promise(ok=>{const w=new WebSocket('ws://'+location.host);w.onopen=()=>ok('open');w.onerror=()=>ok('refused')});
+      document.body.textContent=JSON.stringify({socket,local:localStorage.getItem('fixture'),idb:value??null,cookie:document.cookie.includes('fixture=retained')});
       const b=document.createElement('button');b.textContent='Popup';b.id='popup';b.style='position:fixed;top:10px;left:10px;width:100px;height:40px';b.onclick=()=>window.open('/popup','_blank');document.body.append(b);
     })();</script></body></html>`);
   });
+  new WebSocketServer({ server });
   let root: string; let temp: string; let origin: string;
   let manager: ReturnType<typeof createBrowserSessionManager>;
   const store = new InMemorySpaceStore();
@@ -65,10 +68,12 @@ describe.skipIf(missingBrowser)('full profile persistence in real Chrome', () =>
   });
   async function text(index: number) { return (await manager.action(panes[index]!, { type: 'extract_text' }, 'trace')).text; }
   beforeAll(async () => { temp = await mkdtempShort('t-'); vi.stubEnv('TMPDIR', temp); root = await mkdtemp(join(tmpdir(), 'chrome-test-')); await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); origin = `http://127.0.0.1:${(server.address() as {port:number}).port}`; manager = createBrowserSessionManager({ store, config: config() }); }, 30000);
-  afterAll(async () => { await manager?.closeAll(); await new Promise<void>(r=>server.close(()=>r())); if(root) await rm(root,{ recursive:true,force:true }); if(temp) await rm(temp,{ recursive:true,force:true }); vi.unstubAllEnvs(); },30000);
+  afterAll(async () => { await manager?.closeAll(); server.closeAllConnections(); await new Promise<void>(r=>server.close(()=>r())); if(root) await rm(root,{ recursive:true,force:true }); if(temp) await rm(temp,{ recursive:true,force:true }); vi.unstubAllEnvs(); },30000);
   it('shares cookies, localStorage and IndexedDB; isolates accounts, popups and survives a host restart', async () => {
     await start(0,'/write');
     await expect.poll(()=>text(0)).toContain('"idb":"retained"');
+    // The http fence of a direct Chrome (EXT121-G12) leaves Space's own page its WebSocket.
+    expect(await text(0)).toContain('"socket":"open"');
     await start(1,'/read');
     await expect.poll(()=>text(1)).toContain('"cookie":true');
     const a=await manager.listPages!(panes[0]!); const b=await manager.listPages!(panes[1]!);

@@ -255,7 +255,7 @@ export class PostgresDesignRepository implements DesignRepository {
   }
 
   async listBrandKits(owner: string) {
-    return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(kitTable as Table<unknown>)} FROM design_brand_kits WHERE owner_user_id=$1 ORDER BY created_at, id LIMIT 200`, [owner])).rows.map(kitTable.row);
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(kitTable as Table<unknown>)} FROM design_brand_kits WHERE owner_user_id=$1 ORDER BY created_at, id`, [owner])).rows.map(kitTable.row);
   }
   getBrandKit(owner: string, id: string) { return this.one(kitTable, owner, id); }
   createBrandKit(input: DesignBrandKitCreateRecord) { return this.insert(kitTable, { ...input, id: newId("dbrand") }); }

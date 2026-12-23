@@ -1,23 +1,22 @@
 // What came back from our campaign mail (plan clipboard:IJ2ovfLg1Lbw step 7), read from a raw RFC 5322 message found in a sender's
-// mailbox: a delivery status notification (hard or soft bounce), an abuse/feedback report (complaint), or a reply (an opt-out such as
-// «Όχι» / "unsubscribe" in its first lines, else engagement). Complaints and replies count only when they name a Message-ID the send log
+// mailbox: a delivery status notification (hard or soft bounce), an abuse/feedback report (complaint), or a reply (its own first lines, which
+// the service asks the classifier about: an opt-out or engagement, Φ3 (8)). Complaints and replies count only when they name a Message-ID the send log
 // keeps (ours, `<mc.…@domain>`, or the one Gmail sent instead, 12/11); a bounce counts by its failed recipient too (operator 6/11: mail sent outside a campaign, or a DSN that does not quote
 // our id, bounced again and again), and the service applies it only to an address that is already a contact. Pure: no network.
 
 import { createHash } from "node:crypto";
+import { mimeParams } from "../mail-copilot/automated-mail.js";
 
 export type CampaignSignal =
   | { kind: "HARD_BOUNCE" | "SOFT_BOUNCE"; messageIds: string[]; recipient: string | null; status: string; noticeId: string;
       /** The address we mailed when the failed one differs (a forward target's DSN, Punto Ingrosso 12/11). */
       originalRecipient?: string }
   | { kind: "COMPLAINT"; messageIds: string[]; recipient: string | null }
-  | { kind: "UNSUBSCRIBE" | "REPLY"; messageIds: string[]; from: string | null };
+  | { kind: "UNSUBSCRIBE"; messageIds: string[]; from: string | null }
+  | { kind: "REPLY"; messageIds: string[]; from: string | null; text: string };
 
 const OUR_ID = /<mc\.[A-Za-z0-9_-]{6,80}\.[A-Za-z0-9_-]{6,80}\.[A-Za-z0-9_-]{6,40}@[a-z0-9.-]+>/g;
 const ANY_ID = /<[^<>\s@]+@[^<>\s@]+>/g;
-/** First lines of a reply that ask us to stop (Greek and English, accents folded). */
-const OPT_OUT = /^(?:\s*(?:οχι|οχι ευχαριστω|οχι,? ευχαριστω|μη μου ξαναστειλετε|σταματηστε|διαγραφη|αφαιρεστε με|no|no thanks|no,? thank you|unsubscribe|remove me|stop|please remove me|take me off)[\s.!,]*)$/iu;
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 function headerBlock(raw: string): string { const end = raw.search(/\r?\n\r?\n/); return end < 0 ? raw : raw.slice(0, end); }
 function header(headers: string, name: string): string {
@@ -45,6 +44,7 @@ const addressOf = (value: string) => (/<([^>]+)>/.exec(value)?.[1] ?? value).tri
  * shortcut: one recipient per DSN (each campaign message has one); a DSN listing several takes its first failed one.
  */
 function bounce(raw: string, text: string, headers: string, ids: string[], returned: string): CampaignSignal | null {
+  // format: mail-header — RFC 3464 per-recipient fields (Final-Recipient, Original-Recipient, Action, Status).
   const blocks = text.split(/\r?\n\s*\r?\n/).filter((block) => /^(?:Final|Original)-Recipient:/im.test(block)).map((block) => ({
     recipient: addressOf(/^Final-Recipient:\s*rfc822;\s*(.+)$/im.exec(block)?.[1] ?? /^Original-Recipient:\s*rfc822;\s*(.+)$/im.exec(block)?.[1] ?? ""),
     original: addressOf(/^Original-Recipient:\s*rfc822;\s*(.+)$/im.exec(block)?.[1] ?? ""),
@@ -77,16 +77,21 @@ export function parseCampaignSignal(rawBytes: Buffer | string): CampaignSignal |
   const named = `${header(headers, "In-Reply-To")} ${header(headers, "References")}`;
   // Ours anywhere, and any Message-ID a reply or the returned original names (Gmail sends its own instead of ours); the service matches them.
   const ids = [...new Set([...`${named} ${text}`.matchAll(OUR_ID), ...`${named} ${header(returned, "Message-ID")}`.matchAll(ANY_ID)].map((match) => match[0]))];
-  const isDsn = /report-type="?delivery-status/.test(contentType) || /^(mailer-daemon|postmaster)@/i.test(addressOf(from) ?? "");
-  const isComplaint = /report-type="?feedback-report/.test(contentType) || /^Feedback-Type:\s*abuse/im.test(text);
+  // Φ3: a report by its structure (RFC 6522 report-type), else a null sender (RFC 5321 §4.5.5) naming its failed recipients; never the sender's address.
+  // A null sender alone is no DSN: RFC 3834 auto-replies use it too.
+  const reportType = /^multipart\/report\b/.test(contentType) ? mimeParams(contentType).get("report-type")?.toLowerCase() : undefined;
+  // format: mail-header — RFC 3464 Final-Recipient and RFC 5965 (ARF) Feedback-Type fields.
+  const recipientField = /^(?:Final|Original)-Recipient:/im.test(text), arfAbuse = /^Feedback-Type:\s*abuse/im.test(text);
+  const isDsn = reportType === "delivery-status" || (header(headers, "Return-Path") === "<>" && (header(headers, "X-Failed-Recipients") !== "" || recipientField));
+  const isComplaint = reportType === "feedback-report" || arfAbuse;
   if (isDsn && !isComplaint) return bounce(raw, text, headers, ids, returned);
   // A mailto List-Unsubscribe click: subject "unsubscribe", no reference to our mail; it can only take its own sender off.
-  if (!ids.length) return /^unsubscribe$/i.test(header(headers, "Subject")) ? { kind: "UNSUBSCRIBE", messageIds: [], from: addressOf(from) } : null;
+  if (!ids.length) return header(headers, "Subject").toLowerCase() === "unsubscribe" ? { kind: "UNSUBSCRIBE", messageIds: [], from: addressOf(from) } : null;
+  // format: mail-header — RFC 5965 reports quote the recipient in the RFC 3464 field.
   const recipient = addressOf(/^(?:Final|Original)-Recipient:\s*rfc822;\s*(.+)$/im.exec(text)?.[1] ?? "") ;
   if (isComplaint) return { kind: "COMPLAINT", messageIds: ids, recipient };
   // A reply: only its own first lines count (quoted text below them is ours).
   const plain = parts.find((part) => part.type.startsWith("text/plain"))?.text ?? text;
   const own = plain.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith(">")).slice(0, 3);
-  const optOut = own.length > 0 && OPT_OUT.test(fold(own[0]!)) && own.join(" ").length < 120;
-  return { kind: optOut ? "UNSUBSCRIBE" : "REPLY", messageIds: ids, from: addressOf(from) };
+  return { kind: "REPLY", messageIds: ids, from: addressOf(from), text: own.join("\n") };
 }

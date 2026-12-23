@@ -17,7 +17,7 @@ export function registerDotRoutes(app: FastifyInstance, deps: DotRoutesDeps) {
   const { config, store, options, auth, eventBus, cookieName, defaultRouteRateLimitOptions, dotsAuthenticatedOwner, dotsRepository, dotGoalsRepository, dotHomeRepository,
     dotGoalService, dotMemoryService, dotAtCapacity, autoRouteFactsLoader, browserSessionManager, browserAccountStore, youtubeAccountOwner, cliRuntimeVisibility,
     connectorCrypto, connectorServiceRef, connectorStateTools, roomPaneCommands, spaceAgentAdapter, spaceControl, controlUser, spaceControlRoutes, vault, designService,
-    videoService, executeMcpToolWithPolicy, streamingService } = deps;
+    videoService, executeMcpToolWithPolicy, streamingService, nousRef } = deps;
   const { sweepStrandedChatRuns } = createStrandedChatRunSweep(app, { config, store, dotsRepository });
   // The Dot services: schedules, the Dot computer, deliverables, connectors, memory and auto-routing routes, delegations.
   const { dotScheduleService, dotComputerService, dotDeliverablesService, connectorService, dotDelegationService } = registerDotServices(app, { store, config, options,
@@ -30,7 +30,7 @@ export function registerDotRoutes(app: FastifyInstance, deps: DotRoutesDeps) {
     dotComputerService, cliRuntimeVisibility, roomPaneCommands, spaceAgentAdapter, spaceControl, controlUser, connectorCrypto });
   registerDotToolGatewayWiring(app, { store, config, auth, cookieName, defaultRouteRateLimitOptions, dotsRepository, dotHomeRepository, dotEvalsRepository,
     controlUser, spaceControlRoutes, browserSessionManager, vault, spaceAgentAdapter, connectorService, dotChannelService, dotGoalService, dotComputerService,
-    dotDelegationService, dotMemoryService, dotDeliverablesService, dotScheduleService, designService, videoService,
+    dotDelegationService, dotMemoryService, dotDeliverablesService, dotScheduleService, designService, videoService, nousRef,
     // Declared further down; read only when a Dot runs an MCP tool.
     executeMcpToolWithPolicy: (input, request) => executeMcpToolWithPolicy(input, request) });
   return { sweepStrandedChatRuns, dotEvalsRepository };

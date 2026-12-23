@@ -5,7 +5,7 @@ import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 // the next check. A read records only the time; a verdict (space_pane_checked) also sets the verdict, note and next check.
 
 // KEEP_OPEN (migration 0243, standing orders): a finished pane Nous keeps open until its next check.
-export const NOUS_PANE_VERDICTS = ["OK_WORKING", "WAITING_OPERATOR", "WAITING_DATE", "NEEDS_ACTION", "BLOCKED", "OPERATOR_TEST", "KEEP_OPEN"] as const;
+export const NOUS_PANE_VERDICTS = ["OK_WORKING", "WAITING_OPERATOR", "WAITING_DATE", "NEEDS_ACTION", "BLOCKED", "OPERATOR_TEST", "KEEP_OPEN", "WAITING_OTHER"] as const;
 export type NousPaneVerdict = typeof NOUS_PANE_VERDICTS[number];
 export interface NousPaneCheck { paneId: string; roomId: string; checkedAt: string; verdict: NousPaneVerdict | null; note: string | null; nextCheckAt: string | null }
 /** A verdict of null clears the recorded one (a done report ends OK_WORKING). */

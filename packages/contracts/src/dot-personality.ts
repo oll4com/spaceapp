@@ -151,7 +151,7 @@ const politeEmoji = /[🙏😊☺❤💛🥰🤗]/u;
 const casualEmoji = /[😂🤣😄😎😜👍🔥😅]/u;
 
 function normalize(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ς/g, "σ").replace(/’/g, "'");
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ς", "σ").replace(/’/g, "'");
 }
 function count(list: string[], tokens: string[], padded: string): number {
   return list.filter((marker) => marker.endsWith("*") ? tokens.some((token) => token.startsWith(marker.slice(0, -1)))

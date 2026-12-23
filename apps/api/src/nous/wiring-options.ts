@@ -48,6 +48,8 @@ export interface NousWiringOptions {
     nousCloudGatewayUrl?: string | null; nousCloudGatewayKeyFile?: string | null;
     /** R11-1: Space Gateway's address, whose /health the gateway hold's minute probe reads (stable and dev only). */
     gatewayUrl?: string;
+    /** Where the link library reads a YouTube video's captions (link-library/wiring.ts). */
+    videoWorkRoot?: string; videoToolsDir?: string;
     /** The monitoring collector, whose Prometheus gives the physical host's swap (server-load.ts); none: this machine's. */
     monitoringCollector?: MonitoringCollectorConfig;
     /** The physical host's matchers in that collector (SPACE_LOAD_HOST_SELECTOR); none: this machine's swap. */
@@ -78,7 +80,7 @@ export interface NousWiringOptions {
   /** Keys into a CLI session's terminal, serialized with other typing (space_clear_pane_draft). */
   pressKeys?(sessionId: string, keys: string, traceId: string): Promise<unknown>;
   releaseTrain(input: ReleaseTrainInput, by: ReleaseTrainActor & { operatorApproved?: boolean }): Promise<string>;
-  notifications: Pick<NotificationService, "raise" | "resolve" | "list" | "setStatus" | "get" | "addPayload" | "unresolvedBySource" | "releaseHeldForNous"> & Partial<Pick<NotificationService, "dropCarriedDuplicates" | "backNoReply">>
+  notifications: Pick<NotificationService, "raise" | "resolve" | "list" | "setStatus" | "get" | "addPayload" | "unresolvedBySource" | "releaseHeldForNous"> & Partial<Pick<NotificationService, "dropCarriedDuplicates" | "backNoReply" | "move">>
     & Partial<Pick<NotificationService, "setThreadOf" | "setBriefLookups" | "setDossierReaders" | "remake" | "clearThreadPush" | "telegramMessageIds">>
     & Partial<Pick<NotificationService, "releaseQuietHeld" | "listPushDevices">>;
   /** Which CLI pane drives each pane browser (the browser routes' control activity): a card's browser page prefers that CLI's browser. */

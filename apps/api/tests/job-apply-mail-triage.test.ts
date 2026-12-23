@@ -10,16 +10,62 @@ import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/
 import { getApiConfig } from "../src/config.js";
 import { createGoogleConnector, messageText } from "../src/dot-connectors.js";
 import { ensureJobApplyLabels, exclusiveJobLabels, fileGmailThreads, gmailErrorMessage, jobLabelIdsOf, unlabelGmailMessages } from "../src/job-apply/gmail-organize.js";
-import { asksAboutAssessment, asksForAction, asksToSchedule, classifyApplicationMail, digestQuery, hasReceiptSubject, isApplicationMail, isJobDigest, isJobReceipt, triageQueries } from "../src/job-apply/mail-triage.js";
+import { APPLICATION_MAIL_KINDS, applicationMailCategory, classifyApplicationMail, digestQuery, isApplicationMail, isJobDigest, triageQueries } from "../src/job-apply/mail-triage.js";
 import type { JobApplyGoogleAccess } from "../src/job-apply/service.js";
+import type { TextClassify, TextRead } from "../src/text-classifier.js";
 import { htmlToText } from "../src/mail-html-text.js";
 import { createGmailClient } from "../src/mail-copilot/gmail-client.js";
+import { threadAskKind, type ThreadAskKind } from "../src/mail-copilot/thread-ask.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const temporaryRoots: string[] = [];
 afterEach(async () => {
   await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
+
+// Φ3 (14), plan 3.2: what a mail says is the classifier's typed kind; these fakes answer as told and record what they were asked.
+type MailKind = (typeof APPLICATION_MAIL_KINDS)[number];
+const says = (kind: MailKind, confidence = 0.95, asked: string[] = []): TextClassify => (async ({ text }) => { asked.push(text); return { kind, confidence }; }) as TextClassify;
+// The kind of each operator case from its expected filing (data of the case, not words Space reads).
+const kindOf = (name: string, expected: string | null): MailKind => expected === null || name.includes("security code") ? "SECURITY_CODE"
+  : expected === "CONFIRMATION" ? "RECEIPT" : expected === "NONE" ? (name.startsWith("job alert") ? "JOB_ALERT" : "OTHER") : expected as MailKind;
+// The app fixtures' answers, by subject (what the classifier says of each fixture mail); any other subject is OTHER.
+const FIXTURE_KINDS: Record<string, MailKind> = {
+  "Acme Frontend Engineer - React Assessment": "ACTION_NEEDED", "An update on your application": "REJECTION", "Confirmed: ScaleWiser with ScaleWiser on Monday, December 7, 2026": "ACTION_NEEDED",
+  "Interview with Acme": "ACTION_NEEDED", "Ramp Frontend Challenge completed": "TEST_DONE", "Ramp invited you to take Ramp Frontend Challenge Assessment on CodeSignal": "ACTION_NEEDED",
+  "Security code for your application to Acme": "SECURITY_CODE", "Thank you for applying to Acme": "RECEIPT", "Thanks for applying to Acme": "RECEIPT", "Your application to Acme": "REJECTION",
+  "Your interview": "ACTION_NEEDED", "Realm Lab AI interview": "ACTION_NEEDED", "Cortex Lab AI interview": "ACTION_NEEDED", "New job: Python Infrastructure Engineer - LLM Training & Agent Tooling [AS-L]": "JOB_ALERT", "New job: Backend Coding Task and Verifier Specialist": "JOB_ALERT",
+  "Xero is hiring in Gen AI": "JOB_ALERT", "Job alerts - Bangkok": "JOB_ALERT"
+};
+// The generated backlog's "Thank you for applying to CompanyN" are receipts too.
+const fixtureKind = (subject: string): MailKind => FIXTURE_KINDS[subject] ?? (subject.startsWith("Thank you for applying to Company") ? "RECEIPT" : "OTHER");
+const fixtureClassify = vi.fn(async ({ text }: { text: string }) => ({ kind: fixtureKind(text.split("\n").find((line) => line.startsWith("Subject: "))?.slice(9) ?? ""), confidence: 0.95 }));
+
+// Φ3 (16): what the newest inbound mail asks is the classifier's THREAD_ASK_KINDS answer; the operator cases keep their texts and expectations.
+const asksKind = (kind: ThreadAskKind, confidence = 0.95, asked: string[] = []): TextClassify => (async ({ text }) => { asked.push(text); return { kind, confidence }; }) as TextClassify;
+async function readsAsAsk(text: string, expected: boolean): Promise<boolean> {
+  const asked: string[] = [];
+  const kind = await threadAskKind(text, asksKind(expected ? "ASKS" : "NOTHING", 0.95, asked));
+  expect(asked).toEqual([text]);
+  return kind === "ASKS" || kind === "JOB_INVITE";
+}
+
+// Φ3 (17): the model's reading of each fixture test or interview mail (by subject): its kind, and a relative deadline counted from the sending time on its first line.
+const FIXTURE_READS: Record<string, { kind: "TEST" | "INTERVIEW"; days?: number }> = {
+  "Acme Frontend Engineer - React Assessment": { kind: "TEST" }, "Ramp invited you to take Ramp Frontend Challenge Assessment on CodeSignal": { kind: "TEST" },
+  "Your Acme interview journey starts here": { kind: "TEST", days: 7 }, "Interview with Acme": { kind: "INTERVIEW" }, "Your interview": { kind: "INTERVIEW" },
+  "Confirmed: ScaleWiser with ScaleWiser on Monday, December 7, 2026": { kind: "INTERVIEW" },
+  "Realm Lab AI interview": { kind: "INTERVIEW", days: 2 }, "Cortex Lab AI interview": { kind: "INTERVIEW", days: 2 }
+};
+// The booking's own reading (interview-appointment.ts), as told by each test.
+const bookingAnswer = vi.fn<(text: string) => Record<string, unknown> | null>(() => null);
+const fixtureRead = (async ({ name, text, parse }) => {
+  if (name === "interview_appointment") { const said = bookingAnswer(text); return said && parse.parse(said); }
+  const [sentLine = "", subjectLine = ""] = text.split("\n");
+  const said = FIXTURE_READS[subjectLine.slice("Subject: ".length)];
+  const sent = Date.parse(sentLine.slice("Sent at: ".length));
+  return parse.parse({ kind: said?.kind ?? "NEITHER", dueAt: said?.days && Number.isFinite(sent) ? new Date(sent + said.days * 86_400_000).toISOString() : null, confidence: 0.95 });
+}) as TextRead;
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64url");
 // CodeSignal invitations carry no text/plain part: the deadline and the link live only in the HTML.
@@ -117,8 +163,35 @@ describe("mail triage rules", () => {
     ["a Greek receipt with a conditional is no rejection", "hr@acme.gr", "Λάβαμε την αίτησή σας", "Λάβαμε την αίτησή σας. Αν δεν επιλεχθείτε, θα κρατήσουμε το βιογραφικό σας.", 30, "NONE"],
     ["a receipt offering help stays a receipt", "no-reply@ashbyhq.com", "Thanks for applying to Acme", "We have received your application for the Engineer role. If you have any questions, please contact us at talent@acme.com.", 30, "CONFIRMATION"],
     ["a product newsletter offering regions to choose for real-time use asks for no interview (Speechmatics, 7/12)", "Product at Speechmatics <product-updates@send.speechmatics.com>", "Introducing Australian Data Residency", "Australia joins our existing Europe (EU) and United States (US) endpoints, giving you three regions to choose from for real-time and batch transcription.", 30, "NONE"]
-  ] as const)("%s", (_name, from, subject, text, minutesAgo, expected) => {
-    expect(classifyApplicationMail({ from, subject, text, receivedAt: at(minutesAgo) }, now)).toBe(expected);
+  ] as const)("%s", async (name, from, subject, text, minutesAgo, expected) => {
+    expect(await classifyApplicationMail({ from, subject, text, receivedAt: at(minutesAgo) }, now, says(kindOf(name, expected)))).toBe(expected);
+  });
+
+  it("files an application mail by the classifier's typed kind, never by its words (Φ3 (14), plan 3.2)", async () => {
+    const mail = (subject: string, text: string, from = "talent@acme.example", minutesAgo = 30) => ({ from, subject, text, receivedAt: at(minutesAgo) });
+    const asked: string[] = [];
+    const rejection = mail("Your application", "Unfortunately, we have decided to move forward with other candidates.");
+    expect(await classifyApplicationMail(rejection, now, says("REJECTION", 0.95, asked))).toBe("REJECTION");
+    expect(asked).toEqual(["From: talent@acme.example\nSubject: Your application\n\nUnfortunately, we have decided to move forward with other candidates."]);
+    // The words of a rejection decide nothing: the kind does.
+    expect(await classifyApplicationMail(rejection, now, says("OTHER"))).toBe("NONE");
+    expect(await classifyApplicationMail(mail("Hello", "Hi"), now, says("ACTION_NEEDED"))).toBe("ACTION_NEEDED");
+    expect(await classifyApplicationMail(mail("Hello", "Hi"), now, says("RECEIPT"))).toBe("CONFIRMATION");
+    // Unsure stays in the inbox with no label; unanswered (or no classifier) waits for the next pass.
+    expect(await classifyApplicationMail(rejection, now, says("REJECTION", 0.6))).toBe("NONE");
+    expect(await classifyApplicationMail(rejection, now, (async () => null) as TextClassify)).toBeNull();
+    expect(await classifyApplicationMail(rejection, now)).toBeNull();
+    // An assessment service's mail is a request unless it is a receipt; a security code waits an hour, then is a receipt.
+    expect(await classifyApplicationMail(mail("Hello", "Hi", "no-reply@codesignal.com"), now, says("OTHER", 0.6))).toBe("ACTION_NEEDED");
+    expect(await classifyApplicationMail(mail("Hello", "Hi", "no-reply@codesignal.com"), now, says("RECEIPT"))).toBe("CONFIRMATION");
+    expect(await classifyApplicationMail(mail("Code", "AB12", "talent@acme.example", 10), now, says("SECURITY_CODE"))).toBeNull();
+    expect(await classifyApplicationMail(mail("Code", "AB12", "talent@acme.example", 120), now, says("SECURITY_CODE"))).toBe("CONFIRMATION");
+    // Φ3 (15): a job alert is the classifier's JOB_ALERT kind, no label; its sender name, subject and List-Unsubscribe decide nothing alone.
+    const alertAsked: string[] = [];
+    const alert = { ...mail("New job: Backend Engineer", "A new job matches your profile.", "OpenTrain Alert <alert@opentrain.example>"), listUnsubscribe: true };
+    expect(await classifyApplicationMail(alert, now, says("JOB_ALERT", 0.95, alertAsked))).toBe("NONE");
+    expect(alertAsked).toEqual(["From: OpenTrain Alert <alert@opentrain.example>\nSubject: New job: Backend Engineer\nList-Unsubscribe: present\n\nA new job matches your profile."]);
+    expect(await classifyApplicationMail(alert, now, says("ACTION_NEEDED"))).toBe("ACTION_NEEDED");
   });
 
   it.each([
@@ -131,8 +204,8 @@ describe("mail triage rules", () => {
     ["a plain Greek rejection", "Δυστυχώς δεν θα προχωρήσουμε με την αίτησή σας.", false],
     ["a receipt saying they will reach out to schedule", "Thanks for applying. We will reach out to schedule an interview if your profile matches.", false],
     ["thanks for applying", "Thank you for applying. We have received your application.", false]
-  ] as const)("asksToSchedule: %s", (_name, text, expected) => {
-    expect(asksToSchedule(text)).toBe(expected);
+  ] as const)("asksToSchedule: %s", async (_name, text, expected) => {
+    expect(await readsAsAsk(text, expected)).toBe(expected);
   });
 
   it.each([
@@ -140,8 +213,8 @@ describe("mail triage rules", () => {
     ["the ArcFusion rejection with advice (3/11)", "Thank you for following up. After careful consideration, we have decided not to move forward with your application. Please keep building hands-on GenAI projects, and please send us your updated CV for future roles.", false],
     ["a rejection that will not move forward", "We will not move forward with your application. Please reply if you want feedback.", false],
     ["a plain receipt", "Thank you for applying. We have received your application and will be in touch.", false]
-  ] as const)("asksForAction: %s", (_name, text, expected) => {
-    expect(asksForAction(text)).toBe(expected);
+  ] as const)("asksForAction: %s", async (_name, text, expected) => {
+    expect(await readsAsAsk(text, expected)).toBe(expected);
   });
 
   // 5/11 nous_msg:8f84e7e6: Criteria's Eight Sleep test (Event EGH76By2Tw1mSx4v) closed mid-way; the operator asked for a new one.
@@ -156,18 +229,32 @@ describe("mail triage rules", () => {
     ["a finished test", "Thank you for completing the assessment. We will review your results.", false],
     ["a receipt promising a test later", "Thanks for applying. You may be asked to take an assessment later.", false],
     ["thanks for applying", "Thank you for applying. We have received your application.", false]
-  ] as const)("asksAboutAssessment: %s", (_name, text, expected) => {
-    expect(asksAboutAssessment(text)).toBe(expected);
+  ] as const)("asksAboutAssessment: %s", async (_name, text, expected) => {
+    expect(await readsAsAsk(text, expected)).toBe(expected);
   });
-  it("reads the Criteria mail as no schedule or action ask, which is why a rejection memory refused it before 5/11", () => {
-    expect(asksToSchedule(CRITERIA) || asksForAction(CRITERIA)).toBe(false);
+  it("reads the Criteria mail as no schedule or action ask, which is why a rejection memory refused it before 5/11", async () => {
+    // Since Φ3 (16) one question covers scheduling, writing and tests: the Criteria test asks, and a rejection memory no longer refuses its reply.
+    expect(await readsAsAsk(CRITERIA, true)).toBe(true);
   });
 
-  it("gives a List-Unsubscribe mail that reads like a job alert no label; the header alone changes nothing", () => {
+  it("reads what a thread's newest mail asks from the classifier's typed kind, never its words (Φ3 (16), plan 3.2)", async () => {
+    expect(await threadAskKind("Please book your interview.", asksKind("JOB_INVITE"))).toBe("JOB_INVITE");
+    // Unsure asks nothing; no answer is null (the memory rules then guard the reply as for a mail that asks nothing).
+    expect(await threadAskKind("Please book your interview.", asksKind("ASKS", 0.6))).toBe("NOTHING");
+    expect(await threadAskKind("Please book your interview.")).toBeNull();
+    // A finished test closes the thread's task by its own kind; a plain receipt is filed the same way and closes nothing.
+    const done = { from: "CodeSignal <no-reply@codesignal.com>", subject: "Ramp Frontend Challenge completed", text: "Thanks.", receivedAt: null };
+    expect(await classifyApplicationMail(done, now, says("TEST_DONE"))).toBe("CONFIRMATION");
+    expect(applicationMailCategory(done, "TEST_DONE", now)).toBe("CONFIRMATION");
+    expect(applicationMailCategory(done, "RECEIPT", now)).toBe("CONFIRMATION");
+    expect(applicationMailCategory(done, "OTHER", now)).toBe("ACTION_NEEDED");
+  });
+
+  it("gives a List-Unsubscribe mail that reads like a job alert no label; the header alone changes nothing", async () => {
     const text = "Python roles this week: Backend Engineer. Please complete the coding challenge to apply. Manage your job alerts.";
-    expect(classifyApplicationMail({ from: "Jobs <jobs@board.example>", subject: "Python roles this week", text, receivedAt: null, listUnsubscribe: true }, now)).toBe("NONE");
-    expect(classifyApplicationMail({ from: "Jobs <jobs@board.example>", subject: "Python roles this week", text, receivedAt: null }, now)).toBe("ACTION_NEEDED");
-    expect(classifyApplicationMail({ from: "Acme Hiring <hiring@acme.example>", subject: "Your interview", text: "Please select a time for your interview.", receivedAt: null, listUnsubscribe: true }, now)).toBe("ACTION_NEEDED");
+    expect(await classifyApplicationMail({ from: "Jobs <jobs@board.example>", subject: "Python roles this week", text, receivedAt: null, listUnsubscribe: true }, now, says("JOB_ALERT"))).toBe("NONE");
+    expect(await classifyApplicationMail({ from: "Jobs <jobs@board.example>", subject: "Python roles this week", text, receivedAt: null }, now, says("ACTION_NEEDED"))).toBe("ACTION_NEEDED");
+    expect(await classifyApplicationMail({ from: "Acme Hiring <hiring@acme.example>", subject: "Your interview", text: "Please select a time for your interview.", receivedAt: null, listUnsubscribe: true }, now, says("ACTION_NEEDED"))).toBe("ACTION_NEEDED");
   });
 
   it("knows application senders, assessment services and tracked companies, and nothing else", () => {
@@ -179,9 +266,9 @@ describe("mail triage rules", () => {
     expect(isApplicationMail({ from: "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>", subject: "New jobs for you" }, tracked)).toBe(false);
     // Seen 2026-10-14/15: LinkedIn digests from jobs-noreply and digests naming a tracked company were filed as Action needed.
     const trackedLinkedIn = [{ company: "Foundation Health" }, { company: "Xero" }, { company: "UCentric" }];
-    expect(isApplicationMail({ from: "LinkedIn <jobs-noreply@linkedin.com>", subject: "New jobs similar to Software Engineer at Foundation Health" }, trackedLinkedIn)).toBe(false);
+    // jobs-noreply sends alerts and application mail alike: the classifier tells them apart (Φ3 (25)); the alert-only senders never are application mail.
+    expect(isApplicationMail({ from: "LinkedIn <jobs-noreply@linkedin.com>", subject: "New jobs similar to Software Engineer at Foundation Health" }, trackedLinkedIn)).toBe(true);
     expect(isApplicationMail({ from: "LinkedIn <jobs-listings@linkedin.com>", subject: "Xero is hiring in Gen AI" }, trackedLinkedIn)).toBe(false);
-    expect(isApplicationMail({ from: "LinkedIn <jobs-noreply@linkedin.com>", subject: "Xero is hiring in Gen AI" }, trackedLinkedIn)).toBe(false);
     expect(isApplicationMail({ from: "LinkedIn <jobs-noreply@linkedin.com>", subject: "Alex, your application was sent to UCentric" }, trackedLinkedIn)).toBe(true);
     expect(isApplicationMail({ from: "LinkedIn <jobs-noreply@linkedin.com>", subject: "Your application was viewed by Foundation Health" }, trackedLinkedIn)).toBe(true);
     // A recruiter's LinkedIn message about a tracked company still counts, as before.
@@ -209,28 +296,29 @@ describe("mail triage rules", () => {
     ["Zscaler <talent@zscaler.com>", "Thank you for your application to Zscaler!", "Your application for the Staff Engineer position has been received.", "CONFIRMATION"],
     ["Justworks <careers@justworks.com>", "Job Application Status", "Thank you for applying. We have decided to move forward with other candidates.", "REJECTION"],
     ["Riot Games <noreply@riotgames.com>", "Important information about your application", "Your candidacy for the Software Engineer role is under review.", "NONE"]
-  ] as const)("finds and files a receipt from the company's own domain: %s", (from, subject, text, expected) => {
+  ] as const)("finds and files a receipt from the company's own domain: %s", async (from, subject, text, expected) => {
     expect(isApplicationMail({ from, subject }, [])).toBe(false);
-    expect(hasReceiptSubject({ from, subject })).toBe(true);
-    expect(isJobReceipt({ from, subject, text })).toBe(true);
-    expect(classifyApplicationMail({ from, subject, text, receivedAt: null }, Date.now())).toBe(expected);
+    expect(gmailFinds(triageQueries([])[0]!, { from, subject })).toBe(true);
+    expect(await classifyApplicationMail({ from, subject, text, receivedAt: null }, Date.now(), says(kindOf(subject, expected)))).toBe(expected);
   });
 
-  it("leaves receipt-like mail that is not about a job alone", () => {
-    expect(isJobReceipt({ from: "Bank <noreply@bank.example>", subject: "Your application is approved", text: "Your credit card application is approved. Your card arrives in 5 days." })).toBe(false);
-    expect(hasReceiptSubject({ from: "Shop <deals@shop.example>", subject: "Big sale" })).toBe(false);
+  it("leaves receipt-like mail that is not about a job alone", async () => {
+    const bank = { from: "Bank <noreply@bank.example>", subject: "Your application is approved", text: "Your credit card application is approved. Your card arrives in 5 days.", receivedAt: null };
+    expect(await classifyApplicationMail(bank, Date.now(), says("OTHER"))).toBe("NONE");
+    expect(gmailFinds(triageQueries([])[0]!, { from: "Shop <deals@shop.example>", subject: "Big sale" })).toBe(false);
   });
 
-  it("tells job-alert digests from application and unrelated mail", () => {
-    expect(isJobDigest({ from: "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>", subject: "New jobs similar to Software Engineer at Foundation Health" })).toBe(true);
-    expect(isJobDigest({ from: "LinkedIn <jobs-noreply@linkedin.com>", subject: "Xero is hiring in Gen AI" })).toBe(true);
-    expect(isJobDigest({ from: "LinkedIn <jobs-listings@linkedin.com>", subject: "Software Engineer: Acme and more" })).toBe(true);
-    expect(isJobDigest({ from: "JobsDB <noreply@jobsdb.com>", subject: "Job alerts - Bangkok" })).toBe(true);
-    expect(isJobDigest({ from: "LinkedIn <jobs-noreply@linkedin.com>", subject: "Alex, your application was sent to UCentric" })).toBe(false);
-    expect(isJobDigest({ from: "LinkedIn News <news@linkedin.com>", subject: "Top stories this week" })).toBe(false);
-    expect(isJobDigest({ from: "CodeSignal <no-reply@codesignal.com>", subject: "Job alert: your assessment expires soon" })).toBe(false);
-    expect(isJobDigest({ from: "Greenhouse <no-reply@us.greenhouse-mail.io>", subject: "Thank you for applying to Acme" })).toBe(false);
-    expect(isJobDigest({ from: "deals@shop.example", subject: "Big sale" })).toBe(false);
+  it("tells job-alert digests from application and unrelated mail", async () => {
+    const unasked = async () => { throw new Error("asked"); };
+    expect(await isJobDigest({ from: "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>" }, unasked)).toBe(true);
+    expect(await isJobDigest({ from: "LinkedIn <jobs-listings@linkedin.com>" }, unasked)).toBe(true);
+    expect(await isJobDigest({ from: "CodeSignal <no-reply@codesignal.com>" }, unasked)).toBe(false);
+    expect(await isJobDigest({ from: "LinkedIn <jobs-noreply@linkedin.com>" }, async () => "JOB_ALERT")).toBe(true);
+    expect(await isJobDigest({ from: "JobsDB <noreply@jobsdb.com>" }, async () => "JOB_ALERT")).toBe(true);
+    expect(await isJobDigest({ from: "LinkedIn <jobs-noreply@linkedin.com>" }, async () => "RECEIPT")).toBe(false);
+    expect(await isJobDigest({ from: "LinkedIn News <news@linkedin.com>" }, async () => "OTHER")).toBe(false);
+    // No answer yet: it stays in the inbox for the next pass.
+    expect(await isJobDigest({ from: "JobsDB <noreply@jobsdb.com>" }, async () => null)).toBe(false);
     expect(digestQuery()).toMatch(/^in:inbox newer_than:30d \{from:jobalerts-noreply@linkedin\.com .*subject:"job alerts".*\}$/);
   });
 });
@@ -331,6 +419,12 @@ describe("gmail organize client", () => {
   });
 });
 
+// Gmail's {from:x subject:"y"} group: any term may match; a query without one matches everything.
+function gmailFinds(query: string, message: { from: string; subject: string }): boolean {
+  const group = /\{(.*)\}/.exec(query)?.[1];
+  return group === undefined || [...group.matchAll(/from:(\S+)|subject:"([^"]+)"/g)].some(([, from, subject]) => from ? message.from.toLowerCase().includes(from) : message.subject.toLowerCase().includes(subject!));
+}
+
 // A small Gmail: labels, messages with labelIds (a thread is its messages), metadata, full payloads, batch and thread modifies.
 function fakeGmail(messages: Array<{ id: string; from: string; subject: string; minutesAgo: number; plain?: string; html?: string; threadId?: string; headers?: Record<string, string>; labelIds?: string[] }>, existingLabels: string[] = []) {
   const labels = [{ id: "INBOX", name: "INBOX" }, ...existingLabels.map((name, index) => ({ id: `Existing_${index}`, name }))];
@@ -374,8 +468,8 @@ function fakeGmail(messages: Array<{ id: string; from: string; subject: string; 
       return Response.json({ id: threadId, messages: [...state.values()].filter((message) => threadOf(message) === threadId).map(metadata) });
     }
     if (path === "/messages") {
-      const inbox = url.searchParams.get("q")?.includes("in:inbox") ?? false;
-      return Response.json({ messages: [...state.values()].filter((message) => !inbox || message.labelIds.includes("INBOX")).map((message) => ({ id: message.id })) });
+      const query = url.searchParams.get("q") ?? "";
+      return Response.json({ messages: [...state.values()].filter((message) => (!query.includes("in:inbox") || message.labelIds.includes("INBOX")) && gmailFinds(query, message)).map((message) => ({ id: message.id })) });
     }
     const message = state.get(decodeURIComponent(path.replace("/messages/", "")))!;
     if (url.searchParams.get("format") === "metadata") return Response.json(metadata(message));
@@ -398,7 +492,7 @@ async function fixture(google: JobApplyGoogleAccess, gmailFetch: typeof fetch) {
     SPACE_ARTIFACT_ROOT: root
   });
   const store = new InMemorySpaceStore();
-  const app = await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, jobApplyGoogle: google, jobApplyGmailFetch: gmailFetch, jobApplyMailTriage: false,
+  const app = await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, jobApplyGoogle: google, jobApplyGmailFetch: gmailFetch, jobApplyMailClassify: fixtureClassify as unknown as TextClassify, jobApplyMailRead: fixtureRead, jobApplyMailTriage: false,
     auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } });
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
   const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
@@ -435,7 +529,7 @@ describe("job copilot mail triage", () => {
       const [task, ...others] = (await store.listTaskItems(owner, { page: 1, pageSize: 25 })).items;
       expect(others).toEqual([]);
       expect(task!.objective).toContain("Gmail thread: m-invite (me@gmail.com)");
-      expect(task!.objective).toContain("Deadline stated in: Sam <sam@acme-recruiting.example> (thread m-recruiter)");
+      expect(task!.objective).toContain(", stated in Sam <sam@acme-recruiting.example> (thread m-recruiter); this mail states none");
       const due = Date.parse(/^Deadline: (\S+)/m.exec(task!.objective)![1]!);
       expect(Math.abs(due - (Date.now() - 30 * 60_000 + 7 * 86_400_000))).toBeLessThan(60_000);
     } finally {
@@ -504,6 +598,38 @@ describe("job copilot mail triage", () => {
     }
   });
 
+  it("puts an AI interview mail in Appointments by itself, tries again when unread, and never brings a cancelled one back (operator 23/12, micro1)", async () => {
+    const gmail = fakeGmail(["Realm Lab", "Cortex Lab"].map((name, index) => ({ id: `m-${index}`, threadId: `t-${index}`, from: "Support <no-reply@ashbyhq.com>", subject: `${name} AI interview`, minutesAgo: 30,
+      plain: "You are invited to an AI interview. This interview link will expire in 48 hours." })));
+    const capabilities: ConnectorCapability[] = ["MAIL_READ", "MAIL_ORGANIZE"];
+    const google: JobApplyGoogleAccess = { googleConfigured: true, async googleAccounts() { return [{ email: "me@gmail.com", capabilities }]; },
+      async googleCapabilities() { return capabilities; }, async googleAccessToken() { return "gmail-token"; }, async tool() { return { status: "COMPLETED", result: {} }; } };
+    const { app, store, owner, headers, agent } = await fixture(google, gmail.fetchImpl);
+    const said = { time: "ALONE_UNTIL", format: "AI_INTERVIEW", minutes: 30, title: "Lab AI interview", what: "An AI interview.\nSOURCE: elsewhere", why: "The next step.", prepare: "A camera.", confidence: 0.95 };
+    try {
+      expect((await app.inject({ method: "PUT", url: "/api/job-apply/google", headers, payload: { email: "me@gmail.com" } })).statusCode).toBe(200);
+      const service = appointmentsFor(store)!;
+      const pass = async () => { await app.inject({ method: "POST", url: "/api/cli/job-apply/mail/triage", headers: agent, payload: {} }); return (await service.list(owner, "all")).appointments; };
+      // Realm Lab's mail is read in the first pass, Cortex Lab's only in the second.
+      bookingAnswer.mockImplementation((text) => text.includes("Realm Lab") ? said : null);
+      const [first, ...none] = await pass();
+      expect(none).toEqual([]);
+      expect(first).toMatchObject({ title: "Lab AI interview", kind: "INTERVIEW", format: "AI_INTERVIEW", timing: "FLEXIBLE", status: "UPCOMING", sourceRef: expect.stringMatching(/^task:/),
+        location: "https://mail.google.com/mail/?authuser=me%40gmail.com#all/t-0", notes: expect.stringContaining("An AI interview. SOURCE: elsewhere\n") });
+      expect(Math.abs(Date.parse(first!.deadlineAt!) - (Date.now() - 30 * 60_000 + 2 * 86_400_000))).toBeLessThan(60_000);
+      expect(JSON.stringify((await app.inject({ method: "GET", url: "/api/job-apply/events?limit=50", headers })).json())).toContain(`already in Appointments, ${first!.id}: no card for the operator`);
+      bookingAnswer.mockImplementation(() => said);
+      const both = await pass();
+      expect(both).toHaveLength(2);
+      expect(new Set(both.map((item) => item.startsAt)).size).toBe(2);
+      await service.update(owner, first!.id, { status: "CANCELLED" });
+      expect((await pass()).map((item) => item.status).sort()).toEqual(["CANCELLED", "UPCOMING"]);
+    } finally {
+      bookingAnswer.mockImplementation(() => null);
+      await app.close();
+    }
+  });
+
   it("leaves a job alert in the inbox with no label, task or notice, and takes Action needed off an alert filed there earlier (OpenTrain, 28/10)", async () => {
     const gmail = fakeGmail([
       { id: "m-alert", from: "OpenTrain Alert <alert@opentrain.ai>", subject: "New job: Python Infrastructure Engineer - LLM Training & Agent Tooling [AS-L]", minutesAgo: 30,
@@ -557,7 +683,7 @@ describe("job copilot mail triage", () => {
     try {
       expect((await app.inject({ method: "PUT", url: "/api/job-apply/google", headers, payload: { email: "me@gmail.com" } })).statusCode).toBe(200);
       const pass = await app.inject({ method: "POST", url: "/api/cli/job-apply/mail/triage", headers: agent, payload: {} });
-      expect(pass.json()).toEqual({ accounts: ["me@gmail.com"], scanned: 41, confirmations: 41, rejections: 0, actionNeeded: 0, other: 0, skipped: 0, digests: 0 });
+      expect(pass.json()).toEqual({ accounts: ["me@gmail.com"], scanned: 42, confirmations: 41, rejections: 0, actionNeeded: 0, other: 1, skipped: 0, digests: 0 });
       const confirmations = gmail.labels.find((entry) => entry.name === "Job Applications/Confirmations")!.id;
       for (const id of [...receipts.map((receipt) => receipt.id), "m-code"]) expect(gmail.state.get(id)!.labelIds).toEqual([confirmations]);
       expect(gmail.state.get("m-bank")!.labelIds).toEqual(["INBOX"]);
@@ -614,7 +740,7 @@ describe("job copilot mail triage", () => {
       capabilities.push("MAIL_ORGANIZE");
       const first = await app.inject({ method: "POST", url: "/api/cli/job-apply/mail/triage", headers: agent, payload: {} });
       expect(first.statusCode, first.body).toBe(200);
-      expect(first.json()).toEqual({ accounts: ["me@gmail.com"], scanned: 8, confirmations: 3, rejections: 1, actionNeeded: 2, other: 1, skipped: 1, digests: 3 });
+      expect(first.json()).toEqual({ accounts: ["me@gmail.com"], scanned: 9, confirmations: 3, rejections: 1, actionNeeded: 2, other: 2, skipped: 1, digests: 3 });
       const label = (name: string) => gmail.labels.find((entry) => entry.name === name)!.id;
       expect(gmail.labels.map((entry) => entry.name)).toEqual(["INBOX", "Job Applications", "Job Applications/Confirmations", "Job Applications/Rejections", "Job Applications/Action needed",
         "Interview", "Old Interview"]);
@@ -649,10 +775,12 @@ describe("job copilot mail triage", () => {
       expect(JSON.stringify(mail)).not.toContain("Please select a time");
 
       // A second pass finds nothing new: labelled mail and the survey no rule placed are skipped, and the fresh code is still left alone.
-      const modifiesBefore = gmail.modifies.length;
+      const modifiesBefore = gmail.modifies.length, asksBefore = fixtureClassify.mock.calls.length;
       const second = await app.inject({ method: "POST", url: "/api/cli/job-apply/mail/triage", headers: agent, payload: {} });
       expect(second.json()).toEqual({ accounts: ["me@gmail.com"], scanned: 1, confirmations: 0, rejections: 0, actionNeeded: 0, other: 0, skipped: 1, digests: 0 });
       expect(gmail.modifies.length).toBe(modifiesBefore);
+      // Mail that stays in the inbox was asked once (Φ3 (25)).
+      expect(fixtureClassify.mock.calls.length).toBe(asksBefore);
       const eventsAfter = (await app.inject({ method: "GET", url: `/api/job-apply/events?paneId=${encodeURIComponent(pane.id)}&limit=50`, headers })).json().events as Array<{ type: string }>;
       expect(eventsAfter.filter((event) => event.type === "MAIL")).toHaveLength(4);
 

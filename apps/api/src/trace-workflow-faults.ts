@@ -1,5 +1,6 @@
-import { Client, Connection } from "@temporalio/client";
+import { Client } from "@temporalio/client";
 import type { SpaceApiConfig } from "./config.js";
+import { connectTemporal } from "./temporal-client.js";
 
 /** One workflow's workflow-task faults: Temporal's cause enum, never the failure message (it can carry user content). */
 export interface WorkflowTaskFault { workflowId: string; cause: string; failures: number; lastAt: string }
@@ -35,7 +36,7 @@ export async function readWorkflowTaskFaults(client: Pick<Client, "workflow">, w
 export function temporalWorkflowTaskFaults(config: Pick<SpaceApiConfig, "temporalAddress" | "temporalNamespace">) {
   return async (workflowIds: string[]): Promise<WorkflowTaskFault[]> => {
     if (!workflowIds.length) return [];
-    const connection = await Connection.connect({ address: config.temporalAddress, connectTimeout: "5s" }).catch(() => null);
+    const connection = await connectTemporal(config.temporalAddress).catch(() => null);
     if (!connection) return [];
     try {
       return await readWorkflowTaskFaults(new Client({ connection, namespace: config.temporalNamespace }), workflowIds);

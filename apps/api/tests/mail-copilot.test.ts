@@ -51,8 +51,8 @@ function fakeGmail(token: string, inbox: FakeMessage[], userLabels: Array<{ id: 
     if (init?.method === "POST") writes.push({ path, body });
     if (path === "/profile") return Response.json({ emailAddress: "me@gmail.com", historyId: "100" });
     if (path === "/labels") return Response.json({ labels: [{ id: "INBOX", name: "INBOX", type: "system" }, { id: "STARRED", name: "STARRED", type: "system" }, { id: "Label_7", name: "Clients", type: "user" }, ...userLabels.map((label) => ({ ...label, type: "user" }))] });
-    if (path === "/labels/INBOX") return Response.json({ id: "INBOX", threadsUnread: [...messages.values()].filter((message) => message.labelIds.includes("INBOX") && message.labelIds.includes("UNREAD")).length });
-    if (path === "/labels/Label_7") return Response.json({ id: "Label_7", threadsUnread: 0 });
+    if (path === "/labels/INBOX") return Response.json({ id: "INBOX", threadsUnread: [...messages.values()].filter((message) => message.labelIds.includes("INBOX") && message.labelIds.includes("UNREAD")).length, threadsTotal: [...messages.values()].filter((message) => message.labelIds.includes("INBOX")).length });
+    if (path === "/labels/Label_7") return Response.json({ id: "Label_7", threadsUnread: 0, threadsTotal: 0 });
     if (path === "/threads") {
       const label = url.searchParams.get("labelIds");
       const q = url.searchParams.get("q");
@@ -150,12 +150,12 @@ describe("mail copilot mailbox", () => {
     const accounts = await app.inject({ method: "GET", url: `/api/mail-copilot/accounts?paneId=${encodeURIComponent(pane.id)}`, headers });
     expect(accounts.statusCode).toBe(200);
     expect(accounts.json().accounts).toEqual([
-      { email: "me@gmail.com", access: "full", inPane: true, unread: 1, error: null },
-      { email: "work@gmail.com", access: "read", inPane: true, unread: 1, error: null }
+      { email: "me@gmail.com", access: "full", inPane: true, unread: 1, total: 2, error: null },
+      { email: "work@gmail.com", access: "read", inPane: true, unread: 1, total: 1, error: null }
     ]);
 
     const labels = await app.inject({ method: "GET", url: `/api/mail-copilot/labels?paneId=${encodeURIComponent(pane.id)}&account=all`, headers });
-    expect(labels.json().labels.slice(0, 2)).toEqual([{ id: "INBOX", name: "Inbox", type: "system", unread: 2 }, { id: "STARRED", name: "Starred", type: "system", unread: null }]);
+    expect(labels.json().labels.slice(0, 2)).toEqual([{ id: "INBOX", name: "Inbox", type: "system", unread: 2, total: 3 }, { id: "STARRED", name: "Starred", type: "system", unread: null }]);
     expect(labels.json().labels.find((label: { name: string }) => label.name === "Clients")).toMatchObject({ type: "user", unread: 0 });
 
     const inbox = await app.inject({ method: "GET", url: `/api/mail-copilot/threads?paneId=${encodeURIComponent(pane.id)}&account=all&labelId=INBOX`, headers });
@@ -403,8 +403,13 @@ describe("mail copilot attachments", () => {
     await reply("t2");
     clock = "2026-11-05T10:05:00.000Z";
     await repository.createEvent({ ownerUserId: owner, paneId: null, runId: null, accountEmail: "me@gmail.com", threadId: "t2", messageId: "bounce", type: "MAIL_RECEIVED", status: null,
-      message: "New mail: Delivery Status Notification (Failure)", payload: { from: { name: "Mail Delivery Subsystem", address: "MAILER-DAEMON@googlemail.com" } } });
+      message: "New mail: Delivery Status Notification (Failure)", payload: { from: { name: "Mail Delivery Subsystem", address: "MAILER-DAEMON@googlemail.com" }, bounce: { failed: [] } } });
+    // Φ3: a mail from a daemon-looking address with no delivery report in its structure is no bounce.
+    await reply("t7");
+    await repository.createEvent({ ownerUserId: owner, paneId: null, runId: null, accountEmail: "me@gmail.com", threadId: "t7", messageId: "notice", type: "MAIL_RECEIVED", status: null,
+      message: "New mail: notice", payload: { from: { name: "Mail Delivery Subsystem", address: "MAILER-DAEMON@googlemail.com" } } });
     const ask = "2026-11-05T09:00:00.000Z";
+    expect(await service.threadSend(owner, "me@gmail.com", "t7", ask)).toBe("SENT");
     expect(await service.threadSend(owner, "Me@Gmail.com", "t1", ask)).toBe("SENT");
     expect(await service.threadSend(owner, "me@gmail.com", "t2", ask)).toBe("BOUNCED");
     expect(await service.threadSend(owner, "me@gmail.com", "t1", "2026-11-05T11:00:00.000Z")).toBeNull();
@@ -442,7 +447,7 @@ describe("mail copilot attachments", () => {
     await repository.recordAction({ ownerUserId: owner, accountEmail: "me@gmail.com", threadId: "t-gmail", messageId: "m-gmail", action: "REPLY", labelIds: [],
       fromAddress: "them@x.com", fromDomain: "x.com", subject: "Re: offer", subjectKey: "offer", actor: "AGENT", source: "PANE", ruleId: null });
     clock = "2026-11-05T10:05:00.000Z";
-    await event("t-gmail", "MAIL_RECEIVED", { from: { address: "postmaster@x.com" } });
+    await event("t-gmail", "MAIL_RECEIVED", { from: { address: "postmaster@x.com" }, bounce: { failed: [] } });
     const approved = "2026-11-05T09:00:00.000Z";
     expect(await service.sentTo(owner, null, ["b2b@vodafone.gr"], approved)).toMatchObject({ state: "SENT", threadId: "t-new" });
     expect(await service.sentTo(owner, "me@gmail.com", ["them@x.com"], approved)).toMatchObject({ state: "BOUNCED", threadId: "t-gmail" });
@@ -474,7 +479,7 @@ describe("mail copilot attachments", () => {
     await event("t-gmail", "SENT", { to: ["someone@gmail.com"] });
     clock = "2026-11-03T13:01:00.000Z";
     await event("1a17b65672b48124", "MAIL_RECEIVED", { from: { address: "mailer-daemon@googlemail.com" },
-      snippet: "Address not found Your message wasn't delivered to tco@hetzner.com because the address couldn't be found." });
+      snippet: "Address not found Your message wasn't delivered to tco@hetzner.com because the address couldn't be found.", bounce: { failed: ["tco@hetzner.com"] } });
     const asked = "2026-11-02T00:00:00.000Z";
     expect(await service.sentTo(owner, null, ["complaint@hetzner.com"], asked)).toMatchObject({ state: "SENT", threadId: "1a17b65672b48124" });
     expect(await service.sentTo(owner, null, ["myhome@vodafone.gr"], asked)).toMatchObject({ state: "SENT", threadId: "1a19b3efd04092b7" });
@@ -549,17 +554,25 @@ describe("offered next step in program mail (operator 2/12, nous_msg:bf44f2bd, S
       + "However, we would like to offer you a call with our ISV experts to discuss how SpaceApp could run on STACKIT." };
   const plain = { id: "m-plain", threadId: "t-plain", from: "Acme Startups <startups@acme.example>", subject: "Acme for Startups", minutesAgo: 50, labelIds: ["INBOX"],
     plain: "Thank you for applying to Acme for Startups. Unfortunately we cannot accept your application at this time. We wish you the best." };
-  const setup = () => {
-    const gmail = fakeGmail("token-me", [stackit, plain]);
+  // 23/12 (iScooter EU, thread 1a2a20b2054f62af): an affiliate's greeting card was refused for "continue our cooperation".
+  const greeting = { id: "m-greeting", threadId: "t-greeting", from: "Scooter Affiliates <affiliates@scooter.example>", subject: "Καλές γιορτές", minutesAgo: 40, labelIds: ["INBOX"],
+    plain: "Σας ευχόμαστε καλές γιορτές! Ανυπομονούμε να συνεχίσουμε τη συνεργασία μας τη νέα χρονιά." };
+  const setup = (step?: { kind: string; confidence: number } | null) => {
+    const gmail = fakeGmail("token-me", [stackit, plain, greeting]);
     const repository = new InMemoryMailCopilotRepository();
-    const service = createMailCopilotService({ google: () => googleAccess([{ email: "me@gmail.com", capabilities: full, token: "token-me" }]), gmailFetch: gmail.fetchImpl, repository });
+    // Φ3 (21): all are program mail as the model reads them; only STACKIT's offers a step.
+    const classify = (async ({ kinds, text }: { kinds: readonly string[]; text: string }) => step !== undefined && kinds.includes("OFFERED_STEP") ? step : ({ kind: kinds.includes("PROGRAM") ? "PROGRAM"
+      : kinds.includes("OFFERED_STEP") && !text.startsWith(stackit.subject) ? "NONE" : kinds.at(-1)!, confidence: 0.95 })) as never;
+    const service = createMailCopilotService({ google: () => googleAccess([{ email: "me@gmail.com", capabilities: full, token: "token-me" }]), gmailFetch: gmail.fetchImpl, repository, classify });
     return { gmail, repository, service, owner: "user:owner", archived: (threadId: string) => gmail.writes.some((write) => write.path === `/threads/${threadId}/modify`) };
   };
 
   it("refuses the copilot's archive of a decline that offers a call, until a review or needs-you item exists; a plain decline still archives", async () => {
     const { service, repository, owner, archived } = setup();
-    await expect(service.modify(owner, null, "t-stackit", { account: "me@gmail.com", action: "archive" }, "agent")).rejects.toThrow(/offers a next step .*offer you a call with our ISV experts.*space_mail_review_request/s);
+    await expect(service.modify(owner, null, "t-stackit", { account: "me@gmail.com", action: "archive" }, "agent")).rejects.toThrow(/may offer, a next step.*space_mail_review_request/s);
     await expect(service.modify(owner, null, "t-stackit", { account: "me@gmail.com", action: "trash" }, "agent")).rejects.toThrow(/Not archived/);
+    await expect(service.modify(owner, null, "t-stackit", { account: "me@gmail.com", action: "unlabel", labelIds: ["INBOX"] }, "agent")).rejects.toThrow(/Not archived/);
+    for (const label of ["TRASH", "SPAM"]) await expect(service.modify(owner, null, "t-stackit", { account: "me@gmail.com", action: "label", labelIds: [label] }, "agent")).rejects.toThrow(/Not archived/);
     expect(archived("t-stackit")).toBe(false);
     // The operator's own archive is theirs.
     await service.modify(owner, null, "t-stackit", { account: "me@gmail.com", action: "archive" });
@@ -567,13 +580,24 @@ describe("offered next step in program mail (operator 2/12, nous_msg:bf44f2bd, S
     // A plain rejection with no offer is archived as before.
     await service.modify(owner, null, "t-plain", { account: "me@gmail.com", action: "archive" }, "agent");
     expect(archived("t-plain")).toBe(true);
-    // Its report as archived: refused for the offer, accepted once a needs-you item carries it.
+    // So is a greeting that only looks forward to the cooperation.
+    await service.modify(owner, null, "t-greeting", { account: "me@gmail.com", action: "archive" }, "agent");
+    expect(archived("t-greeting")).toBe(true);
+    // STACKIT's report as archived: refused for the offer, accepted once a needs-you item carries it.
     const item = await repository.createEvent({ ownerUserId: owner, paneId: "pane:mail", runId: null, accountEmail: "me@gmail.com", threadId: "t-stackit", messageId: "m-stackit",
       type: "TRIAGE", status: "PENDING", message: "Triage: STACKIT Cloud for Startups", payload: {} });
     const pane = { id: "pane:mail", mode: "MAIL_COPILOT" } as never;
     await expect(service.reportItem(owner, pane, { eventId: item.id, outcome: "archived", summary: "απόρριψη, δεν απαντάται", memoryIds: [] })).rejects.toThrow(/Not archived/);
     await service.record(owner, { paneId: "pane:mail", type: "NEEDS_USER", accountEmail: "me@gmail.com", threadId: "t-stackit", message: "Take the ISV call?", payload: {} });
     await expect(service.reportItem(owner, pane, { eventId: item.id, outcome: "archived", summary: "the call waits in Needs you", memoryIds: [] })).resolves.toMatchObject({ type: "ARCHIVED" });
+  });
+
+  it("keeps program mail in the inbox when the classifier is unsure or silent about an offer", async () => {
+    for (const step of [{ kind: "NONE", confidence: 0.5 }, null]) {
+      const { service, owner, archived } = setup(step);
+      await expect(service.modify(owner, null, "t-greeting", { account: "me@gmail.com", action: "archive" }, "agent")).rejects.toThrow(/may offer, a next step.*If it offers none, leave it in the inbox/);
+      expect(archived("t-greeting")).toBe(false);
+    }
   });
 });
 
@@ -597,6 +621,8 @@ describe("restore guard (plan clipboard:7CXNVWatGSsd C8: the operator restored a
     await restore("NOT_SPAM", "Νέα παραγγελία 1653456 για το κατάστημά σας!");
     await expect(service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "archive" }, "agent")).rejects.toThrow(/Not moved out of the inbox: .*skroutz\.gr .*back 2 times .*UNARCHIVE/s);
     await expect(service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "trash" }, "agent")).rejects.toThrow(/Nothing was changed/);
+    await expect(service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "unlabel", labelIds: ["INBOX"] }, "agent")).rejects.toThrow(/Nothing was changed/);
+    for (const label of ["TRASH", "SPAM"]) await expect(service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "label", labelIds: [label] }, "agent")).rejects.toThrow(/Nothing was changed/);
     expect(moved("t-order")).toBe(false);
     await service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "star" }, "agent");
     await service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "archive" });

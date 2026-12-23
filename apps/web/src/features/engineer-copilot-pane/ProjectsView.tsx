@@ -27,7 +27,7 @@ function newestReviews(events: readonly EngineerEvent[]): Map<string, EngineerRe
 const minutesSince = (iso: string) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
 
 /** The projects board: every project by status, with Release (a held or blocked project goes to a worker) and Cancel. */
-export function ProjectsView({ paneId, projects, events = [], moreFinished, onChanged, onMoreFinished }: { paneId: string; projects: readonly EngineerProject[]; events?: readonly EngineerEvent[]; moreFinished?: boolean; onChanged(): void; onMoreFinished(): void }) {
+export function ProjectsView({ paneId, projects, events = [], tabOf, moreFinished, onChanged, onOpenTab, onMoreFinished }: { paneId: string; projects: readonly EngineerProject[]; events?: readonly EngineerEvent[]; /** The open CLI tab of each project. */ tabOf?: ReadonlyMap<string, string>; moreFinished?: boolean; onChanged(): void; onOpenTab?(tabId: string): void; onMoreFinished(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [busy, setBusy] = useState<string | null>(null);
@@ -71,7 +71,7 @@ export function ProjectsView({ paneId, projects, events = [], moreFinished, onCh
                   {reviews.get(project.id) ? (
                     <p className="ec-line ec-panel" data-outcome={reviews.get(project.id)!.outcome.toLowerCase()}>
                       {t("Review panel {outcome} on {commit}", { outcome: reviews.get(project.id)!.outcome, commit: reviews.get(project.id)!.commit.slice(0, 12) })}: {reviews.get(project.id)!.reviews
-                        .map((item) => item.verdict ? t("{family} win {win}, risk {risk}", { family: item.family, win: item.verdict.win, risk: item.verdict.shippingRisk }) : t("{family} missing", { family: item.family })).join(" · ")}
+                        .map((item) => item.verdict ? t("{family} win {win}, risk {risk}", { family: item.model, win: item.verdict.win, risk: item.verdict.shippingRisk }) : t("{family} missing", { family: item.model })).join(" · ")}
                     </p>
                   ) : null}
                   <p className="ec-line jc-muted">
@@ -80,6 +80,7 @@ export function ProjectsView({ paneId, projects, events = [], moreFinished, onCh
                   </p>
                   {!ENGINEER_CLOSED_STATUSES.includes(project.status) ? (
                     <div className="jc-actions">
+                      {tabOf?.has(project.id) ? <button type="button" className="jc-button ghost" onClick={() => onOpenTab?.(tabOf.get(project.id)!)}>{t("Open CLI")}</button> : null}
                       {project.status === "NEEDS_DECISION" || project.status === "BLOCKED" ? (
                         <button type="button" className="jc-button primary" disabled={busy === project.id} onClick={() => void setStatus(project, "READY")}>{t("Release")}</button>
                       ) : null}

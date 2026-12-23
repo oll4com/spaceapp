@@ -20,7 +20,7 @@ const HOLD_CHECK_MS = 250;
 // Answered or resolved elsewhere (another tab, the list, the pane), it leaves the window.
 const waiting = (item: SpaceNotification) => (item.status === "OPEN" || item.status === "READ") && !item.payload?.answer;
 
-export function NeedsYouPeek() {
+export function NeedsYouPeek({ onShownChange }: { onShownChange?: (shown: boolean) => void }) {
   const queued = useNeedsYouPeekQueue();
   const { items } = useNotificationStore();
   const language = useUiLanguage();
@@ -62,6 +62,8 @@ export function NeedsYouPeek() {
       () => { if (live) setAnsweredId(null); });
     return () => { live = false; };
   }, [answeredId]);
+  const visible = !empty && shown;
+  useEffect(() => { onShownChange?.(visible); }, [visible, onShownChange]);
   if (!first || !shown) return null;
   const later = () => {
     if (first.status === "OPEN" && needsYou(first)) { void markNotificationRead(first.id); putOffNeedsYouPeek(first); } else dropNeedsYouPeek(first.id);

@@ -168,8 +168,8 @@ async function probeChatHttp(providerId: string, modelId: string, prompt: string
       if (j?.error) {
         ok = false;
         errorType = j.error?.type ?? j.error?.code ?? `HTTP${res.status}`;
-        if (txt.includes("FreeUsageLimitError") || txt.includes("Rate limit")) errorType = "RATE_LIMIT";
-        else if (txt.includes("Endpoint is unavailable") || res.status === 503) errorType = "UPSTREAM_UNAVAILABLE";
+        if (res.status === 429 || errorType === "FreeUsageLimitError") errorType = "RATE_LIMIT";
+        else if (res.status === 503) errorType = "UPSTREAM_UNAVAILABLE";
         else if (res.status === 500) errorType = "INTERNAL_500";
       } else if (!content.trim() && ok) {
         ok = false;

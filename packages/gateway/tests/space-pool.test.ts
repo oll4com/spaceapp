@@ -40,8 +40,8 @@ describe("Space Gateway /pools/space", () => {
       const r = await send(); expect(r.statusCode).toBe(200); expect(r.headers["x-space-route"]).toBe("AZURE_OPENAI");
       expect(f.calls.filter(c => c.body).map(c => [c.path,c.body])).toEqual([["/v1/responses",payload],["/pools/azure/v1/sponsored/responses",payload]]);
       for (const context of [{previous_response_id:"resp_test"},{input:[{type:"item_reference",id:"rs_test"}]},{input:[{type:"reasoning",encrypted_content:"test"}]}]) expect((await send(context)).statusCode).toBe(409);
-      for (const [code, status, message] of [["route_unreachable",502,""],["PACE_CAP",429,""],["rate_limit_exceeded",429,"API key DAILY cost limit exceeded"],["invalid_api_key",401,""]] as const) {
-        refusal = json({error:{code,message}},status); const before = f.calls.length;
+      for (const [code, status, limit_scope] of [["route_unreachable",502],["PACE_CAP",429],["rate_limit_exceeded",429,"gateway_key"],["invalid_api_key",401]] as const) {
+        refusal = json({error:{code,limit_scope}},status); const before = f.calls.length;
         expect((await send()).statusCode).toBe(status); expect(f.calls.slice(before).filter(c => c.body)).toHaveLength(1);
       }
       expect((await f.post("responses",payload)).statusCode).toBe(400);
@@ -74,9 +74,9 @@ describe("Space Gateway /pools/space", () => {
     expect(spaceRefusalOf(429, "MONTHLY_BUDGET_REACHED")).toEqual({ kind: "budget", scope: "api_budget_monthly" });
     expect(spaceRefusalOf(429, "usage_limit_reached")).toEqual({ kind: "quota", scope: "provider_pool" });
     expect(spaceRefusalOf(429, "insufficient_quota")).toEqual({ kind: "quota", scope: "provider_credit" });
-    expect(spaceRefusalOf(429, "rate_limit_exceeded", "Upstream rate limited.")).toEqual({ kind: "throttle", scope: "provider_rate" });
-    expect(spaceRefusalOf(429, "rate_limit_exceeded", "This API key sent too many requests this minute.")).toEqual({ kind: "key_limit", scope: "gateway_key_rate" });
-    expect(spaceRefusalOf(429, "rate_limit_exceeded", "API key cost_usd daily limit exceeded")).toEqual({ kind: "key_limit", scope: "gateway_key" });
+    expect(spaceRefusalOf(429, "rate_limit_exceeded")).toEqual({ kind: "throttle", scope: "provider_rate" });
+    expect(spaceRefusalOf(429, "rate_limit_exceeded", "gateway_key_rate")).toEqual({ kind: "key_limit", scope: "gateway_key_rate" });
+    expect(spaceRefusalOf(429, "rate_limit_exceeded", "gateway_key")).toEqual({ kind: "key_limit", scope: "gateway_key" });
     expect(spaceRefusalOf(503, "no_accounts")).toEqual({ kind: "unavailable", scope: "provider_pool" });
     expect(spaceRefusalOf(502, "route_unreachable")).toEqual({ kind: "unknown", scope: null });
     expect(spaceRefusalOf(401, "invalid_api_key")).toEqual({ kind: "auth", scope: null });
@@ -192,7 +192,7 @@ describe("Space Gateway /pools/space", () => {
         { route: "AZURE_OPENAI", kind: "unavailable", code: "no_model" }] } });
 
     // The client's own key cap applies on every route: auto stops there instead of spending the next route against it.
-    const capped = setup((path) => path.endsWith("/models") ? models("gpt-6-astra") : json({ error: { code: "rate_limit_exceeded", message: "API key cost_usd daily limit exceeded" } }, 429));
+    const capped = setup((path) => path.endsWith("/models") ? models("gpt-6-astra") : json({ error: { code: "rate_limit_exceeded", message: "API key cost_usd daily limit exceeded", limit_scope: "gateway_key" } }, 429));
     const stopped = await capped.post("responses", { model: "auto", input: "hi" });
     expect(stopped.json()).toMatchObject({ error: { code: "rate_limit_exceeded", route: "CODEX", kind: "key_limit", scope: "gateway_key" } });
     expect(capped.calls.filter((call) => call.path.endsWith("/responses"))).toHaveLength(1);

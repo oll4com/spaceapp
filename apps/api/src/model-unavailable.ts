@@ -1,5 +1,6 @@
 import type { Pane } from "@space/contracts";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { cliModelUnavailable } from "./cli-adapters/activity.js";
 
 /**
  * R11-5 (was R10-21 b, c; 29/10 01:56 UTC: Alex/Finn's OpenCode footer read `claude-sonnet-5-5 (unavailable)`, its 07:05 BKK task never
@@ -7,12 +8,6 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
  * ready (`atEmptyPrompt`), the pane board says so, and Nous gets ONE inbox line per outage naming the panes (gathered for 2 minutes).
  */
 export const MODEL_UNAVAILABLE_GATHER_MS = 2 * 60_000;
-
-/** The model a CLI's footer marks unavailable (OpenCode: "claude-sonnet-5-5 (unavailable)"), from the screen's last lines; null otherwise. */
-export function cliModelUnavailable(text: string): string | null {
-  const tail = text.split("\n").map((line) => line.trim()).filter(Boolean).slice(-8).join("\n");
-  return /([\w.:/@-]{3,80})\s+\(unavailable\)/i.exec(tail)?.[1] ?? null;
-}
 
 interface UnavailablePane { owner: string; roomId: string; paneName: string; model: string; since: number }
 const panes = new Map<string, UnavailablePane>();

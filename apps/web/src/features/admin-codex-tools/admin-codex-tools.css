@@ -16,7 +16,7 @@
   gap: 1rem;
   padding: 1rem;
   border: 1px solid #4c5556;
-  border-radius: 9px;
+  border-radius: var(--space-radius-md);
   background: #171a1b;
   color: #f1ece2;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
@@ -36,7 +36,7 @@
 }
 
 .admin-codex-tools-header h2 {
-  font-size: 1rem;
+  font-size: var(--space-font-size-lg);
 }
 
 .admin-codex-tools-header p,
@@ -44,7 +44,7 @@
 .admin-codex-preview p,
 .admin-codex-result p {
   color: #aeb8b4;
-  font-size: 0.78rem;
+  font-size: var(--space-font-size-sm);
   line-height: 1.45;
 }
 
@@ -63,7 +63,7 @@
   display: grid;
   place-items: center;
   border: 1px solid #3b3d3f;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: #171a1b;
   color: #f1ece2;
   cursor: pointer;
@@ -72,7 +72,7 @@
 
 .admin-codex-tools-header > button:hover:not(:disabled),
 .admin-codex-tools-header > button:focus-visible {
-  border-color: #6db7aa;
+  border-color: var(--room-accent, #8fabff);
   background: #1f2725;
 }
 
@@ -88,7 +88,7 @@
   display: grid;
   place-items: center;
   border: 1px solid #3d665f;
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   background: #17211f;
   color: #8fd1c5;
 }
@@ -119,7 +119,7 @@
   gap: 0.75rem;
   padding: 0.65rem;
   border: 1px solid #303738;
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   background: #121516;
 }
 
@@ -131,7 +131,7 @@
 .admin-codex-speed-row small,
 .admin-codex-preview-heading small {
   color: #8f9b97;
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .admin-codex-segmented {
@@ -143,7 +143,7 @@
   min-height: 2rem;
   padding: 0.35rem 0.6rem;
   background: #1d2223;
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .admin-codex-segmented button[aria-pressed="true"] {
@@ -160,7 +160,7 @@
   gap: 0.55rem;
   padding: 0.65rem;
   border: 1px solid #6c5335;
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   background: #282116;
   color: #eed8aa;
 }
@@ -173,7 +173,7 @@
 
 .admin-codex-warning p {
   color: inherit;
-  font-size: 0.78rem;
+  font-size: var(--space-font-size-sm);
   line-height: 1.45;
 }
 
@@ -203,18 +203,18 @@
   gap: 0.15rem;
   padding: 0.5rem;
   border: 1px solid #303738;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: #121516;
 }
 
 .admin-codex-counts dt {
   color: #8f9b97;
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .admin-codex-counts dd {
   margin: 0;
-  font-size: 0.88rem;
+  font-size: var(--space-font-size-md);
   font-weight: 700;
 }
 
@@ -225,7 +225,7 @@
 
 .admin-codex-confirmation label {
   color: #d0d6d3;
-  font-size: 0.75rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .admin-codex-confirmation code {
@@ -236,15 +236,15 @@
   min-height: 2.4rem;
   width: 100%;
   border: 1px solid #4a4f50;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: #101314;
   color: #f1ece2;
   padding: 0.45rem 0.6rem;
 }
 
 .admin-codex-confirmation input:focus-visible {
-  border-color: #6db7aa;
-  outline: 2px solid rgba(109, 183, 170, 0.24);
+  border-color: var(--room-accent, #8fabff);
+  outline: 2px solid rgba(143, 171, 255, 0.24);
   outline-offset: 1px;
 }
 
@@ -257,8 +257,8 @@
 .admin-codex-alert {
   padding: 0.55rem 0.65rem;
   border: 1px solid #3c4a48;
-  border-radius: 6px;
-  font-size: 0.76rem;
+  border-radius: var(--space-radius-sm);
+  font-size: var(--space-font-size-xs);
 }
 
 .admin-codex-alert.success {
@@ -277,7 +277,7 @@
   margin: 0.5rem 0 0;
   padding-left: 1.1rem;
   color: #d0a29c;
-  font-size: 0.76rem;
+  font-size: var(--space-font-size-xs);
 }
 
 @media (max-width: 640px) {
@@ -292,7 +292,7 @@
     border-right: 0;
     border-bottom: 0;
     border-left: 0;
-    border-radius: 12px 12px 0 0;
+    border-radius: var(--space-radius-md) var(--space-radius-md) 0 0;
     padding-bottom: calc(1rem + env(safe-area-inset-bottom));
   }
 
@@ -423,7 +423,7 @@
   color: #c53030;
   background: #fde8e8;
   padding: 0.1rem 0.3rem;
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
 }
 
 :is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"], body[data-color-mode="light"], html[data-color-mode="light"]) .admin-codex-confirmation input {
@@ -442,7 +442,7 @@
   border: 1px solid #d2dce4;
   background: #f7f9fb;
   color: #17232d;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   cursor: pointer;
 }
 

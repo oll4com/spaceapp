@@ -144,7 +144,7 @@ export function observeMemoryWorkers({
     hostMemory.set({ host: worker }, process.stats.residentBytes);
     hostCpu.set({ host: worker }, process.stats.cpuSeconds);
     try {
-      bootSeconds ??= Number(/^btime (\d+)$/m.exec(read("/proc/stat"))?.[1]);
+      bootSeconds ??= Number(read("/proc/stat").split("\n").find((line) => line.startsWith("btime "))?.slice(6));
       const stat = read(`/proc/${process.pid}/stat`);
       // Field 22 of /proc/<pid>/stat (index 19 after the command) is the start time in clock ticks since boot.
       const startTicks = Number(stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19]);

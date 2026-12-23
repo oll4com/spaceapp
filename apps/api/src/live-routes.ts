@@ -22,6 +22,7 @@ import type { RoomPaneController } from "./room-pane-control.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 // A domain or URL in a Live search query; the lookbehind starts a match only at a run's start, so a long run without a dot stays linear.
+// format: url
 export const LIVE_DOMAIN_PATTERN = /(?:https?:\/\/)?((?<![a-zA-Z0-9-])[a-zA-Z0-9-]+\.(?:gr|com|org|net|io|co|app|ai)(?:\/[^\s]*)?)/i;
 
 /**
@@ -42,8 +43,9 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
   const { config, auth, store, roomPaneController, roomAgentService, routeOptions: defaultRouteRateLimitOptions,
     assertRoomAccess } = options;
   app.post("/api/live/search", defaultRouteRateLimitOptions, async (request) => {
-    const body = (request.body as { query?: string; limit?: number }) || {};
+    const body = (request.body as { query?: string; limit?: number; weatherPlace?: string }) || {};
     const query = typeof body.query === "string" ? body.query.trim() : "";
+    const weatherPlace = typeof body.weatherPlace === "string" ? body.weatherPlace.trim() : "";
     const limit = typeof body.limit === "number" && body.limit > 0 ? Math.min(body.limit, 10) : 5;
     if (!query) {
       return { results: [] };
@@ -62,9 +64,9 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
         });
         if (siteResp.ok) {
           const html = siteResp.text;
-          const title = html.match(/<title>([^<]+)<\/title>/i)?.[1]?.trim() || domainMatch[1];
-          const metaDesc = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i)?.[1]?.trim() || "";
-          const bodySnippet = html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+          const title = html.match(/<title>([^<]+)<\/title>/i)?.[1]?.trim() || domainMatch[1]; // format: html
+          const metaDesc = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i)?.[1]?.trim() || ""; // format: html
+          const bodySnippet = html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300); // format: html
           results.push({
             title: `Website: ${title}`,
             snippet: metaDesc || bodySnippet || `Active website at ${targetUrl}`,
@@ -74,18 +76,14 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
       } catch { /* site lookup is best-effort: the other sources still answer */ }
     }
 
-    // 2. If query mentions weather or temperature, query Open-Meteo for real-time weather
-    if (/weather|temperature|καιρ/i.test(query)) {
+    // 2. The weather of the place the model named, from Open-Meteo
+    if (weatherPlace) {
       try {
-        let lat = 13.7563; // Bangkok default
-        let lon = 100.5018;
-        let locName = "Bangkok, Thailand";
-        if (/athens|greece|αθην/i.test(query)) {
-          lat = 37.9838;
-          lon = 23.7275;
-          locName = "Athens, Greece";
-        }
-        const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&timezone=auto`;
+        const geoResp = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(weatherPlace)}&count=1`, { signal: AbortSignal.timeout(4000) });
+        const place = ((await geoResp.json()) as { results?: Array<{ name: string; country?: string; latitude: number; longitude: number }> }).results?.[0];
+        if (!place) throw new Error("No such place.");
+        const locName = [place.name, place.country].filter(Boolean).join(", ");
+        const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&timezone=auto`;
         const weatherResp = await fetch(weatherUrl, { signal: AbortSignal.timeout(4000) });
         if (weatherResp.ok) {
           const wData = (await weatherResp.json()) as { current?: { temperature_2m?: number; apparent_temperature?: number; relative_humidity_2m?: number; wind_speed_10m?: number } };
@@ -155,17 +153,17 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
         };
       }
       const html = resp.text;
-      const title = html.match(/<title>([^<]+)<\/title>/i)?.[1]?.trim() || rawUrl;
+      const title = html.match(/<title>([^<]+)<\/title>/i)?.[1]?.trim() || rawUrl; // format: html
       const cleanText = html
-        .replace(/<script[\s\S]*?<\/script>/gi, " ")
-        .replace(/<style[\s\S]*?<\/style>/gi, " ")
-        .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+        .replace(/<script[\s\S]*?<\/script>/gi, " ") // format: html
+        .replace(/<style[\s\S]*?<\/style>/gi, " ") // format: html
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ") // format: html
         .replace(/<[^>]+>/g, " ")
-        .replace(/&nbsp;/gi, " ")
-        .replace(/&amp;/gi, "&")
+        .replace(/&nbsp;/gi, " ") // format: html
+        .replace(/&amp;/gi, "&") // format: html
         .replace(/&lt;/gi, "<")
         .replace(/&gt;/gi, ">")
-        .replace(/&quot;/gi, '"')
+        .replace(/&quot;/gi, '"') // format: html
         .replace(/\s+/g, " ")
         .trim();
 

@@ -133,7 +133,7 @@ describe("Claude stream inspection", () => {
   it("prices the Claude 5.x cards: cache reads per model, 1-hour writes, Haiku's long prompts and fast mode", () => {
     const million = { inputTokens: 1_000_000, cacheReadInputTokens: 1_000_000, cacheCreationInputTokens: 1_000_000, outputTokens: 1_000_000 };
     expect(claudeCostUsd(million, "claude-opus-5-5")).toBeCloseTo(4 + 0.2 + 5 + 20, 6);
-    expect(claudeCostUsd(million, "claude-sonnet-5-5")).toBeCloseTo(2 + 0.2 + 2.5 + 10, 6);
+    expect(claudeCostUsd(million, "claude-sonnet-5-5")).toBeCloseTo(2 + 0.1 + 2.5 + 10, 6);
     expect(claudeCostUsd(million, "claude-fable-5-1")).toBeCloseTo(10 + 0.25 + 12.5 + 50, 6);
     expect(claudeCostUsd({ ...million, cacheCreation1hInputTokens: 400_000 }, "claude-opus-5-5")).toBeCloseTo(4 + 0.2 + 0.6 * 5 + 0.4 * 8 + 20, 6);
     expect(claudeCostUsd({ ...million, speed: "fast" }, "claude-opus-5-5")).toBeCloseTo(2 * (4 + 0.2 + 5 + 20), 6);
@@ -185,6 +185,16 @@ describe("Claude proxy", () => {
     const first = (await repository.listAccounts()).find((account) => account.id === accountA)!;
     expect(first.status).toBe("RATE_LIMITED");
     expect(first.blockedUntil).toBe(new Date(nowMs + 3_600_000).toISOString());
+  });
+
+  it("names the key's own cap in the Anthropic error shape too (Space Pool reads limit_scope, never the message)", async () => {
+    const { repository, post, calls } = await setup(() => { throw new Error("Unexpected model call"); });
+    await repository.updateApiKey(`gw_key:${"c".repeat(32)}`, { limits: [{ limitType: "REQUESTS", limitWindow: "DAILY", maxValue: 1, modelFilter: null }] });
+    await repository.settleApiKeyUsage(`gw_key:${"c".repeat(32)}`, { inputTokens: 1, outputTokens: 1, costMicros: 0, model: null, at: new Date(nowMs).toISOString() });
+    const refused = await post({ model: "claude-sonnet-4-5", messages: [] });
+    expect(refused.statusCode).toBe(429);
+    expect(refused.json()).toMatchObject({ type: "error", error: { code: "rate_limit_exceeded", limit_scope: "gateway_key" } });
+    expect(calls).toHaveLength(0);
   });
 
   it("checks this pane's routed Claude subscription and fresh quota without a model request", async () => {
@@ -319,6 +329,8 @@ describe("Claude proxy", () => {
     expect(held.statusCode).toBe(429);
     expect((held.json() as { error: { message: string } }).error.message).toMatch(/kept for Nous's answers to the operator/);
     expect(full.calls).toHaveLength(0);
+    await full.logs.flush();
+    expect((await full.repository.listRequestLogs({ limit: 1 }))[0]).toMatchObject({ errorCode: "POOL_RESERVED" });
     expect((await full.ask({ "x-space-project": "nous-operator" })).statusCode).toBe(200);
     expect(full.calls.at(-1)!.token).toBe("token-claude-a");
     await full.repository.updateSettings({ claudeReservePercent: 10 });
@@ -378,6 +390,25 @@ describe("Claude proxy", () => {
     expect(harness.calls.every((call) => call.token.startsWith("token-claude-"))).toBe(true);
     harness.priorityPanes.set([], { all: true, paneIds: [], until: nowMs - 1 });
     expect((await ask({ "x-space-project": "pane:andy0001" })).statusCode).toBe(429);
+  });
+
+  it("sends optional work to the account with a full week reset credit, never a Fable one, during a pace cap emergency too, and Nous's and operator-request work elsewhere", async () => {
+    const harness = await setup(() => streamResponse(messageStream("msg")));
+    await harness.repository.updateSettings({ subscriptionRouting: "FILL_FIRST" });
+    await harness.repository.saveResetCredits(accountA, 1, [{ kind: "full", left: 1, endsAt: null }]);
+    await harness.repository.saveResetCredits(accountB, 1, [{ kind: "fable", left: 1, endsAt: null }]);
+    const original = harness.pool.toBalancerState.bind(harness.pool);
+    vi.spyOn(harness.pool, "toBalancerState").mockImplementation((account) => ({ ...original(account), usedPercent: 10, primaryResetAt: nowMs / 1000 + 3_600,
+      secondaryUsedPercent: account.id === accountA ? 90 : 20, secondaryResetAt: nowMs / 1000 + 5 * 86_400 }));
+    harness.priorityPanes.set(["pane:emma0001"], { all: true, paneIds: [], until: nowMs + 60_000 });
+    const served = async (project: string) => {
+      expect((await harness.post({ model: "claude-sonnet-4-5", stream: true, max_tokens: 10, messages: [{ role: "user", content: "hi" }] }, { "x-space-project": project })).statusCode).toBe(200);
+      return harness.calls.at(-1)!.token;
+    };
+    const credited = await served("pane:finn0001");
+    expect(credited).toBe("token-claude-a");
+    for (const project of ["nous", "nous-operator", "pane:emma0001"]) expect(await served(project), project).not.toBe(credited);
+    expect(await served("pane:finn0001")).toBe(credited);
   });
 
   it("reselects an earlier-reset subscription after recovery instead of keeping a later account sticky", async () => {

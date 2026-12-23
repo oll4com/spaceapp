@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { scoreQuery, scoreHistoryQuery, NOUS_SCORE_POLL_MS } from "./nous-score-query.js";
 import type { NousScoreRange, NousScoreTile } from "@space/contracts";
-import { formatUserTime } from "../date-time-settings/date-time-settings.js";
+import { formatAppDateTime, formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockChips, DockState } from "../dock-kit/DockKit.js";
 import { AnimatedNumber } from "../ui-controls/AnimatedNumber.js";
 import { Star } from "../ui-theme/app-icons.js";
@@ -90,7 +90,7 @@ export function NousScore({ active }: { active: boolean }) {
           <Change label="24 h" value={score.change24h} />
           <Change label="7 d" value={score.change7d} />
         </p>
-        {score.resetAt ? <p className="nous-score-reset">{uiText(language, "Since reset")} {new Date(score.resetAt).toLocaleString()}</p> : null}
+        {score.resetAt ? <p className="nous-score-reset">{uiText(language, "Since reset")} {formatAppDateTime(score.resetAt)}</p> : null}
       </header>
       <DockChips label="Score range" value={range} onChange={setRange} options={RANGES.filter((option) => rangeFits(option.id, historyDays))} />
       <div className="nous-load-graph">

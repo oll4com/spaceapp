@@ -2,6 +2,7 @@ import { startWebSentry } from "./sentry-bootstrap.js";
 import { SurfaceErrorBoundary } from "./features/SurfaceErrorBoundary.js";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { announceFramePresses } from "./features/frame-press.js";
 import { clearStaleBuildRecoveryGuard, handleStaleBuildLoadError, renderReloadFallback } from "./entry-load-recovery.js";
 import { PUBLIC_SITE_URL, resolveEntryRoute } from "./entry-route.js";
 import { enableStrictCspCompatibility } from "./strict-csp.js";
@@ -19,6 +20,7 @@ window.addEventListener("focus", markWindowIdle);
 window.addEventListener("blur", markWindowIdle);
 document.addEventListener("visibilitychange", markWindowIdle);
 markWindowIdle();
+announceFramePresses();
 
 // Speed audit 21/11: load only the active theme's CSS in parallel with styles.css and appModules instead of 7 serial theme CSS imports.
 const THEME_VARIANT_LOADERS: Record<string, () => Promise<unknown>> = {

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api.js";
+import { plainError } from "../../runtime/SpaceRuntime.js";
 import { useUiText } from "../ui-language/ui-language.js";
 
 const STEP_UP_URL = "/api/auth/google/start?stepUp=mobile";
 /** Set by the tab that opened the mailed link (useAppNotices), so the tab that asked continues at once. */
 export const STEP_UP_MAIL_KEY = "space:step-up-mail";
-const plainError = (cause: unknown) => cause instanceof Error ? cause.message.replace(/^[A-Z_]+: /, "") : String(cause);
 
 /**
  * Confirm it is you before an action the server held with STEP_UP_REQUIRED (operator 17/11, nous_msg:a0e6a7a4da2944d0af75ce09 and

@@ -9,6 +9,7 @@ import type { HealthCollectorSample } from "../system-health-collector.js";
 import { classifyLoad, hostSwapText, type HostSwap, type HostSwapReader, type NousLoadLevel } from "./server-load.js";
 import { quotaLimitText } from "./model-routing.js";
 import { nousProviderAdvice, type NousPoolKey, type NousProviderRoom } from "./tokens.js";
+import { SWEEP_TEXT } from "./sweep-signals.js";
 
 /**
  * Nous's Load (operator 31/10 13:58 BKK, plan clipboard:f4SH36t3fJ6c): the share of the server's capacity and of the token pools that Nous
@@ -93,7 +94,7 @@ export function nousUtilization(input: NousUtilizationInput): NousUtilization {
 
 /** "some avg10=1.23 avg60=…" → 1.23; null for a missing or unreadable file. */
 export function parsePsi(text: string | null): number | null {
-  const match = text ? /^some avg10=([\d.]+)/m.exec(text) : null;
+  const match = text ? /avg10=([\d.]+)/.exec(text) : null;
   return match ? Number(match[1]) : null;
 }
 
@@ -111,7 +112,7 @@ const avgText = (value: number | null) => value === null ? "?" : `${Math.round(v
 
 /** The world's line right after the Server line (plan clipboard:f4SH36t3fJ6c step 3): the share in use, its averages, and what to do with the headroom. */
 /** B9 on the provider advice's own reasons (model-routing.ts quotaLimitText). */
-export const quotaLimit = (rooms: NousProviderRoom[]): string | null => quotaLimitText(rooms, nousProviderAdvice(rooms).avoid);
+export const quotaLimit = (rooms: NousProviderRoom[], turbo = false): string | null => quotaLimitText(rooms, nousProviderAdvice(rooms).avoid, turbo);
 
 /** `quotas` (quotaLimit): every code pool is spent or past its pace, so the headroom is not pushed (plan clipboard:ctLH0WLP19Wf B9). */
 export function renderNousUtilization(summary: NousLoadSummary, quotas: string | null = null, work: string | null = null): string {
@@ -207,7 +208,7 @@ export function upgradeQueueOpenLines(text: string): string[] {
 export const goalPieces = (goals: NousGoal[]): Array<{ key: string; text: string; strong: boolean }> => goals.filter((goal) => goal.status === "ACTIVE")
   .sort((left, right) => left.priority - right.priority).map((goal) => ({
     // 28/11 (goal 401b115b waiting on PROMOTE went to five panes in 2 h, each closed after "no step"): a waiting goal is one piece per wait, back only when its wait changes
-    // (kind or until, as goalFingerprint: 7/12 00:00-00:08Z Nous reworded one 00:48Z DATE wait each turn and three panes got the same "no step" piece).
+    // (kind or until: 7/12 00:00-00:08Z Nous reworded one 00:48Z DATE wait each turn and three panes got the same "no step" piece).
     key: goal.waitsOn ? `goal-wait:${goal.id}:${goal.waitsOn.kind}:${goal.waitsOn.until ?? ""}` : `goal:${goal.id}`, strong: false,
     text: `Work on the operator's ACTIVE Nous goal ${goal.id}: «${goal.text}»${goal.planIds.length ? ` (its plans: ${goal.planIds.join(", ")})` : ""}`
       + `${goal.waitsOn ? `. It waits on ${goal.waitsOn.kind}: ${goal.waitsOn.what}; that wait stays with Nous` : ""}. First read what was already done for it `
@@ -240,15 +241,15 @@ export const FRESH_PANE_MS = 30 * 60_000;
 // standing-orders.ts takes the turn-opened hold through here (its line budget).
 export { heldForOpeningTurn } from "./turn-opened-panes.js";
 /** A sweep pane on that model takes sweeps as a strong pane does. */
-export const sweepModel = (model: string | null | undefined) => /astra/i.test(model ?? "");
+export const sweepModel = (model: string | null | undefined) => (model ?? "").toLowerCase().includes("astra");
 
 // Operator 30/11: sweeps only where a signal is (sweep-signals.ts), no longer one per code area as filler for idle capacity.
 export { readSweepSignals } from "./sweep-signals.js";
 export { pushIntake, withoutEngineerTickets } from "../engineer-copilot/intake.js";
 export { tickSnapshot } from "./step-snapshot.js";
 
-/** A hand-out text of a sweep (sweep-signals.ts; earlier area sweeps and the lint ceiling). */
-export const sweepHandout = (text: string) => /^(?:Hygiene sweep of |Lint ceiling \()/.test(text);
+/** A hand-out text of a sweep. */
+export const sweepHandout = (text: string) => text.startsWith(SWEEP_TEXT);
 
 /** Whether any git-changed file path falls in a `sweep:<area>` piece (goal 5acd171d: skip clean areas until dev touches them). */
 export function sweepAreaTouched(key: string, files: readonly string[]): boolean {

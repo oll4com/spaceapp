@@ -46,6 +46,8 @@ import {
   TaskTitleProviders,
   TitleProviderFailure,
 } from "./task-title-providers.js";
+import { SPACE_CONTEXT_OPENINGS } from "./attachment-context.js";
+import { WORKSPACE_DIRECTORY } from "./space-lines.js";
 
 /** Fixed categories only: never log provider messages, prompts, URLs or SQL. */
 export function taskTitleFailureCode(error: unknown): string {
@@ -140,6 +142,7 @@ export function submittedTaskRequests(
 }
 /** Plan handoff prompts end with "Plan ID: <clipboard item id>" (see TerminalPane). */
 export function extractReferencedPlanId(request: string): string | null {
+  // format: id-prefix
   const match = /Plan ID:\s*([A-Za-z0-9][A-Za-z0-9._:-]{7,127})/i.exec(request);
   const id = match?.[1]?.replace(/[.:]+$/, "");
   return id && id.length >= 8 ? id : null;
@@ -387,7 +390,7 @@ export class TaskTitleService {
   }
   private async panesIfRoomPresent(roomId: string): Promise<Pane[]> {
     try {
-      return await this.options.store.listPanes(roomId);
+      return await this.options.store.listPanes(roomId, false, true);
     } catch (error) {
       if (!(error instanceof SpaceNotFoundError)) throw error;
       try {
@@ -644,9 +647,9 @@ export class TaskTitleService {
       // Native Chat receives a tool envelope before the real user prompt. Its
       // automatic first-line title must not become the pane title. Durable Chat
       // user messages are authoritative, including intentional operator quotes.
-      const envelopeHeading = /^(?:Space (?:private clipboard|private task|shared chat|managed browser) tools selected|Space workspace directory|Attached Space artifacts for this user message)(?:[:\s]|$)/;
-      if (pane.mode === "CHAT" && nativeTitle && envelopeHeading.test(nativeTitle)
-        && !requests.some(request => envelopeHeading.test(request.trim()))) nativeTitle = null;
+      const envelopeHeading = (text: string) => [...SPACE_CONTEXT_OPENINGS, WORKSPACE_DIRECTORY].some((opening) => text.startsWith(opening.slice(0, -1)));
+      if (pane.mode === "CHAT" && nativeTitle && envelopeHeading(nativeTitle)
+        && !requests.some(request => envelopeHeading(request.trim()))) nativeTitle = null;
     }
     // A reused pane that switched native sessions must never inherit mutable metadata.
     if (nativeId) key = `native:${runtimeId}:${accountKey}:${nativeId}`;
@@ -964,7 +967,7 @@ export class TaskTitleService {
     const policy = await this.options.repository.getSettings();
     if (!policy.enabled) return;
     for (const room of await this.options.store.listRooms())
-      for (const pane of await this.options.store.listPanes(room.id)) {
+      for (const pane of await this.options.store.listPanes(room.id, false, true)) {
         if (
           pane.isClosed ||
           !pane.taskMetadata ||

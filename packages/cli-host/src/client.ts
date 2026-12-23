@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { encodeLengthPrefixedJson } from "./framing.js";
 import { CliHostError } from "./session-registry.js";
@@ -22,6 +23,22 @@ interface PendingRequest {
 // The host retains at most 8 MiB of raw PTY output, but JSON escaping and replay
 // metadata can make a valid attach response substantially larger on the wire.
 const maximumCliHostResponseFrameBytes = 64 * 1024 * 1024;
+
+const O_PATH = 0o10000000; // Linux; node:fs has no constant for it
+
+/** Connects to exactly the socket at this path, never through a symlink: another container can own its directory. */
+export function connectHostSocket(path: string, onConnect?: () => void): Socket {
+  // Only Linux has O_PATH and /proc, and only there do containers share socket directories.
+  if (process.platform !== "linux") return createConnection(path, onConnect);
+  const fd = openSync(path, O_PATH | constants.O_NOFOLLOW);
+  try {
+    if (!fstatSync(fd).isSocket()) throw new CliHostError("CLI_HOST_SOCKET_INVALID", "The CLI host socket is not a socket.");
+    // Through the checked descriptor, so a swap after the check changes nothing; a Unix connect resolves its path before returning.
+    return createConnection(`/proc/self/fd/${fd}`, onConnect);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /**
  * framing.ts's decoder for the host's answers, joining a frame's chunks once the frame is complete: concatenating on
@@ -164,7 +181,7 @@ export class CliHostClient {
     if (this.connecting) return this.connecting;
     this.decoder = new ChunkedJsonFrameDecoder(maximumCliHostResponseFrameBytes);
     this.connecting = new Promise<Socket>((resolve, reject) => {
-      const socket = createConnection(this.options.socketPath);
+      const socket = connectHostSocket(this.options.socketPath);
       const onError = (error: Error) => {
         socket.off("connect", onConnect);
         reject(error);

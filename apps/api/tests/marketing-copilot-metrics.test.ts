@@ -94,8 +94,12 @@ describe("marketing copilot analytics", () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       calls.push({ url, auth: new Headers(init?.headers).get("authorization"), accept: new Headers(init?.headers).get("accept") });
-      if (url.includes("/stargazers?")) return Response.json([{ starred_at: "2026-08-01T00:00:00Z", user: { login: "early" } },
-        { starred_at: "2026-10-10T00:00:00Z", user: { login: "fan" } }, { starred_at: "2026-10-16T07:25:24Z", user: { login: "OLL4COM" } }]);
+      // 16/10 (a Friday) has a fan's star and the project's own; 16/9 is the last day outside the 30, 17/9 the first inside.
+      if (url.includes("/stargazers/history?")) return Response.json([{ week: Date.UTC(2026, 9, 11) / 1000, total: 2, days: [0, 0, 0, 0, 0, 2, 0] },
+        { week: Date.UTC(2026, 8, 13) / 1000, total: 5, days: [0, 0, 0, 4, 1, 0, 0] }]);
+      if (url.includes("/users/oll4com/starred?")) return Response.json([{ starred_at: "2026-10-16T07:25:24Z", repo: { full_name: "OLL4COM/spaceapp" } }, { starred_at: "2026-10-16T07:26:00Z", repo: { full_name: "other/repo" } }]);
+      if (url.includes("/users/space_mailbox_7/starred?")) return Response.json({ message: "Not Found" }, { status: 404 });
+      if (url.includes("/starred?")) return Response.json([]);
       if (url.endsWith("/traffic/views")) return Response.json({ count: 42, uniques: 9, views: [] });
       if (url.endsWith("/traffic/clones")) return Response.json({ count: 300, uniques: 51, clones: [] });
       if (url.endsWith("/traffic/popular/referrers")) return Response.json([{ referrer: "github.com", count: 20, uniques: 4 }, ...Array.from({ length: 6 }, (_, index) => ({ referrer: `site${index}.example`, count: 1, uniques: 1 }))]);
@@ -115,10 +119,10 @@ describe("marketing copilot analytics", () => {
       { day: "2026-10-16", source: "GITHUB_TRAFFIC", key: "clones_14d", value: 300 }, { day: "2026-10-16", source: "GITHUB_TRAFFIC", key: "cloners_14d", value: 51 },
       { day: "2026-10-16", source: "GITHUB_REFERRERS", key: "github.com", value: 20 }
     ]));
-    // Real stars by starred_at, the project's own account left out (step 1.5).
+    // Real stars, the project's own account left out (step 1.5) and a deleted one no obstacle.
     expect((await service.analytics(owner)).metrics.filter((metric) => metric.key.startsWith("stars_"))).toEqual(expect.arrayContaining([
-      { day: "2026-10-16", source: "GITHUB", key: "stars_real", value: 2 }, { day: "2026-10-16", source: "GITHUB", key: "stars_gained_30d", value: 1 }]));
-    expect(calls.find((call) => call.url.includes("/stargazers?"))).toMatchObject({ auth: "Bearer token-test", accept: "application/vnd.github.star+json" });
+      { day: "2026-10-16", source: "GITHUB", key: "stars_real", value: 6 }, { day: "2026-10-16", source: "GITHUB", key: "stars_gained_30d", value: 2 }]));
+    expect(calls.find((call) => call.url.includes("/users/oll4com/starred?"))).toMatchObject({ auth: "Bearer token-test", accept: "application/vnd.github.star+json" });
     // 7/12: the public GitHub reads carry the token too, so the shared address's 60/h anonymous limit no longer refuses them.
     expect(calls.filter((call) => /\/repos\/oll4com\/spaceapp(\/releases\?|$)/.test(call.url)).map((call) => call.auth)).toEqual(["Bearer token-test", "Bearer token-test"]);
     // Every referrer GitHub reports (until 31/10 the first 5).
@@ -129,7 +133,7 @@ describe("marketing copilot analytics", () => {
     expect((await service.analytics("user:other")).metrics.some((metric) => metric.source.startsWith("GITHUB_"))).toBe(false);
     calls.length = 0;
     await job().tick();
-    expect(calls.some((call) => call.url.includes("/traffic/") || call.url.includes("/stargazers?"))).toBe(false);
+    expect(calls.some((call) => call.url.includes("/traffic/") || call.url.includes("/stargazers/"))).toBe(false);
   });
   it("reads the star exclusion list from SPACE_MARKETING_STAR_EXCLUDE, else the default", () => {
     expect(marketingStarExclude(" a , b,,")).toEqual(["a", "b"]);

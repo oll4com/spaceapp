@@ -2,6 +2,7 @@ import { PANE_HIBERNATED_REASON, redactPersistedTranscriptContent, type AppDiagn
 import type { MaybePromise, SpaceStore } from "@space/runtime";
 import type { FastifyRequest } from "fastify";
 import type {} from "./request-context.js";
+import { providerErrorIn } from "./cli-adapters/activity.js";
 import { spaceControlInvokeHeader } from "./space-control-token.js";
 
 /**
@@ -16,15 +17,13 @@ export interface PaneEndIntent { kind?: PaneEndKind; actor?: PaneEndActor; trace
 /** The trace the host-exit write carries (cli-terminal.ts) when no caller asked for the stop. */
 export const HOST_EXIT_TRACE = "req:cli-host-status";
 const INTENT_TTL_MS = 120_000;
+/** Written by packages/cli-host/src/session-registry.ts. */
+const CLI_EXIT_SIGNAL_PREFIX = "CLI process exited by signal ";
 const TAIL_CHARS = 2_048;
 // eslint-disable-next-line no-control-regex -- terminal escape sequences are control characters by definition.
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
-const PROVIDER_ERRORS: Array<[RegExp, string]> = [
-  [/\b429\b|rate.?limit|too many requests/i, "RATE_LIMIT"], [/quota|usage limit|credit balance|out of credits/i, "QUOTA"],
-  [/\b40[13]\b|unauthori[sz]ed|authenticat|invalid api key|log ?in again|expired token/i, "AUTH"],
-  [/out of memory|\bENOMEM\b|\bOOM\b|heap limit/i, "OOM"]
-];
 const TRACE_ACTORS: Array<[RegExp, PaneEndActor]> = [
+  // format: id-prefix
   [/^nous:standing/, "STANDING_ORDERS"], [/^nous:/, "NOUS_TOOL"], [/^(task_run|task_reopen|task_schedule|schedule)/, "TASK_SCHEDULER"],
   [/^req:cli-host-status$/, "PROCESS_EXIT"]
 ];
@@ -60,8 +59,6 @@ export function classifyPaneEnd(input: { statusReason: string | null | undefined
   return { kind, actor };
 }
 
-export const providerErrorIn = (text: string): string | undefined => PROVIDER_ERRORS.find(([pattern]) => pattern.test(text))?.[1];
-
 type PaneDiagnosticsEvent = Omit<Extract<AppDiagnosticsTechnicalEvent, { category: "PANE" }>, "sequence" | "occurredAt" | "category">;
 export interface PaneEndLogDeps {
   store: Pick<SpaceStore, "recordAuditEvent" | "listPaneCliTranscriptChunks" | "getPane">;
@@ -84,7 +81,7 @@ export async function recordPaneEnd(deps: PaneEndLogDeps, input: {
     .catch(() => undefined) : undefined;
   const pane = await Promise.resolve(deps.store.getPane(session.paneId)).catch(() => null);
   const uptimeS = Math.max(0, Math.round(((deps.now ?? Date.now)() - Date.parse(session.startedAt)) / 1000));
-  const signal = input.statusReason?.match(/signal (\w+)/)?.[1];
+  const signal = input.statusReason?.startsWith(CLI_EXIT_SIGNAL_PREFIX) ? input.statusReason.slice(CLI_EXIT_SIGNAL_PREFIX.length).split(".")[0] : undefined;
   const providerError = tail ? providerErrorIn(tail) : undefined;
   await deps.store.recordAuditEvent({
     actorUserId: null, traceId: input.intent?.traceId ?? input.traceId, action: "pane.ended",

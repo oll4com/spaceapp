@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRuntime, EngineerEvent, EngineerProject, Pane } from "@space/contracts";
 import { defaultEngineerCopilotPaneMetadata } from "@space/contracts";
 import { EngineerCopilotPane, tabsForLayout } from "../src/features/engineer-copilot-pane/EngineerCopilotPane.js";
+import { EngineerCopilotSwitchCard } from "../src/features/engineer-copilot-pane/EngineerCopilotSwitchCard.js";
 import { ENGINEER_COPILOT_KIND, copilotKindForMode } from "../src/features/copilot-kit/copilot-kind.js";
 
 const apiMock = vi.hoisted(() => ({
@@ -56,6 +57,26 @@ describe("EngineerCopilotPane", () => {
   });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+  it("turns the copilot off from Settings, puts the switch back when the save fails, and says so in the pane", async () => {
+    render(<EngineerCopilotSwitchCard />);
+    const toggle = await screen.findByRole<HTMLInputElement>("switch", { name: "Use Engineer Copilot" });
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+    expect(toggle.checked).toBe(true);
+    apiMock.updateUserSettings.mockResolvedValueOnce({});
+    fireEvent.click(toggle);
+    await waitFor(() => expect(apiMock.updateUserSettings).toHaveBeenCalledWith({ engineerCopilotEnabled: false }));
+    expect(toggle.checked).toBe(false);
+    apiMock.updateUserSettings.mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(toggle);
+    await screen.findByText("offline");
+    expect(toggle.checked).toBe(false);
+    cleanup();
+    apiMock.engineerCopilotState.mockResolvedValue({ metadata: defaultEngineerCopilotPaneMetadata(), enabled: false, projects: [], events: [] });
+    render(<EngineerCopilotPane pane={pane} isVisible terminal={<div />} />);
+    await screen.findByText("Switched off");
+    screen.getByText(/Off in Settings/);
+  });
+
   it("is a copilot kind on Claude Code with the projects board as its main surface", () => {
     expect(copilotKindForMode("ENGINEER_COPILOT")).toBe(ENGINEER_COPILOT_KIND);
     expect(ENGINEER_COPILOT_KIND).toMatchObject({ label: "Engineer Copilot", preferredRuntimeId: "cli:claude", settingsKey: "engineerCopilot", controlPrefix: "engineer-copilot" });
@@ -69,7 +90,7 @@ describe("EngineerCopilotPane", () => {
     const needs = await screen.findByRole("region", { name: "Needs you" });
     expect(within(needs).getByText("Room switch tweak")).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Running" })).getByText(/worker pane:worker001/)).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Running" })).getByText(/Review panel HOLD on cccccccccccc: CLAUDE win HIGH, risk MEDIUM · GEMINI missing/)).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Running" })).getByText(/Review panel HOLD on cccccccccccc: claude\/claude-opus-5-5 win HIGH, risk MEDIUM · antigravity\/gemini-4-neon missing/)).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Backlog" })).getByText("Tidy Setup labels")).toBeTruthy();
     expect(screen.getByText("1 running · 1 waiting")).toBeTruthy();
     expect(screen.getByText("2 need you")).toBeTruthy();
@@ -83,6 +104,24 @@ describe("EngineerCopilotPane", () => {
     await waitFor(() => expect(apiMock.setEngineerProjectStatus).toHaveBeenCalledWith(pane.id, "engproj:queued01", "CANCELLED", expect.any(String)));
     expect(within(screen.getByRole("region", { name: "Landed" })).getByText("Old fix")).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Landed" })).queryByRole("button")).toBeNull();
+  });
+
+  it("23/12: shows each running project's CLI as a tab, mounts only the chosen one, and a card's Go opens its tab", async () => {
+    const base = await apiMock.engineerCopilotState();
+    const tab = { ...pane, id: "pane:worker001", mode: "TERMINAL", title: "Engineer: Queue verify bound", engineerCopilotMetadata: { ...defaultEngineerCopilotPaneMetadata(), role: "WORKER", projectId: "engproj:running01" } } as unknown as Pane;
+    apiMock.engineerCopilotState.mockResolvedValue({ ...base, tabs: [tab, { ...tab, id: "pane:worker002", title: "Engineer: Other" }] });
+    const renderTab = vi.fn((shown: Pane) => <div data-testid="cli">{shown.id}</div>);
+    render(<EngineerCopilotPane pane={pane} isVisible terminal={<div />} renderTab={renderTab} />);
+    const strip = await screen.findByRole("tablist", { name: "CLI tabs" });
+    expect(screen.queryByTestId("cli")).toBeNull();
+    fireEvent.click(within(strip).getAllByRole("tab", { name: "Queue verify bound" })[0]!);
+    expect(screen.getAllByTestId("cli").map((item) => item.textContent)).toEqual(["pane:worker001"]);
+    expect(screen.queryByRole("region", { name: "Backlog" })).toBeNull();
+    fireEvent.click(within(strip).getByRole("tab", { name: "Board" }));
+    fireEvent.click(within(screen.getByRole("region", { name: "Running" })).getByRole("button", { name: "Open CLI" }));
+    expect(screen.getByTestId("cli")).toBeTruthy();
+    window.dispatchEvent(new CustomEvent("space:notification-open", { detail: { paneId: pane.id, target: "cli:pane:worker002" } }));
+    await waitFor(() => expect(screen.getByTestId("cli").textContent).toBe("pane:worker002"));
   });
 
   it("\"N need you\" lists every counted item by kind and opens where each is answered", async () => {
@@ -101,7 +140,7 @@ describe("EngineerCopilotPane", () => {
 
   it("answers only an open worker question and saves a parallel limit above 10", async () => {
     render(<EngineerCopilotPane pane={pane} isVisible terminal={<div />} />);
-    expect(await screen.findAllByText("Keep the 3 minute bound?")).toHaveLength(2);
+    expect(await screen.findAllByText("Keep the 3 minute bound?", { ignore: ".jc-bar-now" })).toHaveLength(2);
     expect(screen.getAllByRole("textbox", { name: "Your answer" })).toHaveLength(1);
     fireEvent.change(screen.getByRole("textbox", { name: "Your answer" }), { target: { value: "Keep it." } });
     fireEvent.click(screen.getByRole("button", { name: "Answer" }));
@@ -110,7 +149,7 @@ describe("EngineerCopilotPane", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Setup/ }));
     fireEvent.change(await screen.findByLabelText(/^Parallel projects/), { target: { value: "40" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(apiMock.updateEngineerCopilotSettings).toHaveBeenCalledWith(pane.id, { paused: false, parallelLimit: 40, autoTriageSmall: true }));
+    await waitFor(() => expect(apiMock.updateEngineerCopilotSettings).toHaveBeenCalledWith(pane.id, { paused: false, parallelLimit: 40 }));
   });
 
   it("Stop and Start flip Paused, the need-you list's question opens Activity, and a question names its project", async () => {

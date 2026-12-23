@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { NOTIFICATION_SOURCES, NOTIFICATION_SOURCE_LABELS, appointmentHoursSchema, defaultNotificationSettings, resolveNotificationSettings, type AppointmentHoursSetting,
+import { NOTIFICATION_SOURCES, appointmentHoursSchema, defaultNotificationSettings, resolveNotificationSettings, type AppointmentHoursSetting,
   type NotificationSettings, type NotificationSource } from "@space/contracts";
 import { api } from "../../api.js";
 import { TIME_ZONE_GROUPS } from "../date-time-settings/date-time-settings.js";
 import { DockNotice } from "../dock-kit/DockKit.js";
-import { SettingsLabel } from "../settings/SettingsLabel.js";
-import { useUiText } from "../ui-language/ui-language.js";
+import { SettingsFold, SettingsLabel } from "../settings/SettingsLabel.js";
+import { uiSourceLabel, useUiLanguage, useUiText } from "../ui-language/ui-language.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { desktopNotificationPermission, desktopNotificationsEnabled, nativeNotificationsAvailable, pushNotificationsEnabled, pushNotificationsSupported, setDesktopNotifications, setPushNotifications } from "./desktop-notifications.js";
 
@@ -24,6 +24,7 @@ export function NotificationSettingsCard({ suppressNotifications, onSuppressNoti
   const [leadText, setLeadText] = useState<string | null>(null);
   const [hours, setHours] = useState<AppointmentHoursSetting | null>(null);
   const t = useUiText();
+  const language = useUiLanguage();
 
   useEffect(() => {
     let cancelled = false;
@@ -103,75 +104,77 @@ export function NotificationSettingsCard({ suppressNotifications, onSuppressNoti
               .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : "Push notifications could not be changed."));
           }} />
       ) : null}
-      <SpaceToggle className="settings-flat-row settings-flat-toggle-row" name="notifications-quiet-hours" label="Quiet hours for hand requests"
-        help="Between the times below, in your working time zone (Settings → Date & time zone; without one nothing is held), sign-ins, CAPTCHAs, handoffs and needs-you requests wait without alerts and come as one morning batch. Urgent ones still alert."
-        checked={current.quietHours.enabled} disabled={!settings} onChange={(checked) => quiet({ enabled: checked })} />
-      {current.quietHours.enabled ? (
+      <SettingsFold label="Quiet hours and appointments" help="When requests wait without alerts, when appointments may take place and how early you are reminded of them.">
+        <SpaceToggle className="settings-flat-row settings-flat-toggle-row" name="notifications-quiet-hours" label="Quiet hours for hand requests"
+          help="Between the times below, in your working time zone (Settings → Date & time zone; without one nothing is held), sign-ins, CAPTCHAs, handoffs and needs-you requests wait without alerts and come as one morning batch. Urgent ones still alert."
+          checked={current.quietHours.enabled} disabled={!settings} onChange={(checked) => quiet({ enabled: checked })} />
+        {current.quietHours.enabled ? (
+          <div className="settings-flat-row notification-quiet-hours">
+            <label>{t("From")} <input type="time" name="quiet-hours-start" value={current.quietHours.start} disabled={!settings}
+              onChange={(event) => { if (/^\d{2}:\d{2}$/.test(event.target.value)) quiet({ start: event.target.value }); }} /></label>
+            <label>{t("Until")} <input type="time" name="quiet-hours-end" value={current.quietHours.end} disabled={!settings}
+              onChange={(event) => { if (/^\d{2}:\d{2}$/.test(event.target.value)) quiet({ end: event.target.value }); }} /></label>
+          </div>
+        ) : null}
+        <SpaceToggle className="settings-flat-row settings-flat-toggle-row" name="notifications-appointments" label="Appointment reminders"
+          detail={current.appointmentReminders.enabled
+            ? t("Before every appointment: {times}.", { times: leads.length ? leads.map(leadLabel).join(", ") : t("no lead times set") })
+            : undefined}
+          help="Reminds you before every appointment at the lead times below. A reminder that falls in your quiet hours comes 5 minutes before they start, never dropped."
+          checked={current.appointmentReminders.enabled} disabled={!settings} onChange={(checked) => reminders({ enabled: checked })} />
+        {current.appointmentReminders.enabled ? (
+          <div className="settings-flat-row notification-quiet-hours">
+            <label>{t("Remind me before")} <input name="appointment-reminder-leads" value={leadText ?? leads.map(leadLabel).join(", ")} disabled={!settings}
+              onChange={(event) => setLeadText(event.target.value)} onBlur={(event) => { if (leadText !== null) saveLeads(event.target.value); }}
+              onKeyDown={(event) => { if (event.key === "Enter") saveLeads(event.currentTarget.value); }} /></label>
+          </div>
+        ) : null}
         <div className="settings-flat-row notification-quiet-hours">
-          <label>From <input type="time" name="quiet-hours-start" value={current.quietHours.start} disabled={!settings}
-            onChange={(event) => { if (/^\d{2}:\d{2}$/.test(event.target.value)) quiet({ start: event.target.value }); }} /></label>
-          <label>Until <input type="time" name="quiet-hours-end" value={current.quietHours.end} disabled={!settings}
-            onChange={(event) => { if (/^\d{2}:\d{2}$/.test(event.target.value)) quiet({ end: event.target.value }); }} /></label>
+          <SettingsLabel label="Appointment hours" help="Every appointment agents propose, book or accept starts at or after the start and ends by the end. One the other side set outside them is kept and marked, so they are asked to move it." />
+          <label>{t("From")} <input type="time" name="appointment-hours-start" value={hours?.start ?? ""} disabled={!hours}
+            onChange={(event) => { if (/^\d{2}:\d{2}$/.test(event.target.value)) saveHours({ start: event.target.value }); }} /></label>
+          <label>{t("Until")} <input type="time" name="appointment-hours-end" value={hours?.end ?? ""} disabled={!hours}
+            onChange={(event) => { if (/^\d{2}:\d{2}$/.test(event.target.value)) saveHours({ end: event.target.value }); }} /></label>
+          <label>{t("Time zone")} <select name="appointment-hours-zone" value={hours?.timeZone ?? ""} disabled={!hours}
+            onChange={(event) => saveHours({ timeZone: event.target.value || null })}>
+            <option value="">{t("Working time zone")}</option>
+            {hours?.timeZone && !zones.some((zone) => zone.value === hours.timeZone) ? <option value={hours.timeZone}>{hours.timeZone.replace(/_/g, " ")}</option> : null}
+            {zones.map((zone) => <option key={zone.value} value={zone.value}>{zone.label}</option>)}
+          </select></label>
         </div>
-      ) : null}
-      <SpaceToggle className="settings-flat-row settings-flat-toggle-row" name="notifications-appointments" label="Appointment reminders"
-        detail={current.appointmentReminders.enabled
-          ? `Before every appointment: ${leads.length ? leads.map(leadLabel).join(", ") : "no lead times set"}.`
-          : undefined}
-        help="Reminds you before every appointment at the lead times below. A reminder that falls in your quiet hours comes 5 minutes before they start, never dropped."
-        checked={current.appointmentReminders.enabled} disabled={!settings} onChange={(checked) => reminders({ enabled: checked })} />
-      {current.appointmentReminders.enabled ? (
-        <div className="settings-flat-row notification-quiet-hours">
-          <label>Remind me before <input name="appointment-reminder-leads" value={leadText ?? leads.map(leadLabel).join(", ")} disabled={!settings}
-            onChange={(event) => setLeadText(event.target.value)} onBlur={(event) => { if (leadText !== null) saveLeads(event.target.value); }}
-            onKeyDown={(event) => { if (event.key === "Enter") saveLeads(event.currentTarget.value); }} /></label>
-        </div>
-      ) : null}
-      <div className="settings-flat-row notification-quiet-hours">
-        <SettingsLabel label="Appointment hours" help="Every appointment agents propose, book or accept starts at or after the start and ends by the end. One the other side set outside them is kept and marked, so they are asked to move it." />
-        <label>{t("From")} <input type="time" name="appointment-hours-start" value={hours?.start ?? ""} disabled={!hours}
-          onChange={(event) => { if (/^\d{2}:\d{2}$/.test(event.target.value)) saveHours({ start: event.target.value }); }} /></label>
-        <label>{t("Until")} <input type="time" name="appointment-hours-end" value={hours?.end ?? ""} disabled={!hours}
-          onChange={(event) => { if (/^\d{2}:\d{2}$/.test(event.target.value)) saveHours({ end: event.target.value }); }} /></label>
-        <label>{t("Time zone")} <select name="appointment-hours-zone" value={hours?.timeZone ?? ""} disabled={!hours}
-          onChange={(event) => saveHours({ timeZone: event.target.value || null })}>
-          <option value="">{t("Working time zone")}</option>
-          {hours?.timeZone && !zones.some((zone) => zone.value === hours.timeZone) ? <option value={hours.timeZone}>{hours.timeZone.replace(/_/g, " ")}</option> : null}
-          {zones.map((zone) => <option key={zone.value} value={zone.value}>{zone.label}</option>)}
-        </select></label>
-      </div>
-      <details className="settings-flat-row notification-source-settings">
-        <summary>Per source</summary>
+      </SettingsFold>
+      <SettingsFold label="Per source" help="Where each kind of notification arrives. Until you change one, it follows the switches above.">
         {NOTIFICATION_SOURCES.map((source) => (
           <div key={source} className="notification-source-row">
-            <strong>{NOTIFICATION_SOURCE_LABELS[source]}</strong>
+            <strong>{uiSourceLabel(language, source)}</strong>
             <SpaceToggle compact label="In-app" help="This source's notifications in the bell, the rooms' counts and the Notification Center." checked={current.perSource[source]?.inApp ?? current.channels.inApp} disabled={!settings} onChange={(checked) => perSource(source, "inApp", checked)} />
             <SpaceToggle compact label="Desktop" help="This source's notifications as desktop or system notifications." checked={current.perSource[source]?.desktop ?? current.channels.desktop} disabled={!settings} onChange={(checked) => perSource(source, "desktop", checked)} />
             <SpaceToggle compact label="Telegram" help="This source's notifications that need you, also through the paired Telegram bot." checked={current.perSource[source]?.telegram ?? current.channels.telegram} disabled={!settings} onChange={(checked) => perSource(source, "telegram", checked)} />
             {pushNotificationsSupported() ? <SpaceToggle compact label="Push" help="This source's notifications that need you, also as push notifications while the app is closed." checked={current.perSource[source]?.push ?? current.channels.push} disabled={!settings} onChange={(checked) => perSource(source, "push", checked)} /> : null}
           </div>
         ))}
-      </details>
+      </SettingsFold>
       <div className="settings-flat-actions">
         <button type="button" className="settings-flat-button" disabled={!settings} onClick={() => {
           setMessage(null);
           void api.testNotification().then(() => setMessage("A test notification was raised; it follows the channels above.")).catch((caught: unknown) => setError(caught instanceof Error ? caught.message : "The test failed."));
-        }}>Send a test notification</button>
-        {message ? <small className="dock-muted-text" role="status">{message}</small> : null}
+        }}>{t("Send a test notification")}</button>
+        {message ? <small className="dock-muted-text" role="status">{t(message)}</small> : null}
       </div>
-      {error ? <DockNotice onDismiss={() => setError(null)}>{error}</DockNotice> : null}
+      {error ? <DockNotice onDismiss={() => setError(null)}>{t(error)}</DockNotice> : null}
     </section>
   );
 }
 
 /** "1d", "3h", "30m" for a lead time in minutes. */
 export const leadLabel = (minutes: number) => (minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`);
+const LEAD_UNITS: Record<string, number> = { "": 1, m: 1, min: 1, h: 60, d: 1440 };
 /** "1d, 3h, 1h" (or bare minutes) as minutes, longest first; null when a part does not read or passes 30 days. An empty list is none. */
 export function parseLeadTimes(text: string): number[] | null {
   const parts = text.split(/[,\s]+/).filter(Boolean);
   const minutes = parts.map((part) => {
-    const match = /^(\d+)(d|h|m|min)?$/i.exec(part);
-    return match ? Number(match[1]) * ({ d: 1440, h: 60 }[match[2]?.toLowerCase() as "d" | "h"] ?? 1) : Number.NaN;
+    const match = /^(\d+)([a-z]*)$/i.exec(part);
+    return match ? Number(match[1]) * (LEAD_UNITS[match[2]!.toLowerCase()] ?? Number.NaN) : Number.NaN;
   });
   return minutes.every((value) => Number.isInteger(value) && value >= 1 && value <= 43_200) ? [...new Set(minutes)].sort((a, b) => b - a) : null;
 }

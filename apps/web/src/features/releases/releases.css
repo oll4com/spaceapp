@@ -4,12 +4,12 @@
   min-width: 0;
   display: grid;
   gap: 12px;
-  font-size: 0.78rem;
+  font-size: var(--space-font-size-sm);
 }
 
 .releases-muted {
   color: var(--room-muted, #a2a7ad);
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.45;
 }
 
@@ -20,13 +20,13 @@
 
 .releases-error {
   color: var(--room-danger, #f0abb4);
-  font-size: 0.75rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .releases-versions {
   display: grid;
   border: 1px solid var(--room-border, #343638);
-  border-radius: 10px;
+  border-radius: var(--space-radius-md);
 }
 
 .releases-version {
@@ -64,15 +64,15 @@
 }
 
 .releases-version-name {
-  color: var(--room-text, #f4efe5);
-  font-size: 0.8rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-sm);
   font-weight: 650;
   overflow-wrap: anywhere;
 }
 
 .releases-version > code {
   color: var(--room-muted, #a2a7ad);
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .releases-status {
@@ -84,7 +84,7 @@
 }
 
 .releases-message {
-  font-size: 0.75rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .releases-pending-block {
@@ -94,7 +94,7 @@
 
 .releases-pending-block > h4 {
   margin: 0;
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -107,7 +107,7 @@
   padding-left: 1.1rem;
   max-height: 16rem;
   overflow-y: auto;
-  font-size: 0.76rem;
+  font-size: var(--space-font-size-xs);
   overflow-wrap: anywhere;
 }
 
@@ -132,13 +132,14 @@
 
 .releases-actions button,
 .releases-hotfix button {
+  height: auto;
   min-height: 2rem;
-  padding: 0 12px;
+  padding: 4px 12px;
   border: 1px solid var(--room-border, #343638);
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   background: transparent;
-  color: var(--room-text, #f4efe5);
-  font-size: 0.78rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-sm);
   cursor: pointer;
 }
 
@@ -153,7 +154,7 @@
 .space-shell .releases-card .releases-actions > button.releases-primary {
   border-color: var(--room-accent, #58a6ff);
   background: color-mix(in srgb, var(--room-accent, #58a6ff) 16%, transparent);
-  color: var(--room-text, #f4efe5);
+  color: var(--room-text, #eceef2);
   font-weight: 650;
 }
 
@@ -162,16 +163,26 @@
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid #d9a441;
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   line-height: 1.45;
 }
 
 .releases-hotfix {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px;
   border: 1px solid var(--room-border, #343638);
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
+}
+
+.releases-hotfix > .releases-version-copy {
+  flex: 1 1 14rem;
+}
+
+.releases-status > .deploy-queue-chip {
+  min-width: 0;
+  white-space: normal;
 }

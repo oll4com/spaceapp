@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type {
-  GatewayAccount, GatewayReport, GatewayReportRow, GatewaySettings, GatewayStatus
+  GatewayAccount, GatewayDashboardRange, GatewayReport, GatewayReportRow, GatewayRequestLogFilter, GatewaySettings, GatewayStatus
 } from "@space/contracts";
 import { Network, X } from "../ui-theme/app-icons.js";
 import { defaultGatewayClient, errorText, type SpaceGatewayClient } from "./gateway-client.js";
+import { MagnitudeBars, TrendChart } from "./gateway-charts.js";
 import { GatewayAccountsTab } from "./GatewayAccountsTab.js";
 import { GatewayCompressionTab } from "./GatewayCompressionTab.js";
 import { GatewayDashboardTab } from "./GatewayDashboardTab.js";
@@ -11,8 +12,9 @@ import { GatewayKeysTab } from "./GatewayKeysTab.js";
 import { GatewayLogsTab } from "./GatewayLogsTab.js";
 import { GatewayRoutingTab, GatewaySettingsTab } from "./GatewaySettingsTab.js";
 import {
-  accountStatusLabel, formatCost, formatDateTime, formatTokens, providerLabel
+  accountStatusLabel, formatCost, formatDateTime, formatTokens, providerLabel, formatRequestsCost, accountName
 } from "./space-gateway-model.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./space-gateway.css";
 
 export type { SpaceGatewayClient } from "./gateway-client.js";
@@ -52,16 +54,22 @@ function reportCsv(report: GatewayReport): string {
   return [header.join(","), ...lines].join("\n") + "\n";
 }
 
+const dayPoints = (report: GatewayReport, value: (row: GatewayReportRow) => number) => report.days.map((row) => ({ t: `${row.key}T00:00:00.000Z`, value: value(row) }));
+
+const byUse = (rows: GatewayReportRow[]) => [...rows].sort((a, b) => b.costUsd - a.costUsd || b.requests - a.requests);
+
 function ReportTable({ rows, label, keyLabel }: { rows: GatewayReportRow[]; label: string; keyLabel: (key: string) => string }) {
+  // The per-account rollup counts requests that met a limit among the errors.
+  const limitsApart = rows.some((row) => row.rateLimited !== undefined);
   return (
     <div className="space-gateway-table-wrap"><table className="space-gateway-table" aria-label={label}>
-      <thead><tr><th>{label}</th><th>Requests</th><th>Errors</th><th>429s</th><th>Input</th><th>Cached</th><th>Output</th><th>Reasoning</th><th>Cost</th></tr></thead>
+      <thead><tr><th>{label}</th><th>Requests</th>{limitsApart ? <><th>Failed</th><th>At a limit</th></> : <th>Failed or at a limit</th>}<th>Input</th><th>Cached</th><th>Output</th><th>Reasoning</th><th>API value</th></tr></thead>
       <tbody>{rows.map((row) => (
         <tr key={row.key}>
-          <td>{keyLabel(row.key)}</td><td>{formatTokens(row.requests)}</td><td>{row.errors}</td><td>{row.rateLimited ?? "—"}</td><td>{formatTokens(row.inputTokens)}</td>
+          <td>{keyLabel(row.key)}</td><td>{formatTokens(row.requests)}</td><td>{row.errors.toLocaleString("en-US")}</td>{limitsApart ? <td>{(row.rateLimited ?? 0).toLocaleString("en-US")}</td> : null}<td>{formatTokens(row.inputTokens)}</td>
           <td>{formatTokens(row.cachedInputTokens)}</td><td>{formatTokens(row.outputTokens)}</td>
           <td title={`${row.reasoningReported} of ${row.requests} requests reported reasoning`}>{row.reasoningReported ? formatTokens(row.reasoningTokens) : "—"}</td>
-          <td>{formatCost(row.costUsd)}</td>
+          <td>{formatRequestsCost(row.costUsd, row.requests)}</td>
         </tr>
       ))}</tbody>
     </table></div>
@@ -76,7 +84,6 @@ const lostValue = (tokens: number | null, cost: number | null) => tokens === nul
 function LostTokensSection({ lost }: { lost: GatewayReport["lost"] }) {
   const weeks = [...new Set(lost.weeks.map((row) => row.week))].map((week) => ({ week,
     tokens: lost.weeks.filter((row) => row.week === week).reduce((sum, row) => sum + row.lostTokens, 0) }));
-  const peak = Math.max(1, ...weeks.map((row) => row.tokens));
   return (
     <section className="gw-card" aria-label="Lost tokens per week">
       <header><h3>Lost tokens per week</h3><span className="space-gateway-note">
@@ -84,9 +91,7 @@ function LostTokensSection({ lost }: { lost: GatewayReport["lost"] }) {
         {lost.totals.unpriced ? ` · ${lost.totals.unpriced} window${lost.totals.unpriced === 1 ? "" : "s"} without traffic to measure` : ""}
         {lost.totals.unobserved ? ` · ${lost.totals.unobserved} reset${lost.totals.unobserved === 1 ? "" : "s"} without a sample near them left out` : ""}</span></header>
       {lost.windows.length === 0 ? <p className="space-gateway-empty">No weekly reset in this period.</p> : <>
-        <div className="space-gateway-bars" role="img" aria-label="Lost tokens per week">
-          {weeks.map((row) => <span key={row.week} title={`Week of ${row.week}: ${formatTokens(row.tokens)} tokens lost`} style={{ height: `${Math.max(4, (row.tokens / peak) * 100)}%` }} />)}
-        </div>
+        <MagnitudeBars label="Lost tokens by week" format={formatTokens} rows={weeks.map((row) => ({ key: row.week, label: `Week of ${row.week}`, value: row.tokens }))} />
         <div className="space-gateway-table-wrap"><table className="space-gateway-table" aria-label="Lost per week">
           <thead><tr><th>Week of</th><th>Provider</th><th>Windows</th><th>Unused points</th><th>Tokens</th><th>API value</th></tr></thead>
           <tbody>{[...lost.weeks].reverse().map((row) => (
@@ -126,7 +131,7 @@ function ReportsTab({ client }: { client: SpaceGatewayClient }) {
       .then(([result, accounts]) => {
         if (cancelled) return;
         setReport(result);
-        setLabels(Object.fromEntries(accounts.data.map((account) => [account.id, account.label])));
+        setLabels(Object.fromEntries(accounts.data.map((account) => [account.id, accountName(account)])));
         setError(null);
       })
       .catch((reason) => { if (!cancelled) setError(errorText(reason, "Could not load the report.")); });
@@ -143,7 +148,6 @@ function ReportsTab({ client }: { client: SpaceGatewayClient }) {
     URL.revokeObjectURL(url);
   }
 
-  const peak = Math.max(1, ...(report?.days.map((row) => row.requests) ?? [1]));
   return (
     <div className="space-gateway-panel">
       <div className="space-gateway-toolbar">
@@ -159,21 +163,29 @@ function ReportsTab({ client }: { client: SpaceGatewayClient }) {
       {!report ? (error ? null : <p className="space-gateway-empty">Loading report…</p>) : <>
         {report.days.length === 0 ? <p className="space-gateway-empty">No requests in this period.</p> : <>
           <dl className="space-gateway-stats" aria-label="Report totals">
-            <Stat label="Requests" value={formatTokens(report.totals.requests)} detail={`${report.totals.errors} errors · ${report.totals.rateLimited ?? 0} 429s`} />
+            <Stat label="Requests" value={formatTokens(report.totals.requests)} detail={`${report.totals.errors.toLocaleString("en-US")} failed · ${(report.totals.rateLimited ?? 0).toLocaleString("en-US")} at a limit`} />
             <Stat label="Input tokens" value={formatTokens(report.totals.inputTokens)} detail={`${formatTokens(report.totals.cachedInputTokens)} cached`} />
             <Stat label="Output tokens" value={formatTokens(report.totals.outputTokens)} />
-            <Stat label="Cost (API equivalent)" value={formatCost(report.totals.costUsd)} />
+            <Stat label="API value" value={formatCost(report.totals.costUsd)} />
             <Stat label="Lost tokens" value={formatTokens(report.lost.totals.lostTokens)} detail={`${formatCost(report.lost.totals.lostCostUsd)} unused at weekly resets`} />
           </dl>
-          <div className="space-gateway-bars" role="img" aria-label="Requests per day">
-            {report.days.map((row) => (
-              <span key={row.key} title={`${row.key}: ${row.requests} requests`} style={{ height: `${Math.max(4, (row.requests / peak) * 100)}%` }} />
-            ))}
+          <div className="gw-two">
+            <section className="gw-card" aria-label="Requests per day">
+              <header><h3>Requests per day</h3></header>
+              <TrendChart dateOnly label="Requests per day" legendValue="sum" formatValue={(value) => formatTokens(Math.round(value))}
+                series={[{ id: "requests", label: "Requests", points: dayPoints(report, (row) => row.requests) },
+                  { id: "limits", label: "At a limit", color: "var(--gw-warning)", points: dayPoints(report, (row) => row.rateLimited ?? 0) },
+                  { id: "errors", label: "Failed", color: "var(--gw-critical)", points: dayPoints(report, (row) => row.errors) }]} />
+            </section>
+            <section className="gw-card" aria-label="API value per day">
+              <header><h3>API value per day</h3></header>
+              <TrendChart dateOnly label="API value per day" formatValue={formatCost} series={[{ id: "cost", label: "API value", points: dayPoints(report, (row) => row.costUsd) }]} />
+            </section>
           </div>
           <ReportTable rows={[...report.days].reverse()} label="Day" keyLabel={(key) => key} />
-          <ReportTable rows={report.models} label="Model" keyLabel={(key) => key} />
-          <ReportTable rows={report.providers} label="Provider" keyLabel={providerLabel} />
-          <ReportTable rows={report.accounts} label="Account" keyLabel={(key) => labels[key] ?? (key ? "Removed account" : "No account")} />
+          <ReportTable rows={byUse(report.models)} label="Model" keyLabel={(key) => key} />
+          <ReportTable rows={byUse(report.providers)} label="Provider" keyLabel={providerLabel} />
+          <ReportTable rows={byUse(report.accounts)} label="Account" keyLabel={(key) => labels[key] ?? (key ? "Removed account" : "No account")} />
           <section className="gw-card" aria-label="Fallbacks between providers">
             <header><h3>Fallbacks between providers</h3><span className="space-gateway-note">Space pool requests one provider refused and another was tried for</span></header>
             {report.fallbacks.length === 0 ? <p className="space-gateway-empty">No fallbacks in this period.</p> : (
@@ -216,6 +228,8 @@ export function SpaceGatewayDialog({ client = defaultGatewayClient, embedded = f
   const [focusAccountId, setFocusAccountId] = useState<string | null>(null);
   /** Routing's "Add Claude API key" shortcut: Accounts opens with that form. */
   const [addClaudeApiKey, setAddClaudeApiKey] = useState(false);
+  /** A dashboard figure opens Request logs on its own requests. */
+  const [logs, setLogs] = useState<{ filter: GatewayRequestLogFilter; range: GatewayDashboardRange } | null>(null);
   const [status, setStatus] = useState<GatewayStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
@@ -226,8 +240,7 @@ export function SpaceGatewayDialog({ client = defaultGatewayClient, embedded = f
   }, [client]);
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 30_000);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void refresh(), 30_000);
   }, [refresh]);
 
   const onSettingsSaved = useCallback((settings: GatewaySettings) => {
@@ -245,10 +258,10 @@ export function SpaceGatewayDialog({ client = defaultGatewayClient, embedded = f
         initialAdd={addClaudeApiKey ? "claude-api-key" : null} onChanged={() => void refresh()} />;
     }
     if (tab === "keys") return <GatewayKeysTab client={client} settings={settings} onChanged={() => void refresh()} />;
-    if (tab === "logs") return <GatewayLogsTab client={client} settings={settings} />;
+    if (tab === "logs") return <GatewayLogsTab client={client} settings={settings} initial={logs} />;
     if (tab === "reports") return <ReportsTab client={client} />;
     if (tab === "dashboard" || tab === "overview") {
-      return <GatewayDashboardTab client={client} status={status} onOpenLogs={() => setTab("logs")}
+      return <GatewayDashboardTab client={client} status={status} onOpenLogs={(filter, range) => { setLogs({ filter, range }); setTab("logs"); }}
         onOpenAccount={(accountId) => { setFocusAccountId(accountId); setTab("accounts"); }} />;
     }
     if (!status) return error ? null : <p className="space-gateway-empty">Loading Space Gateway…</p>;
@@ -258,7 +271,7 @@ export function SpaceGatewayDialog({ client = defaultGatewayClient, embedded = f
     }
     if (tab === "compression") return <GatewayCompressionTab key={status.settings.updatedAt} settings={status.settings} client={client} onSaved={onSettingsSaved} />;
     return <GatewaySettingsTab key={status.settings.updatedAt} settings={status.settings} status={status} client={client} onSaved={onSettingsSaved} />;
-  }, [tab, status, settings, error, client, refresh, onSettingsSaved, focusAccountId, addClaudeApiKey]);
+  }, [tab, status, settings, error, client, refresh, onSettingsSaved, focusAccountId, addClaudeApiKey, logs]);
 
   const page = embedded || fullscreen;
   return (
@@ -278,7 +291,7 @@ export function SpaceGatewayDialog({ client = defaultGatewayClient, embedded = f
         <div className="filter-tabs space-gateway-tabs" role="tablist" aria-label="Space Gateway sections">
           {tabs.map((item) => (
             <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={`filter-tab${tab === item.id ? " active" : ""}`}
-              onClick={() => { setFocusAccountId(null); setAddClaudeApiKey(false); setTab(item.id); }}>{item.label}</button>
+              onClick={() => { setFocusAccountId(null); setAddClaudeApiKey(false); setLogs(null); setTab(item.id); }}>{item.label}</button>
           ))}
         </div>
         {error ? <p className="space-gateway-alert" role="alert">{error}</p> : null}

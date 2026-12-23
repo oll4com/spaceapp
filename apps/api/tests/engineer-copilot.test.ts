@@ -15,6 +15,7 @@ import { engineerModelAllowed } from "../src/engineer-copilot/model-pin.js";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
+import { submitReady } from "./support/engineer-ready.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const OWNER = "user:operator";
@@ -41,16 +42,36 @@ describe("Engineer Copilot service", () => {
     tick(1);
     expect(await service.submit(OWNER, brief("Queue timeout again", [], { sourceRef: "nous_msg:abc" }))).toMatchObject({ duplicateOf: first.project.id });
     expect((await service.events(OWNER, { projectId: first.project.id })).map((event) => event.type).sort()).toEqual(["DUPLICATE", "SUBMITTED"]);
-    expect((await service.triage(OWNER, lead, first.project.id, { areas: ["scripts/space-queue*"] })).status).toBe("READY");
-    expect((await service.submit(OWNER, brief("Has areas", ["docs/**"]), { autoTriageSmall: false })).project.status).toBe("QUEUED");
+    await expect(service.submit(OWNER, brief("Queue timeout on Astra", [], { sourceRef: "nous_msg:abc", model: "gpt-6-astra" }))).rejects.toThrow("set gpt-6-astra on it with space_engineer_triage");
+    expect((await service.submit(OWNER, brief("Has areas", ["docs/**"]))).project.status).toBe("QUEUED");
+    // 23/12 (152 of 251 cancelled projects were duplicates or already done): nothing leaves QUEUED without the lead's check.
+    await expect(service.triage(OWNER, lead, first.project.id, { areas: ["scripts/space-queue*"] })).rejects.toThrow("needs your duplicate check");
+    await expect(service.setStatus(OWNER, first.project.id, "READY", { role: "LEAD", paneId: lead.id }, "go")).rejects.toThrow("triage it with your duplicate check");
+    expect((await service.triage(OWNER, lead, first.project.id, { areas: ["scripts/space-queue*"], check: { outcome: "NEW", evidence: "Not on dev.", compared: [] } })).status).toBe("READY");
+  });
+
+  it("23/12: a project of the same order is read before NEW, and a duplicate or finished one closes with its proof", async () => {
+    const { service, lead } = fixture();
+    const submit = async (title: string, extra = {}) => (await service.submit(OWNER, brief(title, ["docs/**"], extra))).project;
+    const first = await submit("Queue bound", { planId: "clipboard:abc", dedupeKey: "a" });
+    const second = await submit("Raise the queue bound", { planId: "clipboard:abc", dedupeKey: "b" });
+    expect((await service.similar(OWNER, second))[0]).toMatchObject({ id: first.id, sameOrder: true });
+    const fresh = (compared: string[]) => service.triage(OWNER, lead, second.id, { check: { outcome: "NEW", evidence: "Another step of the plan.", compared } });
+    await expect(fresh([])).rejects.toThrow(first.id);
+    await expect(service.triage(OWNER, lead, second.id, { check: { outcome: "DUPLICATE_OF", evidence: "Itself.", projectId: second.id } })).rejects.toThrow("duplicate of itself");
+    expect((await fresh([first.id])).status).toBe("READY");
+    const third = await submit("Queue bound again"), done = await submit("Old fix");
+    expect((await service.triage(OWNER, lead, third.id, { check: { outcome: "DUPLICATE_OF", evidence: "Same bound.", projectId: first.id } })).status).toBe("CANCELLED");
+    expect((await service.events(OWNER, { projectId: first.id, types: ["DUPLICATE"] }))[0]?.payload).toMatchObject({ duplicateId: third.id });
+    expect((await service.triage(OWNER, lead, done.id, { check: { outcome: "ALREADY_DONE", evidence: "On dev since 1a2b3c." } })).status).toBe("CANCELLED");
   });
 
   it("leases ten at once, skips a held area for the next project, and stops at the parallel limit", async () => {
     const { service, tick } = fixture();
-    await service.submit(OWNER, brief("Web shell", ["apps/web/src/features/docks/**"], { priority: 1 }));
+    await submitReady(service, OWNER, brief("Web shell", ["apps/web/src/features/docks/**"], { priority: 1 }));
     tick(1);
-    await service.submit(OWNER, brief("Web dock button", ["apps/web/src/features/docks/DockBar.tsx"], { priority: 1 }));
-    for (let index = 0; index < 11; index += 1) { tick(1); await service.submit(OWNER, brief(`Area ${index}`, [`packages/area-${index}/**`])); }
+    await submitReady(service, OWNER, brief("Web dock button", ["apps/web/src/features/docks/DockBar.tsx"], { priority: 1 }));
+    for (let index = 0; index < 11; index += 1) { tick(1); await submitReady(service, OWNER, brief(`Area ${index}`, [`packages/area-${index}/**`])); }
     const leased: string[] = [];
     for (;;) { const { project, reason } = await service.lease(OWNER, OPUS); if (!project) { expect(reason).toMatch(/10 projects run, the parallel limit is 10/); break; } leased.push(project.title); }
     expect(leased).toHaveLength(10);
@@ -62,7 +83,7 @@ describe("Engineer Copilot service", () => {
 
   it("sends an expired lease back to READY and blocks the project after the third", async () => {
     const { service, tick } = fixture();
-    const { project } = await service.submit(OWNER, brief("Flaky", ["apps/api/src/flaky.ts"]));
+    const { project } = await submitReady(service, OWNER, brief("Flaky", ["apps/api/src/flaky.ts"]));
     for (const expected of ["READY", "READY", "BLOCKED"]) {
       expect((await service.lease(OWNER, OPUS)).project?.id).toBe(project.id);
       tick(31);
@@ -82,14 +103,14 @@ describe("Engineer Copilot service", () => {
     expect(engineerModelAllowed("gpt-6-astra", false)).toBe(false);
     expect(engineerModelAllowed("gpt-6-astra", true)).toBe(true);
     const { service } = fixture();
-    await service.submit(OWNER, brief("Any", ["docs/x.md"]));
+    await submitReady(service, OWNER, brief("Any", ["docs/x.md"]));
     expect(await service.lease(OWNER, { ...OPUS, model: "claude:sonnet" })).toMatchObject({ project: null, reason: expect.stringMatching(/refused/) });
     expect((await service.lease(OWNER, { ...OPUS, model: "gpt-6-astra", claudeShut: true })).project?.title).toBe("Any");
   });
 
   it("holds a project that touches protected code until the operator releases it", async () => {
     const { service, lead } = fixture();
-    const { project } = await service.submit(OWNER, brief("Room switch", ["apps/web/src/features/pane-card/PaneCard.tsx"]));
+    const { project } = await submitReady(service, OWNER, brief("Room switch", ["apps/web/src/features/pane-card/PaneCard.tsx"]));
     expect(project).toMatchObject({ status: "NEEDS_DECISION", blockedReason: expect.stringMatching(/User-Protected Code/) });
     expect((await service.lease(OWNER, OPUS)).project).toBeNull();
     await expect(service.setStatus(OWNER, project.id, "READY", { role: "LEAD", paneId: lead.id }, "go")).rejects.toThrow(/operator approves/);
@@ -98,7 +119,7 @@ describe("Engineer Copilot service", () => {
 
   it("releases a protected project when the warm allowance is on", async () => {
     const { service, lead } = fixture();
-    const { project } = await service.submit(OWNER, brief("Warm fix", ["apps/web/src/features/pane-card/PaneCard.tsx"]));
+    const { project } = await submitReady(service, OWNER, brief("Warm fix", ["apps/web/src/features/pane-card/PaneCard.tsx"]));
     expect(project.status).toBe("NEEDS_DECISION");
     // Lead without warmAllowance still fails.
     await expect(service.setStatus(OWNER, project.id, "READY", { role: "LEAD", paneId: lead.id }, "go")).rejects.toThrow(/operator approves/);
@@ -109,8 +130,8 @@ describe("Engineer Copilot service", () => {
 
   it("runs a worker's own project: start, heartbeat, tickets, a held area, questions and done", async () => {
     const { service, worker, lead } = fixture();
-    const { project } = await service.submit(OWNER, brief("Queue verify", ["scripts/space-queue*"]));
-    const other = (await service.submit(OWNER, brief("Docs", ["docs/agents/**"]))).project;
+    const { project } = await submitReady(service, OWNER, brief("Queue verify", ["scripts/space-queue*"]));
+    const other = (await submitReady(service, OWNER, brief("Docs", ["docs/agents/**"]))).project;
     await service.lease(OWNER, OPUS);
     await service.lease(OWNER, OPUS);
     const pane = worker(project.id);
@@ -122,7 +143,7 @@ describe("Engineer Copilot service", () => {
     await expect(service.widenAreas(OWNER, pane, ["apps/web/src/App.tsx"])).rejects.toThrow(/User-Protected Code/);
     expect((await service.report(OWNER, pane, { message: "waiting on docs lock", status: "BLOCKED" })).project.status).toBe("BLOCKED");
     await expect(service.heartbeat(OWNER, pane, null)).rejects.toThrow(/no longer holds/);
-    const holder = (await service.submit(OWNER, brief("Queue script", ["scripts/space-queue.mjs"]))).project;
+    const holder = (await submitReady(service, OWNER, brief("Queue script", ["scripts/space-queue.mjs"]))).project;
     expect((await service.lease(OWNER, OPUS)).project?.id).toBe(holder.id);
     await expect(service.report(OWNER, pane, { message: "resume", status: "RUNNING" })).rejects.toThrow(new RegExp(`still held by ${holder.id}`));
     await service.setStatus(OWNER, holder.id, "CANCELLED", { role: "LEAD", paneId: lead.id }, "done elsewhere");
@@ -138,7 +159,7 @@ describe("Engineer Copilot service", () => {
 
   it("hands a worker's project to its quota successor, whose next then runs it (13/12 engproj:WcKqrCAp-Kwo)", async () => {
     const { service, worker, store } = fixture();
-    const { project } = await service.submit(OWNER, brief("Nous app WireGuard", ["apps/api/src/nous/**"]));
+    const { project } = await submitReady(service, OWNER, brief("Nous app WireGuard", ["apps/api/src/nous/**"]));
     await service.lease(OWNER, OPUS);
     const bob = worker(project.id);
     await service.next(OWNER, bob);
@@ -153,7 +174,7 @@ describe("Engineer Copilot service", () => {
 
   it("resumes a NEEDS_DECISION project once its question is answered, and lets its worker report DONE from there", async () => {
     const { service, repository, worker, lead, tick } = fixture();
-    const { project } = await service.submit(OWNER, brief("Azure tools", ["apps/api/src/azure/**"]));
+    const { project } = await submitReady(service, OWNER, brief("Azure tools", ["apps/api/src/azure/**"]));
     await service.lease(OWNER, OPUS);
     const pane = worker(project.id);
     await service.next(OWNER, pane);
@@ -171,27 +192,27 @@ describe("Engineer Copilot service", () => {
     await repository.createEvent({ ownerUserId: OWNER, projectId: project.id, paneId: lead.id, type: "ANSWER", message: "yes", payload: { questionId: second.question.id } });
     expect((await service.report(OWNER, pane, { message: "verified on stable", status: "DONE" })).project.status).toBe("DONE");
     // 12/12 engproj:5I3PzLegJzHT: NEEDS_DECISION reported with no question at all has nothing to wait for, so its worker may leave it.
-    const third = (await service.submit(OWNER, brief("Telemetry check", ["apps/api/src/telemetry/**"]))).project;
+    const third = (await submitReady(service, OWNER, brief("Telemetry check", ["apps/api/src/telemetry/**"]))).project;
     await service.lease(OWNER, OPUS);
     const thirdPane = worker(third.id);
     await service.next(OWNER, thirdPane);
     await service.report(OWNER, thirdPane, { message: "Opt-in or opt-out?", status: "NEEDS_DECISION" });
     expect((await service.report(OWNER, thirdPane, { message: "Nous said opt-in; done", status: "DONE" })).project.status).toBe("DONE");
     // 12/12 engproj:RGtKGPebBicr: an answered project whose area another project leased meanwhile may end, not resume.
-    const fourth = (await service.submit(OWNER, brief("Billing", ["apps/api/src/billing/**"]))).project;
+    const fourth = (await submitReady(service, OWNER, brief("Billing", ["apps/api/src/billing/**"]))).project;
     await service.lease(OWNER, OPUS);
     const fourthPane = worker(fourth.id);
     await service.next(OWNER, fourthPane);
     const fourthAsk = await service.ask(OWNER, fourthPane, "Ship?");
     await service.report(OWNER, fourthPane, { message: "asking", status: "NEEDS_DECISION" });
-    const overlap = (await service.submit(OWNER, brief("Billing tools", ["apps/api/src/billing/tools.ts"]))).project;
+    const overlap = (await submitReady(service, OWNER, brief("Billing tools", ["apps/api/src/billing/tools.ts"]))).project;
     expect((await service.lease(OWNER, OPUS)).project?.id).toBe(overlap.id);
     await service.answer(OWNER, fourthAsk.question.id, "yes", { role: "LEAD", paneId: lead.id });
     expect((await service.project(OWNER, fourth.id)).status).toBe("NEEDS_DECISION");
     await expect(service.report(OWNER, fourthPane, { message: "resume", status: "RUNNING" })).rejects.toThrow(new RegExp(`still held by ${overlap.id}`));
     expect((await service.report(OWNER, fourthPane, { message: "deployed", status: "DONE" })).project.status).toBe("DONE");
     // A protected-code hold has no worker pane: an answer leaves it for the operator.
-    const held = (await service.submit(OWNER, brief("Warm", ["apps/web/src/App.tsx"]))).project;
+    const held = (await submitReady(service, OWNER, brief("Warm", ["apps/web/src/App.tsx"]))).project;
     const ask = await repository.createEvent({ ownerUserId: OWNER, projectId: held.id, paneId: null, type: "QUESTION", message: "May I?", payload: {} });
     await service.answer(OWNER, ask.id, "no", { role: "LEAD", paneId: lead.id });
     expect((await service.project(OWNER, held.id)).status).toBe("NEEDS_DECISION");
@@ -225,9 +246,9 @@ describe("Engineer Copilot routes", () => {
 
       expect((await app.inject({ method: "GET", url: `${url}/state` })).statusCode).toBe(401);
       expect((await app.inject({ method: "GET", url: `${url}/state`, headers })).json()).toMatchObject({ metadata: { role: "LEAD", settings: { parallelLimit: 10 } }, projects: [] });
-      expect((await app.inject({ method: "PUT", url: `${url}/settings`, headers, payload: { paused: false, parallelLimit: 25, autoTriageSmall: true } })).json().metadata.settings.parallelLimit).toBe(25);
+      expect((await app.inject({ method: "PUT", url: `${url}/settings`, headers, payload: { paused: false, parallelLimit: 25 } })).json().metadata.settings.parallelLimit).toBe(25);
       const submitted = await app.inject({ method: "POST", url: `${url}/projects`, headers, payload: brief("Route project", ["docs/**"]) });
-      expect(submitted.json()).toMatchObject({ duplicateOf: null, project: { source: "OPERATOR", status: "READY" } });
+      expect(submitted.json()).toMatchObject({ duplicateOf: null, project: { source: "OPERATOR", status: "QUEUED" } });
       const projectId = submitted.json().project.id as string;
 
       const leadBridge = bridgeOf(lead.id);
@@ -253,7 +274,7 @@ describe("Engineer Copilot state route (18/12: the whole history every 15 s froz
     const service = createEngineerCopilotService({ repository, store: new InMemorySpaceStore() });
     const pane = { id: "pane:lead00001", mode: "ENGINEER_COPILOT", engineerCopilotMetadata: null } as unknown as Pane;
     const app = Fastify();
-    registerEngineerCopilotRoutes(app, service, { store: { getPane: async () => pane } as never, routeOptions: {}, authenticatedOwner: async () => OWNER, assertPaneAccess: async () => undefined,
+    registerEngineerCopilotRoutes(app, service, { store: { getPane: async () => pane, getUserSettings: async () => ({}), listRooms: async () => [], listPanes: async () => [] } as never, routeOptions: {}, authenticatedOwner: async () => OWNER, assertPaneAccess: async () => undefined,
       parseBody: (schema, body) => schema.parse(body), parseQuery: (schema, query) => schema.parse(query), audit: async () => undefined });
     const event = (type: "REPORT" | "HEARTBEAT" | "QUESTION" | "ANSWER", message: string, payload = {}) => repository.createEvent({ ownerUserId: OWNER, projectId: null, paneId: null, type, message, payload });
     const question = await event("QUESTION", "old question");

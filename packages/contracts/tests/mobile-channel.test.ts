@@ -30,7 +30,7 @@ describe("the pairing QR", () => {
     expect(() => decodeMobilePairQr(rawQr({ ...qr(), k: b64(31) }), 1)).toThrow();
     expect(() => decodeMobilePairQr(rawQr({ ...qr(), extra: 1 }), 1)).toThrow();
     expect(() => decodeMobilePairQr(rawQr({ ...qr(), u: [], r: null }), 1)).toThrow();
-    expect(() => decodeMobilePairQr(encodeMobilePairQr(qr()), 2_000_000_000)).toThrow("expired");
+    expect(() => decodeMobilePairQr(encodeMobilePairQr(qr()), 2_000_000_000)).toThrow(expect.objectContaining({ code: "PAIR_CODE_EXPIRED" }));
     expect(() => decodeMobilePairQr("spaceapp://pair?x=1", 1)).toThrow("Not a SpaceApp pairing code");
   });
 });

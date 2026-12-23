@@ -1,6 +1,6 @@
 /** Why a Space guard refused a call on purpose (a refusal, never a mistake): callers branch on this code, never on the error's words (plan eGnPLOrIPPAU Φ1.1). */
 export const NOUS_HOLD_CODES = [
-  "PANE_BUSY", "PANE_NOT_READY", "PROMPT_CHANGED", "ROOM_FULL", "AMBIGUOUS_REF", "NOT_FOUND", "PRIVATE_ADDRESS", "SECRET_PATH", "PRIVATE_FILE",
+  "PANE_BUSY", "PANE_NOT_READY", "PROMPT_CHANGED", "ROOM_FULL", "BROWSER_PANES_FULL", "AMBIGUOUS_REF", "NOT_FOUND", "PRIVATE_ADDRESS", "SECRET_PATH", "PRIVATE_FILE",
   "LINK_DOWN", "QUOTA_NO_ROOM", "OPERATOR_TURN_OWNS", "OPERATOR_HOLDS_CONTROL", "ALREADY_DONE", "NEEDS_OPERATOR_SOURCE", "SCHEMA", "OPERATOR_RESTORED",
   // Space Control refusals (plan eGnPLOrIPPAU Φ1.1 3/3).
   "SESSION_CHANGED", "MODEL_UNSUPPORTED", "MODEL_NOT_IN_MENU", "VAULT_FILL", "MCP_HELD", "MCP_ASK", "NO_SESSION", "PANE_CLOSED", "MISSING_ID",
@@ -24,7 +24,29 @@ export const NOUS_HOLD_CODES = [
   // Pane selection and the safety guard (Φ1.1 14): no pane matched the target, a named pane is not in the room, Jev held a destructive action.
   "NO_PANE_MATCH", "NO_PANE_NAMED", "SAFETY_HELD",
   // A pane's CLI session ended (exited, asleep or failed) before the keystroke (Φ1.1 15); hostState names the host's status when it is known.
-  "CLI_ENDED"
+  "CLI_ENDED",
+  // Φ3 (28): another task has this objective; a Design, Video or Engineer pane takes requests, not runs; an artifact that is no image.
+  "OBJECTIVE_TAKEN", "REQUESTS_ONLY", "NOT_IMAGE",
+  // Φ3 (29): a site down for both readers, a web search over its time, a campaign with failed deliverability checks.
+  "SITE_DOWN", "SEARCH_SLOW", "CHECKS_FAILED",
+  // Φ3 (35): a Marketing post approved or retried after its time passed by 24 hours.
+  "MARKETING_STALE",
+  // Why Nous's send to a pane was refused (engproj:uEXOslOC8i22): the pane is the operator's (for Nous, for a lane), its question is open, or it has an unfinished task;
+  "OPERATOR_PANE", "LANE_OPERATOR_PANE", "QUESTION_OPEN", "PANE_HAS_TASK",
+  // a save already asked, on a done that leaves work, with no done report since the last work, or held by the second check;
+  "SAVE_REPEATED", "WORK_LEFT", "NO_DONE_REPORT", "SAVE_CHECK",
+  // the pane's model or CLI cannot take it, its provider has no balance or Gemini quota, it did not reopen, or a promote already runs or waits for an idle pane;
+  "MODEL_UNAVAILABLE", "QUOTA_NO_BALANCE", "GEMINI_NO_QUOTA", "REOPEN_FAILED", "NO_AI_CLI", "PROMOTE_IN_FLIGHT", "PROMOTE_NEEDS_IDLE",
+  // the text needs the operator, breaks their rule, names an account to check, or sets focus for a time;
+  "NEEDS_APPROVAL", "NEVER_BUY", "OPERATOR_RULE", "ACCOUNT_CHECK", "TIMED_FOCUS", "FAST_CHANNEL",
+  // the call names no room, the pane left its room mid-send, the work is elsewhere already, or this turn, lane or autonomy level may not act.
+  "MISSING_ROOM", "PANE_LEFT_ROOM", "WORK_ELSEWHERE", "OTHER_TURN", "NOT_LANE_TOOL", "AUTONOMY",
+  // Φ6 (7): another pane holds the browser account on another route; a tab a handoff, a control lease or a Vault fill keeps open.
+  "BROWSER_ROUTE", "TAB_STAYS",
+  // Φ3 (47): a key the CLI screen did not answer; a CLI a forced restart did not replace; a copilot question no copilot has.
+  "NO_SCREEN_CHANGE", "CLI_NOT_REPLACED", "QUESTION_GONE",
+  // Φ3 (51): a copilot item already decided; an approved answer whose question went with its CLI session.
+  "ITEM_DECIDED", "SESSION_GONE"
 ] as const;
 export type NousHoldCode = (typeof NOUS_HOLD_CODES)[number];
 const HOLD_CODES: ReadonlySet<string> = new Set(NOUS_HOLD_CODES);

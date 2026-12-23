@@ -12,7 +12,7 @@ import { assertCliPaneCompatible, assertNormalCliSession } from "./pane-guards.j
 import { idParamSchema, parseBody, parseQuery } from "./route-parsing.js";
 import { grantsFromOperatorLine, noteOperatorPromoteLine } from "./queue-operator-grants.js";
 import { recordAudit } from "./request-audit.js";
-import { classifyPaneApproval } from "./room-agent-guardrails.js";
+import { classifyPaneApproval } from "./cli-adapters/approval.js";
 
 /** Named keys only, never text (SpaceApp Android's key bar, plan clipboard:1cZ-YxU8zS2O N1). */
 const PANE_KEYS = { ESCAPE: "\u001b", CTRL_C: "\u0003", UP: "\u001b[A", DOWN: "\u001b[B", LEFT: "\u001b[D", RIGHT: "\u001b[C", TAB: "\t",

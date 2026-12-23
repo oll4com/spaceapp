@@ -67,6 +67,7 @@ export function registerMakeAppRoutes(app: FastifyInstance, deps: MakeAppRouteDe
     if (allowed.length && !allowed.includes(String(request.ip).replace(/^::ffff:/, ""))) {
       sendApiError(reply, 403, "MAKE_IP_FORBIDDEN", "This address may not use the SpaceApp key."); return null;
     }
+    // format: http-header
     const given = /^Bearer\s+(.+)$/i.exec(String(request.headers.authorization ?? ""))?.[1]?.trim() ?? "";
     if (!given || !timingSafeEqual(digest(given), digest(expected))) { sendApiError(reply, 401, "MAKE_KEY_INVALID", "A valid SpaceApp key is required."); return null; }
     const admins = ((await deps.store.listUsersWithRoomCounts?.()) ?? []).filter((user) => user.role === "ADMIN" && !user.disabled);

@@ -13,6 +13,7 @@ import {
 import {
   Info,
   CheckCircle2,
+  ChevronDown,
   CircleAlert,
   DockExpand,
   Layers,
@@ -181,12 +182,14 @@ export interface DockChipOption<T extends string> {
   tone?: "attention";
 }
 
-export function DockChips<T extends string>({ options, value, onChange, label, className }: {
+export function DockChips<T extends string>({ options, value, onChange, label, className, closed }: {
   options: ReadonlyArray<DockChipOption<T>>;
   value: T;
   onChange: (value: T) => void;
   label: string;
   className?: string;
+  /** The closed sections, by title: each heading then opens and closes its own (the stylesheet hides a closed one's chips). */
+  closed?: { has: (title: string) => boolean; toggle: (title: string) => void };
 }) {
   const id = useId();
   const chip = (option: DockChipOption<T>) => {
@@ -214,8 +217,14 @@ export function DockChips<T extends string>({ options, value, onChange, label, c
   return (
     <div className={cx("dock-kit-chips", className)} role="group" aria-label={label}>
       {sections.map((section, index) => section.title ? (
-        <div key={section.title} className="dock-kit-chips-section" role="group" aria-labelledby={`${id}-${index}`}>
-          <span id={`${id}-${index}`} className="dock-kit-chips-heading">{section.title}</span>
+        <div key={section.title} className={cx("dock-kit-chips-section", closed?.has(section.title) && "is-closed")} role="group" aria-labelledby={`${id}-${index}`}>
+          {closed ? (
+            <button type="button" id={`${id}-${index}`} className="dock-kit-chips-heading" aria-expanded={!closed.has(section.title)} onClick={() => closed.toggle(section.title)}>
+              {section.title}
+              {/* Wrapped: the shell paints expanded buttons with a direct icon child as active toggles. */}
+              <span className="dock-kit-chips-chevron" aria-hidden="true"><ChevronDown /></span>
+            </button>
+          ) : <span id={`${id}-${index}`} className="dock-kit-chips-heading">{section.title}</span>}
           {section.options.map(chip)}
         </div>
       ) : chip(section.options[0]!))}
@@ -371,6 +380,8 @@ function DockConfirmDialog({ title, message, confirmLabel = "Confirm", cancelLab
  */
 export function useDockConfirm(): {
   confirm: (options: DockConfirmOptions) => Promise<boolean>;
+  /** Closes an open question as not accepted. */
+  cancelConfirm: () => void;
   confirmDialog: ReactNode;
 } {
   const [request, setRequest] = useState<DockConfirmOptions | null>(null);
@@ -391,6 +402,8 @@ export function useDockConfirm(): {
     resolve?.(accepted);
   }, []);
 
+  const cancelConfirm = useCallback(() => settle(false), [settle]);
+
   useEffect(() => () => {
     resolverRef.current?.(false);
     resolverRef.current = null;
@@ -399,5 +412,5 @@ export function useDockConfirm(): {
   const confirmDialog = request ? (
     <DockConfirmDialog {...request} onCancel={() => settle(false)} onConfirm={() => settle(true)} />
   ) : null;
-  return { confirm, confirmDialog };
+  return { confirm, cancelConfirm, confirmDialog };
 }

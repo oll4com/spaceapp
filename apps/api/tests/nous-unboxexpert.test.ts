@@ -5,6 +5,8 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clipboardItemSchema, UBX_GOAL_ID, UBX_PLAN_IDS, UBX_REFRESH_MS, unboxExpertReportSchema, type UnboxExpertSnapshot } from "@space/contracts";
 import { createUnboxExpert, readUnboxExpertSnapshot, registerUnboxExpertRoute, unboxExpertPlans, UBX_SNAPSHOT_STALE_MS } from "../src/nous/unboxexpert.js";
+import { nousToolDefinitions } from "../src/nous/tool-definitions.js";
+import { wireUnboxExpert } from "../src/nous/unboxexpert-wiring.js";
 
 const NOW = Date.parse("2026-12-20T13:00:00Z");
 const AT = new Date(NOW).toISOString();
@@ -79,6 +81,20 @@ describe("UnboxExpert read model", () => {
     expect(unboxExpertReportSchema.parse(first)).toMatchObject({ goalId: UBX_GOAL_ID, refreshMs: UBX_REFRESH_MS });
   });
 
+  it("totals the campaigns and leaves a total unknown when one campaign was not read", async () => {
+    const stats = { byStatus: { SENT: 5 }, bounced: { hard: 0, soft: 0 }, replied: 1, complained: 0 };
+    const campaigns = { campaigns: vi.fn(async () => ["a", "b"].map((id) => ({ id, name: id, status: "SENT", senderId: "msender:xSCl6N3IieNN" }))),
+      stats: vi.fn(async () => stats), list: vi.fn(async () => ({ health: { sendable: 7 } })) };
+    const values = async () => {
+      const report = await createUnboxExpert({ ...dependencies(), campaigns: campaigns as never, snapshotPath: await snapshot(data) }).report("user:operator");
+      return report.sources.find((entry) => entry.id === "campaigns")!.metrics.map((metric) => metric.value);
+    };
+    expect(await values()).toEqual([7, 10, 2]);
+    campaigns.stats.mockRejectedValueOnce(new Error("down"));
+    campaigns.list.mockRejectedValueOnce(new Error("down"));
+    expect(await values()).toEqual([null, null, null]);
+  });
+
   it("keeps the authenticated API and the shared service on the same report with no-store caching", async () => {
     const service = createUnboxExpert({ ...dependencies(), snapshotPath: await snapshot(data) });
     const app = Fastify();
@@ -92,6 +108,38 @@ describe("UnboxExpert read model", () => {
       expect(response.statusCode).toBe(200);
       expect(response.headers["cache-control"]).toBe("private, no-store");
       expect(response.json().report).toEqual(await service.report("user:operator"));
+    } finally { await app.close(); }
+  });
+
+  it("names each table with its row count and gives a source's rows on demand (22/12: 128k characters a read)", async () => {
+    const table = { id: "stores", label: "Clicks by store", columns: [{ id: "store", label: "Store" }], rows: [{ id: "a", cells: { store: "Shop A" } }, { id: "b", cells: { store: "Shop B" } }] };
+    const service = createUnboxExpert({ ...dependencies(), snapshotPath: await snapshot({ ...data, sources: [{ ...data.sources[0], tables: [table] }] }) } as never);
+    const report = await service.report("user:operator");
+    const all = JSON.parse((await service.status("user:operator")).result);
+    expect(all.sources.map((entry: { id: string }) => entry.id)).toEqual(report.sources.map((entry) => entry.id));
+    expect(all.sources.find((entry: { id: string }) => entry.id === "sales")).toEqual({ ...report.sources.find((entry) => entry.id === "sales"), tables: [{ id: "stores", label: "Clicks by store", rows: 2 }] });
+    for (const entry of report.sources) expect(JSON.parse((await service.status("user:operator", entry.id)).result)).toEqual(entry);
+    const ids = report.sources.map((entry) => entry.id);
+    expect(nousToolDefinitions({ copilots: true }).find((tool) => tool.name === "space_ubx_status")!.description).toContain(`(${ids.slice(0, -1).join(", ")} or ${ids.at(-1)})`);
+    expect(await service.status("user:operator", "nope")).toMatchObject({ ok: false, result: expect.stringContaining("sales") });
+  });
+
+  it("reads the operator's requests once per report, however many there are (39 full derives, 22/12)", async () => {
+    const deps = dependencies(), app = Fastify();
+    const all = Array.from({ length: 250 }, (_, index) => ({ messageId: `nous_msg:${index}`, planIds: [] }));
+    const requests = {
+      page: vi.fn(async (_owner: string, { before, limit }: { before?: string; limit: number }) => {
+        const rest = all.slice(before ? all.findIndex((row) => row.messageId === before) + 1 : 0);
+        return { requests: rest.slice(0, limit), hasMore: rest.length > limit };
+      }),
+      since: vi.fn(async () => all)
+    };
+    const service = wireUnboxExpert(app, { store: deps.store, notifications: { list: async () => [] }, copilots: {}, config: {}, routeOptions: {} } as never,
+      { listDecisions: deps.decisions } as never, { get: deps.goal }, requests as never, async () => "user:operator");
+    try {
+      await service.report("user:operator");
+      expect(requests.page.mock.calls.length + requests.since.mock.calls.length).toBe(1);
+      expect(requests.since).toHaveBeenCalledWith("user:operator", "");
     } finally { await app.close(); }
   });
 });

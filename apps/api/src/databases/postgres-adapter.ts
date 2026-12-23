@@ -174,8 +174,7 @@ export class PostgresAdapter implements DatabaseAdapter {
           t.table_type !== "VIEW" &&
           (!rowCountsMap.has(`${t.table_schema}.${t.table_name}`) ||
             rowCountsMap.get(`${t.table_schema}.${t.table_name}`) === 0)
-      )
-      .slice(0, 200);
+      );
 
     if (unverifiedTables.length > 0) {
       const CHUNK_SIZE = 15;
@@ -257,7 +256,7 @@ export class PostgresAdapter implements DatabaseAdapter {
         schemaname AS schema_name,
         tablename AS table_name,
         indexname AS index_name,
-        indexdef
+        (SELECT indisunique FROM pg_index WHERE indexrelid = format('%I.%I', schemaname, indexname)::regclass) AS is_unique
       FROM pg_indexes
       WHERE schemaname NOT IN ('information_schema', 'pg_catalog')
     `);
@@ -311,10 +310,10 @@ export class PostgresAdapter implements DatabaseAdapter {
 
           const idxs: DatabaseIndexMeta[] = indexRes.rows
             .filter((idx: { schema_name: string; table_name: string }) => idx.schema_name === sName && idx.table_name === t.table_name)
-            .map((idx: { index_name: string; indexdef: string }) => ({
+            .map((idx: { index_name: string; is_unique: boolean }) => ({
               name: idx.index_name,
-              columns: [], // defined in indexdef
-              unique: idx.indexdef.toLowerCase().includes("unique index")
+              columns: [],
+              unique: idx.is_unique
             }));
 
           tables.push({

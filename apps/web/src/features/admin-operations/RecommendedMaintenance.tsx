@@ -49,7 +49,8 @@ export function RecommendedMaintenance({ client, onBusyChange }: { client: Recom
         const next = run ? runs.find(r => r.id === run.id) : runs.find(r => ["CLI_MAINTENANCE_PLAN", "CLI_MAINTENANCE_APPLY"].includes(r.operationType));
         if (!disposed && generation === requestGeneration.current) {
           needsRefresh = next?.status === "QUEUED" || next?.status === "RUNNING";
-          if (next) {
+          // A day-old check no longer matches the installed versions: start from a new one.
+          if (next && !(next.operationType === "CLI_MAINTENANCE_PLAN" && Date.now() - Date.parse(next.updatedAt) > 86_400_000)) {
             setRun(next);
             const parsed = maintenancePlanSchema.safeParse(next.result.plan);
             if (parsed.success && initializedPlan.current !== parsed.data.planId) {

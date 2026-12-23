@@ -12,7 +12,7 @@ import { parseBody } from "./route-parsing.js";
 const agentAppearanceSettings = new Set(["uiTheme", "modernAppearance", "modernIconPack", "uiBackground", "liquidGlassTint", "roomTheme", "uiZoom", "sensitiveDataMasked", "uiLanguage", "agentLanguage"]);
 const agentRefusedSettings = new Set(["nous", "notifications", "suppressNotifications", "livePane", "voice", "promptVariables", "promptVariablesEnabled",
   "promptVariablesAutoExpandOnSubmit", "history", "paneHibernate", "browserIdle", "workspaceQuickActions", "projectPresets", "worktreeDefaultEnabled", "roomWorktreeOverrides",
-  "jobCopilot", "mailCopilot", "marketingCopilot", "freelanceCopilot", "design", "appStudio", "video", "securityCopilot", "monitoringCopilot", "engineerCopilot"]);
+  "jobCopilot", "mailCopilot", "marketingCopilot", "freelanceCopilot", "design", "appStudio", "video", "securityCopilot", "monitoringCopilot", "engineerCopilot", "engineerCopilotEnabled"]);
 
 /** Provider settings and per-user settings; the parent retains authentication, CSRF, errors and rate limits. */
 export function registerSettingsRoutes(app: FastifyInstance, options: {

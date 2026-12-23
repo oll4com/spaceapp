@@ -42,7 +42,7 @@ export function buildFreeLedger(input: { accounts: Array<{ provider: GatewayProv
       else if (spent.costUsd > 0 || spent.tokens === 0) left = Math.max(0, Math.round((grant.amount - spent.costUsd) * 100) / 100);
     }
     const listed = input.poolModels?.data.find((row) => row.provider === provider)?.models ?? [];
-    const models = listed.filter((id) => gatewayPoolModelFree(provider, id) !== false && (provider !== "OPENROUTER" || id.endsWith(":free"))).slice(0, 200);
+    const models = listed.filter((id) => gatewayPoolModelFree(provider, id) !== false && (provider !== "OPENROUTER" || id.endsWith(":free")));
     const lastDay = days.filter((row) => row.requests > 0).map((row) => row.day).sort().at(-1) ?? null;
     return [{ provider, label: GATEWAY_FREE_POOL_NAMES[provider]!, kind: grant ? "GRANT" : "FREE_TIER",
       granted: grant ? { amount: grant.amount, unit: grant.unit, ...(grant.sharedUsd ? { sharedUsd: grant.sharedUsd } : {}) } : null, since: grant ? grant.since : null, validUntil: grant?.validUntil ?? null,

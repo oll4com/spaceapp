@@ -107,6 +107,7 @@ const actionSteps: Partial<Record<string, string>> = {
 
 function taskFailureMessage(code: string | null, task: SnapshotView["tasks"][number]): string {
   if (code === "PROVIDER_FAILED") return "Provider check failed. Reconnect and retry this step.";
+  if (code === "PROVIDER_QUOTA_LIMITED") return "The free model's usage limit is reached for now. Your installation is fine; retry this step later.";
   if (code === "LEASE_EXPIRED_RECONCILE") return "This step was interrupted. Check its current state before retrying.";
   if (code === "ACTION_ADAPTER_UNAVAILABLE") return "This tool cannot be checked on this installation. Remove it from your selection or install its runtime.";
   if (code === "ACTION_STATE_UNKNOWN") return "The previous action could not be verified. Check the installation and retry.";

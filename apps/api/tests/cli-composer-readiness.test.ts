@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { CliTerminalManager, cliComposerReady } from "../src/cli-terminal.js";
-import { claudeRoomState, roomComposerHolds, roomComposerNotReady, roomTerminalState } from "../src/room-terminal-screen.js";
+import { CliTerminalManager } from "../src/cli-terminal.js";
+import { cliComposerReady } from "../src/cli-adapters/readiness.js";
+import { claudeRoomState, roomComposerHolds, roomComposerNotReady, roomTerminalState } from "../src/cli-adapters/screen.js";
 
 // Composer screens captured in tmux on 2026-10-14 (trimmed).
 const idle = {
@@ -214,9 +215,11 @@ it("lets an idle Claude session read as idle when its room screen cannot tell (R
   expect(claudeRoomState("UNKNOWN", { busy: false, status: "shell" })).toBe("IDLE");
   expect(claudeRoomState("RUNNING", { busy: false, status: "idle" })).toBe("IDLE");
   expect(claudeRoomState("IDLE", { busy: true, status: "busy" })).toBe("RUNNING");
-  // A question or a status Claude does not call idle keeps what the screen says.
-  expect(claudeRoomState("WAITING_FOR_INPUT", { busy: false, status: "waiting" })).toBe("WAITING_FOR_INPUT");
-  expect(claudeRoomState("UNKNOWN", { busy: false, status: "waiting" })).toBe("UNKNOWN");
+  // 23/12 Alex/Bob: Claude waits at a question whose footer lost a letter ("enter to selec "), so the screen alone read idle.
+  const menu = "  Ask · Double wake\n  ❯ 1. Yes, fix it (Recommended)\n    2. No\n    3. Type something else\n\n  ↑/↓ to navigate · enter to selec  · esc to cancel";
+  expect(claudeRoomState(roomTerminalState(menu), { busy: false, status: "waiting" })).toBe("WAITING_FOR_INPUT");
+  expect(claudeRoomState("UNKNOWN", { busy: false, status: "waiting" })).toBe("WAITING_FOR_INPUT");
+  // No status from Claude keeps what the screen says.
   expect(claudeRoomState("UNKNOWN", { busy: false, status: null })).toBe("UNKNOWN");
 });
 

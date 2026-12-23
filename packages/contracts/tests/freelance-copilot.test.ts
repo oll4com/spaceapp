@@ -39,6 +39,17 @@ describe("Freelance Copilot contracts", () => {
     expect(freelanceChannelOfSender("jobs@angel.co")).toBe("WELLFOUND");
   });
 
+  it("takes Freelancer.com and Gun.io as channels on their defaults (22/12, Emma's account update was refused)", () => {
+    const { settings } = defaultFreelanceCopilotPaneMetadata();
+    for (const [channel, sender] of [["FREELANCER", "noreply@notifications.freelancer.com"], ["GUNIO", "noreply@gun.io"]] as const) {
+      expect(freelanceChannelSchema.parse(channel)).toBe(channel);
+      expect(freelanceChannelSettings(settings, channel)).toMatchObject({ enabled: true, autonomyCap: "FULL" });
+      expect(freelanceUrlMatchesChannel(FREELANCE_CHANNEL_LOGIN_URLS[channel], channel)).toBe(true);
+      expect(freelanceChannelOfSender(sender)).toBe(channel);
+      expect(freelanceOffPlatformIssues("See https://example.com/x", channel)).toContain("outside-link");
+    }
+  });
+
   it("validates the metadata strictly and applies the lower of pane and channel autonomy", () => {
     const { settings } = freelanceCopilotPaneMetadataSchema.parse({ version: 1, settings: { autonomy: "RULES", channels: { FIVERR: { enabled: true, autonomyCap: "ASSIST", dailyCap: 5 } } } });
     expect(effectiveFreelanceAutonomy(settings, "UPWORK")).toBe("RULES");

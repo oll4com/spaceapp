@@ -79,7 +79,12 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
   if (deps.selftest) registerNousSelftest(app, { routeOptions, ...deps.selftest });
   registerUserSkillRoutes(app, { routeOptions, owner: deps.owner, setNote: deps.setNote });
 
-  app.get("/api/nous", routeOptions, async (request) => ({ state: await service.state(await deps.owner(request)) }));
+  // `?draft=1`: only the text being written, which the dock reads twice a second (the whole state is ~28 KB).
+  app.get("/api/nous", routeOptions, async (request) => {
+    const owner = await deps.owner(request);
+    const { draft } = parseQuery(z.object({ draft: z.literal("1").optional() }), request.query);
+    return draft ? { draft: service.draft(owner) } : { state: await service.state(owner) };
+  });
   // The copilot panes' one read of the predicate: reviews and campaigns it covers show as "Nous reviewing", with no badge or Approve.
   app.get("/api/nous/approvals", routeOptions, async (request) => ({ nousReviewing: Boolean(await deps.coversApproval?.(await deps.owner(request)).catch(() => false)) }));
 
@@ -315,7 +320,7 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
         + "as broker.mjs.previous and restarts space-vault-broker.service; if it does not come back, the old one is restored. Agents keep filling under the current delegation; no unlock is needed."
         + (report ? `\n\n${report}` : ""),
       // Audit §4 item 5 (plan USQ6ktIIN_1D): the ledger scores every reinstall; the operator approved each one asked so far.
-      options: ["Yes", "No"], recommendation: `${reason} Prediction: yes (95%).`, refs: { prediction: { answer: "yes", confidence: 95 } }, action: { type: "VAULT_BROKER_REINSTALL" } }) };
+      options: ["Yes", "No"], recommendation: reason, refs: { prediction: { optionId: "approve", confidence: 95 } }, action: { type: "VAULT_BROKER_REINSTALL" } }) };
   });
 
   app.get("/api/nous/decisions/:id/files", routeOptions, async (request) => {

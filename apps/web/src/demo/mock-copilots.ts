@@ -183,8 +183,8 @@ export class MockCopilots {
       case "mailCopilotSettings": return { metadata: defaultMailCopilotPaneMetadata() };
       case "updateMailCopilotSettings": return { metadata: args[1] };
       case "updateMailCopilotView": return { view: null };
-      case "mailAccounts": return { accounts: [{ email: mailbox, access: "full", inPane: true, unread: 2, error: null }] };
-      case "mailLabels": return { labels: [{ id: "INBOX", name: "Inbox", type: "system", unread: 2 }, { id: "Label_clients", name: "Clients", type: "user", unread: 0 }] };
+      case "mailAccounts": return { accounts: [{ email: mailbox, access: "full", inPane: true, unread: 2, total: threads.length, error: null }] };
+      case "mailLabels": return { labels: [{ id: "INBOX", name: "Inbox", type: "system", unread: 2, total: threads.length }, { id: "Label_clients", name: "Clients", type: "user", unread: 0 }] };
       case "mailThreads": return { threads: threads.map(row => ({ account: mailbox, threadId: row.threadId, messageId: `${row.threadId}-m1`, from: { ...row.from },
         subject: row.subject, snippet: row.snippet, receivedAt: at, unread: row.unread, starred: false, hasAttachment: false, messageCount: 1,
         labelIds: row.unread ? ["INBOX", "UNREAD"] : ["INBOX"] })), nextPageToken: null, errors: [] };

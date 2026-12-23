@@ -10,7 +10,7 @@ describe('native CLI mode controls', () => {
   it.each([
     ['codex', '/plan', '/permissions'], ['claude', '/plan', '/permissions'],
     ['qwen', '/plan', '/approval-mode'],
-    ['kimi', '/plan', '/permission'], ['grok', '/plan', '/always-approve'],
+    ['kimi', '/plan', '/permission'],
     ['cursor', '/plan', '/settings']
   ])('%s submits its own native slash controls', (runtime, plan, permissions) => {
     expect(resolveCliModeShortcut(`cli:${runtime}`, 'plan')).toEqual({ text: plan, enter: true });
@@ -24,13 +24,15 @@ describe('native CLI mode controls', () => {
   });
   it('uses Reasonix native YOLO key and OpenCode command palette without auto-confirming', () => {
     expect(resolveCliModeShortcut('cli:deepseek', 'permissions')).toEqual({ text: '\x19', enter: false });
-    expect(resolveCliModeShortcut('cli:opencode', 'plan')).toEqual({ text: '\t', enter: false });
-    expect(resolveCliModeShortcut('cli:opencode', 'permissions')).toEqual({ prefix: '\x10', text: 'auto-approve permissions', enter: false });
+    expect(resolveCliModeShortcut('cli:opencode', 'plan')).toEqual({ text: '\x1b[Z', enter: false });
+    expect(resolveCliModeShortcut('cli:opencode', 'permissions')).toEqual({ prefix: '\x10', text: 'permissions', enter: false });
   });
   it('maps Oh My Pi, Qoder, Droid and Muse to the controls their TUIs actually have', () => {
     expect(resolveCliModeShortcut('cli:omp', 'plan')).toEqual({ text: '/plan', enter: true });
     expect(resolveCliModeShortcut('cli:qoder', 'plan')).toEqual({ text: '/plan', enter: true });
     expect(resolveCliModeShortcut('cli:qoder', 'permissions')).toEqual({ text: '\x1b[Z', enter: false });
+    expect(resolveCliModeShortcut('cli:grok', 'plan')).toEqual({ text: '/plan', enter: true });
+    expect(resolveCliModeShortcut('cli:grok', 'permissions')).toEqual({ text: '\x1b[Z', enter: false });
     expect(resolveCliModeShortcut('cli:droid', 'plan')).toEqual({ text: '\x1b[Z', enter: false });
     expect(resolveCliModeShortcut('cli:droid', 'permissions')).toEqual({ text: '\x0c', enter: false });
     expect(resolveCliModeShortcut('cli:muse', 'permissions')).toEqual({ text: '/permissions', enter: true });
@@ -48,6 +50,15 @@ describe('native CLI mode controls', () => {
     expect(ids('cli:codex')).toEqual(OSK_CLI_COMMANDS.map(command => command.id).filter(id => id !== 'plan_goal'));
     expect(ids('cli:claude')).toContain('plan_goal');
     expect(cliShortcutCommandsForRuntime('cli:muse')).toBe(cliShortcutCommandsForRuntime('cli:muse'));
+  });
+  it.each([
+    ['codex', '/status', '/usage', '?'], ['claude', '/status', '/usage', '/help'], ['copilot', '/context', '/usage', '/help'],
+    ['cursor', '/about', '/usage', undefined], ['deepseek', '/status', '/context', '/help'], ['droid', '/status', '/stats', '/help'],
+    ['gemini', '/context', '/usage', '/help'], ['grok', '/session-info', '/usage ', '/help'], ['omp', '/session', '/usage', '/hotkeys'],
+    ['opencode', '/status', '/stats', '/help']
+  ])('sends %s its own status, usage and help commands', (runtime, ...expected) => {
+    const commands = cliShortcutCommandsForRuntime(`cli:${runtime}`);
+    expect(['status', 'usage', 'help'].map(id => commands.find(command => command.id === id)?.text)).toEqual(expected);
   });
   it('leaves Hermes planning task for the operator to complete', () => {
     expect(resolveCliModeShortcut('cli:hermes', 'plan')).toEqual({ text: '/plan ', enter: false });

@@ -1,10 +1,10 @@
-import { logGmailRateLimit, noteJobGmailCall } from "./gmail-quota-log.js";
+import { gmailErrorDetail, gmailRefusal, logGmailRateLimit, noteJobGmailCall } from "./gmail-quota-log.js";
 import { JOB_APPLY_INTERVIEW_LABEL, JOB_APPLY_MAIL_LABELS, JOB_APPLY_MAIL_LEGACY_OTHER_LABEL, JOB_APPLY_MAIL_ROOT_LABEL, JOB_APPLY_OLD_INTERVIEW_LABEL, type JobApplyMailCategory } from "@space/contracts";
 import { messageText } from "../dot-connectors.js";
 import { GmailMailboxError } from "./gmail-mailbox.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
 import { forgetGmailLabels } from "../mail-copilot/gmail-labels-cache.js";
-export { GMAIL_QUOTA_WINDOW_MS, gmailCallKind, jobGmailAccount, logGmailRateLimit, noteGmailCall, noteJobGmailCall } from "./gmail-quota-log.js";
+export { GMAIL_QUOTA_WINDOW_MS, gmailCallKind, gmailRefusal, jobGmailAccount, logGmailRateLimit, noteGmailCall, noteJobGmailCall } from "./gmail-quota-log.js";
 
 // Job Copilot files application emails under Gmail labels with the gmail.modify grant (MAIL_ORGANIZE): it
 // creates the "Job Applications" labels, files a whole thread under one and, for confirmations and rejections, takes
@@ -21,24 +21,6 @@ export interface GmailTriageMessage {
   labelIds: string[];
   /** The message has a List-Unsubscribe header (mailing lists, job alerts). */
   listUnsubscribe?: boolean;
-}
-
-// Gmail answers per-user rate limits with 403 as well as 429; only these reasons mean a missing grant.
-const scopeReasons = new Set(["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "forbidden"]);
-const rateLimitReasons = new Set(["userRateLimitExceeded", "rateLimitExceeded", "RATE_LIMIT_EXCEEDED", "dailyLimitExceeded"]);
-
-/** Gmail's own reason and message from an error body (bounded; Gmail error bodies carry no tokens). */
-export function gmailErrorDetail(body: Record<string, unknown>): { reason: string | null; message: string | null } {
-  const error = body.error as { message?: unknown; status?: unknown; errors?: Array<{ reason?: unknown }> } | undefined;
-  const reason = [error?.errors?.[0]?.reason, error?.status].find((value) => typeof value === "string" && value) as string | undefined;
-  return { reason: reason ?? null, message: typeof error?.message === "string" ? error.message.slice(0, 200) : null };
-}
-
-/** A per-user rate limit (403 or 429) or a missing grant (403 with a scope reason or none); null for anything else. */
-export function gmailRefusal(status: number, body: Record<string, unknown>): "RATE_LIMIT" | "SCOPE" | null {
-  const { reason } = gmailErrorDetail(body);
-  if (status === 429 || (status === 403 && reason && rateLimitReasons.has(reason))) return "RATE_LIMIT";
-  return status === 403 && (!reason || scopeReasons.has(reason)) ? "SCOPE" : null;
 }
 
 export function gmailErrorMessage(status: number, body: Record<string, unknown>): string {

@@ -34,6 +34,7 @@ export async function folderFiles(refs: readonly string[], stat?: FolderStat): P
   if (!stat) return [...refs];
   const files = new Set<string>();
   for (const ref of refs) {
+    // format: id-prefix
     const listing = /^(?:artifact|mailrev):/.test(ref) ? null : await stat(ref).catch(() => null);
     const inside = listing?.folder ? (listing.entries ?? []).filter((entry) => !entry.folder).map((entry) => `${ref.replace(/\/+$/, "")}/${entry.name}`) : [];
     for (const file of inside.length ? inside : [ref]) files.add(file);

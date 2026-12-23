@@ -318,13 +318,12 @@ describe("Codex Windows chat UI", () => {
   });
 
   it("gives the footer model picker the CLI shortcuts popover surface in every theme", () => {
-    const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
-    expect(css).toMatch(/\.terminal-model-popover-quick \{[^}]*border-radius: var\(--shortcuts-popover-radius, 16px\);[^}]*background: var\(--room-surface-soft, var\(--room-surface, #181b1d\)\);[^}]*padding: 12px;/s);
-    const themes = [["modern-theme.css", '[data-ui-theme="modern"]'], ["codex-theme.css", ':root[data-interface-theme="codex"]'], ["motion-theme.css", ':root[data-interface-theme="motion"]']] as const;
-    for (const [file, theme] of themes) {
-      const themeCss = readFileSync(resolve(__dirname, "../src/features/ui-theme", file), "utf8");
-      const rule = themeCss.split("}").find((block) => block.includes(`${theme} .terminal-shortcuts-popover,`));
-      expect(rule, file).toContain(`${theme} .terminal-model-popover-quick`);
+    const read = (file: string) => readFileSync(resolve(__dirname, "../src", file), "utf8");
+    expect(read("features/terminal-pane/cli-popovers.css")).toMatch(
+      /:is\(\.terminal-shortcuts-popover, \.terminal-plans-popover, \.terminal-model-popover-quick\)\[role\] \{[^}]*border-radius:[^}]*background: var\(--pop-surface\);/s);
+    // No older sheet may paint one of them on its own again.
+    for (const file of ["styles.css", "features/ui-theme/modern-theme.css"]) {
+      expect(read(file), file).not.toMatch(/\.terminal-shortcuts-popover|(?<!:not\()\.terminal-model-popover-quick/);
     }
   });
 

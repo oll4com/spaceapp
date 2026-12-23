@@ -25,10 +25,11 @@ function Rail({ overrides, onPopovers }: { overrides: Partial<CollapsedRoomRailP
       navigation={{
         desktopToolbarActions: [], roomToolbarActions: [], workspaceNavigationActions: [], workspaceDetailActionIds: [], isAdminMode: false,
         canAdmin: false, onModeChange: vi.fn(), runDesktopAction: vi.fn(), renderDesktopCreateTools: () => null, renderWorkspaceAction: () => null,
-        setWorkspaceNavigationDetail: vi.fn(), availablePanes: 16, emptySlots: undefined
+        setWorkspaceNavigationDetail: vi.fn(), availablePanes: 16, emptySlots: undefined, searchTargets: undefined
       }}
       roomNavigation={{ previousRoom: { id: "room:prev", name: "Earlier" } as Room, nextRoom: null, selectRoom: vi.fn(async () => undefined) }}
       docks={{ isSideSurfaceOpen: false, activeSideSurface: "rooms", sideSurfaceToggleLabel: () => "Show rooms", toggleSideSurface: vi.fn() }}
+      paneFilters={{ filters: [], onChange: vi.fn(), shownCount: 4, totalCount: 4 }}
       liveRail={liveRail}
       onActivateLive={vi.fn()}
       liveDisabled={false}
@@ -96,6 +97,20 @@ describe("CollapsedRoomRail", () => {
     expect(hiddenNous.container.querySelector('[data-rail-id="nous"]')).toBeNull();
     expect(hiddenNous.container.querySelector('[data-rail-id="notifications"]')).not.toBeNull();
     unread.total = 0;
+  });
+
+  it("opens the pane filters menu from its icon, which shows how many filters are on", () => {
+    const toggleSideSurface = vi.fn();
+    const docks = { isSideSurfaceOpen: false, activeSideSurface: "rooms" as const, sideSurfaceToggleLabel: () => "Show rooms", toggleSideSurface };
+    render(<Rail overrides={{ docks, paneFilters: { filters: ["running", "nous"], onChange: vi.fn(), shownCount: 1, totalCount: 4 } }} />);
+    const button = screen.getByRole("button", { name: "Pane filters" });
+    expect(button.querySelector(".room-rail-count")?.textContent).toBe("2");
+    expect(screen.queryByRole("dialog", { name: "Pane filters" })).toBeNull();
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog", { name: "Pane filters" })).toBeTruthy();
+    expect(toggleSideSurface).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog", { name: "Pane filters" })).toBeNull();
   });
 
   it("opens the rail icon menu on right click", () => {

@@ -73,16 +73,12 @@ describe("needs-you: a question back or a problem report keeps the card open", (
   it("typed words are a question back only when they clearly ask back; in doubt they are an answer (both polarities)", () => {
     const kind = (input: { text?: string; option?: string; back?: "UNCLEAR" | "PROBLEM" }, payload: Record<string, unknown> = { ask }) =>
       needsYouBackKind({ source: "AGENT", title: "Andy needs you", body: "", payload }, input);
-    for (const text of ["Δεν καταλαβαίνω ποιο τιμολόγιο εννοείς", "δεν καταλαβα τι ζητας", "I don't understand what you need from me", "This is not clear", "Ασαφές",
-      "Εξήγησέ μου τι θα αλλάξει", "What do you mean by header", "I need more information", "Χρειάζομαι περισσότερες πληροφορίες", "Which invoice is this about?", "ποιο τιμολογιο;"]) {
-      expect([text, kind({ text })]).toEqual([text, "UNCLEAR"]);
-    }
-    // The lead's examples: "understood, go on" with and without accents, and its English twin, are answers.
-    for (const text of ["καταλαβα, προχωρα", "Κατάλαβα, προχώρα", "I understand, proceed", "Understood, go on", "red", "ναι", "Use the blue one from last month",
-      "Yes, and can you also add the logo to every invoice we send this year?", "Όχι, γιατί να αλλάξει;", "μη μου το εξηγήσεις, προχώρα", "No need to explain it to me, go on"]) {
+    // Φ1.3: words are never read; whatever they say, they are an answer unless a button says back.
+    for (const text of ["Δεν καταλαβαίνω ποιο τιμολόγιο εννοείς", "What do you mean by header", "Which invoice is this about?", "καταλαβα, προχωρα", "red", "ναι",
+      "There is a problem: the page is blank", "Failed", "Απέτυχε", "Need links/steps", "Χρειάζομαι link/βήματα"]) {
       expect([text, kind({ text })]).toEqual([text, null]);
     }
-    for (const text of ["There is a problem: the page is blank", "Failed", "Απέτυχε", "Need links/steps", "Χρειάζομαι link/βήματα"]) expect([text, kind({ text })]).toEqual([text, "PROBLEM"]);
+    for (const option of ["Failed", "Απέτυχε", "Need links/steps", "Χρειάζομαι link/βήματα"]) expect([option, kind({ option })]).toEqual([option, "PROBLEM"]);
     // An option is a problem report only when it is one of the preset ones; the button always counts; a field form is never read as words.
     expect(kind({ option: "Failed" })).toBe("PROBLEM");
     expect(kind({ option: "There is a problem", text: "the page is blank" })).toBe("PROBLEM");
@@ -135,11 +131,11 @@ describe("needs-you: a question back or a problem report keeps the card open", (
   it("typed words that ask back or report a problem keep the card open; every other answer closes it as before", async () => {
     let f = await fixture();
     const unclear = await f.fresh();
-    expect((await f.answer(unclear, { text: "Δεν καταλαβαίνω ποιο τιμολόγιο εννοείς" })).json()).toMatchObject({ routed: "PANE", notification: { status: "READ", payload: { back: [{ kind: "UNCLEAR", text: "Δεν καταλαβαίνω ποιο τιμολόγιο εννοείς" }] } } });
+    expect((await f.answer(unclear, { text: "Δεν καταλαβαίνω ποιο τιμολόγιο εννοείς", back: "UNCLEAR" })).json()).toMatchObject({ routed: "PANE", notification: { status: "READ", payload: { back: [{ kind: "UNCLEAR", text: "Δεν καταλαβαίνω ποιο τιμολόγιο εννοείς" }] } } });
     // Words for Nous keep the card-answer envelope its readers parse; the note after it makes a question back a correction, never exempt as an answer.
     const n = await fixture();
     const nous = await n.fresh({ ask: { ...ask, answer: { kind: "NOUS" } } });
-    expect((await n.answer(nous, { text: "What do you mean by header" })).json()).toMatchObject({ routed: "NOUS", notification: { status: "READ", payload: { back: [{ kind: "UNCLEAR", to: { kind: "NOUS", name: "Nous" } }] } } });
+    expect((await n.answer(nous, { text: "What do you mean by header", back: "UNCLEAR" })).json()).toMatchObject({ routed: "NOUS", notification: { status: "READ", payload: { back: [{ kind: "UNCLEAR", to: { kind: "NOUS", name: "Nous" } }] } } });
     const asked = n.deps.send.mock.calls[0]![1];
     expect(asked).toBe(`[Alpha · Andy] My answer to "${QUESTION}": What do you mean by header\n(Card stays open: the operator asked back (the card was not clear to them: a correction); reply on this same card ${nous}, never a new one.)`);
     expect(cardAnswerOnly(asked)).toBe(false);
@@ -158,7 +154,7 @@ describe("needs-you: a question back or a problem report keeps the card open", (
     expect(cardAnswerOnly(problem)).toBe(true);
     expect((await f.answer(done, { option: "Done, all good" })).json()).toMatchObject({ routed: "ACK", notification: { status: "ACKED" } });
 
-    for (const input of [{ option: "red" }, { text: "καταλαβα, προχωρα" }, { text: "I understand, proceed" }, { option: "blue", text: "as last time" }]) {
+    for (const input of [{ option: "red" }, { text: "καταλαβα, προχωρα" }, { text: "Δεν καταλαβαίνω ποιο τιμολόγιο εννοείς" }, { text: "Failed" }, { option: "blue", text: "as last time" }]) {
       const id = await f.fresh();
       const closed = (await f.answer(id, input)).json() as { notification: SpaceNotification; display: string };
       expect(closed.notification).toMatchObject({ status: "ACKED", payload: { answer: { text: [input.option, input.text].filter(Boolean).join(": ") } } });
@@ -178,7 +174,7 @@ describe("needs-you: a question back or a problem report keeps the card open", (
     f.state.paneOpen = false;
     // An answer for a closed pane is refused as before; a question back is not.
     expect((await f.answer(id, { option: "red" })).statusCode).toBe(409);
-    const reply = await f.answer(id, { text: "Which invoice is this about?" });
+    const reply = await f.answer(id, { text: "Which invoice is this about?", back: "UNCLEAR" });
     expect(reply.json()).toMatchObject({ routed: "NOUS", display: "Sent to Nous. The card stays open: Nous's reply comes back on it." });
     expect(f.deps.sendToPane).not.toHaveBeenCalled();
     expect(f.deps.send.mock.calls[0]![1]).toBe(`My answer to "${QUESTION}": Which invoice is this about?\n(Card stays open: the operator asked back (the card was not clear to them: a correction); reply on this same card ${id}, never a new one.)`);
@@ -192,7 +188,7 @@ describe("needs-you: a question back or a problem report keeps the card open", (
     const f = await fixture();
     const id = await f.raise();
     f.state.paneOpen = false;
-    await f.answer(id, { text: "Which invoice is this about?" });
+    await f.answer(id, { text: "Which invoice is this about?", back: "UNCLEAR" });
     const notices = createNousPaneNotices({ notifications: f.notifications, ledger: async () => [] });
     const waiting = (await notices.open(owner)).find((card) => card.id === id)!;
     const released = await notices.release(owner, waiting, [{ text: "It is invoice 2026-041, the one for the March order." }]);
@@ -224,7 +220,7 @@ describe("needs-you: a question back or a problem report keeps the card open", (
     const off = await fixture();
     off.state.nousOn = false;
     const toNous = await off.raise({ payload: { ask: { ...ask, answer: { kind: "NOUS" } } } });
-    expect((await off.answer(toNous, { text: "Failed" })).json()).toMatchObject({ routed: "NOUS", notification: { payload: { back: [{ kind: "PROBLEM", to: { kind: "SPACE" }, added: NEEDS_YOU_BACK_NOBODY }] } } });
+    expect((await off.answer(toNous, { text: "Failed", back: "PROBLEM" })).json()).toMatchObject({ routed: "NOUS", notification: { payload: { back: [{ kind: "PROBLEM", to: { kind: "SPACE" }, added: NEEDS_YOU_BACK_NOBODY }] } } });
     expect((await off.thread(toNous)).row.waitingFor).toBe("OPERATOR");
   });
 
@@ -268,7 +264,7 @@ describe("needs-you: a question back or a problem report keeps the card open", (
   it("a card closed while its asker owes the reply writes an UPDATE with the reason on the same Thread; his own later answer does not", async () => {
     const f = await fixture();
     const id = await f.raise();
-    await f.answer(id, { text: "Which invoice is this about?" });
+    await f.answer(id, { text: "Which invoice is this about?", back: "UNCLEAR" });
     const open = await f.thread(id);
     expect(await f.notifications.resolve(owner, `agent:needs-you:${pane.id}`, "the pane said it no longer needs the operator (needs-you --needs none)")).toBe(1);
     const closed = await f.thread(id);

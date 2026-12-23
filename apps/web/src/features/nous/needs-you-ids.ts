@@ -24,6 +24,7 @@ const PREFIXES = [...Object.keys(LABELS), "pane"].join("|");
 // Not inside a URL, a path or another id (the character before it), and the id's own characters to its end.
 const ID = new RegExp(`(?<![\\w/=?&#.:@-])(${PREFIXES}):([A-Za-z0-9_-]{6,})(?![\\w-])`, "g");
 // "Andy (pane:abc)": the name already says it; the bracket goes.
+// format: id-prefix
 const AFTER_NAME = new RegExp(`\\s*\\((?:pane|room|cli_session):[A-Za-z0-9_-]{6,}\\)`, "g");
 
 const stem = (word: string) => word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().slice(0, 4);
@@ -43,5 +44,6 @@ export function labelIds(text: string, language: UiLanguage, panes?: ReadonlyMap
       if (word && space && label.join(" ").split(" ").some((named) => named.length >= 4 && stem(named) === stem(word))) return word;
       return `${word ?? ""}${space}${label[language === "el" ? 0 : 1]}`;
     })
+    // format: id-prefix
     .replace(/(?<![\w/:-])(qm|pct):(\d{2,6})\b/g, (_guest, kind: string, id: string) => `${kind === "qm" ? "VM" : "CT"} ${id}`)).join("");
 }

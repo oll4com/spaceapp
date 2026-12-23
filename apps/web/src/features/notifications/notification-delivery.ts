@@ -33,6 +33,7 @@ export function deliverNotifications(notifications: SpaceNotification[], setting
   const channels = resolveNotificationSettings(settings);
   let chimed = false;
   const shown = new Set<string>();
+  const toasts: SpaceNotification[] = [];
   // Every new record (until 31/10 the newest 5 of a refresh); one toast a pane (below) merges a burst.
   for (const notification of notifications) {
     if (!notificationChannelEnabled(channels, notification.source, "inApp")) continue;
@@ -55,7 +56,9 @@ export function deliverNotifications(notifications: SpaceNotification[], setting
     }
     const shownOnDesktop = notificationChannelEnabled(channels, notification.source, "desktop")
       && showDesktopNotification({ title, body: notification.body, tag: notification.id, onClick: () => openNotification(notification) });
-    if (!shownOnDesktop && channels.channels.toast) pushNotificationToast(notification);
+    if (!shownOnDesktop && channels.channels.toast) toasts.push(notification);
     if (channels.channels.sound && !chimed && notification.severity !== "INFO") { playChime("notification"); chimed = true; }
   }
+  // The batch comes newest first; pushed oldest first, the newest is the card on screen.
+  for (const toast of toasts.reverse()) pushNotificationToast(toast);
 }

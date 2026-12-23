@@ -39,3 +39,29 @@ went over 2 min only on 7/12 (6 messages). Slow Dones are a separate lever from 
 
 Replay estimate (first tool answer past the threshold + median 3.3 s step to `space_reply_now`), turns since 6/12 15:40:
 p50 49.5 s → ~13 s, p90 70 s → ~32 s. Measure again with the same queries after a few days on dev/stable.
+
+## 22/12: one ToolSearch round before every first answer (plan clipboard:y53qIzTT8fWv step 9)
+
+62 operator turns, stable 20-22/12, Claude Code session times: every one opened with a `ToolSearch` round (p50 5.1 s, p90 13.1 s), 57 had to load
+`space_reply_now` itself that way; p50 4 model rounds to the first answer. `mcp.ts` now marks that one tool `anthropic/alwaysLoad` on OPERATOR
+turns (lanes, INBOX and DECISION lists unchanged). Checked on Claude Code 2.1.355 with a fake MCP server: with the mark the reply is the first call.
+Not measured yet: whether Nous answers before its reads; compare the same split on stable after a promote.
+
+### The step after the first is the wait
+
+67 answered operator turns, stable 20-22/12 (step log):
+
+| | p50 | p90 |
+|---|---|---|
+| Turn start to prompt | 0.7 s | |
+| To the chosen route | 1.6 s | 3.2 s |
+| First tool call | 10.6 s | 26.4 s |
+| The model step after the first calls (compaction, 120k window) | 28 s | 46.8 s |
+| First answer | 37.1 s | 90.6 s |
+
+Queue and model choice cost next to nothing. A reply in the first step came at 10.7 s p50 (13 turns); after reads at 41.4 s (34 turns), and with
+the final message only at 56.9 s (16 turns). `TURN_PROMPT.OPERATOR` now asks for `space_reply_now` in the first step, beside the reads.
+
+Replay of real prompts (Opus 5.5 high, tools that do nothing, 120k window, `space_reply_now` preloaded in both): old wording 5 prompts, p50 55.9 s;
+new wording 8 prompts, 6 answered in the first step at 7.8-11.8 s, 2 at 69-71 s (turns with no listed operator message).
+Not measured on stable: compare the same split after a promote. Open: a 200k window needs the operator's approval (decision 3c4a8346).

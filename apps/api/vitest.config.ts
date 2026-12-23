@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { shortTmpRoot } from "./tests/support/short-tmp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const testTmp = shortTmpRoot(undefined, 66);
 
 export default defineConfig({
   resolve: {
@@ -33,7 +34,14 @@ export default defineConfig({
     setupFiles: ["./tests/support/isolate-plugins.ts", "./tests/support/isolate-programs.ts", "./tests/support/chrome-sandbox.ts"],
     // A Codex pane's TMPDIR (83 bytes) leaves no room for a test's Unix socket (~107 bytes): listen fails with EINVAL. Only past 66
     // bytes, where the Postgres tests' socket no longer fits anyway: the pane host's /tmp is private, so Docker cannot bind-mount from it.
-    env: { TMPDIR: shortTmpRoot(undefined, 66) },
+    env: {
+      TMPDIR: testTmp,
+      // No test app reads or writes this server's Space Memory (30 MB in /opt/spaceapp/docs), whatever env it gives getApiConfig: the default
+      // folder is read at import, so it is set here and not in a setup file. A folder that does not exist reads as empty memory.
+      SPACE_HOST_DOCS_ROOT: path.join(testTmp, `space-test-docs-${process.pid}`),
+      // Nor this server's live Sentry issues (23/12: 10 open ones failed the Monitoring route test); a missing file reads as no token.
+      SPACE_SENTRY_READ_TOKEN_FILE: path.join(testTmp, `space-test-no-sentry-${process.pid}`)
+    },
     maxWorkers: 2,
     minWorkers: 1,
     // Most API tests build the whole app; on the shared public-host that alone can pass 5 s under load

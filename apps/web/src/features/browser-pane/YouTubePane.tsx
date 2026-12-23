@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { agentFilesFolderLabel, type Pane, type UserLink, type VideoAsset } from '@space/contracts';
 import { api } from '../../api.js';
 import type { UiTheme } from '../../ui-theme.js';
+import { isBrowserHostAway } from "./browser-status.js";
 import { takeYouTubeBrowseIntent } from "./youtube-browse-intent.js";
 import { ManagedYouTubeBrowser } from './ManagedYouTubeBrowser.js';
 import { YouTubeNativePlayer, type YouTubeNativePlayerHandle } from './YouTubeNativePlayer.js';
@@ -39,6 +40,7 @@ export function YouTubePane(props: YouTubePaneProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountSwitching, setAccountSwitching] = useState(false);
   const [accountRevision, setAccountRevision] = useState(0);
+  const hostAway = useRef(false);
   const accountButton = useRef<HTMLButtonElement | null>(null);
   const accountMenu = useRef<HTMLDivElement | null>(null);
   const [accountPosition, setAccountPosition] = useState({ left: 8, top: 8, maxHeight: 320 });
@@ -349,7 +351,9 @@ export function YouTubePane(props: YouTubePaneProps) {
           save(restored);
         } else setMode('browse');
       } catch (cause) {
-        if (!disposed) setError(cause instanceof Error ? cause.message : t('YouTube could not restore.'));
+        if (disposed) return;
+        hostAway.current = isBrowserHostAway(cause);
+        setError(cause instanceof Error ? cause.message : t('YouTube could not restore.'));
       }
     };
     void load();
@@ -358,7 +362,7 @@ export function YouTubePane(props: YouTubePaneProps) {
   }, [pane.id, observerOnly, reload]);
 
   useEffect(() => {
-    if (mode !== 'loading' || !error || !/UPSTREAM_UNAVAILABLE|BROWSER_HOST_UNAVAILABLE|network|fetch|502|503/i.test(error)) return;
+    if (mode !== 'loading' || !error || !hostAway.current) return;
     const timer = window.setTimeout(() => setReload((value) => value + 1), 5000);
     return () => window.clearTimeout(timer);
   }, [mode, error]);

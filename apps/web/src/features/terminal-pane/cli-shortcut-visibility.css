@@ -1,13 +1,7 @@
-.cli-shortcut-visibility {
-  min-width: 0;
-  display: grid;
-  gap: 0.35rem;
-}
-
 .cli-shortcut-visibility-grid {
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
   gap: 0.15rem 0.6rem;
 }
 
@@ -20,19 +14,13 @@
   gap: 0.4rem;
 }
 
-/* A compact switch: the shortcut name is the label, the ENABLED/DISABLED text is redundant here. */
-.cli-shortcut-visibility-item .space-toggle-state {
-  display: none;
-}
-
 .cli-shortcut-visibility-name {
   min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  color: var(--room-text, #f4efe5);
-  font-size: 0.74rem;
-  font-weight: 500;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-sm);
   line-height: 1.3;
 }
 
@@ -40,7 +28,7 @@
   flex: 0 0 auto;
   width: 0.85rem;
   height: 0.85rem;
-  color: var(--room-muted, #a7a59e);
+  color: var(--room-muted, #a9adb6);
 }
 
 .cli-shortcut-visibility-name span {
@@ -55,21 +43,21 @@
 }
 
 .cli-shortcut-visibility-reset {
-  justify-self: start;
+  margin-block: 0.4rem 0.6rem;
   min-height: 1.6rem;
   padding: 0 0.6rem;
   border: 1px solid color-mix(in srgb, var(--room-border, #303437) 80%, transparent);
   border-radius: 5px;
   background: color-mix(in srgb, var(--room-surface, #141617) 70%, transparent);
-  color: var(--room-text, #f4efe5);
-  font-size: 0.7rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-xs);
   cursor: pointer;
 }
 
 .cli-shortcut-visibility-reset:hover:not(:disabled),
 .cli-shortcut-visibility-reset:focus-visible {
-  border-color: var(--room-accent, #6db7aa);
-  background: color-mix(in srgb, var(--room-accent, #6db7aa) 15%, transparent);
+  border-color: var(--room-accent, #8fabff);
+  background: color-mix(in srgb, var(--room-accent, #8fabff) 15%, transparent);
 }
 
 .cli-shortcut-visibility-reset:disabled {

@@ -3,7 +3,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { healthSendable, mailAddressDomain, mailSuppressed, type MailCampaign, type MailCampaignCheck, type MailCampaignEvent, type MailCampaignSend,
   type MailCampaignStats, type MailCampaignStatus, type MailContact, type MailContactHealthPatch, type MailContactInput, type MailHealth, type MailList,
   type MailListHealth, type MailSender, type MailSuppression, type MailSuppressionInput, type MailTemplate, type MailTemplateContent,
-  type MailTemplateVersion, type MailMadeBy, type MailOpenHit, type MailTrackedMessage, type MailEgressRoute } from "@space/contracts";
+  type MailTemplateVersion, type MailMadeBy, type MailOpenHit, type MailHitNetworkKind, type MailHitAgentKind, type MailTrackedMessage, type MailEgressRoute } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 import { rollbackKeepingError } from "./rollback.js";
 import { judgeHits, type JudgedHit } from "./mail-hit-verdict.js";
@@ -26,9 +26,9 @@ export type MailTemplateCreateRecord = Pick<MailTemplate, "ownerUserId" | "name"
 export type MailListCreateRecord = Omit<MailList, "id" | "archivedAt" | "createdAt" | "updatedAt">;
 export type MailListPatch = Partial<Pick<MailList, "name" | "description" | "consentBasis" | "archivedAt">>;
 export interface MailContactFilter { listId?: string; health?: MailHealth[]; q?: string; limit?: number; offset?: number }
-export type MailCampaignCreateRecord = Omit<MailCampaign, "id" | "status" | "fingerprint" | "approval" | "audience" | "pauseReason" | "createdAt" | "updatedAt">;
+export type MailCampaignCreateRecord = Omit<MailCampaign, "id" | "status" | "fingerprint" | "approval" | "audience" | "pauseReason" | "pauseCode" | "createdAt" | "updatedAt">;
 export type MailCampaignPatch = Partial<Pick<MailCampaign, "name" | "goal" | "templateId" | "templateVersion" | "senderId" | "listIds" | "schedule" | "pacing"
-  | "status" | "fingerprint" | "approval" | "audience" | "testSeeds" | "track" | "pauseReason">>;
+  | "status" | "fingerprint" | "approval" | "audience" | "testSeeds" | "track" | "pauseReason" | "pauseCode">>;
 export type MailSendPatch = Partial<Pick<MailCampaignSend, "status" | "skipReason" | "messageId" | "providerId" | "attempts" | "nextAttemptAt" | "sentAt" | "error" | "egressRouteId"
   | "bounce" | "complainedAt" | "repliedAt" | "unsubscribedAt">>;
 export type MailCheckCreateRecord = Omit<MailCampaignCheck, "id" | "createdAt">;
@@ -156,6 +156,10 @@ export interface MailCampaignsRepository {
   describeOpen(id: string, details: MailHitDetails): Promise<void>;
   /** Every tracked mail of the owner (or of one campaign), newest first, each with every open and click. */
   trackedMessages(owner: string, filter?: { campaignId?: string }): Promise<MailTrackedMessage[]>;
+  /** The ISPs and user agents of stored hits the classifier has not judged yet (migration 0490), each once. */
+  pendingHitValues(): Promise<MailHitValue[]>;
+  /** The classifier's kind of one ISP or user agent, for every hit that carries it. */
+  setHitKind(value: MailHitValue, kind: MailHitNetworkKind | MailHitAgentKind): Promise<void>;
   /** The web version of one sent campaign mail (migration 0412, class B, gzip in Postgres); a second save replaces it. */
   saveWebCopy(input: { ownerUserId: string; campaignId: string; contactId: string; html: string }): Promise<void>;
   webCopy(owner: string, campaignId: string, contactId: string): Promise<string | null>;
@@ -164,6 +168,7 @@ export interface MailCampaignsRepository {
 
 export interface MailTrackRecord { token: string; ownerUserId: string; recipient: string; recipientName: string; subject: string; links: string[]; campaignId?: string | null; contactId?: string | null }
 export interface MailHitRecord { kind: MailOpenHit["kind"]; at: string; ip: string | null; userAgent: string | null; link?: number; method?: string | null }
+export interface MailHitValue { field: "isp" | "user_agent"; value: string }
 export type MailHitDetails = Pick<MailOpenHit, "client" | "device" | "proxy" | "rdns" | "isp" | "geo">;
 // Gmail's image proxy fetches the pixel 2-3 times within a second for one open (seen 22/11); fetches this close count as that one open.
 const SAME_OPEN_MS = 5_000;
@@ -378,7 +383,7 @@ export class InMemoryMailCampaignsRepository implements MailCampaignsRepository 
 
   async createCampaign(input: MailCampaignCreateRecord) {
     const at = this.now();
-    const row: MailCampaign = { ...copy(input), id: newId("mcamp"), status: "DRAFT", fingerprint: null, approval: null, audience: null, pauseReason: null, createdAt: at, updatedAt: at };
+    const row: MailCampaign = { ...copy(input), id: newId("mcamp"), status: "DRAFT", fingerprint: null, approval: null, audience: null, pauseReason: null, pauseCode: null, createdAt: at, updatedAt: at };
     this.campaigns.set(row.id, row); return copy(row);
   }
   async getCampaign(owner: string, id: string) { const row = this.owned(this.campaigns, owner, id); return row ? copy(row) : null; }
@@ -480,6 +485,7 @@ export class InMemoryMailCampaignsRepository implements MailCampaignsRepository 
   }
   private trackedMail = new Map<string, MailTrackRecord & { createdAt: string; hits: Array<MailOpenHit & { id: string }> }>();
   private hitIds = 0;
+  private hitKinds = new Map<string, MailHitNetworkKind | MailHitAgentKind>();
   async trackMessage(input: MailTrackRecord) {
     const known = this.trackedMail.get(input.token);
     if (known) {
@@ -505,8 +511,17 @@ export class InMemoryMailCampaignsRepository implements MailCampaignsRepository 
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((row) => tracked({ token: row.token, recipient: row.recipient, recipientName: row.recipientName, subject: row.subject, createdAt: row.createdAt, links: [...row.links],
         campaignId: row.campaignId ?? null },
-        row.hits.map((entry) => { const hit: MailOpenHit & { id?: string } = { ...entry }; delete hit.id; return hit; }).sort((a, b) => a.at.localeCompare(b.at))));
+        row.hits.map((entry) => { const hit: MailOpenHit & { id?: string } = { ...entry, ...this.kindsOf(entry) }; delete hit.id; return hit; }).sort((a, b) => a.at.localeCompare(b.at))));
   }
+  private kindsOf(hit: MailOpenHit) {
+    return { networkKind: (this.hitKinds.get(`isp\n${hit.isp}`) ?? null) as MailHitNetworkKind | null, agentKind: (this.hitKinds.get(`user_agent\n${hit.userAgent}`) ?? null) as MailHitAgentKind | null };
+  }
+  async pendingHitValues() {
+    const hits = [...this.trackedMail.values()].flatMap((row) => row.hits);
+    const values = [...hits.flatMap((hit) => hit.isp ? [`isp\n${hit.isp}`] : []), ...hits.flatMap((hit) => hit.userAgent ? [`user_agent\n${hit.userAgent}`] : [])];
+    return [...new Set(values)].filter((key) => !this.hitKinds.has(key)).map((key) => ({ field: key.slice(0, key.indexOf("\n")) as MailHitValue["field"], value: key.slice(key.indexOf("\n") + 1) }));
+  }
+  async setHitKind(value: MailHitValue, kind: MailHitNetworkKind | MailHitAgentKind) { this.hitKinds.set(`${value.field}\n${value.value}`, kind); }
   private webCopies = new Map<string, { ownerUserId: string; html: string }>();
   async saveWebCopy(input: { ownerUserId: string; campaignId: string; contactId: string; html: string }) { this.webCopies.set(`${input.campaignId}|${input.contactId}`, { ownerUserId: input.ownerUserId, html: input.html }); }
   async webCopy(owner: string, campaignId: string, contactId: string) { const row = this.webCopies.get(`${campaignId}|${contactId}`); return row?.ownerUserId === owner ? row.html : null; }
@@ -538,7 +553,8 @@ const campaignOf = (row: Row): MailCampaign => ({ id: row.id as string, ownerUse
   goal: row.goal as string, templateId: row.template_id as string, templateVersion: row.template_version as number, senderId: row.sender_id as string, listIds: row.list_ids as string[],
   schedule: row.schedule as MailCampaign["schedule"], pacing: row.pacing as MailCampaign["pacing"], status: row.status as MailCampaignStatus, fingerprint: (row.fingerprint as string | null) ?? null,
   approval: (row.approval as MailCampaign["approval"]) ?? null, audience: (row.audience as MailCampaign["audience"]) ?? null, testSeeds: row.test_seeds as string[],
-  track: Boolean(row.track), pauseReason: (row.pause_reason as string | null) ?? null, createdBy: row.created_by as string, createdAt: isoNow(row.created_at), updatedAt: isoNow(row.updated_at) });
+  track: Boolean(row.track), pauseReason: (row.pause_reason as string | null) ?? null,
+  pauseCode: (row.pause_code as MailCampaign["pauseCode"]) ?? null, createdBy: row.created_by as string, createdAt: isoNow(row.created_at), updatedAt: isoNow(row.updated_at) });
 const sendOf = (row: Row): MailCampaignSend => ({ campaignId: row.campaign_id as string, contactId: row.contact_id as string, ownerUserId: row.owner_user_id as string, address: row.address as string,
   status: row.status as MailCampaignSend["status"], skipReason: (row.skip_reason as string | null) ?? null, messageId: (row.message_id as string | null) ?? null,
   providerId: (row.provider_id as string | null) ?? null, attempts: row.attempts as number, priority: (row.priority as number | undefined) ?? 0,
@@ -566,7 +582,7 @@ function assignments(patch: Record<string, unknown>, columns: Record<string, str
 }
 const SENDER_COLUMNS = { displayName: "display_name", replyTo: "reply_to", footerAddress: "footer_address", status: "status", warmup: "warmup", caps: "caps", bulk: "bulk", bulkNote: "bulk_note", config: "config" };
 const CAMPAIGN_COLUMNS = { name: "name", goal: "goal", templateId: "template_id", templateVersion: "template_version", senderId: "sender_id", listIds: "list_ids", schedule: "schedule",
-  pacing: "pacing", status: "status", fingerprint: "fingerprint", approval: "approval", audience: "audience", testSeeds: "test_seeds", track: "track", pauseReason: "pause_reason" };
+  pacing: "pacing", status: "status", fingerprint: "fingerprint", approval: "approval", audience: "audience", testSeeds: "test_seeds", track: "track", pauseReason: "pause_reason", pauseCode: "pause_code" };
 const SEND_COLUMNS = { status: "status", skipReason: "skip_reason", messageId: "message_id", providerId: "provider_id", attempts: "attempts", nextAttemptAt: "next_attempt_at",
   sentAt: "sent_at", error: "error", bounce: "bounce", complainedAt: "complained_at", repliedAt: "replied_at", unsubscribedAt: "unsubscribed_at", egressRouteId: "egress_route_id" };
 const ROUTE_COLUMNS = { label: "label", status: "status", warmup: "warmup", caps: "caps", pauseReason: "pause_reason" };
@@ -886,11 +902,24 @@ export class PostgresMailCampaignsRepository implements MailCampaignsRepository 
   async trackedMessages(owner: string, filter: { campaignId?: string } = {}) {
     const rows = await this.rows(`SELECT m.token, m.recipient, m.recipient_name, m.subject, m.links, m.created_at, m.campaign_id,
       COALESCE(json_agg(json_build_object('kind', h.kind, 'at', h.opened_at, 'ip', h.ip, 'userAgent', h.user_agent, 'url', h.url, 'method', h.method, 'client', h.client, 'device', h.device,
-        'proxy', h.proxy, 'rdns', h.rdns, 'isp', h.isp, 'geo', h.geo) ORDER BY h.opened_at, h.id) FILTER (WHERE h.id IS NOT NULL), '[]') AS hits
+        'proxy', h.proxy, 'rdns', h.rdns, 'isp', h.isp, 'geo', h.geo,
+        'networkKind', (SELECT k.kind FROM mail_hit_kinds k WHERE k.tenant_id=h.tenant_id AND k.field='isp' AND k.value=h.isp),
+        'agentKind', (SELECT k.kind FROM mail_hit_kinds k WHERE k.tenant_id=h.tenant_id AND k.field='user_agent' AND k.value=h.user_agent)) ORDER BY h.opened_at, h.id) FILTER (WHERE h.id IS NOT NULL), '[]') AS hits
       FROM mail_open_messages m LEFT JOIN mail_open_hits h ON h.token=m.token WHERE m.owner_user_id=$1
       AND ($2::text IS NULL OR m.campaign_id=$2) GROUP BY m.token ORDER BY m.created_at DESC, m.token`, [owner, filter.campaignId ?? null]);
     return rows.map((row) => tracked({ token: row.token as string, recipient: row.recipient as string, recipientName: row.recipient_name as string, subject: row.subject as string,
       createdAt: isoNow(row.created_at), links: row.links as string[], campaignId: (row.campaign_id as string | null) ?? null }, (row.hits as MailOpenHit[]).map((hit) => ({ ...hit, at: isoNow(hit.at) }))));
+  }
+  async pendingHitValues() {
+    // The session's tenant, as the kind is stored under it (the table's default), so a value is never asked again for want of a row it cannot see.
+    const rows = await this.rows(`WITH t AS (SELECT COALESCE(NULLIF(current_setting('space.tenant_id', true), ''), 'tenant:local') AS id),
+      v AS (SELECT DISTINCT 'isp' AS field, isp AS value FROM mail_open_hits, t WHERE tenant_id=t.id AND isp IS NOT NULL
+        UNION SELECT DISTINCT 'user_agent', user_agent FROM mail_open_hits, t WHERE tenant_id=t.id AND user_agent IS NOT NULL)
+      SELECT field, value FROM v WHERE NOT EXISTS (SELECT 1 FROM mail_hit_kinds k, t WHERE k.tenant_id=t.id AND k.field=v.field AND k.value=v.value) ORDER BY field, value`, []);
+    return rows.map((row) => ({ field: row.field as MailHitValue["field"], value: row.value as string }));
+  }
+  async setHitKind(value: MailHitValue, kind: MailHitNetworkKind | MailHitAgentKind) {
+    await this.rows("INSERT INTO mail_hit_kinds(field,value,kind) VALUES($1,$2,$3) ON CONFLICT (tenant_id, field, value) DO UPDATE SET kind=EXCLUDED.kind, judged_at=now()", [value.field, value.value, kind]);
   }
   async saveWebCopy(input: { ownerUserId: string; campaignId: string; contactId: string; html: string }) {
     await this.rows(`INSERT INTO mail_campaign_web_copies(campaign_id,contact_id,owner_user_id,html_gzip) VALUES($1,$2,$3,$4)

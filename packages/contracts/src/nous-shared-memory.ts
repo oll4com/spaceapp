@@ -30,7 +30,9 @@ const genericCapitals = new Set(`I Nous Νους SpaceApp Greek Identity Working
 const screens: Array<[string, RegExp]> = [
   ["hidden characters", /[\p{Cf}\p{Cc}]/u],
   ["contact details", /@|\b(?:at|dot)\b(?=\s*[\])}])|\(\s*(?:at|dot)\s*\)|\+?\d[\d\s().-]{6,}\d/i],
+  // format: url
   ["hosts or addresses", /https?:|www\.|\b(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+)\b|\b[\da-f]{0,4}:[\da-f:]+:[\da-f:]+\b/i],
+  // format: secret-redaction
   ["secrets", /\b(?:api[ _-]?key|password|passphrase|secret|token|cookie|authorization|bearer|private[ _-]?key)\b\s*[:=]|\b(?:sk|ghp|github_pat|xox[baprs])[-_][\w-]+|-----BEGIN|\b[A-Za-z0-9_+/=-]{32,}\b/i],
   ["secrets", /\b(?:password|passphrase|api[ _-]?key|access[ _-]?token|secret)\b\s+(?:is|was|equals|value|for)\b|\bas\s+(?:the\s+)?(?:password|passphrase|api[ _-]?key|access[ _-]?token)\b/i],
   ["money", /\b(?:owes?|owed|paid|costs?|priced?|earned|charged|sold|bought|salary|revenue)\s+(?:is\s+|was\s+|of\s+)?\d/i],

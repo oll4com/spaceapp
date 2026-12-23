@@ -15,15 +15,15 @@ const tools = (overrides: Partial<NousToolDeps>) => createNousTools({
   inspectPane: async () => ({ text: "", state: "UNKNOWN", sessionId: "session:1", tasks: [] }), allowances: async () => ({ promote: false, warm: false }),
   notifications: { list: async () => [], resolve: async () => true }, paneNotices: {}, ...overrides
 } as unknown as NousToolDeps);
-const receipt = (detail: string) => ({ ok: false, display: "Could not restart Dana", result: JSON.stringify({ status: "UNKNOWN", operationId: "op1",
-  results: [{ index: 0, paneId: dana.id, status: "UNKNOWN", detail }] }) });
+const receipt = (detail: string, code?: string) => ({ ok: false, display: "Could not restart Dana", result: JSON.stringify({ status: "UNKNOWN", operationId: "op1",
+  results: [{ index: 0, paneId: dana.id, status: "UNKNOWN", detail, evidence: { code } }] }) });
 
 describe("space_restart_pane: a CLI that a forced restart did not replace", () => {
   it("is refused with the next step, never a failed tool", async () => {
-    const roomTool = vi.fn(async () => receipt("The CLI did not restart even when forced: it still runs."));
+    const roomTool = vi.fn(async () => receipt("The CLI still runs.", "CLI_NOT_REPLACED"));
     const out = await tools({ roomTool }).execute("space_restart_pane", { room: "Dino", panes: ["Dana"] }, ctx);
     expect(out).toMatchObject({ ok: false, refused: true });
-    expect(out.result).toMatch(/^Restart tried twice \(stop, then forced\).*Dana \(pane:dana0001\): it still runs\..*Do not restart it again\..*space_close_pane.*space_open_panes/);
+    expect(out.result).toMatch(/^Restart tried twice \(stop, then forced\).*Dana \(pane:dana0001\): The CLI still runs\..*Do not restart it again\..*space_close_pane.*space_open_panes/);
   });
 
   it("leaves other incomplete restarts as they were (read, retry once, then close)", async () => {

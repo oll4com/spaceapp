@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, Connection } from "@temporalio/client";
 import { describe, expect, it } from "vitest";
+import { freeLoopbackPort } from "@space/db/native-cluster";
 import { nativeTemporalStatus, startNativeTemporal, stopNativeTemporal } from "../src/native-temporal.js";
 
 // Needs the temporal CLI binary (SPACE_TEST_TEMPORAL_BIN=<path>); the server CI has none, so it skips there.
@@ -22,6 +23,10 @@ describe.skipIf(!bin)("native Temporal on demand", () => {
       expect(await nativeTemporalStatus(options)).toEqual({ running: false });
       await startNativeTemporal(options);
       expect((await nativeTemporalStatus(options)).openWorkflows).toBe(1);
+      // A crashed run left it up on another port than the one this launch gave the API.
+      const port = await freeLoopbackPort();
+      expect(await startNativeTemporal({ ...options, port })).toMatchObject({ port, started: true });
+      expect(await nativeTemporalStatus(options)).toEqual({ running: true, port, openWorkflows: 1 });
     } finally {
       await stopNativeTemporal(options);
       await rm(options.dataDir, { recursive: true, force: true });

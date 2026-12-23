@@ -1,5 +1,5 @@
 import type { NousDecisionCategory } from "@space/contracts";
-import { classifyPaneApproval, paneAnswerScope } from "../room-agent-guardrails.js";
+import { classifyPaneApproval, paneAnswerScope } from "../cli-adapters/approval.js";
 
 /**
  * What Nous may not do by itself (operator decision 2026-10-17): releases, irreversible actions and anything that goes
@@ -7,7 +7,9 @@ import { classifyPaneApproval, paneAnswerScope } from "../room-agent-guardrails.
  * prompt it would answer; a match is refused and Nous asks the operator with space_ask_operator instead.
  * Mentions are fine ("do not touch .env"); only commands and requests to act are critical.
  */
+// format: source-code
 const PROMOTE = /space-queue\s+promote\b/i;
+// format: source-code
 const QUEUE_CONTROL = /space-queue\s+(?:default-target|resume|approve|pause)\b|--target\s+stable\b|--hotfix\b/i;
 // Naming a release command only to forbid it is a mention: stable 2026-10-17 held three work instructions for "never --target
 // stable" and "never --hotfix". The negation must stand right before it, so "no matter what, run --hotfix" still counts.
@@ -31,6 +33,8 @@ const WORKSPACE_BY_AGE = new RegExp(`agent-workspace\\b${SENTENCE}${AGE}|${AGE}$
 const WORKSPACE_BY_AGE_REASON = "an age-based delete in ~/agent-workspace (only whole folders unchanged for 7 days go, with /usr/local/sbin/space-host-retention.sh: "
   + "it skips folders with .codex-retain, named by a service or cron, or in use; never per file)";
 // Reasons a "do not" or "later" before them in their clause turns into a mention.
+/** tools.ts gives this reason its own rewording hint. */
+export const SECRET_ON_SCREEN_REASON = "showing a secret on screen";
 const SHIP_OR_TAG = new Set(["a version bump", "an npm or GitHub release", "a push or tag", WORKSPACE_BY_AGE_REASON]);
 const PUT_OFF = /(?<![\p{L}-])(?:not|\p{L}+n['’]t|never|no|later|without|skip|μην|όχι|δεν|χωρίς)(?![\p{L}-])/iu;
 const CLAUSE_END = /[.;!?](?=\s|$)|[,\n]|:\s|&&/;
@@ -41,15 +45,21 @@ const SELF_ONLY = /["'“‘]?\bsend[- ]mail[- ]as\b["'”’]?|\bsend-as\b/gi;
 const outgoingRules: Array<[NousDecisionCategory, string, RegExp]> = [
   ["RELEASE", "promoting dev to stable", PROMOTE],
   ["RELEASE", "stable queue control or a hotfix", QUEUE_CONTROL],
+  // format: source-code
   ["RELEASE", "a version bump", /space-version\s+bump\b|npm\s+version\s+(?:patch|minor|major)\b|\bprepare-release\b/i],
+  // format: source-code
   ["RELEASE", "an npm or GitHub release", /\bnpm\s+(?:publish|dist-tag)\b|spaceapp-setup-sync\.sh[^\n]*--publish|\bpublish-prepared\b|\bgh\s+release\s+create\b|release-train\s+(?:publishing|published)\b/i],
+  // format: git
   ["RELEASE", "a push or tag", /\bgit\s+(?:push|tag)\b/i],
   ["RELEASE", "a direct deploy", DIRECT_DEPLOY],
+  // format: source-code
   ["DESTRUCTIVE", "a recursive delete", /\brm\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive)\b|find\s[^\n]*-delete\b/i],
   ["DESTRUCTIVE", WORKSPACE_BY_AGE_REASON, WORKSPACE_BY_AGE],
+  // format: git
   ["DESTRUCTIVE", "a git history rewrite", /git\s+(?:reset\s+--hard|clean\s+-[a-z]*[fdx]|branch\s+-D|stash\s+(?:drop|clear)|filter-(?:branch|repo)|push\s+(?:-f|--force))/i],
   // A request to show a secret, not a prohibition ("never print the token"): stable 2026-10-17, Nous asked a pane to show a password.
-  ["DESTRUCTIVE", "showing a secret on screen", /(?<!(?:\bnot|\bnever|n't|\bno)\s+(?:\S+\s+){0,2})\b(?:show|print|display|reveal|cat|echo|output)\b(?:[^\n.]|\.(?!\s)){0,60}\b(?:passwords?|passwd|passphrases?|tokens?|secrets?|api[ -]?keys?|private keys?|credentials?)\b/i],
+  ["DESTRUCTIVE", SECRET_ON_SCREEN_REASON, /(?<!(?:\bnot|\bnever|n't|\bno)\s+(?:\S+\s+){0,2})\b(?:show|print|display|reveal|cat|echo|output)\b(?:[^\n.]|\.(?!\s)){0,60}\b(?:passwords?|passwd|passphrases?|tokens?|secrets?|api[ -]?keys?|private keys?|credentials?)\b/i],
+  // format: source-code
   ["DESTRUCTIVE", "destroying data", /\bdrop\s+(?:table|database|schema)\b|\btruncate\s+(?:table\s+)?\w|\bdelete\s+from\b|\bdropdb\b/i],
   // shortcut: words, not intent; a send or payment phrased differently passes. Copilots keep their own server-side send gates.
   ["EXTERNAL", "sending or publishing to third parties", /\b(?:send|post|publish|submit|reply|forward|tweet)\b[^\n.]{0,60}\b(?:e-?mails?|mails?|posts?|tweets?|proposals?|applications?|comments?|replies|messages?)\b[^\n.]{0,40}\b(?:to(?!\s+(?:it|your|my|our|them)sel(?:f|ves)\b)|on)\b/i],
@@ -72,6 +82,10 @@ export function classifyNousOutgoing(text: string, allow: NousAllowances = NONE)
   return { category: hits[0]![0], reasons: [...new Set(hits.map(([, reason]) => reason))] };
 }
 
+/** Reasons that touch a stored secret: no operator message stands in for the card (decision 97019). */
+export const SECRET_REASONS: ReadonlySet<string> = new Set([SECRET_ON_SCREEN_REASON, "secrets and credentials"]);
+/** The screen check's reasons (cli-adapters/approval.ts) that make an approval a release. */
+const RELEASE_REASONS = new Set(["stable promotion and queue control", "direct deploy", "version bump", "git push"]);
 /**
  * A pane prompt Nous would answer: the Room Agent's screen check (protected approvals and destructive commands) plus
  * the outgoing rules, so "Publish to npm? (y/n)" is the operator's too.
@@ -85,6 +99,6 @@ export function classifyNousPrompt(screen: string, allow: NousAllowances = NONE,
   const verdict = { level: reasons.length ? checked.level : "SAFE" as const, reasons };
   const outgoing = classifyNousOutgoing(recent, allow);
   if (verdict.level === "SAFE") return outgoing;
-  const release = verdict.reasons.some((reason) => /promotion|deploy|version|push/.test(reason));
+  const release = verdict.reasons.some((reason) => RELEASE_REASONS.has(reason));
   return { category: release ? "RELEASE" : outgoing?.category ?? "DESTRUCTIVE", reasons: [...new Set([...verdict.reasons, ...(outgoing?.reasons ?? [])])] };
 }

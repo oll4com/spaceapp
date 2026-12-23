@@ -22,7 +22,7 @@ export function registerCodexAccountUsageRoute(app: FastifyInstance, options: { 
       return {
         schemaVersion: 1,
         source: "space-gateway",
-        accounts: accounts.slice(0, 100).map((account) => ({
+        accounts: accounts.map((account) => ({
           id: account.id, label: account.label,
           fiveHourRemainingPercent: remaining(account.primaryWindow.usedPercent), weeklyRemainingPercent: remaining(account.secondaryWindow.usedPercent),
           fiveHourResetAt: account.primaryWindow.resetAt, weeklyResetAt: account.secondaryWindow.resetAt,

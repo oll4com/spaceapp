@@ -105,6 +105,7 @@ export function parseDiskCounters(
     if (
       f.length < 14 ||
       !/^[A-Za-z0-9_-]+$/.test(name) ||
+      // format: id-prefix
       /^(loop|ram|fd|sr|dm-)/.test(name)
     )
       return [];
@@ -190,7 +191,7 @@ export class SystemHealthCollector {
       });
     };
     const cpu =
-      cpuRaw && /^cpu\s+\d+/m.test(cpuRaw) ? parseProcStat(cpuRaw) : null;
+      cpuRaw?.startsWith("cpu ") ? parseProcStat(cpuRaw) : null;
     add(
       "cpu",
       "CPU",
@@ -293,6 +294,7 @@ export class SystemHealthCollector {
         ),
       ),
     );
+    // 8 disks and 8 networks: one health sample holds 128 metrics (systemHealth contract).
     for (const row of diskRows
       .filter((_row, i) => !partitions[i])
       .slice(0, 8)) {
@@ -333,6 +335,7 @@ export class SystemHealthCollector {
     const interfaces = (networkRaw ? parseNetworkCounters(networkRaw) : [])
       .filter(
         (row) =>
+          // format: id-prefix
           !/^(veth|docker|br-)/.test(row.name) || row.name === defaultInterface,
       )
       .sort(

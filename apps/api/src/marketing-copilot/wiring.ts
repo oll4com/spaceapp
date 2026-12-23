@@ -105,6 +105,7 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
     if (!owner) return;
     const dedupeKey = `marketing-copilot:${plan.key}`;
     if (plan.action === "resolve") { await notifications.resolve(owner, dedupeKey, `Marketing Copilot reported ${event.type.toLowerCase().replaceAll("_", " ")}`); return; }
+    if (event.type === "PUBLISHED") await notifications.resolve(owner, `marketing-copilot:failed:${event.postId}`, "Marketing Copilot published it");
     const settings = service.settingsOf(pane).notifications;
     if (plan.action === "published" ? !settings.published : !settings.needsYou) return;
     if (event.type === "NEEDS_USER") {

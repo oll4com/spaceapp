@@ -352,4 +352,38 @@ describe("PaneLayoutMenu", () => {
     fireEvent.keyDown(emptySlots, { key: "ArrowLeft" });
     expect(onDecrement).toHaveBeenCalledTimes(2);
   });
+
+  it("counts empty slots apart from panes and keeps keyboard use on the control that has focus", () => {
+    const onIncrement = vi.fn();
+    const onDecrement = vi.fn();
+    const menu = (count: number) => (
+      <PaneLayoutMenu automaticColumns={2} currentColumns={null} error={null} maximumColumns={4} onClose={vi.fn()} onSelect={vi.fn()}
+        pending={false} triggerRef={createRef<HTMLButtonElement>()} visiblePaneCount={2 + count}
+        emptySlots={{ count, min: 0, max: 6, onIncrement, onDecrement }} />
+    );
+    const { rerender } = render(menu(1));
+    expect(screen.getByText("2 visible panes")).toBeTruthy();
+    const previews = within(screen.getByRole("menuitemradio", { name: /^Automatic/ })).getAllByTestId("pane-layout-preview-pane");
+    expect(previews.map((pane) => pane.className)).toEqual(["", "", "is-empty"]);
+
+    const minus = screen.getByRole("button", { name: "Decrease empty slots" });
+    fireEvent.keyDown(minus, { key: "Enter" });
+    expect(onIncrement).not.toHaveBeenCalled();
+
+    minus.focus();
+    rerender(menu(2));
+    expect(document.activeElement).toBe(minus);
+
+    const row = screen.getByRole("button", { name: "Empty slots" });
+    row.focus();
+    fireEvent.keyDown(row, { key: "ArrowRight" });
+    expect(onIncrement).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("explains that Height has no effect in Fullscreen", () => {
+    render(<PaneLayoutMenu automaticColumns={2} currentColumns={0} error={null} maximumColumns={4} onClose={vi.fn()} onSelect={vi.fn()}
+      pending={false} triggerRef={createRef<HTMLButtonElement>()} visiblePaneCount={3} />);
+    expect(screen.getByRole("button", { name: "Height 2" })).toMatchObject({ disabled: true, title: "Fullscreen always fills the room height" });
+  });
 });

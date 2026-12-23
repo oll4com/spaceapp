@@ -710,7 +710,7 @@ describe("CliRuntimeSettingsCard", () => {
     const profileManager = screen.getByRole("combobox", { name: "VPN profile to manage" });
     const managerOptions = within(profileManager).getAllByRole("option").map((option) => option.textContent);
     expect(managerOptions).not.toContain("Thailand WireGuard");
-    expect(managerOptions).toEqual(["Greece WireGuard", "Mullvad WireGuard", "NordVPN WireGuard", "Azure WireGuard", "UpCloud WireGuard", "Civo host2 WireGuard", "Hetzner WireGuard"]);
+    expect(managerOptions).toEqual(["Greece WireGuard", "Mullvad WireGuard", "NordVPN WireGuard", "Azure WireGuard", "UpCloud WireGuard", "Civo host2 WireGuard", "Hetzner WireGuard", "Azure 2 WireGuard"]);
     expect(screen.queryByLabelText("Choose Thailand WireGuard configuration")).toBeNull();
   });
 
@@ -1228,7 +1228,7 @@ describe("CliRuntimeSettingsCard", () => {
     const profileManager = await screen.findByRole("combobox", { name: "VPN profile to manage" });
     expect(profileManager).toHaveProperty("value", "greece");
     expect(within(profileManager).getAllByRole("option").map((option) => option.textContent))
-      .toEqual(["Greece WireGuard", "Mullvad WireGuard", "NordVPN WireGuard", "Azure WireGuard", "UpCloud WireGuard", "Civo host2 WireGuard", "Hetzner WireGuard"]);
+      .toEqual(["Greece WireGuard", "Mullvad WireGuard", "NordVPN WireGuard", "Azure WireGuard", "UpCloud WireGuard", "Civo host2 WireGuard", "Hetzner WireGuard", "Azure 2 WireGuard"]);
     await waitFor(() => expect(window.localStorage.getItem("space.cliVpnProfileManager.profileId")).toBe("greece"));
   });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { claudeCopilotLaunch, claudeModelMenu, claudeSwitchModelQuestion, findNativeCliModel, geminiLaunchModel, nativeCliCatalogModels, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, prepareNativeCliSettings } from "../src/cli-native-model-picker.js";
-import { roomTerminalState } from "../src/room-terminal-screen.js";
-import { dashboardScreenState } from "../src/agents-dashboard.js";
+import { claudeCopilotLaunch, claudeModelMenu, claudeSwitchModelQuestion, findNativeCliModel, geminiLaunchModel, nativeCliCatalogModels, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, prepareNativeCliSettings } from "../src/cli-adapters/model-picker.js";
+import { roomTerminalState } from "../src/cli-adapters/screen.js";
+import { dashboardScreenState } from "../src/cli-adapters/activity.js";
 
 const model = { id: "provider/model-2", displayName: "Model Two", isDefault: false,
   defaultReasoningEffort: "none", supportedReasoningEfforts: ["none"] };

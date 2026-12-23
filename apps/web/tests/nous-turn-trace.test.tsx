@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NousTurnTrace from "../src/features/nous/NousTurnTrace.js";
+import { defaultDateTimeSettings, writeDateTimeSettings } from "../src/features/date-time-settings/date-time-settings.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 
@@ -19,7 +20,7 @@ function serve(served: object = trace) {
     const url = String(input);
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
-    if (url.startsWith("/api/nous/turns?")) return Response.json({ day: "2026-12-08", turns: [turn] });
+    if (url.startsWith("/api/nous/turns?")) { const day = url.slice(-10); return Response.json({ day, turns: turn.startedAt.startsWith(day) ? [turn] : [] }); }
     if (url === "/api/nous/turns/nous_turn%3At1/trace") return Response.json(served);
     if (url === "/api/nous/messages" && method === "POST") return Response.json({ message: { id: "nous_msg:new" } }, { status: 202 });
     return Response.json({});
@@ -31,8 +32,8 @@ function Host() {
   return <NousTurnTrace turnId={open} onOpen={setOpen} active />;
 }
 
-beforeEach(() => installSpaceRuntime(liveRuntime));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+beforeEach(() => { installSpaceRuntime(liveRuntime); vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T12:00:00.000Z") }); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); window.localStorage.clear(); });
 
 // Plan clipboard:coWUp-NOwDb6 step 4: one Nous turn's steps from the step log, opened from the day's list; Run again resends its text.
 describe("Nous turn trace", () => {
@@ -75,5 +76,15 @@ describe("Nous turn trace", () => {
     expect(lanes.map((lane) => lane.querySelector(".nous-turn-trace-lane-name")!.textContent)).toEqual(["turn.start", "space_mail_review_request", "turn.end", "LLM calls"]);
     expect(lanes.at(-1)!.querySelectorAll(".nous-turn-trace-bar.is-llm")).toHaveLength(2);
     expect(within(view).queryByText("No per-call gateway rows for this turn")).toBeNull();
+  });
+
+  it("lists the user's own day, not the UTC day", async () => {
+    writeDateTimeSettings({ ...defaultDateTimeSettings, timeZone: "Pacific/Kiritimati" }); // UTC+14: 10:00Z on the 8th is the 9th
+    serve();
+    render(<Host />);
+    expect((screen.getByLabelText("Day") as HTMLInputElement).value).toBe("2026-12-09");
+    expect(await screen.findByRole("button", { name: /Open the trace of the turn/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Earlier day" }));
+    expect(await screen.findByText("No turn on this day.")).toBeTruthy();
   });
 });

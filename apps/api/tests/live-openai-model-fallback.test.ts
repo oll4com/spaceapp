@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getApiConfig } from "../src/config.js";
 import { createVoiceRealtimeCall } from "../src/voice-transcription.js";
-import { clearDelegatedModelVerdicts, resolveDelegatedModel } from "../src/live-openai-model-fallback.js";
+import { clearDelegatedModelVerdicts, resolveDelegatedModel, voiceModelUnavailable } from "../src/live-openai-model-fallback.js";
 
 const sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -96,6 +96,14 @@ describe("OpenAI Live model fallback", () => {
     expect(session).not.toHaveProperty("voice");
     expect(session).not.toHaveProperty("input_audio_transcription");
     expect(session).not.toHaveProperty("delegation");
+  });
+
+  it("decides from OpenAI's code, type and param, never from its sentence", () => {
+    const body = (error: Record<string, unknown>) => ({ error: { message: "The model does not exist or you do not have access to it.", ...error } });
+    expect(voiceModelUnavailable(400, body({ code: null, param: "model" }))).toBe(true);
+    expect(voiceModelUnavailable(400, body({ code: "invalid_request_error" }))).toBe(false);
+    expect(voiceModelUnavailable(403, body({ type: "insufficient_quota" }))).toBe(false);
+    expect(voiceModelUnavailable(404, null)).toBe(true);
   });
 
   it("does not switch voice models on a request error", async () => {

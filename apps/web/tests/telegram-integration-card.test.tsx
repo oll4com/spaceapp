@@ -112,7 +112,7 @@ describe("TelegramIntegrationCard", () => {
     runTelegramAction("Check pairing");
     await waitFor(() => expect(client.checkTelegramPairing).toHaveBeenCalledWith("telegram_pairing:test"));
     expect(await within(card).findByText("Connected")).toBeTruthy();
-    expect(within(card).getAllByText("Space operator (@operator)")).toHaveLength(2);
+    expect(within(card).getAllByText("Space operator (@operator)")).toHaveLength(1);
 
     runTelegramAction("Send test message");
     await waitFor(() => expect(client.sendTelegramTestDelivery).toHaveBeenCalledTimes(1));
@@ -139,7 +139,7 @@ describe("TelegramIntegrationCard", () => {
 
     const card = await screen.findByLabelText("Telegram notifications");
     expect(within(card).getByText("Error")).toBeTruthy();
-    expect(within(card).getByText("TELEGRAM_TOKEN_REJECTED")).toBeTruthy();
+    expect(within(card).getByText("TELEGRAM_TOKEN_REJECTED", { exact: false })).toBeTruthy();
     expect(within(card).getByText("Admin access is required to change this integration.")).toBeTruthy();
     expect(within(card).queryByLabelText("Telegram bot token")).toBeNull();
     expect((within(card).getByRole("button", { name: "Telegram notification actions" }) as HTMLButtonElement).disabled).toBe(false);

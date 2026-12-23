@@ -484,6 +484,18 @@ describe("Room Agent conversation dock", () => {
     expect(screen.getByRole("textbox", { name: "Message Room Agent" })).toHaveProperty("disabled", false);
   });
 
+  it("offers the slash commands after / and completes the first with Tab", async () => {
+    serve(() => undefined);
+    render(<RoomAgentDock activeRoom={room} />);
+    const composer = await screen.findByRole("textbox", { name: "Message Room Agent" });
+    fireEvent.change(composer, { target: { value: "/" } });
+    expect(within(screen.getByRole("listbox", { name: "Commands" })).getAllByRole("option")).toHaveLength(7);
+    fireEvent.change(composer, { target: { value: "/o" } });
+    fireEvent.keyDown(composer, { key: "Tab" });
+    expect(composer).toHaveProperty("value", "/open ");
+    expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
+  });
+
   it("lets an independent request finish while an earlier send is pending and keeps a new draft", async () => {
     const bodies: Array<{ content: string; clientRequestId: string }> = [];
     let finishFirst!: (value: Response) => void;
@@ -496,16 +508,16 @@ describe("Room Agent conversation dock", () => {
     });
     render(<RoomAgentDock activeRoom={room} />);
     const composer = await screen.findByRole("textbox", { name: "Message Room Agent" });
-    fireEvent.change(composer, { target: { value: "search on browser: books" } });
+    fireEvent.change(composer, { target: { value: "/search books" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to Room Agent" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
-    fireEvent.change(composer, { target: { value: "pause music" } });
+    fireEvent.change(composer, { target: { value: "/music pause" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to Room Agent" }));
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect(bodies[0]!.clientRequestId).not.toBe(bodies[1]!.clientRequestId);
     fireEvent.change(composer, { target: { value: "My next unsent request" } });
     await act(async () => { finishFirst(Response.json(session())); await first; });
-    await waitFor(() => expect(screen.queryByText("search on browser: books")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("/search books")).toBeNull());
     expect(composer).toHaveProperty("value", "My next unsent request");
   });
 });

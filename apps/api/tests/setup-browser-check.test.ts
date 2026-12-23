@@ -34,8 +34,9 @@ async function fixture(body = '{"ok":true,"service":"space-api"}') {
     SPACE_BROWSER_SESSIONS_ENABLED: "true", SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin,
     SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: "false"
   }) });
-  const check = createSetupBrowserCheck({ store, manager, origin, profileRoot: root });
-  return { store, root, manager, check, paths, existing, existingPane, close: async () => {
+  const events: string[] = [];
+  const check = createSetupBrowserCheck({ store, manager, origin, profileRoot: root, publish: (event) => events.push(event.type) });
+  return { events, store, root, manager, check, paths, existing, existingPane, close: async () => {
     await manager.closeAll();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await rm(root, { recursive: true, force: true });
@@ -49,6 +50,7 @@ describe("owned Browser setup function check", () => {
       const before = await f.check.fingerprint("user:owner");
       await expect(f.check.exercise("user:owner")).resolves.toBeUndefined();
       expect(await f.check.fingerprint("user:owner")).toBe(before);
+      expect(f.events).toEqual(["ROOM_DELETED"]); // open room lists drop the temporary room
       expect(f.paths.some(path => /^\/healthz\?setup-check=[a-f0-9-]+$/.test(path))).toBe(true);
       expect(f.store.listRooms("user:owner").map(room => room.id)).toEqual([f.existing.id]);
       expect(f.store.getPane(f.existingPane.id)).toEqual(f.existingPane);

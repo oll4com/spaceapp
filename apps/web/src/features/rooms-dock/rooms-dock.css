@@ -24,16 +24,17 @@
 
 .side-surface-room-panel .rooms-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
 
 .side-surface-room-panel .rooms-search {
-  flex: 1 1 0;
+  flex: 999 1 9rem;
 }
 
 .side-surface-room-panel .rooms-new {
-  flex: 0 0 auto;
+  flex: 1 0 auto;
 }
 
 .side-surface-room-panel .rooms-admin-account-filter {
@@ -70,7 +71,7 @@
   gap: 2px;
   /* Dock template (operator-approved 19/12): the scrollbar sits at the dock's right edge, like every dock. */
   margin: 0 calc(-1 * var(--dock-pad, 0.75rem)) 0 -0.25rem;
-  padding: 0 var(--dock-pad, 0.75rem) 0 0.25rem;
+  padding: 0 calc(var(--dock-pad, 0.75rem) - var(--dock-scrollbar, 0px)) 0 0.25rem;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -134,11 +135,6 @@
   box-shadow: inset 0 2px 0 var(--dock-accent);
 }
 
-/* While a room is dragged the trash takes the banner's place at the bottom. */
-.side-surface-room-panel .room-list.is-room-dragging .spaceapp-download-banner {
-  display: none;
-}
-
 .side-surface-room-panel .room-delete-zone {
   position: sticky;
   bottom: 0.5rem;
@@ -150,7 +146,7 @@
   gap: 0.5rem;
   padding: 0.85rem;
   border: 1px dashed var(--dock-danger, #e5484d);
-  border-radius: 10px;
+  border-radius: var(--space-radius-md);
   background: var(--dock-surface, #161616);
   color: var(--dock-danger, #e5484d);
 }
@@ -160,11 +156,21 @@
   color: #fff;
 }
 
-.side-surface-room-panel .room-item.is-clicked {
+.side-surface-room-panel .room-item[data-press-animation] {
   animation: room-card-press-pop 200ms ease-out;
 }
 
+.side-surface-room-panel .room-item[data-press-animation="room-card-press-pop-repeat"] {
+  animation-name: room-card-press-pop-repeat;
+}
+
 @keyframes room-card-press-pop {
+  0% { transform: scale(0.985); }
+  60% { transform: scale(1.004); }
+  100% { transform: none; }
+}
+
+@keyframes room-card-press-pop-repeat {
   0% { transform: scale(0.985); }
   60% { transform: scale(1.004); }
   100% { transform: none; }
@@ -186,7 +192,7 @@
   bottom: 0.55rem;
   left: 0;
   width: 3px;
-  border-radius: 3px;
+  border-radius: var(--space-radius-sm);
   background: var(--dock-accent);
 }
 
@@ -250,7 +256,6 @@
 .side-surface-room-panel .room-item.selected .room-status-dot {
   border-color: transparent;
   background: var(--dock-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dock-accent) 25%, transparent);
 }
 
 .side-surface-room-panel .room-item.has-attention .room-status-dot {
@@ -281,7 +286,7 @@
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
-  row-gap: 0.15rem;
+  gap: 0.15rem 0.45rem;
   align-items: center;
   overflow: hidden;
   color: var(--dock-muted);
@@ -290,10 +295,8 @@
   white-space: nowrap;
 }
 
-.side-surface-room-panel .room-meta > * + *::before {
-  content: "·";
-  margin: 0 0.35rem;
-  color: var(--dock-border-strong);
+.side-surface-room-panel .room-meta:empty {
+  display: none;
 }
 
 .side-surface-room-panel .room-folder {
@@ -302,38 +305,28 @@
   text-overflow: ellipsis;
 }
 
-.side-surface-room-panel .room-nous-off {
+.side-surface-room-panel .room-flag {
   flex: 0 0 auto;
   display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  color: var(--dock-muted);
-  font-weight: 600;
 }
 
-.side-surface-room-panel .room-nous-off svg {
-  width: 0.8rem;
-  height: 0.8rem;
+.side-surface-room-panel .room-flag svg {
+  width: 0.85rem;
+  height: 0.85rem;
 }
 
 .side-surface-room-panel .room-cli-runtime-icons {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 0.15rem;
-  margin-left: 0.35rem;
-}
-
-/* The icons wrap to their own line when the row is full; a separator dot would then lead that line. */
-.side-surface-room-panel .room-meta > .room-cli-runtime-icons::before {
-  content: none;
+  gap: 0.25rem;
 }
 
 .side-surface-room-panel .room-cli-runtime-icon {
   width: 1rem;
   height: 1rem;
   box-sizing: border-box;
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   object-fit: contain;
 }
 
@@ -352,7 +345,7 @@
 
 .side-surface-room-panel .room-cli-runtime-more {
   margin-left: 0.1rem;
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 600;
 }
 
@@ -370,16 +363,33 @@
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
   color: var(--dock-muted);
   font-size: var(--dock-font-sm);
   font-variant-numeric: tabular-nums;
 }
 
 .side-surface-room-panel .room-cli-badge svg {
-  width: 0.85rem;
-  height: 0.85rem;
-  opacity: 0.75;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin-right: 0.3rem;
+}
+
+.side-surface-room-panel .room-cli-badge.is-filtered > svg:first-child,
+.side-surface-room-panel .room-cli-badge strong {
+  color: var(--dock-accent);
+}
+
+.side-surface-room-panel .room-cli-badge strong,
+.side-surface-room-panel .room-pane-minimized {
+  margin-right: 0.6rem;
+}
+
+/* Two digits wide, so the panes icons of all rows line up. */
+.side-surface-room-panel .room-pane-total {
+  min-width: 2ch;
+  color: var(--dock-text);
+  font-weight: 600;
+  text-align: right;
 }
 
 .side-surface-room-panel .room-dock-expand-btn {
@@ -412,6 +422,13 @@
 .side-surface-room-panel .room-dock-expand-btn:focus-visible {
   outline: 2px solid var(--dock-accent);
   outline-offset: 1px;
+}
+
+/* With a mouse the button waits for its row; touch screens and the keyboard always have it. */
+@media (hover: hover) and (pointer: fine) {
+  .side-surface-room-panel .room-item:not(:hover, :focus-within, .selected, .is-expanded) .room-dock-expand-btn {
+    opacity: 0;
+  }
 }
 
 /* Test rooms (Agent Proof, CLI Recovery) */
@@ -490,71 +507,17 @@
   min-width: 1.4rem;
   margin-left: auto;
   padding: 0 0.4rem;
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: var(--dock-soft);
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.3rem;
   text-align: center;
-}
-
-.side-surface-room-panel .spaceapp-download-banner {
-  flex: 0 0 auto;
-  display: block;
-  margin-top: auto;
-  padding-top: 0.75rem;
-  color: var(--dock-muted);
-  text-decoration: none;
-}
-
-.side-surface-room-panel .spaceapp-download-card {
-  display: grid;
-  justify-items: center;
-  gap: 0.1rem;
-  padding: 0.7rem 0.75rem;
-  border: 1px solid var(--dock-border);
-  border-radius: var(--dock-radius);
-  background: var(--dock-soft);
-  font-size: var(--dock-font-sm);
-  text-align: center;
-  transition: border-color 150ms ease, background-color 150ms ease;
-}
-
-.side-surface-room-panel .spaceapp-download-banner:hover .spaceapp-download-card {
-  border-color: var(--dock-accent);
-  background: var(--dock-accent-soft);
-}
-
-.side-surface-room-panel .spaceapp-download-banner:focus-visible {
-  outline: none;
-}
-
-.side-surface-room-panel .spaceapp-download-banner:focus-visible .spaceapp-download-card {
-  outline: 2px solid var(--dock-accent);
-  outline-offset: 2px;
-}
-
-.side-surface-room-panel .spaceapp-download-card svg {
-  width: 1.1rem;
-  height: 1.1rem;
-  margin-bottom: 0.25rem;
-  color: var(--dock-accent);
-}
-
-.side-surface-room-panel .spaceapp-download-title {
-  color: var(--dock-text);
-  font-size: var(--dock-font);
-  font-weight: 600;
-}
-
-.side-surface-room-panel .spaceapp-download-card strong {
-  color: var(--dock-accent);
-  font-weight: 700;
 }
 
 /* Room settings (the ⋯ button) */
 .side-surface-room-panel .room-dock-expansion {
   display: grid;
-  gap: 0.6rem;
+  gap: 0.5rem;
   padding: 0.25rem 0.75rem 0.75rem;
 }
 
@@ -565,16 +528,12 @@
 }
 
 .side-surface-room-panel .room-dock-field-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
   margin-right: auto;
   color: var(--dock-muted);
   font-size: var(--dock-font-sm);
   font-weight: 600;
 }
 
-.side-surface-room-panel .room-dock-field-title svg,
 .side-surface-room-panel .room-dock-worktree-label svg {
   width: 0.85rem;
   height: 0.85rem;
@@ -600,7 +559,7 @@
   margin: 0;
   overflow: hidden;
   color: var(--dock-muted);
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -626,10 +585,10 @@
   gap: 0.2rem;
   padding: 0 0.6rem;
   border: 1px solid var(--dock-border);
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: transparent;
   color: var(--dock-muted);
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
   cursor: pointer;
 }
 
@@ -649,10 +608,17 @@
   color: var(--dock-accent);
 }
 
-.side-surface-room-panel .room-dock-worktree-toggle {
-  padding: 0.5rem 0.6rem;
+.side-surface-room-panel .room-dock-toggles {
   border: 1px solid var(--dock-border);
   border-radius: var(--dock-radius-sm);
+}
+
+.side-surface-room-panel .room-dock-toggles .space-toggle {
+  padding: 0.55rem 0.6rem;
+}
+
+.side-surface-room-panel .room-dock-toggles .space-toggle + .space-toggle {
+  border-top: 1px solid var(--dock-border);
 }
 
 .side-surface-room-panel .room-dock-worktree-label {
@@ -663,18 +629,8 @@
 
 .side-surface-room-panel .room-dock-actions-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
   gap: 0.35rem;
-}
-
-.side-surface-room-panel .room-dock-expansion .room-delete {
-  justify-self: start;
-  color: var(--dock-danger);
-}
-
-.side-surface-room-panel .room-dock-expansion .room-delete:hover:not(:disabled) {
-  background: var(--dock-danger-soft);
-  color: var(--dock-danger);
 }
 
 /* Add panes: a bar below the list; open, it replaces the list and the controls. */
@@ -741,17 +697,23 @@
 .side-surface-room-panel .room-pane-composer-toggle strong {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .side-surface-room-panel .room-pane-composer-free {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   color: var(--dock-muted);
   font-size: var(--dock-font-sm);
   font-variant-numeric: tabular-nums;
+}
+
+.side-surface-room-panel .room-pane-composer-free svg {
+  width: 0.95rem;
+  height: 0.95rem;
 }
 
 .side-surface-room-panel .room-pane-composer[data-collapsed="false"] .room-pane-composer-toggle {
@@ -821,7 +783,7 @@
   width: 1.25rem;
   height: 1.25rem;
   box-sizing: border-box;
-  border-radius: 5px;
+  border-radius: var(--space-radius-sm);
   object-fit: contain;
 }
 
@@ -840,7 +802,7 @@
   grid-column: 2;
   overflow: hidden;
   color: var(--dock-muted);
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -857,7 +819,9 @@
 }
 
 .side-surface-room-panel .room-pane-counter {
-  gap: 0.1rem;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--dock-radius-sm);
+  background: var(--dock-raised);
 }
 
 .side-surface-room-panel :is(.room-pane-quick-action, .room-pane-counter button) {
@@ -867,20 +831,15 @@
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid var(--dock-border);
+  border: 0;
   border-radius: var(--dock-radius-sm);
   background: transparent;
   color: var(--dock-muted);
   cursor: pointer;
 }
 
-.side-surface-room-panel .room-pane-controls > .room-pane-quick-action {
-  border-color: transparent;
-}
-
 .side-surface-room-panel :is(.room-pane-quick-action, .room-pane-counter button):hover:not(:disabled) {
-  border-color: var(--dock-border-strong);
-  background: var(--dock-surface);
+  background: var(--dock-soft);
   color: var(--dock-text);
 }
 
@@ -890,12 +849,13 @@
 }
 
 .side-surface-room-panel :is(.room-pane-quick-action, .room-pane-counter button) svg {
-  width: 0.85rem;
-  height: 0.85rem;
+  width: 1rem;
+  height: 1rem;
 }
 
 .side-surface-room-panel .room-pane-counter output {
   min-width: 1.6rem;
+  color: var(--dock-muted);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   text-align: center;
@@ -912,7 +872,7 @@
   border: 1px dashed var(--dock-border);
   border-radius: var(--dock-radius-sm);
   color: var(--dock-muted);
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .side-surface-room-panel .room-pane-composer-footer {
@@ -928,12 +888,12 @@
   box-sizing: border-box;
   resize: vertical;
   border: 1px solid var(--dock-border);
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   padding: 0.4rem 0.55rem;
   background: var(--dock-surface);
   color: var(--dock-text);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: var(--space-font-size-sm);
 }
 
 .side-surface-room-panel :is(.room-pane-runtime-state, .room-pane-capacity-warning) {
@@ -942,7 +902,7 @@
   align-items: center;
   gap: 0.35rem;
   color: var(--dock-muted);
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .side-surface-room-panel .room-pane-capacity-warning {
@@ -956,7 +916,7 @@
   padding: 0.4rem 0.5rem;
   border-radius: var(--dock-radius-sm);
   background: var(--dock-success-soft);
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .side-surface-room-panel :is(.room-pane-runtime-error, .room-pane-apply-message.is-error) {
@@ -1076,7 +1036,7 @@
   }
 
   /* A near-zero run still ends the animation, which clears the pressed state. */
-  .side-surface-room-panel .room-item.is-clicked {
+  .side-surface-room-panel .room-item[data-press-animation] {
     animation-duration: 1ms;
   }
 }
@@ -1117,5 +1077,5 @@
 .room-dock-sharing-error {
   margin: 0;
   color: var(--danger, #ff7b72);
-  font-size: 0.75rem;
+  font-size: var(--space-font-size-xs);
 }

@@ -1,7 +1,8 @@
-import { BROWSER_IDLE_DEFAULT_MINUTES, browserIdleMinutes, resolveFreelanceCopilotPaneMetadata, type Pane } from "@space/contracts";
+import { BROWSER_IDLE_DEFAULT_MINUTES, browserIdleMinutes, holdCodeOf, needsYouBrowserPage, resolveFreelanceCopilotPaneMetadata, type Pane, type SpaceNotification } from "@space/contracts";
 import type { BrowserHostActorContext } from "@space/browser-host";
 import { makeSpaceId, type SpaceStore } from "@space/runtime";
 import { browserProfileLabel, type browserCensus } from "./browser-census-routes.js";
+import { boundToBrowser } from "./needs-you-page-watch.js";
 import { vaultFencedTargets } from "./vault/fence-hooks.js";
 
 /**
@@ -13,6 +14,7 @@ export const BROWSER_IDLE_MS = BROWSER_IDLE_DEFAULT_MINUTES * 60_000;
 export const BROWSER_REAP_MS = 5 * 60_000;
 export const BROWSER_REAPED_ACTION = "browser.reaped";
 /** A tab on a sign-in, SSO or verification page: someone may be signing in there. */
+// format: url
 const SIGN_IN_PAGE = /\/(?:sign[-_]?in|log[-_]?in|login|oauth2?|sso|challenge|2fa|mfa|verify)\b|accounts\.google\.com/i;
 /** Panes the operator browses in himself; every other pane browser (copilots) is an agent's. */
 const OPERATOR_MODES = new Set(["BROWSER", "YOUTUBE"]);
@@ -46,7 +48,7 @@ export function browserKeptFor(row: BrowserRow, scheduled: Set<string>): string 
   if (row.handoff) return "a handoff";
   // Operator 13/12: a Vault fence no longer keeps it (Emma's filled auth0 page kept its browser for hours); it closes once idle like any other.
   if (row.agent?.active) return "an agent driving it";
-  if (scheduled.has(row.paneId)) return "a scheduled task";
+  if (scheduled.has(row.paneId)) return "a scheduled task or an open needs-you";
   if (row.tabs.some((tab) => "url" in tab && tab.url && SIGN_IN_PAGE.test(tab.url))) return "a sign-in page";
   return null;
 }
@@ -67,6 +69,26 @@ export function unusedBrowsers(rows: BrowserRow[], input: { now: number; usedAt:
 export async function scheduledPanes(store: Pick<SpaceStore, "dueTaskSchedules">): Promise<Set<string>> {
   const tasks = await store.dueTaskSchedules("9999-12-31T00:00:00.000Z");
   return new Set(tasks.filter((task) => task.status === "OPEN" && task.paneId).map((task) => task.paneId!));
+}
+
+/** Open needs-you cards of an owner (status NEEDS_YOU, every page). */
+export type NeedsYouCards = (owner: string) => Promise<SpaceNotification[]>;
+
+/**
+ * Pane ids kept like a scheduled task's: an OPEN scheduled task types into them, or an open needs-you card waits on their browser (boundToBrowser:
+ * Finn report 93971, the reaper closed the browser a needs-you sent the operator to). A needs-you list that cannot be read fails the pass, so it closes nothing.
+ */
+export async function heldPanes(store: Pick<SpaceStore, "dueTaskSchedules" | "listRooms">, needsYou?: NeedsYouCards): Promise<Set<string>> {
+  const held = await scheduledPanes(store);
+  if (!needsYou) return held;
+  const owners = new Set((await store.listRooms()).flatMap((room) => room.ownerUserId ? [room.ownerUserId] : []));
+  for (const owner of owners) {
+    for (const card of await needsYou(owner)) {
+      const paneId = needsYouBrowserPage(card)?.paneId ?? card.paneId;
+      if (paneId && boundToBrowser(card, paneId)) held.add(paneId);
+    }
+  }
+  return held;
 }
 
 /**
@@ -217,13 +239,17 @@ type ReaperStore = Pick<SpaceStore, "dueTaskSchedules" | "getRoom" | "recordAudi
 
 /**
  * Every BROWSER_REAP_MS: closes the unused browsers (stopPane keeps their tabs for the next start) and audits each as BROWSER_REAPED_ACTION,
- * then the ones their terminal driver is done with (releasableBrowsers) as BROWSER_RELEASED_ACTION. One unused past its owner's idle time stays reaped.
+ * then the ones their terminal driver is done with (releasableBrowsers) as BROWSER_RELEASED_ACTION. One unused past its owner's idle time stays reaped,
+ * unless that time is under the default and its driver is done or its copilot run worked within the default.
  * With closePane (only where browsers run), a BROWSER pane whose browser it stops closes too, and so does every emptyBrowserPanes pane.
  * With closeTab and release, every BROWSER_TAB_TRIM_MS the idleTabs are closed and audited as BROWSER_TABS_CLOSED_ACTION.
  */
 export function startBrowserReaper(deps: { store: ReaperStore; census(): Promise<{ sessions: BrowserRow[] }>; usedAt: UsedAt; release?: ReleaseDeps;
   stopPane(paneId: string, traceId: string): Promise<void>; closePane?(paneId: string, traceId: string): Promise<void>; warn(error: unknown, paneId?: string): void;
-  closeTab?(pane: Pane, pageId: string, traceId: string): Promise<void>; now?: () => number }) {
+  closeTab?(pane: Pane, pageId: string, traceId: string): Promise<void>; now?: () => number;
+  /** A copilot run's last event on its own pane while the run goes on (W52: 42 of 47 Job Copilot reaps fell inside a RUNNING run, searching between drives). */
+  workedAt?(paneId: string): number | null; needsYou?: NeedsYouCards }) {
+  const held = () => heldPanes(deps.store, deps.needsYou);
   const close = async (browser: UnusedBrowser & { driverPaneId?: string }, action: string, how: { stop: boolean; pane: boolean }) => {
     const traceId = makeSpaceId("trace");
     // No actor: like closing the pane, the reaper outranks a stale lease (a live one keeps the browser above).
@@ -238,7 +264,7 @@ export function startBrowserReaper(deps: { store: ReaperStore; census(): Promise
   };
   const sweep = async () => {
     const rows = (await deps.census()).sessions;
-    const scheduled = await scheduledPanes(deps.store);
+    const scheduled = await held();
     const now = (deps.now ?? Date.now)();
     const browserPanes = new Set(rows.filter((row) => row.mode === "BROWSER" && row.paneClosed === false).map((row) => row.paneId));
     const idleByRoom = new Map<string, number>();
@@ -246,13 +272,20 @@ export function startBrowserReaper(deps: { store: ReaperStore; census(): Promise
       const room = await Promise.resolve().then(() => deps.store.getRoom(roomId)).catch(() => null);
       idleByRoom.set(roomId, await ownerIdleMs(deps.store, room?.ownerUserId ?? null));
     }
-    const unused = unusedBrowsers(rows, { now, usedAt: deps.usedAt, scheduled, idleMs: (roomId) => idleByRoom.get(roomId) ?? BROWSER_IDLE_MS });
-    for (const browser of unused) await close(browser, BROWSER_REAPED_ACTION, { stop: true, pane: browserPanes.has(browser.paneId) });
-    if (deps.release) {
-      const reaped = new Set(unused.map((browser) => browser.paneId));
-      const released = await releasableBrowsers(rows.filter((row) => !reaped.has(row.paneId)), { store: deps.store, usedAt: deps.usedAt, scheduled, release: deps.release });
-      for (const browser of released) await close(browser, BROWSER_RELEASED_ACTION, { stop: true, pane: true });
-    }
+    const used: UsedAt = (paneId) => Math.max(deps.usedAt(paneId) ?? 0, deps.workedAt?.(paneId) ?? 0) || null;
+    const unused = unusedBrowsers(rows, { now, usedAt: used, scheduled, idleMs: (roomId) => idleByRoom.get(roomId) ?? BROWSER_IDLE_MS });
+    // An owner's idle time under the default ends before a done driver's release (10 min after its drive) or between a running run's steps:
+    // such a browser closes on that time all the same, but is charged only once unused past the default.
+    const openPanes = new Set(rows.filter((row) => row.paneClosed === false).map((row) => row.paneId));
+    const early = unused.filter((browser) => openPanes.has(browser.paneId) && now - at(browser.idleSince) < BROWSER_IDLE_MS);
+    const reaped = new Set(unused.filter((browser) => !early.includes(browser)).map((browser) => browser.paneId));
+    const released: Array<UnusedBrowser & { driverPaneId?: string }> = deps.release
+      ? await releasableBrowsers(rows.filter((row) => !reaped.has(row.paneId)), { store: deps.store, usedAt: deps.usedAt, scheduled, release: deps.release }) : [];
+    released.push(...early.filter((browser) => now - (deps.workedAt?.(browser.paneId) ?? 0) < BROWSER_IDLE_MS)
+      .map((browser) => ({ ...browser, why: `${browser.why} in a running copilot run` })));
+    const free = new Set(released.map((browser) => browser.paneId));
+    for (const browser of unused) if (!free.has(browser.paneId)) await close(browser, BROWSER_REAPED_ACTION, { stop: true, pane: browserPanes.has(browser.paneId) });
+    for (const browser of released) await close(browser, BROWSER_RELEASED_ACTION, { stop: true, pane: browserPanes.has(browser.paneId) });
     if (!deps.closePane) return;
     for (const pane of await emptyBrowserPanes(rows, { store: deps.store, now, usedAt: deps.usedAt, scheduled })) {
       await close(pane, BROWSER_PANE_CLOSED_ACTION, { stop: pane.live, pane: true });
@@ -277,14 +310,14 @@ export function startBrowserReaper(deps: { store: ReaperStore; census(): Promise
   const releaseFor = async (driverPaneId: string) => {
     if (!deps.release) return;
     const rows = (await deps.census()).sessions;
-    const released = await releasableBrowsers(rows, { store: deps.store, usedAt: deps.usedAt, scheduled: await scheduledPanes(deps.store), release: deps.release, driver: driverPaneId });
+    const released = await releasableBrowsers(rows, { store: deps.store, usedAt: deps.usedAt, scheduled: await held(), release: deps.release, driver: driverPaneId });
     for (const browser of released) await close(browser, BROWSER_RELEASED_ACTION, { stop: true, pane: true });
   };
   /** A copilot's run ended at `since`: its own browser stops (the pane stays) when neither its agent nor the operator used it since, nothing keeps it and no form holds typed text. */
   const releaseOwn = async (paneId: string, since: number, why: string) => {
     if (!deps.release) return;
     const row = (await deps.census()).sessions.find((entry) => entry.paneId === paneId && entry.paneClosed === false);
-    if (!row || browserKeptFor({ ...row, agent: null }, await scheduledPanes(deps.store))) return;
+    if (!row || browserKeptFor({ ...row, agent: null }, await held())) return;
     if (Math.max(at(row.agent?.drivenAt), deps.usedAt(paneId) ?? 0) >= since || await deps.release.typedForm(paneId).catch(() => true)) return;
     await close({ paneId, roomId: row.roomId, title: nameOf(row), idleSince: new Date(since).toISOString(), why }, BROWSER_RELEASED_ACTION, { stop: true, pane: false });
   };
@@ -305,10 +338,11 @@ const OPERATOR_FIRST = new Set([...OPERATOR_USE, "startOrRestore", "navigate", "
 
 export const refusalOf = (error: unknown): "ROUTE" | "CAPACITY" | null => {
   const text = error instanceof Error ? error.message : "";
-  if (/^BROWSER_ROUTE: another pane uses this browser account/.test(text)) return "ROUTE";
+  // shortcut: the Browser Host sends no hold code yet, only this text; delete this test after the planned restart that ships the bridge.
+  if (holdCodeOf(error) === "BROWSER_ROUTE" || /^BROWSER_ROUTE: another pane uses this browser account/.test(text)) return "ROUTE";
   // The host's SpaceFeatureDisabledError carries errorCode: "No Xvfb display is available" was never read as capacity before 13/11.
   const code = (error as { code?: unknown; errorCode?: unknown } | null);
-  return code?.code === "BROWSER_SESSION_CAPACITY" || code?.errorCode === "BROWSER_SESSION_CAPACITY" || /^Browser limit reached/.test(text) ? "CAPACITY" : null;
+  return code?.code === "BROWSER_SESSION_CAPACITY" || code?.errorCode === "BROWSER_SESSION_CAPACITY" ? "CAPACITY" : null;
 };
 
 type FirstStore = Pick<SpaceStore, "getPane" | "getPaneBrowserRoute" | "getLatestPaneBrowserSession" | "recordAuditEvent">;

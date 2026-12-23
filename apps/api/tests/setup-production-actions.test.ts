@@ -170,6 +170,18 @@ describe("production first setup actions", () => {
     } finally { await rm(f.root, { recursive: true, force: true }); }
   });
 
+  it("reports the free model's usage limit as itself, not as a failed runtime", async () => {
+    const f = await fixture(false);
+    try {
+      f.connections.verify = async () => ({ functionalState: "FUNCTIONAL", liveVerificationState: "QUOTA_LIMITED" }) as never;
+      await new SetupActionRunner(f.coordinator, (task) => createProductionSetupActionAdapter({
+        task, ownerId: f.ownerId, plan: f.plan, store: f.store, connections: f.connections,
+        memoryRoot: f.root, handoffRoot: f.handoffRoot, installationSecret: secret
+      })).pump(f.ownerId, f.run.id);
+      expect((await f.coordinator.getState(f.ownerId)).tasks.map((task) => task.errorCode)).toContain("PROVIDER_QUOTA_LIMITED");
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+
   it("bootstraps the container's first free model check from a signed host handoff", async () => {
     const f = await fixture(true);
     try {

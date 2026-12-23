@@ -166,6 +166,20 @@ describe("Security Copilot web scan", () => {
     expect(await service.findings(owner, {})).toEqual([]);
   });
 
+  it("22/12: an API restart does not ask for a second discovery within the day", async () => {
+    const file = join(await temp(), "var", "discovery.json");
+    let clock = Date.parse("2026-12-22T06:00:00Z");
+    const repository = new InMemorySecurityCopilotRepository();
+    const pane = { id: "pane:sec000001", roomId: "room:sec000001", mode: "SECURITY_COPILOT" } as never;
+    const start = () => createSecurityCopilotService({ repository, now: () => clock, discoveryStamp: () => nucleiLastScan(file),
+      store: { updateSecurityCopilotMetadata: () => { throw new Error("unused"); } } } as never);
+    await start().registerHosts("user:operator", [{ alias: "vm1", label: "VM1", reach: "SSH", status: "STOPPED", osFamily: "DEBIAN" }]);
+    clock += 3_600_000;
+    expect(await start().next("user:operator", pane)).toMatchObject({ done: true });
+    clock += 24 * 3_600_000;
+    expect(await start().next("user:operator", pane)).toMatchObject({ type: "DISCOVER" });
+  });
+
   it.skipIf(noTargets)("18/12: an API restart does not scan again within the day (stable 17/12: 27 restarts, 27 scans)", async () => {
     const stamp = nucleiLastScan(join(await temp(), "var", "last-scan.json"));
     let clock = Date.parse("2026-12-17T06:00:00Z");

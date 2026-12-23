@@ -1,10 +1,6 @@
 import { describe, it, expect } from "vitest";
-import {
-  mapGeminiModelLabelToId,
-  parseAccountProfileFromHome,
-  parseLogEvidence,
-  verifyGeminiPaneSession
-} from "../src/gemini-session-verification.js";
+import { parseAccountProfileFromHome, verifyGeminiPaneSession } from "../src/gemini-session-verification.js";
+import { mapGeminiModelLabelToId, parseLogEvidence } from "../src/cli-adapters/gemini/log.js";
 import { buildCliSpawnArgs, buildCliEnvironment } from "../src/cli-terminal.js";
 import { getApiConfig } from "../src/config.js";
 import type { AgentRuntime, Pane, PaneCliSession } from "@space/contracts";

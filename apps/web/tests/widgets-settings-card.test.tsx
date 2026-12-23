@@ -46,7 +46,7 @@ describe("WidgetsSettingsCard", () => {
     render(<WidgetsSettingsCard />);
 
     expect(screen.getByText("Desktop widgets")).toBeTruthy();
-    expect(screen.getByText(/Choose which desktop widgets appear in your tools menu/)).toBeTruthy();
+    expect(screen.getByText(/of \d widgets visible/)).toBeTruthy();
 
     for (const widget of WIDGET_DEFINITIONS) {
       expect(screen.getByText(widget.label)).toBeTruthy();

@@ -295,7 +295,7 @@ export function registerInstanceLinks(app: FastifyInstance, options: {
   /** The links whose AI key is active as of the last pass: a request from any other is refused before its body is held. */
   const lendingTo = new Set<string>();
   const offered = new WeakSet<InstanceLinkSession>();
-  const aiKeys = async () => options.gateway ? (await options.gateway.service().listApiKeys()).data.filter((key) => key.name.startsWith("Space Link AI: ")) : [];
+  const aiKeys = async () => options.gateway ? (await options.gateway.service().listApiKeys()).data : [];
   const keyOf = (keys: Awaited<ReturnType<typeof aiKeys>>, linkId: string) => keys.find((key) => key.name.endsWith(` (${linkId})`));
   async function lentKey(linkId: string): Promise<string | null> {
     const key = keyOf(await aiKeys(), linkId);
@@ -448,7 +448,7 @@ export function registerInstanceLinks(app: FastifyInstance, options: {
     let paired;
     try { paired = await pairInstanceLink(input.data.code, `SpaceApp ${hostname()}`, options.version, await accessHeaders(owner, accessKeys)); } catch (error) {
       if (error instanceof InstanceLinkError || error instanceof ConnectorError) return failed(reply, error);
-      return sendApiError(reply, 400, "INVALID_INPUT", error instanceof Error && error.message.includes("expired") ? error.message : "That is not a valid SpaceApp pairing code.");
+      return sendApiError(reply, 400, "INVALID_INPUT", error instanceof Error && (error as { code?: unknown }).code === "PAIR_CODE_EXPIRED" ? error.message : "That is not a valid SpaceApp pairing code.");
     }
     const id = `link:${randomBytes(12).toString("base64url")}`;
     let link;

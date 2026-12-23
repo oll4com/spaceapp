@@ -41,6 +41,7 @@ export const claudeCreditsExhausted = (status: number, message: string): boolean
 
 /** When the monthly-limit answer says access returns ("regain access on 2026-12-01 at 00:00 UTC"), in epoch seconds. */
 export function claudeAccessReturnsAt(message: string): number | undefined {
+  // format: iso-date
   const match = /regain access on (\d{4}-\d{2}-\d{2}) at (\d{2}:\d{2}) UTC/i.exec(message);
   const at = match ? Date.parse(`${match[1]}T${match[2]}:00Z`) / 1000 : Number.NaN;
   return Number.isFinite(at) ? at : undefined;

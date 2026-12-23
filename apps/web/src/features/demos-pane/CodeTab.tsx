@@ -7,7 +7,7 @@ interface CodeTabProps {
   projectId: string;
   variantId: string;
   initialFile?: string | null;
-  onNotice: (notice: { tone: "ok" | "error" | "warn"; message: string } | null) => void;
+  onNotice: (notice: { tone: "ok" | "error" | "warn"; message: string; code?: string } | null) => void;
 }
 
 const groups: Array<{ key: DemoVariantFile["group"]; label: string }> = [
@@ -72,7 +72,7 @@ export function CodeTab({ projectId, variantId, initialFile, onNotice }: CodeTab
           onNotice(null);
         }
       })
-      .catch((error) => onNotice({ tone: "error", message: error instanceof Error ? error.message : "Could not read the file." }));
+      .catch((error) => onNotice({ tone: "error", message: error instanceof Error ? error.message : "Could not read the file.", code: (error as { code?: string }).code }));
     return () => {
       cancelled = true;
     };

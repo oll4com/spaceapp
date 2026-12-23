@@ -32,6 +32,8 @@ import {
   antigravityQuotaGroups,
   CLI_ACCOUNT_BLOCKED_COLOR,
   CLI_ACCOUNT_OFF_COLOR,
+  availabilityLine,
+  availabilityStatus,
   cliAccountAvailability,
   cliAccountAvailabilityColor,
   cliAccountPlan,
@@ -43,6 +45,7 @@ import {
 import { fetchCliAccountBalance, resetCliAccountBalanceForTests } from "../src/features/cli-accounts/cli-account-balance.js";
 import { resetCliAccountIdentitiesForTests } from "../src/features/cli-accounts/cli-account-identities.js";
 import { resetSharedQuotaCacheForTests, type SharedQuotaCache } from "../src/features/desktop-widgets/shared-quota-cache.js";
+import { ensureUiLanguagePack } from "../src/features/ui-language/ui-language.js";
 import { watchedQuota } from "../src/features/desktop-widgets/quota-overview.js";
 import { claudeAccountEntries } from "../src/features/toolbar-metrics/account-entries.js";
 import { CLI_RUNTIME_VISIBILITY_EVENT } from "../src/cli-runtime-visibility-events.js";
@@ -116,7 +119,12 @@ describe("CLI account availability colours", () => {
     const weekDone = cliAccountAvailability({ runtimeId: "cli:claude", profileId: "weekdone", quota, identity: null, clock });
     expect(weekDone).toMatchObject({ tone: "blocked", label: expect.stringMatching(/^Back \w{3} \d{1,2} \w{3} \d\d:\d\d$/) });
     expect(weekDone.description).toMatch(/^Not available now · Week exhausted · back \w{3} \d{1,2} \w{3} /);
-    expect(cliAccountAvailability({ runtimeId: "cli:claude", profileId: "signedout", quota, identity: null, clock }))
+    // Operator 22/12: the line under the name does not repeat the label's status.
+    expect(availabilityLine(ready, clock)).toMatch(/^5h 82%.* · Week 64%/);
+    expect(availabilityLine(weekDone, clock)).toMatch(/^5h 100% · Week 0%$/);
+    const notSignedIn = cliAccountAvailability({ runtimeId: "cli:claude", profileId: "signedout", quota, identity: null, clock });
+    expect(availabilityLine(notSignedIn, clock)).toBe(notSignedIn.description);
+    expect(notSignedIn)
       .toMatchObject({ tone: "blocked", color: CLI_ACCOUNT_BLOCKED_COLOR, label: "Not signed in" });
     // Operator 11/11: a profile signed out here whose account Space Gateway holds shows its usage as Resources does, in the
     // quota's colour; operator 12/11: and it is available, run through the Gateway on that account.
@@ -299,6 +307,7 @@ describe("Antigravity model groups and plans", () => {
     expect(antigravityModelGroup("gemini-3.8-flash")).toBe("gemini");
     expect(antigravityModelGroup("claude-sonnet-4.6")).toBe("claude");
     expect(antigravityModelGroup("gpt-oss-120b")).toBe("claude");
+    expect(antigravityModelGroup("Gemini-3.1-Pro-high")).toBe("gemini-argon-wtu");
     expect(antigravityModelGroup(null)).toBeNull();
     const clock = NOW;
     const onGemini = cliAccountAvailability({ runtimeId: "cli:gemini", profileId: "spc", quota, identity: null, clock, modelGroup: "gemini" });
@@ -1196,6 +1205,17 @@ describe("share free at reset in every account picker", () => {
 });
 
 // Stable 31/10: a phone's Codex menu shut itself as the pane attached its CLI (pending disables the picker).
+describe("quota texts in Settings", () => {
+  it("say the return time in the interface language, and stay as the menus have them in English", async () => {
+    await ensureUiLanguagePack("el");
+    const quota: SharedQuotaCache = { claude: page([claudeAccount("lab", 0, 60)], "claude") } as never;
+    const back = cliAccountAvailability({ runtimeId: "cli:claude", profileId: "lab", quota, identity: null, clock: NOW });
+    expect(back.tone).toBe("blocked");
+    expect(availabilityStatus(back, NOW, "en")).toBe(back.label);
+    expect(availabilityStatus(back, NOW, "el")).toMatch(/^Ξανά σε 1h 30m/);
+  });
+});
+
 describe("account menu while the pane starts its CLI", () => {
   beforeEach(() => {
     resetSharedQuotaCacheForTests();

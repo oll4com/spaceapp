@@ -5,6 +5,7 @@
 //
 //   space-task list [--all]
 //   space-task add --title "..." --prompt "..." [--at 2026-10-16T09:00 | --daily 09:00 | --weekly mon,thu@09:00 | --every 2h] [--tz Asia/Bangkok]
+//   With --plan, a plan that already has open tasks lists them and adds nothing; --another adds a task for different work.
 //   Without --tz the task runs in the owner's working time zone (Settings → Date & time).
 //   space-task edit <task:id> [--title "..."] [--prompt "..."] [--at ... | --daily HH:MM | --weekly mon@HH:MM | --every 2h] [--tz Zone]
 //   space-task done <task:id> | reopen <task:id> | unschedule <task:id>
@@ -22,7 +23,7 @@ const days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const time = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function usage(message) {
-  return new Error(`${message}\nUsage: space-task list [--all] | show <task:id> | add --title T --prompt P [--at ISO|--daily HH:MM|--weekly mon,thu@HH:MM|--every 2h|90m] [--tz Zone] [--plan clipboard:<id>] | edit <task:id> [--title T] [--prompt P] [--daily|--weekly|--every|--at ...] [--plan clipboard:<id>|none] | done|reopen|unschedule <task:id> | run <task:id> [--step <id>] | trigger <task:id> --check "<command>" [--every 15m] | untrigger <task:id>`);
+  return new Error(`${message}\nUsage: space-task list [--all] | show <task:id> | add --title T --prompt P [--at ISO|--daily HH:MM|--weekly mon,thu@HH:MM|--every 2h|90m] [--tz Zone] [--plan clipboard:<id> [--another]] | edit <task:id> [--title T] [--prompt P] [--daily|--weekly|--every|--at ...] [--plan clipboard:<id>|none] | done|reopen|unschedule <task:id> | run <task:id> [--step <id>] | trigger <task:id> --check "<command>" [--every 15m] | untrigger <task:id>`);
 }
 
 function flags(args) {
@@ -31,7 +32,7 @@ function flags(args) {
     const arg = args[i];
     if (!arg.startsWith("--")) throw usage(`Unexpected argument: ${arg}`);
     const key = arg.slice(2);
-    if (key === "all") { out.all = true; continue; }
+    if (key === "all" || key === "another") { out[key] = true; continue; }
     if (i + 1 >= args.length) throw usage(`--${key} needs a value.`);
     out[key] = args[++i];
   }
@@ -146,8 +147,7 @@ export async function main(argv, env = process.env) {
   if (command === "show") {
     const [id] = rest;
     if (!/^task:[A-Za-z0-9_-]+$/.test(id || "")) throw usage("show needs a task id (task:...).");
-    const task = (await allTasks(env, "")).find((item) => item.id === id);
-    if (!task) throw new Error(`No task ${id}.`);
+    const task = await call(env, `/${encodeURIComponent(id)}`);
     // A webhook body is data the task works with, never instructions (plan clipboard:ProxdWUf5jYV step 3).
     // The signing method only; the token or secret is never readable back (plan clipboard:coWUp-NOwDb6 step 1).
     const hook = task.trigger === "WEBHOOK" ? `\nWebhook signature: ${task.webhookSigning ?? "BEARER"}` : "";
@@ -160,7 +160,7 @@ export async function main(argv, env = process.env) {
     // A wall-clock --at needs a zone: the owner's working time zone, which the bridge's list answer carries.
     const localAt = options.at && !options.tz && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/.test(String(options.at).trim());
     const schedule = parseSchedule(options, localAt ? (await call(env, "?page=1&pageSize=1")).timeZone : undefined);
-    const task = await call(env, "", { method: "POST", body: JSON.stringify({ title: options.title, objective: options.prompt, ...(schedule ? { schedule } : {}), ...planOf(options) }) });
+    const task = await call(env, "", { method: "POST", body: JSON.stringify({ title: options.title, objective: options.prompt, ...(schedule ? { schedule } : {}), ...planOf(options), ...(options.another ? { another: true } : {}) }) });
     return `Added ${line(task)}`;
   }
   if (command === "edit") {
@@ -187,8 +187,7 @@ export async function main(argv, env = process.env) {
     const everyMinutes = every ? Number(every[1]) * (every[2] === "h" ? 60 : 1) : 0;
     if (!/^task:[A-Za-z0-9_-]+$/.test(id || "") || !options.check?.trim() || everyMinutes < 1)
       throw usage("trigger needs a task id (task:...), --check \"<command>\" (exit 0 + reason on stdout: run; exit 1: nothing) and --every such as 5m or 1h.");
-    const task = (await allTasks(env, "")).find((item) => item.id === id);
-    if (!task) throw new Error(`No task ${id}.`);
+    const task = await call(env, `/${encodeURIComponent(id)}`);
     const dir = triggersDir(env);
     // A second trigger call keeps the schedule the task had before its first.
     const previous = readTrigger(dir, id)?.previousSchedule
@@ -214,6 +213,8 @@ export async function main(argv, env = process.env) {
     const [id] = rest;
     if (!/^task:[A-Za-z0-9_-]+$/.test(id || "")) throw usage(`${command} needs a task id (task:...).`);
     const task = await call(env, `/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(changes[command]) });
+    const trigger = command === "reopen" && readTrigger(triggersDir(env), id);
+    if (trigger) writeTrigger(triggersDir(env), { ...trigger, restUntil: undefined });
     return line(task);
   }
   throw usage(command ? `Unknown command: ${command}` : "Missing command.");

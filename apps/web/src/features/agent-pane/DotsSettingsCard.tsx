@@ -151,7 +151,7 @@ export function DotsSettingsCard({ roomId, isAdmin, request = null }: { roomId: 
     } finally { setSaving(false); }
   }
   if (failed) return <section className="dots-settings" aria-label={t("Dots settings")}><p role="status">{t("Dots settings are unavailable.")}</p>
-    <button type="button" onClick={() => setRetry((value) => value + 1)}>{t("Retry")}</button></section>;
+    <div className="settings-flat-actions"><button type="button" onClick={() => setRetry((value) => value + 1)}>{t("Retry")}</button></div></section>;
   if (!dots || !settings) return <section className="dots-settings" aria-label={t("Dots settings")}><p role="status">{t("Loading Dots…")}</p></section>;
   const slackConfigured = Boolean(channels?.providers.some((provider) => provider.provider === "SLACK" && provider.configured));
   const slackLinked = Boolean(channels?.identities.some((identity) => identity.provider === "SLACK"));

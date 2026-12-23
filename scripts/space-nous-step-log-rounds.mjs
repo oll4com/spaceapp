@@ -1,13 +1,13 @@
 // Plan clipboard:ctLH0WLP19Wf B3, B5, B10, B11, B12: the reader's checks of the fixes, after the duty checks (space-nous-step-log.mjs --coverage).
 // Each named number is what a check allows.
-import { READ } from "./space-nous-step-log.mjs";
+import { freshRead, READ, resentWhole } from "./space-nous-step-log.mjs";
 
 /** B5: a fallback provider's own calls per turn (helpers' calls apart) may be at most this many times Claude's, over at least FALLBACK_MIN_TURNS turns. */
 export const FALLBACK_CALLS_RATIO = 2;
 export const FALLBACK_MIN_TURNS = 3;
 /** B11: CLI panes open and not working at an hour's newest tick. */
 export const IDLE_PANES_MAX = 3;
-/** B3: the same read with the same arguments again within 10 minutes, per tool and hour. */
+/** B3: the same read with the same arguments and the same whole answer again within 10 minutes, per tool and hour. */
 export const REPEATS_PER_HOUR = 4;
 export const REPEAT_WATCHED = ["space_queue_status", "space_pane_board", "space_world"];
 const REPEAT_MS = 10 * 60_000;
@@ -53,10 +53,12 @@ export function roundChecks(events, dutyLines = []) {
   // B3: repeats of the watched reads per hour.
   const last = new Map();
   const repeats = new Map();
+  const isResent = resentWhole();
   for (const event of of("tool").filter((entry) => REPEAT_WATCHED.includes(entry.name))) {
     const key = `${event.name}\u0000${JSON.stringify(event.args ?? null)}`;
     const at = Date.parse(event.at);
-    if (at - (last.get(key) ?? -Infinity) < REPEAT_MS) repeats.set(`${event.name} ${hour(event)}h`, (repeats.get(`${event.name} ${hour(event)}h`) ?? 0) + 1);
+    const resent = isResent(event);
+    if (at - (last.get(key) ?? -Infinity) < REPEAT_MS && !freshRead(event, resent)) repeats.set(`${event.name} ${hour(event)}h`, (repeats.get(`${event.name} ${hour(event)}h`) ?? 0) + 1);
     last.set(key, at);
   }
   const busy = [...repeats].filter(([, count]) => count > REPEATS_PER_HOUR);

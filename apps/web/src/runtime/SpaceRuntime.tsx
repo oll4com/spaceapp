@@ -9,15 +9,24 @@ export class SpaceApiError extends Error {
   readonly status: number;
   readonly requestId?: string;
   readonly details?: unknown;
+  /** The server's sentence; `message` puts the code in front of it. */
+  readonly plainMessage?: string;
 
-  constructor(message: string, input: { code?: string; status: number; requestId?: string; details?: unknown }) {
+  constructor(message: string, input: { code?: string; status: number; requestId?: string; details?: unknown; plainMessage?: string }) {
     super(message);
     this.name = "SpaceApiError";
     this.code = input.code;
     this.status = input.status;
     this.requestId = input.requestId;
     this.details = input.details;
+    this.plainMessage = input.plainMessage;
   }
+}
+
+/** The error's words without the `CODE: ` the request layer puts in front of them. */
+export function plainError(cause: unknown, fallback = String(cause)): string {
+  if (!(cause instanceof Error)) return fallback;
+  return (cause as Partial<SpaceApiError>).plainMessage ?? cause.message;
 }
 
 export interface SpaceEventGateway {

@@ -52,6 +52,7 @@ export function registerSetupRoutes(app: FastifyInstance, options: {
   setupConnectionCheckRuns: SetupConnectionCheckRunManager;
   routeOptions: Pick<RouteShorthandOptions, "config">;
   optionalModules?: string[];
+  publicInstall?: boolean;
   onOwnerClaimed?: () => void;
   /** The starter pane's prompt control; with it, the first finish types the Getting Started question (plan coWUp step 8). */
   firstQuestion?: FanoutPromptDeps;
@@ -119,7 +120,8 @@ export function registerSetupRoutes(app: FastifyInstance, options: {
         onboardingVersion: onboarding.onboardingVersion,
         isOnboardingComplete: onboarding.isComplete,
         starterRoomId: onboarding.starterRoomId,
-        optionalModules: options.optionalModules
+        optionalModules: options.optionalModules,
+        publicInstall: options.publicInstall
       });
     }
   );

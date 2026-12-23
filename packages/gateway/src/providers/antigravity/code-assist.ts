@@ -116,14 +116,12 @@ export function parseQuotaSummary(data: unknown, userQuota?: unknown, nowMs = Da
     const id = String(bucket?.bucketId ?? ""), window = String(bucket?.window ?? "");
     return window && id.endsWith(`-${window}`) ? id.slice(0, -window.length - 1) : id.replace(/-[^-]*$/, "");
   };
-  const gemini = usage(groups.find((group) => groupKey(group) === "gemini")
-    ?? groups.find((group) => /^gemini models?$/i.test(String(group.displayName ?? "").trim())));
-  const claude = usage(groups.find((group) => /claude|gpt/.test(String(group.displayName ?? "").toLowerCase())
-    || bucketsOf(group).some((bucket) => String(bucket.bucketId ?? "").includes("3p"))));
-  const argon = usage(groups.find((group) => groupKey(group) === "gemini-argon-wtu" || groupKey(group) === "argon")
-    ?? groups.find((group) => /argon/i.test(String(group.displayName ?? "").trim())));
+  const gemini = usage(groups.find((group) => groupKey(group) === "gemini"));
+  const claude = usage(groups.find((group) => groupKey(group) === "3p"));
+  const argon = usage(groups.find((group) => groupKey(group) === "gemini-argon-wtu" || groupKey(group) === "argon"));
   if (gemini.fiveHourUsedPercent === null && gemini.weeklyUsedPercent === null && userQuota) {
     const raw = Array.isArray(obj(userQuota).buckets) ? (obj(userQuota).buckets as unknown[]).map(obj) : [];
+    // format: id-prefix
     const geminiBuckets = raw.filter((b) => /^gemini/i.test(String(b.modelId ?? "")) && usedFromRemaining(b.remainingFraction) !== null);
     const weeklyOnly = claude.fiveHourUsedPercent === null && claude.weeklyUsedPercent !== null;
     const isWeekly = (b: Json) => b.window === "weekly" || weeklyOnly || (typeof b.resetTime === "string" && Date.parse(b.resetTime) - nowMs > 6 * 3_600_000);

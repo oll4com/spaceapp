@@ -106,13 +106,12 @@ export async function createScenario(setup: ScenarioSetup) {
     },
     controlCall: async () => ({}),
     openPanes: async (input) => {
-      const names: string[] = [];
+      const opened: Array<{ id: string; name: string }> = [];
       for (const [type, count] of Object.entries(input.counts)) for (let index = 0; index < count; index += 1) {
         const name = `New${(await store.listPanes(input.roomId, true)).length + 1}`;
-        await addPane(input.roomId, { name, runtime: `cli:${type}` });
-        names.push(name);
+        opened.push({ id: (await addPane(input.roomId, { name, runtime: `cli:${type}` })).id, name });
       }
-      return names;
+      return opened;
     },
     search: async () => ""
   });
@@ -208,7 +207,7 @@ export async function createScenario(setup: ScenarioSetup) {
     return { calls: outcomes.length, ok: by("ok"), refused: by("refused"), failed: by("failed") };
   }
 
-  const requests = createNousRequests({ repository, notifications, plan: async (owner, id) => store.getClipboardItem(owner, id) });
+  const requests = createNousRequests({ repository, notifications, plans: async (owner, ids) => store.listPlanProgress(owner, ids) });
   async function state() {
     const panes = (await Promise.all([...rooms.values()].map((roomId) => store.listPanes(roomId, true)))).flat();
     const cards = await notificationsRepository.list(OWNER, { status: "ALL", limit: 200 } as never);

@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import {
-  inboxActInputSchema, inboxBadge, needsYou, inboxDeadlinePriority, inboxDoneAllInputSchema, inboxPlainLine, inboxRecentAnswers, NEEDS_YOU_ANSWERED_SHOW_MS, inboxQuerySchema, inboxRequestNews, inboxTabOf, inboxThreadCounts, inboxThreadState, type InboxActInput, type InboxActResult, type InboxAskLive, type InboxEvent, type InboxPage,
-  type InboxThread, type InboxThreadView, type NotificationAnswerResult, type NotificationStatus, type NousDecision, type NousDecisionAnswerInput, type SpaceNotification
+  inboxActInputSchema, inboxBadge, needsYou, inboxDeadlinePriority, inboxDoneAllInputSchema, inboxPlainLine, inboxQuerySchema, inboxRequestNews, inboxTabOf, inboxThreadCounts, inboxThreadState, type InboxActInput, type InboxActResult, type InboxAskLive, type InboxEvent, type InboxPage,
+  type InboxThread, type InboxThreadView, type NotificationAnswerResult, type NotificationStatus, type NousDecision, type NousDecisionAnswerInput, type NousDecisionOptionId, needsYouOptionIdSchema, type NeedsYouOptionId, type SpaceNotification
 } from "@space/contracts";
 import type { InboxRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { rankByWords } from "../nous/retrieval.js";
+import type { RequestWork } from "./request-workers.js";
 import type { InboxService } from "./service.js";
 
 /**
@@ -25,7 +26,7 @@ export interface InboxRoutesDeps {
     get(owner: string, id: string): Promise<SpaceNotification | null>;
     setStatus(owner: string, id: string, status: Exclude<NotificationStatus, "OPEN">, payload?: Record<string, unknown>, reason?: string): Promise<SpaceNotification | null>;
   };
-  answerNeedsYou(request: FastifyRequest, id: string, input: { option?: string; text?: string; always?: boolean; back?: "UNCLEAR" | "PROBLEM" }): Promise<NotificationAnswerResult>;
+  answerNeedsYou(request: FastifyRequest, id: string, input: { option?: string; optionId?: NeedsYouOptionId; text?: string; always?: boolean; back?: "UNCLEAR" | "PROBLEM" }): Promise<NotificationAnswerResult>;
   answerDecision(owner: string, id: string, input: NousDecisionAnswerInput): Promise<NousDecision>;
   dismissDecision(owner: string, id: string): Promise<NousDecision | null>;
   /** ask-live.ts: the live state of the open hands cards among these notification ids. */
@@ -35,6 +36,8 @@ export interface InboxRoutesDeps {
    * at once. Without it the verb is refused.
    */
   followUp?(request: FastifyRequest, owner: string, thread: InboxThread, events: InboxEvent[], input: { prompt: string; clientId?: string }): Promise<{ messageId: string; reopened: boolean }>;
+  /** request-workers.ts: each open request's panes, steps, % and what holds it; `detail` (one opened Thread) adds its history. */
+  workers?(owner: string, threads: readonly InboxThreadView[], detail?: boolean): Promise<Map<string, RequestWork>>;
   /** The operator's time zone: a date in the search is his day (UTC without it). */
   timeZone?(owner: string): Promise<string>;
 }
@@ -92,17 +95,17 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
     const tabs = thread.closedAt ? {} : { tab: inboxTabOf(tabbed), ...(state.news ? { news: state.news } : {}), ...(inboxRequestNews(tabbed) && inboxTabOf(tabbed) === "REQUESTS" ? { requestNews: true } : {}),
       // The Done card's text (summary and its Checked line), so no client reads the Thread's events for it.
       ...(state.news === "REPORT" ? { report: events.findLast((event) => event.type === "REPORT")!.body } : answer ? { report: answer } : {}) };
-    const answered = inboxRecentAnswers(events, new Set(state.openAsks.flatMap((event) => event.ref ? [event.ref] : [])), Date.now());
-    return { events, state, view: (asks: InboxEvent[]): InboxThreadView => ({ ...thread, priority: inboxDeadlinePriority(thread.priority, asks), now: inboxPlainLine(thread.now), openAsks: asks, ...(held ? { held } : {}), ...(openRequest ? { openRequest } : {}), ...tabs, ...(answered.length ? { answered } : {}) }) };
+    return { events, state, view: (asks: InboxEvent[]): InboxThreadView => ({ ...thread, priority: inboxDeadlinePriority(thread.priority, asks), now: inboxPlainLine(thread.now), openAsks: asks, ...(held ? { held } : {}), ...(openRequest ? { openRequest } : {}), ...tabs }) };
   }
   async function load(owner: string, thread: InboxThread) {
     return viewFrom(thread, await repository.events(owner, thread.id));
   }
   /** Plan clipboard:va__qa_eBMYr §3: each open hands ask of the operator's says what its place looks like now (read here, never stored). */
-  async function withLive(owner: string, list: InboxThreadView[]): Promise<InboxThreadView[]> {
+  async function withLive(owner: string, list: InboxThreadView[], detail = false): Promise<InboxThreadView[]> {
     const hands = (event: InboxEvent) => Boolean(event.ask?.forOperator && event.ask.kind === "HANDS" && event.ref?.startsWith("notification:"));
     const refs = list.flatMap((thread) => thread.openAsks.filter(hands).map((event) => event.ref!));
-    const live = deps.askLive && refs.length ? await deps.askLive(owner, refs).catch(() => null) : null;
+    const [live, workers] = await Promise.all([deps.askLive && refs.length ? deps.askLive(owner, refs).catch(() => null) : null, deps.workers?.(owner, list, detail).catch(() => null)]);
+    if (workers?.size) list = list.map((thread) => ({ ...thread, ...workers.get(thread.id) }));
     if (!live?.size) return list;
     return list.map((thread) => ({ ...thread, openAsks: thread.openAsks.map((event) => event.ask && live.has(event.ref ?? "") ? { ...event, ask: { ...event.ask, live: live.get(event.ref!)! } } : event) }));
   }
@@ -146,10 +149,7 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
     const [at, id] = cursor?.split("|") ?? [];
     const closed = await repository.closedThreads(owner, { limit, ...(at && id ? { after: { at, id } } : {}), ...(since ? { since } : {}), ...(tab === "UPDATES" ? { holding: "UPDATE" as const } : {}) });
     const last = closed.at(-1);
-    // Technical: one page of 200 Threads closed inside the Answered window (more than 200 answers in 15 minutes is no person's pace).
-    const answered = cursor ? [] : (await views(owner, await repository.closedThreads(owner, { limit: 200, since: new Date(Date.now() - NEEDS_YOU_ANSWERED_SHOW_MS).toISOString() })))
-      .filter((thread) => thread.answered).map((thread) => ({ ...thread, openAsks: [] }));
-    return { ...badge, summary, cursor: closed.length === limit && last ? `${last.lastEventAt}|${last.id}` : null, ...(answered.length ? { answered } : {}),
+    return { ...badge, summary, cursor: closed.length === limit && last ? `${last.lastEventAt}|${last.id}` : null,
       // The open Threads come with the first page; the next pages carry closed ones only.
       threads: [...(cursor ? [] : [...operator, ...unseen, ...working, ...held]), ...closed.map((thread) => ({ ...thread, now: inboxPlainLine(thread.now), openAsks: [] }))] };
   });
@@ -157,7 +157,7 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
   app.get("/api/inbox/threads/:id", routeOptions, async (request) => {
     const owner = await deps.owner(request);
     const { events, state, view: of } = await load(owner, await found(owner, String((request.params as { id?: unknown }).id ?? "")));
-    return { thread: (await withLive(owner, [of(state.openAsks)]))[0]!, events: shownEvents(events) };
+    return { thread: (await withLive(owner, [of(state.openAsks)], true))[0]!, events: shownEvents(events) };
   });
 
   /** One verb on one Thread; the refs it wrote to, to sync. */
@@ -175,16 +175,21 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
       try {
         if (isDecision(ask.ref)) {
           deps.assertPerson(request);
-          const answer: NousDecisionAnswerInput = input.verb === "ANSWER" ? { answer: "ANSWER", text: [input.option, input.text].filter(Boolean).join(": ") }
+          // Φ1.3: an option goes by its id (an older client's label names it exactly); words alone reach Nous through service.answer.
+          const index = input.option ? ask.ask?.options.indexOf(input.option) ?? -1 : -1;
+          const picked = input.optionId ?? (index >= 0 ? `o${index}` as NousDecisionOptionId : null);
+          if (input.verb === "ANSWER" && input.option && !picked) throw new SpaceConflictError("That is not one of this question's answers.");
+          const answer: NousDecisionAnswerInput = input.verb === "ANSWER" ? { answer: "ANSWER", ...(picked ? { optionId: picked } : {}), ...(input.text ? { text: input.text } : {}) }
             : { answer: input.verb, ...(input.text ? { text: input.text } : {}), ...(input.always && input.verb === "APPROVE" ? { always: true } : {}) };
           await deps.answerDecision(owner, ask.ref, answer);
           return { refs: [ask.ref], display: null, close: false };
         }
-        // A card's answers are its own options: Approve and Decline pick the one they name.
-        const option = input.option ?? (input.verb === "ANSWER" ? undefined
-          : ask.ask?.options.find((entry) => (input.verb === "APPROVE" ? /^(approve|yes|go)/i : /^(decline|reject|no)/i).test(entry)));
-        if (!option && !input.text) throw new SpaceConflictError("Pick one of this question's answers or write one.");
-        const result = await deps.answerNeedsYou(request, ask.ref, { ...(option ? { option } : {}), ...(input.text ? { text: input.text } : {}), ...(input.always ? { always: true } : {}),
+        // A card's answers are its own options, by id; Approve and Decline pick the option of exactly that name (Space's own labels), never a word match.
+        const option = input.option ?? (input.verb === "ANSWER" ? undefined : ask.ask?.options.find((entry) => entry === (input.verb === "APPROVE" ? "Approve" : "Decline")));
+        const optionId = input.optionId ? needsYouOptionIdSchema.safeParse(input.optionId).data : undefined;
+        if (input.optionId && !optionId) throw new SpaceConflictError("That is not one of this question's answers.");
+        if (!option && !optionId && !input.text) throw new SpaceConflictError("Pick one of this question's answers or write one.");
+        const result = await deps.answerNeedsYou(request, ask.ref, { ...(option ? { option } : {}), ...(optionId ? { optionId } : {}), ...(input.text ? { text: input.text } : {}), ...(input.always ? { always: true } : {}),
           ...(input.back ? { back: input.back } : {}) });
         return { refs: [ask.ref], display: result.display, close: false };
       } catch (error) {

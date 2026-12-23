@@ -9,7 +9,7 @@ import {
 } from "@space/contracts";
 import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
 import { latestRunStart } from "../copilot-run-starter.js";
-import type { CopilotRunStarter, NeedsYouStated } from "@space/contracts";
+import { withHoldCode, type CopilotRunStarter, type NeedsYouStated } from "@space/contracts";
 import type { FreelanceCopilotRepository } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText } from "@space/db";
@@ -48,6 +48,8 @@ const NEXT_MAX_WAIT_MS = 120_000;
 const TAKEN_STALE_MS = 30 * 60_000;
 const DAY_MS = 86_400_000;
 const FOLLOW_UP_DAYS = [3, 4];
+/** 22/12: 60 of a day's 77 runs only re-took Upwork follow-ups nobody could write: a take that writes nothing comes back after these waits, then the round ends. */
+const FOLLOW_UP_RETRY_MS = [TAKEN_STALE_MS, DAY_MS];
 /** Six weeks without a contract: change niche or channel (Research Council stop rule). */
 const STOP_RULE_MS = 42 * DAY_MS;
 /** Where pollMail files DMARC reports (imapflow adds the server's namespace prefix). */
@@ -56,6 +58,8 @@ const REPORT_FOLDER = "DMARC";
 const HUNT_EVERY_MS = 20 * 60_000;
 /** 21/11 (Dana: Upwork Connects 0, a hunt every 20 min ended "skipped" all day): after hunts ending without a job, the next waits this long or a new mail. */
 const HUNT_BLOCKED_BACKOFF_MS = 3 * 60 * 60_000;
+/** 22/12: Connects stay 0 for weeks, so from the fifth jobless hunt in a row the wait doubles, up to a day. */
+const huntBackoffMs = (jobless: number) => Math.min(DAY_MS, HUNT_BLOCKED_BACKOFF_MS * 2 ** Math.max(0, jobless - 4));
 const HUNT_BRIEF = "Job hunt: scan Upwork Most Recent, Best Matches and the saved searches, then the other enabled channels, and apply to every job that passes the send gate, following the skill's \"Volume until the first 5 reviews\" rules. Report what you applied to and what you skipped and why.";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -198,7 +202,8 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       // 13/11 Dino/Emma (flmsg:OGcRFcyEljnY): a follow-up approved for later waits for its lead's follow-up time. Returned as SEND before it, it held
       // the run open with nothing the agent could do, so the agent stopped and the briefs that came after waited 13 h.
       const lead = message.kind === "FOLLOW_UP" ? await repository.getLead(owner, message.leadId) : null;
-      if (lead?.nextActionAt && Date.parse(lead.nextActionAt) > Date.parse(now())) continue;
+      // A take's own retry time is no such date: a follow-up written and approved in that take goes out at once.
+      if (lead?.nextActionAt && lead.nextActionAt !== lead.payload.followUpRetryAt && Date.parse(lead.nextActionAt) > Date.parse(now())) continue;
       due.push(message);
     }
     return due;
@@ -223,14 +228,16 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       const failed = (hunt: FreelanceEvent) => { const end = closed(hunt);
         return ["skipped", "needs_user"].includes(String(end?.payload.outcome)) || (end?.payload.outcome === "done" && !jobs.some((job) => job.createdAt >= hunt.createdAt && job.createdAt <= end.createdAt)); };
       if (hunts.length >= 2 && failed(hunts[0]!) && failed(hunts[1]!)
-        && !(await repository.listEvents(owner, { paneId: pane.id, types: ["MAIL"] })).some((mail) => mail.createdAt > hunts[0]!.createdAt)) {
-        const since = hunts[hunts.findIndex((hunt) => !failed(hunt)) - 1] ?? hunts[hunts.length - 1]!;
+        && !(await repository.listEvents(owner, { paneId: pane.id, types: ["MAIL"] })).some((mail) => mail.payload.channel && mail.createdAt > hunts[0]!.createdAt)) {
+        const lastJob = hunts.findIndex((hunt) => !failed(hunt));
+        const jobless = lastJob < 0 ? hunts.length : lastJob;
+        const since = hunts[jobless - 1]!;
         if (!notes.some((note) => note.payload.huntBlockedSince === since.id)) {
           const line = `${pane.title}'s job hunts end without a job since ${since.createdAt}: ${closed(hunts[0]!)?.message ?? ""}`.trim();
-          await record(owner, { paneId: pane.id, type: "NOTE", message: `Job hunts wait ${HUNT_BLOCKED_BACKOFF_MS / 3_600_000} h or a new job mail: ${line}`, payload: { huntBlockedSince: since.id } });
-          await options.notice?.(owner, `freelance-hunt-blocked:${since.id}`, `${line}. Space holds the next hunt ${HUNT_BLOCKED_BACKOFF_MS / 3_600_000} h or until a new job mail (pane ${pane.id}); the block itself needs a decision.`);
+          await record(owner, { paneId: pane.id, type: "NOTE", message: `Job hunts wait 3 h, later up to a day, or a new job mail: ${line}`, payload: { huntBlockedSince: since.id } });
+          await options.notice?.(owner, `freelance-hunt-blocked:${since.id}`, `${line}. Space holds the next hunt 3 h, later up to a day, or until a new job mail (pane ${pane.id}); the block itself needs a decision.`);
         }
-        if (Date.parse(now()) - Date.parse(hunts[0]!.createdAt) < HUNT_BLOCKED_BACKOFF_MS) return null;
+        if (Date.parse(now()) - Date.parse(hunts[0]!.createdAt) < huntBackoffMs(jobless)) return null;
       }
       const settings = settingsOf(pane);
       const channels = FREELANCE_CHANNELS.filter((id) => freelanceChannelSettings(settings, id).enabled);
@@ -340,7 +347,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
         ? { status: "APPROVED" as const, reviewNote: input.note ?? null, ...(input.decision === "edit" && input.body !== undefined ? { body: input.body } : {}) }
         : { status: input.decision === "revise" ? "DRAFT" as const : "REJECTED" as const, reviewNote: input.note ?? null };
       const message = await repository.updateMessage(owner, messageId, patch, ["DRAFT", "IN_REVIEW", "FAILED"]);
-      if (!message) throw new SpaceConflictError("This message is no longer waiting for a decision.");
+      if (!message) throw withHoldCode(new SpaceConflictError("This message is no longer waiting for a decision."), "ITEM_DECIDED");
       const label = FREELANCE_CHANNEL_LABELS[message.channel];
       if (input.decision === "edit" && message.body !== current.body) {
         await repository.upsertMemory({ ownerUserId: owner, kind: "LESSON", key: null, channel: message.channel, tags: ["review-edit"], source: "LEARNED", pinned: false,
@@ -419,6 +426,8 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       // A sent message ends the take: the next round is due on its own.
       const payload: Record<string, unknown> = { ...lead.payload, followUps };
       delete payload.followUpTakenAt;
+      delete payload.followUpTakes;
+      delete payload.followUpRetryAt;
       await repository.updateLead(owner, lead.id, { ...(opening && ["NEW", "QUALIFIED"].includes(lead.status) ? { status: "PROPOSED" as const } : {}), nextActionAt, payload });
       const runId = await bumpRun(owner, pane.id, "sent");
       await record(owner, { paneId: pane.id, runId, leadId: lead.id, messageId: message.id, type: "SENT", message: `Sent a ${describe(message)} for "${lead.title}"`, payload: { url: input.url, connects: message.connects } });
@@ -448,7 +457,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       const account = await repository.upsertAccount(owner, channel, { ...patch, ...(patch.email === undefined && !(await repository.listAccounts(owner)).some((entry) => entry.channel === channel) ? { email: freelanceChannelAlias(channel, freelanceSite().aliasDomain) } : {}) });
       const message = `${FREELANCE_CHANNEL_LABELS[channel]} account: ${account.status.toLowerCase().replace("_", " ")}${account.notes ? ` (${account.notes})` : ""}${by === "USER" ? " (you)" : ""}`;
       // The account's own line is the operator's act: its card asks it (no separate report).
-      await record(owner, { paneId: pane?.id ?? null, type: account.status === "NEEDS_OPERATOR" ? "NEEDS_USER" : "ACCOUNT_UPDATED", message: message.slice(0, 1000),
+      await record(owner, { paneId: pane?.id ?? null, type: account.status === "NEEDS_OPERATOR" ? "NEEDS_USER" : "ACCOUNT_UPDATED", message,
         payload: { channel, status: account.status, ...(account.status === "NEEDS_OPERATOR" ? { ask: message.slice(0, 300) } : {}) } });
       return account;
     },
@@ -534,7 +543,8 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
         return { messages, reportUids, closing, filed };
       });
       for (const item of closing) await repository.setEventStatus(owner, item.id, "DONE");
-      if (filed) await record(owner, { paneId: pane.id, type: "NOTE", message: `Skipped ${reportUids.length} DMARC report mail${reportUids.length === 1 ? "" : "s"} (domain reports, not client mail): ${filed}.`,
+      // A filed report is no news (290 such lines in 4 days buried the Activity); one still in the inbox or that held an item is.
+      if (filed && (closing.length || !filed.startsWith("moved"))) await record(owner, { paneId: pane.id, type: "NOTE", message: `Skipped ${reportUids.length} DMARC report mail${reportUids.length === 1 ? "" : "s"} (domain reports, not client mail): ${filed}.`,
         payload: { outcome: "skipped", uids: reportUids, itemIds: closing.map((item) => item.id) } });
       const newest = Math.max(0, ...messages.map((message) => message.uid ?? 0));
       if (lastUid === null) { if (newest) await repository.setMailboxCursor(owner, newest); return 0; }
@@ -574,11 +584,11 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       return { questionId };
     },
     /** by NOUS: Nous, the mind of SpaceApp, answered for the operator (its answer is the agent's memory, not the operator's voice). */
-    async answerQuestion(owner: string, pane: Pane | null, input: { questionId: string; answer: string }, by: "USER" | "NOUS" = "USER") {
+    async answerQuestion(owner: string, pane: Pane | null, input: { questionId: string; answer: string }, by: "USER" | "NOUS" = "USER", railBy?: RailAnswerBy) {
       const question = (await repository.listEvents(owner, { types: ["QUESTION"] })).find((event) => event.payload.questionId === input.questionId);
-      if (!question) throw new SpaceNotFoundError("The question was not found.");
+      if (!question) throw withHoldCode(new SpaceNotFoundError("The question was not found."), "QUESTION_GONE");
       const memory = await repository.upsertMemory({ ownerUserId: owner, kind: "FACT", key: String(question.payload.question).toLowerCase().slice(0, 300), text: input.answer, channel: null, tags: ["question"], source: by === "NOUS" ? "AGENT" : "USER", pinned: false });
-      await record(owner, { paneId: pane?.id ?? question.paneId, leadId: question.leadId, type: "ANSWERED", message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`, payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by } });
+      await record(owner, { paneId: pane?.id ?? question.paneId, leadId: question.leadId, type: "ANSWERED", message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`, payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by, ...(railBy ? { by: railBy } : {}) } });
       return { memory };
     },
     async waitForAnswer(owner: string, input: { questionId: string; waitMs: number }) {
@@ -605,7 +615,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       return updated;
     },
     // ---- activity, pending items and runs ------------------------------------------------------
-    listEvents: (owner: string, filter: { paneId?: string; types?: string[]; limit?: number }) => repository.listEvents(owner, filter),
+    listEvents: (owner: string, filter: { paneId?: string; types?: string[]; limit?: number; before?: string }) => repository.listEvents(owner, filter),
     async pendingItems(owner: string, paneId: string | null): Promise<FreelancePendingItem[]> {
       const [ready, reviews, questions, rules, accounts] = await Promise.all([
         repository.listLeads(owner, { status: ["CLIENT_READY"] }),
@@ -712,9 +722,14 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
           if (approved) return { done: false as const, kind: "SEND" as const, message: approved, lead: await repository.getLead(owner, approved.leadId) };
           const [followUp] = await followUpsDue(owner, pane);
           if (followUp) {
-            // Off the due list while the agent writes it; finishSend sets the next one. A take that writes nothing comes back after
-            // TAKEN_STALE_MS (12/11: 7 Upwork follow-ups taken while the Browser Host was down were never sent and never came back).
-            await repository.updateLead(owner, followUp.id, { nextActionAt: later(TAKEN_STALE_MS), payload: { ...followUp.payload, followUpTakenAt: now() } });
+            // Off the due list while the agent writes it; finishSend sets the next one. A take that writes nothing comes back
+            // (12/11: 7 Upwork follow-ups taken while the Browser Host was down were never sent), but not for ever.
+            const takes = Number(followUp.payload.followUpTakes ?? 0);
+            const retryMs = FOLLOW_UP_RETRY_MS[takes];
+            const retryAt = retryMs ? later(retryMs) : null;
+            await repository.updateLead(owner, followUp.id, { nextActionAt: retryAt, payload: { ...followUp.payload, followUpTakenAt: now(), followUpTakes: takes + 1, followUpRetryAt: retryAt } });
+            if (!retryAt) await record(owner, { paneId: pane.id, runId: run.id, leadId: followUp.id, type: "NOTE", message: `Last try of the follow-up for "${followUp.title}": ${takes} earlier tries wrote nothing` });
+            await bumpRun(owner, pane.id, "taken");
             return { done: false as const, kind: "FOLLOW_UP" as const, lead: followUp, messages: (await repository.listMessages(owner, { leadId: followUp.id })).reverse(),
               memories: await service.recallMemory(owner, { kinds: ["TEMPLATE", "CHANNEL_RULE", "LESSON"], channel: followUp.channel }) };
           }

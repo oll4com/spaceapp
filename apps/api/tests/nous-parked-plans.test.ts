@@ -1,6 +1,6 @@
-import { clipboardItemSchema, planIsParked, planParkedSchema, type ClipboardItem, type UpdatePlanProgressRequest } from "@space/contracts";
+import { clipboardItemSchema, planIsParked, planParkedSchema, type ClipboardItem, type PlanWaitsOn, type UpdatePlanProgressRequest } from "@space/contracts";
 import { describe, expect, it } from "vitest";
-import { createParkedPlans, derivedPark, parkedNudge, parkedSince, PARKED_MOVE_MS, STALE_ASK_MS } from "../src/nous/parked-plans.js";
+import { createParkedPlans, derivedPark, parkedNudge, parkedSince, PARKED_MOVE_MS, STALE_ASK_MS, waitEndsItself } from "../src/nous/parked-plans.js";
 
 const NOW = Date.parse("2026-11-13T10:00:00.000Z");
 const step = (order: number, status: "PENDING" | "COMPLETED") => ({ id: `step-${order}`, order, title: `Step ${order}`, status });
@@ -75,6 +75,13 @@ describe("parked plans resume by themselves (operator 13/11 nous_msg:4080b166)",
     expect(new Date(of([{ who: "DATE", what: "d", check: { kind: "DATE", at: "2026-11-20T00:00:00.000Z" } }, { who: "NOUS", what: "y" }])).toISOString()).toBe("2026-11-05T00:00:00.000Z");
   });
 
+  it("a wait ends by itself on a promote, the server or a date ahead; not past its date, with no date, or on someone who acts (22/12)", () => {
+    const at = Date.parse("2026-12-22T10:00:00.000Z");
+    const ends = (kind: PlanWaitsOn["kind"], until: string | null = null) => waitEndsItself({ kind, what: "it", until }, at);
+    expect([ends("PROMOTE"), ends("SERVER"), ends("SERVER", "2026-12-22T11:00:00.000Z"), ends("DATE", "2026-12-23T10:00:00.000Z")]).toEqual([true, true, true, true]);
+    expect([ends("DATE"), ends("DATE", "2026-12-22T09:00:00.000Z"), ends("SERVER", "2026-12-22T09:00:00.000Z"), ends("OPERATOR"), ends("THIRD_PARTY"), ends("NOUS"), ends("PLAN")]).toEqual(Array(7).fill(false));
+  });
+
   it("backfills a park once from the plan's wait and open dependencies, and tells Nous to refine it", async () => {
     const closedWithWork = plan("ro5ukMcJ", { isCompleted: true, executionStatus: "COMPLETED", progressPercentage: 60, steps: [step(1, "COMPLETED"), step(2, "PENDING")] });
     const promote = plan("promote1", { isCompleted: true, executionStatus: "COMPLETED", progressPercentage: 80, steps: [step(1, "PENDING")],
@@ -117,7 +124,8 @@ describe("parkedNudge day-2 order (W50: Parked plans -2 x days²)", () => {
   });
   it("holds a plan on its own open ask until it is stale, then orders it once: close with what was done or ask once more (W51 ProxdWUf5jYV)", () => {
     const asked = since + 2 * PARKED_MOVE_MS;
-    const ask = { id: "nous_decision:abc", title: "Close the last step?", createdAt: new Date(asked).toISOString(), refs: { prediction: { answer: "Close it", confidence: 55 } } };
+    const ask = { id: "nous_decision:abc", title: "Close the last step?", createdAt: new Date(asked).toISOString(), options: ["Close it", "Keep it"], action: null,
+      refs: { prediction: { optionId: "o0" as const, confidence: 55 } } };
     // Its ask is waiting on the operator: the day-2 order does not ask again.
     expect(parkedNudge(parked("OPERATOR"), asked + STALE_ASK_MS - 1, 3_600_000, 0, ask)).toBeNull();
     const due = parkedNudge(parked("OPERATOR"), asked + STALE_ASK_MS, 3_600_000, since + PARKED_MOVE_MS, ask);

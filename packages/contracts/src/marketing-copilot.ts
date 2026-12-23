@@ -202,7 +202,7 @@ export const marketingPostSchema = z.object({
   target: z.string().max(300).nullable(),
   title: z.string().max(300).nullable(),
   body: z.string().min(1).max(40_000),
-  assets: z.array(marketingAssetSchema).max(10),
+  assets: z.array(marketingAssetSchema),
   status: marketingPostStatusSchema,
   scheduledAt: isoDateTime.nullable(),
   /** The operator's note from the last review (revise / reject). */
@@ -224,7 +224,7 @@ export const marketingPostCreateSchema = z.object({
   target: z.string().trim().min(1).max(300).nullable().optional(),
   title: z.string().trim().min(1).max(300).nullable().optional(),
   body: z.string().trim().min(1).max(40_000),
-  assets: z.array(marketingAssetInputSchema).max(10).default([]),
+  assets: z.array(marketingAssetInputSchema).default([]),
   scheduledAt: isoDateTime.nullable().optional()
 }).strict();
 export type MarketingPostCreate = z.infer<typeof marketingPostCreateSchema>;
@@ -243,7 +243,7 @@ export const marketingPostReviewDecisionSchema = z.object({
   body: z.string().trim().min(1).max(40_000).optional(),
   scheduledAt: isoDateTime.nullable().optional(),
   /** With "edit": the alt text of each asset by its index in the post's assets; empty clears it. */
-  assetAlts: z.array(z.string().trim().max(MARKETING_ASSET_ALT_MAX)).max(10).optional(),
+  assetAlts: z.array(z.string().trim().max(MARKETING_ASSET_ALT_MAX)).optional(),
   note: z.string().trim().max(2000).optional()
 }).strict().refine(...revisionHasNote());
 export type MarketingPostReviewDecision = z.infer<typeof marketingPostReviewDecisionSchema>;
@@ -261,6 +261,7 @@ export const marketingMemorySchema = z.object({
   key: z.string().min(1).max(300).nullable(),
   text: z.string().min(1).max(4000),
   channel: marketingChannelSchema.nullable(),
+  /** Technical: the column's CHECK holds 20; one more is refused, never cut (`evidence` of a rule too). */
   tags: z.array(z.string().min(1).max(40)).max(20),
   source: z.enum(["USER", "AGENT", "LEARNED"]),
   uses: z.number().int().min(0),
@@ -317,7 +318,9 @@ export const marketingEventSchema = z.object({
 export type MarketingEvent = z.infer<typeof marketingEventSchema>;
 export const marketingEventListQuerySchema = z.object({
   paneId: paneIdSchema.optional(),
-  limit: z.coerce.number().int().min(1).max(500).default(100)
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  /** Page back: events older than this time (the last page's oldest createdAt). */
+  before: z.string().datetime({ offset: true }).optional()
 }).strict();
 /** The operator asks the copilot for something ("a launch thread for 0.2.5"); it becomes a work item. */
 export const marketingBriefSchema = z.object({
@@ -371,7 +374,8 @@ export type MarketingRunView = z.infer<typeof marketingRunViewSchema>;
 
 export const marketingQuestionAskSchema = z.object({
   question: z.string().trim().min(1).max(1000),
-  options: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
+  /** Technical: the Needs you card shows 6 buttons (`makeNeedsYouAsk`); a seventh is refused, never left out silently. */
+  options: z.array(z.string().trim().min(1).max(200)).max(6).optional(),
   postId: marketingPostIdSchema.optional(),
   /** R13-5: ask even though the copilot's memory showed hits (memoryHits came back first). */
   afterMemory: z.boolean().optional(),
@@ -434,7 +438,9 @@ export const marketingPublishDoneSchema = z.object({
   /** A screenshot of the published post taken through the pane browser (a path the API's browser evidence store returned). */
   screenshotPath: z.string().trim().min(1).max(500).optional()
 }).strict();
-export const marketingPublishFailedSchema = z.object({ postId: marketingPostIdSchema, reason: z.string().trim().min(1).max(1000) }).strict();
+export const marketingPublishFailedSchema = z.object({ postId: marketingPostIdSchema, reason: z.string().trim().min(1).max(1000),
+  /** This pane's browser cannot reach the post's account: the approval stays and another open Marketing pane publishes it. */
+  otherPane: z.boolean().optional() }).strict();
 /** An approved post the copilot's own pacing holds: it keeps its approval and comes back as a PUBLISH item at `until` (queue item 19, 27/10). */
 export const marketingPublishDeferSchema = z.object({ postId: marketingPostIdSchema, until: z.string().datetime({ offset: true }), reason: z.string().trim().min(1).max(500) }).strict();
 

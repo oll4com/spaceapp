@@ -384,7 +384,18 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
         const metadata = resolveFreelanceCopilotPaneMetadata(pane.freelanceCopilotMetadata);
         await store.updateFreelanceCopilotMetadata(pane.id, { ...metadata, settings: { ...metadata.settings, browserEgress: route } });
       } else await store.setPaneBrowserRoute(pane.id, route);
-      return { route, restarted: await accountControl.relaunch(userId, [pane], traceId, actor) > 0 };
+      // Operator 21/12 (Thailand twice moved back to Greece): the chosen route wins; a Freelance Copilot on this pane's Chrome takes it as its
+      // Setup route, else the Browser Host moves this pane back onto the Freelance route (browser.route_adopted).
+      const profilePath = (await store.getActivePaneBrowserSession(pane.id))?.profilePath;
+      const sharing = profilePath ? await Promise.all((await store.listActivePaneBrowserSessions())
+        .filter(session => session.profilePath === profilePath && session.paneId !== pane.id).map(session => getPaneById(store, session.paneId).catch(() => null))) : [];
+      const freelance = sharing.filter((other): other is Pane => other?.mode === "FREELANCE_COPILOT"
+        && resolveFreelanceCopilotPaneMetadata(other.freelanceCopilotMetadata).settings.browserEgress !== route);
+      for (const other of freelance) {
+        const metadata = resolveFreelanceCopilotPaneMetadata(other.freelanceCopilotMetadata);
+        await store.updateFreelanceCopilotMetadata(other.id, { ...metadata, settings: { ...metadata.settings, browserEgress: route } });
+      }
+      return { route, restarted: await accountControl.relaunch(userId, [pane, ...freelance], traceId, actor) > 0 };
     },
     async relaunch(userId, panes, traceId, actor) {
       const running = [];
@@ -506,7 +517,7 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
         }
       });
       const html = await res.text();
-      const match = html.match(/var ytInitialData = ({.*?});<\/script>/s) || html.match(/ytInitialData = ({.*?});<\/script>/s);
+      const match = html.match(/var ytInitialData = ({.*?});<\/script>/s) || html.match(/ytInitialData = ({.*?});<\/script>/s); // format: html
       if (!match || !match[1]) {
         return { items: [] };
       }

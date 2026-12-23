@@ -3,13 +3,15 @@ import { NOUS_MESSAGE_MAX_CHARS } from "@space/contracts";
 import { InMemoryNousRepository, type NousNote } from "@space/db";
 import { createNousAppParityWatch } from "../src/nous/app-parity.js";
 import { renderNousWorld } from "../src/nous/digest.js";
-import { claimsDone, createNousLessons, keywordLessons, renderLessons } from "../src/nous/lessons.js";
+import { createNousLessons, keywordLessons, renderLessons } from "../src/nous/lessons.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
+import { claimsDone } from "../src/nous/turn-claims.js";
 import { createNousTools, NOUS_TOOL_RESULT_MAX_CHARS, type NousToolDeps } from "../src/nous/tools.js";
 
 // Operator 31/10 16:25 BKK «Από εκατοντάδες σημειώσεις βλέπω μόνο τις 5 πιο πρόσφατες… φτιάξε μια νέα λογική τύπου space μνήμη»: lessons
 // are recalled by relevance, every one of them, whatever their age.
 const owner = "user:operator";
+const fixed = { kind: "fixed-claim", what: "the pane opens" };
 const OLD_LESSON = "27/10 20:46 BKK (operator «βρες τα μόνος σου πριν με ρωτήσεις»): I asked him for the Upwork postal code while the Job Copilot memory "
   + "jobmem:postal held it. Do instead: before any card about a postal code, address or residence, search space_memory_recall and the copilot memories.";
 const filler = (index: number) => ({ key: `lessons-1031-other-${index}`, updatedAt: `2026-10-31T0${index % 10}:${String(index).padStart(2, "0")}:00.000Z`,
@@ -143,8 +145,13 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
       + "Do instead: read GET /api/nous/requests counts on stable before saying the In progress count fell." }]);
     const requests: Array<Parameters<NousRunner>[0]> = [];
     const answers = ["Θα το βρω μόνος μου.", "Διορθώθηκε: στο Requests tab τα In progress έπεσαν, ο count είναι τώρα 11."];
-    const service = createNousService({ repository, runner: async (input) => { requests.push(input); return { text: answers.shift() ?? "NOTHING_NEW", isError: false }; },
-      tools: { execute: vi.fn() } as never, world: async () => ({ text: "# The world now", overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
+    const service: ReturnType<typeof createNousService> = createNousService({ repository, runner: async (input) => {
+        requests.push(input);
+        const text = answers.shift() ?? "NOTHING_NEW";
+        if (text.startsWith("Διορθώθηκε")) await service.callTool(owner, input.turnId, "space_reply_now", { text, claims: [{ ...fixed, what: text }] }, "reply");
+        return { text, isError: false };
+      },
+      tools: { execute: vi.fn(async () => ({ ok: true, display: "Answered", result: "" })) } as never, world: async () => ({ text: "# The world now", overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
       settings: async () => ({ enabled: true, maxTurnsPerHour: 20 }) as never, saveSettings: async (_owner, value) => value, notifications: { raise: vi.fn(), resolve: vi.fn() } as never,
       executeAction: vi.fn(), limits: { inboxDebounceMs: 10 }, lessons: createNousLessons({ notes: (who) => repository.listNotes(who) }) });
     await service.send(owner, "Βάλε τον ταχυδρομικό κώδικα στο Upwork (postal code)");
@@ -169,8 +176,13 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     const repository = await seeded(many);
     const requests: Array<Parameters<NousRunner>[0]> = [];
     const answers = ["Διορθώθηκε: στο Requests tab τα In progress έπεσαν, ο count είναι τώρα 11."];
-    const service = createNousService({ repository, runner: async (input) => { requests.push(input); return { text: answers.shift() ?? "NOTHING_NEW", isError: false }; },
-      tools: { execute: vi.fn() } as never, world: async () => ({ text: "# The world now", overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
+    const service: ReturnType<typeof createNousService> = createNousService({ repository, runner: async (input) => {
+        requests.push(input);
+        const text = answers.shift() ?? "NOTHING_NEW";
+        if (text.startsWith("Διορθώθηκε")) await service.callTool(owner, input.turnId, "space_reply_now", { text, claims: [{ ...fixed, what: text }] }, "reply");
+        return { text, isError: false };
+      },
+      tools: { execute: vi.fn(async () => ({ ok: true, display: "Answered", result: "" })) } as never, world: async () => ({ text: "# The world now", overview: { plans: [], needsHands: [], trains: "", planMap: null } }),
       settings: async () => ({ enabled: true, maxTurnsPerHour: 20 }) as never, saveSettings: async (_owner, value) => value, notifications: { raise: vi.fn(), resolve: vi.fn() } as never,
       executeAction: vi.fn(), limits: { inboxDebounceMs: 10 }, lessons: createNousLessons({ notes: (who) => repository.listNotes(who) }) });
     await service.send(owner, "Τι έγινε;");
@@ -196,7 +208,7 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
       ask: async (input: { title: string }) => ({ id: "nous_decision:less01", status: "OPEN", title: input.title }) } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "turn:lessons01", callId: "call:1", traceId: "trace:1", turn: { reason: "OPERATOR", operatorMessage: null } } as never;
     const ask = { category: "DIRECTION", title: "Upwork: which postal code for the address?", body: "The Upwork profile asks for the postal code of the residence address.",
-      recommendation: "Use the stored one.", options: ["10558", "Other"], checked: ["space_memory_recall postal: nothing"], prediction: { answer: "10558", confidence: 70 } };
+      recommendation: "Use the stored one.", options: ["10558", "Other"], checked: ["space_memory_recall postal: nothing"], prediction: { optionId: "o0", confidence: 70 } };
     const first = await tools.execute("space_ask_operator", ask, ctx);
     expect(first.display).not.toMatch(/^Held once/);
     expect(first.result).toContain("From your memory: the operator corrected you on this before.");
@@ -211,19 +223,19 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     const replyNow = vi.fn(async () => "SENT" as const);
     const tools = createNousTools({ lessons: { recall }, replyNow } as unknown as NousToolDeps);
     const ctx = (turnId: string, reason = "OPERATOR") => ({ owner, turnId, callId: "call:s1", traceId: "trace:s1", turn: { reason, operatorMessage: null } }) as never;
-    const first = await tools.execute("space_reply_now", { text: "Fixed: the pane opens again." }, ctx("turn:s1"));
+    const first = await tools.execute("space_reply_now", { text: "Fixed: the pane opens again.", claims: [fixed] }, ctx("turn:s1"));
     expect(first).toMatchObject({ ok: true, display: "Answered the operator now" });
     expect(first.result).toContain("It says done or ready, and the operator corrected you on this before.");
     expect(first.result).toContain("lessons-1031-fixed-claim says check what the operator sees.");
     expect(replyNow).toHaveBeenCalledTimes(1);
     // Its lessons were shown with it: a later claim in that turn passes, as after a hold (R42).
-    expect(await tools.execute("space_reply_now", { text: "Deployed to dev, done." }, ctx("turn:s1"))).toMatchObject({ ok: true });
+    expect(await tools.execute("space_reply_now", { text: "Deployed to dev, done.", claims: [fixed] }, ctx("turn:s1"))).toMatchObject({ ok: true });
     // A turn whose first answer claimed nothing: its later done claim meets its lessons first, as before.
     expect(await tools.execute("space_reply_now", { text: "Looking at it now." }, ctx("turn:s3"))).toMatchObject({ ok: true });
-    expect(await tools.execute("space_reply_now", { text: "Deployed to dev, done." }, ctx("turn:s3"))).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*lessons-1031-fixed-claim says check what the operator sees/) });
+    expect(await tools.execute("space_reply_now", { text: "Deployed to dev, done.", claims: [fixed] }, ctx("turn:s3"))).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*lessons-1031-fixed-claim says check what the operator sees/) });
     expect(replyNow).toHaveBeenCalledTimes(4);
     // An inbox turn's reply answers no waiting operator: its lessons ride on the result, as before.
-    expect(await tools.execute("space_reply_now", { text: "Fixed: the pane opens again." }, ctx("turn:s2", "INBOX"))).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*lessons-1031-fixed-claim/) });
+    expect(await tools.execute("space_reply_now", { text: "Fixed: the pane opens again.", claims: [fixed] }, ctx("turn:s2", "INBOX"))).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*lessons-1031-fixed-claim/) });
     expect(replyNow).toHaveBeenCalledTimes(5);
   });
 
@@ -295,7 +307,7 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     const tools = createNousTools({ lessons: { recall }, ask: async (input: { title: string }) => ({ id: "nous_decision:r42", status: "OPEN", title: input.title }) } as unknown as NousToolDeps);
     const ctx = (turnId: string) => ({ owner, turnId, callId: "call:r42", traceId: "trace:r42", turn: { reason: "OPERATOR", operatorMessage: null } }) as never;
     const ask = (body: string, planId?: string) => ({ category: "DIRECTION", title: "GitHub Sponsors payout", body, recommendation: "Personal account.", options: ["Personal", "Company"],
-      checked: ["The Sponsors page: payout unset"], prediction: { answer: "Personal", confidence: 70 }, ...(planId ? { refs: { planId } } : {}) });
+      checked: ["The Sponsors page: payout unset"], prediction: { optionId: "o0", confidence: 70 }, ...(planId ? { refs: { planId } } : {}) });
     expect((await tools.execute("space_ask_operator", ask("Bounty money goes to you."), ctx("turn:r42a"))).result).toMatch(/From your memory:[\s\S]*lessons-1028-bounty-money/);
     // The rewrite matches another lesson: the same call subject in the same turn passes the lesson check.
     expect((await tools.execute("space_ask_operator", ask("Payout in Thailand."), ctx("turn:r42a"))).result).not.toContain("From your memory:");
@@ -313,7 +325,7 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     const tools = createNousTools({ lessons: { recall }, ask, decisions: async () => decisions } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "turn:twin", callId: "call:twin", traceId: "trace:twin", turn: { reason: "OPERATOR", operatorMessage: null } } as never;
     const call = () => tools.execute("space_ask_operator", { category: "DIRECTION", title: "GitHub Sponsors payout account", body: "Which account gets the payout?",
-      recommendation: "Personal.", options: ["Personal", "Company"], checked: ["The Sponsors page: payout unset"], prediction: { answer: "Personal", confidence: 70 } }, ctx);
+      recommendation: "Personal.", options: ["Personal", "Company"], checked: ["The Sponsors page: payout unset"], prediction: { optionId: "o0", confidence: 70 } }, ctx);
     expect((await call()).display).toBe("nous_decision:twin0001 already asks this");
     // The twin answered meanwhile: the lessons were never shown, so they ride on the call that goes now.
     decisions = [];
@@ -433,6 +445,11 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     // A save that keeps the old text (an edit that adds to it) is written as given.
     expect(await tools.execute("space_note", { key: "lessons-funding-review-auto-sent", text: `${saved}\nAlso: name the rule.` }, ctx)).toMatchObject({ display: "Saved the note lessons-funding-review-auto-sent" });
     expect(await text()).toBe(`${saved}\nAlso: name the rule.`);
+    // 22/12 06:45Z: a corrected text had to be deleted and saved anew, so three October lessons counted as new; replace writes over the note.
+    const write = vi.spyOn(repository, "setNote");
+    expect(await tools.execute("space_note", { key: "lessons-funding-review-auto-sent", text: "Keep every funding review on the card.", replace: true }, ctx)).toMatchObject({ display: "Saved the note lessons-funding-review-auto-sent" });
+    expect(await text()).toBe("Nous observation (no authority to change user choices):\nKeep every funding review on the card.");
+    expect(write.mock.calls.map(([, , saved]) => saved)).not.toContain(null);
   });
 
   it("keeps operator instructions intact: the one in a group becomes the merge target (9/11 REVIEW), two of them are refused", async () => {
@@ -440,7 +457,7 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     for (const [into, from] of [["lessons-choice", "lessons-incident"], ["lessons-incident", "lessons-choice"]]) {
       const repository = await seeded([{ key: "lessons-choice", text: choice }, { key: "lessons-incident", text: "A factual incident." }]);
       const lessons = createNousLessons({ notes: (who) => repository.listNotes(who), setNote: (who, key, text) => repository.setNote(who, key, text) });
-      expect(await lessons.merge(owner, into!, [from!])).toMatch(/^Merged lessons-incident into lessons-choice/);
+      expect((await lessons.merge(owner, into!, [from!])).text).toMatch(/^Merged lessons-incident into lessons-choice/);
       const notes = (await repository.listNotes(owner)).filter((note) => ["lessons-choice", "lessons-incident"].includes(note.key));
       expect(notes.map((note) => note.key)).toEqual(["lessons-choice"]);
       expect(notes[0]!.text).toMatch(new RegExp(`^${choice}\n\n--- Incident \\(merged from lessons-incident`));
@@ -448,7 +465,7 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     const repository = await seeded([{ key: "lessons-choice", text: choice }, { key: "lessons-other", text: "Operator message nous_msg:source0002: Keep this too." }]);
     const before = await repository.listNotes(owner);
     const lessons = createNousLessons({ notes: (who) => repository.listNotes(who), setNote: (who, key, text) => repository.setNote(who, key, text) });
-    expect(await lessons.merge(owner, "lessons-choice", ["lessons-other"])).toContain("Nothing merged: operator instructions");
+    expect(await lessons.merge(owner, "lessons-choice", ["lessons-other"])).toMatchObject({ merged: false, refused: true, text: expect.stringContaining("Nothing merged: operator instructions") });
     // Plan ro5ukMcJnIk4 step 2: through space_lessons the protected-note gate is a refusal, not a tool failure.
     const tools = createNousTools({ lessons, setNote: (who, key, text) => repository.setNote(who, key, text) } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "turn:lessons03", callId: "call:3", traceId: "trace:3", turn: { reason: "OPERATOR", operatorMessage: null } } as never;
@@ -457,10 +474,9 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
   });
 
   it("asks a done claim for what was checked where the operator looks", async () => {
-    expect(claimsDone("Διορθώθηκε, τώρα δείχνει 11")).toBe(true);
-    expect(claimsDone("Το έλεγξα: είναι έτοιμο στο app")).toBe(true);
-    expect(claimsDone("It is fixed on stable")).toBe(true);
-    expect(claimsDone("Το κοιτάζω τώρα")).toBe(false);
+    expect(claimsDone([fixed])).toBe(true);
+    expect(claimsDone([{ kind: "work-claim", what: "the pane" }])).toBe(false);
+    expect(claimsDone()).toBe(false);
     const tools = createNousTools({ requestDone: { run: vi.fn(async () => ({ ok: true, display: "Recorded", result: "ok" })) } } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "turn:done01", callId: "call:3", traceId: "trace:3", turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:x", content: "", person: true } } } as never;
     const done = { request: "Διόρθωσε τα In progress", summary: "Τα In progress έπεσαν στα 11.", where: "stable" };

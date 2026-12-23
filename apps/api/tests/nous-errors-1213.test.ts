@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { describe, it } from "vitest";
+import { expectStoredHolds } from "./support/held-facts.js";
 
 // Daily Nous errors 13/12 (engproj:8ORAcThyNWX4): the 7 days' samples whose causes are fixed at the source stop counting; others still count.
 describe("Daily Nous errors 13/12: fixed causes", () => {
@@ -12,7 +12,7 @@ describe("Daily Nous errors 13/12: fixed causes", () => {
       ["space_copilot_answer", "No Mail Copilot pane is open."],
       ["space_execute", "FAILED panes.move: Invalid request data. targetRoomId: Too small: expected string to have >=8 characters"],
       ["space_plan_update", "The plan has no step \"<parameter name=\\\"step\\\">2\"; its steps are none. Add new steps with addSteps."]
-    ] as const) expect(historicalToolHold(name, error), name).toBe(true);
+    ] as const) expectStoredHolds(name, [error]);
   });
 
   it("keeps real failures counted", () => {
@@ -23,6 +23,6 @@ describe("Daily Nous errors 13/12: fixed causes", () => {
       ["space_copilot_answer", "No Mail Copilot pane is open and the asking pane is gone: open a Mail pane, then answer again."],
       ["space_execute", "FAILED panes.move: Pane is outside this room."],
       ["space_plan_update", "The plan has no step \"4\"; its steps are 1-3. Add new steps with addSteps."]
-    ] as const) expect(historicalToolHold(name, error), name).toBe(false);
+    ] as const) expectStoredHolds(name, [], [error]);
   });
 });

@@ -7,10 +7,11 @@ import { NOUS_LANE_IDS, nousModelMatchesProvider, type NousLaneId, type NousMode
 import type { schemas } from "./tool-definitions.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
 import type { NousTurnItem } from "./turn-items.js";
-import { operatorPaneReason } from "../queue-operator-grants.js";
+import { operatorPaneReason, operatorPromptedRecently } from "../queue-operator-grants.js";
 import { PANE_STEWARD_ORDERS } from "./pane-steward-prompt.js";
 import { COPILOT_DESK_ORDERS } from "./copilot-desk-prompt.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "./subagents.js";
+import { NO_PANE, OPEN_REQUESTS } from "../space-lines.js";
 
 export { NOUS_LANE_IDS, type NousLaneId };
 
@@ -41,6 +42,8 @@ const PANE_KEYS = ["finished:", "report:", "space-closed:", "idle:", "free:", "s
 // A copilot's line starts with its Space code (MAIL_COPILOT …); a word "copilot" in the text routes nothing (No Text Heuristics: live 19/12 sent
 // every utilization push, which names the Mail Copilot review, and pane reports that mention a copilot to Nous instead of the Steward).
 const COPILOT_LINE = /^[A-Z]+_COPILOT\b/;
+// Step log 21/12: 190 Steward acts on panes the operator prompted were refused (laneOperatorPaneHold) and went up as needsNous; such a line goes to Nous at once.
+const operatorPaneKey = (key: string): boolean => { const id = /pane:[\w-]+/.exec(key)?.[0]; return Boolean(id && operatorPromptedRecently(id)); };
 // 3.1: copilot rounds and the notices of copilot panes (Mail, Marketing, Freelance, Engineer Copilot, briefs untaken, reopened or missing copilot panes).
 const DESK_KEYS = ["copilot-round:", "mail-copilot-", "mail-send-blocked:", "mail-draft-unsent:", "marketing-copilot:", "freelance-copilot:", "engineer-copilot:", "briefs-waiting:", "copilot-no-pane:", "copilot-briefs-wait:", "copilot-reopen:", "copilot-window:"];
 // shortcut: a Desk card's items must each name a ref, not that the ref is a copilot's card; check the ref against the copilot items if a lane misuses it.
@@ -51,26 +54,30 @@ const deskArgs = (name: string, args: Record<string, unknown>): string | null =>
 
 /** space_lane_assign's lines; no other line routes to the Custom lane. */
 export const LANE_ASSIGN_KEY = "lane-assign:";
+// Phase 6 (step log 19-21/12: 0 tasks assigned; 123 of 200 helper reports past 45 s never read, 74 of them ended after their turn).
+export const CUSTOM_LANE_RULE = "The Custom lane is on: a task whose result this turn's own answer does not need (research, a personal errand of the operator, a long check of mails, pages or reports) "
+  + "goes to it with space_lane_assign, not to a helper: a helper stops with your turn, and its report is lost unless you read it before you end. Give the whole task with the goal or request id it serves; "
+  + "the result comes to you as a line from the lane. Helpers stay for what you read in this same turn, panes for code and signed-in sites.";
 const CUSTOM_LANE_ORDERS = [
   "You are Nous's Custom lane: Nous handed you the task under \"Your lane's lines\" (space_lane_assign) and works on beside you. Do that task fully, with your tools: "
     + "Nous's own except the operator's (decisions, cards, Away), the Vault, memory saves, notes, plans, tasks, rooms and opening or closing panes.",
-  "When you are done call space_lane_report once: what you did in done, and the result Nous asked for (an answer, findings, what is left) in needsNous: only needsNous reaches Nous. "
+  "When you are done call space_lane_report once: what you did in done, and the result Nous asked for (an answer, findings, what is left) with the goal or request id the task names in needsNous: only needsNous reaches Nous. "
     + "What only the operator can do goes in needsOperator. You never speak to the operator. A refused call is a guard: never work around it; raise what it needs."
 ].join("\n");
 
 export const NOUS_LANES: readonly NousLane[] = [
   {
     id: "pane-steward", title: "Pane Steward", reason: "LANE:pane-steward", model: { model: "claude-sonnet-5-5", effort: "high" },
-    sections: ["The world now", "Operator facts and rules", "Rooms and panes", "Panes not checked", "Open plans"],
+    sections: ["The world now", "Score levers now", "Operator facts and rules", "Rooms and panes", "Panes not checked", "Open plans"],
     // 20/12: its orders say "read it" and "the next step the plan already names"; without these reads 82% of its reports went up to Nous.
     tools: ["space_world", "space_pane_board", "space_pane_reports", "space_read_pane", "space_room_status", "space_plan_read", "space_memory_recall", "space_pane_checked", "space_send_to_pane", "space_answer_pane", "space_close_pane", "space_open_panes", "space_subagents", "space_lane_report"],
     helperTools: ["space_world", "space_pane_board", "space_pane_reports", "space_read_pane", "space_room_status", "space_plan_read", "space_memory_recall"],
-    routes: ({ key, line }) => PANE_KEYS.some((prefix) => key.startsWith(prefix)) && !COPILOT_LINE.test(line),
+    routes: ({ key, line }) => PANE_KEYS.some((prefix) => key.startsWith(prefix)) && !COPILOT_LINE.test(line) && !operatorPaneKey(key),
     orders: PANE_STEWARD_ORDERS,
   },
   {
     id: "copilot-desk", title: "Copilot Desk", reason: "LANE:copilot-desk", model: { model: "claude-sonnet-5-5", effort: "medium" },
-    sections: ["The world now", "Operator facts and rules", "Waiting for the operator now"],
+    sections: ["The world now", "Score levers now", "Operator facts and rules", "Waiting for the operator now"],
     tools: ["space_world", "space_copilot_state", "space_copilot_answer", "space_copilot_brief", "space_copilot_control", "space_copilot_items", "space_memory_recall", "space_mail_search", "space_mail_read", "space_read_pane", "space_notify_operator", "space_lane_report"],
     argsRefusal: deskArgs,
     // Nous's own tool failures (MONITORING_COPILOT MONITORING_NOUS, live 19/12) name a copilot but are Nous's to fix.
@@ -124,38 +131,57 @@ export function laneRefusal(lane: NousLane, name: string, args: Record<string, u
     ? `The ${lane.title} reads only its own world sections (space_world with section: ${lane.sections.join("; ")}); what a line needs from Nous's world goes up with space_lane_report (needsNous).` : null;
 }
 
-/** 2.3: a lane never acts on a pane the operator opened or prompted (operatorPaneReason), whatever an earlier operator message says; null for Nous's own turns. */
-export function laneOperatorPaneHold(reason: string | undefined, panes: ReadonlyArray<Parameters<typeof operatorPaneReason>[0] & { paneName?: string | null; title?: string | null }>): NousToolOutcome | null {
+type LanePane = Parameters<typeof operatorPaneReason>[0] & { paneName?: string | null; title?: string | null };
+/** The panes among these the operator works in now or just opened, each with why. */
+export const operatorPaneNames = (panes: readonly LanePane[]): Array<{ id: string; name: string }> =>
+  panes.flatMap((pane) => { const why = operatorPromptedRecently(pane.id) ? "the operator prompted it last" : operatorPaneReason(pane, Date.now(), true); return why ? [{ id: pane.id, name: `${pane.paneName ?? pane.title ?? pane.id} (${why})` }] : []; });
+/** 2.3: a lane never acts on a pane the operator just opened or prompted in the last 2 h (operatorPaneNames), whatever an earlier operator message says; null for Nous's own turns. */
+export function laneOperatorPaneHold(reason: string | undefined, panes: readonly LanePane[]): NousToolOutcome | null {
   if (reason !== "LANE") return null;
-  const theirs = panes.flatMap((pane) => { const why = operatorPaneReason(pane); return why ? [`${pane.paneName ?? pane.title ?? pane.id} (${why})`] : []; });
-  return theirs.length ? { ok: false, refused: true, display: "Held: the operator's pane", result: `${theirs.join("; ")}: the operator's pane. A lane never acts on it; raise what it needs with space_lane_report (needsNous). Nothing was done.` } : null;
+  const theirs = operatorPaneNames(panes).map((pane) => pane.name);
+  return theirs.length ? { ok: false, refused: true, display: "Held: the operator's pane", result: `${theirs.join("; ")}: the operator's pane. A lane never acts on it; raise what it needs with space_lane_report (needsNous). Nothing was done.`, holdCode: "LANE_OPERATOR_PANE" } : null;
 }
+const PANE_ACTS = ["space_send_to_pane", "space_answer_pane", "space_close_pane"];
+export const actsOnPanes = (lane: NousLane | null): boolean => PANE_ACTS.some((name) => lane?.tools.includes(name));
+/** Step log 21/12: 190 lane calls refused on the operator's panes, which its lines asked it to act on; the lane now reads which they are before it acts. */
+export const laneOperatorPanesText = (panes: ReadonlyArray<{ id: string; name: string }>): string => panes.length
+  ? ["# The operator's panes now (every text, answer or close from you is refused, whatever a line asks: what one needs goes up with space_lane_report needsNous)", ...panes.map((pane) => `- ${pane.id} · ${pane.name}`)].join("\n") : "";
 
-const NOUS_STANDING = ["## Your cards on finished panes", "## Scheduled agent tasks with no pane"];
+const PANELESS_TASKS = "## Scheduled agent tasks with no pane";
+const NOUS_STANDING = ["## Your cards on finished panes", PANELESS_TASKS];
 /**
  * 2.1: a Standing orders turn split between the Pane Steward and Nous. Nous keeps its cards, paneless scheduled tasks, the open requests
  * with no pane (a REQUEST item without `pane`, or a listed row that says "no pane") and the rows of plans whose item has no pane (stalled or parked; 20/12: the Steward
- * can only send a plan's step to its pane, so it raised each one to Nous again, every turn); every other section and item is the Steward's.
+ * can only send a plan's step to its pane, so it raised each one to Nous again, every turn) and the idle panes that take an act but are the
+ * operator's (`operatorPanes`; 21/12: 98 lane calls refused on them, while Nous's own turn may act there); every other section and item is the Steward's.
  */
-export function stewardStanding(text: string, items: readonly NousTurnItem[] = []): { lane: { text: string; items: NousTurnItem[] } | null; nous: { text: string; items: NousTurnItem[] } | null } {
+export function stewardStanding(text: string, items: readonly NousTurnItem[] = [], operatorPanes: ReadonlySet<string> = new Set()): { lane: { text: string; items: NousTurnItem[] } | null; nous: { text: string; items: NousTurnItem[] } | null } {
   const [head = "", ...parts] = text.split("\n\n");
   const lane: string[] = [], nous: string[] = [], nousPlans = new Set<string>();
-  const paneless = (row: string) => { const item = items.find((entry) => entry.kind === "REQUEST" && entry.line === row); return item ? !item.pane : / · no pane · /.test(row); };
+  const paneless = (row: string) => { const item = items.find((entry) => entry.kind === "REQUEST" && entry.line === row); return item ? !item.pane : row.includes(` · ${NO_PANE} · `); };
   const panelessPlan = (row: string) => { const item = items.find((entry) => entry.kind === "PLAN" && entry.plan && row.startsWith(`- [${entry.plan}]`)); return item && !item.pane ? item.plan! : null; };
+  // Only an item whose whole row is in the text moves, so its row and its item never part.
+  const listed = new Set(text.split("\n")), idle = new Map(items.filter((item) => item.kind === "IDLE").map((item) => [`- ${item.line}`, item]));
+  // An `operator` item is flag-only (no text, no close), which the lane may do.
+  const theirIdle = (item: NousTurnItem) => item.kind === "IDLE" && !item.operator && operatorPanes.has(item.pane ?? "") && listed.has(`- ${item.line}`);
   for (const part of parts) {
     if (NOUS_STANDING.some((heading) => part.startsWith(heading))) { nous.push(part); continue; }
     // A plan row is known by its item's id in any section, not by the section's heading (No Text Heuristics).
-    const plans = !part.startsWith("## Open requests");
-    const lines = part.split("\n"), rows = lines.filter((line) => line.startsWith("- [")), header = lines.filter((line) => !line.startsWith("- ["));
-    const isNous = (row: string) => { if (!plans) return paneless(row); const plan = panelessPlan(row); if (plan) nousPlans.add(plan); return Boolean(plan); };
+    const plans = !part.startsWith(OPEN_REQUESTS);
+    const lines = part.split("\n"), isRow = (line: string) => line.startsWith("- [") || idle.has(line), rows = lines.filter(isRow), header = lines.filter((line) => !isRow(line));
+    const isNous = (row: string) => { const idler = idle.get(row); if (idler) return theirIdle(idler); if (!plans) return paneless(row); const plan = panelessPlan(row); if (plan) nousPlans.add(plan); return Boolean(plan); };
     const theirs = rows.filter(isNous), mine = rows.filter((row) => !theirs.includes(row));
     if (plans && !theirs.length) { lane.push(part); continue; }
-    if (mine.length) lane.push([...header, ...mine].join("\n"));
-    if (theirs.length) nous.push([...header, ...theirs].join("\n"));
+    // The idle heading counts every row, so each part says how many it kept.
+    const kept = (own: string[]) => [...header.map((line, at) => !at && idle.has(own[0]!) ? `${line} · ${own.length} listed here` : line), ...own].join("\n");
+    if (mine.length) lane.push(kept(mine));
+    if (theirs.length) nous.push(kept(theirs));
   }
-  const isNousItem = (item: NousTurnItem) => (item.kind === "REQUEST" && !item.pane) || (item.kind === "PLAN" && !item.pane && nousPlans.has(item.plan ?? ""));
+  const isNousItem = (item: NousTurnItem) => theirIdle(item) || (item.kind === "REQUEST" && !item.pane) || (item.kind === "PLAN" && !item.pane && nousPlans.has(item.plan ?? ""));
   const nousItems = items.filter(isNousItem), laneItems = items.filter((item) => !isNousItem(item));
-  return { lane: lane.length ? { text: [head, ...lane].join("\n\n"), items: laneItems } : null, nous: nous.length ? { text: [head, ...nous].join("\n\n"), items: nousItems } : null };
+  // The paneless tasks ride along, never a turn of their own (standing-orders.ts; 22/12: 129 Nous turns on that list alone).
+  return { lane: lane.length ? { text: [head, ...lane].join("\n\n"), items: laneItems } : null,
+    nous: nous.some((part) => !part.startsWith(PANELESS_TASKS)) ? { text: [head, ...nous].join("\n\n"), items: nousItems } : null };
 }
 /** space_lane_report (1.7): a lane turn's report goes to the service (service.laneReport); any other turn is refused. space_lane_assign: Nous's task for the Custom lane. */
 export function laneToolHandlers(deps: Pick<NousToolDeps, "laneReport" | "laneAssign">) {

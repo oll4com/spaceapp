@@ -180,7 +180,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, deps: Worksp
       const user = verifySession(cookieValueFromHeader(upgradeRequest.headers.cookie, cookieName), auth.sessionSecret);
       return !isOtherSiteUpgradeRequest(upgradeRequest.headers, publicBrowserOrigins) && Boolean(user) && harnessRoleAllowed(user?.role)
         // The Harness is a UI pane: a proof session may open it, an admin action's session never.
-        && (!user?.brokerScope || user.brokerScope === "UI_PROOF") && !(user?.id === "user:operator-proof" && user.proofScope);
+        && (!user?.brokerScope || user.brokerScope === "UI_PROOF") && !user?.proofScope;
     }
   });
 

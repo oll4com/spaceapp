@@ -1,5 +1,10 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { cookieName, signSession } from "../src/auth.js";
+import type { TextRead } from "../src/text-classifier.js";
 import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
 
 type OnEvent = (event: Record<string, unknown>) => void;
@@ -10,7 +15,10 @@ type RouteDeps = {
   authenticatedOwner(request: unknown): Promise<string>;
   assertPaneAccess(request: unknown, pane: unknown): Promise<void>;
 };
-const captured = vi.hoisted(() => ({ service: undefined as Record<string, unknown> | undefined, routes: [] as RouteDeps[], triage: [] as { enabled: boolean }[], prompts: [] as unknown[][], clears: [] as unknown[][] }));
+const captured = vi.hoisted(() => ({ service: undefined as Record<string, unknown> | undefined, routes: [] as RouteDeps[], triage: [] as { enabled: boolean }[], prompts: [] as unknown[][], clears: [] as unknown[][], cliRun: vi.fn(async () => "{}") }));
+vi.mock("../src/chess/chess-cli.js", async (original) => ({ ...await original<object>(), createWorkerCliMoveRunner: () => captured.cliRun }));
+vi.mock("../src/text-classifier.js", () => ({ createTextClassifier: () => async () => null, createTextReader: ({ model }: { model?: string }) => Object.assign(async () => null, { model }) }));
+vi.mock("../src/job-apply/posting-precheck.js", () => ({ createPostingPrecheck: (read: unknown) => read }));
 vi.mock("../src/job-apply/service.js", () => ({
   createJobApplyService: (options: Record<string, unknown>) => { captured.service = options; return { kind: "service", triageMailForAllOwners: vi.fn(), targetPace: async () => ({ target: 10, applied: 4, due: 6 }) }; },
   jobApplyNeedsYouAsk: () => ({ ask: { question: "q" } })
@@ -26,9 +34,9 @@ const jobPane = (settings: Record<string, unknown> = { notifications: { inApp: t
   ({ id: "pane:job00001", roomId: "room:aaaa0001", mode: "JOB_APPLY", title: "Jobs", jobApplyMetadata: { version: 1, settings } });
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-afterEach(() => { captured.service = undefined; captured.routes = []; captured.triage = []; captured.prompts = []; captured.clears = []; });
+afterEach(() => { vi.unstubAllEnvs(); captured.cliRun.mockClear(); captured.service = undefined; captured.routes = []; captured.triage = []; captured.prompts = []; captured.clears = []; });
 
-function wire(input: { pane?: unknown; modules?: string[]; triageJob?: boolean; raised?: Record<string, unknown>; telegramFails?: boolean; publishFails?: boolean; session?: unknown; browser?: unknown; options?: Record<string, unknown> } = {}) {
+function wire(input: { pane?: unknown; modules?: string[]; triageJob?: boolean; raised?: Record<string, unknown>; telegramFails?: boolean; publishFails?: boolean; session?: unknown; browser?: unknown; options?: Record<string, unknown>; config?: Record<string, unknown> } = {}) {
   const hooks: string[] = [];
   const warns: unknown[][] = [];
   const app = { addHook: (name: string) => { hooks.push(name); }, log: { warn: (...args: unknown[]) => { warns.push(args); } } };
@@ -46,7 +54,7 @@ function wire(input: { pane?: unknown; modules?: string[]; triageJob?: boolean; 
       upsertUser: async (user: { id: string }) => ({ id: `${user.id}:stored` })
     } as never,
     config: { databaseUrl: undefined, browserEvidenceArtifactRoot: "/tmp/x", jobApplyRoot: "/tmp/y",
-      instanceJobs: { "job-apply-mail-triage": input.triageJob ?? false } as never, optionalModules: new Set(input.modules ?? ["job-copilot"]) as never },
+      instanceJobs: { "job-apply-mail-triage": input.triageJob ?? false } as never, optionalModules: new Set(input.modules ?? ["job-copilot"]) as never, ...input.config } as never,
     options: input.options ?? {},
     auth: { sessionSecret: SECRET },
     eventBus: { publish: (event: Record<string, unknown>) => { if (input.publishFails) throw new Error("bus down"); published.push(event); } } as never,
@@ -87,6 +95,16 @@ describe("Job Copilot wiring", () => {
 
     captured.triage = [];
     expect(wire({ triageJob: true, options: { jobApplyMailTriage: false } }).triage[0]?.enabled).toBe(false);
+  });
+
+  it.each([["Haiku on stable without a gateway key", { instance: "stable" }, "haiku"], ["Haiku on stable with a key", { instance: "stable", codexLbKeyFile: "/k" }, "haiku"],
+    ["nothing on dev without a key", { instance: "dev" }, null], ["Luna on dev with a key", { instance: "dev", codexLbKeyFile: "/k" }, "gpt-5.6-luna"], ["Luna on a public install with a key", { instance: "stable", publicDistribution: true, codexLbKeyFile: "/k" }, "gpt-5.6-luna"],
+    ["nothing on a public install without a key", { instance: "stable", publicDistribution: true }, null]])("pre-checks postings with %s", async (name, config, reader) => {
+    vi.stubEnv("VITEST", ""); // under test claudeTextRead stays off
+    wire({ config: { ...config, browserEvidenceArtifactRoot: mkdtempSync(join(tmpdir(), "space-reads-")) } });
+    const read = captured.service?.precheck as (TextRead & { model?: string }) | undefined;
+    await read?.({ question: "q", name: "n", schema: {}, parse: z.unknown(), text: name }); // a text of its own: answers are remembered
+    expect(captured.cliRun.mock.calls.length ? "haiku" : read?.model ?? null).toBe(reader);
   });
 
   it("keeps an injected service and creates none", () => {

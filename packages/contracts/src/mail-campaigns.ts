@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { keyCountWithin } from "./record-rules.js";
 import { orderedRange } from "./range-rules.js";
 import { noRepeatedBy } from "./array-rules.js";
 
@@ -211,6 +210,7 @@ const ATTACHMENT_MAGIC: Readonly<Record<string, string>> = { "application/pdf": 
 export const mailAttachmentType = (filename: string) => MAIL_ATTACHMENT_TYPES[filename.slice(filename.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
 export const mailAttachmentBytes = (contentBase64: string) => Math.floor(contentBase64.length * 3 / 4) - (contentBase64.endsWith("==") ? 2 : contentBase64.endsWith("=") ? 1 : 0);
 export const mailTemplateAttachmentSchema = z.object({
+  // format: file-path
   filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,115}\.(pdf|png|jpe?g)$/i, "A file name of letters, digits, spaces and ._()- ending in .pdf, .png, .jpg or .jpeg."),
   contentBase64: z.string().min(8).regex(/^[A-Za-z0-9+/]+={0,2}$/, "Standard base64 without line breaks.")
 // zod still runs a refine after the regex failed, and atob throws on a non-base64 character: test the head first so a bad file is a 400, not a throw.
@@ -359,7 +359,7 @@ export const mailListHealthSchema = z.object({
 }).strict();
 export type MailListHealth = z.infer<typeof mailListHealthSchema>;
 
-const attributesSchema = z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/), z.string().max(500)).refine(...keyCountWithin(0, 40, "At most 40 attributes."));
+const attributesSchema = z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/), z.string());
 export const mailContactSchema = z.object({
   id: mailContactIdSchema,
   ownerUserId: z.string().min(1),
@@ -475,6 +475,8 @@ export const mailCampaignSchema = z.object({
   /** Open tracking: each recipient's mail carries its own 1x1 pixel (added at send time, after approval). */
   track: z.boolean(),
   pauseReason: z.string().max(500).nullable(),
+  /** Why the sender job paused it, as a code (ROUTE: its sender's route failed; it resumes by itself once the route answers). */
+  pauseCode: z.enum(["ROUTE"]).nullable().optional(),
   createdBy: z.string().max(200),
   createdAt: isoDateTime,
   updatedAt: isoDateTime
@@ -625,6 +627,11 @@ export interface MailCampaignPreviewMail {
 
 // ---- open tracking (operator 22/11) --------------------------------------------------------------------
 
+export const MAIL_HIT_NETWORK_KINDS = ["DATACENTRE", "ACCESS", "UNSURE"] as const;
+export const MAIL_HIT_AGENT_KINDS = ["AUTOMATED", "PERSON", "UNSURE"] as const;
+export type MailHitNetworkKind = typeof MAIL_HIT_NETWORK_KINDS[number];
+export type MailHitAgentKind = typeof MAIL_HIT_AGENT_KINDS[number];
+
 /** One fetch of a tracked mail's 1x1 pixel (OPEN) or one click of a tracked link (CLICK, `url` the link's target). */
 export interface MailOpenHit {
   kind: "OPEN" | "CLICK"; at: string; ip: string | null; userAgent: string | null; url: string | null;
@@ -638,6 +645,8 @@ export interface MailOpenHit {
   proxy: string | null;
   /** Reverse DNS, ISP (the network's owner) and rough geo (city, region, country) of the IP. */
   rdns: string | null; isp: string | null; geo: string | null;
+  /** The classifier's typed verdict on the ISP and on the user agent (mail-hit-kinds); absent until judged, UNSURE when it was not sure. */
+  networkKind?: MailHitNetworkKind | null; agentKind?: MailHitAgentKind | null;
 }
 /** A tracked mail to one recipient with every open and click, oldest first; first and last are null until it is opened. */
 export interface MailTrackedMessage {

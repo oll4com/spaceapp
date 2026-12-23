@@ -78,6 +78,8 @@ describe("T3CodePane", () => {
     apiMock.t3CodeStatus.mockResolvedValueOnce(status("unavailable")).mockResolvedValueOnce(status("ready"));
     render(<T3CodePane pane={createMockPane()} />);
     expect(await screen.findByText(/not responding/)).toBeTruthy();
+    // Mac rc6f: it pointed at a Settings section that does not exist; the service card lives in the CLI tools dock.
+    expect(screen.getByText(/the CLI tools dock → T3 Code/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByTitle("T3 Code T3 Code 1");
     cleanup();

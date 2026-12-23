@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { T3CodeAdminStatus } from "@space/contracts";
 import { api } from "../../api.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import { CodeXml, Recycle, RefreshCw } from "../ui-theme/app-icons.js";
+import { Recycle, RefreshCw } from "../ui-theme/app-icons.js";
 import { DockButton, DockIconButton, DockNotice } from "../dock-kit/DockKit.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import "./t3code-settings.css";
 
 type Pending = null | "status" | "enable" | "disable" | "restart";
@@ -27,6 +28,7 @@ function errorDetails(error: unknown) {
 }
 
 export function T3CodeServiceSettingsCard() {
+  const t = useUiText();
   const [status, setStatus] = useState<T3CodeAdminStatus | null>(null);
   const [pending, setPending] = useState<Pending>("status");
   const [confirm, setConfirm] = useState<Confirm>(null);
@@ -85,19 +87,13 @@ export function T3CodeServiceSettingsCard() {
   const runtime = status?.runtime;
   return (
     <section className="agent-settings-card settings-flat-card t3code-service-settings-card" aria-label="T3 Code service settings" aria-busy={busy}>
-      <div className="agent-settings-section-title settings-flat-heading">
-        <CodeXml aria-hidden="true" />
-        <span>
-          <strong>T3 Code</strong>
-        </span>
-      </div>
-      <div className="settings-flat-row t3code-service-status-row">
+      <div className="settings-flat-row settings-flat-toggle-row t3code-service-status-row">
         <SettingsLabel label="Status" help="Whether the T3 Code service is ready, with its version and the runs in progress. Refresh it after a change on the server.">
-          <span className={`pill ${label.tone}`} data-t3code-service-state={label.text}>{label.text}</span>{" "}
-          {runtime ? `T3 Code ${status?.serverVersion ?? runtime.packageVersion} · ${runtime.tag} · integration ${runtime.integrationRevision}` : "Runtime version unavailable."}
-          {status?.activeRuns != null ? ` · ${status.activeRuns} active ${status.activeRuns === 1 ? "run" : "runs"}` : ""}
+          <span className={`pill ${label.tone}`} data-t3code-service-state={label.text}>{t(label.text)}</span>{" "}
+          {runtime ? `v${status?.serverVersion ?? runtime.packageVersion}` : t("Runtime version unavailable.")}
+          {status?.activeRuns != null ? ` · ${t(status.activeRuns === 1 ? "{count} active run" : "{count} active runs", { count: status.activeRuns })}` : ""}
         </SettingsLabel>
-        <DockIconButton label="Refresh T3 Code status" title="Refresh status" icon={RefreshCw} busy={pending === "status"}
+        <DockIconButton label={t("Refresh T3 Code status")} title={t("Refresh status")} icon={RefreshCw} busy={pending === "status"}
           disabled={busy} onClick={() => void refresh()} />
       </div>
       <SpaceToggle
@@ -105,7 +101,7 @@ export function T3CodeServiceSettingsCard() {
         name="t3code-service-enabled"
         ariaLabel="Enable T3 Code service"
         label="T3 Code service"
-        detail={status && !status.featureEnabled ? "Turned off by SPACE_T3CODE_ENABLED on this installation." : undefined}
+        detail={status && !status.featureEnabled ? t("Turned off by SPACE_T3CODE_ENABLED on this installation.") : undefined}
         help="Starts the T3 Code service and keeps it enabled across reboots. Turning it off interrupts any T3 Code runs in progress."
         checked={serviceOn}
         disabled={!status || !status.featureEnabled || busy}
@@ -114,23 +110,23 @@ export function T3CodeServiceSettingsCard() {
       <div className="settings-flat-row">
         <SettingsLabel label="Restart" help="Restarts only the T3 Code service. Space, terminals and the DeepSeek Harness keep running." />
         <DockButton icon={Recycle} busy={pending === "restart"} disabled={!status || !serviceOn || busy} onClick={() => void run("restart")}>
-          Restart
+          {t("Restart")}
         </DockButton>
       </div>
       {confirm ? (
         <div className="t3code-service-confirm dock-kit-card is-warning" role="alertdialog" aria-label="Confirm T3 Code interruption">
           <p>{confirm.activeRuns === null
-            ? "Active T3 Code runs could not be counted; any running work will be interrupted."
-            : `${confirm.activeRuns} active T3 Code ${confirm.activeRuns === 1 ? "run" : "runs"} will be interrupted.`}</p>
+            ? t("Active T3 Code runs could not be counted; any running work will be interrupted.")
+            : t(confirm.activeRuns === 1 ? "{count} active T3 Code run will be interrupted." : "{count} active T3 Code runs will be interrupted.", { count: confirm.activeRuns })}</p>
           <div className="dock-kit-card-actions">
-            <DockButton tone="ghost" onClick={() => setConfirm(null)} disabled={busy}>Cancel</DockButton>
+            <DockButton tone="ghost" onClick={() => setConfirm(null)} disabled={busy}>{t("Cancel")}</DockButton>
             <DockButton tone="danger" disabled={busy}
-              onClick={() => void run(confirm.action, true)}>{confirm.action === "restart" ? "Restart anyway" : "Turn off anyway"}</DockButton>
+              onClick={() => void run(confirm.action, true)}>{t(confirm.action === "restart" ? "Restart anyway" : "Turn off anyway")}</DockButton>
           </div>
         </div>
       ) : null}
-      {error ? <DockNotice onDismiss={() => setError(null)}>{error}</DockNotice> : null}
-      {feedback ? <DockNotice tone="success" onDismiss={() => setFeedback(null)}>{feedback}</DockNotice> : null}
+      {error ? <DockNotice onDismiss={() => setError(null)}>{t(error)}</DockNotice> : null}
+      {feedback ? <DockNotice tone="success" onDismiss={() => setFeedback(null)}>{t(feedback)}</DockNotice> : null}
     </section>
   );
 }

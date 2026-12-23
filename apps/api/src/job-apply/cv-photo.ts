@@ -24,6 +24,7 @@ export function extractCvPhoto(pdfBytes: Buffer): CvPhoto | null {
   const pdf = pdfBytes.toString("latin1");
   let best: CvPhoto | null = null;
   // Each stream object's own dictionary: from "N G obj <<" to the ">> stream" before its "endobj".
+  // format: source-code (PDF objects, ISO 32000-1 7.3.10)
   for (const match of pdf.matchAll(/\d+\s+\d+\s+obj\s*<<((?:(?!endobj)[\s\S]){0,8000}?)>>\s*stream(\r\n|\n)/g)) {
     const dictionary = match[1]!;
     if (!/\/Subtype\s*\/Image\b/.test(dictionary)) continue;

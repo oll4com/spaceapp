@@ -1,5 +1,6 @@
-import { cliToggleRuntimeIds, type NousDecision, type NousHoldCode, type NousDecisionAction, type Pane, type Room } from "@space/contracts";
+import { cliToggleRuntimeIds, holdCodeOf, withHoldCode, type NousDecision, type NousDecisionOutcomeCode, type NousHoldCode, type NousDecisionAction, type Pane, type Room } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
+import { actionOutcome, outcomeFailed, outcomeOf, outcomeUndelivered, type NousActionResult } from "./decision-outcome.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import { isCliPane } from "../pane-guards.js";
 import { allowPaneQueueCommand } from "../queue-operator-grants.js";
@@ -22,25 +23,19 @@ export const needsCliPane = (pane: Pane) => `${paneLabel(pane)} has no AI CLI (r
 /** How long an approval the pane never received stays Nous's to carry out without a new ask (the operator's "approved a moment ago"). */
 export const APPROVAL_REUSE_MS = 24 * 60 * 60_000;
 /**
- * An approved PANE_TEXT whose action did not reach the pane: a failure, the old silent refusal, a run the API restart cut, or a hold for
- * the next empty prompt, also after a reopen (the held queue writes "Delivered …" or Failed when it delivers or gives the text back, so a
- * "Held for" outcome whose item left the queue never arrived; a re-run checks the queue first and sends nothing twice).
+ * An approved text its pane missed, that this approval may still carry out: a failure, a run the API restart cut, or a hold for the next empty prompt
+ * (the held queue settles an item it delivers or gives back, so a HELD one whose item left the queue never arrived; a re-run checks the queue first).
+ * SESSION_GONE never: the question went with its CLI session. 5/12 Felix/Finn: an ANSWERED one whose question is still on screen did not reach it either.
  */
-// 9/12 Bruno/Andy (decision 70a26f8b): "Reopened Andy; Held for …" was not read as held, so the queue dropped the approved text unsent and Nous could not re-run it.
-const UNDELIVERED_OUTCOME = /^(?:Failed|Not answered|Not run)\b|^(?:Reopened [^;]+; )?Held for /;
-/** The failure of an answer whose CLI session is gone: its question went with it, so this approval is never carried out again. */
-export const SESSION_GONE = "the approved question went with that CLI session";
-
-export const undeliveredOutcome = (outcome: string | null): outcome is string => outcome !== null && UNDELIVERED_OUTCOME.test(outcome);
-/** 5/12 Felix/Finn: an "Answered …" approval whose question (same fingerprint) is still on screen did not reach it either. */
-const missedOutcome = (outcome: string | null, stillOnScreen: boolean): outcome is string => undeliveredOutcome(outcome) || (stillOnScreen && /^Answered\b/.test(outcome ?? ""));
+const missed = (decision: NousDecision, stillOnScreen: boolean): boolean => (outcomeUndelivered(decision) && decision.outcomeCode !== "SESSION_GONE")
+  || (stillOnScreen && decision.outcomeCode === "ANSWERED");
 /**
  * 3/12 Bruno/Iris (idle 20 h, −96 Idle open panes): decision d11a1b90's approved answer reached the pane after its question, yet every
  * later send was refused as "its last answer asks the operator". An approved pane text Space delivered after `since` answered it.
  */
 export const approvalAnsweredSince = (paneId: string, since: string, decisions: readonly NousDecision[]): boolean => decisions.some((decision) =>
   decision.status === "APPROVED" && decision.action?.type === "PANE_TEXT" && decision.action.paneId === paneId && decision.answeredAt !== null
-  && Date.parse(decision.answeredAt) >= Date.parse(since) && decision.outcome !== null && !undeliveredOutcome(decision.outcome));
+  && Date.parse(decision.answeredAt) >= Date.parse(since) && decision.outcome !== null && !outcomeUndelivered(decision));
 /** The outcome mark of a re-run (createApprovedRedeliver). */
 export const RERUN_MARK = "(re-run on the operator's approval";
 const sameText = (left: string, right: string) => left.replace(/\s+/g, " ").trim().toLowerCase() === right.replace(/\s+/g, " ").trim().toLowerCase();
@@ -57,15 +52,15 @@ export function undeliveredPaneApproval(want: PaneTextWant, decisions: readonly 
   return decisions.filter((decision) => decision.status === "APPROVED" && decision.category !== "RELEASE" && decision.action?.type === "PANE_TEXT"
     && decision.action.paneId === want.paneId && sameText(decision.action.text, want.text)
     && (!want.fingerprint || (decision.action.mode === "ANSWER" && decision.action.fingerprint === want.fingerprint))
-    && missedOutcome(decision.outcome, Boolean(want.fingerprint)) && !decision.outcome.includes(SESSION_GONE) && decision.answeredAt !== null && nowMs - Date.parse(decision.answeredAt) <= APPROVAL_REUSE_MS)
+    && missed(decision, Boolean(want.fingerprint)) && decision.answeredAt !== null && nowMs - Date.parse(decision.answeredAt) <= APPROVAL_REUSE_MS)
     .sort((left, right) => Date.parse(right.answeredAt!) - Date.parse(left.answeredAt!))[0] ?? null;
 }
 
 export interface ApprovedRedeliverDeps {
   getDecision(owner: string, id: string): Promise<NousDecision | null>;
   /** The server's executeAction with retry on (a missing fingerprint is no longer "the same question"). */
-  executeAction(decision: NousDecision, retry: true): Promise<string>;
-  setOutcome(owner: string, id: string, outcome: string): Promise<unknown>;
+  executeAction(decision: NousDecision, retry: true): Promise<NousActionResult>;
+  setOutcome(owner: string, id: string, outcome: string, code: NousDecisionOutcomeCode): Promise<unknown>;
   audit(owner: string, traceId: string, id: string, metadata: Record<string, unknown>): Promise<unknown>;
   /** Whether this decision's text still waits in the pane's held queue; null when there is no held queue. */
   queued: ((owner: string, paneId: string, decisionId: string) => Promise<boolean>) | null;
@@ -80,20 +75,20 @@ export function createApprovedRedeliver(deps: ApprovedRedeliverDeps) {
   return async (owner: string, id: string, traceId: string): Promise<{ decision: NousDecision; outcome: string }> => {
     const decision = await deps.getDecision(owner, id);
     if (decision?.status !== "APPROVED" || decision.action?.type !== "PANE_TEXT"
-      || !missedOutcome(decision.outcome, decision.action.mode === "ANSWER" && Boolean(decision.action.fingerprint)) || decision.outcome.includes(SESSION_GONE)) {
+      || !missed(decision, decision.action.mode === "ANSWER" && Boolean(decision.action.fingerprint))) {
       throw new Error(`Decision ${id} is not an approved pane text its pane missed.`);
     }
     if (running.has(id)) return { decision, outcome: "Already being carried out on this approval; nothing sent twice." };
     if (deps.queued && await deps.queued(owner, decision.action.paneId, id)) return { decision, outcome: `${decision.outcome} It still waits there; nothing sent twice.` };
     running.add(id);
     try {
-      const outcome = await deps.executeAction(decision, true).catch((error: unknown) => `Failed: ${error instanceof Error ? error.message : String(error)}`);
-      const marked = `${outcome.slice(0, 1_800)} ${RERUN_MARK} of ${decision.answeredAt?.slice(0, 16).replace("T", " ") ?? "?"} UTC, no new ask)`;
-      await deps.setOutcome(owner, id, marked);
+      const ran = await actionOutcome(deps.executeAction(decision, true));
+      const marked = `${ran.outcome.slice(0, 1_800)} ${RERUN_MARK} of ${decision.answeredAt?.slice(0, 16).replace("T", " ") ?? "?"} UTC, no new ask)`;
+      await deps.setOutcome(owner, id, marked, ran.outcomeCode);
       const paneId = decision.action.paneId;
       await Promise.resolve().then(() => deps.audit(owner, traceId, id, { paneId, previousOutcome: decision.outcome, outcome: marked, approvedAt: decision.answeredAt }))
         .catch(() => undefined);
-      if (/^Failed\b/.test(outcome)) throw new Error(marked);
+      if (outcomeFailed(ran)) throw new Error(marked);
       return { decision, outcome: marked };
     } finally { running.delete(id); }
   };
@@ -130,7 +125,7 @@ export interface ApprovedAnswerDeps {
   sessionStartedAt(pane: Pane, sessionId: string): Promise<string | null>;
   answerCli(pane: Pane, input: { sessionId: string; answer: string; fingerprint?: string }, traceId: string): Promise<unknown>;
   /** The approved text as the pane's prompt (executeAction's PROMPT path, with its own RELEASE grant from the approved text). */
-  sendPrompt(room: Room, pane: Pane, text: string): Promise<string>;
+  sendPrompt(room: Room, pane: Pane, text: string): Promise<NousActionResult>;
   /** Holds the text for the pane's next empty prompt (the held queue never types it into a question or a turn); null without a held queue. */
   hold: ((room: Room, pane: Pane, text: string) => Promise<void>) | null;
   /** The RELEASE promote grant from the screen the answer goes to (queue-operator-grants.ts, promote only). */
@@ -168,7 +163,7 @@ async function promptStayed(inspectPane: ApprovedAnswerDeps["inspectPane"], pane
   }
   return true;
 }
-const goneFailure = (gone: string, label: string) => `${gone}: nothing typed; ${SESSION_GONE}. Read ${label} and ask anew only if its new session asks again.`;
+const goneFailure = (gone: string, label: string) => `${gone}: nothing typed; the approved question went with that CLI session. Read ${label} and ask anew only if its new session asks again.`;
 
 /**
  * An approved PANE_TEXT ANSWER, delivered: the same question still on screen is answered; a redrawn screen of the same CLI session
@@ -176,26 +171,27 @@ const goneFailure = (gone: string, label: string) => `${gone}: nothing typed; ${
  * session, or another question on screen fails it, by throwing (the decision reads Failed in Nous's list); an answer is never typed
  * into a question the operator did not see. `retry` (a re-run on the approval) no longer counts a missing fingerprint as the same question.
  */
-export async function deliverApprovedAnswer(deps: ApprovedAnswerDeps, decision: NousDecision, room: Room, pane: Pane, retry = false): Promise<string> {
+export async function deliverApprovedAnswer(deps: ApprovedAnswerDeps, decision: NousDecision, room: Room, pane: Pane, retry = false): Promise<NousActionResult> {
   const action = decision.action;
   if (action?.type !== "PANE_TEXT" || action.mode !== "ANSWER") throw new Error("Not an approved pane answer.");
   const label = paneLabel(pane);
   const observed = await deps.inspectPane(pane);
   const gone = await answerSessionGone(deps.sessionStartedAt, decision, pane, observed);
-  if (gone) throw new Error(goneFailure(gone, label));
+  if (gone) throw withHoldCode(new Error(goneFailure(gone, label)), "SESSION_GONE");
   const same = action.fingerprint ? observed.promptFingerprint === action.fingerprint : !retry;
-  // A re-run of an "Answered" approval (its question looked open): a question gone since was taken; nothing is typed again.
-  if (!same && /^Answered\b/.test(decision.outcome ?? "")) return `${label}'s question is no longer on screen: the earlier answer took it; nothing typed again.`;
+  // A re-run of an ANSWERED approval (its question looked open): a question gone since was taken; nothing is typed again.
+  if (!same && decision.outcomeCode === "ANSWERED") return `${label}'s question is no longer on screen: the earlier answer took it; nothing typed again.`;
   if (same) {
     if (decision.category === "RELEASE" && action.fingerprint) deps.grantPromote(pane, (observed.text ?? "").split("\n").slice(-40).join("\n"));
     const answered = await deps.answerCli(pane, { sessionId: observed.sessionId!, answer: action.text, ...(observed.promptFingerprint ? { fingerprint: observed.promptFingerprint } : {}) },
-      `nous:${decision.id}`).then(() => true, (error: unknown) => { if (/question changed/i.test(error instanceof Error ? error.message : String(error))) return false; throw error; });
-    if (answered && !await promptStayed(deps.inspectPane, pane, observed)) return `Answered ${label}'s prompt in ${room.name}.`;
+      `nous:${decision.id}`).then(() => true, (error: unknown) => { if (holdCodeOf(error) === "PROMPT_CHANGED") return false; throw error; });
+    if (answered && !await promptStayed(deps.inspectPane, pane, observed)) return { outcome: `Answered ${label}'s prompt in ${room.name}.`, outcomeCode: "ANSWERED" };
     if (answered) throw new Error(`${label}'s question was still on screen after the approved answer was typed, so the CLI did not take it: nothing answered. `
       + `The same question again is answered on this approval (no new ask).`);
   }
   if (observed.state === "IDLE" || (observed.state === "RUNNING" && !deps.hold)) {
-    return `${label}'s screen changed since the ask (same CLI session, ${observed.state === "IDLE" ? "idle at its prompt" : "working"}), so the approved text went as its prompt: ${await deps.sendPrompt(room, pane, action.text)}`;
+    const sent = outcomeOf(await deps.sendPrompt(room, pane, action.text));
+    return { ...sent, outcome: `${label}'s screen changed since the ask (same CLI session, ${observed.state === "IDLE" ? "idle at its prompt" : "working"}), so the approved text went as its prompt: ${sent.outcome}` };
   }
   // Another question (or a screen Space cannot read) where the operator's was: the answer is not typed into it, and the pane is not waited
   // on forever for a question that may never come back. Failed, so Nous reads the pane; the same question again re-runs this approval.
@@ -204,18 +200,19 @@ export async function deliverApprovedAnswer(deps: ApprovedAnswerDeps, decision: 
       + `nothing typed. Read ${label} (space_read_pane); the same question again is answered on this approval.`);
   }
   await deps.hold!(room, pane, action.text);
-  return `Held for ${label}'s next empty prompt: it is working, so the approved text waits and is typed only at an empty prompt; the decision stays approved and its outcome is updated when it arrives.`;
+  return { outcome: `Held for ${label}'s next empty prompt: it is working, so the approved text waits and is typed only at an empty prompt; the decision stays approved and its outcome is updated when it arrives.`,
+    outcomeCode: "HELD" };
 }
 
 export interface ApprovedPaneWiring {
   store: Pick<SpaceStore, "getActivePaneCliSession" | "listPaneCliSessions" | "recordAuditEvent" | "getPane">;
-  repository: { getDecision(owner: string, id: string): Promise<NousDecision | null>; setDecisionOutcome(owner: string, id: string, outcome: string): Promise<unknown>;
+  repository: { getDecision(owner: string, id: string): Promise<NousDecision | null>; setDecisionOutcome(owner: string, id: string, outcome: string, code: NousDecisionOutcomeCode): Promise<unknown>;
     listDecisions(owner: string, query: { statuses: NousDecision["status"][] }): Promise<NousDecision[]> };
   inspectPane: ApprovedAnswerDeps["inspectPane"];
   answerCli: ApprovedAnswerDeps["answerCli"];
   held: Pick<HeldDispatch, "hold" | "queued"> | null;
   /** wiring.ts executeAction: a PANE_TEXT PROMPT action is the pane's prompt (reopened when closed, held while busy). */
-  executeAction(decision: NousDecision, retry?: boolean): Promise<string>;
+  executeAction(decision: NousDecision, retry?: boolean): Promise<NousActionResult>;
   warn(error: unknown, message: string): void;
 }
 
@@ -234,7 +231,7 @@ export function createApprovedPaneDelivery(env: ApprovedPaneWiring) {
     // An approved answer to a pane's promote prompt: only RELEASE decisions, only a promote, from the screen it goes to.
     grantPromote: (pane, screen) => { allowPaneQueueCommand(pane.id, screen, `nous-decision:${decision.id}`, { only: "promote" }); } });
   const redeliver = createApprovedRedeliver({ getDecision: (owner, id) => env.repository.getDecision(owner, id), executeAction: (decision, retry) => env.executeAction(decision, retry),
-    setOutcome: (owner, id, outcome) => env.repository.setDecisionOutcome(owner, id, outcome), queued: env.held ? (owner, paneId, id) => env.held!.queued(owner, paneId, id) : null,
+    setOutcome: (owner, id, outcome, code) => env.repository.setDecisionOutcome(owner, id, outcome, code), queued: env.held ? (owner, paneId, id) => env.held!.queued(owner, paneId, id) : null,
     audit: (owner, traceId, id, metadata) => Promise.resolve(env.store.recordAuditEvent({ actorUserId: owner, traceId, action: "nous.decision_redeliver", targetType: "nous_decision", targetId: id, metadata }))
       .catch((error: unknown) => env.warn(error, "Nous decision redeliver audit failed.")) });
   const rerunDeps: ApprovedRerunDeps = { decisions: (owner) => env.repository.listDecisions(owner, { statuses: ["APPROVED"] }), redeliver,
@@ -253,26 +250,26 @@ export function createApprovedPaneDelivery(env: ApprovedPaneWiring) {
       if (!heldPending(decision)) return { ok: true, dropped: true, result: `Decision ${id} no longer waits for this text; dropped unsent.` };
       const pane = await Promise.resolve().then(() => env.store.getPane(paneId)).catch(() => null);
       if (pane && noAiCliPane(pane)) {
-        const failed = `Failed: ${needsCliPane(pane)}`;
-        await env.repository.setDecisionOutcome(owner, id, failed);
-        return { ok: false, dropped: true, result: `the approved text of decision ${id} failed: ${failed.slice(8)}` };
+        const why = needsCliPane(pane);
+        await env.repository.setDecisionOutcome(owner, id, `Failed: ${why}`, "FAILED");
+        return { ok: false, dropped: true, result: `the approved text of decision ${id} failed: ${why}` };
       }
       const observed = pane && !pane.isClosed ? await env.inspectPane(pane) : null;
       if (decision.action?.type === "PANE_TEXT" && decision.action.mode === "ANSWER") {
         const gone = !pane || !observed ? "the pane is closed or gone" : await answerSessionGone(sessionStartedAt, decision, pane, observed);
         if (gone) {
-          const failed = `Failed: ${goneFailure(gone, pane ? paneLabel(pane) : paneId)}`;
-          await env.repository.setDecisionOutcome(owner, id, failed);
+          const why = goneFailure(gone, pane ? paneLabel(pane) : paneId);
+          await env.repository.setDecisionOutcome(owner, id, `Failed: ${why}`, "SESSION_GONE");
           // ok false: the queue tells Nous (review 3), as executeAction's failures do.
-          return { ok: false, dropped: true, result: `the approved answer of decision ${id} failed: ${failed.slice(8)}` };
+          return { ok: false, dropped: true, result: `the approved answer of decision ${id} failed: ${why}` };
         }
       }
       if (!observed || observed.state === "IDLE") return null;
       return { ok: false, result: `Waits for an empty prompt: the pane is ${observed.state} now.`, holdCode: "AWAITS_PROMPT" };
     },
     /** The held queue's word on an approved item, written only while the decision still waits for it. */
-    heldSettled: async (owner: string, id: string, outcome: string) => {
-      if (heldPending(await env.repository.getDecision(owner, id))) await env.repository.setDecisionOutcome(owner, id, outcome);
+    heldSettled: async (owner: string, id: string, outcome: string, code: NousDecisionOutcomeCode) => {
+      if (heldPending(await env.repository.getDecision(owner, id))) await env.repository.setDecisionOutcome(owner, id, outcome, code);
     }
   };
 }
@@ -280,5 +277,5 @@ export function createApprovedPaneDelivery(env: ApprovedPaneWiring) {
 /** An approved decision whose text the held queue still carries: not withdrawn, delivered or failed for good (its outcome may not be written yet). */
 export function heldPending(decision: NousDecision | null): decision is NousDecision {
   if (decision?.status !== "APPROVED" || decision.action?.type !== "PANE_TEXT") return false;
-  return decision.outcome === null || (undeliveredOutcome(decision.outcome) && !decision.outcome.includes(SESSION_GONE));
+  return decision.outcome === null || missed(decision, false);
 }

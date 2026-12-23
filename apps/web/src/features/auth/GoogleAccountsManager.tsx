@@ -1,8 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { api, type GoogleAccountSummary } from "../../api.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
-
-const signInHint = "Select this account in a Browser or YouTube pane, then choose “Sign in to selected account” to connect its browser profile.";
+import { uiText, useUiText } from "../ui-language/ui-language.js";
 
 function accountLabel(account: GoogleAccountSummary): string {
   const value = account.displayName || account.email;
@@ -22,25 +21,28 @@ function browserStatusHint(account: GoogleAccountSummary): string | null {
   if (account.browserStatus === "NOT_CONNECTED") {
     return account.browserStatusReason === "OTHER_ACCOUNT"
       ? "This browser profile is signed in to a different Google account. Select this account in a Browser or YouTube pane and sign in to it there."
-      : signInHint;
+      : null;
   }
-  if (account.browserStatus === "REAUTHENTICATION_REQUIRED") return `Google ended this browser session. ${signInHint}`;
+  if (account.browserStatus === "REAUTHENTICATION_REQUIRED") return "Google ended this browser session. Select this account in a Browser or YouTube pane, then choose “Sign in to selected account” to connect its browser profile.";
   if (account.browserStatus === "UNKNOWN") return "Check the browser session to verify the saved profile with Google.";
   return null;
 }
 
-export function formatBrowserCheckTime(value: string | null | undefined, now = Date.now()): string | null {
+type Text = (text: string, vars?: Record<string, string | number>) => string;
+
+export function formatBrowserCheckTime(value: string | null | undefined, now = Date.now(), t: Text = (text, vars) => uiText("en", text, vars)): string | null {
   const time = value ? Date.parse(value) : Number.NaN;
   if (!Number.isFinite(time)) return null;
   const minutes = Math.max(0, Math.round((now - time) / 60_000));
-  if (minutes < 1) return "checked just now";
-  if (minutes < 60) return `checked ${minutes} min ago`;
+  if (minutes < 1) return t("checked just now");
+  if (minutes < 60) return t("checked {count} min ago", { count: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `checked ${hours} h ago`;
-  return `checked on ${new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+  if (hours < 24) return t("checked {count} h ago", { count: hours });
+  return t("checked on {day}", { day: new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric" }) });
 }
 
 export function GoogleAccountsManager({ enabled, onAuthRefresh }: { enabled: boolean; onAuthRefresh: () => Promise<void> }) {
+  const t = useUiText();
   const [accounts, setAccounts] = useState<GoogleAccountSummary[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [loaded, setLoaded] = useState(false);
@@ -76,7 +78,7 @@ export function GoogleAccountsManager({ enabled, onAuthRefresh }: { enabled: boo
   }
 
   async function remove(account: GoogleAccountSummary) {
-    if (!window.confirm(`Remove ${accountLabel(account)} from this Space user?`)) return;
+    if (!window.confirm(t("Remove {name} from this Space user?", { name: accountLabel(account) }))) return;
     setPendingId(account.id); setError(null);
     try {
       await api.removeGoogleAccount(account.id);
@@ -101,39 +103,39 @@ export function GoogleAccountsManager({ enabled, onAuthRefresh }: { enabled: boo
     } finally { setPendingId(null); setCheckingId(null); }
   }
 
-  if (!enabled) return <p className="settings-flat-note">Configure Google OAuth to add accounts.</p>;
+  if (!enabled) return <p className="settings-flat-note">{t("Configure Google OAuth to add accounts.")}</p>;
   return <section aria-label="Google accounts" className="google-accounts-manager">
     <div className="settings-flat-row" style={{ gridTemplateColumns: "1fr" }}>
-      <SettingsLabel label="Google accounts" help="Use the same Space user with separate saved browser profiles, one per Google account. Check browser verifies a profile's sign-in with Google." />
+      <SettingsLabel label="Google accounts" help="Use the same Space user with separate saved browser profiles, one per Google account. To connect a profile, select its account in a Browser or YouTube pane and choose “Sign in to selected account”; Check browser verifies it." />
     </div>
-    <div className="settings-flat-actions">
-      <a className="button" href="/api/auth/google/accounts/link" aria-label="Add Google account">Add account</a>
-    </div>
-    {loading ? <p role="status">Loading Google accounts…</p> : null}
-    {!loading && loaded && accounts.length === 0 ? <p className="settings-flat-note">No Google accounts linked yet.</p> : null}
+    {loading ? <p role="status">{t("Loading Google accounts…")}</p> : null}
+    {!loading && loaded && accounts.length === 0 ? <p className="settings-flat-note">{t("No Google accounts linked yet.")}</p> : null}
     {accounts.map(account => {
       const label = accountLabel(account);
-      const checked = formatBrowserCheckTime(account.browserCheckedAt);
+      const checked = formatBrowserCheckTime(account.browserCheckedAt, Date.now(), t);
       const hint = browserStatusHint(account);
       return <Fragment key={account.id}>
         <div className="settings-flat-row" style={{ gridTemplateColumns: "1fr" }}>
           <span className="settings-flat-row-copy" style={{ minWidth: 0 }}>
-            <strong>{label}{account.isPrimary ? " · Default" : ""}</strong>
-            <small data-sensitive-masked="manual">{accountLabel({ ...account, displayName: null })}</small>
-            <small data-browser-status={account.browserStatus}>Space SSO linked · {browserStatusLabel(account)}{checked ? ` · ${checked}` : ""}</small>
-            {hint ? <small>{hint}</small> : null}
-            {checkNotices[account.id] ? <small role="status">{checkNotices[account.id]}</small> : null}
+            <strong>{label}{account.isPrimary ? ` · ${t("Default")}` : ""}</strong>
+            {account.displayName ? <small data-sensitive-masked="manual">{accountLabel({ ...account, displayName: null })}</small> : null}
+            <small data-browser-status={account.browserStatus}>{t("Space SSO linked")} · {t(browserStatusLabel(account))}{checked ? ` · ${checked}` : ""}</small>
+            {hint ? <small>{t(hint)}</small> : null}
+            {checkNotices[account.id] ? <small role="status">{t(checkNotices[account.id]!)}</small> : null}
           </span>
         </div>
         <div className="settings-flat-actions">
-          <button type="button" className="button" disabled={pendingId !== null} aria-label={`Check browser session for ${label}`} onClick={() => void checkBrowser(account)}>
-            {checkingId === account.id ? "Checking…" : "Check browser"}
+          <button type="button" className="button" disabled={pendingId !== null} aria-label={t("Check browser session for {name}", { name: label })} onClick={() => void checkBrowser(account)}>
+            {t(checkingId === account.id ? "Checking…" : "Check browser")}
           </button>
-          {!account.isPrimary ? <button type="button" className="button" disabled={pendingId !== null} aria-label={`Make ${label} default`} onClick={() => void setDefault(account)}>Set default</button> : null}
-          <button type="button" className="button" disabled={pendingId !== null} aria-label={`Remove ${label}`} onClick={() => void remove(account)}>Remove</button>
+          {!account.isPrimary ? <button type="button" className="button" disabled={pendingId !== null} aria-label={t("Make {name} default", { name: label })} onClick={() => void setDefault(account)}>{t("Set default")}</button> : null}
+          <button type="button" className="button" disabled={pendingId !== null} aria-label={t("Remove {name}", { name: label })} onClick={() => void remove(account)}>{t("Remove")}</button>
         </div>
       </Fragment>;
     })}
-    {error ? <p role="alert">{error}</p> : null}
+    <div className="settings-flat-actions">
+      <a className="button" href="/api/auth/google/accounts/link" aria-label={t("Add Google account")}>{t("Add account")}</a>
+    </div>
+    {error ? <p role="alert">{t(error)}</p> : null}
   </section>;
 }

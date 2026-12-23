@@ -54,6 +54,18 @@ describe("Needs you: a read never closes a card; a folded card passes on (7/12)"
     expect((await notifications.list(owner, { status: "WAITING", limit: 50 })).map((item) => item.dedupeKey)).toEqual(["monitoring:review:monevt:b"]);
   });
 
+  it("21/12 («τώρα απάντησα και ήρθε ξανά»): the operator's answer on a card answers its folded duplicates of the same kind; another kind still comes back", async () => {
+    const { notifications, card } = fixture();
+    const ask = (key: string, over: Partial<NotificationRaiseInput> = {}) => notifications.raise(card({ source: "MAIL_COPILOT", kind: "NEEDS_USER", paneId: "pane:mail0001", dedupeKey: key, ...over }));
+    const first = await ask("mail-copilot:mailevt:a", { title: "googlebot-noindex on fr/de/es?" });
+    const twin = await ask("mail-copilot:mailevt:b", { title: "noindex on the other languages: Google only?" });
+    const other = await notifications.raise(card({ dedupeKey: "browser-handoff:pane:c", title: "Take over the browser" }));
+    await notifications.setStatus(owner, twin.id, "RESOLVED", { resolvedReason: `Duplicate of ${first.id}` });
+    await notifications.setStatus(owner, other.id, "RESOLVED", { resolvedReason: `Duplicate of ${first.id}` });
+    await notifications.setStatus(owner, first.id, "ACKED", { answer: { text: "Google only", at: new Date().toISOString(), routed: "PANE" } });
+    expect((await notifications.list(owner, { status: "WAITING", limit: 50 })).map((item) => item.dedupeKey)).toEqual(["browser-handoff:pane:c"]);
+  });
+
   // Stage 7 (plan clipboard:wPbwNNNHg2q7, 12/12): a topic asked again says how it ended before; a refresh that changes nothing is no event.
   it("stage 7: a card raised again on a closed topic carries who closed the earlier one and why, and keeps it on refresh", async () => {
     // The newest closed card is the earlier one: each write a second later, so two closes never share a millisecond.
@@ -91,6 +103,14 @@ describe("Needs you: a read never closes a card; a folded card passes on (7/12)"
     expect(events.length).toBe(before + 1);
     await notifications.raise(card({ body: "Changed", payload: { ask: { question: "Take it?", options: ["Go now"] } } }), { realert: true });
     expect(events.length).toBe(before + 2);
+  });
+
+  it("23/12: a close reason that names another waiting card folds into it whatever its words", async () => {
+    const { notifications, card } = fixture();
+    const nous = await notifications.raise(card({ source: "NOUS", kind: "NEEDS_HANDS", dedupeKey: "nous:pane:pane:dana00001" }));
+    const mail = await notifications.raise(card({ source: "MAIL_COPILOT", kind: "NEEDS_USER", dedupeKey: "mail-copilot:mailevt:z" }));
+    await notifications.setStatus(owner, mail.id, "RESOLVED", { resolvedReason: `Moved to my card ${nous.id} on the same pane` });
+    expect((await notifications.get(owner, nous.id))?.payload.folded).toEqual([expect.objectContaining({ id: mail.id })]);
   });
 
   it("a duplicate of a card that is no longer waiting just closes", async () => {

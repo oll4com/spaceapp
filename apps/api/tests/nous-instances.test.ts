@@ -7,7 +7,7 @@ import { LinkNotSentError } from "../src/instance-link/preflight.js";
 import { linkRoute, type InstanceLinks } from "../src/instance-link/routes.js";
 import { renderPeers } from "../src/instance-link/peers.js";
 import { relevantParts } from "../src/nous/retrieval.js";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 import { createNousTools, nousToolDefinitions, parityLines } from "../src/nous/tools.js";
 
 const ctx = { owner: "user:operator", turnId: "turn:link", callId: "call:link", traceId: "trace:link" };
@@ -109,9 +109,9 @@ it("holds a scope refusal and an unknown link name, counts every other failed an
     "Not open to a link on SpaceApp vm_lab_i's build (older than this side; space_link_parity shows its commit). GET /api/version-sync answered 403",
     // 20/11: the link's line led a failure only before f7b2a09147; those calls' tool rows (15/11 01:24-06:18) are classes held since, read, not guessed.
     "- SpaceApp example.invalid (link:6g5VWWBKAn8JNuMo) at https://example.invalid: may read, act; last answered 2026-11-15T05:55:24.000Z, connected"
-  ]) expect(historicalToolHold("space_remote", held)).toBe(true);
+  ]) expectStoredHolds("space_remote", [held]);
   for (const counted of ["That SpaceApp closed the link: it refused a message.", "No address of that SpaceApp answered (https://example.invalid): Unexpected server response: 502.",
-    "GET /api/rooms answered 500 in 3 ms."]) expect(historicalToolHold("space_remote", counted)).toBe(false);
+    "GET /api/rooms answered 500 in 3 ms."]) expectStoredHolds("space_remote", [], [counted]);
 });
 
 // Slice 29 (space_remote ×22 to 15/11 06:28Z, hz down or upgrading): the first transport failure counts, the repeats are held unsent
@@ -159,8 +159,8 @@ it("space_link_parity syncs one link now and answers per category; a helper turn
   expect(await tools.execute("space_link_parity", { instance: "nope" }, ctx as never)).toMatchObject({ ok: false, refused: true, result: "No linked SpaceApp is nope. Linked: SpaceApp vm_lab_i (link:one)." });
   expect((await tools.execute("space_link_parity", { instance: "down" }, ctx as never)).refused).toBeUndefined();
   for (const name of ["space_link_parity", "space_link_lend", "space_remote_file"]) {
-    expect(historicalToolHold(name, "No linked SpaceApp is hz. Linked: SpaceApp example.invalid (link:6g5VWWBKAn8JNuMo)")).toBe(true);
-    expect(historicalToolHold(name, "No address of that SpaceApp answered (https://example.invalid): Unexpected server response: 502.")).toBe(false);
+    expectStoredHolds(name, ["No linked SpaceApp is hz. Linked: SpaceApp example.invalid (link:6g5VWWBKAn8JNuMo)"]);
+    expectStoredHolds(name, [], ["No address of that SpaceApp answered (https://example.invalid): Unexpected server response: 502."]);
   }
   expect((await tools.execute("space_link_parity", { instance: "link:one" }, { ...ctx, turn: { reason: "HELPER" } } as never)).ok).toBe(false);
   expect(parityLines({ ...parity, version: { ...parity.version, commit: "deadbee" }, vault: null, ai: null, sync: { ...parity.sync, waiting: true } }))

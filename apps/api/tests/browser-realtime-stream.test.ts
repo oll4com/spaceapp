@@ -10,6 +10,7 @@ import {
 import { InMemorySpaceStore } from "@space/runtime";
 import type { BrowserHostActorContext } from "@space/browser-host";
 import { createApp } from "../src/app.js";
+import { signSessionWithTtl } from "../src/auth.js";
 import type { BrowserSessionManager } from "../src/browser-sessions.js";
 import { getApiConfig } from "../src/config.js";
 
@@ -165,6 +166,28 @@ describe("browser realtime stream API", () => {
     } finally {
       await app.close();
     }
+  });
+
+  it("shows a read-only session the page and takes no input from it", async () => {
+    const { store, pane, session } = browserFixture();
+    const dispatchInput = vi.fn(async () => undefined);
+    const manager = realtimeManager(session, dispatchInput);
+    const ticket = manager.issueFrameTicket(pane.id, session.sessionId, 60_000);
+    const { app } = await authedApp(store, manager);
+    const capture = signSessionWithTtl({ id: "user:operator", email: "space@space.local", role: "ADMIN", proofScope: "READ_ONLY" }, "test-secret-with-enough-length", 60);
+    const messages: BrowserStreamWebSocketServerMessage[] = [];
+    try {
+      const socket = await app.injectWS(
+        `/api/panes/${encodeURIComponent(pane.id)}/browser/stream?sessionId=${encodeURIComponent(session.sessionId)}&token=${encodeURIComponent(ticket.token)}&mode=AUTO`,
+        { headers: { cookie: `space_session=${capture}` } },
+        { onInit(ws) { ws.on("message", (raw, isBinary) => { if (!isBinary) messages.push(browserStreamWebSocketServerMessageSchema.parse(JSON.parse(String(raw)))); }); } }
+      );
+      await waitForMessage(messages, (message) => message.type === "ready");
+      socket.send(JSON.stringify({ type: "input", requestId: "browser-input:key", input: { type: "KEY", leaseId: "browser_lease:test", eventType: "keyDown", key: "a", code: "KeyA", text: "a" } }));
+      await waitForMessage(messages, (message) => message.type === "inputAck" && !message.ok);
+      expect(dispatchInput).not.toHaveBeenCalled();
+      socket.terminate();
+    } finally { await app.close(); }
   });
 
   it("serializes stream input, acknowledges failures, and keeps the queue alive after malformed data", async () => {

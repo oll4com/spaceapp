@@ -46,3 +46,10 @@ it("is fail-closed for unknown methods and allows every T3 0.1.0 method under a 
     expect(JSON.parse(rpc.client(JSON.stringify(message), () => { throw Error(`${tag} was refused`); })!), tag).toEqual(message);
   }
 });
+it("lets a read-only session read a thread and never write", () => {
+  const rpc = new T3RpcBoundary(new T3AssetHandles(), { sessionId: "synthetic", paneId: "pane:owned123" }, true);
+  const send = (tag: string, id: string) => rpc.client(JSON.stringify({ _tag: "Request", id, tag, payload: {}, headers: [] }), () => {});
+  ["orchestration.subscribeThread", "server.getConfig", "terminal.observe"].forEach((tag, index) => expect(send(tag, `r${index}`), tag).not.toBeNull());
+  ["orchestration.dispatchCommand", "orchestration.launchThread", "terminal.write", "terminal.attach", "projects.writeFile", "server.updateSettings"]
+    .forEach((tag, index) => expect(send(tag, `w${index}`), tag).toBeNull());
+});

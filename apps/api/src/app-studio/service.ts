@@ -13,7 +13,7 @@ import type { NotificationService } from "../notifications/service.js";
 import { withPersistedUpload, type StagedFile } from "../multipart-upload.js";
 import { buildGenericUserUploadStorage } from "../upload-media.js";
 import { imageDimensions, sniffDesignMime } from "../design/images.js";
-import { SPACE_INSTALL_ROOT, type NeedsYouStated } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, withHoldCode, type NeedsYouStated } from "@space/contracts";
 import { withStated } from "../notifications/needs-you-gate.js";
 import { runStartOf } from "../copilot-run-starter.js";
 import { runTotalsSince } from "../copilot-run-totals.js";
@@ -125,7 +125,10 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
 
   async function eventOf(owner: string, pane: Pane, id: string, type: "BRIEF" | "QUESTION"): Promise<AppStudioEvent> {
     const event = await repository.getEvent(owner, id);
-    if (!event || event.paneId !== pane.id || event.type !== type) throw new SpaceNotFoundError(`App Studio ${type === "BRIEF" ? "brief" : "question"} ${id} was not found.`);
+    if (!event || event.paneId !== pane.id || event.type !== type) {
+      const missing = new SpaceNotFoundError(`App Studio ${type === "BRIEF" ? "brief" : "question"} ${id} was not found.`);
+      throw type === "QUESTION" ? withHoldCode(missing, "QUESTION_GONE") : missing;
+    }
     return event;
   }
   async function runStatus(owner: string, pane: Pane): Promise<AppStudioRunStatus> {

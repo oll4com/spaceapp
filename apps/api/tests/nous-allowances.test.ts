@@ -9,11 +9,11 @@ import { createNousService } from "../src/nous/service.js";
 const owner = "user:operator";
 const action = { type: "PANE_TEXT" as const, roomId: "room:main0001", paneId: "pane:a0000001", text: "Send offer.md to the address in refs.", mode: "PROMPT" as const };
 const ask = (refs: Partial<NousDecision["refs"]> = {}, title = "Send the pilot offer to Ann?"): NewNousDecision => ({ ownerUserId: owner, category: "EXTERNAL", title, body: "The offer is in offer.md.",
-  options: [], recommendation: "Yes. Πρόβλεψη: ναι (90%)", action, refs: { files: ["active/pilots/offer.md"], sendKind: "pilot-offer", recipients: ["ann@acme.io"], ...refs } });
+  options: [], recommendation: "Yes.", action, refs: { prediction: { optionId: "approve", confidence: 90 }, files: ["active/pilots/offer.md"], sendKind: "pilot-offer", recipients: ["ann@acme.io"], ...refs } });
 
 function fixture(maySend = true, hashes: Array<{ ref: string; sha256: string | null; size: number | null }> | null = null,
   reviewRequiredBy?: (owner: string, action: unknown) => Promise<{ id: string; text: string } | null>, planTitle?: (owner: string, id: string) => Promise<string | null>,
-  reviewUnsendable?: (owner: string, action: unknown) => Promise<string | null>, reviewSenders?: (owner: string, action: unknown) => Promise<string[]>,
+  reviewUnsendable?: (owner: string, action: unknown) => Promise<{ why: string; replacedBy?: string } | null>, reviewSenders?: (owner: string, action: unknown) => Promise<string[]>,
   planBlockedSteps?: (owner: string, id: string) => Promise<Array<{ order: number; title: string }>>) {
   const repository = new InMemoryNousRepository();
   const raise = vi.fn(async () => ({}) as never);
@@ -150,7 +150,7 @@ describe("May send in the decision flow", () => {
 
   it("queue.md 1219 (decision 7763df63 26/11): a Mail review approve the send would refuse raises no card; a reject, or an unreadable mailbox, goes on", async () => {
     const why = "This thread was written to partners@unboxexpert.example, which space_mailbox_2@gmail.com cannot send as; … Add the route: add partners@unboxexpert.example under Gmail's \"Send mail as\".";
-    const unsendable = vi.fn(async () => why);
+    const unsendable = vi.fn(async () => ({ why }));
     const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:exampleRev25", paneId: "pane:lmItO4Q9x_RZ", decision: "approve" };
     const refs = { files: [], recipients: ["partners@linkwi.se"] };
     const held = fixture(true, null, async () => null, undefined, unsendable);
@@ -163,14 +163,14 @@ describe("May send in the decision flow", () => {
     const unread = fixture(true, null, async () => null, undefined, async () => { throw new Error("gmail down"); });
     expect((await unread.service.ask({ ...ask({}, "Approve the Linkwise reply?"), refs, action: review })).status).toBe("APPROVED");
     // Daily Nous errors 05/12 (nous_decision:df5fd93b): a replaced review raises no card and names the newer one to ask about.
-    const replaced = fixture(true, null, async () => null, undefined, async () => "mailrev:exampleRev25 was replaced by mailrev:exampleRev32; nothing was sent.");
+    const replaced = fixture(true, null, async () => null, undefined, async () => ({ why: "A newer draft exists.", replacedBy: "mailrev:exampleRev32" }));
     await expect(replaced.service.ask({ ...ask({}, "Approve the Trust Wallet follow-up?"), refs, action: review }))
-      .rejects.toThrow(/replaced by mailrev:exampleRev32.*No decision was raised: read the newer review and ask about it with its own id/s);
+      .rejects.toThrow(/A newer draft exists\. No decision was raised: read the newer review mailrev:exampleRev32 and ask about it with its own id/);
     expect(replaced.executeAction).not.toHaveBeenCalled();
   });
 
   it("Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from an account that cannot send as the thread's address raises no card", async () => {
-    const unsendable = vi.fn(async () => "This thread was written to founders@nousapp.example, which space_mailbox_2@gmail.com cannot send as; …");
+    const unsendable = vi.fn(async () => ({ why: "This thread was written to founders@nousapp.example, which space_mailbox_2@gmail.com cannot send as; …" }));
     const send = { type: "MAIL_SEND" as const, mail: { account: "space_mailbox_2@gmail.com", to: ["supportmail@techsupport.microsoft.com"], cc: [], bcc: [], subject: "RE: credits", text: "Hi", threadId: "1a21caad12b16db3" } };
     const held = fixture(true, null, async () => null, undefined, unsendable);
     await expect(held.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow(/cannot send as.*No decision was raised: compose it again/s);
@@ -222,6 +222,25 @@ describe("May send in the decision flow", () => {
     const replacing = await f.service.ask(fixed, { replaces: first.id });
     expect(replacing.id).not.toBe(first.id);
     expect(replacing).toMatchObject({ status: "OPEN", action: fixed.action, body: expect.stringContaining("offer-v2.md") });
+  });
+
+  it("goal ee5a573e (W52): a `once` ask Nous withdrew is not raised again under its title; a plain ask is", async () => {
+    const f = fixture(false);
+    const first = await f.service.ask(ask(undefined, "Not finished: Temu 604355751181898"), { once: true });
+    await f.repository.answerDecision(owner, first.id, { status: "CANCELLED", answer: "Withdrawn by Nous: duplicate" });
+    expect(await f.service.ask(ask(undefined, "Not finished: Temu 604355751181898"), { once: true })).toMatchObject({ id: first.id, status: "CANCELLED" });
+    expect((await f.service.ask(ask(undefined, "Not finished: Temu 604355751181898"))).id).not.toBe(first.id);
+  });
+
+  it("goal ee5a573e (W52): the same copilot item's approve the operator declined is refused, not asked again; reject or a new text is still asked", async () => {
+    const f = fixture(false);
+    const review = (decision: string, text?: string) => ({ ...ask(undefined, `Temu: reply to Will Zhu (${decision}${text ? " v2" : ""})?`), category: "DIRECTION" as const,
+      action: { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:ce0KerYWNOWI", paneId: null, decision, ...(text ? { text } : {}) } });
+    const first = await f.service.ask(review("approve"));
+    await f.repository.answerDecision(owner, first.id, { status: "DECLINED", answer: null });
+    await expect(f.service.ask(review("approve"))).rejects.toMatchObject({ holdCode: "ALREADY_DONE", message: expect.stringContaining(first.id) });
+    expect((await f.service.ask(review("reject"))).status).toBe("OPEN");
+    expect((await f.service.ask(review("approve", "Dear Will, a new text."))).status).toBe("OPEN");
   });
 
   it("sends at once with the allowance on: a first kind, a new recipient, prices, payment and contract words, past the old caps; ledger ALLOWANCE, no card", async () => {
@@ -485,8 +504,8 @@ describe("R27-1: May delete what Nous created covers test VMs/CTs and snapshots 
     + "Verify: `zfs list -t snapshot | grep sencopy` empty, `qm status 105` running, `pct status 401` running, zfs vmdata usage before/after. Touch nothing else.";
   const targets = [{ host: "pve", vmid: 905 }, { host: "pve", vmid: 105, snapshot: "sencopy-20261101" }];
   const del = (text = text905, testDeletes: NousDecision["refs"]["testDeletes"] = targets): NewNousDecision => ({ ownerUserId: owner, category: "DESTRUCTIVE",
-    title: "Delete test VM 905 and its source snapshots?", body: "Throwaway copy test.", options: [], recommendation: "Yes. Πρόβλεψη: ναι (90%)",
-    action: { type: "PANE_TEXT", roomId: "room:main0001", paneId: "pane:zoe00001", text, mode: "PROMPT" }, refs: { testDeletes } });
+    title: "Delete test VM 905 and its source snapshots?", body: "Throwaway copy test.", options: [], recommendation: "Yes.",
+    action: { type: "PANE_TEXT", roomId: "room:main0001", paneId: "pane:zoe00001", text, mode: "PROMPT" }, refs: { prediction: { optionId: "approve", confidence: 90 }, testDeletes } });
   const records: TestResourceRecord[] = [{ id: "audit:vm_lab_t", host: "pve", vmid: 905, snapshot: null, paneId: "pane:zoe00001" },
     { id: "audit:snap105", host: "pve", vmid: 105, snapshot: "sencopy-20261101", paneId: "pane:zoe00001" }];
   const check = (decision: NewNousDecision, rows = records) => { const result = mayDeleteTestCovers({ decision, records: rows }); return result.covered ? `covered ${result.ids.join(", ")}` : result.reason; };
@@ -599,7 +618,7 @@ describe("May publish after a green lab proof (brief C)", () => {
 });
 
 describe("May run guarded host restarts (R16-1; operator 31/10 16:07 BKK: no window, commit or HEAD rule, preconditions only wait)", () => {
-  const restart = (text: string) => ({ ownerUserId: owner, category: "RELEASE" as const, title: "Guarded Browser Host restart?", body: "", options: [], recommendation: "Yes. Πρόβλεψη: ναι (95%)", refs: {},
+  const restart = (text: string) => ({ ownerUserId: owner, category: "RELEASE" as const, title: "Guarded Browser Host restart?", body: "", options: [], recommendation: "Yes.", refs: { prediction: { optionId: "approve", confidence: 95 } },
     action: { type: "PANE_TEXT" as const, roomId: "room:main0001", paneId: "pane:bob00001", text, mode: "PROMPT" as const } });
   const browser = restart("Run the guarded Browser Host restart at 466b7af4ac, then live:verify.");
   const facts = (extra: Partial<RestartFacts> = {}): RestartFacts => ({ stableQueueIdle: true, browsersHeld: 0, panesMidTurn: 0, ...extra });
@@ -799,6 +818,9 @@ describe("Never buy (audit §4 item 4, operator rule «Ποτέ αγορά, πά
     expect(f.raise).not.toHaveBeenCalled();
     expect(f.executeAction).not.toHaveBeenCalled();
     expect(await f.repository.listLedger(owner, "2000-01-01T00:00:00Z")).toEqual(expect.arrayContaining([expect.objectContaining({ source: "ALLOWANCE", kind: "never-buy", answer: `DECLINED: ${NEVER_BUY_ANSWER}` })]));
+    // Φ1.6: what the ask declares decides, not its words.
+    expect(await f.service.ask({ ...buy, title: "Συνεχίζουμε με το πακέτο;", recommendation: "Ναι." }, { effects: ["PURCHASE"] })).toMatchObject({ status: "DECLINED", answer: NEVER_BUY_ANSWER });
+    expect((await f.service.ask({ ...buy, title: "Buy 40 Upwork Connects?" }, { effects: [] })).status).not.toBe("DECLINED");
     // Anything else still runs as before.
     expect((await f.service.ask(ask())).status).toBe("APPROVED");
   });
@@ -808,8 +830,8 @@ describe("May clean regenerable system files (audit §4 item 3, plan clipboard:U
   // Decision 3ca0aa75 (15/11, hz at 97%) asked the operator for exactly this kind of text.
   const text = "Nous: free disk on hz. Run rm -rf /tmp/tmp.* after checking no process uses them, then docker image prune -f and docker builder prune -f. Never touch /opt/spaceapp or the volumes. Report free GB.";
   const clean = (body = text, cleanup: string[] = ["/tmp/tmp.*", "docker image prune", "docker builder prune"]): NewNousDecision => ({ ownerUserId: owner, category: "DESTRUCTIVE",
-    title: "hz disk 97%: clean temp exports and docker caches?", body: "All of it is rebuilt or downloaded again.", options: [], recommendation: "Yes. Πρόβλεψη: ναι (90%)",
-    action: { type: "PANE_TEXT", roomId: "room:main0001", paneId: "pane:andy0001", text: body, mode: "PROMPT" }, refs: { cleanup } });
+    title: "hz disk 97%: clean temp exports and docker caches?", body: "All of it is rebuilt or downloaded again.", options: [], recommendation: "Yes.",
+    action: { type: "PANE_TEXT", roomId: "room:main0001", paneId: "pane:andy0001", text: body, mode: "PROMPT" }, refs: { prediction: { optionId: "approve", confidence: 90 }, cleanup } });
   const check = (input: NewNousDecision) => { const result = mayCleanSystemCovers(input as never); return result.covered ? "covered" : result.reason; };
 
   it("covers only regenerable targets the text names, and refuses any other delete in the text", () => {

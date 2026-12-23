@@ -253,7 +253,7 @@ const attachmentKind = (type: string) => type.startsWith("image/") ? "Image" : t
 export function localCliFileMarkers(existing: LocalCliFile[], types: string[]): string[] {
   const next: Record<string, number> = {};
   for (const file of existing) {
-    const match = file.marker?.match(/^\[(Image|Video|File) #(\d+)\]$/);
+    const match = file.marker?.match(/^\[([A-Z][a-z]+) #(\d+)\]$/);
     if (match) next[match[1]!] = Math.max(next[match[1]!] ?? 0, Number(match[2]));
   }
   return types.map(type => { const kind = attachmentKind(type); next[kind] = (next[kind] ?? 0) + 1; return `[${kind} #${next[kind]}]`; });

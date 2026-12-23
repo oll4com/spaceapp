@@ -224,7 +224,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     }, completionUnobserved, loginNotInTerminal],
     accountProfileEnv: "SPACE_GEMINI_ACCOUNT_PROFILE",
     paneModelLaunchEnv: false,
-    defaultModelId: "gemini-4-hydrogen",
+    defaultModelId: "gemini-helium",
     credentialVerifiedReason: "The official Google Antigravity CLI is installed; authentication is handled natively inside the CLI.",
     loginBootstrapReason: null
   },

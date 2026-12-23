@@ -129,6 +129,7 @@ export function parseCouncilAnswer(text: string): { text: string; claims: string
   }
   // Broken JSON (quotes inside the text not escaped): take the answer between its key and the claims.
   // The broken claims array cannot be trusted either, so the claims come from the answer itself.
+  // format: source-code
   const loose = /"answer"\s*:\s*"([\s\S]+?)"\s*,\s*"claims"\s*:/.exec(text);
   if (loose?.[1]) {
     const answerText = loose[1].replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim();

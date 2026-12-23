@@ -27,4 +27,9 @@ describe("Codex reset credits in the quota figures", () => {
     render(<QuotaAtReset atReset={providerQuotaAtReset("codex", cache(2), clock)} clock={clock} />);
     expect(screen.getByText(/· \+4 resets \(≈ \+200% of a week\)/)).toBeTruthy();
   });
+
+  it("writes 0% free in the widget theme's red (the fixed one had 4.22 contrast on the dark card, 22/12)", () => {
+    render(<QuotaAtReset atReset={{ entries: [{ scope: null, percent: 0, now: 0, accounts: 1, points: 0, resetAt: week, pace: "AHEAD" }], unknown: null }} clock={clock} />);
+    expect(screen.getByText("0%").getAttribute("style")).toContain("var(--aiq-red,");
+  });
 });

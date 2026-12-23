@@ -160,10 +160,10 @@ describe("Nous pane board summaries", () => {
   it.each([
     ["a quota refusal", "Claude Code has no available tokens/quota right now: the account quota is exhausted."],
     ["Space Gateway's pace hold", "API Error: Request rejected (429)   Space Gateway is holding background work: every account used today's share of its week"]
-  ])("after %s makes no call for 30 minutes (Space's lines stand in), but Refresh still runs", async (_kind, refusal) => {
+  ])("after %s (the worker's code QUOTA) makes no call for 30 minutes (Space's lines stand in), but Refresh still runs", async (_kind, refusal) => {
     let quota = true;
     const { board, run, snapshot, andy, advance, warn } = setup({ answer: (prompt) => {
-      if (quota) throw new Error(refusal);
+      if (quota) throw Object.assign(new Error(refusal), { code: "QUOTA" });
       return JSON.stringify([...prompt.matchAll(/"paneId":"(pane:[^"]+)"/g)].map((match) => ({ paneId: match[1], line: "model line", waitsOn: "NONE", needsOperator: false })));
     } });
     expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: "UNAVAILABLE" }));
@@ -232,6 +232,8 @@ describe("Nous pane board pieces", () => {
     expect(fallbackSummary({ ...base, state: "idle", report: null, check: null, notifications: [card] }, 0)).toEqual(expect.objectContaining({ line: "Idle", waitsOn: "OPERATOR", needsOperator: true }));
     expect(fallbackSummary({ ...base, state: "idle", report: null, check: { paneId: andy.id, roomId: "r", checkedAt: "", verdict: "WAITING_DATE", note: null, nextCheckAt: "2026-10-20T08:00:00.000Z" } }, 0))
       .toEqual(expect.objectContaining({ waitsOn: "DATE", until: "2026-10-20T08:00:00.000Z", needsOperator: false }));
+    expect(fallbackSummary({ ...base, state: "idle", report: null, check: { paneId: andy.id, roomId: "r", checkedAt: "", verdict: "WAITING_OTHER", note: null, nextCheckAt: "2026-10-20T08:00:00.000Z" } }, 0))
+      .toEqual(expect.objectContaining({ waitsOn: "THIRD_PARTY", needsOperator: false, until: null }));
     expect(fallbackSummary({ ...base, state: "working", report: snapshot.reports[0]!, check: null }, 0)).toEqual(expect.objectContaining({ line: "Step 3 done.", waitsOn: "NONE" }));
     expect(panePrompt({ pane: andy, state: "waiting", report: snapshot.reports[0]! })).toEqual({ question: "Waiting for input", options: [] });
     expect(panePrompt({ pane: andy, state: "working", report: snapshot.reports[1]! })).toBeNull();

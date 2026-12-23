@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -97,11 +97,10 @@ describe("Modern theme CSS safety contract", () => {
 
   it("defines distinct accessible Dark and Light accents for every room palette", () => {
     const paletteAccents = {
-      graphite: { dark: "#d8c9a9", light: "#725a36" },
       forest: { dark: "#5cc8aa", light: "#087568" },
       copper: { dark: "#d58b62", light: "#9b4f2b" },
       steel: { dark: "#7db9d6", light: "#326b82" },
-      contrast: { dark: "#f4efe5", light: "#17232d" }
+      contrast: { dark: "#eceef2", light: "#17232d" }
     } as const;
 
     for (const [palette, accents] of Object.entries(paletteAccents)) {
@@ -278,6 +277,8 @@ describe("Liquid Glass theme CSS contract", () => {
     expect(glassCss).toMatch(/@media \(prefers-reduced-transparency: reduce\)[\s\S]*?--lg-blur: none;/);
     expect(glassCss).toMatch(/@media \(prefers-contrast: more\)[\s\S]*?--lg-blur: none;/);
     expect(glassCss).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation: none;/);
+    // An unfocused window pauses animations at their first frame: a menu that starts transparent would stay invisible.
+    expect(glassCss).toMatch(/@keyframes lg-pop \{\s*from \{\s*scale: 0\.94;\s*\}/);
     // The lens filter the CSS references is the one LiquidGlassLens renders, and it switches off with the blur.
     expect(glassCss).toContain("--lg-lens: url(#space-liquid-glass-lens);");
     expect(readFileSync(resolve(testDir, "../src/features/ui-theme/LiquidGlassLens.tsx"), "utf8")).toContain('id="space-liquid-glass-lens"');
@@ -293,8 +294,8 @@ describe("Liquid Glass theme CSS contract", () => {
 
   // The frost over a sticky bar does not render inside the dock's blur: a translucent bar let the rows read through it.
   it("keeps the Settings search bar opaque in both modes", () => {
-    expect(ruleBody(':root[data-interface-theme="liquid-glass"] .settings-dock-toolbar')).toContain("background: rgb(30 30 38);");
-    expect(ruleBody(':root[data-interface-theme="liquid-glass"][data-color-mode="light"] .settings-dock-toolbar')).toContain("background: rgb(250 250 253);");
+    expect(ruleBody(':root[data-interface-theme="liquid-glass"] .settings-dock-toolbar')).toContain("background: rgb(24 28 42);");
+    expect(ruleBody(':root[data-interface-theme="liquid-glass"][data-color-mode="light"] .settings-dock-toolbar')).toContain("background: rgb(247 249 254);");
   });
 
   it("is loaded by the app and both demo entries", () => {
@@ -305,10 +306,17 @@ describe("Liquid Glass theme CSS contract", () => {
   });
 });
 
-describe.each([
-  ["jarvis", ["jarvis-hud.svg", "jarvis-core.svg", "jarvis-rings.svg"]],
-  ["aira", ["aira-field.svg", "aira-core.svg", "aira-orbits.svg"]]
-])("%s theme and background CSS contract", (theme, artwork) => {
+describe.each(["spaceapp", "aurora", "liquid-glass", "jarvis", "aira"])("%s background", (background) => {
+  it("is a small still picture for each mode, painted by the shell and not by the room", () => {
+    for (const mode of ["dark", "light"]) {
+      expect(classicCss).toContain(`--space-wallpaper: url("/brand/bg-${background}-${mode}.webp");`);
+      expect(statSync(resolve(testDir, `../public/brand/bg-${background}-${mode}.webp`)).size).toBeLessThan(200_000);
+    }
+    expect(classicCss).toMatch(/:root\[data-ui-background\]:not\(\[data-ui-background="none"\]\) \.space-shell\[data-room-theme\]:not\(\.classic-theme-page\) \{\s*background-image: var\(--space-wallpaper\);/);
+  });
+});
+
+describe.each(["codex", "motion", "aurora", "jarvis", "aira"])("%s theme CSS contract", (theme) => {
   const css = readFileSync(resolve(testDir, `../src/features/ui-theme/${theme}-theme.css`), "utf8");
   const palette = css.match(new RegExp(`:root\\[data-interface-theme="${theme}"\\] \\[data-ui-theme="modern"\\]\\s*\\{(?<body>[^}]*)\\}`))?.groups?.body ?? "";
 
@@ -321,19 +329,11 @@ describe.each([
   });
 
   it("is loaded by the app and both demo entries", () => {
+    expect(css).not.toContain("!important");
     expect(mainSource.match(new RegExp(`import\\("\\./features/ui-theme/${theme}-theme\\.css"\\)`, "g"))).toHaveLength(2);
     for (const entry of ["../src/demo/mock-entry.tsx", "../src/demo/feature-entry.tsx"]) {
       expect(readFileSync(resolve(testDir, entry), "utf8")).toContain(`import "../features/ui-theme/${theme}-theme.css";`);
     }
-  });
-
-  it("ships its artwork and turns the background only on the compositor, never under reduced motion", () => {
-    for (const file of artwork) {
-      expect(classicCss).toContain(`/brand/${file}`);
-      expect(readFileSync(resolve(testDir, `../public/brand/${file}`), "utf8")).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
-    }
-    expect(classicCss).toMatch(/@keyframes space-core-spin\s*\{\s*to \{ rotate: 360deg; \}\s*\}/);
-    expect(classicCss).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*:root:is\(\[data-ui-background="jarvis"\], \[data-ui-background="aira"\]\) \.room-runtime-stack::after \{\s*animation: none;/);
   });
 });
 
@@ -367,5 +367,14 @@ describe("Needs you card contrast (plan clipboard:T2uboz26Oh3q S9)", () => {
     const css = readFileSync(resolve(testDir, "../src/features/needs-you/needs-you.css"), "utf8");
     expect(css).toMatch(/\.ny-choice \{[^}]*grid-template-columns: minmax\(0, 1fr\);[^}]*align-content: start;/);
     expect(css).toMatch(/@container ny-card \(max-width: 279px\) \{ \.ny-choices \{ grid-template-columns: minmax\(0, 1fr\); \} \}/);
+  });
+
+  it("text on an accent fill follows the theme: a fixed dark colour was unreadable on the light themes' dark accent (22/12)", () => {
+    const src = resolve(testDir, "../src");
+    const fixed = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".css")).flatMap((file) =>
+      (readFileSync(resolve(src, file), "utf8").match(/\{[^{}]*\}/g) ?? [])
+        .filter((rule) => /background(?:-color)?:\s*var\(--(?:room|modern|dock)-accent,/.test(rule) && /(?<![-\w])color:\s*#(?!fff)/.test(rule))
+        .map((rule) => `${file} ${rule}`));
+    expect(fixed).toEqual([]);
   });
 });

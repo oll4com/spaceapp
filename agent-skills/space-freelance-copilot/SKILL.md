@@ -95,7 +95,7 @@ Call `space_freelance_next` (waitMs up to 120000) until `done=true`:
   still open, draft a short `FOLLOW_UP` (one new useful point, no pressure) and send it; when it closed or was
   filled, `space_freelance_lead_update {status: LOST}`. LOST only on what the page or a client message shows: when you
   cannot open the post (Browser Host unavailable, sign-in or a challenge blocked), leave the lead as it is and name the
-  blocker in your answer; a follow-up you wrote nothing for comes back after 30 minutes (12/11: 7 Upwork leads closed
+  blocker in your answer; a follow-up you wrote nothing for comes back after 30 minutes and once more a day later, then its round ends (12/11: 7 Upwork leads closed
   LOST unopened while the Browser Host was down).
 - `waiting=true`: the run is paused, or (`reason: EMPTY`) an item you took is not reported yet: report it, then call `space_freelance_next` again.
 

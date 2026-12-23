@@ -3,13 +3,14 @@
  * what Nous sent) and standing-orders.ts (which verifies and lists it) share them without a dependency cycle.
  */
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { nothingLeft, type LeftReport } from "./done-left.js";
+import { waitsReason } from "./pane-state.js";
 
 /** The web quick action's exact text: the CLI runs <install root>/bin/space-memory-save on it (bootstrap "Memory parity"). */
 export const NOUS_SAVE_TEXT = "save to memory";
+/** The end of saveRepeats' "saved already" line (standing-orders.ts); save-repeat-lines.ts puts a held close's next step in its place. */
+export const SAVED_CLOSE_IT = ": close it (space_close_pane) or give it its next work";
 export const NOUS_SAVE_RETRY_TEXT = `Run ${SPACE_INSTALL_ROOT}/bin/space-memory-save with a title, tags and a body of what you learned in this pane, then print the returned id.`;
-/** Operator 18/12 (Cody's answer left 8 Semgrep findings and a tsc error, Nous sent the save; «την αναλύει και προχωράει», no keyword list): Nous reads the last answer and judges. */
-export const judgeLastAnswer = (report: { summary: string; body?: string | null } | null | undefined): string =>
-  `${report ? ` · its last answer: "${(report.body ?? report.summary).replace(/\s+/g, " ").trim()}"` : ""} → judge its last answer first: anything it leaves to do (findings, errors or risks to fix, a next step it names) is work, send it that work (space_send_to_pane), no save; only when nothing is left`;
 /** What counts as asking a pane to save: the quick action's exact text, or a text that opens by running the script. A brief that only names the
  * script among its steps is work (4/12: the lab-VM brief to Alex/Emma was refused twice as a save, "not ready to close"). */
 export const NOUS_SAVE_REQUEST = /^\s*save to memory[.!]?\s*$|^\s*(?:please\s+)?(?:run\s+)?\S*space-memory-save\b/i;
@@ -27,6 +28,56 @@ export const nousMemoryOnly = (text: string): boolean => text.trim() === NOUS_SA
 
 /** Why a pane is not a finished pane to close (standing-orders.ts `closeoutSkipReason`). */
 export type CloseoutSkip = "always-on" | "browser-held" | "busy" | "unknown" | "fresh" | "operator-test" | "keep-open" | "waiting-operator" | "card-check" | "task" | "managed" | "plan-open" | "board-waits" | "board-check" | "operator-park" | "awaits-operator" | "scheduled" | "prompted" | "operator-pane" | "pending-deliverables";
+export enum CloseoutAction {
+  SAVE = "SAVE", WAIT = "WAIT", KEEP_OPEN = "KEEP_OPEN", SEND_WORK = "SEND_WORK", CHECK = "CHECK", CLOSE = "CLOSE"
+}
+// Structured next steps let callers act without parsing the guard's explanation.
+export const CLOSEOUT_ACTION: Record<CloseoutSkip, CloseoutAction> = {
+  "always-on": CloseoutAction.KEEP_OPEN,
+  "browser-held": CloseoutAction.WAIT,
+  busy: CloseoutAction.WAIT,
+  unknown: CloseoutAction.CHECK,
+  fresh: CloseoutAction.SAVE,
+  "operator-test": CloseoutAction.KEEP_OPEN,
+  "keep-open": CloseoutAction.KEEP_OPEN,
+  "waiting-operator": CloseoutAction.KEEP_OPEN,
+  "card-check": CloseoutAction.CHECK,
+  task: CloseoutAction.WAIT,
+  managed: CloseoutAction.WAIT,
+  "plan-open": CloseoutAction.KEEP_OPEN,
+  "board-waits": CloseoutAction.WAIT,
+  "board-check": CloseoutAction.SAVE,
+  "operator-park": CloseoutAction.CLOSE,
+  "awaits-operator": CloseoutAction.KEEP_OPEN,
+  scheduled: CloseoutAction.KEEP_OPEN,
+  prompted: CloseoutAction.WAIT,
+  "operator-pane": CloseoutAction.KEEP_OPEN,
+  "pending-deliverables": CloseoutAction.SEND_WORK
+};
+/** One code for both refusals: a working pane is busy unless its skip holds it for more than a save or a close; a finished one with no skip lacks its save. */
+export type CloseoutCode = CloseoutSkip | "save-missing" | "save-pending" | "unread";
+/** One `meta.closeout` entry of a PANE_NOT_READY refusal: the pane, why it is held and its next step. */
+export interface CloseoutHold extends Partial<PlanOpenCause> { paneId: string; code: CloseoutCode; action: CloseoutAction }
+/** What a plan-open hold waits on (operator 21/12): the linked plan's first open step (none: a plan with no steps), or the pane's last own report. */
+export interface PlanOpenCause { planId?: string; stepOrder?: number | null; stepStatus?: string | null; reportStatus?: string | null; reportAt?: string | null }
+export const OPEN_STEPS = new Set(["PENDING", "IN_PROGRESS", "BLOCKED"]);
+export const planOpenCause = (plan: { id: string; steps: Array<{ order: number; status: string }> } | null, last: { status: string; at: string } | null): PlanOpenCause => {
+  if (!plan) return { reportStatus: last?.status ?? null, reportAt: last?.at ?? null };
+  const step = plan.steps.find((item) => OPEN_STEPS.has(item.status));
+  return { planId: plan.id, stepOrder: step?.order ?? null, stepStatus: step?.status ?? null };
+};
+export const planOpenText = (cause: PlanOpenCause): string => cause.planId
+  ? `${cause.planId} ${cause.stepOrder == null ? "is unfinished and has no steps" : `step ${cause.stepOrder} is ${cause.stepStatus}`}`
+  : cause.reportStatus && cause.reportAt ? `its last own report is ${cause.reportStatus} at ${cause.reportAt.slice(0, 16).replace("T", " ")} UTC` : "no own report of it could be read";
+export function closeoutCode(entry: { state: string; skip: CloseoutSkip | null; saveAskedAt?: string }): CloseoutCode {
+  const busy = entry.state !== "done" && entry.state !== "idle";
+  // Its save is on its way: asking again is only refused (engproj:9x9t2Pm1rktR).
+  if (!busy && entry.saveAskedAt && (!entry.skip || CLOSEOUT_ACTION[entry.skip] === CloseoutAction.SAVE)) return "save-pending";
+  if (entry.skip && !(busy && [CloseoutAction.SAVE, CloseoutAction.CLOSE].includes(CLOSEOUT_ACTION[entry.skip]))) return entry.skip;
+  return busy ? "busy" : "save-missing";
+}
+const CODE_ACTION: Record<CloseoutCode, CloseoutAction> = { ...CLOSEOUT_ACTION, "save-missing": CloseoutAction.SAVE, "save-pending": CloseoutAction.WAIT, unread: CloseoutAction.CHECK };
+export const closeoutActionOf = (code: CloseoutCode) => CODE_ACTION[code];
 /**
  * A finished pane on a pool with no room that closes on its newest report, which Space saves first (tool-kit.ts `closeReadyGuard`, `saveBeforeClose`): no skip but
  * fresh or board-check, or "prompted" by a typed prompt (its save ask) the pool cannot run; a prompt queued for it is work to come and holds it (unread: held).
@@ -52,8 +103,8 @@ export const CLOSEOUT_NEXT: Record<CloseoutSkip, string> = {
   "browser-held": "its browser is in use under a control lease, a handoff or a Vault fence; wait for the holder to release it",
   busy: "it is not done or idle; wait for the turn to end, or read what it shows and act on that (space_read_pane)",
   unknown: "Space could not read its browser or when it finished; try again later",
-  "operator-pane": "the operator opened or prompted it; wait for the operator: only their own close order closes it",
-  "awaits-operator": "the operator prompted it last, or its last answer asks a question or its report waits; a question you know the answer to: answer it (space_answer_pane); a question moot because its work moved to another pane: close it with space_close_pane and moved 'pane:<id>' of the pane now carrying it; else raise it (space_notify_operator) and wait for the operator's answer",
+  "operator-pane": "the operator works there now or just opened it; wait for the turn and their idle time after it to end, then it closes like any pane (with \"Close your own panes too\" off, on their own close order)",
+  "awaits-operator": "the operator works there now, or its last answer asks a question or its report waits; a question you know the answer to: answer it (space_answer_pane); a question moot because its work moved to another pane: close it with space_close_pane and moved 'pane:<id>' of the pane now carrying it; else raise it (space_notify_operator) and wait for the operator's answer",
   prompted: "a prompt was typed since it finished, or one is queued for it; wait for the turn that prompt starts to end",
   "operator-test": "the operator's own test pane, with \"Close your own panes too\" off; wait for the operator to close it",
   "waiting-operator": "a card, a decision or a copilot item on it is open for the operator; wait for the operator's answer: it closes once that is resolved",
@@ -84,8 +135,8 @@ export const datePark = (check: { verdict: string | null; nextCheckAt: string | 
 export const parkedUntil = (input: { pane: { mode: string }; check: { verdict: string | null; nextCheckAt: string | null } | null; plan?: { waitsOn?: { kind: string; until?: string | null } | null } | null }, now: number): string | null =>
   input.pane.mode === "TERMINAL" ? datePark(input.check, now, input.plan) : null;
 export const parkedForOperator = (cards: Array<{ updatedAt: string }>, now: number): boolean => cards.length > 0 && cards.every((card) => now - Date.parse(card.updatedAt) >= OPERATOR_PARK_MS);
-// WAITING too (operator 15/11 nous_msg:9f70dbbe: a pane that reported waiting was saved and closed under the operator).
-const WAITING_REPORTS = new Set(["BLOCKED", "NEEDS_DECISION", "NEEDS_YOU", "QUESTION", "WAITING"]);
+/** A report status that waits for the operator (awaitsOperator, its closeout skip "awaits-operator"). */
+export const waitingReport = (status: string): boolean => waitsReason({ status }, false) !== null;
 /**
  * Operator 28/11 09:40 BKK (nous_msg:57f3908d69dd4398a16e20fe, «διορθωσε τον κώδικα σου!!»): a waiting, needs-decision or blocked report with
  * nothing moved since for STALE_WAIT_MS is a finished pane's, once no card, decision or question of the operator waits on it (closeoutSkipReason).
@@ -123,39 +174,19 @@ export const autoWaitReport = (report: { source?: string; status: string } | nul
 export const staleAutoQuestion = (report: { source?: string; status: string } | null | undefined, liveState: string | null | undefined): boolean =>
   autoWaitReport(report)
   && (liveState === "IDLE" || liveState === "RUNNING" || liveState === "EXITED" || liveState === "idle" || liveState === "done" || liveState === "working");
-// A question ending the answer ("?", the Greek question mark, or ";" after Greek words: in code ";" ends a statement), or asking words in its last lines.
-const ASK_END = /[?\u037e]\s*$|\p{Script=Greek}[^;]*;\s*$/u;
-const ASK_WORDS = /\b(which (one|of)|would you like|do you want|want me to|shall i|should i|let me know (which|if|whether)|tell me which|your call|pick one)\b|(πείτε μου|πες μου|θέλετε|θέλεις|ποιο από|ποια από|να προχωρήσω|επιλέξτε|διαλέξτε)/i;
-// Operator 15/12 (this pane: «…και να μου πεις τι θέλεις για τα C, D και E.» then «Δεν έλεγξα …» got Space's save): a direct ask counts even above a caveat footer.
-const DIRECT_ASK = /\b(let me know|tell me (which|what|if|whether)|do you want|would you like|want me to|shall i|should i)\b|(μου (πεις|πείτε)|πείτε μου|πες μου|θέλεις να|θέλετε να)/i;
-// A done answer's closing caveat ("I didn't open the transcript", "Not checked: ...", «Δεν έλεγξα ...»), when it asks nothing itself.
-const RULE = /^(?:[-*_=]\s*){3,}$/;
-const CAVEAT = /^(?:[-*•]\s*)?(?:(?:I (?:didn['’]t|did not|haven['’]t|have not)|not (?:checked|verified|tested|run)|skipped)\b|δεν (?:έλεγξα|άνοιξα|έτρεξα|έκανα|δοκίμασα))/i;
 /**
  * Operator 8/11 20:08-20:09 BKK (Alex/Bob ended «Πείτε μου ποιο από τα δύο θέλετε» and Nous sent it "save to memory"): why a CLI pane idle at its
- * prompt is not finished, null when nothing says it waits: its last answer asks the operator, its report is blocked or needs a decision, or the
- * operator in person prompted it last (their own pane, answered and waiting for them).
+ * prompt is not finished, null when nothing says it waits. Φ1.5 (operator 19/12): only structured sources (pane-state.ts waitsReason): its report is
+ * waiting, blocked, a question or needs the operator, or the operator in person prompted it last; its answer text is never read (a pane that asks
+ * reports needs-you or needs-decision, and a save goes out only on its done report with left []).
  */
-export function awaitsOperator(report: { status: string; summary: string; body: string | null } | null, operatorLast: boolean): string | null {
-  if (operatorLast) return "the operator prompted it last and has not written since its answer";
-  if (!report) return null;
-  if (WAITING_REPORTS.has(report.status)) return `its last report is ${report.status.toLowerCase().replace("_", " ")}`;
-  const lines = (report.body ?? report.summary).split("\n").map((line) => line.trim()).filter(Boolean);
-  let end = lines.length;
-  // 23/11 02:36Z Cody: «…στο dev μέσω του merge queue;», then "---" and «Δεν έλεγξα …»: the rule line hid the question and the pane got a sweep.
-  while (end && (RULE.test(lines[end - 1]!) || (CAVEAT.test(lines[end - 1]!) && !ASK_END.test(lines[end - 1]!) && !ASK_WORDS.test(lines[end - 1]!)))) end--;
-  const tail = lines.slice(Math.max(0, end - 3), end);
-  const last = tail.at(-1) ?? "";
-  // An answer closing on caveats is a done report (14/11 21:41Z, Bob's "...it's your call." to Nous, then "I didn't open..."): only a question asks.
-  // shortcut: an ask without "?" followed by a caveat footer reads as done; add its words to the footer check if one turns up.
-  const asks = ASK_END.test(last) || tail.some((line) => DIRECT_ASK.test(line)) || (end === lines.length && tail.some((line) => ASK_WORDS.test(line)));
-  return asks ? `its last answer asks the operator ("${last.slice(0, 120)}")` : null;
-}
+export const awaitsOperator = (report: { status: string } | null, operatorLast: boolean): string | null => waitsReason(report, operatorLast);
 
 /** Goal 5acd171d 1/12 (35 INBOX turns in 13 h woke only to type the save): Space sends it itself to a TERMINAL pane that reported done or failed, with no tab note; a failed send still asks Nous. */
 // Goal 5acd171d 1/12 (30/11: 194 of 313 saves refused): a send the guard refused gets no line either, since Nous's own send meets the same guard; the next tick tries again.
-export const spaceSendsSave = (pane: { mode: string }, last: { status: string } | null, tabNote: string): boolean =>
-  pane.mode === "TERMINAL" && !tabNote && (last?.status === "DONE" || last?.status === "FAILED");
+// Φ1.5 (operator 19/12): only a done whose left is [] (done-left.ts); a failed or a done that leaves work gets its line instead.
+export const spaceSendsSave = (pane: { mode: string }, last: LeftReport | null, tabNote: string): boolean =>
+  pane.mode === "TERMINAL" && !tabNote && nothingLeft(last);
 /** 4/12 Cody (idle 3 h): a board-check pane whose own last report is DONE/FAILED, nothing open for the operator, gets Space's save once STALE_WAIT_MS passed, as a settled waiting report does (operator 28/11 nous_msg:57f3908d). */
-export const boardWaitSettled = (pane: { mode: string }, last: { status: string } | null, tabNote: string, finishedAt: string, now: number): boolean =>
+export const boardWaitSettled = (pane: { mode: string }, last: LeftReport | null, tabNote: string, finishedAt: string, now: number): boolean =>
   now - Date.parse(finishedAt) >= STALE_WAIT_MS && spaceSendsSave(pane, last, tabNote);

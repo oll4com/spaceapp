@@ -76,6 +76,15 @@ export interface StreamingTokenManagerOptions {
   refreshThresholdSeconds?: number;
 }
 
+/** The error code of an OAuth token endpoint's refusal (RFC 6749 5.2), null when the body carries none. */
+export function oauthErrorCode(body: string): unknown {
+  try {
+    return (JSON.parse(body) as { error?: unknown } | null)?.error ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export class StreamingTokenManager {
   private readonly cache = new Map<string, StreamingTokenSet>();
   private readonly flights = new Map<string, Promise<StreamingTokenSet>>();
@@ -171,7 +180,7 @@ export class StreamingTokenManager {
     if (!response.ok) {
       const body = await response.text().catch(() => "");
       // invalid_grant: the sign-in expired or was revoked (Google "Testing" apps expire refresh tokens after 7 days).
-      if (/"error"\s*:\s*"invalid_grant"/.test(body.slice(0, 4096))) {
+      if (oauthErrorCode(body) === "invalid_grant") {
         throw new StreamingProviderError("REAUTH_REQUIRED", "The platform sign-in expired or was revoked. Reconnect it in Overview.", false, response.status);
       }
       throw new Error(`Provider token endpoint returned HTTP ${response.status}.`);

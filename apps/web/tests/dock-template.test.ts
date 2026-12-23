@@ -45,9 +45,20 @@ describe("dock template", () => {
     expect(kit).toContain("--dock-pad: 0.75rem;");
     expect(kit).toMatch(/:where\(\.side-surface, \.workspace-dock-detail\) \{\s*scrollbar-color: var\(--dock-border-strong\) transparent;/);
     expect(kit).toMatch(/:where\(\.side-surface, \.workspace-dock-detail\) :where\(\*\) \{\s*scrollbar-width: thin;/);
-    expect(kit).toMatch(/\.dock-kit-dock > \.dock-kit-list[^{]*\{\s*margin-inline-end: calc\(-1 \* var\(--dock-pad, 0\.75rem\)\);\s*padding-inline-end: var\(--dock-pad, 0\.75rem\);/);
-    expect(read("features/rooms-dock/rooms-dock.css")).toMatch(/\.room-list \{[^}]*margin: 0 calc\(-1 \* var\(--dock-pad, 0\.75rem\)\) 0 -0\.25rem;[^}]*scrollbar-gutter: stable;/);
+    expect(kit).toMatch(/\.dock-kit-dock > :is\(\.dock-kit-list,[^{]*\{\s*margin-inline-end: calc\(-1 \* var\(--dock-pad, 0\.75rem\)\);\s*padding-inline-end: calc\(var\(--dock-pad, 0\.75rem\) - var\(--dock-scrollbar, 0px\)\);/);
+    // The scrollbar's space comes out of the padding, so cards end where the toolbar ends.
+    expect(kit).toContain("--dock-pad-end: calc(var(--dock-pad) - var(--dock-scrollbar, 0px));");
+    expect(read("features/docks/SideSurfaceFrame.tsx")).toContain('setProperty("--dock-scrollbar"');
+    expect(read("features/rooms-dock/rooms-dock.css")).toMatch(/\.room-list \{[^}]*margin: 0 calc\(-1 \* var\(--dock-pad, 0\.75rem\)\) 0 -0\.25rem;\s*padding: 0 calc\(var\(--dock-pad, 0\.75rem\) - var\(--dock-scrollbar, 0px\)\) 0 0\.25rem;[^}]*scrollbar-gutter: stable;/);
     expect(read("styles.css")).toMatch(/\.dock-panel \{[^}]*padding: var\(--dock-pad, 0\.75rem\);[^}]*gap: var\(--dock-gap, 0\.6rem\);/);
+  });
+
+  it("keeps the theme-wide button rules out of the docks, so ghost, primary and danger tones show", () => {
+    const outside = ":where(:not(.side-surface *, .workspace-dock-detail *, .dock-kit-confirm *))";
+    const themed = read("styles.css").split("\n").filter((line) => /^\.space-shell\[data-room-theme\] button(:hover:not\(:disabled\)|:focus-visible)?:where/.test(line));
+    expect(themed).toHaveLength(3);
+    for (const line of themed) expect(line).toContain(outside);
+    expect(read("features/ui-theme/modern-theme.css")).not.toMatch(/\[data-ui-theme="modern"\] :where\(button[,)]/);
   });
 
   it("lets no dock stylesheet set its own scrollbar colour", () => {

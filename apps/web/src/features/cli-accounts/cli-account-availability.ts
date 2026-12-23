@@ -1,6 +1,7 @@
 import {
   antigravityAccountGroup,
   antigravityModelRequiresPaidPlan,
+  claudeModelFamily,
   isGatewayFreePlan,
   claudeSubscriptionAccounts,
   quotaLeftAtReset,
@@ -16,7 +17,9 @@ import {
   type CliAccountIdentity,
   type CodexUsageAccount,
   type CodexUsageAccountList,
+  type UiLanguage,
 } from "@space/contracts";
+import { uiText } from "../ui-language/ui-language.js";
 import type { SharedQuotaCache } from "../desktop-widgets/shared-quota-cache.js";
 import { antigravityMenuAccounts } from "./antigravity-menu-quota.js";
 import { availabilityLabel, bestAvailability, classifyQuota, formatUntil, quotaCapacity, type AvailabilityState } from "../toolbar-metrics/account-availability.js";
@@ -35,6 +38,7 @@ export type CliAccountMenuRuntimeId = CliAccountRuntimeId | "cli:codex";
 export const CODEX_GATEWAY_PROFILE_ID = "space-gateway";
 export const CODEX_AZURE_PROFILE_ID = "space-gateway-azure";
 // One Azure resource or ChatGPT account of Space Gateway the Codex provider menu pins (operator 17/12); the API's codex-azure-profile.ts.
+// format: id-prefix
 const CODEX_PINNED_PROFILE = /^space-gateway-(azure|chatgpt)-[0-9a-f]{32}$/;
 const codexPinnedProfileId = (kind: "azure" | "chatgpt", accountId: string | undefined) =>
   accountId && /^gw_account:[0-9a-f]{32}$/.test(accountId) ? `space-gateway-${kind}-${accountId.slice("gw_account:".length)}` : undefined;
@@ -90,9 +94,10 @@ export function antigravityModelGroup(
   const named = groups.find((group) => group.id !== "gemini" && group.id !== "claude" && words(group.label).length > 0
     && words(group.label).every((word) => words(modelId).includes(word)));
   if (named) return named.id;
-  if (/argon|^gemini-(?:3(?:\.1)?-)?pro/i.test(modelId)) return "gemini-argon-wtu";
-  if (/gemini/i.test(modelId)) return "gemini";
-  if (/claude|sonnet|opus|haiku|gpt/i.test(modelId)) return "claude";
+  const id = modelId.toLowerCase();
+  if (id.includes("argon") || ["gemini-pro", "gemini-3-pro", "gemini-3.1-pro"].some((prefix) => id.startsWith(prefix))) return "gemini-argon-wtu";
+  if (id.includes("gemini")) return "gemini";
+  if (id.includes("claude") || id.includes("gpt") || claudeModelFamily(id)) return "claude";
   return null;
 }
 
@@ -124,6 +129,8 @@ export interface CliAccountAvailability {
   // Signed out on this profile while Space Gateway holds the account: picking it runs the pane through the Gateway on that account.
   heldByGateway?: boolean;
   windows: CliAccountQuotaWindow[];
+  // Blocked only: when it is usable again; the label says it in words.
+  backAt?: string | null;
 }
 
 // An account Space Gateway routes the CLI's requests to; the menu lists them under the gateway row.
@@ -161,18 +168,36 @@ function tightest(...values: Array<number | null | undefined>): number | null {
   return known.length ? Math.min(...known) : null;
 }
 
-// "in 3h 20m", "now" or "at Tue 10:00"; null when the time is unknown.
-const resetText = (until: string | null) => (!until ? null : until === "now" || until.startsWith("in ") ? until : `at ${until}`);
+// "in 3h 20m", "now" or "at Tue 10:00" (Greek has no "at"); null when the time is unknown.
+const resetText = (until: string | null, language: UiLanguage = "en") => (!until ? null : language === "el" || until === "now" || until.startsWith("in ") ? until : `at ${until}`);
 
 // With a clock, each window also says when it resets (tooltips); without one it stays short (the line under a name).
-function windowsSummary(windows: CliAccountQuotaWindow[], clock?: number): string {
+function windowsSummary(windows: CliAccountQuotaWindow[], clock?: number, language: UiLanguage = "en"): string {
   return windows
     .filter((window) => window.percent != null)
     .map((window) => {
-      const reset = clock === undefined ? null : resetText(formatUntil(window.resetAt, clock));
-      return `${window.label} ${percentText(window.percent!)}${reset ? ` (resets ${reset})` : ""}`;
+      const reset = clock === undefined ? null : resetText(formatUntil(window.resetAt, clock, undefined, language), language);
+      return `${uiText(language, window.label)} ${percentText(window.percent!)}${reset ? ` (${uiText(language, "resets {when}", { when: reset })})` : ""}`;
     })
     .join(" · ");
+}
+
+/** The line under an account's name: its quota windows; the label beside the name already says when a blocked one is back. */
+export function availabilityLine(availability: CliAccountAvailability, clock: number, language: UiLanguage = "en"): string {
+  return windowsSummary(availability.windows, availability.tone === "blocked" ? undefined : clock, language) || uiText(language, availability.description);
+}
+
+/** `label` in the interface language: a blocked account's return time is composed here, every other label is a fixed text. */
+export function availabilityStatus(availability: CliAccountAvailability, clock: number, language: UiLanguage): string {
+  const until = formatUntil(availability.backAt, clock, undefined, language);
+  return until && Date.parse(availability.backAt!) > clock ? uiText(language, "Back {when}", { when: until }) : uiText(language, availability.label);
+}
+
+/** `description` in the interface language: the status, then each window with its reset. */
+export function availabilitySummary(availability: CliAccountAvailability, clock: number, language: UiLanguage): string {
+  const windows = windowsSummary(availability.windows, clock, language);
+  return windows || availability.backAt || availability.percent != null
+    ? [availabilityStatus(availability, clock, language), windows].filter(Boolean).join(" · ") : uiText(language, availability.description);
 }
 
 function blocked(label: string, description: string, windows: CliAccountQuotaWindow[] = []): CliAccountAvailability {
@@ -214,7 +239,7 @@ function fromQuota(
       // A spent week says when it comes back, "Back Fri 13 Nov 06:00" (operator 8/11); the tooltip keeps "Week exhausted".
       const back = entry.availability.state === "exhausted" ? formatUntil(entry.availability.backAt, clock) : null;
       const text = back ? `${label} · back ${back}` : label;
-      return blocked(back ? `Back ${back}` : label, `Not available now · ${text}${summary ? ` · ${summary}` : ""}`, windows);
+      return { ...blocked(back ? `Back ${back}` : label, `Not available now · ${text}${summary ? ` · ${summary}` : ""}`, windows), backAt: entry.availability.backAt };
     }
     case "unknown":
       return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Signed in", description: "Signed in · no quota data reported", windows };
@@ -430,7 +455,7 @@ function antigravityGatewayAvailability(inventory: AntigravityUsageAccount[] | u
   const states = entries.map((entry) => entry.availability);
   if (!states.length || (states.some((state) => state.state === "unknown") && !states.some((state) => state.state === "available"))) {
     const detail = `${accounts.length} pooled ${accounts.length === 1 ? "account" : "accounts"}`;
-    return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Quota unknown", description: `${detail} · quota readings do not confirm availability for this group`, detail, windows: [] };
+    return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Quota unknown", description: "Quota readings do not confirm that this group is free", detail, windows: [] };
   }
   const detail = poolDetail(states, accounts.length);
   const entry: QuotaEntry = { availability: bestAvailability(states), capacity: Math.max(-1, ...entries.map((candidate) => candidate.capacity)) };
@@ -460,7 +485,7 @@ function balanceAvailability(entry: BalanceEntry, clock: number): CliAccountAvai
   const summary = windowsSummary(windows, clock);
   if (entry.exhaustedUntil && Date.parse(entry.exhaustedUntil) > clock) {
     const label = availabilityLabel({ state: "soon", backAt: entry.exhaustedUntil }, clock);
-    return blocked(label, `Not available now · this account reached its limit · ${label}`, windows);
+    return { ...blocked(label, `Not available now · this account reached its limit · ${label}`, windows), backAt: entry.exhaustedUntil };
   }
   if (usage.status === "NOT_CONNECTED") return blocked("Not signed in", "Not available now · sign in from a pane that uses this account");
   if (usage.status === "GATEWAY") {
@@ -473,7 +498,7 @@ function balanceAvailability(entry: BalanceEntry, clock: number): CliAccountAvai
   }
   if (percent <= 0) {
     const label = usage.resetAt ? availabilityLabel({ state: "soon", backAt: usage.resetAt }, clock) : "Limit reached";
-    return blocked(label, `Not available now · ${label}${summary ? ` · ${summary}` : ""}`, windows);
+    return { ...blocked(label, `Not available now · ${label}${summary ? ` · ${summary}` : ""}`, windows), backAt: usage.resetAt };
   }
   return {
     tone: "ready",
@@ -634,7 +659,7 @@ function forecastOf(periods: QuotaPeriod[], clock: number, unknown: string): Cli
 }
 
 // When a quota period resets, as the menu headers say it: "at Tue 10:00", "in 3h 20m" within a day.
-export const cliResetWhen = (resetAt: string, clock: number) => resetText(formatUntil(resetAt, clock)) ?? "at reset";
+export const cliResetWhen = (resetAt: string, clock: number, language: UiLanguage = "en") => resetText(formatUntil(resetAt, clock, undefined, language), language) ?? uiText(language, "at reset");
 
 // "3% now · 54% free at Tue 10:00" or "Unknown free at reset": the pickers' figure as one line (model picker providers, Nous's provider list).
 export function cliAccountForecastText(forecast: CliAccountForecast): string {

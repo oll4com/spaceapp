@@ -3,7 +3,7 @@ import { request as httpRequest } from "node:http";
 import { Transform, type Readable } from "node:stream";
 import { WebSocket } from "ws";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { cookieName, createCsrfToken } from "../auth.js";
+import { cookieName, createCsrfToken, verifySession } from "../auth.js";
 import { isAllowedT3Http, parseT3GatewayPath, t3RedirectLocation, T3AssetHandles, T3GatewayError, T3_APP_CSP,
   T3_GATEWAY_SOCKET, T3_IMMUTABLE_CACHE, T3_MAX_BODY_BYTES, T3_MAX_FRAME_BYTES, T3_SHARED_ASSETS_PATH } from "./gateway-policy.js";
 import { authorizeT3Pane } from "./access.js";
@@ -101,7 +101,7 @@ export async function registerT3Gateway(app: FastifyInstance, options: T3Gateway
       const upstream = new WebSocket(`ws+unix://${socketPath}:/ws${scope.upstreamPath.slice(3)}`, {
         headers: identityHeaders(scope), maxPayload: T3_MAX_FRAME_BYTES, perMessageDeflate: false, handshakeTimeout: timeoutMs,
       });
-      const rpc = new T3RpcBoundary(handles, scope);
+      const rpc = new T3RpcBoundary(handles, scope, Boolean(verifySession(request.cookies[cookieName], options.sessionSecret)?.proofScope));
       let stopped = false;
       const stop = () => { if (stopped) return; stopped = true; unguard(); upstream.terminate(); client.terminate(); };
       const unguard = guard(request, scope, stop);
@@ -132,6 +132,7 @@ export async function registerT3Gateway(app: FastifyInstance, options: T3Gateway
         const upstreamPath = shared ? `/assets/${shared[1]}` : scope.upstreamPath;
         if (!handle && !isAllowedT3Http(request.method, upstreamPath)) throw new T3GatewayError(404, "T3_NOT_FOUND");
         // Start the document bootstrap with the upstream request, not after it.
+        // format: url
         const head = request.method === "GET" && !handle && !/^\/(?:api|assets|__space)\//.test(scope.upstreamPath) && request.headers["sec-fetch-dest"] === "iframe"
           ? documentHead(request, scope).catch(() => "") : null;
         const headers: Record<string, string> = { ...identityHeaders(scope), "accept-encoding": "identity" };
@@ -173,8 +174,10 @@ export async function registerT3Gateway(app: FastifyInstance, options: T3Gateway
               // The entry module loads from the shared bundle path; its relative
               // imports, workers and styles follow import.meta.url there, while
               // the document, router and API calls keep this pane's base path.
+              // format: html
               const body = Buffer.concat(chunks).toString("utf8").replace(/(\s(?:src|href)=["'])\.\/assets\//g, `$1${T3_SHARED_ASSETS_PATH}`);
               if (!body.includes("<head>")) throw new T3GatewayError(502, "T3_HTML_INVALID");
+              // format: html
               const hashes = [...body.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)]
                 .filter(match => match[1]?.trim()).map(match => `'sha256-${createHash("sha256").update(match[1]!).digest("base64")}'`);
               if (hashes.length) reply.header("content-security-policy", String(reply.getHeader("content-security-policy")).replace("script-src 'self'", `script-src 'self' ${hashes.join(" ")}`));

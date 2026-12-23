@@ -1,6 +1,7 @@
 import { Connection } from "@temporalio/client";
 import { workerReadinessSchema, type WorkerReadiness } from "@space/contracts";
 import type { SpaceApiConfig } from "./config.js";
+import { isNativeServiceIdle } from "./native-demand.js";
 
 const TASK_QUEUE_TYPE_WORKFLOW = 1;
 const TASK_QUEUE_TYPE_ACTIVITY = 2;
@@ -92,6 +93,9 @@ async function describeTaskQueue(input: {
   }) as Promise<TemporalTaskQueueDescription>;
 }
 
+/** SpaceApp Native: Temporal is stopped because no workflow is open, not failed; NO_POLLERS of a reachable Temporal is a fault. */
+export const isWorkerIdle = (worker: Pick<WorkerReadiness, "status" | "reachable">): boolean => worker.status === "NO_POLLERS" && !worker.reachable;
+
 export function createWorkerReadinessChecker(config: SpaceApiConfig): WorkerReadinessChecker {
   // One connection is reused across checks. Closing a connection right after a
   // failed call is unsafe: @temporalio/client's retry interceptor re-issues the
@@ -126,8 +130,31 @@ export function createWorkerReadinessChecker(config: SpaceApiConfig): WorkerRead
     pendingCloses.add(timer);
   };
 
+  const notReachable = (status: "NO_POLLERS" | "ERROR", statusReason: string, checkedAt: string): WorkerReadiness => workerReadinessSchema.parse({
+    id: "space-worker",
+    status,
+    statusReason,
+    address: config.temporalAddress,
+    namespace: config.temporalNamespace,
+    taskQueue: config.temporalTaskQueue,
+    reachable: false,
+    workflowPollerCount: 0,
+    activityPollerCount: 0,
+    pollerCount: 0,
+    workflowBacklogCount: null,
+    activityBacklogCount: null,
+    pollerIdentities: [],
+    lastPollerAccessAt: null,
+    checkedAt
+  });
+
   const checker: WorkerReadinessChecker = async () => {
     const checkedAt = new Date().toISOString();
+    const [host, port] = config.temporalAddress.split(":");
+    if (await isNativeServiceIdle({ host, port: Number(port) })) {
+      if (current) retireConnection(current);
+      return notReachable("NO_POLLERS", "Temporal and the workers are stopped while no workflow is open; the next agent turn starts them.", checkedAt);
+    }
     let attempt: Promise<Connection> | null = null;
     try {
       attempt = openConnection();
@@ -183,23 +210,7 @@ export function createWorkerReadinessChecker(config: SpaceApiConfig): WorkerRead
         retireConnection(attempt);
       }
       const message = error instanceof Error ? error.message : "Unknown Temporal worker readiness error.";
-      return workerReadinessSchema.parse({
-        id: "space-worker",
-        status: "ERROR",
-        statusReason: `Temporal worker readiness check failed: ${message.slice(0, 900)}`,
-        address: config.temporalAddress,
-        namespace: config.temporalNamespace,
-        taskQueue: config.temporalTaskQueue,
-        reachable: false,
-        workflowPollerCount: 0,
-        activityPollerCount: 0,
-        pollerCount: 0,
-        workflowBacklogCount: null,
-        activityBacklogCount: null,
-        pollerIdentities: [],
-        lastPollerAccessAt: null,
-        checkedAt
-      });
+      return notReachable("ERROR", `Temporal worker readiness check failed: ${message.slice(0, 900)}`, checkedAt);
     }
   };
   checker.dispose = async () => {

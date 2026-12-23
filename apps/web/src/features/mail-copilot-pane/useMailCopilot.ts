@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRuntimeRegistry, ConnectorAccountSummary, MailCopilotEvent, MailCopilotPaneMetadata, MailCopilotRunView, Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
+import { useKeptAnswer } from "../copilot-kit/kept-answers.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { subscribeMailCopilotLiveEvents } from "./live-events.js";
 
@@ -36,6 +37,10 @@ export function useMailCopilotData(pane: Pane, enabled: boolean): MailCopilotDat
   const inFlight = useRef<Promise<void> | null>(null);
   const lastJson = useRef("");
 
+  // Not shown from the kept copy: the settings (an edit would save old ones back) and what waits for the operator (it may be decided).
+  const show = useCallback(({ accounts, run, events }: Pick<MailCopilotData, "accounts" | "run" | "events">) => { setAccounts(accounts); setRun(run && { ...run, pending: [] }); setEvents(events); }, []);
+  const { keep } = useKeptAnswer(`mail:${pane.id}`, enabled, show);
+
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
@@ -51,9 +56,11 @@ export function useMailCopilotData(pane: Pane, enabled: boolean): MailCopilotDat
         if (json !== lastJson.current) {
           lastJson.current = json;
           setSettings(settingsResponse.metadata);
-          if (connectors) setAccounts(connectors.accounts.filter((account) => account.provider === "GOOGLE"));
+          const accounts = connectors?.accounts.filter((account) => account.provider === "GOOGLE");
+          if (accounts) setAccounts(accounts);
           if (runResponse) setRun(runResponse);
           if (eventsResponse) setEvents(eventsResponse.events);
+          if (accounts && runResponse && eventsResponse) keep({ accounts, run: runResponse, events: eventsResponse.events });
         }
         setError(null);
       } catch (caught) {
@@ -64,7 +71,7 @@ export function useMailCopilotData(pane: Pane, enabled: boolean): MailCopilotDat
       }
     })();
     return inFlight.current;
-  }, [pane.id]);
+  }, [keep, pane.id]);
 
   useEffect(() => {
     if (!enabled) return;

@@ -54,6 +54,8 @@ export async function registerFirstSetup(app: FastifyInstance, deps: {
   sourceControlService: Pick<SourceControlService, "bindings">; browserSessionManager: BrowserSessionManagerWithHostHealth;
   visibleCliRuntimeIds: () => Promise<string[]>; agentSessionHistoryService: Pick<AgentSessionHistoryService, "list">;
   onOwnerClaimed: () => void; firstQuestion?: FanoutPromptDeps;
+  /** Tells open pages that setup deleted its temporary browser-check room. */
+  publishEvent?: Parameters<typeof createSetupBrowserCheck>[0]["publish"];
 }) {
   const { options, config, store, auth, publicCredentialHost, streamingService } = deps;
   const setupVoiceCredentials = new SetupVoiceCredentials(join(config.demoProjectsVarRoot, "..", "voice-secrets"), config);
@@ -105,7 +107,8 @@ export async function registerFirstSetup(app: FastifyInstance, deps: {
       workspaceRoot: process.env.SPACE_WORKSPACE_ROOT || SPACE_INSTALL_ROOT,
       scratchRoot: join(config.demoProjectsVarRoot, "setup-checks") }),
       ...(config.browserSessionsEnabled ? { "pane:browser": createSetupBrowserCheck({ store, manager: deps.browserSessionManager,
-        origin: config.browserEvidenceTargetOrigin, profileRoot: config.browserSessionsProfileRoot }) } : {}),
+        origin: config.browserEvidenceTargetOrigin, profileRoot: config.browserSessionsProfileRoot,
+        ...(deps.publishEvent ? { publish: deps.publishEvent } : {}) }) } : {}),
       ...(config.cliEnabled ? { "dock:room-agent": createSetupRoomAgentCheck({ memoryRoot: options.setupMemoryRoot,
         scratchRoot: join(config.demoProjectsVarRoot, "setup-checks"),
         ...(publicCredentialHost ? { openCodeModels: publicCredentialHost.openCodeModels,
@@ -126,7 +129,7 @@ export async function registerFirstSetup(app: FastifyInstance, deps: {
       memoryRoot: options.setupMemoryRoot, handoffRoot: options.setupHandoffRoot,
       liveReauthorize: options.setupLiveVoice?.reauthorize ?? ((ownerId) => setupVoiceVerification.reauthorize(ownerId)) },
     auth, store, setupConnections: deps.setupConnections, setupConnectionCheckRuns: deps.setupConnectionCheckRuns,
-    routeOptions: deps.routeOptions, optionalModules: [...config.optionalModules], onOwnerClaimed: deps.onOwnerClaimed,
+    routeOptions: deps.routeOptions, optionalModules: [...config.optionalModules], publicInstall: config.publicDistribution, onOwnerClaimed: deps.onOwnerClaimed,
     firstQuestion: deps.firstQuestion
   });
   return { setupOwnerVoiceRuntime, setupVoiceCredentials };

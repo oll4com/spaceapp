@@ -508,7 +508,7 @@ describe("job copilot salary research (operator rule 2026-10-25)", () => {
       expect(result).toMatchObject({ confidence: "medium", askOperator: false, postingRange: null, market: { currency: "EUR", paymentsPerYear: 14, yearly: { median: 38_932 } } });
       // The application's own posting is read first; Greenhouse has no such job here, so it is skipped, not guessed.
       expect(requested).toContain("https://boards-api.greenhouse.io/v1/boards/optasia/jobs/7012345?pay_transparency=true");
-      expect(result.skipped).toContainEqual({ source: "posting", url: "https://boards-api.greenhouse.io/v1/boards/optasia/jobs/7012345?pay_transparency=true", reason: "no page for this query" });
+      expect(result.skipped).toContainEqual({ source: "posting", url: "https://boards-api.greenhouse.io/v1/boards/optasia/jobs/7012345?pay_transparency=true", reason: "no page for this query", missing: true });
 
       const events = (await app.inject({ method: "GET", url: `/api/job-apply/events?applicationId=${encodeURIComponent(application.id)}&limit=20`, headers })).json().events as Array<{ type: string; message: string; payload: { salaryResearch: { market: { sources: Array<{ source: string }> } } } }>;
       const note = events.find((event) => event.type === "NOTE" && event.message.startsWith("Salary research"));

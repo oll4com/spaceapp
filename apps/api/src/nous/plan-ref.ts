@@ -18,6 +18,7 @@ export async function planByRef(id: string, openPlans: () => Promise<ClipboardIt
 // Slice 25 (17/12 09:22Z ×3): space_plan_read holds an id this names (the answer names the tool that reads it); an id it does not name still fails.
 export function idKindNote(id: string, cards: Array<{ id: string; title: string }>, tasks: Array<{ id: string; title: string }>,
   projects: Array<{ id: string; title: string; status: string; planId?: string | null }> = []): string {
+  // format: id-prefix
   const bare = id.replace(/^(?:clipboard|engproj):/i, "");
   if (bare.length < 6) return "";
   const card = cards.find((item) => item.id.replace(/^notification:/, "").startsWith(bare));

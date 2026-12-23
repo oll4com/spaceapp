@@ -35,7 +35,7 @@ describe("dock header desktop titlebar integration", () => {
     expect(nousCss).toMatch(/\.dock-panel\.nous-dock\.is-fullscreen\s*\{[^}]*inset:\s*max\(var\(--desktop-titlebar-height,\s*0px\),\s*env\(safe-area-inset-top/);
     expect(dockKitCss).toMatch(/\.dock-kit-shell\.is-fullscreen\s*\{[^}]*inset:\s*max\(var\(--desktop-titlebar-height,\s*0px\),\s*env\(safe-area-inset-top/);
     const settingsCss = readFileSync(resolve(__dirname, "../src/features/settings/settings-disclosure.css"), "utf8");
-    expect(settingsCss).toMatch(/\.agent-settings-dock\.is-fullscreen\s*\{[^}]*inset:\s*max\(var\(--desktop-titlebar-height,\s*0px\),\s*env\(safe-area-inset-top/);
+    expect(settingsCss).toMatch(/\.settings-dock\.is-fullscreen\s*\{[^}]*inset:\s*max\(var\(--desktop-titlebar-height,\s*0px\),\s*env\(safe-area-inset-top/);
   });
 
   it("keeps the update dot static (renderer profile 10/11)", () => {
@@ -47,12 +47,13 @@ describe("dock header desktop titlebar integration", () => {
     expect(desktopNavCss).toMatch(/\.space-shell\.shell-desktop\s+\.side-surface-inline\s*\{[^}]*overflow:\s*hidden;/);
   });
 
-  // Operator 2026-11-30: the DEBUG ON badge hid under the desktop title bar outside fullscreen; it sits top-left below the bar, above every layer.
-  it("keeps the DEBUG ON badge top-left, below the title bar and above every dock", () => {
+  // Operator 2026-11-30: the DEBUG ON badge hid under the desktop title bar outside fullscreen; it sits above every layer, the bar included.
+  // Operator 2026-12-22: below the bar it covered dock and pane titles, so it sits in the bar's empty middle.
+  it("keeps the DEBUG ON badge in the middle of the title bar, above it and every dock", () => {
     const diagCss = readFileSync(resolve(__dirname, "../src/features/app-diagnostics/app-diagnostics-settings.css"), "utf8");
     const rule = diagCss.match(/\.app-diagnostics-indicators \{([^}]*)\}/)![1]!;
-    expect(rule).toMatch(/top:\s*calc\(var\(--desktop-titlebar-height, 0px\)/);
-    expect(rule).toMatch(/left:/);
+    expect(rule).toMatch(/top:\s*max\(0\.2rem,/);
+    expect(rule).toMatch(/left:\s*50%;\s*transform:\s*translateX\(-50%\)/);
     expect(rule).not.toMatch(/right:/);
     expect(Number(rule.match(/z-index:\s*(\d+)/)![1])).toBeGreaterThan(100000);
   });

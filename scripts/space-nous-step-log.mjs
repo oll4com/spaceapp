@@ -59,9 +59,36 @@ export function describe(event) {
   }
 }
 
+// engproj:mJqYlh9xQEuS (REVIEW 21/12, counted by hand SQL): the day's waits over 61 min, folded per request as daily-review.ts deferralLines does,
+// split by the hold their waitsOn names.
+// shortcut: reads the call's args, not the row Space wrote (a pane wait tools.ts turned into a time wait is missed); read nous_messages meta.deferral for that.
+export const DEFERRAL_MIN_MS = 61 * 60_000;
+const REQUEST_ID = /\b(?:nous_msg|clipboard):[A-Za-z0-9_-]{6,80}/; // daily-review.ts REQUEST_IDS / requestKey
+export function deferralReport(events) {
+  const groups = new Map();
+  events.forEach((event, index) => {
+    if (event.step !== "tool" || event.status !== "DONE") return;
+    const args = event.args ?? {}, at = Date.parse(event.at);
+    const followup = event.name === "space_nous_followup" && args.op === "add" && !args.ticket && !args.pane;
+    const dated = (event.name === "space_plan_update" || event.name === "space_goal_update") && args.waitsOn?.kind === "DATE";
+    if (!followup && !dated) return;
+    const until = followup ? (args.at ? Date.parse(args.at) : at + Number(args.inMinutes ?? 0) * 60_000) : Date.parse(args.waitsOn.until ?? "");
+    if (!(until - at >= DEFERRAL_MIN_MS)) return;
+    const named = String(followup ? args.note ?? "" : args.waitsOn.what ?? "").match(REQUEST_ID)?.[0];
+    const key = named ? named.slice(0, named.indexOf(":") + 9) : followup ? `call ${index}` : String(args.plan ?? args.goal ?? `call ${index}`);
+    const hold = followup ? args.waitsOn : args.waitsOn.hold;
+    const kind = hold ? `waits on ${hold}` : "no hold";
+    groups.set(key, kind); // the newest call of a request is its line, as in the REVIEW
+  });
+  const kinds = [...groups.values()].reduce((by, kind) => by.set(kind, (by.get(kind) ?? 0) + 1), new Map());
+  const list = [...kinds].sort((a, b) => b[1] - a[1]).map(([kind, count]) => `${kind} ${count}`).join(", ");
+  return `Deferrals over an hour (one per request, as the REVIEW folds them): ${groups.size}${groups.size ? ` (${list})` : ""}`;
+}
+
 export function render(events, { turn, problems } = {}) {
   const bad = problemTurns(events);
-  const shown = events.filter((event) => turn ? event.turnId === turn || event.turnId === `nous_turn:${turn}`
+  const inTurn = (event) => event.turnId === turn || event.turnId === `nous_turn:${turn}`;
+  const shown = events.filter((event) => turn ? inTurn(event)
     : !problems || (event.turnId ? bad.has(event.turnId) : TROUBLE.has(event.step) || (event.step === "standing" && (event.result === "PAUSED" || event.result === "OFF"))));
   const ends = events.filter((event) => event.step === "turn.end");
   const calls = ends.map((event) => callCounts(event.tools));
@@ -77,6 +104,7 @@ export function render(events, { turn, problems } = {}) {
     + `${sum(calls.map((count) => count.held))} held · items: ${sum(ends.map((event) => event.must ?? 0))} to move, ${sum(ends.map((event) => event.left?.length ?? 0))} without an act, `
     + `${sum(events.filter((event) => event.step === "items.held").map((event) => event.must?.length ?? 0))} held for another turn, `
     + `${sum(events.filter((event) => event.step === "items.left").map((event) => event.must?.length ?? 0))} given up · ${events.filter((event) => event.step === "wait").length} waits, ${events.filter((event) => event.step === "tick").length} standing ticks`,
+    deferralReport(turn ? events.filter(inTurn) : events),
     ...(stopped ? [`Calls not done: ${stopped}`] : []),
     ...(leftOut ? [`Left out of the prompt, in how many of ${prompts.length} prompts (the prompt names the tool that reads each): ${leftOut}`] : [])].join("\n");
 }
@@ -86,18 +114,43 @@ export function render(events, { turn, problems } = {}) {
 export const READ = /(?:read|reports|open_requests|board|world|status|inspect|list|search|recall|db_query|git|token_state|notifications|copilot_items|copilot_state|conversation|lessons|instances|marketing_stats|net_check|^space_(?:plans|goals|tasks|appointments|programs|ops_\w+|web_\w+|vault_list|nous_shared_files|nous_decisions|notes))$/;
 export const REPEAT_MS = 10 * 60_000;
 
+// Queue.md 3/12 REVIEW: {threadId, account} after {account, threadId} is the same call (Nous's own key ignores the order too, repeat-read.ts callKey).
+const callKey = (event) => `${event.name}\u0000${JSON.stringify(event.args ?? null, (_key, value) => value && typeof value === "object" && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : value)}`;
+
+/** An answer up to this long costs about what Space's own "Unchanged since…" line does: sent again it is no waste. */
+export const RESENT_MIN_CHARS = 300;
+/**
+ * Fed the tool steps in order: did this one send its reader (Nous or one helper) the same whole answer again within REPEAT_MS? The only
+ * repeat a code change can save (22/12: 341 of 368 repeats the daily review queued had a new answer). A poll of running helpers (runId) is none.
+ * Null: two clipped answers alike as far as logged.
+ */
+export function resentWhole() {
+  const last = new Map();
+  return (event) => {
+    const key = `${event.helper ?? ""}\u0000${callKey(event)}`;
+    const at = Date.parse(event.at);
+    const before = last.get(key);
+    last.set(key, { at, result: event.result });
+    if (event.args?.runId || !(at - (before?.at ?? -Infinity) < REPEAT_MS) || typeof event.result !== "string" || event.result !== before.result || event.result.length <= RESENT_MIN_CHARS) return false;
+    return /…\[\+\d+ chars\]$/.test(event.result) ? null : true;
+  };
+}
+/** A read whose answer was new to its reader, or as short as an "Unchanged" line: no waste. An unknown one (null) stays a repeat. */
+export const freshRead = (event, resent) => READ.test(event.name) && typeof event.result === "string" && resent === false;
+
 // wasted: only the repeats Nous could have skipped, a call again in the same turn or one retried after a refusal; a new turn's first look,
-// another pane opened and a poll of running helpers (runId) are not waste.
+// another pane opened, a poll of running helpers (runId) and a read with a new answer are not waste.
 function repeatCounts(events, wasted = false, same = null) {
   const last = new Map();
   const repeats = new Map();
+  const isResent = resentWhole();
   for (const event of events.filter((entry) => entry.step === "tool")) {
-    // Queue.md 3/12 REVIEW: {threadId, account} after {account, threadId} is the same call (Nous's own key ignores the order too, repeat-read.ts callKey).
-    const key = `${event.name}\u0000${JSON.stringify(event.args ?? null, (_key, value) => value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : value)}`;
+    const key = callKey(event);
+    const resent = isResent(event);
     const at = Date.parse(event.at);
     const before = last.get(key);
-    if (at - (before?.at ?? -Infinity) < REPEAT_MS && (!wasted || ((before.turnId === event.turnId || before.status === "REFUSED") && !event.args?.runId))) {
+    if (at - (before?.at ?? -Infinity) < REPEAT_MS && (!wasted || ((before.turnId === event.turnId || before.status === "REFUSED") && !event.args?.runId && !freshRead(event, resent)))) {
       repeats.set(event.name, (repeats.get(event.name) ?? 0) + 1);
       // Queue.md 3/12 REVIEW: a repeat that got the same answer read nothing new; a changed one was a needed re-check (a release status after its captain changed).
       // A clipped result (step-log.ts "…[+N chars]") hides its tail, so two clipped ones are never called the same (3/12 queue reads differed past 8,000 chars).
@@ -108,6 +161,9 @@ function repeatCounts(events, wasted = false, same = null) {
   }
   return repeats;
 }
+
+/** How costReport's total and waste lines begin; the daily review (rsi/step-log-review.ts) quotes those lines. */
+export const WASTE_LINES = { cost: "Cost:", idle: "turns that moved nothing", resent: "same whole answer" };
 
 /** Cost and waste: $ per hour, per turn reason and per model; calls per turn by model; the turns that moved nothing; repeated calls. */
 export function costReport(events) {
@@ -121,15 +177,18 @@ export function costReport(events) {
   const idle = ends.filter((end) => !acts.has(end.turnId));
   const same = new Map();
   const repeats = repeatCounts(events, false, same);
-  return [`Cost: ${money(ends.reduce((sum, end) => sum + (end.costUsd ?? 0), 0))} in ${ends.length} turns`,
+  const isResent = resentWhole();
+  const resent = events.filter((event) => event.step === "tool" && isResent(event)).reduce((by, event) => by.set(event.name, (by.get(event.name) ?? 0) + 1), new Map());
+  return [`${WASTE_LINES.cost} ${money(ends.reduce((sum, end) => sum + (end.costUsd ?? 0), 0))} in ${ends.length} turns`,
     `  by hour (UTC): ${group((end) => String(end.at).slice(11, 13), true)}`,
     `  by reason: ${group((end) => end.reason)}`,
     `  by model: ${group((end) => end.model ?? "unknown")}`,
-    `  turns that moved nothing (only reads): ${idle.length} of ${ends.length}, ${money(idle.reduce((sum, end) => sum + (end.costUsd ?? 0), 0))}`,
+    `  ${WASTE_LINES.idle} (only reads): ${idle.length} of ${ends.length}, ${money(idle.reduce((sum, end) => sum + (end.costUsd ?? 0), 0))}`,
     // A1: the newest tick of each hour with load, score and quotas (ticks written before A1 carry none).
     `  load · score · quotas by hour (UTC): ${[...events.filter((event) => event.step === "tick" && event.load).reduce((by, tick) => by.set(String(tick.at).slice(11, 13), tick), new Map())]
       .map(([hour, tick]) => `${hour} load ${tick.load.overall}%/${tick.load.target}% ${tick.load.level}${tick.load.quota ? ` (${tick.load.quota})` : ""}${tick.score ? ` score ${tick.score.points}` : ""}`
         + `${tick.spend ? ` spend ${tick.spend.mode}${tick.spend.noRoom?.length ? ` no room: ${tick.spend.noRoom.join(", ")}` : ""}` : ""}`).join(" · ") || "no tick carries them yet"}`,
+    `  ${WASTE_LINES.resent} sent again within 10 min: ${[...resent].sort((a, b) => b[1] - a[1]).map(([name, times]) => `${name} ${times}`).join(", ") || "none"}`,
     `  same call again within 10 min: ${[...repeats].sort((a, b) => b[1] - a[1]).map(([name, times]) => `${name} ${times}${same.get(name) ? ` (${same.get(name)} same answer)` : ""}`).join(", ") || "none"}`].join("\n");
 }
 
@@ -267,7 +326,7 @@ export function dutyChecks(events) {
   const due = ticks.filter((tick) => tick.programsDue).at(-1)?.programsDue;
   if (due) lines.push(check(due.length > 0, "programs due (newest tick)", due.join(", ") || "none"));
 
-  // A7: the same call again within REPEAT_MS in the same turn or after a refusal, past WASTED_REPEATS times in the day.
+  // A7: the same call again within REPEAT_MS in the same turn or after a refusal (a read: with the same whole answer), past WASTED_REPEATS times in the day.
   const wasted = [...repeatCounts(events, true)].sort((a, b) => b[1] - a[1]);
   lines.push(check(wasted.some(([, times]) => times >= WASTED_REPEATS), "repeated calls", wasted.map(([name, times]) => `${name} ${times}`).join(", ") || "none"));
   // B10: the score's worst parts at the newest tick, to read next to the RED duties.

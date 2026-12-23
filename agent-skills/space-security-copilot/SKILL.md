@@ -51,7 +51,7 @@ and payments, executed from this pane over the existing SSH paths. Other panes n
    - **A fix**: `space_security_action_begin` first, then the change, then `space_security_action_finish`.
      A held change whose target is already there (the package at the target version, the service restarted since the review,
      the finding closed) is yours to close: `space_security_action_finish {status: SUPERSEDED, evidence}`, never left for the operator.
-   - **ACCEPTED** for P2/P3; a P0/P1 risk is the operator's call: `space_security_ask` naming the finding id, then `space_security_finding_update` with that answered `questionId`. Hosts the operator orders out go in with `space_security_exclude_hosts` (sechost ids). Every `space_security_ask` also gives `about` (what this is and which account, client or project, for an operator who has never heard of it) and `why` (why it needs them and not you or Nous), or it is refused (operator 12/12).
+   - **ACCEPTED** for P2/P3; a P0/P1 risk is the operator's call: `space_security_ask` with `findingId` (its answers are fixed: Accept the risk / Keep it open), then `space_security_finding_update` with that `questionId` once the answer is Accept the risk. Hosts the operator orders out go in with `space_security_exclude_hosts` (sechost ids). Every `space_security_ask` also gives `about` (what this is and which account, client or project, for an operator who has never heard of it) and `why` (why it needs them and not you or Nous), or it is refused (operator 12/12).
 4. Close a brief with `space_security_brief_done`. Report each finished piece to Nous with `space-progress` (skill `space-progress`).
 
 ## The gate (`space_security_action_begin`)
@@ -61,7 +61,8 @@ Name every change before you make it: `hostId` (null for SpaceApp code), the `fi
 
 - **GO**: make it now. Kinds that may run on their own: PACKAGE_UPGRADE, SERVICE_RESTART, CONFIG_CHANGE, WAF_RULE,
   CONTAINER_UPDATE, CODE_FIX. A runtime or binary upgrade (Node, PHP, Chrome, Java, Python) with a backup and a rollback that restarts
-  no pane host, Browser Host or Vault broker is PACKAGE_UPGRADE, never OTHER (the server refuses it as OTHER).
+  no pane host, Browser Host or Vault broker is PACKAGE_UPGRADE, never OTHER (the server refuses OTHER with a backup for findings that name a
+  package); one that restarts those hosts is SESSION_ENDING_RESTART.
 - **ASK**: a person decides (the pane's Reviews, or Nous's decision card). Always for HOST_REBOOT, SESSION_ENDING_RESTART
   (codex-pane-host, space-browser-host, space-vault-broker: they end the operator's sessions), DATA_DELETE and OTHER; also on
   Assist, for a news-only lead you have not confirmed (`space_security_confirm` with a vendor page that names the CVE), and past

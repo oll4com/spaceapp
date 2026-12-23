@@ -15,7 +15,7 @@ describe("copilot visual system", () => {
   });
 
   it("gives the command bar pill buttons and a filled accent Start", () => {
-    expect(controls).toMatch(/\.jc-bar \.jc-button \{[^}]*border-radius: 15px/);
+    expect(controls).toMatch(/\.jc-bar \.jc-button \{[^}]*border-radius: var\(--space-radius-full\)/);
     expect(controls).toMatch(/\.jc-bar \.jc-button\.primary \{ background: var\(--jc-accent\); color: var\(--jc-on-accent\); \}/);
   });
 

@@ -8,8 +8,10 @@ import { makeSpaceId, SpaceConflictError, SpaceEventBus, SpaceNotFoundError } fr
 import { ZodError } from "zod";
 import { createNotificationService } from "../src/notifications/service.js";
 import { NEVER_BUY_ANSWER } from "../src/nous/allowances.js";
+import { operatorAnswerHandler } from "../src/nous/operator-answer.js";
 import { registerNousPaneBoardRoutes, type PaneBoardRouteDeps } from "../src/nous/pane-board-routes.js";
 import { createPlanNeedsYou } from "../src/nous/plan-needs-you.js";
+import { configureQueueOperatorGrants, takePaneQueueGrant } from "../src/queue-operator-grants.js";
 import { parseBody, parseQuery } from "../src/route-parsing.js";
 import { roomQuestionCard } from "../src/room-agent-event-routing.js";
 import type { RoomQuestion } from "../src/room-question-reader.js";
@@ -63,7 +65,7 @@ describe("answering a needs-you record from its card", () => {
     const raise = async (ask: NeedsYouAsk | null, kind = "NEEDS_YOU", source: "AGENT" | "MAIL_COPILOT" | "FREELANCE_COPILOT" | "NOUS" = "AGENT", link: Record<string, string> = {}) => (await notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source, kind,
       severity: "ATTENTION", title: "Andy needs you", body: "Pick the colour\nNeeds: red or blue", link, dedupeKey: `test:${makeSpaceId("k")}`, payload: ask ? { ask } : {} })).id;
     const answer = (id: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) => app.inject({ method: "POST", url: `/api/notifications/${id}/answer`, payload, headers });
-    return { notifications, deps, raise, answer, always, clock, warn };
+    return { app, notifications, deps, raise, answer, always, clock, warn, late };
   }
 
   it("operator 14/12: each answer moves a review kind's acceptance rate on its waiting cards, and at the threshold Space approves them", async () => {
@@ -82,13 +84,48 @@ describe("answering a needs-you record from its card", () => {
     expect((await f.answer(ids[3]!, { option: "Approve" })).statusCode).toBe(200);
     await vi.waitFor(async () => expect((await f.notifications.get(owner, ids[5]!))?.payload.answer).toMatchObject({ text: "Approve", by: "LEARNED" }));
     expect((await f.notifications.get(owner, ids[4]!))?.payload.answer).toMatchObject({ by: "LEARNED" });
-    expect(f.deps.decideCopilot).toHaveBeenCalledWith(owner, expect.objectContaining({ itemId: "mailrev:abc000106", decision: "approve" }));
+    // Space's approval by the rate is no operator answer: the rail event says "space"; the operator's own clicks say "card".
+    expect(f.deps.decideCopilot).toHaveBeenCalledWith(owner, expect.objectContaining({ itemId: "mailrev:abc000106", decision: "approve" }), "space");
+    expect(f.deps.decideCopilot).toHaveBeenCalledWith(owner, expect.objectContaining({ itemId: "mailrev:abc000101", decision: "reject" }), "card");
     // A new card of the kind is approved at raise, before anyone is alerted; another copilot's kind is not.
     const next = await review(7);
     expect((await f.notifications.get(owner, next))).toMatchObject({ status: "ACKED", payload: { answer: { by: "LEARNED" }, approvalRate: { percent: 60 } } });
     const other = await f.raise({ question: "Post it?", options: ["Approve", "Decline"], recommended: "Approve",
       answer: { kind: "COPILOT_DECISION", copilot: "FREELANCE", item: "REVIEW", itemId: "frrev:abc000001" } }, "REVIEW_REQUESTED", "FREELANCE_COPILOT");
     expect((await f.notifications.get(owner, other))?.status).toBe("OPEN");
+  });
+
+  it("operator 22/12: a personOnly review (a server reboot) is never approved by the rate or a standing answer, at raise or while it waits", async () => {
+    const f = await fixture(true, false, undefined, true);
+    const review = async (n: number, more: Record<string, unknown> = {}) => (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "SECURITY_COPILOT", kind: "SECURITY_REVIEW",
+      severity: "ATTENTION", title: `Approve change ${n}?`, body: "x", link: {}, dedupeKey: `security:review:${n}`, payload: { ...more, ask: { question: `Approve change ${n}?`, options: ["Approve", "Decline"], recommended: "Approve",
+        answer: { kind: "COPILOT_DECISION", copilot: "SECURITY", item: "REVIEW", itemId: `secevt:abc00010${n}` } } } })).id;
+    const waiting = await review(1, { personOnly: true });
+    const upgrades = [await review(2), await review(3), await review(4)];
+    expect((await f.answer(upgrades[0]!, { option: "Approve", always: true })).statusCode).toBe(200);
+    expect((await f.answer(upgrades[1]!, { option: "Approve" })).statusCode).toBe(200);
+    // 2 of 3 passes 60 %: the waiting upgrade is approved, the waiting reboot and a new one still ask.
+    await vi.waitFor(async () => expect((await f.notifications.get(owner, upgrades[2]!))?.payload.answer).toMatchObject({ by: "LEARNED" }));
+    expect((await f.notifications.get(owner, await review(5)))?.status).toBe("ACKED");
+    for (const id of [waiting, await review(6, { personOnly: true })]) {
+      const card = await f.notifications.get(owner, id);
+      expect(card?.status).toBe("OPEN");
+      expect(card?.payload).not.toHaveProperty("answer");
+      expect(card?.payload).not.toHaveProperty("approvalRate");
+    }
+    expect((await f.answer(waiting, { option: "Approve" })).statusCode).toBe(200);
+  });
+
+  it("20/12 ledger mismatches (notification:8697019f, e402556c): a card the copilot closed before the answer landed keeps the answer, status unchanged", async () => {
+    const f = await fixture();
+    const id = await f.raise({ question: "Send this reply?", options: ["Approve", "Decline"], recommended: "Approve",
+      answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:race00001" } }, "REVIEW_REQUESTED", "MAIL_COPILOT");
+    // The copilot resolves its own card while it decides, before the answer route writes the answer.
+    f.deps.decideCopilot.mockImplementationOnce(async () => { await f.notifications.setStatus(owner, id, "RESOLVED", { resolvedReason: "This review was decided in Mail Copilot." }); return "Approved."; });
+    expect((await f.answer(id, { option: "Approve" })).statusCode).toBe(200);
+    const card = await f.notifications.get(owner, id);
+    expect(card).toMatchObject({ status: "RESOLVED", payload: { resolvedReason: "This review was decided in Mail Copilot.", answer: { text: "Approve" } } });
+    expect(f.deps.ledger).toHaveBeenCalledWith(owner, expect.objectContaining({ source: "NEEDS_YOU:MAIL_COPILOT", ref: id, answer: "Approve" }));
   });
 
   // Operator 19/12: the card is the Room Agent model's reading; the pick types its stored key while the card's monitor event is still open.
@@ -123,6 +160,11 @@ describe("answering a needs-you record from its card", () => {
     f.deps.answerPrompt.mockResolvedValue({ ok: false, refused: true, display: "Refused", result: "a release needs its check" });
     expect((await f.answer(await card(), { option: "Close it" })).json()).toMatchObject({ routed: "NOUS" });
     expect(f.deps.send).toHaveBeenLastCalledWith(owner, expect.stringContaining("Space did not type it: a release needs its check"), expect.anything());
+    // 23/12 (Bob, card 95b9f9ad): a failed pick says why in words, never the tool's JSON.
+    f.deps.answerPrompt.mockResolvedValue({ ok: false, display: "Could not answer Andy: its composer holds text", result: '{"status":"FAILED"}' });
+    const failed = await card();
+    expect((await f.answer(failed, { option: "Close it" })).statusCode).toBe(409);
+    expect((await f.notifications.get(owner, failed))?.payload).toMatchObject({ answerError: { text: "Could not answer Andy: its composer holds text" } });
   });
 
   it("operator 17/12 (Iris, card 4ce7c0bc): their own words go into the menu's Type something entry while the screen still asks it", async () => {
@@ -252,12 +294,33 @@ describe("answering a needs-you record from its card", () => {
     expect(await waiting()).toEqual([]);
   });
 
+  it("only a Go now visit leaves an answer on a card that still waits, whoever the answer goes to", async () => {
+    const f = await fixture();
+    const targets: NeedsYouAsk["answer"][] = [{ kind: "PANE" }, { kind: "NOUS" }, { kind: "ACK" }, { kind: "COPILOT_QUESTION", copilot: "JOB", questionId: "jobq:1" },
+      { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:abc123" }, { kind: "MAIL_FIX", account: "someone@example.invalid", threadId: "t1" }];
+    for (const target of targets) {
+      const id = await f.raise({ question: "Send it?", options: ["Approve", "Decline"], answer: target });
+      expect((await f.answer(id, { option: "Approve" })).statusCode, target.kind).toBe(200);
+      expect(await f.notifications.get(owner, id), target.kind).toMatchObject({ status: "ACKED", payload: { answer: { text: "Approve" } } });
+    }
+    // A pane that did not take the words sends them to Nous: still answered.
+    f.deps.sendToPane.mockResolvedValueOnce({ ok: false, refused: true, display: "Held", result: "busy" });
+    const held = await f.raise({ question: "Which colour?", options: ["Red", "Blue"], answer: { kind: "PANE" } });
+    await f.answer(held, { option: "Blue" });
+    expect(await f.notifications.get(owner, held)).toMatchObject({ status: "ACKED", payload: { answer: { text: "Blue", routed: "NOUS" } } });
+    // A problem report keeps the card waiting, and is no answer on it.
+    const back = await f.raise({ question: "Sign in", options: ["Go now", "Failed", "Need links/steps"], recommended: "Go now", answer: { kind: "PANE" } });
+    await f.answer(back, { option: "Failed" });
+    const kept = await f.notifications.get(owner, back);
+    expect([kept?.status, kept?.payload.answer, (kept?.payload.back as unknown[]).length]).toEqual(["READ", undefined, 1]);
+  });
+
   it("R27-2: Go now on a Nous hands card keeps it READ for the visit, is scored once and starts no Nous turn", async () => {
     // Mercor card 11:52 (1/11) went unscored; the operator answered «open the page and go to the point» 2/2.
     const f = await fixture();
     const id = await f.raise({ question: "Sign in to Mercor", options: ["Go now", "Failed", "Need links/steps"], recommended: "Go now", answer: { kind: "NOUS" } }, "NEEDS_HANDS", "NOUS");
     expect((await f.answer(id, { option: "Go now" })).json()).toMatchObject({ routed: "NOUS", display: "Going to Andy: the card stays until its work is done." });
-    expect(await f.notifications.get(owner, id)).toMatchObject({ status: "READ", payload: { answer: { text: "Go now", routed: "NOUS" } } });
+    expect(await f.notifications.get(owner, id)).toMatchObject({ status: "READ", payload: { answer: { text: "Go now", routed: "NOUS", visit: true } } });
     // Going again (the banner after the card's button) is the same answer: one ledger row, and the record keeps waiting for the work.
     expect((await f.answer(id, { option: "Go now" })).statusCode).toBe(200);
     expect(f.deps.ledger).toHaveBeenCalledTimes(1);
@@ -370,14 +433,29 @@ describe("answering a needs-you record from its card", () => {
     expect((await f.answer(id, { option: "Approve" })).json()).toMatchObject({ routed: "COPILOT_DECISION", notification: { status: "ACKED" } });
   });
 
-  it("R21-pred-1: words confirming the affirmative recommended option are that option, kept with the words, and a match", async () => {
+  it("Φ1.3 (R21-pred-1 rewritten): words stay the operator's words, kept as typed and unscored; a pick is kept with its option id and scored by it", async () => {
     const f = await fixture();
     const card = await f.raise({ question: "Did the download work?", options: ["Installed, download works", "Still fails"], recommended: "Installed, download works", answer: { kind: "PANE" } });
-    expect((await f.answer(card, { text: "ναι δουλεψε μια χαρα" })).json()).toMatchObject({ notification: { payload: { answer: { text: "Installed, download works: ναι δουλεψε μια χαρα" } } } });
-    expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ predicted: "Installed, download works", answer: "Installed, download works: ναι δουλεψε μια χαρα", match: true, ref: card }));
+    const words = (await f.answer(card, { text: "ναι δουλεψε μια χαρα" })).json() as { notification: { payload: { answer: Record<string, unknown> } } };
+    expect(words.notification.payload.answer).toMatchObject({ text: "ναι δουλεψε μια χαρα" });
+    expect(words.notification.payload.answer.optionId).toBeUndefined();
+    expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ predicted: "Installed, download works", answer: "ναι δουλεψε μια χαρα", match: null, ref: card }));
     const failed = await f.raise({ question: "Did the download work?", options: ["Installed, download works", "Still fails"], recommended: "Still fails", answer: { kind: "PANE" } });
-    await f.answer(failed, { text: "ναι δουλεψε" });
-    expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ answer: "ναι δουλεψε", match: false }));
+    expect((await f.answer(failed, { optionId: "o0", text: "works now" })).json()).toMatchObject({ notification: { payload: { answer: { text: "Installed, download works: works now", optionId: "o0" } } } });
+    expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ answer: "Installed, download works: works now", match: false }));
+  });
+
+  it("Φ1.3: a card's option goes by its id; an id the ask does not list, or a label that disagrees with it, is refused", async () => {
+    const f = await fixture();
+    const ask: NeedsYouAsk = { question: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", answer: { kind: "PANE" } };
+    const card = await f.raise(ask);
+    expect((await f.answer(card, { optionId: "o2" })).statusCode).toBe(409);
+    expect((await f.answer(card, { optionId: "o1", option: "Red" })).statusCode).toBe(409);
+    expect((await f.answer(card, { optionId: "x1" })).statusCode).toBe(422);
+    expect((await f.answer(card, { optionId: "o1", text: "the darker one" })).json()).toMatchObject({ routed: "PANE", notification: { status: "ACKED", payload: { answer: { text: "Blue: the darker one" } } } });
+    expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ predicted: "Blue", match: true, ref: card }));
+    const always = await f.raise({ ...ask, question: "Which colour now?" });
+    expect((await f.answer(always, { optionId: "o1", always: true })).json()).toMatchObject({ notification: { status: "ACKED" } });
   });
 
   it("answers the next card of a kind the operator chose \"Always answer like this\" for, never one with another recommendation or a hands item (goal 7365014c-d)", async () => {
@@ -449,7 +527,7 @@ describe("answering a needs-you record from its card", () => {
     f.clock.neverBuy = true;
     const record = await f.notifications.get(owner, await f.raise({ ...connects, question: "Buy 20 Upwork Connects ($3.72) for the low-price proposals?" }, "NEEDS_USER", "FREELANCE_COPILOT"));
     expect(record).toMatchObject({ status: "ACKED", payload: { answer: { text: NEVER_BUY_ANSWER, by: "NEVER_BUY" } } });
-    expect(f.deps.answerCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ copilot: "FREELANCE", questionId: "flq:1", answer: NEVER_BUY_ANSWER }));
+    expect(f.deps.answerCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ copilot: "FREELANCE", questionId: "flq:1", answer: NEVER_BUY_ANSWER, railBy: "space" }));
     const hands = await f.notifications.get(owner, await f.raise({ question: "Ξαναπερνάς την κάρτα στο Upwork, ώστε να αγοράσει τα 80 Connects;", options: ["Ναι", "Όχι"], answer: { kind: "NOUS" } }, "NEEDS_HANDS", "NOUS"));
     expect(hands?.status).toBe("ACKED");
     expect(f.deps.send).toHaveBeenLastCalledWith(owner, expect.stringContaining(`Space answered by the operator's "Never buy" rule`), expect.objectContaining({ person: false }));
@@ -460,6 +538,15 @@ describe("answering a needs-you record from its card", () => {
     expect(f.deps.ledger).toHaveBeenCalledTimes(1); // the operator's own answer only
   });
 
+  it("Φ1.6: with \"Never buy\" on, a card with buy words whose declared hands are not PAYMENT stays the operator's; PAYMENT is declined", async () => {
+    const f = await fixture();
+    f.clock.neverBuy = true;
+    const raised = async (hands: string) => (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: "Andy needs you",
+      body: "Upwork", link: {}, dedupeKey: `test:${makeSpaceId("k")}`, payload: { hands, ask: { question: "Buy 20 Upwork Connects ($3.72) for the proposals?", options: ["Yes", "No"], answer: { kind: "NOUS" } } } })).id;
+    expect((await f.notifications.get(owner, await raised("PAYMENT")))?.status).toBe("ACKED");
+    expect((await f.notifications.get(owner, await raised("DEVICE_APPROVAL")))?.status).toBe("OPEN");
+  });
+
   it("carries where the operator answered from to Nous; Space's own answers carry none (plan clipboard:4TXfIZzj8ITW)", async () => {
     const f = await fixture();
     const id = await f.raise(makeNeedsYouAsk("Which colour?", { kind: "NOUS" }, ["Red", "Blue"], "Blue"));
@@ -467,8 +554,55 @@ describe("answering a needs-you record from its card", () => {
     expect((await f.answer(id, { option: "Red" }, { "user-agent": phone, "x-space-client": "app=WEB; view=nous:needs-you; vp=412x915" })).statusCode).toBe(200);
     expect(f.deps.send).toHaveBeenCalledWith(owner, expect.stringContaining("Red"), expect.objectContaining({ person: true,
       client: { app: "WEB", os: "ANDROID", form: "PHONE", view: "nous:needs-you", viewport: "412x915" } }));
-    // 2026-11-15 REVIEW 5(a): the card keeps the answering device for phoneSliderHold.
+    // 2026-11-15 REVIEW 5(a): the card keeps the answering device for failedRepeatHold.
     expect((await f.notifications.get(owner, id))?.payload.answer).toMatchObject({ text: "Red", form: "PHONE" });
+  });
+
+  it("operator 21/12 (card a45b56): Approve in person on an agent's queue-approval card holds that grant for the asking pane; Decline holds none", async () => {
+    configureQueueOperatorGrants("t".repeat(32));
+    const f = await fixture();
+    // The operator in person at their browser (isOperatorPerson); the fixture's other requests carry no user.
+    f.app.addHook("onRequest", async (request) => { request.user = { role: "ADMIN" } as never; });
+    const card = async () => (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: "Andy needs you",
+      body: "Lock change", link: {}, dedupeKey: `test:${makeSpaceId("k")}`, payload: { queueOp: "approve:q-20261221-022739-12fa",
+        ask: { question: "Γράψε: space-queue approve q-20261221-022739-12fa", options: ["Approve", "Decline"], recommended: "Approve", answer: { kind: "PANE" } } } })).id;
+    expect((await f.answer(await card(), { option: "Decline" })).statusCode).toBe(200);
+    expect(takePaneQueueGrant(pane.id, "approve:q-20261221-022739-12fa")).toBeNull();
+    expect((await f.answer(await card(), { option: "Approve" })).json()).toMatchObject({ routed: "PANE" });
+    expect(takePaneQueueGrant(pane.id, "approve:q-20261221-022739-12fa")).toEqual(expect.any(String));
+  });
+
+  it("Φ1.3 (3c): the operator's words on a card, recorded by Nous (space_record_operator_answer), take its button's path; only their own later message counts", async () => {
+    const f = await fixture();
+    const said = (createdAt: string) => ({ id: "nous_msg:op000001", ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "το μπλε", meta: { person: true }, createdAt }) as NousMessage;
+    let rows = [said("2099-01-01T00:00:00.000Z")];
+    const tool = operatorAnswerHandler({ listConversation: async () => rows, notifications: { get: (who, id) => f.notifications.get(who, id) },
+      answerCard: (who, card, option) => f.late.answers!.recordedAnswer(who, card, option) }, async (_owner, id) => id).space_record_operator_answer;
+    const ctx = { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" } as never;
+    const ask: NeedsYouAsk = { question: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", answer: { kind: "PANE" } };
+    const card = await f.raise(ask);
+    for (const [args, display] of [[{ card, optionId: "approve" }, "Not one of its answers"], [{ card, optionId: "o2" }, "Not one of its answers"],
+      [{ card, decision: "nous_decision:abc12345", optionId: "o1" }, "Name one ask"]] as const) {
+      expect(await tool({ ...args, operatorMessageId: "nous_msg:op000001" } as never, ctx)).toMatchObject({ ok: false, refused: true, display });
+    }
+    rows = [said("2000-01-01T00:00:00.000Z")];
+    expect(await tool({ card, optionId: "o1", operatorMessageId: "nous_msg:op000001" }, ctx)).toMatchObject({ ok: false, refused: true, display: "Written before the ask" });
+    expect(f.deps.sendToPane).not.toHaveBeenCalled();
+    rows = [said("2099-01-01T00:00:00.000Z")];
+    expect(await tool({ card, optionId: "o1", operatorMessageId: "nous_msg:op000001" }, ctx)).toMatchObject({ ok: true, display: "Recorded the operator's answer: Blue" });
+    expect(f.deps.sendToPane).toHaveBeenCalledWith(owner, room, pane, "Operator's answer to your needs-you (Which colour?): Blue");
+    expect(await f.notifications.get(owner, card)).toMatchObject({ status: "ACKED", payload: { answer: { text: "Blue", optionId: "o1", routed: "PANE" } } });
+    expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ predicted: "Blue", answer: "Blue", match: true, ref: card }));
+    expect(await tool({ card, optionId: "o0", operatorMessageId: "nous_msg:op000001" }, ctx)).toMatchObject({ ok: true, display: "That card was already answered" });
+    // A card Nous answers: the words are already Nous's, so no message goes back to it.
+    const nousCard = await f.raise({ ...ask, question: "Which colour for Nous?", answer: { kind: "NOUS" } }, "NEEDS_YOU", "NOUS");
+    expect(await tool({ card: nousCard, optionId: "o0", operatorMessageId: "nous_msg:op000001" }, ctx)).toMatchObject({ ok: true });
+    expect(f.deps.send).not.toHaveBeenCalled();
+    expect(await f.notifications.get(owner, nousCard)).toMatchObject({ status: "ACKED", payload: { answer: { text: "Red", optionId: "o0" } } });
+    // The button's own refusal comes back to Nous: a copilot decision takes Approve or Decline only.
+    const review = await f.raise({ question: "Send it?", options: ["Later", "Approve"], answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:abc123" } }, "REVIEW_REQUESTED", "MAIL_COPILOT");
+    expect(await tool({ card: review, optionId: "o0", operatorMessageId: "nous_msg:op000001" }, ctx)).toMatchObject({ ok: false, refused: true, display: "Not recorded" });
+    expect(f.deps.decideCopilot).not.toHaveBeenCalled();
   });
 
   it("sends a pane's answer as its next prompt, keeps it on the record and acknowledges it once", async () => {
@@ -489,14 +623,14 @@ describe("answering a needs-you record from its card", () => {
     const f = await fixture();
     expect((await f.answer(await f.raise({ question: "Greek or English?", options: ["Greek", "English"], answer: { kind: "COPILOT_QUESTION", copilot: "JOB", questionId: "jobq:1" } }), { option: "Greek" })).json())
       .toMatchObject({ routed: "COPILOT_QUESTION", display: "Answered; the copilot continues with it." });
-    expect(f.deps.answerCopilot).toHaveBeenCalledWith(owner, { copilot: "JOB", questionId: "jobq:1", paneId: pane.id, answer: "Greek" });
+    expect(f.deps.answerCopilot).toHaveBeenCalledWith(owner, { copilot: "JOB", questionId: "jobq:1", paneId: pane.id, answer: "Greek", railBy: "card" });
 
     const review = await f.raise({ question: "Send the reply?", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailr:1" } });
     expect((await f.answer(review, { text: "no option" })).statusCode).toBe(409);
     expect((await f.answer(review, { option: "Decline", text: "too formal" })).json()).toMatchObject({ routed: "COPILOT_DECISION" });
-    expect(f.deps.decideCopilot).toHaveBeenCalledWith(owner, { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "mailr:1", paneId: pane.id, decision: "reject", note: "too formal" });
+    expect(f.deps.decideCopilot).toHaveBeenCalledWith(owner, { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "mailr:1", paneId: pane.id, decision: "reject", note: "too formal" }, "card");
     await f.answer(await f.raise({ question: "Restart nginx?", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION", copilot: "SECURITY", item: "REVIEW", itemId: "secevt:1" } }), { option: "Approve" });
-    expect(f.deps.decideCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ copilot: "SECURITY", decision: "approve" }));
+    expect(f.deps.decideCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ copilot: "SECURITY", decision: "approve" }), "card");
 
     const mail = { question: "What should Mail Copilot do with this mail?", options: ["I handled it", "Ignore it"], answer: { kind: "MAIL_FIX" as const, account: "op@example.com", threadId: "t1" } };
     expect((await f.answer(await f.raise(mail), { text: "Reply that I sign on Monday" })).json()).toMatchObject({ routed: "MAIL_FIX" });
@@ -521,14 +655,14 @@ describe("answering a needs-you record from its card", () => {
     const mail = await f.raise(decide("MAIL", "mailrev:exampleRev19"), "REVIEW_REQUESTED", "MAIL_COPILOT", { target: "thread:op@example.com:t9" });
     expect((await f.answer(mail, { option: "Approve", text: "say we ship on Monday, not Friday" })).json())
       .toMatchObject({ routed: "COPILOT_DECISION", display: "Not sent: your note went back to the copilot, which drafts a new version for you to review." });
-    expect(f.deps.decideCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ copilot: "MAIL", itemId: "mailrev:exampleRev19", decision: "reject", note: "Redraft requested: say we ship on Monday, not Friday" }));
+    expect(f.deps.decideCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ copilot: "MAIL", itemId: "mailrev:exampleRev19", decision: "reject", note: "Redraft requested: say we ship on Monday, not Friday" }), "card");
     expect(f.deps.requestMailFix).toHaveBeenCalledWith(owner, pane, { account: "op@example.com", threadId: "t9",
       note: expect.stringMatching(/^The operator did not approve review mailrev:exampleRev19 as it is; draft it again following their note \(the old draft was not sent\): say we ship on Monday, not Friday$/) });
     await f.answer(await f.raise(decide("FREELANCE", "flmsg:1"), "REVIEW_REQUESTED", "FREELANCE_COPILOT"), { option: "Approve", text: "lower the rate to 45 an hour please" });
     expect(f.deps.briefCopilot).toHaveBeenCalledWith(owner, pane, expect.stringContaining("lower the rate to 45 an hour please"));
     // A short note still approves.
     await f.answer(await f.raise(decide("MAIL", "mailrev:short001"), "REVIEW_REQUESTED", "MAIL_COPILOT", { target: "thread:op@example.com:t10" }), { option: "Approve", text: "looks good" });
-    expect(f.deps.decideCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ itemId: "mailrev:short001", decision: "approve", note: "looks good" }));
+    expect(f.deps.decideCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ itemId: "mailrev:short001", decision: "approve", note: "looks good" }), "card");
   });
 
   it("operator 4/11 18:42 BKK: a value the card asks for (answerKind text) is typed on the card and reaches Nous as the operator's answer", async () => {

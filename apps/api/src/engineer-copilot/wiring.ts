@@ -1,20 +1,24 @@
 import type { FastifyInstance } from "fastify";
 import { InMemoryEngineerCopilotRepository, PostgresEngineerCopilotRepository } from "@space/db";
-import type { Pane } from "@space/contracts";
+import { ENGINEER_COPILOT_PANE_MODE, isEngineerTab, type Pane } from "@space/contracts";
 import { makeSpaceId, SpaceConflictError, type SpaceStore } from "@space/runtime";
-import { submitCliPrompt } from "../cli-prompt-submit.js";
+import { clearIdleClaudeSession, submitCliPrompt } from "../cli-prompt-submit.js";
 import { readDeployQueue } from "../deploy-queue.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
+import { operatorPromptedLast } from "../queue-operator-grants.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
+import type { NotificationService } from "../notifications/service.js";
+import { engineerLead } from "./intake.js";
 import { createEngineerPool, type EngineerPoolDeps } from "./pool.js";
-import { checkEngineerEvidence, engineerWorktreeHead, readEngineerDiff, runEngineerReviewPanel, type EngineerModelCaller } from "./review-panel.js";
+import { checkEngineerEvidence, engineerBaseOnTarget, engineerWorktreeHead, readEngineerDiff, runEngineerReviewPanel, type EngineerModelCaller } from "./review-panel.js";
 import { registerEngineerCopilotRoutes, type EngineerCopilotRouteDependencies } from "./routes.js";
 import { createEngineerCopilotService, type EngineerCopilotService } from "./service.js";
 
 export interface EngineerCopilotWiring extends Omit<EngineerCopilotRouteDependencies, "store"> {
   store: SpaceStore;
   databaseUrl: string | null | undefined;
+  notifications: Pick<NotificationService, "setEngineerLead">;
   /** The council's model caller (stable only): turns on the cross-family review panel and its queue gate. */
   callModel?: EngineerModelCaller;
   /** Instance job engineer-copilot-pool (stable only): the one-minute worker pool tick. */
@@ -31,10 +35,11 @@ export function registerEngineerCopilot(app: FastifyInstance, deps: EngineerCopi
   const repository = deps.databaseUrl ? PostgresEngineerCopilotRepository.fromConnectionString(deps.databaseUrl) : new InMemoryEngineerCopilotRepository();
   app.addHook("onClose", () => repository.dispose());
   const { callModel } = deps;
-  const reviewer = callModel && { head: engineerWorktreeHead, read: readEngineerDiff, checkEvidence: (evidence: Parameters<typeof checkEngineerEvidence>[0]) => checkEngineerEvidence(evidence),
+  const reviewer = callModel && { head: engineerWorktreeHead, read: readEngineerDiff, onTarget: (worktree: string, baseCommit: string) => engineerBaseOnTarget(worktree, baseCommit), checkEvidence: (evidence: Parameters<typeof checkEngineerEvidence>[0]) => checkEngineerEvidence(evidence),
     // A technical bound: a hung CLI turn would hold the panel forever; the worker requests a new review after REVIEW_FAILED.
     run: (project: Parameters<typeof runEngineerReviewPanel>[0]["project"], commit: string, diff: string) => runEngineerReviewPanel({ project, commit, diff, call: callModel, signal: AbortSignal.timeout(REVIEW_TIMEOUT_MS) }) };
   const service = createEngineerCopilotService({ repository, store: deps.store, reviewer: reviewer || undefined });
+  deps.notifications.setEngineerLead(async (owner, paneId) => isEngineerTab(await deps.store.getPane(paneId)) ? engineerLead(deps.store, owner) : null);
   registerEngineerCopilotRoutes(app, service, deps);
   if (deps.pool) startPool(app, deps, deps.pool, service);
   return service;
@@ -59,7 +64,11 @@ function startPool(app: FastifyInstance, deps: EngineerCopilotWiring, pool: NonN
       const session = await activeSession(pane);
       if (!session) throw new SpaceConflictError(`Engineer worker ${pane.id} has no running CLI session yet.`);
       const traceId = `engineer-copilot:${makeSpaceId("kickoff")}`;
-      await pool.terminal.runSerializedTerminalMutation(session.sessionId, () => submitCliPrompt(pool.terminal, session.sessionId, text, traceId, `${traceId}:kickoff`, { paneId: pane.id }));
+      await pool.terminal.runSerializedTerminalMutation(session.sessionId, async () => {
+        // The lead's work comes from the server with each nudge: its old conversation is compacted first, as the Security Copilot's (22/12).
+        if (pane.mode === ENGINEER_COPILOT_PANE_MODE && !operatorPromptedLast(pane.id)) await clearIdleClaudeSession(pool.terminal, session, traceId, traceId);
+        await submitCliPrompt(pool.terminal, session.sessionId, text, traceId, `${traceId}:kickoff`, { paneId: pane.id });
+      });
     } } }).tick;
   let running = false;
   const timer = setInterval(() => {

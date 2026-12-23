@@ -54,3 +54,19 @@ it("lets core model runs (task summaries, Room Agent chat) bill the owner only f
   expect(await Promise.all(["pane:op", "pane:bob", "pane:bob-in-op", "pane:system"].map((paneId) => hosting.controlActorAllowed(paneId, "user:operator"))))
     .toEqual([true, false, false, true]);
 });
+
+it("names a user's own OpenCode control folder and container as the launcher does, and none on the default host", async () => {
+  const root = await mkdtemp(join(tmpdir(), "space-cli-user-hosts-"));
+  try {
+    const file = join(root, "cli-hosts.json");
+    await writeFile(file, JSON.stringify({ "user:bob": "/run/spaceapp-cli-users/bob-1a2b3c/host.sock" }));
+    const hosting = createCliUserHosting({
+      store: { getPaneOwner: async (paneId: string) => paneId === "pane:bob" ? "user:bob" : "user:operator", getRoom: async () => ({}) as never, getControlActor: async () => null as never },
+      config: { ...getApiConfig({}), cliHostSocketsFile: file }, paneById: async () => ({ roomId: "room:x" }) as never
+    });
+    expect(await hosting.openCodeHost("pane:bob")).toEqual({ stateRoot: "/run/spaceapp-opencode-users/bob-1a2b3c", serverHost: "spaceapp-cli-bob-1a2b3c" });
+    expect(await hosting.openCodeHost("pane:operator")).toBeNull();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

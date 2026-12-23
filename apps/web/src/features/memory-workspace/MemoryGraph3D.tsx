@@ -69,7 +69,7 @@ export function MemoryGraph3D({ nodes, edges, positions, coordinates, showTitles
       context.globalAlpha = 1;
       if (showTitles) {
         const labeled = [...ordered].sort((a, b) => Number(b.id === focus) - Number(a.id === focus) || Number(isMemoryCoreLabel(b.label)) - Number(isMemoryCoreLabel(a.label)) || Number(b.type === "SOURCE") - Number(a.type === "SOURCE"));
-        context.font = "11px system-ui, sans-serif";
+        context.font = "12px system-ui, sans-serif";
         for (const node of labeled) {
           if (node.type !== "SOURCE" && node.id !== focus && cameraRef.current.zoom < 1.6) continue;
           const p = projected.get(node.id)!;

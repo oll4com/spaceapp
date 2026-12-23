@@ -11,6 +11,7 @@ export const NOUS_CLOUD_SIMPLE_NOTE = [
 
 /** Inbox lines the person asked for themselves (a routine they set, a page or mail they watch): their answer is a result for them (gate 14/12: a
  * ROUTINE_DONE card said «Nous's answer is in the chat» while Simple hid it). */
+// format: id-prefix
 export const OWN_REQUEST_LINE = /^(?:routine|page-trigger|mail-trigger):/;
 
 /** What a box's chat shows in Simple (operator 29/11 18:36 BKK: «ένα μήνυμα ελέγχου των δωματίων … ειδικά σε απλό mode»): the person's own

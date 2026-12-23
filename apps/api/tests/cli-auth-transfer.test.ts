@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, symlink } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -156,6 +156,24 @@ describe("CLI login transfer", () => {
     }
   });
 
+  it("never follows a symlink in place of the credential socket, for a request or a streamed turn", async () => {
+    const root = await mkdtemp("/tmp/space-public-link-");
+    const connections = vi.fn();
+    const other = createServer((socket) => { connections(); socket.destroy(); });
+    await new Promise<void>((resolve) => other.listen(join(root, "other.sock"), resolve));
+    await symlink(join(root, "other.sock"), join(root, "credentials.sock"));
+    try {
+      const host = createPublicCredentialHost({ publicDistribution: true, cliEnabled: true, cliHostSocketPath: join(root, "host.sock") })!;
+      const refused = { code: "CLI_HOST_SOCKET_INVALID" };
+      await expect(host.run("/usr/local/bin/codex-vscode-parity", "credential-status")).rejects.toMatchObject(refused);
+      const turn = { system: "s", prompt: "p", mcpUrl: "http://x/api/cli/nous/mcp", mcpToken: "t".repeat(32), maxTurns: 1, shell: false, stream: false };
+      await expect(host.openCodeAgentTools(turn, new AbortController().signal)).rejects.toMatchObject(refused);
+      expect(connections).not.toHaveBeenCalled();
+    } finally {
+      other.close();
+    }
+  });
+
   it("asks the badge again while the agent's pool answers busy, instead of reading a signed-in CLI as signed out", async () => {
     // c13 lab 9/11: a discovery probes every CLI at once, the agent runs 4 and answers the rest busy (exit 75).
     const root = await mkdtemp("/tmp/space-public-busy-");
@@ -163,7 +181,7 @@ describe("CLI login transfer", () => {
     const agent = createServer((socket) => {
       socket.setEncoding("utf8").on("data", () => undefined).on("end", () => {
         asked += 1;
-        socket.end(JSON.stringify(asked <= 2 ? { exitCode: 75, stdout: "FAILED busy\n" } : { exitCode: 0, stdout: "READY\n" }));
+        socket.end(JSON.stringify(asked <= 2 ? { exitCode: 75, stdout: "FAILED all slots taken\n" } : { exitCode: 0, stdout: "READY\n" }));
       });
     });
     await new Promise<void>((resolve) => agent.listen(join(root, "credentials.sock"), resolve));

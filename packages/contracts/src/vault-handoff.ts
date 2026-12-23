@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GATEWAY_FREE_KEY_PROVIDERS } from "./gateway.js";
 import { vaultAgentPageTarget, vaultAuditIdSchema } from "./vault.js";
 
 // Vault API key handoff (operator request 2026-10-22, plan clipboard:-qvpC_Q0rAVg): the operator pastes a key into the Vault
@@ -11,6 +12,8 @@ export const VAULT_HANDOFF_KEY_LIMITS = { valueMax: 4_096, labelMax: 80, default
 
 const keyLabel = z.string().trim().min(1).max(VAULT_HANDOFF_KEY_LIMITS.labelMax);
 const keyValue = z.string().min(1).max(VAULT_HANDOFF_KEY_LIMITS.valueMax).refine((value) => !/[\r\n]/.test(value), "A key is one line.");
+const gatewayProvider = z.enum(GATEWAY_FREE_KEY_PROVIDERS).nullable()
+  .describe("The Space Gateway pool this API key joins at once: the free or granted provider that issued it; null for a password or any other key.");
 
 /**
  * What the operator pastes: a label, the key and how long an agent has to take it (null: never expires). `kept` (operator
@@ -21,11 +24,12 @@ export const vaultHandoffKeyCreateRequestSchema = z.object({
   label: keyLabel,
   value: keyValue,
   expiresInHours: z.number().int().min(1).max(VAULT_HANDOFF_KEY_LIMITS.maxHours).nullable().default(VAULT_HANDOFF_KEY_LIMITS.defaultHours),
-  kept: z.boolean().default(false)
+  kept: z.boolean().default(false),
+  gatewayProvider: gatewayProvider.default(null)
 }).strict();
 
-/** The operator's edit of a key that still holds a value (operator request 2026-11-12): its label, value and whether agents keep it. */
-export const vaultHandoffKeyUpdateRequestSchema = z.object({ label: keyLabel, value: keyValue, kept: z.boolean() }).strict();
+/** The operator's edit of a key that still holds a value (operator request 2026-11-12); without gatewayProvider the stored one stays. */
+export const vaultHandoffKeyUpdateRequestSchema = z.object({ label: keyLabel, value: keyValue, kept: z.boolean(), gatewayProvider: gatewayProvider.optional() }).strict();
 /** Showing a key's value in the dock: signed by the unlocked dock at the current epoch (vaultOperatorRequestMessage "key-reveal"). */
 export const vaultHandoffKeyRevealRequestSchema = z.object({
   id: vaultHandoffKeyIdSchema, epoch: z.number().int().min(1), operatorSignature: z.string().length(86).regex(/^[A-Za-z0-9_-]+$/)
@@ -39,7 +43,8 @@ export const vaultHandoffKeySchema = z.object({
   /** Stays after use; agents list it. */
   kept: z.boolean(),
   /** The pane (or "nous") that saved it; null: the operator. */
-  savedBy: z.string().max(200).nullable()
+  savedBy: z.string().max(200).nullable(),
+  gatewayProvider
 }).strict();
 export type VaultHandoffKey = z.infer<typeof vaultHandoffKeySchema>;
 
@@ -56,15 +61,15 @@ export const vaultAgentKeyListResultSchema = z.object({
   status: z.literal("LISTED"), auditId: vaultAuditIdSchema.nullable(),
   keys: z.array(z.object({ id: vaultHandoffKeyIdSchema, label: z.string().max(VAULT_HANDOFF_KEY_LIMITS.labelMax), savedBy: z.string().max(200).nullable() }).strict()).max(1_000)
 }).strict();
-/** space_vault_key_save: a password or key that reached the agent (a mail, the operator, a service), kept for agents. */
-export const vaultAgentKeySaveRequestSchema = z.object({ label: keyLabel, value: keyValue }).strict();
+/** space_vault_key_save: a password or key that reached the agent (a mail, the operator, a service), kept for agents. A pane on an older tool list sends no gatewayProvider: the key is kept all the same. */
+export const vaultAgentKeySaveRequestSchema = z.object({ label: keyLabel, value: keyValue, gatewayProvider: gatewayProvider.default(null) }).strict();
 export const vaultAgentKeySaveResultSchema = z.object({ status: z.literal("SAVED"), auditId: vaultAuditIdSchema.nullable(), reason: z.null(), id: vaultHandoffKeyIdSchema }).strict();
 /**
  * space_vault_capture_key (operator 18/12, Max/Bruno: Stripe's "Your new secret key" shows once): the Browser Host reads the key
  * off the pane's page by a CSS selector, or next to a text on the page, and it is kept like key-save; the agent never sees it.
  */
 export const vaultAgentKeyCaptureRequestSchema = z.object({
-  label: keyLabel, selector: z.string().trim().min(1).max(500).optional(), near: z.string().trim().min(1).max(200).optional(), ...vaultAgentPageTarget
+  label: keyLabel, selector: z.string().trim().min(1).max(500).optional(), near: z.string().trim().min(1).max(200).optional(), gatewayProvider: gatewayProvider.default(null), ...vaultAgentPageTarget
 }).strict().refine((body) => (body.selector === undefined) !== (body.near === undefined), "Pass selector or near, one of them.");
 /** The placeholder the relay replaces in the file content the agent composes. */
 export const VAULT_HANDOFF_KEY_PLACEHOLDER = "{{SPACE_VAULT_KEY}}";

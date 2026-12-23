@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 import { captureUrl, startChrome } from "./lib/space-chrome-render.mjs";
 import { buildStatus, startBuild } from "./space-app-studio-build.mjs";
 import { mcpText } from "./lib/mcp-result.mjs";
+import { STATED, stated } from "./lib/stated-ask.mjs";
 
 const protocolVersion = "2025-11-25";
 const serverInfo = { name: "space-appstudio", version: "0.1.0" };
@@ -26,10 +27,6 @@ const previewTimeoutMs = 200_000;
 
 const briefId = { type: "string", pattern: "^asevt:" };
 // Space tools start with "space" (operator rule 2026-10-13): every tool here is space_appstudio_<name>.
-// Operator 12/12 (Needs you stage 6): an ask that becomes a card says what it is about and why it needs the operator, or it is refused.
-const STATED = " The ask also says what it is about (about) and why it needs the operator and not you or Nous (why), or it is refused.";
-const stated = { about: { type: "string", minLength: 10, maxLength: 200, description: "Required with an ask: what this is and which account, client or project, for an operator who has never heard of it." },
-  why: { type: "string", minLength: 10, maxLength: 300, description: "Required with an ask: why this needs the operator and not you or Nous." } };
 function tool(name, description, properties = {}, required = []) {
   return { name: `space_appstudio_${name}`, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
 }
@@ -78,7 +75,7 @@ function configuration() {
 }
 function safeErrorMessage(value) {
   const message = value instanceof Error ? value.message : String(value || "Space App Studio request failed.");
-  return message.replace(/clibrowser\.v1\.[A-Za-z0-9_.-]+/g, "[REDACTED]").replace(/(authorization|cookie|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]").slice(0, 1000);
+  return message.replace(/clibrowser\.v1\.[A-Za-z0-9_.-]+/g, "[REDACTED]").replace(/(authorization|cookie|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]");
 }
 async function requestJson(path, init = {}) {
   const { endpoint, token } = configuration();

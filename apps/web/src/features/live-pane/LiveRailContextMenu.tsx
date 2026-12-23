@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Captions, CaptionsOff, ChartColumn, Eye, EyeOff, MessageSquareText, Trash2 } from "../ui-theme/app-icons.js";
+import { Captions, CaptionsOff, ChartColumn, Eye, EyeOff, MessageSquareText, Mic, MicOff, Trash2 } from "../ui-theme/app-icons.js";
 import { createPortal } from "react-dom";
+import { useLiveCoordinator, useLiveSessionState } from "./LiveSessionProvider.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -21,6 +22,8 @@ export function LiveRailContextMenu({
 }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const coordinator = useLiveCoordinator();
+  const live = useLiveSessionState();
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y, ready: false });
 
@@ -44,10 +47,10 @@ export function LiveRailContextMenu({
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
-    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("pointerdown", dismiss, true);
     window.addEventListener("keydown", escape);
     return () => {
-      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("pointerdown", dismiss, true);
       window.removeEventListener("keydown", escape);
     };
   }, [onClose]);
@@ -68,6 +71,11 @@ export function LiveRailContextMenu({
 
   return createPortal(
     <div ref={ref} className="live-rail-context-menu" role="menu" style={{ left: position.left, top: position.top, visibility: position.ready ? "visible" : "hidden" }}>
+      {live?.enabled ? (
+        <button type="button" role="menuitem" onClick={() => { coordinator?.setMuted(!live.muted); onClose(); }}>
+          {live.muted ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}<span>{live.muted ? t("Unmute microphone") : t("Mute microphone")}</span>
+        </button>
+      ) : null}
       {item("space-live-rail-conversation-toggle", t("Show Live conversation window"), <MessageSquareText aria-hidden="true" />)}
       {item("space-live-rail-stats-toggle", t("Show Live statistics"), <ChartColumn aria-hidden="true" />)}
       {item("space-live-rail-captions-toggle", captionsDisabled ? t("Show live captions") : t("Hide live captions"), captionsDisabled ? <Captions aria-hidden="true" /> : <CaptionsOff aria-hidden="true" />)}

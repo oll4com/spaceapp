@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advertisedOpenCodeModel, openCodeCurrentSelection, openCodeCurrentSelectionWithSource, openCodeTuiSelection } from '../src/cli-opencode-model-picker.js';
+import { advertisedOpenCodeModel, openCodeCurrentSelection, openCodeCurrentSelectionWithSource, openCodeTuiSelection } from '../src/cli-adapters/opencode/model-picker.js';
 
 const model = {
   id: 'opencode/ling-3.0-flash-fin-free', displayName: 'Ling 3.0 Flash Fin Free', description: 'OpenCode Zen',

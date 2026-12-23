@@ -1,6 +1,8 @@
 import { nousContactFreeMail, nousContactRegistrable, type NousProgram, type SiteSignin } from "@space/contracts";
 import { mapLimited, type GmailClient, type GmailJson } from "./gmail-client.js";
 import { header, parseParticipants } from "./gmail-mime.js";
+import { kindOf } from "./mail-reads.js";
+import type { TextClassify } from "../text-classifier.js";
 
 /**
  * The address a counterpart knows us by (operator 3/12, nous_msg:b8dd0b77): the one we applied or registered with, even a wrong one,
@@ -10,21 +12,30 @@ export interface SenderEvidence { address: string; kind: "APPLICATION" | "REGIST
   /** CORRESPONDENCE: whom that mail of ours went to. */ to?: string[];
   /** APPLICATION: the program matched only because its page is on the recipient's domain. */ byPage?: boolean
   /** CORRESPONDENCE: our own earlier mail in the very thread being answered. */ inThread?: boolean
-  /** APPLICATION: the program's account cites an operator order for it (nous_programs.account "… operator order nous_msg:…"). */ ordered?: boolean }
+  /** APPLICATION: the operator ordered mail from the program's account (nous_programs.account_order). */ ordered?: boolean }
 export interface SenderResolution { from: string | null; reason: string; candidates: string[] }
 
 const RANK: Record<SenderEvidence["kind"], number> = { APPLICATION: 3, REGISTRATION: 3, CORRESPONDENCE: 2, INBOUND: 1 };
-// shortcut: a short list of shared mail providers, whose domain says nothing about the recipient; add one when a decision's recipient is on another.
-export const SHARED_MAIL_DOMAIN = /@(gmail|googlemail|yahoo|outlook|hotmail|live|msn|icloud|me|aol|proton|protonmail|pm|gmx|yandex|zoho|mail)\.[a-z.]+$/;
+// shortcut: a short list of shared mail providers (the domain's first label, any suffix), whose domain says nothing about the recipient; add one when a decision's recipient is on another.
+const SHARED_MAIL_LABELS = new Set(["gmail", "googlemail", "yahoo", "outlook", "hotmail", "live", "msn", "icloud", "me", "aol", "proton", "protonmail", "pm", "gmx", "yandex", "zoho", "mail"]);
+export const sharedMail = (address: string) => { const domain = address.slice(address.lastIndexOf("@") + 1); return domain.includes(".") && SHARED_MAIL_LABELS.has(domain.split(".")[0]!); };
 const EMAILS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const addressOf = (value: string) => (parseParticipants(value)[0]?.address ?? value).trim().toLowerCase();
 const time = (at: string) => Date.parse(at) || 0;
 
 // nous_msg:c54df151 (11/12): "Verify your email for Azure Monitor action group" to info@example.invalid outranked our Microsoft for Startups thread from founders@nousapp.example.
-const SYSTEM_NOTICE = /\b(?:action group|alerts?|invoices?|billing|payments?|receipts?|subscriptions?|quota|budget)\b/i;
-export const registrationKind = (subject: string): "APPLICATION" | "REGISTRATION" | null => SYSTEM_NOTICE.test(subject) ? null :
-  /\b(?:application (?:received|submitted|confirmation)|thanks? (?:you )?for applying|thank you for your application|we(?:'ve| have) received your application)\b/i.test(subject) ? "APPLICATION"
-    : /\b(?:verify (?:your )?email|confirm (?:your )?(?:email|registration|account)|registration (?:complete|confirmation)|account (?:created|activated))\b/i.test(subject) ? "REGISTRATION" : null;
+// Φ3 (23): the classifier's typed kind of the subject, never its words; no answer or unsure is no registration.
+const REGISTRATION_KINDS = ["APPLICATION", "REGISTRATION", "SYSTEM_NOTICE", "OTHER"] as const;
+const registrationKinds = new Map<string, "APPLICATION" | "REGISTRATION" | null>(); // one read per subject; bounded by the subjects of the counterparts' mail.
+export async function registrationKind(subject: string, classify?: TextClassify): Promise<"APPLICATION" | "REGISTRATION" | null> {
+  if (registrationKinds.has(subject)) return registrationKinds.get(subject)!;
+  const kind = await kindOf(classify, "What does this subject of a mail a company sent us say? APPLICATION: it confirms an application we submitted (received, submitted, thanks for applying). "
+    + "REGISTRATION: it asks to verify or confirm our email, registration or account, or says an account was created or activated. "
+    + "SYSTEM_NOTICE: an alert, action group, invoice, billing, payment, receipt, subscription, quota or budget notice, even when it asks to verify an email. OTHER: anything else.", REGISTRATION_KINDS, subject);
+  const answer = kind === "APPLICATION" || kind === "REGISTRATION" ? kind : null;
+  if (kind) registrationKinds.set(subject, answer);
+  return answer;
+}
 
 /** Strongest kind wins; within it the newest (a later registration is the changed address); the others stay named in the reason. */
 export function resolveSender(all: SenderEvidence[], recipients: string[] = [], account?: string): SenderResolution {
@@ -35,9 +46,9 @@ export function resolveSender(all: SenderEvidence[], recipients: string[] = [], 
   // Temu seller mail to someone@example.invalid (8/12) was refused for partners@unboxexpert.example, the Temu affiliate programs' account: a program matched only by its
   // page's domain says nothing about a recipient we already wrote to from a corporate address, so that correspondence decides for them.
   const exact = new Set(recipients.map(addressOf));
-  const written = all.some((row) => row.kind === "CORRESPONDENCE" && !SHARED_MAIL_DOMAIN.test(row.address) && row.to?.some((address) => exact.has(address)));
+  const written = all.some((row) => row.kind === "CORRESPONDENCE" && !sharedMail(row.address) && row.to?.some((address) => exact.has(address)));
   // Operator 3/12 (the Pharos reply went out from space_mailbox_2@gmail.com, the mailbox a program's account named): we never send from free mail (rule f5bcfe1b).
-  const evidence = all.filter((row) => !SHARED_MAIL_DOMAIN.test(row.address) && !(written && row.byPage));
+  const evidence = all.filter((row) => !sharedMail(row.address) && !(written && row.byPage));
   if (!evidence.length) return { from: null, reason: "No application, registration or earlier mail with this counterpart names our address.", candidates: [] };
   // The address we already answered this very thread from is the one this counterpart knows us by, whatever any other registration says.
   const thread = evidence.filter((row) => row.inThread).sort((left, right) => time(right.at) - time(left.at))[0];
@@ -70,7 +81,7 @@ export function programEvidence(programs: NousProgram[], targets: string[], thre
   return programs.filter((program) => program.account && (direct(program) || targets.includes(host(program.url))))
     .flatMap((program) => (program.account!.toLowerCase().match(EMAILS) ?? []).map((address) => ({ address, kind: "APPLICATION" as const,
       source: `program ${program.id} (${program.program}) applied with ${program.account}`, at: program.appliedAt ?? program.createdAt,
-      ...(/\boperator\b|nous_msg:/i.test(program.account!) ? { ordered: true } : {}), ...(direct(program) ? {} : { byPage: true }) })));
+      ...(program.accountOrder ? { ordered: true } : {}), ...(direct(program) ? {} : { byPage: true }) })));
 }
 
 /** The address a stored site sign-in uses for a recipient's domain. */
@@ -81,7 +92,7 @@ export function signinEvidence(signin: SiteSignin | null): SenderEvidence[] {
 
 const HEADERS = ["From", "To", "Cc", "Bcc", "Delivered-To", "X-Original-To", "Subject", "Date"] as const;
 /** Our mail to the counterpart (Exim sends live only as their Bcc copy in the inbox) and their registration mail to us, in one mailbox; `threadId`'s own inbound mail counts as INBOUND too. */
-export async function historyEvidence(client: GmailClient, account: string, ours: ReadonlySet<string>, targets: string[], threadId?: string): Promise<SenderEvidence[]> {
+export async function historyEvidence(client: GmailClient, account: string, ours: ReadonlySet<string>, targets: string[], threadId?: string, classify?: TextClassify): Promise<SenderEvidence[]> {
   const any = (...fields: string[]) => `{${fields.flatMap((field) => targets.map((target) => `${field}:${target}`)).join(" ")}}`;
   const threads = new Set(threadId ? [threadId] : []);
   for (const q of [any("to", "cc", "bcc"), `${any("from")} subject:(application OR applying OR verify OR confirm OR registration OR created OR activated)`]) {
@@ -103,10 +114,10 @@ export async function historyEvidence(client: GmailClient, account: string, ours
       const at = new Date(Number(message.internalDate) || Date.parse(header(headers, "Date")) || 0).toISOString();
       const source = `${account} mail "${header(headers, "Subject")}"`;
       // A past send from a free-mail address is a breach of rule f5bcfe1b, never an identity to keep.
-      if (!SHARED_MAIL_DOMAIN.test(from) && (sentHere || (ours.has(from) && list("To", "Cc", "Bcc").some((address) => reaches(address, targets)))))
+      if (!sharedMail(from) && (sentHere || (ours.has(from) && list("To", "Cc", "Bcc").some((address) => reaches(address, targets)))))
         evidence.push({ address: from, kind: "CORRESPONDENCE", source, at, to: list("To", "Cc", "Bcc"), ...(sentHere ? { inThread: true } : {}) });
       else if (reaches(from, targets)) {
-        const kind = registrationKind(header(headers, "Subject")) ?? (id === threadId ? "INBOUND" : null);
+        const kind = await registrationKind(header(headers, "Subject"), classify) ?? (id === threadId ? "INBOUND" : null);
         if (kind) for (const address of new Set(list("To", "Cc", "Delivered-To", "X-Original-To").filter((address) => ours.has(address)))) evidence.push({ address, kind, source, at });
       }
     }
@@ -125,18 +136,19 @@ export interface SenderCatalog { counterparts?: Array<{ id?: string; name?: stri
 export const CATALOG_KIND: Record<string, SenderEvidence["kind"]> = { REG_MAIL: "REGISTRATION", CORRESP: "CORRESPONDENCE", INBOUND: "INBOUND" };
 
 /** Operator 3/12 (nous_msg:b8dd0b77): our recorded history with a counterpart (Exim sends, older mail, every mailbox) that a live Gmail search can miss. */
-export function catalogEvidence(catalog: SenderCatalog | null, targets: string[], kinds = CATALOG_KIND): SenderEvidence[] {
+export async function catalogEvidence(catalog: SenderCatalog | null, targets: string[], kinds = CATALOG_KIND, classify?: TextClassify): Promise<SenderEvidence[]> {
   const domains = targets.filter((target) => !target.includes("@"));
   // 18/12: nvidia's entry lists Microsoft support addresses, so its AWS mail decided a Microsoft From; a domain another entry owns matches only that entry.
   const owned = new Set((catalog?.counterparts ?? []).flatMap((entry) => strings(entry.domains).map((domain) => domain.toLowerCase())));
   const loose = targets.filter((target) => target.includes("@") || !owned.has(target));
-  return (catalog?.counterparts ?? []).filter((entry) => strings(entry.domains).some((domain) => domains.some((target) => domain === target || domain.endsWith(`.${target}`)))
+  const rows = (catalog?.counterparts ?? []).filter((entry) => strings(entry.domains).some((domain) => domains.some((target) => domain === target || domain.endsWith(`.${target}`)))
     || strings(entry.counterpartAddresses).some((address) => reaches(address.toLowerCase(), loose)))
     .flatMap((entry) => [...(entry.evidence ?? []), ...(entry.inboundEvidence?.sample ?? []).map((row) => ({ ...row, kind: "INBOUND", address: row.to }))]
-      .flatMap((row) => strings(row.address).map((address) => ({ ...row, address })))
-      .filter((row) => row.kind && kinds[row.kind])
-      // REG_MAIL is any mail of theirs in an application's thread: only a real registration mail (registrationKind) outranks correspondence.
-      .map((row) => ({ address: row.address.toLowerCase(), kind: row.kind === "REG_MAIL" ? registrationKind(row.subject ?? "") ?? "INBOUND" : kinds[row.kind!]!, at: row.date ?? "",
-        ...(row.kind === "CORRESP" && strings(row.to).length ? { to: strings(row.to).join(", ").toLowerCase().match(EMAILS) ?? [] } : {}),
-        source: `history ${entry.name ?? entry.id} ${row.kind} ${row.ref ?? ""}${row.subject ? ` "${row.subject}"` : ""}`.trim() })));
+      .flatMap((row) => strings(row.address).map((address) => ({ ...row, address, entry })))
+      .filter((row) => row.kind && kinds[row.kind]));
+  // REG_MAIL is any mail of theirs in an application's thread: only a real registration mail (registrationKind) outranks correspondence.
+  return Promise.all(rows.map(async ({ entry, ...row }) => ({ address: row.address.toLowerCase(),
+    kind: row.kind === "REG_MAIL" ? await registrationKind(row.subject ?? "", classify) ?? "INBOUND" : kinds[row.kind!]!, at: row.date ?? "",
+    ...(row.kind === "CORRESP" && strings(row.to).length ? { to: strings(row.to).join(", ").toLowerCase().match(EMAILS) ?? [] } : {}),
+    source: `history ${entry.name ?? entry.id} ${row.kind} ${row.ref ?? ""}${row.subject ? ` "${row.subject}"` : ""}`.trim() })));
 }

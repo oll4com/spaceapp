@@ -4,6 +4,8 @@ import type { ControlRepository } from "@space/db";
 import { SpaceConflictError, nowIso } from "@space/runtime";
 import { execGit } from "./worktrees/worktree-service.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { operatorOrder, type OperatorMessageRefs } from "./copilot-operator-order.js";
+import { OPERATOR_ORDER_ID } from "./signin-readback.js";
 
 /**
  * Release trains: one live release per product that every pane joins (operator decision 2026-10-15), so panes ship
@@ -37,8 +39,8 @@ export const releaseLabProofSchema = z.object({
   realPhone: z.object({
     device: z.string().trim().min(2).max(120)
       .describe("The device the gate ran on and its Android version: the lab emulator public-host or a physical phone."),
-    cases: z.object(Object.fromEntries(REAL_PHONE_CASES.map((name) => [name, z.boolean()])) as Record<RealPhoneCase, z.ZodBoolean>).strict()
-      .describe("Each gate case PASS (true) on that device with this exact APK."),
+    cases: z.object(Object.fromEntries(REAL_PHONE_CASES.map((name) => [name, z.union([z.boolean(), z.string().regex(OPERATOR_ORDER_ID)])])) as Record<RealPhoneCase, z.ZodUnion<[z.ZodBoolean, z.ZodString]>>).strict()
+      .describe("Each gate case PASS (true) on that device with this exact APK. A case the operator explicitly skipped: the id of their message to Nous that says so (nous_msg:...), never true."),
     report: z.string().trim().min(1).max(400).describe("Where the report with its unpublished screenshots lies (agent-workspace/reports/...).")
   }).strict().optional().describe("Nous app products: the device-proof gate (plan clipboard:wRch_ZXi5o9t A1, public-host counts); publishing waits for it.")
 }).strict();
@@ -72,7 +74,8 @@ export interface ReleaseTrain {
 }
 
 /** Who asks: the Room Agent or the operator name any pane; a pane acting for itself may not run the captain's steps. */
-export interface ReleaseTrainActor { roomId: string; pane: ReleaseTrainPane | null; paneSelf: boolean; /** The operator approved it in a Nous decision. */ operatorApproved?: boolean }
+export interface ReleaseTrainActor { roomId: string; pane: ReleaseTrainPane | null; paneSelf: boolean; /** The operator approved it in a Nous decision. */ operatorApproved?: boolean;
+  /** Op lab: whose messages may skip a device-proof case; without it no skip counts. */ orders?: { owner: string; messages: OperatorMessageRefs } }
 
 export function isLiveTrain(train: ReleaseTrain): boolean {
   return LIVE.has(train.status);
@@ -129,6 +132,9 @@ export async function changeReleaseTrain(repo: ControlRepository, input: Release
         if (!by.paneSelf || by.pane?.paneId !== live.captain.paneId) throw new SpaceConflictError(`Only the captain pane (${live.captain.name}) records the lab proof, from its own lab run.`);
         if (!live.sourceSha || input.sourceSha?.toLowerCase() !== live.sourceSha) throw new SpaceConflictError("The lab proof must name the current candidate's sourceSha exactly.");
         if (!input.lab) throw new SpaceConflictError("Give the lab proof (lab: acceptanceSha256, allCasesPass, freshInstall, ciGreen, versionVerified, rollbackKeepsData, warm, previousVersion).");
+        for (const order of new Set(Object.values(input.lab.realPhone?.cases ?? {}))) {
+          if (typeof order === "string") await operatorOrder(by.orders?.messages, by.orders?.owner ?? "", order);
+        }
         next.lab = { ...input.lab, acceptanceSha256: input.lab.acceptanceSha256.toLowerCase(), sourceSha: live.sourceSha, recordedAt: at, by: by.pane!.name };
       } else if (op === "approve") {
         if (!by.operatorApproved) throw new SpaceConflictError("Only the operator approves a release, through Nous (a RELEASE decision in the Nous dock).");
@@ -197,7 +203,9 @@ export const spaceRepoContains: Contains = cachedContains(async (commit, ref) =>
 function phoneLine(product: string, phone: ReleaseLabProof["realPhone"]): string {
   if (!phone) return REAL_PHONE_PRODUCTS.has(product) ? ", device-proof gate not run yet" : "";
   const failed = REAL_PHONE_CASES.filter((name) => !phone.cases[name]);
-  return `, device proof ${phone.device}: ${failed.length ? `FAIL ${failed.join(", ")}` : "all cases PASS"}`;
+  const skipped = REAL_PHONE_CASES.filter((name) => typeof phone.cases[name] === "string").map((name) => `${name} (${phone.cases[name]})`);
+  return `, device proof ${phone.device}: ${failed.length ? `FAIL ${failed.join(", ")}` : skipped.length ? "every other case PASS" : "all cases PASS"}`
+    + (skipped.length ? `, SKIPPED by the operator ${skipped.join(", ")}` : "");
 }
 
 function yes(value: boolean | null): string {

@@ -59,8 +59,6 @@ describe("DocksSettingsCard", () => {
     expect(screen.queryByText("Health")).toBeNull();
     expect(screen.getByText("Settings")).toBeTruthy();
     expect(screen.getByText("Streaming")).toBeTruthy();
-    // The default (Everyday) set has no source control: the card says where the Developer set is.
-    expect(screen.getByText(/come with the Developer set: in Admin mode, open Accounts & connections → Setup wizard/)).toBeTruthy();
 
     const mediaToggle = screen.getByRole("switch", { name: "Toggle Media dock visibility" });
     expect(mediaToggle).toBeTruthy();

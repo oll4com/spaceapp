@@ -6,6 +6,7 @@ import { DockButton, DockSearch, DockState } from "../dock-kit/DockKit.js";
 import { ListChecks } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { keepSame } from "./keep-same.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Rules (operator 17/12): the operator's rules from Space Memory and the rule review's findings (apps/api/src/nous/rule-review.ts).
@@ -33,8 +34,7 @@ export function NousRules({ active, base }: { active: boolean; base?: string }) 
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), running ? RUNNING_POLL_MS : POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), running ? RUNNING_POLL_MS : POLL_MS);
   }, [active, load, running]);
 
   if (error && !view) return <div className="nous-decisions nous-rules"><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></div>;

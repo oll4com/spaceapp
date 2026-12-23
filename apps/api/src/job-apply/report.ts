@@ -1,8 +1,9 @@
 import { JOB_APPLY_IMPORTED_URL_PREFIX, type Appointment, type NousJobApplicationRow, type NousJobCompany, type NousJobMail, type NousJobReport, type TaskItem } from "@space/contracts";
 import type { JobApplicationRecord, JobApplyEventRecord } from "@space/db";
 import { companyKey } from "./gmail-mailbox.js";
-import { requestKind, taskDeadline } from "./interview-tasks.js";
+import { JOB_REJECTION_FROM, taskDeadline, taskThread } from "./interview-tasks.js";
 import { APPLICATION_SENDER_DOMAINS, ASSESSMENT_SENDER_DOMAINS, senderDomain } from "./mail-triage.js";
+import { JOB_ACTION_NEEDED, JOB_NOTICE_TASK } from "../space-lines.js";
 
 /**
  * The Nous "Job applications" page (operator 3/11 22:33 BKK, nous_msg:e734994004dd): every application and what the companies answered,
@@ -11,6 +12,7 @@ import { APPLICATION_SENDER_DOMAINS, ASSESSMENT_SENDER_DOMAINS, senderDomain } f
  * the company its sender's domain, its sender's name or its subject names as a whole word, among the companies we sent an application to;
  * it belongs to none otherwise. Stages are not recorded as such: stage n is the n-th distinct test or interview record of the company (derived).
  */
+const REJECTION_SENDER = new RegExp(`^${JOB_REJECTION_FROM}(.+?): `);
 const SENT = new Set(["SUBMITTED", "VERIFIED"]);
 // Mail from these comes for many companies; their domains name none of them.
 const SHARED_SENDER_DOMAINS = [...APPLICATION_SENDER_DOMAINS, ...ASSESSMENT_SENDER_DOMAINS, "linkedin.com", "workablemail.com", "gmail.com", "google.com"];
@@ -166,8 +168,9 @@ export function buildJobReport(input: JobReportInput): NousJobReport {
     seen.add(messageId);
     const subject = text(payload.subject);
     // The sender's name is only in the message: "Rejection email from <sender>: <subject>", "Action needed: <subject> from <sender>[. Task: …]".
-    const display = category === "REJECTION" ? /^Rejection email from (.+?): /.exec(event.message)?.[1] ?? null
-      : event.message.startsWith(`Action needed: ${subject || "(no subject)"} from `) ? event.message.slice(`Action needed: ${subject || "(no subject)"} from `.length).split(". Task: ")[0]! : null;
+    const asked = `${JOB_ACTION_NEEDED}${subject || "(no subject)"} from `;
+    const display = category === "REJECTION" ? REJECTION_SENDER.exec(event.message)?.[1] ?? null
+      : event.message.startsWith(asked) ? event.message.slice(asked.length).split(JOB_NOTICE_TASK)[0]! : null;
     const from = text(payload.from) || (display?.includes("@") ? display : null);
     const company = namedCompany(companies, index, { from, display: display?.includes("@") ? null : display, subject });
     const threadId = text(payload.threadId) || null;
@@ -182,21 +185,21 @@ export function buildJobReport(input: JobReportInput): NousJobReport {
   const stageThreads = new Set<string>();
   const taskStarts = new Set<number>();
   for (const task of input.tasks) {
-    const kind = /^(Test|Interview): /.exec(task.title)?.[1];
-    const threadId = line(task.objective, /^Gmail thread: (\S+)/m);
-    if (!kind || !threadId) continue;
-    const subject = line(task.objective, /^Mail: "(.*)"(?: sent .*)?$/m) ?? task.title;
+    const kind = (["Test", "Interview"] as const).find((name) => task.title.startsWith(`${name}: `)), thread = taskThread(task);
+    if (!kind || !thread) continue;
+    const { threadId, account } = thread;
+    const subject = line(task.objective, /^Mail: "(.*)"/m) ?? task.title;
     const from = line(task.objective, /^From: (.+)$/m);
     const deadline = taskDeadline(task) ?? null;
     if (deadline) taskStarts.add(Math.floor(Date.parse(deadline) / 60_000));
     const mail: NousJobMail = { id: task.id, kind: OFFER.test(subject) ? "OFFER" : kind === "Test" ? "TEST" : "INTERVIEW", at: threadAt.get(threadId) ?? task.createdAt, subject, from,
-      threadId, account: line(task.objective, /^Gmail thread: \S+ \((.+)\)$/m), deadline, open: task.status === "OPEN" || task.status === "RUNNING" };
+      threadId, account, deadline, open: task.status === "OPEN" || task.status === "RUNNING" };
     stageThreads.add(threadId);
     place(mail, namedCompany(companies, index, { from, subject }) ?? threadCompany.get(threadId) ?? null, mail.kind === "OFFER" ? "offers" : "stages");
   }
   for (const appointment of input.appointments) {
-    // A test put in Appointments is a DEADLINE whose title names a test (stable 5/11: Agoda's SHL assessment of 31/8 counted no stage).
-    const kind = appointment.kind === "INTERVIEW" ? "INTERVIEW" : appointment.kind === "DEADLINE" && requestKind(appointment.title) === "Test" ? "TEST" : null;
+    // A test put in Appointments is a DEADLINE of format TEST (stable 5/11: Agoda's SHL assessment of 31/8 counted no stage; Φ3 (17): its typed format, not its title's words).
+    const kind = appointment.kind === "INTERVIEW" ? "INTERVIEW" : appointment.kind === "DEADLINE" && appointment.format === "TEST" ? "TEST" : null;
     if (!kind || appointment.status === "CANCELLED" || appointment.sourceRef?.startsWith("task:")) continue;
     if (taskStarts.has(Math.floor(Date.parse(appointment.startsAt) / 60_000))) continue;
     place({ id: appointment.id, kind, at: appointment.startsAt, subject: appointment.title, from: null, threadId: null, account: null, deadline: appointment.startsAt,

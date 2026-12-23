@@ -229,7 +229,7 @@ export function paneRootsFrom(store: Pick<SpaceStore, "listRooms" | "listPanes" 
   sessionPids: (sessions: readonly PaneCliSession[]) => Promise<ReadonlyMap<string, number>>) {
   return async (): Promise<ReadonlyMap<number, string>> => {
     const rooms = (await store.listRooms()).filter((room) => !room.archivedAt);
-    const panes = (await Promise.all(rooms.map(async (room) => (await store.listPanes(room.id)).filter((pane) => !pane.isClosed)
+    const panes = (await Promise.all(rooms.map(async (room) => (await store.listPanes(room.id, false, true)).filter((pane) => !pane.isClosed)
       .map((pane) => ({ pane, label: `${room.name}/${pane.paneName ?? pane.title}` }))))).flat();
     const sessions = (await Promise.all(panes.map(async (entry) => ({ ...entry, session: await store.getActivePaneCliSession(entry.pane.id) }))))
       .filter((entry): entry is typeof entry & { session: PaneCliSession } => Boolean(entry.session?.isActive));

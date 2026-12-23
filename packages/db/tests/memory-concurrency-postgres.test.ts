@@ -91,6 +91,21 @@ describe.skipIf(unavailable !== null)(`memory state under concurrent writers${un
     expect((await store.listMemoryConsolidationOperations(run.id)).map((operation) => operation.findingId)).toEqual([findings[0]!.id]);
   });
 
+  it("lists every finding and operation of a run beyond 500", async () => {
+    const run = await runningRun("beyond-500");
+    for (let index = 0; index < 501; index += 1) {
+      const finding = await store.createMemoryConsolidationFinding({
+        runId: run.id, issueId: `memory_issue:many-${index}`, findingType: "EXACT_DUPLICATE", severity: "WARN", confidence: 1,
+        recordIds: ["memory:race"], sourcePath: "/opt/spaceapp/docs/space_memory.md", evidence: "Exact content hashes match."
+      });
+      await store.createMemoryConsolidationOperation({
+        runId: run.id, findingId: finding.id, operationKind: "REPORT_ISSUE", recordIds: ["memory:race"], reason: "Retain for review."
+      });
+    }
+    expect(await store.listMemoryConsolidationFindings(run.id)).toHaveLength(501);
+    expect(await store.listMemoryConsolidationOperations(run.id)).toHaveLength(501);
+  }, 60_000);
+
   it("stores one change set for a deterministic ID and rejects a different body under the same ID", async () => {
     const before = "## Duplicate\n- body\n\n## Duplicate\n- body\n";
     const after = "## Duplicate\n- body\n\n## Duplicate\n- body\n- lifecycle_status=ARCHIVED\n";

@@ -14,8 +14,11 @@ const SELF_CHECK_MAX_BYTES = 64 * 1024;
 const SELF_CHECK_SLICE = 11_500;
 const USER_AGENT = "SpaceApp-Nous-SelfCheck/1.0";
 const DEFAULT_OWN_HOSTS = ["spaceapp.example"] as const;
+// format: file-path
 const BINARY_EXT = /\.(?:exe|7z|zip|tgz|tar\.gz|appimage|deb|dmg|pkg|msi|apk)$/i;
+// format: file-path
 const TEXT_EXT = /\.(?:yml|yaml|json|txt|sh|ps1|bat|md|xml)$/i;
+// format: mime
 const TEXT_CONTENT = /^(?:text\/|application\/(?:json|xml|javascript|x-javascript|x-yaml|yaml|x-sh|x-shellscript))/i;
 
 export const nousSelfCheckArgsSchema = z.object({
@@ -83,6 +86,7 @@ export function ownSpaceHostRefusal(raw: string, ownHosts: readonly string[] = D
   const base = `Private and local addresses are not fetched (${parsed.host} resolves to a private address inside this host via split DNS).`;
   if (/^\/api\/artifacts\//i.test(parsed.pathAndQuery)) return `${base} ${artifactHint(parsed.pathAndQuery)}`;
   const instance = parsed.port === "4940" ? ', "instance":"dev"' : "";
+  // format: url
   if (/^\/(?:readyz|version|api\/version|api\/app\/version|api\/desktop\/|run-spaceapp\.tgz)/i.test(parsed.pathAndQuery)) {
     return `${base} Check Space's own endpoints over loopback with space_self_check ({"path":"${suggestSelfPath(parsed.pathAndQuery)}"${instance}}) instead.`;
   }

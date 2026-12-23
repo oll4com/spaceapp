@@ -2,8 +2,8 @@
 .task-flow { grid-column: 1 / -1; display: grid; gap: 0.5rem; min-width: 0; padding-top: 0.5rem; }
 .task-flow-palette, .task-flow-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
 .task-flow-canvas { height: 22rem; min-width: 0; }
-.task-flow-canvas .react-flow { border: 1px solid var(--dock-border); border-radius: 10px; }
-.task-flow-node { box-sizing: border-box; width: 220px; display: grid; gap: 0.2rem; padding: 0.5rem 0.65rem; border: 1px solid var(--dock-border); border-radius: 10px; background: var(--dock-raised); color: var(--dock-text); cursor: grab; }
+.task-flow-canvas .react-flow { border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); }
+.task-flow-node { box-sizing: border-box; width: 220px; display: grid; gap: 0.2rem; padding: 0.5rem 0.65rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-raised); color: var(--dock-text); cursor: grab; }
 .react-flow__node.selected .task-flow-node { border-color: var(--dock-accent); box-shadow: 0 0 0 1px var(--dock-accent); }
 .task-flow-node.is-succeeded { border-color: color-mix(in srgb, var(--dock-success) 70%, transparent); }
 .task-flow-node.is-failed { border-color: color-mix(in srgb, var(--dock-danger) 70%, transparent); }

@@ -3,6 +3,8 @@ import type { Pane } from "@space/contracts";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { readStoredBoolean } from "../../stored-boolean.js";
 import { LiveRailContextMenu } from "./LiveRailContextMenu.js";
+import { useLiveCoordinator } from "./LiveSessionProvider.js";
+import type { LevelStore } from "./live-level.js";
 import type { LiveTranscriptItem } from "./live-session.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -13,8 +15,14 @@ const LIVE_RAIL_GRAPHIC_DISABLED_STORAGE_KEY = "space.liveRail.graphicDisabled.v
 
 export type LiveRailStatus = "idle" | "connecting" | "active" | "listening" | "thinking" | "speaking" | "error";
 
+export const LIVE_STATUS_LABELS: Record<LiveRailStatus, string> = {
+  idle: "Ready", connecting: "Connecting…", active: "Listening", listening: "You are speaking",
+  thinking: "Thinking…", speaking: "Speaking", error: "Connection lost"
+};
+
 export interface LiveRail {
   liveRailStatus: LiveRailStatus;
+  liveRailMuted: boolean;
   liveRailContextMenu: { x: number; y: number } | null;
   setLiveRailContextMenu: (menu: { x: number; y: number } | null | ((current: { x: number; y: number } | null) => { x: number; y: number } | null)) => void;
   isLiveRailGraphicDisabled: boolean;
@@ -24,6 +32,7 @@ export interface LiveRail {
 /** `panes`: a Live pane in the active room also reports its status here. */
 export function useLiveRail(panes: Pane[]): LiveRail {
   const [liveRailStatus, setLiveRailStatus] = useState<LiveRailStatus>("idle");
+  const [liveRailMuted, setLiveRailMuted] = useState(false);
   const [liveRailContextMenu, setLiveRailContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [isLiveRailGraphicDisabled, setIsLiveRailGraphicDisabled] = useState<boolean>(() => readStoredBoolean(LIVE_RAIL_GRAPHIC_DISABLED_STORAGE_KEY));
 
@@ -49,9 +58,10 @@ export function useLiveRail(panes: Pane[]): LiveRail {
 
   useEffect(() => {
     const handleLiveStatus = (event: Event) => {
-      const detail = (event as CustomEvent<{ paneId?: string; rail?: boolean; status?: LiveRailStatus }>).detail;
+      const detail = (event as CustomEvent<{ paneId?: string; rail?: boolean; status?: LiveRailStatus; muted?: boolean }>).detail;
       if (detail.rail && detail.status) {
         setLiveRailStatus(detail.status);
+        setLiveRailMuted(detail.muted === true);
         return;
       }
       const livePane = panes.find((pane) => pane.id === detail?.paneId && pane.mode === "LIVE");
@@ -61,7 +71,7 @@ export function useLiveRail(panes: Pane[]): LiveRail {
     return () => window.removeEventListener("space-live-pane-status", handleLiveStatus);
   }, [panes]);
 
-  return { liveRailStatus, liveRailContextMenu, setLiveRailContextMenu, isLiveRailGraphicDisabled, toggleLiveRailGraphic };
+  return { liveRailStatus, liveRailMuted, liveRailContextMenu, setLiveRailContextMenu, isLiveRailGraphicDisabled, toggleLiveRailGraphic };
 }
 
 /** Tooltip of the Live voice controls for each status. */
@@ -83,9 +93,10 @@ export function liveRailTitle(status: LiveRailStatus, t: (text: string) => strin
 
 /** The Live voice button of the lower rail with its right-click menu. */
 export function LiveRailButton({ liveRail, onActivate, disabled }: { liveRail: LiveRail; onActivate: () => void; disabled: boolean }) {
-  const { liveRailStatus, setLiveRailContextMenu, isLiveRailGraphicDisabled } = liveRail;
+  const { liveRailStatus, liveRailMuted, setLiveRailContextMenu, isLiveRailGraphicDisabled } = liveRail;
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const muted = liveRailMuted && liveRailStatus !== "idle" && liveRailStatus !== "error";
   return (
       <button
         type="button"
@@ -96,7 +107,7 @@ export function LiveRailButton({ liveRail, onActivate, disabled }: { liveRail: L
         } ${liveRailStatus === "listening" ? "is-listening is-user-speaking" : ""} ${
           liveRailStatus === "speaking" ? "is-speaking is-agent-speaking" : ""
         } ${liveRailStatus === "connecting" ? "is-connecting" : ""}`}
-        title={liveRailTitle(liveRailStatus, t)}
+        title={muted ? `${liveRailTitle(liveRailStatus, t)} · ${t("Microphone muted")}` : liveRailTitle(liveRailStatus, t)}
         data-rail-id="live-model"
         data-live-status={liveRailStatus}
         data-graphic-disabled={isLiveRailGraphicDisabled ? "true" : undefined}
@@ -125,15 +136,21 @@ export function LiveRailButton({ liveRail, onActivate, disabled }: { liveRail: L
         }}
         disabled={disabled}
       >
-        {!isLiveRailGraphicDisabled ? <LiveOrb status={liveRailStatus} /> : null}
+        {!isLiveRailGraphicDisabled ? <LiveOrb status={liveRailStatus} muted={muted} /> : null}
       </button>
   );
 }
 
-/** Glass sphere with a light "liquid" whose level, color and motion follow the Live status. */
-export function LiveOrb({ status, className = "" }: { status: LiveRailStatus; className?: string }) {
+/** Glass sphere with soft light inside: its colours and motion follow the Live status, its size whoever is talking.
+ *  `level`: the voice to follow when it is not the shared Live session's. */
+export function LiveOrb({ status, muted = false, className = "", level }: { status: LiveRailStatus; muted?: boolean; className?: string; level?: LevelStore }) {
+  const shared = useLiveCoordinator();
+  const store = level ?? shared?.levels.voice;
+  const ref = useRef<HTMLSpanElement | null>(null);
+  // Written straight to the element (its button's glow follows too): a render per audio frame would be too slow.
+  useEffect(() => store?.subscribe(() => ref.current?.parentElement?.style.setProperty("--orb-voice", String(store.getSnapshot() / 100))), [store]);
   return (
-    <span className={`live-orb ${className}`} data-live-status={status} aria-hidden="true">
+    <span ref={ref} className={`live-orb ${className}`} data-live-status={status} data-muted={muted || undefined} aria-hidden="true">
       <span className="live-orb-liquid">
         <span className="live-orb-wave is-back" />
         <span className="live-orb-wave is-front" />

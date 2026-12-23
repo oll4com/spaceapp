@@ -781,7 +781,7 @@ export class PluginsService {
       error: null
     });
     await this.saveConnections(connections);
-    await this.syncSkillSymlinks().catch(() => {});
+    await this.syncSkillSymlinks().catch((error: unknown) => console.warn("Linking plugin skills failed:", error));
     return this.connectionState(catalogItem, connections.get(input.pluginId));
   }
 
@@ -790,7 +790,7 @@ export class PluginsService {
     const catalogItem = DEFAULT_PLUGIN_CATALOG.find((p) => p.id === pluginId);
     connections.set(pluginId, { pluginId, status: "NOT_CONNECTED", connectedAt: null, lastHealthCheckAt: null, accountLabel: null, error: null });
     await this.saveConnections(connections);
-    await this.syncSkillSymlinks().catch(() => {});
+    await this.syncSkillSymlinks().catch((error: unknown) => console.warn("Linking plugin skills failed:", error));
     if (!catalogItem) {
       return { pluginId, status: "NOT_CONNECTED", connectedAt: null, lastHealthCheckAt: null, accountLabel: null, toolCount: 0,
         installedVersion: null, latestVersion: null, hasUpdate: false, error: null };

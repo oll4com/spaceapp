@@ -408,6 +408,7 @@ function stripSan(value: string): string {
  */
 export function findMoveInText(position: ChessPosition, text: string, legal: ChessMove[] = legalMoves(position)): ChessMove | null {
   const candidates: string[] = [];
+  // format: source-code
   const jsonMatch = text.match(/"move"\s*:\s*"([^"]{1,16})"/i);
   if (jsonMatch?.[1]) candidates.push(jsonMatch[1].trim());
   const bareText = text.trim();

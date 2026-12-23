@@ -7,6 +7,7 @@ import { checkContactHealth, createDomainCheck } from "../src/mail-campaigns/hea
 import { createMailCampaignsService } from "../src/mail-campaigns/service.js";
 import { parseCampaignSignal } from "../src/mail-campaigns/signals.js";
 import { createMailTransports, mailReturnPath, type MailTransports } from "../src/mail-campaigns/transports.js";
+import type { TextClassify } from "../src/text-classifier.js";
 import { parseVm110, vm110Maildirs, type Vm110Read } from "../src/mail-campaigns/vm_lab_f-signals.js";
 import { passingDns, stubMailSite } from "./fixtures/mail-campaigns-dns.js";
 
@@ -31,10 +32,10 @@ describe("signals from our mail", () => {
     expect(parseCampaignSignal(dsn("4.2.2"))).toMatchObject({ kind: "HARD_BOUNCE", status: "4.2.2" });
     expect(parseCampaignSignal(`From: fbl@isp.example\r\nContent-Type: multipart/report; report-type=feedback-report; boundary="f"\r\n\r\n--f\r\nContent-Type: message/feedback-report\r\n\r\nFeedback-Type: abuse\r\n--f\r\nContent-Type: message/rfc822\r\n\r\nMessage-ID: ${ours}\r\n--f--\r\n`))
       .toMatchObject({ kind: "COMPLAINT", messageIds: [ours] });
-    expect(parseCampaignSignal(reply("Όχι ευχαριστώ"))).toEqual({ kind: "UNSUBSCRIBE", messageIds: [ours], from: "bob@shop.gr" });
-    expect(parseCampaignSignal(reply("Unsubscribe."))).toMatchObject({ kind: "UNSUBSCRIBE" });
+    // Φ3 (8): the parser never decides an opt-out from words; a reply carries its own first lines (not the quoted text) for the classifier.
+    expect(parseCampaignSignal(reply("Όχι ευχαριστώ"))).toEqual({ kind: "REPLY", messageIds: [ours], from: "bob@shop.gr", text: "Όχι ευχαριστώ" });
+    expect(parseCampaignSignal(reply("Unsubscribe."))).toMatchObject({ kind: "REPLY", text: "Unsubscribe." });
     expect(parseCampaignSignal(reply("Ναι, στείλτε μου τιμή για 20 τεμάχια"))).toMatchObject({ kind: "REPLY" });
-    expect(parseCampaignSignal(reply("Όχι ακόμα, αλλά στείλτε μου τιμή για 20 τεμάχια και τον χρόνο παράδοσης στην Πάτρα"))).toMatchObject({ kind: "REPLY" });
     expect(parseCampaignSignal("From: someone@x.example\r\nSubject: hello\r\n\r\nNo\r\n")).toBeNull();
     expect(parseCampaignSignal("From: Dan <Dan@Shop.gr>\r\nSubject: unsubscribe\r\n\r\n")).toEqual({ kind: "UNSUBSCRIBE", messageIds: [], from: "dan@shop.gr" });
   });
@@ -44,8 +45,13 @@ describe("signals from our mail", () => {
     expect(parseCampaignSignal(gmailDsn("info@eco-led.gr", "failed", "4.4.0"))).toMatchObject({ kind: "HARD_BOUNCE", recipient: "info@eco-led.gr", status: "4.4.0" });
     expect(parseCampaignSignal(gmailDsn("nobody@shop.gr", "failed", "5.1.1"))).toMatchObject({ kind: "HARD_BOUNCE", status: "5.1.1" });
     expect(parseCampaignSignal(gmailDsn("bob@shop.gr", "delivered", "2.0.0"))).toBeNull();
-    expect(parseCampaignSignal("From: MAILER-DAEMON@mx.example\r\nX-Failed-Recipients: gone@shop.gr\r\nSubject: Mail delivery failed\r\n\r\n550 5.1.1 User unknown\r\n"))
+    expect(parseCampaignSignal("Return-Path: <>\r\nFrom: MAILER-DAEMON@mx.example\r\nX-Failed-Recipients: gone@shop.gr\r\nSubject: Mail delivery failed\r\n\r\n550 5.1.1 User unknown\r\n"))
       .toMatchObject({ kind: "HARD_BOUNCE", messageIds: [], recipient: "gone@shop.gr", status: "5.1.1" });
+    // Φ3 (5): a DSN by its structure, never by a mailer-daemon/postmaster address; a null sender needs failed recipients (RFC 3834 auto-replies use it too).
+    expect(parseCampaignSignal("Return-Path: <x@mx.example>\r\nFrom: MAILER-DAEMON@mx.example\r\nX-Failed-Recipients: gone@shop.gr\r\nSubject: Mail delivery failed\r\n\r\n550 5.1.1 User unknown\r\n")).toBeNull();
+    expect(parseCampaignSignal(`Return-Path: <>\r\nFrom: Bob <bob@shop.gr>\r\nAuto-Submitted: auto-replied\r\nIn-Reply-To: ${ours}\r\nSubject: Out of office\r\n\r\nBack on Monday.\r\n`))
+      .toMatchObject({ kind: "REPLY", messageIds: [ours] });
+    expect(parseCampaignSignal(gmailDsn("info@eco-led.gr", "failed", "5.1.1").replace("mailer-daemon@googlemail.com", "notices@relay.example"))).toMatchObject({ kind: "HARD_BOUNCE", recipient: "info@eco-led.gr" });
     expect(parseCampaignSignal("From: mailer-daemon@googlemail.com\r\nSubject: Your message was not delivered\r\n\r\nSomething happened\r\n")).toBeNull();
   });
 });
@@ -72,11 +78,12 @@ describe("periodic health", () => {
 });
 
 describe("signals applied to a sent campaign", () => {
-  it("bounces suppress and mark BOUNCED, an opt-out reply suppresses, a reply marks engagement, all lists see it", async () => {
+  /** A sent campaign to alice, bob and carol (bob also on "Other"), with the classifier and cards given. */
+  async function sentCampaign(classify?: TextClassify, notify?: { raise(input: unknown): Promise<unknown>; resolve(): Promise<unknown> }) {
     const transports = { for: () => ({ check: async () => "ok", send: async () => ({ providerId: "p" }) }) } as unknown as MailTransports;
     const clock = Date.parse("2026-10-27T08:00:00Z");
     const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(() => new Date(clock).toISOString()), transports, now: () => new Date(clock).toISOString(),
-      campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns, ownMailboxes: async () => [] } });
+      classify, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns, ownMailboxes: async () => [], notify: notify as never } });
     const owner = "user:o";
     const sender = await service.createSender(owner, mailSenderCreateSchema.parse({ address: "offers@brand.example", displayName: "oll4", footerAddress: "brand.example",
       config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "offers@brand.example", vaultKeyId: "vault_key:abcdef12" }, caps: { perMinute: 5, perDay: 500 } }), "t");
@@ -93,10 +100,21 @@ describe("signals applied to a sent campaign", () => {
     const sends = (await service.results(owner, campaign.id)).recent;
     const idOf = (address: string) => sends.find((send) => send.address === address)!.messageId!;
     const swap = (raw: string, address: string) => raw.split(ours).join(idOf(address));
+    return { service, owner, campaign, list, other, swap };
+  }
+  it("bounces suppress and mark BOUNCED, an opt-out reply suppresses, a reply marks engagement, all lists see it", async () => {
+    const asked: string[] = [];
+    // The classifier's answer by the reply's text (Φ3 (8)): the service decides from the kind, never from the words.
+    const classify = (async ({ kinds, text }: { kinds: readonly string[]; text: string }) => {
+      asked.push(text);
+      return { kind: kinds[text === "Όχι" ? 0 : 1]!, confidence: 0.95 };
+    }) as TextClassify;
+    const { service, owner, campaign, other, swap } = await sentCampaign(classify);
     expect(await service.signals(owner, [Buffer.from(swap(dsn("5.1.1"), "bob@shop.gr")), Buffer.from(swap(reply("Όχι"), "alice@shop.gr")), Buffer.from(swap(reply("Ναι, ενδιαφέρομαι"), "carol@shop.gr")),
       Buffer.from("From: x@y.example\r\n\r\nhello\r\n")], "test")).toEqual({ read: 4, ours: 3, applied: 3 });
     expect(await service.contact(owner, "bob@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
     expect(await service.contact(owner, "alice@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "UNSUBSCRIBED" } });
+    expect(asked).toEqual(["Όχι", "Ναι, ενδιαφέρομαι"]);
     expect(await service.contact(owner, "carol@shop.gr")).toMatchObject({ suppressed: false, contact: { health: "VALID" } });
     expect((await service.list(owner, other.id)).health).toMatchObject({ members: 1, byHealth: { BOUNCED: 1 }, sendable: 0 });
     expect((await service.results(owner, campaign.id)).stats).toMatchObject({ bounced: { hard: 1, soft: 0 }, unsubscribed: 1, replied: 2 });
@@ -112,6 +130,25 @@ describe("signals applied to a sent campaign", () => {
     expect(await service.contact(owner, "erin@shop.gr")).toMatchObject({ suppressed: false, contact: { health: "RISKY", healthReasons: ["delivery delayed 4.4.0"] } });
     expect(await service.contact(owner, "fay@shop.gr")).toMatchObject({ suppressed: false, contact: { health: "RISKY", healthReasons: ["rejected by policy 5.7.7"] } });
     await expect(service.contact(owner, "stranger@else.example")).rejects.toThrow(/not found/);
+  });
+
+  it("asks once, as data, whether a reply to our mail asks to stop; an unsure or missing answer suppresses nothing and raises a card (Φ3 (8), plan 3.2)", async () => {
+    const asked: string[] = [];
+    const answers: Record<string, { kind: string; confidence: number } | null> = { "Ίσως αργότερα": { kind: "OPT_OUT", confidence: 0.6 }, "Τι εννοείτε;": null };
+    const classify = (async ({ text }: { text: string }) => { asked.push(text); return answers[text] ?? null; }) as TextClassify;
+    const raised: Array<{ kind: string; dedupeKey: string; payload: Record<string, unknown> }> = [];
+    const notify = { raise: async (input: unknown) => { raised.push(input as never); return null; }, resolve: async () => null };
+    const { service, owner, swap } = await sentCampaign(classify, notify);
+    const notOurs = reply("Όχι").split(ours).join("<other@mail.example>");
+    expect(await service.signals(owner, [Buffer.from(swap(reply("Ίσως αργότερα"), "alice@shop.gr")), Buffer.from(swap(reply("Τι εννοείτε;"), "bob@shop.gr")), Buffer.from(notOurs)], "test"))
+      .toEqual({ read: 3, ours: 3, applied: 2 });
+    // Only replies to our sends reach the classifier.
+    expect(asked).toEqual(["Ίσως αργότερα", "Τι εννοείτε;"]);
+    expect(await service.contact(owner, "alice@shop.gr")).toMatchObject({ suppressed: false, contact: { health: "VALID" } });
+    expect(await service.contact(owner, "bob@shop.gr")).toMatchObject({ suppressed: false, contact: { health: "VALID" } });
+    const cards = raised.filter((card) => card.kind === "CAMPAIGN_REPLY_UNSURE");
+    expect(cards.map((card) => card.payload.address)).toEqual(["alice@shop.gr", "bob@shop.gr"]);
+    expect(new Set(cards.map((card) => card.dedupeKey)).size).toBe(2);
   });
 
   it("matches a bounce and a reply to the Message-ID Gmail sent instead of ours, and a forward target's DSN to the address we mailed (info@example.invalid 12/11)", async () => {

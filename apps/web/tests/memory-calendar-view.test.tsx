@@ -207,6 +207,8 @@ describe("MemoryCalendarView", () => {
 
   it("opens in Calendar mode by default when mounted inside MemoryWorkspace", async () => {
     vi.spyOn(api, "memoryCalendar").mockResolvedValue(mockCalendarData);
+    const words = vi.spyOn(api, "memory").mockResolvedValue({ data: [], pagination: { page: 1, pageSize: 20, totalItems: 0, totalPages: 0 },
+      search: { mode: "keyword", keyword: { status: "VERIFIED", statusReason: "on", checkedAt: null }, semantic: { status: "VERIFIED", statusReason: "on", checkedAt: null } } });
     vi.spyOn(api, "memoryGraphOverview").mockResolvedValue({
       data: {
         version: 2,
@@ -258,6 +260,7 @@ describe("MemoryCalendarView", () => {
     fireEvent.submit(screen.getByRole("search"));
     await act(async () => {});
     expect(api.memoryGraphOverview).toHaveBeenCalledTimes(1);
+    expect(words).toHaveBeenCalledWith({ q: "release", searchMode: "keyword", page: 1, pageSize: 20 });
     fireEvent.click(screen.getByRole("button", { name: /^Atlas$/ }));
     await waitFor(() => expect(api.memoryGraphOverview).toHaveBeenLastCalledWith({ q: "release", month: "all", relationMode: "RELATIONS" }));
 

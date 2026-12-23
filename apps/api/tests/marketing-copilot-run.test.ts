@@ -14,7 +14,7 @@ import { getApiConfig } from "../src/config.js";
 import { createCopilotRunKick } from "../src/copilot-run-kick.js";
 import { createMarketingCopilotService } from "../src/marketing-copilot/service.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
-import { roomTerminalState } from "../src/room-terminal-screen.js";
+import { roomTerminalState } from "../src/cli-adapters/screen.js";
 import { pngOf } from "./fixtures/design-png.js";
 import { statedByDefault } from "./support/stated-asks.js";
 

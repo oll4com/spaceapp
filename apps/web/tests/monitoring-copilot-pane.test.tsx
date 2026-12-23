@@ -189,6 +189,7 @@ describe("MonitoringCopilotPane", () => {
     ] }));
     render(<MonitoringCopilotPane pane={pane} isVisible terminal={<div />} />);
     await screen.findByRole("list", { name: "Firing alerts" });
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("tab", { name: /Charts/ }));
     const up = await screen.findByRole("region", { name: "Targets up" });
     await waitFor(() => expect(apiMock.monitoringCopilotCharts).toHaveBeenCalledWith(pane.id, "6h"));

@@ -3,6 +3,7 @@ import pg from "pg";
 import { z } from "zod";
 import { redactMemoryText } from "@space/runtime";
 import { countRailDecisions, currentTenantId, listRailDecisions, searchCopilotMemories, TENANT_LOCAL, type PgClientLike } from "@space/db";
+import { databaseDown, errorCauseCode } from "../error-cause.js";
 
 /**
  * Nous reads Space's own database (operator order 2026-10-24: access to everything). Read only by construction: one statement per
@@ -11,8 +12,8 @@ import { countRailDecisions, currentTenantId, listRailDecisions, searchCopilotMe
  * the read runs as NOUS_DB_READER, which cannot select them (DEV3D-016), columns named like them still show [hidden], and the answer is
  * redacted like every other Nous read.
  */
-// Technical: a slice and its header within the 12,000-character tool result; the answer names the offset of the next slice.
-export const NOUS_DB_SLICE = 11_500;
+// Technical: a slice and its header within one tool answer page (NOUS_TOOL_RESULT_MAX_CHARS, 40,000, tools.ts); the answer names the offset of the next slice.
+export const NOUS_DB_SLICE = 39_000;
 const TIMEOUT_MS = 15_000;
 // Technical: planning (no rows are read) of a statement that timed out.
 const PLAN_TIMEOUT_MS = 2_000;
@@ -39,7 +40,7 @@ const NOUS_DB_JOIN_KEYS = ["mail_open_messages.token", "mail_open_hits.token"];
 
 /** Grants the reader SELECT on every non-secret column of the schema's tables, after taking back what it held (a renamed column). */
 export async function nousDbGrantReader(pool: pg.Pool): Promise<void> {
-  const client = await pool.connect();
+  const client = await pool.connect().catch((error: unknown) => { throw databaseDown(error); });
   try {
     const schema = (await client.query<{ name: string }>("SELECT quote_ident(current_schema()) AS name")).rows[0]!.name;
     const tables = await client.query<{ rel: string; readable: string | null }>(
@@ -85,7 +86,7 @@ export const NOUS_DB_GUESSED_TABLES = `${guessed.slice(0, -1).join(", ")} and ${
 export const nousDbArgsSchema = z.object({
   sql: z.string().trim().min(1).max(8_000).describe("One read: SELECT, WITH, TABLE, VALUES, EXPLAIN or SHOW (a trailing ; is fine)."),
   limit: z.number().int().min(1).optional().describe("Rows at most (default 100; any number: a long answer is paged by offset)."),
-  offset: z.number().int().min(0).max(100_000_000).optional().describe("Character offset of the next slice of a long answer (11,500 characters a call).")
+  offset: z.number().int().min(0).max(100_000_000).optional().describe("Character offset of the next slice of a long answer (39,000 characters a call).")
 });
 export type NousDbArgs = z.infer<typeof nousDbArgsSchema>;
 
@@ -701,7 +702,8 @@ export const NOUS_DB_COMMON_TABLES = ["nous_messages", "pane_reports", "panes", 
 const SQL_WORDS = new Set(["where", "on", "join", "left", "right", "inner", "outer", "full", "cross", "natural", "lateral", "using", "group", "order", "limit",
   "offset", "having", "union", "except", "intersect", "window", "fetch", "for", "as"]);
 /** Technical: the column list's share of the tool description loaded every turn; 42703/42P01 answers name the other columns. */
-const COLUMNS_CHARS = 3_200;
+// 21/12: 3_200 cut mail_copilot_events once migrations 0486/0488 added plan_id and left; the 15 tables need ~3_250.
+const COLUMNS_CHARS = 3_600;
 const COLUMNS_CACHE_MS = 5 * 60_000;
 /** Technical: how long tools/list (every turn's MCP handshake) waits for the column list before answering without it. */
 const COLUMNS_WAIT_MS = 3_000;
@@ -733,8 +735,12 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
   }
   async function readOnce(args: NousDbArgs): Promise<{ out?: string; error?: string; corrected?: { code: string; sql: string } | null; code?: string; guess?: string; slowPlan?: boolean }> {
     const { text, limit } = nousDbStatement(args);
-    try { await grantReader(); } catch (error) { return { error: readerError(error) }; }
-    const client = await deps.pool.connect();
+    try { await grantReader(); } catch (error) { return { error: readerError(error), ...(errorCauseCode(error) === "DATABASE_DOWN" ? { code: "DATABASE_DOWN" } : {}) }; }
+    const client = await deps.pool.connect().catch((error: unknown) => { throw databaseDown(error); });
+    // Φ2: pg emits a client error when the connection itself fails (pg's "Connection terminated" carries no code).
+    let dropped = false;
+    const drop = () => { dropped = true; };
+    client.on("error", drop);
     try {
       await client.query("BEGIN READ ONLY");
       await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
@@ -746,8 +752,10 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
       const result = await client.query<unknown[]>({ name: `nous_db_${randomUUID().slice(0, 8)}`, text, rowMode: "array" });
       return { out: nousDbRows(result.fields.map((field) => field.name), result.rows, limit) };
     } catch (error) {
+      if (dropped) return { error: error instanceof Error ? error.message : String(error), code: "CONNECTION_DROPPED" };
       return await nousDbErrorText(client, error, args.sql, text, timeoutMs);
     } finally {
+      client.off("error", drop);
       // Destroyed, never pooled again: the rollback ends the transaction with it.
       client.release(true);
     }

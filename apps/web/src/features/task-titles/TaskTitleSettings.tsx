@@ -5,8 +5,22 @@ import {
   type TaskTitleCandidateStatus,
 } from "@space/contracts";
 import { api } from "../../api.js";
+import { SettingsFold, SettingsLabel } from "../settings/SettingsLabel.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { useUiText } from "../ui-language/ui-language.js";
+
+const TOGGLE_ROW = "settings-flat-row settings-flat-toggle-row";
+const NUMBERS = [
+  { key: "perTaskHourAttempts", min: 1, max: 5000, label: "Attempts per task per hour", help: "How many times Space may ask a model for one task's title within an hour." },
+  { key: "perTaskDayAttempts", min: 1, max: 5000, label: "Attempts per task per day", help: "How many times Space may ask a model for one task's title within a day." },
+  { key: "subscriptionReservePercent", min: 0, max: 95, label: "Subscription quota reserve (%)", help: "Titles leave at least this much of each subscription's quota for your own work." }
+] as const;
+
+const BILLING_LABELS: Record<TaskTitleCandidateStatus["billing"], string> = { free: "Free of charge", subscription: "Subscription", unknown: "Unknown billing" };
+const AVAILABILITY_LABELS: Record<TaskTitleCandidateStatus["availability"], string> = { available: "Available", unknown: "Not checked yet", cooldown: "Paused for a while", unavailable: "Unavailable" };
+
 export function TaskTitleSettings() {
+  const t = useUiText();
   const [settings, setSettings] = useState<Settings | null>(null),
     [candidates, setCandidates] = useState<TaskTitleCandidateStatus[]>([]),
     [localModelAvailable, setLocalModelAvailable] = useState(false),
@@ -45,157 +59,64 @@ export function TaskTitleSettings() {
       setPending(false);
     }
   }
+  const saveIds = (key: "allowedProviderIds" | "subscriptionProviderIds", text: string) =>
+    void save({ [key]: text.split(",").map((id) => id.trim()).filter(Boolean) });
   return (
-    <section className="task-title-settings" aria-label="Task titles">
-      <p>
-        Automatic titles and task summaries. Free models first; existing
-        subscription quota can provide fallback. No additional charges.
-      </p>
-      {error ? <p role="alert">{error}</p> : null}
+    <section className="agent-settings-card settings-flat-card task-title-settings" aria-label="Task titles">
+      {error ? <p role="alert">{t(error)}</p> : null}
       {settings ? (
         <>
-          <SpaceToggle
-            className="task-title-toggle"
-            label="Automatic summaries"
-            checked={settings.enabled}
-            disabled={pending}
-            onChange={(checked) => void save({ enabled: checked })}
-          />
+          <SpaceToggle className={TOGGLE_ROW} label="Automatic summaries" ariaLabel="Automatic summaries"
+            help="Space names each task and writes a short summary of it. Free models go first; the subscription quota you already have is the fallback, never a new charge."
+            checked={settings.enabled} disabled={pending} onChange={(enabled) => void save({ enabled })} />
           {/* Without a model here the toggle would do nothing; one already on stays visible so it can be turned off. */}
           {localModelAvailable || settings.localModel ? (
-            <SpaceToggle
-              className="task-title-toggle"
-              label="SpaceApp Model (local CPU)"
-              checked={settings.localModel}
-              disabled={pending}
-              onChange={(checked) => void save({ localModel: checked })}
-            />
+            <SpaceToggle className={TOGGLE_ROW} label="SpaceApp Model (local CPU)" ariaLabel="SpaceApp Model (local CPU)" help="Names tasks first with the model that runs on this machine's CPU."
+              checked={settings.localModel} disabled={pending} onChange={(localModel) => void save({ localModel })} />
           ) : (
-            <p className="task-title-local-model-missing">
-              SpaceApp Model (local CPU): not installed. Run{" "}
-              <code>run-spaceapp install --with-local-model</code> to add it.
-            </p>
+            <div className={TOGGLE_ROW}>
+              <SettingsLabel label="SpaceApp Model (local CPU)" help="Names tasks first with the model that runs on this machine's CPU.">
+                {t("Not installed. Add it with:")} <code>run-spaceapp install --with-local-model</code>
+              </SettingsLabel>
+            </div>
           )}
-          <label>
-            Preferred model
-            <select
-              aria-label="Task title preferred model"
-              disabled={pending}
-              value={settings.preferredCandidateIds[0] ?? ""}
-              onChange={(e) =>
-                void save({
-                  preferredCandidateIds: e.target.value ? [e.target.value] : [],
-                })
-              }
-            >
-              <option value="">Automatic with fallback</option>
-              {candidates.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.displayName} · {c.providerId}
-                </option>
-              ))}
+          <label className="settings-flat-row">
+            <SettingsLabel label="Preferred model" help="The model tried first for titles and summaries. Automatic picks a free one and falls back by itself." />
+            <select aria-label="Task title preferred model" disabled={pending} value={settings.preferredCandidateIds[0] ?? ""}
+              onChange={(event) => void save({ preferredCandidateIds: event.target.value ? [event.target.value] : [] })}>
+              <option value="">{t("Automatic with fallback")}</option>
+              {candidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.displayName} · {candidate.providerId}</option>)}
             </select>
           </label>
-          <div className="provider-settings-grid">
-            {(
-              [
-                ["perTaskHourAttempts", "Attempts per task per hour"],
-                ["perTaskDayAttempts", "Attempts per task per day"],
-                [
-                  "subscriptionReservePercent",
-                  "Subscription quota reserve (%)",
-                ],
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key}>
-                {label}
-                <input
-                  type="number"
-                  aria-label={label}
-                  min={key === "subscriptionReservePercent" ? 0 : 1}
-                  max={key === "subscriptionReservePercent" ? 95 : 5000}
-                  defaultValue={settings[key]}
-                  disabled={pending}
-                  onBlur={(e) => {
-                    const value = Number(e.target.value);
-                    if (value !== settings[key]) {
-                      try {
-                        taskTitleSettingsSchema.parse({
-                          ...settings,
-                          [key]: value,
-                        });
-                        void save({ [key]: value });
-                      } catch {
-                        e.target.value = String(settings[key]);
-                      }
-                    }
-                  }}
-                />
+          <SettingsFold label="Limits and providers" help="How often Space tries again for one task, and which providers it may use.">
+            {NUMBERS.map(({ key, label, help, min, max }) => (
+              <label key={key} className="settings-flat-row">
+                <SettingsLabel label={label} help={help} />
+                <input type="number" aria-label={label} min={min} max={max} defaultValue={settings[key]} disabled={pending}
+                  onBlur={(event) => {
+                    const value = Number(event.target.value);
+                    if (value === settings[key]) return;
+                    if (taskTitleSettingsSchema.safeParse({ ...settings, [key]: value }).success) void save({ [key]: value });
+                    else event.target.value = String(settings[key]);
+                  }} />
               </label>
             ))}
-          </div>
-          <label>
-            Allowed providers
-            <input
-              aria-label="Allowed title providers"
-              placeholder="All eligible connected providers"
-              defaultValue={settings.allowedProviderIds.join(", ")}
-              disabled={pending}
-              onBlur={(e) =>
-                void save({
-                  allowedProviderIds: e.target.value
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }
-            />
-          </label>
-          <label>
-            Allowed subscription providers
-            <input
-              aria-label="Subscription title providers"
-              placeholder="All eligible subscription providers"
-              defaultValue={settings.subscriptionProviderIds.join(", ")}
-              disabled={pending}
-              onBlur={(e) =>
-                void save({
-                  subscriptionProviderIds: e.target.value
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }
-            />
-          </label>
-          <details>
-            <summary>Model availability</summary>
-            <table>
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th>Provider</th>
-                  <th>Usage</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {candidates.map((c) => (
-                  <tr key={c.id}>
-                    <td>{c.displayName}</td>
-                    <td>{c.providerId}</td>
-                    <td>{c.billing}</td>
-                    <td>{c.availability}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p>
-              Providers without a quota endpoint remain Unknown until a request
-              succeeds. Add optional providers using the existing provider
-              connections.
-            </p>
-          </details>
+            <label className="settings-flat-row">
+              <SettingsLabel label="Allowed providers" help="Provider names separated by commas. Leave it empty to use every connected provider." />
+              <input aria-label="Allowed title providers" placeholder={t("All connected providers")} defaultValue={settings.allowedProviderIds.join(", ")} disabled={pending}
+                onBlur={(event) => saveIds("allowedProviderIds", event.target.value)} />
+            </label>
+            <label className="settings-flat-row">
+              <SettingsLabel label="Allowed subscription providers" help="Subscriptions whose spare quota may be used, separated by commas. Leave it empty to use every connected one." />
+              <input aria-label="Subscription title providers" placeholder={t("All connected providers")} defaultValue={settings.subscriptionProviderIds.join(", ")} disabled={pending}
+                onBlur={(event) => saveIds("subscriptionProviderIds", event.target.value)} />
+            </label>
+          </SettingsFold>
+          <SettingsFold label="Model availability" help="The models Space can use for titles now. A provider that reports no quota stays Unknown until a request succeeds.">
+            {candidates.length ? <ul className="task-title-models">
+              {candidates.map((candidate) => <li key={candidate.id}><strong>{candidate.displayName}</strong><small>{candidate.providerId} · {t(BILLING_LABELS[candidate.billing])} · {t(AVAILABILITY_LABELS[candidate.availability])}</small></li>)}
+            </ul> : <p className="settings-flat-note">{t("No models are available.")}</p>}
+          </SettingsFold>
         </>
       ) : null}
     </section>

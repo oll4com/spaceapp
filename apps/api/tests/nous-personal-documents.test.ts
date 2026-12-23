@@ -15,7 +15,9 @@ const documentRequest = { availability: "OPERATOR_ONLY" as const };
 const checked = ["Mail: no document found", "Vault: no document found", "Workspace and Space Memory: no document found"];
 const item = { text: "Φωτογραφία άδειας κυκλοφορίας VW Golf Plus για αποστολή στον Auto Skondras", dataOwner: "PERSONAL" as const, documentRequest,
   about: "Your vehicle registration requested by the repair shop", why: "Only you hold the original document; Space has no copy" };
-const card = { room: room.name, pane: pane.title, title: "Personal document", items: [item], checked };
+const card = { room: room.name, pane: pane.title, title: "Personal document", items: [{ hands: "PERSONAL_DATA" as const, ...item }], checked };
+// Φ1.6: an item with no typed hands is no card; the schema refuses it, its words decide nothing.
+const raisable = (items: readonly object[]) => notifyOperatorArgsSchema.safeParse({ ...card, items }).success;
 
 describe("Personal document requests on space_notify_operator", () => {
   it("accepts operator-only documents in Greek and English from typed metadata", () => {
@@ -26,30 +28,30 @@ describe("Personal document requests on space_notify_operator", () => {
 
   it("does not infer an operator-only document from ownership or document words", () => {
     const ownershipOnly = { text: item.text, dataOwner: item.dataOwner };
-    expect(notHandsRefusal([ownershipOnly])).not.toBeNull();
-    expect(notHandsRefusal([{ text: item.text }])).not.toBeNull();
-    expect(notHandsRefusal([{ ...item, text: "What price should we offer?", documentRequest: undefined }])).not.toBeNull();
+    expect(raisable([ownershipOnly])).toBe(false);
+    expect(raisable([{ text: item.text }])).toBe(false);
+    expect(raisable([{ ...item, text: "What price should we offer?", documentRequest: undefined }])).toBe(false);
   });
 
   it("keeps documents available to Space and unknown availability with Nous, including identity documents", () => {
     for (const availability of ["AVAILABLE_TO_SPACE", "UNKNOWN"] as const) {
-      expect(notHandsRefusal([{ ...item, text: "A copy of your passport", documentRequest: { availability } }])).not.toBeNull();
+      expect(raisable([{ ...item, text: "A copy of your passport", documentRequest: { availability } }])).toBe(false);
     }
   });
 
   it("requires PERSONAL ownership for the document exception", () => {
     for (const dataOwner of ["COMPANY", "BOTH", "NONE", undefined] as const) {
-      expect(notHandsRefusal([{ ...item, dataOwner }])).not.toBeNull();
+      expect(raisable([{ ...item, dataOwner }])).toBe(false);
     }
   });
 
   it("does not let a personal document carry stock, price or reply questions to the operator", () => {
     const question = { text: "Is SK885776 in stock, at what price and what should we reply?", dataOwner: "PERSONAL" as const };
-    expect(notHandsRefusal([item, question])).toContain(question.text);
+    expect(raisable([{ hands: "PERSONAL_DATA", ...item }, question])).toBe(false);
   });
 
   it("keeps SpaceApp tests with the agents even when a document request is declared", () => {
-    expect(notHandsRefusal([{ ...item, text: "Test SpaceApp on your phone" }])).not.toBeNull();
+    expect(notHandsRefusal([{ ...item, hands: "PERSONAL_DATA", text: "Test SpaceApp on your phone" }])).not.toBeNull();
   });
 
   it("preserves document metadata in the tool schema and rejects invalid classification fields", () => {
@@ -65,7 +67,7 @@ describe("Personal document requests on space_notify_operator", () => {
     expect((await tools.execute("space_notify_operator", card, ctx)).ok).toBe(true);
     expect(notify).toHaveBeenCalledWith(owner, room, pane, expect.objectContaining({ items: [expect.objectContaining(item)] }));
     expect(await tools.execute("space_notify_operator", { ...card, items: [{ ...item, documentRequest: { availability: "AVAILABLE_TO_SPACE" } }] }, ctx))
-      .toMatchObject({ ok: false, refused: true, display: "Nous answers this itself" });
+      .toMatchObject({ ok: false, result: expect.stringContaining("hands") });
     expect(notify).toHaveBeenCalledTimes(1);
   });
 

@@ -14,27 +14,31 @@ const BURST_LINKS = 3;
 // One recipient's mail clicked from this many networks is a gateway's farm, not a person (3/12: one mail 931 clicks, 231 IPs, 32 ASNs).
 const FANOUT_NETWORKS = 4;
 
-const SCANNER_UA = /bot\b|crawl|spider|headless|phantom|python|curl|wget|java\/|go-http|okhttp|axios|node-fetch|libwww|httpclient|scan|preview|proofpoint|mimecast|barracuda|safelinks|^mozilla\/5\.0$/i;
-// Cloud, hosting and mail-security networks by ipinfo's "AS<n> <org>": a reader's click does not come from a data centre.
-const DATACENTRE_ORG = /hosting|\bhost|cloud|data ?cent|server|\bvps\b|colo|web services|amazon|google|microsoft|\bovh\b|hetzner|digitalocean|linode|akamai|fastly|oracle|alibaba|tencent|proofpoint|mimecast|barracuda|zscaler|leaseweb|contabo|m247|datacamp|latitude\.sh/i;
-// shortcut: data-centre ASNs whose org name does not say so (seen on our mail 1-3/12); add one when a farm shows a new network.
-const DATACENTRE_ASN = new Set([212238, 42708, 137409, 202448, 43289, 206092, 35526, 22616, 62044, 26211, 22843, 30031, 15324]);
-const SCANNER_RDNS = /amazonaws\.com$|googleusercontent\.com$|(^|\.)google\.com$|outlook\.com$|pphosted\.com$|mimecast|barracuda|messagelabs|\.ovh\.|your-server\.de$|linode|digitalocean|vultr/i;
-// Image proxies fetch the pixel when the reader opens the mail, so their network is no sign of a machine for an open.
-const READER_PROXY = /Google Image Proxy|Yahoo proxy|Outlook proxy/;
+// Data-centre ASNs seen on our mail 1-3/12 (8075: Microsoft Safe Links), sure before the classifier answers; its networkKind judges every other network (migration 0490).
+const DATACENTRE_ASN = new Set([8075, 212238, 42708, 137409, 202448, 43289, 206092, 35526, 22616, 62044, 26211, 22843, 30031, 15324]);
+// Reverse-DNS domains of clouds and mail-security gateways (Proofpoint pphosted.com, Mimecast, Symantec messagelabs.com), matched on whole labels.
+const SCANNER_DOMAINS = ["amazonaws.com", "googleusercontent.com", "google.com", "outlook.com", "pphosted.com", "mimecast.com", "messagelabs.com", "barracudanetworks.com",
+  "your-server.de", "ovh.net", "linode.com", "linodeusercontent.com", "digitalocean.com", "vultrusercontent.com"];
+// Image proxies fetch the pixel when the reader opens the mail, so their network is no sign of a machine for an open (open-tracking.ts mailProxy's names).
+const READER_PROXY = new Set(["Google Image Proxy", "Yahoo proxy", "Outlook proxy"]);
 
+const under = (host: string | null, domains: string[]) => !!host && domains.some((domain) => host.toLowerCase() === domain || host.toLowerCase().endsWith(`.${domain}`));
+// format: http-header — User-Agent comment items (RFC 9110 §10.1.5); Gmail's image proxy names itself "GoogleImageProxy" via "ggpht.com".
+const uaItems = (ua: string | null) => new Set((ua ?? "").toLowerCase().split(/[\s;()]+/));
 const asn = (hit: MailOpenHit) => /^AS(\d+)\b/.exec(hit.isp ?? "")?.[1] ?? null;
 const network = (hit: MailOpenHit) => asn(hit) ?? hit.ip ?? "?";
-const datacentre = (hit: MailOpenHit) => DATACENTRE_ASN.has(Number(asn(hit))) || DATACENTRE_ORG.test(hit.isp ?? "") || SCANNER_RDNS.test(hit.rdns ?? "");
+const datacentre = (hit: MailOpenHit) => DATACENTRE_ASN.has(Number(asn(hit))) || hit.networkKind === "DATACENTRE" || under(hit.rdns, SCANNER_DOMAINS);
 
 /** Why one hit, alone, is a machine's; null when nothing about it says so. */
 function ownSign(hit: MailOpenHit, sentAt: number): string | null {
   const ua = hit.userAgent;
   if (hit.method === "HEAD") return "HEAD request";
-  if (hit.kind === "OPEN" && /(^|\.)google(usercontent)?\.com$/i.test(hit.rdns ?? "") && !/GoogleImageProxy|ggpht\.com/i.test(ua ?? "")) return "Gmail delivery scan";
+  const items = uaItems(ua);
+  if (hit.kind === "OPEN" && under(hit.rdns, ["google.com", "googleusercontent.com"]) && !items.has("googleimageproxy") && !items.has("ggpht.com")) return "Gmail delivery scan";
   if (hit.kind === "OPEN" && hit.proxy === "Apple Mail Privacy") return "Apple privacy prefetch";
-  if (ua !== null && SCANNER_UA.test(ua.trim())) return "scanner user agent";
-  if (datacentre(hit) && !(hit.kind === "OPEN" && READER_PROXY.test(hit.proxy ?? ""))) return "data-centre network";
+  // A bare "Mozilla/5.0" is no browser's: every browser adds its platform and engine.
+  if (hit.agentKind === "AUTOMATED" || ua?.trim() === "Mozilla/5.0") return "scanner user agent";
+  if (datacentre(hit) && !(hit.kind === "OPEN" && READER_PROXY.has(hit.proxy ?? ""))) return "data-centre network";
   const delay = Date.parse(hit.at) - sentAt;
   if (delay >= 0 && delay < AFTER_SEND_MS) return "within 20 s of the send";
   return null;

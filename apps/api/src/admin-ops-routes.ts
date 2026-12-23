@@ -137,7 +137,8 @@ async function buildLaunchReadinessReport(input: {
     input.store.getLatestCodexAppServerHandshake(),
     input.store.getLatestCodexAppServerTurnSmoke(),
     input.store.listEvents(),
-    input.store.listAuditEvents(),
+    // The MCP proof by its action: the newest 500 events of every kind cover about half an hour.
+    input.store.listAuditEventsSince?.({ actions: ["mcp.tool.execute"], since: new Date(0).toISOString() }) ?? input.store.listAuditEvents(),
     input.store.listMemoryEntries({ page: 1, pageSize: 100, sortOrder: "desc" }),
     input.store.listArtifacts({ page: 1, pageSize: 100, sortOrder: "desc" }),
     input.store.listReviewDecisions({ page: 1, pageSize: 100, sortOrder: "desc" }),

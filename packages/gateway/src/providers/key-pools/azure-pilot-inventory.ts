@@ -20,7 +20,7 @@ export function azureModelMetadata(payload: unknown) {
     if (r.litellm_provider !== "azure" || !Array.isArray(r.supported_endpoints) || !r.supported_endpoints.includes("/v1/responses")) continue;
     const tiers = new Map<string, number>([["", 0]]);
     for (const field of Object.keys(r)) {
-      const suffix = /^(?:input|output|cache_read_input)_cost_per_token(_above_(\d+(?:\.\d+)?)([km]?)_tokens)$/.exec(field);
+      const suffix = /^(?:input_|output_|cache_read_input_)cost_per_token(_above_(\d+(?:\.\d+)?)([km]?)_tokens)$/.exec(field);
       if (suffix) tiers.set(suffix[1]!, Number(suffix[2]) * (suffix[3] === "m" ? 1e6 : suffix[3] === "k" ? 1000 : 1));
     }
     const rates: Rates[] = [];

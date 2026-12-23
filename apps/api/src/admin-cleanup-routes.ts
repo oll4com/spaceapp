@@ -1,4 +1,5 @@
 import type {} from "./request-context.js";
+import { hostname } from "node:os";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
@@ -13,6 +14,12 @@ import { parseBody } from "./route-parsing.js";
 import type { KernelCacheReclaimResult } from "./toolbar-system-services.js";
 
 const emptyToolbarActionSchema = z.object({}).strict();
+// Deletes panes: a wrong value is refused, never replaced by a default.
+const panePruneSchema = z.object({
+  olderThanHours: z.number().min(0).default(24),
+  roomId: z.string().min(1).optional(),
+  batchSize: z.number().int().min(1).max(5000).optional()
+}).strict();
 
 export const minimumKernelCacheReclaimBytes = 256 * 1024 * 1024;
 
@@ -174,7 +181,7 @@ export function registerAdminCleanupRoutes(app: FastifyInstance, options: {
         await recordAudit(store, request, {
           action: "admin.memory.reclaimed",
           targetType: "host_memory",
-          targetId: "vm_lab_i",
+          targetId: hostname(),
           metadata: {
             status: result.status,
             killedCliCount: result.cli.killedSessionIds.length,
@@ -211,10 +218,7 @@ export function registerPanePruneRoute(app: FastifyInstance, options: { store: S
       if (request.user?.role !== "ADMIN") {
         return sendApiError(reply, 403, "ADMIN_REQUIRED", "Pane pruning requires the ADMIN role.");
       }
-      const body = (request.body as { olderThanHours?: number; roomId?: string; batchSize?: number } | undefined) ?? {};
-      const olderThanHours = typeof body.olderThanHours === "number" ? Math.max(0, body.olderThanHours) : 24;
-      const roomId = typeof body.roomId === "string" && body.roomId ? body.roomId : undefined;
-      const batchSize = typeof body.batchSize === "number" ? Math.max(1, Math.min(body.batchSize, 5000)) : undefined;
+      const { olderThanHours, roomId, batchSize } = parseBody(panePruneSchema, request.body ?? {});
       const pruneFn = (store as {
         pruneClosedPanes?: (opts?: { olderThanHours?: number; roomId?: string; batchSize?: number }) => Promise<{ deletedPanes: number }>;
       }).pruneClosedPanes;

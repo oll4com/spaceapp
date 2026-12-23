@@ -15,9 +15,10 @@ import { withHoldCode } from "@space/contracts";
  * every revision and path is checked, and only committed content is compared (no working-tree diff, so no clean filter of a
  * repository's config runs).
  */
-// Technical: a slice and its header within the 12,000-character tool result; the answer names the offset of the next slice.
-export const NOUS_GIT_SLICE = 11_500;
+// Technical: a slice and its header within one tool answer page (NOUS_TOOL_RESULT_MAX_CHARS, 40,000, tools.ts); the answer names the offset of the next slice.
+export const NOUS_GIT_SLICE = 39_000;
 const GIT_TIMEOUT_MS = 15_000;
+/** Technical: git's output is buffered in the API process; past it the answer says where it was cut (narrow the revisions or path). */
 const GIT_MAX_BYTES = 4 * 1024 * 1024;
 const execFileAsync = promisify(execFile);
 const REV = /^(?!-)[A-Za-z0-9._/@{}^~+-]{1,200}$/;
@@ -38,11 +39,15 @@ export const nousGitArgsSchema = z.object({
   lines: z.preprocess((value) => typeof value === "string" ? value.trim().replace(/L(?=\d)/gi, "").replace(/\s*(?:-|:|\.\.)\s*/, ",") : value,
     z.string().regex(/^\d{1,6},\d{1,6}$/, 'a line range "start,end"')).optional().describe('file and blame: a line range "start,end" (1-based, inclusive).'),
   limit: z.number().int().min(1).optional().describe("log and branches: how many (default 30; any number, the answer pages)."),
-  offset: z.number().int().min(0).max(100_000_000).optional().describe("Character offset of the next slice of a long answer (11,500 characters a call).")
+  offset: z.number().int().min(0).max(100_000_000).optional().describe("Character offset of the next slice of a long answer (39,000 characters a call).")
 });
 export type NousGitArgs = z.infer<typeof nousGitArgsSchema>;
 
 export interface NousGitDeps { stable?: string; dev?: string; worktrees?: string }
+
+const sides = (rev: string | undefined) => rev?.split(/\.{2,3}/).filter(Boolean) ?? [];
+const grepSyntax = (args: NousGitArgs) => args.grepMode === "fixed" ? "--fixed-strings" : args.grepMode === "extended" ? "--extended-regexp" : "--basic-regexp";
+const runs = (repo: string, args: string[]) => git(repo, args).then(() => true, () => false);
 
 export function createNousGit(deps: NousGitDeps = {}) {
   const repos: Record<string, string> = { stable: deps.stable ?? SPACE_INSTALL_ROOT, dev: deps.dev ?? `${SPACE_INSTALL_ROOT}-dev` };
@@ -69,7 +74,9 @@ export function createNousGit(deps: NousGitDeps = {}) {
   async function checkedOut(branch: string): Promise<string | null> {
     const listed = await git(repos.stable!, ["worktree", "list", "--porcelain"]).catch(() => "");
     const names = listed.split(/\n\n+/).flatMap((entry) => {
+      // format: git
       const path = /^worktree (.+)$/m.exec(entry)?.[1];
+      // format: git
       const head = /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1];
       return path && head && (head === branch || head.endsWith(`/${branch}`)) ? [basename(path)] : [];
     });
@@ -90,7 +97,7 @@ export function createNousGit(deps: NousGitDeps = {}) {
 
   /** Daily Nous errors 14/11 (7/11 14:51 a diff of fix/snip-held-video-paste, a branch no repository had): the branches and tags sharing its words. */
   async function nearRefs(repo: string, revs: Array<string | undefined>): Promise<string> {
-    const names = [...new Set(revs.flatMap((value) => value?.split(/\.{2,3}/) ?? []).map((value) => value.replace(/(?:\^\{[^}]*\}|@\{[^}]*\}|[~^]\d*)+$/, "")).filter(Boolean))];
+    const names = [...new Set(revs.flatMap(sides).map((value) => value.replace(/(?:\^\{[^}]*\}|@\{[^}]*\}|[~^]\d*)+$/, "")).filter(Boolean))];
     const unknown = (await Promise.all(names.map(async (name) => await git(repo, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]).then(() => null, () => name))))
       .filter((name): name is string => name !== null);
     if (!unknown.length) return "";
@@ -103,10 +110,17 @@ export function createNousGit(deps: NousGitDeps = {}) {
       : `\nNo branch, tag or commit ${unknown.join(", ")} in this repository: op "branches" lists the branches, op "log" the commits.`;
   }
 
+  /** The sides of these revisions (a..b has two) that name no object here. */
+  async function unresolved(repo: string, revs: Array<string | undefined>): Promise<string[]> {
+    const names = [...new Set(revs.flatMap(sides))];
+    const known = await Promise.all(names.map((name) => runs(repo, ["rev-parse", "--verify", "--quiet", `${name}^{object}`])));
+    return names.filter((_, index) => !known[index]);
+  }
+
   function argv(args: NousGitArgs): string[] {
     const at = args.rev ?? "HEAD";
     const paths = args.path ? ["--", args.path] : [];
-    const mode = args.grepMode === "fixed" ? "--fixed-strings" : args.grepMode === "extended" ? "--extended-regexp" : "--basic-regexp";
+    const mode = grepSyntax(args);
     if ((args.op === "file" || args.op === "blame") && !args.path) throw new Error(`${args.op} needs the path of a file.`);
     if (args.op === "grep" && !args.grep) throw withHoldCode(new Error('grep needs grep: the text to find in the files (path narrows it to a folder or file).'), "SCHEMA");
     if (args.path && deniedPath(args.path)) throw withHoldCode(new Error("That path looks like a secret (keys, tokens, cookies, .env, .config, secrets/): it is never read."), "SECRET_PATH");
@@ -127,25 +141,30 @@ export function createNousGit(deps: NousGitDeps = {}) {
   return {
     async run(given: NousGitArgs): Promise<string> {
       // R51-3 (3/11 10:51 UTC: "stable..dev" unknown): stable's branch is main; no repository has a branch named stable.
+      // format: git
       const named = (value: string | undefined) => value?.replace(/(?<![\w/-])stable(?![\w/-])/g, "main");
       const args = { ...given, ...(given.rev ? { rev: named(given.rev) } : {}), ...(given.base ? { base: named(given.base) } : {}) };
       const repo = await repoPath(args.repo);
       const command = argv(args);
       let out = await git(repo, command).catch(async (error: Error) => {
-        // Git's regex error needs the syntax and a usable next call, rather than a generic tool failure.
         // git grep exits 1 with nothing on stderr when no line matches: an answer, not a failure.
         const exit = error.cause as { code?: unknown; stderr?: string } | undefined;
         if (args.op === "grep" && exit?.code === 1 && !exit.stderr?.trim()) return `No line at ${args.rev ?? "HEAD"} matches.`;
-        if ((args.op === "log" || args.op === "grep") && args.grep && /^git: fatal: (?:command line|-e option), /i.test(error.message)) throw withHoldCode(new Error(`Invalid git ${args.op === "log" ? "log " : ""}grep (${args.grepMode ?? "basic"}): ${error.message}\n`
-          + 'Retry space_git with grepMode "extended" for alternatives such as "regex|run-spaceapp|install", or grepMode "fixed" for literal text (including backslashes and braces). POSIX regex, not JavaScript regex.'), "SCHEMA");
-        // R51-3 (3/11: 5 reads failed on a commit or file the other repository had, e.g. a file on dev not yet promoted): name that repository.
-        if (!/unknown revision|bad revision|bad object|does not exist in|no such path|invalid object name|exists on disk, but not in/i.test(error.message)) throw error;
+        // Git's own fatal exit; what was wrong is asked of git again by exit code, never read from its words.
+        if (exit?.code !== 128) throw error;
+        const at = args.rev ?? "HEAD";
+        const missing = await unresolved(repo, [at, args.base]);
         // Daily Nous errors 14/11 (7/11 15:45 "short object ID 2e50 is ambiguous" ×6): git lists the candidates; the answer names the next call.
-        const short = /short object ID (\S+) is ambiguous/.exec(error.message)?.[1];
-        if (short) throw withHoldCode(new Error(`${error.message}\n${short} names several objects: call again with a longer id (7 or more characters) of the commit, or find it with op "log".`), "AMBIGUOUS_REF");
+        for (const short of missing.filter((name) => /^[0-9a-f]{4,39}$/i.test(name))) {
+          if ((await git(repo, ["rev-parse", `--disambiguate=${short}`]).catch(() => "")).trim().split("\n").length > 1) throw withHoldCode(new Error(`${error.message}\n${short} names several objects: call again with a longer id (7 or more characters) of the commit, or find it with op "log".`), "AMBIGUOUS_REF");
+        }
+        if (!missing.length && args.grep && !await runs(repo, ["log", "--max-count=0", `--grep=${args.grep}`, grepSyntax(args), "HEAD"])) throw withHoldCode(new Error(`Invalid git ${args.op === "log" ? "log " : ""}grep (${args.grepMode ?? "basic"}): ${error.message}\n`
+          + 'Retry space_git with grepMode "extended" for alternatives such as "regex|run-spaceapp|install", or grepMode "fixed" for literal text (including backslashes and braces). POSIX regex, not JavaScript regex.'), "SCHEMA");
+        const missingPath = !missing.length && (args.op === "file" || args.op === "blame") && !await runs(repo, ["cat-file", "blob", `${sides(at).at(-1) ?? "HEAD"}:${args.path}`]);
+        // R51-3 (3/11: 5 reads failed on a commit or file the other repository had, e.g. a file on dev not yet promoted): name that repository.
+        if (!missing.length && !missingPath) throw error;
         const others = Object.keys(repos).filter((name) => repos[name] !== repo);
         const holding = (await Promise.all(others.map(async (name) => await git(repos[name]!, command).then(() => name, () => null)))).filter(Boolean);
-        const missingPath = Boolean(args.path) && /does not exist in|exists on disk|no such path/i.test(error.message);
         const what = missingPath ? args.path : args.rev ?? "It";
         if (holding.length) throw withHoldCode(new Error(`${error.message}\n${what} is in ${holding.map((name) => `${name} (${repos[name!]})`).join(" and ")}: call again with repo "${holding[0]}".`), "NOT_FOUND");
         if (missingPath) throw withHoldCode(new Error(`${error.message}${await nearPaths(repo, args.rev ?? "HEAD", args.path!)}`), "NOT_FOUND");

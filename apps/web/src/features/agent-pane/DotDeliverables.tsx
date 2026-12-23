@@ -4,6 +4,7 @@ import { api } from "../../api.js";
 import { Download, File, Folder } from "../ui-theme/app-icons.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
+// format: file-path
 const previewable = /\.(txt|md|csv|json|png|jpe?g|gif|webp|pdf|mp3|wav|mp4|webm)$/i;
 export function dotWorkspaceFileUrl(dotId: string, path: string, download: boolean): string {
   return `/api/dots/${encodeURIComponent(dotId)}/workspace/file?path=${encodeURIComponent(path)}${download ? "&download=1" : ""}`;

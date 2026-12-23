@@ -1,15 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { DotMemory, DotMemoryScope, DotProfile } from "@space/contracts";
 import { api } from "../../api.js";
+import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
 const scopeLabels: Record<DotMemoryScope, string> = { DOT: "This Dot", PROJECT: "Project", SHARED: "Shared with all Dots" };
 const filters: Array<{ value: DotMemoryScope | "ALL"; label: string }> = [
   { value: "ALL", label: "All" }, { value: "DOT", label: "This Dot" }, { value: "PROJECT", label: "Projects" }, { value: "SHARED", label: "Shared" }
 ];
-function when(iso: string): string {
-  try { return new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }); } catch { return iso; }
-}
 
 /** The Dot's own memory: what it remembers, where it came from, and real edits and deletion. */
 export function DotMemoryPanel({ dot, roomId, read = api.dotMemories, create = api.createDotMemory, update = api.updateDotMemory, remove = api.deleteDotMemory }: {
@@ -93,7 +91,7 @@ export function DotMemoryPanel({ dot, roomId, read = api.dotMemories, create = a
             <button type="button" disabled={busy} onClick={() => setEditing(null)}>{t("Cancel")}</button>
           </div>
         </form> : <p className="dots-memory-text">{memory.text}</p>}
-        <span>{t(scopeLabels[memory.scope])}{memory.scope === "PROJECT" && memory.projectKey ? ` · ${memory.projectKey}` : ""} · {memory.source === "USER" ? t("Added by you") : t("Saved by {name}", { name: dot.name })} · {when(memory.updatedAt)}</span>
+        <span>{t(scopeLabels[memory.scope])}{memory.scope === "PROJECT" && memory.projectKey ? ` · ${memory.projectKey}` : ""} · {memory.source === "USER" ? t("Added by you") : t("Saved by {name}", { name: dot.name })} · {formatAppDateTime(memory.updatedAt)}</span>
         {confirming === memory.memoryId ? <div className="dots-memory-actions" role="group" aria-label={t("Confirm forgetting")}>
           <span>{t("Forget this memory permanently?")}</span>
           <button type="button" className="dots-memory-forget" disabled={busy} onClick={() => void run(() => remove(dot.dotId, memory.memoryId), t("The memory could not be deleted.")).then(() => setConfirming(null))}>{t("Forget")}</button>

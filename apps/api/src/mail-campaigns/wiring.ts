@@ -1,3 +1,4 @@
+import type { TextClassify } from "../text-classifier.js";
 import { hkdfSync } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { SpaceStore } from "@space/runtime";
@@ -43,6 +44,8 @@ export interface MailCampaignsWiring extends MailCampaignsRouteDependencies {
   mailTracker?: { current?: MailTracker; relay: string | null; relays?: Record<string, string> };
   /** Tests replace the reverse DNS and ipinfo.io lookup of a hit's IP. */
   lookup?: typeof lookupIp;
+  /** The kind of a hit's ISP and user agent (mail-hit-verdict.ts); absent: hits are judged without them. */
+  classify?: TextClassify;
   /** Instance job mail-campaign-sender (stable only): mails approved campaigns every 15 s. */
   senderJob: boolean;
   /** Instance job mail-campaign-health (stable only): address health and Gmail senders' bounces and replies every 10 minutes. */
@@ -127,7 +130,7 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
     }
     return [...people.values()];
   };
-  const service = createMailCampaignsService({ repository, transports, vm_lab_f: deps.vm_lab_f, log: deps.log, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
+  const service = createMailCampaignsService({ repository, transports, vm_lab_f: deps.vm_lab_f, log: deps.log, classify: deps.classify, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
     notify: deps.notifications, mailPane, coversApproval: deps.coversApproval,
     ownMailboxes: async (owner) => (await deps.google()?.googleAccounts(owner).catch(() => []) ?? []).map((account) => account.email),
     seedMessage: async (owner, account, messageId) => {

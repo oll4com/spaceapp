@@ -22,7 +22,7 @@ import { browserKeyboardInputs } from "../osk-keyboard/pane-keyboard-input.js";
 import type { BrowserPaneKeyboardInput } from "./events.js";
 import { useBrowserAudio } from "./useBrowserAudio.js";
 import { useBrowserPaneAudible } from "./browser-audio-gate.js";
-import { loadSharedBrowserStatus } from "./browser-status.js";
+import { isBrowserHostAway, isUnavailableV2Feature, loadSharedBrowserStatus } from "./browser-status.js";
 import {
   BROWSER_PANE_ACTION_EVENT,
   parseBrowserPaneActionDetail,
@@ -53,14 +53,6 @@ interface PendingBrowserInputAck {
   timeoutId: number;
 }
 
-function isUnavailableV2Feature(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "status" in error) {
-    const status = (error as { status?: unknown }).status;
-    if (status === 404 || status === 405 || status === 501) return true;
-  }
-  return error instanceof Error && error.message.toLowerCase().includes("legacy browser host");
-}
-
 type BrowserFrameMessage =
   | { type: "ready"; paneId: string; sessionId: string }
   | { type: "frame"; frame: BrowserFrame }
@@ -88,6 +80,7 @@ export function ManagedYouTubeBrowser({ pane, agentNumber, observerOnly = false,
   const [, setStreamFps] = useState<number | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hostAwayRef = useRef(false);
   const [transportPaused, setTransportPaused] = useState(false);
   const frameShellRef = useRef<HTMLDivElement | null>(null);
   const streamedViewportRef = useRef<{ width: number; height: number } | undefined>(undefined);
@@ -273,10 +266,12 @@ export function ManagedYouTubeBrowser({ pane, agentNumber, observerOnly = false,
           });
           return;
         }
+        hostAwayRef.current = isBrowserHostAway(err);
         setError(err instanceof Error ? err.message : t("YouTube session failed to load"));
         updateBrowserStreamTelemetry("error");
       }
     } catch (err) {
+      hostAwayRef.current = isBrowserHostAway(err);
       setError(err instanceof Error ? err.message : t("YouTube session failed to load"));
       updateBrowserStreamTelemetry("error");
     } finally {
@@ -301,9 +296,7 @@ export function ManagedYouTubeBrowser({ pane, agentNumber, observerOnly = false,
   }, [pane.id]);
 
   useEffect(() => {
-    if (!error || response || observerOnly || !mountedRef.current) return;
-    const retryable = /UPSTREAM_UNAVAILABLE|BROWSER_HOST_UNAVAILABLE|network|fetch|502|503/i.test(error);
-    if (!retryable) return;
+    if (!error || response || observerOnly || !mountedRef.current || !hostAwayRef.current) return;
     retryCountRef.current += 1;
     retryTimerRef.current = window.setTimeout(() => void loadOrStart(), Math.min(15000, 1000 * 2 ** Math.min(retryCountRef.current, 4)));
     return () => { if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current); };
@@ -744,7 +737,7 @@ export function ManagedYouTubeBrowser({ pane, agentNumber, observerOnly = false,
         />
         {!activeFrame?.screenshotDataUrl && !receivedLiveFrame ? (
           <div className="youtube-frame-empty" role="status">
-            {pending ? <Loader2 aria-hidden="true" /> : <MousePointer2 aria-hidden="true" />}
+            {pending ? <Loader2 className="spin" aria-hidden="true" /> : <MousePointer2 aria-hidden="true" />}
           </div>
         ) : null}
       </div>

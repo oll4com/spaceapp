@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
-import type { DotProfile, Pane } from "@space/contracts";
+import { VOICE_TURN, type DotProfile, type Pane } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { DotsRepository } from "@space/db";
 
@@ -102,7 +102,7 @@ export function createDotLiveService(deps: DotLiveDeps) {
     }
     const requestKey = `live-${createHash("sha256").update(`${input.liveSessionId}:${input.requestId}`).digest("hex").slice(0, 40)}`;
     try {
-      await deps.send({ pane: target.pane, sessionId: target.sessionId, owner, content: `(Voice) ${input.text}`, requestKey });
+      await deps.send({ pane: target.pane, sessionId: target.sessionId, owner, content: `${VOICE_TURN} ${input.text}`, requestKey });
     } catch (error) {
       if (!(error instanceof SpaceConflictError)) throw error;
       if (goal?.status === "ACTIVE" || goal?.status === "PAUSED") {

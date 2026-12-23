@@ -1,11 +1,13 @@
 export interface LiveSessionStats {
   sessionActive: boolean;
   sessionStartedAt?: number;
-  sessionDurationSec: number;
   /** From the start of a connection to the first ready (active or listening) status. */
   connectMs?: number;
-  /** From the end of the user's last utterance to the first spoken reply. */
-  lastReplyMs?: number;
+  /** From the end of each user utterance to the spoken reply, oldest first. */
+  replyMs: number[];
+  /** The model that wrote the last reply and its time; only providers answered by Space's voice delegate report it. */
+  answerModel?: string;
+  answerMs?: number;
 
   // Actual payload dispatched to OpenAI API
   model: string;
@@ -34,8 +36,6 @@ export interface LiveSessionStats {
   fractionLost?: number;
   jitterMs?: number;
   roundTripTimeMs?: number; // RTT latency in ms
-  currentAudioInputLevel: number;
-  currentAudioOutputLevel: number;
 
   // DataChannel Message Telemetry
   eventsSentCount: number;
@@ -77,9 +77,16 @@ export interface LiveSessionStats {
 
 }
 
+/** What one connection measures; a new connection starts from here. */
+export const unmeasuredLiveSession = {
+  connectMs: undefined, replyMs: [], answerModel: undefined, answerMs: undefined, roundTripTimeMs: undefined, jitterMs: undefined,
+  bytesSent: 0, bytesReceived: 0, packetsSent: 0, packetsReceived: 0, packetsLost: 0, eventsSentCount: 0, eventsReceivedCount: 0,
+  lastEventSent: undefined, lastEventReceived: undefined, lastError: undefined
+} satisfies Partial<LiveSessionStats>;
+
 export const initialLiveSessionStats: LiveSessionStats = {
+  ...unmeasuredLiveSession,
   sessionActive: false,
-  sessionDurationSec: 0,
   model: "gpt-live-1",
   delegatedModel: "gpt-5.6-luna",
   delegatedReasoningEffort: "low",
@@ -93,15 +100,6 @@ export const initialLiveSessionStats: LiveSessionStats = {
   iceConnectionState: "idle",
   signalingState: "idle",
   dataChannelState: "idle",
-  bytesSent: 0,
-  bytesReceived: 0,
-  packetsSent: 0,
-  packetsReceived: 0,
-  packetsLost: 0,
-  currentAudioInputLevel: 0,
-  currentAudioOutputLevel: 0,
-  eventsSentCount: 0,
-  eventsReceivedCount: 0,
   mcpRecentToolCalls: [],
   updatedAtMs: Date.now()
 };

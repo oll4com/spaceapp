@@ -40,7 +40,7 @@ export async function hibernatablePanes(deps: {
     if (!minutesByOwner.has(ownerUserId)) minutesByOwner.set(ownerUserId, paneHibernateMinutes(await deps.store.getUserSettings(ownerUserId)));
     const minutes = minutesByOwner.get(ownerUserId)!;
     if (minutes === 0) continue;
-    const panes = (await deps.store.listPanes(room.id)).filter((pane) => !pane.isClosed && pane.mode === "TERMINAL" && pane.terminalRuntimeId !== "cli:root");
+    const panes = (await deps.store.listPanes(room.id, false, true)).filter((pane) => !pane.isClosed && pane.mode === "TERMINAL" && pane.terminalRuntimeId !== "cli:root");
     if (panes.length === 0) continue;
     const details = await deps.readDetails(room.id);
     for (const pane of panes) {
@@ -97,7 +97,7 @@ export async function runsBackgroundJob(rootPid: number, read: (pid: number) => 
     seen.add(pid);
     const proc = await read(pid);
     if (!proc) continue;
-    if (SHELLS.has(proc.comm) && (proc.start - root.start) / CLOCK_TICKS >= LATE_CHILD_S && !/mcp/i.test(proc.cmdline)) return true;
+    if (SHELLS.has(proc.comm) && (proc.start - root.start) / CLOCK_TICKS >= LATE_CHILD_S && !proc.cmdline.toLowerCase().includes("mcp")) return true;
     pending.push(...proc.children);
   }
   return false;

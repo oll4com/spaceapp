@@ -83,6 +83,7 @@ function mobileImage(signal: AbortSignal): Promise<string> {
   }), signal, 8000).finally(() => { delete callbacks[id]; });
 }
 function dataUrlBlob(url: string): Blob {
+  // format: mime
   if (!url.startsWith("data:image/png;base64,")) throw new Error("Capture returned an invalid image.");
   const raw = atob(url.slice(url.indexOf(",") + 1));
   return new Blob([Uint8Array.from(raw, c => c.charCodeAt(0))], { type: "image/png" });

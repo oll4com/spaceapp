@@ -47,15 +47,16 @@ export function registerEngineerCopilotAgentRoutes(app: FastifyInstance, service
     const query = parseQuery(z.object({ status: engineerProjectStatusSchema.optional() }).strict(), request.query ?? {});
     return { projects: await service.projects(owner, query.status ? [query.status] : undefined) };
   });
-  handle("get", "projects/:id", BOTH, async ({ owner }, request) => {
+  handle("get", "projects/:id", BOTH, async ({ owner, role }, request) => {
     const projectId = id(request, engineerProjectIdSchema);
-    return { project: await service.project(owner, projectId), events: await service.events(owner, { projectId }) };
+    const project = await service.project(owner, projectId);
+    return { project, events: await service.events(owner, { projectId }), ...(role === "LEAD" && project.status === "QUEUED" ? { similar: await service.similar(owner, project) } : {}) };
   });
 
   // ---- the lead
   handle("post", "projects", ["LEAD"], async ({ owner, pane }, request) => {
     const body = z.object({}).passthrough().parse(request.body ?? {});
-    const result = await service.submit(owner, { source: "LEAD", ...body }, service.metadata(pane).settings, pane.id);
+    const result = await service.submit(owner, { source: "LEAD", ...body }, pane.id);
     await deps.audit(request, "engineer_copilot.project.submit", result.project.id, { paneId: pane.id, duplicateOf: result.duplicateOf });
     return result;
   });

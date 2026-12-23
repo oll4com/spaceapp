@@ -70,6 +70,18 @@ describe("CLI maintenance manager", () => {
     expect(calls[0]?.args.join(" ")).not.toMatch(/doctor|update|upgrade|codex|claude|bash|sh -c/i);
   });
 
+  it("sees the active run behind 501 newer runs of other kinds", async () => {
+    const store = new InMemorySpaceStore();
+    const manager = new CliMaintenanceManager({ store, dispatcher: { dispatch: vi.fn(async () => undefined) } });
+    const first = await manager.start({ mode: "CHECK" }, "user:admin");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
+    try {
+      for (let index = 0; index < 501; index += 1) store.createAdminOperationRun({ operationType: "SPACE_RELEASE", actorUserId: null, summary: "Release" });
+      await expect(manager.start({ mode: "CHECK" }, "user:admin")).rejects.toMatchObject({ code: "CLI_MAINTENANCE_IN_PROGRESS" });
+      expect((await manager.list()).map((run) => run.id)).toEqual([first.id]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("serializes check and update runs across the durable store", async () => {
     const dispatcher: CliMaintenanceDispatcher = { dispatch: vi.fn(async () => undefined) };
     const store = new InMemorySpaceStore();

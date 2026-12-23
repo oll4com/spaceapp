@@ -195,8 +195,8 @@ describe("first-owner setup", { timeout: 60_000 }, () => {
   it("shows the owner a first-run checklist before the setup claim", () => {
     render(<OwnerSetupScreen expiresAt={null} onClaim={vi.fn(async () => undefined)} />);
 
-    expect(screen.getByText(/shown at the end of/i).textContent).toMatch(/spaceapp install/i);
-    expect(screen.getByText(/spaceapp owner rotate-setup-token/i)).toBeTruthy();
+    expect(screen.getByText(/shown at the end of/i).textContent).toMatch(/npx --yes run-spaceapp@latest install/);
+    expect(screen.getByText("npx --yes run-spaceapp@latest owner rotate-setup-token")).toBeTruthy();
     expect(screen.queryByText(/spaceapp init/i)).toBeNull();
     expect(screen.getByRole("heading", { name: "After you sign in" })).toBeTruthy();
     expect(screen.getByText(/register only the workspaces/i)).toBeTruthy();

@@ -1,11 +1,13 @@
-import { nousAnswerIntent, withHoldCode, type ClipboardItem, type NousDecision, type NousDecisionAction, type NousMessage, type SpaceNotification } from "@space/contracts";
+import { withHoldCode, type ClipboardItem, type NousDecision, type NousDecisionAction, type NousDecisionOptionId, type NousMessage, type SpaceNotification } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
+import type { TextClassify } from "../text-classifier.js";
 import { cardStems, foldText, titleWords } from "./pane-notices.js";
+import { CARD_ANSWER, SPACE_ANSWERED } from "../space-lines.js";
 export { resetAskHold } from "./failed-signin-reset-ask.js";
 
-/** c596bec3: an affirmative option approves the pane instruction even when the option omits its deletion step. */
-export function predictedPaneText(answer: string, action: NousDecision["action"] | undefined): string | undefined {
-  return action?.type === "PANE_TEXT" && nousAnswerIntent(answer) === "APPROVE" ? action.text : undefined;
+/** c596bec3: a predicted approve runs the pane instruction even when the option omits its deletion step. */
+export function predictedPaneText(optionId: NousDecisionOptionId, action: NousDecision["action"] | undefined): string | undefined {
+  return action?.type === "PANE_TEXT" && optionId === "approve" ? action.text : undefined;
 }
 
 // Daily Nous errors 29/11 (nous_msg:35d48a26 «Η έκδοση 0.1.13 δεν έχει όλες τις διορθώσεις που ζήτησα!!!»): decision 18b02cd5 asked to publish
@@ -48,19 +50,20 @@ export function manualForAutomaticHold(card: { pick: string; context: string }):
     + "or say in the body why no automatic route exists. Then ask again (in this turn it passes). Nothing asked."];
 }
 
-// Operator 17/12 (Temu/Will Zhu: declined 16/12, «μην κανεις τιποτα και μην μου ξναβγαλεις αυτην την εκκρεμοτητα!!», asked again 33 min later): a written answer that forbids is a no, as Decline.
-const FORBIDS = /(?<!\p{L})(?:μην?|ποτε|σταματα|never|don'?t|do not|stop)(?!\p{L})/u;
-/** How long the operator's no holds its subject after their answer: a written «μην …» with no end, a bare Decline a day (a newer version or draft may follow), else 0. */
-export function refusalHoldMs(decision: Pick<NousDecision, "status" | "answer">): number {
-  if (decision.status !== "ANSWERED" && decision.status !== "DECLINED") return 0;
-  if (FORBIDS.test(foldText(decision.answer ?? ""))) return Number.POSITIVE_INFINITY;
+/** How long the operator's no holds: the scope they chose (Φ1.3 (4): a day, or until they raise it); a bare Decline a day (a newer version or draft may follow); else 0. */
+export function refusalHoldMs(decision: Pick<NousDecision, "status" | "answer" | "refs">): number {
+  if (decision.status !== "DECLINED") return 0;
+  const until = decision.refs.refusal?.until;
+  if (until) return until === "ALWAYS" ? Number.POSITIVE_INFINITY : 24 * 3_600_000;
   // A Decline with words ("No: not before 18:00") is answered by acting on them, as before.
-  return decision.status === "DECLINED" && !decision.answer?.trim() ? 24 * 3_600_000 : 0;
+  return decision.answer?.trim() ? 0 : 24 * 3_600_000;
 }
+/** Whether a refused decision's scope reaches a new ask: its own action only (ACTION), else its subject (TOPIC, and a bare Decline). */
+export const refusalCovers = (decision: Pick<NousDecision, "refs">, sameAction: boolean, sameSubject: boolean) => decision.refs.refusal?.subject === "ACTION" ? sameAction : sameSubject;
 
 export const REFUSED_SUBJECT = "That is their no to this subject, whatever the action or wording: no card about it again unless the operator raises it themselves. Nothing asked.";
 /** Whether the operator's no still holds an ask on its subject; their own turn (they raised it) asks again. */
-export const refusedBy = (turn: { reason?: string; operatorMessage?: { person?: boolean } | null } | undefined, now: number) => (decision: Pick<NousDecision, "status" | "answer" | "answeredAt" | "createdAt">): boolean =>
+export const refusedBy = (turn: { reason?: string; operatorMessage?: { person?: boolean } | null } | undefined, now: number) => (decision: Pick<NousDecision, "status" | "answer" | "refs" | "answeredAt" | "createdAt">): boolean =>
   !(turn?.reason === "OPERATOR" && turn.operatorMessage?.person === true) && now - Date.parse(decision.answeredAt ?? decision.createdAt) < refusalHoldMs(decision);
 
 /** Operator 17/12 (Temu mailrev:ce0KerYWNOWI stayed open after two declines and «μην …», so Nous asked again): the Mail review a refused decision names is rejected. */
@@ -71,7 +74,7 @@ export function declinedMailReview(decision: Pick<NousDecision, "action" | "refs
 }
 
 // Card answers and Space's own lines are written as OPERATOR rows but quote Nous's question, so their words are not the operator's.
-export const NOT_THEIR_WORDS = /^\[[^\]]*\]\s*(?:My answer to|Space answered)/;
+export const NOT_THEIR_WORDS = new RegExp(`^\\[[^\\]]*\\]\\s*(?:${CARD_ANSWER} to|${SPACE_ANSWERED})`);
 // Scope of the check, not a read limit: older words were acted on already (7 days to 30/11: 6 h held 25 of 69 asks, both misses among them; no window held 58).
 const SAID_WITHIN_MS = 6 * 3_600_000;
 
@@ -83,17 +86,30 @@ const SAID_WITHIN_MS = 6 * 3_600_000;
 // the e2d template and servers/cloud. Function words and Space's own names say no subject; the footer is Space's text, not the operator's.
 export const NO_SUBJECT = new Set(["space", "nous", "οπως", "επιση", "αλλα", "μονο", "θελω"]);
 
+// 22/12: the UnboxExpert colours ask was held by a message about the vm_lab_j audit (43 holds in 7 days): shared words only find the message, the model says whether it is the same subject.
+const SAME_SUBJECT = "The text is a JSON object: a card an assistant wants to ask its operator (title, body, pick) and a message the operator wrote earlier. "
+  + "A message that starts with 'My answer to \"...\":' quotes another card's title; only what follows the quote is the operator's. "
+  + "SAME_SUBJECT: the operator's own words say something about what the card asks (the same product and matter: what they want, a limit, a yes or a no). "
+  + "OTHER: they only share words, a product name or a general approval of something else.";
+
 // engproj:_lnP2HmS1zIr (decision 98a2aa42, 14/12): the STACKIT mail the operator ordered in nous_msg:050c4d50 was held twice in the turn answering it; that turn's words are its brief.
-export function operatorSaidHold(messages: readonly NousMessage[], title: string, body: string, now = Date.now(), pick = "", answering: readonly string[] = []): [string, string] | null {
+export async function operatorSaidHold(messages: readonly NousMessage[], title: string, body: string, now = Date.now(), pick = "", answering: readonly string[] = [], classify?: TextClassify): Promise<[string, string] | null> {
   const asked = new Set([...cardStems(title)].filter((stem) => !NO_SUBJECT.has(stem)));
-  const shared = (row: NousMessage) => [...cardStems(row.content.split("[[Attachments")[0]!)].filter((stem) => asked.has(stem)).length;
-  const said = messages.filter((row) => row.kind === "OPERATOR" && now - Date.parse(row.createdAt) <= SAID_WITHIN_MS && !NOT_THEIR_WORDS.test(row.content))
+  const words = (row: NousMessage) => row.content.split("[[Attachments")[0]!;
+  const shared = (row: NousMessage) => [...cardStems(words(row))].filter((stem) => asked.has(stem)).length;
+  const hits = messages.filter((row) => row.kind === "OPERATOR" && now - Date.parse(row.createdAt) <= SAID_WITHIN_MS && !NOT_THEIR_WORDS.test(row.content))
     .map((row) => ({ row, shared: shared(row) })).filter((hit) => hit.shared >= 2 && hit.shared >= asked.size / 4)
-    .sort((left, right) => right.shared - left.shared || right.row.createdAt.localeCompare(left.row.createdAt))[0]?.row;
-  if (!said || body.includes(said.id) || answering.includes(said.id)) return null;
-  return ["The operator wrote about this", `The operator wrote about this at ${said.createdAt.slice(11, 16)} UTC (${said.id}): "${said.content.slice(0, 300)}". ${pick ? `Your pick: «${pick.slice(0, 200)}». ` : ""}`
-    + "An ask whose options go against their newest word on it is answered no (29/11: the Gateway budget and IMAP asks). Build the options from what they said; "
-    + `if it still needs asking, name ${said.id} in the body and say how the ask follows it. Nothing asked.`];
+    .sort((left, right) => right.shared - left.shared || right.row.createdAt.localeCompare(left.row.createdAt));
+  for (const { row: said } of hits) {
+    if (body.includes(said.id) || answering.includes(said.id)) return null;
+    const read = await classify?.({ question: SAME_SUBJECT, kinds: ["SAME_SUBJECT", "OTHER"], text: JSON.stringify({ card: { title, body, pick }, operatorMessage: words(said) }) });
+    // Unsure or unanswered holds, as before: a hold costs Nous one more call, a wrong ask costs the operator.
+    if (read?.kind === "OTHER" && read.confidence >= 0.8) continue;
+    return ["The operator wrote about this", `The operator wrote about this at ${said.createdAt.slice(11, 16)} UTC (${said.id}): "${said.content.slice(0, 300)}". ${pick ? `Your pick: «${pick.slice(0, 200)}». ` : ""}`
+      + "An ask whose options go against their newest word on it is answered no (29/11: the Gateway budget and IMAP asks). Build the options from what they said; "
+      + `if it still needs asking, name ${said.id} in the body and say how the ask follows it. Nothing asked.`];
+  }
+  return null;
 }
 
 const TICKETS = /\bq-\d{8}-\d{6}-[0-9a-f]{4}\b/g;

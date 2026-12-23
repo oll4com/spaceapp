@@ -35,8 +35,8 @@ never call these tools.
 ## Loop
 
 1. `space_monitoring_next` until `done=true`. It brings a `REVIEW_DECIDED` (a held change a person approved or declined) first,
-   then an `ANSWER` to one of your questions, then the oldest `BRIEF`. A brief from `WATCH` is a critical alert whose name one of your
-   PLAYBOOK memories carries: follow that playbook.
+   then an `ANSWER` to one of your questions, then the oldest `BRIEF`. A brief from `WATCH` is an alert the watcher
+   read (collector, guardian, Sentry, Space Memory or Nous): follow the playbook it names; with none, find the cause first.
 2. A brief: recall memory first (`space_monitoring_memory_recall` with the alert's instance or host as `target`), then look:
    - `space_monitoring_summary`: what fires now and whether the collector answers.
    - `space_monitoring_alerts` (`all=true` for the 30-day history: a flapping alert shows as many episodes).
@@ -69,7 +69,7 @@ never call these tools.
    A held change whose target is already there (the alert stopped firing, the service restarted since the review) is yours to close:
    `space_monitoring_action_finish {status: SUPERSEDED, evidence}`, never left for the operator; the watcher also does it itself.
 5. Save what worked as a PLAYBOOK (`space_monitoring_memory_remember`, `key` = the alert's name or a tag with it): the next time that
-   alert fires the watcher opens the brief for you.
+   alert fires its brief names the playbook.
 
 The former n8n self-healing flows (off since 12/2025) are history, not playbooks: the fleet changed under them. Save a PLAYBOOK
 only from what the operator confirms for today's hosts, and check the host before you name a service:

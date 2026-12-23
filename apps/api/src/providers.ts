@@ -110,7 +110,7 @@ function capabilityAliases(keys: string[]): Set<string> {
   for (const key of keys) {
     const normalized = normalizedToken(key);
     aliases.add(normalized);
-    aliases.add(normalized.replace(/^supports/, ""));
+    aliases.add(normalized.startsWith("supports") ? normalized.slice("supports".length) : normalized);
   }
   return aliases;
 }

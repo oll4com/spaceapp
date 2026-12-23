@@ -1,5 +1,5 @@
-export { buildMemoryGraphSnapshot, calculateMemoryGraphSourceHash, parseMemorySourceRecords } from "./parser.js";
-export { searchMemoryDocuments, normalizeMemoryQuery, type MemorySearchTextHint } from "./retrieval.js";
+export { buildMemoryGraphSnapshot, calculateMemoryGraphSourceHash, memoryParsePrefix, parseMemorySourceRecords, parseMemorySourceTail, type MemoryParsePrefix } from "./parser.js";
+export { searchMemoryDocuments, wholeMemoryMatches, normalizeMemoryQuery, type MemorySearchTextHint } from "./retrieval.js";
 export { normalizeMemoryDates, memoryQueryTerms, memoryTermMatches } from "./query-normalization.js";
 export { memoryExcerpt } from "./excerpt.js";
 export { memoryAsOf, memoryWhen, newestOnTopicFirst, NEWEST_FIRST_NOTE } from "./recency.js";

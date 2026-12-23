@@ -31,7 +31,7 @@ async function fixture() {
 
 describe("CLI task bridge", () => {
   it("adds a scheduled task for the calling pane that the operator sees in the Tasks dock", async () => {
-    const { app, pane, headers, agent } = await fixture();
+    const { app, store, pane, headers, agent } = await fixture();
     try {
       expect((await app.inject({ method: "GET", url: "/api/cli/task-items" })).statusCode).toBe(401);
       const created = await app.inject({ method: "POST", url: "/api/cli/task-items", headers: agent, payload: {
@@ -52,10 +52,55 @@ describe("CLI task bridge", () => {
       expect(reopened.json().schedule.nextRunAt).not.toBeNull();
       const list = (await app.inject({ method: "GET", url: "/api/cli/task-items?status=OPEN", headers: agent })).json();
       expect(list.total).toBe(1);
+      expect((await app.inject({ method: "GET", url: `/api/cli/task-items/${encodeURIComponent(task.id)}`, headers: agent })).json()).toEqual(list.items[0]);
+      const foreign = store.upsertTaskItem({ title: "Not mine", objective: "Private.", ownerUserId: "user:someone-else", status: "OPEN", source: "AGENT" });
+      for (const id of ["task:missing", foreign.id]) {
+        expect((await app.inject({ method: "GET", url: `/api/cli/task-items/${encodeURIComponent(id)}`, headers: agent })).statusCode).toBe(404);
+      }
       expect((await app.inject({ method: "PATCH", url: "/api/cli/task-items/task:missing", headers: agent, payload: { status: "DONE" } })).statusCode).toBe(404);
     } finally {
       await app.close();
     }
+  });
+
+  it("operator 23/12: a plan with an open task names it instead of adding a second, unless the agent says it is other work", async () => {
+    const { app, store, pane, agent } = await fixture();
+    try {
+      const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
+      const plan = store.upsertClipboardItem({ ownerUserId: owner, text: "The plan", source: "PLAN", minimumModel: "claude-opus-5-5" });
+      const add = (objective: string, extra: object = {}) => app.inject({ method: "POST", url: "/api/cli/task-items", headers: agent, payload: { title: objective, objective, planId: plan.id, ...extra } });
+      const first = await add("Score step 37");
+      expect(first.statusCode).toBe(201);
+      const second = await add("Score step 37 and close it");
+      expect(second.statusCode).toBe(409);
+      expect(second.body).toContain(first.json().id);
+      expect((await add("Score step 37")).json().id).toBe(first.json().id);
+      expect((await add("Build step 40", { another: true })).statusCode).toBe(201);
+      await store.updateTaskItem(owner, first.json().id, { status: "DONE" });
+      expect((await store.listTaskItems(owner)).total).toBe(2);
+      expect((await add("No plan", { planId: undefined })).statusCode).toBe(201);
+    } finally { await app.close(); }
+  });
+
+  it("operator 23/12: a dated check added to a closed plan opens it and writes the task into it", async () => {
+    const { app, store, pane, agent } = await fixture();
+    try {
+      const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
+      const plan = store.upsertClipboardItem({ ownerUserId: owner, text: "The plan", source: "PLAN", minimumModel: "claude-opus-5-5" });
+      store.updateClipboardItemProgress(owner, plan.id, { steps: [{ id: "s1", order: 1, title: "Build", status: "COMPLETED", progress: 100, agent: null, notes: null, proof: null, startedAt: null, completedAt: null }] });
+      expect(store.getClipboardItem(owner, plan.id)?.isCompleted).toBe(true);
+      const add = (objective: string, extra: object) => app.inject({ method: "POST", url: "/api/cli/task-items", headers: agent, payload: { title: objective, objective, planId: plan.id, ...extra } });
+      expect((await add("No date", {})).statusCode).toBe(201);
+      expect(store.getClipboardItem(owner, plan.id)?.isCompleted).toBe(true);
+      const triggered = (await add("Check when the refresh ends", { another: true })).json().id;
+      expect((await app.inject({ method: "POST", url: `/api/cli/task-items/${triggered}/webhook-token`, headers: agent, payload: {} })).statusCode).toBe(200);
+      expect(store.getClipboardItem(owner, plan.id)).toMatchObject({ isCompleted: false, steps: [{ id: "s1" }, { id: triggered, status: "BLOCKED" }] });
+      store.updateTaskItem(owner, triggered, { status: "DONE" });
+      store.setClipboardItemCompleted(owner, plan.id, true);
+      const check = await add("Check it", { another: true, schedule: { recurrence: { kind: "ONCE", at: new Date(Date.now() + 86_400_000).toISOString() }, timeZone: "UTC" } });
+      expect(check.statusCode).toBe(201);
+      expect(store.getClipboardItem(owner, plan.id)).toMatchObject({ isCompleted: false, steps: [{ id: "s1" }, { id: triggered, status: "COMPLETED" }, { id: check.json().id, status: "BLOCKED" }] });
+    } finally { await app.close(); }
   });
 
   it("gives each pane token its own budget of task reads a minute", async () => {

@@ -1,8 +1,8 @@
 import { execFile } from "./safe-child-process.js";
 import { statSync } from "node:fs";
-import { createConnection } from "node:net";
 import { basename } from "node:path";
 import { promisify } from "node:util";
+import { connectHostSocket } from "@space/cli-host";
 import { createNousTurnReader, type AgentRuntime, type ImportConfigResult, type NousTurnEvent, type NousTurnResult } from "@space/contracts";
 import type { CliAuthCapture } from "@space/runtime";
 import { parseCredentialStatus, type CliCredentialCommandExecutor, type CliCredentialStatusReader } from "./cli-runtimes.js";
@@ -59,7 +59,7 @@ export interface CredentialHost {
   /** `runOpenCodeText` in the CLI container (throwaway home, never the panes' store). */
   openCodeText(modelId: string, prompt: string, timeoutMs: number, signal?: AbortSignal): Promise<string | null>;
   /** OpenCode 2's `/api/model` answer for one provider, read in the CLI container. */
-  openCodeModels(provider: string): Promise<string>;
+  openCodeModels(provider: string, timeoutMs?: number): Promise<string>;
   /** The OpenCode session a pane's TUI runs (the wrapper's `opencode-session`), or null: its nativeTaskRef. */
   openCodeSession(spaceSessionId: string): Promise<string | null>;
   /** One Nous turn: headless Claude Code with Nous's tools only, its draft streamed to `onEvent` (the wrapper's `agent-tools`). */
@@ -76,7 +76,7 @@ function credentialAgentRequest(socketPath: string, body: Record<string, string>
   return new Promise((resolve, reject) => {
     let answer = "";
     // A Windows pipe has no half-close: ending it there drops the answer, so the desktop agent starts on the line break instead.
-    const socket = createConnection(socketPath, () => socket[process.platform === "win32" ? "write" : "end"](`${JSON.stringify(body)}\n`));
+    const socket = connectHostSocket(socketPath, () => socket[process.platform === "win32" ? "write" : "end"](`${JSON.stringify(body)}\n`));
     const onAbort = () => socket.destroy(new Error("The CLI credential agent request was aborted."));
     if (options.signal?.aborted) onAbort();
     options.signal?.addEventListener("abort", onAbort, { once: true });
@@ -101,6 +101,9 @@ function credentialAgentRequest(socketPath: string, body: Record<string, string>
   });
 }
 
+/** The agent does not know the action (its exit 64, bad request): it is older than the turn it was asked for. */
+export const credentialAgentOutdated = (error: unknown) => error instanceof Error && (error as { refusedExitCode?: unknown }).refusedExitCode === 64;
+
 /**
  * A streamed action: the request line goes out and our side stays open (ending it stops the action); the wrapper's stdout comes
  * back as it is written, then RS (\x1e) and the end record {exitCode, stderr}. `onChunk` returns an error that ends the action.
@@ -111,7 +114,7 @@ function credentialAgentStream(socketPath: string, body: Record<string, string>,
     let trailer: string | null = null;
     let head = "";
     let failure: Error | null = null;
-    const socket = createConnection(socketPath, () => socket.write(`${JSON.stringify(body)}\n`));
+    const socket = connectHostSocket(socketPath, () => socket.write(`${JSON.stringify(body)}\n`));
     const fail = (error: Error) => { failure ??= error; socket.destroy(); };
     const onAbort = () => fail(new Error("The turn was stopped."));
     if (options.signal.aborted) onAbort();
@@ -135,7 +138,7 @@ function credentialAgentStream(socketPath: string, body: Record<string, string>,
         const record = JSON.parse(trailer ?? head) as { exitCode?: unknown; stderr?: unknown; stdout?: unknown };
         if (typeof record.exitCode !== "number") throw new Error("invalid");
         // No end record: the agent refused the request (busy, bad request) before it started.
-        if (trailer === null) reject(new Error(`The CLI container could not start the turn (${String(record.stdout ?? "").trim() || `exit ${record.exitCode}`}).`));
+        if (trailer === null) reject(Object.assign(new Error(`The CLI container could not start the turn (${String(record.stdout ?? "").trim() || `exit ${record.exitCode}`}).`), { refusedExitCode: record.exitCode }));
         else resolve({ exitCode: record.exitCode, stderr: typeof record.stderr === "string" ? record.stderr : "" });
       } catch {
         reject(new Error("The CLI credential agent answer is invalid."));
@@ -178,7 +181,7 @@ export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicD
       const deadline = Date.now() + CREDENTIAL_STATUS_BUSY_WAIT_MS;
       for (;;) {
         const answer = await run(commandPath, "credential-status").catch(() => null);
-        if (answer?.exitCode === 75 && answer.stdout.startsWith("FAILED busy") && Date.now() < deadline) {
+        if (answer?.exitCode === 75 && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 250));
           continue;
         }
@@ -198,10 +201,10 @@ export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicD
       const answer = await run(openCodeWrapper, "opencode-text", JSON.stringify({ modelId, prompt, timeoutMs }), { timeoutMs: timeoutMs + 10_000, signal }).catch(() => null);
       return answer ? openCodeRunAnswer(answer.stdout) : null;
     },
-    openCodeModels: async (provider) => {
+    openCodeModels: async (provider, timeoutMs) => {
       // The model bench refresh ran OpenCode 10 s after every core start on a box (fast.6, 29/11): an empty catalog there.
       if (box) return "";
-      const answer = await run(openCodeWrapper, "opencode-models", JSON.stringify({ provider }));
+      const answer = await run(openCodeWrapper, "opencode-models", JSON.stringify({ provider }), { timeoutMs });
       if (answer.exitCode !== 0) throw new Error("The CLI container could not list OpenCode models.");
       return answer.stdout;
     },

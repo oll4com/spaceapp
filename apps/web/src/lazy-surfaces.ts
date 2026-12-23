@@ -44,6 +44,10 @@ export const LazyEmbeddedDashboardDialog = lazy(() =>
   import("./features/embedded-dashboard/EmbeddedDashboardDialog.js")
     .then((module) => ({ default: module.EmbeddedDashboardDialog }))
 );
+export const LazyServicesOverview = lazy(() =>
+  import("./features/service-control/ServicesOverview.js").then((module) => ({ default: module.ServicesOverview }))
+);
+
 export const LazySystemServicesDialog = lazy(() =>
   import("./features/service-control/SystemServicesDialog.js")
     .then((module) => ({ default: module.SystemServicesDialog }))
@@ -192,16 +196,7 @@ export const LazyDotsSettingsCard = lazyWithPreload(() =>
   import("./features/agent-pane/DotsSettingsCard.js").then((module) => ({ default: module.DotsSettingsCard })),
   { idle: true }
 );
-export const LazyJobCopilotSettingsCard = lazyWithPreload(() =>
-  import("./features/job-apply-pane/JobCopilotSettingsCard.js").then((module) => ({ default: module.JobCopilotSettingsCard })),
+export const LazyCopilotsSettingsCard = lazyWithPreload(() =>
+  import("./features/copilot-kit/CopilotsSettingsCard.js").then((module) => ({ default: module.CopilotsSettingsCard })),
   { idle: true }
 );
-export const LazyMailCopilotSettingsCard = lazyWithPreload(() => import("./features/mail-copilot-pane/MailCopilotSettingsCard.js").then((module) => ({ default: module.MailCopilotSettingsCard })), { idle: true });
-export const LazyMarketingCopilotSettingsCard = lazyWithPreload(() => import("./features/marketing-copilot-pane/MarketingCopilotSettingsCard.js").then((module) => ({ default: module.MarketingCopilotSettingsCard })), { idle: true });
-export const LazyFreelanceCopilotSettingsCard = lazyWithPreload(() => import("./features/freelance-copilot-pane/FreelanceCopilotSettingsCard.js").then((module) => ({ default: module.FreelanceCopilotSettingsCard })), { idle: true });
-export const LazyDesignSettingsCard = lazyWithPreload(() => import("./features/design-pane/DesignSettingsCard.js").then((module) => ({ default: module.DesignSettingsCard })), { idle: true });
-export const LazyAppStudioSettingsCard = lazyWithPreload(() => import("./features/app-studio-pane/AppStudioSettingsCard.js").then((module) => ({ default: module.AppStudioSettingsCard })), { idle: true });
-export const LazyVideoSettingsCard = lazyWithPreload(() => import("./features/video-pane/VideoSettingsCard.js").then((module) => ({ default: module.VideoSettingsCard })), { idle: true });
-export const LazySecurityCopilotSettingsCard = lazyWithPreload(() => import("./features/security-copilot-pane/SecurityCopilotSettingsCard.js").then((module) => ({ default: module.SecurityCopilotSettingsCard })), { idle: true });
-export const LazyMonitoringCopilotSettingsCard = lazyWithPreload(() => import("./features/monitoring-copilot-pane/MonitoringCopilotSettingsCard.js").then((module) => ({ default: module.MonitoringCopilotSettingsCard })), { idle: true });
-export const LazyEngineerCopilotSettingsCard = lazyWithPreload(() => import("./features/engineer-copilot-pane/EngineerCopilotSettingsCard.js").then((module) => ({ default: module.EngineerCopilotSettingsCard })), { idle: true });

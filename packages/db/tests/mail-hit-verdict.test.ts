@@ -11,13 +11,17 @@ const why = (hits: MailOpenHit[]) => judgeHits(hits, sent).map((one) => one.scan
 // Cases from the 1-3/12 UnboxExpert campaign hits (operator nous_msg:4de4dd34).
 describe("mail hit verdicts", () => {
   it("keeps a reader's click on a home ISP, and a Gmail or Outlook image proxy open", () => {
+    // The classifier's kinds decide, not the network's name (Φ3 (6)): an access ISP named "Cloud" is a reader's.
+    expect(why([hit({ isp: "AS64501 Cloud Fibre", networkKind: "ACCESS", agentKind: "PERSON" })])).toEqual([null]);
     expect(why([hit({}), hit({ kind: "OPEN", url: null, proxy: "Google Image Proxy", rdns: "google-proxy-66-249-81-70.google.com", isp: "AS15169 Google LLC",
       userAgent: "Mozilla/5.0 (Windows NT 5.1; rv:11.0) Gecko Firefox/11.0 (via ggpht.com GoogleImageProxy)" })])).toEqual([null, null]);
   });
   it("names a machine by its own request: HEAD, scanner agent, data centre, security host, Apple prefetch, Gmail delivery scan, seconds after the send", () => {
     expect(why([hit({ method: "HEAD" })])).toEqual(["HEAD request"]);
-    expect(why([hit({ userAgent: "Go-http-client/2.0" })])).toEqual(["scanner user agent"]);
-    expect(why([hit({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 HeadlessChrome/120.0" })])).toEqual(["scanner user agent"]);
+    expect(why([hit({ userAgent: "Go-http-client/2.0", agentKind: "AUTOMATED" })])).toEqual(["scanner user agent"]);
+    expect(why([hit({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 HeadlessChrome/120.0", agentKind: "AUTOMATED" })])).toEqual(["scanner user agent"]);
+    expect(why([hit({ userAgent: "Mozilla/5.0" })])).toEqual(["scanner user agent"]);
+    expect(why([hit({ isp: "AS64500 Example Networks", networkKind: "DATACENTRE" })])).toEqual(["data-centre network"]);
     expect(why([hit({ isp: "AS8075 Microsoft Corporation" })])).toEqual(["data-centre network"]);   // Safe Links
     expect(why([hit({ isp: "AS212238 Datacamp Limited" })])).toEqual(["data-centre network"]);
     expect(why([hit({ isp: null, rdns: "mx0a-001.pphosted.com" })])).toEqual(["data-centre network"]);   // Proofpoint

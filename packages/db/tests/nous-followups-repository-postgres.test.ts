@@ -37,7 +37,9 @@ describe.skipIf(unavailable !== null)(`Nous follow-ups on PostgreSQL${unavailabl
   it("keeps the three triggers, lists open ones first and closes each once for its owner", async () => {
     const time = await repository.add({ ownerUserId: owner, note: "Look at the deploy", trigger: { kind: "TIME", dueAt: "2026-10-17T13:30:00.000Z" } });
     const ticket = await repository.add({ ownerUserId: owner, note: "Merge dev", trigger: { kind: "TICKET", ticketId: "q-20261017-124931-f2cc" } });
-    const pane = await repository.add({ ownerUserId: owner, note: "Read Andy", trigger: { kind: "PANE", paneId: "pane:andy0001", paneLabel: "Andy" } });
+    const pane = await repository.add({ ownerUserId: owner, note: "Read Andy", trigger: { kind: "PANE", paneId: "pane:andy0001", paneLabel: "Andy" }, facts: { waitsOn: "PANE_TURN", afterReboot: true } });
+    expect((await repository.get(owner, pane.id))!.facts).toEqual({ waitsOn: "PANE_TURN", afterReboot: true });
+    expect(time.facts).toEqual({});
     expect(time).toMatchObject({ status: "OPEN", trigger: { kind: "TIME", dueAt: "2026-10-17T13:30:00.000Z" }, closedAt: null });
     expect((await repository.listOpen()).map((item) => item.trigger.kind)).toEqual(["TIME", "TICKET", "PANE"]);
 
@@ -49,6 +51,10 @@ describe.skipIf(unavailable !== null)(`Nous follow-ups on PostgreSQL${unavailabl
     expect(await repository.appendNote(owner, pane.id, "Then read Bob")).toMatchObject({ note: "Read Andy\nThen read Bob", status: "OPEN" });
     expect(await repository.appendNote(owner, ticket.id, "late")).toBeNull();
     expect(await repository.appendNote("user:someone", pane.id, "x")).toBeNull();
+    // 22/12: one no turn acted on stays open, waiting for a time, with why; a closed one or another owner's is not changed.
+    expect(await repository.leave(owner, pane.id, "2026-10-18T13:30:00.000Z", "Andy finished, no act")).toMatchObject({ status: "OPEN", trigger: { kind: "TIME", dueAt: "2026-10-18T13:30:00.000Z" }, outcome: "Andy finished, no act", closedAt: null });
+    expect(await repository.leave(owner, ticket.id, "2026-10-18T13:30:00.000Z", "x")).toBeNull();
+    expect(await repository.leave("user:someone", pane.id, "2026-10-18T13:30:00.000Z", "x")).toBeNull();
   });
 
   it("lists and reads every open follow-up, with no row limit (operator 2026-10-27)", async () => {

@@ -25,6 +25,14 @@ function controlRecordStatus(value:unknown):string|null{
 /** One space_control_records row as SELECT returns it. */
 type ControlRow={kind:ControlRecord["kind"];actor_id:string;record_key:string;room_id:string|null;version:number;value:unknown;dot_id?:string|null};
 
+/** withLock gave up: WAITING never got the lock, HOLDING ran past the timeout with it. `key` tells it from a lock taken inside the work. */
+export class LockTimeoutError extends Error {
+  readonly causeCode = "ROOM_LOCK";
+  constructor(readonly key: string, readonly phase: "WAITING" | "HOLDING", ms: number) {
+    super(phase === "HOLDING" ? `Operation timed out holding lock for "${key}" after ${ms}ms to prevent room freeze.` : `Lock acquisition timed out waiting for "${key}" after ${ms}ms to prevent room freeze.`);
+  }
+}
+
 export class InMemoryControlRepository implements ControlRepository {
   private records=new Map<string,ControlRecord>();
   private locks=new Map<string,Promise<unknown>>();
@@ -37,7 +45,7 @@ export class InMemoryControlRepository implements ControlRepository {
     const acquirePromise = new Promise<never>((_, reject) => {
       acquireTimer = setTimeout(() => {
         timedOut = true;
-        reject(new Error(`Lock acquisition timed out waiting for "${key}" after ${timeoutMs}ms to prevent room freeze.`));
+        reject(new LockTimeoutError(key, "WAITING", timeoutMs));
       }, timeoutMs);
     });
 
@@ -45,7 +53,7 @@ export class InMemoryControlRepository implements ControlRepository {
       if (acquireTimer) clearTimeout(acquireTimer);
       if (timedOut) return;
       const timeoutPromise = new Promise<never>((_, reject) => {
-        executionTimer = setTimeout(() => reject(new Error(`Operation timed out holding lock for "${key}" after ${timeoutMs}ms to prevent room freeze.`)), timeoutMs);
+        executionTimer = setTimeout(() => reject(new LockTimeoutError(key, "HOLDING", timeoutMs)), timeoutMs);
       });
       return Promise.race([work(), timeoutPromise]).finally(() => {
         if (executionTimer) clearTimeout(executionTimer);
@@ -64,7 +72,7 @@ export class InMemoryControlRepository implements ControlRepository {
   private key(kind:string,actor:string,key:string){return JSON.stringify([kind,actor,key]);}
   async get(kind:ControlRecord["kind"],actorId:string,key:string){return structuredClone(this.records.get(this.key(kind,actorId,key))??null);}
   async list(kind:ControlRecord["kind"],actorId:string|null,roomId?:string){return structuredClone([...this.records.values()].filter(r=>r.kind===kind && (actorId===null||r.actorId===actorId)&&(!roomId||r.roomId===roomId)));}
-  async listActive(kind:ControlRecord["kind"],statuses:readonly string[]){return structuredClone([...this.records.values()].filter(r=>r.kind===kind&&statuses.includes(controlRecordStatus(r.value)??"")).slice(0,1000));}
+  async listActive(kind:ControlRecord["kind"],statuses:readonly string[]){return structuredClone([...this.records.values()].filter(r=>r.kind===kind&&statuses.includes(controlRecordStatus(r.value)??"")));}
   async write(record:ControlRecord,expectedVersion:number){const key=this.key(record.kind,record.actorId,record.key);if((this.records.get(key)?.version??0)!==expectedVersion)return false;this.records.set(key,structuredClone({...record,roomId:storedRoom(record)??"",version:expectedVersion+1}));return true;}
   async dispose(){}
 }
@@ -89,13 +97,13 @@ export class PostgresControlRepository implements ControlRepository {
           break;
         }
         if (Date.now() - start >= maxAcquireWait) {
-          throw new Error(`Lock acquisition timed out for "${key}" after ${Date.now() - start}ms to prevent room freeze.`);
+          throw new LockTimeoutError(key, "WAITING", Date.now() - start);
         }
         await new Promise((r) => setTimeout(r, 100));
       }
       const remaining = Math.max(1000, timeoutMs - (Date.now() - start));
       const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Operation timed out holding lock for "${key}" after ${remaining}ms to prevent room freeze.`)), remaining);
+        timer = setTimeout(() => reject(new LockTimeoutError(key, "HOLDING", remaining)), remaining);
       });
       return await Promise.race([work(), timeoutPromise]);
     }finally{
@@ -110,9 +118,9 @@ export class PostgresControlRepository implements ControlRepository {
   }
   private row(r:ControlRow):ControlRecord{return {kind:r.kind,actorId:r.actor_id,key:r.record_key,roomId:r.room_id??"",version:r.version,value:r.dot_id && r.value && typeof r.value === "object" && !Array.isArray(r.value) ? {...r.value,dotId:r.dot_id} : r.value};}
   async get(kind:ControlRecord["kind"],actorId:string,key:string){const r=await this.pool.query<ControlRow>("SELECT * FROM space_control_records WHERE kind=$1 AND actor_id=$2 AND record_key=$3",[kind,actorId,key]);return r.rows[0]?this.row(r.rows[0]):null;}
-  async list(kind:ControlRecord["kind"],actorId:string|null,roomId?:string){const r=await this.pool.query<ControlRow>("SELECT * FROM space_control_records WHERE kind=$1 AND ($2::text IS NULL OR actor_id=$2) AND ($3::text IS NULL OR room_id=$3) ORDER BY updated_at DESC LIMIT 1000",[kind,actorId,roomId??null]);return r.rows.map(row=>this.row(row));}
+  async list(kind:ControlRecord["kind"],actorId:string|null,roomId?:string){const r=await this.pool.query<ControlRow>("SELECT * FROM space_control_records WHERE kind=$1 AND ($2::text IS NULL OR actor_id=$2) AND ($3::text IS NULL OR room_id=$3) ORDER BY updated_at DESC",[kind,actorId,roomId??null]);return r.rows.map(row=>this.row(row));}
   /** Status filter runs in SQL, so settled history is neither transferred nor parsed by the control tick. */
-  async listActive(kind:ControlRecord["kind"],statuses:readonly string[]){const r=await this.pool.query<ControlRow>("SELECT kind,actor_id,record_key,room_id,version,value,dot_id FROM space_control_records WHERE kind=$1 AND value->>'status'=ANY($2::text[]) ORDER BY updated_at DESC LIMIT 1000",[kind,[...statuses]]);return r.rows.map(row=>this.row(row));}
+  async listActive(kind:ControlRecord["kind"],statuses:readonly string[]){const r=await this.pool.query<ControlRow>("SELECT kind,actor_id,record_key,room_id,version,value,dot_id FROM space_control_records WHERE kind=$1 AND value->>'status'=ANY($2::text[]) ORDER BY updated_at DESC",[kind,[...statuses]]);return r.rows.map(row=>this.row(row));}
   /** Identity is (kind, actor, key); room_id follows the latest write so a pane record stays writable after the pane moves rooms. */
   async write(r:ControlRecord,expectedVersion:number){
     const out=expectedVersion===0?await this.pool.query("INSERT INTO space_control_records(kind,actor_id,record_key,room_id,value) VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING RETURNING version",[r.kind,r.actorId,r.key,storedRoom(r),JSON.stringify(r.value)]):

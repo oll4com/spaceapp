@@ -147,7 +147,7 @@ export function registerSecurityCopilotAgentRoutes(app: FastifyInstance, service
     return { event: await service.finishBrief(owner, pane, briefId, input) };
   });
   handle("post", "ask", async ({ owner, pane }, request) => {
-    const input = parseBody(z.object({ question: text(2000), options: z.array(text(200)).max(6).optional(), ...needsYouAboutWhy }).strict(), request.body ?? {});
+    const input = parseBody(z.object({ question: text(2000), options: z.array(text(200)).max(6).optional(), findingId: securityFindingIdSchema.optional(), ...needsYouAboutWhy }).strict(), request.body ?? {});
     // Operator 12/12 (stage 6): a question says what it is about and why it needs the operator.
     return { question: await service.ask(owner, pane, { ...statedAsk("SECURITY_COPILOT", input, input.question, input.question), question: withoutBriefLines(input.question) }) };
   });

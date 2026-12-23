@@ -96,6 +96,7 @@ describe("Shared contract rules helpers", () => {
     const noop = z.object({ status: z.string(), count: z.number() }).superRefine(noopExactlyWhenEmpty((response) => response.count > 0, "noop"));
     expect([issues(noop, { status: "NOOP", count: 0 }), issues(noop, { status: "COMPLETED", count: 2 })]).toEqual([[], []]);
     expect([issues(noop, { status: "NOOP", count: 2 }), issues(noop, { status: "COMPLETED", count: 0 })]).toEqual([["status:noop"], ["status:noop"]]);
+    expect([issues(noop, { status: "PARTIAL", count: 0 }), issues(noop, { status: "PARTIAL", count: 2 })]).toEqual([[], []]);
     const [oneOf] = atLeastOneOf(["a", "b"], "none");
     expect([oneOf({}), oneOf({ c: 1 }), oneOf({ b: null })]).toEqual([false, false, true]);
   });

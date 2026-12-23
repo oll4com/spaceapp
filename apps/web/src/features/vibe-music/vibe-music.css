@@ -6,7 +6,7 @@
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid #394144;
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   background: #151819;
   color: #f1ece2;
   box-shadow: 0 0.8rem 2rem rgba(0, 0, 0, 0.42);
@@ -38,7 +38,7 @@
   width: 1rem;
   height: 1rem;
   flex: 0 0 auto;
-  color: var(--room-accent, #6db7aa);
+  color: var(--room-accent, #8fabff);
 }
 
 .vibe-music-source {
@@ -48,7 +48,7 @@
   align-items: center;
   gap: 0.25rem;
   border: 1px solid #2a3032;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   padding: 0.15rem;
   background: #0f1213;
 }
@@ -59,11 +59,11 @@
   align-items: center;
   gap: 0.3rem;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   padding: 0.15rem 0.55rem;
   background: transparent;
-  color: #a7a59e;
-  font-size: 0.68rem;
+  color: #a9adb6;
+  font-size: var(--space-font-size-xs);
   font-weight: 600;
 }
 
@@ -124,7 +124,7 @@
 
 .vibe-music-now-playing > span {
   color: #87918e;
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -134,7 +134,7 @@
   min-width: 0;
   overflow: hidden;
   color: #f1ece2;
-  font-size: 0.88rem;
+  font-size: var(--space-font-size-md);
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -144,8 +144,8 @@
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  color: #a7a59e;
-  font-size: 0.7rem;
+  color: #a9adb6;
+  font-size: var(--space-font-size-xs);
 }
 
 .vibe-music-status-dot {
@@ -161,7 +161,7 @@
 }
 
 .vibe-music-status-dot[data-status="playing"] {
-  background: var(--room-accent, #6db7aa);
+  background: var(--room-accent, #8fabff);
 }
 
 .vibe-music-status-dot[data-status="unavailable"] {
@@ -171,11 +171,11 @@
 .vibe-music-error {
   margin: 0;
   border: 1px solid #684047;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   padding: 0.5rem 0.6rem;
   background: #2d1d20;
   color: #f0b2b8;
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .vibe-music-playback {
@@ -192,7 +192,7 @@
 
 .vibe-music-playback:hover:not(:disabled),
 .vibe-music-playback:focus-visible {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
   background: #1b2e2a;
 }
 
@@ -206,8 +206,8 @@
   grid-template-columns: auto minmax(0, 1fr) 2.35rem;
   align-items: center;
   gap: 0.55rem;
-  color: #a7a59e;
-  font-size: 0.7rem;
+  color: #a9adb6;
+  font-size: var(--space-font-size-xs);
 }
 
 .vibe-music-volume > span {
@@ -224,7 +224,7 @@
 .vibe-music-volume input {
   min-width: 0;
   width: 100%;
-  accent-color: var(--room-accent, #6db7aa);
+  accent-color: var(--room-accent, #8fabff);
 }
 
 .vibe-music-volume output {
@@ -239,7 +239,7 @@
   align-items: center;
   gap: 0.35rem;
   color: #9ecdc5;
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
   text-decoration: none;
 }
 
@@ -269,7 +269,7 @@
 
 .vibe-music-playlist-picker-label {
   color: #87918e;
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -280,11 +280,11 @@
   width: 100%;
   min-height: 1.9rem;
   border: 1px solid #2a3032;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   padding: 0.15rem 0.4rem;
   background: #0f1213;
   color: #f1ece2;
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .vibe-music-player-stage {
@@ -331,7 +331,7 @@
   max-width: 100%;
   overflow: hidden;
   color: #f1ece2;
-  font-size: 1rem;
+  font-size: var(--space-font-size-lg);
   line-height: 1.35;
   text-align: center;
   white-space: normal;
@@ -352,8 +352,8 @@
 
 .vibe-music-player-progress output {
   min-width: 0;
-  color: #a7a59e;
-  font-size: 0.68rem;
+  color: #a9adb6;
+  font-size: var(--space-font-size-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -361,11 +361,11 @@
   grid-column: 1 / -1;
   justify-self: center;
   border: 1px solid #684047;
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   padding: 0.18rem 0.55rem;
   background: #2d1d20;
   color: #f0b2b8;
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -374,7 +374,7 @@
 .vibe-music-player-progress input {
   min-width: 0;
   width: 100%;
-  accent-color: var(--room-accent, #6db7aa);
+  accent-color: var(--room-accent, #8fabff);
 }
 
 .vibe-music-player-progress input:disabled {
@@ -398,7 +398,7 @@
   padding: 0;
   border-color: transparent;
   background: transparent;
-  color: #a7a59e;
+  color: #a9adb6;
 }
 
 .vibe-music-player-aux:hover:not(:disabled),
@@ -407,7 +407,7 @@
 }
 
 .vibe-music-player-aux[aria-pressed="true"] {
-  color: var(--room-accent, #6db7aa);
+  color: var(--room-accent, #8fabff);
 }
 
 .vibe-music-player-aux:disabled {
@@ -435,7 +435,7 @@
 
 .vibe-music-player-main:hover:not(:disabled),
 .vibe-music-player-main:focus-visible {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
   background: #1b2e2a;
 }
 
@@ -454,7 +454,7 @@
   display: grid;
   gap: 0.4rem;
   border: 1px solid #2a3032;
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   padding: 0.55rem;
   background: #0f1213;
   text-align: left;
@@ -462,7 +462,7 @@
 
 .vibe-music-queue-label {
   color: #87918e;
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -484,16 +484,16 @@
   align-items: center;
   gap: 0.5rem;
   border: 1px solid #2a3032;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   padding: 0.35rem 0.5rem;
   background: #101415;
   color: #d7d2c8;
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
   text-align: left;
 }
 
 .vibe-music-queue-row.is-active button {
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
   background: #162320;
   color: #f1ece2;
 }
@@ -537,7 +537,7 @@
 .vibe-music-sheet {
   width: min(100%, 30rem);
   max-height: min(78dvh, 32rem);
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--space-radius-md) var(--space-radius-md) 0 0;
   box-shadow: 0 -1rem 2.8rem rgba(0, 0, 0, 0.42);
 }
 .vibe-music-mobile-picker { min-width: 0; }
@@ -550,7 +550,7 @@
   text-overflow: ellipsis;
   text-align: left;
   border: 1px solid #394144;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: #0f1213;
   color: #f1ece2;
 }
@@ -561,7 +561,7 @@
   overscroll-behavior: contain;
   margin-top: 4px;
   border: 1px solid #394144;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
 }
 .vibe-music-mobile-playlists button {
   min-height: 44px;
@@ -573,7 +573,7 @@
   border: 0;
   border-bottom: 1px solid #303638;
 }
-.vibe-music-mobile-playlists button[aria-pressed="true"] { color: var(--room-accent, #6db7aa); }
+.vibe-music-mobile-playlists button[aria-pressed="true"] { color: var(--room-accent, #8fabff); }
 
 .vibe-music-debug {
   min-width: 0;
@@ -582,14 +582,14 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 0.35rem;
   border: 1px solid #684047;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   padding: 0.45rem 0.5rem;
   background: #1c1113;
 }
 
 .vibe-music-debug-label {
   color: #f0b2b8;
-  font-size: 0.6rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -605,11 +605,11 @@
 
 .vibe-music-debug-copy {
   border: 1px solid #684047;
-  border-radius: 5px;
+  border-radius: var(--space-radius-sm);
   padding: 0.15rem 0.45rem;
   background: #241519;
   color: #f0b2b8;
-  font-size: 0.6rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -629,7 +629,7 @@
   overflow: auto;
   color: #e8c9a8;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-all;

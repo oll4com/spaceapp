@@ -24,7 +24,7 @@ describe("admin operation persistence", () => {
     expect(running.status).toBe("RUNNING");
     expect(completed.result).toEqual({ warningCount: 1 });
     expect(store.getAdminOperationRun(run.id)).toEqual(completed);
-    expect(store.listAdminOperationRuns(10)).toEqual([completed]);
+    expect(store.listAdminOperationRuns()).toEqual([completed]);
   });
 
   it("persists ordered redacted maintenance events and durable auth handoffs", () => {

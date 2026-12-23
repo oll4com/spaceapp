@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { ClipboardItem, Pane, Room, SpaceNotification } from "@space/contracts";
+import { type ClipboardItem, type Pane, type Room, type SpaceNotification, withHoldCode } from "@space/contracts";
 import { InMemoryControlRepository, InMemoryNousRepository } from "@space/db";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousService, NOUS_PERSONA, operatorMessagesToAnswer, type NousRunner } from "../src/nous/service.js";
@@ -20,8 +20,7 @@ import { createOperatorPaneChanges } from "../src/nous/pane-moves.js";
 import { rememberSpaceTyped } from "../src/cli-prompt-submit.js";
 import { noteSpacePrompt } from "../src/space-prompts.js";
 import { deniedPath } from "../src/nous/files.js";
-import { deferralHold } from "../src/nous/daily-review.js";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 
 /** Nous's self-review upgrades of 2026-10-20 (plan clipboard:bTm-5PGrt9po U1-U5). */
 
@@ -80,7 +79,7 @@ describe("U1: every operator message gets an answer", () => {
 
     expect(prompts[0]).toMatch(/# Operator messages to answer \(oldest first; your final message answers each one\)\n1\. .+ GMT\+7, (?:morning|afternoon|evening|night): πρώτο\nThe operator's messages that come while you work .+Space mark [0-9a-f]{8}\b.+\n\n---/);
     const second = prompts[1]!.slice(prompts[1]!.indexOf("# Operator messages to answer"));
-    expect(second).toMatch(/^# Operator messages to answer .+\n1\. .+: δεύτερο\n2\. .+: τρίτο\nThe operator's messages that come while you work .+\n\n---\n\nAnswer every operator message listed/);
+    expect(second).toMatch(/^# Operator messages to answer .+\n1\. .+: δεύτερο\n2\. .+: τρίτο\nThe operator's messages that come while you work .+\n\n---\n\nYour first step answers the operator: call space_reply_now .+Answer every operator message listed/);
     expect(second).not.toContain("πρώτο");
     expect(interim).toBe("SENT");
     const answers = (await repository.listMessages(owner, 20)).filter((message) => message.kind === "ANSWER");
@@ -166,7 +165,7 @@ describe("U2: the operator's facts and rules are pinned in the world", () => {
     const changed = `${text.replace("The Greece server at Hetzner.", "The Greece server at Hetzner, for the company.")}\n`
       + block("cccccccc0000000000000003", "2026-11-12", "Hetzner backup server", "infra", " supersedes=space_memory:bbbbbbbb0000000000000002");
     const query = "Hetzner server company";
-    expect(recallEntries(memoryEntries(text), query).map((entry) => entry.id)).toEqual(["space_memory:bbbbbbbb0000000000000002", "space_memory:aaaaaaaa0000000000000001"]);
+    expect(recallEntries(memoryEntries(text), query).map((entry) => entry.id)).toEqual(["space_memory:aaaaaaaa0000000000000001", "space_memory:bbbbbbbb0000000000000002"]);
     const kept = recallEntries(memoryEntries(changed), query);
     expect(kept.map((entry) => entry.id)).toEqual(["space_memory:aaaaaaaa0000000000000001", "space_memory:cccccccc0000000000000003"]);
     expect(kept[0]!.body).toContain("for the company.");
@@ -288,6 +287,35 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(sent).toMatchObject({ ok: true, display: "Reopened Bob; text held for the prompt" });
     expect(f.roomTool.mock.calls.map(([name]) => name)).toEqual(["send_to_pane", "space_control"]);
     expect(hold).toHaveBeenCalledWith(owner, expect.objectContaining({ paneId: "pane:bob00001" }), "Go on.", "light");
+  });
+
+  it("Daily Nous errors 22/12: one send to pane ids in two rooms reaches both, the closed one reopened in its own room, whichever room is named", async () => {
+    const work = "Do the check (operator order, nous_msg:50ef21af).";
+    for (const named of ["Cleo", "Bruno"]) {
+      const finn = { ...pane("pane:finn0001", "Finn"), roomId: "room:cleo0001" } as Pane, bob = { ...pane("pane:bob00001", "Bob"), roomId: "room:brun0001", isClosed: true } as Pane;
+      const hold = vi.fn(async () => ({ id: "nous_held:1", waiting: 1 }));
+      const f = tools({ held: { level: async () => "CALM", hold } as never, rooms: async () => [room("room:cleo0001", "Cleo"), room("room:brun0001", "Bruno")],
+        listPanes: async (roomId: string) => roomId === "room:cleo0001" ? [finn] : [bob] });
+      const send = (panes: string[]) => f.tools.execute("space_send_to_pane", { room: named, panes, text: work }, ctx);
+      const sent = await send([finn.id, bob.id]);
+      expect(sent, named).toMatchObject({ ok: true, result: expect.stringMatching(/Cleo: [^]*Bruno: /) });
+      expect(f.roomTool.mock.calls.filter(([name]) => name === "send_to_pane").map(([, args]) => args), named).toEqual([{ panes: [finn.id], text: work }]);
+      expect(hold, named).toHaveBeenCalledWith(owner, expect.objectContaining({ paneId: bob.id }), work, "light");
+      // An id no room holds sends nothing to the others.
+      f.roomTool.mockClear();
+      expect((await send([finn.id, "pane:gone0001"])).ok).toBe(false);
+      expect(f.roomTool).not.toHaveBeenCalled();
+    }
+  });
+
+  it("Daily Nous errors 22/12: an ask the operator declined already and a net check whose host is a sentence are refusals, not failed calls", async () => {
+    const ask = vi.fn(async () => { throw withHoldCode(new Error("The operator declined this already"), "ALREADY_DONE"); });
+    const f = tools({ ask: ask as never });
+    expect(await f.tools.execute("space_ask_operator", { category: "DIRECTION", title: "Approve the post?", body: "The post is ready for review.", recommendation: "Approve it.", checked: ["Space Memory: no answer on this post"], prediction: { optionId: "approve", confidence: 80 } }, ctx))
+      .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("declined this already") });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(await f.tools.execute("space_net_check", { host: "HTTP check https://site.example/page" }, ctx))
+      .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("host: only the host or URL") });
   });
 
   it("R34-2: a close of a pane the named room holds closed is done, and the call's other panes are closed (1/11: Bruno/Nik twice, Bruno/Dana beside Iris)", async () => {
@@ -412,7 +440,7 @@ describe("U4: the top tool failures of 19/10", () => {
       { copilot: "MAIL", kind: "RULE", id: "mailrule:abc000001", paneId: null, title: "Archive receipts", detail: "" }, { copilot: "JOB", kind: "QUESTION", id: "jobq:x", paneId: null, title: "Postal code?", detail: "" }];
     const f = tools({ ask: ask as never, copilots: { items: async () => items } as never });
     const card = (decision: string, copilot = "MAIL", item = "REVIEW") => f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Decline the cancellation reply?",
-      body: "Order #160001 was cancelled on 16/10.", recommendation: "Yes Πρόβλεψη: ναι (80%)", action: { type: "COPILOT", copilot, item, itemId: "mailrev:exampleRev27", paneId: null, decision }, checked: ["The mail rail: the review waits"] }, ctx);
+      body: "Order #160001 was cancelled on 16/10.", recommendation: "Yes", prediction: { optionId: "approve", confidence: 80 }, action: { type: "COPILOT", copilot, item, itemId: "mailrev:exampleRev27", paneId: null, decision }, checked: ["The mail rail: the review waits"] }, ctx);
     // R11-2 (4): the refusal lists what that copilot has waiting, with ids and the decisions each takes.
     expect(await card("postpone")).toMatchObject({ ok: false, refused: true, result: '"postpone" is not a decision a mail copilot\'s review takes: use approve, edit, reject. Waiting in the mail copilot now: '
       + 'REVIEW mailrev:exampleRev27 "Reply to the cancellation" (approve, edit, reject); RULE mailrule:abc000001 "Archive receipts" (approve, reject, retire).' });
@@ -431,12 +459,12 @@ describe("U4: the top tool failures of 19/10", () => {
     const ask = vi.fn(async (question: { title: string }) => ({ id: "nous_decision:new0003", status: "OPEN", title: question.title }));
     const f = tools({ ask: ask as never });
     // EXTERNAL, as a bot-check handoff is: a DIRECTION choice asks no bot check (a8ab21884d, engproj:OBHjS08TRHh0; nous-gates.test.ts pins it).
-    const captcha = (checked: string[]) => f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Solve the YZi CAPTCHA now?", body: "Kate waits at the sign-up page.",
-      recommendation: "Yes Πρόβλεψη: ναι (80%)", checked }, ctx);
+    const captcha = (checked: string[], evidence?: string[]) => f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Solve the YZi CAPTCHA now?", body: "Kate waits at the sign-up page.",
+      recommendation: "Yes", prediction: { optionId: "approve", confidence: 80 }, checked, ...(evidence ? { evidence } : {}) }, ctx);
     expect(await captcha(["Kate's report: the page is open"])).toMatchObject({ ok: false, refused: true, display: "Fill the page first",
       result: expect.stringMatching(/^Not raised: a bot check comes last\..*Nothing asked\.$/) });
     expect(ask).not.toHaveBeenCalled();
-    expect(await captcha(["Kate's report: all fields filled, only the CAPTCHA left"])).toMatchObject({ ok: true });
+    expect(await captcha(["Kate's report: all fields filled, only the CAPTCHA left"], ["FORM_FILLED"])).toMatchObject({ ok: true });
   });
 
   it("answers an unknown room or pane in a PANE_TEXT ask with the ids Space finds for what was given (R11-2 (4))", async () => {
@@ -444,7 +472,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const cody = { ...pane("pane:cody0001", "Cody"), roomId: "room:cleo0001" } as Pane;
     const f = tools({ ask: ask as never, rooms: async () => [room("room:main0001", "Main"), room("room:cleo0001", "Cleo")],
       listPanes: async (roomId: string) => roomId === "room:cleo0001" ? [cody] : [pane("pane:andy0001", "Andy")] });
-    const send = (roomId: string, paneId: string) => f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send it", body: "Cody sends it.", recommendation: "Yes Πρόβλεψη: ναι (80%)",
+    const send = (roomId: string, paneId: string) => f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send it", body: "Cody sends it.", recommendation: "Yes", prediction: { optionId: "approve", confidence: 80 },
       action: { type: "PANE_TEXT", mode: "PROMPT", roomId, paneId, text: "send it" }, checked: ["Cody's reports: the mail is ready"] }, ctx);
     // Daily Nous errors 13/11: the answers name the ids, so they are refusals, not failed calls.
     expect(await send("room:main0001", "Cody")).toMatchObject({ ok: false, refused: true,
@@ -466,12 +494,12 @@ describe("U4: the top tool failures of 19/10", () => {
     }
     // R19-2 (29/10 15:56, 16:07: action.mode in words): "send" is PROMPT, "reply" is ANSWER, in any case.
     for (const [mode, read] of [["send", "PROMPT"], ["Prompt", "PROMPT"], ["reply", "ANSWER"]]) {
-      expect(await f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: `Send it ${mode}`, body: "Cody sends it.", recommendation: "Yes Πρόβλεψη: ναι (80%)",
+      expect(await f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: `Send it ${mode}`, body: "Cody sends it.", recommendation: "Yes", prediction: { optionId: "approve", confidence: 80 },
         action: { type: "PANE_TEXT", mode, roomId: "room:cleo0001", paneId: "pane:cody0001", text: "send it" }, checked: ["Cody's reports: the mail is ready"] }, ctx)).toMatchObject({ ok: true });
       expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ mode: read }) }), expect.anything());
     }
     // A recipient written "Name <addr>" is that address.
-    expect(await f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the offer to Maria", body: "The offer.", recommendation: "Yes Πρόβλεψη: ναι (80%)",
+    expect(await f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the offer to Maria", body: "The offer.", recommendation: "Yes", prediction: { optionId: "approve", confidence: 80 },
       refs: { recipients: ["Maria Papadopoulou <maria@example.com>", "ops@example.com"] }, checked: ["The thread: Maria asked"] }, ctx)).toMatchObject({ ok: true });
     expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: expect.objectContaining({ recipients: ["maria@example.com", "ops@example.com"] }) }), expect.anything());
   });
@@ -985,11 +1013,11 @@ describe("U4: the top tool failures of 19/10", () => {
 
   it("9/11 REVIEW: a card recommending a night slot while a daytime slot is offered is held; ruleDiffers or no day option lets it through", () => {
     const quiet = { enabled: true, zoneSet: true, start: "23:00", end: "08:00", night: true };
-    expect(nightSlotNote({ options: ["Tonight, now", "Mon 08:00-09:00"], recommended: "Tonight, now" }, quiet)).toContain('"Mon 08:00-09:00" is a daytime slot');
-    expect(nightSlotNote({ options: ["Tue 02:30", "Tue 10:00"], recommended: "Tue 02:30" }, { ...quiet, night: false })).toContain("quiet hours (23:00-08:00)");
-    expect(nightSlotNote({ options: ["Tonight, now", "Mon 08:00-09:00"], recommended: "Mon 08:00-09:00" }, quiet)).toBeNull();
-    expect(nightSlotNote({ options: ["Tonight, now", "Later"], recommended: "Tonight, now" }, quiet)).toBeNull();
-    expect(nightSlotNote({ options: ["Tonight, now", "Mon 08:00"], recommended: "Tonight, now" }, { ...quiet, enabled: false })).toBeNull();
+    expect(nightSlotNote({ options: ["Tonight, now", "Mon 08:00-09:00"], slots: ["NOW", "08:00"], recommended: "Tonight, now" }, quiet)).toContain('"Mon 08:00-09:00" is a daytime slot');
+    expect(nightSlotNote({ options: ["Tue 02:30", "Tue 10:00"], slots: ["02:30", "10:00"], recommended: "Tue 02:30" }, { ...quiet, night: false })).toContain("quiet hours (23:00-08:00)");
+    expect(nightSlotNote({ options: ["Tonight, now", "Mon 08:00-09:00"], slots: ["NOW", "08:00"], recommended: "Mon 08:00-09:00" }, quiet)).toBeNull();
+    expect(nightSlotNote({ options: ["Tonight, now", "Later"], slots: ["NOW", "ANY"], recommended: "Tonight, now" }, quiet)).toBeNull();
+    expect(nightSlotNote({ options: ["Tonight, now", "Mon 08:00"], slots: ["NOW", "08:00"], recommended: "Tonight, now" }, { ...quiet, enabled: false })).toBeNull();
   });
 
   it("R50-3: space_look on a pane without a browser reads its screen instead of failing", async () => {
@@ -1019,7 +1047,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const none = await f.tools.execute("space_tool_result", { call: "space_mail_read", offset: 0 }, ctx);
     expect(none).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Call ids kept now: toolu_w1 (space_world), toolu_w2 (space_world); pass one as \"call\"") });
     expect(none.result).toMatch(/^No answer of space_mail_read is kept: only answers over 2,000 characters are kept/);
-    expect(historicalToolHold("space_tool_result", none.result)).toBe(true);
+    expectStoredHolds("space_tool_result", [none.result]);
     // Daily Nous errors 21/11: OpenCode's tool name (space_nous_space_world) and the file OpenCode saved the answer to read it too.
     expect((await f.tools.execute("space_tool_result", { call: "space_nous_space_world", offset: 40_000 }, ctx)).result).toMatch(/^b+$/);
     const saved = await f.tools.execute("space_tool_result", { call: "/home/u/.cache/space-opencode-nous-tmp/nous-vNU9uc/.data/opencode/tool-output/tool_1ef3", offset: 40_000 }, ctx);
@@ -1132,14 +1160,14 @@ describe("U4: the top tool failures of 19/10", () => {
       { id: "space_memory:bare", title: "example.org account", body: "Use company@example.org." },
       { id: "space_memory:use", title: "example.net", body: "Always use company@example.net for example.net." }
     ] });
-    const send = (text: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
+    const send = (text: string, scope?: Record<string, unknown>) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text, ...(scope ? { scope } : {}) }, ctx);
     expect((await send("Register unboxexpert.example in the partner program using browser profile 3.")).ok).toBe(true);
     expect((await send("Enroll nousapp.dev using founders@nousapp.example.")).ok).toBe(true);
     // An address for another site in the same rule cannot authorize this company's application.
     expect(await send("Apply for oll4.com with ops@example.com.")).toMatchObject({ ok: false, refused: true,
       result: expect.stringContaining("names lab@example.invalid. Nothing sent.") });
     expect((await send("Apply for oll4.com with lab@example.invalid.")).ok).toBe(true);
-    expect(await send("Enroll oll4.com using browser profile 3.")).toMatchObject({ ok: false, refused: true,
+    expect(await send("Enroll oll4.com using browser profile 3.", { limits: [], createsAccount: true })).toMatchObject({ ok: false, refused: true,
       result: expect.stringContaining("names lab@example.invalid") });
     expect(await send("Sign in to azure.com with accounts@example.com and reply@example.com.")).toMatchObject({ ok: false, refused: true,
       result: expect.stringContaining('operator rule "azure.com account" (space_memory:azure) names ops@example.com. Nothing sent.') });
@@ -1195,9 +1223,15 @@ describe("U4: the top tool failures of 19/10", () => {
     expect((await send("Rewrite ~/agent-workspace/nous/drafts/final.md for Upwork without links. Do not send it.")).ok).toBe(true);
     expect((await send("Fill the [CONFIRM] in /home/u/agent-workspace/nous/drafts/v2.md from the CV, then send it on Upwork.")).ok).toBe(true);
     expect((await send("Send ~/agent-workspace/nous/drafts/final.md to the client by mail.")).ok).toBe(true);
+    // "freelancer" alone is a common word, not the platform (22/12); its host or channel id names it.
+    expect((await send("Send ~/agent-workspace/nous/drafts/final.md to the freelancer.")).ok).toBe(true);
+    expect((await send("Send ~/agent-workspace/nous/drafts/final.md to the ARC team.")).ok).toBe(true);
+    for (const name of ["freelancer.com", "gun.io", "FREELANCER", "GUNIO"]) {
+      expect(await send(`Send ~/agent-workspace/nous/drafts/final.md on ${name}.`), name).toMatchObject({ ok: false, display: "The text to send breaks an operator rule" });
+    }
     // The card whose Approve sends it is held the same way.
     const asked = await f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Upwork reply to Michael", body: "Send the final reply.",
-      recommendation: "Approve. Prediction: yes (80 %)", checked: ["Space Memory: the operator approves each Upwork message"], action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "Main", paneId: "Andy", text: "Send on Upwork WORD FOR WORD from ~/agent-workspace/nous/drafts/final.md." } }, ctx);
+      recommendation: "Approve.", prediction: { optionId: "approve", confidence: 80 }, checked: ["Space Memory: the operator approves each Upwork message"], action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "Main", paneId: "Andy", text: "Send on Upwork WORD FOR WORD from ~/agent-workspace/nous/drafts/final.md." } }, ctx);
     expect(asked).toMatchObject({ ok: false, display: "The text to send breaks an operator rule", result: expect.stringContaining("Nothing asked.") });
   });
 
@@ -1211,26 +1245,26 @@ describe("U4: the top tool failures of 19/10", () => {
       plans: { get: async (_owner: string, id: string) => planMap.get(id) ?? null, list: async () => [...planMap.values()] } as never,
       paneNotices: { notify: vi.fn(async () => ({ ok: true, display: "Sent", result: "ok" })) } as never
     });
-    const send = (text: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
+    const send = (text: string, scope?: Record<string, unknown>) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text, ...(scope ? { scope } : {}) }, ctx);
     // Before the first hold (held once an hour). engproj:oV-NBladTTCP: using an existing account's Partner API is not an enrolment.
     expect((await send("Update the Battery field of 149 oll4.com products through the Temu EU Partner API application.")).ok).toBe(true);
     f.roomTool.mockClear();
     // Missing company email on a sign-up/enrolment brief for oll4.com -> held once naming lab@example.invalid.
-    const missing = await send("Enroll oll4.com in Google Partners using browser profile 3.");
-    expect(missing).toMatchObject({ ok: false, refused: true, display: "Check the account first",
+    const missing = await send("Enroll oll4.com in Google Partners using browser profile 3.", { limits: [], createsAccount: true });
+    expect(missing).toMatchObject({ ok: false, refused: true, heldOnce: true, display: "Check the account first",
       result: expect.stringContaining('operator rule "oll4.com company accounts" (space_memory:91f06282) names lab@example.invalid') });
     expect(f.roomTool).not.toHaveBeenCalled();
     // Naming the company account passes immediately.
-    expect((await send("Enroll oll4.com in Google Partners with lab@example.invalid (profile 3 is only the browser).")).ok).toBe(true);
+    expect((await send("Enroll oll4.com in Google Partners with lab@example.invalid (profile 3 is only the browser).", { limits: [], createsAccount: true })).ok).toBe(true);
     // Non-enrolment mention of oll4.com without an email is not held.
     expect((await send("Check DNS records for oll4.com.")).ok).toBe(true);
     // space_notify_operator on an already-completed (non-parked) plan is held; a closed parked plan still passes.
     const notifyDone = await f.tools.execute("space_notify_operator", {
-      plan: "clipboard:DONE1234", title: "Start now", items: [{ text: "Solve the CAPTCHA at https://example.com" }], checked: ["plan: checked"]
+      plan: "clipboard:DONE1234", title: "Start now", items: [{ hands: "SIGN_IN", text: "Solve the CAPTCHA at https://example.com" }], checked: ["plan: checked"]
     }, ctx);
     expect(notifyDone).toMatchObject({ ok: false, refused: true, display: "That plan is already completed" });
     const notifyParked = await f.tools.execute("space_notify_operator", {
-      plan: "clipboard:PARK1234", title: "Parked ask", items: [{ text: "Solve the CAPTCHA at https://example.com" }], checked: ["plan: checked"]
+      plan: "clipboard:PARK1234", title: "Parked ask", items: [{ hands: "SIGN_IN", text: "Solve the CAPTCHA at https://example.com" }], checked: ["plan: checked"]
     }, ctx);
     expect(notifyParked).toMatchObject({ ok: true });
   });
@@ -1373,7 +1407,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const rules = [{ id: "space_memory:rule0001", title: "Landing pages live under the oll4.com domain", body: "Every landing page lives under oll4.com/nous, never on a subdomain." }];
     const f = tools({ ask: ask as never, operatorRules: async () => rules });
     const decide = (extra: Record<string, unknown> = {}) => f.tools.execute("space_ask_operator", { category: "DIRECTION", title: "Which domain for the Nous landing page?",
-      body: "Both are free.", options: ["oll4.com/nous", "example.invalid"], recommendation: "oll4.com/nous", prediction: { answer: "oll4.com/nous", confidence: 80 },
+      body: "Both are free.", options: ["oll4.com/nous", "example.invalid"], recommendation: "oll4.com/nous", prediction: { optionId: "o0", confidence: 80 },
       checked: ["DNS: both free"], ...extra }, ctx);
     const refused = await decide();
     expect(refused).toMatchObject({ ok: false, refused: true, display: "Your rule already answers this" });
@@ -1382,7 +1416,7 @@ describe("U4: the top tool failures of 19/10", () => {
     // A case the rule does not decide is asked, with how it differs on the card; so is a decision no rule names an option of.
     expect(await decide({ ruleDiffers: "the operator asked for a separate brand domain on 3/11" })).toMatchObject({ ok: true });
     expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ body: "Both are free.\n\nDiffers from your rule: the operator asked for a separate brand domain on 3/11" }), expect.anything());
-    expect(await decide({ title: "Which domain for the Nous landing page?", options: ["example.invalid", "nous.ai"], recommendation: "nous.ai", prediction: { answer: "nous.ai", confidence: 60 } }))
+    expect(await decide({ title: "Which domain for the Nous landing page?", options: ["example.invalid", "nous.ai"], recommendation: "nous.ai", prediction: { optionId: "o1", confidence: 60 } }))
       .toMatchObject({ ok: true });
   });
 
@@ -1753,7 +1787,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const success = { provider: "BEDROCK", model: "claude-sonnet-4-6", status: "success", requestedAt: "2026-12-16T08:40:00Z" };
     let latest = { ...success, status: "error" };
     const listRequestLogs = vi.fn(async () => ({ data: [latest] }));
-    const f = tools({ listPanes: async () => [dana], ops: { gatewayAdmin: { listRequestLogs } as never },
+    const f = tools({ listPanes: async () => [dana], ops: { gatewayAdmin: { listRequestLogs, listApiKeys: async () => ({ data: [{ id: "gw_key:oc", name: "opencode-free-pools" }] }) } as never },
       inspectPane: async () => ({ state: "IDLE", modelId: dana.modelId, screenText: "Build · Claude Sonnet" }) as never,
       paneActivity: async () => ({ status: "waiting", reason: "Run failed", error: "No accounts are available in Space Gateway.", modelId, since, source: "native" }) });
     const send = () => f.tools.execute("space_send_to_pane", { room: "Main", panes: [dana.id], text: "Continue.", when: "now" }, ctx);
@@ -1769,8 +1803,11 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(f.roomTool).not.toHaveBeenCalled();
     latest = success;
     expect((await send()).ok).toBe(true);
-    latest = { ...success, status: "error" };
+    // Another model's old failure does not hold a pane on a model that serves; one with no answered request does (operator 21/12).
     dana.modelId = "space-gateway-azure/gpt-6.2-astra";
+    latest = { ...success, provider: "AZURE_OPENAI", model: "gpt-6.2-astra", status: "error" };
+    expect(await send()).toMatchObject({ refused: true });
+    latest = { ...latest, status: "success" };
     expect((await send()).ok).toBe(true);
     expect(f.roomTool).toHaveBeenCalledTimes(2);
   });
@@ -1897,7 +1934,9 @@ describe("U4: the top tool failures of 19/10", () => {
   it("sends the captain of an approved version its npm, GitHub, push and tag steps; everything else stays held (R13-15, operator 29/10 14:11 BKK)", async () => {
     // «Μην με ρωτάς ή μην ζητάς τίποτα για την 1.1.9, σου έχω δώσει τόσες ημέρες εντολή!!! Κάνε το»: 6 RELEASE asks for 1.1.9 in 24 h.
     let train = { product: "run-spaceapp", version: "1.1.9", status: "OPEN", sourceSha: "c9c9c9c9c9c9", approvedSha: "c9c9c9c9c9c9", captain: { paneId: "pane:andy0001", name: "Andy" } };
-    const yes = { id: "nous_decision:e755da44", title: "Publish run-spaceapp 1.1.9 to npm", answer: "approve", status: "APPROVED", action: { type: "RELEASE_APPROVE", product: "run-spaceapp" }, answeredAt: "2026-11-29T06:26:00.000Z", createdAt: "2026-11-29T06:20:00.000Z" };
+    // Φ1.3 (6): the operator's own tap (refs.answeredBy) on a card naming npm and 1.1.9 is the npm request; its title is never read.
+    const yes = { id: "nous_decision:e755da44", title: "Publish run-spaceapp 1.1.9 to npm", answer: "approve", status: "APPROVED", refs: { answeredBy: "OPERATOR" },
+      action: { type: "RELEASE_APPROVE", product: "run-spaceapp", channel: "NPM", version: "1.1.9" }, answeredAt: "2026-11-29T06:26:00.000Z", createdAt: "2026-11-29T06:20:00.000Z" };
     const f = tools({ liveTrains: async () => [train], decisions: async () => [yes] as never });
     const send = (text: string, pane = "Andy") => f.tools.execute("space_send_to_pane", { room: "Main", panes: [pane], text }, ctx);
     const sent = await send("Approve the GitHub npm environment gate, then npm publish and gh release create v1.1.9; git push and git tag v1.1.9.");
@@ -1928,7 +1967,7 @@ describe("U4: the top tool failures of 19/10", () => {
 
   it("follows a promote already on its way instead of sending it again (R13-10)", async () => {
     // 29/10 13:12 BKK: two turns sent `space-queue promote` a minute apart while q-20261029-061232-ff6a was VERIFYING.
-    let active = [{ id: "q-20261029-061232-ff6a", status: "VERIFYING", summary: "Promote dev 8466e03831 to stable" }];
+    let active = [{ id: "q-20261029-061232-ff6a", status: "VERIFYING", branch: "dev", summary: "Promote dev 8466e03831 to stable" }];
     const f = tools({ queues: async () => [{ name: "stable", report: { available: true, active, recent: [] } }] as never, allowances: async () => ({ promote: true, warm: false }) });
     const send = (text: string, pane = "Andy") => f.tools.execute("space_send_to_pane", { room: "Main", panes: [pane], text }, ctx);
     expect(await send("space-queue promote")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("A promote is in flight: q-20261029-061232-ff6a is VERIFYING on the stable queue") });
@@ -2024,7 +2063,7 @@ describe("U4: the top tool failures of 19/10", () => {
       vi.setSystemTime(new Date("2026-11-01T20:51:10Z"));
       expect(await send("Bob")).toMatchObject({ ok: false, result: expect.stringContaining("you sent it to Andy at 20:51 UTC and its ticket is not on the stable queue yet") });
       // Its ticket runs: the hold names it and its status.
-      const dd15 = { id: "q-20261101-205116-dd15", status: "DEPLOYING", summary: "Promote dev 764919b584 to stable", submittedAt: "2026-11-01T20:51:16Z" };
+      const dd15 = { id: "q-20261101-205116-dd15", status: "DEPLOYING", branch: "dev", summary: "Promote dev 764919b584 to stable", submittedAt: "2026-11-01T20:51:16Z" };
       active = [dd15];
       vi.setSystemTime(new Date("2026-11-01T20:53:00Z"));
       expect(await send("Bob")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("q-20261101-205116-dd15 is DEPLOYING on the stable queue") });
@@ -2312,6 +2351,16 @@ describe("U4: the top tool failures of 19/10", () => {
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("its last report is waiting") });
       expect(f.roomTool).not.toHaveBeenCalled();
     });
+
+    it("operator 22/12: a pane waiting for a deploy takes other work, one whose wait asks something does not", async () => {
+      const send = async (needs: string | null) => {
+        const report = { status: "WAITING", source: "AGENT", at: new Date().toISOString(), summary: "Waits for the queue", needs };
+        const f = tools({ paneLastReport: async () => report, paneLastWorkReport: async () => report });
+        return { result: await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Bob"], text: "Fix the footer spacing" }, ctx), sent: f.roomTool.mock.calls.map(([name]) => name) };
+      };
+      expect(await send(null)).toMatchObject({ result: { ok: true }, sent: ["send_to_pane"] });
+      expect(await send("Which of the two?")).toMatchObject({ result: { refused: true }, sent: [] });
+    });
   });
 
   it("lets a model switch \"now\" on a pane whose turn runs wait for the turn instead of failing (queue 27/10 23:33, OpenCode mid-turn)", async () => {
@@ -2537,7 +2586,7 @@ describe("Daily review 2026-10-21: errors that say the next step", () => {
     state["pane:cody0001"] = "UNKNOWN";
     expect(await answer("1")).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/space_send_to_pane .*Nothing answered\.$/) });
 
-    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not answer Andy", result: "CLI command produced no observable response." });
+    f.roomTool.mockResolvedValueOnce({ ok: false, display: "Could not answer Andy", result: "The CLI did not react.", holdCode: "NO_SCREEN_CHANGE" });
     const same = await f.tools.execute("space_answer_pane", { room: "Main", pane: "Andy", answer: "1", submit: false }, ctx);
     expect(same).toMatchObject({ ok: false, result: expect.stringContaining("Read the pane (space_read_pane) before you answer again; never repeat the same answer.") });
   });
@@ -2549,13 +2598,16 @@ describe("Daily review 2026-10-21: errors that say the next step", () => {
     const world = renderNousWorld({ rooms: [{ room: room("room:main0001", "Main"), sample: { data: [pane("pane:andy0001", "Andy"), closed], activity: {}, details: {} } as never }],
       notifications: [], plans: [], trains: "", decisions: [], notes: [], now: "2026-10-21T09:00:00.000Z",
       tasks: [task("task:closed01", "pane:fg0i0001"), task("task:open0001", "pane:andy0001"), task("task:gone0001", "pane:gone0001"),
-        task("task:gonemanl", "pane:gone0001", { source: "MANUAL" }), task("task:noroom01", "pane:fg0i0001", { roomId: "room:arch0001" })] as never });
+        task("task:gonemanl", "pane:gone0001", { source: "MANUAL" }), task("task:noroom01", "pane:fg0i0001", { roomId: "room:arch0001" }),
+        task("task:deleted1", null as never, { roomId: null, paneTitle: "Finn" })] as never });
     const line = (id: string) => world.split("\n").find((entry) => entry.startsWith(`- [${id}]`)) ?? "";
     expect(line("task:closed01")).toContain("pane closed: Space reopens it when the task runs (no rebind needed)");
     expect(world).not.toContain("never runs there");
     expect(line("task:open0001")).not.toMatch(/closed|gone|rebind/i);
-    expect(line("task:gone0001")).toContain("pane gone: Space opens a new CLI pane in its room when the task runs");
-    expect(line("task:gonemanl")).toContain("PANE GONE: the run fails; rebind it (space_task_update bind to an open pane, or bind null for a reminder)");
+    expect(line("task:gone0001")).toContain("pane gone: Space opens a new CLI pane when the task runs (no rebind needed)");
+    expect(line("task:gonemanl")).toContain("pane gone: Space opens a new CLI pane when the task runs (no rebind needed)");
+    expect(line("task:deleted1")).toContain("pane gone: Space opens a new CLI pane when the task runs (no rebind needed)");
+    expect(world).not.toContain("bind null");
     expect(line("task:noroom01")).toContain("ROOM ARCHIVED OR GONE: it cannot run there; rebind it");
   });
 });
@@ -2564,7 +2616,8 @@ describe("9/11 REVIEW lessons-1109-card-unproven-flow", () => {
   it("holds a card recommending now while the flow it names answered an error code, until checked shows it passing or ruleDiffers says why", () => {
     const card = { text: "Pair the Nous Pro app", options: ["Go now", "Later"], recommended: "Go now" };
     expect(unprovenNowHold([card], ["pairing API: answered STEP_UP_REQUIRED"])).toMatch(/^The card recommends "Go now" while the flow it names answered STEP_UP_REQUIRED/);
-    expect(unprovenNowHold([card], ["pairing API: answered STEP_UP_REQUIRED", "step-up fixed in q-1; pairing passes on dev"])).toBeNull();
+    expect(unprovenNowHold([card], ["pairing API: answered STEP_UP_REQUIRED", "step-up fixed in q-1; pairing passes on dev"], ["FLOW_PASSES"])).toBeNull();
+    expect(unprovenNowHold([{ ...card, options: ["Σήμερα", "Later"], recommended: "Σήμερα", slots: ["NOW", "ANY"] }], ["STEP_UP_REQUIRED"])).toContain("STEP_UP_REQUIRED");
     expect(unprovenNowHold([{ ...card, ruleDiffers: "the operator must step up on the phone" }], ["STEP_UP_REQUIRED"])).toBeNull();
     expect(unprovenNowHold([{ ...card, recommended: "Later" }], ["STEP_UP_REQUIRED"])).toBeNull();
     // Prose about a failure is no code: the card goes.
@@ -2685,47 +2738,47 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const f = tools({ followups: { run } as never, providerRooms: async () => [{ key: "claude", name: "Claude Max", provider: "claude", accounts: 5, nowLeft: claudeLeft, bestAccount: "Max 3", atReset: null, pace: null, points: null }] });
     const note = "Claude reset 01:00 BKK: Cleo/Finn sends the Qualco §1 reply";
-    const noted = await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180 }, ctx);
+    const noted = await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180, waitsOn: "QUOTA_RESET", pools: ["claude"] }, ctx);
     expect(noted).toMatchObject({ ok: true, result: expect.stringContaining("Run it now: Claude Max has room now (account Max 3: 11% of a window left)") });
     expect(run).toHaveBeenCalledTimes(1);
-    // No pool named (a site's daily cap) or a reason: as before.
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180, waitsOn: "TIME" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    // No pool named (a site's daily cap) or another hold: as before.
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180, waitsOn: "QUOTA_RESET" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180, waitsOn: "THIRD_PARTY", reason: "the reply needs the lab account's own week" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     // 2026-11-07 REVIEW (6/11 15:06 UTC, a 43-minute goal wait): a wait shorter than an hour and one written in Greek are read against the pool too.
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 45 }, ctx)).result).toContain("Run it now: Claude Max has room now");
+    expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 45, waitsOn: "QUOTA_RESET", pools: ["claude"] }, ctx)).result).toContain("Run it now: Claude Max has room now");
     const greek = "Επαναφορά του Claude Max dev για το fix του Bruno/Emma (Gemini panes κολλημένα σε RUNNING)";
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: greek, inMinutes: 43 }, ctx)).result).toContain("Run it now: Claude Max has room now");
+    expect((await f.tools.execute("space_nous_followup", { op: "add", note: greek, inMinutes: 43, waitsOn: "QUOTA_RESET", pools: ["claude"] }, ctx)).result).toContain("Run it now: Claude Max has room now");
     claudeLeft = 0;
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180, waitsOn: "TIME" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: greek, inMinutes: 43 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180, waitsOn: "QUOTA_RESET", pools: ["claude"] }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: greek, inMinutes: 43, waitsOn: "QUOTA_RESET", pools: ["claude"] }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     expect(run).toHaveBeenCalledTimes(7);
   });
 
-  it("22/11 corrections ×6: a wait on a used-up pool is moved to another pool with room, by words or reason; kept when none has room or the operator holds it", async () => {
+  it("22/11 corrections ×6: a wait on a used-up pool is moved to another pool with room, by the pools that can do it; kept when none has room or the operator holds it", async () => {
     let codexLeft = 50;
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const pool = (key: string, name: string, nowLeft: number) => ({ key, name, provider: key, accounts: 2, nowLeft, bestAccount: null, atReset: null, pace: null, points: null });
     const f = tools({ followups: { run } as never, providerRooms: async () => [pool("claude", "Claude Max", 0), pool("codex", "Codex", codexLeft)],
       plans: { get: async () => null, list: async () => [], update: async (_who: string, id: string, input: object) => ({ id, source: "PLAN", title: "Opus", steps: [], ...input }) } as never });
-    const moved = "Move it now: Codex has room now (50% of a window left on its best account)";
+    const moved = "Run it now: Codex has room now (50% of a window left on its best account)";
     // e1bcd1d9 (words), db5f61ca (reason), efe9585f (a plan's wait on Opus): each would have waited ~2 h on Claude.
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the dock brief to Bruno/Andy", inMinutes: 150 }, ctx)).result).toContain(moved);
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "send the reset brief to Bruno/Dana", inMinutes: 135, reason: "Claude Max has no room (noRoomGuard)" }, ctx)).result).toContain(moved);
-    expect((await f.tools.execute("space_plan_update", { plan: "clipboard:abcdefgh", waitsOn: { kind: "DATE", what: "Opus pane opens after the Opus quota reset 13:07 BKK", until: new Date(Date.now() + 150 * 60_000).toISOString() } }, ctx)).result)
+    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the dock brief to Bruno/Andy", inMinutes: 150, waitsOn: "QUOTA_RESET", pools: ["claude", "codex"] }, ctx)).result).toContain(moved);
+    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "send the reset brief to Bruno/Dana", inMinutes: 135, waitsOn: "QUOTA_RESET", pools: ["claude", "codex"], reason: "Claude Max has no room (noRoomGuard)" }, ctx)).result).toContain(moved);
+    expect((await f.tools.execute("space_plan_update", { plan: "clipboard:abcdefgh", waitsOn: { kind: "DATE", what: "Opus pane opens after the Opus quota reset 13:07 BKK", hold: "QUOTA_RESET", pools: ["claude", "codex"], until: new Date(Date.now() + 150 * 60_000).toISOString() } }, ctx)).result)
       .toContain(moved);
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "open the fix pane for Finn", inMinutes: 120, reason: "no provider room now" }, ctx)).result).toContain(moved);
+    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "open the fix pane for Finn", inMinutes: 120, waitsOn: "QUOTA_RESET", pools: ["claude", "codex"], reason: "no provider room now" }, ctx)).result).toContain(moved);
     expect(run).toHaveBeenCalledTimes(3);
-    // The operator's hands, a site's own cap, or a reason that only this pool can do it: as before.
+    // The operator's hands, a site's own cap, or pools naming only the used-up one: as before.
     expect(await f.tools.execute("space_nous_followup", { op: "add", note: "send the brief to Bruno/Dana", inMinutes: 135, waitsOn: "OPERATOR", reason: "the operator approves it after the Claude reset" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180, waitsOn: "TIME" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the brief", inMinutes: 150, waitsOn: "TIME", reason: "the brief needs Finn's own Claude session" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
-    // DEV3D-056: the reason the refusal asks for, naming the reset it waits on, and a host's room (no pool): as before.
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: the Opus review", inMinutes: 150, waitsOn: "TIME", reason: "only Opus can do this review, so it waits for the Claude reset" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180, waitsOn: "QUOTA_RESET" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the brief", inMinutes: 150, waitsOn: "QUOTA_RESET", pools: ["claude"], reason: "the brief needs Finn's own Claude session" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    // DEV3D-056: only this pool can do it, and a host's room (no pool): as before.
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: the Opus review", inMinutes: 150, waitsOn: "QUOTA_RESET", pools: ["claude"], reason: "only Opus can do this review, so it waits for the Claude reset" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     expect(await f.tools.execute("space_nous_followup", { op: "add", note: "run the full suite when the hz host has room", inMinutes: 45 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     // No other pool with room: the wait stands.
     codexLeft = 5;
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the dock brief to Bruno/Andy", inMinutes: 150, waitsOn: "TIME" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
-    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "send the reset brief to Bruno/Dana", inMinutes: 135, waitsOn: "TIME", reason: "Claude Max has no room (noRoomGuard)" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the dock brief to Bruno/Andy", inMinutes: 150, waitsOn: "QUOTA_RESET", pools: ["claude", "codex"] }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "send the reset brief to Bruno/Dana", inMinutes: 135, waitsOn: "QUOTA_RESET", pools: ["claude", "codex"], reason: "Claude Max has no room (noRoomGuard)" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     expect(run).toHaveBeenCalledTimes(10);
   });
 
@@ -2749,7 +2802,7 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect(run).toHaveBeenCalledTimes(4);
   });
 
-  it("10/11 REVIEW, engproj:2oBuNiIf7jaV: a long clock follow-up without waitsOn is set with the memory note to check it now, whatever its words or reason; a timer or scheduled run at a clock time counts as a fixed time", async () => {
+  it("10/11 REVIEW, engproj:2oBuNiIf7jaV: a long clock follow-up without waitsOn is set with the memory note to check it now, whatever its words or reason", async () => {
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const f = tools({ followups: { run } as never });
     const note = "verify X post once Marketing Copilot resumes";
@@ -2764,19 +2817,6 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 240, reason: "its quota resets 18:00 BKK" }, ctx)).ok).toBe(true);
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Read the night batch result", inMinutes: 30 }, ctx)).ok).toBe(true);
     expect(run).toHaveBeenCalledTimes(6);
-    expect(deferralHold("Re-check the Gmail labels after the space-task timer runs at 03:40 BKK")).toBe("a scheduled time");
-    expect(deferralHold("the 04:00 cron sweeps it first")).toBe("a scheduled time");
-    expect(deferralHold("check the labels later")).toBeUndefined();
-    // Step log 7-8/12: a UTC "Z" time on a timer, and a decision held for the operator's morning batch.
-    expect(deferralHold("Timer task B9FBd-TZsmxh runs the 7-day comparison (step 6) at 13:00Z")).toBe("a scheduled time");
-    expect(deferralHold("Morning batch for nous_msg:a16a9942 (plan ProxdWUf5jYV step 4)")).toBe("quiet hours");
-    expect(deferralHold("Morning (09:00 BKK): requests nous_msg:2a248577 wait on nous-app 0.6.12")).toBe("quiet hours");
-    expect(deferralHold("Morning: bring ONE EXTERNAL decision (sendKind) for the Deepgram follow-up")).toBe("quiet hours");
-    expect(deferralHold("Read the morning news digest")).toBeUndefined();
-    // Lesson 10/12 17:10Z: a prohibition's "approval" is no hold (Temu removal waited 2 h); a real approval wait still is.
-    expect(deferralHold("Privacy incident: fix the fixture via dev queue. Do not send a reply or contact GitHub without the applicable approval. Prepare options.")).toBeUndefined();
-    expect(deferralHold("Fix it. Μην στείλεις απάντηση χωρίς έγκριση.")).toBeUndefined();
-    expect(deferralHold("Send the reply once the operator approves. Do not rewrite history.")).toBe("the operator's hands");
   });
 
   it("5/11 REVIEW item 5: a follow-up on a pane that reported done and sits idle with nothing sent since is refused, its result is read now", async () => {

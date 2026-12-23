@@ -1,4 +1,4 @@
-import { isGatewayFreePlan } from "@space/contracts";
+import { GATEWAY_VERIFY_TAIL, isGatewayFreePlan } from "@space/contracts";
 import type { GatewayAccountRecord, GatewayRepository } from "@space/db";
 import type { AccountPool } from "../../accounts/account-pool.js";
 import { startAccountUsagePoller } from "../../accounts/usage-poller.js";
@@ -34,7 +34,7 @@ export async function refreshAntigravityAccountUsage(input: { repository: Gatewa
   }
   // 17/12: four free accounts answered "Verify your account" for days while their card read Active; the reason now shows until Google serves the quota again.
   const reason = verify ? verifyReason(verify) : null;
-  if (account.status === "ACTIVE" && (reason ? account.statusReason !== reason : account.statusReason?.endsWith(VERIFY_TAIL))) {
+  if (account.status === "ACTIVE" && (reason ? account.statusReason !== reason : account.statusReason?.endsWith(GATEWAY_VERIFY_TAIL))) {
     await input.repository.recordAccountState(account.id, { status: "ACTIVE", statusReason: reason, blockedUntil: null });
     input.pool.invalidate();
   }
@@ -56,9 +56,8 @@ export async function refreshAntigravityAccountUsage(input: { repository: Gatewa
   return groups;
 }
 
-const VERIFY_TAIL = "complete Google's verification.";
 /** The account test's words, without the address (the card can hide emails). */
-export const verifyReason = (message: string) => `Google: ${message} Sign in to this account at accounts.google.com and ${VERIFY_TAIL}`;
+export const verifyReason = (message: string) => `Google: ${message} Sign in to this account at accounts.google.com and ${GATEWAY_VERIFY_TAIL}`;
 
 export function startAntigravityUsagePoller(input: { repository: GatewayRepository; pool: AccountPool; intervalMs: number; fetchImpl?: typeof fetch;
   onError?: (accountId: string, error: unknown) => void }) {

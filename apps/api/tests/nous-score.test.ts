@@ -1,5 +1,6 @@
 // Nous's Score (operator 3/11 23:11 BKK, plan clipboard:1NF6u6gcCwtj): points that can go negative; open plans and operator requests cost
 // points while they stay open, finished work and the scorecard give them.
+import { nousPace } from "../src/nous/turbo.js";
 import { nousDecisionSchema, nousTurnFactsSchema, type NousScore } from "@space/contracts";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,9 +8,10 @@ import { InMemoryNousRepository } from "@space/db";
 import { SpaceEventBus } from "@space/runtime";
 import { NEVER_BUY_ANSWER } from "../src/nous/allowances.js";
 import { NOUS_PERSONA, NOUS_SCORE_FIRST_RULE } from "../src/nous/service.js";
+import { turnFailureCause } from "../src/nous/space-provider.js";
 import { addToolErrorSample, toolFailureCause } from "../src/nous/progress.js";
 import { CLOSE_PARKED } from "../src/nous/score-push.js";
-import { createNousScore, goalProgressDays, nousScore, nousScoreErrors, nousScoreLeversText, paneDaysOf, NOUS_SCORE_EVENT_DELAY_MS, NOUS_SCORE_STARTUP_MS, NOUS_SCORE_SNAPSHOT_MS, nousScoreLine, NOUS_SCORE_WEIGHTS, registerNousScoreRoutes, parseScoreReset,
+import { createNousScore, goalProgressDays, nousScore, nousScoreErrors, nousScoreLeversText, paneDaysOf, NOUS_SCORE_EVENT_DELAY_MS, NOUS_SCORE_STARTUP_MS, NOUS_SCORE_SNAPSHOT_MS, nousScoreLine, NOUS_SCORE_RULES, NOUS_SCORE_WEIGHTS, registerNousScoreRoutes, parseScoreReset, scoreUtilization,
   type NousScoreInput, type NousScoreLever, type NousScoreReset } from "../src/nous/score.js";
 
 const owner = "user:operator";
@@ -50,6 +52,13 @@ describe("nousScore", () => {
     expect(nousScore(input({ marketing: { ...marketing, daysBelowTarget: 5 } })).score).toBeLessThan(nousScore(input({ marketing })).score);
     expect(nousScore(input({ marketing: { ...marketing, score: 50 } })).tiles.find((entry) => entry.key === "marketing")!.points).toBe(-4.5);
     expect(nousScore(input()).tiles.some((entry) => entry.key === "marketing")).toBe(false);
+    // Report audit 21/12: 67 days below the target with 40 since the reset; the detail said "40 d in a row" while the tile said 67.
+    const now = Date.parse("2026-12-21T10:00:00.000Z");
+    const reset = { at: new Date(now - 40.5 * 24 * HOUR).toISOString(), offset: 0, tiles: {} };
+    const long = nousScore(input({ now, reset, marketing: { ...marketing, daysBelowTarget: 67, posts: [] } })).tiles.find((entry) => entry.key === "marketing")!;
+    expect(long.detail).toBe("30/100 · target 50 · 67 d below it");
+    expect(long.items[0]!.detail).toBe("67 d in a row below it (40 since the reset count) · -0.2 a point short, -1 a day × the share short");
+    expect(tile.items[0]!.detail).toBe("4 d in a row below it · -0.2 a point short, -1 a day × the share short");
   });
   // Operator 5/11 (nous_msg:b489788c «μεγάλη μείωση στο Score»): Lost tokens is a variable of its own, out of Utilization.
   it("operator 18/12: each pane needs-you in the window costs Asked the operator", () => {
@@ -88,7 +97,7 @@ describe("nousScore", () => {
     expect(nousScore(input()).tiles.find((entry) => entry.key === "lostTokens")).toMatchObject({ points: 0, detail: "no week left room at its reset in 7 days" });
     const line = nousScoreLine({ at: at(0), score: -2850, change24h: null, change7d: null, tiles, breakdown });
     expect(line).toContain(", Lost tokens: 30 points of weeks left unused at their resets in 7 days ≈ 3.0B tokens, $1500 (−2850)");
-    expect(line).toContain("Lost tokens (a subscription week left unused at its reset) cost 95 a point.");
+    expect(NOUS_SCORE_RULES).toContain("Lost tokens (a subscription week left unused at its reset) cost 95 a point.");
   });
 
   it("charges open plans by age, no working pane and STALLED, and open requests by age past 1, 6 and 24 hours", () => {
@@ -118,19 +127,26 @@ describe("nousScore", () => {
   });
 
   // Plan clipboard:nLYbDf3TqBPm step 1 (W47 audit, Open plans −105): SzUQxpr8eu8z and NdUqdzgGp_BR waited on dates and were charged "no working pane".
-  it("a recorded wait is not 'no working pane'; a plan past 24 h with neither a working pane nor a recorded wait is pushed", () => {
+  it("a recorded wait is not 'no working pane'; a plan past 12 h with neither a working pane nor a recorded wait is pushed", () => {
     const plan = (id: string, hoursAgo: number, extra: Partial<NousScoreInput["plans"][number]> = {}) => ({ id, title: id, createdAt: at(hoursAgo * HOUR), working: false, stalled: null, ...extra });
     const { tiles, paneless } = nousScore(input({ plans: [plan("clipboard:date", 4 * 24, { held: "waits on a date: batch 7 sends Mon 14:00", waits: "6. Pilots (BLOCKED)" }),
-      plan("clipboard:none", 25, { waits: "7. Rollout (BLOCKED)" }), plan("clipboard:young", 23), plan("clipboard:worked", 48, { working: true })] }));
+      plan("clipboard:none", 25, { waits: "7. Rollout (BLOCKED)" }), plan("clipboard:young", 11), plan("clipboard:worked", 48, { working: true })] }));
     const items = tiles.find((tile) => tile.key === "plans")!.items;
     // −2 −2×4² and no −3: its wait is named instead.
     expect(items.find((item) => item.id === "clipboard:date")).toMatchObject({ points: -34, detail: "open 4 d · waits on a date: batch 7 sends Mon 14:00" });
     expect(items.find((item) => item.id === "clipboard:none")).toMatchObject({ points: -7, detail: "open 1 d · no working pane" });
     expect(paneless).toEqual([{ id: "clipboard:none", title: "clipboard:none", points: -7, age: "1 d" }]);
+    // Operator 22/12: past 12 h it is pushed, in Turbo past 4 h.
+    const pushed = (hours: number, panelessPlanMs?: number) => nousScore(input({ plans: [plan("clipboard:new", hours)], panelessPlanMs })).paneless.length;
+    expect([pushed(11), pushed(13), pushed(5, nousPace(true).panelessPlanMs)]).toEqual([0, 1, 1]);
     // 21/11 (Score −2980, Open plans 70%): a wait recorded on the plan itself is pushed to be closed parked, not left open to age.
     const parked = nousScore(input({ plans: [plan("clipboard:park", 10 * 24, { held: "waits on a third party: Braintrust reply", parkable: true }), plan("clipboard:young", 23, { held: "waits on you: go", parkable: true })] }));
     expect(parked.paneless).toEqual([{ id: "clipboard:park", title: "clipboard:park", points: -202, age: "10 d", held: "waits on a third party: Braintrust reply" }]);
     expect(parked.levers.find((lever) => lever.id === "clipboard:park")!.action).toBe(`it waits on a third party: Braintrust reply and no pane works on it: ${CLOSE_PARKED}`);
+    // 22/12 (clipboard:Tj9cKfjKaQps, held 3 times until its promote): a wait that ends by itself is only a lever, never an item; over, it is one again.
+    const promote = nousScore(input({ plans: [plan("clipboard:promote", 10 * 24, { held: "waits on a promote: dev to stable", parkable: true, endsItself: true }), plan("clipboard:over", 10 * 24, { endsItself: true })] }));
+    expect(promote.paneless.map((entry) => entry.id)).toEqual(["clipboard:over"]);
+    expect(promote.levers.find((lever) => lever.id === "clipboard:promote")!.action).toContain(CLOSE_PARKED);
   });
 
   it("Score levers now (operator 5/11 12:32 BKK): every open item a move removes or stops growing, costliest by tomorrow first, with its move", () => {
@@ -159,18 +175,18 @@ describe("nousScore", () => {
     const held = nousScore(input({ plans: [{ id: "clipboard:h", title: "Held", createdAt: at(2 * HOUR), working: false, stalled: null, progress: 40, pane: null, held: "waits on you: continue" }] }));
     expect(held.levers.find((lever) => lever.id === "clipboard:h")!.action).toBe("it waits on you: continue: no pane to open or send; clear the wait (you: one ask; a third party: follow up; a date or another plan: nothing until then)");
     const text = nousScoreLeversText(levers);
-    // 20/11 (token saving): the two requests' shared move is written once and named on their lines.
-    expect(text.split("\n").slice(1, 4)).toEqual(["Moves several lines share (a line ending in [move N] takes that move):",
-      "[move 1] deliver it and record it Done (space_request_done); a pane on it now if none works on it; if it waits on a release or ticket, report it PENDING with release or tickets so its shipping brings it back",
+    // 20/11 (token saving): the two requests' shared move is written once, on the costlier one (22/12: a cut tail keeps it), and named on the other.
+    expect(text.split("\n").slice(1, 3)).toEqual(["A line ending in [move N] takes the move written after the first [move N].",
       "- Plan [clipboard:a] \"Release\" 97% · −167 now → −205 tomorrow · complete it with its proof (space_plan_update), it removes all of it"]);
+    expect(text).toContain("- Request [nous_msg:4] «two days» · −20 now → −24 tomorrow · [move 1] deliver it and record it Done (space_request_done);");
     expect(text).toContain("- Request [nous_msg:3] «seven hours» · −8 now → −16 tomorrow · [move 1]");
     expect(text.match(/deliver it and record it Done/g)).toHaveLength(1);
     // A shared tail after ": " is named too; each line keeps its own words before it.
     const wait = (id: string, held: string): NousScoreLever => ({ id, label: id, points: -5, perDay: -1,
       action: `it ${held}: no pane to open or send; clear the wait (you: one ask; a third party: follow up; a date or another plan: nothing until then)` });
     expect(nousScoreLeversText([wait("p1", "waits on a date: 7/12"), wait("p2", "waits on a third party: X (reason: Y)")]).split("\n").slice(2)).toEqual([
-      "[move 1] no pane to open or send; clear the wait (you: one ask; a third party: follow up; a date or another plan: nothing until then)",
-      "- p1 · −5 now → −6 tomorrow · it waits on a date: 7/12: [move 1]", "- p2 · −5 now → −6 tomorrow · it waits on a third party: X (reason: Y): [move 1]"]);
+      "- p1 · −5 now → −6 tomorrow · it waits on a date: 7/12: [move 1] no pane to open or send; clear the wait (you: one ask; a third party: follow up; a date or another plan: nothing until then)",
+      "- p2 · −5 now → −6 tomorrow · it waits on a third party: X (reason: Y): [move 1]"]);
     // 13/11: no cost is left to the window: the errors name their causes with counts for a code-fix pane.
     expect(text).not.toContain("No move removes");
     expect(text).toContain("- Daily Nous errors (2.6% of the negative) · −6 now → −6.9 tomorrow · open or brief a code-fix pane with these causes and counts: failed tools ×3 (−6)");
@@ -185,6 +201,16 @@ describe("nousScore", () => {
     expect(NOUS_SCORE_FIRST_RULE).toContain("## Score levers now");
     // Low-spend defers only where no account of the pool has room.
     expect(NOUS_PERSONA).toContain("Low-spend holds back only a pool where no account has room");
+  });
+
+  it("scores no utilization while no CLI pane may take work (a fresh public install), and today's average once one may", () => {
+    const summary = (panes: number | null, today: number | null) => ({ overall: 0, level: "CALM" as const, limit: null, host: null, at: NOW, target: 90, underForMs: 0,
+      parts: [{ key: "panes" as const, label: "CLI panes", percent: panes, detail: "" }],
+      averages: { hour: { value: 10, previous: null }, today: { value: today, previous: null }, week: { value: null, previous: null }, month: { value: null, previous: null }, bestDay: null } });
+    expect(scoreUtilization(null)).toBeNull();
+    expect(scoreUtilization(summary(null, 0))).toBeNull();
+    expect(scoreUtilization(summary(50, 40))).toEqual({ value: 40, target: 90, what: "Today's average" });
+    expect(scoreUtilization(summary(50, null))).toEqual({ value: 10, target: 90, what: "Now" });
   });
 
   it("gives points for work finished in the 7-day window only, and for utilization and the scorecard against their marks", () => {
@@ -276,28 +302,31 @@ describe("nousScore", () => {
     // Confirmed: our reply in its thread (the mail store), or (no thread) an outcome that ran; a bounce still costs; withdrawn, declined or another category: nothing.
     expect(tileOf([decision("nous_decision:b", 5)], { "nous_decision:b": "SENT" })).toMatchObject({ points: 0, items: [] });
     expect(tileOf([decision("nous_decision:b", 5)], { "nous_decision:b": "BOUNCED" }).items[0]!.detail).toContain("our send a@x.com thread t-nous_decision:b bounced");
-    expect(tileOf([decision("nous_decision:d", 5, { refs: {}, outcome: "Sent to Bob in Ops." })]).items).toEqual([]);
-    expect(tileOf([decision("nous_decision:d", 5, { refs: {}, outcome: "Failed: pane closed" })]).points).toBe(-7.2);
+    expect(tileOf([decision("nous_decision:d", 5, { refs: {}, outcome: "Sent to Bob in Ops.", outcomeCode: "OK" })]).items).toEqual([]);
+    expect(tileOf([decision("nous_decision:d", 5, { refs: {}, outcome: "Failed: pane closed", outcomeCode: "FAILED" })]).points).toBe(-7.2);
     for (const extra of [{ status: "CANCELLED" }, { status: "DECLINED" }, { category: "RELEASE" }]) expect(tileOf([decision("nous_decision:e", 5, extra)]).items).toEqual([]);
     // Goal 84ba917a: a COPILOT item that ended (done with evidence or void) and a decision Nous marked (space_settle_decision) drop out.
-    expect(nousScore(input({ approvals: { decisions: [decision("nous_decision:s", 5, { refs: {}, outcome: "Failed: This post is no longer waiting for a decision" })], sends: {},
+    expect(nousScore(input({ approvals: { decisions: [decision("nous_decision:s", 5, { refs: {}, outcome: "Failed: This post is no longer waiting for a decision", outcomeCode: "ITEM_DECIDED" })], sends: {},
       settled: { "nous_decision:s": { state: "DONE", proof: "https://reddit.com/r/x/1" } } } })).tiles.find((entry) => entry.key === "approvedNotDone")!.items).toEqual([]);
-    for (const outcome of ["Done (marked by Nous): <msg-1@mail.gmail.com> — sent from a new thread", "Void (marked by Nous): the operator changed course"])
-      expect(tileOf([decision("nous_decision:m", 5, { outcome })]).items).toEqual([]);
+    for (const outcomeCode of ["DONE", "VOID"])
+      expect(tileOf([decision("nous_decision:m", 5, { outcome: "x", outcomeCode })]).items).toEqual([]);
+    // Φ3 (51): what was approved has not happened under any of these; an item of its own that arrived, maybe arrived or was answered owes nothing.
+    for (const outcomeCode of ["NOT_RUN", "HELD", "NOT_SENT", "ITEM_STALE", "SESSION_GONE"]) expect(tileOf([decision("nous_decision:n", 5, { refs: {}, outcome: "x", outcomeCode })]).points).toBe(-7.2);
+    for (const outcomeCode of ["OK", "ANSWERED", "UNCONFIRMED"]) expect(tileOf([decision("nous_decision:n", 5, { refs: {}, outcome: "Failed words", outcomeCode })]).items).toEqual([]);
     // Audit 6/11 rule 3: an approved post scheduled ahead (1VOZAQFJPDUN, 10/11) is not owed before its date, and late only from it.
-    const post = decision("nous_decision:p", 30, { refs: {}, outcome: "Failed: This post is no longer waiting for a decision" });
+    const post = decision("nous_decision:p", 30, { refs: {}, outcome: "Failed: This post is no longer waiting for a decision", outcomeCode: "ITEM_DECIDED" });
     expect(nousScore(input({ approvals: { decisions: [post], sends: {}, scheduled: { "nous_decision:p": at(-24 * HOUR) } } })).tiles.find((entry) => entry.key === "approvedNotDone")!.items).toEqual([]);
     expect(nousScore(input({ approvals: { decisions: [post], sends: {}, scheduled: { "nous_decision:p": at(5 * HOUR) } } })).tiles.find((entry) => entry.key === "approvedNotDone")!.items[0])
       .toMatchObject({ points: -7.2, detail: expect.stringContaining("scheduled 5 h ago") });
     // Recipients without a thread make it a mail send: the outcome alone does not confirm it, a logged send to them does.
-    const toVodafone = decision("nous_decision:r", 5, { refs: { recipients: ["b2b@vodafone.gr"] }, outcome: "Sent to Dana in Ops." });
+    const toVodafone = decision("nous_decision:r", 5, { refs: { recipients: ["b2b@vodafone.gr"] }, outcome: "Sent to Dana in Ops.", outcomeCode: "OK" });
     expect(tileOf([toVodafone]).items[0]!.detail).toContain("no send of ours to b2b@vodafone.gr in any thread since the approval");
     expect(tileOf([toVodafone], { "nous_decision:r": "SENT" }).items).toEqual([]);
     // Grows with age: each hour costs more than the last, and the lever names the move.
     const cost = (hours: number) => tileOf([decision("nous_decision:f", hours)]).points;
     expect(cost(5) - cost(4)).toBeLessThan(cost(4) - cost(3));
     // The lever names which send and why, so the cause gets fixed once.
-    const result = nousScore(input({ approvals: { decisions: [decision("nous_decision:b", 5), decision("nous_decision:g", 5, { refs: {}, outcome: "Failed: pane closed" })], sends: {} } }));
+    const result = nousScore(input({ approvals: { decisions: [decision("nous_decision:b", 5), decision("nous_decision:g", 5, { refs: {}, outcome: "Failed: pane closed", outcomeCode: "FAILED" })], sends: {} } }));
     const levers = nousScoreLeversText(result.levers, result);
     expect(levers).toContain("- Approved [nous_decision:b] «Reply nous_decision:b»: no send of ours a@x.com thread t-nous_decision:b since the approval · −7.2 now → −187.2 tomorrow · [move 1]");
     expect(levers).toContain("[move 1] run it now and confirm it (space_mail_read SENT)");
@@ -371,7 +400,7 @@ describe("nousScore", () => {
       startedAt: endedAt, endedAt, planPoints: 0, tools: { read: { calls: 8, failed: 4, refused: 2 } },
       outcomes: [{ summary: "Operator corrected this", outcome: "SELF", correction: true }] });
     const decision = nousDecisionSchema.parse({ id: "nous_decision:abcdef123456", ownerUserId: owner, category: "DIRECTION", title: "Ask",
-      body: "Prediction: yes (90%)", options: [], recommendation: null, refs: {}, action: null, status: "DECLINED", answer: "No", outcome: null,
+      body: "", options: [], recommendation: null, refs: { prediction: { optionId: "approve", confidence: 90 } }, action: null, status: "DECLINED", answer: "No", outcome: null,
       createdAt: at(48 * HOUR), answeredAt: at(HOUR), couldHaveDecided: true });
     const dailyErrors = nousScoreErrors({ now: NOW, timeZone: "Asia/Bangkok", facts: [fact(at(HOUR)), fact(at(25 * HOUR)), fact(at(8 * 24 * HOUR)), fact(at(-HOUR))],
       decisions: [decision], lessons: [{ key: "lessons-score", createdAt: at(2 * HOUR), updatedAt: at(2 * HOUR) }, { key: "other", createdAt: at(HOUR), updatedAt: at(HOUR) }] });
@@ -385,7 +414,7 @@ describe("nousScore", () => {
     ].map((day) => ({ ...day, tools: { read: 2 } })));
     expect(nousScoreErrors({ now: NOW, timeZone: "Asia/Bangkok", facts: [], lessons: [], decisions: [{ ...decision, status: "APPROVED", answer: "Yes" }] })
       .find((day) => day.day === "2026-11-03")).toMatchObject({ declined: 0, couldHaveDecided: 1 });
-    expect(nousScoreErrors({ now: NOW, timeZone: "Asia/Bangkok", facts: [], lessons: [], decisions: [{ ...decision, status: "ANSWERED", answer: "No" }] })
+    expect(nousScoreErrors({ now: NOW, timeZone: "Asia/Bangkok", facts: [], lessons: [], decisions: [{ ...decision, options: ["Yes", "No"], refs: { prediction: { optionId: "o0", confidence: 90 } }, status: "ANSWERED", answer: "No" }] })
       .find((day) => day.day === "2026-11-03")).toMatchObject({ declined: 0, predictionMisses: 1, records: ["prediction miss nous_decision:abcdef123456: No"] });
     // 22/11 (d43fff0e + d4924b41): free grant auto-declined by Never buy on negated «δεν πληρώνουν» is excused as ruleMisfire.
     const misfire = { ...decision, id: "nous_decision:d43fff0e91f94fdc902069b6", category: "EXTERNAL" as const,
@@ -402,31 +431,31 @@ describe("nousScore", () => {
   it("counts a failed or timed-out turn as a chat error and an answered decision whose action failed; a stopped turn is neither", () => {
     const turn = (status: string) => nousTurnFactsSchema.parse({ turnId: status, ownerUserId: owner, reason: "OPERATOR", status, startedAt: at(HOUR), endedAt: at(HOUR),
       planPoints: 0, tools: {}, outcomes: [] });
-    const decision = (id: string, outcome: string | null) => nousDecisionSchema.parse({ id, ownerUserId: owner, category: "DIRECTION", title: "Run", body: "",
-      options: [], recommendation: null, refs: {}, action: null, status: "APPROVED", answer: "Yes", outcome, createdAt: at(2 * HOUR), answeredAt: at(HOUR) });
+    const decision = (id: string, outcome: string, outcomeCode: "FAILED" | "OK") => nousDecisionSchema.parse({ id, ownerUserId: owner, category: "DIRECTION", title: "Run", body: "",
+      options: [], recommendation: null, refs: {}, action: null, status: "APPROVED", answer: "Yes", outcome, outcomeCode, createdAt: at(2 * HOUR), answeredAt: at(HOUR) });
     const dailyErrors = nousScoreErrors({ now: NOW, timeZone: "UTC", facts: [turn("FAILED"), turn("TIMEOUT"), turn("STOPPED"), turn("DONE")],
-      decisions: [decision("nous_decision:failed000001", "Failed: the pane is gone"), decision("nous_decision:approved0001", "Approved the review")], lessons: [] });
+      decisions: [decision("nous_decision:failed000001", "Failed: the pane is gone", "FAILED"), decision("nous_decision:approved0001", "Approved the review", "OK")], lessons: [] });
     expect(dailyErrors).toMatchObject([{ day: "2026-11-03", chatErrors: 2, decisionsFailed: 1 }]);
     expect(nousScore(input({ dailyErrors })).tiles.find((tile) => tile.key === "dailyErrors")).toMatchObject({ points: -5,
       detail: "Today: 3 · 7 days: 3", items: expect.arrayContaining([expect.objectContaining({ detail: expect.stringContaining("2 chat errors · 1 decisions failed") })]) });
   });
 
   it("does not count a turn no account had quota for as a chat error (Daily Nous errors 13/11)", () => {
-    const turn = (error: string) => nousTurnFactsSchema.parse({ turnId: error, ownerUserId: owner, reason: "OPERATOR", status: "FAILED", startedAt: at(HOUR), endedAt: at(HOUR),
-      planPoints: 0, tools: {}, outcomes: [], error });
-    const dailyErrors = nousScoreErrors({ now: NOW, timeZone: "UTC", facts: [turn("Space Gateway: no available tokens for claude"), turn("The turn failed: 401 invalid_api_key")], decisions: [], lessons: [] });
+    const turn = (error: string, code: string) => nousTurnFactsSchema.parse({ turnId: error, ownerUserId: owner, reason: "OPERATOR", status: "FAILED", startedAt: at(HOUR), endedAt: at(HOUR),
+      planPoints: 0, tools: {}, outcomes: [], error, failureCause: turnFailureCause(Object.assign(new Error(error), { code })) });
+    const dailyErrors = nousScoreErrors({ now: NOW, timeZone: "UTC", facts: [turn("Space Gateway: no available tokens for claude", "usage_limit_reached"), turn("The turn failed: 401 invalid_api_key", "http_401")], decisions: [], lessons: [] });
     expect(dailyErrors).toMatchObject([{ day: "2026-11-03", chatErrors: 1 }]);
   });
 
   it("does not count a turn Space's own restart or database stopped, recorded FAILED before that rule (Daily Nous errors 13/11)", () => {
-    const turn = (error: string) => nousTurnFactsSchema.parse({ turnId: error, ownerUserId: owner, reason: "OPERATOR", status: "FAILED", startedAt: at(HOUR), endedAt: at(HOUR),
-      planPoints: 0, tools: {}, outcomes: [], error });
+    const turn = (error: string, status = "FAILED", code?: string) => nousTurnFactsSchema.parse({ turnId: error.slice(0, 120), ownerUserId: owner, reason: "OPERATOR", status, startedAt: at(HOUR), endedAt: at(HOUR),
+      planPoints: 0, tools: {}, outcomes: [], error, failureCause: turnFailureCause(Object.assign(new Error(error), { code })) });
+    // Φ2: service.ts records Space's restart or database STOPPED from the error's codes (turn-space-down.ts); the score never reads a FAILED turn's words for it.
     const dailyErrors = nousScoreErrors({ now: NOW, timeZone: "UTC", decisions: [], lessons: [], facts: [
-      turn("Claude Opus 5.5 · Claude: The CLI was stopped by SIGTERM (likely a server restart) before it returned a result."),
-      turn("timeout exceeded when trying to connect"),
-      turn("Claude: API Error: 500 timeout exceeded when trying to connect. (earlier: Codex: ECONNREFUSED)"),
-      turn("Codex: ECONNREFUSED 127.0.0.1:4920"),
-      turn("Codex: exceeded retry limit, last status: 429 Too Many Requests (earlier: database system is starting up)")] });
+      turn("Space failed under the turn (restart or database): Claude Opus 5.5 · Claude: The CLI was stopped by SIGTERM (likely a server restart) before it returned a result.", "STOPPED"),
+      turn("Space failed under the turn (restart or database): timeout exceeded when trying to connect", "STOPPED"),
+      turn("Codex: ECONNREFUSED 127.0.0.1:4920", "FAILED", "GATEWAY_UNREACHABLE"),
+      turn("Codex: exceeded retry limit, last status: 429 Too Many Requests (earlier: database system is starting up)", "FAILED", "http_429")] });
     // The gateway connection refusal and 429 are transient holds too, including facts recorded before that distinction.
     expect(dailyErrors).toMatchObject([{ day: "2026-11-03", chatErrors: 0 }]);
   });
@@ -435,8 +464,7 @@ describe("nousScore", () => {
     const holds: Record<string, string[]> = {
       space_db_query: ['Postgres: relation "space_memory" does not exist (code 42P01)', 'Postgres: syntax error in jsonpath input (code 42601)',
         'Postgres: column "title" does not exist (code 42703)', 'Postgres: operator does not exist: text ->> unknown (code 42883)',
-        'Postgres: column reference "status" is ambiguous (code 42702)', 'Postgres: more than one row returned by a subquery used as an expression (code 21000)',
-        'Connection terminated unexpectedly'],
+        'Postgres: column reference "status" is ambiguous (code 42702)', 'Postgres: more than one row returned by a subquery used as an expression (code 21000)'],
       space_task_update: ['Task item task:gone was not found.', 'No task gone.', 'gone is no task id. Open tasks: task:open'],
       space_ask_operator: ['file.md is inside nous, a folder the agent that made it keeps private (mode 700): Space can read …',
         'mailrev:gone: No file or folder mailrev:gone under the agent workspace.', 'file.png: file.png is a binary…',
@@ -457,7 +485,7 @@ describe("nousScore", () => {
     };
     for (const [name, samples] of Object.entries(holds)) for (const error of samples) {
       const fact = nousTurnFactsSchema.parse({ turnId: 'historical', ownerUserId: owner, reason: 'OPERATOR', status: 'DONE', startedAt: at(HOUR), endedAt: at(HOUR), planPoints: 0, outcomes: [],
-        tools: { [name]: { calls: 4, failed: 3, refused: 1, errors: [error] } } });
+        tools: { [name]: { calls: 4, failed: 3, refused: 2, errors: [], heldErrors: [error] } } });
       const before = structuredClone(fact);
       const [day] = nousScoreErrors({ now: NOW, timeZone: 'UTC', facts: [fact], decisions: [], lessons: [] });
       expect(day, `${name}: ${error}`).toMatchObject({ calls: 4, failed: 1, refused: 2, tools: { [name]: 1 } });
@@ -540,7 +568,7 @@ describe("nousScore", () => {
     for (const [name, text, held] of cases) {
       const error = sample(text);
       const fact = nousTurnFactsSchema.parse({ turnId: 'slice6', ownerUserId: owner, reason: 'OPERATOR', status: 'DONE', startedAt: at(HOUR), endedAt: at(HOUR), planPoints: 0, outcomes: [],
-        tools: { [name]: { calls: 1, failed: 1, refused: 0, errors: [error] } } });
+        tools: { [name]: held ? { calls: 1, failed: 1, refused: 1, errors: [], heldErrors: [error] } : { calls: 1, failed: 1, refused: 0, errors: [error] } } });
       const [day] = nousScoreErrors({ now: NOW, timeZone: 'UTC', facts: [fact], decisions: [], lessons: [] });
       expect(day?.failed ?? 0, `${name}: ${error}`).toBe(held ? 0 : 1);
     }
@@ -553,7 +581,7 @@ describe("nousScore", () => {
     expect(cause).toBe('FAILED panes.open: [ { "code": "unrecognized_keys", "keys": [ "mail_copilot" ], "path": [] } ]');
     const tool = { calls: 1, failed: 1, refused: 0 }; addToolErrorSample(tool, cause);
     const fact = nousTurnFactsSchema.parse({ turnId: 'slice11', ownerUserId: owner, reason: 'OPERATOR', status: 'DONE', startedAt: at(HOUR), endedAt: at(HOUR), planPoints: 0, outcomes: [],
-      tools: { space_execute: tool } });
+      tools: { space_execute: { ...tool, refused: 1, errors: [], heldErrors: (tool as { errors?: string[] }).errors } } });
     expect(nousScoreErrors({ now: NOW, timeZone: 'UTC', facts: [fact], decisions: [], lessons: [] })[0]?.failed ?? 0).toBe(0);
     expect(toolFailureCause("\nNo note has the key x; space_notes {} lists every key.\nMore.")).toBe("No note has the key x; space_notes {} lists every key.");
     expect(toolFailureCause(`FAILED panes.open: [\n${"x ".repeat(300)}`)).toHaveLength(200);
@@ -582,34 +610,27 @@ describe("nousScore", () => {
       space_db_query: { calls: 5, failed: 5, refused: 1, errors: ['Connection terminated unexpectedly', 'Postgres: canceling statement due to statement timeout (code 57014)', 'unexpected query execution failure'] },
       space_execute: { calls: 1, failed: 1, refused: 0, errors: ['FAILED panes.open: ['] },
       space_look: { calls: 1, failed: 1, refused: 0, errors: ['The Browser Host is running but failed this request (BROWSER_HOST_INTERNAL_ERROR).'] },
-      space_task_update: { calls: 2, failed: 2, refused: 0, error: 'No task old.' },
+      space_task_update: { calls: 2, failed: 2, refused: 1, errors: [], heldErrors: ['No task old.'] },
+      space_notes: { calls: 1, failed: 1, refused: 0, error: 'The notes store is unavailable' },
       space_plan_update: { calls: 1, failed: 1, refused: 0, error: 'Invalid arguments: dueAt: Invalid ISO datetime', errors: ['Unexpected storage error'] },
       unknown: { calls: 1, failed: 1, refused: 0 }
     };
     const fact = nousTurnFactsSchema.parse({ turnId: 'mixed', ownerUserId: owner, reason: 'OPERATOR', status: 'DONE', startedAt: at(HOUR), endedAt: at(HOUR), planPoints: 0, outcomes: [], tools });
     const [day] = nousScoreErrors({ now: NOW, timeZone: 'UTC', facts: [fact], decisions: [], lessons: [] });
-    expect(day).toMatchObject({ calls: 11, failed: 8, refused: 3, tools: { space_db_query: 3, space_execute: 1, space_look: 1, space_task_update: 1, space_plan_update: 1, unknown: 1 } });
+    // Φ2: a stored database-down sample is charged; service.ts holds those when they happen, from the error's codes, and records no sample.
+    expect(day).toMatchObject({ calls: 12, failed: 10, refused: 2, tools: { space_db_query: 4, space_execute: 1, space_look: 1, space_task_update: 1, space_notes: 1, space_plan_update: 1, unknown: 1 } });
     // Slice 8: each counted tool names its latest counted sample; a count whose samples were all held (task_update) names none.
     expect(day!.causes).toEqual({ space_db_query: 'unexpected query execution failure', space_execute: 'FAILED panes.open: [',
-      space_look: 'The Browser Host is running but failed this request (BROWSER_HOST_INTERNAL_ERROR).', space_plan_update: 'Unexpected storage error' });
+      space_look: 'The Browser Host is running but failed this request (BROWSER_HOST_INTERNAL_ERROR).', space_notes: 'The notes store is unavailable', space_plan_update: 'Unexpected storage error' });
   });
 
   it("leaves historical provider holds and tool allowlist refusals out of chat errors, but keeps auth, unknown and real timeouts", () => {
-    const held = ['Codex: exceeded retry limit, last status: 429 Too Many Requests — not retried on another route: this run had already acted.',
-      'Space Gateway answered 503: Service Unavailable', 'Codex: ECONNREFUSED 127.0.0.1:4920', 'Gemini requested a tool outside the Nous allowlist.',
-      'Claude: 403 Forbidden: 5-hour limit reached', 'Claude Opus 5.5 · Claude via OpenCode: Waiting for the selected VPN connection...',
-      'gemini-4-argon-high · Gemini Argon (Antigravity): Gemini needs a new sign-in.', 'gemini-4-argon-high · Gemini Argon (Antigravity): Gemini returned HTTP 404.',
-      // 18/11 and 23/11: route faults the router fails over on, failing only when every route had one.
-      'gemini-3.8-flash-high · Gemini 3.8 Flash (Antigravity): Gemini returned HTTP 403.', 'Gemini returned an empty answer.',
-      'Claude Sonnet 5.5 · Claude via OpenCode: OpenCode requested a tool outside Nous.', 'Claude sent no reply within 5 minutes of the start: the route was unavailable.',
-      'Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server. (earlier: Claude Opus 5.5 · Claude: Claude sent no reply within 5 minutes of the start: the route was unavailable.)',
-      // 29/11 18:14Z: the CLI VPN broker's netns entry failed on the turn's first route.
-      'Claude Sonnet 5.5 · Claude: {"code":"BROKER_FAILED","message":"The protected CLI VPN operation failed (Error: nsenter failed (1): …',
-      // 4/12 09:03Z: the last route's turn script failed to start.
-      'Claude Sonnet 5.5 · Claude via OpenCode: OpenCode could not start an isolated Nous turn. (earlier: GPT-6.1 Sol · Codex: exceeded retry limit, last status: 429 Too Many Requests)'];
-    const charged = ['401 invalid_api_key (earlier: Codex: 429 Too Many Requests)', 'An unexpected bug (earlier: no available tokens)',
-      'Claude Opus 5.5 · Claude: No answer within 20 minutes.', 'Claude Sonnet 5.5 · Claude via OpenCode: OpenCode could not start an isolated Nous turn. Invalid Nous prompt.'];
-    const facts = [...held, ...charged].map((error, i) => nousTurnFactsSchema.parse({ turnId: `turn:${i}`, ownerUserId: owner, reason: 'OPERATOR', status: 'FAILED', startedAt: at(HOUR), endedAt: at(HOUR), planPoints: 0, tools: {}, outcomes: [], error }));
+    const held = ["http_429", "http_503", "GATEWAY_UNREACHABLE", "TOOL_REFUSED", "usage_limit_reached", "VPN_NOT_READY", "SIGN_IN_NEEDED", "http_404", "EMPTY_ANSWER", "NO_REPLY",
+      // 27/11, 29/11 and 4/12: a runner that never started and the CLI VPN broker, failing only when every route had one.
+      "START_FAILED", "BROKER_FAILED"];
+    const charged = ["http_401", "TURN_TIMEOUT", "INVALID_PROMPT", undefined];
+    const facts = [...held, ...charged].map((code, i) => nousTurnFactsSchema.parse({ turnId: `turn:${i}`, ownerUserId: owner, reason: 'OPERATOR', status: 'FAILED', startedAt: at(HOUR), endedAt: at(HOUR), planPoints: 0, tools: {}, outcomes: [],
+      error: `The turn failed (${code}).`, failureCause: turnFailureCause(Object.assign(new Error("Refused."), { code })) }));
     facts.push({ ...facts[0]!, turnId: 'timeout', status: 'TIMEOUT', error: 'Timed out after 20 minutes. (earlier: quota exhausted)' });
     expect(nousScoreErrors({ now: NOW, timeZone: 'UTC', facts, decisions: [], lessons: [] })).toMatchObject([{ chatErrors: charged.length + 1 }]);
   });
@@ -924,7 +945,9 @@ describe("the Score service", () => {
     expect(nousScoreLine(view)).toContain("Score: −6 (Δ24h −4, Δ7d −10), worst: Open plans −6 (Plan 0 −2)");
     expect(nousScoreLine(view)).toContain("Open panes: 0 open (0), Idle open panes: 0 panes idle past 60 min (0)");
     expect(nousScoreLine(view)).toContain("Daily Nous errors: Today: 0 · 7 days: 0 (0)");
-    expect(nousScoreLine(view)).toContain("Unmet goals cost per day, more without progress or past deadline.");
+    // 22/12: the weights ride only in space_nous_progress, not in every turn's prompt.
+    expect(nousScoreLine(view)).toMatch(/ What each variable counts: space_nous_progress\.$/);
+    expect(NOUS_SCORE_RULES).toContain("Unmet goals cost per day, more without progress or past deadline.");
     expect(nousScoreLine(view)).toContain("Negative by variable: Open plans −6 (100 %)");
     expect((await repository.listScoreSnapshots(owner, at(HOUR))).map((row) => row.score)).toEqual([-6]);
 

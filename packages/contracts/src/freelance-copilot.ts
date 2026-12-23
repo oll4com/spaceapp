@@ -20,13 +20,16 @@ export const freelanceCopilotAutonomySchema = z.enum(FREELANCE_COPILOT_AUTONOMY_
 export type FreelanceCopilotAutonomy = z.infer<typeof freelanceCopilotAutonomySchema>;
 
 export const FREELANCE_CHANNELS = ["UPWORK", "CONTRA", "FIVERR", "TOPTAL", "ARC", "BRAINTRUST", "GURU", "PEOPLEPERHOUR",
-  "WELLFOUND", "WEWORKREMOTELY", "REMOTEOK", "WORKINGNOMADS", "SUPERTEAM", "CRYPTOJOBSLIST"] as const;
+  "WELLFOUND", "WEWORKREMOTELY", "REMOTEOK", "WORKINGNOMADS", "SUPERTEAM", "CRYPTOJOBSLIST",
+  "FREELANCER", "GUNIO"] as const;
 export const freelanceChannelSchema = z.enum(FREELANCE_CHANNELS);
 export type FreelanceChannel = z.infer<typeof freelanceChannelSchema>;
 
+// "Freelancer.com", never "Freelancer": Nous's send-order check matches labels as words, and that one is a common noun.
 export const FREELANCE_CHANNEL_LABELS: Record<FreelanceChannel, string> = {
   UPWORK: "Upwork", CONTRA: "Contra", FIVERR: "Fiverr", TOPTAL: "Toptal", ARC: "Arc", BRAINTRUST: "Braintrust", GURU: "Guru", PEOPLEPERHOUR: "PeoplePerHour",
-  WELLFOUND: "Wellfound", WEWORKREMOTELY: "We Work Remotely", REMOTEOK: "Remote OK", WORKINGNOMADS: "Working Nomads", SUPERTEAM: "Superteam Earn", CRYPTOJOBSLIST: "CryptoJobsList"
+  WELLFOUND: "Wellfound", WEWORKREMOTELY: "We Work Remotely", REMOTEOK: "Remote OK", WORKINGNOMADS: "Working Nomads", SUPERTEAM: "Superteam Earn", CRYPTOJOBSLIST: "CryptoJobsList",
+  FREELANCER: "Freelancer.com", GUNIO: "Gun.io"
 };
 /** Where the operator (or the copilot, through the pane browser) signs in on each platform. */
 export const FREELANCE_CHANNEL_LOGIN_URLS: Record<FreelanceChannel, string> = {
@@ -34,14 +37,16 @@ export const FREELANCE_CHANNEL_LOGIN_URLS: Record<FreelanceChannel, string> = {
   TOPTAL: "https://www.toptal.com/users/login", ARC: "https://arc.dev/login", BRAINTRUST: "https://app.usebraintrust.com/auth/login/",
   GURU: "https://www.guru.com/login.aspx", PEOPLEPERHOUR: "https://www.peopleperhour.com/site/login",
   WELLFOUND: "https://wellfound.com/login", WEWORKREMOTELY: "https://weworkremotely.com/account/sign_in", REMOTEOK: "https://remoteok.com/login",
-  WORKINGNOMADS: "https://www.workingnomads.com/accounts/login/", SUPERTEAM: "https://superteam.fun/earn/", CRYPTOJOBSLIST: "https://cryptojobslist.com/login"
+  WORKINGNOMADS: "https://www.workingnomads.com/accounts/login/", SUPERTEAM: "https://superteam.fun/earn/", CRYPTOJOBSLIST: "https://cryptojobslist.com/login",
+  FREELANCER: "https://www.freelancer.com/login", GUNIO: "https://app.gun.io/"
 };
 /** Hosts a sent proposal's or message's URL may be on, per channel (subdomains included). */
 export const FREELANCE_CHANNEL_HOSTS: Record<FreelanceChannel, readonly string[]> = {
   UPWORK: ["upwork.com"], CONTRA: ["contra.com"], FIVERR: ["fiverr.com"], TOPTAL: ["toptal.com"], ARC: ["arc.dev"], BRAINTRUST: ["usebraintrust.com", "braintrust.com"],
   GURU: ["guru.com"], PEOPLEPERHOUR: ["peopleperhour.com"],
   WELLFOUND: ["wellfound.com", "angel.co"], WEWORKREMOTELY: ["weworkremotely.com"], REMOTEOK: ["remoteok.com", "remoteok.io"], WORKINGNOMADS: ["workingnomads.com"],
-  SUPERTEAM: ["superteam.fun"], CRYPTOJOBSLIST: ["cryptojobslist.com"]
+  SUPERTEAM: ["superteam.fun"], CRYPTOJOBSLIST: ["cryptojobslist.com"],
+  FREELANCER: ["freelancer.com"], GUNIO: ["gun.io"]
 };
 /**
  * Platforms whose account signs in only with "Continue with Google" on the pane's Google account (operator rule 2026-10-17):
@@ -102,10 +107,12 @@ export const FREELANCE_CHANNEL_DEFAULTS: Record<FreelanceChannel, FreelanceChann
   REMOTEOK: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
   WORKINGNOMADS: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
   SUPERTEAM: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
-  CRYPTOJOBSLIST: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 }
+  CRYPTOJOBSLIST: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
+  FREELANCER: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
+  GUNIO: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 }
 };
 
-// shortcut: GURU, PEOPLEPERHOUR and the six job boards added 23/11 (WELLFOUND … CRYPTOJOBSLIST) are not keys of the pane settings yet: the running Browser Host parses pane rows strictly with the
+// shortcut: GURU, PEOPLEPERHOUR, the six job boards added 23/11 (WELLFOUND … CRYPTOJOBSLIST), FREELANCER and GUNIO are not keys of the pane settings yet: the running Browser Host parses pane rows strictly with the
 // contracts it started with, so a new key there would stop the pane's browser. They use FREELANCE_CHANNEL_DEFAULTS (freelanceChannelSettings);
 // add them here with the next guarded Browser Host restart.
 export const FREELANCE_SETTINGS_CHANNELS = ["UPWORK", "CONTRA", "FIVERR", "TOPTAL", "ARC", "BRAINTRUST"] as const satisfies readonly FreelanceChannel[];
@@ -372,6 +379,7 @@ export const freelanceMemorySchema = z.object({
   key: z.string().min(1).max(300).nullable(),
   text: z.string().min(1).max(4000),
   channel: freelanceChannelSchema.nullable(),
+  /** Technical: the column's CHECK holds 20; one more is refused, never cut (`evidence` of a rule too). */
   tags: z.array(z.string().min(1).max(40)).max(20),
   source: z.enum(["USER", "AGENT", "LEARNED"]),
   uses: z.number().int().min(0),
@@ -425,7 +433,9 @@ export const freelanceEventSchema = z.object({
 export type FreelanceEvent = z.infer<typeof freelanceEventSchema>;
 export const freelanceEventListQuerySchema = z.object({
   paneId: paneIdSchema.optional(),
-  limit: z.coerce.number().int().min(1).max(500).default(100)
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  /** Page back: events older than this time (the last page's oldest createdAt). */
+  before: z.string().datetime({ offset: true }).optional()
 }).strict();
 export const freelanceBriefSchema = z.object({
   text: z.string().trim().min(1).max(2000),
@@ -481,7 +491,8 @@ export type FreelanceRunView = z.infer<typeof freelanceRunViewSchema>;
 
 export const freelanceQuestionAskSchema = z.object({
   question: z.string().trim().min(1).max(1000),
-  options: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
+  /** Technical: the Needs you card shows 6 buttons (`makeNeedsYouAsk`); a seventh is refused, never left out silently. */
+  options: z.array(z.string().trim().min(1).max(200)).max(6).optional(),
   leadId: freelanceLeadIdSchema.optional(),
   /** R13-5: ask even though the copilot's memory showed hits (memoryHits came back first). */
   afterMemory: z.boolean().optional(),
@@ -544,6 +555,7 @@ const OFF_PLATFORM_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
 ];
 // A link with a scheme or www, or a bare domain on a common TLD (lowercase TLD, so "ASP.NET" is not one; "Node.js" is no TLD here).
 // Labels bounded at DNS's 63 chars and 127 labels: unbounded, a long dotted or hyphenated run took seconds (CodeQL polynomial-redos).
+// format: url
 const FREELANCE_LINK = /(?:https?:\/\/|\bwww\.)[^\s)<>"']+|\b(?:[A-Za-z0-9-]{1,63}\.){1,127}(?:com|net|org|io|dev|app|ai|co|me|gr|th|uk|de|eu|us|xyz|info|biz|link|site|page|sh|so|gg|ly|to|tv|cc|tech|online|store|pro)\b(?![A-Za-z0-9-])[^\s)<>"']*/g;
 /**
  * Operator rule 2026-11-26 (Upwork Policy Warning): no off-platform link or contact detail in any marketplace message, before

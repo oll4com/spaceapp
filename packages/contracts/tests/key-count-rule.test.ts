@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as contracts from "../src/index.js";
 
-// ARCH-002: "a record holds between min and max keys" is one business rule that mail contact attributes, a marketing
+// ARCH-002: "a record holds between min and max keys" is one business rule that a marketing
 // post's metrics and a Jev decision's questions share. This pins what each answers (message, path and both bounds),
 // so moving the rule into one helper changes nothing.
 type Parse = { safeParse(input: unknown): { success: boolean; error?: { issues: Array<{ message: string; path: unknown[] }> } } };
@@ -12,10 +12,6 @@ const keys = (count: number, value: (index: number) => unknown) =>
 
 const question = () => ({ type: "noul", instructions: "Is it ready?" });
 const cases = [
-  { name: "mailContactSchema.attributes", schema: field(contracts.mailContactSchema, "attributes"), min: 0, max: 40,
-    message: "At most 40 attributes.", value: () => "v" },
-  { name: "mailContactInputSchema.attributes", schema: field(contracts.mailContactInputSchema, "attributes"), min: 0, max: 40,
-    message: "At most 40 attributes.", value: () => "v" },
   { name: "marketingPostMetricsRecordSchema.metrics", schema: field(contracts.marketingPostMetricsRecordSchema, "metrics"), min: 1,
     max: 12, message: "Report 1 to 12 metrics.", value: (index: number) => index },
   { name: "jevDecideInputSchema.questions", schema: field(contracts.jevDecideInputSchema, "questions"), min: 1, max: 16,
@@ -29,6 +25,12 @@ describe("records bounded by their number of keys", () => {
       expect(issues(item.schema, keys(Math.max(item.min, 1), item.value))).toEqual([]);
       expect(issues(item.schema, keys(item.max + 1, item.value))).toEqual([[item.message, []]]);
       expect(issues(item.schema, {})).toEqual(item.min > 0 ? [[item.message, []]] : []);
+    });
+  }
+
+  for (const name of ["mailContactSchema", "mailContactInputSchema"] as const) {
+    it(`${name}.attributes: every column of a CSV passes (was 40 attributes of 500 characters)`, () => {
+      expect(issues(field(contracts[name], "attributes"), keys(41, () => "v".repeat(600)))).toEqual([]);
     });
   }
 

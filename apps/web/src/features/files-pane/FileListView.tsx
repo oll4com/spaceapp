@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useState, useMemo, useEffect, useRef, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import {
   Folder,
@@ -22,6 +22,7 @@ import {
   TextCursorInput
 } from "../ui-theme/app-icons.js";
 import type { FileItem } from "@space/contracts";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { useTouchContextMenu } from "../ui-theme/use-touch-context-menu.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -88,7 +89,7 @@ function getFileIcon(entry: FileItem) {
     mime.includes("json") ||
     [".ts", ".tsx", ".js", ".jsx", ".py", ".sh", ".rs", ".go", ".c", ".cpp", ".html", ".css", ".yaml", ".yml"].includes(ext)
   ) {
-    return <FileCode size={18} color="var(--modern-accent, #61d2c3)" />;
+    return <FileCode size={18} color="var(--modern-accent, var(--room-accent, #8fabff))" />;
   }
   if (ext === ".md" || mime.startsWith("text/")) return <FileText size={18} color="#74c0fc" />;
   return <File size={18} color="var(--modern-muted, #95a4b1)" />;
@@ -133,21 +134,13 @@ export function FileListView({
 
   useEffect(() => setRowLimit(ROW_PAGE), [currentPath]);
 
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  useDismissibleToolbarLayer({ containerRef: contextMenuRef, active: Boolean(contextMenu), onDismiss: () => setContextMenu(null) });
   useEffect(() => {
     if (!contextMenu) return;
     const handleClose = () => setContextMenu(null);
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setContextMenu(null);
-    };
-
-    window.addEventListener("click", handleClose);
-    window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("scroll", handleClose, true);
-    return () => {
-      window.removeEventListener("click", handleClose);
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("scroll", handleClose, true);
-    };
+    return () => window.removeEventListener("scroll", handleClose, true);
   }, [contextMenu]);
 
   function openContextMenu(entry: FileItem, clientX: number, clientY: number) {
@@ -321,7 +314,7 @@ export function FileListView({
                   onDoubleClick={onNavigateUp}
                   onKeyDown={handleNavigateUpKey}
                 >
-                  <td colSpan={6} style={{ color: "var(--modern-accent, #61d2c3)" }}>
+                  <td colSpan={6} style={{ color: "var(--modern-accent, var(--room-accent, #8fabff))" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
                       <CornerLeftUp size={16} />
                       <span style={{ fontWeight: 600 }}>{t(".. (Parent Directory)")}</span>
@@ -523,6 +516,7 @@ export function FileListView({
       {/* Right-click Context Menu */}
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           className="fm-context-menu"
           style={{
             position: "fixed",
@@ -546,7 +540,7 @@ export function FileListView({
             className="fm-context-menu-item primary"
             onClick={() => void handleCopyPath(contextMenu.entry)}
           >
-            <Copy size={14} color="var(--modern-accent, #61d2c3)" />
+            <Copy size={14} color="var(--modern-accent, var(--room-accent, #8fabff))" />
             <span>{t("Copy Path")}</span>
           </button>
 

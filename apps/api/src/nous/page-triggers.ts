@@ -26,7 +26,7 @@ export interface PageTriggerDeps {
 
 /**
  * Each tick: every watched page is read and its prices and stock words compared with the last read; a change is one inbox line for Nous.
- * shortcut: only the page's first slice (11,500 characters) is read, and the last signals live in memory, so a change while the API
+ * shortcut: only the page's first slice (39,000 characters) is read, and the last signals live in memory, so a change while the API
  * restarts is seen only against the next read; read further slices or keep them in the DB if watches miss changes.
  */
 export function createPageTriggers(deps: PageTriggerDeps) {

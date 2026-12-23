@@ -4,8 +4,9 @@ import { createPortal } from "react-dom";
 import type { IconToolbarAction } from "../../icon-toolbar.js";
 import { Check, ChevronLeft, ChevronRight, Cpu, EyeOff, Grid2X2, GripVertical, Minus, MoreHorizontal, Pin, Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, UserCheck, Wrench, X } from "./app-icons.js";
 import { WorkspaceSurface } from "./WorkspaceSurface.js";
+import { useWorkspaceSearch, type WorkspaceSearchTargets } from "./workspace-search.js";
 import { desktopActionDescriptions, desktopActionGroup, desktopActionVisible, desktopGroups, type DesktopGroup } from "./desktop-navigation.js";
-import { WORKSPACE_MENU_CATEGORY_KEY, WORKSPACE_QUICK_ACTION_LIMIT, WORKSPACE_QUICK_ACTIONS_KEY, workspaceActionCategory, workspaceActionColor, workspaceActionLabel, workspaceActionToggle, workspaceCategories, workspaceFooterActionIds, workspacePageTabActionIds, workspaceQuickActionIds, type WorkspaceCategory } from "./workspace-actions.js";
+import { createSectionId, createSections, WORKSPACE_MENU_CATEGORY_KEY, WORKSPACE_QUICK_ACTION_LIMIT, WORKSPACE_QUICK_ACTIONS_KEY, workspaceActionCategory, workspaceActionColor, workspaceActionLabel, workspaceActionToggle, workspaceCategories, workspaceFooterActionIds, workspacePageTabActionIds, workspaceQuickActionIds, type WorkspaceCategory } from "./workspace-actions.js";
 import { ACTION_TO_LOWER_RAIL_ID, LOWER_RAIL_HIDDEN_KEY, LOWER_RAIL_NON_HIDEABLE, LOWER_RAIL_VISIBILITY_IDS, readHiddenRailIds } from "./use-rail-visibility.js";
 import { LOWER_RAIL_IDS } from "./use-rail-order.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
@@ -16,7 +17,8 @@ import "./desktop-navigation.css";
 
 const navigationOpenEvent = "space:navigation-open";
 const mobileWidth = 767;
-const shortcutLabel = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+const isApple = typeof navigator !== "undefined" && ["MacIntel", "MacPPC", "Macintosh", "iPhone", "iPad"].includes(navigator.platform);
+const shortcutLabel = isApple ? "⌘K" : "Ctrl+K";
 
 function readQuickActionIds(): string[] {
   try {
@@ -39,14 +41,14 @@ function readStoredCategory(): WorkspaceCategory | null {
   }
 }
 
-// Terminals, editors and form fields keep Ctrl+K (readline uses it to kill a line).
-function isTypingTarget(target: EventTarget | null) {
+// Terminals, editors and remote screens keep Ctrl+K (readline kills a line with it, as Apple's text fields do); Ctrl+Shift+K and ⌘K work there too.
+function keepsCtrlK(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
-  if (target.closest(".xterm, [contenteditable=''], [contenteditable='true']")) return true;
-  return target.matches("input, textarea, select") || (target as HTMLElement).isContentEditable === true;
+  if (target.closest(".xterm, canvas, [contenteditable=''], [contenteditable='true']")) return true;
+  return (isApple && target.matches("input, textarea")) || (target as HTMLElement).isContentEditable === true;
 }
 export const FULL_SCREEN_ACTION_IDS: readonly string[] = ["memory-workspace", "space-gateway"];
-export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, onAction, footer, renderCreateTools, renderWorkspaceAction, onWorkspaceDetailChange, workspaceDetailActionIds = [], createOnly = false, docksOnly = false, toolsOnly = false, workspaceOnly = false, hiddenRailIds, emptySlots, availablePanes }: {
+export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, onAction, footer, renderCreateTools, renderWorkspaceAction, onWorkspaceDetailChange, workspaceDetailActionIds = [], createOnly = false, docksOnly = false, toolsOnly = false, workspaceOnly = false, hiddenRailIds, emptySlots, availablePanes, searchTargets }: {
   createOnly?: boolean; docksOnly?: boolean; toolsOnly?: boolean; workspaceOnly?: boolean;
   actions: IconToolbarAction[]; adminMode: boolean; canAdmin: boolean;
   onModeChange: () => void;
@@ -73,6 +75,7 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
     onDecrement: () => void;
   };
   availablePanes?: number;
+  searchTargets?: WorkspaceSearchTargets;
 }) {
   const instance = useId();
   const railOnly = createOnly || docksOnly || toolsOnly || workspaceOnly;
@@ -208,11 +211,12 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
   useEffect(() => {
     if (railOnly && !workspaceOnly) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
-      if (isTypingTarget(event.target)) return;
+      if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey) || !["k", "κ"].includes(event.key.toLowerCase())) return;
+      if (!event.shiftKey && !event.metaKey && keepsCtrlK(event.target)) return;
       const trigger = triggers.current.workspace;
       if (!trigger?.isConnected) return;
       event.preventDefault();
+      event.stopPropagation();
       if (open === "workspace") {
         search.current?.focus();
         search.current?.select();
@@ -220,8 +224,9 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
       }
       trigger.click();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    // Capture: terminals and composers stop their keys from bubbling.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [railOnly, workspaceOnly, open]);
   const workspaceToolsOrder = [
     "osk-keyboard",
@@ -411,6 +416,16 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
     return matched;
   }, [matched, toolsOnly, workspace, category, isSearching, open, createOnly, createOrder, toolOrder, workspaceToolsOrder, activeHiddenRailIds, dockOrder]);
   const showCreateTools = Boolean(renderCreateTools && !docksOnly && !toolsOnly && (open === "create" || workspace && category === "create" && !isSearching || isSearching && !workspaceOnly));
+  const createTools = showCreateTools ? renderCreateTools?.({
+    query,
+    onClose: () => close(),
+    triggerRef: createTrigger,
+    paneCount,
+    onPaneCountChange: handlePaneCountChange,
+    onNavigate: workspace ? navigate : undefined,
+    availablePanes
+  }) : null;
+  const creating = !isSearching && (open === "create" || workspace && category === "create");
   const searchGroups = workspace && isSearching ? workspaceCategories.flatMap(item => {
     const items = sortedMatched.filter(action => actionCategory(action.id) === item.id);
     return items.length ? [{ ...item, items }] : [];
@@ -418,6 +433,9 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
   const resultOrder = searchGroups.length ? searchGroups.flatMap(group => group.items) : sortedMatched;
   // Enter in the search field runs the first result, which carries a visible hint.
   const firstResultId = isSearching ? resultOrder.find(action => !action.disabled && action.id !== "add-empty-slots")?.id ?? null : null;
+  const foundGroups = useWorkspaceSearch(searchTargets, query, workspace && isSearching);
+  const foundCount = foundGroups.reduce((total, group) => total + group.entries.length, matched.length);
+  const firstFoundId = firstResultId ? null : foundGroups[0]?.entries[0]?.id ?? null;
   useLayoutEffect(() => {
     if (!open) return;
     const reposition = () => {
@@ -503,7 +521,7 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
         const element = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
         const targetOption = element?.closest<HTMLElement>(".desktop-menu-action");
         const targetId = targetOption?.dataset.actionId;
-        if (targetId && targetId !== actionId && targetId !== "add-empty-slots") {
+        if (targetId && targetId !== actionId && createSectionId(targetId) === createSectionId(actionId)) {
           dragOverCreateActionIdRef.current = targetId;
           setDragOverCreateActionId(targetId);
         } else {
@@ -786,7 +804,7 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
           data-rail-id={workspaceOnly ? "more" : docksOnly ? "docks" : toolsOnly ? "tools" : createOnly ? "create" : undefined}
           aria-label={workspaceOnly ? "More workspace actions" : docksOnly ? "Show docks" : toolsOnly ? "Workspace tools" : createOnly ? "Create" : undefined}
           title={workspaceOnly ? "More workspace actions" : group.label} aria-haspopup="dialog" aria-expanded={open === group.id}
-          aria-keyshortcuts={group.id === "workspace" && (!railOnly || workspaceOnly) ? "Control+K Meta+K" : undefined}
+          aria-keyshortcuts={group.id === "workspace" && (!railOnly || workspaceOnly) ? "Control+K Meta+K Control+Shift+K" : undefined}
           aria-pressed={isGroupActive ? true : undefined}
           aria-controls={open === group.id ? menuId : undefined}
           onClick={event => {
@@ -847,9 +865,9 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
             <div className="desktop-menu-header">
               <label className="desktop-menu-search"><Search aria-hidden="true" />
                 <input ref={search} aria-label={docksOnly ? "Find a dock" : toolsOnly ? "Find a tool" : "Find an action"}
-                  placeholder={workspace ? `Search ${searchableCount} actions…` : "Find an action…"} value={query} onChange={event => { setDetailId(null); setDetailHistory([]); setQuery(event.target.value); }} />
-                {workspace && isSearching ? <small className="desktop-menu-search-count" aria-live="polite">{matched.length === 1 ? "1 result" : `${matched.length} results`}</small> : null}
-                {workspace && !isSearching && !mobile && (!railOnly || workspaceOnly) ? <kbd className="desktop-menu-shortcut" title={`Open Workspace from anywhere outside a terminal with ${shortcutLabel}`}>{shortcutLabel}</kbd> : null}
+                  placeholder={workspace && searchTargets ? "Search rooms, panes, settings and actions…" : workspace ? `Search ${searchableCount} actions…` : "Find an action…"} value={query} onChange={event => { setDetailId(null); setDetailHistory([]); setQuery(event.target.value); }} />
+                {workspace && isSearching ? <small className="desktop-menu-search-count" aria-live="polite">{foundCount === 1 ? "1 result" : `${foundCount} results`}</small> : null}
+                {workspace && !isSearching && !mobile && (!railOnly || workspaceOnly) ? <kbd className="desktop-menu-shortcut" title={`Open Workspace from anywhere with ${shortcutLabel}${isApple ? "" : " (Ctrl+Shift+K in a terminal or editor)"}`}>{shortcutLabel}</kbd> : null}
               </label>
               {workspace ? <button type="button" className="desktop-menu-customize" aria-pressed={customizing}
                 aria-label={customizing ? "Finish customizing Quick access" : "Customize Quick access"}
@@ -941,19 +959,36 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
                     {group.items.map(a => renderAction(a))}
                   </Fragment>;
                 })
+              ) : creating ? (
+                createSections.map(section => {
+                  const items = sortedMatched.filter(a => createSectionId(a.id) === section.id);
+                  const SectionIcon = section.icon;
+                  return <Fragment key={section.id}>
+                    {items.length ? <div className="workspace-search-group" data-category={section.id}><SectionIcon aria-hidden="true" /><span>{section.label}</span></div> : null}
+                    {items.map(a => renderAction(a))}
+                    {section.id === "frequent" ? createTools : null}
+                  </Fragment>;
+                })
               ) : (
                 sortedMatched.map(a => renderAction(a))
               )}
-              {showCreateTools ? renderCreateTools?.({
-                query,
-                onClose: () => close(),
-                triggerRef: createTrigger,
-                paneCount,
-                onPaneCountChange: handlePaneCountChange,
-                onNavigate: workspace ? navigate : undefined,
-                availablePanes
-              }) : null}
-              {!matched.length && !showCreateTools && (!isPageTab(category) || isSearching || customizing) ? <p className="desktop-menu-empty">{isSearching ? "No matching actions. Try a different name." : "No actions available in this category."}</p> : null}
+              {foundGroups.map(group => {
+                const GroupIcon = group.icon;
+                return <Fragment key={group.id}>
+                  <div className="workspace-search-group" data-category={group.id}><GroupIcon aria-hidden="true" /><span>{group.label}</span><small>{group.entries.length}</small></div>
+                  {group.entries.map(entry => {
+                    const EntryIcon = entry.icon;
+                    return <button key={entry.id} type="button" className="desktop-menu-action" data-search-first={entry.id === firstFoundId ? "true" : undefined}
+                      onClick={() => { close(); entry.open(); }}>
+                      <EntryIcon aria-hidden="true" />
+                      <span><strong>{entry.title}</strong>{entry.room ? <small>{entry.room}</small> : null}</span>
+                      {entry.id === firstFoundId ? <kbd className="desktop-action-enter-hint" aria-hidden="true" title="Press Enter to open">↵</kbd> : null}
+                    </button>;
+                  })}
+                </Fragment>;
+              })}
+              {creating ? null : createTools}
+              {!foundCount && !showCreateTools && (!isPageTab(category) || isSearching || customizing) ? <p className="desktop-menu-empty">{isSearching ? "No matching actions. Try a different name." : "No actions available in this category."}</p> : null}
             </div>}
             </div>
             {(open === "help" || workspace) && !isSearching && (footer || footerActions.length) ? <div className="desktop-menu-footer">

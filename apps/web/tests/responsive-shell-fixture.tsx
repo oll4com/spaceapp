@@ -286,7 +286,12 @@ async function workspaceAction(name: string | RegExp) {
 
 async function openSettingsSection(title: string) {
   const settings = await screen.findByLabelText("Settings dock");
-  fireEvent.click(await within(settings).findByRole("button", { name: title }));
+  // Sections sit in categories, hidden until theirs opens.
+  const section = await within(settings).findByRole("button", { name: title, hidden: true });
+  const group = section.closest<HTMLElement>("[data-settings-group]")!;
+  if (group.hidden && !within(settings).queryByRole("navigation", { name: "Settings groups" })) fireEvent.click(within(settings).getByRole("button", { name: "All settings" }));
+  if (group.hidden) fireEvent.click(settings.querySelector(`[data-settings-page="${group.dataset.settingsGroup}"]`)!);
+  fireEvent.click(section);
 }
 
 async function openCliDockSection(title: string) {

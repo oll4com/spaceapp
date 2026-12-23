@@ -8,7 +8,7 @@ import {
   type Artifact, type CreateArtifactInput, type DesignAssetMadeBy, type DesignFormat, type Event as SpaceEvent, type Pane, type Room, type VideoAsset, type VideoAssetKind, type VideoEvent,
   type VideoEventType, type VideoJob, type VideoJobOp, type VideoPaneMetadata, type VideoPaneSettings, type VideoReframeMode, type VideoRequest, type VideoRequestCreateInput, type VideoRequester,
   type VideoRequestStatus, type VideoSource, type VideoTechnique, type VideoTimeline, type VideoSttEngine, type VideoTtsEngine, type VideoTwinCreate, type VideoView,
-  makeNeedsYouAsk, type NeedsYouStated
+  makeNeedsYouAsk, withHoldCode, type NeedsYouStated
 } from "@space/contracts";
 import { withStated } from "../notifications/needs-you-gate.js";
 import type { VideoAssetFilter, VideoRepository, VideoRequestFilter } from "@space/db";
@@ -771,7 +771,7 @@ export function createVideoService(options: VideoServiceOptions) {
     },
     async answer(owner: string, requestId: string, answer: string) {
       const current = await requestOf(owner, requestId);
-      if (!current.question || current.answer) throw new SpaceConflictError("This video request has no open question.");
+      if (!current.question || current.answer) throw withHoldCode(new SpaceConflictError("This video request has no open question."), "NOT_WAITING");
       const request = await transition(owner, requestId, ["TAKEN", "IN_PROGRESS", "NEEDS_APPROVAL"], { answer: trimmed(answer, 2000) });
       const pane = await paneOrNull(request.videoPaneId);
       await record(owner, pane, { requestId, type: "ANSWER", message: `Answer: ${trimmed(answer, 500)}` });

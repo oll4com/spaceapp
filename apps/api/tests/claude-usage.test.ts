@@ -564,10 +564,10 @@ describe("Claude usage account provider", () => {
 
   it("gives the api profile this month's Anthropic bill and the monthly budget set in Space Gateway", async () => {
     const keyAccount = record("key", { email: null, label: "Claude API key …kkkk", planType: "api", source: "API_KEY" });
-    const make = (anthropicMonthlyBudgetUsd: number | null, spent: number | null) => createClaudeUsageAccountProvider({
+    const make = (anthropicMonthlyBudgetUsd: number | null, spent: number | null, key = keyAccount) => createClaudeUsageAccountProvider({
       listProfiles: async () => [{ profileId: "api", displayName: "api" }, { profileId: "crew", displayName: "crew" }],
       readUsage: async (profileId) => profileId === "api" ? { ...idle(null), status: "API_KEY" as const, plan: null, apiKeyVerified: true } : idle("crew@spaceapp.example"),
-      gatewayAccounts: async () => [keyAccount], gatewaySettings: async () => ({ claudeApiKeyFallback: true, anthropicMonthlyBudgetUsd }),
+      gatewayAccounts: async () => [key], gatewaySettings: async () => ({ claudeApiKeyFallback: true, anthropicMonthlyBudgetUsd }),
       anthropicMonthUsd: async () => spent, now: () => now
     });
     const list = await make(500, 42.5)();
@@ -575,6 +575,9 @@ describe("Claude usage account provider", () => {
     expect(list.data[1]).not.toHaveProperty("apiKeyMonth");
     expect((await make(null, 7)()).data[0]).toMatchObject({ apiKeyMonth: { spentUsd: 7, budgetUsd: null } });
     expect((await make(null, null)()).data[0]).not.toHaveProperty("apiKeyMonth");
+    // Anthropic stopped the key below the budget set in Space: nothing is left.
+    const stopped = { ...keyAccount, status: "QUOTA_EXCEEDED" as const, blockedUntil: new Date(now.getTime() + 60_000).toISOString() };
+    expect((await make(500, 42.5, stopped)()).data[0]).toMatchObject({ apiKeyMonth: { spentUsd: 42.5, budgetUsd: 42.5 } });
   });
 
   it("sums this UTC month's bill: Anthropic's posted days, the gateway's estimate for days not posted yet", () => {

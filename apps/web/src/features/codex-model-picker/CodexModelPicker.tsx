@@ -2,10 +2,11 @@ import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import type { ModelMenuState } from "./ModelCatalogDisclosure.js";
 import { useManagedCodexCatalog } from "../cli-accounts/use-managed-codex-catalog.js";
 import { BrainCircuit, Check, ChevronLeft } from "../ui-theme/app-icons.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import "../terminal-pane/cli-popovers.css";
 import { azureModelOptions, reasoningEffortSchema, type AgentPaneModelProvider, type PaneCliModelSettings } from "@space/contracts";
 
-type Selection = { modelId: string; reasoningEffort: string; providerId: string | null; scope?: string };
+type Selection = { modelId: string; reasoningEffort: string; providerId: string | null; scope?: string; groupKey?: string };
 
 const NO_PROVIDERS: AgentPaneModelProvider[] = [];
 const MODEL_POPOVER_MAX_HEIGHT_PX = 31 * 16;
@@ -13,7 +14,7 @@ const QUICK_MODEL_RESULT_LIMIT = 20;
 const QUICK_MODEL_SEARCH_THRESHOLD = 8;
 // Arrow-key browsing in the model list waits for a pause (or Enter) before switching.
 const KEYBOARD_MODEL_SETTLE_MS = 600;
-const MODEL_POPOVER_GAP_PX = 11;
+const MODEL_POPOVER_GAP_PX = 8;
 const MODEL_POPOVER_BOUNDARY_INSET_PX = 8;
 
 import { reasoningEffortLabel, reasoningEffortBadge, reasoningEffortColor } from "./reasoning-effort.js";
@@ -87,14 +88,17 @@ export function CodexModelPicker({
   providers = NO_PROVIDERS,
   compact = false,
   groupNativeProviders = false,
-  disabled = false,
+  disabled: disabledByParent = false,
   allowSelectionWithoutCurrent = false,
   onRefreshCatalog,
   selectionScope,
-  disabledReason = null,
+  disabledReason: parentDisabledReason = null,
   showLabel = false,
   onSwitch
 }: CodexModelPickerProps) {
+  const busyOpenCode = selectionScope === undefined && nativeSettings.controlMode === "OPENCODE" && nativeSettings.isTurnActive;
+  const disabled = disabledByParent || busyOpenCode;
+  const disabledReason = parentDisabledReason ?? (busyOpenCode ? "Available when the current turn finishes." : null);
   const [localOpen, setLocalOpen] = useState(false);
   const {open, setOpen} = menuState ?? {open: localOpen, setOpen: setLocalOpen};
   const usesManagedCatalog = nativeSettings.codexProvider === "space-gateway" && nativeSettings.codexAzureConfigured === true;
@@ -189,7 +193,7 @@ export function CodexModelPicker({
     ...group, ...providerAvailability(group.id, group.models, group.provider, quota, gateway)
   })), [groupedCatalog, quota, gateway]);
   function canSelect(modelId: string, providerId: string | null) {
-    return providerGroups.some(group => !group.reason && (providerId === null || group.provider.providerId === providerId)
+    return !disabled && providerGroups.some(group => !group.reason && (providerId === null || group.provider.providerId === providerId)
       && !group.unavailable.has(modelId) && group.models.some(model => model.id === modelId));
   }
   const displayedCurrent = compact ? draft ?? effectiveCurrent : effectiveCurrent;
@@ -332,10 +336,10 @@ export function CodexModelPicker({
       latestRef.current.closeAndCollapse(false);
     };
     document.addEventListener("keydown", handleKeyDown, true);
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown, true);
     return () => {
       document.removeEventListener("keydown", handleKeyDown, true);
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
     };
   }, [open]);
 
@@ -517,6 +521,7 @@ export function CodexModelPicker({
         } catch (error) {
           if (!mountedRef.current) return;
           if (!queuedSelectionRef.current) {
+            setQuickProviderKey(key => key === next.groupKey ? null : key);
             setDraft(effectiveCurrentRef.current ? { ...effectiveCurrentRef.current, providerId: null } : null);
             setFeedback({ message: error instanceof Error ? error.message : "Model settings could not be changed.", tone: "bad" });
           }
@@ -530,7 +535,7 @@ export function CodexModelPicker({
 
   async function apply(modelId: string, effort: string, providerId: string | null) {
     if (disabled || !latestRef.current.canSelect(modelId, providerId)) return;
-    if (compact) return applyCompact({ modelId, reasoningEffort: effort, providerId, scope: selectionScope });
+    if (compact) return applyCompact({ modelId, reasoningEffort: effort, providerId, scope: selectionScope, groupKey: quickGroup?.key });
     if (switching) return;
     const selection = { modelId, reasoningEffort: effort, providerId };
     const sameProvider = providerId === null || providerId === currentProviderId;
@@ -605,7 +610,7 @@ export function CodexModelPicker({
             if (event.key === "Enter" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) event.preventDefault();
           }}
           onKeyUp={event => event.stopPropagation()}
-          style={popoverMaxHeight === null ? undefined : { maxHeight: `${popoverMaxHeight}px` }}
+          style={{ maxHeight: popoverMaxHeight ?? undefined, "--effort-stops": activeReasoningOptions.length } as CSSProperties}
         >
           {compact ? (
             <>
@@ -698,7 +703,7 @@ export function CodexModelPicker({
                     aria-label="Reasoning effort"
                     aria-valuetext={reasoningEffortLabel(draft?.reasoningEffort ?? displayedCurrent!.reasoningEffort)}
                     style={{
-                      background: `linear-gradient(to right, ${reasoningEffortColor(draft?.reasoningEffort ?? displayedCurrent!.reasoningEffort).border} ${100 * Math.max(0, activeReasoningOptions.findIndex((option) => option.reasoningEffort === (draft?.reasoningEffort ?? displayedCurrent!.reasoningEffort))) / Math.max(1, activeReasoningOptions.length - 1)}%, var(--model-slider-track, #505050) 0)`,
+                      backgroundImage: `linear-gradient(to right, ${reasoningEffortColor(draft?.reasoningEffort ?? displayedCurrent!.reasoningEffort).border} ${100 * Math.max(0, activeReasoningOptions.findIndex((option) => option.reasoningEffort === (draft?.reasoningEffort ?? displayedCurrent!.reasoningEffort))) / Math.max(1, activeReasoningOptions.length - 1)}%, var(--pop-line) 0)`,
                       accentColor: reasoningEffortColor(draft?.reasoningEffort ?? displayedCurrent!.reasoningEffort).border
                     }}
                     min={0}
@@ -724,7 +729,7 @@ export function CodexModelPicker({
                     }}
                   />
                   <div className="terminal-quick-effort-labels" aria-hidden="true">
-                    {activeReasoningOptions.map(({ reasoningEffort }) => <span key={reasoningEffort}>{reasoningEffortLabel(reasoningEffort)}</span>)}
+                    {activeReasoningOptions.map(({ reasoningEffort }) => <span key={reasoningEffort} data-current={reasoningEffort === (draft?.reasoningEffort ?? displayedCurrent!.reasoningEffort) || undefined}>{reasoningEffortLabel(reasoningEffort)}</span>)}
                   </div>
                 </div>
               ) : null}

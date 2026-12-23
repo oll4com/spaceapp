@@ -1,11 +1,25 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
+import * as liveProvider from "../src/features/live-pane/LiveSessionProvider.js";
 import { LiveRailContextMenu } from "../src/features/live-pane/LiveRailContextMenu.js";
 
 afterEach(cleanup);
 
 describe("LiveRailContextMenu", () => {
+  it("mutes the microphone of a running conversation, and offers it only then", () => {
+    const setMuted = vi.fn();
+    const { unmount } = render(<LiveRailContextMenu x={0} y={0} onClose={vi.fn()} />);
+    expect(screen.queryByRole("menuitem", { name: "Mute microphone" })).toBeNull();
+    unmount();
+    vi.spyOn(liveProvider, "useLiveCoordinator").mockReturnValue({ setMuted } as unknown as ReturnType<typeof liveProvider.useLiveCoordinator>);
+    vi.spyOn(liveProvider, "useLiveSessionState").mockReturnValue({ enabled: true, muted: false } as ReturnType<typeof liveProvider.useLiveSessionState>);
+    render(<LiveRailContextMenu x={0} y={0} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mute microphone" }));
+    expect(setMuted).toHaveBeenCalledWith(true);
+    vi.restoreAllMocks();
+  });
+
   it("renders all context menu options including 'Disable' when graphic is active", () => {
     const onClose = vi.fn();
     const onToggle = vi.fn();

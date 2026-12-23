@@ -1,7 +1,8 @@
 // 14/12: a reused pane name closed the wrong pane; a plan read with an Engineer project's id said only "No plan".
-import { describe, expect, it } from "vitest";
-import type { Pane } from "@space/contracts";
+import { describe, expect, it, vi } from "vitest";
+import type { Pane, Room } from "@space/contracts";
 import { youngByNameGuard } from "../src/nous/young-pane-by-name.js";
+import { createToolKit } from "../src/nous/tool-kit.js";
 import { idKindNote } from "../src/nous/plan-ref.js";
 
 const now = Date.parse("2026-12-14T08:18:30Z");
@@ -21,6 +22,20 @@ describe("youngByNameGuard", () => {
     expect(youngByNameGuard(["2iiLwjUFSPtt"], [emma], reused, now)).toBeNull();
     expect(youngByNameGuard(["Jack"], [old], reused, now)).toBeNull();
     expect(youngByNameGuard(["Emma"], [emma], new Map(), now)).toBeNull();
+  });
+});
+
+describe("reusedName", () => {
+  it("recount 22/12: the same name in another room is no reuse; a new pane of that name in the same room is", async () => {
+    const room = (id: string) => ({ id, name: id, ownerUserId: "user:o" }) as Room;
+    const open: Record<string, Pane[]> = { "room:a": [pane("pane:kateInRoomA", "Kate", "")], "room:b": [pane("pane:kateInRoomB", "Kate", "")] };
+    const kit = createToolKit({ listPanes: async (id: string) => open[id], rooms: async () => [] , inspectPane: vi.fn() } as never);
+    await kit.findPane(room("room:a"), "Kate");
+    await kit.findPane(room("room:b"), "Kate");
+    expect(kit.reusedName.size).toBe(0);
+    open["room:a"] = [pane("pane:kateAgainInA", "Kate", "")];
+    await kit.findPane(room("room:a"), "Kate");
+    expect([...kit.reusedName]).toEqual([["pane:kateAgainInA", "pane:kateInRoomA"]]);
   });
 });
 

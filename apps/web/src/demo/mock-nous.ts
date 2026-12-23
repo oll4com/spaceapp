@@ -31,7 +31,7 @@ export class MockNous {
       case "nousMessages": return { messages: this.messages, hasMore: false, clearedAt: null, readUpTo: null, waiting: [], attachments: {} };
       case "nousOperatorIndex": return { messages: this.messages.filter((m) => m.kind === "OPERATOR").map(({ id, createdAt }) => ({ id, createdAt })) };
       case "nousDecisions": return { decisions: [] };
-      case "inbox": return { badge: 0, attention: false, threads: [], cursor: null, summary: { operator: 0, unseen: 0, working: 0, held: 0, tabs: { needs: 0, done: 0, updates: 0, requests: 0 } }, answered: [] } satisfies InboxPage;
+      case "inbox": return { badge: 0, attention: false, threads: [], cursor: null, summary: { operator: 0, unseen: 0, working: 0, held: 0, tabs: { needs: 0, done: 0, updates: 0, requests: 0 } } } satisfies InboxPage;
       case "linkedNousDecisions": return { decisions: [] };
       // Empty answers in the real shapes, so every Nous tab opens in the demo workspace (operator 19/12).
       case "nousSharedFiles": return [];

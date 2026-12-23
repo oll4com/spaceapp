@@ -493,7 +493,7 @@ export function SetupWizard({ pane, profile, settings, runtimeOptions, switching
                 ? (launch.accountProfileId
                   ? t("New Job Copilot panes open with {agent} ({account} account) without asking.", { agent: jobCopilotAgentLabel(launch.runtimeId, runtimeOptions.find((option) => option.runtime.id === launch.runtimeId)?.runtime), account: launch.accountProfileId })
                   : t("New Job Copilot panes open with {agent} without asking.", { agent: jobCopilotAgentLabel(launch.runtimeId, runtimeOptions.find((option) => option.runtime.id === launch.runtimeId)?.runtime) }))
-                : t("New Job Copilot panes ask which agent to use.")} {t("Change it in Settings → Job Copilot.")}
+                : t("New Job Copilot panes ask which agent to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

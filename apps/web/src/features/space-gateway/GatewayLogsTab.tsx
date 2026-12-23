@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type {
-  GatewayAccount, GatewayApiKey, GatewayLogStatusCategory, GatewayProvider, GatewayRequestLog, GatewayRequestLogFacets, GatewayRequestLogFilter, GatewaySettings
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  gatewayLogStatusCategory, type GatewayAccount, type GatewayApiKey, type GatewayDashboardRange, type GatewayLogStatusCategory, type GatewayProvider, type GatewayRequestLog, type GatewayRequestLogFacets,
+  type GatewayRequestLogFilter, type GatewaySettings
 } from "@space/contracts";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { errorText, type SpaceGatewayClient } from "./gateway-client.js";
 import { gatewayLogsCsvUrl } from "./gateway-log-query.js";
@@ -18,22 +20,16 @@ const statusLabels: Record<GatewayLogStatusCategory, string> = {
   SUCCESS: "Success", RATE_LIMITED: "Rate limited", QUOTA: "Quota", CLIENT_CLOSED: "Client closed", ERROR: "Error"
 };
 
-/** The same categories as the API (`gatewayLogStatusCategory`). */
-function statusOf(log: GatewayRequestLog): GatewayLogStatusCategory {
-  if (log.status === "success") return "SUCCESS";
-  if (["rate_limit_exceeded", "usage_limit_reached", "rate_limit_error", "http_429"].includes(log.errorCode ?? "")) return "RATE_LIMITED";
-  if (["insufficient_quota", "usage_not_included", "quota_exceeded"].includes(log.errorCode ?? "")) return "QUOTA";
-  if (log.errorCode === "client_closed") return "CLIENT_CLOSED";
-  return "ERROR";
-}
-
 type FilterKey = "statuses" | "providers" | "models" | "accountIds" | "apiKeyIds" | "clients";
 
 function FilterMenu({ label, options, selected, onChange }: {
   label: string; options: { value: string; label: string; count: number }[]; selected: string[]; onChange: (next: string[]) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  useDismissibleToolbarLayer({ containerRef: detailsRef, active: open, onDismiss: () => setOpen(false) });
   return (
-    <details className="gw-filter">
+    <details ref={detailsRef} className="gw-filter" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{label}{selected.length ? ` (${selected.length})` : ""}</summary>
       <div className="gw-filter-menu" role="group" aria-label={label}>
         {options.length === 0 ? <span className="space-gateway-note">Nothing in this period.</span> : options.map((option) => (
@@ -53,7 +49,7 @@ function LogDetail({ log, names, timeFormat, onClose }: {
   const rows: [string, string][] = [
     ["Time", formatDateTime(log.requestedAt, timeFormat, { seconds: true })],
     ["Request id", log.requestId],
-    ["Status", `${statusLabels[statusOf(log)]}${log.errorCode ? ` · ${log.errorCode}` : ""}`],
+    ["Status", `${statusLabels[gatewayLogStatusCategory(log)]}${log.errorCode ? ` · ${log.errorCode}` : ""}`],
     ["Error message", log.errorMessage ?? "—"],
     ["Provider", providerLabel(log.provider)],
     ["Account", `${names.account(log.accountId)}${log.planType ? ` · ${planLabel(log.planType)}` : ""}`],
@@ -71,7 +67,7 @@ function LogDetail({ log, names, timeFormat, onClose }: {
     ["Cache writes", log.cacheCreationTokens === null ? "—" : log.cacheCreationTokens.toLocaleString("en-US")],
     ["Output tokens", log.outputTokens === null ? "—" : log.outputTokens.toLocaleString("en-US")],
     ["Reasoning tokens", log.reasoningTokens === null ? "Not reported" : log.reasoningTokens.toLocaleString("en-US")],
-    ["Cost", log.costUsd === null ? "—" : formatCostPrecise(log.costUsd)],
+    ["API value", log.costUsd === null ? "—" : formatCostPrecise(log.costUsd)],
     ["Compression", log.compressionTokensBefore === null ? "Not run" : `${log.compressionTokensBefore.toLocaleString("en-US")} → ${(log.compressionTokensAfter ?? 0).toLocaleString("en-US")} tokens of tool output${log.compressionTokensSaved !== null ? ` · ${log.compressionTokensSaved.toLocaleString("en-US")} saved` : saved !== null && saved > 0 ? ` · would save ${saved.toLocaleString("en-US")} (Shadow)` : ""}`],
     ["Sticky routing", log.stickyKind ? `${log.stickyKind.toLowerCase().replace(/_/g, " ")}${log.stickyKeySource ? ` from ${log.stickyKeySource}` : ""}${log.stickyKeyHash ? ` · ${log.stickyKeyHash}` : ""}` : "None"],
     ["Source", log.source === "limit_warmup" ? "Limit warm-up (left out of statistics)" : "Client request"]
@@ -84,12 +80,16 @@ function LogDetail({ log, names, timeFormat, onClose }: {
   );
 }
 
-export function GatewayLogsTab({ client, settings }: { client: SpaceGatewayClient; settings: GatewaySettings | null }) {
-  const [range, setRange] = useState<RangeId>("24h");
+export function GatewayLogsTab({ client, settings, initial }: {
+  client: SpaceGatewayClient; settings: GatewaySettings | null;
+  /** Opened from a dashboard figure: its requests over the dashboard's period. */
+  initial?: { filter: GatewayRequestLogFilter; range: GatewayDashboardRange } | null;
+}) {
+  const [range, setRange] = useState<RangeId>(initial?.range === "28d" ? "30d" : initial?.range ?? "24h");
   const historyDays = useHistoryPeriodDays();
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<Record<FilterKey, string[]>>({ statuses: [], providers: [], models: [], accountIds: [], apiKeyIds: [], clients: [] });
+  const [search, setSearch] = useState(initial?.filter.q ?? "");
+  const [query, setQuery] = useState(initial?.filter.q ?? "");
+  const [selected, setSelected] = useState<Record<FilterKey, string[]>>({ statuses: [], providers: [], models: [], accountIds: [], apiKeyIds: [], clients: [], ...initial?.filter });
   const [rows, setRows] = useState<GatewayRequestLog[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [facets, setFacets] = useState<GatewayRequestLogFacets | null>(null);
@@ -155,7 +155,7 @@ export function GatewayLogsTab({ client, settings }: { client: SpaceGatewayClien
           onChange={(event) => setSearch(event.target.value)} />
         <button type="submit" className="space-gateway-button">Search</button>
         <select className="gw-select" aria-label="Time range" value={range} onChange={(event) => { setRange(event.target.value as RangeId); setRangeStart(Date.now()); }}>
-          {ranges.filter((item) => rangeFits(item.id, historyDays)).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          {ranges.filter((item) => item.id === range || rangeFits(item.id, historyDays)).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
         <button type="button" className="space-gateway-button" disabled={loading} onClick={() => setRangeStart(Date.now())}>Refresh</button>
         <a className="space-gateway-button" href={gatewayLogsCsvUrl(filter)} download>Export CSV</a>
@@ -176,10 +176,10 @@ export function GatewayLogsTab({ client, settings }: { client: SpaceGatewayClien
       {!rows ? <p className="space-gateway-empty">Loading request logs…</p> : rows.length === 0
         ? <p className="space-gateway-empty">{active ? "No request matches these filters." : "No requests yet. Requests appear here as soon as clients use Space Gateway."}</p>
         : <div className="space-gateway-table-wrap"><table className="space-gateway-table gw-log-table" aria-label="Request logs">
-          <thead><tr><th>Time</th><th>Account</th><th>API key</th><th>Model</th><th>Status</th><th>Latency</th><th>Tokens in</th><th>Cost</th></tr></thead>
+          <thead><tr><th>Time</th><th>Account</th><th>API key</th><th>Model</th><th>Status</th><th>Latency</th><th>Tokens in</th><th>API value</th></tr></thead>
           <tbody>
             {rows.map((row) => {
-              const category = statusOf(row);
+              const category = gatewayLogStatusCategory(row);
               return (
                 <tr key={row.id} className={open?.id === row.id ? "is-selected" : undefined} tabIndex={0} aria-label={`Request ${row.requestId}`}
                   onClick={() => setOpen(row)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(row); } }}>

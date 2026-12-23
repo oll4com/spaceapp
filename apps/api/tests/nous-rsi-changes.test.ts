@@ -100,12 +100,12 @@ describe("Nous RSI change ledger", () => {
     const changes = createNousChanges({ repository, queueText: async () => "", onStable: async () => true, turnFacts: async () => facts, notes: async () => notes, now: () => now });
     await changes.tick(owner);
     expect((await repository.list(owner)).map((row) => [row.kind, row.ref, row.metric, row.verdict, row.before?.count, row.after?.count])).toEqual([
-      ["LESSON", `lessons-db-columns@${written}`, "tool:space_db_query", "WORSE", 30, 50], ["LESSON", `lessons-tone@${written}`, null, "UNMEASURED", undefined, undefined]]);
+      ["LESSON", `lessons-db-columns@${written}`, "tool:space_db_query", "WORSE", 30, 50]]); // lessons-tone names nothing countable: a note, no row.
     // The same text is not measured twice; a rewritten lesson is a new change.
     notes[0] = { ...notes[0]!, text: "space_db_query: use space_db_columns first.", updatedAt: new Date(deployed + 21 * DAY).toISOString() };
     now = deployed + 22 * DAY;
     await changes.tick(owner);
-    expect((await repository.list(owner)).map((row) => row.ref)).toEqual([`lessons-db-columns@${written}`, `lessons-tone@${written}`, `lessons-db-columns@${notes[0]!.updatedAt}`]);
+    expect((await repository.list(owner)).map((row) => row.ref)).toEqual([`lessons-db-columns@${written}`, `lessons-db-columns@${notes[0]!.updatedAt}`]);
   });
 
   it("back-fills an old ticket in one tick: before, after and verdict", async () => {

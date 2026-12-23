@@ -79,8 +79,8 @@ describe("token usage sources", () => {
     expect(await repository.getCursor(GEMINI_GATEWAY_CURSOR)).toBe("2027-02-01T10:30:00.000Z");
     // A Codex request logged before its model had a price gets one on import (GPT-6 Astra: 10 / 1 cached / 50 per 1M).
     expect(byTurn.b!.costUsd).toBeCloseTo((200 * 10 + 800 * 1 + 50 * 50) / 1e6, 12);
-    // A Gemini request logged before Gemini had a price gets one on import.
-    expect(byTurn.g!.costUsd).toBeCloseTo((200 * 0.75 + 800 * 0.075 + 50 * 3.75) / 1e6, 12);
+    // A Gemini request logged before Gemini had a price gets one on import, by the card of its day (doubled from 2027).
+    expect(byTurn.g!.costUsd).toBeCloseTo(2 * (200 * 0.75 + 800 * 0.075 + 50 * 3.75) / 1e6, 12);
   });
 
   it("tells gateway calls in Claude transcripts apart and puts direct ones on their account", async () => {

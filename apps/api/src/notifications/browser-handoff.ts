@@ -1,4 +1,4 @@
-import { cutAtBoundary, makeNeedsYouAsk, NEEDS_YOU_GO_NOW, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_TITLE_MAX, needsYouBrowserPage, needsYouTargetSchema, type NotificationListQuery, type Pane, type PaneBrowserSession, type SpaceNotification } from "@space/contracts";
+import { cutAtBoundary, makeNeedsYouAsk, NEEDS_YOU_GO_NOW, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_TITLE_MAX, needsYouBrowserPage, needsYouHandoffPhrase, needsYouTargetSchema, type NeedsYouHandoffKind, type NotificationListQuery, type Pane, type PaneBrowserSession, type SpaceNotification } from "@space/contracts";
 import { SpaceNotFoundError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { allNotifications, NOUS_PANE_NOTICE_PREFIX } from "../nous/pane-notices.js";
 import { PaneCloseRefusedError } from "../pane-guards.js";
@@ -7,6 +7,7 @@ import { parkedForOperator } from "../nous/save-request.js";
 import { agentNeedsYouKey } from "../pane-reports.js";
 import { namesSite, needsYouPageOnly, siteOf } from "../needs-you-browser-page.js";
 import type { NotificationService } from "./service.js";
+import type { ClosePaneWorkRef, OnPaneClosed } from "../pane-closed.js";
 
 type HandoffStore = Pick<SpaceStore, "getPane" | "listBrowserHandoffRequests" | "getActiveBrowserHandoffRequest" | "getBrowserHandoffRequest"> & Partial<Pick<SpaceStore, "getPaneBrowserSession" | "getPaneCliSession" | "listClipboardItems">>;
 interface SettleDeps { store: HandoffStore; notifications: Pick<NotificationService, "unresolvedBySource" | "resolve">;
@@ -79,10 +80,8 @@ export function handoffReasonWithPurpose(reason: string, purpose: string | undef
  * first sentence; with nothing more to say, the phrase alone (its brief keeps the FIXED_QUESTION gap).
  */
 export function browserHandoffQuestion(reason: string | null | undefined, site: string | null): string {
-  const kind = /^(CAPTCHA|LOGIN|MFA|OTHER):/.exec(reason ?? "")?.[1];
-  const phrase = !site ? kind === "LOGIN" ? "Sign in in the pane's browser" : kind === "MFA" ? "Enter the sign-in code in the pane's browser"
-    : kind === "CAPTCHA" ? "Solve the check in the pane's browser" : "The browser needs you"
-    : kind === "LOGIN" ? `Sign in to ${site}` : kind === "MFA" ? `Enter the sign-in code on ${site}` : kind === "CAPTCHA" ? `Solve the check on ${site}` : `Take over the browser on ${site}`;
+  const kind = (/^(CAPTCHA|LOGIN|MFA|OTHER):/.exec(reason ?? "")?.[1] ?? "OTHER") as NeedsYouHandoffKind;
+  const phrase = needsYouHandoffPhrase(kind, site);
   // The sentence without its "<site>:" lead; words the phrase already says ("sign in") add nothing.
   const words = (reason ?? "").replace(/^(?:CAPTCHA|LOGIN|MFA|OTHER):\s*(?:[^\s:]+:\s+)?/, "").split(/\n|(?<=[.!?;])\s|\s(?=\d{1,2}\)\s)/)[0]!.trim().replace(/[.;:]$/, "");
   // Stage 8 (audit: 39 cards held Greek and English): an agent that asks in Greek is the question whole; Space's English phrase is never joined to it.
@@ -237,17 +236,21 @@ export const operatorWaitCloseGuard = (deps: { store: HandoffStore; roomOwner(ro
  * Returns the stop, for the app's onClose.
  */
 export function startBrowserHandoffNotifications(deps: SettleDeps & {
-  notifications: Pick<NotificationService, "unresolvedBySource" | "resolve" | "raise" | "addPayload"> & Partial<Pick<NotificationService, "list">>; eventBus: Pick<SpaceEventBus, "subscribe">;
+  notifications: Pick<NotificationService, "unresolvedBySource" | "resolve" | "raise" | "addPayload"> & Partial<Pick<NotificationService, "list" | "move">>; eventBus: Pick<SpaceEventBus, "subscribe">;
   roomOwner(roomId: string): Promise<string | null>; log: { warn(meta: Record<string, unknown>, message: string): void };
   /** The morning wake of night handoffs: `tell` resolves once the asking CLI was told or has no pane left, throws to try again. */
   wake?: { quiet(owner: string): Promise<boolean>; tell(cliSessionId: string, text: string): Promise<void> };
+  /** Φ1.4: the rest of the closed pane's work (plan steps, requests) ends after its cards moved (pane-closed.ts). */
+  onPaneClosed?: OnPaneClosed;
+  /** Φ1.4: filled with this close chain for a room delete, which awaits it before the cascade (room-routes.ts). */
+  closePaneWork?: ClosePaneWorkRef;
 }): () => void {
   const settle = (paneId?: string) => void settleBrowserHandoffNotifications(deps, paneId)
     .catch((error: unknown) => deps.log.warn({ err: error, paneId }, "Browser handoff notifications could not be settled."));
   // Operator 13/11 nous_msg:2e24947d: a closing pane's open asks move to the item of the plan it worked on first (plan-needs-you.ts), never vanish.
   const list = deps.notifications.list;
   const listPlans = deps.store.listClipboardItems;
-  const plans = list && listPlans ? createPlanNeedsYou({ notifications: { list, raise: deps.notifications.raise, resolve: deps.notifications.resolve }, decisions: async () => [],
+  const plans = list && listPlans ? createPlanNeedsYou({ notifications: { list, raise: deps.notifications.raise, resolve: deps.notifications.resolve, move: deps.notifications.move }, decisions: async () => [],
     plans: async (owner) => {
       const out = [];
       for (let page = 1; ; page += 1) {
@@ -260,9 +263,11 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
   // 15/11 nous_msg:9f70dbbe: an operator-forced close keeps every ask in Needs you; a failed move keeps the pane's cards (closed pane: hidden, not lost).
   const closedPaneNeedsYou = async (roomId: string | null, paneId: string) => {
     const owner = roomId ? await deps.roomOwner(roomId) : null;
-    if (!owner || !plans) return;
-    const moved = await plans.carry(owner, paneId).then(() => true, (error: unknown) => { deps.log.warn({ err: error, paneId }, "A closed pane's needs-you cards could not move to their plan or room."); return false; });
-    if (!moved) return;
+    if (!owner) return;
+    // Cards first: carry reads the plan the pane ran, which onPaneClosed then releases.
+    const moved = plans ? await plans.carry(owner, paneId).catch((error: unknown) => { deps.log.warn({ err: error, paneId }, "A closed pane's needs-you cards could not move to their plan or room."); return null; }) : null;
+    await deps.onPaneClosed?.({ owner, roomId, paneId, cards: moved ?? 0 }).catch((error: unknown) => deps.log.warn({ err: error, paneId }, "A closed pane's work could not end."));
+    if (moved === null) return;
     for (const key of [agentNeedsYouKey(paneId), `${NOUS_PANE_NOTICE_PREFIX}${paneId}`]) {
       await deps.notifications.resolve(owner, key, "its pane was closed").catch((error: unknown) => deps.log.warn({ err: error, paneId }, "A closed pane's needs-you card could not be resolved."));
     }
@@ -362,5 +367,9 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
       }, repeat ? { held: true } : {});
     })().catch((error: unknown) => deps.log.warn({ err: error, eventId: event.id }, "Notification producer failed."));
   });
-  return () => { clearInterval(timer); unsubscribe(); };
+  if (deps.closePaneWork) deps.closePaneWork.current = async (roomId, paneId) => {
+    await closedPaneNeedsYou(roomId, paneId);
+    await closedBrowserBoundCards(roomId, paneId).catch((error: unknown) => deps.log.warn({ err: error, paneId }, "A closed browser's bound cards could not be resolved."));
+  };
+  return () => { clearInterval(timer); unsubscribe(); if (deps.closePaneWork) deps.closePaneWork.current = null; };
 }

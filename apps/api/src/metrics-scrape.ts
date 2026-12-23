@@ -4,6 +4,7 @@ import { cpus, loadavg, totalmem } from "node:os";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { DeployQueueReport } from "@space/contracts";
 import { readDeployQueue } from "./deploy-queue.js";
+import { readMeminfo } from "./host-stats.js";
 import { classifyLoad, parseMeminfo, type HostSwap, type HostSwapReader, type NousLoadLevel } from "./nous/server-load.js";
 import { headerString, requestIpForLog } from "./request-helpers.js";
 import { sendApiError } from "./http-errors.js";
@@ -95,6 +96,7 @@ export function createScrapeAuth(input: { tokenFile: string; now?: () => number;
     async allows(request: FastifyRequest): Promise<boolean> {
       if (!isPrivateNetworkAddress(requestIpForLog(request))) return false;
       const header = headerString(request.headers.authorization);
+      // format: http-header
       const submitted = header?.match(/^Bearer\s+(\S{32,256})$/)?.[1];
       const digest = await expected();
       if (!submitted || !digest) return false;
@@ -133,7 +135,7 @@ async function readLoopbackMetrics(port: number): Promise<string | null> {
  */
 export function registerMetricsScrape(app: FastifyInstance, input: { tokenFile: string; render: () => string; routeOptions: Record<string, unknown>; space?: () => Promise<string>; meminfo?: () => Promise<string>; hostSwap?: HostSwapReader; targets?: Readonly<Record<string, number>>; readTarget?: (port: number) => Promise<string | null> }): void {
   const auth = createScrapeAuth({ tokenFile: input.tokenFile });
-  const meminfo = input.meminfo ?? (() => readFile("/proc/meminfo", "utf8"));
+  const meminfo = input.meminfo ?? readMeminfo;
   app.get("/api/metrics/scrape", input.routeOptions, async (request, reply) => {
     if (!(await auth.allows(request))) return sendApiError(reply, 403, "METRICS_FORBIDDEN", "Metrics scrapes need the collector's token from a private-network address.");
     // Three independent reads: one wait for the slowest instead of their sum.

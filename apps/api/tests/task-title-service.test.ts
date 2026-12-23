@@ -149,7 +149,7 @@ describe("task title coordinator", () => {
     const listPanes = vi.spyOn(f.store, "listPanes");
     try {
       await expect(f.service.reconcile()).resolves.toBeUndefined();
-      expect(listPanes).toHaveBeenCalledWith(remaining.id);
+      expect(listPanes).toHaveBeenCalledWith(remaining.id, false, true);
       expect(f.onError).not.toHaveBeenCalled();
     } finally { await f.service.close(); }
   });

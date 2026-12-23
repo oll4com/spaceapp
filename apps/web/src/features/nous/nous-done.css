@@ -1,54 +1,131 @@
 .nous-done { min-width: 0; }
 .nous-done-entry { min-width: 0; padding: 1rem 0; border-bottom: 1px solid var(--dock-border); overflow-wrap: anywhere; }
-.nous-done-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.4rem 1rem; color: var(--dock-muted); font-size: 0.75rem; }
+.nous-done-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.4rem 1rem; color: var(--dock-muted); font-size: var(--dock-font-sm); }
 .nous-done-meta time { font-variant-numeric: tabular-nums; }
 .nous-done-entry blockquote { margin: 0.7rem 0 0; color: var(--dock-text); font-weight: 600; line-height: 1.5; }
 .nous-done-entry blockquote::before { content: "“"; }
 .nous-done-entry blockquote::after { content: "”"; }
 .nous-done-summary { margin: 0.5rem 0 0.85rem; color: var(--dock-text); white-space: pre-wrap; line-height: 1.55; }
 .nous-done-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-block: 0.25rem 0.75rem; }
-.nous-done-links :is(a, button) { min-width: 0; max-width: 100%; min-height: 44px; display: inline-flex; align-items: center; color: var(--dock-accent); font: inherit; font-size: 0.8rem; text-decoration: underline; text-underline-offset: 0.2em; overflow-wrap: anywhere; cursor: pointer; }
+.nous-done-links :is(a, button) { min-width: 0; max-width: 100%; min-height: 44px; display: inline-flex; align-items: center; color: var(--dock-accent); font: inherit; font-size: var(--space-font-size-sm); text-decoration: underline; text-underline-offset: 0.2em; overflow-wrap: anywhere; cursor: pointer; }
 .nous-done-links button { padding: 0; border: 0; background: transparent; }
 .nous-done-links :is(a, button):focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 3px; }
 .nous-done-entry > .dock-kit-button { min-height: 44px; }
 
 .nous-done-ticket { padding-block: 0.5rem; }
-.nous-done-ticket h4 { margin: 0; font-size: 0.85rem; }
+.nous-done-ticket h4 { margin: 0; font-size: var(--space-font-size-md); }
 
 /* Nous › «Εισερχόμενα» v2 (plan clipboard:aE7U1J_gU9OV): one Thread per card, its state on the left edge; a closed one dims. */
 /* The Inbox scrolls in the shared .nous-decisions column (nous.css); a grid here would stretch its rows to the stage height. */
 .nous-decisions.nous-inbox { gap: 0.6rem; min-width: 0; }
 .nous-inbox-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
-.nous-inbox-done-all { margin-inline-start: auto; }
-.nous-inbox-group-title { margin: 0.6rem 0 0; color: var(--dock-muted); font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.nous-inbox-done-all, .nous-inbox-rebuild { margin-inline-start: auto; }
+/* Operator 22/12: tabs, search, order and the tab's action in one row that wraps on a narrow dock. */
+.nous-inbox-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--dock-border); }
+.nous-inbox-bar > .dock-kit-search { flex: 1 1 14rem; max-width: 28rem; }
+.nous-inbox-bar > .nous-inbox-sort { flex: 0 1 auto; width: auto; max-width: 18rem; }
 /* Plan JD8EbQgQdRls: copilot and system alerts, one fold at the end of Updates; its cards keep the list's gap. */
 .nous-inbox-alerts[open] { display: grid; gap: 0.6rem; }
-.nous-inbox-alerts > summary { min-height: 32px; padding-block: 0.4rem; color: var(--dock-muted); font-size: 0.8rem; cursor: pointer; }
-.inbox-thread-report { margin: 0; font-size: 0.85rem; line-height: 1.45; white-space: pre-line; }
-.inbox-thread { display: grid; gap: 0.45rem; min-width: 0; padding: 0.55rem 0.7rem; border: 1px solid var(--dock-border); border-left: 3px solid var(--dock-muted); border-radius: 6px; overflow-wrap: anywhere; }
+.nous-inbox-alerts > summary { min-height: 32px; padding-block: 0.4rem; color: var(--dock-muted); font-size: var(--space-font-size-sm); cursor: pointer; }
+.inbox-thread-report { margin: 0; font-size: var(--space-font-size-md); line-height: 1.45; white-space: pre-line; }
+.inbox-thread { display: grid; gap: 0.45rem; min-width: 0; padding: 0.55rem 0.7rem; border: 1px solid var(--dock-border); border-left: 3px solid var(--dock-muted); border-radius: var(--space-radius-sm); overflow-wrap: anywhere; }
 .inbox-thread.is-card { gap: 0; padding: 0; } /* A Thread whose one ask is a needs-you card: the card is the row (plan clipboard:va__qa_eBMYr). */
 .inbox-thread.is-operator { border-left-color: var(--dock-warning); }
 .inbox-thread.is-new { border-left-color: var(--dock-accent); }
 .inbox-thread.is-working { border-left-color: var(--dock-success); }
+.inbox-thread.is-working:has(.inbox-track-hold.is-bad) { border-left-color: var(--dock-danger); }
 .inbox-thread.is-update { border-left-color: var(--dock-accent); }
 .inbox-thread-update { color: var(--dock-text); font-weight: 600; line-height: 1.4; }
 .inbox-thread.is-closed { opacity: 0.6; }
 .inbox-thread.is-urgent { border-color: var(--dock-danger); }
-.inbox-thread-head { display: grid; gap: 0.2rem; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.inbox-thread-head { display: grid; gap: 0.3rem; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+/* Three classes: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
+.nous-inbox .inbox-thread button.inbox-thread-head, .nous-inbox .inbox-thread button.inbox-work-plan { border: 0; background: transparent; box-shadow: none; }
+.nous-inbox .inbox-thread button.inbox-work-plan { min-height: 0; color: var(--dock-accent); }
+.inbox-thread-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
+.inbox-thread-top > .inbox-thread-who { margin-inline-end: auto; }
+.inbox-thread-top > .inbox-thread-meta { display: contents; }
+.inbox-thread-who { color: var(--dock-muted); font-size: var(--dock-font-sm); font-weight: 600; }
 .inbox-thread-head:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; }
-.inbox-thread-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3rem 0.8rem; color: var(--dock-muted); font-size: 0.75rem; }
+.inbox-thread-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; color: var(--dock-muted); font-size: var(--dock-font-sm); }
 .inbox-thread-title { color: var(--dock-text); font-weight: 600; line-height: 1.4; }
-.inbox-thread-now { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--dock-muted); font-size: 0.8rem; line-height: 1.45; }
+.inbox-thread-now { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--dock-muted); font-size: var(--space-font-size-sm); line-height: 1.45; }
 /* Plan LkwKdOOh2mXK step 1: what Nous decides, one line each, folded under In progress. */
-.nous-inbox-held { color: var(--dock-muted); font-size: 0.8rem; }
+.nous-inbox-held { color: var(--dock-muted); font-size: var(--space-font-size-sm); }
 .nous-inbox-held > summary { min-height: 32px; padding-block: 0.4rem; cursor: pointer; }
 .nous-inbox-held ul { display: grid; gap: 0.2rem; margin: 0; padding: 0; list-style: none; }
 .nous-inbox-held li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .nous-inbox-held li > span { color: var(--dock-text); font-weight: 600; }
 .nous-inbox-held li > details { white-space: normal; }
 .nous-inbox-held li > details > summary { cursor: pointer; }
-.inbox-thread-progress { width: 100%; height: 4px; accent-color: var(--dock-success); }
-.inbox-thread-error { color: var(--dock-danger); font-size: 0.8rem; }
+/* Operator 21/12: an open request's % and the panes on it, drawn like the Lanes cards' bars. */
+.inbox-work { display: grid; gap: 0.45rem; padding: 0.5rem 0.6rem; border-radius: var(--dock-radius-sm); background: var(--dock-surface); }
+.inbox-work-total { display: flex; align-items: center; gap: 0.6rem; }
+.inbox-work-total strong { min-width: 3.2ch; color: var(--dock-text); font-size: var(--space-font-size-xl); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.inbox-thread-progress { flex: 1; width: 100%; height: 0.45rem; border: 0; border-radius: var(--space-radius-full); background: var(--dock-soft); accent-color: var(--dock-success); appearance: none; overflow: hidden; }
+.inbox-thread-progress::-webkit-progress-bar { border-radius: var(--space-radius-full); background: var(--dock-soft); }
+.inbox-thread-progress::-webkit-progress-value { border-radius: var(--space-radius-full); background: linear-gradient(90deg, var(--dock-accent), var(--dock-success)); transition: width 0.4s ease; }
+.inbox-thread-progress::-moz-progress-bar { border-radius: var(--space-radius-full); background: linear-gradient(90deg, var(--dock-accent), var(--dock-success)); }
+.inbox-work-panes { display: grid; gap: 0.3rem; margin: 0; padding: 0; list-style: none; font-size: var(--dock-font-sm); }
+.inbox-work-panes li { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(3rem, 6rem) 4.5ch; align-items: center; gap: 0.45rem; --work: var(--dock-accent); }
+.inbox-work-panes li.is-done { --work: var(--dock-success); }
+.inbox-work-panes li:is(.is-blocked, .is-failed) { --work: var(--dock-danger); }
+.inbox-work-panes li:is(.is-needs_you, .is-needs_decision, .is-waiting, .is-question) { --work: var(--dock-warning); }
+.inbox-work-panes li.is-closed { --work: var(--dock-muted); opacity: 0.7; }
+.inbox-work-dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--work); }
+.inbox-work-panes li:is(.is-started, .is-progress, .is-heartbeat) .inbox-work-dot { animation: nous-lane-ring 1.6s ease-out infinite; box-shadow: 0 0 0 0 var(--work); }
+.inbox-work-pane { min-width: 0; overflow: hidden; color: var(--dock-muted); white-space: nowrap; text-overflow: ellipsis; }
+.inbox-work-pane > b { color: var(--dock-text); }
+.inbox-work-plan { display: block; max-width: 100%; overflow: hidden; padding: 0; border: 0; background: none; color: var(--dock-accent); font: inherit; text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.inbox-work-plan:hover { text-decoration: underline; }
+.inbox-work-bar { height: 0.4rem; border-radius: var(--space-radius-full); background: var(--dock-soft); overflow: hidden; }
+.inbox-work-bar i { display: block; height: 100%; border-radius: var(--space-radius-full); background: var(--work); transition: width 0.4s ease; }
+.inbox-work-panes em { color: var(--dock-muted); font-style: normal; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+/* Operator 22/12: a request's steps, what it is stuck on, its plan's steps and its history (RequestTrack.tsx). */
+.inbox-work { container-type: inline-size; }
+@container (max-width: 30rem) { .inbox-work .inbox-track-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.inbox-track-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.35rem 0.25rem; margin: 0; padding: 0; list-style: none; font-size: var(--dock-font-sm); line-height: 1.3; }
+.inbox-track-steps li { min-width: 0; padding-top: 0.3rem; border-top: 3px solid var(--dock-soft); color: var(--dock-muted); overflow-wrap: anywhere; }
+.inbox-track-steps li.is-done { border-top-color: var(--dock-success); }
+.inbox-track-steps li.is-now { border-top-color: var(--dock-accent); color: var(--dock-text); font-weight: 600; }
+.inbox-track-hold { margin: 0; padding: 0.4rem 0.6rem; border-left: 3px solid var(--hold); border-radius: 0 var(--dock-radius-sm) var(--dock-radius-sm) 0; background: color-mix(in srgb, var(--hold) 12%, transparent); color: var(--dock-muted); font-size: var(--space-font-size-sm); line-height: 1.45; --hold: var(--dock-warning); }
+.inbox-track-hold.is-working { --hold: var(--dock-success); }
+.inbox-track-hold.is-bad { --hold: var(--dock-danger); }
+.inbox-track-hold > span::after { content: ": "; }
+.inbox-track-hold > b { color: var(--dock-text); }
+.inbox-track-hold > em { display: block; font-style: normal; }
+.inbox-track-note { margin: 0; color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.inbox-thread-timeline h4 { margin: 0.35rem 0 0.1rem; color: var(--dock-text); font-size: var(--space-font-size-md); }
+.inbox-thread-timeline h4 > span { color: var(--dock-muted); font-weight: 400; }
+.inbox-track-plan li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.1rem 1rem; padding: 0.3rem 0.6rem; border-left: 3px solid var(--dock-soft); font-size: var(--space-font-size-sm); line-height: 1.45; }
+.inbox-track-plan li.is-completed { border-left-color: var(--dock-success); }
+.inbox-track-plan li.is-in_progress { border-left-color: var(--dock-accent); }
+.inbox-track-plan li:is(.is-blocked, .is-failed) { border-left-color: var(--dock-danger); }
+.inbox-track-plan li em { color: var(--dock-muted); font-style: normal; font-variant-numeric: tabular-nums; }
+.inbox-event.is-report { padding-left: 0.6rem; border-left: 2px solid var(--dock-accent); }
+.inbox-event.is-report.is-done { border-left-color: var(--dock-success); }
+.inbox-event.is-report:is(.is-blocked, .is-failed) { border-left-color: var(--dock-danger); }
+.inbox-event.is-report:is(.is-needs_you, .is-needs_decision, .is-waiting, .is-question) { border-left-color: var(--dock-warning); }
+.inbox-event > p { margin: 0; color: var(--dock-muted); }
+@media (prefers-reduced-motion: reduce) { .inbox-work-dot { animation: none !important; } .inbox-work-bar i, .inbox-thread-progress::-webkit-progress-value { transition: none; } }
+.nous-inbox-cards { display: grid; gap: 0.6rem; min-width: 0; }
+/* Fullscreen (operator 21/12 «να πιάνει όλη την οθόνη»): the cards fill the width in a grid, raised with a coloured top edge as the Lanes cards. */
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: 0.75rem; }
+/* Cards of one row share its height, their buttons at the bottom; an open one takes the whole row for its steps and history. */
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread:not(.is-card) { display: flex; flex-direction: column; }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread .inbox-thread-actions { margin-top: auto; }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread.is-open { grid-column: 1 / -1; }
+/* Operator 22/12: needs-you cards keep their own height (stretched, their rows spread apart); a Thread with several takes the whole row, its cards side by side. */
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards:has(.ny-card) { grid-auto-flow: dense; align-items: start; }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread:not(.is-card):has(.ny-card) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); align-items: start; grid-column: 1 / -1; }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread:not(.is-card) > :not(.ny-card, .inbox-ask) { grid-column: 1 / -1; }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread:not(.is-card) { padding: 0.75rem; border: 1px solid var(--dock-border); border-top: 3px solid var(--dock-muted); border-radius: var(--dock-radius); background: var(--dock-raised); }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread.is-operator { border-top-color: var(--dock-warning); }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > :is(.inbox-thread.is-new, .inbox-thread.is-update) { border-top-color: var(--dock-accent); }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread.is-working { border-top-color: var(--dock-success); }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread.is-working:has(.inbox-track-hold.is-bad) { border-top-color: var(--dock-danger); }
+.dock-panel.nous-dock.is-fullscreen .nous-inbox-cards > .inbox-thread.is-urgent { border-color: var(--dock-danger); }
+.inbox-thread-error { color: var(--dock-danger); font-size: var(--space-font-size-sm); }
 .inbox-ask { display: grid; gap: 0.4rem; padding-block: 0.3rem; }
 .inbox-ask-title { margin: 0; font-weight: 600; }
 .inbox-ask-body { margin: 0; white-space: pre-wrap; line-height: 1.5; }
@@ -57,8 +134,8 @@
 .inbox-ask-answer input { flex: 1; min-width: 0; min-height: 44px; }
 .inbox-follow-up { display: flex; gap: 0.4rem; }
 .inbox-follow-up input { flex: 1; min-width: 0; min-height: 44px; }
-.inbox-follow-up-pending { display: grid; gap: 0.1rem; margin: 0; padding: 0.35rem 0.5rem; border-left: 2px solid var(--dock-accent, currentColor); font-size: 0.8rem; line-height: 1.45; }
+.inbox-follow-up-pending { display: grid; gap: 0.1rem; margin: 0; padding: 0.35rem 0.5rem; border-left: 2px solid var(--dock-accent, currentColor); font-size: var(--space-font-size-sm); line-height: 1.45; }
 .inbox-thread-timeline { display: grid; gap: 0.35rem; padding-top: 0.45rem; border-top: 1px solid var(--dock-border); }
 .inbox-thread-timeline ol { display: grid; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
-.inbox-event { display: grid; gap: 0.1rem; font-size: 0.8rem; line-height: 1.45; }
-.inbox-event-meta { color: var(--dock-muted); font-size: 0.7rem; }
+.inbox-event { display: grid; gap: 0.1rem; font-size: var(--space-font-size-sm); line-height: 1.45; }
+.inbox-event-meta { color: var(--dock-muted); font-size: var(--dock-font-sm); }

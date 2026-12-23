@@ -8,7 +8,9 @@ import type { ConnectorCapability } from "@space/contracts";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
-import { createMailCopilotService, mustSurfaceSignal, type MailCopilotGoogleAccess } from "../src/mail-copilot/service.js";
+import { createMailCopilotService, type MailCopilotGoogleAccess } from "../src/mail-copilot/service.js";
+import { arrivalSignal, type ArrivalKind } from "../src/mail-copilot/arrival-signal.js";
+import type { TextClassify } from "../src/text-classifier.js";
 import { createMailCopilotSync, syncPaneAccounts } from "../src/mail-copilot/sync.js";
 import { EMPTY_PROMPT_WHY } from "../src/copilot-brief-watch.js";
 import { classifyThreadChange } from "../src/mail-copilot/history.js";
@@ -20,7 +22,7 @@ afterEach(async () => {
 });
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64url");
-interface FakeMessage { id: string; threadId: string; from: string; subject: string; labelIds: string[]; plain: string; date?: string; headers?: Array<{ name: string; value: string }> }
+interface FakeMessage { id: string; threadId: string; from: string; to?: string; subject: string; labelIds: string[]; plain: string; date?: string; headers?: Array<{ name: string; value: string }> }
 
 /** A Gmail whose history grows as the test "receives" mail; `expireHistory` makes history.list answer 404 once. */
 function fakeGmail(token: string) {
@@ -30,7 +32,7 @@ function fakeGmail(token: string) {
   let expired = false;
   let draftsDown = false;
   const full = (message: FakeMessage) => ({ id: message.id, threadId: message.threadId, labelIds: message.labelIds, internalDate: String(message.date ? Date.parse(message.date) : Date.now()), snippet: message.plain.slice(0, 80),
-    payload: { mimeType: "text/plain", headers: [{ name: "From", value: message.from }, { name: "To", value: "Me <me@gmail.com>" }, { name: "Subject", value: message.subject }, { name: "Message-ID", value: `<${message.id}@x>` }, ...(message.headers ?? [])], body: { data: b64(message.plain) } } });
+    payload: { mimeType: "text/plain", headers: [{ name: "From", value: message.from }, { name: "To", value: message.to ?? "Me <me@gmail.com>" }, { name: "Subject", value: message.subject }, { name: "Message-ID", value: `<${message.id}@x>` }, ...(message.headers ?? [])], body: { data: b64(message.plain) } } });
   /** Drafts Gmail still holds; any other id answers 404 (sent or discarded). */
   const drafts = new Set<string>();
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -41,7 +43,7 @@ function fakeGmail(token: string) {
     if (draft) return drafts.has(draft) ? Response.json({ id: draft, message: { id: `${draft}-msg` } }) : Response.json({ error: { message: "Requested entity was not found." } }, { status: 404 });
     if (path === "/profile") return Response.json({ emailAddress: "me@gmail.com", historyId: String(historyId) });
     if (path === "/labels") return Response.json({ labels: [{ id: "INBOX", name: "INBOX", type: "system" }, { id: "Label_1", name: "Clients", type: "user" }, { id: "Label_9", name: "Job Applications/Confirmations", type: "user" }, { id: "Label_8", name: "Job Applications/Rejections", type: "user" }] });
-    if (path === "/labels/INBOX") return Response.json({ id: "INBOX", threadsUnread: 0 });
+    if (path === "/labels/INBOX") return Response.json({ id: "INBOX", threadsUnread: 0, threadsTotal: 0 });
     if (path === "/settings/sendAs") return Response.json({ sendAs: [{ sendAsEmail: "me@gmail.com", isPrimary: true, isDefault: true }, { sendAsEmail: "Office@MyShop.example", verificationStatus: "accepted" }] });
     if (path === "/history") {
       if (expired) { expired = false; return Response.json({ error: { message: "startHistoryId is too old" } }, { status: 404 }); }
@@ -92,6 +94,23 @@ const google: MailCopilotGoogleAccess = {
 };
 let tokenFailure: Error | null = null;
 
+// Φ3 (20): the classifier's typed answer for each operator case's subject (the model reads the mail; the test gives its answer).
+const ARRIVALS: Record<string, ArrivalKind> = {
+  "Υπογραφές": "DEADLINE", "Update on your application": "DEADLINE",
+  "vzdump backup status (pve): backup successful": "SYSTEM_ROUTINE", "New software packages available (pve)": "SYSTEM_ROUTINE",
+  "vzdump backup status (pve): backup failed": "SYSTEM_BACKUP_FAILURE", "vzdump backup status (pve): backup failed: interrupted by signal": "SYSTEM_BACKUP_FAILURE",
+  "401 - Έλεγχος παραγγελιών: προβλήματα προς έλεγχο": "SHOP_ORDER_ALERT",
+  "Payment failure: Google Workspace Business Starter for me@gmail.com": "PAYMENT_FAILURE",
+  "Action required: your billing account 01DB67 is past due or has invalid payment information.": "PAYMENT_FAILURE",
+  "Η πρόσβασή σου στο πρόγραμμα Plus θα λήξει σύντομα": "SERVICE_SUSPENSION", "Έχετε μια νέα παραγγελία. Αποστολή τώρα": "MARKETPLACE_ORDER",
+  "Νέα παραγγελία για το κατάστημά σας!": "MARKETPLACE_ORDER", "Ανάρτηση μηνύματος στον προσωπικό σας λογαριασμό στο TaxisNet": "TAX_NOTICE",
+  "Votre paiement a été refusé": "PAYMENT_FAILURE", "Your payment failed": "PAYMENT_FAILURE"
+};
+// Φ3 (21): a memory marking the operator's own mailbox, and program mail, as the model reads them; anything else is the last kind.
+const READS: Record<string, string> = { "me2@example.invalid is the operator's own mailbox at the shop.": "OWN_ADDRESS",
+  "Re: Z.ai Startup Program | Following Up on Your Application\nFollowing up on our application.": "PROGRAM", "Bria\nAbout the $100 Bria API credits for Fibo": "PROGRAM" };
+const arrivals: TextClassify = async ({ kinds, text }) => ({ kind: kinds.includes("SYSTEM_ROUTINE") ? ARRIVALS[/^Subject: (.*)$/m.exec(text)?.[1] ?? ""] ?? "NONE"
+  : READS[text] ?? kinds.at(-1)!, confidence: 0.95 }) as never;
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "space-mail-copilot-sync-"));
   temporaryRoots.push(root);
@@ -106,7 +125,7 @@ async function fixture() {
   const gmail = fakeGmail("token-me");
   const repository = new InMemoryMailCopilotRepository();
   const kickoffs: string[] = [];
-  const app = await createApp({ store, config, mailCopilotGoogle: google, mailCopilotGmailFetch: gmail.fetchImpl, jobApplyMailTriage: false, mailCopilotSync: false, mailCopilotRepository: repository,
+  const app = await createApp({ store, config, mailCopilotGoogle: google, mailCopilotGmailFetch: gmail.fetchImpl, jobApplyMailTriage: false, mailCopilotSync: false, mailCopilotRepository: repository, mailCopilotClassify: arrivals,
     mailCopilotKickoff: async (_pane, run) => { await new Promise((resolve) => setTimeout(resolve, 50)); kickoffs.push(run.id); }, auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } });
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
   const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
@@ -370,6 +389,8 @@ describe("mail copilot learns from Gmail history", () => {
       gmail.change({ labelsAdded: [{ ...message("m9", "t9", ["Label_9"]), labelIds: ["Label_9"] }], labelsRemoved: [{ ...message("m9", "t9", ["Label_9"]), labelIds: ["INBOX"] }] });
       // a reply to Anna sent from the phone, and the newspaper starred and read (read marks say nothing).
       gmail.receive({ id: "m6", threadId: "t1", from: "Me <me@gmail.com>", subject: "Re: Invoice 42", labelIds: ["SENT"], plain: "Paid" });
+      // Φ3 (19): Bob's mail sent on to Carol, who was never in the thread, is a forward whatever its subject says (a Greek client writes «ΠΡΘ:»).
+      gmail.receive({ id: "m7", threadId: "t3", from: "Me <me@gmail.com>", to: "Carol <carol@other.example>", subject: "ΠΡΘ: Hello", labelIds: ["SENT"], plain: "See below" });
       gmail.change({ labelsAdded: [{ ...message("m5", "t5", ["STARRED"]), labelIds: ["STARRED"] }], labelsRemoved: [{ ...message("m5", "t5", ["STARRED"]), labelIds: ["UNREAD"] }] });
       // The pane archived the newspaper itself: history shows it, the log already has it.
       await app.inject({ method: "POST", url: "/api/mail-copilot/threads/t5/modify", headers, payload: { paneId: pane.id, account: "me@gmail.com", action: "archive" } });
@@ -378,9 +399,10 @@ describe("mail copilot learns from Gmail history", () => {
       // Eight records: one tick reads four pages (one record each in this fake), the next one the rest.
       await sync.tick();
       await sync.tick();
+      await sync.tick();
       const rows = await repository.listActions(owner, { limit: 20 });
       expect(rows.map((row) => [row.threadId, row.action, row.source]).sort()).toEqual([
-        ["t1", "MOVE", "GMAIL"], ["t1", "REPLY", "GMAIL"], ["t2", "TRASH", "GMAIL"], ["t5", "ARCHIVE", "PANE"], ["t5", "STAR", "GMAIL"], ["t9", "LABEL", "GMAIL"]
+        ["t1", "MOVE", "GMAIL"], ["t1", "REPLY", "GMAIL"], ["t2", "TRASH", "GMAIL"], ["t3", "FORWARD", "GMAIL"], ["t5", "ARCHIVE", "PANE"], ["t5", "STAR", "GMAIL"], ["t9", "LABEL", "GMAIL"]
       ]);
       // Job Copilot's filing is in the thread's label history as Space's, never as the operator's habit (operator 3/11).
       expect(rows.find((row) => row.threadId === "t9")).toMatchObject({ labelIds: ["Label_9"], actor: "SPACE" });
@@ -445,7 +467,8 @@ describe("mail copilot new-mail sync", () => {
       expect((await app.inject({ method: "GET", url: "/api/notifications/pending", headers })).json().total).toBe(0);
 
       gmail.receive({ id: "m1", threadId: "t1", from: "Anna <anna@acme.com>", subject: "Invoice question", labelIds: ["INBOX", "UNREAD"], plain: "Can you resend?" });
-      gmail.receive({ id: "m2", threadId: "t2", from: "Shop <no-reply@shop.example>", subject: "Your order", labelIds: ["INBOX"], plain: "Shipped" });
+      // Φ3.1: automated by its header, not its address.
+      gmail.receive({ id: "m2", threadId: "t2", from: "Shop <no-reply@shop.example>", subject: "Your order", labelIds: ["INBOX"], plain: "Shipped", headers: [{ name: "Auto-Submitted", value: "auto-generated" }] });
       gmail.receive({ id: "m3", threadId: "t3", from: "Bob <bob@acme.com>", subject: "Sent folder", labelIds: ["SENT"], plain: "not inbox" });
       expect(await sync.tick()).toEqual({ accounts: 1, created: 2 });
       // Two history pages were read (one entry per page in the fake).
@@ -507,7 +530,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     const repository = new InMemoryMailCopilotRepository(() => clock);
     const gmail = fakeGmail("token-me");
     const lines: Array<{ key: string; line: string; urgent: boolean }> = [];
-    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, now: () => clock, campaignSenders: async () => campaignSenders,
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, now: () => clock, campaignSenders: async () => campaignSenders, classify: arrivals,
       notice: (_owner, key, line, urgent) => { lines.push({ key, line, urgent: urgent === true }); },
       kickoff: { ready: async () => true, send: async () => undefined, ...kickoff } });
     const store = new InMemorySpaceStore();
@@ -516,6 +539,8 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     return { repository, gmail, lines, service, pane, tick: (at: string) => { clock = at; } };
   }
   const mail = (id: string, from: string, subject: string, plain: string) => ({ id, threadId: `t-${id}`, from, subject, labelIds: ["INBOX"], plain });
+  // Φ3.1: bulk and automated mail says so in its headers (List-Unsubscribe, Auto-Submitted), as real senders do.
+  const bulk = (message: ReturnType<typeof mail>) => ({ ...message, headers: [{ name: "List-Unsubscribe", value: "<mailto:unsubscribe@list.example>" }] });
 
   it("brings Nous one urgent line for mail from the accountant, a deadline or a government sender, never for an automated job rejection", async () => {
     const { repository, gmail, lines, service, pane } = setup();
@@ -525,7 +550,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     gmail.receive(mail("acc", "client@example.invalid", "Να περιμένω κατι  ή να τα ανεβασω όπως μου τα έστειλες?", ""));
     gmail.receive(mail("dl", "Anna Lawyer <anna@law.example>", "Υπογραφές", "Η προθεσμία λήγει σήμερα στις 17:00"));
     gmail.receive(mail("gemi", "no-reply@businessportal.gr", "Επιτυχής ολοκλήρωση της αίτησής σας", "Αγαπητέ κύριε / κυρία σας ενημερώνουμε"));
-    gmail.receive(mail("rej", "Greenhouse <no-reply@us.greenhouse-mail.io>", "Update on your application", "Unfortunately we decided today not to move forward; urgent roles open"));
+    gmail.receive(bulk(mail("rej", "Greenhouse <no-reply@us.greenhouse-mail.io>", "Update on your application", "Unfortunately we decided today not to move forward; urgent roles open")));
     gmail.receive(mail("shop", "Shop <offers@shop.example>", "New arrivals", "Fresh styles for autumn"));
     // The fake history serves one record a page, and a tick reads a few pages: two ticks take all five.
     expect((await service.syncAccount(owner, pane, "me@gmail.com")).created + (await service.syncAccount(owner, pane, "me@gmail.com")).created).toBe(5);
@@ -561,7 +586,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
   it("B (operator 2/11 10:37 BKK: the WIM reply sat 4 hours as a draft): an unsent draft 15 minutes on, or at once after its review was blocked, brings Nous ONE line", async () => {
     const { repository, gmail, lines, service, pane, tick } = setup();
     const drafted = (draftId: string, threadId: string, subject: string) => repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId,
-      messageId: null, type: "DRAFTED", status: null, message: `The copilot drafted: ${subject} → them@example.com`, payload: { draftId, draftMessageId: `${draftId}-msg` } });
+      messageId: null, type: "DRAFTED", status: null, message: `The copilot drafted: ${subject} → them@example.com`, payload: { draftId, draftMessageId: `${draftId}-msg`, summary: `${subject} → them@example.com` } });
     const later = (type: string, threadId: string, payload: Record<string, unknown> = {}) => repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com",
       threadId, messageId: type === "SENT" ? "sent-1" : null, type: type as never, status: null, message: type, payload });
     for (const id of ["d-wim", "d-sent", "d-review"]) gmail.drafts.add(id); // d-gone was sent or discarded in Gmail
@@ -739,7 +764,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     await service.markKickoff(owner, run.run.id);
     tick("2026-10-31T07:09:50.000Z");
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "info@example.invalid", threadId: "t1", messageId: "m1", type: "MAIL_RECEIVED", status: "PENDING",
-      message: "New mail: RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ", payload: { from: { name: "", address: "client@example.invalid" }, subject: "RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ" } });
+      message: "New mail: RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ", payload: { important: "the operator wrote to them", from: { name: "", address: "client@example.invalid" }, subject: "RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ" } });
     // The CLI exited: started again at once, once per start, with a line to Nous.
     await service.keepAlive(owner, pane, "Cleo");
     expect(starts).toEqual([pane.id]);
@@ -824,7 +849,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     gmail.receive(mail("aade", "no-reply@aade.gr", "Ανάρτηση μηνύματος στον προσωπικό σας λογαριασμό στο TaxisNet", "Αγαπητέ κύριε"));
     gmail.receive(mail("vzd", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup failed: interrupted by signal", "207 codex-dev err"));
     // Look-alikes stay ordinary mail.
-    gmail.receive(mail("ads", "ADS Solutions <newsletter@ads-solutions.gr>", "Σας προτείνει το ChatGPT στους πελάτες σας;", "Newsletter"));
+    gmail.receive(bulk(mail("ads", "ADS Solutions <newsletter@ads-solutions.gr>", "Σας προτείνει το ChatGPT στους πελάτες σας;", "Newsletter")));
     gmail.receive(mail("promo", "Promo <someone@example.com>", "TEMU × Η επιχείρησή σας: Προλάβετε την περίοδο της Black Friday", ""));
     gmail.receive(mail("ok", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup successful", "207 codex-dev ok --notification-mode"));
     for (let pass = 0; pass < 8; pass++) await service.syncAccount(owner, pane, "me@gmail.com");
@@ -843,10 +868,62 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect(lines.find((entry) => entry.key.endsWith(":skz"))!.line).toContain("the automatic API runner accepts it");
     expect(lines.find((entry) => entry.key.endsWith(":skz"))!.line).toContain("never accept by hand");
     expect(lines.find((entry) => entry.key.endsWith(":temu"))!.line).not.toContain("Skroutz Merchants");
-    expect(mustSurfaceSignal("payments-noreply@google.com", "Google Workspace: Payment was declined for example.invalid", "")).toBe("a payment or billing failure");
-    expect(mustSurfaceSignal("no-reply@starlink.com", "Starlink Payment Failed", "")).toBe("a payment or billing failure");
-    expect(mustSurfaceSignal("billing@host.example", "Your account has been suspended", "")).toBe("a service suspension or expiry");
-    expect(mustSurfaceSignal("orders@skroutz.gr", "Νέα παραγγελία για το κατάστημά σας!", "")).toBe("a marketplace order");
+    // Φ3 (20): the label is the typed kind's; a tax-authority domain surfaces with no answer at all.
+    expect(await arrivalSignal({ from: "orders@skroutz.gr", subject: "Νέα παραγγελία για το κατάστημά σας!", snippet: "" }, arrivals)).toEqual({ surface: "a marketplace order", system: null, deadline: false });
+    expect(await arrivalSignal({ from: "no-reply@aade.gr", subject: "Ενημέρωση", snippet: "" })).toEqual({ surface: "a tax-authority notice", system: null, deadline: false });
+  });
+
+  it("surfaces a new mail from the classifier's typed kind, never from its words (Φ3 (20), plan 3.2)", async () => {
+    const { repository, gmail, lines, service, pane } = setup();
+    await service.syncAccount(owner, pane, "me@gmail.com");
+    // Words the old regexes knew, in a newsletter the model calls NONE; a refused payment in French no regex knew.
+    gmail.receive(mail("look", "Billing Tips <tips@news.example>", "Payment failed? Five ways to avoid a declined card", "Our weekly tips"));
+    gmail.receive(mail("fr", "Fournisseur <factures@fournisseur.example>", "Votre paiement a été refusé", "Mettez à jour votre carte"));
+    for (let pass = 0; pass < 3; pass++) await service.syncAccount(owner, pane, "me@gmail.com");
+    const received = await repository.listEvents(owner, { types: ["MAIL_RECEIVED"] });
+    expect(received.find((event) => event.messageId === "look")!.payload.mustSurface).toBeUndefined();
+    expect(received.find((event) => event.messageId === "fr")!.payload).toMatchObject({ mustSurface: "a payment or billing failure" });
+    expect(lines.map((entry) => entry.key)).toEqual(["important-mail:me@gmail.com:fr"]);
+    // Unsure (below 0.8) is no signal.
+    expect(await arrivalSignal({ from: "a@b.example", subject: "x", snippet: "" }, async () => ({ kind: "PAYMENT_FAILURE", confidence: 0.5 }) as never)).toEqual({ surface: null, system: null, deadline: false });
+  });
+
+  it("22/12: archives on arrival a shape the copilot archived three times, until anyone decided otherwise on it", async () => {
+    const { repository, gmail, service, pane } = setup();
+    await service.syncAccount(owner, pane, "me@gmail.com");
+    const log = (threadId: string, fromAddress: string, action: "ARCHIVE" | "UNARCHIVE", actor: "AGENT" | "OPERATOR") => repository.recordAction({ ownerUserId: owner, accountEmail: "me@gmail.com", threadId, messageId: null, action, labelIds: [],
+      fromAddress, fromDomain: "digest.example", subject: "Report 1", subjectKey: "report 0", actor, source: "PANE", ruleId: null, occurredAt: "2026-10-30T09:21:17.851Z" });
+    for (const sender of ["settled@digest.example", "asked@digest.example", "undone@digest.example"]) for (const n of [1, 2, 3]) await log(`${sender}-${n}`, sender, "ARCHIVE", "AGENT");
+    for (const n of [1, 2]) await log(`few-${n}`, "few@digest.example", "ARCHIVE", "AGENT");
+    await log("undone@digest.example-1", "undone@digest.example", "UNARCHIVE", "OPERATOR");
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "asked@digest.example-1", messageId: null, type: "NEEDS_USER", status: null, message: "Asked", payload: {} });
+    for (const name of ["settled", "asked", "undone", "few"]) gmail.receive(mail(name, `${name} <${name}@digest.example>`, "Report 9", "Numbers"));
+    gmail.receive(mail("failed", "settled <settled@digest.example>", "Your payment failed", "Declined"));
+    await service.syncAccount(owner, pane, "me@gmail.com");
+    await service.syncAccount(owner, pane, "me@gmail.com"); // four history pages a sync, one mail a page here
+    const status = Object.fromEntries((await repository.listEvents(owner, { types: ["MAIL_RECEIVED"] })).map((event) => [event.messageId, [event.status, event.payload.organizedBy]]));
+    expect(status).toEqual({ settled: [null, "settled"], asked: ["PENDING", undefined], undone: ["PENDING", undefined], few: ["PENDING", undefined], failed: ["PENDING", undefined] });
+    expect(gmail.calls().filter((path) => path.endsWith("/modify"))).toEqual(["/threads/t-settled/modify"]);
+  });
+
+  it("22/12: ordinary new mail waits up to 30 minutes for company; important mail starts the run at once", async () => {
+    const kicks: string[] = [];
+    const { repository, service, pane, tick } = setup({ cliRunning: async () => true, startCli: async () => true, newSession: async () => true, send: async (_target, run) => { kicks.push(run.id); } });
+    const arrive = (id: string, payload: Record<string, unknown>) => repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: id, messageId: id, type: "MAIL_RECEIVED", status: "PENDING", message: "New mail", payload });
+    const first = await arrive("a", {});
+    expect(await service.startForNewMail(owner, pane)).toBe(false);
+    tick("2026-10-31T07:36:00.000Z");
+    await service.keepAlive(owner, pane, "Cleo");
+    expect(kicks).toEqual([]);
+    tick("2026-10-31T07:37:00.000Z");
+    await service.keepAlive(owner, pane, "Cleo");
+    expect(kicks).toHaveLength(1);
+    await repository.setItemStatus(owner, first.id, "DONE");
+    tick("2026-10-31T09:00:00.000Z");
+    await arrive("b", {});
+    expect(await service.startForNewMail(owner, pane)).toBe(false);
+    await arrive("c", { important: "it names a deadline" });
+    expect(await service.startForNewMail(owner, pane)).toBe(true);
   });
 
   it("Nous 03:20 BKK: a RUNNING run idle since 07:06 with counters 0 and 20 mails waiting is dead; a restarted CLI gets the kickoff at its first empty prompt", async () => {

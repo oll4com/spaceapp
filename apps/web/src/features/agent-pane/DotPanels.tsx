@@ -4,8 +4,7 @@ import { dotGoalStatusLabel } from "./DotGoals.js";
 import { DotSchedules } from "./DotSchedules.js";
 import { DotComputer } from "./DotComputer.js";
 import { DotMemoryPanel } from "./DotMemory.js";
-import { DotConnections } from "./DotConnections.js";
-import { DotChannels } from "./DotChannels.js";
+import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { api } from "../../api.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 export const dotTabs = ["Chat", "Activity", "Tasks", "Memory", "Tools", "Computer"] as const;
@@ -18,7 +17,7 @@ const loadingText = { Activity: "Loading activity…", Tasks: "Loading tasks…"
 const unavailableText = { Activity: "Activity unavailable.", Tasks: "Tasks unavailable.", Memory: "Memory unavailable." };
 interface Result { key: string; state: "loading" | "ready" | "unavailable"; items: DotCollectionItem[] }
 const sourceLabels: Record<DotToolSource, string> = { SPACE_CONTROL: "Space control", SPACE_RESOURCE: "Space resources", SPACE_NATIVE: "Memory, tasks and chat", SPACE_GOAL: "Goals", SPACE_SCHEDULE: "Schedules", SPACE_COMPUTER: "Computer", SPACE_MEMORY: "Dot memory", CONNECTOR: "Email and calendar",
-  BROWSER: "Browser", MCP: "MCP tools", INSTALLED_MCP: "Installed MCP servers" };
+  BROWSER: "Browser", MCP: "MCP tools", INSTALLED_MCP: "Installed MCP servers", NOUS: "Nous" };
 const availabilityLabels: Record<DotToolSummary["availability"], string> = { AVAILABLE: "Available", UNAVAILABLE: "Unavailable",
   NEEDS_CONNECTION: "Needs connection", FORBIDDEN: "Not allowed" };
 const riskLabels: Record<DotToolSummary["risk"], string> = { READ: "Read", WRITE: "Changes state", DESTRUCTIVE: "Destructive" };
@@ -56,8 +55,6 @@ export function DotToolsPanel({ dot, roomId, readTools, readReceipts }: { dot: D
   return <section className="dots-panel" aria-label={t("Tools for {name}", { name: dot?.name ?? t("selected Dot") })}>
     <h3>{t("Tools")}</h3>
     <p className="dots-panel-hint">{t("Availability reflects your current permissions. Every call is checked again when it runs, and receipts record what actually happened.")}</p>
-    <DotConnections />
-    <DotChannels />
     {state === "loading" ? <p role="status">{t("Loading tools…")}</p> : state === "unavailable" ? <div role="status"><p>{t("Tools unavailable.")}</p>
       <button type="button" onClick={() => setRetry(value => value + 1)}>{t("Retry")}</button></div> : <>
       <div className="dots-tools-controls">
@@ -75,9 +72,9 @@ export function DotToolsPanel({ dot, roomId, readTools, readReceipts }: { dot: D
       <h4>{t("Recorded receipts")}</h4>
       {result.receipts.length ? <ul className="dots-records">{result.receipts.map(receipt => <li key={receipt.invocationId}>
         <strong><code>{receipt.toolId}</code></strong>
-        <span>{receipt.status}</span>
+        <span>{t(receipt.status)}</span>
         {receipt.statusReason ?? receipt.resultSummary ? <p>{(receipt.statusReason ?? receipt.resultSummary ?? "").slice(0, 300)}</p> : null}
-        <time dateTime={receipt.startedAt}>{receipt.startedAt}</time>
+        <time dateTime={receipt.startedAt}>{formatAppDateTime(receipt.startedAt)}</time>
       </li>)}</ul> : <p>{t("No invocation receipts yet.")}</p>}
     </>}
   </section>;
@@ -98,7 +95,7 @@ function DotGoalList({ dot, readGoals }: { dot: DotProfile; readGoals: (dotId: s
     <span>{t(dotGoalStatusLabel(goal.status))} · {t("Step {steps} of {max}", { steps: goal.usage.steps, max: goal.budget.maxSteps })}{goal.milestones.length
       ? ` · ${t("{done}/{total} milestones", { done: goal.milestones.filter((milestone) => milestone.status === "DONE").length, total: goal.milestones.length })}` : ""}</span>
     {goal.statusReason ? <p>{goal.statusReason}</p> : null}
-    <time dateTime={goal.updatedAt}>{goal.updatedAt}</time>
+    <time dateTime={goal.updatedAt}>{formatAppDateTime(goal.updatedAt)}</time>
   </li>)}</ul></>;
 }
 export function DotPanels({ tab, dot, session, sessionId: sessionIdOverride, roomId = null, visible = true, read = api.dotCollection, readTools = api.dotTools,
@@ -144,12 +141,12 @@ export function DotPanels({ tab, dot, session, sessionId: sessionIdOverride, roo
       <button type="button" onClick={() => setRetry(value => value + 1)}>{t("Retry")}</button></div> : !result.items.length ? <p>{t(emptyText[tab])}</p> :
       <ul className="dots-records">{result.items.map((item, i) => <li key={`${item.id ?? item.runId ?? item.sessionId ?? i}:${i}`}>
         <strong>{item.title ?? item.objective ?? item.kind ?? (tab === "Memory" ? t("Attributed memory") : t("Recorded task"))}</strong>
-        {item.status ? <span>{item.status}</span> : null}
+        {item.status ? <span>{t(item.status)}</span> : null}
         {item.statusReason ? <p>{item.statusReason}</p> : null}
         {tab === "Memory" ? <><span>{item.kind === "PERSONAL" ? t("Dot-attributed personal source") : t("Dot-attributed room source")}{item.scope ? ` · ${item.scope}` : ""}</span>
           {item.source ? <small>{t("Source: {source}", { source: item.source })}</small> : <small>{t("Source attribution unavailable.")}</small>}
           {item.body ? <p className="dots-memory-body">{item.body}</p> : item.kind === "PERSONAL" ? <p>{t("Structured personal memory is available as read-only metadata.")}</p> : null}</> : null}
-        {item.updatedAt ?? item.createdAt ? <time dateTime={item.updatedAt ?? item.createdAt}>{item.updatedAt ?? item.createdAt}</time> : null}
+        {item.updatedAt ?? item.createdAt ? <time dateTime={item.updatedAt ?? item.createdAt}>{formatAppDateTime(item.updatedAt ?? item.createdAt)}</time> : null}
       </li>)}</ul>}
   </section>;
 }

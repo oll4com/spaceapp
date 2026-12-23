@@ -5,16 +5,19 @@ import {
 
 const serverProfiles = new Set<CliEgressRouteId>(cliServerEgressProfileIds);
 
-export function cliEgressRouteLabel(id: CliEgressRouteId): string {
+type Say = (text: string) => string;
+const asWritten: Say = (text) => text;
+
+export function cliEgressRouteLabel(id: CliEgressRouteId, t = asWritten): string {
   const kind = id === "direct" ? "Direct" : serverProfiles.has(id) ? "Server" : "VPN";
-  return `${kind} · ${cliEgressRouteNames[id]}`;
+  return `${t(kind)} · ${t(cliEgressRouteNames[id])}`;
 }
 
 export function cliVpnProfileLabel(id: CliVpnProfileId): string {
   return `${cliEgressRouteNames[id]} WireGuard`;
 }
 
-export function cliEgressOptions(egress: CliGlobalEgressStatus | undefined, hideAddresses: boolean) {
+export function cliEgressOptions(egress: CliGlobalEgressStatus | undefined, hideAddresses: boolean, t = asWritten) {
   // A disabled VPN is hidden (operator 20/12) unless it is still the selected route, so the select keeps a matching option.
   const hidden = (id: CliEgressRouteId) => id !== "direct" && id !== egress?.selectedRoute && Boolean(egress?.removedProfiles.includes(id) || egress?.disabledProfiles?.includes(id));
   return cliEgressRouteIds.filter((id) => !hidden(id)).map((id) => {
@@ -25,6 +28,6 @@ export function cliEgressOptions(egress: CliGlobalEgressStatus | undefined, hide
     const detail = connected
       ? address ? (hideAddresses ? "IP hidden" : address) : "Not verified"
       : disabled ? "Disabled" : connection?.profileConfigured ? "Unavailable" : "Not set up";
-    return { id, disabled: !connected, label: `${cliEgressRouteLabel(id)} · ${detail}` };
+    return { id, disabled: !connected, label: `${cliEgressRouteLabel(id, t)} · ${t(detail)}` };
   });
 }

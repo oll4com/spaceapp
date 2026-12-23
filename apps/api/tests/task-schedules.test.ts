@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NousDecision, Pane, TaskItem } from "@space/contracts";
 import type { NewNousDecision } from "@space/db";
 import { InMemorySpaceStore, SpaceNotFoundError } from "@space/runtime";
-import { claudeClearHintTokens, createTaskScheduleRunner, scheduledTaskPrompt, TASK_DRAFT_WAIT_MS, TASK_OCCURRENCE_TIMEOUT_MS, TASK_PREPARE_ONLY, TASK_RETRY_MS, taskApprovedText } from "../src/task-schedules.js";
+import { claudeClearHintTokens } from "../src/cli-adapters/claude/transcript.js";
+import { createTaskScheduleRunner, scheduledTaskPrompt, TASK_DRAFT_WAIT_MS, TASK_OCCURRENCE_TIMEOUT_MS, TASK_PREPARE_ONLY, TASK_RETRY_MS, taskApprovedText } from "../src/task-schedules.js";
 import { rememberSpaceTyped } from "../src/cli-prompt-submit.js";
 import { noteOperatorPaneInput, noteOperatorPromoteLine } from "../src/queue-operator-grants.js";
 import { noteSpacePrompt } from "../src/space-prompts.js";
@@ -15,10 +16,10 @@ const cliPane = { id: "pane:cli", roomId: "room:mine", mode: "TERMINAL", title: 
 const emptyPrompt = { state: "IDLE", sessionId: "cli_session:1", promptFingerprint: "a".repeat(16), text: "done.\n\n❯ \n" };
 
 function fixture(screen: Record<string, unknown> = emptyPrompt, options: { reopen?: boolean; openPane?: boolean; notice?: (owner: string, key: string, line: string) => Promise<void>;
-  brief?: (pane: Pane, owner: string, text: string) => Promise<unknown>; caps?: Record<string, number>; prompt?: (pane: Pane, owner: string, text: string) => Promise<unknown>;
+  brief?: (pane: Pane, owner: string, text: string) => Promise<unknown>; caps?: Record<string, number>; nousOff?: string[]; prompt?: (pane: Pane, owner: string, text: string) => Promise<unknown>;
   providerRooms?: () => Promise<NousProviderRoom[]>; contextTokens?: (pane: Pane) => Promise<number | null>; routines?: boolean;
   routineDone?: (owner: string, title: string, key: string) => Promise<void>; paneUnfinished?: (owner: string, pane: Pane) => Promise<string | null>;
-  setModel?: (pane: Pane, owner: string, modelId: string) => Promise<unknown> } = {}) {
+  setModel?: (pane: Pane, owner: string, modelId: string) => Promise<unknown>; openCodeRouteServes?: (modelId: string) => Promise<boolean> } = {}) {
   const store = new InMemorySpaceStore();
   const answer = vi.fn(async () => ({}));
   const inspect = vi.fn(async () => screen as never);
@@ -35,7 +36,7 @@ function fixture(screen: Record<string, unknown> = emptyPrompt, options: { reope
     (panes["pane:new"] = { ...cliPane, id: "pane:new", roomId, title: "Claude 2", ...(type ? { terminalRuntimeId: `cli:${type}` } : {}) } as Pane));
   const db = { down: false };
   const caps = options.caps ?? {};
-  const room = (id: string) => ({ id, name: id, kind: "WORKSPACE", archivedAt: null, ownerUserId: id === "room:theirs" ? "user:other" : owner, ...(id in caps ? { paneCap: caps[id] } : {}) }) as never;
+  const room = (id: string) => ({ id, name: id, kind: "WORKSPACE", archivedAt: null, ownerUserId: id === "room:theirs" ? "user:other" : owner, ...(id in caps ? { paneCap: caps[id] } : {}), nousExcluded: options.nousOff?.includes(id) ?? false }) as never;
   const runner = createTaskScheduleRunner({
     store: {
       dueTaskSchedules: (now, limit) => store.dueTaskSchedules(now, limit),
@@ -50,7 +51,7 @@ function fixture(screen: Record<string, unknown> = emptyPrompt, options: { reope
     inspect, answer, now: () => Date.now(), ...(options.reopen ? { reopen } : {}), ...(options.openPane ? { openPane } : {}), ...(options.notice ? { notice: options.notice } : {}), ...(options.routines ? { routines: true } : {}), ...(options.routineDone ? { routineDone: options.routineDone } : {}),
     ...(options.brief ? { brief: options.brief } : {}), ...(options.prompt ? { prompt: options.prompt } : {}), ...(options.providerRooms ? { providerRooms: options.providerRooms } : {}),
     ...(options.contextTokens ? { contextTokens: options.contextTokens } : {}), ...(options.paneUnfinished ? { paneUnfinished: options.paneUnfinished } : {}),
-    ...(options.setModel ? { setModel: options.setModel } : {})
+    ...(options.setModel ? { setModel: options.setModel } : {}), ...(options.openCodeRouteServes ? { openCodeRouteServes: options.openCodeRouteServes } : {})
   });
   const add = (objective: string, schedule: Parameters<InMemorySpaceStore["upsertTaskItem"]>[0]["schedule"], paneId: string | null = cliPane.id) =>
     store.upsertTaskItem({ ownerUserId: owner, title: "Hetzner watch", objective, status: "OPEN", source: "AGENT", paneId, schedule });
@@ -191,6 +192,55 @@ describe("scheduled tasks", () => {
     vi.setSystemTime(due + 30_000);
     expect(await fresh.runner.tick()).toMatchObject({ RAN: 1 });
     expect(fresh.answer).not.toHaveBeenCalledWith(jack, expect.anything(), expect.anything());
+  });
+
+  it("a task written after the operator's newest line runs in that pane once it is quiet, never in a new one (operator 22/12 Alex/Andy)", async () => {
+    const { runner, answer, openPane, add, get, panes } = fixture(emptyPrompt, { openPane: true });
+    panes["pane:andy"] = { ...cliPane, id: "pane:andy" } as Pane;
+    noteOperatorPromoteLine("pane:andy", "yes to all", "pane-prompt", start - 60_000);
+    const task = add("Set the pace after the promote.", { recurrence: { kind: "ONCE", at: new Date(start + 30_000).toISOString() }, timeZone: "UTC" }, "pane:andy");
+    vi.setSystemTime(start + 60_000);
+    expect(await runner.tick()).toMatchObject({ RAN: 0, WAITING: 1 });
+    vi.setSystemTime(start + 6 * 60_000);
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    expect(answer).toHaveBeenCalledWith(panes["pane:andy"], expect.objectContaining({ answer: expect.stringContaining("Set the pace") }), expect.stringMatching(/^task_run:/));
+    expect(openPane).not.toHaveBeenCalled();
+    expect(get(task.id).paneId).toBe("pane:andy");
+  });
+
+  it("opens no pane by itself in a Keep Nous out room (operator 22/12 Alex/Iris)", async () => {
+    const due = Date.parse("2026-10-15T10:00:10.000Z");
+    const nousOff = ["room:mine", "room:off"];
+    const caps = { "room:mine": 16, "room:off": 16, "room:spare": 16 };
+    // The operator's conversation: the task waits in its own pane, though an idle pane sits beside it.
+    const held = fixture(emptyPrompt, { openPane: true, nousOff, caps });
+    held.panes["pane:kept"] = { ...cliPane, id: "pane:kept" } as Pane;
+    const a = held.add("Run the A/B.", every2h, "pane:kept");
+    noteOperatorPromoteLine("pane:kept", "a later line of theirs", "pane-prompt", due - 60_000);
+    vi.setSystemTime(due);
+    expect(await held.runner.tick()).toMatchObject({ RAN: 0, WAITING: 1 });
+    expect(held.get(a.id).paneId).toBe("pane:kept");
+    expect(held.openPane).not.toHaveBeenCalled();
+
+    // Its pane is gone: the new one opens in a room Nous may use.
+    vi.setSystemTime(start);
+    const notice = vi.fn(async () => undefined);
+    const gone = fixture(emptyPrompt, { openPane: true, nousOff, caps, notice });
+    const b = gone.store.upsertTaskItem({ ownerUserId: owner, title: "Watch", objective: "Check it.", status: "OPEN", source: "AGENT", roomId: "room:mine", paneId: null, schedule: every2h });
+    vi.setSystemTime(due);
+    expect(await gone.runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(gone.openPane).toHaveBeenCalledExactlyOnceWith("room:spare", owner);
+    expect(notice).toHaveBeenCalledWith(owner, `task-moved:${b.id}`, expect.stringContaining("Keep Nous out"));
+
+    // Its pane's provider has no room: the run waits, no other provider's pane opens there.
+    vi.setSystemTime(start);
+    const pool = (key: string, nowLeft: number) => ({ key, name: key, provider: null, accounts: 1, nowLeft, atReset: null, pace: null }) as unknown as NousProviderRoom;
+    const noRoom = fixture(emptyPrompt, { openPane: true, nousOff, caps, providerRooms: async () => [pool("gemini", 0), pool("claude", 60)] });
+    noRoom.panes["pane:gemini"] = { ...cliPane, id: "pane:gemini", terminalRuntimeId: "cli:gemini" } as Pane;
+    noRoom.add("Read the news.", every2h, "pane:gemini");
+    vi.setSystemTime(due);
+    expect(await noRoom.runner.tick()).toMatchObject({ RAN: 0, WAITING: 1 });
+    expect(noRoom.openPane).not.toHaveBeenCalled();
   });
 
   it("sends /clear first when Claude Code's idle hint names 150k+ tokens, then types the task at the cleared prompt (plan clipboard:ctqx7SPqkWR2 step 1)", async () => {
@@ -566,6 +616,24 @@ describe("scheduled tasks", () => {
     expect(openPane).toHaveBeenCalledTimes(1);
   });
 
+  it("a one-time task whose room was deleted opens a new CLI pane in another room, never a silent reminder (operator 22/12)", async () => {
+    const notice = vi.fn<(owner: string, key: string, line: string) => Promise<void>>(async () => {});
+    const { store, runner, answer, openPane, get } = fixture(emptyPrompt, { openPane: true, notice, caps: { "room:off": 16, "room:mine": 16 }, nousOff: ["room:off"] });
+    const once = { recurrence: { kind: "ONCE", at: "2026-10-15T10:00:00.000Z" }, timeZone: "UTC" } as never;
+    // ON DELETE SET NULL clears the ids and keeps the title.
+    const lost = store.upsertTaskItem({ ownerUserId: owner, title: "Reopen Deploy", objective: "Its wait ends.", status: "OPEN", source: "AGENT", roomId: null, paneId: null, paneTitle: "Deploy", schedule: once });
+    const reminder = store.upsertTaskItem({ ownerUserId: owner, title: "Call", objective: "Call the accountant.", status: "OPEN", source: "AGENT", roomId: null, paneId: null, schedule: once });
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await runner.tick()).toMatchObject({ WAITING: 1, REMINDED: 1 });
+    expect(openPane).toHaveBeenCalledExactlyOnceWith("room:mine", owner);
+    expect(get(lost.id)).toMatchObject({ roomId: "room:mine", paneId: "pane:new" });
+    expect(notice).toHaveBeenCalledWith(owner, `task-moved:${lost.id}`, expect.stringContaining("its pane and room were deleted"));
+    expect(get(reminder.id).schedule!.lastOutcome).toMatch(/^Reminder due/);
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:40.000Z"));
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    expect(answer).toHaveBeenCalledWith(expect.objectContaining({ id: "pane:new" }), expect.objectContaining({ answer: expect.stringContaining("Its wait ends.") }), expect.stringMatching(/^task_run:/));
+  });
+
   it("opens a plan task's plan in a new CLI pane of the plan's room, never a reminder, a one-time manual task too (operator 20/12)", async () => {
     const { store, runner, answer, openPane, get } = fixture(emptyPrompt, { openPane: true });
     const plan = store.upsertClipboardItem({ ownerUserId: owner, source: "PLAN", text: "Ship it.", title: "Ship", minimumModel: "claude-opus-5-5", roomId: "room:mine" });
@@ -606,6 +674,19 @@ describe("scheduled tasks", () => {
     expect(notice).toHaveBeenCalledWith(owner, `task-moved:${task.id}`, expect.stringContaining("its room room:deleted was deleted"));
     vi.setSystemTime(Date.parse("2026-10-15T10:00:40.000Z"));
     expect(await runner.tick()).toMatchObject({ RAN: 1 });
+  });
+
+  it("moves a plan task with no pane from its full room to the owner's first room with space (23/12, task:KvcSxDx6WLjg)", async () => {
+    const notice = vi.fn<(owner: string, key: string, line: string) => Promise<void>>(async () => {});
+    const { store, runner, openPane, get } = fixture(emptyPrompt, { openPane: true, notice, caps: { "room:copilots": 1, "room:mine": 8 } });
+    const plan = store.upsertClipboardItem({ ownerUserId: owner, source: "PLAN", text: "Ship it.", title: "Ship", minimumModel: "claude-opus-5-5", roomId: "room:copilots" });
+    const task = store.upsertTaskItem({ ownerUserId: owner, title: "Limits after promote", objective: "Check the limits.", status: "OPEN", source: "AGENT", roomId: "room:copilots", paneId: null, planId: plan.id,
+      schedule: { recurrence: { kind: "ONCE", at: "2026-10-15T10:00:00.000Z" }, timeZone: "Europe/Athens" } as never });
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await runner.tick()).toMatchObject({ WAITING: 1, REMINDED: 0 });
+    expect(openPane).toHaveBeenCalledWith("room:mine", owner);
+    expect(get(task.id)).toMatchObject({ roomId: "room:mine", paneId: "pane:new" });
+    expect(notice).toHaveBeenCalledWith(owner, `task-moved:${task.id}`, expect.stringContaining("its room room:copilots is full (1 panes)"));
   });
 
   it("gives a Mail Copilot its task as a prompt after its current turn and counts it typed, never a reminder (Mail rounds 19/11)", async () => {
@@ -663,6 +744,31 @@ describe("scheduled tasks", () => {
     expect(mail.answer).not.toHaveBeenCalled();
     expect(mail.openPane).not.toHaveBeenCalled();
     prompt.mockClear();
+    // task:_tPzHwtkftrV (21/12): any other copilot's run waits for its provider too; its tools refuse in a plain CLI pane.
+    vi.setSystemTime(start);
+    const brief = vi.fn(async () => ({}));
+    const copilotNotice = vi.fn<(owner: string, key: string, line: string) => Promise<void>>(async () => {});
+    const freelance = fixture(emptyPrompt, { providerRooms, brief, notice: copilotNotice, openPane: true });
+    freelance.panes["pane:claude"] = { ...cliPane, id: "pane:claude", roomId: "room:copilots", title: "Hugo", terminalRuntimeId: "cli:claude" } as Pane;
+    freelance.panes["pane:freelance"] = { ...cliPane, id: "pane:freelance", roomId: "room:copilots", mode: "FREELANCE_COPILOT", title: "Andy", terminalRuntimeId: "cli:gemini" } as Pane;
+    const weekly = freelance.add("Fiverr weekly report.", every2h, "pane:freelance");
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await freelance.runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(freelance.answer).not.toHaveBeenCalled();
+    expect(brief).not.toHaveBeenCalled();
+    expect(freelance.openPane).not.toHaveBeenCalled();
+    expect(copilotNotice).toHaveBeenCalledWith(owner, `task-no-room:${weekly.id}`, expect.stringContaining("FREELANCE_COPILOT tools work in no plain CLI pane"));
+    expect(await freelance.runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(copilotNotice.mock.calls.filter(([, key]) => key === `task-no-room:${weekly.id}`)).toHaveLength(1);
+    // With room on its provider the copilot keeps its own run.
+    vi.setSystemTime(start);
+    const roomyBrief = vi.fn(async () => ({}));
+    const roomyFreelance = fixture(emptyPrompt, { providerRooms: async () => [pool("gemini", 50), pool("claude", 60)], brief: roomyBrief });
+    roomyFreelance.panes["pane:freelance"] = { ...cliPane, id: "pane:freelance", roomId: "room:copilots", mode: "FREELANCE_COPILOT", title: "Andy", terminalRuntimeId: "cli:gemini" } as Pane;
+    roomyFreelance.add("Fiverr weekly report.", every2h, "pane:freelance");
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await roomyFreelance.runner.tick()).toMatchObject({ RAN: 1 });
+    expect(roomyBrief).toHaveBeenCalledWith(expect.objectContaining({ id: "pane:freelance" }), owner, expect.stringContaining("Fiverr weekly report."));
     // A provider with room keeps its own pane.
     vi.setSystemTime(start);
     const roomy = fixture(emptyPrompt, { providerRooms: async () => [pool("gemini", 50), pool("claude", 60)], prompt });
@@ -696,6 +802,22 @@ describe("scheduled tasks", () => {
     const soon = await run("30m");
     expect(soon.first).toMatchObject({ WAITING: 1 });
     expect(soon.f.openPane).not.toHaveBeenCalled();
+  });
+
+  it("tells Nous once, not at every 10-minute retry, that a run waits because its room is full (20/12: 11 lines for one run)", async () => {
+    const notice = vi.fn<(owner: string, key: string, line: string) => Promise<void>>(async () => {});
+    const pool = (key: string, nowLeft: number) => ({ key, name: key, provider: null, accounts: 1, nowLeft, atReset: null, pace: null }) as unknown as NousProviderRoom;
+    const f = fixture(emptyPrompt, { providerRooms: async () => [pool("claude", 0), pool("gemini", 60)], notice, openPane: true });
+    f.openPane.mockRejectedValue(new Error("Room capacity exceeded"));
+    f.panes["pane:ann"] = { ...cliPane, id: "pane:ann", title: "Ann", terminalRuntimeId: "cli:claude" } as Pane;
+    const task = f.add("Mail signals: read the inbox.", every2h, "pane:ann");
+    for (const at of ["10:00:10", "10:11:00", "10:22:00"]) {
+      vi.setSystemTime(Date.parse(`2026-10-15T${at}.000Z`));
+      expect(await f.runner.tick()).toMatchObject({ WAITING: 1 });
+    }
+    expect(f.openPane).toHaveBeenCalledTimes(3);
+    expect(notice).toHaveBeenCalledTimes(1);
+    expect(notice).toHaveBeenCalledWith(owner, `task-no-room:${task.id}`, expect.stringContaining("Room capacity exceeded"));
   });
 
   it("gives a run whose Claude pane has no room to an idle room pane of any provider with room, never GLM for code, else waits for the reset (C22)", async () => {
@@ -735,7 +857,7 @@ describe("scheduled tasks", () => {
       // The reset passed with still no room: it fails as before, with the cause.
       vi.setSystemTime(Date.parse("2026-10-15T14:00:10.000Z"));
       expect(await f.runner.tick()).toMatchObject({ SKIPPED: 1 });
-      expect(f.store.listTaskRuns(owner, { limit: 1 }).runs[0]).toMatchObject({ status: "FAILED" });
+      expect(f.store.listTaskRuns(owner, { limit: 1 }).runs[0]).toMatchObject({ status: "FAILED", reason: "INFRA_QUOTA" });
     }
     // Goal 53bf54b0: with no reset time known the run still waits out its window, and Nous hears it once at the start, not only at the FAILED.
     vi.setSystemTime(start);
@@ -783,6 +905,26 @@ describe("scheduled tasks", () => {
     // Bedrock spent: Azure; both spent: GLM last.
     expect((await (async () => { const g = setup("Mail signals.", [grant("gateway-bedrock", true), ...all.slice(0, 2)]); await g.runner.tick(); return g.openPane.mock.calls[0]; })())[3]).toBe("space-gateway-azure/gpt-6.2-astra");
     expect((await (async () => { const g = setup("Mail signals.", [grant("gateway-bedrock", true), grant("gateway-azure_openai", true), grant("gateway-zai")]); await g.runner.tick(); return g.openPane.mock.calls[0]; })())[3]).toBe("space-gateway-zai/glm-5.4");
+    // Operator 21/12: a route OpenCode gets no answer on opens no pane and its own pane takes no run; the next serving route does.
+    vi.setSystemTime(start);
+    const shut = fixture(emptyPrompt, { providerRooms: async () => [sub("gemini"), sub("claude"), sub("codex"), ...all] as unknown as NousProviderRoom[], openPane: true,
+      openCodeRouteServes: async (modelId: string) => modelId === "space-gateway-azure/gpt-6.2-astra" });
+    shut.panes["pane:aws"] = { ...cliPane, id: "pane:aws", title: "Abe", terminalRuntimeId: "cli:opencode", modelId: "space-gateway-bedrock/claude-opus-4-6" } as Pane;
+    shut.add("Mail signals.", every2h, "pane:aws");
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await shut.runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(shut.answer).not.toHaveBeenCalled();
+    expect(shut.openPane).toHaveBeenCalledExactlyOnceWith("room:mine", owner, "opencode", "space-gateway-azure/gpt-6.2-astra");
+    // An idle OpenCode pane already on the closed route takes no handed-over run either.
+    vi.setSystemTime(start);
+    const idle = fixture(emptyPrompt, { providerRooms: async () => [sub("gemini"), sub("claude"), sub("codex"), ...all] as unknown as NousProviderRoom[], openPane: true, openCodeRouteServes: async () => false });
+    idle.panes["pane:ann"] = { ...cliPane, id: "pane:ann", title: "Ann", terminalRuntimeId: "cli:gemini" } as Pane;
+    idle.panes["pane:aws"] = { ...cliPane, id: "pane:aws", title: "Abe", terminalRuntimeId: "cli:opencode", modelId: "space-gateway-bedrock/claude-opus-4-6" } as Pane;
+    idle.add("Mail signals.", every2h, "pane:ann");
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await idle.runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(idle.answer).not.toHaveBeenCalled();
+    expect(idle.openPane).not.toHaveBeenCalled();
     // Code never goes to granted credit: it waits, and Nous hears why.
     const code = setup("Fix the build in the worktree.", all);
     expect(await code.runner.tick()).toMatchObject({ WAITING: 1 });

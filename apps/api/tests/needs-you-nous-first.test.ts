@@ -266,7 +266,7 @@ describe("12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): a card that arrives witho
     // The sweep as Nous's wiring runs it each minute: Nous saw the card in two turns, and a card that needs no hands stays Nous's (5/12).
     const sweep = () => sweepCopilotQuestions({ notifications: service, sources: ["AGENT"], openItemIds: async () => new Set(), paneKept: async () => true, holds: async () => holds, shown: () => 2,
       rewake: async () => {}, needsHands: heldNeedsHands, missingSince: new Map(), now: () => at });
-    const focus = (extra: Record<string, unknown>) => nous.execute("space_focus_pane", { room: "Alpha", pane: "Emma", reason: "Sign in to the Acme partner portal as the company admin", checked: ["Vault: no Acme login"], ...extra },
+    const focus = (extra: Record<string, unknown>) => nous.execute("space_focus_pane", { hands: "SIGN_IN", room: "Alpha", pane: "Emma", reason: "Sign in to the Acme partner portal as the company admin", checked: ["Vault: no Acme login"], ...extra },
       { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" });
     return { service, ask, shown, sweep, focus, tick: (ms: number) => { at += ms; }, at: () => at };
   }

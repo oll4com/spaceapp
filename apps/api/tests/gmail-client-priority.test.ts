@@ -54,7 +54,7 @@ describe("Gmail call cost", () => {
     let calls = 0;
     const client = createGmailClient({ accessToken: "a", account: "me@example.com", fetchImpl: (async () => { calls += 1; return limited(); }) as typeof fetch });
     const started = Date.now();
-    expect(await client.labelUnread("INBOX")).toBeNull();
+    expect(await client.labelCounts("INBOX")).toBeNull();
     expect(calls).toBe(1);
     expect(Date.now() - started).toBeLessThan(300);
     calls = 0;
@@ -68,9 +68,9 @@ describe("Gmail call cost", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       const slow = createGmailClient({ accessToken: "a", account: "me@example.com", fetchImpl: (async () => { clock += 3_000; return ok({ id: "t1", messages: [] }); }) as typeof fetch });
-      const fast = createGmailClient({ accessToken: "b", account: "other@example.com", fetchImpl: (async () => ok({ threadsUnread: 2 })) as typeof fetch });
+      const fast = createGmailClient({ accessToken: "b", account: "other@example.com", fetchImpl: (async () => ok({ threadsUnread: 2, threadsTotal: 7 })) as typeof fetch });
       await gmailCallScope.run({ route: "GET /api/cli/mail-copilot/state", accounts: new Set() }, async () => {
-        expect(await fast.labelUnread("INBOX")).toBe(2);
+        expect(await fast.labelCounts("INBOX")).toEqual({ unread: 2, total: 7 });
         await slow.thread("t1", "full");
       });
       await slow.thread("t1", "full"); // background (no route): 3 s is under its 5 s bar
@@ -137,7 +137,7 @@ describe("Gmail rate-limit hold", () => {
     const held = await client("later@example.com", () => ok({})).profile().catch((cause: unknown) => cause);
     expect((held as GmailMailboxError).retryAfterMs).toBeGreaterThan(100_000);
     calls = 0;
-    expect(await client("badge@example.com", () => limited()).labelUnread("INBOX")).toBeNull();
+    expect(await client("badge@example.com", () => limited()).labelCounts("INBOX")).toBeNull();
     await client("badge@example.com", () => ok({ emailAddress: "badge@example.com", historyId: "1" })).profile();
     expect(calls).toBe(2);
   });

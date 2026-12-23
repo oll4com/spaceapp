@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, heldForNous, needsYou, needsYouAsk, needsYouQuestion, needsYouBrowserPage, needsYouHasPlace, needsYouBrief, needsYouTranslation,
+import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, NEEDS_YOU_OPTION_IDS, heldForNous, needsYou, needsYouAsk, needsYouOptionId, needsYouQuestion, needsYouBrowserPage, needsYouHasPlace, needsYouBrief, needsYouTranslation,
   type NotificationAnswerInput, type Pane, type Room, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { browserPaneControlHeld, dispatchBrowserPaneActionEvent } from "../browser-pane/events.js";
@@ -127,7 +127,7 @@ function markWent(record: SpaceNotification | undefined, resolved = false): void
   if (resolved) return;
   if (current && (current.status === "OPEN" || current.status === "READ") && needsYouAsk(current).options?.includes(NEEDS_YOU_GO_NOW)
     && (current.payload.answer as { text?: unknown } | undefined)?.text !== NEEDS_YOU_GO_NOW) {
-    void api.answerNotification(current.id, { option: NEEDS_YOU_GO_NOW }).catch(() => current.status === "OPEN" ? markNotificationRead(current.id) : undefined);
+    void api.answerNotification(current.id, { optionId: needsYouOptionId(needsYouAsk(current), NEEDS_YOU_GO_NOW)! }).catch(() => current.status === "OPEN" ? markNotificationRead(current.id) : undefined);
   } else if (current?.status === "OPEN") void markNotificationRead(current.id);
 }
 /** Nous's fullscreen is on this screen (its dock renders `is-fullscreen` only then). */
@@ -495,13 +495,13 @@ function cardFace(record: SpaceNotification, agents: UiLanguage) {
   const translated = needsYouTranslation(record, agents);
   const ask = needsYouAsk(record);
   const own = record.body.lastIndexOf(NEEDS_YOU_CHECKED_HEADER);
-  const body = uiServerText(agents, (translated?.body ?? (own < 0 ? record.body : record.body.slice(0, own))).trim());
+  const body = uiServerText(agents, (translated?.body ?? (own < 0 ? record.body : record.body.slice(0, own))).trim(), record.payload);
   const question = translated?.question ?? needsYouQuestion(record);
   // Plan clipboard:wPbwNNNHg2q7 stage 3: what the card is about, above its question; text only.
   const subject = translated?.subject || needsYouBrief(record).subject;
   // Going there was the "Go now"; the card's other answers stay.
   const answers: Array<{ key: string; label: string; input: NotificationAnswerInput; primary: boolean }> = (ask.options ?? [])
-    .map((option, index) => ({ key: option, label: translated?.options[index] || uiText(agents, option), input: { option }, primary: option === ask.recommended }))
+    .map((option, index) => ({ key: option, label: translated?.options[index] || uiText(agents, option), input: { optionId: NEEDS_YOU_OPTION_IDS[index]! }, primary: option === ask.recommended }))
     .filter(({ key }) => key !== NEEDS_YOU_GO_NOW);
   return { translated, title: translated?.title ?? record.title, body, question, subject: subject && subject !== question ? subject : "", answers };
 }
@@ -571,19 +571,19 @@ function CardAsk({ record, language, agents, onLog }: { record: SpaceNotificatio
   const shownSteps = allSteps ? step : STEPS_SHOWN;
   const more = step - STEPS_SHOWN;
   const answer = async (input: NotificationAnswerInput, label: string) => {
-    onLog?.("CLICK", { target: "answer", option: input.option ?? null, label });
-    if (record.id === FOCUS_PREVIEW_ID) { setSent(t("Test message: nothing was sent.")); onLog?.("ANSWERED", { ok: true, preview: true, option: input.option ?? null }); return; }
+    onLog?.("CLICK", { target: "answer", option: input.optionId ?? input.option ?? null, label });
+    if (record.id === FOCUS_PREVIEW_ID) { setSent(t("Test message: nothing was sent.")); onLog?.("ANSWERED", { ok: true, preview: true, option: input.optionId ?? input.option ?? null }); return; }
     setBusy(true);
     setError(null);
     try {
       const result = await api.answerNotification(record.id, input);
       setSent(result.display);
-      onLog?.("ANSWERED", { ok: true, option: input.option ?? null, display: result.display ?? null });
+      onLog?.("ANSWERED", { ok: true, option: input.optionId ?? input.option ?? null, display: result.display ?? null });
       await refreshNotifications();
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure);
       setError(message);
-      onLog?.("ANSWERED", { ok: false, option: input.option ?? null, error: message });
+      onLog?.("ANSWERED", { ok: false, option: input.optionId ?? input.option ?? null, error: message });
     } finally {
       setBusy(false);
     }

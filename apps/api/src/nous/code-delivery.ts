@@ -1,6 +1,6 @@
 import type { Pane } from "@space/contracts";
 import type { RoomPaneObservation } from "../room-pane-control.js";
-import { roomComposerHolds } from "../room-terminal-screen.js";
+import { roomComposerHolds } from "../cli-adapters/screen.js";
 
 export interface CodeTyper {
   inspect(pane: Pane): Promise<RoomPaneObservation>;

@@ -1,6 +1,7 @@
 import { browserSetViewportInputSchema } from "@space/contracts";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore } from "@space/runtime";
@@ -8,7 +9,9 @@ import {
   allocateDisplay,
   browserSessionDisplayCapacity,
   displayHeldElsewhere,
+  xServerAnswers,
   applyRestoreState,
+  navigateAndLoad,
   assertSafeBrowserTargetUrl,
   BrowserCapacityGate,
   nextBrowserFrameDeadline,
@@ -1358,6 +1361,34 @@ describe("browser session restore metadata", () => {
     await expect(applyRestoreState(client, "cdp-session:retry", { scrollY: 500, videoPaused: false })).resolves.toBeUndefined();
     expect(calls).toBe(2);
   });
+
+  it("does not wait for a video on a page that had none (22/12: every such start took 8 s)", async () => {
+    const send = vi.fn(async () => ({ result: { value: { scrolled: true, media: false } } }));
+    await applyRestoreState({ send }, "cdp-session:text", { scrollY: 500, videoPaused: null });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("navigateAndLoad", () => {
+  const never = new Promise<never>(() => undefined);
+  const page = (answer: Record<string, string>, fired: string[] = []) => ({
+    send: async () => answer as never,
+    waitFor: (event: string) => (fired.includes(event) ? Promise.resolve({}) : never) as never
+  });
+
+  it.each([
+    ["the load event", { loaderId: "l" }, ["Page.loadEventFired"]],
+    ["a usable page whose load never fires", { loaderId: "l" }, ["Page.domContentEventFired"]],
+    ["a #fragment of the same page", {}, []],
+    ["a dead address", { loaderId: "l", errorText: "net::ERR_NAME_NOT_RESOLVED" }, []]
+  ])("ends on %s", async (_case, answer, fired) => {
+    await expect(navigateAndLoad(page(answer as Record<string, string>, fired), "cdp-session:nav", "https://example.test/", 5)).resolves.toBeUndefined();
+  });
+
+  it("keeps waiting while the page is neither usable nor loaded", async () => {
+    const ended = navigateAndLoad(page({ loaderId: "l" }), "cdp-session:nav", "https://example.test/", 5).then(() => "ended");
+    await expect(Promise.race([ended, new Promise((resolve) => setTimeout(() => resolve("waiting"), 50))])).resolves.toBe("waiting");
+  });
 });
 
 describe("browser session display pool", () => {
@@ -1389,6 +1420,15 @@ describe("browser session display pool", () => {
       await writeFile(lock, "999999999\n");
       expect(displayHeldElsewhere(display)).toBe(false);
     } finally { await rm(lock, { force: true }); }
+  });
+
+  it("sees a display whose X server hides its lock file in a private /tmp (Browser Host PrivateTmp, 21/12)", async () => {
+    const display = 4243;
+    expect(await xServerAnswers(display)).toBe(false);
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(`\0/tmp/.X11-unix/X${display}`, resolve));
+    try { expect(await xServerAnswers(display)).toBe(true); }
+    finally { await new Promise((resolve) => server.close(resolve)); }
   });
 });
 

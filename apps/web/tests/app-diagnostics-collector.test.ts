@@ -487,6 +487,32 @@ describe("app diagnostics collector", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("names the code behind slow layout reads inside a room switch, then restores the page's own accessors", async () => {
+    const batches: AppDiagnosticsEventBatch[] = [];
+    const collector = createCollector(async (batch) => { batches.push(batch); });
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!;
+    const slowDescriptor = { ...original, get() { const end = performance.now() + 3; while (performance.now() < end); return 42; } };
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", slowDescriptor);
+    try {
+      const measureToolbar = () => document.body.offsetWidth;
+      window.dispatchEvent(new CustomEvent("space:app-diagnostics-performance", {
+        detail: { category: "PERFORMANCE", metric: "ROOM_PRESENTATION", phase: "START", roomId: "room:layout-one", durationMs: 0 }
+      }));
+      expect([measureToolbar(), await Promise.resolve().then(measureToolbar)]).toEqual([42, 42]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!.get).toBe(slowDescriptor.get);
+      measureToolbar();
+      await collector.flushNow();
+    } finally { Object.defineProperty(HTMLElement.prototype, "offsetWidth", original); }
+
+    const reads = batches.flatMap((batch) => batch.events).filter((event) => event.category === "PERFORMANCE" && event.metric === "ROOM_LAYOUT_READ");
+    expect(reads[0]).toMatchObject({ phase: "COMPLETE", roomId: "room:layout-one", totalCount: 2 });
+    expect(reads.slice(1)).toHaveLength(2);
+    for (const read of reads.slice(1)) expect(read).toMatchObject({ phase: "SAMPLE", totalCount: 1, layoutRead: {
+      property: "offsetWidth", frames: expect.arrayContaining([expect.objectContaining({ sourceFunctionName: "measureToolbar" })]) } });
+    expect((reads[1] as { layoutRead: { frames: unknown[] } }).layoutRead.frames[0]).toMatchObject({ sourceFunctionName: "measureToolbar" });
+  });
+
   it("records an unchanged terminal again only after 30 s, not on every sample", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const frames: FrameRequestCallback[] = [];

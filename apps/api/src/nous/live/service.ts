@@ -42,7 +42,7 @@ type Session = { id: string; owner: string; turns: Array<{ role: "user" | "assis
 /** Technical: Space Gateway mints the one-use token (Google answers in ~0.3 s); past this the phone hears why. */
 const NOUS_LIVE_TOKEN_TIMEOUT_MS = 10_000;
 /** Google's bidirectional Live models (the registry's other Google ids are aliases the Live pane maps onto these). */
-const isGoogleLiveModel = (id: string) => /live|native-audio/.test(id);
+const isGoogleLiveModel = (id: string) => id.includes("live") || id.includes("native-audio");
 /** The providers Space's relay speaks for the phone (relay.ts). */
 const RELAYED = new Set(["vercel", "local", "openai"]);
 
@@ -62,6 +62,7 @@ export interface NousLiveDeps {
   recall?(query: string): Promise<Array<{ title: string; body: string }>>;
   recentMessages(owner: string): Promise<NousMessage[]>;
   addMessage(message: NewNousMessage): Promise<NousMessage>;
+  operatorMessageByClientId(owner: string, clientId: string): Promise<NousMessage | null>;
   send(owner: string, content: string, options: { person: true; mobile?: { device: string; scopes: string[] }; clientId?: string }): Promise<NousMessage>;
   saveNote(owner: string, text: string): unknown;
   liveHistory?: Pick<LiveHistoryRepository, "read" | "write">;
@@ -113,6 +114,7 @@ export function createNousLive(deps: NousLiveDeps) {
   const fetchImpl = deps.fetch ?? fetch;
   /** One session per phone (a person on the web counts as one device): a new start replaces the old one. */
   const sessions = new Map<string, Session>();
+  const exchanging = new Map<string, Promise<NousLiveRealtimeExchangeResult>>();
   const deviceKey = (caller: NousLiveCaller) => `${caller.owner}\u0000${caller.device ?? "web"}`;
 
   function live(caller: NousLiveCaller, sessionId: string): Session {
@@ -203,6 +205,25 @@ export function createNousLive(deps: NousLiveDeps) {
     const at = now();
     const { epochs } = await deps.liveHistory.read(owner, HISTORY_ROOM.roomId, 1);
     await deps.liveHistory.write(owner, { id: randomUUID(), sessionId, ...HISTORY_ROOM, role, text, timestamp: new Date(at).toISOString(), createdAtMs: at, revision: 1 }, epochs[HISTORY_ROOM.roomId] ?? 0);
+  }
+
+  async function writeExchange(caller: NousLiveCaller, session: Session, input: NousLiveRealtimeExchangeInput): Promise<NousLiveRealtimeExchangeResult> {
+    session.lastAt = now();
+    const provider = session.realtime?.provider ?? NOUS_LIVE_DEVICE;
+    if (input.failure) failures.set(caller.owner, { provider, reason: input.failure });
+    else if (input.said) failures.delete(caller.owner);
+    const liveMeta = { via: NOUS_LIVE_VIA, liveSession: session.id, ...(caller.mobile ? { mobile: caller.mobile } : {}) };
+    const user = input.heard ? await deps.addMessage({ ownerUserId: caller.owner, turnId: null, kind: "OPERATOR", status: "DONE", content: input.heard,
+      meta: { person: true, ...liveMeta, ...(input.clientId ? { clientId: input.clientId } : {}) } }) : null;
+    const reply = input.said ? await deps.addMessage({ ownerUserId: caller.owner, turnId: null, kind: "ANSWER", status: "DONE", content: input.said,
+      meta: { ...liveMeta, ...(session.realtime ? { model: `${session.realtime.provider}:${session.realtime.model}` } : {}), ...(user ? { replyTo: [user.id] } : {}), beside: true } }) : null;
+    if (input.heard) session.turns.push({ role: "user", text: input.heard });
+    if (input.said) session.turns.push({ role: "assistant", text: input.said });
+    await Promise.all([...(input.heard ? [writeHistory(caller.owner, session.id, "user", input.heard)] : []), ...(input.said ? [writeHistory(caller.owner, session.id, "assistant", input.said)] : [])])
+      .catch((error) => deps.warn(error, "Nous Live history write failed."));
+    await deps.audit(caller.owner, session.id, { codes: [`${provider}:${session.realtime?.model ?? "none"}_${input.failure ? "failed" : "realtime"}`], realtime: true,
+      ...(input.firstAudioMs !== undefined ? { firstAudioMs: input.firstAudioMs } : {}) }).catch((error) => deps.warn(error, "Nous Live audit failed."));
+    return { userMessageId: user?.id ?? null, answerMessageId: reply?.id ?? null, needsSignature: await signed(caller.owner) };
   }
 
   function open(caller: NousLiveCaller, realtime?: Session["realtime"]): Session {
@@ -379,25 +400,26 @@ When a message starts "Nous answers:", say its gist in one or two spoken sentenc
       return { output, event, handoff, needsSignature: await signed(caller.owner) };
     },
 
-    /** One spoken exchange of a realtime session (the provider's transcripts), or the failure that ended it. */
+    /**
+     * One spoken exchange of a realtime session (the provider's transcripts), or the failure that ended it. The phone repeats one whose answer
+     * it never got (a network change): with a `clientId` it is written once, also after a restart or silence closed its session.
+     */
     async realtimeExchange(caller: NousLiveCaller, input: NousLiveRealtimeExchangeInput): Promise<NousLiveRealtimeExchangeResult> {
-      const session = live(caller, input.sessionId);
-      session.lastAt = now();
-      const provider = session.realtime?.provider ?? NOUS_LIVE_DEVICE;
-      if (input.failure) failures.set(caller.owner, { provider, reason: input.failure });
-      else if (input.said) failures.delete(caller.owner);
-      const liveMeta = { via: NOUS_LIVE_VIA, liveSession: session.id, ...(caller.mobile ? { mobile: caller.mobile } : {}) };
-      const user = input.heard ? await deps.addMessage({ ownerUserId: caller.owner, turnId: null, kind: "OPERATOR", status: "DONE", content: input.heard,
-        meta: { person: true, ...liveMeta, ...(input.clientId ? { clientId: input.clientId } : {}) } }) : null;
-      const reply = input.said ? await deps.addMessage({ ownerUserId: caller.owner, turnId: null, kind: "ANSWER", status: "DONE", content: input.said,
-        meta: { ...liveMeta, ...(session.realtime ? { model: `${session.realtime.provider}:${session.realtime.model}` } : {}), ...(user ? { replyTo: [user.id] } : {}), beside: true } }) : null;
-      if (input.heard) session.turns.push({ role: "user", text: input.heard });
-      if (input.said) session.turns.push({ role: "assistant", text: input.said });
-      await Promise.all([...(input.heard ? [writeHistory(caller.owner, session.id, "user", input.heard)] : []), ...(input.said ? [writeHistory(caller.owner, session.id, "assistant", input.said)] : [])])
-        .catch((error) => deps.warn(error, "Nous Live history write failed."));
-      await deps.audit(caller.owner, session.id, { codes: [`${provider}:${session.realtime?.model ?? "none"}_${input.failure ? "failed" : "realtime"}`], realtime: true,
-        ...(input.firstAudioMs !== undefined ? { firstAudioMs: input.firstAudioMs } : {}) }).catch((error) => deps.warn(error, "Nous Live audit failed."));
-      return { userMessageId: user?.id ?? null, answerMessageId: reply?.id ?? null, needsSignature: await signed(caller.owner) };
+      if (!input.clientId) return writeExchange(caller, live(caller, input.sessionId), input);
+      const { clientId } = input;
+      const key = `${caller.owner} ${clientId}`;
+      const earlier = exchanging.get(key);
+      const work = (async () => {
+        await earlier?.catch(() => undefined);
+        // shortcut: an exchange with only `said` has no operator row, so its repeat is written again; key ANSWER rows by clientId if phones send those.
+        const known = await deps.operatorMessageByClientId(caller.owner, clientId);
+        if (known) return { userMessageId: known.id, answerMessageId: null, needsSignature: await signed(caller.owner) };
+        let session: Session;
+        try { session = live(caller, input.sessionId); } catch { session = { id: input.sessionId, owner: caller.owner, turns: [], lastAt: now(), startedAt: now() }; }
+        return writeExchange(caller, session, input);
+      })();
+      exchanging.set(key, work);
+      try { return await work; } finally { if (exchanging.get(key) === work) exchanging.delete(key); }
     },
 
     async turn(caller: NousLiveCaller, input: { sessionId: string; text: string; clientId?: string }): Promise<NousLiveTurnResult> {

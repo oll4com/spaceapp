@@ -1,5 +1,5 @@
 import type { SecurityInventory } from "@space/contracts";
-import { parseCveRecord, parseFeed, parseNvdCve, parseOsvVuln, PRODUCT_CPE, type KevEntry, type NewsItem, type NvdCve, type OsvVuln } from "./matcher.js";
+import { parseCveRecord, parseFeed, parseNvdCve, parseOsvVuln, PRODUCT_CPE, type CveRecord, type KevEntry, type NewsItem, type NvdCve, type OsvVuln } from "./matcher.js";
 
 // Security Copilot feed readers (plan clipboard:8ce8_URHW9Dk step 4). The hosts are fixed constants, not user URLs, so the global
 // fetch with a timeout is enough (link-inspect-routes.ts does the same); a body that does not parse counts as a feed error.
@@ -34,7 +34,7 @@ export function createFeeds(fetchImpl: FeedFetch = defaultFeedFetch, now: () => 
   async function read(name: string, url: string, init?: Parameters<FeedFetch>[1]): Promise<string> {
     try {
       const response = await fetchImpl(url, init);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
       const text = await response.text();
       state.set(name, { lastOkAt: new Date(now()).toISOString(), lastError: null });
       return text;
@@ -77,10 +77,10 @@ export function createFeeds(fetchImpl: FeedFetch = defaultFeedFetch, now: () => 
       const body = await json("NVD", `https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${id}`) as { vulnerabilities?: unknown[] };
       return body.vulnerabilities?.[0] ? parseNvdCve(body.vulnerabilities[0]) : null;
     },
-    /** What a CVE's CVE 5 record names as affected (parseCveRecord); null while it has no record yet (404: reserved, not published). */
-    async cveRecord(id: string): Promise<string[] | null> {
+    /** A CVE's CVE 5 record (parseCveRecord: names, CVSS, SSVC exploitation); null while it has no record yet (404: reserved, not published). */
+    async cveRecord(id: string): Promise<CveRecord | null> {
       if (!/^CVE-\d{4}-\d{4,8}$/.test(id)) return null;
-      const body = await json("CVE", `https://cveawg.mitre.org/api/cve/${id}`).catch((error: Error) => (/404/.test(error.message) ? null : Promise.reject(error)));
+      const body = await json("CVE", `https://cveawg.mitre.org/api/cve/${id}`).catch((error: { status?: number }) => (error.status === 404 ? null : Promise.reject(error)));
       return body ? parseCveRecord(body) : null;
     },
     /** OSV ids per library (querybatch answers ids only), then each distinct record once. */
@@ -92,15 +92,17 @@ export function createFeeds(fetchImpl: FeedFetch = defaultFeedFetch, now: () => 
           body: JSON.stringify({ queries: batch.map((library) => ({ package: { name: library.name, ecosystem: library.ecosystem }, version: library.version })) }) }) as { results?: Array<{ vulns?: Array<{ id?: string }> }> };
         (body.results ?? []).forEach((result, index) => { for (const vuln of result.vulns ?? []) if (typeof vuln.id === "string") hits.push({ library: batch[index]!, id: vuln.id }); });
       }
-      const records = new Map<string, unknown>();
+      // Every distinct record (until 1/11 the first 300 a pass, so later library hits got no finding).
+      // Each raw record is parsed and dropped before the next: a large inventory's records never sit in memory together.
+      const out: Array<{ library: SecurityInventory["libraries"][number]; vuln: OsvVuln }> = [];
       for (const id of new Set(hits.map((hit) => hit.id))) {
-        if (records.size >= 300) break;
-        records.set(id, await json("OSV", `https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`).catch(() => null));
+        const record = await json("OSV", `https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`).catch(() => null);
+        for (const { library } of record ? hits.filter((hit) => hit.id === id) : []) {
+          const vuln = parseOsvVuln(record, library.name, library.version);
+          if (vuln) out.push({ library, vuln });
+        }
       }
-      return hits.flatMap((hit) => {
-        const vuln = records.get(hit.id) ? parseOsvVuln(records.get(hit.id), hit.library.name, hit.library.version) : null;
-        return vuln ? [{ library: hit.library, vuln }] : [];
-      });
+      return out;
     },
     /** CVE aliases of Debian's advisories for source packages that have a security update waiting (OSV Debian ecosystem). */
     async debianCves(release: string, packages: Array<{ source: string; version: string }>): Promise<Map<string, string[]>> {
@@ -122,7 +124,7 @@ export function createFeeds(fetchImpl: FeedFetch = defaultFeedFetch, now: () => 
     },
     async internetDb(ip: string): Promise<{ ports: number[]; vulns: string[] }> {
       if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return { ports: [], vulns: [] };
-      const body = await json("InternetDB", `https://internetdb.shodan.io/${ip}`).catch((error: Error) => (/404/.test(error.message) ? {} : Promise.reject(error))) as { ports?: number[]; vulns?: string[] };
+      const body = await json("InternetDB", `https://internetdb.shodan.io/${ip}`).catch((error: { status?: number }) => (error.status === 404 ? {} : Promise.reject(error))) as { ports?: number[]; vulns?: string[] };
       return { ports: (body.ports ?? []).filter((port) => Number.isInteger(port)), vulns: (body.vulns ?? []).filter((id) => typeof id === "string") };
     },
     /** Every news feed's items of the last `days` days (a failing feed is skipped and recorded). */

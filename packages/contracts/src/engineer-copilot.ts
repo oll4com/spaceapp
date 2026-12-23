@@ -14,6 +14,9 @@ export const engineerMemoryIdSchema = idOf("engmem");
 export const engineerEventIdSchema = idOf("engevt");
 const paneIdSchema = idOf("pane");
 
+/** Settings → Copilots → Use Engineer Copilot (operator 23/12): Off hands SpaceApp work out the way it goes without a lead pane; unset is On. */
+export const engineerCopilotOn = (settings: { engineerCopilotEnabled?: boolean | undefined }): boolean => settings.engineerCopilotEnabled !== false;
+
 // ---- pane metadata ------------------------------------------------------------------------------
 /** The operator's 10 parallel upgrade projects (nous_msg:b777c810): the default; any higher number is the operator's (no cap). */
 export const ENGINEER_DEFAULT_PARALLEL_LIMIT = 10;
@@ -21,8 +24,8 @@ export const engineerCopilotPaneSettingsSchema = z.object({
   /** No new worker opens while paused; running projects go on. */
   paused: z.boolean().default(false),
   parallelLimit: z.number().int().min(1).default(ENGINEER_DEFAULT_PARALLEL_LIMIT),
-  /** Small items whose source already names their areas skip the lead's triage. */
-  autoTriageSmall: z.boolean().default(true)
+  /** Read by nothing since 23/12 (every project passes the lead's duplicate check); kept so stored settings still parse. */
+  autoTriageSmall: z.boolean().optional()
 }).strict();
 export type EngineerCopilotPaneSettings = z.infer<typeof engineerCopilotPaneSettingsSchema>;
 
@@ -33,10 +36,14 @@ export const engineerCopilotPaneMetadataSchema = z.object({
   version: z.literal(1),
   role: engineerPaneRoleSchema.default("LEAD"),
   projectId: engineerProjectIdSchema.nullable().default(null),
-  settings: engineerCopilotPaneSettingsSchema.default({ paused: false, parallelLimit: ENGINEER_DEFAULT_PARALLEL_LIMIT, autoTriageSmall: true })
+  settings: engineerCopilotPaneSettingsSchema.default({ paused: false, parallelLimit: ENGINEER_DEFAULT_PARALLEL_LIMIT })
 }).strict().refine((metadata) => metadata.role === "LEAD" ? metadata.projectId === null : metadata.projectId !== null,
   "A worker pane names its project; the lead pane names none.");
 export type EngineerCopilotPaneMetadata = z.infer<typeof engineerCopilotPaneMetadataSchema>;
+/** A worker is a CLI tab inside the lead pane (operator 23/12): ordinary pane lists, room caps and room counts leave it out. */
+export const isEngineerTab = (pane: { engineerCopilotMetadata?: { role?: string } | null | undefined }): boolean => pane.engineerCopilotMetadata?.role === "WORKER";
+/** What only the store's own caller (the Engineer pool) may set on a new pane; POST /api/panes drops it, so no request hides a pane. */
+export type EngineerTabMark = { engineerCopilotMetadata?: EngineerCopilotPaneMetadata };
 export const defaultEngineerCopilotPaneMetadata = (): EngineerCopilotPaneMetadata => engineerCopilotPaneMetadataSchema.parse({ version: 1 });
 /** Panes never configured read as a lead with the defaults. */
 export const resolveEngineerCopilotPaneMetadata = (metadata: EngineerCopilotPaneMetadata | null | undefined): EngineerCopilotPaneMetadata =>
@@ -75,6 +82,11 @@ export const ENGINEER_MAX_ATTEMPTS = 3;
 /** A repo-relative path or glob (`apps/api/src/nous/**`): no absolute paths, no `..`. */
 export const engineerAreaSchema = z.string().trim().min(1).max(300)
   .regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._\-/*{},@+]+$/, "Use a repo-relative path or glob, such as apps/api/src/nous/**.");
+/** The worker models a project may require (the Engineer pool's two families); null on a project keeps the pool's own pick. */
+export const ENGINEER_PROJECT_MODELS = ["claude:opus", "gpt-6-astra"] as const;
+export const engineerProjectModelSchema = z.enum(ENGINEER_PROJECT_MODELS);
+/** The model a project requires; any other stored value requires none. No code ever wrote `model` before this field (EngineerMovePatch.model had no caller; stable 0/609 rows set, 21/12), so no legacy row is pinned. */
+export const engineerRequiredModel = (project: Pick<EngineerProject, "model">) => engineerProjectModelSchema.safeParse(project.model).data ?? null;
 export const engineerProjectSchema = z.object({
   id: engineerProjectIdSchema,
   ownerUserId: z.string().min(1),
@@ -92,6 +104,7 @@ export const engineerProjectSchema = z.object({
   worktree: z.string().max(500).nullable(),
   branch: z.string().max(200).nullable(),
   tickets: z.array(z.string().max(80)),
+  /** The worker model the lead required at triage; the pool leases the project only on it. */
   model: z.string().max(120).nullable(),
   leaseUntil: isoDateTime.nullable(),
   attempts: z.number().int().min(0),
@@ -112,14 +125,32 @@ export const engineerProjectSubmitSchema = z.object({
   dedupeKey: z.string().trim().min(1).max(500).nullable().default(null),
   priority: engineerPrioritySchema.default(2),
   areas: z.array(engineerAreaSchema).default([]),
-  planId: z.string().trim().min(1).max(80).nullable().default(null)
+  planId: z.string().trim().min(1).max(80).nullable().default(null),
+  /** Set at submit, so a project that skips triage never leases on another model first. */
+  model: engineerProjectModelSchema.nullable().default(null)
 }).strict();
-export type EngineerProjectSubmit = z.infer<typeof engineerProjectSubmitSchema>;
+// `model` optional: intake hooks build inputs without parsing, and they require no model.
+export type EngineerProjectSubmit = Omit<z.infer<typeof engineerProjectSubmitSchema>, "model"> & Partial<Pick<z.infer<typeof engineerProjectSubmitSchema>, "model">>;
 /** S8: a Monitoring or Security agent's flag on its report that a card needs a SpaceApp code change; the report hands it to the Engineer Copilot. */
 export const engineerFlagSchema = z.object({
   kind: engineerProjectKindSchema.default("FIX"), title: text(200), brief: text(20_000), areas: z.array(engineerAreaSchema).default([])
 }).strict();
 export type EngineerFlag = z.infer<typeof engineerFlagSchema>;
+
+/**
+ * The lead's duplicate check before a QUEUED project may open a tab (operator 23/12: about 150 of 251 cancelled projects were duplicates or
+ * already done). `evidence`: what was looked at. `compared`: the projects of the same order (engineerSameOrder) the lead read and found different.
+ */
+export const engineerCheckSchema = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("NEW"), evidence: text(1000), compared: z.array(engineerProjectIdSchema).default([]) }).strict(),
+  z.object({ outcome: z.literal("DUPLICATE_OF"), evidence: text(1000), projectId: engineerProjectIdSchema }).strict(),
+  z.object({ outcome: z.literal("ALREADY_DONE"), evidence: text(1000) }).strict()
+]);
+export type EngineerCheck = z.infer<typeof engineerCheckSchema>;
+type OrderKeys = Pick<EngineerProject, "id" | "dedupeKey" | "sourceRef" | "planId">;
+/** Two projects, open or finished, that name the same key, source or plan. */
+export const engineerSameOrder = (left: OrderKeys, right: OrderKeys): boolean => left.id !== right.id
+  && (left.dedupeKey === right.dedupeKey || (left.sourceRef !== null && left.sourceRef === right.sourceRef) || (left.planId !== null && left.planId === right.planId));
 
 /** The duplicate guard's key: the caller's, else source + reference, else the normalized title. */
 export function engineerDedupeKey(input: Pick<EngineerProjectSubmit, "dedupeKey" | "source" | "sourceRef" | "title">): string {
@@ -150,14 +181,14 @@ export function engineerAreaConflict(wanted: readonly string[], held: readonly {
   for (const project of held) for (const area of project.areas) if (wanted.some((own) => engineerAreasOverlap(own, area))) return { projectId: project.projectId, area };
   return null;
 }
-type Leasable = Pick<EngineerProject, "id" | "status" | "priority" | "areas" | "createdAt">;
+type Leasable = Pick<EngineerProject, "id" | "status" | "priority" | "areas" | "createdAt" | "model">;
 /**
- * The next READY project to lease: highest priority, then oldest, skipping any whose areas overlap an active project's, so a blocked
- * project never holds the others back.
+ * The next READY project to lease on `model`: highest priority, then oldest, skipping any whose areas overlap an active project's or
+ * that requires another model, so a blocked project never holds the others back.
  */
-export function engineerPickNext<T extends Leasable>(projects: readonly T[]): T | null {
+export function engineerPickNext<T extends Leasable>(projects: readonly T[], model?: string): T | null {
   const held = projects.filter((project) => ENGINEER_ACTIVE_STATUSES.includes(project.status)).map((project) => ({ projectId: project.id, areas: project.areas }));
-  const ready = projects.filter((project) => project.status === "READY")
+  const ready = projects.filter((project) => project.status === "READY" && [null, model].includes(engineerRequiredModel(project)))
     .sort((a, b) => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   return ready.find((project) => !engineerAreaConflict(project.areas, held)) ?? null;
 }
@@ -212,7 +243,8 @@ export const engineerReviewVerdictSchema = z.object({
   findings: z.array(z.string().trim().min(1).max(1000))
 }).strict();
 export type EngineerReviewVerdict = z.infer<typeof engineerReviewVerdictSchema>;
-/** SHIP: every family answered LOW risk and worth its complexity. HOLD: one did not. MISSING: a family gave no valid verdict (never substituted). */
+/** Families that answered decide (operator 21/12: providers run out of tokens for days, so a silent family never blocks): SHIP when every answer is LOW risk
+ * and worth its complexity, HOLD when one is not, MISSING when no family answered; MISSING lets the ticket through as before the panel. */
 export const ENGINEER_REVIEW_OUTCOMES = ["SHIP", "HOLD", "MISSING"] as const;
 export const engineerReviewEntrySchema = z.object({
   family: engineerReviewFamilySchema, model: z.string().min(1).max(120),
@@ -230,12 +262,15 @@ export const engineerReviewSchema = z.object({
   commit: z.string().regex(/^[0-9a-f]{40}$/),
   outcome: z.enum(ENGINEER_REVIEW_OUTCOMES),
   reviews: z.array(engineerReviewEntrySchema),
+  base: z.string().max(200).optional(),
+  // The merge-base the panel diffed from; the queue gate ships only when it is on the ticket's target (an update-ref'd base would shrink the diff).
+  baseCommit: z.string().regex(/^[0-9a-f]{40}$/).optional(),
   evidence: z.array(engineerEvidenceSchema).default([])
 }).strict();
 export type EngineerReview = z.infer<typeof engineerReviewSchema>;
 
 export function engineerReviewOutcome(reviews: readonly EngineerReviewEntry[]): EngineerReview["outcome"] {
-  const verdicts = ENGINEER_REVIEW_FAMILIES.map((family) => reviews.find((review) => review.family === family)?.verdict ?? null);
-  if (verdicts.some((verdict) => !verdict)) return "MISSING";
-  return verdicts.every((verdict) => verdict!.shippingRisk === "LOW" && verdict!.complexityWorthIt) ? "SHIP" : "HOLD";
+  const verdicts = ENGINEER_REVIEW_FAMILIES.flatMap((family) => reviews.find((review) => review.family === family)?.verdict ?? []);
+  if (!verdicts.length) return "MISSING";
+  return verdicts.every((verdict) => verdict.shippingRisk === "LOW" && verdict.complexityWorthIt) ? "SHIP" : "HOLD";
 }

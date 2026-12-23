@@ -1,8 +1,9 @@
-import { isValidTimeZone, ownerWorkingTimeZone, type Appointment, type JobApplyEventInput, type NotificationListQuery, type NotificationRaiseInput, type SpaceNotification, type TaskItem } from "@space/contracts";
+import { ownerWorkingTimeZone, type Appointment, type JobApplyEventInput, type NotificationListQuery, type NotificationRaiseInput, type SpaceNotification, type TaskItem } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import { appointmentsFor } from "../appointments.js";
 import { localParts } from "../owner-clock.js";
-import { NOT_A_REQUEST } from "./mail-triage.js";
+import { z } from "zod";
+import type { TextRead } from "../text-classifier.js";
 
 // Tests and interviews become reminder tasks (operator 2026-10-27 13:41 Bangkok): one open task per Gmail thread with the
 // deadline in the operator's working time zone, and one reminder a day at 10:00 their time. The deadline is read from the
@@ -14,153 +15,41 @@ export interface InterviewNotifications {
   list(owner: string, query: NotificationListQuery): Promise<SpaceNotification[]>;
 }
 
-const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-const DATE = /\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\.?,?\s+(\d{4})|([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})|(\d{4})-(\d{2})-(\d{2}))(?![\d-])/gi;
-const TIME = String.raw`(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s?m\b\.?)?`;
-const TIME_AFTER_DATE = new RegExp(String.raw`[\s,]*(?:at\s+|@\s*|T)?${TIME}`, "iy");
-const TIME_ANYWHERE = new RegExp(String.raw`(?<![\d:.])${TIME}(?![\d:])`, "gi");
-const RANGE_END = new RegExp(String.raw`\s*(?:[-–]|to)\s*\d{1,2}(?::\d{2})?\s*(?:[ap]\.?\s?m\b\.?)?`, "iy");
-// What may stand between a time and the date after it: a range end, a zone, "on", a weekday.
-const TIME_TO_DATE_GAP = /^(?:\s*(?:[-–]|to)\s*\d{1,2}(?::\d{2})?\s*(?:[ap]\.?\s?m\b\.?)?)?\s*(?:\(?[a-z][a-z +\-:\d/]{0,30}\)?)?[\s,]*(?:on\s+)?(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?[\s,]+)?$/i;
+// Φ3 (17), plan 3.2: whether a mail asks for a test or an interview, and the deadline or time it states, is the model's typed reading of it
+// (until 22/12 a parser of month, zone and "within N days" words, whose operator cases are in job-apply-interview-tasks.test.ts). Code checks the time.
+export const REQUEST_KINDS = ["TEST", "INTERVIEW", "NEITHER"] as const;
+const REQUEST_QUESTION = "This mail was sent to a job applicant at the time on its first line. kind: TEST when it is about a test, assessment, challenge, exercise, take-home, "
+  + "coding task or screening or written questions to do; INTERVIEW when it is about an interview, call or meeting (a recorded video interview too); NEITHER otherwise. "
+  + "dueAt: the deadline of a test or of an interview taken alone (an AI or recorded one; the time its link expires counts), or any other interview's start time, that this mail itself states, as an ISO 8601 time with the UTC offset of the zone the mail writes; "
+  + "a relative deadline (\"within 48 hours\", \"valid for 2 days\", \"[Due 7 days]\") counts calendar days or hours from the sending time (never business days). "
+  + "null when the mail states no date with both a time and a zone, only a test's start time, a date before it was sent (a quoted header), a promise to write later, "
+  + "or a relative deadline while the sending time is unknown. Never guess. Confidence is from 0 to 1.";
+const REQUEST_SCHEMA = { type: "object", additionalProperties: false, required: ["kind", "dueAt", "confidence"], properties: {
+  kind: { type: "string", enum: [...REQUEST_KINDS] }, dueAt: { type: ["string", "null"] }, confidence: { type: "number", minimum: 0, maximum: 1 } } };
+const REQUEST_PARSE = z.object({ kind: z.enum(REQUEST_KINDS), dueAt: z.string().datetime({ offset: true }).nullable(), confidence: z.number().min(0).max(1) });
+/** What a test or interview mail asks: its kind (null when unsure, unread or neither) and the time it states (null: none, never a guess). */
+export interface MailRequest { kind: "Test" | "Interview" | null; dueAt: string | null }
 
-// shortcut: abbreviations map to the region's IANA zone (an "EST" written in July reads as New York time); CST is left out
-// because it is also China's. Upgrade to fixed offsets per abbreviation if a mail ever proves the colloquial reading wrong.
-const ZONE_ABBREVIATIONS: Record<string, string> = {
-  utc: "UTC", gmt: "UTC", z: "UTC", ist: "Asia/Kolkata", ict: "Asia/Bangkok", sgt: "Asia/Singapore", hkt: "Asia/Hong_Kong", jst: "Asia/Tokyo",
-  kst: "Asia/Seoul", aest: "Australia/Sydney", aedt: "Australia/Sydney", cet: "Europe/Paris", cest: "Europe/Paris", eet: "Europe/Athens",
-  eest: "Europe/Athens", bst: "Europe/London", est: "America/New_York", edt: "America/New_York", et: "America/New_York", cdt: "America/Chicago",
-  ct: "America/Chicago", mst: "America/Denver", mdt: "America/Denver", mt: "America/Denver", pst: "America/Los_Angeles", pdt: "America/Los_Angeles",
-  pt: "America/Los_Angeles"
-};
-const ZONE_NAMES: Array<[RegExp, string]> = [
-  [/^indochina time/i, "Asia/Bangkok"], [/^india(n)? standard time/i, "Asia/Kolkata"], [/^(coordinated universal|greenwich mean) time/i, "UTC"],
-  [/^central european (standard |summer )?time/i, "Europe/Paris"], [/^eastern european (standard |summer )?time/i, "Europe/Athens"],
-  [/^british summer time/i, "Europe/London"], [/^singapore (standard )?time/i, "Asia/Singapore"], [/^pacific (standard |daylight )?time/i, "America/Los_Angeles"],
-  [/^eastern (standard |daylight )?time/i, "America/New_York"], [/^central (standard |daylight )?time/i, "America/Chicago"],
-  [/^mountain (standard |daylight )?time/i, "America/Denver"]
-];
-
-/** The zone written at the start of `text`: an IANA zone or a fixed offset in minutes; null when none is written there. */
-function zoneAt(text: string): { zone: string } | { offset: number } | null {
-  const head = text.replace(/^[\s,(]+/, "");
-  // "GMT+7", "UTC+05:30", or an ISO offset written right after the time ("+05:30").
-  const offset = /^(?:(?:utc|gmt)\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?|([+-])(\d{2}):?(\d{2}))(?!\d)/i.exec(head);
-  if (offset) {
-    const [sign, hours, minutes] = offset[1] ? [offset[1], offset[2], offset[3]] : [offset[4], offset[5], offset[6]];
-    return { offset: (sign === "-" ? -1 : 1) * (Number(hours) * 60 + Number(minutes ?? 0)) };
-  }
-  for (const [pattern, zone] of ZONE_NAMES) if (pattern.test(head)) return { zone };
-  const iana = /^([a-z]+)\s*[/-]\s*([a-z]+(?:_[a-z]+)*)/i.exec(head);
-  const named = iana ? `${iana[1]![0]!.toUpperCase()}${iana[1]!.slice(1).toLowerCase()}/${iana[2]!.split("_").map((part) => part[0]!.toUpperCase() + part.slice(1).toLowerCase()).join("_")}` : null;
-  if (named && named.includes("/") && isValidTimeZone(named)) return { zone: named };
-  const abbreviation = /^([a-z]{1,5})(?![a-z])/i.exec(head)?.[1]?.toLowerCase();
-  return abbreviation && ZONE_ABBREVIATIONS[abbreviation] ? { zone: ZONE_ABBREVIATIONS[abbreviation]! } : null;
-}
-
-function offsetMinutes(timeZone: string, atMs: number): number {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
-    .formatToParts(new Date(atMs)).map((part) => [part.type, part.value]));
-  return (Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute)) - (atMs - (atMs % 60_000))) / 60_000;
-}
-
-function wallClockToUtc(wall: number, where: { zone: string } | { offset: number }): number {
-  if ("offset" in where) return wall - where.offset * 60_000;
-  const first = wall - offsetMinutes(where.zone, wall) * 60_000;
-  return wall - offsetMinutes(where.zone, first) * 60_000;
-}
-
-function dayOf(match: RegExpExecArray): { year: number; month: number; day: number } | null {
-  const [day, monthName, year] = match[1] ? [match[1], match[2], match[3]] : match[4] ? [match[5], match[4], match[6]] : [match[9], null, match[7]];
-  const month = monthName === null ? Number(match[8]) - 1 : MONTHS.findIndex((name) => name.startsWith(monthName!.toLowerCase()));
-  const date = new Date(Date.UTC(Number(year), month, Number(day)));
-  return month >= 0 && date.getUTCDate() === Number(day) ? { year: Number(year), month, day: Number(day) } : null;
-}
-
-function clockOf(hour: string, minute: string | undefined, meridiem: string | undefined): number | null {
-  if (minute === undefined && meridiem === undefined) return null;
-  const [h, m] = [Number(hour), Number(minute ?? 0)];
-  if (m > 59 || (meridiem ? h < 1 || h > 12 : h > 23)) return null;
-  return ((meridiem ? (h % 12) + (meridiem.toLowerCase() === "p" ? 12 : 0) : h) * 60 + m) * 60_000;
-}
-
-/** Every date with a time and a written zone in one sentence, as UTC milliseconds (a date or time without a zone is skipped). */
-export function zonedDateTimes(sentence: string): number[] {
-  const found: number[] = [];
-  for (const match of sentence.matchAll(DATE)) {
-    const day = dayOf(match);
-    if (!day) continue;
-    const start = match.index!;
-    const end = start + match[0].length;
-    const wallDay = Date.UTC(day.year, day.month, day.day);
-    // "3 Nov 2026 09:31 AM IST", "October 20, 2026 at 11:59 PM PDT", "2026-11-03T09:31+05:30"
-    TIME_AFTER_DATE.lastIndex = end;
-    const after = TIME_AFTER_DATE.exec(sentence);
-    const afterClock = after ? clockOf(after[1]!, after[2], after[3]) : null;
-    if (after && afterClock !== null) {
-      // A range ("10:00 - 10:30 ICT") keeps its start; the zone follows its end.
-      RANGE_END.lastIndex = TIME_AFTER_DATE.lastIndex;
-      const zone = zoneAt(sentence.slice(RANGE_END.exec(sentence) ? RANGE_END.lastIndex : TIME_AFTER_DATE.lastIndex));
-      if (zone) { found.push(wallClockToUtc(wallDay + afterClock, zone)); continue; }
-    }
-    // "11:00 AM GMT+7 on Tuesday, November 3, 2026", "10:00am - 10:30am, Tuesday, November 3, 2026 (Indochina Time)"
-    const times = [...sentence.slice(0, start).matchAll(TIME_ANYWHERE)].filter((time) => clockOf(time[1]!, time[2], time[3]) !== null);
-    const last = times.at(-1);
-    if (!last || !TIME_TO_DATE_GAP.test(sentence.slice(last.index! + last[0].length, start))) continue;
-    const previous = times.at(-2);
-    const first = previous && /^\s*(?:[-–]|to)\s*$/i.test(sentence.slice(previous.index! + previous[0].length, last.index!)) ? previous : last;
-    const zone = zoneAt(sentence.slice(last.index! + last[0].length)) ?? zoneAt(sentence.slice(end));
-    if (zone) found.push(wallClockToUtc(wallDay + clockOf(first[1]!, first[2], first[3])!, zone));
-  }
-  return found;
-}
-
-const SENTENCES = /\n+|(?<=[.!?])(?<!\b(?:[ap]\.m|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.)\s+/i;
-const DEADLINE_WORDS = /\b(end|ends|due|deadline|expir\w*|by|before|until|no later than|clos\w*|submit|complete|finish)\b/i;
-const SCHEDULE_WORDS = /\b(interview|scheduled|when|date|time|meeting|call|confirmed)\b/i;
-// A test's start time is not its deadline; an interview's start is its time.
-const START_ONLY = (sentence: string) => /\bstart/i.test(sentence) && !/\b(interview|meeting|call)\b/i.test(sentence);
-const COUNT_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fourteen: 14 };
-const COUNT = String.raw`(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|fourteen)`;
-// "within 48 hours", "within 48 hrs", "a 48-hour window to complete" (31/10, Criteria's "complete within 48 hours");
-// "valid for 48 hours", "expires after 2 days", "48h to record" (5/11, Flosum's Hireflix video interview link).
-const RELATIVE = new RegExp(String.raw`\b(?:within(?: the next)?|in the next|in|due(?: in)?|valid(?: for)?(?: the next)?|expires? after):?\s+${COUNT}\s*(?:calendar\s+)?(days?|hours?|hrs?|h)\b|\b${COUNT}(?:\s*|-)(?:calendar\s+)?(days?|hours?|hrs?|h)(?:\s+window)?\s+to\s+(?:complete|finish|submit|take|record)\b`, "i");
-const RELATIVE_ASK = /\b(complete|finish|submit|take|record|due|deadline|expir\w*|valid|available|respond|reply|book|schedule|attempt)\b/i;
-
-/**
- * The deadline (or an interview's time) a test or interview mail states, as an ISO time: an explicit date and time with
- * its zone (a "due"/"end"/"by" sentence first, then a scheduled time), else "within N days" from when the mail was sent.
- * Null when the mail states none: never a guess.
- */
-export function parseDeadline(text: string, sentAt: string | null): string | null {
-  const sentences = text.slice(0, 8000).split(SENTENCES);
-  const sent = sentAt ? Date.parse(sentAt) : Number.NaN;
+export async function readMailRequest(read: TextRead | undefined, mail: { subject: string; text: string; sentAt: string | null }): Promise<MailRequest> {
+  const answer = await read?.({ question: REQUEST_QUESTION, name: "mail_request", schema: REQUEST_SCHEMA, parse: REQUEST_PARSE,
+    text: `Sent at: ${mail.sentAt ?? "unknown"}\nSubject: ${mail.subject}\n\n${mail.text.slice(0, 8000)}` });
+  if (!answer || answer.confidence < 0.8 || answer.kind === "NEITHER") return { kind: null, dueAt: null };
+  const at = answer.dueAt ? Date.parse(answer.dueAt) : Number.NaN;
+  const sent = mail.sentAt ? Date.parse(mail.sentAt) : Number.NaN;
   // A time before the mail was sent is a quoted header or a past date, not this mail's deadline.
-  const plausible = (at: number) => !Number.isFinite(sent) || at >= sent - 60_000;
-  // From the first deadline word on: "Start Login Date/Time: 27 Oct ... End Login Date/Time: 3 Nov ..." gives 3 Nov.
-  for (const sentence of sentences.filter((s) => DEADLINE_WORDS.test(s))) {
-    const at = zonedDateTimes(sentence.slice(sentence.search(DEADLINE_WORDS))).find(plausible);
-    if (at !== undefined) return new Date(at).toISOString();
-  }
-  for (const sentence of sentences.filter((s) => SCHEDULE_WORDS.test(s) && !START_ONLY(s))) {
-    const at = zonedDateTimes(sentence).find(plausible);
-    if (at !== undefined) return new Date(at).toISOString();
-  }
-  if (!Number.isFinite(sent)) return null;
-  for (const sentence of sentences) {
-    const match = RELATIVE.exec(sentence);
-    if (!match || NOT_A_REQUEST.test(sentence) || !RELATIVE_ASK.test(sentence)) continue;
-    const count = match[1] ?? match[3]!;
-    const amount = COUNT_WORDS[count.toLowerCase()] ?? Number(count);
-    const hours = /^h/i.test(match[2] ?? match[4]!) ? amount : amount * 24;
-    if (amount > 0 && hours <= 60 * 24) return new Date(sent + hours * 3_600_000).toISOString();
-  }
-  return null;
+  const plausible = Number.isFinite(at) && (!Number.isFinite(sent) || at >= sent - 60_000);
+  return { kind: answer.kind === "TEST" ? "Test" : "Interview", dueAt: plausible ? new Date(at).toISOString() : null };
 }
 
-const TEST_WORDS = /\b(assessments?|tests?|challenges?|exercises?|assignments?|quiz(zes)?|take[- ]home|coding|screening questions?|written questions?|hackerrank|codesignal|coderpad|testgorilla)\b/i;
-export const requestKind = (text: string): "Test" | "Interview" => (TEST_WORDS.test(text) ? "Test" : "Interview");
-
+/** How the notice of a filed rejection opens, before its sender; the job report reads the sender back. */
+export const JOB_REJECTION_FROM = "Rejection email from ";
 const THREAD_LINE = "Gmail thread: ";
+const THREAD = new RegExp(`^${THREAD_LINE}(\\S+)(?: \\((.+)\\)$)?`, "m");
+/** The mail thread a test or interview task records, with its account; null for any other task. */
+export function taskThread(task: Pick<TaskItem, "objective">): { threadId: string; account: string | null } | null {
+  const line = THREAD.exec(task.objective);
+  return line ? { threadId: line[1]!, account: line[2] ?? null } : null;
+}
 const DAY_MS = 86_400_000;
 /** "Tue 3 Nov 11:01 GMT+7" in the owner's zone. */
 const local = (iso: string, zone: string) => localParts(new Date(iso), zone).label;
@@ -173,25 +62,28 @@ export function taskDeadline(task: Pick<TaskItem, "objective">): string | null |
   return Number.isFinite(Date.parse(line)) ? new Date(line).toISOString() : null;
 }
 
-function taskText(base: string, kind: "Test" | "Interview", dueAt: string | null, zone: string, rest: string): { title: string; objective: string } {
+function taskText(base: string, kind: "Test" | "Interview", dueAt: string | null, zone: string, rest: string, statedIn?: string): { title: string; objective: string } {
   const when = dueAt ? local(dueAt, zone) : null;
   const title = `${base}, ${when ? (kind === "Test" ? `due ${when}` : when) : "deadline not stated"}`;
-  // Operator 4/11 (nous_msg:a6016259): an appointment holds everything the operator needs, which this parser cannot write; the agent records it.
+  // Space books it from the mail (interview-appointment.ts); an agent does when the mail gives no time or could not be read.
   const record = ` Record it in Appointments if it is not there: space_appointment_add, sourceRef this task's id, kind ${kind === "Test" ? "DEADLINE" : "INTERVIEW"}, its format and timing (a test: TEST, FLEXIBLE until its deadline) and every section its notes require (read in the mail).`;
   const todo = (kind === "Test" ? "Take the test before its deadline; the mail has the link." : "Go to the interview (or book its time, only within the operator's appointment hours, which space_appointments returns as hours); the mail has the details.") + record;
   const missing = "The mail states no deadline: find it and record it (space_job_mail_deadline), or ask the recruiter.";
-  return { title, objective: [base, `Deadline: ${dueAt ? `${dueAt} (${when})` : "not stated"}`, dueAt ? todo : `${todo} ${missing}`, rest].join("\n") };
+  return { title, objective: [base, `Deadline: ${dueAt ? `${dueAt} (${when})${statedIn ? `, stated in ${statedIn}; this mail states none` : ""}` : "not stated"}`, dueAt ? todo : `${todo} ${missing}`, rest].join("\n") };
 }
 
 /**
- * A later mail moves the time of the thread's appointment, which an agent recorded with every section (taskText asks it to); this parser
- * never writes one (operator 4/11, nous_msg:a6016259: subject-line titles and empty notes). A failure never fails the triage.
+ * A later mail moves the time of the thread's appointment, which bookInterview or an agent recorded with every section; this never writes
+ * one (operator 4/11, nous_msg:a6016259: subject-line titles and empty notes). A failure never fails the triage.
  */
 async function syncAppointment(store: InterviewTaskStore, owner: string, task: TaskItem, dueAt: string | null): Promise<void> {
   const service = appointmentsFor(store);
   if (!service || !dueAt) return;
   const own = (await service.repository.list(owner, new Date().toISOString()).catch(() => [])).find((item) => ownAppointment(item, task));
-  if (own?.status === "UPCOMING" && Date.parse(own.startsAt) !== Date.parse(dueAt)) await service.update(owner, own.id, { startsAt: dueAt }).catch(() => undefined);
+  if (own?.status !== "UPCOMING") return;
+  // shortcut: a deadline moved before the chosen slot is refused and stays as it was; choose a new slot (flexibleSlot) if mails ever shorten one.
+  if (own.timing === "FLEXIBLE") await service.update(owner, own.id, { deadlineAt: dueAt }).catch(() => undefined);
+  else if (Date.parse(own.startsAt) !== Date.parse(dueAt)) await service.update(owner, own.id, { startsAt: dueAt }).catch(() => undefined);
 }
 
 /** The task's id is already "task:<id>"; rows made before 2/11 carried it prefixed twice. */
@@ -224,37 +116,39 @@ const SIBLING_WINDOW_MS = 3_600_000;
  * interview (FINN 2026-10-26: HackerRank's invite states none, the recruiter's mail that minute says "within: 7 days").
  * shortcut: only mails read in the same pass; a recruiter mail that lands a pass later leaves the task for the copilot.
  */
-export function siblingDeadline(request: InterviewRequest, mails: readonly PassMail[]): SiblingDeadline | null {
+export async function siblingDeadline(request: InterviewRequest, mails: readonly PassMail[], read?: TextRead): Promise<SiblingDeadline | null> {
   const company = request.application?.company ?? null;
   const at = request.sentAt ? Date.parse(request.sentAt) : Number.NaN;
   if (!company || !Number.isFinite(at)) return null;
   for (const mail of mails) {
     const sent = mail.sentAt ? Date.parse(mail.sentAt) : Number.NaN;
-    const text = `${mail.subject}\n${mail.text}`;
-    if (mail.threadId === request.threadId || mail.company !== company || !(Math.abs(sent - at) <= SIBLING_WINDOW_MS) || !(TEST_WORDS.test(text) || /\binterview/i.test(text))) continue;
-    const dueAt = parseDeadline(text, mail.sentAt);
-    if (dueAt) return { dueAt, from: mail.from, threadId: mail.threadId };
+    if (mail.threadId === request.threadId || mail.company !== company || !(Math.abs(sent - at) <= SIBLING_WINDOW_MS)) continue;
+    const { kind, dueAt } = await readMailRequest(read, mail);
+    if (kind && dueAt) return { dueAt, from: mail.from, threadId: mail.threadId };
   }
   return null;
 }
 
-/** Creates the thread's task, or updates it (reopened) when a later mail of the thread asks again. */
-export async function recordInterviewTask(store: InterviewTaskStore, owner: string, request: InterviewRequest, sibling: SiblingDeadline | null = null): Promise<TaskItem> {
+/**
+ * Creates the thread's task, or updates it (reopened) when a later mail of the thread asks again. `read` reads the mail (Φ3 (17)); with no
+ * deadline of its own, the pass's other mails of the same company are read for one (`siblingDeadline`).
+ */
+export async function recordInterviewTask(store: InterviewTaskStore, owner: string, request: InterviewRequest, input: { read?: TextRead; passMails?: readonly PassMail[] } = {}): Promise<TaskItem> {
   const zone = ownerWorkingTimeZone(await store.getUserSettings(owner));
   const existing = await findThreadTask(store, owner, request.threadId);
-  const mail = `${request.subject}\n${request.text}`;
-  const own = parseDeadline(mail, request.sentAt);
-  const from = own ? null : sibling;
-  const dueAt = own ?? from?.dueAt ?? (existing ? taskDeadline(existing) ?? null : null);
-  const kind = requestKind(mail);
+  const own = await readMailRequest(input.read, request);
+  const from = own.dueAt ? null : await siblingDeadline(request, input.passMails ?? [], input.read);
+  const dueAt = own.dueAt ?? from?.dueAt ?? (existing ? taskDeadline(existing) ?? null : null);
+  // Unsure or unread keeps the kind the thread's task already has; a new one is an interview, as before 22/12.
+  const kind = own.kind ?? (existing?.title.startsWith("Test:") ? "Test" : "Interview");
   // The mail's subject names the test or interview; a tracked company with several roles cannot (FINN's React test is not its DevOps application).
   const subject = request.subject || "(no subject)";
   const company = request.application?.company;
   const who = company && !subject.toLowerCase().includes(company.toLowerCase()) ? `${company}: ${subject}` : subject;
-  const rest = [...(from ? [`Deadline stated in: ${clip(from.from, 200)} (thread ${from.threadId}); this mail states none.`] : []), `From: ${clip(request.from, 200)}`, `Mail: "${clip(request.subject, 300)}"${request.sentAt ? ` sent ${local(request.sentAt, zone)}` : ""}`,
+  const rest = [`From: ${clip(request.from, 200)}`, `Mail: "${clip(request.subject, 300)}"${request.sentAt ? ` sent ${local(request.sentAt, zone)}` : ""}`,
     `${THREAD_LINE}${request.threadId} (${request.account})`].join("\n");
   const base = `${kind}: ${clip(who, 110)}`;
-  const { title, objective } = taskText(base, kind, dueAt, zone, rest);
+  const { title, objective } = taskText(base, kind, dueAt, zone, rest, from ? `${clip(from.from, 200)} (thread ${from.threadId})` : undefined);
   const task = existing ? await store.updateTaskItem(owner, existing.id, { title, objective, status: "OPEN" })
     : await store.upsertTaskItem({ ownerUserId: owner, title, objective, status: "OPEN", source: "AGENT" });
   await syncAppointment(store, owner, task, dueAt);
@@ -267,8 +161,7 @@ export async function setInterviewDeadline(store: InterviewTaskStore, owner: str
   if (!task) return null;
   const zone = ownerWorkingTimeZone(await store.getUserSettings(owner));
   const [base = task.title, , , ...rest] = task.objective.split("\n");
-  const { title, objective } = taskText(base, base.startsWith("Interview:") ? "Interview" : "Test", new Date(dueAt).toISOString(), zone,
-    rest.filter((line) => !line.startsWith("Deadline stated in: ")).join("\n"));
+  const { title, objective } = taskText(base, base.startsWith("Interview:") ? "Interview" : "Test", new Date(dueAt).toISOString(), zone, rest.join("\n"));
   const updated = await store.updateTaskItem(owner, task.id, { title, objective });
   await syncAppointment(store, owner, updated, new Date(dueAt).toISOString());
   return updated;
@@ -297,6 +190,9 @@ export function threadAppointments(appointments: readonly Appointment[], account
   });
 }
 
+/** Whether it can still be done: a FLEXIBLE one until its deadline, whatever slot was chosen for it. */
+export const appointmentEndsAhead = (item: Pick<Appointment, "startsAt" | "deadlineAt">, nowMs: number) => Date.parse(item.deadlineAt ?? item.startsAt) > nowMs;
+
 /**
  * Where a test or interview thread belongs now (operator 27/11): Action needed only while we owe a step (reply, book, take a test);
  * "Interview" once an appointment of the thread is ahead; "Old Interview" once its task is closed or its appointments are over. An open
@@ -305,7 +201,7 @@ export function threadAppointments(appointments: readonly Appointment[], account
 export function interviewStage(input: { task: TaskItem | null; appointments: readonly Appointment[]; newestAt: number | null; nowMs: number;
   filed?: "ACTION_NEEDED" | "INTERVIEW" }): InterviewStage {
   const live = input.appointments.filter((item) => item.status !== "CANCELLED");
-  const ahead = live.find((item) => item.status === "UPCOMING" && Date.parse(item.startsAt) > input.nowMs);
+  const ahead = live.find((item) => item.status === "UPCOMING" && appointmentEndsAhead(item, input.nowMs));
   if (ahead) return ahead.kind === "DEADLINE" ? "ACTION_NEEDED" : "INTERVIEW";
   const task = input.task;
   // Under Interview with its time passed it is over; a later ask in the thread comes back through the triage as Action needed.
@@ -336,9 +232,9 @@ export async function completeAppointment(deps: AppointmentDoneDeps, owner: stri
   const ref = (item.sourceRef ?? "").split("#")[0]!;
   const gmail = /^gmail:([^:\s]+):(\S+)$/.exec(ref);
   const byRef = ref.startsWith("task:") ? await deps.store.getTaskItem(owner, ref.replace(/^task:(?=task:)/, "")) : null;
-  const line = byRef ? /^Gmail thread: (\S+) \((.+)\)$/m.exec(byRef.objective) : null;
-  const [account, threadId] = gmail ? [gmail[1]!, gmail[2]!] : line ? [line[2]!, line[1]!] : [null, null];
-  const task = line ? byRef : threadId ? await findThreadTask(deps.store, owner, threadId) : null;
+  const line = byRef ? taskThread(byRef) : null;
+  const [account, threadId] = gmail ? [gmail[1]!, gmail[2]!] : line?.account ? [line.account, line.threadId] : [null, null];
+  const task = line?.account ? byRef : threadId ? await findThreadTask(deps.store, owner, threadId) : null;
   if (task?.status === "OPEN") await deps.store.updateTaskItem(owner, task.id, { status: "DONE" });
   const applicationId = threadId ? (await deps.jobApply.listEvents(owner, { types: ["MAIL"] })).find((event) => event.applicationId && event.payload.threadId === threadId)?.applicationId ?? null : null;
   if (applicationId) await deps.jobApply.logEvent(owner, { applicationId, type: "NOTE", message: `Completed: ${item.title}`,

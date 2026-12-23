@@ -76,7 +76,7 @@ export function gatewayLogEvent(log: GatewayRequestLog, updatedAt: string): Syst
     ttftMs: log.firstTokenMs, durationMs: log.latencyMs, updatedAt,
     route: "GATEWAY", accountKey: log.accountId,
     costUsd: log.costUsd ?? (log.provider === "ANTIGRAVITY" ? geminiCostUsd({ promptTokens: log.inputTokens, cachedTokens: log.cachedInputTokens,
-      outputTokens: log.outputTokens, thoughtsTokens: log.reasoningTokens }, log.model)
+      outputTokens: log.outputTokens, thoughtsTokens: log.reasoningTokens }, log.model, Date.parse(log.requestedAt))
       : log.provider === "CODEX" ? costUsd(log, log.model, log.serviceTier) : null),
     tokensCacheRead: log.cachedInputTokens,
     tokensCacheWrite: log.cacheCreationTokens ?? null

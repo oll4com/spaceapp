@@ -9,12 +9,15 @@ export const REOPEN_ALL_NOTE = "reopen-all-plans";
 
 export interface ReopenAllOrder { order: string; at: string; planIds: string[] }
 
+const ORDER = "Operator order";
+const REOPENED = "every closed plan with work left was reopened: ";
+const NOTE_HEAD = new RegExp(`^${ORDER} (\\S+) \\(([^)]+)\\): ${REOPENED}([^.]*)\\.`);
 /** The note's text names the order, its time and the plans, readable by Nous and parsed back here. */
-export const reopenAllNoteText = (entry: ReopenAllOrder) => `Operator order ${entry.order} (${entry.at}): every closed plan with work left was reopened: ${entry.planIds.join(", ")}. `
+export const reopenAllNoteText = (entry: ReopenAllOrder) => `${ORDER} ${entry.order} (${entry.at}): ${REOPENED}${entry.planIds.join(", ")}. `
   + "Do not park them or close them with work left without a newer operator message (space_plan_update order).";
 
 export function parseReopenAll(text: string | undefined): ReopenAllOrder | null {
-  const match = /^Operator order (\S+) \(([^)]+)\): every closed plan with work left was reopened: ([^.]*)\./.exec(text ?? "");
+  const match = NOTE_HEAD.exec(text ?? "");
   return match ? { order: match[1]!, at: match[2]!, planIds: match[3]!.split(/,\s*/).filter(Boolean) } : null;
 }
 

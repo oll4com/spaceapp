@@ -11,8 +11,11 @@ import { CliPaneControlsSettingsCard } from "../voice-input/CliPaneControlsSetti
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { CodeXml, Gauge, GitBranch, Images, MousePointer2 } from "../ui-theme/app-icons.js";
 import { SettingsDisclosure, SettingsSections } from "../settings/SettingsDisclosure.js";
-import { DockNotice } from "../dock-kit/DockKit.js";
+import { DockFullscreenButton, DockNotice, useDockFullscreen } from "../dock-kit/DockKit.js";
+import { useWorkspaceSurface } from "../ui-theme/WorkspaceSurface.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
+import { publicInstall } from "../pane-visibility/server-modules.js";
 
 interface CliDockProps {
   canManage: boolean;
@@ -41,11 +44,19 @@ export function CliDock({
   onOpenRestartAll,
   restartAllPending
 }: CliDockProps) {
+  const t = useUiText();
+  const inWorkspaceMenu = useWorkspaceSurface();
+  const [isFullscreen, setIsFullscreen] = useDockFullscreen();
   return (
-    <div className="dock-panel cli-dock">
+    <div className={`dock-panel settings-dock cli-dock${isFullscreen ? " is-fullscreen" : ""}`} role={isFullscreen ? "dialog" : undefined}
+      aria-modal={isFullscreen || undefined} aria-label={isFullscreen ? t("CLI tools") : undefined}>
+      {inWorkspaceMenu ? null : <div className="settings-dock-toolbar">
+        {isFullscreen ? <h2 className="settings-dock-fullscreen-title">{t("CLI tools")}</h2> : null}
+        <DockFullscreenButton name="CLI tools" active={isFullscreen} onToggle={() => setIsFullscreen((value) => !value)} />
+      </div>}
       <SettingsSections>
       {/* The shell header already names this dock; only the role explanation stays here. */}
-      {!canManage ? <DockNotice tone="info">The ADMIN role can manage CLI runtimes.</DockNotice> : null}
+      {!canManage ? <DockNotice tone="info">{t("The ADMIN role can manage CLI runtimes.")}</DockNotice> : null}
 
       <CliRuntimeSettingsCard
         canManage={canManage}
@@ -56,7 +67,7 @@ export function CliDock({
 
       <CliProvidersSettingsCard canManage={canManage} />
 
-      {canManage ? (
+      {canManage && !publicInstall() ? (
         <SettingsDisclosure title="T3 Code" description="Status, version, on/off and restart of the managed T3 Code service." scope="Installation" icon={CodeXml}
           help="Shows the T3 Code service that powers T3 Code panes on this server, and lets you turn it on or off or restart it.">
           <T3CodeServiceSettingsCard />
@@ -72,13 +83,6 @@ export function CliDock({
       <SettingsDisclosure title="Git worktrees" description="Whether new CLI panes work on their own branch copy." scope="Your account" icon={GitBranch}
         help="Choose whether new CLI panes in rooms with a project folder start on their own Git worktree or work directly in the project folder.">
         <section className="agent-settings-card settings-flat-card cli-worktree-settings-card" aria-label="Git Worktrees default settings">
-          <div className="agent-settings-section-title settings-flat-heading">
-            <GitBranch aria-hidden="true" />
-            <span>
-              <strong>Git Worktrees</strong>
-              <small>{defaultWorktreeEnabled ? "New CLI panes start on their own branch copy." : "New CLI panes work directly in the project folder."}</small>
-            </span>
-          </div>
           <SpaceToggle
             className="settings-flat-row settings-flat-toggle-row default-worktree-toggle"
             name="default-worktree-enabled"
@@ -92,13 +96,13 @@ export function CliDock({
       </SettingsDisclosure>
 
       <SettingsDisclosure title="Room cache" description="Keep recently used rooms ready for your account." scope="Your account" icon={Gauge}
-        help="Keeps the rooms you used recently loaded in this browser, so switching back to them is instant. Turn it off or lower the limit if this computer runs short of memory.">
+        help="Keeps recently used rooms ready in this browser. To keep fewer rooms in memory, lower Room limit in Settings → Workspace → Rooms, or turn the cache off.">
       <section className="agent-settings-card settings-flat-card warm-room-cache-settings-card" aria-label="Warm room cache settings">
         <div className="agent-settings-section-title settings-flat-heading">
           <Gauge aria-hidden="true" />
           <span>
             <strong>Warm room cache</strong>
-            <small>{warmRoomEnabled ? `${warmConnectedPaneLimit} connected panes can remain warm in this browser.` : "Disabled in this browser."}</small>
+            <small>{warmRoomEnabled ? t("Room limit sets how many rooms stay ready, including the active room.") : t("Disabled in this browser.")}</small>
           </span>
         </div>
         <SpaceToggle
@@ -106,12 +110,12 @@ export function CliDock({
           name="warm-room-cache-enabled"
           ariaLabel="Enable warm room cache"
           label="Warm room cache"
-          help="When on, rooms you leave stay loaded in this browser and open instantly when you return. When off, only the room you are in is loaded; CLIs keep running on the server either way."
+          help="When on, recently used rooms stay loaded up to your Room limit. When off, only the active room stays loaded. CLIs keep running on the server either way."
           checked={warmRoomEnabled}
           onChange={onWarmRoomEnabledChange}
         />
         <label className="settings-flat-row">
-          <SettingsLabel label="Warm connected pane limit" help="How many terminal and browser panes may stay connected in rooms you are not looking at. A higher number keeps more rooms instant but uses more memory and CPU in this browser." />
+          <SettingsLabel label="Warm connected pane limit" help="This pane preference is saved. Warm uses your Room limit, not this pane count, to decide which rooms to keep ready." />
           <input
             className="settings-flat-control"
             type="number"
@@ -127,13 +131,13 @@ export function CliDock({
         </label>
         <p className="settings-flat-note">
           {warmRoomEnabled
-            ? "Two rooms of 16 connected panes fit exactly at 32."
-            : "Only the active room is mounted while the cache is off."}
+            ? t("Visiting a room adds it to the cache. At startup, up to five other rooms are preloaded.")
+            : t("Only the active room is mounted while the cache is off.")}
         </p>
         <p className="settings-flat-note">
           {warmRoomEnabled
-            ? "Higher values use more RAM and CPU in this browser."
-            : "CLI processes continue running on the pane host when you leave a room."}
+            ? t("Keeping more rooms ready can use more browser memory.")
+            : t("CLI processes continue running on the pane host when you leave a room.")}
         </p>
       </section>
 
@@ -141,13 +145,6 @@ export function CliDock({
       <SettingsDisclosure title="Image previews" description="How many uploaded images a CLI pane's preview strip shows at once." scope="Your account" icon={Images}
         help="Sets how many uploaded images a CLI pane's preview strip shows at once; older images move to earlier pages.">
       <section className="agent-settings-card settings-flat-card cli-upload-settings-card" aria-label="CLI photo preview settings">
-        <div className="agent-settings-section-title settings-flat-heading">
-          <Images aria-hidden="true" />
-          <span>
-            <strong>CLI photo previews</strong>
-            <small>{cliImagePreviewLimit} images shown at a time in the preview strip.</small>
-          </span>
-        </div>
         <label className="settings-flat-row">
           <SettingsLabel label="Photo previews" help="Images shown at once in a CLI pane's preview strip. Older images move to earlier pages." />
           <input

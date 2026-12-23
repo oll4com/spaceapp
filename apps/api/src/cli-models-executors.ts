@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { nativeCliCatalogBufferBytes } from "./cli-native-model-picker.js";
+import { nativeCliCatalogBufferBytes } from "./cli-adapters/model-picker.js";
 import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import { spawn } from "./safe-child-process.js";
 import { SPACE_AGENT_USER, SPACE_INSTALL_ROOT } from "@space/contracts";

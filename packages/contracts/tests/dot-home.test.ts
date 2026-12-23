@@ -23,6 +23,9 @@ it("shows approvals, reminders and Goal steps as one-line events instead of user
   const approval = projectDotFeedRow(row({ clientRequestId: "approval-1",
     content: "Approved: Create the event “SpaceApp test” on 2026-10-13T10:00:00+03:00\nResult: COMPLETED\nDetails: {\"eventId\":\"x\"}\nContinue the task." }))!;
   expect(approval).toMatchObject({ kind: "EVENT", author: "USER", origin: "APPROVAL", summary: "Approved: Create the event “SpaceApp test” on 2026-10-13T10:00:00+03:00" });
+  expect(approval.declined).toBeUndefined();
+  expect(projectDotFeedRow(row({ clientRequestId: "approval-declined-1", content: "Declined: Create the event" })))
+    .toMatchObject({ kind: "EVENT", origin: "APPROVAL", declined: true });
   expect(projectDotFeedRow(row({ clientRequestId: "schedule-1", content: "Scheduled task “Water the plants” (daily at 09:00):\nRemind me" }))?.summary)
     .toBe("Reminder: Water the plants");
   expect(projectDotFeedRow(row({ clientRequestId: "goal-1", content: "Goal step 3 of at most 20.\n\nObjective: Plan the launch\n\nMilestones:" }))?.summary)

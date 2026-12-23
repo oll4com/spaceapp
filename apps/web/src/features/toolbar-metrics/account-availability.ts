@@ -1,3 +1,5 @@
+import type { UiLanguage } from "@space/contracts";
+import { uiText } from "../ui-language/ui-language.js";
 import {
   formatAppTime,
   readDateTimeSettings,
@@ -90,13 +92,13 @@ export function matchesAvailabilityFilter(state: AccountAvailability, filter: Ac
   return filter === "all" || state === filter;
 }
 
-function resetMoment(ms: number, settings?: DateTimeSettings): string {
+function resetMoment(ms: number, settings?: DateTimeSettings, language: UiLanguage = "en"): string {
   const active = settings ?? readDateTimeSettings();
   const timeZone = active.timeZone && active.timeZone !== "system" ? active.timeZone : undefined;
   // "Fri 13 Nov": a weekly reset names its date, not only its weekday (operator 8/11).
   let weekday: string;
   try {
-    weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", ...(timeZone ? { timeZone } : {}) }).format(new Date(ms));
+    weekday = new Intl.DateTimeFormat(language === "el" ? "el-GR" : "en-GB", { weekday: "short", day: "numeric", month: "short", ...(timeZone ? { timeZone } : {}) }).format(new Date(ms));
   } catch {
     weekday = "";
   }
@@ -105,17 +107,17 @@ function resetMoment(ms: number, settings?: DateTimeSettings): string {
 }
 
 // "in 52m · 10:52" and "in 3h 20m · 13:20" inside a day (the clock in the operator's zone, nous_msg:b25f1b9e); "Fri 13 Nov 06:00" further out.
-export function formatUntil(value: string | null | undefined, clock: number, settings?: DateTimeSettings): string | null {
+export function formatUntil(value: string | null | undefined, clock: number, settings?: DateTimeSettings, language: UiLanguage = "en"): string | null {
   const ms = timeMs(value);
   if (!Number.isFinite(ms)) return null;
   const diffMs = ms - clock;
-  if (diffMs <= 0) return "now";
+  if (diffMs <= 0) return uiText(language, "now");
   const minutes = Math.ceil(diffMs / 60_000);
-  if (minutes >= 24 * 60) return resetMoment(ms, settings);
+  if (minutes >= 24 * 60) return resetMoment(ms, settings, language);
   const time = formatAppTime(ms, { hour: "2-digit", minute: "2-digit" }, settings);
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return `in ${!hours ? `${minutes}m` : rest ? `${hours}h ${rest}m` : `${hours}h`} · ${time}`;
+  return uiText(language, "in {time}", { time: `${!hours ? `${minutes}m` : rest ? `${hours}h ${rest}m` : `${hours}h`} · ${time}` });
 }
 
 export function availabilityLabel(availability: AvailabilityState, clock: number, settings?: DateTimeSettings): string {

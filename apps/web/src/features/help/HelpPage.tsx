@@ -45,6 +45,7 @@ export function HelpPage({ onBack }: { onBack: () => void }) {
           <div>
             <h1 ref={titleRef} tabIndex={-1}>Space Help</h1>
             <p>Every workspace capability, control, icon, and availability rule in one searchable guide.</p>
+            <p>SpaceApp is open source (MIT) and free to self-host: <a href="https://spaceapp.dev" target="_blank" rel="noopener noreferrer">spaceapp.dev</a></p>
           </div>
         </div>
         <label className="help-search">

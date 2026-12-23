@@ -19,9 +19,12 @@ const userAgentClients: [RegExp, string][] = [
   [/github-copilot\/|copilot-cli/i, "Copilot"],
   [/antigravity\//i, "Antigravity"],
   [/strands-agents\//i, "Strands"],
+  // format: http-header
   [/hermes/i, "Hermes"],
+  // format: http-header
   [/reasonix/i, "Reasonix"],
   [/oh-my-pi|\bomp\//i, "Oh My Pi"],
+  // format: http-header
   [/kilo/i, "Kilo Code"],
   [/space-api|space-worker|space-gateway/i, "Space"],
   [/openai\/[\d.]+|OpenAI\/JS|openai-python/i, "OpenAI SDK"],

@@ -84,6 +84,36 @@ describe("functional setup connections", () => {
     });
   });
 
+  it("counts a CLI that keeps its own login as ready, never as needing setup", async () => {
+    const store = new InMemorySpaceStore();
+    const stages: SetupConnectionCheckStage[] = [];
+    const service = createSetupConnectionsService({
+      store,
+      discoverRuntimes: async () => agentRuntimeRegistrySchema.parse({
+        data: registry().data.map((item) => item.id === "cli:kimi" ? { ...item, authState: "UNAVAILABLE", status: "NOT_CONNECTED" } : item),
+        checkedAt: "2026-07-29T09:00:00.000Z"
+      }),
+      gatewayRuntimeIds: ["cli:codex"],
+      observeCredential: async (candidate) => candidate.id === "cli:kimi" ? "f".repeat(64) : null,
+      checkCredential: async () => ({ outcome: "VERIFIED" }),
+      now: () => "2026-07-29T10:00:00.000Z"
+    });
+    const byId = async () => new Map((await service.overview()).map((item) => [item.id, item]));
+    const before = await byId();
+    // Signs in itself and has no live check: nothing for the operator to do.
+    expect(before.get("cli:gemini")).toMatchObject({ functionalState: "FUNCTIONAL", reasonCode: "READY_WITHOUT_LIVE_CHECK", actions: [] });
+    expect(before.get("cli:codex")).toMatchObject({ functionalState: "FUNCTIONAL", actions: ["VERIFY"] });
+    // A login Space should hold and does not is still missing, whatever the registry says.
+    expect(before.get("cli:claude")).toMatchObject({ functionalState: "NEEDS_SETUP", reasonCode: "CREDENTIAL_REQUIRED" });
+    expect(before.get("cli:kimi")).toMatchObject({ functionalState: "NEEDS_SETUP", reasonCode: "PLAN_REQUIRED", actions: ["VERIFY"] });
+
+    await service.verify("cli:gemini", async (stage) => { stages.push(stage); });
+    expect(stages.at(-1)).toBe("Ready");
+    await expect(service.verify("cli:kimi")).resolves.toMatchObject({ reasonCode: "PLAN_REQUIRED" });
+    await service.verify("cli:codex");
+    expect((await byId()).get("cli:codex")).toMatchObject({ liveVerificationState: "VERIFIED" });
+  });
+
   it("keeps quota exhaustion functional without claiming live verification", async () => {
     const store = new InMemorySpaceStore();
     const service = createSetupConnectionsService({

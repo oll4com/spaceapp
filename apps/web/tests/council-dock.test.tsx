@@ -54,6 +54,17 @@ describe("Council dock", () => {
     expect(screen.getByText("The Council is available to administrators and operators")).toBeTruthy();
   });
 
+  it("offers no model and no question when none can run on this installation", async () => {
+    serve(null);
+    const served = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input) === "/api/council/models"
+      ? Response.json({ ...catalog, models: catalog.models.map((model) => ({ ...model, available: false })) }) : served(input, init));
+    render(<CouncilDock canRun />);
+    expect(await screen.findByRole("option", { name: "No model available" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "How do I start?" } });
+    expect((screen.getByRole("button", { name: "Ask the council" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("turns the Council's notifications off and back on from its settings", async () => {
     serve(null);
     const served = vi.mocked(fetch).getMockImplementation()!;

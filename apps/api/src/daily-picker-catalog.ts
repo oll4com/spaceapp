@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { cliToggleRuntimeIdSchema, gatewayModelDisabled, SPACE_INSTALL_ROOT, type GatewayPaneAvailability, type AgentRuntimeRegistry, type PaneCliModelSettings, type PaneCliSession } from '@space/contracts';
 import type { SpaceStore } from '@space/runtime';
 import { findCliRuntimeDescriptor } from './cli-runtime-descriptors.js';
-import { createNativeCliModelCatalog } from './cli-native-model-picker.js';
+import { createNativeCliModelCatalog } from './cli-adapters/model-picker.js';
 import { readManagedCatalog } from './gateway/managed-codex-catalog.js';
 import type { GatewayAdminService } from './gateway/gateway-service.js';
 import { createManagedPickerSnapshot } from './managed-picker-snapshot.js';

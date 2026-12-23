@@ -7,8 +7,10 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 // Allowlist: only third-party provider keys travel; instance keys (gateway encryption/internal
 // tokens, sessions, harness gateway keys) are bound to the source host and never leave it.
+// format: secret-redaction
 const portableApiKeyName = /^(claude|anthropic|codex|openai|gemini|google|deepseek|openrouter|qwen|kimi|grok|xai|opencode|elevenlabs|vercel|jev)([-_][a-z0-9_-]+)?$/;
 export function isPortableApiKeyName(name: string): boolean {
+  // format: secret-redaction
   return portableApiKeyName.test(name) && !/(gateway|session|internal)/.test(name);
 }
 

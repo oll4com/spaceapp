@@ -4,14 +4,9 @@ import { LiveStatsWindow } from "./LiveStatsWindow.js";
 import { useLiveCoordinator, useLiveSessionState } from "./LiveSessionProvider.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { LIVE_RAIL_CAPTIONS_DISABLED_STORAGE_KEY } from "./LiveRailContextMenu.js";
-import { LiveCaption, LiveOrb, useLiveCaption, type LiveRailStatus } from "./useLiveRail.js";
+import { LIVE_STATUS_LABELS, LiveCaption, LiveOrb, useLiveCaption } from "./useLiveRail.js";
 import type { LiveTranscriptItem } from "./live-session.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
-
-const LIVE_STATUS_LABELS: Record<LiveRailStatus, string> = {
-  idle: "Ready", connecting: "Connecting…", active: "Listening", listening: "You are speaking",
-  thinking: "Thinking…", speaking: "Speaking", error: "Connection lost"
-};
 
 export function LiveRailSession() {
   const language = useUiLanguage();
@@ -110,7 +105,7 @@ export function LiveRailSession() {
               height: rect.height
             };
           }}>
-            <LiveOrb status={status} className="live-rail-conversation-orb" />
+            <LiveOrb status={status} muted={state?.enabled && state.muted} className="live-rail-conversation-orb" />
             <div className="live-rail-conversation-title">
               <strong>Live</strong>
               <span role="status">{statusLabel}{state?.roomName ? ` · ${state.roomName}` : ""}</span>

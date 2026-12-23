@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { codexInputReady } from "../src/cli-terminal.js";
+import { codexInputReady } from "../src/cli-adapters/readiness.js";
 
 // READINESS-001: Codex screens captured from the real binary (codex-cli 0.165.0, the version Space runs on 2026-10-29)
 // in tmux with a throwaway CODEX_HOME, a dummy API key and two MCP servers that never answer. Nothing was sent to a

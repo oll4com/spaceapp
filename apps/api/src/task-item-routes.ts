@@ -8,7 +8,7 @@ import { sendApiError } from "./http-errors.js";
 import { SpaceNotFoundError, type SpaceStore, type TaskWebhookAuth } from "@space/runtime";
 import type { AuditRecorder } from "./request-audit.js";
 import { startTaskSchedules, type TaskScheduleRunnerDeps } from "./task-schedules.js";
-import { assertTaskPlan } from "./task-plan-link.js";
+import { assertTaskPlan, openPlanOfTask } from "./task-plan-link.js";
 import { startTaskWorkflow } from "./task-workflow-runner.js";
 import { hashApiToken } from "./api-tokens.js";
 import { ConnectorError, connectorSealContext, type ConnectorCrypto } from "./dot-connectors.js";
@@ -27,7 +27,7 @@ const stepRunRequestSchema = z.object({ input: z.string().optional() }).strict()
 
 /** Owner-scoped domain. Authentication, CSRF, rate limiting and errors are installed by the composition root. */
 export function registerTaskItemRoutes(app: FastifyInstance, options: {
-  store: Pick<SpaceStore, "upsertUser" | "listTaskItems" | "getTaskItem" | "upsertTaskItem" | "updateTaskItem" | "deleteTaskItem" | "clearTaskItems" | "getPane" | "getRoom" | "getClipboardItem"
+  store: Pick<SpaceStore, "upsertUser" | "listTaskItems" | "getTaskItem" | "upsertTaskItem" | "updateTaskItem" | "deleteTaskItem" | "clearTaskItems" | "getPane" | "getRoom" | "getClipboardItem" | "updateClipboardItemProgress"
     | "dueTaskSchedules" | "claimTaskSchedule" | "listTaskRuns" | "settleTaskRuns" | "pruneTaskRuns" | "getUserSettings"
     | "awaitingApprovalTaskRuns" | "updateAwaitingTaskRun" | "setTaskWebhookTokenHash" | "setTaskWebhookSecret" | "taskWebhookAuth" | "fireTaskWebhook"
     | "setTaskWorkflow" | "startTaskWorkflowRun" | "activeTaskWorkflowRuns" | "insertTaskStepRun" | "updateTaskRun" | "lastTaskStepOutputs">;
@@ -91,6 +91,7 @@ export function registerTaskItemRoutes(app: FastifyInstance, options: {
       source: "MANUAL",
       ownerUserId: owner.id
     });
+    await openPlanOfTask(store, owner.id, item);
     await recordAudit(request, {
       action: "task.create",
       targetType: "task_item",
@@ -106,6 +107,7 @@ export function registerTaskItemRoutes(app: FastifyInstance, options: {
     const owner = await store.upsertUser(request.user!);
     await assertTaskPlan(store, owner.id, input.planId);
     const item = await store.updateTaskItem(owner.id, params.id, input);
+    await openPlanOfTask(store, owner.id, item);
     await recordAudit(request, {
       action: "task.update",
       targetType: "task_item",
@@ -168,7 +170,7 @@ export function registerTaskItemRoutes(app: FastifyInstance, options: {
     const params = idParamSchema.parse(request.params);
     const owner = await store.upsertUser(request.user!);
     const token = `spt_wh_${randomBytes(32).toString("base64url")}`;
-    const item = await store.setTaskWebhookTokenHash(owner.id, params.id, hashApiToken(token));
+    const item = await openPlanOfTask(store, owner.id, await store.setTaskWebhookTokenHash(owner.id, params.id, hashApiToken(token)));
     await recordAudit(request, { action: "task.webhook_token", targetType: "task_item", targetId: params.id, metadata: {} });
     return { token, path: TASK_WEBHOOK_PATH.replace(":id", params.id), item };
   });
@@ -184,7 +186,7 @@ export function registerTaskItemRoutes(app: FastifyInstance, options: {
     let sealed: string;
     try { sealed = options.crypto.seal(secret, sealContext(owner.id, params.id)); }
     catch (error) { if (error instanceof ConnectorError) return sendApiError(reply, error.status, error.code, error.message); throw error; }
-    const item = await store.setTaskWebhookSecret(owner.id, params.id, input.mode, sealed);
+    const item = await openPlanOfTask(store, owner.id, await store.setTaskWebhookSecret(owner.id, params.id, input.mode, sealed));
     await recordAudit(request, { action: "task.webhook_secret", targetType: "task_item", targetId: params.id, metadata: { mode: input.mode, generated: !input.secret } });
     return { secret: input.secret ? null : secret, path: TASK_WEBHOOK_PATH.replace(":id", params.id), item };
   });
@@ -210,6 +212,7 @@ export function registerTaskItemRoutes(app: FastifyInstance, options: {
   /** false: refused; otherwise the delivery id to dedupe on (null: none). A secret that no longer opens refuses, never throws. */
   function checkTaskWebhook(taskId: string, auth: TaskWebhookAuth, body: string, headers: Record<string, string | string[] | undefined>): string | null | false {
     if (auth.signing === "BEARER") {
+      // format: http-header
       const token = /^Bearer\s+(\S+)$/i.exec(typeof headers.authorization === "string" ? headers.authorization : "")?.[1];
       // Comparing sha256 digests of a 256-bit token leaks nothing usable through timing (as the SQL match it replaces).
       return token && auth.tokenHash && hashApiToken(token) === auth.tokenHash ? null : false;

@@ -6,7 +6,8 @@ const actor = { id: "user:operator" } as never;
 function fixture(store: Record<string, unknown> = {}) {
   const controlQuota = vi.fn(async () => ({ quota: "native" }));
   const { inspectControlSection } = createSpaceControlInspectSections({
-    store: { getPane: async (id: string) => ({ id, roomId: id === "pane:here" ? "room:one" : "room:other" }), ...store } as never,
+    store: { getPane: async (id: string) => ({ id, roomId: id === "pane:elsewhere" ? "room:other" : "room:one", mode: "TERMINAL",
+      terminalRuntimeId: id === "pane:claude" ? "cli:claude" : "cli:codex" }), ...store } as never,
     config: {} as never,
     controlUser: async () => ({ id: "user:operator" }),
     controlQuota: controlQuota as never,
@@ -28,6 +29,13 @@ describe("Space Control inspect sections", () => {
     expect(await inspect({ section: "QUOTA", paneId: "pane:here" })).toEqual({ quota: "native" });
     expect(controlQuota).toHaveBeenCalledOnce();
     expect(await inspect({ section: "QUOTA" })).toMatchObject({ accounts: { data: [{ id: "codex:one" }] }, antigravityAccounts: [{ id: "agy:one" }] });
+  });
+
+  it("answers a Claude pane's QUOTA with the account totals, not an error (queue.md 2026-12-21 REVIEW)", async () => {
+    const { inspect, controlQuota } = fixture();
+    expect(await inspect({ section: "QUOTA", paneId: "pane:claude" })).toMatchObject({ accounts: { data: [{ id: "codex:one" }] },
+      paneBinding: expect.stringContaining("cli:claude pane: no native per-session quota") });
+    expect(controlQuota).not.toHaveBeenCalled();
   });
 
   it("lists only the section's artifacts, paged by offset and limit", async () => {

@@ -19,6 +19,7 @@ import { createDotDeliverablesService, registerDotDeliverableRoutes } from "./do
 import type { createDotGoalService } from "./dot-goals.js";
 import { registerDotMemoryRoutes } from "./dot-memory.js";
 import { createDotScheduleService, registerDotScheduleRoutes } from "./dot-schedules.js";
+import { addAccountToMailPanes } from "./mail-copilot/pane-accounts.js";
 import { assertBrowserPaneCompatible, getPaneById } from "./pane-guards.js";
 import { recordAudit } from "./request-audit.js";
 import { auditPaneClose } from "./pane-end-log.js";
@@ -185,7 +186,8 @@ export function registerDotServices(app: FastifyInstance, deps: DotServicesWirin
   registerConnectorRoutes(app, connectorService, {
     routeOptions: defaultRouteRateLimitOptions,
     authenticatedOwner: dotsAuthenticatedOwner,
-    state: connectorStateTools
+    state: connectorStateTools,
+    onNewAppAccount: (owner, email) => addAccountToMailPanes(store, owner, email)
   });
   registerDotDeliverableRoutes(app, dotDeliverablesService, {
     routeOptions: defaultRouteRateLimitOptions,

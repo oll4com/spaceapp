@@ -16,10 +16,10 @@ export function decodeHtmlEntities(text: string): string {
 
 /** A text/plain part that is really an HTML document (27/10: a bank's mail reached Nous as raw tags). */
 export function looksLikeHtml(text: string): boolean {
-  return /^\s*<(?:!doctype html|html|head|body)\b/i.test(text) || (text.match(/<\/?(?:html|body|div|table|tr|td|p|br|span|font|center)\b[^>]*>/gi)?.length ?? 0) >= 10;
+  return /^\s*<(?:!doctype html|html|head|body)\b/i.test(text) || (text.match(/<\/?(?:html|body|div|table|tr|td|p|br|span|font|center)\b[^>]*>/gi)?.length ?? 0) >= 10; // format: html
 }
 
-const anchorPattern = /<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a\s*>/gi;
+const anchorPattern = /<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a\s*>/gi; // format: html
 
 /** The http(s) links of an HTML mail the text misses (13/11: Daisycon's text part says "Confirm your email address" without its URL). */
 export function linksMissingFromText(html: string, text: string): Array<{ text: string; url: string }> {
@@ -34,7 +34,7 @@ export function linksMissingFromText(html: string, text: string): Array<{ text: 
 export function htmlToText(html: string): string {
   const text = html
     .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(style|script|head|title|noscript)\b[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<(style|script|head|title|noscript)\b[\s\S]*?<\/\1\s*>/gi, " ") // format: html
     .replace(anchorPattern, (_match, _quote: string, href: string, inner: string) => {
       const label = inner.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
       const target = decodeHtmlEntities(href.trim());
@@ -42,9 +42,9 @@ export function htmlToText(html: string): string {
       return label && label !== target ? ` ${label} (${target}) ` : ` ${target} `;
     })
     // Inline formatting joins its neighbours ("by <b>Oct 20</b>." stays "by Oct 20.").
-    .replace(/<\/?(b|strong|i|em|u|span|font|small|big|sub|sup|mark|code|abbr)\b[^>]*>/gi, "")
+    .replace(/<\/?(b|strong|i|em|u|span|font|small|big|sub|sup|mark|code|abbr)\b[^>]*>/gi, "") // format: html
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h[1-6]|table|section|article|header|footer|blockquote)\s*>/gi, "\n")
+    .replace(/<\/(p|div|tr|li|h[1-6]|table|section|article|header|footer|blockquote)\s*>/gi, "\n") // format: html
     .replace(/<li\b[^>]*>/gi, "\n- ")
     .replace(/<[^>]+>/g, " ");
   return decodeHtmlEntities(text)

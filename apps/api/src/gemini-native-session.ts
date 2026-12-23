@@ -11,6 +11,7 @@ export const geminiNativeConversationIdPattern =
 
 const geminiProcessTreeMaxProcesses = 2_048;
 const geminiProcessTreeMaxTasks = 512;
+// format: file-path
 const geminiConversationPattern = /(?:presence|conversations)\/([0-9a-fA-F-]{36})\.(?:lock|db)/;
 const geminiPaneConversationsDir = `${SPACE_INSTALL_ROOT}/var/gemini-pane-conversations`;
 

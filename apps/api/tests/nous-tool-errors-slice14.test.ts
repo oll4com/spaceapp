@@ -2,7 +2,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CliUpdateAllResult, Pane, Room } from "@space/contracts";
 import { createNousCliUpdate } from "../src/nous/cli-update.js";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { createNousWeb } from "../src/nous/web.js";
 
@@ -47,14 +47,14 @@ describe("Daily Nous errors 14/11 slice 14", () => {
   });
 
   it("reads the stored 7-day samples of these gates as refusals", () => {
-    expect(historicalToolHold("space_execute", "FAILED browser.content pane:andy0001: This browser holds a Vault fill: its page is not read until it shows the next page.\n{")).toBe(true);
-    expect(historicalToolHold("space_net_check", "The operation was aborted")).toBe(true);
-    expect(historicalToolHold("space_net_check", "Port 3306 is not checked; ports: 80, 443.")).toBe(false);
-    expect(historicalToolHold("space_inspect", "A selected pane is not in this room.")).toBe(true);
-    expect(historicalToolHold("space_clipboard_note", "A new note needs its text.")).toBe(true);
-    expect(historicalToolHold("space_clipboard_note", "No clipboard record clipboard:x.")).toBe(false);
+    expectStoredHolds("space_execute", ["FAILED browser.content pane:andy0001: This browser holds a Vault fill: its page is not read until it shows the next page.\n{"]);
+    expectStoredHolds("space_net_check", ["The operation was aborted"]);
+    expectStoredHolds("space_net_check", [], ["Port 3306 is not checked; ports: 80, 443."]);
+    expectStoredHolds("space_inspect", ["A selected pane is not in this room."]);
+    expectStoredHolds("space_clipboard_note", ["A new note needs its text."]);
+    expectStoredHolds("space_clipboard_note", [], ["No clipboard record clipboard:x."]);
     // A stale resident Browser Host waits for the operator's guarded restart: a real failure, still charged.
-    expect(historicalToolHold("space_look", "The Browser Host is running but failed this request (BROWSER_HOST_INTERNAL_ERROR).")).toBe(false);
+    expectStoredHolds("space_look", [], ["The Browser Host is running but failed this request (BROWSER_HOST_INTERNAL_ERROR)."]);
   });
 
   it("names the failed runtime and its cause on the update's first line", async () => {

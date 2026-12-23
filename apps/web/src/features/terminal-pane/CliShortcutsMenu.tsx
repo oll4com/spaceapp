@@ -10,6 +10,7 @@ import { OSK_CLI_COMMANDS, OSK_ESC_COMMAND, OSK_ENTER_COMMAND, orderVisibleCliSh
 import { useOptionalVoiceInput } from "../voice-input/VoiceInputProvider.js";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
+import "./cli-popovers.css";
 import { uiText, useAgentLanguage, useUiLanguage } from "../ui-language/ui-language.js";
 
 const TRANSCRIPT_COMMAND: OskCliCommand = { id: "transcript", label: "Ctrl+T · Full transcript", text: "\u0014" };
@@ -51,7 +52,7 @@ export const SHORTCUT_TITLES: Record<string, string> = {
   memory: "Save to memory",
   plan: "Plan mode",
   build: "Build mode",
-  plan_progress: "Plan completion percentage",
+  plan_progress: "Plan progress",
   plan_goal: "Complete the plan",
   deploy: "Deploy",
   promote: "Promote",
@@ -65,7 +66,8 @@ export const SHORTCUT_TITLES: Record<string, string> = {
   test: "Test",
   clean_worktree: "Clean worktree",
   scroll_top: "Scroll to top",
-  scroll_bottom: "Scroll to bottom"
+  scroll_bottom: "Scroll to bottom",
+  transcript: "Transcript"
 };
 
 // Destructive commands need a second click while the menu shows "Confirm …".
@@ -286,6 +288,7 @@ export function CliShortcutsMenu({
               <span>{confirming ? uiText(language, "Confirm {label}", { label: displayLabel.toLowerCase() }) : displayLabel}</span>
             </span>
             {command.enter ? <kbd aria-label="Enter">↵</kbd> : null}
+            {command.id === "transcript" ? <span className="terminal-shortcut-hint">{command.label.split(" · ")[0]}</span> : null}
           </button>;
         })}
         {showKeys ? (

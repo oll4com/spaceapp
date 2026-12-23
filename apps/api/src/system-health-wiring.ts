@@ -11,7 +11,8 @@ import type { createHttpObservability } from "./observability.js";
 import { SystemHealthMonitor } from "./system-health-service.js";
 import { SystemTopologyService } from "./system-topology-service.js";
 import { createToolbarProviderTargets } from "./toolbar-provider-targets.js";
-import type { WorkerReadinessChecker } from "./worker-readiness.js";
+import { isNativeServiceIdle } from "./native-demand.js";
+import { isWorkerIdle, type WorkerReadinessChecker } from "./worker-readiness.js";
 
 type SystemHealthDeps = {
   /** Read only when a history sample fails: app.ts creates the app after this block, so it passes a lazy `log`. */
@@ -48,6 +49,7 @@ export function createSystemHealthServices(deps: SystemHealthDeps) {
       } },
       { id: "worker", label: "Temporal & worker", collect: async () => {
         const w = await workerReadinessChecker();
+        if (isWorkerIdle(w)) return { status: "healthy", detail: "Stopped while no agent works; starts on demand", values: [] };
         return { status: w.status === "RUNNING" ? "healthy" : "critical",
           detail: w.status === "RUNNING" ? "Temporal reachable with workflow and activity pollers" : "Worker is not ready",
           values: [ { label: "Workflow pollers", value: String(w.workflowPollerCount) }, { label: "Activity pollers", value: String(w.activityPollerCount) },
@@ -66,6 +68,7 @@ export function createSystemHealthServices(deps: SystemHealthDeps) {
         if (!config.browserSessionsEnabled) return { status: "disabled", detail: "Not enabled", values: [] };
         if (config.browserHostTransport !== "unix") return { status: "healthy", detail: "In-process browser runtime", values: [] };
         const result = await browserSessionManager.browserHostHealth?.().catch(() => null);
+        if (!result && await isNativeServiceIdle({ path: config.browserHostSocketPath })) return { status: "healthy", detail: "Starts with the first browser pane", values: [] };
         return { status: result ? "healthy" : "critical", detail: result ? "Browser host is responding" : "Browser host is unreachable", values: [] };
       } },
       { id: "storage", label: "Storage readiness", collect: async () => {

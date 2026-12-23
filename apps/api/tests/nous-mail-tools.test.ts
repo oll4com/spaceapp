@@ -151,8 +151,8 @@ describe("Nous mail tools", () => {
     expect(await sendApprovedMail({ send, thread, readableAccounts } as never, "user:o", action, "nous_decision:d1")).toBe('Sent "Hi" from me@gmail.com to anna@acme.com (message s1, thread t1); Gmail lists it under SENT.');
     expect(send).toHaveBeenCalledWith("user:o", null, action.mail, "review");
     expect(thread).toHaveBeenCalledWith("user:o", null, "me@gmail.com", "t1");
-    expect(await sendApprovedMail({ send, thread: listed(["DRAFT"]), readableAccounts } as never, "user:o", action, "nous_decision:d1")).toMatch(/^NOT verified as sent: .* does not list it under SENT\. Do not send it again/);
-    expect(await sendApprovedMail({ send, thread: vi.fn(async () => { throw new Error("rate limit"); }), readableAccounts } as never, "user:o", action, "nous_decision:d1")).toContain("(the thread could not be read)");
+    expect(await sendApprovedMail({ send, thread: listed(["DRAFT"]), readableAccounts } as never, "user:o", action, "nous_decision:d1")).toMatchObject({ outcomeCode: "UNCONFIRMED", outcome: expect.stringMatching(/^NOT verified as sent: .* does not list it under SENT\. Do not send it again/) });
+    expect(await sendApprovedMail({ send, thread: vi.fn(async () => { throw new Error("rate limit"); }), readableAccounts } as never, "user:o", action, "nous_decision:d1")).toMatchObject({ outcome: expect.stringContaining("(the thread could not be read)") });
     await expect(sendApprovedMail(undefined, "user:o", action, "nous_decision:d1")).rejects.toThrow("Mail is unavailable");
   });
 
@@ -184,24 +184,24 @@ describe("Nous mail tools", () => {
     const messageId = /^Message-ID: <(.+)>$/m.exec(text)![1];
     expect(copies).toHaveBeenLastCalledWith("user:o", null, { account: "space_mailbox_2@gmail.com", labelId: "ALL", q: `rfc822msgid:${messageId}`, max: 1 });
     // A retry of the same decision delivers nothing.
-    expect(await sendApprovedMail(mail as never, "user:o", action, "nous_decision:9529ec6c", route)).toMatch(/^Not sent again: decision nous_decision:9529ec6c already went to public-host Exim \(.*delivered\)/);
+    expect(await sendApprovedMail(mail as never, "user:o", action, "nous_decision:9529ec6c", route)).toMatchObject({ outcomeCode: "UNCONFIRMED", outcome: expect.stringMatching(/^Not sent again: decision nous_decision:9529ec6c already went to public-host Exim \(.*delivered\)/) });
     expect(deliver).toHaveBeenCalledTimes(1);
     // No copy under SENT: NOT verified, and still never a second delivery.
     const other = { ...action, mail: { ...action.mail, threadId: undefined, inReplyToMessageId: undefined } };
-    expect(await sendApprovedMail(mail as never, "user:o", other, "nous_decision:other", route)).toMatch(/^NOT verified as sent: public-host Exim took .* Do not send it again/);
+    expect(await sendApprovedMail(mail as never, "user:o", other, "nous_decision:other", route)).toMatchObject({ outcomeCode: "UNCONFIRMED", outcome: expect.stringMatching(/^NOT verified as sent: public-host Exim took .* Do not send it again/) });
     // Findings 9/12: the relayed copy filed under INBOX, with no bounce naming it, verifies the send; a bounce fails it; a retry verifies, never resends.
     const inbox = { ...other, mail: { ...other.mail, subject: "Inbox copy" } };
     copies.mockResolvedValueOnce({ threads: [{ threadId: "c2", labelIds: ["INBOX", "UNREAD"] }], nextPageToken: null }).mockResolvedValueOnce({ threads: [], nextPageToken: null });
     expect(await sendApprovedMail(mail as never, "user:o", inbox, "nous_decision:inbox", route)).toMatch(/^Sent "Inbox copy" .*; its copy reached space_mailbox_2@gmail\.com through the relay \(thread c2, filed under INBOX, UNREAD\), and no bounce names it\.$/);
     copies.mockResolvedValueOnce({ threads: [{ threadId: "c2", labelIds: ["INBOX"] }], nextPageToken: null }).mockResolvedValueOnce({ threads: [], nextPageToken: null });
-    expect(await sendApprovedMail(mail as never, "user:o", inbox, "nous_decision:inbox", route)).toMatch(/^Not sent again: decision nous_decision:inbox already went to public-host Exim \(Message-ID <.+>\); its copy reached/);
+    expect(await sendApprovedMail(mail as never, "user:o", inbox, "nous_decision:inbox", route)).toMatchObject({ outcomeCode: "UNCONFIRMED", outcome: expect.stringMatching(/^Not sent again: decision nous_decision:inbox already went to public-host Exim \(Message-ID <.+>\); its copy reached/) });
     copies.mockResolvedValueOnce({ threads: [{ threadId: "c3", labelIds: ["INBOX"] }], nextPageToken: null }).mockResolvedValueOnce({ threads: [{ threadId: "b1", labelIds: ["INBOX"] }], nextPageToken: null });
     await expect(sendApprovedMail(mail as never, "user:o", { ...inbox, mail: { ...inbox.mail, subject: "Bounced" } }, "nous_decision:bounce", route)).rejects.toThrow(/bounced: .*thread b1/);
     expect(deliver).toHaveBeenCalledTimes(4);
     // A failed delivery keeps the lock: the retry is refused, not resent.
     deliver.mockRejectedValueOnce(new Error("public-host Exim did not take it: ssh: connect to host"));
     await expect(sendApprovedMail(mail as never, "user:o", other, "nous_decision:failed", route)).rejects.toThrow(/did not take it.*It is not sent again \(lock /);
-    expect(await sendApprovedMail(mail as never, "user:o", other, "nous_decision:failed", route)).toMatch(/^Not sent again: .*failed: public-host Exim did not take it/);
+    expect(await sendApprovedMail(mail as never, "user:o", other, "nous_decision:failed", route)).toMatchObject({ outcomeCode: "UNCONFIRMED", outcome: expect.stringMatching(/^Not sent again: .*failed: public-host Exim did not take it/) });
     expect(deliver).toHaveBeenCalledTimes(5);
     // An unknown From with no Gmail account is never delivered.
     await expect(sendApprovedMail(mail as never, "user:o", { ...other, mail: { ...other.mail, account: "who@spaceapp.example" } }, "nous_decision:x", route)).rejects.toThrow("who@spaceapp.example is neither a connected Gmail account nor a company identity");
@@ -225,7 +225,7 @@ describe("Nous mail tools", () => {
     const { mail, agentFiles, tools } = deps();
     expect((await tools.space_mail_modify({ account: "me@gmail.com", threadId: "t1", action: "label" }, ctx)).ok).toBe(false);
     expect((await tools.space_mail_modify({ account: "me@gmail.com", threadId: "t1", action: "archive" }, ctx)).ok).toBe(true);
-    expect(mail.modify).toHaveBeenCalledWith("user:o", "t1", { account: "me@gmail.com", action: "archive" });
+    expect(mail.modify).toHaveBeenCalledWith("user:o", "t1", { account: "me@gmail.com", action: "archive" }, false);
     // #1 is the first listed file: the inline logo is not listed, as in space_mail_read.
     const saved = await tools.space_mail_save_attachment({ account: "me@gmail.com", threadId: "t1", attachment: "#1" }, ctx);
     expect(saved).toMatchObject({ ok: true, display: "Saved Invoice 7.pdf to Agent Files › Documents/Mail" });

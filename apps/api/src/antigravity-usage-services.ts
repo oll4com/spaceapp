@@ -119,18 +119,8 @@ export function parseAntigravityQuotaSummary(
   };
 
   // "Gemini 4 Argon" also names Gemini: only the family group counts as Gemini.
-  const geminiGroupData = groups.find((g) => groupKey(g) === "gemini")
-    ?? groups.find((g) => /^gemini models?$/i.test(String(g.displayName ?? "").trim()));
-
-  const claudeGroupData = groups.find((g) => groupKey(g) === "3p") ?? groups.find((g) => {
-    const name = String(g.displayName ?? "").toLowerCase();
-    const buckets = Array.isArray(g.buckets) ? (g.buckets as Array<Record<string, unknown>>) : [];
-    return (
-      name.includes("claude") ||
-      name.includes("gpt") ||
-      buckets.some((b) => String(b.bucketId ?? "").includes("3p"))
-    );
-  });
+  const geminiGroupData = groups.find((g) => groupKey(g) === "gemini");
+  const claudeGroupData = groups.find((g) => groupKey(g) === "3p");
 
   const gemini = extractGroup(geminiGroupData, "Gemini Models");
   const claude = extractGroup(claudeGroupData, "Claude and GPT models");
@@ -140,6 +130,7 @@ export function parseAntigravityQuotaSummary(
     const rawBuckets = Array.isArray((userQuotaData as Record<string, unknown>).buckets)
       ? ((userQuotaData as Record<string, unknown>).buckets as Array<Record<string, unknown>>)
       : [];
+    // format: id-prefix
     const geminiBuckets = rawBuckets.filter((b) => /^gemini/i.test(String(b?.modelId ?? "")) && toPercent(b?.remainingFraction) !== null);
     const weeklyOnly = claude.fiveHourRemainingPercent === null && claude.weeklyRemainingPercent !== null;
     const isWeekly = (b: Record<string, unknown>) =>

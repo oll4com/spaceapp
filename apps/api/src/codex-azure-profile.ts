@@ -6,6 +6,7 @@ import { execFile } from "./safe-child-process.js";
 
 export const codexAzureProfileId = "space-gateway-azure";
 // The provider menu's pins: one Azure resource or one ChatGPT account of Space Gateway (operator 17/12), by its gw_account id.
+// format: id-prefix
 const pinnedProfile = /^space-gateway-(azure|chatgpt)-([0-9a-f]{32})$/;
 /** Azure, pooled or one pinned resource: Azure's catalog, readiness and TPM throttles apply. */
 export const isCodexAzureProfile = (id: string | null | undefined) => id === codexAzureProfileId || pinnedProfile.exec(id ?? "")?.[1] === "azure";

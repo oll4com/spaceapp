@@ -92,7 +92,7 @@ describe("Antigravity helpers", () => {
       .toEqual({ accessToken: "at", refreshToken: "rt", expiresAtMs: Date.parse("2030-01-10T01:00:00Z"), email: "b@example.com", subject: null });
     expect(() => parseAntigravityTokenFile("{}")).toThrow(/refresh token/);
     expect(parseQuotaSummary({ groups: [
-      { displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 0.25, resetTime: "2030-01-10T05:00:00Z" }, { window: "weekly", remainingFraction: 0.9 }] },
+      { displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.25, resetTime: "2030-01-10T05:00:00Z" }, { bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.9 }] },
       { displayName: "Claude and GPT models", buckets: [{ bucketId: "3p-5h", remainingFraction: 1 }] }
     ] })).toEqual({
       gemini: { fiveHourUsedPercent: 75, fiveHourResetAt: "2030-01-10T05:00:00Z", weeklyUsedPercent: 10, weeklyResetAt: null },
@@ -283,7 +283,7 @@ describe("Antigravity proxy", () => {
     expect(settled[0]).toMatchObject({ keyId: "gw_key:box", inputTokens: 1200, outputTokens: 7, model: "gemini-3.8-flash-high",
       costMicros: Math.round(400 * 0.75 + 800 * 0.075 + 10 * 3.75) });
     // A model the gateway cannot price would never count against the cap: refused before any upstream call.
-    const unpriced = await call("claude-opus-5-5-high");
+    const unpriced = await call("claude-opus-9-9-high");
     expect(unpriced.statusCode).toBe(400);
     limit.currentValue = 5_000_000;
     const over = await call();
@@ -334,7 +334,7 @@ describe("Antigravity proxy", () => {
 
   it("takes an account Google disabled for Terms of Service out of rotation and logs why the last call failed (25/11)", async () => {
     const tosError = () => json({ error: { code: 403, message: "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
-      status: "PERMISSION_DENIED" } }, 403);
+      status: "PERMISSION_DENIED", details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "TOS_VIOLATION" }] } }, 403);
     const { post, calls, repository } = await setup((token) => (token === "token-a" ? tosError() : reply("from b")));
     expect((await post("/v1internal:streamGenerateContent?alt=sse", generate())).body).toContain("from b");
     const a = (await repository.listAccounts()).find((account) => account.id === accountA)!;
@@ -713,7 +713,7 @@ describe("Antigravity import", () => {
     const fetchImpl = vi.fn(async (url: string) => {
       if (url.endsWith("/token")) return json({ access_token: "fresh", expires_in: 3600 });
       if (url.includes("loadCodeAssist")) return json({ cloudaicompanionProject: "proj-9", paidTier: { id: "g1-pro-tier", name: "Google AI Pro" } });
-      return json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 0.5 }] }] });
+      return json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.5 }] }] });
     }) as unknown as typeof fetch;
     const app = Fastify();
     registerAntigravitySignInRoutes(app, { repository, pool, cipher: () => cipher, internalToken: "internal", fetchImpl, now: () => nowMs });

@@ -41,7 +41,7 @@
   min-height: 2rem;
   padding: 0.25rem 0.9rem;
   border: 1px solid var(--border-color, rgba(255, 255, 255, 0.16));
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: var(--surface-2, rgba(255, 255, 255, 0.06));
   color: inherit;
   font: inherit;
@@ -64,8 +64,8 @@
   justify-content: center;
   gap: 0.5rem;
   padding: 0.4rem 0.6rem;
-  border-radius: 0.5rem;
+  border-radius: var(--space-radius-md);
   background: rgba(20, 20, 20, 0.92);
   color: #e6e6e6;
-  font-size: 0.8rem;
+  font-size: var(--space-font-size-sm);
 }

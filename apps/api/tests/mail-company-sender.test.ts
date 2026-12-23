@@ -13,31 +13,32 @@ describe("company sender (operator 19/12, BytePlus mailrev:y_l72zfyJa8p)", () =>
     { address: at("spaceapp.dev"), kind: "CORRESPONDENCE", source: "SpaceApp follow-up", at: "2026-12-04T10:00:00Z", to: ["someone@example.invalid"] },
     { address: at("nousapp.dev"), kind: "INBOUND", source: "their confirmation", at: "2026-12-13T02:00:00Z" },
   ];
-  it("answers a TOP IMPORTS (Nous) mail from nousapp.dev, never INTRATRADE's spaceapp.dev", () => {
+  it("answers a EXAMPLECO (Nous) mail from nousapp.dev, never INTRATRADE's spaceapp.dev", () => {
     expect(resolveSender(evidence, ["someone@example.invalid"]).from).toBe(at("spaceapp.dev")); // the 19/12 mistake without the rule
     const companies = mailCompanies([], "t1", "about the Nous app", evidence);
-    expect(companies).toEqual(["TOP IMPORTS"]);
+    expect(companies).toEqual(["EXAMPLECO"]);
     expect(resolveSender(evidence.filter((row) => fitsCompanies(row.address, companies)), ["someone@example.invalid"]).from).toBe(at("nousapp.dev"));
     expect(fitsCompanies(at("spaceapp.dev"), companies)).toBe(false);
   });
-  it("sends nothing for EXAMPLECO (no address until its new site) and nothing from Exampleco.gr", () => {
-    expect(mailCompanies([], "t1", "by EXAMPLECO SINGLE MEMBER P.C.", evidence)).toEqual(["EXAMPLECO"]);
-    expect(fitsCompanies(at("nousapp.dev"), ["EXAMPLECO"])).toBe(false);
-    expect(fitsCompanies("someone@example.invalid", ["EXAMPLECO"])).toBe(false);
+  it("speaks for TOP IMPORTS from nousapp.dev only where its program or mail names it, and sends nothing from Exampleco.gr", () => {
+    expect(mailCompanies([program("TOP IMPORTS", "t1")], "t1", "hello", evidence)).toEqual(["TOP IMPORTS"]);
+    expect(mailCompanies([], "t1", "by TOP IMPORTS SINGLE MEMBER LTD", evidence)).toEqual(["TOP IMPORTS"]);
+    expect(fitsCompanies(at("nousapp.dev"), ["TOP IMPORTS"])).toBe(true);
+    expect(fitsCompanies(at("spaceapp.dev"), ["TOP IMPORTS"])).toBe(false);
     expect(fitsCompanies(at("Exampleco.gr"), [])).toBe(false);
   });
   it("takes the company from the thread's program first, then our companies it names, then the thread's address", () => {
     expect(mailCompanies([program("INTRATRADE", "t1")], "t1", "TOP IMPORTS", evidence)).toEqual(["INTRATRADE"]);
-    expect(mailCompanies([program(null, "t1"), program("UNBOXEXPERT (OLL4.COM)", "t2")], "t1", "UnboxExpert", evidence)).toEqual(["TOP IMPORTS"]);
+    expect(mailCompanies([program(null, "t1"), program("UNBOXEXPERT (OLL4.COM)", "t2")], "t1", "UnboxExpert", evidence)).toEqual(["EXAMPLECO"]);
     expect(mailCompanies([], undefined, "hello", [])).toEqual([]);
     // Verify 19/12: the SpaceApp BytePlus thread (program company unset, only our follow-ups in it) passed nousapp.dev.
     const ours: SenderEvidence[] = [{ address: at("spaceapp.dev"), kind: "CORRESPONDENCE", source: "follow-up", at: "2026-12-04T10:00:00Z", inThread: true }];
     expect(mailCompanies([program(null, "t2")], "t2", "follow-up", ours)).toEqual(["INTRATRADE"]);
-    expect(mailCompanies([], "t1", "hello", [...ours, ...evidence])).toEqual(["TOP IMPORTS"]);
+    expect(mailCompanies([], "t1", "hello", [...ours, ...evidence])).toEqual(["EXAMPLECO"]);
   });
   it("lets addresses on domains no company owns, and mail for no known company, pass", () => {
     expect(fitsCompanies("someone@example.invalid", ["INTRATRADE"])).toBe(true);
     expect(fitsCompanies(at("spaceapp.dev"), [])).toBe(true);
-    expect(fitsCompanies(at("nousapp.dev", "dev"), ["TOP IMPORTS"])).toBe(true);
+    expect(fitsCompanies(at("nousapp.dev", "dev"), ["EXAMPLECO"])).toBe(true);
   });
 });

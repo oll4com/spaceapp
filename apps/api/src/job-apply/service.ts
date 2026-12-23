@@ -19,6 +19,7 @@ import {
   isImportedJobApplication,
   jobApplyMailboxConfigSchema,
   jobApplyMailboxConnected,
+  JOB_APPLY_IMPORTED_ID,
   JOB_APPLY_IMPORTED_URL_PREFIX,
   JOB_APPLY_MAIL_CATEGORIES,
   JOB_APPLY_MAIL_LABELS,
@@ -84,7 +85,7 @@ import {
   type NousJobReport,
   type TaskItem
 } from "@space/contracts";
-import type { CopilotRunStarter, NeedsYouStated } from "@space/contracts";
+import { withHoldCode, type CopilotRunStarter, type NeedsYouStated } from "@space/contracts";
 import { latestRunStart } from "../copilot-run-starter.js";
 import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
 import type { JobApplicationFieldRecord, JobApplicationRecord, JobApplyEventRecord, JobApplyMemoryRecord, JobApplyProfileRecord, JobApplyRepository, JobApplyRunRecord } from "@space/db";
@@ -100,9 +101,14 @@ import { createSalaryResearch, salaryResearchNote, type SalaryResearch, type Sal
 import { CONFIRMATION_SEARCH_TERMS, companyKey, GmailMailboxError, matchConfirmationEmail, openGmailMailbox, searchGmail } from "./gmail-mailbox.js";
 import { ensureJobApplyLabels, fileGmailThreads, jobGmailAccount, gmailLabelThreads, gmailMessageText, gmailThreadIds, gmailThreadNewestAt, unlabelGmailMessages, listGmailTriageMessages } from "./gmail-organize.js";
 import { cleanupJobMailLabels, cleanupNote } from "./mail-label-cleanup.js";
-import { closeInterviewTask, findThreadTask, interviewStage, recordInterviewTask, remindInterviews, setInterviewDeadline, siblingDeadline, taskDeadline, threadAppointments, type InterviewNotifications, type InterviewRequest, type PassMail } from "./interview-tasks.js";
-import { classifyApplicationMail, digestQuery, displaySender, hasReceiptSubject, isApplicationMail, isJobAlert, isJobDigest, isJobReceipt, matchApplicationCompany, reportsCompletion, senderAddress, triageQueries } from "./mail-triage.js";
+import { rememberReads } from "../claude-text-read.js";
+import type { TextClassify, TextRead } from "../text-classifier.js";
+import { bookInterview, lacksAppointment } from "./interview-appointment.js";
+import { appointmentEndsAhead, closeInterviewTask, findThreadTask, interviewStage, JOB_REJECTION_FROM, recordInterviewTask, remindInterviews, setInterviewDeadline, taskDeadline, taskThread, threadAppointments, type InterviewNotifications, type InterviewRequest, type PassMail } from "./interview-tasks.js";
+import { applicationMailCategory, applicationMailKind, digestQuery, displaySender, isApplicationMail, isDigestSender, isJobDigest, matchApplicationCompany, senderAddress, triageQueries, type ApplicationMailKind } from "./mail-triage.js";
+import { isPrecheckSample, type PostingPrecheck } from "./posting-precheck.js";
 import { extractCode, extractLinksFromText, type MailboxFactory, type MailboxMessageSummary, type MailboxReader } from "./mailbox.js";
+import { JOB_ACTION_NEEDED, JOB_NOTICE_TASK } from "../space-lines.js";
 
 /** The owner's Google connector (Space Dots), used for the one Google account Job Copilot works with. */
 export interface JobApplyGoogleAccess {
@@ -113,7 +119,7 @@ export interface JobApplyGoogleAccess {
   googleCapabilities(owner: string, email: string): Promise<ConnectorCapability[]>;
   googleAccessToken(owner: string, email: string, capability: ConnectorCapability): Promise<string>;
   /** Connector gateway tools (mail.search, mail.read, mail.draft, calendar.list, calendar.create). */
-  tool(owner: string, toolId: string, args: Record<string, unknown>): Promise<{ status: "COMPLETED"; result: unknown } | { status: "BLOCKED"; statusReason: string }>;
+  tool(owner: string, toolId: string, args: Record<string, unknown>): Promise<{ status: "COMPLETED"; result: unknown } | { status: "BLOCKED"; statusReason: string; code?: string }>;
 }
 
 export interface JobApplyServiceOptions {
@@ -138,6 +144,12 @@ export interface JobApplyServiceOptions {
   google?: () => JobApplyGoogleAccess | null;
   /** Gmail API fetch; tests inject a fake. */
   gmailFetch?: typeof fetch;
+  /** Plan 3.2 (Φ3 (14)): what an application mail says, as one typed kind (mail-triage.ts). */
+  classify?: TextClassify;
+  /** Φ3 (17): reads a test or interview mail's kind and deadline (`readMailRequest`). */
+  read?: TextRead;
+  /** A cheap model's reading of a posting before the agent takes it; unset, every posting goes to the agent. */
+  precheck?: PostingPrecheck | undefined;
   /** Space notifications for the daily test and interview reminder; resolved late like Google. */
   notifications?: () => InterviewNotifications | null;
   /** Plan clipboard:7L5KyWp3kQsP step 3: the operator's pinned Space Memory entries sharing a question's words (their rules answer it). */
@@ -150,6 +162,9 @@ export class JobApplyMailboxError extends SpaceConflictError {}
 export interface JobApplyEventContext { paneId?: string | null; runId?: string | null }
 
 const MAX_CV_TEXT = 200_000;
+/** An application's mail-check notes: the import's claim nothing confirmed yet, and the confirmation found. */
+const NOT_CHECKED_YET = "; no confirmation email checked yet";
+const CONFIRMATION_NOTE = "confirmation email ";
 const APPLIED_STATUSES: JobApplicationStatus[] = ["SUBMITTED", "VERIFIED"];
 const SALARY_WORDS = /salar|compensation|remuneration|\bwages?\b|\bpay\b|μισθ|αμοιβ/iu;
 const STATUS_EVENT: Partial<Record<JobApplicationStatus, JobApplyEventType>> = {
@@ -200,6 +215,15 @@ function toRun(record: JobApplyRunRecord): JobApplyRun {
   return jobApplyRunSchema.parse({ ...record, counters: { taken: 0, submitted: 0, verified: 0, failed: 0, needsUser: 0, ...record.counters } });
 }
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The Greenhouse or Ashby board a posting's URL names. Not Lever: the operator skips applications hosted there. */
+function boardOfPosting(raw: string): Array<{ ats: JobApplyDiscoverySite; token: string }> {
+  if (!URL.canParse(raw)) return [];
+  const url = new URL(raw);
+  const ats = url.hostname === "jobs.ashbyhq.com" ? "ashby" : url.hostname.endsWith(".greenhouse.io") ? "greenhouse" : null;
+  const token = url.searchParams.get("for") ?? url.pathname.split("/")[1] ?? "";
+  // format: id-prefix
+  return ats && token !== "embed" && /^[a-z0-9][a-z0-9._-]{0,80}$/i.test(token) ? [{ ats, token }] : [];
+}
 /** Earlier-tracker outcomes: sent (a claim, SUBMITTED), queued, and not sent (FAILED, with what happened). */
 const CSV_SENT_OUTCOMES = new Set(["applied", "submitted", "verified"]);
 const CSV_QUEUED_OUTCOMES = new Set(["queued", "pending"]);
@@ -293,12 +317,16 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
   const ownerDirOf = (owner: string) => join(options.jobApplyRoot, owner.replace(/[^A-Za-z0-9_-]/g, "_"));
   const { repository, crypto } = options;
   const discovery = options.discovery ?? createDiscovery();
+  // Remembered, as the backfill asks again every pass about a thread it could not book.
+  const bookingRead = options.read && rememberReads(options.read, join(options.artifactRoot, "interview-reads.jsonl"));
   const salary = options.salary ?? createSalaryResearch({ cacheFile: join(options.jobApplyRoot, "salary-research-cache.json") });
   /** owner|day the test and interview reminder went out. */
   const remindersSent = new Set<string>();
   // shortcut: application mail no rule places carries no label now (3/11), so its ids are kept in memory and later passes skip it unread;
   // an API restart reads it once more. Cleared past 20,000 (memory), when the next passes read it once more.
   const unplaced = new Set<string>();
+  // The classifier's answer per mail, so mail that stays in the inbox is asked once, not every pass.
+  const mailKinds = new Map<string, ApplicationMailKind>();
 
   async function profileRecord(owner: string): Promise<JobApplyProfileRecord> {
     return (await repository.getProfile(owner)) ?? repository.upsertProfile(owner, {});
@@ -336,6 +364,8 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
 
   /** Active space_job_next pollers per pane: a Start with none waiting must send the kickoff prompt again. */
   const nextJobWaiters = new Map<string, number>();
+  /** Pre-checks under way by posting, so two pollers of a pane share one reading. */
+  const prechecks = new Map<string, Promise<boolean>>();
   function summarizeCounters(counters: Record<string, number>): string {
     return `${counters.submitted ?? 0} submitted, ${counters.verified ?? 0} verified, ${counters.failed ?? 0} failed, ${counters.needsUser ?? 0} need you${counters.skipped ? `, ${counters.skipped} skipped` : ""}`;
   }
@@ -480,12 +510,21 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
     if (next && !canTransitionJobApplication(current.status as JobApplicationStatus, next)) {
       throw new SpaceConflictError(`Application ${id} cannot move from ${current.status} to ${next}.`);
     }
-    if (next === "VERIFIED") {
+    if (current.status === "VERIFIED" && next === "FAILED" && !patch.notes?.trim()) {
+      throw new SpaceConflictError("VERIFIED to FAILED needs notes: why the application was not sent.");
+    }
+    const touchesProof = patch.evidenceArtifactIds !== undefined || patch.externalConfirmation !== undefined;
+    if (next === "VERIFIED" || (!next && current.status === "VERIFIED" && touchesProof)) {
       const evidence = patch.evidenceArtifactIds ?? current.evidenceArtifactIds;
       const confirmation = patch.externalConfirmation === undefined ? current.externalConfirmation : patch.externalConfirmation;
       if (evidence.length === 0 && !confirmation) {
         throw new SpaceConflictError("VERIFIED needs evidence: a confirmation screenshot artifact or a confirmation reference.");
       }
+    }
+    // It may have been sent. Reads the stored row, so clearing the proof is its own recorded update, never part of the requeue.
+    // Without proof a SUBMITTED row that failed may be queued again: appliedAt proves nothing, importCsv writes it on unsent rows too.
+    if (current.status === "FAILED" && next === "QUEUED" && (current.externalConfirmation || current.evidenceArtifactIds.length > 0)) {
+      throw new SpaceConflictError("FAILED to QUEUED is refused while the application holds a confirmation or evidence: it may already have been sent. Only when it is certain that it was not, clear both in a separate update first.");
     }
     return current;
   }
@@ -644,7 +683,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         const outcome = await google.tool(owner, toolId, { ...rest, account: email });
         if (outcome.status === "COMPLETED") return outcome.result as Record<string, unknown>;
         // The connector words a lapsed grant for Dots ("Reconnect it in the Tools view").
-        throw new SpaceConflictError(/expired or was revoked/.test(outcome.statusReason)
+        throw new SpaceConflictError(outcome.code === "CONNECTOR_RECONNECT"
           ? `Google access for ${email} expired or was revoked. Allow Gmail & Calendar again in Job Copilot Setup → Google account.`
           : outcome.statusReason);
       };
@@ -704,13 +743,13 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         // A row with no match is only "not confirmed" when every account was read in full.
         if (!hit && accountErrors.length) { unchecked += 1; continue; }
         // One current mail-check note: earlier results and the import's "not checked yet" give way to this one.
-        const notes = (row.notes ?? "").split(" | ").filter(Boolean).map((segment) => segment.replace(/; no confirmation email checked yet$/, ""))
-          .filter((segment) => !segment.startsWith(JOB_APPLY_NO_CONFIRMATION_NOTE) && !segment.startsWith("confirmation email "));
+        const notes = (row.notes ?? "").split(" | ").filter(Boolean).map((segment) => segment.endsWith(NOT_CHECKED_YET) ? segment.slice(0, -NOT_CHECKED_YET.length) : segment)
+          .filter((segment) => !segment.startsWith(JOB_APPLY_NO_CONFIRMATION_NOTE) && !segment.startsWith(CONFIRMATION_NOTE));
         if (hit) {
           confirmed += 1;
           const day = hit.receivedAt?.slice(0, 10) ?? checkedOn;
           await repository.updateApplication(owner, row.id, { status: "VERIFIED", externalConfirmation: `Gmail ${hit.account}: "${hit.subject}" ${day}`.slice(0, 500),
-            notes: [...notes, `confirmation email ${day}`].join(" | ").slice(0, 4000) });
+            notes: [...notes, `${CONFIRMATION_NOTE}${day}`].join(" | ").slice(0, 4000) });
         } else {
           await repository.updateApplication(owner, row.id, { notes: [...notes, `${JOB_APPLY_NO_CONFIRMATION_NOTE} (checked ${checkedOn})`].join(" | ").slice(0, 4000) });
         }
@@ -789,7 +828,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         try {
           const accessToken = await google.googleAccessToken(owner, email, "MAIL_ORGANIZE");
           let labels = await ensureJobApplyLabels({ accessToken, fetchImpl: options.gmailFetch });
-          const cleanup = await cleanupJobMailLabels({ accessToken, fetchImpl: options.gmailFetch, account: email, labels, nowMs });
+          const cleanup = await cleanupJobMailLabels({ accessToken, fetchImpl: options.gmailFetch, account: email, labels, nowMs, classify: options.classify });
           if (cleanup) {
             await record(owner, { paneId, type: "MAIL", payload: { category: "CLEANUP", ...cleanup }, message: cleanupNote(cleanup) });
             labels = await ensureJobApplyLabels({ accessToken, fetchImpl: options.gmailFetch });
@@ -797,9 +836,18 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
           // Interview and Old Interview are ours too: a booked thread moved there lost Action needed and was announced again every pass (operator 4/12, ScaleWiser x12).
           const ours = new Set(labels.all);
           if (unplaced.size > 20_000) unplaced.clear();
+          if (mailKinds.size > 20_000) mailKinds.clear();
           const unplacedKey = (messageId: string) => `${owner}\n${email}\n${messageId}`;
-          const messages = (await listGmailTriageMessages({ accessToken, fetchImpl: options.gmailFetch, query: triageQueries(companies.map((row) => row.company)), max: 300 }))
-            .filter((message) => !message.labelIds.some((label) => ours.has(label)) && !unplaced.has(unplacedKey(message.messageId)) && (isApplicationMail(message, companies) || hasReceiptSubject(message)));
+          const kindOf = async (message: { messageId: string; from: string; subject: string; listUnsubscribe?: boolean }, text: () => Promise<string>) => {
+            const key = unplacedKey(message.messageId), kind = mailKinds.get(key) ?? await applicationMailKind({ ...message, text: await text() }, options.classify);
+            if (kind) mailKinds.set(key, kind);
+            return kind;
+          };
+          const list = (query: string | string[]) => listGmailTriageMessages({ accessToken, fetchImpl: options.gmailFetch, query, max: 300 });
+          const [known, ...named] = triageQueries(companies.map((row) => row.company));
+          const found = [...await list(known!), ...(await list(named)).filter((message) => isApplicationMail(message, companies))];
+          const messages = [...new Map(found.map((message) => [message.messageId, message])).values()]
+            .filter((message) => !message.labelIds.some((label) => ours.has(label)) && !unplaced.has(unplacedKey(message.messageId)) && !isDigestSender(message));
           const filed: Record<JobApplyMailCategory, string[]> = { CONFIRMATION: [], REJECTION: [], ACTION_NEEDED: [] };
           // The newest placed mail of each thread decides its one label.
           const threadFiling = new Map<string, { category: JobApplyMailCategory; at: string }>();
@@ -810,9 +858,9 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
           // shortcut: 100 read a pass (with up to 300 listed, about 400 Gmail calls, far under its per-user rate); a larger backlog clears over the next 15-minute passes.
           for (const message of messages.slice(0, 100)) {
             const text = await gmailMessageText({ accessToken, fetchImpl: options.gmailFetch, messageId: message.messageId, max: 6000 }).catch(() => message.snippet);
-            if (!isApplicationMail(message, companies) && !isJobReceipt({ ...message, text })) continue;
             result.scanned += 1;
-            const category = classifyApplicationMail({ ...message, text }, nowMs);
+            const kind = await kindOf(message, async () => text);
+            const category = kind && applicationMailCategory(message, kind, nowMs);
             if (!category) { result.skipped += 1; continue; }
             const application = matchApplicationCompany(message, companies);
             const sender = displaySender(message.from);
@@ -821,15 +869,15 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
             filed[category].push(message.messageId);
             const at = message.receivedAt ?? "";
             if ((threadFiling.get(message.threadId)?.at ?? "") <= at) threadFiling.set(message.threadId, { category, at });
-            if (category === "REJECTION" || (category === "CONFIRMATION" && reportsCompletion(text))) threadMail.push({ threadId: message.threadId, messageId: message.messageId, ask: null });
+            if (category === "REJECTION" || kind === "TEST_DONE") threadMail.push({ threadId: message.threadId, messageId: message.messageId, ask: null });
             if (category === "ACTION_NEEDED") {
               threadMail.push({ threadId: message.threadId, messageId: message.messageId, ask: { account: email, threadId: message.threadId, subject: message.subject, from: message.from, text, sentAt: message.receivedAt, application } });
               notices.push({ paneId, applicationId: application?.id ?? null, type: "MAIL",
-                message: `Action needed: ${message.subject || "(no subject)"} from ${sender}`.slice(0, 1000),
+                message: `${JOB_ACTION_NEEDED}${message.subject || "(no subject)"} from ${sender}`,
                 payload: { category, account: email, messageId: message.messageId, threadId: message.threadId, from: senderAddress(message.from), subject: message.subject.slice(0, 300), receivedAt: message.receivedAt } });
             } else if (category === "REJECTION" && application) {
               notices.push({ paneId, applicationId: application.id, type: "MAIL",
-                message: `Rejection email from ${sender}: ${message.subject || "(no subject)"}`,
+                message: `${JOB_REJECTION_FROM}${sender}: ${message.subject || "(no subject)"}`,
                 payload: { category, account: email, messageId: message.messageId, subject: message.subject.slice(0, 300), receivedAt: message.receivedAt } });
             }
           }
@@ -842,33 +890,40 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
           // the labels are on, so a lost notice would not come back.
           for (const mail of threadMail.reverse()) {
             if (!mail.ask) { await closeInterviewTask(options.store, owner, mail.threadId).catch(() => null); continue; }
-            const task = await recordInterviewTask(options.store, owner, mail.ask, siblingDeadline(mail.ask, passMails)).catch(() => null);
+            const task = await recordInterviewTask(options.store, owner, mail.ask, { read: options.read, passMails }).catch(() => null);
+            const booked = task && await bookInterview(options.store, owner, task, mail.ask, bookingRead, nowMs).catch(() => null);
             // The notice names the task, so Nous reads "deadline not stated", what was searched, and goes to find it.
             const notice = notices.find((item) => item.payload?.messageId === mail.messageId && item.payload?.category === "ACTION_NEEDED");
             const searched = `this mail${mail.ask.application ? ` and ${mail.ask.application.company}'s other mail within the hour` : ""}`;
-            if (notice && task) notice.message = `${notice.message}. Task: ${task.title}${taskDeadline(task) ? "" : ` (no date, time or "within/valid for N hours/days" in ${searched}: find the deadline in the thread and record it)`}`.slice(0, 1000);
+            if (notice && task) notice.message = `${notice.message}${JOB_NOTICE_TASK}${task.title}${taskDeadline(task) ? "" : ` (no date, time or "within/valid for N hours/days" in ${searched}: find the deadline in the thread and record it)`}${booked ? ` (already in Appointments, ${booked.id}: no card for the operator)` : ""}`;
           }
           for (const notice of notices) await record(owner, notice);
-          const digests = (await listGmailTriageMessages({ accessToken, fetchImpl: options.gmailFetch, query: digestQuery(), max: 50 })).filter(isJobDigest).map((message) => message.messageId);
+          const digests: string[] = [];
+          for (const message of await listGmailTriageMessages({ accessToken, fetchImpl: options.gmailFetch, query: digestQuery(), max: 50 })) {
+            const text = () => gmailMessageText({ accessToken, fetchImpl: options.gmailFetch, messageId: message.messageId, max: 6000 }).catch(() => message.snippet);
+            if (await isJobDigest(message, () => kindOf(message, text))) digests.push(message.messageId);
+          }
           await unlabelGmailMessages({ accessToken, fetchImpl: options.gmailFetch, messageIds: digests, labelIds: ["INBOX", ...labels.all] });
           result.digests += digests.length;
-          // Backfill: mail filed as Action needed earlier (or by the copilot) whose thread has no task yet; the next pass retries a failure.
+          // Backfill: mail filed as Action needed earlier (or by the copilot) whose thread has no task yet, or no appointment for its time; the next pass retries a failure.
           await (async () => {
             const filedEarlier = (await listGmailTriageMessages({ accessToken, fetchImpl: options.gmailFetch, query: "newer_than:60d", labelId: labels.ids.ACTION_NEEDED, max: 25 }))
               .filter((message) => message.labelIds.includes(labels.ids.ACTION_NEEDED));
             const threads = new Set(threadMail.map((mail) => mail.threadId));
-            // A job alert filed as Action needed before 2026-10-28 loses the label (it stays in the inbox) and gets no task.
-            const alerts = filedEarlier.filter((message) => isJobAlert(message)).map((message) => message.messageId);
-            await fileGmailThreads({ accessToken, fetchImpl: options.gmailFetch, threadIds: filedEarlier.filter((message) => alerts.includes(message.messageId)).map((message) => message.threadId),
-              labelId: null, archive: false, jobLabelIds: labels.all });
             for (const message of filedEarlier) {
-              if (alerts.includes(message.messageId)) continue;
               if (threads.has(message.threadId)) continue;
               threads.add(message.threadId);
-              if (await findThreadTask(options.store, owner, message.threadId)) continue;
+              const known = await findThreadTask(options.store, owner, message.threadId);
+              if (known && !await lacksAppointment(options.store, owner, known, email, message.threadId, nowMs)) continue;
               const text = await gmailMessageText({ accessToken, fetchImpl: options.gmailFetch, messageId: message.messageId, max: 6000 }).catch(() => message.snippet);
-              await recordInterviewTask(options.store, owner, { account: email, threadId: message.threadId, subject: message.subject, from: message.from, text, sentAt: message.receivedAt,
-                application: matchApplicationCompany(message, companies) });
+              // A job alert filed as Action needed before 2026-10-28 (no task) loses the label (it stays in the inbox) and gets no task; Φ3 (15): the classifier's kind says so.
+              if (!known && await applicationMailKind({ ...message, text }, options.classify) === "JOB_ALERT") {
+                await fileGmailThreads({ accessToken, fetchImpl: options.gmailFetch, threadIds: [message.threadId], labelId: null, archive: false, jobLabelIds: labels.all });
+                continue;
+              }
+              const mail = { account: email, threadId: message.threadId, subject: message.subject, from: message.from, text, sentAt: message.receivedAt, application: matchApplicationCompany(message, companies) };
+              const task = known ?? await recordInterviewTask(options.store, owner, mail, { read: options.read });
+              await bookInterview(options.store, owner, task, mail, bookingRead, nowMs).catch(() => null);
             }
           })().catch(() => undefined);
           // Interview stages (operator 27/11): Action needed keeps only a step we owe; a booked interview goes under Interview, a finished one or a closed process under Old Interview.
@@ -877,15 +932,15 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
             const booked = await gmailLabelThreads({ accessToken, fetchImpl: options.gmailFetch, labelId: labels.interview });
             const tasks = await threadTasks(owner);
             const appointments = await appointmentsFor(options.store)?.repository.list(owner, new Date(0).toISOString()) ?? [];
-            const taskOf = (threadId: string) => tasks.find((task) => task.objective.includes(`Gmail thread: ${threadId} (`)) ?? null;
+            const taskOf = (threadId: string) => tasks.find((task) => taskThread(task)?.threadId === threadId) ?? null;
             const threadOf = (ref: string) => {
               const gmail = /^gmail:([^:\s]+):(\S+)$/.exec(ref);
               const task = gmail ? null : tasks.find((item) => ref === item.id || ref === `task:${item.id}`);
-              const line = task ? /^Gmail thread: (\S+) \((.+)\)$/m.exec(task.objective) : null;
-              return gmail ? (gmail[1] === email ? gmail[2]! : null) : line?.[2] === email ? line[1]! : null;
+              const line = task ? taskThread(task) : null;
+              return gmail ? (gmail[1] === email ? gmail[2]! : null) : line?.account === email ? line.threadId : null;
             };
             // A booked interview whose thread a later receipt filed elsewhere comes back under Interview.
-            const ahead = appointments.filter((item) => item.kind === "INTERVIEW" && item.status === "UPCOMING" && Date.parse(item.startsAt) > nowMs)
+            const ahead = appointments.filter((item) => item.kind === "INTERVIEW" && item.status === "UPCOMING" && appointmentEndsAhead(item, nowMs))
               .map((item) => threadOf((item.sourceRef ?? "").split("#")[0]!)).filter((threadId): threadId is string => Boolean(threadId));
             const moves = { INTERVIEW: [] as string[], OLD_INTERVIEW: [] as string[] };
             for (const threadId of new Set([...asked, ...booked, ...ahead])) {
@@ -1126,6 +1181,12 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       }
       const updated = await repository.updateApplication(owner, id, patch);
       if (!updated) throw new SpaceNotFoundError(`Application ${id} was not found.`);
+      // The old proof of a possible send stays in the history.
+      if ((current.externalConfirmation && updated.externalConfirmation !== current.externalConfirmation)
+        || current.evidenceArtifactIds.some((artifactId) => !updated.evidenceArtifactIds.includes(artifactId))) {
+        await record(owner, { ...context, paneId: context.paneId ?? updated.paneId ?? null, applicationId: id, type: "NOTE", message: `Changed the confirmation or evidence of ${updated.company} · ${updated.role}`,
+          payload: { externalConfirmation: current.externalConfirmation, evidenceArtifactIds: current.evidenceArtifactIds } });
+      }
       const changed = update.status && update.status !== current.status ? update.status : null;
       const eventType = changed ? STATUS_EVENT[changed] : null;
       if (changed && eventType) {
@@ -1148,11 +1209,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const dayStart = new Date(now());
       dayStart.setUTCHours(0, 0, 0, 0);
       const todayCount = await repository.countApplications(owner, site, APPLIED_STATUSES, dayStart.toISOString());
-      const latest = (await repository.listApplications(owner, {}))
-        .filter((row) => row.ats === site && APPLIED_STATUSES.includes(row.status as JobApplicationStatus))
-        .map((row) => row.appliedAt ?? row.updatedAt)
-        .sort()
-        .at(-1) ?? null;
+      const latest = await repository.latestApplicationAt(owner, site, APPLIED_STATUSES);
       const cap = settings.dailyCaps[site];
       const spacingUntil = latest ? new Date(new Date(latest).getTime() + settings.minDelayMs).toISOString() : null;
       const companyHoldUntil = company ? jobApplicationQueueHolds((await repository.listQueue(owner, null)).map(toApplication), now()).holds.get(company.trim().toLowerCase()) ?? null : null;
@@ -1197,10 +1254,10 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       return (await repository.listMemory(owner, { query: query.query ?? null, site: query.site ?? null, company: query.company ?? null,
         kinds: query.kinds, keys: query.keys?.map(normalizeJobApplyKey).filter(Boolean), pinnedOnly: query.pinnedOnly, limit: query.limit })).map(toMemory);
     },
-    /** A recall counts as a use: recalled memories rank higher next time and show "used" in the rail. */
+    /** A recall that asks for something counts as a use (ranks higher, shows "used" in the rail); listing everything does not. */
     async recallMemory(owner: string, raw: JobApplyMemoryQuery): Promise<JobApplyMemory[]> {
       const memories = await this.listMemory(owner, raw);
-      await repository.touchMemory(owner, memories.map((memory) => memory.id), now());
+      if (raw.query || raw.keys?.length) await repository.touchMemory(owner, memories.map((memory) => memory.id), now());
       return memories;
     },
     async memoryCount(owner: string): Promise<number> {
@@ -1259,7 +1316,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const uploads = fields.filter((field) => field.fieldType === "file" && field.value);
       await record(owner, { ...context, paneId: context.paneId ?? application.paneId ?? null, applicationId, type: uploads.length === fields.length ? "UPLOAD" : "FIELD_FILLED",
         message: uploads.length === fields.length ? `Uploaded ${uploads.map((field) => field.value?.split("/").pop()).join(", ")}` : `Filled ${fields.length} field${fields.length === 1 ? "" : "s"} on ${steps.join(", ")}`,
-        payload: { count: fields.length, steps, labels: fields.map((field) => field.label).slice(0, 50) } });
+        payload: { count: fields.length, steps, labels: fields.map((field) => field.label) } });
       return records.map(toField);
     },
     /** An operator edit is the truth: the field becomes USER-sourced and the answer bank learns it. */
@@ -1374,7 +1431,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
             await this.startRun(owner, paneId, "AGENT");
             continue;
           }
-          let waitReason: "PAUSED" | "PACING" | "SETTINGS_PAUSED" = "PAUSED";
+          let waitReason: "PAUSED" | "PACING" | "SETTINGS_PAUSED" | "PRECHECK" = "PAUSED";
           let nextAllowedAt: string | null = null;
           if (run.status === "RUNNING") {
             const all = await repository.listQueue(owner, paneId);
@@ -1404,13 +1461,19 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
                 if (pacing.allowed) { picked = candidate; break; }
                 if (pacing.nextAllowedAt && pacing.nextAllowedAt !== "tomorrow" && (!nextAllowedAt || pacing.nextAllowedAt < nextAllowedAt)) nextAllowedAt = pacing.nextAllowedAt;
               }
-              if (picked) {
+              if (picked && await this.precheckPosting(owner, paneId, run.id, picked)) {
+                // The check took seconds: the run, its pause and the queue are read again before anything is taken. A posting it passed is handed over
+                // even past the deadline; one check overruns it by at most 70 s (page 10, model 60), inside the MCP client's 200 s.
+                if (Date.now() < deadline || (await repository.getApplication(owner, picked.id))?.status === "QUEUED") continue;
+                waitReason = "PRECHECK";
+              } else if (picked) {
                 const counters = { ...run.counters, taken: (run.counters.taken ?? 0) + 1 };
                 await repository.updateRun(owner, run.id, { currentApplicationId: picked.id, counters, lastActivityAt: now() });
                 const application = await this.updateApplication(owner, picked.id, { status: "FILLING" }, { paneId, runId: run.id });
                 return { done: false as const, ...(await this.taskPacket(owner, application, settings, { ...run, counters }, queue.length - 1, input.profileHash)) };
+              } else {
+                waitReason = "PACING";
               }
-              waitReason = "PACING";
             }
           }
           if (Date.now() >= deadline) return { done: false as const, waiting: true as const, reason: waitReason, nextAllowedAt, application: null, run: toRun(run) };
@@ -1420,6 +1483,54 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         const remaining = (nextJobWaiters.get(paneId) ?? 1) - 1;
         if (remaining > 0) nextJobWaiters.set(paneId, remaining); else nextJobWaiters.delete(paneId);
       }
+    },
+    /** Reads a queued posting with the cheap model, once per posting (one the operator queues again goes to the agent); true when it was read now. */
+    async precheckPosting(owner: string, paneId: string, runId: string, posting: JobApplicationRecord): Promise<boolean> {
+      const running = prechecks.get(posting.id) ?? this.readPosting(owner, paneId, runId, posting).finally(() => prechecks.delete(posting.id));
+      prechecks.set(posting.id, running);
+      return running;
+    },
+    async readPosting(owner: string, paneId: string, runId: string, posting: JobApplicationRecord): Promise<boolean> {
+      const notes = await repository.listEvents(owner, { applicationId: posting.id, types: ["NOTE"] });
+      if (notes.some((event) => event.payload.precheck || event.payload.duplicateOf)) return false;
+      const close = async (note: string) => {
+        const [run, current] = await Promise.all([repository.getRun(owner, runId), repository.getApplication(owner, posting.id)]);
+        if (!run || current?.status !== "QUEUED") return;
+        await this.updateApplication(owner, posting.id, { status: "FAILED", notes: note }, { paneId, runId });
+        await repository.updateRun(owner, runId, { counters: { ...run.counters, skipped: (run.counters.skipped ?? 0) + 1 }, lastActivityAt: now() });
+      };
+      const twin = await this.appliedTwin(owner, posting);
+      if (twin) {
+        await record(owner, { paneId, runId, applicationId: posting.id, type: "NOTE", message: `Already applied on another site: ${twin.url}`, payload: { duplicateOf: twin.id } });
+        await close(`already applied to ${twin.role} at ${twin.company} on another site (${twin.url}); queue it again if it is a different opening`);
+        return true;
+      }
+      if (!options.precheck) return false;
+      // Any failure here leaves the posting unread, so the agent takes it as before the check existed.
+      const verdict = await (async () => {
+        const [profile, cv, rules] = await Promise.all([this.getProfile(owner), this.cvText(owner),
+          this.listMemory(owner, { kinds: ["FACT", "PREFERENCE", "LESSON", "COMPANY"], pinnedOnly: true, site: posting.ats as JobApplySite, company: posting.company })]);
+        const { experience, education, ...facts } = profile.candidate;
+        // The CV's text already tells the experience and education.
+        return options.precheck!(posting, { facts: cv.text ? facts : profile.candidate, cvText: cv.text, rules: rules.map((memory) => memory.text) });
+      })().catch(() => ({ verdict: "UNREAD" as const, reason: "the check failed" }));
+      const refused = verdict.verdict === "NOT_ELIGIBLE", sample = refused && isPrecheckSample(posting.id);
+      await record(owner, { paneId, runId, applicationId: posting.id, type: "NOTE", message: `Pre-check: ${verdict.reason}`,
+        payload: { precheck: verdict.verdict, sample } });
+      if (refused && !sample) await close(`not eligible (pre-check): ${verdict.reason}`);
+      return true;
+    },
+    /**
+     * The sent application for the same company and role on another site (22/12: 29 postings went out twice in 14 days).
+     * Two postings on one site stay two openings (operator 23/11).
+     * shortcut: a generic title may be another opening elsewhere; compare the posting texts if the operator queues such ones again.
+     */
+    async appliedTwin(owner: string, posting: JobApplicationRecord): Promise<JobApplicationRecord | null> {
+      const site = (row: JobApplicationRecord) => URL.canParse(row.url) ? new URL(row.url).hostname.replace(/^www\./, "") : null;
+      const role = (row: JobApplicationRecord) => row.role.trim().toLowerCase();
+      if (posting.role === JOB_APPLY_UNRECORDED_ROLE || !companyKey(posting.company) || !site(posting)) return null;
+      return (await repository.listApplications(owner, {})).find((row) => (row.status === "SUBMITTED" || row.status === "VERIFIED")
+        && companyKey(row.company) === companyKey(posting.company) && role(row) === role(posting) && site(row) !== null && site(row) !== site(posting)) ?? null;
     },
     /** The profile facts space_job_profile_get and the task packet share, and their hash. */
     async profileFacts(owner: string) {
@@ -1442,12 +1553,11 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         this.listMemory(owner, { site: application.ats, company: application.company }),
         this.listMemory(owner, { kinds: ["ANSWER"], site: application.ats, company: application.company })
       ]);
-      await repository.touchMemory(owner, [...new Set([...memories, ...answers].map((memory) => memory.id))], now());
       const { experience, education, extra, ...candidate } = facts.candidate;
       // Plan clipboard:nsWKwUFhUFWA slice 5: the session's space_job_profile_get already holds these facts; only a changed profile is sent again.
       const profile = knownProfileHash === profileHash
         ? { profileHash, profileUnchanged: "Same as this session's space_job_profile_get: candidate facts, CV, cover letter and photo paths, mailbox and Google accounts." }
-        : { profileHash, ...facts, candidate: { ...candidate, experience: experience.slice(0, 10), education: education.slice(0, 6), extra } };
+        : { profileHash, ...facts, candidate: { ...candidate, experience, education, extra } };
       return {
         application,
         run: { id: run.id, counters: run.counters as JobApplyRunCounters, remaining },
@@ -1470,13 +1580,17 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         throw new SpaceConflictError(`Outcome ${input.outcome} does not match the tracker (${application.status}); call space_job_application_update first.`);
       }
       const counters: JobApplyRunCounters = { taken: 0, submitted: 0, verified: 0, failed: 0, needsUser: 0, ...run.counters };
+      // A verified report corrected later (VERIFIED to FAILED) gives its counts back; events come newest first, so only once.
+      const corrected = application.status === "FAILED" && (await repository.listEvents(owner, { runId: run.id, applicationId: application.id, types: ["NOTE"] }))
+        .find((event) => event.payload.outcome)?.payload.outcome === "verified";
+      if (corrected) { counters.verified -= 1; counters.submitted -= 1; }
       if (input.outcome === "verified") { counters.verified += 1; counters.submitted += 1; }
       else if (input.outcome === "submitted") counters.submitted += 1;
       else if (input.outcome === "failed") counters.failed += 1;
       else if (input.outcome === "needs_user") counters.needsUser += 1;
       else if (input.outcome === "skipped") counters.skipped = (counters.skipped ?? 0) + 1;
       const updated = await repository.updateRun(owner, run.id, { counters, currentApplicationId: run.currentApplicationId === application.id ? null : run.currentApplicationId, lastActivityAt: now() });
-      await record(owner, { paneId, runId: run.id, applicationId: application.id, type: "NOTE", message: `Reported ${input.outcome.replace("_", " ")}: ${input.summary}`, payload: { outcome: input.outcome } });
+      await record(owner, { paneId, runId: run.id, applicationId: application.id, type: "NOTE", message: `Reported ${input.outcome.replace("_", " ")}: ${input.summary}`, payload: { outcome: input.outcome, ...(corrected ? { corrected: "verified" } : {}) } });
       const remaining = (await repository.listQueue(owner, paneId)).length;
       return { run: toRun(updated!), remaining, status: updated!.status };
     },
@@ -1531,10 +1645,10 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       return { questionId, answered: false as const };
     },
     /** by NOUS: Nous, the mind of SpaceApp, answered for the operator (its answer is the agent's memory, not the operator's voice). */
-    async answerQuestion(owner: string, applicationId: string, input: { questionId: string; answer: string }, context: JobApplyEventContext = {}, by: "USER" | "NOUS" = "USER") {
+    async answerQuestion(owner: string, applicationId: string, input: { questionId: string; answer: string }, context: JobApplyEventContext = {}, by: "USER" | "NOUS" = "USER", railBy?: RailAnswerBy) {
       const events = await repository.listEvents(owner, { applicationId, types: ["QUESTION"] });
       const question = events.find((event) => event.type === "QUESTION" && event.payload.questionId === input.questionId);
-      if (!question) throw new SpaceNotFoundError("The question was not found.");
+      if (!question) throw withHoldCode(new SpaceNotFoundError("The question was not found."), "QUESTION_GONE");
       // A question may run to 1000 characters; the memory key is the normalized question, which keeps 300 (as answerFor looks it up).
       const memory = await this.rememberMemory(owner, { kind: "ANSWER", key: normalizeJobApplyKey(String(question.payload.question)), text: input.answer, source: by === "NOUS" ? "AGENT" : "USER", tags: ["question"] });
       const application = await repository.getApplication(owner, applicationId);
@@ -1546,7 +1660,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         await repository.updateApplication(owner, applicationId, { status: "FILLING", ...(earlier !== undefined ? { notes: earlier } : {}) });
       }
       await record(owner, { ...context, paneId: context.paneId ?? question.paneId ?? application?.paneId ?? null, applicationId, type: "ANSWERED", message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`,
-        payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by } });
+        payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by, ...(railBy ? { by: railBy } : {}) } });
       return { memory };
     },
     async waitForAnswer(owner: string, applicationId: string, input: { questionId: string; waitMs: number }) {
@@ -1567,7 +1681,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       if (parks) await repository.updateApplication(owner, applicationId, { status: "NEEDS_USER", notes: REVIEW_NOTE });
       await record(owner, { ...context, paneId: context.paneId ?? application.paneId ?? null, applicationId, type: "REVIEW_REQUESTED",
         message: `Review before submit: ${application.company} · ${application.role}${input.note ? ` (${input.note})` : ""}`,
-        payload: { reviewId, fields: input.fields.slice(0, 200), note: input.note ?? null, ...(parks ? { previousNotes: application.notes } : {}) } });
+        payload: { reviewId, fields: input.fields, note: input.note ?? null, ...(parks ? { previousNotes: application.notes } : {}) } });
       return { reviewId };
     },
     async decideReview(owner: string, applicationId: string, input: JobApplyReviewDecision, context: JobApplyEventContext = {}, by?: RailAnswerBy) {
@@ -1624,15 +1738,18 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
     },
 
     // ---- discovery ----------------------------------------------------------
-    /** Scans the requested boards plus every board token remembered as a SITE memory tagged board-token ("<ats>:<token>"). */
+    /** Scans the requested boards, every board token remembered as a SITE memory tagged board-token ("<ats>:<token>") and every
+     *  Greenhouse and Ashby board of the tracker's postings (22/12: 1,156 boards, of which the memories named about half). */
     async discover(owner: string, input: JobApplyDiscoverRequest) {
-      const remembered = await repository.listMemory(owner, { kinds: ["SITE"] });
+      const [remembered, applications] = await Promise.all([repository.listMemory(owner, { kinds: ["SITE"] }), repository.listApplications(owner, {})]);
+      const urls = new Set(applications.map((row) => row.url));
       const extra = remembered.flatMap((memory) => {
         if (!memory.tags.includes("board-token")) return [];
+        // format: id-prefix
         const match = /^(greenhouse|lever|ashby):([a-z0-9][a-z0-9._-]{0,80})$/i.exec(memory.text.trim());
         return match ? [{ ats: match[1]!.toLowerCase() as JobApplyDiscoverySite, token: match[2]! }] : [];
       });
-      return discovery.search(input, extra, async (url) => (await repository.getApplicationByUrl(owner, url)) !== null);
+      return discovery.search(input, [...extra, ...[...urls].flatMap(boardOfPosting)], async (url) => urls.has(url));
     },
 
     /**
@@ -1666,11 +1783,11 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         const sent = CSV_SENT_OUTCOMES.has(outcome);
         const mapped: JobApplicationStatus = sent ? "SUBMITTED" : CSV_QUEUED_OUTCOMES.has(outcome) ? "QUEUED" : "FAILED";
         const appliedDate = [cell("applied_date"), cell("status")].find((value) => /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value)));
-        const claim = sent ? (outcome === "verified" || /verified/i.test(cell("notes")) ? "earlier tracker said verified; no confirmation email checked yet" : "earlier tracker said applied")
+        const claim = sent ? (outcome === "verified" || /verified/i.test(cell("notes")) ? `earlier tracker said verified${NOT_CHECKED_YET}` : "earlier tracker said applied")
           : mapped === "FAILED" ? `earlier tracker: ${CSV_NOT_SENT_OUTCOMES[outcome]}` : "";
         const role = cell("role") && !/^Job \d+$/.test(cell("role")) ? cell("role") : JOB_APPLY_UNRECORDED_ROLE;
         const record = await repository.createApplication({ ownerUserId: owner, paneId, company, role: role.slice(0, 300), ats, url: url.slice(0, 2000),
-          status: "QUEUED", notes: [cell("notes"), cell("geo") ? `geo: ${cell("geo")}` : "", id ? `imported id: ${id}` : "", claim].filter(Boolean).join(" | ").slice(0, 4000) || null });
+          status: "QUEUED", notes: [cell("notes"), cell("geo") ? `geo: ${cell("geo")}` : "", id ? `${JOB_APPLY_IMPORTED_ID}${id}` : "", claim].filter(Boolean).join(" | ").slice(0, 4000) || null });
         await repository.updateApplication(owner, record.id, { status: mapped,
           appliedAt: appliedDate ? new Date(appliedDate).toISOString() : mapped === "QUEUED" ? null : record.createdAt, externalConfirmation: null });
         imported += 1;

@@ -1,4 +1,5 @@
-import { SHARED_MAIL_DOMAIN } from "./sender-resolution.js";
+import type { TextClassify } from "../text-classifier.js";
+import { sharedMail } from "./sender-resolution.js";
 
 /**
  * Operator corrections 18/12 (Nous goal 401b115b, slice 34): a «probe» mail went to Microsoft and Greek mail went to foreign recipients.
@@ -6,9 +7,7 @@ import { SHARED_MAIL_DOMAIN } from "./sender-resolution.js";
  */
 const ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
 const GREEK_DOMAIN = /\.(?:gr|cy)$/i;
-// Greek letters have no \b in JavaScript, so Greek phrases stand between non-letters.
-const PROBE_TEXT = /\b(?:this is (?:just |only )?an? (?:test|probe)|test (?:mail|e-?mail|message)|(?:probe|dummy) (?:mail|e-?mail|message|text)|lorem ipsum|please ignore this (?:mail|e-?mail|message))\b|(?<!\p{L})(?:δοκιμαστικ\p{L}* (?:μήνυμα|μηνυμα|mail|email|e-mail)|(?:αυτό|αυτο) (?:είναι|ειναι) (?:ένα |ενα |μια |μία )?(?:τεστ|δοκιμή|δοκιμη))(?!\p{L})/iu;
-const PROBE_ONLY = /^(?:(?:re|fwd?)\s*:\s*)*(?:test(?:ing)?|probe|dummy|τεστ|δοκιμή|δοκιμη)[\s\d!.:#-]*$/iu;
+const PROBE_KINDS = ["PROBE", "REAL"] as const;
 
 /** The share of a text's letters that are Greek; null under 20 letters, too few to tell. */
 export function greekShare(text: string): number | null {
@@ -22,11 +21,25 @@ const domainOf = (address: string) => address.split("@")[1] ?? "";
 export function externalRecipients(account: string, recipients: readonly string[]): string[] {
   const own = account.toLowerCase();
   return recipients.flatMap((value) => value.toLowerCase().match(ADDRESS) ?? [])
-    .filter((address) => address !== own && (SHARED_MAIL_DOMAIN.test(own) || domainOf(address) !== domainOf(own)));
+    .filter((address) => address !== own && (sharedMail(own) || domainOf(address) !== domainOf(own)));
 }
 
 /**
- * Why this mail may not go to its external recipients, else null: test or probe text, or a language other than the recipient's. `threadText`
+ * Why this mail may not go to its external recipients as a test or probe, else null. Plan 3.2: the classifier's typed kind decides, never its words.
+ * shortcut: an unsure or unanswered check lets the mail go (a guess must not stop real replies); refuse on null too if a probe slips through again.
+ */
+export async function mailProbeIssue(draft: { account: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string },
+  classify?: TextClassify): Promise<string | null> {
+  const external = externalRecipients(draft.account, [...draft.to, ...(draft.cc ?? []), ...(draft.bcc ?? [])]);
+  if (!external.length || !classify) return null;
+  const verdict = await classify({ kinds: PROBE_KINDS, text: `Subject: ${draft.subject}\n\n${draft.text}`,
+    question: "Is this outgoing mail a test or probe (written only to try sending, with no real message for its recipient), or a real message?" });
+  return verdict?.kind === "PROBE" && verdict.confidence >= 0.8
+    ? `it reads as a test or probe ("${draft.subject.slice(0, 80)}") and goes to ${external.join(", ")}, outside our accounts; a test mail goes only to one of our own addresses` : null;
+}
+
+/**
+ * Why this mail may not go to its external recipients, else null: a language other than the recipient's. `threadText`
  * is the mail it answers (the recipient's own words); a new mail in Greek is foreign to a recipient on a non-Greek company domain.
  * shortcut: a Greek company on a .com domain that never wrote to us reads as foreign (service.ts reads its last mail first); the operator's order on a review lets it through.
  */
@@ -34,8 +47,6 @@ export function thirdPartyMailIssue(draft: { account: string; to: string[]; cc?:
   threadText?: string | null, checkLanguage = true): string | null {
   const external = externalRecipients(draft.account, [...draft.to, ...(draft.cc ?? []), ...(draft.bcc ?? [])]);
   if (!external.length) return null;
-  const probe = PROBE_ONLY.test(draft.subject.trim()) ? draft.subject.trim() : PROBE_ONLY.test(draft.text.trim()) ? draft.text.trim() : PROBE_TEXT.exec(`${draft.subject}\n${draft.text}`)?.[0];
-  if (probe) return `it reads as a test or probe ("${probe.slice(0, 80)}") and goes to ${external.join(", ")}, outside our accounts; a test mail goes only to one of our own addresses`;
   if (!checkLanguage) return null;
   const mine = greekShare(`${draft.subject}\n${draft.text}`);
   if (mine === null) return null;
@@ -46,7 +57,7 @@ export function thirdPartyMailIssue(draft: { account: string; to: string[]; cc?:
     if (theirs !== null && mine < 0.2 && theirs >= 0.5) return "the mail it answers is in Greek, but this reply is not; answer in Greek";
     return null;
   }
-  const foreign = external.filter((address) => !GREEK_DOMAIN.test(domainOf(address)) && !SHARED_MAIL_DOMAIN.test(address));
+  const foreign = external.filter((address) => !GREEK_DOMAIN.test(domainOf(address)) && !sharedMail(address));
   if (mine >= 0.5 && foreign.length === external.length) return `it is written in Greek to ${foreign.join(", ")}, a recipient on a non-Greek company domain; write it in English (plain, not in an AI style)`;
   return null;
 }

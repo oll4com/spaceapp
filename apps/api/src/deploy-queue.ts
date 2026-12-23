@@ -10,6 +10,9 @@ export const defaultDeployQueueRoot = `${SPACE_INSTALL_ROOT}/var/merge-queue`;
 const ACTIVE = new Set(["AWAITING_APPROVAL", "QUEUED", "INTEGRATING", "VERIFYING", "DEPLOYING"]);
 const HEARTBEAT_STALE_MS = 90_000;
 
+/** A promote ships the dev checkout itself, so its ticket is the one on branch `dev`; every other ticket comes from a worktree's own branch. */
+export const isPromotion = (ticket: Pick<DeployQueueTicket, "branch">): boolean => ticket.branch === "dev";
+
 type JsonRecord = Record<string, unknown>;
 
 /** Resolves a submitter's pane and room names; null when they no longer exist. */
@@ -83,7 +86,7 @@ function toTicket(raw: JsonRecord): DeployQueueTicket | null {
     id,
     status: status.data,
     branch: text(raw.branch, 200),
-    summary: text(raw.summary, 240),
+    summary: text(raw.summary, Infinity), // whole: the merge queue keeps it whole since 1/11
     sha: text(raw.sha, 40),
     submittedAt: text(raw.submittedAt, 40),
     updatedAt,

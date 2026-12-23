@@ -129,7 +129,7 @@ div.agent-sessions-dock {
 
 .agent-sessions-cwd {
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .agent-sessions-rename-row {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { clearIdleClaudeSession, cliPromptNotReady, noteSpaceWorkPrompt, rememberSpaceTyped, spaceTypedDraft, spaceTypedTexts, submitCliPrompt } from "../src/cli-prompt-submit.js";
 import { NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT } from "../src/nous/save-request.js";
-import { roomComposerNotReady, roomComposerShowsOnly } from "../src/room-terminal-screen.js";
+import { roomComposerNotReady, roomComposerShowsOnly } from "../src/cli-adapters/screen.js";
 import { lastSpacePromptAt } from "../src/space-prompts.js";
 
 const rule = "─".repeat(60);

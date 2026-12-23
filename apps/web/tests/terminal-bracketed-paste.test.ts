@@ -69,6 +69,12 @@ describe("resolveTerminalPasteMode routing decisions", () => {
     expect(decision).toBe("raw");
   });
 
+  it("sends a single line to Codex as a bracketed paste, so an immediate Enter submits it", () => {
+    const singleLine = { hasNewlines: false, lineCount: 1, charCount: 25, bracketedPasteSupported: true, isCodex: true };
+    expect(resolveTerminalPasteMode({ ...singleLine, isLoginPurpose: false })).toBe("bracketed");
+    expect(resolveTerminalPasteMode({ ...singleLine, isLoginPurpose: true })).toBe("raw");
+  });
+
   it("routes input directly as raw when login purpose is active even if multiline", () => {
     const decision = resolveTerminalPasteMode({
       isLoginPurpose: true,

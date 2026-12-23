@@ -9,7 +9,8 @@ import { loadMigrations } from "../../../packages/db/src/migrations.js";
 import { disposablePostgresUnavailableReason, startDisposablePostgres, type DisposablePostgres } from "../../../packages/db/tests/support/disposable-postgres.js";
 
 describe("space_db_query statements", () => {
-  const droppedConnections = [new Error("Connection terminated unexpectedly"), new Error("read ECONNRESET"),
+  // Φ2: db.ts puts CONNECTION_DROPPED on a read whose connection emitted an error; node's socket errors carry their errno code.
+  const droppedConnections = [Object.assign(new Error("Connection terminated unexpectedly"), { dbCode: "CONNECTION_DROPPED" }), Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
     Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })];
   const call = { owner: "user:operator", turnId: "t", callId: "c", traceId: "x" };
 
@@ -35,7 +36,7 @@ describe("space_db_query statements", () => {
   it("does not retry a statement timeout, and refuses a timeout after a connection retry", async () => {
     for (const firstDrop of [false, true]) {
       const query = vi.fn().mockRejectedValue(Object.assign(new Error("Postgres: canceling statement due to statement timeout (code 57014)"), { dbCode: "57014" }));
-      if (firstDrop) query.mockRejectedValueOnce(new Error("Connection terminated unexpectedly"));
+      if (firstDrop) query.mockRejectedValueOnce(droppedConnections[0]);
       const tools = createNousTools({ db: { query } } as unknown as NousToolDeps);
       const outcome = await tools.execute("space_db_query", { sql: "SELECT 1" }, call);
       expect(outcome).toMatchObject({ ok: false, meta: { dbCode: "57014", dbSql: "SELECT 1" } });
@@ -177,6 +178,25 @@ describe("space_db_query statements", () => {
       .toBe("SELECT p.mode FROM panes p");
     expect(NOUS_DB_TABLE_USE.auth_sessions).toContain("audit_events");
     expect(NOUS_DB_GUESSED_TABLES).toContain("no pg_stat_statements (the extension is not installed");
+  });
+
+  it("Φ2: names a dropped connection from pg's client error event, never from the error's words", async () => {
+    const { EventEmitter } = await import("node:events");
+    const pool = (drop: boolean) => ({ connect: vi.fn(async () => {
+      const client = Object.assign(new EventEmitter(), { release: vi.fn(), query: vi.fn(async (sql: unknown) => {
+        if (typeof sql !== "object") return { rows: [{ name: "public" }], fields: [] };
+        if (drop) client.emit("error", new Error("socket closed"));
+        throw new Error("Connection terminated unexpectedly");
+      }) });
+      return client;
+    }) }) as unknown as pg.Pool;
+    const meta = (error: unknown) => nousDbFailureMeta(error).dbCode;
+    expect(meta(await createNousDb({ pool: pool(true) }).query({ sql: "SELECT 1" }).catch((error: unknown) => error))).toBe("CONNECTION_DROPPED");
+    // The same words without the event are an ordinary failed read, not a drop to retry.
+    expect(meta(await createNousDb({ pool: pool(false) }).query({ sql: "SELECT 1" }).catch((error: unknown) => error))).not.toBe("CONNECTION_DROPPED");
+    const query = vi.fn().mockRejectedValue(new Error("Connection terminated unexpectedly"));
+    expect(await createNousTools({ db: { query } } as unknown as NousToolDeps).execute("space_db_query", { sql: "SELECT 1" }, call)).not.toMatchObject({ meta: { dbCode: "CONNECTION_DROPPED" } });
+    expect(query).toHaveBeenCalledTimes(1);
   });
 
   it("DEV3D-016: runs no read when the reader role cannot be granted", async () => {
@@ -763,7 +783,7 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
       const client = await schemaPool.connect();
       try { await applyPendingMigrations(client, await loadMigrations()); } finally { client.release(); }
       const columns = await createNousDb({ pool: schemaPool }).columns();
-      expect(columns.length).toBeLessThanOrEqual(3_200);
+      expect(columns.length).toBeLessThanOrEqual(3_600);
       for (const table of NOUS_DB_COMMON_TABLES) expect(columns).toContain(` ${table}(`);
       expect(columns).toMatch(/ nous_messages\([^)]*\bkind\b/);
       expect(columns).toMatch(/ pane_reports\([^)]*\bat\b/);

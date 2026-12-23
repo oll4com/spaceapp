@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { chosenAgentLanguageOf, NOUS_RULE_AGENT_KINDS, NOUS_RULE_FINDING_KINDS, NOUS_RULE_PENDING_TAG, nousRuleAnswerSchema, type CreateMemoryEntryInput, type NousDecision, type NousRuleAnswer, type NousRuleFinding, type NousRulesView } from "@space/contracts";
+import { chosenAgentLanguageOf, NOUS_RULE_AGENT_KINDS, NOUS_RULE_FINDING_KINDS, NOUS_RULE_PENDING_TAG, isNousRuleTag, nousRuleAnswerSchema, type CreateMemoryEntryInput, type NousDecision, type NousRuleAnswer, type NousRuleFinding, type NousRulesView } from "@space/contracts";
 import type { NewNousDecision } from "@space/db";
 import { join } from "node:path";
 import { operatorLanguageRule } from "../agent-bootstrap.js";
@@ -31,7 +31,7 @@ export const RULE_REVIEW_EVIDENCE_CHARS = 30_000;
 export const RULE_REVIEW_EVIDENCE_MS = 14 * 86_400_000;
 /** After a failed intake of new rules, before the next try. */
 export const RULE_REVIEW_INTAKE_WAIT_MS = 30 * 60_000;
-const RULE_TAG = /^operator-(?:rules?|orders?|rule-pending)$/i;
+const isRuleTag = (tag: string) => isNousRuleTag(tag) || tag.toLowerCase() === NOUS_RULE_PENDING_TAG;
 const isPending = (rule: MemoryEntryLite) => rule.tags.includes(NOUS_RULE_PENDING_TAG);
 
 const foundSchema = z.object({
@@ -322,7 +322,7 @@ export function createRuleReview(deps: RuleReviewDeps) {
     }
     const saved: string[] = [];
     for (const rule of old) {
-      saved.push((await deps.save({ title: rule.title, provenance: `${trace}:${by === "AGENT" ? "agent" : "operator-approved"}`, tags: [...rule.tags.filter((tag) => !RULE_TAG.test(tag)), "operator-record", "rule-review"].slice(-12),
+      saved.push((await deps.save({ title: rule.title, provenance: `${trace}:${by === "AGENT" ? "agent" : "operator-approved"}`, tags: [...rule.tags.filter((tag) => !isRuleTag(tag)), "operator-record", "rule-review"].slice(-12),
         body: `${rule.body}\n\n(Rule review ${finding.id}: kept as a record, no longer a rule; ${signed}.)\n${replaces([rule])}`, replaces: [rule.id] }, trace)).id);
     }
     done(saved);
@@ -453,7 +453,7 @@ export function ruleReviewOn(env: RuleReviewEnv, source: Pick<RuleReviewDeps, "r
 /** Wiring's one line: the review on Space Memory's files, with its routes. */
 export function wireRuleReview(app: FastifyInstance, env: RuleReviewEnv & { memoryMonthly: string | null; memory: { save(input: CreateMemoryEntryInput, traceId: string): Promise<{ id: string }> } | null }): RuleReview | null {
   const { memoryMonthly, memory } = env;
-  const review = memoryMonthly && memory ? ruleReviewOn(env, { dir: "rule-review", rules: async () => (await readMemoryEntries(memoryMonthly)).filter((entry) => entry.tags.some((tag) => RULE_TAG.test(tag))),
+  const review = memoryMonthly && memory ? ruleReviewOn(env, { dir: "rule-review", rules: async () => (await readMemoryEntries(memoryMonthly)).filter((entry) => entry.tags.some((tag) => isRuleTag(tag))),
     // Space Memory reads what an entry replaces from its body's supersedes line.
     save: ({ replaces: _replaces, ...input }, traceId) => memory.save({ scope: "SYSTEM", roomId: null, ...input }, traceId) }) : null;
   registerNousRuleRoutes(app, { review, routeOptions: env.routeOptions, owner: env.owner, assertPerson: env.assertPerson });

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthMe, Provider, ProviderSettings } from "@space/contracts";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 
 const api = vi.hoisted(() => ({ updateProviderSettings: vi.fn() }));
 vi.mock("../src/api.js", () => ({ api }));
@@ -14,7 +15,7 @@ vi.mock("../src/features/nous/NousSettingsCard.js", () => ({
 
 import { AgentSettingsDock, type AgentSettingsCards } from "../src/features/settings/AgentSettingsDock.js";
 import { WorkspaceSurface } from "../src/features/ui-theme/WorkspaceSurface.js";
-import { openSettingsSection } from "../src/features/settings/settings-section-request.js";
+import { openSettingsSearch, openSettingsSection } from "../src/features/settings/settings-section-request.js";
 
 function stubCard(name: string) {
   return function StubCard(props: object) {
@@ -25,7 +26,7 @@ function stubCard(name: string) {
 const cardNames: (keyof AgentSettingsCards)[] = [
   "EnvironmentPreset", "GoogleAccount", "UiTheme", "Docks", "Panes", "Widgets", "DateTime", "AppDiagnostics", "Releases",
   "SourceControlPublishing", "TelegramIntegration", "Plugins", "AgentCapabilities", "KeyboardAutocorrect", "PromptVariables",
-  "ConfigurationMigration", "JobCopilot"
+  "ConfigurationMigration", "Copilots"
 ];
 const cards = Object.fromEntries(cardNames.map((name) => [name, stubCard(name)])) as unknown as AgentSettingsCards;
 
@@ -39,12 +40,19 @@ const adminAuth = { isAuthenticated: true, user: { id: "user:admin", role: "ADMI
 const sectionTitles = [
   "Account & Google", "Appearance", "Docks", "Panes", "Widgets", "Date & time", "Diagnostics", "Releases", "Default provider",
   "GitHub & Gitea", "Telegram notifications", "Plugins", "Agent capabilities", "Voice input",
-  "Keyboard autocorrection", "Prompt variables", "Notifications", "Backup & migration", "Job Copilot"
+  "Keyboard autocorrection", "Prompt variables", "Notifications", "Backup & migration", "Copilots"
 ];
 
 /** Sections mount their content on first open. */
 function openSection(title: string) {
-  fireEvent.click(screen.getByRole("button", { name: title }));
+  const section = screen.getByRole("button", { name: title, hidden: true });
+  const group = section.closest<HTMLElement>("[data-settings-group]")!;
+  if (group.hidden) {
+    const back = screen.queryByRole("button", { name: "All settings" });
+    if (back) fireEvent.click(back);
+    fireEvent.click(document.querySelector(`[data-settings-page="${group.dataset.settingsGroup}"]`)!);
+  }
+  fireEvent.click(section);
 }
 
 function renderDock(overrides: Partial<ComponentProps<typeof AgentSettingsDock>> = {}) {
@@ -83,10 +91,10 @@ describe("AgentSettingsDock", () => {
     const { props } = renderDock();
     expect(screen.getByRole("searchbox", { name: "Search settings" })).toBeTruthy();
     for (const group of ["Workspace", "Personal", "Assistants & AI", "Accounts & connections", "Maintenance"]) {
-      expect(screen.getByRole("heading", { name: group })).toBeTruthy();
+      expect(screen.getByRole("button", { name: group })).toBeTruthy();
     }
     // The Source Control dock shows the deploy queue and the CLI dock the worktree default and CLI pane controls.
-    for (const title of ["Deploy queue", "Git worktrees", "CLI pane controls"]) expect(screen.queryByRole("button", { name: title })).toBeNull();
+    for (const title of ["Deploy queue", "Git worktrees", "CLI pane controls"]) expect(screen.queryByRole("button", { name: title, hidden: true })).toBeNull();
     // Codex chooses its own model and thinking depth: Settings has no Codex CLI defaults.
     expect(screen.queryByRole("button", { name: "Codex CLI defaults" })).toBeNull();
     for (const title of sectionTitles) openSection(title);
@@ -96,6 +104,7 @@ describe("AgentSettingsDock", () => {
     });
     expect(screen.getByTestId("voice-card")).toBeTruthy();
     expect(screen.getByLabelText("Global provider settings").textContent).toContain("Route: default / openai");
+    openSection("Account & Google");
     fireEvent.click(screen.getByRole("button", { name: "Open setup wizard" }));
     expect(props.onOpenSetup).toHaveBeenCalledTimes(1);
   });
@@ -109,9 +118,9 @@ describe("AgentSettingsDock", () => {
       canManageTelegram: false,
       auth: { isAuthenticated: true, user: { id: "user:b", role: "USER" } } as unknown as AuthMe
     });
-    expect(screen.queryByRole("button", { name: "Open setup wizard" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open setup wizard", hidden: true })).toBeNull();
     for (const title of ["Diagnostics", "Releases", "Default provider", "GitHub & Gitea", "Telegram notifications", "Agent capabilities"]) {
-      expect(screen.queryByRole("button", { name: title })).toBeNull();
+      expect(screen.queryByRole("button", { name: title, hidden: true })).toBeNull();
     }
     openSection("Plugins");
     for (const name of ["AppDiagnostics", "Releases", "SourceControlPublishing", "TelegramIntegration"] as const) {
@@ -119,6 +128,17 @@ describe("AgentSettingsDock", () => {
     }
     expect(screen.queryByLabelText("Global provider settings")).toBeNull();
     expect(screen.getByTestId("card-Plugins")).toBeTruthy();
+  });
+
+  it("hides Job Copilot when the server runs without its module (public install)", () => {
+    noteServerModules({ optionalModules: ["telegram"] });
+    try {
+      renderDock();
+      expect(screen.queryByRole("button", { name: "Copilots", hidden: true })).toBeNull();
+      expect(screen.getByRole("button", { name: "Telegram notifications", hidden: true })).toBeTruthy();
+    } finally {
+      noteServerModules({ optionalModules: ["games", "job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video", "security-copilot", "monitoring-copilot", "engineer-copilot", "mail-campaigns", "channels", "telegram", "waitlist", "desktop-updates", "browser"] });
+    }
   });
 
   it("saves the default provider and reports failures", async () => {
@@ -161,7 +181,7 @@ describe("AgentSettingsDock", () => {
     const appearance = screen.getByRole("button", { name: "Appearance" }).closest("section")!;
     const about = appearance.querySelector<HTMLElement>('[aria-label="About Appearance"]')!;
     expect(document.getElementById(about.getAttribute("aria-describedby")!)?.textContent).toMatch(/Change how Space looks/);
-    expect(appearance.querySelector(".settings-scope")?.textContent).toBe("Affects: Only you");
+    expect(appearance.querySelector(".settings-scope")).toBeNull();
     openSection("Backup & migration");
     const backup = screen.getByRole("button", { name: "Backup & migration" }).closest("section")!;
     expect(backup.querySelector(".settings-scope")?.textContent).toBe("Affects: Everyone on this Space");
@@ -181,11 +201,23 @@ describe("AgentSettingsDock", () => {
     // The featured environment card and the setup wizard row follow the search too.
     expect(screen.getByTestId("card-EnvironmentPreset").closest(".settings-searchable")?.hasAttribute("hidden")).toBe(true);
     fireEvent.change(search, { target: { value: "wizard" } });
-    expect(screen.getByRole("button", { name: "Open setup wizard" }).closest(".settings-searchable")?.hasAttribute("hidden")).toBe(false);
+    expect(screen.getByRole("button", { name: "Open setup wizard", hidden: true }).closest(".settings-searchable")?.hasAttribute("hidden")).toBe(false);
+    // rc11 on Windows: "Nous" led to Language (its help mentions Nous) and "CLI providers" found nothing.
+    fireEvent.change(search, { target: { value: "nous" } });
+    expect([section("Nous"), section("Language")].map((item) => item.getAttribute("data-title-match"))).toEqual(["true", null]);
+    fireEvent.change(search, { target: { value: "CLI providers" } });
+    expect(section("Default provider").hidden).toBe(false);
     fireEvent.keyDown(search, { key: "Escape" });
     expect((search as HTMLInputElement).value).toBe("");
     expect(section("Telegram notifications").hidden).toBe(false);
     expect(screen.getByRole("status").textContent).toContain("No settings match");
+  });
+
+  it("shows only what matches when asked with a search text", () => {
+    act(() => openSettingsSearch("dark mode"));
+    renderDock();
+    expect((screen.getByRole("searchbox", { name: "Search settings" }) as HTMLInputElement).value).toBe("dark mode");
+    expect(screen.getByRole("button", { name: "Telegram notifications", hidden: true }).closest("section")!.hidden).toBe(true);
   });
 
   it("opens Nous at its provider and model on request, also when asked before the dock mounted, and finds it by provider", () => {
@@ -202,23 +234,48 @@ describe("AgentSettingsDock", () => {
   });
 
   it("opens fullscreen with a groups list and leaves it with Escape", () => {
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
     const { view } = renderDock();
     const dock = view.container.querySelector(".agent-settings-dock")!;
-    expect(screen.queryByRole("navigation", { name: "Settings groups" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open settings fullscreen" }));
     expect(dock.classList.contains("is-fullscreen")).toBe(true);
     expect(screen.getByRole("dialog", { name: "Settings" })).toBe(dock);
     expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "Settings groups" });
-    expect(within(nav).getAllByRole("button").map((button) => button.textContent))
+    expect(within(nav).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
       .toEqual(["Workspace", "Personal", "Assistants & AI", "Accounts & connections", "Maintenance"]);
+    const shown = () => [...dock.querySelectorAll<HTMLElement>("[data-settings-group]:not([hidden])")].map((group) => group.dataset.settingsGroup);
+    expect(shown()).toEqual(["workspace"]);
     fireEvent.click(within(nav).getByRole("button", { name: "Maintenance" }));
-    expect(scrollIntoView.mock.contexts.at(-1)).toBe(dock.querySelector('[data-settings-group="maintenance"]'));
+    expect(shown()).toEqual(["maintenance"]);
+    expect(within(nav).getByRole("button", { name: "Maintenance" }).getAttribute("aria-current")).toBe("page");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(dock.classList.contains("is-fullscreen")).toBe(false);
     expect(screen.getByRole("button", { name: "Open settings fullscreen" })).toBeTruthy();
+  });
+
+  it("goes from the categories to one's sections and back, and a section request opens its category", () => {
+    const { view } = renderDock();
+    const shown = () => [...view.container.querySelectorAll<HTMLElement>("[data-settings-group]:not([hidden])")].map((group) => group.dataset.settingsGroup);
+    expect(shown()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Personal" }));
+    expect(shown()).toEqual(["personal"]);
+    expect(screen.queryByRole("navigation", { name: "Settings groups" })).toBeNull();
+    const back = screen.getByRole("button", { name: "All settings" });
+    expect(document.activeElement).toBe(back);
+    fireEvent.click(back);
+    expect(shown()).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Personal" }));
+    // Search looks in every category, and clearing it leaves the focus in the search field.
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "theme" } });
+    expect(shown()).toHaveLength(5);
+    fireEvent.change(search, { target: { value: "" } });
+    expect(shown()).toEqual([]);
+    expect(document.activeElement).toBe(search);
+    act(() => openSettingsSection("password"));
+    expect(shown()).toEqual(["connections"]);
+    expect(screen.getByRole("button", { name: "Login password" }).getAttribute("aria-expanded")).toBe("true");
   });
 
   it("offers no fullscreen inside the Workspace menu, which shows docks in place", () => {
@@ -244,7 +301,7 @@ describe("AgentSettingsDock", () => {
 
   it("offers the WireGuard file only inside a SpaceApp desktop app whose bridge has it", async () => {
     renderDock();
-    expect(screen.queryByRole("button", { name: "WireGuard file" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "WireGuard file", hidden: true })).toBeNull();
     cleanup();
 
     const unset = { set: false, active: false, lastError: null };

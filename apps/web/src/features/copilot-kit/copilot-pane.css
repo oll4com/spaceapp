@@ -9,7 +9,7 @@
   --jc-border: var(--room-border, rgba(255, 255, 255, 0.1));
   --jc-text: var(--room-text, #e8e6e0);
   --jc-muted: var(--room-muted, #9aa3a0);
-  --jc-accent: var(--room-accent, #6db7aa);
+  --jc-accent: var(--room-accent, #8fabff);
   --jc-ok: #7fd3a3;
   --jc-warn: #f0c36b;
   --jc-bad: #f08a8a;
@@ -34,7 +34,7 @@
   container: jc-pane / inline-size;
   background: var(--jc-bg);
   color: var(--jc-text);
-  font-size: 12px;
+  font-size: var(--space-font-size-xs);
 }
 /* styles.css keeps every `.pane-card strong` on one line (an old pane-title rule): copilot text wraps, so a long lead or
    post title no longer widens its panel past the pane. Rules below that want one line set it again. */
@@ -60,7 +60,7 @@
   min-width: 0;
   padding: 4px 10px 4px 6px;
   border: 1px solid var(--jc-border);
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: color-mix(in srgb, var(--jc-accent) 10%, transparent);
   color: inherit;
   font: inherit;
@@ -71,7 +71,7 @@
 :is(.jc-pane, .jc-launch) .jc-agent-chip img, :is(.jc-pane, .jc-launch) .jc-menu-item img, :is(.jc-pane, .jc-launch) .jc-agent-chip svg, :is(.jc-pane, .jc-launch) .jc-menu-item svg { width: 16px; height: 16px; flex: 0 0 auto; object-fit: contain; }
 :is(.jc-pane, .jc-launch) .jc-agent-chip > svg:last-child { width: 12px; height: 12px; color: var(--jc-muted); }
 .jc-agent-name { font-weight: 650; white-space: nowrap; }
-.jc-agent-model { padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--jc-muted); font-size: 11px; white-space: nowrap; }
+.jc-agent-model { padding: 1px 6px; border-radius: var(--space-radius-full); background: rgba(255, 255, 255, 0.07); color: var(--jc-muted); font-size: var(--space-font-size-xs); white-space: nowrap; }
 .jc-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -84,19 +84,19 @@
   overflow: auto;
   padding: 6px;
   border: 1px solid var(--jc-border);
-  border-radius: 10px;
+  border-radius: var(--space-radius-md);
   background: var(--jc-raised);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
-.jc-menu-hint { margin: 2px 6px 6px; color: var(--jc-muted); font-size: 11px; }
-:is(.jc-pane, .jc-launch) .jc-menu-item { width: 100%; border-radius: 8px; border-color: transparent; background: transparent; text-align: left; }
+.jc-menu-hint { margin: 2px 6px 6px; color: var(--jc-muted); font-size: var(--space-font-size-xs); }
+:is(.jc-pane, .jc-launch) .jc-menu-item { width: 100%; border-radius: var(--space-radius-md); border-color: transparent; background: transparent; text-align: left; }
 :is(.jc-pane, .jc-launch) .jc-menu-item:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); }
 :is(.jc-pane, .jc-launch) .jc-menu-item.selected { background: color-mix(in srgb, var(--jc-accent) 16%, transparent); }
 :is(.jc-pane, .jc-launch) .jc-menu-item:disabled:not(.selected) { opacity: 0.55; cursor: not-allowed; }
 .jc-menu-item-copy { display: grid; min-width: 0; flex: 1 1 auto; }
 :is(.jc-pane, .jc-launch) .jc-menu-default { margin-top: 6px; }
 .jc-menu-item-copy strong { font-weight: 600; }
-.jc-menu-item-copy small { color: var(--jc-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jc-menu-item-copy small { color: var(--jc-muted); font-size: var(--space-font-size-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :is(.jc-pane, .jc-launch) .jc-menu-item > svg:last-child { color: var(--jc-accent); }
 
 .jc-run-pill {
@@ -105,7 +105,7 @@
   gap: 8px;
   padding: 3px 10px 3px 6px;
   border: 1px solid var(--jc-border);
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: rgba(255, 255, 255, 0.03);
   white-space: nowrap;
 }
@@ -127,7 +127,11 @@
 .jc-counter.warn strong { color: var(--jc-warn); }
 .jc-counter.bad strong { color: var(--jc-bad); }
 .jc-bar-toggles { display: inline-flex; align-items: center; gap: 12px; }
-.jc-toggle { font-size: 12px; }
+/* What the copilot does now: a preview of two lines at most; Activity holds the whole text. */
+.jc-bar-now { flex: 1 0 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin: 0; overflow: hidden; color: var(--jc-text); font-size: var(--space-font-size-xs); line-height: 1.4; overflow-wrap: anywhere; }
+.jc-bar-now time { color: var(--jc-muted); }
+.jc-pane[data-layout="stacked"] .jc-bar-now { grid-column: 1 / -1; }
+.jc-toggle { font-size: var(--space-font-size-xs); }
 .jc-toggle svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 2px; }
 
 :is(.jc-pane, .jc-launch) .jc-icon-button,
@@ -137,7 +141,7 @@
   gap: 5px;
   padding: 4px 10px;
   border: 1px solid var(--jc-border);
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   background: rgba(255, 255, 255, 0.04);
   color: inherit;
   font: inherit;
@@ -180,6 +184,7 @@
 }
 /* Tabs are pills like the mailbox's label chips: tinted on hover, accent-tinted when selected. */
 .jc-rail-tabs { display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--jc-border); overflow-x: auto; scrollbar-width: none; }
+.jc-rail-tabs > [role="tablist"] { display: contents; }
 .jc-rail-tabs::-webkit-scrollbar { display: none; }
 :is(.jc-pane, .jc-launch) .jc-rail-tab {
   position: relative;
@@ -191,11 +196,11 @@
   min-height: 0;
   padding: 0 12px;
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--space-radius-full);
   background: transparent;
   color: var(--jc-muted);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--space-font-size-sm);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -206,14 +211,14 @@
 :is(.jc-pane, .jc-launch) .jc-rail-tab:focus-visible { outline: 2px solid var(--jc-accent); outline-offset: -2px; }
 :is(.jc-pane, .jc-launch) .jc-rail-tab.selected { background: color-mix(in srgb, var(--jc-accent) 20%, transparent); color: var(--jc-text); }
 :is(.jc-pane, .jc-launch) .jc-rail-tab.selected svg { color: var(--jc-accent); }
-.jc-rail-badge { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--jc-accent); color: var(--jc-on-accent); font-size: 10.5px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.jc-rail-badge { min-width: 18px; padding: 0 5px; border-radius: var(--space-radius-md); background: var(--jc-accent); color: var(--jc-on-accent); font-size: var(--space-font-size-xs); font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .jc-rail[data-collapsed="true"] .jc-rail-tabs { flex-direction: column; align-items: center; padding: 8px 4px; border-bottom: 0; overflow: visible; }
-:is(.jc-pane, .jc-launch) .jc-rail[data-collapsed="true"] .jc-rail-tab { justify-content: center; width: 36px; height: 36px; padding: 0; border-radius: 12px; }
+:is(.jc-pane, .jc-launch) .jc-rail[data-collapsed="true"] .jc-rail-tab { justify-content: center; width: 36px; height: 36px; padding: 0; border-radius: var(--space-radius-md); }
 .jc-rail[data-collapsed="true"] .jc-rail-tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 .jc-rail[data-collapsed="true"] .jc-rail-badge { position: absolute; top: -3px; right: -4px; }
 .jc-rail-body { position: relative; min-height: 0; overflow: hidden; }
 /* The panels read at the mailbox's size; the terminal keeps its own. */
-.jc-rail-body > :not(.jc-panel-terminal) { font-size: 13px; line-height: 1.45; }
+.jc-rail-body > :not(.jc-panel-terminal) { font-size: var(--space-font-size-sm); line-height: 1.45; }
 .jc-rail-body > [role="tabpanel"] { position: absolute; inset: 0; overflow: auto; }
 .jc-panel-terminal { display: flex; flex-direction: column; overflow: hidden; }
 .jc-panel-terminal > * { flex: 1 1 auto; min-height: 0; }
@@ -225,20 +230,20 @@
 
 /* ---- shared bits ------------------------------------------------------- */
 .jc-muted { color: var(--jc-muted); }
-.jc-message { margin: 6px 0 0; padding: 6px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); word-break: break-word; }
+.jc-message { margin: 6px 0 0; padding: 6px 8px; border-radius: var(--space-radius-sm); background: rgba(255, 255, 255, 0.05); word-break: break-word; }
 .jc-pill, :is(.jc-pane, .jc-launch) .jc-chip, .jc-tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   border: 1px solid var(--jc-border);
   background: rgba(255, 255, 255, 0.04);
-  font-size: 11px;
+  font-size: var(--space-font-size-xs);
   white-space: nowrap;
 }
 .jc-tag.accent { border-color: color-mix(in srgb, var(--jc-accent) 60%, transparent); color: var(--jc-accent); }
-:is(.jc-pane, .jc-launch) .jc-chip { min-height: 0; cursor: pointer; color: inherit; font: inherit; font-size: 11px; }
+:is(.jc-pane, .jc-launch) .jc-chip { min-height: 0; cursor: pointer; color: inherit; font: inherit; font-size: var(--space-font-size-xs); }
 :is(.jc-pane, .jc-launch) .jc-chip:hover { background: rgba(255, 255, 255, 0.09); }
 :is(.jc-pane, .jc-launch) .jc-chip.selected { border-color: var(--jc-accent); background: color-mix(in srgb, var(--jc-accent) 16%, transparent); }
 .status-verified { border-color: color-mix(in srgb, var(--jc-ok) 55%, transparent); color: var(--jc-ok); }
@@ -259,7 +264,7 @@
   box-sizing: border-box;
   padding: 6px 8px;
   border: 1px solid var(--jc-border);
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   background: rgba(0, 0, 0, 0.25);
   color: inherit;
   font: inherit;
@@ -294,7 +299,7 @@
   gap: 6px;
   padding: 6px 4px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   background: transparent;
   color: var(--jc-muted);
   font: inherit;
@@ -303,35 +308,35 @@
   white-space: nowrap;
 }
 :is(.jc-pane, .jc-launch) .jc-step.selected { border-color: var(--jc-border); background: rgba(255, 255, 255, 0.05); color: var(--jc-text); }
-.jc-step-index { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); font-size: 10px; }
+.jc-step-index { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); font-size: var(--space-font-size-xs); }
 .jc-step-index svg { width: 11px; height: 11px; }
 :is(.jc-pane, .jc-launch) .jc-step.done .jc-step-index { background: color-mix(in srgb, var(--jc-ok) 25%, transparent); color: var(--jc-ok); }
-.jc-meter { position: relative; height: 22px; margin: 8px 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.jc-meter { position: relative; height: 22px; margin: 8px 10px; border-radius: var(--space-radius-sm); background: rgba(255, 255, 255, 0.06); overflow: hidden; }
 .jc-meter-bar { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--jc-accent) 35%, transparent); transition: width 300ms ease; }
-.jc-meter-label { position: relative; display: block; line-height: 22px; padding: 0 8px; font-size: 11px; }
+.jc-meter-label { position: relative; display: block; line-height: 22px; padding: 0 8px; font-size: var(--space-font-size-xs); }
 .jc-form { display: flex; flex-direction: column; gap: 10px; padding: 4px 10px 14px; overflow: auto; }
 .jc-form-section { display: grid; gap: 8px; }
 /* Job Copilot "Start over": set apart at the end of Setup → Agent. */
 .jc-start-over { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--jc-border); }
-.jc-form-section h4 { margin: 6px 0 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--jc-muted); }
+.jc-form-section h4 { margin: 6px 0 0; font-size: var(--space-font-size-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--jc-muted); }
 .jc-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .jc-field { display: grid; gap: 3px; min-width: 0; }
-.jc-field > span { color: var(--jc-muted); font-size: 11px; }
-.jc-card { display: grid; gap: 8px; padding: 8px; border: 1px solid var(--jc-border); border-radius: 8px; }
+.jc-field > span { color: var(--jc-muted); font-size: var(--space-font-size-xs); }
+.jc-card { display: grid; gap: 8px; padding: 8px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-md); }
 :is(.jc-pane, .jc-launch) .jc-card .jc-button { justify-self: start; }
-.jc-caps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; border: 1px solid var(--jc-border); border-radius: 8px; padding: 8px; }
+.jc-caps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-md); padding: 8px; }
 .jc-caps legend { padding: 0 4px; color: var(--jc-muted); }
 .jc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .jc-actions.sticky { position: sticky; bottom: 0; padding: 8px 0 0; background: linear-gradient(transparent, var(--jc-raised) 40%); }
 
 /* Setup → Google account: the pane browser's account rows, the copilot's Google access and the IMAP fallback. */
 .jc-google { display: grid; gap: 8px; }
-.jc-account-list { display: flex; flex-direction: column; gap: 2px; padding: 6px; border: 1px solid var(--jc-border); border-radius: 8px; background: rgba(255, 255, 255, 0.02); }
+.jc-account-list { display: flex; flex-direction: column; gap: 2px; padding: 6px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-md); background: rgba(255, 255, 255, 0.02); }
 .jc-account-list[aria-busy="true"] { opacity: 0.6; pointer-events: none; }
-.jc-google-access { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--jc-border); border-radius: 8px; }
+.jc-google-access { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-md); }
 .jc-google-access-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .jc-google-access strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jc-google-heading { margin: 6px 0 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--jc-muted); }
+.jc-google-heading { margin: 6px 0 0; font-size: var(--space-font-size-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--jc-muted); }
 .jc-google-access ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .jc-google-access li { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: center; gap: 6px; }
 .jc-google-access li svg { width: 13px; height: 13px; color: var(--jc-ok); }
@@ -339,7 +344,7 @@
 .jc-google-access li[data-granted="false"] > span:first-child { width: 7px; height: 7px; margin-left: 3px; border-radius: 50%; background: var(--jc-warn); }
 .jc-help summary, .jc-imap > summary { cursor: pointer; color: var(--jc-muted); }
 .jc-help p { margin: 6px 0 0; color: var(--jc-muted); line-height: 1.45; }
-.jc-imap { padding: 8px 10px; border: 1px solid var(--jc-border); border-radius: 8px; }
+.jc-imap { padding: 8px 10px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-md); }
 .jc-imap .jc-form { padding: 10px 0 0; overflow: visible; }
 
 /* The browser's existing control icon is the handoff affordance. */
@@ -370,9 +375,9 @@
 .jc-launch > * { flex: 0 0 auto; min-width: 0; }
 :is(.jc-pane, .jc-launch) .jc-launch-close { position: absolute; top: 0.75rem; right: 0.75rem; }
 .jc-launch-head { display: grid; gap: 4px; padding-right: 2.5rem; }
-.jc-launch-eyebrow { display: inline-flex; align-items: center; gap: 6px; color: var(--room-accent, #6db7aa); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.jc-launch-eyebrow { display: inline-flex; align-items: center; gap: 6px; color: var(--room-accent, #8fabff); font-size: var(--space-font-size-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .jc-launch-eyebrow svg { width: 14px; height: 14px; }
-.jc-launch-head strong { font-size: 16px; }
+.jc-launch-head strong { font-size: var(--space-font-size-lg); }
 .jc-launch-head small { color: var(--room-muted, #9aa3a0); }
 /* Rows keep their content height (max-content): auto rows of a height-limited scroll list shrink to the button min-height. */
 .jc-launch .jc-launch-options { flex: 0 1 auto; min-height: 6.5rem; max-height: 28rem; display: grid; grid-auto-rows: max-content; align-content: start; gap: 4px; overflow: auto; overscroll-behavior: contain; }
@@ -387,7 +392,7 @@
   min-height: 0;
   padding: 8px 10px;
   border: 1px solid var(--room-border, rgba(255, 255, 255, 0.1));
-  border-radius: 9px;
+  border-radius: var(--space-radius-md);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -397,23 +402,23 @@
 }
 :is(.jc-pane, .jc-launch) .jc-launch-option img, :is(.jc-pane, .jc-launch) .jc-launch-option > svg:first-child { width: 1.1rem; height: 1.1rem; object-fit: contain; }
 :is(.jc-pane, .jc-launch) .jc-launch-option:hover:not(:disabled) { background: rgba(255, 255, 255, 0.05); }
-:is(.jc-pane, .jc-launch) .jc-launch-option.selected { border-color: var(--room-accent, #6db7aa); background: color-mix(in srgb, var(--room-accent, #6db7aa) 14%, transparent); }
+:is(.jc-pane, .jc-launch) .jc-launch-option.selected { border-color: var(--room-accent, #8fabff); background: color-mix(in srgb, var(--room-accent, #8fabff) 14%, transparent); }
 :is(.jc-pane, .jc-launch) .jc-launch-option:disabled { opacity: 0.55; cursor: not-allowed; }
 .jc-launch-option-copy { display: grid; min-width: 0; }
 /* A not-ready runtime's reason wraps: phones have no tooltip to read a cut-off line. */
 .jc-launch-option-copy small { color: var(--room-muted, #9aa3a0); white-space: normal; overflow-wrap: anywhere; }
-.jc-launch-check { width: 14px; height: 14px; color: var(--room-accent, #6db7aa); }
+.jc-launch-check { width: 14px; height: 14px; color: var(--room-accent, #8fabff); }
 .jc-launch-remember { min-width: 0; }
 .jc-launch-state { margin: 0; color: var(--room-muted, #9aa3a0); }
 .jc-launch-state.error { color: #f08a8a; }
 .jc-launch-state.warn { color: var(--jc-warn); }
 .jc-default-agent { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
 .jc-default-agent .jc-muted { flex: 1 1 14rem; margin: 0; }
-.jc-account-fixed { display: grid; gap: 2px; margin: 0; padding: 6px 8px; border: 1px solid var(--jc-border); border-radius: 7px; }
+.jc-account-fixed { display: grid; gap: 2px; margin: 0; padding: 6px 8px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-sm); }
 .jc-account-fixed small { color: var(--jc-muted); }
 .jc-launch-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 :is(.jc-pane, .jc-launch) .jc-launch-actions .jc-button { min-width: 0; max-width: 100%; justify-content: center; }
-.jc-launch .jc-button.primary { border-color: color-mix(in srgb, var(--room-accent, #6db7aa) 70%, transparent); background: color-mix(in srgb, var(--room-accent, #6db7aa) 22%, transparent); }
+.jc-launch .jc-button.primary { border-color: color-mix(in srgb, var(--room-accent, #8fabff) 70%, transparent); background: color-mix(in srgb, var(--room-accent, #8fabff) 22%, transparent); }
 
 /* ---- narrow panes: rail stacks under the browser ----------------------- */
 /* Named: unnamed, the collapsed rail's tabs measured the rail itself (44px), so a wide pane's collapsed rail turned
@@ -424,7 +429,7 @@
   .jc-pane[data-rail="collapsed"] .jc-body { grid-template-rows: minmax(0, 1fr) 0 auto; }
   .jc-rail-handle { cursor: default; border-left: 0; border-top: 1px solid var(--jc-border); }
   .jc-rail[data-collapsed="true"] .jc-rail-tabs { flex-direction: row; }
-  :is(.jc-pane, .jc-launch) .jc-rail[data-collapsed="true"] .jc-rail-tab { width: auto; height: 32px; padding: 0 10px; border-radius: 16px; }
+  :is(.jc-pane, .jc-launch) .jc-rail[data-collapsed="true"] .jc-rail-tab { width: auto; height: 32px; padding: 0 10px; border-radius: var(--space-radius-full); }
   .jc-counters { margin-left: 0; }
 }
 /* Forms in a rail (never wider than 720px) keep one column. */
@@ -434,9 +439,8 @@
 
 /* A split rail narrower than its labelled tabs puts each label under its icon (the phone bar style): every copilot keeps icon + label. */
 @container (max-width: 820px) {
-  .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tabs { justify-content: space-between; }
-  :is(.jc-pane, .jc-launch) .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tab { flex: 1 1 0; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; height: auto; padding: 5px 2px 4px; font-size: 10.5px; }
-  .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tabs { flex-wrap: wrap; justify-content: space-between; }
+  :is(.jc-pane, .jc-launch) .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-tab { flex: 1 0 auto; flex-direction: column; justify-content: center; gap: 2px; height: auto; padding: 5px 2px 4px; font-size: var(--space-font-size-xs); }
   .jc-rail[data-layout="split"]:not([data-collapsed="true"]) .jc-rail-badge { position: absolute; top: 1px; right: 50%; transform: translateX(24px); }
 }
 
@@ -456,23 +460,23 @@
 }
 
 /* ---- run controls, activity, fields, memory (S5) --------------------- */
-.jc-run-needs { padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--jc-warn) 22%, transparent); color: var(--jc-warn); font-weight: 650; }
+.jc-run-needs { padding: 1px 7px; border-radius: var(--space-radius-full); background: color-mix(in srgb, var(--jc-warn) 22%, transparent); color: var(--jc-warn); font-weight: 650; }
 .jc-run-controls { display: inline-flex; align-items: center; gap: 6px; }
 
 .jc-activity { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 /* Job Copilot overview: totals since the first day and the per-day history. */
 .jc-overview-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
 .jc-overview-totals { display: flex; flex-wrap: wrap; gap: 10px; }
-.jc-overview p { margin: 0; font-size: 12px; }
-.jc-overview-days summary { cursor: pointer; color: var(--jc-muted); font-size: 12px; }
-.jc-overview-days table { width: 100%; margin-top: 4px; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.jc-overview p { margin: 0; font-size: var(--space-font-size-xs); }
+.jc-overview-days summary { cursor: pointer; color: var(--jc-muted); font-size: var(--space-font-size-xs); }
+.jc-overview-days table { width: 100%; margin-top: 4px; border-collapse: collapse; font-size: var(--space-font-size-xs); font-variant-numeric: tabular-nums; }
 .jc-overview-days :is(th, td) { padding: 2px 4px; text-align: right; }
 .jc-overview-days :is(thead th:first-child, tbody th) { text-align: left; font-weight: 500; }
 .jc-overview-days thead th { color: var(--jc-muted); font-weight: 500; }
 .jc-activity-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--jc-muted); }
 /* Timeline: tinted icon discs on a quiet rail line, rows that light up under the pointer like mailbox rows. */
 .jc-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.jc-event { --jc-tone: var(--jc-info); position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; padding: 8px 8px 10px; border-radius: 12px; transition: background-color 140ms ease-out; }
+.jc-event { --jc-tone: var(--jc-info); position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; padding: 8px 8px 10px; border-radius: var(--space-radius-md); transition: background-color 140ms ease-out; }
 .jc-event:hover { background: color-mix(in srgb, var(--jc-text) 3.5%, transparent); }
 .jc-event::before { content: ""; position: absolute; left: 23.5px; top: 44px; bottom: -6px; width: 1px; background: var(--jc-border); }
 .jc-event:last-child::before { display: none; }
@@ -485,72 +489,72 @@
 .jc-event-icon svg { width: 15px; height: 15px; }
 .jc-event-body { display: grid; gap: 5px; min-width: 0; padding-top: 6px; }
 .jc-event-body p { margin: 0; color: var(--jc-text); overflow-wrap: anywhere; }
-.jc-event-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 11.5px; }
-:is(.jc-pane, .jc-launch) .jc-event-link { display: inline-flex; align-items: center; gap: 5px; height: 24px; text-decoration: none; min-height: 0; padding: 0 10px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--jc-accent) 14%, transparent);
-  color: var(--jc-accent); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: background-color 140ms ease-out; }
+.jc-event-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: var(--space-font-size-xs); }
+:is(.jc-pane, .jc-launch) .jc-event-link { display: inline-flex; align-items: center; gap: 5px; height: 24px; text-decoration: none; min-height: 0; padding: 0 10px; border: 0; border-radius: var(--space-radius-md); background: color-mix(in srgb, var(--jc-accent) 14%, transparent);
+  color: var(--jc-accent); font: inherit; font-size: var(--space-font-size-xs); font-weight: 600; cursor: pointer; transition: background-color 140ms ease-out; }
 :is(.jc-pane, .jc-launch) .jc-event-link svg { flex: none; width: 13px; height: 13px; }
 :is(.jc-pane, .jc-launch) .jc-event-link:hover { background: color-mix(in srgb, var(--jc-accent) 26%, transparent); }
 :is(.jc-pane, .jc-launch) .jc-event-link:focus-visible { outline: 2px solid var(--jc-accent); outline-offset: 1px; }
-:is(.jc-pane, .jc-launch) .jc-event-shot { display: block; width: 100%; max-width: min(100%, 420px); min-height: 0; margin-top: 4px; padding: 0; border: 1px solid var(--jc-border); border-radius: 6px; overflow: hidden; background: rgba(0, 0, 0, 0.3); cursor: zoom-in; }
+:is(.jc-pane, .jc-launch) .jc-event-shot { display: block; width: 100%; max-width: min(100%, 420px); min-height: 0; margin-top: 4px; padding: 0; border: 1px solid var(--jc-border); border-radius: var(--space-radius-sm); overflow: hidden; background: rgba(0, 0, 0, 0.3); cursor: zoom-in; }
 :is(.jc-pane, .jc-launch) .jc-event-shot:focus-visible { outline: 2px solid var(--jc-accent); outline-offset: 1px; }
 .jc-event-shot img { display: block; width: 100%; height: auto; }
 
 /* What waits for the operator: a raised card with a warm edge, above the timeline. */
-.jc-pending { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, var(--jc-warn) 38%, transparent); border-radius: 16px;
+.jc-pending { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, var(--jc-warn) 38%, transparent); border-radius: var(--space-radius-md);
   background: color-mix(in srgb, var(--jc-warn) 7%, var(--jc-bg)); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
 .jc-pending header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .jc-pending header svg { box-sizing: content-box; width: 15px; height: 15px; padding: 6px; border-radius: 50%; background: color-mix(in srgb, var(--jc-warn) 18%, transparent); color: var(--jc-warn); }
 .jc-pending p { margin: 0; }
 .jc-pending-options { display: flex; flex-wrap: wrap; gap: 4px; }
-:is(.jc-pane, .jc-launch) .jc-pending-options .jc-chip { padding: 4px 12px; font-size: 12px; }
+:is(.jc-pane, .jc-launch) .jc-pending-options .jc-chip { padding: 4px 12px; font-size: var(--space-font-size-xs); }
 .jc-pending-answer { display: flex; gap: 8px; }
-.jc-pending-answer input { flex: 1 1 auto; min-width: 0; padding: 6px 8px; border: 1px solid var(--jc-border); border-radius: 7px; background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; }
+.jc-pending-answer input { flex: 1 1 auto; min-width: 0; padding: 6px 8px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-sm); background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; }
 .jc-review-fields { display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
 
 .jc-fields { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
 .jc-fields-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.jc-step-group h4 { margin: 0 0 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--jc-muted); }
+.jc-step-group h4 { margin: 0 0 6px; font-size: var(--space-font-size-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--jc-muted); }
 .jc-fieldlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.jc-fieldrow { display: grid; gap: 4px; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--jc-border) 70%, transparent); border-radius: 8px; }
-.jc-fieldrow-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }
-.jc-fieldrow-label { font-weight: 650; font-size: 12px; color: var(--jc-text); }
+.jc-fieldrow { display: grid; gap: 4px; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--jc-border) 70%, transparent); border-radius: var(--space-radius-md); }
+.jc-fieldrow-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--space-font-size-xs); }
+.jc-fieldrow-label { font-weight: 650; font-size: var(--space-font-size-xs); color: var(--jc-text); }
 .jc-fieldrow-value { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .jc-fieldrow-value > span { flex: 1 1 auto; }
 .jc-fieldrow-edit { display: flex; gap: 6px; }
-.jc-fieldrow-edit input { flex: 1 1 auto; min-width: 0; padding: 5px 8px; border: 1px solid var(--jc-border); border-radius: 7px; background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; }
+.jc-fieldrow-edit input { flex: 1 1 auto; min-width: 0; padding: 5px 8px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-sm); background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; }
 .jc-tag.ok { border-color: color-mix(in srgb, var(--jc-ok) 55%, transparent); color: var(--jc-ok); }
 .jc-tag.warn { border-color: color-mix(in srgb, var(--jc-warn) 55%, transparent); color: var(--jc-warn); }
 .jc-tag svg { width: 11px; height: 11px; }
 
 .jc-memory-tab { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .jc-memory-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.jc-search { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; padding: 0 8px; border: 1px solid var(--jc-border); border-radius: 7px; background: rgba(0, 0, 0, 0.25); }
+.jc-search { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; padding: 0 8px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-sm); background: rgba(0, 0, 0, 0.25); }
 .jc-search svg { width: 14px; height: 14px; color: var(--jc-muted); flex: 0 0 auto; }
 .jc-search input { flex: 1 1 auto; min-width: 0; padding: 6px 0; border: 0; background: transparent; color: inherit; font: inherit; }
 .jc-search input:focus-visible { outline: none; }
 .jc-memory-tab .jc-chips { padding: 0; border-bottom: 0; align-items: center; }
-.jc-chips-total { margin-left: auto; font-size: 11px; }
-.jc-teach { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--jc-border); border-radius: 10px; }
+.jc-chips-total { margin-left: auto; font-size: var(--space-font-size-xs); }
+.jc-teach { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-md); }
 /* Memory and rule entries are soft cards like the mailbox's messages. */
 .jc-memory-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.jc-memory, .jc-rule { display: grid; gap: 6px; padding: 12px 14px; border-radius: 14px; background: var(--jc-card); }
+.jc-memory, .jc-rule { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--space-radius-md); background: var(--jc-card); }
 .jc-memory.pinned, .jc-rule.status-proposed { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--jc-accent) 55%, transparent); }
 .jc-rule:is(.status-rejected, .status-retired) { opacity: 0.72; }
-.jc-memory-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 11.5px; }
-.jc-memory-key { font-weight: 650; color: var(--jc-text); font-size: 13px; }
+.jc-memory-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: var(--space-font-size-xs); }
+.jc-memory-key { font-weight: 650; color: var(--jc-text); font-size: var(--space-font-size-sm); }
 .jc-memory-actions { display: inline-flex; gap: 2px; margin-left: auto; }
 :is(.jc-pane, .jc-launch) .jc-memory-actions .jc-icon-button { padding: 2px 4px; }
 .jc-memory-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .jc-memory-edit { display: grid; gap: 6px; }
-.jc-memory-edit textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--jc-border); border-radius: 7px; background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; resize: vertical; }
-.jc-memory-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; }
+.jc-memory-edit textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-sm); background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; resize: vertical; }
+.jc-memory-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--space-font-size-xs); }
 .jc-tag.kind-answer { border-color: color-mix(in srgb, var(--jc-info) 55%, transparent); color: var(--jc-info); }
 .jc-tag.kind-lesson { border-color: color-mix(in srgb, var(--jc-warn) 55%, transparent); color: var(--jc-warn); }
 .jc-tag.kind-preference { border-color: color-mix(in srgb, var(--jc-accent) 55%, transparent); color: var(--jc-accent); }
 .jc-tag.kind-company, .jc-tag.kind-site { border-color: color-mix(in srgb, var(--jc-ok) 45%, transparent); color: var(--jc-ok); }
 
 /* ---- discover panel (S7) ---------------------------------------------- */
-.jc-discover { display: grid; gap: 8px; padding: 8px; border: 1px solid var(--jc-border); border-radius: 10px; }
+.jc-discover { display: grid; gap: 8px; padding: 8px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-md); }
 .jc-discover-form { display: grid; gap: 8px; }
 .jc-discover-form .jc-form-grid { align-items: end; }
 .jc-discover-list { max-height: 40vh; overflow: auto; border-top: 1px solid var(--jc-border); }
@@ -575,22 +579,24 @@
   padding: 6px;
 }
 .jc-pane[data-layout="stacked"] .jc-bar-row { display: contents; }
+/* A stacked pane wider than a phone has room for the split bar's flowing line: two rows less above the work. */
+@container jc-pane (min-width: 561px) { .jc-pane[data-layout="stacked"] .jc-bar { display: flex; } }
 .jc-pane[data-layout="stacked"] .jc-agent { grid-area: 1 / 1 / 2 / 3; min-width: 0; }
 .jc-pane[data-layout="stacked"] .jc-agent-chip { max-width: 100%; }
 .jc-pane[data-layout="stacked"] .jc-agent-model { display: none; }
 .jc-pane[data-layout="stacked"] .jc-bar-toggles { grid-area: 1 / 3; justify-self: end; gap: 6px; }
-.jc-pane[data-layout="stacked"] .jc-toggle { font-size: 11px; }
+.jc-pane[data-layout="stacked"] .jc-toggle { font-size: var(--space-font-size-xs); }
 .jc-pane[data-layout="stacked"] .jc-toggle svg { width: 15px; height: 15px; margin-right: 0; }
 .jc-pane[data-layout="stacked"] .jc-run-controls { grid-area: 2 / 1; }
 .jc-pane[data-layout="stacked"] .jc-run-pill { grid-area: 2 / 2 / 3 / 4; justify-self: start; gap: 5px; min-width: 0; max-width: 100%; padding-inline: 7px; overflow: hidden; }
 .jc-pane[data-layout="stacked"] .jc-run-ring { width: 16px; height: 16px; flex: 0 0 auto; }
 /* A crowded pill wraps whole parts onto a second line instead of clipping each one ("Ru… 0… 11…" on stable, 19/12). */
-.jc-pane[data-layout="stacked"] .jc-run-pill { flex-wrap: wrap; row-gap: 2px; border-radius: 14px; white-space: normal; }
+.jc-pane[data-layout="stacked"] .jc-run-pill { flex-wrap: wrap; row-gap: 2px; border-radius: var(--space-radius-md); white-space: normal; }
 .jc-pane[data-layout="stacked"] .jc-run-pill > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jc-pane[data-layout="stacked"] .jc-agent-chip { gap: 6px; padding-right: 8px; }
 /* The counters get a row of their own: beside the run controls they squeezed the pill to its ring and pushed the
    pause switch out of the pane. */
-.jc-pane[data-layout="stacked"] .jc-counters { grid-area: 3 / 1 / 4 / -1; justify-self: start; flex-wrap: wrap; gap: 2px 10px; margin-left: 0; font-size: 11px; }
+.jc-pane[data-layout="stacked"] .jc-counters { grid-area: 3 / 1 / 4 / -1; justify-self: start; flex-wrap: wrap; gap: 2px 10px; margin-left: 0; font-size: var(--space-font-size-xs); }
 .jc-pane[data-layout="stacked"] .jc-counters:empty { display: none; }
 .jc-pane[data-layout="stacked"] .jc-menu { max-width: calc(100vw - 24px); }
 
@@ -625,12 +631,12 @@
   padding: 6px 0 4px;
   border-radius: 0;
   background: transparent;
-  font-size: 10.5px;
+  font-size: var(--space-font-size-xs);
   font-weight: 600;
   letter-spacing: 0;
 }
 /* The icon pill narrows with its tab (padding % reads the tab's width): eight tabs on a phone no longer push the strip wider than the pane. */
-.jc-pane[data-layout="stacked"] .jc-rail-tab svg { box-sizing: content-box; width: 18px; height: 18px; padding: 4px min(16px, calc(50% - 13px)); border-radius: 14px; transition: background-color 140ms ease-out; }
+.jc-pane[data-layout="stacked"] .jc-rail-tab svg { box-sizing: content-box; width: 18px; height: 18px; padding: 4px min(16px, calc(50% - 13px)); border-radius: var(--space-radius-full); transition: background-color 140ms ease-out; }
 .jc-pane[data-layout="stacked"] .jc-rail-tab:hover svg { background: var(--jc-tint); }
 .jc-pane[data-layout="stacked"] .jc-rail-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .jc-pane[data-layout="stacked"] .jc-rail-tab.selected { color: var(--jc-text); }
@@ -647,13 +653,13 @@
 .jc-pane[data-layout="stacked"]:is([data-browser="hidden"], [data-mail="hidden"]) .jc-rail-body { z-index: 1; }
 .jc-pane[data-layout="stacked"] .jc-form-grid, .jc-pane[data-layout="stacked"] .jc-caps { grid-template-columns: minmax(0, 1fr); }
 .jc-pane[data-layout="stacked"] .jc-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.jc-pane[data-layout="stacked"] .jc-step { padding: 6px 2px; font-size: 11px; }
+.jc-pane[data-layout="stacked"] .jc-step { padding: 6px 2px; font-size: var(--space-font-size-xs); }
 
 /* ---- rail controls ----------------------------------------------------- */
 /* In the rail and every main surface, buttons, chips, tags, fields and cards speak the mailbox's language: tonal pills,
    a filled accent primary, quiet fields that ring in the accent on focus, soft cards (operator 15/12: one look in every copilot).
    The launch dialog keeps its own. */
-:is(.jc-rail, .jc-main) .jc-button { min-height: 34px; padding: 6px 14px; gap: 7px; border: 0; border-radius: 17px; background: var(--jc-tint); font-weight: 600; line-height: 1.2;
+:is(.jc-rail, .jc-main) .jc-button { min-height: 34px; padding: 6px 14px; gap: 7px; border: 0; border-radius: var(--space-radius-full); background: var(--jc-tint); font-weight: 600; line-height: 1.2;
   transition: background-color 140ms ease-out, box-shadow 140ms ease-out; }
 :is(.jc-rail, .jc-main) .jc-button svg { width: 15px; height: 15px; }
 :is(.jc-rail, .jc-main) .jc-button:hover:not(:disabled) { background: var(--jc-tint-strong); }
@@ -672,17 +678,17 @@
 
 /* Chips like the mailbox's labels; a radio group of chips is a segmented control. */
 :is(.jc-rail, .jc-main) .jc-chips { gap: 6px; }
-:is(.jc-rail, .jc-main) .jc-chip { height: 30px; padding: 0 12px; gap: 6px; border: 1px solid var(--jc-border); border-radius: 15px; background: transparent; color: var(--jc-text); font-size: 12.5px;
+:is(.jc-rail, .jc-main) .jc-chip { height: 30px; padding: 0 12px; gap: 6px; border: 1px solid var(--jc-border); border-radius: var(--space-radius-full); background: transparent; color: var(--jc-text); font-size: var(--space-font-size-sm);
   transition: background-color 140ms ease-out; }
 :is(.jc-rail, .jc-main) .jc-chip:hover:not(:disabled) { background: var(--jc-tint); }
 :is(.jc-rail, .jc-main) .jc-chip.selected { border-color: transparent; background: color-mix(in srgb, var(--jc-accent) 22%, transparent); font-weight: 600; }
-:is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] { align-self: flex-start; display: inline-flex; gap: 2px; padding: 3px; border: 0; border-radius: 18px; background: var(--jc-tint); }
-:is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] .jc-chip { height: 28px; border: 0; border-radius: 14px; color: var(--jc-muted); }
+:is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] { align-self: flex-start; display: inline-flex; gap: 2px; padding: 3px; border: 0; border-radius: var(--space-radius-full); background: var(--jc-tint); }
+:is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] .jc-chip { height: 28px; border: 0; border-radius: var(--space-radius-full); color: var(--jc-muted); }
 :is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] .jc-chip:hover:not(:disabled) { color: var(--jc-text); }
 :is(.jc-rail, .jc-main) .jc-chips[role="radiogroup"] .jc-chip.selected { background: color-mix(in srgb, var(--jc-accent) 26%, var(--jc-bg)); color: var(--jc-text); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
 
 /* Tags are tinted capsules in their tone. */
-:is(.jc-rail, .jc-main) .jc-tag { min-height: 20px; padding: 1px 8px; border-color: transparent; background: var(--jc-tint); font-size: 11px; font-weight: 600; }
+:is(.jc-rail, .jc-main) .jc-tag { min-height: 20px; padding: 1px 8px; border-color: transparent; background: var(--jc-tint); font-size: var(--space-font-size-xs); font-weight: 600; }
 :is(.jc-rail, .jc-main) .jc-tag:is(.accent, .kind-preference, .kind-style, .status-proposed) { background: color-mix(in srgb, var(--jc-accent) 16%, transparent); color: var(--jc-accent); }
 :is(.jc-rail, .jc-main) .jc-tag:is(.ok, .status-verified, .status-approved, .kind-company, .kind-site, .kind-contact) { background: color-mix(in srgb, var(--jc-ok) 15%, transparent); color: var(--jc-ok); }
 :is(.jc-rail, .jc-main) .jc-tag:is(.warn, .status-needs_user, .kind-lesson) { background: color-mix(in srgb, var(--jc-warn) 15%, transparent); color: var(--jc-warn); }
@@ -692,25 +698,25 @@
 
 /* Fields: quiet tinted wells that ring in the accent on focus. */
 :is(.jc-rail, .jc-main) :is(.jc-field input, .jc-field select, .jc-field textarea, .jc-pending input, .jc-pending textarea, .jc-memory-edit textarea, .jc-fieldrow-edit input, .jc-queue-add textarea, .jc-queue-csv textarea) {
-  padding: 9px 12px; border: 1px solid transparent; border-radius: 12px; background: var(--jc-tint); color: var(--jc-text); box-shadow: none; outline: none;
+  padding: 9px 12px; border: 1px solid transparent; border-radius: var(--space-radius-md); background: var(--jc-tint); color: var(--jc-text); box-shadow: none; outline: none;
   transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
 :is(.jc-rail, .jc-main) :is(.jc-field input, .jc-field select, .jc-field textarea, .jc-pending input, .jc-pending textarea, .jc-memory-edit textarea, .jc-fieldrow-edit input, .jc-queue-add textarea, .jc-queue-csv textarea):focus-visible,
 :is(.jc-rail, .jc-main) .jc-search:focus-within { border-color: color-mix(in srgb, var(--jc-accent) 65%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--jc-accent) 18%, transparent); outline: none; }
-:is(.jc-rail, .jc-main) .jc-search { height: 38px; padding: 0 14px; gap: 8px; border: 1px solid transparent; border-radius: 19px; background: var(--jc-tint); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
+:is(.jc-rail, .jc-main) .jc-search { height: 38px; padding: 0 14px; gap: 8px; border: 1px solid transparent; border-radius: var(--space-radius-full); background: var(--jc-tint); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
 :is(.jc-rail, .jc-main) .jc-search svg { width: 16px; height: 16px; }
 :is(.jc-rail, .jc-main) .jc-search input, .jc-rail .jc-search input:focus-visible { height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; caret-color: var(--jc-accent); }
 
 /* Cards, notes and empty states. */
-:is(.jc-rail, .jc-main) :is(.jc-card, .jc-teach, .jc-discover, .jc-google-access, .jc-imap, .jc-account-list, .jc-fieldrow) { border-color: transparent; border-radius: 14px; background: var(--jc-card); }
-:is(.jc-rail, .jc-main) .jc-caps { border-radius: 14px; }
-:is(.jc-rail, .jc-main) .jc-message { padding: 8px 12px; border-radius: 10px; background: var(--jc-tint); }
-:is(.jc-rail, .jc-main) .jc-empty { gap: 6px; margin: 2px 0; padding: 28px 20px; border: 1px dashed color-mix(in srgb, var(--jc-text) 14%, transparent); border-radius: 16px; font-size: 12.5px; line-height: 1.5; }
-:is(.jc-rail, .jc-main) .jc-empty strong { font-size: 14px; }
+:is(.jc-rail, .jc-main) :is(.jc-card, .jc-teach, .jc-discover, .jc-google-access, .jc-imap, .jc-account-list, .jc-fieldrow) { border-color: transparent; border-radius: var(--space-radius-md); background: var(--jc-card); }
+:is(.jc-rail, .jc-main) .jc-caps { border-radius: var(--space-radius-md); }
+:is(.jc-rail, .jc-main) .jc-message { padding: 8px 12px; border-radius: var(--space-radius-md); background: var(--jc-tint); }
+:is(.jc-rail, .jc-main) .jc-empty { gap: 6px; margin: 2px 0; padding: 28px 20px; border: 1px dashed color-mix(in srgb, var(--jc-text) 14%, transparent); border-radius: var(--space-radius-md); font-size: var(--space-font-size-sm); line-height: 1.5; }
+:is(.jc-rail, .jc-main) .jc-empty strong { font-size: var(--space-font-size-md); }
 :is(.jc-rail, .jc-main) .jc-actions.sticky { background: linear-gradient(transparent, var(--jc-bg) 40%); }
 
 /* Setup steps: pills with a numbered disc that fills with the accent on the current step. */
 :is(.jc-rail, .jc-main) .jc-steps { gap: 4px; padding: 10px 12px 0; }
-:is(.jc-rail, .jc-main) .jc-step { height: 34px; min-height: 0; border: 0; border-radius: 17px; transition: background-color 140ms ease-out; }
+:is(.jc-rail, .jc-main) .jc-step { height: 34px; min-height: 0; border: 0; border-radius: var(--space-radius-full); transition: background-color 140ms ease-out; }
 :is(.jc-rail, .jc-main) .jc-step:hover { background: var(--jc-tint); color: var(--jc-text); }
 :is(.jc-rail, .jc-main) .jc-step.selected { background: color-mix(in srgb, var(--jc-accent) 20%, transparent); color: var(--jc-text); }
 :is(.jc-rail, .jc-main) .jc-step-index { width: 20px; height: 20px; }
@@ -719,7 +725,7 @@
 /* ---- command bar, same language ---------------------------------------- */
 /* The bar's run buttons, rail toggle and status pill are tonal pills too; only the launch dialog keeps square buttons. */
 .jc-bar { background: color-mix(in srgb, var(--jc-text) 3%, var(--jc-bg)); }
-.jc-bar .jc-button { min-height: 30px; padding: 5px 14px; gap: 6px; border: 0; border-radius: 15px; background: var(--jc-tint); font-weight: 600; line-height: 1.2;
+.jc-bar .jc-button { min-height: 30px; padding: 5px 14px; gap: 6px; border: 0; border-radius: var(--space-radius-full); background: var(--jc-tint); font-weight: 600; line-height: 1.2;
   transition: background-color 140ms ease-out, box-shadow 140ms ease-out; }
 .jc-bar .jc-button:hover:not(:disabled) { background: var(--jc-tint-strong); }
 .jc-bar .jc-button.primary { background: var(--jc-accent); color: var(--jc-on-accent); }
@@ -740,11 +746,13 @@
 /* A narrow Setup puts each step's label under its disc, where it may wrap: side by side, "Google account" ran into the
    next step. */
 @container jc-steps (max-width: 520px) {
-  :is(.jc-pane, .jc-launch) .jc-step { flex-direction: column; gap: 3px; height: auto; padding: 5px 2px; border-radius: 12px; font-size: 11px; line-height: 1.2; text-align: center; white-space: normal; }
+  :is(.jc-pane, .jc-launch) .jc-step { flex-direction: column; gap: 3px; height: auto; padding: 5px 2px; border-radius: var(--space-radius-md); font-size: var(--space-font-size-xs); line-height: 1.2; text-align: center; white-space: normal; }
 }
 /* Narrow phone bars keep every label, a size smaller (operator 15/12: icon + label in every copilot). */
-@container jc-pane (max-width: 560px) { .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> :nth-child(7)) .jc-rail-tab { font-size: 9.5px; } }
+@container jc-pane (max-width: 560px) { .jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> [role="tablist"] > :nth-child(6)) .jc-rail-tab { font-size: var(--space-font-size-xs); } }
 /* A tab is never narrower than its label: a bar too narrow for every label scrolls instead of clipping them ("Brow…", "Platf…" on stable, 19/12). */
 .jc-pane[data-layout="stacked"] .jc-rail-tabs { grid-auto-columns: minmax(max-content, 1fr); }
-.jc-pane[data-layout="stacked"] .jc-rail-tab-label { padding-inline: 3px; }
+.jc-pane[data-layout="stacked"] .jc-rail-tab-label { padding-inline: 2px; }
+/* More open: every tab shows, in rows, so none waits outside the screen. */
+.jc-pane[data-layout="stacked"] .jc-rail-tabs:has(> [aria-expanded="true"]) { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
 

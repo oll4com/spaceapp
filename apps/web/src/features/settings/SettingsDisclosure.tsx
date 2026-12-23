@@ -48,7 +48,7 @@ export const settingsScopeText: Record<SettingsScope, string> = {
 };
 
 // Lower case without accents or the final sigma, so «ειδοποιησεις» finds «Ειδοποιήσεις» (English words fold the same way on both sides).
-const fold = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/ς/g, "σ");
+const fold = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ς", "σ");
 
 /** True when every word of the search text appears in one of the texts. */
 export function settingsSearchMatches(query: string, texts: Array<string | undefined>): boolean {
@@ -65,9 +65,10 @@ export function SettingsSearchable({ keywords, children }: { keywords: string; c
 }
 
 /** A titled group of sections; the stylesheet hides it while search leaves none of them. */
-export function SettingsGroup({ groupKey, title, description, children }: {
-  /** Lets the fullscreen group list scroll to this group. */
+export function SettingsGroup({ groupKey, title, description, hidden, children }: {
+  /** Lets a section request find its category. */
   groupKey?: string;
+  hidden?: boolean;
   title: string;
   description: string;
   children: ReactNode;
@@ -76,7 +77,7 @@ export function SettingsGroup({ groupKey, title, description, children }: {
   const language = useUiLanguage();
   const t = (text: string) => uiText(language, text);
   return (
-    <section className="settings-group" data-settings-group={groupKey} aria-labelledby={`${id}-title`}>
+    <section className="settings-group" data-settings-group={groupKey} hidden={hidden} aria-labelledby={`${id}-title`}>
       <header className="settings-group-header">
         <h3 id={`${id}-title`}>{t(title)}</h3>
         <small>{t(description)}</small>
@@ -117,10 +118,12 @@ export function SettingsDisclosure({ title, description, help, keywords, scope, 
   const requestNonce = sections?.request?.key === sectionKey ? sections?.request?.nonce : undefined;
   // Search finds the English words and the words shown in the operator's language.
   const matches = settingsSearchMatches(sections?.query ?? "", [title, description, help, keywords, t(title), t(description), help && t(help)]);
+  const titleMatches = Boolean(sections?.query.trim()) && settingsSearchMatches(sections!.query, [title, t(title)]);
   useEffect(() => {
     if (!sectionKey || requestNonce === undefined || !claimSettingsRequest(`section:${sectionKey}`, requestNonce)) return;
     setVisited(true);
     if (setActiveSection) setActiveSection(id); else setLocalOpen(true);
+    openedByUser.current = true; // its category may show only after this effect: reveal it once open
     sectionRef.current?.scrollIntoView?.({ block: "start" });
   }, [id, requestNonce, sectionKey, setActiveSection]);
   useEffect(() => {
@@ -129,7 +132,7 @@ export function SettingsDisclosure({ title, description, help, keywords, scope, 
     if (revealOnOpen) headerRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [open, revealOnOpen]);
   return (
-    <section ref={sectionRef} className="settings-disclosure" data-title={title} data-open={open} data-section={sectionKey} hidden={hidden || !matches}>
+    <section ref={sectionRef} className="settings-disclosure" data-title={title} data-open={open} data-section={sectionKey} data-title-match={titleMatches || undefined} hidden={hidden || !matches}>
       <h3 ref={headerRef}>
         <button type="button" aria-label={t(title)} aria-describedby={`${id}-description`} aria-expanded={open} aria-controls={id} onClick={() => {
           setVisited(true);
@@ -145,7 +148,8 @@ export function SettingsDisclosure({ title, description, help, keywords, scope, 
       </h3>
       <div id={id} hidden={!open} className="settings-disclosure-content">
         {visited ? <>
-          <div className="settings-scope">{t("Affects:")} <strong>{t(settingsScopeText[scope])}</strong></div>
+          {/* Almost every section is the user's own; only a wider or narrower reach needs a line. */}
+          {scope === "Your account" ? null : <div className="settings-scope">{t("Affects:")} <strong>{t(settingsScopeText[scope])}</strong></div>}
           {children}
         </> : null}
       </div>

@@ -132,6 +132,8 @@ describe.skipIf(unavailable !== null)(`job apply repository on PostgreSQL${unava
     expect(second[0]).toMatchObject({ value: "Alex Example", source: "USER", stepTitle: "Application", refHint: "e12", verifiedAt: "2026-10-12T10:05:00.000Z" });
     expect((await repository.listFields(owner, application.id)).map((field) => field.label)).toEqual(["Full name", "Resume"]);
     expect(await repository.countFields(owner, application.id)).toBe(2);
+    expect(await repository.latestApplicationAt(owner, "greenhouse", ["QUEUED"])).toBe(application.updatedAt);
+    expect(await repository.latestApplicationAt(owner, "ashby", ["QUEUED"])).toBeNull();
     expect(await repository.updateField(owner, first[1]!.id, { value: "cv-2026.pdf" })).toMatchObject({ value: "cv-2026.pdf" });
 
     await repository.createEvent({ ownerUserId: owner, paneId: "pane:jobs0001", applicationId: application.id, runId: null, type: "STARTED", message: "Filling Acme", payload: {}, artifactId: null });

@@ -1,7 +1,8 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Pane, Room } from "@space/contracts";
+import { CLI_BROWSER_TITLE, type Pane, type Room } from "@space/contracts";
 import { buildRoomToolbarActions, OSK_PANEL_ID, type RoomToolbarActionsContext } from "../src/features/room-toolbar/room-toolbar-actions.js";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 import { useToolbarPopovers, type ToolbarPopovers } from "../src/features/room-toolbar/useToolbarPopovers.js";
 
 function popovers(): ToolbarPopovers {
@@ -92,6 +93,13 @@ describe("buildRoomToolbarActions", () => {
     expect(adminIds.indexOf("space-gateway")).toBe(adminIds.indexOf("memory-workspace") + 1);
   });
 
+  it("keeps Create on while only agents' own browsers pass 16 panes (operator 22/12)", () => {
+    const terminals = Array.from({ length: 16 }, (_, index) => ({ id: `pane:${index}`, title: "T", mode: "TERMINAL" }) as Pane);
+    const addChat = (panes: Pane[]) => buildRoomToolbarActions(context({ room: { ...context().room, panes } })).find((action) => action.id === "add-chat");
+    expect(addChat([...terminals.slice(1), { id: "pane:b", title: CLI_BROWSER_TITLE, mode: "BROWSER" } as Pane])?.disabled).toBe(false);
+    expect(addChat(terminals)?.disabled).toBe(true);
+  });
+
   it("opens Space Gateway full screen for admins, closing the memory workspace and analytics", () => {
     const ctx = context({ role: "ADMIN" });
     const gateway = buildRoomToolbarActions(ctx).find((action) => action.id === "space-gateway");
@@ -130,6 +138,14 @@ describe("buildRoomToolbarActions", () => {
     expect(withPace("ADMIN", false)).toMatchObject({ label: "Turn on pace cap", ariaPressed: false });
     expect(withPace("ADMIN", null)).toBeUndefined();
     expect(withPace("OPERATOR", true)).toBeUndefined();
+  });
+
+  it("offers no Space Gateway page or toggles on a public install, which runs no gateway", () => {
+    const workspace = { ...context().workspace, gatewayCompression: { mode: "ON" as const, pending: false, request: vi.fn() }, gatewayPaceCap: { on: true, pending: false, toggle: vi.fn() } };
+    const shown = () => buildRoomToolbarActions(context({ role: "ADMIN", workspace })).map(({ id }) => id).filter((id) => id.includes("gateway")).sort();
+    expect(shown()).toEqual(["gateway-compression", "gateway-pace-cap", "space-gateway"]);
+    noteServerModules({ publicInstall: true });
+    try { expect(shown()).toEqual([]); } finally { noteServerModules({ publicInstall: false }); }
   });
 
   it("closes the rail popovers before opening a sticky note and toggles music alone", () => {

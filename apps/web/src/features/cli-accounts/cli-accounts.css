@@ -34,11 +34,11 @@
   place-items: center;
   width: 1.95rem;
   height: 1.95rem;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   border: 2px solid var(--cli-account-color);
   background: color-mix(in srgb, var(--cli-account-color) 20%, transparent);
   color: var(--cli-account-avatar-text);
-  font: 700 0.62rem/1 Inter, system-ui, sans-serif;
+  font: 700 var(--space-font-size-xs)/1 Inter, system-ui, sans-serif;
   letter-spacing: 0.02em;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--cli-account-color) 12%, transparent);
 }
@@ -65,7 +65,7 @@
   place-items: center;
   width: 0.92rem;
   height: 0.92rem;
-  border-radius: 3px;
+  border-radius: var(--space-radius-sm);
   background: var(--cli-account-accent);
   color: #06201b;
   box-shadow: 0 0 0 2px var(--cli-account-surface);
@@ -85,7 +85,7 @@
   height: 0.24rem;
   width: 100%;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: var(--space-radius-sm);
   background: var(--cli-account-track);
 }
 
@@ -117,14 +117,14 @@
   align-items: center;
   gap: 0.35rem;
   color: var(--cli-account-muted);
-  font: 500 0.6rem/1.2 Inter, system-ui, sans-serif;
+  font: 500 var(--space-font-size-xs)/1.2 Inter, system-ui, sans-serif;
   white-space: nowrap;
 }
 
 .cli-account-legend-dot {
   width: 0.5rem;
   height: 0.5rem;
-  border-radius: 2px;
+  border-radius: var(--space-radius-sm);
   background: hsl(0 82% 58%);
 }
 
@@ -132,7 +132,7 @@
   flex: 1 1 auto;
   min-width: 2.6rem;
   height: 0.3rem;
-  border-radius: 2px;
+  border-radius: var(--space-radius-sm);
   background: linear-gradient(90deg, hsl(16 78% 52%), hsl(45 74% 52%), hsl(80 70% 52%), hsl(142 64% 52%));
 }
 
@@ -144,12 +144,12 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--cli-account-border);
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   background: var(--cli-account-surface);
   color: var(--cli-account-text);
   box-shadow: var(--cli-account-shadow);
   white-space: normal;
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
   animation: cli-account-menu-in 0.12s ease-out;
 }
 
@@ -177,7 +177,7 @@
   place-items: center;
   width: 1.6rem;
   height: 1.6rem;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: var(--cli-account-hover);
 }
 
@@ -188,13 +188,13 @@
 }
 
 .cli-account-menu-title strong {
-  font-size: 0.76rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
 }
 
 .cli-account-menu-title small {
   color: var(--cli-account-muted);
-  font-size: 0.64rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .cli-account-menu-forecast {
@@ -211,13 +211,13 @@
 }
 
 .cli-account-menu-forecast strong {
-  font-size: 0.82rem;
+  font-size: var(--space-font-size-sm);
   font-weight: 700;
 }
 
 .cli-account-menu-forecast small {
   color: var(--cli-account-muted);
-  font-size: 0.6rem;
+  font-size: var(--space-font-size-xs);
 }
 
 /* Antigravity's quota groups, one tab each, as Google reports them. */
@@ -232,11 +232,11 @@
 .cli-account-menu-group {
   padding: 0.2rem 0.6rem;
   border: 1px solid var(--cli-account-track);
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: transparent;
   color: var(--cli-account-muted);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--space-font-size-xs);
   cursor: pointer;
 }
 
@@ -278,7 +278,7 @@
   margin: 0;
   padding: 0.42rem 0.55rem 0.42rem 0.5rem;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -325,7 +325,7 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
-  font-size: 0.76rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 650;
   line-height: 1.25;
   overflow-wrap: anywhere;
@@ -334,10 +334,10 @@
 .cli-account-active-pill {
   flex: 0 0 auto;
   padding: 0.08rem 0.36rem;
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   background: var(--cli-account-accent);
   color: #06201b;
-  font-size: 0.56rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -351,9 +351,9 @@
   overflow: hidden;
   padding: 0.06rem 0.32rem;
   border: 1px solid color-mix(in srgb, var(--cli-account-accent) 45%, transparent);
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   color: var(--cli-account-accent);
-  font-size: 0.56rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 750;
   letter-spacing: 0.02em;
   text-overflow: ellipsis;
@@ -368,9 +368,9 @@
   gap: 0.2rem;
   padding: 0.06rem 0.32rem;
   border: 1px solid color-mix(in srgb, var(--cli-account-blocked, hsl(0 82% 58%)) 55%, transparent);
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   color: var(--cli-account-blocked, hsl(0 82% 58%));
-  font-size: 0.56rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 750;
   white-space: nowrap;
 }
@@ -392,7 +392,7 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   color: var(--cli-account-muted);
-  font-size: 0.63rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
@@ -403,7 +403,7 @@
   max-width: 4.2rem;
   text-wrap: balance;
   color: var(--cli-account-color);
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -428,7 +428,7 @@
 .cli-account-pool-title {
   padding: 0.1rem 0.5rem 0.15rem;
   color: var(--cli-account-muted);
-  font-size: 0.58rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 750;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -502,9 +502,11 @@
 }
 
 /* CLI accounts settings: provider tiles, account rows, linked accounts. */
-.cli-account-profiles.cli-accounts-panel {
-  gap: 0.5rem;
-  padding: 0.5rem;
+.settings-flat-card .cli-account-profiles.cli-accounts-panel {
+  gap: 0.6rem;
+  border: 0;
+  background: transparent;
+  padding: 0;
 }
 
 .cli-accounts-provider-grid {
@@ -521,7 +523,7 @@
   margin: 0;
   padding: 0.42rem 0.48rem 0.45rem;
   border: 1px solid var(--cli-account-track);
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   background: var(--cli-account-hover);
   color: var(--cli-account-text);
   font: inherit;
@@ -553,16 +555,13 @@
 }
 
 .cli-accounts-provider-tile-head strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
 }
 
 .cli-accounts-provider-tile small {
   color: var(--cli-account-muted);
-  font-size: 0.6rem;
+  font-size: var(--space-font-size-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -584,7 +583,7 @@
 .cli-accounts-provider-strip > span {
   --cli-account-color: hsl(195 10% 50%);
   flex: 1 1 0;
-  border-radius: 1px;
+  border-radius: var(--space-radius-sm);
   background: var(--cli-account-color);
 }
 
@@ -608,12 +607,12 @@
 
 .cli-accounts-list-head strong {
   color: var(--cli-account-text);
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .cli-accounts-list-head small {
   color: var(--cli-account-muted);
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .cli-accounts-list-head svg {
@@ -621,12 +620,12 @@
   height: 0.72rem;
 }
 
-/* Rows keep their full height; the list scrolls instead of squeezing them. */
+/* The dock scrolls, not the list inside it. */
 .cli-account-profiles-list.cli-accounts-list {
   grid-auto-rows: max-content;
   align-content: start;
   gap: 0.3rem;
-  max-height: 22rem;
+  max-height: none;
 }
 
 .cli-account-profile-row.cli-accounts-row {
@@ -636,7 +635,7 @@
   align-items: start;
   gap: 0.5rem;
   padding: 0.45rem 0.45rem 0.45rem 0.55rem;
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   overflow: hidden;
 }
 
@@ -672,7 +671,7 @@
   max-width: 100%;
   overflow: hidden;
   color: var(--cli-account-text);
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -682,9 +681,9 @@
   flex: 0 0 auto;
   padding: 0.04rem 0.3rem;
   border: 1px solid var(--cli-account-track);
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   color: var(--cli-account-muted);
-  font-size: 0.54rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -694,18 +693,16 @@
   margin-inline-start: auto;
   flex: 0 0 auto;
   color: var(--cli-account-color);
-  font-size: 0.66rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .cli-accounts-row-email {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--cli-account-muted);
-  font-size: 0.62rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--space-font-size-xs);
 }
 
 .cli-accounts-row-foot {
@@ -749,7 +746,7 @@
   padding: 0;
   line-height: 0;
   border: 1px solid var(--cli-account-track);
-  border-radius: 5px;
+  border-radius: var(--space-radius-sm);
   background: var(--cli-account-hover);
   cursor: pointer;
 }
@@ -770,7 +767,7 @@
   align-items: center;
   gap: 0.2rem;
   color: hsl(38 92% 60%);
-  font-size: 0.6rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 650;
 }
 
@@ -794,7 +791,7 @@
   gap: 0.35rem;
   padding: 0.45rem;
   border: 1px dashed color-mix(in srgb, var(--cli-account-accent) 45%, transparent);
-  border-radius: 7px;
+  border-radius: var(--space-radius-sm);
   background: color-mix(in srgb, var(--cli-account-accent) 6%, transparent);
 }
 
@@ -819,12 +816,12 @@
 
 .cli-accounts-suggestions-title strong {
   color: var(--cli-account-text);
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .cli-accounts-suggestions-title small {
   color: var(--cli-account-muted);
-  font-size: 0.6rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .cli-accounts-suggestion-chips {
@@ -841,10 +838,10 @@
   margin: 0;
   padding: 0.22rem 0.45rem 0.22rem 0.35rem;
   border: 1px solid color-mix(in srgb, var(--cli-account-accent) 40%, transparent);
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: var(--cli-account-surface);
   color: var(--cli-account-text);
-  font: 650 0.64rem/1.2 Inter, system-ui, sans-serif;
+  font: 650 var(--space-font-size-xs)/1.2 Inter, system-ui, sans-serif;
   cursor: pointer;
 }
 
@@ -902,10 +899,10 @@ body:not([data-color-mode="light"]) img[data-cli-account-brand="copilot"] {
   place-items: center;
   width: 1.95rem;
   height: 1.95rem;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   border: 2px dashed var(--cli-account-accent);
   color: var(--cli-account-accent);
-  font: 700 0.7rem/1 Inter, system-ui, sans-serif;
+  font: 700 var(--space-font-size-xs)/1 Inter, system-ui, sans-serif;
 }
 
 .cli-account-auto-item {

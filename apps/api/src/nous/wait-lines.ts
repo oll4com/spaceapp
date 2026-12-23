@@ -1,4 +1,5 @@
 import type { NousTurnItem } from "./turn-items.js";
+import { NEEDS_YOU } from "../space-lines.js";
 
 /** Queue item 39 (28/10 10:58 and 11:08 BKK): a wait that flickers re-raises the same WAITING event, and Nous ran a turn for each. */
 export const NOUS_WAIT_LINE_REPEAT_MS = 60 * 60_000;
@@ -24,7 +25,7 @@ export function createWaitLineGate(now: () => number = Date.now) {
  * so the gate above dropped it and Nous never heard the wait was now its own. The give-up is its own line, part of the gate text.
  */
 export const roomAgentGaveUp = (event: { kind: string; status: string; decision?: string | null }) => (event.kind === "WAITING" || event.kind === "STUCK") && event.status === "ESCALATED" && event.decision
-  ? `. The Room Agent gave up on it (${event.decision.replace(/^Needs you:\s*/i, "")}): it is yours now, act in the pane (space_send_to_pane or space_answer_pane) or raise your own card with \`checked\``
+  ? `. The Room Agent gave up on it (${event.decision.replace(NEEDS_YOU, "")}): it is yours now, act in the pane (space_send_to_pane or space_answer_pane) or raise your own card with \`checked\``
   : "";
 
 /**

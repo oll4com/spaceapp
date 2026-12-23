@@ -1,6 +1,7 @@
 /* @vitest-environment node */
 
 import { afterEach, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
@@ -200,6 +201,24 @@ describe("Space static asset compression", () => {
       expect([page, /\son[a-z]+\s*=\s*["']/i.test(html)]).toEqual([page, false]);
     }
     expect(pages).toEqual(expect.arrayContaining([path.join("public", "privacy.html"), path.join("public", "terms.html")]));
+  });
+
+  it("allows the built page's import map by its hash and redirects a stable chunk name for browsers without import maps", async () => {
+    const dist = await createDist();
+    const page = (file: string) => `<!doctype html><script type="importmap">{"imports":{"/assets/App-stable00.js":"/assets/${file}"}}</script><title>Space</title>`;
+    const hash = (html: string) => `'sha256-${createHash("sha256").update(/importmap">(.*?)<\/script>/.exec(html)![1]!).digest("base64")}'`;
+    await writeFile(path.join(dist, "index.html"), page("App-first000.js"));
+    const port = await startServer(dist);
+
+    for (const url of ["/", "/homepage", "/demo-workspace"]) {
+      expect((await request(port, url, "identity")).headers["content-security-policy"]).toContain(`script-src 'self' ${hash(page("App-first000.js"))}`);
+    }
+    const moved = await request(port, "/assets/App-stable00.js", "identity");
+    expect([moved.status, moved.headers.location, moved.headers["cache-control"]]).toEqual([302, "/assets/App-first000.js", "no-store"]);
+
+    await writeFile(path.join(dist, "index.html"), page("App-second00.js"));
+    expect((await request(port, "/", "identity")).headers["content-security-policy"]).toContain(hash(page("App-second00.js")));
+    expect((await request(port, "/assets/App-stable00.js", "identity")).headers.location).toBe("/assets/App-second00.js");
   });
 
   it("hardens the public homepage document without changing the operator document policy", async () => {

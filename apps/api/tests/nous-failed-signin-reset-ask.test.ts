@@ -27,7 +27,7 @@ describe("failedSigninResetAskHold", () => {
   it("space_ask_operator holds the 1/12 eBay reset decision: nothing asked", async () => {
     const asked = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:r", status: "OPEN", title: input.title }));
     const tools = createNousTools({ ask: asked, siteSignins: ebay(failed), rooms: async () => [], listPanes: async () => [] } as unknown as NousToolDeps);
-    expect(await tools.execute("space_ask_operator", { category: "DIRECTION", title: ask.title, body: ask.text, recommendation: "Ναι. Πρόβλεψη: ναι (80%)",
+    expect(await tools.execute("space_ask_operator", { category: "DIRECTION", title: ask.title, body: ask.text, recommendation: "Ναι.", prediction: { optionId: "approve", confidence: 80 },
       checked: ["Vault: LTAVx3 and mVgnh9 failed on signin.ebay.com"] }, { owner, turnId: "nous_turn:r", callId: "toolu_r", traceId: "trace:r" }))
       .toMatchObject({ ok: false, refused: true, display: "The Vault may reset this already" });
     expect(asked).not.toHaveBeenCalled();

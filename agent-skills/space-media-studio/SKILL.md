@@ -102,7 +102,7 @@ page could not show, and `blockedWrites` (writes the capture browser stopped).
 
 Preview (account untouched): `--theme modern|classic|codex|motion|aurora|liquid-glass|jarvis|aira` (`codex` is shown as
 Graphite), `--mode system|light|dark` (only the Modern theme has a light mode), `--icons lucide|material-rounded|motion|aurora|space`,
-`--background spaceapp|aurora|liquid-glass|jarvis|aira|none`, `--tint 0-100` (Glass Planet), `--room-theme graphite|forest|copper|steel|contrast|motion`,
+`--background spaceapp|aurora|liquid-glass|jarvis|aira|none`, `--tint 0-100` (Liquid Glass), `--room-theme graphite|forest|copper|steel|contrast|motion`,
 `--zoom 50-200`, `--language en|el` (Space's own words in English or Greek, as Settings → Personal → Language; `space_screenshot` takes it as `language`, `space_authenticated_ui_proof` for PROVE_NEEDS_YOU_TARGET too).
 
 ### Persistent appearance (only on the operator's request)
@@ -136,7 +136,7 @@ Space pane). Close every pane and the room you opened.
 
 ## Video
 
-A scenario file is `{"steps":[...]}` with 1-20 steps and at most 180 seconds; each step may hold `dock`, `settings`,
+A scenario file is `{"steps":[...]}` with at least one step and at most 180 seconds; each step may hold `dock`, `settings`,
 `health`, `gateway` (or `scene` on the mock) and `dwellMs` (500-30000, default 3000); `"dock": "none"` closes the open dock. The
 engine records Chrome's screencast at device pixels and encodes a constant 30 fps H.264 MP4 (`--gif` adds a GIF); the
 report's `frames` / `durationMs` is the real frame rate. Measured 2026-10-23 (60 s stable take, two CLIs typing): desktop-hd
@@ -156,7 +156,7 @@ result in the room's Media (kept 7 days; a Marketing Copilot post that attaches 
 - What is shown: `paneId` (selected), `dock`, `settings` or `health` (the lists above); `crop` = `pane` or `dock` cuts
   a photo to it.
 - Photo: `format`, `quality`, `maxWidth`, `maxHeight`; a SCREENSHOT artifact.
-- Video: `video: {"steps":[{dock?, settings?, health?, dwellMs}]}` (1-20 steps, at most 180 s, never cropped) records
+- Video: `video: {"steps":[{dock?, settings?, health?, dwellMs}]}` (any number of steps, at most 180 s, never cropped) records
   an MP4 into a VIDEO artifact. It answers RUNNING with an `operationId`; read `space_operations
   {"operation":"get","id":"<operationId>"}` until COMPLETED, whose result holds the `artifactId` and the real
   `durationMs` (opening a dock or section between steps adds to the dwell time).

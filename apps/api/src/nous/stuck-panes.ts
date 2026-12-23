@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { roomComposerNotReady } from "../room-terminal-screen.js";
+import { roomComposerNotReady } from "../cli-adapters/screen.js";
 
 /**
  * R35-1 (2/11 01:50-05:40 BKK: Alex/Emma's Claude Code froze on "Moonwalking… 7 1s"; its transcript said the turn had finished, so the world

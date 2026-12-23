@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SetupAvailability, SetupFeatureId, SetupTask } from "@space/contracts";
 import { InMemorySpaceStore } from "../src/store.js";
 import { SetupExecutionCoordinator } from "../src/setup-execution.js";
-import { SetupActionRunner, type SetupActionAdapter } from "../src/setup-action-runner.js";
+import { SetupActionRunner, SetupQuotaLimitedError, type SetupActionAdapter } from "../src/setup-action-runner.js";
 
 const ownerId = "user:setup-runner";
 const availability = new Proxy({}, { get: () => "AVAILABLE" }) as Record<SetupFeatureId, SetupAvailability>;
@@ -104,6 +104,17 @@ describe("trusted first setup action runner", () => {
     expect(state.runs[0].status).toBe("FAILED");
     expect(state.tasks[0].errorCode).toBe("ACTION_STATE_UNKNOWN");
     expect(state.receipts).toHaveLength(0);
+  });
+
+  it("keeps a provider's usage limit apart from a broken runtime", async () => {
+    for (const [error, code] of [[new SetupQuotaLimitedError("limit"), "PROVIDER_QUOTA_LIMITED"], [new Error("broken"), "ACTION_APPLY_FAILED"]] as const) {
+      const { coordinator, run } = await fixture();
+      await new SetupActionRunner(coordinator, () => ({
+        inspect: async () => ({ outcome: "NOT_APPLIED", evidenceRef: "proof:not-applied" }),
+        apply: async () => { throw error; }
+      })).pump(ownerId, run.id);
+      expect((await coordinator.getState(ownerId)).tasks[0].errorCode).toBe(code);
+    }
   });
 
   it("inspects an expired lease before retrying its action", async () => {

@@ -33,7 +33,6 @@
     "apps/web/src/features/action-surfaces/MobileActionSheet.tsx",
     "apps/web/src/features/action-surfaces/DesktopActionManager.tsx",
     "apps/api/src/review-routes.ts",
-    "apps/api/src/swarm-routes.ts",
     "apps/api/src/pane-guards.ts",
     "apps/api/src/worktrees/worktree-removal-guard.ts",
     "apps/api/src/project-paths.ts",

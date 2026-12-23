@@ -5,6 +5,7 @@ import { formatAppDate } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockState } from "../dock-kit/DockKit.js";
 import { CreditCard } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./nous-lanes.css";
 import "./nous-credits.css";
 
@@ -68,8 +69,7 @@ export function NousCredits({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
 
   if (error && !programs) return <div className="nous-decisions nous-lanes"><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></div>;

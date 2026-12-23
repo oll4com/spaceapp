@@ -30,6 +30,7 @@ export async function controlSkills(name?: string) {
   for (const root of skillRoots) {
     for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
       // Space skills; job-applications and run-spaceapp-devtest remain only as deprecated aliases.
+      // format: id-prefix
       if (!/^space[-a-z0-9]*$/.test(entry.name)) continue;
       if (!entries.some((e) => e.name === entry.name)) entries.push({ name: entry.name, root });
     }

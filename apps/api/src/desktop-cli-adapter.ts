@@ -8,7 +8,7 @@ import { delimiter, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { childProcessEnv } from "./child-process-env.js";
-import { modelsTsv } from "./desktop-cli-models.js";
+import { cursorSignedOut, modelsTsv } from "./cli-adapters/desktop-models.js";
 import { antigravityRelease, cursorRelease, kimiRelease, download, installArchive, placeVersion, type ArchiveRelease } from "./desktop-cli-archives.js";
 import { execFile, spawn } from "./safe-child-process.js";
 
@@ -23,7 +23,7 @@ interface CliProfile {
   /** What "install when missing" puts in the app's own folder (scripts/cli-maintenance-adapters.mjs names the same packages). */
   npmPackage: string | null;
   /** A status command that exits 0 either way says this when signed out. */
-  signedOut?: RegExp;
+  signedOut?: (stdout: string) => boolean;
   /** No status command: one short turn that must echo the prompt's code proves the sign-in (the server's smoke prompt). */
   turn?: (prompt: string) => string[];
   /** The executable, when it is not named after the CLI. */
@@ -42,7 +42,7 @@ const profiles: Record<DesktopCli, CliProfile> = {
   gemini: { status: null, login: ["login"], smokeMarker: "SPACE_GEMINI_OK", npmPackage: null, binary: "agy", release: () => antigravityRelease() },
   // Second wave (Phase 4.3). Cursor has an official status command; the others are authMode NONE (the API asks `--version` and
   // the CLI signs in or asks for its key in its own TUI). No install offer: none of them is a plain npm package Space installs.
-  cursor: { status: ["status"], signedOut: /not logged in/i, login: ["login"], smokeMarker: "SPACE_CURSOR_OK", npmPackage: null, binary: "cursor-agent", release: () => cursorRelease() },
+  cursor: { status: ["status"], signedOut: cursorSignedOut, login: ["login"], smokeMarker: "SPACE_CURSOR_OK", npmPackage: null, binary: "cursor-agent", release: () => cursorRelease() },
   hermes: { status: null, login: ["setup"], smokeMarker: "SPACE_HERMES_OK", npmPackage: null },
   omp: { status: null, login: [], smokeMarker: "SPACE_OMP_OK", npmPackage: null },
   qoder: { status: null, login: ["login"], smokeMarker: "SPACE_QODER_OK", npmPackage: null, binary: "qodercli" },
@@ -191,7 +191,7 @@ function signedIn(binary: string, profile: CliProfile, env: NodeJS.ProcessEnv, c
   if (profile.turn && check) return turnSignedIn(binary, profile.turn, env, check);
   if (!status) return Promise.resolve({ ok: true, stdout: "" });
   return new Promise((resolve) => {
-    execFile(binary, status, { env, encoding: "utf8", timeout: 20_000, windowsHide: true }, (error, stdout) => resolve({ ok: !error && !profile.signedOut?.test(stdout ?? ""), stdout: stdout ?? "" }));
+    execFile(binary, status, { env, encoding: "utf8", timeout: 20_000, windowsHide: true }, (error, stdout) => resolve({ ok: !error && !profile.signedOut?.(stdout ?? ""), stdout: stdout ?? "" }));
   });
 }
 

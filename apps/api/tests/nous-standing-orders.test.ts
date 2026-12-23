@@ -7,7 +7,6 @@ import { nousSettingsSchema, type ClipboardItem, type NousDecision, type NousGlo
 import { InMemoryNousFollowupsRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, InMemoryNousPaneWatchRepository, type NousPaneCheck, type NousPaneSummaryRow, type PaneReport } from "@space/db";
 import type { DashboardAgentsSample } from "../src/room-routes.js";
 import type { BoardPaneInput } from "../src/nous/pane-board.js";
-import { createLeftWorkHold } from "../src/nous/left-work-hold.js";
 import { closeoutSince, closeoutSkipReason, createStandingOrders, parkedPane, questionOpen, keptOpenForTask, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SWEEP_PANE_TITLE, paneBoundToWork, paneHasPendingTask, panePendingWorktrees, savesToMemory, verifyMemorySave, worktreeHasPendingDeliverables, WORKTREE_CLEAN_TTL_MS, type CloseoutBrowser, type StandingOrdersDeps, type SweepRequest } from "../src/nous/standing-orders.js";
 import { createPaneChangeLog, paneParts } from "../src/nous/pane-change-log.js";
 import { createPaneSaves } from "../src/nous/last-answer.js";
@@ -22,7 +21,6 @@ import { awaitsOperator, reportSettled, workOpen } from "../src/nous/save-reques
 import { noteOperatorPaneInput, operatorPromptedLast } from "../src/queue-operator-grants.js";
 import { noteSpacePrompt } from "../src/space-prompts.js";
 import { noteSpaceWorkPrompt } from "../src/cli-prompt-submit.js";
-import { decisionPrediction } from "../src/nous/predictions.js";
 import { buildPlanMap } from "../src/nous/plan-map.js";
 import type { NousTurnFacts, RoomAgentEvent } from "@space/contracts";
 
@@ -143,6 +141,7 @@ describe("finished panes (close-out candidates)", () => {
     const daily = [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 7 * 60 * MIN) })];
     expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task \"disk2 growth watch\"; reopens at next run.")), { ...base, tasks: daily })).toBeNull();
     expect(closeoutSkipReason(input(andy, "done", kept("Idle, bound to spaceapp-mcp task; nothing new.", "WAITING_DATE")), { ...base, tasks: daily })).toBeNull();
+    expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task.", "WAITING_OTHER")), { ...base, tasks: daily })).toBe("keep-open");
     expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task.")), { ...base, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 30 * MIN) })] })).toBe("task");
     expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task.")), base)).toBe("keep-open");
     expect(closeoutSkipReason(input(andy, "done", kept("Engineer Copilot lead pane; keep open.")), { ...base, tasks: daily })).toBe("keep-open");
@@ -151,6 +150,7 @@ describe("finished panes (close-out candidates)", () => {
     const ran = { ...base, taskRunAt: new Map([[andy.id, T0 - 40 * MIN]]) };
     expect(closeoutSkipReason(input(andy, "done", kept("Daily check done; kept for its next dated check.")), ran)).toBeNull();
     expect(closeoutSkipReason(input(andy, "done", kept("Cycle ended, the daily job stays scheduled.", "WAITING_DATE")), ran)).toBeNull();
+    expect(closeoutSkipReason(input(andy, "done", kept("Waits for the vendor.", "WAITING_OTHER")), ran)).toBe("keep-open");
     // Work prompted after the run, a run still going (finished before it) or no run keep the mark; a task due within the hour still holds the pane.
     expect(closeoutSkipReason(input(andy, "done", kept("Kept for step 3.")), { ...ran, promptedAt: () => T0 - 35 * MIN })).toBe("keep-open");
     expect(closeoutSkipReason(input(andy, "done", kept("Kept for step 3.")), { ...ran, taskRunAt: new Map([[andy.id, T0 - 20 * MIN]]) })).toBe("keep-open");
@@ -195,6 +195,8 @@ describe("finished panes (close-out candidates)", () => {
     expect([reason({ check: check("KEEP_OPEN", iso(T0 + 60 * MIN)) }), reason({ check: check("OK_WORKING") })]).toEqual(["keep-open", null]);
     // Operator 18/12: any dated wait keeps no CLI pane open (it saves, closes, its reopen task brings it back); KEEP_OPEN still holds.
     expect([reason({ check: check("WAITING_DATE", iso(T0 + 13 * 60 * MIN)) }), reason({ check: check("WAITING_DATE", iso(T0 + 2 * 60 * MIN)) })]).toEqual([null, null]);
+    // Operator 21/12: a wait for someone else with no date holds it as KEEP_OPEN does; never a date park.
+    expect([reason({ check: check("WAITING_OTHER", iso(T0 + 60 * MIN)) }), reason({ check: check("WAITING_OTHER", iso(T0 - MIN)) })]).toEqual(["keep-open", null]);
     // card-check: the card resolved frees it; still the operator's, WAITING_OPERATOR with a next check holds it as Nous's own mark.
     const own = [card(iso(T0 - 31 * MIN))];
     expect([reason({ notifications: own }), reason(), reason({ notifications: own, check: check("WAITING_OPERATOR", iso(T0 + 60 * MIN)) })]).toEqual(["card-check", null, "keep-open"]);
@@ -208,8 +210,8 @@ describe("finished panes (close-out candidates)", () => {
     expect([reason({ plan: open }), reason({ plan: plan("clipboard:a", andy.id, 100, iso(T0 - MIN), ["COMPLETED", "COMPLETED"]) }),
       reason({ plan: { ...open, waitsOn: { kind: "DATE", what: "the release", until: iso(T0 + 24 * 3_600_000) } } as ClipboardItem }),
       reason({ plan: { ...open, waitsOn: { kind: "THIRD_PARTY", what: "the vendor" } } as ClipboardItem })]).toEqual(["plan-open", null, null, "plan-open"]);
-    // awaits-operator: answered, its next answer asks nothing.
-    expect([reason({ report: report(andy.id, iso(T0 - 31 * MIN), "Which of the two do you want?") }), reason({ report: report(andy.id, iso(T0 - 31 * MIN), "Applied option A.") })]).toEqual(["awaits-operator", null]);
+    // awaits-operator: answered, its next answer asks nothing (Φ1.5: its needs-you report asks, never its answer's words).
+    expect([reason({ report: { ...report(andy.id, iso(T0 - 31 * MIN), "Which of the two do you want?"), source: "AGENT", status: "NEEDS_YOU" } }), reason({ report: report(andy.id, iso(T0 - 31 * MIN), "Applied option A.") })]).toEqual(["awaits-operator", null]);
     // board-waits: the wait its text names passes, then its line asks for Nous's check.
     const waits = [summary("OPERATOR", iso(T0 - 5 * MIN))];
     expect([reason({}, { since: () => iso(T0 - 10 * MIN), summaries: waits }), reason({}, { summaries: waits })]).toEqual(["board-waits", "board-check"]);
@@ -253,7 +255,7 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
   browsers?: Map<string, CloseoutBrowser> | null; utilizationLow?: StandingOrdersDeps["utilizationLow"]; reviewLoad?: (owner: string) => Promise<string | null>;
   spend?: Awaited<ReturnType<NonNullable<StandingOrdersDeps["spend"]>>>; requests?: StandingOrdersDeps["requests"]; executions?: Array<{ planId: string; paneId: string }>;
   closePane?: StandingOrdersDeps["closePane"]; paneWorking?: StandingOrdersDeps["paneWorking"]; lastWorkReport?: StandingOrdersDeps["lastWorkReport"]; saveTurn?: StandingOrdersDeps["saveTurn"]; paneSaves?: StandingOrdersDeps["paneSaves"]; prompts?: ReadonlySet<string> | null; parked?: ClipboardItem[];
-  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"]; elsewhere?: Set<string>; parkedStore?: StandingOrdersDeps["parkedStore"]; watch?: StandingOrdersDeps["watch"]; leftWork?: StandingOrdersDeps["leftWork"] } = {}) {
+  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"]; elsewhere?: Set<string>; parkedStore?: StandingOrdersDeps["parkedStore"]; watch?: StandingOrdersDeps["watch"] } = {}) {
   let clock = T0;
   const closeouts = new InMemoryNousPaneCloseoutsRepository();
   const marks = new InMemoryNousPlanMarksRepository();
@@ -271,8 +273,9 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
     collect,
     reportsSince: async (_owner, paneId, since) => state.reports.filter((entry) => entry.paneId === paneId && entry.at >= since),
     ...(options.planMap ? { planMap: options.planMap } : {}), ...(options.parked ? { parked: async () => options.parked! } : {}), ...(options.parkedStore ? { parkedStore: options.parkedStore } : {}), ...(options.closePane ? { closePane: options.closePane } : {}),
-    ...(options.paneWorking ? { paneWorking: options.paneWorking } : {}), ...(options.watch ? { watch: options.watch } : {}), ...(options.leftWork ? { leftWork: options.leftWork } : {}),
-    ...(options.lastWorkReport ? { lastWorkReport: options.lastWorkReport } : {}), ...(options.saveTurn ? { saveTurn: options.saveTurn } : {}),
+    ...(options.paneWorking ? { paneWorking: options.paneWorking } : {}), ...(options.watch ? { watch: options.watch } : {}),
+    // Φ1.5: a fixture's done report with no left of its own leaves nothing (left []), as `space-progress done --left none`.
+    ...(options.lastWorkReport ? { lastWorkReport: async (...args: [string, string]) => { const last = await options.lastWorkReport!(...args); return last?.status === "DONE" && !("left" in last) ? { ...last, left: [] } : last; } } : {}), ...(options.saveTurn ? { saveTurn: options.saveTurn } : {}),
     ...(options.paneSaves ? { paneSaves: options.paneSaves } : {}),
     ...(options.dispatch ? { dispatch: options.dispatch } : {}), ...(options.datedHolds ? { datedHolds: options.datedHolds } : {}),
     lowToken: async () => state.lowToken, standing, notice, paneRound: async () => null, away: async () => state.away, now: () => clock,
@@ -323,13 +326,20 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
   it("keeps a pane whose last answer asks the operator, reports blocked or needs a decision, or the operator prompted last (operator 8/11 «σταματα να ζητας save»)", () => {
     const bob = cli("pane:bob00001", "Bob");
     const turnEnd = (body: string) => ({ ...report(bob.id, iso(T0 - MIN), body.split("\n")[0]!, body), id: "report:bob" });
-    expect(closeoutSkipReason(input(bob, "idle", { report: turnEnd(BOB_TAIL) }), base)).toBe("awaits-operator");
+    // Φ1.5 (operator 19/12): its answer is never read; a pane that asks reports needs-you or needs-decision, and the save needs its done left [].
+    expect(closeoutSkipReason(input(bob, "idle", { report: turnEnd(BOB_TAIL) }), base)).toBeNull();
     expect(closeoutSkipReason(input(bob, "idle", { report: turnEnd("Deployed on dev, tests green.\nDone.") }), base)).toBeNull();
     for (const status of ["BLOCKED", "NEEDS_DECISION"] as const)
       expect(closeoutSkipReason(input(bob, "idle", { report: { ...turnEnd("Which route?"), source: "AGENT", status } }), base), status).toBe("awaits-operator");
     const operatorLast = { ...base, operatorPromptedLast: (paneId: string) => paneId === bob.id };
     expect(closeoutSkipReason(input(bob, "idle", { report: turnEnd("Deployed on dev, tests green.") }), operatorLast)).toBe("awaits-operator");
     expect(closeoutSkipReason(input(andy, "idle", { report: done("DONE") }), operatorLast)).toBeNull();
+    // Operator-approved 21/12: Nous's dated wait closes it now (its reopen task carries the question), unless the operator has something open on it; 22/12 (engproj:XvqAgFoWRgBE): that they prompted it last holds it no more.
+    const dated = { report: turnEnd(BOB_TAIL), check: check("WAITING_DATE", iso(T0 + 48 * 60 * MIN)) };
+    expect(closeoutSkipReason(input(bob, "idle", dated), base)).toBeNull();
+    expect(closeoutSkipReason(input(bob, "idle", dated), operatorLast)).toBeNull();
+    // Φ1.5: its answer is not read, so the open decision holds it as waiting-operator.
+    expect(closeoutSkipReason(input(bob, "idle", { ...dated, decisions: [{ id: "d" } as NousDecision] }), base)).toBe("waiting-operator");
   });
 
   it("28/11 nous_msg:57f3908d: a waiting, needs-decision or blocked report idle 30+ min with nothing open for the operator is finished; an open card, decision or the operator's own prompt still keeps it", () => {
@@ -348,11 +358,12 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
   });
 
   it("reads a question or a choice at the end of an answer, never a code line ending in ';'", () => {
+    // Φ1.5 (operator 19/12): no answer is read at all, a question at its end included; only its report or the operator's own prompt waits.
     const turn = (body: string) => ({ status: "TURN_END", summary: body, body });
-    expect(awaitsOperator(turn(BOB_TAIL), false)).toContain("asks the operator");
-    expect(awaitsOperator(turn("Θέλετε να το ανεβάσω στο dev;"), false)).toContain("asks the operator");
-    expect(awaitsOperator(turn("Ready. Want me to submit it to the queue?"), false)).toContain("asks the operator");
-    expect(awaitsOperator(turn("Θες να τα στείλω στο dev;\n\n---\nΔεν έλεγξα τη βάση του spaceapp-hz."), false)).toContain("asks the operator");
+    expect(awaitsOperator(turn(BOB_TAIL), false)).toBeNull();
+    expect(awaitsOperator(turn("Θέλετε να το ανεβάσω στο dev;"), false)).toBeNull();
+    expect(awaitsOperator({ ...turn("Ready. Want me to submit it to the queue?"), status: "NEEDS_DECISION" }, false)).toBe("its last report is needs decision");
+    expect(awaitsOperator(turn("Θες να τα στείλω στο dev;\n\n---\nΔεν έλεγξα τη βάση του spaceapp-hz."), false)).toBeNull();
     expect(awaitsOperator(turn("Deployed.\n\n---\nΔεν έλεγξα τη βάση του spaceapp-hz."), false)).toBeNull();
     expect(awaitsOperator(turn("Fixed it:\nconst x = 1;"), false)).toBeNull();
     expect(awaitsOperator(turn("All done, tests green."), false)).toBeNull();
@@ -369,11 +380,11 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
     const turn = (body: string) => ({ status: "TURN_END", summary: body, body });
     expect(awaitsOperator(turn(BOB_DONE), false)).toBeNull();
     expect(awaitsOperator(turn("Deployed on dev.\nNot checked: the stable instance."), false)).toBeNull();
-    expect(awaitsOperator(turn("Which route do you want, A or B?\nI didn't run the full suite."), false)).toContain("Which route");
-    expect(awaitsOperator(turn("Deployed on dev.\nI didn't promote it; want me to?"), false)).toContain("asks the operator");
-    // Operator 15/12: a direct ask above a caveat footer still waits on the operator.
-    expect(awaitsOperator(turn("Προτείνω να κάνω τώρα τα A και B και να μου πεις τι θέλεις για τα C, D και E.\n\nΔεν έλεγξα αν τα 829 κλεισίματα ήταν proof rooms."), false)).toContain("asks the operator");
-    expect(awaitsOperator(turn("Tell me which option you want.\nNot checked: the stable instance."), false)).toContain("asks the operator");
+    // Φ1.5 (operator 19/12): a question in the answer asks nothing by itself (operator 15/12's direct ask now comes as the pane's needs-you report).
+    expect(awaitsOperator(turn("Which route do you want, A or B?\nI didn't run the full suite."), false)).toBeNull();
+    expect(awaitsOperator(turn("Deployed on dev.\nI didn't promote it; want me to?"), false)).toBeNull();
+    expect(awaitsOperator({ ...turn("Προτείνω να κάνω τώρα τα A και B και να μου πεις τι θέλεις για τα C, D και E."), status: "NEEDS_YOU" }, false)).toBe("its last report is needs you");
+    expect(awaitsOperator(turn("Tell me which option you want.\nNot checked: the stable instance."), false)).toBeNull();
   });
 
   it("tells whose prompt a pane answered last: Space's or the operator's", () => {
@@ -449,9 +460,9 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
   it("lists it in the inbox a minute after the report (soon), beside its FINISHED notice, with no STANDING turn (item 7 A, round 14/11)", async () => {
     const f = fixture({ panes: [{ pane: andy, state: "idle", since: iso(T0 - MIN) }], reports: [done("DONE")] });
     await f.orders.tick();
-    expect(f.notice).toHaveBeenCalledWith(owner, `finished:${andy.id}`, expect.stringContaining(`Finished pane Main/Andy (${andy.id}) · idle 1 min · save not asked yet · its last answer: `), undefined, true);
-    // Operator 18/12: the line carries the pane's last answer and asks Nous to judge it before any save (no keyword list).
-    expect(f.notice.mock.calls.find((call) => (call as unknown[])[1] === `finished:${andy.id}`)?.[2]).toMatch(/judge its last answer first: anything it leaves to do .* is work, send it that work \(space_send_to_pane\), no save; only when nothing is left, send it exactly "save to memory"/);
+    expect(f.notice).toHaveBeenCalledWith(owner, `finished:${andy.id}`, expect.stringContaining(`Finished pane Main/Andy (${andy.id}) · idle 1 min · save not asked yet → send it exactly "save to memory"`), undefined, true);
+    // Φ1.5 (operator 19/12): the line never carries the pane's answer for Nous to judge; what is left comes from its done report's left[].
+    expect(f.notice.mock.calls.find((call) => (call as unknown[])[1] === `finished:${andy.id}`)?.[2]).not.toContain("its last answer");
     expect(f.standing).not.toHaveBeenCalled();
     // The next done report brings the tick back within a minute instead of after tickMinutes (10).
     const calls = f.collect.mock.calls.length;
@@ -484,7 +495,7 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
       { id: "nous_decision:a", title: "Rename the room?", category: "DIRECTION", action: null, status: "APPROVED", createdAt: "2026-10-23T09:30:00.000Z", answeredAt: "2026-10-23T10:00:00.000Z", couldHaveDecided: true } as NousDecision,
       { id: "nous_decision:b", title: "Old", category: "DIRECTION", action: null, status: "ANSWERED", createdAt: "2026-10-22T09:00:00.000Z", answeredAt: "2026-10-22T10:00:00.000Z" } as NousDecision,
       { id: "nous_decision:c", title: "Delete the export", category: "DESTRUCTIVE", action: { type: "SPACE_CONTROL" }, status: "OPEN", createdAt: "2026-10-23T11:00:00.000Z", answeredAt: null,
-        refs: { prediction: { answer: "yes", confidence: 80 } } } as unknown as NousDecision
+        refs: { prediction: { optionId: "approve", confidence: 80 } } } as unknown as NousDecision
     ], cards: [
       { dedupeKey: "nous:pane:pane:andy0001", createdAt: "2026-10-20T08:00:00.000Z", payload: { alertAt: "2026-10-23T08:00:00.000Z" } } as unknown as SpaceNotification,
       { dedupeKey: "nous:general", createdAt: "2026-10-23T09:00:00.000Z", payload: {} } as unknown as SpaceNotification,
@@ -514,20 +525,20 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
 
   it("scores the operator's answers against Nous's predictions over 7 and 30 days (goal 7365014c-a)", () => {
     const since = "2026-10-27T03:00:00.000Z";
-    const decision = (id: string, status: string, answeredAt: string, recommendation: string, answer: string | null = null) =>
-      ({ id, title: id, category: "EXTERNAL", action: null, status, createdAt: answeredAt, answeredAt, recommendation, body: "", answer }) as unknown as NousDecision;
+    const decision = (id: string, status: string, answeredAt: string, optionId: string | null, answer: string | null = null) => ({ id, title: id, category: "EXTERNAL", action: null,
+      options: [], status, createdAt: answeredAt, answeredAt, recommendation: "Yes.", refs: { ...(optionId ? { prediction: { optionId, confidence: 80 } } : {}), ...(answer ? { answeredBy: "ALWAYS" } : {}) }, body: "", answer }) as unknown as NousDecision;
+    // Φ1.3 (6): d is Space's own answer by refs.answeredBy, not by its words.
     const text = renderDailyReview({ since, day: "2026-10-28", hour: 3, facts: [], decisions: [
-      decision("nous_decision:a", "APPROVED", "2026-10-27T10:00:00.000Z", "Ναι. Πρόβλεψη: ναι (90%)"),
-      decision("nous_decision:b", "DECLINED", "2026-10-26T10:00:00.000Z", "Πρόβλεψη: ναι (60%)"),
-      decision("nous_decision:c", "APPROVED", "2026-10-10T10:00:00.000Z", "Prediction: yes"),
-      decision("nous_decision:d", "APPROVED", "2026-10-27T11:00:00.000Z", "Πρόβλεψη: ναι (95%)", 'Approved by your "Always approve" for: approve the marketing copilot\'s reviews'),
-      decision("nous_decision:e", "APPROVED", "2026-10-27T12:00:00.000Z", "No line here")
+      decision("nous_decision:a", "APPROVED", "2026-10-27T10:00:00.000Z", "approve"),
+      decision("nous_decision:b", "DECLINED", "2026-10-26T10:00:00.000Z", "approve"),
+      decision("nous_decision:c", "APPROVED", "2026-10-10T10:00:00.000Z", "approve"),
+      decision("nous_decision:d", "APPROVED", "2026-10-27T11:00:00.000Z", "approve", 'Approved by your "Always approve" for: approve the marketing copilot\'s reviews'),
+      decision("nous_decision:e", "APPROVED", "2026-10-27T12:00:00.000Z", null)
     ], cards: [
       { dedupeKey: "nous:pane:pane:andy0001", createdAt: "2026-10-27T08:00:00.000Z", updatedAt: "2026-10-27T09:00:00.000Z",
         payload: { ask: { question: "Postal code?", options: ["10260", "10110"], recommended: "10260" }, answer: { text: "10260", at: "2026-10-27T09:00:00.000Z" } } } as unknown as SpaceNotification
     ] });
     expect(text).toContain("- Predictions (goal 7365014c): decisions 1 of 2 as predicted (50%) over 7 days, 2 of 3 as predicted (67%) over 30; cards 1 of 1 as predicted (100%) over 7 days, 1 of 1 as predicted (100%) over 30.");
-    expect(decisionPrediction({ recommendation: "Όχι. Πρόβλεψη: όχι (80%)", body: "" })).toBe("DECLINE");
   });
 
   it("lists the cards answered against Nous's recommendation and orders the day's causes into the upgrade queue (items 30 and 13)", () => {
@@ -542,12 +553,12 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
 
   it("names each wait of the day and who ended it, flickers left out (queue item 21)", async () => {
     const since = "2026-10-27T03:00:00.000Z";
-    const wait = (paneName: string, status: string, createdAt: string, updatedAt: string, kind = "WAITING", decision: string | null = null) =>
-      ({ eventId: `room_agent_event:${paneName}`, roomId: "room:a", paneId: `pane:${paneName}`, paneName, kind, title: `${paneName} is waiting: Permission prompt`, status, createdAt, updatedAt, decision }) as unknown as RoomAgentEvent;
+    const wait = (paneName: string, status: string, createdAt: string, updatedAt: string, kind = "WAITING", decision: string | null = null, outcome: RoomAgentEvent["outcome"] = null) =>
+      ({ eventId: `room_agent_event:${paneName}`, roomId: "room:a", paneId: `pane:${paneName}`, paneName, kind, title: `${paneName} is waiting: Permission prompt`, status, createdAt, updatedAt, decision, outcome }) as unknown as RoomAgentEvent;
     const { waitLines } = await import("../src/nous/daily-review.js");
     expect(waitLines([
       wait("Cody", "RESOLVED", "2026-10-27T18:05:43.000Z", "2026-10-27T18:07:48.000Z", "WAITING", "The pane moved on."),
-      wait("Hugo", "HANDLED", "2026-10-27T09:06:39.000Z", "2026-10-27T09:07:09.000Z", "WAITING", 'Nous answered "1" for you.'),
+      wait("Hugo", "HANDLED", "2026-10-27T09:06:39.000Z", "2026-10-27T09:07:09.000Z", "WAITING", 'Απάντησε "1".', "NOUS"),
       wait("Emma", "RESOLVED", "2026-10-27T13:42:38.000Z", "2026-10-27T13:42:44.000Z"), wait("Dana", "RESOLVED", "2026-10-26T17:35:47.000Z", "2026-10-26T17:38:25.000Z"),
       wait("Bob", "FINISHED", "2026-10-27T10:00:00.000Z", "2026-10-27T10:00:00.000Z", "FINISHED")
     ], since)).toEqual(['- 09:06 UTC Hugo WAITING "Permission prompt": answered (0.5 min): closed by Nous (a send or an answer)',
@@ -591,7 +602,7 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
     const decisions = [{ id: "nous_decision:a", status: "APPROVED", answeredAt: new Date(Date.now() - 3_600_000).toISOString(), createdAt: since } as unknown as NousDecision];
     const text = renderDailyReview({ since, day: "2026-10-28", hour: 3, facts: [], decisions, rails });
     expect(text).toContain(["## The operator's answers in every rail (goal 7365014c-b)", "- Mail Copilot: reviews approve 3, edit 1; rules approve 1",
-      "- Marketing Copilot: reviews approve 4", "- Job Copilot: questions Nous 2", "- Needs you: agent answered 1", "- Nous decisions: approved 1, declined 0, in words 0", "## Orders"].join("\n"));
+      "- Marketing Copilot: reviews approve 4", "- Job Copilot: questions Nous 2", "- Needs you: agent answered 1", "- (Nous, Space and unknown are not the operator's answers; Go now is a visit to the pane, not an answer to it.)", "- Nous decisions: approved 1, declined 0, in words 0", "## Orders"].join("\n"));
     expect(renderDailyReview({ since, day: "2026-10-28", hour: 3, facts: [], decisions, rails: null })).toContain("- The rails could not be read here.");
     expect(renderDailyReview({ since, day: "2026-10-28", hour: 3, facts: [], decisions })).not.toContain("every rail");
     const { createNousTools } = await import("../src/nous/tools.js");
@@ -611,9 +622,9 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
     f.state.settings = nousSettingsSchema.parse({ enabled: true });
     await f.orders.tickOwner(owner);
     expect(low).toHaveBeenCalledWith(owner, 0, false);
-    // Hold A (plan clipboard:ZWJJdBgHm64Z): idle capacity is an item the turn acts on before it may answer NOTHING_NEW.
+    // Operator 22/12 (nous_decision:03323ce6): idle capacity with no work to hand out is a line, not an item to act on.
     const idle = "Utilization stayed under the 90% target for 15 min. Runnable: 0 plans";
-    expect(f.notice).toHaveBeenCalledWith(owner, "utilization-low", idle, [{ key: "utilization", kind: "UTILIZATION", line: idle, always: true }], false);
+    expect(f.notice).toHaveBeenCalledWith(owner, "utilization-low", idle, [], false);
     expect(f.standing.mock.calls.find((call) => call[1] === "REVIEW")?.[2]).toContain("## Utilization\n2026-10-20: average 41% of capacity in use");
     f.advance(5 * MIN);
     await f.orders.tickOwner(owner);
@@ -635,13 +646,13 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
     expect(text).toMatch(/^Cause: quota\. .*\(claude, codex\)/);
     expect(text).not.toContain("no pool is at its limit");
     expect(items.filter((item) => item.kind === "UTILIZATION")).toEqual([]);
-    // One pool with room: Utilization is an item again and the line carries no quota cause.
+    // One pool with room: the line carries no quota cause; with no work to hand out Utilization is still no item (nous_decision:03323ce6).
     const room1 = fixture({ panes, utilizationLow: low, spend: { mode: "NORMAL", avoid: [], refused: ["codex"] } });
     room1.state.settings = nousSettingsSchema.parse({ enabled: true });
     await room1.orders.tickOwner(owner);
     const [, , text1, items1] = room1.notice.mock.calls.find((call) => (call as unknown[])[1] === "utilization-low") as unknown as [string, string, string, Array<{ kind: string }>];
     expect(text1).not.toContain("Cause: quota");
-    expect(items1.map((item) => item.kind)).toContain("UTILIZATION");
+    expect(items1.map((item) => item.kind)).not.toContain("UTILIZATION");
   });
 
   it("28/11 (nous_msg:d2faedf0, work on Gemini panes stalled while the pool had no room): a plan or request on a no-room pane goes to a free pane with room, never dispatched to its own", async () => {
@@ -728,7 +739,7 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
     const [, , text, items] = f.notice.mock.calls.find((call) => (call as unknown[])[1] === "utilization-low") as unknown as [string, string, string, Array<Record<string, unknown>>];
     expect(text).toBe(["Utilization stayed under the 90% target for 15 min.", "Plans not on a pane (open a pane for each now):", `- ${items[1]!.line}`,
       "Plans whose pane is idle or done (send each its next step now):", `- ${items[2]!.line}`, `- ${items[3]!.line}`, `- ${items[4]!.line}`].join("\n"));
-    expect(items).toEqual([{ key: "utilization", kind: "UTILIZATION", line: `${text}\n3 CLI panes are not working: this item moves by 3 dispatches (a pane each), helpers, or what blocks the rest recorded (space_nous_followup add naming utilization); "save to memory" is no dispatch.`, always: true, need: 3 },
+    expect(items).toEqual([{ key: "utilization", kind: "UTILIZATION", line: `${text}\n3 CLI panes are not working: this item moves by 3 dispatches (a pane each), helpers, or what blocks the rest recorded (space_nous_followup add with about UTILIZATION); "save to memory" is no dispatch.`, always: true, need: 3 },
       expect.objectContaining({ key: "plan:clipboard:n", line: expect.stringContaining("no open pane · next: 2. Step 2 (PENDING): open a pane for it now at the plan's minimum model (space_open_panes) and send it \"Implement the following plan. Plan ID: clipboard:n\"") }),
       expect.objectContaining({ key: "plan:clipboard:r", kind: "PLAN", plan: "clipboard:r", pane: andy.id, line: expect.stringContaining("Andy idle · next: 1. Step 1 (PENDING): send it to Andy now") }),
       expect.objectContaining({ key: "plan:clipboard:o", pane: bob.id, line: expect.stringContaining("Bob idle · next: 1. Step 1 (PENDING): send it to Bob now") }),
@@ -761,7 +772,7 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
     // 19/12 recount: a free pane the close guard holds says so, so no "save to memory" goes to it.
     expect(items[1]!.line).toContain("Space's close guard holds it: plan-open; never \"save to memory\" nor close it");
     // 19/12 recount: Cody, held by the close guard on its open question with no item to act on, is no dispatch to count.
-    expect(items).toEqual([{ key: "utilization", kind: "UTILIZATION", line: expect.stringContaining(`${text}\n4 CLI panes are not working`), always: true, need: 4 },
+    expect(items).toEqual([{ key: "utilization", kind: "UTILIZATION", line: expect.stringContaining(`${text}\n4 CLI panes are not working: this item moves by 2 dispatches`), always: true, need: 2 },
       expect.objectContaining({ key: `free:${dana.id}`, pane: dana.id }),
       expect.objectContaining({ key: "plan:clipboard:d", kind: "PLAN", plan: "clipboard:d", pane: andy.id, line: expect.stringContaining("Andy done · next: 2. Step 2 (PENDING): send it to Andy now") }),
       expect.objectContaining({ key: "plan:clipboard:i", kind: "PLAN", plan: "clipboard:i", pane: bob.id, line: expect.stringContaining("Bob idle · next: 2. Step 2 (IN_PROGRESS): send it to Bob now") })]);
@@ -875,7 +886,7 @@ describe("the standing orders tick", () => {
     expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 3, stalledPlans: 0, turn: null, idlePanes: ["Main/Andy", "Main/Shell"] });
     const text = f.finished();
     // The AI CLI pane still saves first; its crowded browser shows so its finished tabs close if it stays open.
-    expect(text).toContain(`- Main/Andy · done 31 min · browser: 5 tabs (kept open: have it close the finished ones, browser hygiene) · save not asked yet`); expect(text).toContain(`only when nothing is left, send it exactly "${NOUS_SAVE_TEXT}"`);
+    expect(text).toContain(`- Main/Andy · done 31 min · browser: 5 tabs (kept open: have it close the finished ones, browser hygiene) · save not asked yet`); expect(text).toContain(`→ send it exactly "${NOUS_SAVE_TEXT}"`);
     expect(text).toContain("- Main/Web · browser pane · unused 40 min · browser: 7 tabs (they close with it) · no CLI, nothing to save → close it (space_close_pane); still in use: space_pane_checked KEEP_OPEN with the reason and nextCheckInMinutes");
     expect(text).toContain("- Main/Shell · shell (no AI CLI) · unused 1.5 h · no CLI, nothing to save → close it (space_close_pane) after a look (space_read_pane: a command still running keeps it open); still in use:");
     expect(text).not.toContain("Main/Held");
@@ -990,7 +1001,7 @@ describe("the standing orders tick", () => {
   it("asks Nous to send the save, verifies it from the pane's reports, asks for the close, and stops once Nous closed the pane", async () => {
     const f = fixture();
     expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 1, stalledPlans: 0, turn: null });
-    expect(f.finished()).toContain(`- Main/Andy · done 31 min · save not asked yet`); expect(f.finished()).toContain(`only when nothing is left, send it exactly "${NOUS_SAVE_TEXT}" (space_send_to_pane, when now)`);
+    expect(f.finished()).toContain(`- Main/Andy · done 31 min · save not asked yet`); expect(f.finished()).toContain(`→ send it exactly "${NOUS_SAVE_TEXT}" (space_send_to_pane, when now)`);
     // The same unhandled line is not repeated within 30 minutes.
     f.advance(10 * MIN);
     expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, turn: null });
@@ -1047,30 +1058,21 @@ describe("the standing orders tick", () => {
     expect((await f.closeouts.list(owner))[0]).toMatchObject({ state: "VERIFIED", verifiedMemoryId: "space_memory:ab12cd34ef56" });
   });
 
-  it("19/12 recount: the hold keeps the second check's LEFT_WORK per pane from its audit row, and a PASS ends it", () => {
-    const hold = createLeftWorkHold();
-    hold.note(andy.id, { verdict: "LEFT_WORK", reportAt: iso(T0), left: "Fix X" });
-    hold.note("pane:other001", { verdict: "CHECK_FAILED", reportAt: iso(T0), left: null });
-    expect([hold.get(andy.id), hold.get("pane:other001")]).toEqual([{ at: iso(T0), left: "Fix X" }, null]);
-    hold.note(andy.id, { verdict: "PASS", reportAt: iso(T0 + MIN), left: null });
-    expect(hold.get(andy.id)).toBeNull();
-  });
-
-  it("19/12 recount: the second check's LEFT_WORK holds the save ask (and Space's own save) until the pane reports again", async () => {
+  it("Φ1.5 (operator 19/12): a done report's left[] decides: work left goes back to the pane, no save from Nous or Space; [] gets Space's save; a done naming no left is asked for one", async () => {
+    let last: { status: string; at: string; summary: string; left: string[] | null } = { status: "DONE", at: iso(T0 - 40 * MIN), summary: "Export done.", left: ["Fix the failing login test", "Rerun tsc"] };
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
-    const f = fixture({ dispatch, leftWork: () => ({ at: iso(T0 - 31 * MIN), left: "Fix the failing test" }) });
-    f.state.reports = [report(andy.id, iso(T0 - 31 * MIN), "Done, one test still fails.")];
+    const f = fixture({ dispatch, lastWorkReport: async () => last });
     await f.orders.tickOwner(owner);
-    expect(f.finished()).toContain("the second check read its answer of 09:29 UTC as leaving work: \"Fix the failing test\" → send it that work (space_send_to_pane); no save or close until it reports again");
-    expect(f.finished()).not.toContain(NOUS_SAVE_TEXT);
-    // Its line names the pane id, the one a close names (a name may have passed to a new pane).
-    expect(f.notice.mock.calls.find(([, key]) => key === `finished:${andy.id}`)?.[2]).toMatch(new RegExp(`^Finished pane Main/Andy \\(${andy.id}\\) · `));
-    expect(dispatch).not.toHaveBeenCalledWith(owner, room.id, andy.id, NOUS_SAVE_TEXT);
-    // Its next report releases the hold: the save is asked again.
-    f.state.reports = [report(andy.id, iso(T0 + MIN), "Fixed the test, all pass.")];
+    expect(f.finished()).toBe("- Main/Andy · done 31 min · its done report of 09:20 UTC leaves: \"Fix the failing login test\" | \"Rerun tsc\" → send it that work (space_send_to_pane); no save or close until it reports done with --left none");
+    expect(dispatch).not.toHaveBeenCalled();
+    const unnamed = fixture({ dispatch, lastWorkReport: async () => ({ ...last, left: null }) });
+    await unnamed.orders.tickOwner(owner);
+    expect(unnamed.finished()).toContain("its done report of 09:20 UTC names no left (what is still to do) → ask it to report done again with --left");
+    expect(dispatch).not.toHaveBeenCalled();
+    last = { ...last, at: iso(T0 + 41 * MIN), left: [] };
     f.advance(40 * MIN);
     await f.orders.tickOwner(owner);
-    expect(`${f.finished()}${JSON.stringify(dispatch.mock.calls)}`).toContain(NOUS_SAVE_TEXT);
+    expect(dispatch).toHaveBeenCalledWith(owner, room.id, andy.id, NOUS_SAVE_TEXT);
   });
 
   it("token audit 21/11: a finished pane whose newest own report is open asks for its next step or its wait, never a save or close the close tool refuses", async () => {
@@ -1079,7 +1081,7 @@ describe("the standing orders tick", () => {
     const f = fixture({ closePane, lastWorkReport: async () => last });
     expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 1, turn: null });
     expect(f.finished()).toBe("- Main/Andy · done 31 min · last reported progress at 09:20 UTC (\"Step 6 halfway: INBOX 27/h\"), no done report since: its work is not finished (operator 15/12: finished = no open plan step AND its last report done), so no save or close "
-      + "→ send its next step or \"continue\" (space_send_to_pane), or record its wait (space_pane_checked WAITING_OPERATOR, WAITING_DATE or BLOCKED with nextCheckInMinutes)");
+      + "→ send its next step or \"continue\" (space_send_to_pane), or record its wait (space_pane_checked WAITING_OPERATOR, WAITING_DATE, WAITING_OTHER or BLOCKED with nextCheckInMinutes)");
     // A save verified earlier: Space closes no pane with open work either.
     await f.orders.saveRequested(owner, room.id, [andy.id]);
     f.state.reports = [report(andy.id, iso(T0 + MIN), "Saved what I learned: space_memory:ab12cd34ef56.")];
@@ -1213,7 +1215,7 @@ describe("the standing orders tick", () => {
     waiting.advance(40 * MIN);
     expect(await waiting.orders.tickOwner(owner)).toMatchObject({ paneLines: 1, turn: null });
     // Step 3 (plan clipboard:CTVaL1V3kAFM): the close would be refused, so the line asks a new save, never "close it now".
-    expect(waiting.finished()).toContain(`worked after its save space_memory:ab12cd34ef56 (10:05 UTC), not saved since`); expect(waiting.finished()).toContain(`only when nothing is left, send it exactly "${NOUS_SAVE_TEXT}"`);
+    expect(waiting.finished()).toContain(`worked after its save space_memory:ab12cd34ef56 (10:05 UTC), not saved since`); expect(waiting.finished()).toContain(`→ send it exactly "${NOUS_SAVE_TEXT}"`);
     expect(waiting.finished()).not.toContain("close it now");
     expect(closePane).not.toHaveBeenCalled();
     expect((await waiting.closeouts.list(owner))[0]).toMatchObject({ state: "VERIFIED" });
@@ -1243,7 +1245,7 @@ describe("the standing orders tick", () => {
     f.state.panes = [{ pane: eva, state: "done", since: iso(T0 + 20 * MIN) }];
     f.advance(40 * MIN);
     await f.orders.tickOwner(owner);
-    expect(f.finished()).toContain(`Main/Eva · done 25 min · worked after its save was asked (10:00 UTC), not saved since`); expect(f.finished()).toContain(`only when nothing is left, send it exactly "${NOUS_SAVE_TEXT}"`);
+    expect(f.finished()).toContain(`Main/Eva · done 25 min · worked after its save was asked (10:00 UTC), not saved since`); expect(f.finished()).toContain(`→ send it exactly "${NOUS_SAVE_TEXT}"`);
     expect((await f.orders.roomCloseouts(owner, room.id))[0]).toMatchObject({ closable: false, save: "save asked 10:00 UTC predates its last work, not asked since" });
     // The new ask is a first ask, not "asked twice".
     expect((await f.orders.saveRepeats(owner, [eva.id])).size).toBe(0);
@@ -1327,7 +1329,7 @@ describe("the standing orders tick", () => {
   it("brings a pane the board says waits on the operator back to Nous once it is finished 30 minutes, until Nous records the wait", async () => {
     const f = fixture({ summaries: [summary("OPERATOR", iso(T0 - 5 * MIN))] });
     expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 1, turn: null });
-    expect(f.finished()).toContain(`- Main/Andy · done 31 min · the board says it waits on operator ("…"), nothing is open for the operator → read it (space_pane_reports); its task done and its last answer leaving nothing to fix or do: send it exactly "${NOUS_SAVE_TEXT}"`);
+    expect(f.finished()).toContain(`- Main/Andy · done 31 min · the board says it waits on operator ("…"), nothing is open for the operator → read it (space_pane_reports): send it exactly "${NOUS_SAVE_TEXT}"`);
     f.state.checks = [check("WAITING_OPERATOR", iso(T0 + 24 * 60 * MIN))];
     f.advance(31 * MIN);
     expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, turn: null });
@@ -1427,7 +1429,7 @@ describe("the standing orders tick", () => {
     expect(restarted.standing.mock.calls.some((call) => String(call[2]).includes("Parked plans waiting on you"))).toBe(false);
   });
 
-  it("the push: open requests whose pane is done 30+ min come with the plans as items, never one whose pane works, rested less, or is closed or gone (operator 3/11 23:11 BKK)", async () => {
+  it("the push: open requests whose pane is done 15+ min (Turbo 5+) come with the plans as items, never one whose pane works, rested less, or is closed or gone (operator 3/11 23:11 BKK)", async () => {
     const low = vi.fn(async () => "Utilization stayed under the 90% target for 15 min.");
     const request = (key: string, extra: Partial<SweepRequest>): SweepRequest => ({ key, messageId: `nous_msg:${key}`, words: `request ${key}`, openedAt: iso(T0 - 3 * 60 * MIN), ...extra });
     const open = [request("gone", { pane: "pane:gone0001" }), request("idle", { pane: andy.id, paneName: "Andy", paneState: "idle", paneSince: iso(T0 - 40 * MIN) }),
@@ -1439,7 +1441,7 @@ describe("the standing orders tick", () => {
     f.state.settings = nousSettingsSchema.parse({ enabled: true });
     await f.orders.tickOwner(owner);
     const [, , text, items] = f.notice.mock.calls.find((call) => (call as unknown[])[1] === "utilization-low") as unknown as [string, string, string, Array<Record<string, unknown>>];
-    expect(text).toContain("Open requests whose pane is done 30+ min:");
+    expect(text).toContain("Open requests whose pane is done:");
     expect(items.slice(1)).toEqual([expect.objectContaining({ key: "request:idle", kind: "REQUEST", requestKey: "idle", messageId: "nous_msg:idle", paneName: "Andy", line: expect.stringContaining("Andy idle since") })]);
   });
 
@@ -1463,7 +1465,7 @@ describe("the standing orders tick", () => {
     expect(keys).toEqual([["request:idle"], ["request:idle"], ["request:idle"], ["request:idle"]]);
   });
 
-  it("a requests sweep with no item (every request's pane working) starts no turn of its own and waits 30 minutes (goal 5acd171d)", async () => {
+  it("a requests sweep with no item (every request's pane working) starts no turn of its own and waits 15 minutes (goal 5acd171d)", async () => {
     const working: SweepRequest = { key: "busy", messageId: "nous_msg:busy", words: "request busy", openedAt: iso(T0 - 60 * MIN), pane: "pane:cody0001", paneName: "Main/Cody",
       paneState: "working", paneSince: iso(T0 - 10 * MIN), report: null, evidence: null };
     let requests = [working];
@@ -1471,7 +1473,7 @@ describe("the standing orders tick", () => {
     const f = fixture({ panes: [], requests: { zone: async () => "Asia/Bangkok", open, progress: async () => {} } });
     await f.orders.tickOwner(owner);
     expect(f.standing).not.toHaveBeenCalled();
-    // Swept: the next tick within 30 minutes does not read it again; once a request needs an act, the sweep is a turn.
+    // Swept: the next tick within 15 minutes does not read it again; once a request needs an act, the sweep is a turn.
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(open).toHaveBeenCalledTimes(1);
@@ -1567,7 +1569,7 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     expect(await critical.orders.tickOwner(owner)).toMatchObject({ stalledPlans: 0 });
   });
 
-  it("C: by day, when one changes (at most every 30 minutes; unchanged every 8 hours), lists every open request with its pane, report and evidence; the ones not moving are items; D keeps the 09:00 count", async () => {
+  it("C: by day, when one changes (at most every 15 minutes; unchanged every 4 hours), lists every open request with its pane, report and evidence; the ones not moving are items; D keeps the 09:00 count", async () => {
     // T0 is 17:00 in Bangkok. Request a looks finished (its pane idle); request b's pane works: listed, no item.
     const open: SweepRequest[] = [
       { key: "request-done:open:a", messageId: "nous_msg:aaaaaaaaaaaaaaaaaaaaaaaa", words: "Quotas tab: share left at reset", plan: "clipboard:quota1", pane: andy.id, paneName: "Main/Andy",
@@ -1582,12 +1584,12 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     const f = fixture({ panes: [{ pane: andy, state: "working", since: iso(T0 - MIN) }], requests: { zone: async () => "Asia/Bangkok", open: async () => requests, progress } });
     expect(await f.orders.tickOwner(owner)).toMatchObject({ turn: "STARTED" });
     expect(progress).toHaveBeenCalledWith(owner, "2026-10-21", "09:00");
-    expect(f.text()).toContain("## Open requests (requests sweep by day when one changes, unchanged every 8 hours;");
+    expect(f.text()).toContain("## Open requests (requests sweep by day when one changes, unchanged every 4 h;");
     expect(f.text()).toContain("- [nous_msg:aaaaaaaaaaaaaaaaaaaaaaaa] «Quotas tab: share left at reset» · open 5 h · clipboard:quota1 · Main/Andy idle since 08:00 UTC · newest report 08:00 UTC done: live on dev · looks finished: plan clipboard:quota1 is 100% (completed)");
     expect(f.text()).toContain("«Write the brief» · open 1 h · Main/Cody working since 09:50 UTC · no report");
     expect(f.text()).toContain("«HeyGen email v2» · open 6 h · no pane · no report · looks finished: ticket q-1 is live on stable · waits on the operator's nous_decision:11a554c2a18e4757bf24f769: no act until it is answered");
     expect((f.standing.mock.calls.at(-1)![3] as { items: Array<{ key: string }> }).items.map((item) => item.key)).toEqual(["request:request-done:open:a"]);
-    // At most every 30 minutes, and only on a change (operator 5/11 20:44 BKK): the same requests in the same states wait 8 hours.
+    // At most every 15 minutes, and only on a change (operator 5/11 20:44 BKK): the same requests in the same states wait 4 hours.
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(f.standing).toHaveBeenCalledTimes(1);
@@ -1608,6 +1610,10 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     f.advance(6 * H);
     await f.orders.tickOwner(owner);
     expect(f.standing).toHaveBeenCalledTimes(2);
+    // Turbo holds no work at night (operator 22/12).
+    f.state.settings = { ...f.state.settings, turboMode: true };
+    await f.orders.tickOwner(owner);
+    expect(f.text()).toContain("unchanged every 1 h;");
   });
 
   it("D: the REVIEW reports the In progress counts kept at 09:00 and 21:00 and the requests with no act for 6 hours", () => {
@@ -1642,26 +1648,26 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
   it("R22-5 (goal 35813e48 «Μην αφήνεις για αύριο ότι μπορείς να κάνεις σήμερα τώρα!!»): the REVIEW lists the day's deferrals, justified or not, and counts the misses", async () => {
     // The tools record each deferral on their row: a plan's or goal's DATE wait, a follow-up on a time.
     const plan = { id: "clipboard:plan0001", source: "PLAN", title: "S6 push proof", executionStatus: "IN_PROGRESS", progressPercentage: 40, steps: [],
-      waitsOn: { kind: "DATE", what: "Push proof held by quiet hours", until: "2026-11-01T02:00:00.000Z" } } as unknown as ClipboardItem;
+      waitsOn: { kind: "DATE", what: "Push proof held by quiet hours", until: "2026-11-01T02:00:00.000Z", hold: "TIME" } } as unknown as ClipboardItem;
     const followups = createNousFollowups({ repository: new InMemoryNousFollowupsRepository(), notice: async () => {} });
     const tools = createNousTools({ plans: { get: async () => plan, update: async () => plan }, followups } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:r225", callId: "call:1", traceId: "trace:1" };
-    expect((await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "DATE", what: "Push proof held by quiet hours", until: "2099-11-01T09:00:00+07:00" } }, ctx)).meta)
-      .toEqual({ deferral: { kind: "PLAN", id: plan.id, until: "2026-11-01T02:00:00.000Z", what: "Push proof held by quiet hours" } });
+    expect((await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "DATE", what: "Push proof held by quiet hours", until: "2099-11-01T09:00:00+07:00", hold: "TIME" } }, ctx)).meta)
+      .toEqual({ deferral: { kind: "PLAN", id: plan.id, until: "2026-11-01T02:00:00.000Z", what: "Push proof held by quiet hours", waitsOn: "TIME" } });
     expect((await tools.execute("space_plan_update", { plan: plan.id, progressPercentage: 50 }, ctx)).meta).toBeUndefined();
     // Queue items 846 + 915: a time follow-up over an hour that names no real hold needs its reason, which the record keeps.
     expect((await tools.execute("space_nous_followup", { op: "add", note: "Check Bob's merge", inMinutes: 180, waitsOn: "THIRD_PARTY", reason: "Bob's CI run needs 3 h" }, ctx)).meta)
       .toMatchObject({ deferral: { kind: "FOLLOWUP", id: expect.stringMatching(/^nous_followup:/), what: "Check Bob's merge (wait reason: Bob's CI run needs 3 h)" } });
 
     const since = "2026-10-31T20:00:00.000Z";
-    const deferral = (at: string, kind: NousDeferral["kind"], id: string, until: string, what: string): NousDeferral => ({ at, kind, id, until, what });
+    const deferral = (at: string, kind: NousDeferral["kind"], id: string, until: string, what: string, waitsOn: string | null = null): NousDeferral => ({ at, kind, id, until, what, waitsOn });
     const text = renderDailyReview({ facts: [], decisions: [], since, day: "2026-11-01", hour: 3, deferrals: [
-      deferral("2026-10-31T21:39:00.000Z", "PLAN", "clipboard:plan0001", "2026-11-01T02:00:00.000Z", "Push proof held by quiet hours"),
+      deferral("2026-10-31T21:39:00.000Z", "PLAN", "clipboard:plan0001", "2026-11-01T02:00:00.000Z", "Push proof held by quiet hours", "TIME"),
       deferral("2026-10-31T22:10:00.000Z", "GOAL", "nous_goal:35813e48", "2026-11-01T03:00:00.000Z", "Retry the Job CV gaps in the morning"),
-      deferral("2026-10-31T22:20:00.000Z", "FOLLOWUP", "nous_followup:aaaaaa", "2026-11-01T01:20:00.000Z", "Check Bob's merge"),
-      deferral("2026-10-31T22:30:00.000Z", "PLAN", "clipboard:plan0002", "2026-11-03T09:00:00.000Z", "NVIDIA sign-in needs the operator's 2FA code"),
-      deferral("2026-10-31T22:40:00.000Z", "GOAL", "nous_goal:ee5a573e", "2026-11-02T09:00:00.000Z", "Waits for Telnyx support's reply"),
-      deferral("2026-10-31T22:50:00.000Z", "PLAN", "clipboard:plan0003", "2026-11-01T00:00:00.000Z", "Codex weekly limit resets at 00:00 UTC"),
+      deferral("2026-10-31T22:20:00.000Z", "FOLLOWUP", "nous_followup:aaaaaa", "2026-11-01T01:20:00.000Z", "Check Bob's merge", "THIRD_PARTY"),
+      deferral("2026-10-31T22:30:00.000Z", "PLAN", "clipboard:plan0002", "2026-11-03T09:00:00.000Z", "NVIDIA sign-in needs the operator's 2FA code", "OPERATOR"),
+      deferral("2026-10-31T22:40:00.000Z", "GOAL", "nous_goal:ee5a573e", "2026-11-02T09:00:00.000Z", "Waits for Telnyx support's reply", "THIRD_PARTY"),
+      deferral("2026-10-31T22:50:00.000Z", "PLAN", "clipboard:plan0003", "2026-11-01T00:00:00.000Z", "Codex weekly limit resets at 00:00 UTC", "QUOTA_RESET"),
       deferral("2026-10-31T23:00:00.000Z", "PLAN", "clipboard:plan0004", "2026-11-05T09:00:00.000Z", "The interview is on 2026-11-05"),
       // A follow-up an hour or less ahead is a check, and a deferral before the window is yesterday's.
       deferral("2026-10-31T23:10:00.000Z", "FOLLOWUP", "nous_followup:bbbbbb", "2026-11-01T00:00:00.000Z", "Read Andy's report"),
@@ -1669,13 +1675,13 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     const section = text.slice(text.indexOf("## Deferrals today"), text.indexOf("## Orders"));
     expect(section.split("\n").filter(Boolean)).toEqual([
       "## Deferrals today (goal 35813e48: nothing left for tomorrow that can run today; DATE waits on plans and goals and follow-ups, over an hour ahead)",
-      '- 2026-10-31 21:39 UTC plan clipboard:plan0001 until 2026-11-01T02:00:00.000Z: "Push proof held by quiet hours" → justified (quiet hours)',
+      '- 2026-10-31 21:39 UTC plan clipboard:plan0001 until 2026-11-01T02:00:00.000Z: "Push proof held by quiet hours" → justified (waits on TIME)',
       '- 2026-10-31 22:10 UTC goal nous_goal:35813e48 until 2026-11-01T03:00:00.000Z: "Retry the Job CV gaps in the morning" → COULD HAVE RUN TODAY',
-      '- 2026-10-31 22:20 UTC followup nous_followup:aaaaaa until 2026-11-01T01:20:00.000Z: "Check Bob\'s merge" → COULD HAVE RUN TODAY',
-      '- 2026-10-31 22:30 UTC plan clipboard:plan0002 until 2026-11-03T09:00:00.000Z: "NVIDIA sign-in needs the operator\'s 2FA code" → justified (the operator\'s hands)',
-      '- 2026-10-31 22:40 UTC goal nous_goal:ee5a573e until 2026-11-02T09:00:00.000Z: "Waits for Telnyx support\'s reply" → justified (a third party)',
-      '- 2026-10-31 22:50 UTC plan clipboard:plan0003 until 2026-11-01T00:00:00.000Z: "Codex weekly limit resets at 00:00 UTC" → justified (a cap or quota reset)',
-      '- 2026-10-31 23:00 UTC plan clipboard:plan0004 until 2026-11-05T09:00:00.000Z: "The interview is on 2026-11-05" → justified (a real date)',
+      '- 2026-10-31 22:20 UTC followup nous_followup:aaaaaa until 2026-11-01T01:20:00.000Z: "Check Bob\'s merge" → justified (waits on THIRD_PARTY)',
+      '- 2026-10-31 22:30 UTC plan clipboard:plan0002 until 2026-11-03T09:00:00.000Z: "NVIDIA sign-in needs the operator\'s 2FA code" → justified (waits on OPERATOR)',
+      '- 2026-10-31 22:40 UTC goal nous_goal:ee5a573e until 2026-11-02T09:00:00.000Z: "Waits for Telnyx support\'s reply" → justified (waits on THIRD_PARTY)',
+      '- 2026-10-31 22:50 UTC plan clipboard:plan0003 until 2026-11-01T00:00:00.000Z: "Codex weekly limit resets at 00:00 UTC" → justified (waits on QUOTA_RESET)',
+      '- 2026-10-31 23:00 UTC plan clipboard:plan0004 until 2026-11-05T09:00:00.000Z: "The interview is on 2026-11-05" → COULD HAVE RUN TODAY',
       "- Could have run today: 2 of 7 (each one is a miss: run it in this turn, or record what really holds it)"]);
     expect(text).toContain("every deferral that could have run today");
     expect(renderDailyReview({ facts: [], decisions: [], since, day: "2026-11-01", hour: 3, deferrals: [] })).toContain("## Deferrals today (goal 35813e48: nothing left for tomorrow that can run today; DATE waits on plans and goals and follow-ups, over an hour ahead)\n- none\n- Could have run today: 0 of 0");
@@ -1685,34 +1691,34 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
   it("2026-11-02 REVIEW: a wait on the batched promote, a ticket or low-spend is justified, and a plan wait names its open steps when no pane works on them", async () => {
     const at = "2026-11-01T21:00:00.000Z";
     const lines = deferralLines([
-      { at, kind: "FOLLOWUP", id: "nous_followup:cccccc", until: "2026-11-01T23:00:00.000Z", what: "Promote dev once the 23:55 BKK batch is due (rule 04c051fe)" },
-      { at, kind: "FOLLOWUP", id: "nous_followup:dddddd", until: "2026-11-01T23:00:00.000Z", what: "Read q-20261101-203918-36f6 once it is DEPLOYED" },
-      { at, kind: "PLAN", id: "clipboard:plan0005", until: "2026-11-02T01:00:00.000Z", what: "Low-spend LOW: Claude windows full" }], "2026-11-01T20:00:00.000Z");
-    expect(lines.slice(0, 3).map((line) => line.split("→ ")[1])).toEqual(["justified (the promote cadence or a ticket)", "justified (the promote cadence or a ticket)", "justified (a cap or quota reset)"]);
+      { at, kind: "FOLLOWUP", id: "nous_followup:cccccc", until: "2026-11-01T23:00:00.000Z", what: "Promote dev once the 23:55 BKK batch is due (rule 04c051fe)", waitsOn: "TIME" },
+      { at, kind: "FOLLOWUP", id: "nous_followup:dddddd", until: "2026-11-01T23:00:00.000Z", what: "Read q-20261101-203918-36f6 once it is DEPLOYED", waitsOn: "TICKET" },
+      { at, kind: "PLAN", id: "clipboard:plan0005", until: "2026-11-02T01:00:00.000Z", what: "Low-spend LOW: Claude windows full", waitsOn: "QUOTA_RESET" }], "2026-11-01T20:00:00.000Z");
+    expect(lines.slice(0, 3).map((line) => line.split("→ ")[1])).toEqual(["justified (waits on TIME)", "justified (waits on TICKET)", "justified (waits on QUOTA_RESET)"]);
     // Daily self-upgrade 5/11: a wait the run-now gate let through on Nous's reason is Nous's judgment, not a miss for a code item.
     const reasoned = deferralLines([
-      { at, kind: "FOLLOWUP", id: "nous_followup:eeeeee", until: "2026-11-01T23:00:00.000Z", what: "Check the Reddit post (wait reason: the subreddit's posting slot)" },
-      { at, kind: "GOAL", id: "nous_goal:35813e48", until: "2026-11-02T01:00:00.000Z", what: "Goal reminder (reason: the operator asked for the evening)" },
-      { at, kind: "PLAN", id: "clipboard:plan0007", until: "2026-11-02T01:00:00.000Z", what: "Measure tomorrow" }], "2026-11-01T20:00:00.000Z");
+      { at, kind: "PLAN", id: "clipboard:plan0008", until: "2026-11-01T23:00:00.000Z", what: "Check the Reddit post (reason: the subreddit's posting slot)", waitsOn: null },
+      { at, kind: "GOAL", id: "nous_goal:35813e48", until: "2026-11-02T01:00:00.000Z", what: "Goal reminder (reason: the operator asked for the evening)", waitsOn: "OPERATOR" },
+      { at, kind: "PLAN", id: "clipboard:plan0007", until: "2026-11-02T01:00:00.000Z", what: "Measure tomorrow", waitsOn: null }], "2026-11-01T20:00:00.000Z");
     // 14/11 REVIEW item 6: a plan or goal wait an hour or less ahead is a check like a follow-up; another job owning the slot is a running job's hold.
     expect(deferralLines([
-      { at, kind: "PLAN", id: "clipboard:bpqbhztxAFG3", until: "2026-11-01T23:00:00.000Z", what: "public-host emulator slot: Bob's battery measurement owns it until ~22:57 UTC" },
-      { at, kind: "FOLLOWUP", id: "nous_followup:vm_lab_e", until: "2026-11-01T23:00:00.000Z", what: "Send Hector/Dana 'resume option A' once hypervisor public-host restic/vzdump backup finishes (~04:15 UTC)" },
-      { at, kind: "GOAL", id: "nous_goal:7365014c", until: "2026-11-01T21:45:00.000Z", what: "morning batch" }], "2026-11-01T20:00:00.000Z"))
-      .toEqual([expect.stringContaining("→ justified (a running job's ETA)"), expect.stringContaining("→ justified (a running job's ETA)"), "- Could have run today: 0 of 2"]);
+      { at, kind: "PLAN", id: "clipboard:bpqbhztxAFG3", until: "2026-11-01T23:00:00.000Z", what: "public-host emulator slot: Bob's battery measurement owns it until ~22:57 UTC", waitsOn: "PANE_TURN" },
+      { at, kind: "FOLLOWUP", id: "nous_followup:vm_lab_e", until: "2026-11-01T23:00:00.000Z", what: "Send Hector/Dana 'resume option A' once hypervisor public-host restic/vzdump backup finishes (~04:15 UTC)", waitsOn: "TIME" },
+      { at, kind: "GOAL", id: "nous_goal:7365014c", until: "2026-11-01T21:45:00.000Z", what: "morning batch", waitsOn: null }], "2026-11-01T20:00:00.000Z"))
+      .toEqual([expect.stringContaining("→ justified (waits on PANE_TURN)"), expect.stringContaining("→ justified (waits on TIME)"), "- Could have run today: 0 of 2"]);
     // 6/12 REVIEW (7 of 71 were inMinutes 60): the row is written ms before `until`, so a 60-minute check is no deferral; 61 minutes is.
-    expect(deferralLines([{ at: "2026-11-01T21:00:00.017Z", kind: "FOLLOWUP", id: "nous_followup:hour01", until: "2026-11-01T22:00:00.040Z", what: "Read Cleo/Andy report" }], "2026-11-01T20:00:00.000Z")).toEqual(["- none", "- Could have run today: 0 of 0"]);
-    expect(deferralLines([{ at, kind: "FOLLOWUP", id: "nous_followup:hour02", until: "2026-11-01T22:01:00.000Z", what: "Read Cleo/Andy report" }], "2026-11-01T20:00:00.000Z").at(-1)).toContain("1 of 1");
-    expect(reasoned.map((line) => line.split("→ ")[1] ?? line)).toEqual(["HELD ONLY BY YOUR REASON", "justified (the operator's hands)", "COULD HAVE RUN TODAY",
+    expect(deferralLines([{ at: "2026-11-01T21:00:00.017Z", kind: "FOLLOWUP", id: "nous_followup:hour01", until: "2026-11-01T22:00:00.040Z", what: "Read Cleo/Andy report", waitsOn: "TIME" }], "2026-11-01T20:00:00.000Z")).toEqual(["- none", "- Could have run today: 0 of 0"]);
+    expect(deferralLines([{ at, kind: "FOLLOWUP", id: "nous_followup:hour02", until: "2026-11-01T22:01:00.000Z", what: "Read Cleo/Andy report", waitsOn: "TIME" }], "2026-11-01T20:00:00.000Z").at(-1)).toContain("0 of 1");
+    expect(reasoned.map((line) => line.split("→ ")[1] ?? line)).toEqual(["HELD ONLY BY YOUR REASON", "justified (waits on OPERATOR)", "COULD HAVE RUN TODAY",
       "- Could have run today: 1 of 3 (each one is a miss: run it in this turn, or record what really holds it)",
       "- Held only by the reason you gave: 1 (judge each: a reason that holds nothing is a lesson and the work runs now; no code item)"]);
     // 16/11 REVIEW (nous_msg:a6bd8d9a ×8): the waits of one request are one line, its newest, with their count.
     const repeated = deferralLines([
-      { at, kind: "FOLLOWUP", id: "nous_followup:aaaaa1", until: "2026-11-02T02:00:00.000Z", what: "Answer nous_msg:a6bd8d9a4b2c" },
-      { at: "2026-11-01T21:30:00.000Z", kind: "FOLLOWUP", id: "nous_followup:aaaaa2", until: "2026-11-02T02:10:00.000Z", what: "Answer nous_msg:a6bd8d9a again" },
-      { at, kind: "FOLLOWUP", id: "nous_followup:bbbbb1", until: "2026-11-02T02:00:00.000Z", what: "Answer nous_msg:f4e71600" }], "2026-11-01T20:00:00.000Z");
+      { at, kind: "FOLLOWUP", id: "nous_followup:aaaaa1", until: "2026-11-02T02:00:00.000Z", what: "Answer nous_msg:a6bd8d9a4b2c", waitsOn: "TIME" },
+      { at: "2026-11-01T21:30:00.000Z", kind: "FOLLOWUP", id: "nous_followup:aaaaa2", until: "2026-11-02T02:10:00.000Z", what: "Answer nous_msg:a6bd8d9a again", waitsOn: "TIME" },
+      { at, kind: "FOLLOWUP", id: "nous_followup:bbbbb1", until: "2026-11-02T02:00:00.000Z", what: "Answer nous_msg:f4e71600", waitsOn: "TIME" }], "2026-11-01T20:00:00.000Z");
     expect(repeated).toEqual([expect.stringContaining("nous_followup:bbbbb1 until"),
-      expect.stringContaining("21:30 UTC followup nous_followup:aaaaa2 (×2: nous_followup:aaaaa1, nous_followup:aaaaa2) until"), "- Could have run today: 2 of 2 (each one is a miss: run it in this turn, or record what really holds it)"]);
+      expect.stringContaining("21:30 UTC followup nous_followup:aaaaa2 (×2: nous_followup:aaaaa1, nous_followup:aaaaa2) until"), "- Could have run today: 0 of 2"]);
     const plan = { id: "clipboard:plan0006", source: "PLAN", title: "Proof", executionStatus: "IN_PROGRESS", progressPercentage: 40, roomId: "room:main0001", paneId: "pane:andy0001",
       steps: [{ order: 1, title: "Build", status: "COMPLETED" }, { order: 2, title: "Measure", status: "PENDING" }],
       waitsOn: { kind: "DATE", what: "Measure tomorrow", until: "2099-11-02T02:00:00.000Z" } } as unknown as ClipboardItem;
@@ -1781,7 +1787,7 @@ describe("R43-1: roomCloseouts lists a room's finished panes, oldest finished fi
     const bob = cli("pane:bob00001", "Bob"); const cody = cli("pane:cody0001", "Cody"); const dana = cli("pane:dana0001", "Dana");
     const emma = cli("pane:mail0001", "Emma", { mode: "MAIL_COPILOT" } as Partial<Pane>);
     const fay = cli("pane:fay00001", "Fay"); const gil = cli("pane:gil00001", "Gil"); const hal = cli("pane:hal00001", "Hal");
-    const question = (paneId: string): PaneReport => ({ ...report(paneId, iso(T0 - 46 * MIN), "Merge it to dev?"), id: `report:q${paneId.slice(5, 8)}` }); // a prose question ending its turn: an AUTO QUESTION on a done pane is a gone screen prompt (30/11)
+    const question = (paneId: string): PaneReport => ({ ...report(paneId, iso(T0 - 46 * MIN), "Merge it to dev?"), source: "AGENT", status: "NEEDS_YOU", id: `report:q${paneId.slice(5, 8)}` }); // Φ1.5: its own needs-you report asks (an AUTO QUESTION on a done pane is a gone screen prompt, 30/11)
     const f = fixture({
       panes: [{ pane: andy, state: "done", since: iso(T0 - 40 * MIN) }, { pane: bob, state: "done", since: iso(T0 - 50 * MIN) },
         { pane: cody, state: "done", since: iso(T0 - 60 * MIN) }, { pane: dana, state: "done", since: iso(T0 - 70 * MIN) },
@@ -1810,6 +1816,16 @@ describe("R43-1: roomCloseouts lists a room's finished panes, oldest finished fi
     expect(by.Fay).toMatchObject({ closable: true, skip: "awaits-operator" });
     expect(by.Gil).toMatchObject({ closable: false, skip: "awaits-operator", save: "save not asked" });
     expect(by.Emma).toMatchObject({ closable: false, skip: "always-on" });
+  });
+});
+
+describe("operator 21/12: a plan-open closeout names what holds it", () => {
+  it("gives the plan's first open step, a plan with no steps, or the last own report; nothing for another skip", async () => {
+    const old = iso(T0 - 40 * MIN), read = async (options: Parameters<typeof fixture>[0]) => (await fixture({ panes: [{ pane: andy, state: "done", since: old }], ...options }).orders.roomCloseouts(owner, room.id))[0]!;
+    expect(await read({ plans: [plan("clipboard:a", andy.id, 60, old, ["COMPLETED", "BLOCKED", "PENDING"])] })).toMatchObject({ skip: "plan-open", planOpen: { planId: "clipboard:a", stepOrder: 2, stepStatus: "BLOCKED" } });
+    expect(await read({ plans: [plan("clipboard:a", andy.id, 70, old, [])] })).toMatchObject({ skip: "plan-open", planOpen: { planId: "clipboard:a", stepOrder: null, stepStatus: null } });
+    expect(await read({ lastWorkReport: async () => ({ status: "BLOCKED", at: old, summary: "Needs a key" }) })).toMatchObject({ skip: "plan-open", planOpen: { reportStatus: "BLOCKED", reportAt: old } });
+    expect(await read({})).not.toHaveProperty("planOpen");
   });
 });
 
@@ -1960,6 +1976,34 @@ describe("2026-11-25 REVIEW: protect task-bound panes and pending deliverables f
     expect(dispatch.mock.calls).toEqual([[owner, room.id, cody.id, "Fix one", "queue:1"]]);
   });
 
+  it("operator 22/12: a pane waiting for a deploy takes other work, delivered commits or not; one whose wait asks the operator, or that Nous marked, does not", async () => {
+    const bob = cli("pane:bob00001", "Bob"), cody = cli("pane:cody0001", "Cody"), dana = cli("pane:dana0001", "Dana"), emma = cli("pane:emma0001", "Emma"), all = [andy, bob, cody, dana, emma];
+    const details = Object.fromEntries(all.map((pane) => [pane.id, { status: "idle", since: iso(T0 - 10 * MIN), source: "native", modelId: "claude-opus-5-5" }]));
+    const report = (paneId: string) => ({ status: paneId === cody.id ? "PROGRESS" : "WAITING", at: iso(T0 - 10 * MIN), summary: "waits for the deploy", needs: paneId === dana.id ? "approve A or B" : null });
+    const notice = vi.fn<StandingOrdersDeps["notice"]>(async () => {});
+    const orders = createStandingOrders({
+      closeouts: new InMemoryNousPaneCloseoutsRepository(), marks: new InMemoryNousPlanMarksRepository(),
+      settings: async () => nousSettingsSchema.parse({ enabled: true, standingOrders: { dailyReview: false, closeFinishedPanes: false } }),
+      owners: async () => [owner],
+      collect: async () => ({
+        rooms: [{ room, sample: { data: all, sampledAt: iso(T0), activity: Object.fromEntries(all.map((pane) => [pane.id, "idle"])) as never, details: details as never } }],
+        reports: all.map((pane) => ({ ...report(pane.id), id: `r:${pane.id}`, paneId: pane.id, roomId: room.id, source: "AGENT" })) as never,
+        notifications: [], decisions: [], copilotItems: [], plans: [],
+        checks: [{ paneId: emma.id, verdict: "KEEP_OPEN", nextCheckAt: iso(T0 + 60 * MIN), checkedAt: iso(T0 - 5 * MIN) }] as never,
+        tasks: [], executions: [], summaries: [], pendingWorktrees: new Set([andy.id, cody.id])
+      }),
+      lastWorkReport: async (_owner, paneId) => report(paneId),
+      requests: { zone: async () => "UTC", open: async () => [], progress: async () => {} },
+      utilizationLow: async () => "Utilization stayed under the 90% target for 15 min.",
+      backlog: async () => [{ key: "queue:1", text: "Fix one" }],
+      reportsSince: async () => [], standing: async () => "STARTED", notice, now: () => T0
+    });
+    await orders.tickOwner(owner);
+    const items = (notice.mock.calls as unknown[][]).find((call) => call[1] === "utilization-low")![3] as Array<{ key: string; line: string }>;
+    expect(items.filter((item) => item.key.startsWith("free:")).map((item) => item.key)).toEqual([`free:${andy.id}`, `free:${bob.id}`]);
+    expect(items.find((item) => item.key === `free:${andy.id}`)!.line).toContain("its own work waits on others");
+  });
+
   it("operator 15/12: with no dispatch Space hands out nothing; each waiting piece is a Nous item until Nous gives it to a pane", async () => {
     let clock = T0;
     const notice = vi.fn<StandingOrdersDeps["notice"]>(async () => {});
@@ -2106,7 +2150,7 @@ describe("plan clipboard:u78xLyqRp6kD: a pane's own Space Memory save verifies i
     saved.set(ola.id, iso(T0 - 45 * MIN)); // no prompt known (API restart): no proof the save is of its last work
     await f.orders.tickOwner(owner);
     expect(closePane.mock.calls.map((call) => call[2])).toEqual([max.id]);
-    expect(f.finished()).toContain(`save not asked yet`); expect(f.finished()).toContain(`only when nothing is left, send it exactly "${NOUS_SAVE_TEXT}"`);
+    expect(f.finished()).toContain(`save not asked yet`); expect(f.finished()).toContain(`→ send it exactly "${NOUS_SAVE_TEXT}"`);
     expect(f.finished()).not.toContain("Max");
   });
 
@@ -2119,7 +2163,7 @@ describe("plan clipboard:u78xLyqRp6kD: a pane's own Space Memory save verifies i
     saved.set(note.id, iso(T0 - 10 * MIN)); // no prompt known; Nous's note naming the pane, written after it finished
     await f.orders.tickOwner(owner);
     expect(closePane.mock.calls.map((call) => call[2])).toEqual([note.id]);
-    expect(f.finished()).toContain(`Main/Mid · done 40 min · save not asked yet`); expect(f.finished()).toContain(`only when nothing is left, send it exactly "${NOUS_SAVE_TEXT}"`);
+    expect(f.finished()).toContain(`Main/Mid · done 40 min · save not asked yet`); expect(f.finished()).toContain(`→ send it exactly "${NOUS_SAVE_TEXT}"`);
   });
 
   it("plan clipboard:CTVaL1V3kAFM step 3: a verified save a later work prompt voided closes nothing, in the tick and the tools alike", async () => {

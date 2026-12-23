@@ -18,6 +18,7 @@ const privateV4 = (ip: string) => /^(0|10|127)\./.test(ip) || /^169\.254\./.test
   || /^172\.(1[6-9]|2\d|3[01])\./.test(ip) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip);
 const privateIp = (ip: string) => isIP(ip) === 4 ? privateV4(ip)
   : ip === "::1" || ip === "::" || /^f[cd]/i.test(ip) || /^fe[89ab]/i.test(ip) || (/^::ffff:/i.test(ip) && privateV4(ip.slice(7)));
+// format: url
 const localName = (host: string) => host === "localhost" || /\.(local|lan|home|internal|localhost|intranet|corp)$/i.test(host) || !host.includes(".");
 const errorCode = (error: unknown): string => {
   const value = error as { code?: unknown; cause?: { code?: unknown; name?: unknown }; name?: unknown };

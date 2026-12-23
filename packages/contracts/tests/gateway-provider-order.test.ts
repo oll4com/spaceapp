@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GATEWAY_DEFAULT_PROVIDER_ORDER, gatewayProviderOrderOf, gatewayProviderOrderSchema, gatewayProviderSchema, gatewayStatusSchema, nousModelMatchesProvider, nousSpaceModel, gatewayFreeKeyProviderOf } from "../src/index.js";
+import { GATEWAY_DEFAULT_PROVIDER_ORDER, gatewayProviderOrderOf, gatewayProviderOrderSchema, gatewayProviderSchema, gatewayStatusSchema, nousModelMatchesProvider, nousSpaceModel, GATEWAY_FREE_KEY_PROVIDERS, vaultAgentKeySaveRequestSchema } from "../src/index.js";
 
 const on = (route: string, enabled = true) => ({ route, enabled });
 
@@ -34,25 +34,10 @@ describe("Space Gateway provider order", () => {
     expect(nousModelMatchesProvider("groq:llama-3.3-70b-versatile", "space")).toBe(false);
   });
 
-  it("names the free key pool a saved Vault key joins by its label, and none for a paid pool, a password or two providers (operator 7/11)", () => {
-    expect(gatewayFreeKeyProviderOf("Inception Labs API key (SpaceApp Gateway, free 100M tokens)")).toBe("INCEPTION");
-    expect(gatewayFreeKeyProviderOf("Jina AI API key (free 10M tokens)")).toBe("JINA");
-    // 7/11: a path in a label is not the provider (a Cloudflare admin key "(public-host ~/.gemini)" was offered as a Gemini key).
-    expect(gatewayFreeKeyProviderOf("cloudflare GLOBAL API key, example.invalid account full admin (public-host ~/.gemini)")).toBeNull();
-    expect(gatewayFreeKeyProviderOf("Gemini API key space_mailbox_2 AI Studio proj space-gateway free tier")).toBe("GOOGLE_AI");
-    expect(gatewayFreeKeyProviderOf("AMD Token Lab key")).toBe("AMD_TOKEN_LAB");
-    expect(gatewayFreeKeyProviderOf("Groq free tier")).toBe("GROQ");
-    expect(gatewayFreeKeyProviderOf("Mixedbread API key ($5)")).toBe("MIXEDBREAD");
-    expect(gatewayFreeKeyProviderOf("AgentRouter key ($149.78)")).toBe("AGENTROUTER");
-    expect(gatewayFreeKeyProviderOf("Free.ai API key (UNVERIFIED)")).toBe("FREEAI");
-    expect(gatewayFreeKeyProviderOf("Azure OpenAI space-oll4-aoai (Sweden Central)")).toBe("AZURE_OPENAI");
-    expect(gatewayFreeKeyProviderOf("Gemini free tier key")).toBe("GOOGLE_AI");
-    expect(gatewayFreeKeyProviderOf("Z.AI API key (free GLM Flash)")).toBe("ZAI");
-    expect(gatewayFreeKeyProviderOf("SiliconFlow key")).toBe("SILICONFLOW");
-    expect(gatewayFreeKeyProviderOf("Mistral API key space_mailbox_1@gmail.com space-gateway (free tier)")).toBe("MISTRAL");
-    // 7/11: the cloud-credit Claude pools join too; their pools send nothing until the credit is recorded.
-    expect(gatewayFreeKeyProviderOf("AWS Bedrock API key (Activate credits)")).toBe("BEDROCK");
-    expect(gatewayFreeKeyProviderOf("Vertex AI service account key space-oll4")).toBe("VERTEX");
-    for (const label of ["OpenAI API key (paid)", "DeepSeek key", "Mailed DB password", "Jina key for the Gemini test"]) expect(gatewayFreeKeyProviderOf(label)).toBeNull();
+  it("takes the free key pool a saved Vault key joins by its typed provider, never its label, and refuses a paid pool (operator 7/11)", () => {
+    const save = (gatewayProvider?: unknown) => vaultAgentKeySaveRequestSchema.safeParse({ label: "Groq API key", value: "k", ...(gatewayProvider === undefined ? {} : { gatewayProvider }) });
+    for (const provider of GATEWAY_FREE_KEY_PROVIDERS) expect(save(provider).data?.gatewayProvider).toBe(provider);
+    expect([save().data?.gatewayProvider, save(null).data?.gatewayProvider]).toEqual([null, null]);
+    for (const paid of ["OPENAI_API", "OPENROUTER", "DEEPSEEK", "CLAUDE", "Groq"]) expect(save(paid).success).toBe(false);
   });
 });

@@ -480,7 +480,7 @@ export function CliLauncherMenu({
               : runtime.adapterStatus === "ERROR"
                 ? "Error"
                 : runtime.adapterStatus === "DISABLED"
-                  ? runtime.statusReason.startsWith("Not installed") ? "Not installed" : "Disabled"
+                  ? runtime.notInstalled ? "Not installed" : "Disabled"
                   : "Unavailable";
         const statusReasonId = `cli-launcher-runtime-${runtime.id.replace(/[^a-z0-9_-]+/gi, "-")}-reason`;
         const statusReason = codexBlocked

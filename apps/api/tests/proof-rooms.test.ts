@@ -14,7 +14,7 @@ import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
 import { createApp, type CreateAppOptions } from "../src/app.js";
 import { createCsrfToken, signSession, signSessionWithTtl } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
-import { codexInputReady } from "../src/cli-terminal.js";
+import { codexInputReady } from "../src/cli-adapters/readiness.js";
 
 const csrfHeaderName = "x-space-csrf-token";
 const testSessionSecret = "test-secret-with-enough-length";
@@ -525,6 +525,26 @@ describe("agent proof rooms API", () => {
       expect(forbidden.json().error.code).toBe("ADMIN_REQUIRED");
       expect(store.listRooms()).toHaveLength(1);
       expect(host.attach).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("opens a Claude CLI input proof room while Codex is off", async () => {
+    const store = new InMemorySpaceStore();
+    await store.updateCliRuntimeSetting("cli:codex", { enabled: false, confirmationToken: "x".repeat(43) }, "user:admin");
+    const config = await enabledProofConfig();
+    const root = temporaryRoots.at(-1)!;
+    await writeFile(join(root, "claude-vscode-parity"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const { app, cookie, csrfToken } = await authedApp({ store, cliHostClient: readyHostClient().client,
+      config: { ...config, ...getApiConfig({ SPACE_CLI_ENABLED: "true", SPACE_CLI_COMMAND_PATH: root, SPACE_CLI_CLAUDE_CREDENTIAL_SMOKE: "true",
+        SPACE_CLI_WORKSPACE_ROOT: join(root, "workspaces") }) } });
+    try {
+      const create = (runtimeId: string) => app.inject({ method: "POST", url: "/api/proof-rooms", headers: { cookie, [csrfHeaderName]: csrfToken },
+        payload: { profile: "CLI_INPUT", paneCount: 1, runtimeId } });
+      const claude = await create("cli:claude");
+      expect(claude.json()).toMatchObject({ panes: [{ terminalRuntimeId: "cli:claude" }] });
+      expect((await create("cli:codex")).json().error.code).toBe("CODEX_MASTER_DISABLED");
     } finally {
       await app.close();
     }

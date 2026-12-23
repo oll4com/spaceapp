@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pane } from "@space/contracts";
 import { CliTerminalControlRequiredError } from "../src/cli-http-control.js";
-import { heldToolFailures, historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 /** Daily Nous errors 14/11 slice 15 (plan 1NF6u6gcCwtj step 4): the Score's own cause list. */
@@ -26,21 +26,21 @@ describe("Daily Nous errors 14/11 slice 15", () => {
     const out = await db.execute("space_db_query", { sql: "SELECT * FROM mail_open_messages" }, ctx);
     expect(out).toMatchObject({ ok: false, refused: true, meta: { dbCode: "42501" }, result: expect.stringContaining("Readable columns of mail_open_messages") });
     // 23/11 00:03Z's recorded sample (before the refusal) is held too, so the Score and the live rule agree.
-    expect(historicalToolHold("space_db_query", "Postgres: permission denied for table mail_open_messages (code 42501)")).toBe(true);
+    expectStoredHolds("space_db_query", ["Postgres: permission denied for table mail_open_messages (code 42501)"]);
   });
 
   it("answers the operator's control lease on a copilot's CLI as a refusal that says to leave the pane to them", async () => {
     const control = vi.fn(async () => { throw new CliTerminalControlRequiredError(); });
     const held = await tools({ copilots: { control } } as never).execute("space_copilot_control", { room: "Bruno", pane: "Bob", action: "stop_agent" }, ctx);
     expect(held).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Leave the pane to them") });
-    expect(historicalToolHold("space_copilot_control", "Bob: stop agent: Take control of this CLI pane before changing its active session.")).toBe(true);
+    expectStoredHolds("space_copilot_control", ["Bob: stop agent: Take control of this CLI pane before changing its active session."]);
   });
 
   it("holds every stored sample of a held cause, not only the first 3 of a turn", () => {
     const text = "Task item task:x was not found. It is the plan clipboard:x: change it with space_plan_update.";
-    expect(historicalToolHold("space_task_update", text)).toBe(true);
-    expect(heldToolFailures("space_task_update", { calls: 6, failed: 6, refused: 0, errors: Array(6).fill(text) })).toBe(6);
+    expectStoredHolds("space_task_update", [text]);
+    expectStoredHolds("space_task_update", Array<string>(6).fill(text));
     // A call with no stored text stays charged.
-    expect(heldToolFailures("space_task_update", { calls: 6, failed: 6, refused: 0, errors: Array(3).fill(text) })).toBe(3);
+    expectStoredHolds("space_task_update", Array<string>(3).fill(text), [], 3);
   });
 });

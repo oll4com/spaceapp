@@ -4,7 +4,7 @@ import { azurePilotCost, createAzureMetadataSource, pilotDeployment, type PilotD
 import type { AzureRoom } from "../../azure-account-credits.js";
 import { exactRequest, hasPrivateContext, keyHasRoomForModel, pilotCatalog } from "../space/codex-pilot.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { gatewayModelDisabled, gatewayPoolModelFree, GATEWAY_FREE_GRANTS, GATEWAY_KEYLESS_KEY, GATEWAY_POOL_FREE_MODELS, NOUS_AZURE_MODEL, type GatewayFreeGrant, type GatewayProvider, type GatewaySettings } from "@space/contracts";
+import { claudeModelFamily, gatewayModelDisabled, gatewayPoolModelFree, GATEWAY_FREE_GRANTS, GATEWAY_KEYLESS_KEY, GATEWAY_POOL_FREE_MODELS, NOUS_AZURE_MODEL, type GatewayFreeGrant, type GatewayProvider, type GatewaySettings } from "@space/contracts";
 import type { GatewayAccountRecord, GatewayApiKeyRecord } from "@space/db";
 import type { AccountPool } from "../../accounts/account-pool.js";
 import { CODE_CLIENTS, detectClient, requestOrigin } from "../../client-detect.js";
@@ -22,9 +22,10 @@ import { GOOGLE_AI_KEY_PATTERN } from "../google-ai/embeddings.js";
 import { LOCAL_CHAT, LOCAL_CHAT_PORT, localChatServer } from "../local/chat.js";
 import type { GatewayRouteHelpers } from "../../server.js";
 import type { ModelChecks } from "./model-checks.js";
+import { rateLimitedPoolWait } from "./rate-limited-pool.js";
 import { AzureToolEvidence, azureModelField } from "./azure-tool-evidence.js";
 import { azureDeploymentPages, azureDeploymentReady } from "./azure-deployment-pages.js";
-import { azureCodexRefusal, isAzureWebSearchRefusal, requestedAzureCapability, withoutHostedWebSearch } from "./azure-codex-refusal.js";
+import { azureCodexRefusal, isUntypedAzureRefusal, requestedAzureCapability, withoutHostedWebSearch } from "./azure-codex-refusal.js";
 import { createAzureUsageGate, type AzureGateConfig } from "./azure-usage-gate.js";
 import { azureCodexCatalog, azureCodexRow, type AzureCodexCapability, azureDeploymentIdentity, azurePickerEfforts, azureResponseCapability, azureResponsesBody, azureVerifiedCapability, withoutForkedCustomTools } from "./azure-codex-catalog.js";
 import { ChatRequestError, ChatStreamTranslator, chatToResponses, responseToChatCompletion } from "../codex/chat.js";
@@ -124,7 +125,7 @@ const azureDeploymentAllowed = (id: string) => !/-eu$/i.test(id);
  *   rest of Pro is refused), through Google's OpenAI-compatible endpoint, which takes AI Studio's `AIza…` and `AQ.…` keys as Bearer.
  *   shortcut: Gemini's 429 is per model but cools the whole key, move to per-model cooldowns when Gemini carries real traffic.
  * - Adaption Labs (6/11): 1,500 granted credits (1 credit = $1, never expire, no card on file), vLLM behind an OpenAI-compatible API; on 6/11
- *   deepseek-v4-flash answered in under a second, glm-5.2 timed out (504 after 60 s).
+ *   deepseek-v4-flash answered in under a second, glm-5.2 timed out (504 after 60 s); on 22/12 only deepseek-v4.1-flash-1017 still answers.
  * - AMD Token Lab (6/11): granted points, no card on file, OpenAI-compatible; DeepSeek-V4-Flash answered on 6/11, `/models` spends nothing.
  * - Inception Labs and Jina AI (7/11, granted free tokens: 100M and 10M): both answer `/models` without any key (proves nothing), and their
  *   only key-checked lists refused the real keys on stable (Inception's batches 403, Jina's classifiers 500), so the check is one tiny real
@@ -243,6 +244,7 @@ export const keyPoolProviders: Record<"openai" | "openrouter" | "deepseek" | "gr
 /** Azure's portal shows Endpoint and Key apart: `https://<resource>.openai.azure.com/` (or `.cognitiveservices.`) and its first key-shaped word. */
 export function azureKeyFrom(pasted: string): string | null {
   if (/^[a-z0-9][a-z0-9-]{1,62}:[A-Za-z0-9]{32,100}$/.test(pasted)) return pasted;
+  // format: url
   const resource = /https:\/\/([a-z0-9][a-z0-9-]{1,62})\.(?:openai|cognitiveservices)\.azure\.com/i.exec(pasted)?.[1]?.toLowerCase();
   const key = /(?<![A-Za-z0-9])[A-Za-z0-9]{32,100}(?![A-Za-z0-9])/.exec(pasted)?.[0];
   return resource && key ? `${resource}:${key}` : null;
@@ -286,9 +288,13 @@ export async function catalogIds(entry: KeyPoolProvider, apiKey: string, fetchIm
 }
 const DAILY_CAP = /per day|daily|\bRPD\b|\bTPD\b|86400|neurons/i;
 /** Seconds of a key's 429 cooldown (see the registry's note); undefined leaves it to the balancer (the message's "try again in", else its backoff). */
-export function poolCooldownSeconds(entry: KeyPoolProvider, retryAfter: string | null, message: string, nowMs: number): number | undefined {
+export function poolCooldownSeconds(entry: KeyPoolProvider, retryAfter: string | null, message: string, nowMs: number, retryAfterMs?: string | null): number | undefined {
   const header = Number(retryAfter);
   if (retryAfter && Number.isFinite(header) && header > 0) return header;
+  const date = retryAfter && Number.isNaN(header) ? Date.parse(retryAfter) : NaN;
+  if (date > nowMs) return (date - nowMs) / 1000;
+  const milliseconds = Number(retryAfterMs);
+  if (Number.isFinite(milliseconds) && milliseconds > 0) return milliseconds / 1000;
   if (parseRetryAfter(message) !== null) return undefined;
   if (DAILY_CAP.test(message)) return Math.ceil((Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate() + 1) - nowMs) / 1000);
   return entry.cooldownSeconds;
@@ -298,9 +304,8 @@ export type KeyPoolSlug = keyof typeof keyPoolProviders;
 /** A provider error saying the key has no credit (OpenAI: code credit_balance_exhausted or insufficient_quota, type insufficient_quota). */
 const outOfCredit = (error: { code?: unknown; type?: unknown } | undefined) =>
   Boolean(error) && (["insufficient_quota", "credit_balance_exhausted"].includes(String(error!.code)) || error!.type === "insufficient_quota");
-/** A 403 saying the account's access period ended (AMD Token Lab: code access_expired, "Token Lab access period has ended"), not a bad key. */
-export const accessExpired = (error: { code?: unknown; type?: unknown }, text: string) =>
-  error.code === "access_expired" || error.type === "access_expired" || /access_expired|access period has ended/i.test(text);
+/** A 403 saying the account's access period ended (AMD Token Lab: code access_expired), not a bad key. */
+const accessExpired = (error: { code?: unknown; type?: unknown }) => error.code === "access_expired" || error.type === "access_expired";
 // OpenCode keeps Sol on Global Standard, using the next Sol generation's independent capacity on a 429.
 const AZURE_GLOBAL_SOL = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol"];
 
@@ -327,7 +332,8 @@ export async function azureStreamHead(reader: ReadableStreamDefaultReader<Uint8A
         if (error?.code === "rate_limit_exceeded") {
           return { chunks, rateLimited: typeof error.message === "string" && error.message ? error.message.slice(0, 300) : "rate_limit_exceeded" };
         }
-        if (isForeignReasoningError(error?.code, error?.message)) return { chunks, rateLimited: null, foreignEncrypted: true };
+        // Azure's in-stream refusal of another provider's encrypted content carries no code (12/12).
+        if (error && (error.code == null || isForeignReasoningError(error.code))) return { chunks, rateLimited: null, foreignEncrypted: true };
       } catch { /* Leave an unrecognized event to the client. */ }
       return { chunks, rateLimited: null };
     }
@@ -339,7 +345,7 @@ export const keyPoolSlugFor = (provider: GatewayProvider): KeyPoolSlug | null =>
   (Object.entries(keyPoolProviders).find(([, entry]) => entry.provider === provider)?.[0] as KeyPoolSlug | undefined) ?? null;
 
 /** Whether a key works, by the provider's free check request. */
-export async function checkPoolKey(entry: KeyPoolProvider, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; status: number; detail?: string }> {
+export async function checkPoolKey(entry: KeyPoolProvider, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; status: number; detail?: string; accessExpired?: boolean }> {
   try {
     const built = entry.messages ? await entry.messages({ apiKey, body: entry.checkBody ?? {}, streaming: false, headers: {}, fetchImpl }) : null;
     const { url, token } = poolUpstream(entry.start ? `${await entry.start(null)}/models` : entry.checkUrl ?? "", apiKey);
@@ -350,8 +356,10 @@ export async function checkPoolKey(entry: KeyPoolProvider, apiKey: string, fetch
       headers: { ...(built?.headers ?? keyHeaders(entry, token)), accept: "application/json", ...(entry.checkBody ? { "content-type": "application/json" } : {}) } });
     if (!response.ok) {
       // The provider's own reason (7/12: Inception's 402 and AMD's 403 showed only the status), the key never echoed.
-      const detail = providerMessage(await response.text().catch(() => ""))?.replaceAll(apiKey, "[key]");
-      return { ok: Boolean(entry.checkAccepts?.includes(response.status)), status: response.status, ...(detail ? { detail } : {}) };
+      const text = await response.text().catch(() => "");
+      const detail = providerMessage(text)?.replaceAll(apiKey, "[key]");
+      return { ok: Boolean(entry.checkAccepts?.includes(response.status)), status: response.status, ...(detail ? { detail } : {}),
+        ...(response.status === 403 && accessExpired(providerError(text)) ? { accessExpired: true } : {}) };
     }
     if (!entry.checkOk) {
       await response.body?.cancel().catch(() => undefined);
@@ -361,6 +369,15 @@ export async function checkPoolKey(entry: KeyPoolProvider, apiKey: string, fetch
   } catch (error) {
     return { ok: false, status: error instanceof UpstreamRefusal ? error.status : 0 };
   }
+}
+
+/** An error body's error object: OpenAI's `{error}`, or Cloudflare's `{errors: [...]}`; Gemini wraps its error in a one-element array. */
+function providerError(text: string): { code?: unknown; type?: unknown; message?: unknown } {
+  try {
+    const json = JSON.parse(text) as unknown;
+    const parsed = (Array.isArray(json) ? json[0] : json) as { error?: { code?: unknown }; errors?: Array<{ code?: unknown }> } | null;
+    return parsed?.error ?? parsed?.errors?.[0] ?? {};
+  } catch { return {}; }
 }
 
 /** An error body's message (OpenAI `{error}`, Cloudflare `{errors: [...]}`, Gemini's one-element array, FastAPI `{detail}`), at most 300 characters. */
@@ -424,7 +441,7 @@ const SHARED_READING_MAX_AGE_MS = 7 * 86_400_000;
 // shortcut: a fixed rest, as a Bedrock refusal names no reset; read its retry-after if Bedrock starts sending one.
 const OVERFLOW_REST_MS = 10 * 60_000;
 /** The Bedrock model a Claude Code request overflows to: Haiku and Sonnet calls on Sonnet, the rest (code work) on Opus. */
-export const bedrockOverflowModel = (model: string) => (/sonnet|haiku/i.test(model) ? "claude-sonnet-5-5" : "claude-opus-5-5");
+export const bedrockOverflowModel = (model: string) => (["sonnet", "haiku"].includes(claudeModelFamily(model) ?? "") ? "claude-sonnet-5-5" : "claude-opus-5-5");
 
 interface PoolCreditOptions {
   now?: () => number;
@@ -605,26 +622,32 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     return result.account ? accounts.find((account) => account.id === result.account!.accountId) : undefined;
   }
 
-  /** Marks a key by the upstream's answer; returns whether another key may be tried. */
-  /** AgentRouter's 401 "unauthorized client detected" refuses the calling client, not the key: a 502 the caller fails over from, the key untouched. */
-  const clientRefusal = (entry: KeyPoolProvider, status: number, text: string) => entry.forwardsUserAgent && status === 401 && /unauthorized client/i.test(text)
+  /** Whether the provider's free check clears the key; a check that got no verdict (unreachable, throttled, 5xx) never condemns it. */
+  const keyPasses = async (entry: KeyPoolProvider, pool: AccountPool, account: GatewayAccountRecord) => {
+    const { ok, status } = await checkPoolKey(entry, (await pool.credentials(account)).accessToken, fetchImpl);
+    return ok || status === 0 || status === 429 || status >= 500;
+  };
+  /** AgentRouter's 401 to a key that passes its check refuses the calling client, not the key: a 502 the caller fails over from, the key untouched. */
+  const clientRefusal = async (entry: KeyPoolProvider, pool: AccountPool, account: GatewayAccountRecord, status: number) =>
+    entry.forwardsUserAgent && status === 401 && await keyPasses(entry, pool, account)
     ? { status: 502, text: JSON.stringify(gatewayError("upstream_client_refused", `${entry.label} serves only the clients it knows and refused this one.`)) } : null;
   const clientAgent = (entry: KeyPoolProvider, request: FastifyRequest): Record<string, string> =>
     entry.forwardsUserAgent && request.headers["user-agent"] ? { "user-agent": String(request.headers["user-agent"]) } : {};
 
+  /** Marks a key by the upstream's answer; returns whether another key may be tried. */
   async function recordFailure(entry: KeyPoolProvider, pool: AccountPool, account: GatewayAccountRecord, status: number, text: string,
-    retryAfter: string | null): Promise<boolean> {
-    let error: { code?: unknown; type?: unknown; message?: unknown } = {};
-    // OpenAI's `{error}`, or Cloudflare's `{errors: [...]}`.
-    // Gemini wraps its error in a one-element array.
-    try { const json = JSON.parse(text) as unknown; const parsed = (Array.isArray(json) ? json[0] : json) as { error?: typeof error; errors?: Array<typeof error> };
-      error = parsed?.error ?? parsed?.errors?.[0] ?? {}; } catch { /* not JSON */ }
+    headers: Headers | null): Promise<boolean> {
+    const error = providerError(text);
     const message = typeof error.message === "string" ? error.message.slice(0, 300) : `HTTP ${status}`;
     // A rejected key leaves rotation until it is added again; a 403 can be about one model, so the key stays usable.
     if (status === 401) { await pool.refreshRejectedToken(account, "token_invalidated"); return true; }
     // AMD Token Lab's 403 access_expired (6/12): the account's access period ended, the key is fine; out until the provider adds points.
-    if (status === 403 && accessExpired(error, text)) { await pool.markQuotaExceeded(account, { message, resetsInSeconds: 24 * 3600 }); return true; }
-    if (status === 403) { await pool.markPermanentFailure(account, "token_invalidated", false); return true; }
+    if (status === 403 && accessExpired(error)) { await pool.markQuotaExceeded(account, { message, resetsInSeconds: 24 * 3600 }); return true; }
+    if (status === 403) {
+      // One model outside the plan (Mistral Large on the free tier, 11/12) is not a dead key: ask the provider's free check first.
+      if (!(await keyPasses(entry, pool, account))) await pool.markPermanentFailure(account, "token_invalidated", false);
+      return true;
+    }
     if (status === 402 || outOfCredit(error)) {
       // Out of credit: the key stays out of rotation for a day, or until the operator tops it up and tests it.
       await pool.markQuotaExceeded(account, { message, resetsInSeconds: 24 * 3600 });
@@ -633,7 +656,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     // Z.AI's 1305 "temporarily overloaded" is that model's load, not the key's limit (8/12: glm-4.7-flash's took glm-5.4 out with the key).
     if (status === 429 && entry.provider === "ZAI" && String(error.code) === "1305") return false;
     if (status === 429) {
-      await pool.markRateLimited(account, { message, resetsInSeconds: poolCooldownSeconds(entry, retryAfter, message, now()) });
+      await pool.markRateLimited(account, { message, resetsInSeconds: poolCooldownSeconds(entry, headers?.get("retry-after") ?? null, message, now(), headers?.get("retry-after-ms")) });
       return true;
     }
     if (status >= 500) { pool.markTransientError(account.id); return true; }
@@ -942,8 +965,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           if (known && capability !== undefined) { known.observed = capability; known.observedAt = now(); }
           if (!pilot && Array.isArray(capability)) azureEfforts.set(`${account.id}:${sent}`, capability);
         }
-        const stripped = upstream.status !== 400 ? null : isForeignReasoningError(azureError?.code, azureError?.message) ? withoutEncryptedReasoning(upstreamBody)
-          : isAzure && isAzureWebSearchRefusal(azureError) ? withoutHostedWebSearch(upstreamBody) : null;
+        const stripped = upstream.status !== 400 ? null : isForeignReasoningError(azureError?.code) ? withoutEncryptedReasoning(upstreamBody)
+          : isAzure && isUntypedAzureRefusal(azureError) ? withoutHostedWebSearch(upstreamBody) : null;
         if (stripped) {
           // Once per request: the same account and deployment without the other provider's reasoning items (foreign-reasoning.ts) or web search.
           // shortcut: a deployment without web search pays one rejected call per request; remember it per deployment if that shows in latency.
@@ -951,9 +974,9 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           retryAccount = account;
           continue;
         }
-        const refused = clientRefusal(entry, upstream.status, text);
+        const refused = await clientRefusal(entry, pool, account, upstream.status);
         last = refused ?? { status: upstream.status, text };
-        if (isAzure && last.status === 429) { last.retryHeaders = upstream.headers; last.account = account; }
+        if (last.status === 429) { last.retryHeaders = upstream.headers; last.account = account; }
         note(last.status, last.text);
         if (refused) break;
         if (incompatible) {
@@ -962,7 +985,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           break;
         }
         // Bedrock's 403 about a model (5.5 at quota 0) leaves the key in rotation; a held model retries once on its fallback with the same key.
-        const modelRefusal = entry.provider === "BEDROCK" && upstream.status === 403 ? bedrockModelRefused(sent, text) : null;
+        const modelRefusal = entry.provider === "BEDROCK" && upstream.status === 403 && await keyPasses(entry, pool, account) ? bedrockModelRefused(sent) : null;
         if (modelRefusal === "fallback") { retryAccount = account; continue; }
         if (modelRefusal) break;
         if (upstream.status === 404 && azureError?.code === "DeploymentNotFound") {
@@ -978,7 +1001,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           continue;
         }
         // A 410 (an end-of-life model) and other request errors are the model's or the request's, never the key's: passed through as is.
-        if (await recordFailure(entry, pool, account, upstream.status, text, upstream.headers.get("retry-after")) && !(pilot && upstream.status >= 500)) continue;
+        if (await recordFailure(entry, pool, account, upstream.status, text, upstream.headers) && !(pilot && upstream.status >= 500)) continue;
         break;
       }
       const contentType = upstream.headers.get("content-type") ?? "application/json";
@@ -1049,8 +1072,10 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           pending = lines.pop() ?? "";
           for (const line of lines) {
             if (!line.startsWith("data:")) continue;
+            // format: source-code
             if (!/usage|insufficient_quota|credit_balance_exhausted|rate_limit_exceeded/.test(line)
               && !(isAzure && line.includes('"model"'))
+              // format: source-code
               && !(azureTool && /"(?:response\.(?:created|output_item\.done|completed|failed|incomplete)|error)"/.test(line))) continue;
             try {
               type StreamError = { code?: unknown; type?: unknown; message?: unknown };
@@ -1083,6 +1108,18 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       const directCost = isAzure && !pilot ? await azureDirectCost(usage) : undefined;
       log(account, failed ? "error" : "success", failed, usage, firstTokenAt, undefined, directCost);
       return reply;
+    }
+    const missingRetryHint = last?.status === 429 && !last.retryHeaders?.has("retry-after") && !last.retryHeaders?.has("retry-after-ms");
+    if (!room && ((!last && tried.size === 0) || missingRetryHint)) {
+      const scoped = await pool.balancerStates(account => !boundScope || boundScope.has(account.id));
+      const wait = rateLimitedPoolWait(scoped, now() / 1000);
+      if (wait !== null) {
+        reply.header("retry-after", String(wait));
+        if (!last) {
+          log(null, "error", "rate_limit_exceeded", null, null);
+          return reply.code(429).header("x-request-id", requestId).send(gatewayError("rate_limit_exceeded", `${entry.label} is rate limited. Try again in ${wait}s.`, "rate_limit_error"));
+        }
+      }
     }
     log(last?.azureRefusal?.account ?? last?.account ?? null, "error", last ? `http_${last.status}` : effortRejected ? "unsupported_effort" : "no_accounts", null, null, last?.azureRefusal?.detail);
     if (last) {
@@ -1172,7 +1209,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       const text = await readBounded(minted);
       if (!minted.ok) {
         last = { status: minted.status, text };
-        if (await recordFailure(entry, pool, account, minted.status, text, minted.headers.get("retry-after"))) continue;
+        if (await recordFailure(entry, pool, account, minted.status, text, minted.headers)) continue;
         break;
       }
       let token = "";
@@ -1331,9 +1368,9 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           }
           return { object: "list", data: visible.map((id) => ({ id, object: "model", owned_by: target.entry.label, ...(windows[id] ? { context_window: windows[id] } : {}) })) };
         }
-        const refused = clientRefusal(target.entry, upstream.status, text);
+        const refused = await clientRefusal(target.entry, target.pool, account, upstream.status);
         if (refused) return reply.code(refused.status).header("content-type", "application/json").send(refused.text);
-        if (!(await recordFailure(target.entry, target.pool, account, upstream.status, text, upstream.headers.get("retry-after")))) {
+        if (!(await recordFailure(target.entry, target.pool, account, upstream.status, text, upstream.headers))) {
           return reply.code(upstream.status).header("content-type", "application/json").send(text);
         }
       } catch {

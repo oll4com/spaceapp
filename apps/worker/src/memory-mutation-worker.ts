@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { NativeConnection, Worker } from "@temporalio/worker";
 import { executePersistedMemoryChangeSet } from "./memory-mutation-activity.js";
 import { MEMORY_MUTATION_TASK_QUEUE, memoryMutationsEnabled, memoryMutationWorkerOptions } from "./memory-mutation-config.js";
@@ -6,6 +5,7 @@ import { DEFAULT_TEMPORAL_ADDRESS, DEFAULT_TEMPORAL_NAMESPACE } from "./constant
 import { otlpSpanExporterFromEnv } from "@space/runtime";
 import { createActivityObservabilityInterceptors } from "./activity-observability.js";
 import { resolveWorkerMetricsListen, startWorkerMetricsServer } from "./worker-metrics.js";
+import { workflowSource } from "./workflow-source.js";
 import { reloadWhenServicesCommitChanges } from "./deployed-code-reload.js";
 
 const service = "space-memory-mutation-worker";
@@ -21,7 +21,7 @@ if (!memoryMutationsEnabled(process.env)) {
     connection,
     namespace,
     taskQueue: MEMORY_MUTATION_TASK_QUEUE,
-    workflowsPath: fileURLToPath(new URL("./memory-mutation-workflows.js", import.meta.url)),
+    ...workflowSource("memory-mutation-workflows"),
     activities: { executePersistedMemoryChangeSet },
     ...memoryMutationWorkerOptions,
     interceptors: { activity: [createActivityObservabilityInterceptors({ spans })] }

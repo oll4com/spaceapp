@@ -26,14 +26,17 @@ export function SetupAssistantHelp({ ask }: { ask?: (question: string, signal?: 
     event.preventDefault();
     const text = question.trim(); if (!text || pending || !ask) return;
     setQuestion("");
+    // format: secret-redaction
     if (/(?:sk-[a-zA-Z0-9_-]{12,}|AKIA[A-Z0-9]{16}|(?:api[_ -]?key|access[_ -]?token|password|secret)\s*[=:]\s*\S+)/i.test(text)) {
       setStatus("Keep credentials in their dedicated connection forms."); return;
     }
     const current = ++generation.current;
     controller.current = new AbortController();
+    // The server answers within 45 s; without a limit here a lost answer kept "Answering…" on screen (Windows rc11, A40).
+    const signal = AbortSignal.any([controller.current.signal, AbortSignal.timeout(60_000)]);
     setPending(true); setStatus("Checking the free model and answering…");
     try {
-      const result = await ask(text, controller.current.signal);
+      const result = await ask(text, signal);
       if (current !== generation.current) return;
       setReply(result); setStatus(result.available ? `Answered by ${result.modelId ?? "OpenCode"}.` : "The setup assistant is unavailable. Built-in guidance remains available.");
     } catch {

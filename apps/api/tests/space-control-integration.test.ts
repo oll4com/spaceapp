@@ -13,6 +13,7 @@ const panes: Record<string, { id: string; roomId: string; mode: string; terminal
   "pane:shell": { id: "pane:shell", roomId: "room:one", mode: "TERMINAL" },
   "pane:away": { id: "pane:away", roomId: "room:two", mode: "BROWSER" },
   "pane:closed": { id: "pane:closed", roomId: "room:one", mode: "BROWSER", title: "CLI Browser", isClosed: true },
+  "pane:tab": { id: "pane:tab", roomId: "room:one", mode: "TERMINAL", engineerCopilotMetadata: { role: "WORKER", projectId: "engproj:abcdef12" } },
   "pane:security": { id: "pane:security", roomId: "room:one", mode: "SECURITY_COPILOT" }
 };
 
@@ -98,6 +99,12 @@ describe("Space Control integration", () => {
       await run({ operation: "panes.move", id: "pane:shell", input: { targetRoomId } });
       expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "POST", "/api/panes/pane%3Ashell/move", { targetRoomId: resolved });
     }
+  });
+
+  it("23/12: never drives a CLI tab of the Engineer Copilot, and names the way to its project", async () => {
+    const { run, controlInvoke } = fixture();
+    await expect(run({ operation: "panes.move", id: "pane:tab", input: { targetRoomId: "room:two" } })).rejects.toThrow("space_copilot_answer with engproj:abcdef12");
+    expect(controlInvoke).not.toHaveBeenCalled();
   });
 
   it("names the room a pane from another room is in (9/12 REVIEW, panes.move 'Pane is outside this room.')", async () => {

@@ -45,6 +45,9 @@ describe("B9: the Load push counts only code pools with real room", () => {
     expect(quotaLimitText([room("claude", 50, ahead), room("codex", 0), room("gemini", 90)])).toBe(
       "quotas are the limit: claude (runs out before its reset), codex (no room now); more panes would only stop on their usage limits");
     expect(quotaLimitText([room("claude", 50, ahead), room("codex", 30)])).toBeNull();
+    // Turbo outranks pace (20/12: no push for 100 min with Claude Max 93 % left); a spent pool still stops it.
+    expect(quotaLimitText([room("claude", 50, ahead), room("codex", 0)], true)).toBeNull();
+    expect(quotaLimitText([room("claude", 0), room("codex", 0)], true)).toContain("claude (no room now), codex (no room now)");
     expect(quotaLimitText([room("gemini", 0)])).toBeNull();
   });
 

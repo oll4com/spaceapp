@@ -206,14 +206,14 @@ describe("YouTubePane", () => {
     apiMock.startBrowserSession.mockResolvedValue(sessionResponse());
     apiMock.updateBrowserSession.mockResolvedValue(sessionResponse());
     apiMock.browserFrame.mockResolvedValue(frame());
-    apiMock.browserStreamTicket.mockRejectedValue(new Error("legacy browser host"));
+    apiMock.browserStreamTicket.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
     apiMock.browserStreamWebSocketUrl.mockReturnValue(null);
     apiMock.browserFrameWebSocketUrl.mockReturnValue(null);
     apiMock.browserInput.mockResolvedValue(sessionResponse());
     apiMock.browserAction.mockResolvedValue({ session: sessionResponse().session, frame: frame(), text: null });
-    apiMock.acquireBrowserControl.mockRejectedValue(new Error("legacy browser host"));
-    apiMock.releaseBrowserControl.mockRejectedValue(new Error("legacy browser host"));
-    apiMock.heartbeatBrowserControl.mockRejectedValue(new Error("legacy browser host"));
+    apiMock.acquireBrowserControl.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    apiMock.releaseBrowserControl.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    apiMock.heartbeatBrowserControl.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
   });
 
   afterEach(() => {

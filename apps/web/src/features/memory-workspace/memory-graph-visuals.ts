@@ -20,6 +20,7 @@ const CANONICAL_INDEX_STYLE: MemoryGraphVisualStyle = { color: "#e8c05f", size: 
 
 /** The agent core rules file, the root of the memory atlas: space.md (legacy gemini.md). */
 export function isMemoryCoreLabel(label: string): boolean {
+  // format: file-path
   return /^(?:space|gemini)\.md$/.test(label);
 }
 

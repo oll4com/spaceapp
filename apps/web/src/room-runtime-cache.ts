@@ -1,3 +1,4 @@
+import { MAX_ROOMS } from "@space/contracts";
 import {
   DEFAULT_WARM_ROOM_CONNECTED_PANE_LIMIT,
   normalizeWarmRoomConnectedPaneLimit
@@ -8,12 +9,7 @@ export interface WarmRoomLimits {
   maxAttachedPanes: number;
 }
 
-/**
- * User-approved 2026-08-13: the connected-pane budget is DISABLED for warm
- * admission. Only the fixed six-room budget limits warm selection; stored
- * pane-limit values no longer keep rooms cold. The budget code is kept intact
- * and can be re-enabled by flipping this flag back to true.
- */
+// A lower stored pane budget must not make a resident room cold (operator, 2026-08-13).
 export const WARM_ROOM_PANE_BUDGET_ENFORCEMENT_ENABLED = false;
 
 export const WARM_ROOM_RUNTIME_POLL_INTERVAL_MS = 30_000;
@@ -33,6 +29,7 @@ export interface SelectWarmRoomIdsInput {
   previousRoomId?: string | null;
   preferredRoomIds?: readonly string[];
   maxAttachedPanes: number;
+  roomLimit?: number;
   candidates: WarmRoomCandidate[];
 }
 
@@ -50,11 +47,11 @@ export interface SelectRoomRuntimePollIdsInput {
 }
 
 export function warmRoomLimits(
-  maxAttachedPanes = DEFAULT_WARM_ROOM_CONNECTED_PANE_LIMIT
+  maxAttachedPanes = DEFAULT_WARM_ROOM_CONNECTED_PANE_LIMIT,
+  roomLimit = MAX_ROOMS
 ): WarmRoomLimits {
-  // User-approved 2026-08-13: fixed warm budget of six full rooms.
   return {
-    maxRooms: 6,
+    maxRooms: roomLimit,
     maxAttachedPanes: normalizeWarmRoomConnectedPaneLimit(maxAttachedPanes)
   };
 }
@@ -95,7 +92,7 @@ export function selectWarmRoomIds(input: SelectWarmRoomIdsInput): string[] {
   if (input.enabled === false) {
     return input.roomIds.includes(input.activeRoomId) ? [input.activeRoomId] : [];
   }
-  const limits = warmRoomLimits(input.maxAttachedPanes);
+  const limits = warmRoomLimits(input.maxAttachedPanes, input.roomLimit);
   const candidatesById = new Map(input.candidates.map((candidate) => [candidate.roomId, candidate]));
   const activeIndex = input.roomIds.indexOf(input.activeRoomId);
   const prioritizedRoomIds = [

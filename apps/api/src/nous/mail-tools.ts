@@ -9,8 +9,13 @@ import { decisionMailRoute, reviewedReply, reserveReply } from "../mail-copilot/
 import { buildMime } from "../mail-copilot/gmail-mime.js";
 import type { MailCopilotService } from "../mail-copilot/service.js";
 import { execFile } from "../safe-child-process.js";
+import type { NousActionResult } from "./decision-outcome.js";
+import type { OrderedAct } from "./order-act.js";
 import type { schemas } from "./tool-definitions.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
+
+/** How the lock of a sent decision ends once Exim took the mail. */
+const DELIVERED = " delivered";
 
 type Args<K extends keyof typeof schemas> = z.infer<(typeof schemas)[K]>;
 const fail = (display: string, result = display): NousToolOutcome => ({ ok: false, display, result });
@@ -26,7 +31,7 @@ export function nousMailDeps(mail: MailCopilotService): NonNullable<NousToolDeps
       return readBufferText(file.data, file.filename, file.mimeType, { maxChars: 60_000 });
     },
     draft: (owner, input) => mail.draft(owner, null, input),
-    modify: (owner, threadId, input) => mail.modify(owner, null, threadId, input, "agent"),
+    modify: (owner, threadId, input, ordered) => mail.modify(owner, null, threadId, input, ordered ? "operator" : "agent"),
     sender: (owner, input) => mail.knownSender(owner, input),
     sendsFrom: (owner, input) => mail.draftSender(owner, input),
     attachment: (owner, account, messageId, attachmentId, filename) => mail.attachment(owner, null, account, messageId, attachmentId, filename)
@@ -54,7 +59,7 @@ export interface EximRoute { identitiesFile: string; deliver: EximDeliver; pause
  * "Sent" only when Gmail lists the message under SENT (operator 30/11); otherwise the outcome says it is not verified, never a resend.
  */
 export async function sendApprovedMail(mail: ApprovedMail | undefined, owner: string, action: Extract<NousDecisionAction, { type: "MAIL_SEND" }>, decisionId: string,
-  route: EximRoute = { identitiesFile: NOUS_SENDER_IDENTITIES_FILE, deliver: eximDeliver, pause: (ms) => delay(ms) }): Promise<string> {
+  route: EximRoute = { identitiesFile: NOUS_SENDER_IDENTITIES_FILE, deliver: eximDeliver, pause: (ms) => delay(ms) }): Promise<NousActionResult> {
   if (!mail) throw new Error("Mail is unavailable on this SpaceApp.");
   const connected = await mail.readableAccounts(owner);
   // Operator nous_msg:1d430271 (decisions 11a554c2, 9529ec6c failed "is not a mail account of this pane"): a company identity with no Gmail account leaves through public-host Exim.
@@ -63,7 +68,7 @@ export async function sendApprovedMail(mail: ApprovedMail | undefined, owner: st
   const what = `"${action.mail.subject || "(no subject)"}" from ${action.mail.account} to ${action.mail.to.join(", ")} (message ${sent.messageId}, thread ${sent.threadId})`;
   const thread = await mail.thread(owner, null, action.mail.account, sent.threadId).catch(() => null);
   if (thread?.messages.some((message) => message.messageId === sent.messageId && message.labelIds.includes("SENT"))) return `Sent ${what}; Gmail lists it under SENT.`;
-  return `NOT verified as sent: Gmail accepted ${what} but does not list it under SENT${thread ? "" : " (the thread could not be read)"}. Do not send it again; read the thread with space_mail_read before telling the operator it was sent.`;
+  return { outcomeCode: "UNCONFIRMED", outcome: `NOT verified as sent: Gmail accepted ${what} but does not list it under SENT${thread ? "" : " (the thread could not be read)"}. Do not send it again; read the thread with space_mail_read before telling the operator it was sent.` };
 }
 /** send.py's envelope copy, for an identity whose catalog entry names no public-host forward. */
 const EXIM_COPY = "space_mailbox_2@gmail.com";
@@ -72,7 +77,7 @@ const COPY_LOOKS_MS = [2_000, 4_000, 8_000, 16_000];
 // The helper hands the recipients to a remote shell on vm_lab_f: plain addresses only.
 const PLAIN_ADDRESS = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 /** An approved mail from a company identity with no Gmail account: exactly that mail through public-host Exim, once per decision (a lock file), verified by its Gmail copy. */
-async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSendDraft, decisionId: string, connected: string[], route: EximRoute): Promise<string> {
+async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSendDraft, decisionId: string, connected: string[], route: EximRoute): Promise<NousActionResult> {
   const paired = reviewedReply(owner, draft);
   const from = draft.account;
   const known = await companyIdentity(from, route.identitiesFile);
@@ -98,10 +103,10 @@ async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSen
   if (!handle) {
     const log = (await readFile(lock, "utf8")).trim();
     // A retry of a delivered decision verifies its copy again, never resends (findings 9/12: decisions 042c3c9d, 792ec58d).
-    const earlier = /\sdelivered$/m.test(log) ? /<[^<>\s]+@[^<>\s]+>/.exec(log)?.[0] : undefined;
+    const earlier = log.split("\n").some((line) => line.endsWith(DELIVERED)) ? /<[^<>\s]+@[^<>\s]+>/.exec(log)?.[0] : undefined;
     const seen = earlier ? await eximCopySeen(mail, owner, copy, earlier) : null;
-    if (seen) return `Not sent again: decision ${decisionId} already went to public-host Exim (Message-ID ${earlier}); ${seen}`;
-    return `Not sent again: decision ${decisionId} already went to public-host Exim (${log.replace(/\n/g, "; ")}). Look for its copy in ${copy} before telling the operator it was sent.`;
+    if (seen) return { outcomeCode: "UNCONFIRMED", outcome: `Not sent again: decision ${decisionId} already went to public-host Exim (Message-ID ${earlier}); ${seen}` };
+    return { outcomeCode: "UNCONFIRMED", outcome: `Not sent again: decision ${decisionId} already went to public-host Exim (${log.replace(/\n/g, "; ")}). Look for its copy in ${copy} before telling the operator it was sent.` };
   }
   const messageId = `<${randomUUID()}@${from.split("@")[1]}>`;
   const what = `"${draft.subject || "(no subject)"}" from ${from} to ${draft.to.join(", ")} via public-host Exim (Message-ID ${messageId})`;
@@ -111,7 +116,7 @@ async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSen
     await handle.write(`${new Date().toISOString()} ${messageId} ${from} -> ${recipients.join(", ")}\n`);
     if (paired) await reserveReply(paired);
     await route.deliver(from, recipients, raw);
-    await handle.write(`${new Date().toISOString()} delivered\n`);
+    await handle.write(`${new Date().toISOString()}${DELIVERED}\n`);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     await handle.write(`failed: ${why}\n`).catch(() => undefined);
@@ -125,8 +130,8 @@ async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSen
     if (seen?.startsWith("bounced")) throw new Error(`public-host Exim took ${what}, but it ${seen}. It is not sent again (decision ${decisionId} is locked).`);
     if (seen) return `Sent ${what}; ${seen}`;
   }
-  return `NOT verified as sent: public-host Exim took ${what}, but its copy in ${copy} is not under SENT yet. Do not send it again (decision ${decisionId} is locked); `
-    + `search rfc822msgid:${messageId.slice(1, -1)} in ${copy} before telling the operator it was sent.`;
+  return { outcomeCode: "UNCONFIRMED", outcome: `NOT verified as sent: public-host Exim took ${what}, but its copy in ${copy} is not under SENT yet. Do not send it again (decision ${decisionId} is locked); `
+    + `search rfc822msgid:${messageId.slice(1, -1)} in ${copy} before telling the operator it was sent.` };
 }
 /**
  * The Exim copy of `messageId` in `copy`: under SENT, or delivered under another label (Gmail files a relayed envelope copy in INBOX and no client may add SENT),
@@ -194,7 +199,8 @@ const fold = (name: string) => name.normalize("NFKC").replace(/\s+/g, " ").trim(
  * Nous's mail writes (plan pmNfryW0N_6D step 1, operator 30/11 «τωρα διαβζει μονο εμαιλ»): compose (a preview and the MAIL_SEND action the operator
  * approves; Nous never sends on its own), organize a thread, and file an attachment in Agent Files, where the Nous app previews it.
  */
-export function mailToolHandlers(deps: Pick<NousToolDeps, "mail" | "agentFiles" | "rooms" | "sharedFiles">, identitiesFile = NOUS_SENDER_IDENTITIES_FILE) {
+export function mailToolHandlers(deps: Pick<NousToolDeps, "mail" | "agentFiles" | "rooms" | "sharedFiles">, identitiesFile = NOUS_SENDER_IDENTITIES_FILE,
+  operatorOrder: (ctx: NousToolContext, messageId: string | undefined, act: OrderedAct) => Promise<{ id: string } | null> = async () => null) {
   return {
     async space_mail_compose(args: Args<"space_mail_compose">, ctx: NousToolContext): Promise<NousToolOutcome> {
       if (!deps.mail) return fail("Mail is unavailable");
@@ -243,7 +249,17 @@ export function mailToolHandlers(deps: Pick<NousToolDeps, "mail" | "agentFiles" 
     async space_mail_modify(args: Args<"space_mail_modify">, ctx: NousToolContext): Promise<NousToolOutcome> {
       if (!deps.mail?.modify) return fail("Mail organizing is unavailable");
       if (["label", "unlabel", "move"].includes(args.action) && !args.labels?.length) return fail(`${args.action} needs labels`, `Give "labels" (Gmail label names or ids) for ${args.action}. Nothing changed.`);
-      await deps.mail.modify(ctx.owner, args.threadId, { account: args.account, action: args.action, ...(args.labels ? { labelIds: args.labels } : {}) });
+      // The message names a mail by its subject or sender, never by its thread id.
+      const thread = args.operatorMessageId ? await deps.mail.read(ctx.owner, args.account, args.threadId).catch(() => null) : null;
+      const ordered = Boolean(thread && await operatorOrder(ctx, args.operatorMessageId, { tool: "space_mail_modify", account: args.account, action: args.action, labels: args.labels,
+        subject: thread.subject, from: thread.messages.map((message) => message.from) }));
+      // 13/12 08:19Z: an INBOX turn trashed three drafts on its own judgement; a mail that turn read could ask for the same.
+      const trashing = args.action === "trash" || args.labels?.some((label) => label.toUpperCase() === "TRASH");
+      if (trashing && !ordered && ctx.turn && ctx.turn.reason !== "OPERATOR" && ctx.turn.reason !== "DECISION") {
+        return { ...fail("Not trashed: the operator did not ask for it", "Nothing changed. In a turn the operator did not start, mail goes to the Trash only on their own message: "
+          + "give its id as operatorMessageId, or ask them with space_ask_operator. Archive needs neither."), refused: true };
+      }
+      await deps.mail.modify(ctx.owner, args.threadId, { account: args.account, action: args.action, ...(args.labels ? { labelIds: args.labels } : {}) }, ordered);
       return { ok: true, display: `Mail: ${args.action} on thread ${args.threadId}`, result: `Done: ${args.action}${args.labels ? ` (${args.labels.join(", ")})` : ""} on thread ${args.threadId} in ${args.account}.` };
     },
     async space_mail_save_attachment(args: Args<"space_mail_save_attachment">, ctx: NousToolContext): Promise<NousToolOutcome> {

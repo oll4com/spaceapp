@@ -72,14 +72,14 @@ describe("server operations (Nous Settings, nous_msg:5249d11d)", () => {
     expect((await (await build()).call("POST", "/restart", { service: "space-api" })).statusCode).toBe(400);
     const refused = await build({ refuse: true });
     const answer = await refused.call("POST", "/restart", { service: "pane-hosts" });
-    expect(answer.json().error).toMatchObject({ code: "HOST_BUSY", message: "Not restarted: 3 sessions are running on it." });
+    expect(answer.json().error).toMatchObject({ code: "HOST_BUSY", message: "Not restarted: 3 sessions are running on it.", details: { sessions: 3 } });
     expect(refused.calls.some((line) => line.includes("systemctl restart"))).toBe(false);
   });
 
   it("holds the Browser Host restart while browser sessions run (1/12: it ran with --allow-active-sessions and would end a live handoff)", async () => {
     const refused = await build({ refuse: true });
     const answer = await refused.call("POST", "/restart", { service: "browser-host" });
-    expect(answer.json().error).toMatchObject({ code: "HOST_BUSY", message: "Not restarted: 3 sessions are running on it." });
+    expect(answer.json().error).toMatchObject({ code: "HOST_BUSY", message: "Not restarted: 3 sessions are running on it.", details: { sessions: 3 } });
     expect(refused.calls.some((line) => line.includes("systemctl restart"))).toBe(false);
     const idle = await build();
     expect((await idle.call("POST", "/restart", { service: "browser-host" })).json()).toMatchObject({ status: "RESTARTED", service: "browser-host" });

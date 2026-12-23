@@ -282,6 +282,8 @@ export function registerPaneStreamRoutes(app: FastifyInstance, options: {
         inputQueue = inputQueue.then(async () => {
           const startedAt = Date.now();
           try {
+            // The hook that stops a read-only session's writes sees only the GET that opened this socket.
+            if (request.user?.proofScope === "READ_ONLY") throw new SpaceFeatureDisabledError("READ_ONLY_SESSION", "This read-only session cannot change anything.");
             if (countsAsOperatorInput(message.input)) controlActivity.noteUse(pane.id);
             if ("leaseId" in message.input && typeof message.input.leaseId === "string" && countsAsOperatorInput(message.input)) controlActivity.noteInput(message.input.leaseId);
             await dispatchInput(
@@ -426,6 +428,8 @@ export function registerPaneStreamRoutes(app: FastifyInstance, options: {
   });
   app.get("/api/panes/:id/vnc/stream", defaultWebsocketRateLimitOptions, (socket, request) => {
     void (async () => {
+      // A raw pipe: what the client sends is typed into the remote desktop, so a read-only session gets none.
+      if (request.user?.proofScope === "READ_ONLY") throw new SpaceFeatureDisabledError("READ_ONLY_SESSION", "This read-only session cannot open a VNC stream.");
       const params = parseQuery(idParamSchema, request.params);
       const query = parseQuery(vncStreamQuerySchema, request.query);
       const pane = await getPaneById(store, params.id);

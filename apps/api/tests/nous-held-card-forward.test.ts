@@ -28,7 +28,7 @@ describe("Nous forwarding a pane agent's card held for it", () => {
 
     const nous = createNousTools({ rooms: async () => [room], listPanes: async () => [pane], notifications: service,
       paneNotices: createNousPaneNotices({ notifications: service }) } as unknown as NousToolDeps);
-    const forward = { ...STATED, room: "Felix", pane: "Bob", reason: "The AWS root sign-in waits for your authenticator code", ref: card.id, question: "Is the code typed?",
+    const forward = { ...STATED, hands: "CODE", room: "Felix", pane: "Bob", reason: "The AWS root sign-in waits for your authenticator code", ref: card.id, question: "Is the code typed?",
       options: ["Done", "Need links/steps"], recommended: "Need links/steps", checked: ["Vault: no TOTP stored for the AWS root account"] };
     const answer = await nous.execute("space_focus_pane", forward, ctx);
     expect(answer).toMatchObject({ ok: true, display: "Showed the pane's held card to the operator" });
@@ -53,12 +53,12 @@ describe("Nous forwarding a pane agent's card held for it", () => {
       paneNotices: createNousPaneNotices({ notifications: service }) } as unknown as NousToolDeps);
     const notes = ["Can you turn them on now?", "Άναψαν και οι δύο διακόπτες;", "Did you turn on both switches?", "through space_remote act, hand Nik the switch list"];
     for (const reason of notes) {
-      const answer = await nous.execute("space_focus_pane", { room: "Felix", pane: "Bob", reason, ref: card.id, checked: ["pane: the wiring is done"] }, ctx);
+      const answer = await nous.execute("space_focus_pane", { hands: "SIGN_IN", room: "Felix", pane: "Bob", reason, ref: card.id, checked: ["pane: the wiring is done"] }, ctx);
       expect(answer, reason).toMatchObject({ ok: false, display: "The pane's held card stays held" });
     }
     expect((await service.get(owner, card.id))!.payload.heldForNous).toBeTruthy();
     // The act itself passes.
-    expect(await nous.execute("space_focus_pane", { ...STATED, room: "Felix", pane: "Bob", reason: "Turn on both spaceapp-hz switches, left first", ref: card.id, checked: ["pane: the wiring is done"] }, ctx))
+    expect(await nous.execute("space_focus_pane", { ...STATED, hands: "HARDWARE", room: "Felix", pane: "Bob", reason: "Turn on both spaceapp-hz switches, left first", ref: card.id, checked: ["pane: the wiring is done"] }, ctx))
       .toMatchObject({ ok: true, display: "Showed the pane's held card to the operator" });
   });
 
@@ -72,7 +72,7 @@ describe("Nous forwarding a pane agent's card held for it", () => {
       dedupeKey: `agent:needs-you:${pane.id}`, telegram: false, payload: { ask: { question: "Sign in to NBG Business in Bob's browser", options: ["Done"], answer: { kind: "PANE" } } } });
     const nous = createNousTools({ rooms: async () => [room], listPanes: async () => [pane], notifications: service,
       paneNotices: createNousPaneNotices({ notifications: service }) } as unknown as NousToolDeps);
-    const forward = { ...STATED, room: "Felix", pane: "Bob", reason: "Sign in to NBG Business as INTRAT000000001 in Bob's browser", ref: card.id, checked: ["Vault: ibank item has USERNAME+PASSWORD"] };
+    const forward = { ...STATED, hands: "SIGN_IN", room: "Felix", pane: "Bob", reason: "Sign in to NBG Business as INTRAT000000001 in Bob's browser", ref: card.id, checked: ["Vault: ibank item has USERNAME+PASSWORD"] };
     const held = await nous.execute("space_focus_pane", forward, ctx);
     expect(held).toMatchObject({ ok: false, refused: true, display: "The pane's held card stays held" });
     expect(held.result).toMatch(/Vault fill gap.*sealed-fill\.ts/);
@@ -97,7 +97,7 @@ describe("5/12: an agent's token or typing card stays Nous's", () => {
       link: { roomId: room.id, paneId: pane.id, target: "url:http://127.0.0.1:4940" }, dedupeKey: `agent:needs-you:${pane.id}`, telegram: false, payload: { ask: { question: "Start now?", options: ["Go now"], answer: { kind: "PANE" } } } });
     const nous = createNousTools({ rooms: async () => [room], listPanes: async () => [pane], notifications: service,
       paneNotices: createNousPaneNotices({ notifications: service }) } as unknown as NousToolDeps);
-    const forward = { room: "Felix", pane: "Bob", reason: "Φτιάξε στο dev token «mcp dev check» και αποθήκευσέ το στο Vault.", ref: card.id, checked: ["Vault: no such key yet"] };
+    const forward = { hands: "SIGN_IN", room: "Felix", pane: "Bob", reason: "Φτιάξε στο dev token «mcp dev check» και αποθήκευσέ το στο Vault.", ref: card.id, checked: ["Vault: no such key yet"] };
     expect(await nous.execute("space_focus_pane", forward, ctx)).toMatchObject({ ok: false, refused: true, display: "The pane's held card stays held" });
     expect((await service.get(owner, card.id))!.payload.heldForNous).toBeTruthy();
   });
@@ -118,7 +118,7 @@ describe("12/12: Nous replies on a copilot's card the operator asked back on", (
       notifications: { ...service, list: (user: string) => service.list(user, { status: "WAITING", limit: 50 }) },
       paneNotices: createNousPaneNotices({ notifications: service }) } as unknown as NousToolDeps);
     const reply = { room: "Felix", pane: "Bob", title: "Spring offers campaign", checked: ["Mail Copilot: campaign mcamp:test, 66 recipients"],
-      items: [{ text: "It mails the spring offers to the 66 customers who bought last month, one a minute from 9:00 Athens time.", question: "Approve it in Mail Copilot → Campaigns?" }] };
+      items: [{ hands: "SIGN_IN", text: "It mails the spring offers to the 66 customers who bought last month, one a minute from 9:00 Athens time.", question: "Approve it in Mail Copilot → Campaigns?" }] };
     expect(await nous.execute("space_notify_operator", reply, ctx)).toMatchObject({ ok: true, display: "Showed the pane's held card to the operator" });
     const after = (await service.get(owner, card.id))!;
     expect(after.body).toMatch(/^Nous: It mails the spring offers/);

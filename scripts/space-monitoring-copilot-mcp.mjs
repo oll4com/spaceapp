@@ -2,7 +2,7 @@
 "use strict";
 
 // Monitoring Copilot tools (plan clipboard:xkCJ9CeYZq4D): the CLI agent of a MONITORING_COPILOT pane takes its work (briefs from the
-// operator, Nous or a playbook the watcher matched to a critical alert, answers to its questions, decided reviews), reads the collector's
+// operator, Nous or the watcher for each alert it reads, answers to its questions, decided reviews), reads the collector's
 // alerts and targets that Space holds, runs bounded PromQL and metric-only LogQL through the server (never log lines), keeps its own
 // memory, and puts every change on a host through the server's gate (space_monitoring_action_begin / _finish). Answers carry structured
 // fields only. Every tool is space_monitoring_<name>.
@@ -10,6 +10,7 @@ import { siteSigninTools, isSiteSigninTool, callSiteSigninTool } from "./space-s
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
 import { mcpText } from "./lib/mcp-result.mjs";
+import { STATED, stated } from "./lib/stated-ask.mjs";
 
 const protocolVersion = "2025-11-25";
 const serverInfo = { name: "space-monitoringcopilot", version: "0.1.0" };
@@ -24,16 +25,12 @@ const range = { type: "object", properties: { minutes: { type: "integer", minimu
 const engineerFlag = { type: "object", description: "Only when the card needs a SpaceApp code change: hands it to the Engineer Copilot as a project (answer engineer.projectId; projectId null = no lead pane, so say the change in your report for Nous). Title and brief are yours: what is wrong and where.", properties: {
   alertId: id("monalert"), kind: { type: "string", enum: ["UPGRADE", "AUTOMATION", "IMPROVEMENT", "FIX", "CHECK"] }, title: text(200), brief: text(20000),
   areas: { type: "array", items: { type: "string", minLength: 1, maxLength: 300 }, description: "Repo-relative paths or globs it touches, if known (apps/api/src/x/**)." } }, required: ["alertId", "title", "brief"], additionalProperties: false };
-// Operator 12/12 (Needs you stage 6): an ask that becomes a card says what it is about and why it needs the operator, or it is refused.
-const STATED = " The ask also says what it is about (about) and why it needs the operator and not you or Nous (why), or it is refused.";
-const stated = { about: { type: "string", minLength: 10, maxLength: 200, description: "Required with an ask: what this is and which account, client or project, for an operator who has never heard of it." },
-  why: { type: "string", minLength: 10, maxLength: 300, description: "Required with an ask: why this needs the operator and not you or Nous." } };
 function tool(name, description, properties = {}, required = []) {
   return { name: `space_monitoring_${name}`, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
 }
 export const toolDefinitions = [
   ...siteSigninTools,
-  tool("next", "Take the next piece of work: a decided review of yours, an answer to one of your questions, then the oldest brief (from the operator, Nous, or a playbook the watcher matched to a critical alert). done=true when nothing waits or the pane is paused. Call it again after each piece."),
+  tool("next", "Take the next piece of work: a decided review of yours, an answer to one of your questions, then the oldest brief (from the operator, Nous, or the watcher for an alert it read). done=true when nothing waits or the pane is paused. Call it again after each piece."),
   tool("summary", "Firing alerts per severity, the top firing alerts, and whether the collector answers (the watcher reads it every minute)."),
   tool("alerts", "The collector's alerts as Space last saw them: firing ones by default (critical first); all=true adds resolved history (30 days).", {
     all: { type: "boolean" }, severity: { type: "string", enum: ["CRITICAL", "WARNING", "INFO"] }, limit: { type: "integer", minimum: 1 }
@@ -80,7 +77,7 @@ export function monitoringEndpoint(env) {
 }
 function safeErrorMessage(value) {
   const message = value instanceof Error ? value.message : String(value || "Space Monitoring Copilot request failed.");
-  return message.replace(/clibrowser\.v1\.[A-Za-z0-9_.-]+/g, "[REDACTED]").replace(/(authorization|cookie|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]").slice(0, 1000);
+  return message.replace(/clibrowser\.v1\.[A-Za-z0-9_.-]+/g, "[REDACTED]").replace(/(authorization|cookie|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]");
 }
 async function requestJson(path, init = {}) {
   const endpoint = monitoringEndpoint(process.env);

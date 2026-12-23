@@ -1,7 +1,6 @@
 /** The Lanes tab's statistics (operator 19/12): each lane's turns, cost, time, reports and tools since a time, and its turns per bucket. */
 import type { NousLaneStats, NousTurnFacts } from "@space/contracts";
 import { NOUS_LANES } from "./lanes.js";
-import { heldToolFailures } from "./tool-holds.js";
 
 const SIZE = { hour: 3_600_000, day: 86_400_000 } as const;
 
@@ -34,8 +33,7 @@ export function laneStats(facts: readonly NousTurnFacts[], since: string, bucket
         for (const [name, use] of Object.entries(turn.tools)) {
           const row = tools.get(name) ?? { name, calls: 0, failed: 0, held: 0 };
           // A guard's refusal (Pane Watch, held questions) is counted as held, as in the Score, never as a failure.
-          const held = heldToolFailures(name, use);
-          row.calls += use.calls; row.failed += Math.max(0, use.failed - use.refused) - held; row.held += use.refused + held;
+          row.calls += use.calls; row.failed += Math.max(0, use.failed - use.refused); row.held += use.refused;
           tools.set(name, row);
         }
       }

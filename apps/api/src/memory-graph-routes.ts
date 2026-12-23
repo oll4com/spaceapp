@@ -12,8 +12,10 @@ import {
   listMemoryGraphQuerySchema,
   listMemoryChangeSetsQuerySchema,
   listMemoryIssuesQuerySchema,
+  listMemoryQuerySchema,
   memoryCalendarQuerySchema,
   memoryCalendarResponseSchema,
+  memoryEntryText,
   memoryGraphNodeDetailSchema,
   memoryGraphOverviewPayloadSchema,
   memoryGraphPayloadSchema,
@@ -43,6 +45,7 @@ import {
   isMemoryCoreFile,
   monthOfMemoryFile,
   redactMemoryText,
+  type CanonicalMemoryBridge,
   type SpaceStore
 } from "@space/runtime";
 import type { SpaceApiConfig } from "./config.js";
@@ -347,6 +350,7 @@ export function registerMemoryGraphRoutes(
   options: {
     config: SpaceApiConfig;
     service: MemoryGraphApiService;
+    canonicalMemory: Pick<CanonicalMemoryBridge, "list">;
     store: SpaceStore;
     consolidationCoordinator: MemoryConsolidationCoordinator;
     mutationCoordinator: MemoryMutationCoordinator;
@@ -420,49 +424,21 @@ export function registerMemoryGraphRoutes(
     return { data };
   });
 
-function resolveRecordCalendarDate(record: MemoryGraphRecord): { dateKey: string; isoCreatedAt: string } | null {
-  if (record.createdAt && !record.createdAt.startsWith("1970")) {
-    return { dateKey: record.createdAt.slice(0, 10), isoCreatedAt: record.createdAt };
-  }
-  const titleMatch = record.title?.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (titleMatch?.[1]) {
-    return { dateKey: titleMatch[1], isoCreatedAt: `${titleMatch[1]}T00:00:00.000Z` };
-  }
-  const sourceMonth = record.sourcePath ? monthOfMemoryFile(record.sourcePath) : null;
-  if (sourceMonth) {
-    const fallbackKey = `${sourceMonth}-01`;
-    return { dateKey: fallbackKey, isoCreatedAt: `${fallbackKey}T00:00:00.000Z` };
-  }
-  if (record.createdAt) {
-    return { dateKey: record.createdAt.slice(0, 10), isoCreatedAt: record.createdAt };
-  }
-  return null;
-}
-
   app.get("/api/admin/memory/calendar", async (request) => {
     requireMemoryGraph(options.config);
     const query = memoryCalendarQuerySchema.parse(request.query);
-    const archiveSnapshot = await options.service.getArchiveSnapshot();
+    // The canonical reader, not the nightly archive snapshot: an entry shows as soon as it is saved, a superseded one no longer does.
+    const entries = (await options.canonicalMemory.list(listMemoryQuerySchema.parse({}))).filter((entry) => monthOfMemoryFile(entry.provenance));
     const availableMonths = await options.service.listAvailableMonths();
 
     const yearSet = new Set<number>();
     const heatMap: Record<string, { count: number; bytes: number }> = {};
-    let totalMemories = 0;
-
-    for (const record of archiveSnapshot.records) {
-      const resolved = resolveRecordCalendarDate(record);
-      if (!resolved) continue;
-      const { dateKey } = resolved;
-      const year = Number.parseInt(dateKey.slice(0, 4), 10);
-      if (year && !Number.isNaN(year) && year >= 2000) {
-        yearSet.add(year);
-      }
-      totalMemories++;
-      if (!heatMap[dateKey]) {
-        heatMap[dateKey] = { count: 0, bytes: 0 };
-      }
-      heatMap[dateKey].count++;
-      heatMap[dateKey].bytes += record.body?.length ?? 0;
+    for (const entry of entries) {
+      const dateKey = entry.createdAt.slice(0, 10);
+      yearSet.add(Number(dateKey.slice(0, 4)));
+      const day = heatMap[dateKey] ??= { count: 0, bytes: 0 };
+      day.count++;
+      day.bytes += entry.body.length;
     }
 
     const availableYears = [...yearSet].sort((a, b) => a - b);
@@ -487,29 +463,17 @@ function resolveRecordCalendarDate(record: MemoryGraphRecord): { dateKey: string
       }
     }
 
-    const datePrefix = query.date ? query.date : (activeMonth ? `${activeMonth}-` : null);
-
-    const filteredRecords = archiveSnapshot.records
-      .map((record) => ({ record, resolved: resolveRecordCalendarDate(record) }))
-      .filter(({ resolved }) => {
-        if (!resolved) return false;
-        if (datePrefix) {
-          return resolved.dateKey.startsWith(datePrefix);
-        }
-        return true;
-      })
-      .sort((a, b) => b.resolved!.isoCreatedAt.localeCompare(a.resolved!.isoCreatedAt))
-      .slice(0, 200)
-      .map(({ record, resolved }) => ({
-        id: record.id,
-        title: redactMemoryText(record.title),
-        createdAt: resolved!.isoCreatedAt,
-        sourcePath: record.sourcePath,
-        excerpt: redactMemoryText(record.body.slice(0, 280).trim()),
-        tags: (record.tags ?? []).map((tag) => redactMemoryText(tag)),
-        topics: (record.topics ?? []).map((t) => redactMemoryText(t.label)),
-        charCount: record.body.length
-      }));
+    // Only the day or month the caller names: the year view needs the heat map alone.
+    const datePrefix = query.date ?? (query.month && query.month !== "all" ? `${query.month}-` : null);
+    const records = datePrefix === null ? [] : entries
+      .filter((entry) => entry.createdAt.startsWith(datePrefix))
+      .map((entry) => {
+        const { text, tags } = memoryEntryText(entry.body);
+        return {
+          id: entry.id, title: redactMemoryText(entry.title), createdAt: entry.createdAt, sourcePath: entry.provenance,
+          excerpt: redactMemoryText(text.slice(0, 280).trim()), tags: tags.map(redactMemoryText), topics: [], charCount: text.length
+        };
+      });
 
     const response = memoryCalendarResponseSchema.parse({
       year: activeYear,
@@ -518,13 +482,13 @@ function resolveRecordCalendarDate(record: MemoryGraphRecord): { dateKey: string
       availableMonths,
       availableYears,
       stats: {
-        totalMemories,
+        totalMemories: entries.length,
         activeDays: Object.keys(heatMap).length,
         yearMemories,
         maxDailyCount: yearMaxDailyCount > 0 ? yearMaxDailyCount : 1
       },
       heatMap,
-      records: filteredRecords
+      records
     });
     return { data: response };
   });
@@ -613,15 +577,14 @@ function resolveRecordCalendarDate(record: MemoryGraphRecord): { dateKey: string
       : null;
     const { issues } = await applyIssueStateOverlays(
       options.store,
-      activeSnapshot.issues.filter((issue) => issue.recordId === node.recordId).slice(0, 500)
+      activeSnapshot.issues.filter((issue) => issue.recordId === node.recordId)
     );
     return memoryGraphNodeDetailSchema.parse({
       node: redactedNode(node),
       record: redactedRecord(record),
-      relatedNodes: activeSnapshot.nodes.filter((candidate) => relatedIds.has(candidate.id)).slice(0, 500).map(redactedNode),
+      relatedNodes: activeSnapshot.nodes.filter((candidate) => relatedIds.has(candidate.id)).map(redactedNode),
       relatedEdges: activeSnapshot.edges
         .filter((edge) => edge.source === id || edge.target === id)
-        .slice(0, 1000)
         .map(redactedEdge),
       issues: issues.map(redactedIssue)
     });
@@ -860,8 +823,8 @@ function resolveRecordCalendarDate(record: MemoryGraphRecord): { dateKey: string
     const id = idSchema.parse((request.params as { id?: unknown }).id);
     const [run, findings, operations] = await Promise.all([
       options.store.getMemoryConsolidationRun(id),
-      options.store.listMemoryConsolidationFindings(id, 500),
-      options.store.listMemoryConsolidationOperations(id, 500)
+      options.store.listMemoryConsolidationFindings(id),
+      options.store.listMemoryConsolidationOperations(id)
     ]);
     return memoryConsolidationDetailSchema.parse({
       run,

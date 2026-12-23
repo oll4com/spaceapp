@@ -8,12 +8,13 @@ import {
   type GatewayApiKeyCreatedResponse, type GatewayApiKeyDetail, type GatewayDashboard, type GatewayDashboardRange, type GatewayHealth,
   type GatewayProvider, type GatewayApiKeyProvider, type GatewayRequestLog, type GatewayRequestLogFacets, type GatewayRequestLogFilter, type GatewayRequestLogList,
   type GatewaySettings, type GatewaySettingsUpdateRequest, type GatewayStatus, gatewayApiKeyUpdateRequestSchema, gatewayAccountUpdateRequestSchema,
-  type GatewayHeadroomHistory, type GatewayHeadroomLifetime, type GatewayHeadroomSession, type GatewayHistorySeries, gatewayFreePlanPaused, gatewayFreeKeyProviderOf,
+  type GatewayHeadroomHistory, type GatewayHeadroomLifetime, type GatewayHeadroomSession, type GatewayHistorySeries, gatewayFreePlanPaused, type GatewayFreeKeyProvider,
   gatewayPoolModelsSchema, type GatewayPoolModels, gatewayAzureLimitsSchema, type GatewayAzureLimits, type GatewayFreeLedger, type GatewayPaneAvailability
 } from "@space/contracts";
 import type { z } from "zod";
 import type { GatewayAccountRecord, GatewayApiKeyRecord, GatewayProjectDayUsage, GatewayReportRowInput, GatewayRepository, GatewaySavingsDailyRow, GatewayUsageHistoryPoint } from "@space/db";
 import { readFile } from "node:fs/promises";
+import { SpaceFeatureDisabledError } from "@space/runtime";
 import { paneProviderAvailability } from "./pane-provider-availability.js";
 import { loadFreeLedger } from "./free-ledger.js";
 import { createPaceDayStarts } from "@space/db";
@@ -43,10 +44,10 @@ export interface GatewayRequestLogQuery {
  * provider's; the same key twice stays one account. The log names the provider and the answer's code, never the key or the provider's text.
  */
 export function gatewayKeyJoiner(service: Pick<GatewayAdminService, "addOpenAiApiKey">, log: { info(fields: object, message: string): void; warn(fields: object, message: string): void }) {
-  return (owner: string, key: { label: string; value: string }): void => {
+  return (owner: string, key: { label: string; value: string; gatewayProvider: GatewayFreeKeyProvider | null }): void => {
     // The Vault save already happened and never fails for the gateway's sake.
     void (async () => {
-      const provider = gatewayFreeKeyProviderOf(key.label);
+      const provider = key.gatewayProvider;
       if (!provider) return;
       const result = await service.addOpenAiApiKey({ provider, apiKey: key.value, label: key.label.trim().slice(0, 80) }).catch(() => null);
       if (!result) return log.warn({ owner, provider }, "Vault key could not reach Space Gateway.");
@@ -58,16 +59,15 @@ export function gatewayKeyJoiner(service: Pick<GatewayAdminService, "addOpenAiAp
 
 /**
  * The same join for keys the Vault already held (7/11: Inception's and SiliconFlow's keys were saved before their pools could take them, and
- * the joiner runs only on a save, so they never joined): every kept key whose label names a free provider and that is no account yet is
+ * the joiner runs only on a save, so they never joined): every kept key saved for a free provider and that is no account yet is
  * offered once more. Run at start and every six hours; a key the gateway refuses is tried again only on the next run.
  */
 export function gatewayVaultKeyReconciler(service: Pick<GatewayAdminService, "addOpenAiApiKey" | "apiKeyKnown">, log: { info(fields: object, message: string): void; warn(fields: object, message: string): void }) {
-  return async (keys: Array<{ owner: string; id: string; label: string; value: string }>): Promise<{ offered: number; joined: number }> => {
+  return async (keys: Array<{ owner: string; id: string; label: string; value: string; gatewayProvider: GatewayFreeKeyProvider }>): Promise<{ offered: number; joined: number }> => {
     let offered = 0;
     let joined = 0;
     for (const key of keys) {
-      const provider = gatewayFreeKeyProviderOf(key.label);
-      if (!provider) continue;
+      const provider = key.gatewayProvider;
       const known = await service.apiKeyKnown(provider, key.value).catch(() => null);
       if (known !== false) continue;
       offered++;
@@ -320,7 +320,7 @@ export function createGatewayAdminService(options: {
           active: accounts.filter((account) => account.status === "ACTIVE").length,
           byProvider: [...providers].map(([provider, counts]) => ({ provider, ...counts }))
         },
-        apiKeys: { total: keys.length, active: keys.filter((key) => key.isActive).length },
+        apiKeys: { total: keys.length, active: keys.filter((key) => key.isActive && (key.expiresAt === null || Date.parse(key.expiresAt) > now().getTime())).length },
         last24h: usage,
         settings,
         apiBudget: await apiBudget.read().catch(() => null),
@@ -627,7 +627,8 @@ export function createGatewayAdminService(options: {
       const limited = (pick: (row: GatewaySavingsDailyRow) => string) => {
         const counts = new Map<string, number>();
         for (const row of savings) counts.set(pick(row), (counts.get(pick(row)) ?? 0) + row.rateLimited);
-        return (row: GatewayReportRowInput) => ({ ...row, rateLimited: counts.get(row.key) ?? 0 });
+        // The daily rollup's errors include the requests that met a limit; the report shows them apart.
+        return (row: GatewayReportRowInput) => ({ ...row, errors: Math.max(0, row.errors - (counts.get(row.key) ?? 0)), rateLimited: counts.get(row.key) ?? 0 });
       };
       const windows = records.flatMap((account) => [{ quotaKey: "", primary: account.primaryWindow, secondary: account.secondaryWindow },
         ...(account.quotaGroups ?? []).map((group) => ({ quotaKey: group.key, primary: group.primaryWindow, secondary: group.secondaryWindow }))]
@@ -641,6 +642,7 @@ export function createGatewayAdminService(options: {
         reasoningTokens: sum.reasoningTokens + row.reasoningTokens, reasoningReported: sum.reasoningReported + row.reasoningReported,
         costUsd: sum.costUsd + row.costUsd, compressionTokensSaved: sum.compressionTokensSaved + row.compressionTokensSaved
       }), zero);
+      totals.errors = Math.max(0, totals.errors - (totals.rateLimited ?? 0));
       return gatewayReportSchema.parse({ from, to, days: days.map(limited((row) => row.day)), models: models.map(limited((row) => row.model)), accounts,
         providers: providers.map(limited((row) => row.provider)), totals, fallbacks, windows, lost });
     },
@@ -695,7 +697,7 @@ export function createGatewayAdminService(options: {
     async poolModels(fresh = false, daily = false) {
       if (fresh || !poolModels) {
         poolModels = gatewayAdmin("/__space-gateway/admin/pool-models", daily ? {daily:true} : {}).then((result) => {
-          if (result.status !== 200) throw new Error("Space Gateway could not list its pools' models.");
+          if (result.status !== 200) throw new SpaceFeatureDisabledError("GATEWAY_UNAVAILABLE", "Space Gateway could not list its pools' models.");
           const list = gatewayPoolModelsSchema.parse(result.body);
           if (daily && lastPools) {
             const before = new Map(lastPools.data.map(row => [row.provider, row.models]));
@@ -712,7 +714,7 @@ export function createGatewayAdminService(options: {
 
     async azureLimits() {
       const result = await gatewayAdmin("/__space-gateway/admin/azure-limits", {});
-      if (result.status !== 200) throw new Error("Space Gateway could not list its Azure model limits.");
+      if (result.status !== 200) throw new SpaceFeatureDisabledError("GATEWAY_UNAVAILABLE", "Space Gateway could not list its Azure model limits.");
       return gatewayAzureLimitsSchema.parse(result.body);
     },
     async freeLedger() { return loadFreeLedger(repository, () => this.poolModels()); },

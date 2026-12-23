@@ -135,7 +135,7 @@ export function SetupTab({ pane, settings, brandKits, runtimeOptions, switching,
               {launch && !launch.askOnLaunch
                 ? t(launch.accountProfileId ? "New Design panes open with {agent} ({account} account) without asking." : "New Design panes open with {agent} without asking.",
                   { agent: copilotAgentLabel(launch.runtimeId, runtimeOptions.find((option) => option.runtime.id === launch.runtimeId)?.runtime), account: launch.accountProfileId ?? "" })
-                : t("New Design panes ask which designer to use.")} {t("Change it in Settings → Design.")}
+                : t("New Design panes ask which designer to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

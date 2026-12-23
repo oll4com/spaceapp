@@ -8,37 +8,38 @@ import {
 } from "@space/contracts";
 import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
 import { latestRunStart } from "../copilot-run-starter.js";
-import { withHoldCode, type CopilotRunStarter, type NeedsYouStated } from "@space/contracts";
+import { JOB_APPLY_MAIL_LABELS, withHoldCode, type CopilotRunStarter, type NeedsYouStated } from "@space/contracts";
 import type { MailCopilotRepository } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText, reviewRequiringMemories, type ForbiddingDraft } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { GmailMailboxError, withMailCode } from "../job-apply/gmail-mailbox.js";
-import { asksAboutAssessment, asksForAction, asksForTestOrInterview, asksToSchedule, sentences } from "../job-apply/mail-triage.js";
 import { operatorOrder, operatorOrderOverride, type OperatorMessageRefs } from "../copilot-operator-order.js";
 import { exclusiveJobLabels, jobLabelIdsOf } from "../job-apply/gmail-organize.js";
-import { createImapMailClient, type ImapOpen } from "./imap-client.js";
+import { createImapMailClient, type ImapOpen, type ImapPool } from "./imap-client.js";
 import { connectorSealContext, type ConnectorCrypto } from "../dot-connectors.js";
 import { createGmailClient, mapLimited, type GmailClient, type GmailJson, type GmailMetadataReader } from "./gmail-client.js";
 import { classifyThreadChange, jobLabelChange, netThreadChanges, type GmailHistoryEntry } from "./history.js";
 import type { MailCopilotKickoff } from "./kickoff.js";
 import { EMPTY_PROMPT_WHY } from "../copilot-brief-watch.js";
 import { buildMime, header, parseParticipants, parsePayload, type MimeAttachment } from "./gmail-mime.js";
+import { AUTOMATED_MAIL_HEADERS, automatedMail, deliveryReport } from "./automated-mail.js";
 import { sanitizeMailHtml } from "./html-sanitizer.js";
-import { catalogEvidence, counterparts, historyEvidence, programEvidence, resolveSender, signinEvidence, SHARED_MAIL_DOMAIN, type SenderCatalog } from "./sender-resolution.js";
-import { decodeEntities } from "../job-apply/gmail-mailbox.js";
-import { linksMissingFromText } from "../mail-html-text.js";
+import { catalogEvidence, counterparts, historyEvidence, programEvidence, resolveSender, sharedMail, signinEvidence, type SenderCatalog } from "./sender-resolution.js";
+import { decodeHtmlEntities, linksMissingFromText } from "../mail-html-text.js";
 import { mailCopilotNoticeKey } from "./notify.js";
-import { claimedLeft } from "./inbox-census.js";
-import { offeredStep } from "../nous/offered-step.js";
 import { courtesyReply, needsPaymentCheck, OLLA_MAILBOX, PAID_CLAIM_NOT_FOUND, paidClaimWithoutPayment, PAYMENT_CHECK_MISSING, paymentLine, shopMailForOperator, SKROUTZ_ORDER_NOTE, skroutzOrder, stockLine, type PaymentCheck, type StockCheck } from "../olla-shop.js";
 import { OPERATOR_READS_ACCOUNT_REASON, operatorReadsAccount } from "./operator-reads.js";
 import { replyRuleUnmet } from "./reply-word-rule.js";
 import { companiesNamed } from "./company-mix.js";
 import { reviewedReply, reserveReply } from "./reviewed-reply-pair.js";
 import { companyDomains, domainCompanies, fitsCompanies, mailCompanies } from "./company-sender.js";
-import { thirdPartyMailIssue } from "./third-party-quality.js";
-import { RESET_ASK, resetRefusal } from "../signin-readback.js";
+import { mailProbeIssue, thirdPartyMailIssue } from "./third-party-quality.js";
+import { threadAskKind } from "./thread-ask.js";
+import { arrivalSignal } from "./arrival-signal.js";
+import { asksReset, COMMITMENT_LABEL, draftCommitment, fundingKind, memoriesAllow, memoryKind, stepKind } from "./mail-reads.js";
+import type { TextClassify } from "../text-classifier.js";
+import { resetRefusal } from "../signin-readback.js";
 import type { MailImapAccountInput, NousProgram, SiteSignin } from "@space/contracts";
 
 /** The owner's Google connector: every account allowed for Space and an access token per capability. */
@@ -82,6 +83,8 @@ export interface MailCopilotServiceOptions {
   notice?(owner: string, key: string, line: string, urgent?: boolean): Promise<unknown> | unknown;
   /** The operator's messages to Nous: a review's operatorOrder is checked against them. */
   operatorMessages?: OperatorMessageRefs;
+  /** Plan 3.2: asks whether an agent's mail to someone outside our accounts is a test or probe (third-party-quality.ts). */
+  classify?: TextClassify;
   now?(): string;
 }
 
@@ -101,20 +104,19 @@ const RUN_IDLE_MS = 10 * 60_000;
 /** A thread with one of these was decided once; SKIPPED is undecided and comes back in the next daily run. */
 const DECIDED_TYPES: MailCopilotEventType[] = ["TRIAGED", "REPLIED", "DRAFTED", "ARCHIVED", "TRASHED", "LABELED", "NEEDS_USER", "FIXED"];
 /** Senders a copilot never answers on its own. */
-/** A delivery failure notice (a mail from mailer-daemon or postmaster). */
-const isBounce = (event: MailCopilotEvent) => /^(mailer-daemon|postmaster)@/i.test(String((event.payload.from as { address?: string } | undefined)?.address ?? ""));
+/** Φ3: a delivery failure report, as deliveryReport read it from the mail's structure when it arrived. */
+const bounceOf = (event: MailCopilotEvent) => event.payload.bounce as { failed?: string[] } | undefined;
 const ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const addressesIn = (value: unknown) => [...new Set(JSON.stringify(value ?? null).toLowerCase().match(ADDRESS) ?? [])];
-/** Score (audit 6/11): a mailer-daemon mail bounced our send only when it names one of `sentTo` or no address at all (Hetzner's tco@ was an internal forward). */
+/** Score (audit 6/11): a delivery report bounced our send only when it names one of `sentTo` or no address at all (Hetzner's tco@ was an internal forward). */
 const bouncedFor = (events: MailCopilotEvent[], sentTo: string[]) => events.some((event) => {
-  if (!isBounce(event)) return false;
-  const named = addressesIn(event.payload.snippet).filter((address) => !/^(mailer-daemon|postmaster)@/.test(address));
+  const bounce = bounceOf(event);
+  if (!bounce) return false;
+  // Its X-Failed-Recipients, else the addresses its text names other than the reporting sender's own.
+  const sender = addressesIn((event.payload.from as { address?: string } | undefined)?.address);
+  const named = bounce.failed?.length ? bounce.failed : addressesIn(event.payload.snippet).filter((address) => !sender.includes(address));
   return !named.length || named.some((address) => sentTo.includes(address));
 });
-/** Rule 12/11 (Space memory 966252e2): a credits or startup-program mail is the operator's to read and goes from a company address, never drafted by the copilot from a shared one. */
-const PROGRAM_MAIL = /\b(?:startup|start-up|accelerator|incubator|affiliate|partner|inception|open[- ]source|founders?)\s+(?:program(?:me)?s?|application)\b|\bfor startups\b|\b(?:free|api|cloud|gpu|compute|startup)\s+credits?\b|\bcredits?\s+(?:program|grant|tier)\b/i;
-/** Operator rule mailmem:SLvZ9IZgCRc4 (12/11): funding, program, credits, grant and investor mail always gets a draft and the operator's review. */
-const FUNDING_MAIL = new RegExp(`${PROGRAM_MAIL.source}|\\b(?:funding|investors?|investment|grants?|venture|seed round|pre-seed)\\b`, "i");
 /** Thread events that mean someone is on it: a review or question raised, or the operator's needs-you item. */
 /** 8/12 (mailrev:exampleRev21, Mail Copilot 16: to x@example.com, subject/text/summary "t" reached the operator as an empty Approval): a placeholder is never a review. */
 const RESERVED_RECIPIENT = /@(?:[\w-]+\.)*(?:example\.(?:com|net|org)|[\w-]+\.invalid)$/i;
@@ -126,72 +128,37 @@ export const placeholderDraft = (draft: Pick<MailComposeInput, "to" | "cc" | "bc
   return null;
 };
 const HANDED_OVER: MailCopilotEventType[] = ["REVIEW_REQUESTED", "NEEDS_USER", "QUESTION", "REPLIED", "SENT"];
+/** The Freelance Copilot reads its mailbox's codes and new mail from the same INBOX, minutes to hours after they came. */
+const IMAP_ARCHIVE_AFTER_MS = 24 * 3_600_000;
+const IMAP_SETTLED = new Set(["SKIPPED", "ARCHIVED", "LABELED"]);
 const OUT_OF_INBOX = new Set<MailThreadAction["action"]>(["archive", "trash", "move"]);
-const AUTOMATED_SENDER = /(^|[.<@-])(no-?reply|do-?not-?reply|noreply|notifications?|newsletter|mailer-daemon|postmaster|bounce)([.>@-]|$)/i;
 /**
  * Operator P0 1/11 03:15 BKK: the accountant's mails of 31/10 (a ΓΕΜΗ deadline that day) and the ΓΕΜΗ notice waited 7 hours while the
  * copilot was down and the operator slept. Mail from these senders (no-reply ones too), or non-automated mail naming a deadline, reaches
  * Nous at once, whatever the copilot does. shortcut: a fixed list of government and bank domains; make it a setting when the operator names others.
  */
 const IMPORTANT_SENDER_DOMAINS = ["gov.gr", "businessportal.gr", "gsis.gr", "aade.gr", "efka.gr", "nbg.gr", "piraeusbank.gr", "eurobank.gr", "alpha.gr", "alphabank.gr", "optimabank.gr", "revolut.com"];
-const DEADLINE_WORDS = /σημερα|προθεσμι|ληγει|ληγουν|ληξη|επειγ|\bdeadline|\btoday\b|\burgent/;
-/** Why a new mail is important by itself (its sender's domain, or a deadline in a person's mail), else null. */
-export function importantMailSignal(fromAddress: string, text: string, automated: boolean): string | null {
+/** Why a new mail is important by itself (its sender's domain, or a deadline the classifier read in a person's mail), else null. */
+export function importantMailSignal(fromAddress: string, deadline: boolean, automated: boolean): string | null {
   const domain = fromAddress.split("@")[1]?.toLowerCase() ?? "";
   if (IMPORTANT_SENDER_DOMAINS.some((entry) => domain === entry || domain.endsWith(`.${entry}`))) return `a government or bank sender (${domain})`;
-  return !automated && DEADLINE_WORDS.test(text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()) ? "it names a deadline" : null;
-}
-/**
- * R23-1 (1/11 00:07-00:52 UTC: five "Important mail" lines for Proxmox's "vzdump backup status: backup successful" from info@example.invalid, read as
- * "the operator wrote to"): a host's own system mail (vzdump, cron, package and monitoring notices) is important only when it reports a failure.
- * Returns why it is important (a failure), false for routine system mail, null for any other mail.
- */
-const SYSTEM_MAIL = /\bvzdump\b|--notification-mode|^cron\b|\bcron <|new software packages available|\[(?:firing|resolved)\b|\balertmanager\b|\bsmartd\b|\bunattended-upgrades?\b|\blogwatch\b|\bfail2ban\b/i;
-const SYSTEM_FAILURE = /\bfail(?:ed|ure|s)?\b|\berrors?\b|\baborted\b|\bcritical\b|\[firing\b|\bdown\b|\bunreachable\b/i;
-export function systemMailVerdict(subject: string, snippet: string): string | false | null {
-  if (!SYSTEM_MAIL.test(`${subject}\n${snippet}`)) return null;
-  return SYSTEM_FAILURE.test(`${subject}\n${snippet}`) ? "system mail reporting a failure" : false;
-}
-/**
- * Operator 2/12 (nous_msg:453d1250, «διορθωσε το mail co pilot να βλεπει παντα αυτα τα εμαιλσ»): Workspace and ChatGPT payment failures, a Temu
- * order and an AADE notice of 1/12 waited 14 hours: no-reply senders made no work item and no notice. Such mail is, from any sender and at once,
- * a work item, a needs-you card and a Nous line. Matched on the subject and snippet without accents, lower case.
- */
-const MUST_SURFACE: [RegExp, string][] = [
-  [/\bpayment\b[^.\n]{0,25}\b(?:fail|declin|unsuccessful|overdue)|\b(?:failed|declined|unsuccessful) payment|\bpast due\b|\binvalid payment|\bcard (?:was )?declined|αποτυχ\w* (?:της )?πληρωμ|πληρωμ\w*[^.\n]{0,25}(?:απορριφθ|απετυχ|δεν ολοκληρωθ)|ληξιπροθεσμ/, "a payment or billing failure"],
-  [/\b(?:account|service|subscription|access|plan)\b[^.\n]{0,40}\b(?:suspended|will be suspended|deactivated|will expire|expires soon|has expired|terminated)|\bsuspension notice|(?:προσβασ|συνδρομ|λογαριασμ|υπηρεσι)\w*[^.\n]{0,40}(?:θα ληξει|εληξε|αναστολ|απενεργοποι)/, "a service suspension or expiry"],
-  [/\bbackup\b[^\n]{0,40}\b(?:failed|failure|error|aborted)/, "a backup failure"],
-  [/\bnew order\b|\bnew sales? order|\border (?:to ship|awaiting shipment)|\bship (?:it )?now\b|νεα παραγγελια|αποστολη τωρα/, "a marketplace order"],
-  [/\btaxisnet\b|\bmyaade\b|\bααδε\b|\bmybusinesssupport\b/, "a tax-authority notice"],
-  // engproj:LEvZRsHzqTf6: the shop's own "401 - Έλεγχος παραγγελιών: προβλήματα προς έλεγχο" alert comes from a campaign sender address.
-  [/ελεγχος παραγγελιων[^\n]{0,10}προβληματα προς ελεγχο/, "an internal shop order alert"]
-];
-const TAX_DOMAIN = /(?:^|\.)(?:aade|gsis)\.gr$/;
-/** Why a new mail must reach the operator at once whoever sent it (MUST_SURFACE), else null. */
-export function mustSurfaceSignal(fromAddress: string, subject: string, snippet: string): string | null {
-  if (TAX_DOMAIN.test(fromAddress.split("@")[1]?.toLowerCase() ?? "")) return "a tax-authority notice";
-  const text = `${subject}\n${snippet}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  return MUST_SURFACE.find(([pattern]) => pattern.test(text))?.[1] ?? null;
+  return !automated && deadline ? "it names a deadline" : null;
 }
 /** One needs-you card per thread and signal in this window: Google sent the same payment failure three times in a minute on 1/12. */
 const SURFACE_REPEAT_MS = 24 * 3_600_000;
-/** R23-1: a memory that marks an address as the operator's own (an alias, a mailbox of theirs), so it is never "a correspondent". */
-const OWN_ADDRESS = /\b(?:operator'?s|my|his|own)\s+(?:own\s+)?(?:address|mailbox|alias|account|e-?mail)\b|\balias\b|δικ[όήοηή]\s/i;
 /** A copilot that does not move: kicked again after this long with mail waiting; a kick that brought nothing is retried after RUN_IDLE_MS (the kickoff's own resend gap). */
 const STALL_MS = 15 * 60_000;
+/** Ordinary new mail waits this long for company: one run takes what came together instead of one run a mail (22/12: 7 days, 538 mails in 337 ten-minute groups, a paid run each). */
+const NEW_MAIL_HOLD_MS = 30 * 60_000;
+/** Mail that shall not wait: a hand-off, a scan's item, a must-surface or important mail, the shop's. */
+const urgentItem = (item: MailCopilotEvent) => item.type !== "MAIL_RECEIVED" || Boolean(item.payload.mustSurface || item.payload.important)
+  || operatorReadsAccount([item.accountEmail, (item.payload.from as { address?: string } | undefined)?.address]);
+/** A mail shape the copilot archived in this many threads, with no other decision on it, is archived on arrival. */
+const SETTLED_ARCHIVES = 3;
+const SETTLED_WINDOW_MS = 30 * 24 * 3_600_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const senderAddress = (from: string) => (from.match(/<([^>]+)>/)?.[1] ?? from).trim().toLowerCase();
 const senderDomain = (from: string) => senderAddress(from).split("@").at(-1)?.trim() ?? "";
-/** R12-6: promises in a reply that bind the operator outside the mailbox, and the words a memory allowing that act uses. */
-const OUTSIDE_ACTS = [
-  { act: "a phone call", says: /\b(?:we|i)(?:'ll|\s+will|\s+shall)\s+(?:give\s+you\s+a\s+)?(?:call|phone|ring)\b|\bcall\s+you\s+back\b|θα\s+σας\s+(?:καλέσ|καλεσ|τηλεφων)/iu,
-    allows: /\bcall|\bphone|τηλεφ|καλ[έε]σ/iu },
-  { act: "a visit", says: /\b(?:we|i)(?:'ll|\s+will|\s+shall)\s+(?:visit|come\s+(?:by|over|to))\b|θα\s+(?:σας\s+)?επισκεφ|θα\s+[έε]ρθουμε/iu, allows: /\bvisit|\bcome\s+by|επισκ|[έε]ρθ/iu },
-  { act: "a payment", says: /\b(?:we|i)(?:'ll|\s+will|\s+shall)\s+(?:pay|refund|transfer|reimburse)\b|θα\s+(?:σας\s+)?(?:πληρ[ώω]σ|επιστρ[έε]ψουμε\s+τα\s+χρ[ήη]ματα|καταθ[έε]σ)/iu,
-    allows: /\bpay|\brefund|\btransfer|reimburs|πληρ|επιστροφ|επιστρ[έε]ψ|καταθ/iu }];
-const NEGATION = /\b(?:never|not|no|don'?t)\b|μην|δεν|ποτ[έε]|όχι/iu;
-/** 2/11 (McArthur/WIM): a memory about replies to rejections, receipts or closed roles; it never speaks of a thread that asks to schedule. */
-const REJECTION_RULE = /\breject|\bmov(?:e|ing) forward\b|\bthanks? for applying\b|\bconfirm\w* (?:an |the |your )?application|\bkeep you in mind\b|\bfill(?:ed)? (?:a |the )?(?:role|position)|απ[όο]ρριψ/iu;
 /** B (2/11): a draft of ours on a thread not sent this long after it was made brings Nous one line; drafts older than DRAFT_WATCH_MS are left. */
 const DRAFT_UNSENT_MS = 15 * 60_000;
 const DRAFT_WATCH_MS = 48 * 3_600_000;
@@ -217,6 +184,12 @@ export function userLabelsOf(all: ReadonlyArray<{ id: string; name: string; type
 /** Labels Gmail names by fixed ids; anything else may be a label's name and is looked up per account. */
 const FIXED_LABEL = /^(INBOX|STARRED|IMPORTANT|SENT|DRAFT|SPAM|TRASH|UNREAD|CHAT|CATEGORY_[A-Z]+|Label_\d+)$/;
 const headersOf = (message: GmailJson) => (message.payload as { headers?: unknown } | undefined)?.headers;
+/** Φ3 (19): a sent mail forwards when none of its recipients (besides us) took part in the mail before it; read from addresses, never a "Fwd:" subject. */
+const forwards = (recipients: unknown, before: readonly GmailJson[], own: ReadonlySet<string>) => {
+  const earlier = new Set(addressesIn(before.map((message) => ["From", "To", "Cc"].map((name) => header(headersOf(message), name)))));
+  const others = addressesIn(recipients).filter((address) => !own.has(address));
+  return before.length > 0 && others.length > 0 && !others.some((address) => earlier.has(address));
+};
 // Operator 13/12: Mail Campaigns mail always carries List-Unsubscribe (mail-campaigns/mime.ts); the shop's form questions from the same info@ address do not and were never triaged.
 const campaignHeader = (message: GmailJson | undefined) => Boolean(message && header(headersOf(message), "List-Unsubscribe"));
 /** What Gmail's history tells about mailbox changes (new mail, and everything done to mail in any client). */
@@ -228,8 +201,6 @@ const SYNC_MAX_THREADS = 300;
 const SPACE_WRITE_WINDOW_MS = 15 * 60_000;
 /** Job Copilot files mail under these labels; those changes are Space's own. */
 const JOB_COPILOT_LABEL_PREFIX = "Job Applications/";
-/** A test or interview invite only when it names one (asksForTestOrInterview alone also matches "book a time" for any call). */
-const JOB_INVITE = /\b(?:interviews?|assessments?|tests?|challenges?|take[- ]home)\b/i;
 /** The first look at a mailbox: conversations of the last 30 days, 100 per tick, read as inferred habits. */
 const BACKFILL_QUERY = "in:anywhere newer_than:30d -in:spam -in:drafts -in:chats -in:sent";
 const BACKFILL_THREADS_PER_TICK = 100;
@@ -348,8 +319,8 @@ async function senderFor(client: GmailClient, account: string, headers: unknown,
   const sender = alias ? { from: alias.email, fromName: alias.name } : { from: account };
   // `ourFrom`: the corporate address we already wrote this thread from; the reply goes from it or not at all.
   if (ourFrom) return { sender, unsendable: sender.from === ourFrom ? null : ourFrom };
-  const reached = recipients.has(sender.from) || recipients.has(account.toLowerCase()) || !SHARED_MAIL_DOMAIN.test(sender.from);
-  return { sender, unsendable: reached ? null : [...recipients].find((address) => !SHARED_MAIL_DOMAIN.test(address)) ?? null };
+  const reached = recipients.has(sender.from) || recipients.has(account.toLowerCase()) || !sharedMail(sender.from);
+  return { sender, unsendable: reached ? null : [...recipients].find((address) => !sharedMail(address)) ?? null };
 }
 /** The inbox messages dated since `since` (ISO), read by date when Gmail's history no longer reaches back (DATA-001).
  * Gmail's `after:` takes whole seconds; a message seen twice is skipped by its MAIL_RECEIVED event. */
@@ -440,6 +411,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
    * when it is tried again and whether the refused pass was the daily one. Only an account Gmail answered in full counts as done. A restart runs one pass early.
    */
   const hourlyPasses = new Map<string, string>();
+  const sweeping = new Set<string>();
   const dailyPasses = new Map<string, string>();
   const passRetry = new Map<string, { at: number; daily: string | null }>();
   const PASS_RETRY_MS = 5 * 60_000;
@@ -471,7 +443,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   async function knownCorrespondent(owner: string, address: string): Promise<string | null> {
     if ((await ownAddresses(owner)).has(address)) return null;
     const memories = (await repository.listMemory(owner, { contactEmail: address, kinds: ["CONTACT", "FACT"] })).filter((entry) => entry.contactEmail?.toLowerCase() === address);
-    if (memories.some((entry) => OWN_ADDRESS.test(entry.text))) return null;
+    for (const entry of memories) if (await memoryKind(entry.text, options.classify) === "OWN_ADDRESS") return null;
     const wrote = (await repository.listActions(owner, { fromAddress: address, actions: ["REPLY", "FORWARD"], actors: ["OPERATOR"],
       since: new Date(Date.parse(now()) - 90 * 86_400_000).toISOString(), limit: 1 }))[0];
     if (wrote) return `the operator wrote to ${address} on ${wrote.occurredAt.slice(0, 10)}`;
@@ -507,16 +479,19 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   async function allowedAccounts(owner: string, pane: Pane | null): Promise<Array<{ email: string; capabilities: ConnectorCapability[]; inPane: boolean; imap?: true }>> {
     const google = options.google();
     const accounts: Array<{ email: string; capabilities: ConnectorCapability[]; imap?: true }> = google?.googleConfigured ? await google.googleAccounts(owner).catch(() => []) : [];
-    // An IMAP mailbox is read only: MAIL_READ, so the pane reads and syncs it and every organize or send call is refused by its client.
+    // An IMAP mailbox is MAIL_READ: the pane reads and syncs it, and its client refuses every write but read state and archive.
     for (const record of await imapRecords(owner)) if (!accounts.some((account) => account.email === record.accountEmail)) accounts.push({ email: record.accountEmail, capabilities: ["MAIL_READ"], imap: true });
     const inPane = new Set(paneAccountEmails(pane, accounts));
     return accounts.map((account) => ({ ...account, inPane: inPane.has(account.email) }));
   }
   const imapRecords = (owner: string) => options.crypto ? repository.listImapAccounts(owner).catch(() => []) : Promise.resolve([]);
+  const imapPool: ImapPool = new Map();
   async function imapClient(owner: string, email: string): Promise<GmailClient | null> {
     const record = (await imapRecords(owner)).find((entry) => entry.accountEmail === email);
     if (!record) return null;
-    return createImapMailClient({ account: email, config: record.config, password: options.crypto!.open(record.passwordSealed, connectorSealContext("mail-copilot-imap", owner, email)), open: options.imapOpen });
+    return createImapMailClient({ account: email, config: record.config, password: options.crypto!.open(record.passwordSealed, connectorSealContext("mail-copilot-imap", owner, email)), open: options.imapOpen, pool: imapPool,
+      // The action log holds the id each move gave the mail.
+      movedTo: async (id) => (await repository.listActions(owner, { accountEmail: email, threadId: id, actions: ["ARCHIVE", "UNARCHIVE"], limit: 1 }))[0]?.messageId ?? null });
   }
   async function clientFor(owner: string, email: string, capability: ConnectorCapability = "MAIL_READ", foreground = false): Promise<GmailClient> {
     const imap = await imapClient(owner, email);
@@ -553,9 +528,14 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   async function refuseForbidden(owner: string, item: string, counterpart?: string, account?: string, scheduling = false, order?: string, review = false,
     draft?: ForbiddingDraft, threadId?: string, inboundText?: string): Promise<string | undefined> {
     const address = counterpart ? senderAddress(counterpart).toLowerCase() : undefined;
-    const memory = await forbiddingMemory(async (query) => (await repository.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE"], contactEmail: address,
-      domain: address ? senderDomain(address) : undefined })).filter((found) => (!scheduling || !REJECTION_RULE.test(`${found.key ?? ""} ${found.text}`))
-      && !replyRuleUnmet(found.text, inboundText)), item, (found) => Boolean(address && (found.contactEmail || found.domain)),
+    const memory = await forbiddingMemory(async (query) => {
+      const kept: MailCopilotMemory[] = [];
+      for (const found of await repository.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE"], contactEmail: address, domain: address ? senderDomain(address) : undefined })) {
+        if (replyRuleUnmet(found.text, inboundText) || (scheduling && await memoryKind(`${found.key ?? ""} ${found.text}`, options.classify) === "REJECTION_RULE")) continue;
+        kept.push(found);
+      }
+      return kept;
+    }, item, (found) => Boolean(address && (found.contactEmail || found.domain)),
       [address, account, threadId].filter((value): value is string => Boolean(value)), review, draft);
     if (memory && !order) throw new SpaceConflictError(forbiddenByMemoryText("Mail Copilot", memory));
     return memory && order ? operatorOrderOverride(order, memory.id) : undefined;
@@ -567,7 +547,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
    */
   /** nous_msg:fe72e061 (Upwork 7/11): a mail to a site about its password or a reset while the stored sign-in works waits for the operator's order. */
   async function refuseWorkingSigninSupport(owner: string, draft: MailComposeInput, order?: string): Promise<void> {
-    if (!options.siteSignin || !(RESET_ASK.test(`${draft.subject}\n${draft.text}`) || /password|κωδικ/i.test(draft.subject))) return;
+    if (!options.siteSignin || !(await asksReset(`${draft.subject}\n${draft.text}`, options.classify))) return;
     for (const domain of new Set(draft.to.map((to) => senderDomain(senderAddress(to).toLowerCase())).filter((domain) => domain.includes(".")))) {
       const guard = resetRefusal(await options.siteSignin(owner, domain).catch(() => null), order);
       if (guard.refusal) throw new SpaceConflictError(`${guard.refusal} Nothing was recorded.`);
@@ -585,18 +565,20 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   }
   /** Operator 18/12 (goal 401b115b): an agent's mail to someone outside our accounts is no test or probe and is in the recipient's language (third-party-quality.ts). */
   async function refuseThirdPartyIssue(client: GmailClient, draft: MailComposeInput, threadText: string | null | undefined, nothing: string, checkLanguage = true): Promise<void> {
+    const probe = await mailProbeIssue(draft, options.classify);
+    if (probe) throw new SpaceConflictError(`Refused: ${probe}. ${nothing}`);
     let issue = thirdPartyMailIssue(draft, threadText, checkLanguage);
     // A new mail has no thread to show the recipient's language: their last mail to us does (a Greek company on a .com domain, 18/12).
     const address = !threadText && issue ? senderAddress(draft.to[0] ?? "") : "";
     const [last] = address ? (await client.listMessages({ q: `from:${address}`, maxResults: 1 }).catch(() => ({ ids: [] }))).ids : [];
-    const words = last ? await client.message(last, "metadata").then((message) => typeof message.snippet === "string" ? decodeEntities(message.snippet) : "", () => "") : "";
+    const words = last ? await client.message(last, "metadata").then((message) => typeof message.snippet === "string" ? decodeHtmlEntities(message.snippet) : "", () => "") : "";
     if (words) issue = thirdPartyMailIssue(draft, words, checkLanguage);
     if (issue) throw new SpaceConflictError(`Refused: ${issue}. ${nothing}`);
   }
   async function refuseCommitment(owner: string, draft: MailComposeInput, scheduling = false): Promise<void> {
     // A thread that asks to arrange a call is answered with the call: that is the reply it asked for, not an outside promise.
-    const act = OUTSIDE_ACTS.find((rule) => rule.says.test(draft.text) && !(scheduling && rule.act === "a phone call"));
-    if (!act) return;
+    const act = await draftCommitment(draft.text, options.classify);
+    if (!act || act === "NONE" || (scheduling && act === "CALL")) return;
     const recipient = senderAddress(draft.to[0] ?? "").toLowerCase();
     const domains = [...new Set([senderDomain(recipient), senderDomain(draft.account)].filter((domain) => domain.includes(".")))];
     const kinds: MailCopilotMemory["kind"][] = ["FACT", "LESSON", "PREFERENCE", "TEMPLATE"];
@@ -605,11 +587,11 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       ...await repository.listMemory(owner, { contactEmail: recipient, domain: senderDomain(recipient), kinds })]
       .filter((memory) => memory.contactEmail === recipient || (memory.domain && domains.includes(memory.domain)) || memory.accountEmail === draft.account
         || domains.some((domain) => `${memory.key ?? ""} ${memory.text}`.toLowerCase().includes(domain)));
-    if (about.some((memory) => act.allows.test(`${memory.key ?? ""} ${memory.text}`) && !NEGATION.test(`${memory.key ?? ""} ${memory.text}`))) return;
+    if (await memoriesAllow(act, about.map((memory) => `${memory.key ?? ""} ${memory.text}`), options.classify)) return;
     const subject = new Set(draft.subject.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 4));
     const overlap = (memory: MailCopilotMemory) => `${memory.key ?? ""} ${memory.text}`.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => subject.has(word)).length;
     const policy = about.sort((left, right) => overlap(right) - overlap(left))[0];
-    throw new SpaceConflictError(`Not raised: the reply commits the operator to ${act.act} ("${draft.text.match(act.says)![0]}"), and no memory for ${domains.join(" or ") || "this mail"} allows it. `
+    throw new SpaceConflictError(`Not raised: the reply commits the operator to ${COMMITMENT_LABEL[act]}, and no memory for ${domains.join(" or ") || "this mail"} allows it. `
       + (policy ? `Write what ${policy.id} says for this mail instead: "${policy.text.replace(/\s+/g, " ").slice(0, 300)}". ` : "Leave the promise out, or ask the operator with space_mail_question_ask. ")
       + "Nothing was recorded.");
   }
@@ -644,7 +626,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const gone = await clientFor(owner, draft.accountEmail!).then((client) => client.draftMessageId(draftId)).then(() => false, (error: unknown) => error instanceof GmailMailboxError && error.status === 404);
       toldUnsent.add(`draft:${draftId}`);
       if (gone) continue;
-      const sent = await Promise.resolve(options.notice(owner, `mail-draft-unsent:${draftId}`, `Mail Copilot draft NOT sent: ${draft.message.replace(/^The copilot drafted: /, "")} (${draft.accountEmail}, thread ${draft.threadId}, `
+      const sent = await Promise.resolve(options.notice(owner, `mail-draft-unsent:${draftId}`, `Mail Copilot draft NOT sent: ${draftSummary(draft)} (${draft.accountEmail}, thread ${draft.threadId}, `
         + `draft ${draftId}) has sat unsent since ${draft.createdAt.slice(11, 16)} UTC with no review open for it. ${block ? `Its review was blocked: ${block} ` : ""}`
         + `Read the thread (space_mail_read ${draft.accountEmail} thread ${draft.threadId}), then have it sent (a review you or the operator approve) or deleted; until a sent message shows, never say it was answered.`, true)).then(() => true, () => false);
       // Persist once-per-draft notice so API restarts do not re-wake zero-tool INBOX turns for the same draft (2/12: 5 repeats, $0.86).
@@ -695,7 +677,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           message: `Unsent draft in Drafts (draft ${draft.id}, last saved ${savedAt.slice(0, 16)} UTC): ${facts.subject || "(no subject)"} → ${to || "no recipient"}. `
             + `If it is finished, send it (under ASSIST a review with attachmentsFrom: ${draft.messageId} when it carries files) and discard the draft once it went out (space_mail_delete draftId); `
             + "if it is unfinished or unclear, ask the operator; never send a half-written draft.",
-          payload: { folder: "DRAFT", draftId: draft.id, subject: facts.subject, to, snippet: decodeEntities(String(message.snippet ?? "")).slice(0, 500), receivedAt: savedAt } });
+          payload: { folder: "DRAFT", draftId: draft.id, subject: facts.subject, to, snippet: decodeHtmlEntities(String(message.snippet ?? "")).slice(0, 500), receivedAt: savedAt } });
         created += 1;
       }
       pageToken = page.nextPageToken ?? undefined;
@@ -719,15 +701,15 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         const stale = !!last && last.status === "DONE" && Date.parse(last.createdAt) < at - RECHECK_UNHANDLED_MS;
         const before = stale ? undefined : offered.get(id);
         if (reported.has(id) || (before && !fresh.has(id))) continue;
-        const raw = await client.thread(id, "metadata", ["From", "To", "Subject", "Date", "List-Unsubscribe"]);
+        const raw = await client.thread(id, "metadata", ["From", "To", "Subject", "Date", ...AUTOMATED_MAIL_HEADERS]);
         const thread = await threadSummary(email, raw);
         // 11/12: the copilot trashed seed copies from Spam, which read as clean afterwards; our own campaign mail stays where Gmail put it.
         if (!thread || (campaign.has(thread.from.address.toLowerCase()) && campaignHeader((raw.messages as GmailJson[] | undefined)?.at(-1))
-          && !mustSurfaceSignal(thread.from.address, thread.subject, thread.snippet))) continue;
+          && !(await arrivalSignal({ from: thread.from.address, subject: thread.subject, snippet: thread.snippet }, options.classify)).surface)) continue;
         // Offered again only for new mail from someone else in a thread we wrote in or from a known correspondent; junk and phishing stay out.
         const why = !before ? null : before.has(thread.messageId) || thread.newestLabelIds?.includes("SENT") ? false
           : thread.labelIds.includes("SENT") ? "we wrote in this thread"
-            : AUTOMATED_SENDER.test(thread.from.address) ? false : await knownCorrespondent(owner, thread.from.address.toLowerCase()).catch(() => null) ?? false;
+            : thread.automated ? false : await knownCorrespondent(owner, thread.from.address.toLowerCase()).catch(() => null) ?? false;
         if (why === false) continue;
         await record(owner, { paneId: pane.id, type: "TRIAGE", status: "PENDING", accountEmail: email, threadId: id, messageId: thread.messageId,
           message: `${why ? `New mail in a Spam conversation offered before (${why})` : "In Spam"}: ${thread.subject || "(no subject)"} from ${thread.from.name || thread.from.address}. `
@@ -762,9 +744,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       account, threadId: String(thread.id ?? newest.threadId ?? ""), messageId: String(newest.id ?? ""),
       from: parseParticipants(header(headers, "From"))[0] ?? { name: "", address: "" },
       subject: header((first.payload as { headers?: unknown } | undefined)?.headers, "Subject").slice(0, 1000),
-      snippet: decodeEntities(String(newest.snippet ?? "")).slice(0, 500), receivedAt: iso(newest.internalDate),
+      snippet: decodeHtmlEntities(String(newest.snippet ?? "")).slice(0, 500), receivedAt: iso(newest.internalDate),
       unread: labels.has("UNREAD"), starred: labels.has("STARRED"), hasAttachment, messageCount: messages.length,
-      labelIds: [...labels], newestLabelIds: (newest.labelIds as string[] | undefined) ?? []
+      labelIds: [...labels], newestLabelIds: (newest.labelIds as string[] | undefined) ?? [], automated: automatedMail(newest)
     };
   }
 
@@ -779,8 +761,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       return attachmentId ? `/api/mail-copilot/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}?account=${encodeURIComponent(account)}&inline=1` : null;
     } }) : null;
     const labelIds = (message.labelIds as string[] | undefined) ?? [];
+    const bounce = deliveryReport(message);
     return {
-      account, messageId, threadId: String(message.threadId ?? ""),
+      ...(bounce ? { bounce } : {}), account, messageId, threadId: String(message.threadId ?? ""),
       from: parseParticipants(header(headers, "From"))[0] ?? { name: "", address: "" },
       to: parseParticipants(header(headers, "To")), cc: parseParticipants(header(headers, "Cc")), replyTo: parseParticipants(header(headers, "Reply-To")),
       subject: header(headers, "Subject").slice(0, 1000), receivedAt: iso(message.internalDate),
@@ -867,7 +850,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       if (!original || ours(original)) {
         const thread = await client.thread(threadId, "metadata").catch((error) => { throw gmailError(input.account, error); });
         const messages = [...((thread.messages as GmailJson[] | undefined) ?? [])].reverse();
-        ourFrom = messages.filter(ours).map(fromOf).find((address) => address && !SHARED_MAIL_DOMAIN.test(address)) ?? null;
+        ourFrom = messages.filter(ours).map(fromOf).find((address) => address && !sharedMail(address)) ?? null;
         const other = messages.find((message) => !ours(message));
         answered = other ? headersOf(await client.message(String(other.id), "metadata").catch((error) => { throw gmailError(input.account, error); })) : undefined;
       }
@@ -887,7 +870,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   }
   /** An earlier review of this very mail (account, thread, answered message, recipients, subject, text) still open or sent; a rejected one may be raised again. */
   async function sameReview(owner: string, draft: MailComposeInput): Promise<{ reviewId: string; sentAt: string | null; operatorReads?: string } | null> {
-    const key = (value: MailComposeInput) => JSON.stringify([value.account.toLowerCase(), value.threadId ?? null, value.to.map((address) => address.toLowerCase()).sort(),
+    const key = (value: MailComposeInput) => JSON.stringify([value.account.toLowerCase(), value.threadId ?? null, ...[value.to, value.cc ?? [], value.bcc ?? []].map((list) => list.map((address) => address.toLowerCase()).sort()),
       value.inReplyToMessageId ?? null, value.subject.trim(), value.text.replace(/\s+/g, " ").trim()]);
     const events = await repository.listEvents(owner, { accountEmail: draft.account, types: ["REVIEW_REQUESTED", "REVIEW_DECIDED"] });
     const decided = new Map(events.filter((event) => event.type === "REVIEW_DECIDED").map((event) => [event.payload.reviewId, event]));
@@ -901,10 +884,14 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   }
   /**
    * 3/12 REVIEW (Seedcamp 1/12: mailrev:exampleRev14 said "Replaces mailrev:exampleRev28"; the short draft's card kept "Approve" 10 h until the operator
-   * declined it): an open review the new one names as replaced, on the same thread or to the same recipients, closes as superseded (no ledger answer).
+   * declined it): an open review the new one names in `replaces`, on the same thread or to the same recipients, closes as superseded (no ledger answer).
    */
-  async function supersedeReplaced(owner: string, pane: Pane, draft: MailComposeInput, text: string, reviewId: string): Promise<void> {
-    const named = new Set([...text.matchAll(/\b(?:replaces|supersedes)\s+(mailrev:[\w-]+)/gi)].map((match) => match[1]));
+  /** A DRAFTED event's subject → recipients; rows before Φ3 (18) carry no summary and show their whole line. */
+  function draftSummary(event: { message: string; payload: Record<string, unknown> }): string {
+    return typeof event.payload.summary === "string" ? event.payload.summary : event.message;
+  }
+  async function supersedeReplaced(owner: string, pane: Pane, draft: MailComposeInput, replaces: readonly string[], reviewId: string): Promise<void> {
+    const named = new Set(replaces);
     if (!named.size) return;
     const recipients = (value: MailComposeInput) => value.to.map((address) => address.toLowerCase()).sort().join(",");
     const events = await repository.listEvents(owner, { accountEmail: draft.account, types: ["REVIEW_REQUESTED", "REVIEW_DECIDED"] });
@@ -926,8 +913,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     const signins = await Promise.all(targets.filter((target) => !target.includes("@")).map((domain) => options.siteSignin?.(owner, domain).catch(() => null) ?? null));
     const accounts = (await allowedAccounts(owner, null)).filter((account) => account.capabilities.includes("MAIL_READ"));
     // The thread may sit in another mailbox than the From (founders@nousapp.example composes a reply to a thread in a connected Gmail); a foreign id just reads nothing.
-    const history = await mapLimited(accounts, 4, async (account) => historyEvidence(await clientFor(owner, account.email), account.email, ours, targets, threadId).catch(() => []));
-    const recorded = catalogEvidence(await options.senderHistory?.().catch(() => null) ?? null, targets);
+    const history = await mapLimited(accounts, 4, async (account) => historyEvidence(await clientFor(owner, account.email), account.email, ours, targets, threadId, options.classify).catch(() => []));
+    const recorded = await catalogEvidence(await options.senderHistory?.().catch(() => null) ?? null, targets, undefined, options.classify);
     const companies = mailCompanies(programs, threadId, `${input.subject}\n${input.text}`, history.flat());
     const evidence = [...programEvidence(programs, targets, threadId), ...signins.flatMap(signinEvidence), ...recorded, ...history.flat()];
     return { ...resolveSender(evidence.filter((row) => fitsCompanies(row.address, companies)), input.to, input.account), companies };
@@ -942,6 +929,23 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     return { from: sender.from, unsendable: unsendable ? `${unsendable.why} Add the route: ${unsendable.remedy}` : null,
       ...(unsendable && "address" in unsendable && unsendable.address ? { need: unsendable.address } : {}) };
   }
+  /** The From a review's card shows; the send resolves its own. Kept 10 minutes like ownAddresses: every mailbox is searched for it, and one card was opened 44 times in a day (22/12). */
+  const shown = new Map<string, { at: number; from: Promise<string> }>();
+  function shownFrom(owner: string, reviewId: string, draft: MailComposeInput): Promise<string> {
+    for (const [id, entry] of shown) if (Date.parse(now()) - entry.at >= 10 * 60_000) shown.delete(id);
+    const kept = shown.get(reviewId);
+    if (kept) return kept.from;
+    const from = (async () => {
+      const client = await clientFor(owner, draft.account);
+      const original = draft.inReplyToMessageId ? await client.message(draft.inReplyToMessageId, "metadata") : null;
+      const { sender, unsendable } = await replySender(owner, client, draft, original);
+      if (!unsendable) return sender.from;
+      shown.delete(reviewId); // a "Send mail as" added since shows on the next open
+      return `${sender.from} (cannot send: ${unsendable.why})`;
+    })().catch(() => { shown.delete(reviewId); return `${draft.account} (sender not checked: Gmail unreachable)`; });
+    shown.set(reviewId, { at: Date.parse(now()), from });
+    return from;
+  }
   async function draftUnsendable(owner: string, draft: MailComposeInput): Promise<string | null> {
     return (await draftSender(owner, draft)).unsendable;
   }
@@ -951,7 +955,21 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   /** The agent's archive, trash or move of a shape the operator restored RESTORE_GUARD_MIN+ times (any account, LEARN_WINDOW_MS) is refused; it only blocks. */
   async function refuseRestoredShape(owner: string, client: GmailClient, account: string, threadId: string): Promise<void> {
     const refusal = await restoredShape(owner, client, account, threadId);
-    if (refusal) throw withHoldCode(new SpaceConflictError(`Not moved out of the inbox: ${refusal}. Leave it in the inbox; report needs_user if it waits on the operator. Nothing was changed.`), "OPERATOR_RESTORED");
+    if (refusal) throw withHoldCode(new SpaceConflictError(`Not moved out of the inbox: ${refusal}. Leave it in the inbox; report needs_user if it waits on the operator, else skipped. Nothing was changed.`), "OPERATOR_RESTORED");
+  }
+  /** Only ordinary mail waits, the oldest (`waiting` is newest first) for less than the hold. */
+  const heldForCompany = (waiting: MailCopilotEvent[]) => waiting.length > 0 && !waiting.some(urgentItem) && Date.parse(now()) - Date.parse(waiting.at(-1)!.createdAt) < NEW_MAIL_HOLD_MS;
+  /** The copilot's own settled decision: this sender and subject shape archived every time, never raised, answered or filed otherwise by anyone. */
+  async function settledArchive(owner: string, account: string, address: string, subject: string): Promise<boolean> {
+    const key = mailSubjectKey(subject), since = new Date(Date.parse(now()) - SETTLED_WINDOW_MS).toISOString();
+    if (!address || !key) return false;
+    const log = (await repository.listActions(owner, { accountEmail: account, fromAddress: address, since })).filter((row) => row.subjectKey === key);
+    if (log.some((row) => !["ARCHIVE", "TRASH", ...(row.actor === "OPERATOR" ? ["DELETE"] : [])].includes(row.action))) return false;
+    if (new Set(log.filter((row) => row.actor === "AGENT" && row.action === "ARCHIVE").map((row) => row.threadId)).size < SETTLED_ARCHIVES) return false;
+    const events = await repository.listEvents(owner, { accountEmail: account, types: ["MAIL_RECEIVED", "TRIAGE", "FIX_REQUESTED", "NEEDS_USER", "REPLIED", "DRAFTED", "QUESTION", "REVIEW_REQUESTED"], since });
+    const threads = new Set([...log.map((row) => row.threadId), ...events.filter((event) => (event.payload.from as { address?: string } | undefined)?.address?.toLowerCase() === address
+      && mailSubjectKey(String(event.payload.subject ?? "")) === key).map((event) => event.threadId)]);
+    return !events.some((event) => event.type !== "MAIL_RECEIVED" && event.type !== "TRIAGE" && threads.has(event.threadId!));
   }
   /** Why the operator keeps this thread's shape in the inbox, or null; itemContext tells the agent before it tries. */
   async function restoredShape(owner: string, client: GmailClient, account: string, threadId: string): Promise<string | null> {
@@ -1016,9 +1034,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         if (action === "REPLY") {
           // A sent message is a reply or a forward of someone's mail; a new message of the operator's own is no action on mail.
           const sent = messages.find((message) => change.sent.includes(String(message.id ?? "")));
-          const subject = sent ? header(headersOf(sent), "Subject") : "";
           const answered = messages.some((message) => !own.has(senderAddress(header(headersOf(message), "From"))));
-          if (/^\s*fwd?\s*:/i.test(subject)) action = "FORWARD";
+          if (sent && forwards(["To", "Cc"].map((name) => header(headersOf(sent), name)), messages.filter((message) => !change.sent.includes(String(message.id ?? ""))), own)) action = "FORWARD";
           else if (!answered) continue;
           messageId = sent ? String(sent.id ?? "") || null : null;
         }
@@ -1238,7 +1255,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       return { email, host: config.host };
     },
     disconnectImap: (owner: string, email: string) => repository.deleteImapAccount(owner, email.toLowerCase()),
-    /** Every Google account allowed for Space, what it grants, whether this pane uses it and its inbox unread count. */
+    /** Every Google account allowed for Space, what it grants, whether this pane uses it and its inbox counts. */
     async accounts(owner: string, pane: Pane | null): Promise<MailAccountSummary[]> {
       const accounts = await allowedAccounts(owner, pane);
       return mapLimited(accounts, 4, async (account): Promise<MailAccountSummary> => {
@@ -1246,7 +1263,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         const imap = account.imap ? { imap: true as const } : {};
         if (access === "none" || !account.inPane) return { email: account.email, access, inPane: account.inPane, unread: null, error: null, ...imap };
         try {
-          return { email: account.email, access, inPane: true, unread: await (await clientFor(owner, account.email)).labelUnread("INBOX"), error: null, ...imap };
+          const counts = await (await clientFor(owner, account.email)).labelCounts("INBOX");
+          return { email: account.email, access, inPane: true, unread: counts?.unread ?? null, ...(counts ? { total: counts.total } : {}), error: null, ...imap };
         } catch (error) {
           return { email: account.email, access, inPane: true, unread: null, error: gmailError(account.email, error).message.slice(0, 300), ...imap };
         }
@@ -1262,23 +1280,25 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       return { profile: () => client.profile(), sendAs: () => client.sendAs(), listThreads: (input) => client.listThreads(input),
         thread: (id, headers) => client.thread(id, "metadata", headers), message: (id) => client.message(id, "metadata"), history: (input) => client.history(input) };
     },
-    /** System labels in rail order, then the account's own labels; unread counts for the inbox and user labels. */
+    /** System labels in rail order, then the account's own labels; unread counts for the inbox and user labels, and every conversation of the inbox (operator 22/12). */
     async labels(owner: string, pane: Pane | null, account: string): Promise<MailLabel[]> {
       const emails = await mailAccounts(owner, pane, account);
       const perAccount = await mapLimited(emails, 3, async (email) => {
         const client = await clientFor(owner, email);
         const labels = await client.labels().catch((error) => { throw gmailError(email, error); });
-        const unread = new Map<string, number | null>();
-        await mapLimited(labels.filter((label) => label.id === "INBOX" || label.type === "user"), 6, async (label) => { unread.set(label.id, await client.labelUnread(label.id)); });
-        return { labels, unread };
+        const counts = new Map<string, { unread: number; total: number } | null>();
+        await mapLimited(labels.filter((label) => label.id === "INBOX" || label.type === "user"), 6, async (label) => { counts.set(label.id, await client.labelCounts(label.id)); });
+        return { labels, counts };
       });
       const merged = new Map<string, MailLabel>();
       for (const { id, name } of MAIL_SYSTEM_LABELS) merged.set(id, { id, name, type: "system", unread: null });
-      for (const { labels, unread } of perAccount) {
+      for (const { labels, counts } of perAccount) {
         for (const label of labels) {
           const existing = merged.get(label.id) ?? (label.type === "system" ? null : merged.get(label.name));
-          const count = unread.get(label.id) ?? null;
+          const counted = counts.get(label.id);
+          const count = counted?.unread ?? null;
           if (existing) {
+            if (label.id === "INBOX" && counted) existing.total = (existing.total ?? 0) + counted.total;
             existing.unread = count === null && existing.unread === null ? null : (existing.unread ?? 0) + (count ?? 0);
           } else if (label.type !== "system") {
             // User labels merge by name across accounts, keyed by name so the unified view shows one row.
@@ -1344,14 +1364,22 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
      */
     async modify(owner: string, pane: Pane | null, threadId: string, rawInput: MailThreadAction, by: "operator" | "agent" = "operator", ruleId?: string): Promise<{ labels?: MailThreadLabel[] }> {
       await mailAccounts(owner, pane, rawInput.account);
-      if (by === "agent" && !ruleId && OUT_OF_INBOX.has(rawInput.action)) await this.refuseOfferArchive(owner, pane, rawInput.account, threadId);
       const client = await clientFor(owner, rawInput.account, "MAIL_ORGANIZE");
-      if (by === "agent" && !ruleId && OUT_OF_INBOX.has(rawInput.action)) await refuseRestoredShape(owner, client, rawInput.account, threadId);
       const input: MailThreadAction = rawInput.labelIds?.length ? { ...rawInput, labelIds: await resolveLabelIds(client, rawInput.labelIds).catch((error) => { throw gmailError(rawInput.account, error); }) } : rawInput;
+      if (by === "agent" && mailThreadActionLabels(input).removeLabelIds.includes("INBOX") && (await imapRecords(owner)).some((record) => record.accountEmail === input.account)) {
+        const [mail] = ((await client.thread(threadId, "metadata").catch((error: unknown) => { throw gmailError(input.account, error); })).messages as GmailJson[] | undefined) ?? [];
+        if (Date.parse(now()) - Number(mail?.internalDate) < IMAP_ARCHIVE_AFTER_MS) throw new SpaceConflictError("Not archived yet: mail of an IMAP mailbox stays in its inbox for a day, because other copilots read it there. Report the item; Space archives it after that.");
+      }
+      // Taking INBOX off is an archive by another name; Gmail also takes it off when TRASH or SPAM goes on.
+      const guarded = by === "agent" && !ruleId && (OUT_OF_INBOX.has(input.action) || (input.action === "unlabel" && input.labelIds?.includes("INBOX"))
+        || (input.action === "label" && input.labelIds?.some((id) => id === "TRASH" || id === "SPAM")));
+      if (guarded) await this.refuseOfferArchive(owner, pane, rawInput.account, threadId);
+      if (guarded) await refuseRestoredShape(owner, client, rawInput.account, threadId);
       const logged = LOGGED_ACTION[input.action];
       // Read after the change: the correspondent for the log, and the labels a label action answers with.
       let after: Promise<GmailJson[]> | null = null;
-      const messages = () => after ??= client.thread(threadId, "metadata").then((thread) => (thread.messages as GmailJson[] | undefined) ?? [], (error: unknown) => { throw gmailError(input.account, error); });
+      let movedTo: string | void = undefined;
+      const messages = () => after ??= client.thread(movedTo ?? threadId, "metadata").then((thread) => (thread.messages as GmailJson[] | undefined) ?? [], (error: unknown) => { throw gmailError(input.account, error); });
       const subject = () => messages().then(async (list) => {
         const message = correspondent(list, await mine(owner, input.account));
         return message ? ruleSubject(message) : null;
@@ -1374,15 +1402,18 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
               held = new Set(((await client.thread(threadId, "metadata")).messages as GmailJson[] | undefined ?? []).flatMap((message) => (message.labelIds as string[] | undefined) ?? []));
             }
           }
-          await client.modifyThread(threadId, change);
+          movedTo = await client.modifyThread(threadId, change);
           siblings = change.removeLabelIds.filter((id) => held.has(id) && !asked.includes(id));
         }
       } catch (error) {
         throw gmailError(input.account, error);
       }
       if (!logged) return {};
+      // Back in an IMAP inbox the mail has a new number: this marks it as seen, or the sync would take it for new mail and the copilot archive it again.
+      if (logged === "UNARCHIVE" && movedTo) await record(owner, { paneId: pane?.id ?? null, type: "MAIL_RECEIVED", accountEmail: input.account, threadId: movedTo, messageId: movedTo, message: "Back in the inbox", payload: { restored: true } }).catch(() => undefined);
       // The operator's Undo takes their own action back out of the log; it was never a habit.
-      const undone = by === "operator" ? UNDOES[logged] : undefined;
+      // A moved IMAP mail keeps both rows: they lead from its old ids to the new one.
+      const undone = by === "operator" && !movedTo ? UNDOES[logged] : undefined;
       if (undone) {
         const since = new Date(Date.parse(now()) - UNDO_WINDOW_MS).toISOString();
         const recent = (await repository.listActions(owner, { accountEmail: input.account, threadId, actions: [undone], since, limit: 1 }).catch(() => []))[0];
@@ -1393,7 +1424,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       }
       const actor = by === "agent" ? "AGENT" : "OPERATOR";
       const facts = await subject().catch(() => null);
-      const row = await logAction(owner, { accountEmail: input.account, threadId, action: logged, labelIds: input.labelIds, facts, actor, source: "PANE", ruleId });
+      const row = await logAction(owner, { accountEmail: input.account, threadId, action: logged, messageId: movedTo ?? null, labelIds: input.labelIds, facts, actor, source: "PANE", ruleId });
       if (siblings.length) await logAction(owner, { accountEmail: input.account, threadId, action: "UNLABEL", labelIds: siblings, facts, actor, source: "PANE", ruleId }).catch(() => null);
       if (row) await learnRules(owner, row, pane?.id ?? null).catch(() => undefined);
       if (by === "operator" && HANDLES_MAIL.has(logged)) await closeHandledItems(owner, input.account, threadId).catch(() => undefined);
@@ -1417,7 +1448,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const client = await clientFor(owner, input.account, "MAIL_ORGANIZE");
       const original = input.inReplyToMessageId ? await client.message(input.inReplyToMessageId, "metadata").catch((error) => { throw gmailError(input.account, error); }) : null;
       if (by === "agent") {
-        if (input.to.some((address) => AUTOMATED_SENDER.test(address))) throw new SpaceConflictError("That address is an automated sender; the copilot never replies to it.");
+        // shortcut: only a reply knows its sender's headers; a new mail to a no-reply address is held by autonomy and review, not here.
+        if (original && automatedMail(original)) throw new SpaceConflictError("That mail is automated (its headers say so); the copilot never replies to it.");
         await authorize(owner, pane, "send", ruleId, async () => original ? ruleSubject(original) : null, { paneId: pane?.id ?? null, accountEmail: input.account, threadId: input.threadId ?? null, messageId: input.inReplyToMessageId ?? null });
         const cap = paneSettings(pane).sendsPerHour;
         const sentLastHour = await repository.listEvents(owner, { types: ["SENT"], since: new Date(Date.parse(now()) - 3_600_000).toISOString() });
@@ -1431,7 +1463,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         : await replySender(owner, client, input, original);
       if (unsendable && (by !== "operator" || "company" in unsendable)) throw new SpaceConflictError(`${unsendable.why} Nothing was sent: ${unsendable.remedy}`);
       if (by !== "operator") await refuseMixedCompanies(owner, `${input.subject}\n${input.text}`, "Nothing was sent.");
-      if (by === "agent") await refuseThirdPartyIssue(client, input, typeof original?.snippet === "string" ? decodeEntities(original.snippet) : null, "Nothing was sent.");
+      if (by === "agent") await refuseThirdPartyIssue(client, input, typeof original?.snippet === "string" ? decodeHtmlEntities(original.snippet) : null, "Nothing was sent.");
       // Operator 1/12 e39715ba, 4/12 ce8cce07: example.invalid customer mail and payment/refund mail go through the operator's review, whatever the autonomy or rule.
       const shop = by === "agent" ? (operatorReadsAccount([input.account, sender.from]) ? OPERATOR_READS_ACCOUNT_REASON : shopMailForOperator(input)) : null;
       if (shop) throw new SpaceConflictError(`MAIL_NEEDS_REVIEW: ${shop}; nothing was sent. Ask with space_mail_review_request.`);
@@ -1474,7 +1506,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       }
       if (!sent) throw new SpaceConflictError("Nothing was sent."); // unreachable: To holds at least one address
       // Replies and forwards join the action log (a forward names no correspondent: the forwarded mail is in its body).
-      const kind: MailOperatorAction | null = /^\s*fwd?\s*:/i.test(input.subject) ? "FORWARD" : original ? "REPLY" : null;
+      const kind: MailOperatorAction | null = !original ? null : forwards([input.to, input.cc], [original], await mine(owner, input.account)) ? "FORWARD" : "REPLY";
       if (kind) await logAction(owner, { accountEmail: input.account, threadId: sent.threadId, messageId: sent.id, action: kind, facts: original ? ruleSubject(original) : { from: "", subject: input.subject },
         actor: by === "agent" ? "AGENT" : "OPERATOR", source: "PANE", ruleId });
       if (kind === "REPLY" && by !== "agent") await closeHandledItems(owner, input.account, sent.threadId).catch(() => undefined);
@@ -1495,10 +1527,10 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const original = input.inReplyToMessageId ? await client.message(input.inReplyToMessageId, "metadata").catch((error) => { throw gmailError(input.account, error); }) : null;
       const headers = (original?.payload as { headers?: unknown } | undefined)?.headers;
       if (by === "agent") await refuseMixedCompanies(owner, `${input.subject}\n${input.text}`, "Nothing was saved.");
-      if (by === "agent") await refuseThirdPartyIssue(client, input, typeof original?.snippet === "string" ? decodeEntities(original.snippet) : null, "Nothing was saved.");
+      if (by === "agent") await refuseThirdPartyIssue(client, input, typeof original?.snippet === "string" ? decodeHtmlEntities(original.snippet) : null, "Nothing was saved.");
       const { sender, unsendable } = await replySender(owner, client, input, original);
       if (unsendable && "company" in unsendable) throw new SpaceConflictError(`${unsendable.why} Nothing was saved: ${unsendable.remedy}`);
-      if (by === "agent" && SHARED_MAIL_DOMAIN.test(sender.from.toLowerCase()) && PROGRAM_MAIL.test(`${input.subject}\n${input.text}`)) {
+      if (by === "agent" && sharedMail(sender.from.toLowerCase()) && await fundingKind(`${input.subject}\n${input.text}`, options.classify) === "PROGRAM") {
         throw new SpaceConflictError(`Not drafted: a credits or startup-program mail would go from ${sender.from}. Operator rule 12/11 (Space memory 966252e2): the operator reads every such mail `
           + "before it goes out, and it goes from a company address; write it as a file from the company address and report its path. Nothing was saved.");
       }
@@ -1523,7 +1555,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       // Drafts saved before 2026-10-26 carry no message id: those are deleted as saved.
       if (typeof drafted.payload.draftMessageId === "string" && current !== drafted.payload.draftMessageId) throw new SpaceConflictError("That draft changed after the copilot saved it (the operator may have edited it); only the operator deletes it now.");
       await client.deleteDraft(draftId).catch((error) => { throw gmailError(account, error); });
-      await record(owner, { paneId: pane.id, type: "NOTE", accountEmail: account, threadId: drafted.threadId, message: `The copilot deleted its draft: ${drafted.message.replace(/^The copilot drafted: /, "")}`, payload: { draftId, deleted: true } });
+      await record(owner, { paneId: pane.id, type: "NOTE", accountEmail: account, threadId: drafted.threadId, message: `The copilot deleted its draft: ${draftSummary(drafted)}`, payload: { draftId, deleted: true } });
     },
     /** Gmail's Delete for any mail or draft, allowed at every autonomy (operator decision 2026-10-26): a message goes to the Trash (30 days), a draft is discarded. */
     async deleteMail(owner: string, pane: Pane, input: { account: string; messageId?: string; draftId?: string }): Promise<void> {
@@ -1634,7 +1666,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           let item = await repository.takeNextItem(owner, pane.id, TAKEN_STALE_MS);
           if (!item && !scanned) {
             scanned = true;
-            await this.scanBacklog(owner, pane, run.id, false, true, undefined, pages).catch((error: unknown) => record(owner, { paneId: pane.id, runId: run.id, type: "NOTE", message: `Backlog scan failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000) }));
+            await this.scanBacklog(owner, pane, run.id, false, true, undefined, pages).catch((error: unknown) => record(owner, { paneId: pane.id, runId: run.id, type: "NOTE", message: `Backlog scan failed: ${error instanceof Error ? error.message : String(error)}` }));
             item = await repository.takeNextItem(owner, pane.id, TAKEN_STALE_MS);
             // 5/12 nous_msg:ef603fae: before a run says done, the whole inbox is checked, not only the backlog window. Unhandled threads earlier runs
             // left come again (11/12): all of them in a run the operator started, in a run new mail started only those decided over an hour ago.
@@ -1675,17 +1707,16 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       }
     },
     /**
-     * A done report's "N left for you" against Gmail's INBOX count (the run that just finished, else read now): the WRONG_REPORT line
-     * with both numbers when they differ, else null (nous_msg:66a235d1). A report that names no number, or an INBOX Gmail did not count, is not judged.
+     * A done report's typed inboxLeft against Gmail's INBOX count (the run that just finished, else read now): the WRONG_REPORT line
+     * with both numbers when they differ, else null (nous_msg:66a235d1; Φ3 (13): never read from the words). An INBOX Gmail did not count is not judged.
      */
-    async wrongReport(owner: string, pane: Pane, text: string): Promise<string | null> {
-      const claimed = claimedLeft(text);
-      if (claimed === null) return null;
+    async wrongReport(owner: string, pane: Pane, claimed: number | undefined): Promise<string | null> {
       const [finished] = await repository.listEvents(owner, { paneId: pane.id, types: ["RUN_FINISHED"], limit: 1 });
       const counts = finished && Array.isArray(finished.payload.inbox) && Date.parse(now()) - Date.parse(finished.createdAt) < REPORT_COUNT_FRESH_MS
         ? finished.payload.inbox as Array<{ account: string; threads: number | null }> : await this.inboxCounts(owner, pane);
       if (!counts.length || counts.some((count) => typeof count.threads !== "number")) return null;
       const real = counts.reduce((sum, count) => sum + count.threads!, 0);
+      if (claimed === undefined) return "A Mail Copilot done names the INBOX threads it leaves to you with --inbox-left N (inboxLeft), Gmail's total in your run's report line";
       return real === claimed ? null : `Mail Copilot said ${claimed} left for you; Gmail INBOX holds ${real} (${counts.map((count) => `${count.account} ${count.threads}`).join(", ")})`;
     },
     /**
@@ -1701,7 +1732,6 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       // Per account, page by page (the unified view keeps only `max` threads of a page while every account's cursor moves on): the
       // backlog scan every inbox conversation of the backlog window (until 31/10 the newest 25 of all accounts), the daily scan every one
       // (until 31/10 the first 1,000 an account).
-      // 14/12: an IMAP mailbox is read only, so its inbox never empties; its mail reaches the copilot as new mail (sync) only, never by these scans.
       const imap = new Set((await imapRecords(owner)).map((record) => record.accountEmail));
       for (const account of (only ?? await mailAccounts(owner, pane, "all")).filter((email) => !imap.has(email))) {
         let pageToken: string | undefined;
@@ -1723,10 +1753,16 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const listed: Record<string, number> = {};
       const kept: Record<string, number> = {};
       const needsUser: Array<{ event: MailCopilotEvent; receivedAt: string | null; from?: string; subject?: string }> = [];
-      const campaign = await campaignSenders(owner);
+      const offer = async (thread: MailThreadSummary, previously?: MailCopilotEvent) => {
+        await record(owner, { paneId: pane.id, runId, type: "TRIAGE", status: "PENDING", accountEmail: thread.account, threadId: thread.threadId, messageId: thread.messageId,
+          message: `Triage: ${thread.subject || "(no subject)"} from ${thread.from.name || thread.from.address}`, payload: { from: thread.from, subject: thread.subject, snippet: thread.snippet, labelIds: thread.labelIds, receivedAt: thread.receivedAt,
+            // Still in the inbox after this: the copilot sees what it decided before, so a settled conversation is not raised twice.
+            ...(previously ? { previously: { type: previously.type, at: previously.createdAt, message: previously.message } } : {}) } });
+        created += 1;
+      };
       for (const thread of threads) {
         listed[thread.account] = (listed[thread.account] ?? 0) + 1;
-        if (!wholeInbox && (!thread.receivedAt || Date.parse(thread.receivedAt) < since || AUTOMATED_SENDER.test(thread.from.address))) continue;
+        if (!wholeInbox && (!thread.receivedAt || Date.parse(thread.receivedAt) < since || thread.automated)) continue;
         // Our own reply or draft at the end is no new mail: it never reopens a decided conversation (REV1127-006).
         const newestInbound = !thread.newestLabelIds?.some((label) => label === "SENT" || label === "DRAFT");
         const history = wholeInbox ? await repository.listEvents(owner, { accountEmail: thread.account, threadId: thread.threadId,
@@ -1748,34 +1784,55 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         if (seen.length) {
           const why = seen.some((event) => event.status === "PENDING" || event.status === "TAKEN" || event.type === "REVIEW_REQUESTED") ? "waiting" : keptAs(seen[0]!);
           kept[why] = (kept[why] ?? 0) + 1;
-          if (why === "NEEDS_USER") needsUser.push({ event: seen[0]!, receivedAt: thread.receivedAt ?? null, from: thread.from.name || thread.from.address, subject: thread.subject });
+          // 22/12 (SafetyWing: answered 15:18, his own reply of 15:20 read as new mail and asked again): our newest message is no mail that waits, and one sent since the decision handled it.
+          const replied = thread.newestLabelIds?.includes("SENT") && Date.parse(thread.receivedAt ?? "") > Date.parse(seen[0]!.createdAt);
+          if (why === "NEEDS_USER" && !replied) needsUser.push({ event: seen[0]!, subject: thread.subject,
+            ...(newestInbound ? { receivedAt: thread.receivedAt ?? null, from: thread.from.name || thread.from.address } : { receivedAt: null }) });
           continue;
         }
-        // C15: our own send copied to another of our accounts is no work item here either (the daily pass made one 7.5 min after MAIL_RECEIVED skipped it).
-        const sender = thread.from.address.toLowerCase();
-        if (sender !== thread.account.toLowerCase() && (await mine(owner, thread.account)).has(sender) && !mustSurfaceSignal(thread.from.address, thread.subject, thread.snippet)) {
-          kept.ownCopy = (kept.ownCopy ?? 0) + 1;
-          continue;
+        await offer(thread, decided[0]);
+      }
+      // Operator 22/12 («θέλω να τρέχει όλα τα email»): the hourly and daily passes (`only`) also offer every IMAP mail no decision or waiting item names; ids first, so only those are read.
+      for (const account of (only ?? []).filter((email) => imap.has(email))) {
+        try {
+          const client = await clientFor(owner, account);
+          const events = (await repository.listEvents(owner, { accountEmail: account, types: ["TRIAGE", "MAIL_RECEIVED", "FIX_REQUESTED", "SKIPPED", ...DECIDED_TYPES] }))
+            .filter((event) => event.type === "SKIPPED" || DECIDED_TYPES.includes(event.type) || event.status === "PENDING" || event.status === "TAKEN" || event.payload.restored);
+          const known = new Map([...events].reverse().map((event) => [event.threadId, event])); // each mail's newest event
+          const { ids } = await client.listThreads({ labelIds: ["INBOX"], maxResults: Number.MAX_SAFE_INTEGER });
+          // Each mail is offered as it is read: a read that fails later leaves only the rest to the retry.
+          await mapLimited(ids.filter((id) => !known.has(id)), 6, async (id) => {
+            const thread = await threadSummary(account, await client.thread(id, "metadata"));
+            if (thread) await offer(thread);
+          });
+          // Not awaited: the first sweep is hundreds of moves, and the sync of new mail waits for this pass.
+          void this.archiveSettled(owner, pane, account, ids.filter((id) => { const last = known.get(id); return last && IMAP_SETTLED.has(keptAs(last)); })).catch(() => undefined);
+        } catch (error) {
+          failed.push({ account, message: gmailError(account, error).message.slice(0, 300) });
         }
-        if (campaign.has(sender) && !mustSurfaceSignal(thread.from.address, thread.subject, thread.snippet)
-          && campaignHeader(await clientFor(owner, thread.account).then((client) => client.message(thread.messageId, "metadata")).catch(() => undefined))) {
-          kept.campaignMail = (kept.campaignMail ?? 0) + 1;
-          continue;
-        }
-        const previously = decided[0];
-        await record(owner, { paneId: pane.id, runId, type: "TRIAGE", status: "PENDING", accountEmail: thread.account, threadId: thread.threadId, messageId: thread.messageId,
-          message: `Triage: ${thread.subject || "(no subject)"} from ${thread.from.name || thread.from.address}`, payload: { from: thread.from, subject: thread.subject, snippet: thread.snippet, labelIds: thread.labelIds, receivedAt: thread.receivedAt,
-            // Still in the inbox after this: the copilot sees what it decided before, so a settled conversation is not raised twice.
-            ...(previously ? { previously: { type: previously.type, at: previously.createdAt, message: previously.message } } : {}) } });
-        created += 1;
       }
       if (needsUser.length && options.reaskNeedsUser) await options.reaskNeedsUser(owner, pane, needsUser).catch((error: unknown) => record(owner, { paneId: pane.id, runId,
-        type: "NOTE", message: `Needs you re-ask failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000) }));
+        type: "NOTE", message: `Needs you re-ask failed: ${error instanceof Error ? error.message : String(error)}` }));
       return { created, failed, listed, kept };
+    },
+    /** IMAP mail the copilot settled with nothing left for anyone goes to the Archive folder, with no copilot turn; one sweep an account at a time. */
+    async archiveSettled(owner: string, pane: Pane, account: string, ids: string[]): Promise<void> {
+      const key = `${owner}|${account}`;
+      if (sweeping.has(key)) return;
+      sweeping.add(key);
+      let archived = 0;
+      const failure = await mapLimited(ids, 3, async (id) => {
+        await this.modify(owner, pane, id, { account, action: "archive" }, "agent").then(() => { archived += 1; }, (error: Error) => {
+          // A guard's refusal (a day old, an offer, a restored shape) or a mail already gone leaves it; a server error ends the sweep.
+          if (!(error instanceof SpaceConflictError) || (error.cause instanceof GmailMailboxError && error.cause.status !== 404)) throw error;
+        });
+      }).then(() => null, (error: Error) => error).finally(() => sweeping.delete(key));
+      if (archived || failure) await record(owner, { paneId: pane.id, type: "NOTE", accountEmail: account, payload: { archived },
+        message: `Archived ${archived} settled mail(s) of ${account}${failure ? `; stopped: ${failure.message}` : ""}` });
     },
     /** Every pane account's INBOX thread count as Gmail itself counts it (one call each, no paging), or why Gmail did not answer. */
     async inboxCounts(owner: string, pane: Pane | null): Promise<Array<{ account: string; threads: number | null; error: string | null }>> {
-      // A read-only IMAP inbox holds what the copilot cannot archive; "left for you" counts Gmail inboxes only.
+      // An IMAP inbox keeps its last day (IMAP_ARCHIVE_AFTER_MS); "left for you" counts Gmail inboxes only.
       const imap = new Set((await imapRecords(owner)).map((record) => record.accountEmail));
       return mapLimited((await mailAccounts(owner, pane, "all")).filter((email) => !imap.has(email)), 4, async (account) => {
         try {
@@ -1799,7 +1856,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       return { thread: thread ? fitThreadText(agentThread(thread)) : null, memories, habits,
         ...(keepInInbox ? { keepInInbox: `Leave it in the inbox (archive, trash and move are refused): ${keepInInbox}. Report needs_user if it waits on the operator, else skipped.` } : {}) };
     },
-    async reportItem(owner: string, pane: Pane, input: { eventId: string; outcome: "replied" | "drafted" | "archived" | "labeled" | "skipped" | "needs_user" | "learned" | "fixed"; summary: string; memoryIds: string[]; ask?: string; stated?: NeedsYouStated; afterRules?: boolean }) {
+    async reportItem(owner: string, pane: Pane, input: { eventId: string; outcome: "replied" | "drafted" | "archived" | "labeled" | "skipped" | "needs_user" | "learned" | "fixed"; summary: string; memoryIds: string[]; ask?: string; stated?: NeedsYouStated; afterRules?: boolean; askedIn?: string; alert?: "SECURITY_ALERT" | "PAYMENT_FAILED" }) {
       const item = await repository.getEvent(owner, input.eventId);
       if (!item || item.status === null) throw new SpaceNotFoundError(`Work item ${input.eventId} was not found.`);
       if (item.status === "DONE") throw new SpaceConflictError("That item was already reported.");
@@ -1809,9 +1866,17 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const sent = input.outcome === "replied" && item.threadId ? (await repository.listEvents(owner, { types: ["SENT"], threadId: item.threadId })).find((event) => event.createdAt >= item.createdAt) : undefined;
       if (input.outcome === "replied" && !sent?.messageId) throw new SpaceConflictError(`Not recorded: Space sent no message in this thread since ${item.createdAt.slice(0, 16)} UTC, so it is not replied. `
         + "Report it as drafted (DRAFT, not sent) or raise a review; nothing was recorded.");
+      // Gmail only: Space itself archives an IMAP mailbox's settled mail a day later.
+      const gmail = (input.outcome === "archived" || input.outcome === "skipped") && item.accountEmail && item.threadId && !(await imapRecords(owner)).some((record) => record.accountEmail === item.accountEmail)
+        ? await clientFor(owner, item.accountEmail).catch(() => null) : null;
+      // 22/12 report audit: 4 threads reported archived were still in the INBOX, with no archive ever made.
+      if (gmail && input.outcome === "archived" && ((await gmail.thread(item.threadId!, "metadata").catch(() => null))?.messages as GmailJson[] | undefined)?.some((message) => (message.labelIds as string[] | undefined)?.includes("INBOX")))
+        throw new SpaceConflictError("Not recorded: Gmail still has this thread in the INBOX, so it is not archived. Archive it first; when the archive is refused, report needs_user if it waits on the operator, else skipped.");
+      const restored = gmail && input.outcome === "skipped" ? await restoredShape(owner, gmail, item.accountEmail!, item.threadId!).catch(() => null) : null;
       await repository.setItemStatus(owner, item.id, "DONE");
       // Operator 7/12 nous_msg:3ba3b416: a Skroutz order goes to Nous for a read-only runner check, never an operator question nor a "need you" count.
       const skroutz = input.outcome === "needs_user" && skroutzOrder(`${(item.payload.from as { address?: string } | undefined)?.address ?? ""}\n${String(item.payload.subject ?? "")}\n${input.ask ?? ""}\n${input.summary}`);
+      const skippedOrder = input.outcome === "skipped" && skroutzOrder(`${(item.payload.from as { address?: string } | undefined)?.address ?? ""}\n${String(item.payload.subject ?? "")}`);
       const run = await repository.getActiveRun(pane.id);
       const counterKey = skroutz ? "toNous" : { replied: "replied", drafted: "drafted", archived: "archived", labeled: "labeled", skipped: "skipped", needs_user: "needsUser", learned: "skipped", fixed: "fixed" }[input.outcome] as keyof MailCopilotRun["counters"];
       if (run && run.ownerUserId === owner) await repository.updateRun(owner, run.id, { counters: { ...run.counters, [counterKey]: run.counters[counterKey] + 1 }, currentEventId: null, lastActivityAt: now() });
@@ -1823,9 +1888,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         + `(${item.accountEmail}, thread ${item.threadId}): ${input.ask ?? input.summary} ${SKROUTZ_ORDER_NOTE}`, true)).catch(() => undefined);
       // A fixed hand-off teaches the copilot how this kind of mail is fixed, with what the operator asked and decided.
       const lesson = item.type === "FIX_REQUESTED" && input.outcome === "fixed" ? await rememberFix(owner, item, input.summary).catch(() => null) : null;
-      const message = sent ? `${input.summary} (sent: ${sent.messageId})` : input.outcome === "drafted" && !/^DRAFT, not sent/i.test(input.summary) ? `DRAFT, not sent: ${input.summary}` : input.summary;
+      const message = sent ? `${input.summary} (sent: ${sent.messageId})` : input.outcome === "drafted" ? `DRAFT, not sent: ${input.summary}` : input.summary;
       return record(owner, { paneId: pane.id, runId: run?.id ?? null, type, accountEmail: item.accountEmail, threadId: item.threadId, messageId: item.messageId, message,
-        payload: { itemId: item.id, outcome: input.outcome, memoryIds: input.memoryIds, ...(input.outcome === "needs_user" && input.ask ? { ask: input.ask, ...(input.stated ? { stated: input.stated } : {}) } : {}), ...(lesson ? { lessonMemoryId: lesson.id } : {}), ...(forJobCopilot ? { forJobCopilot: true } : {}), ...(skroutz ? { skroutzOrder: true } : {}) } });
+        payload: { itemId: item.id, outcome: input.outcome, memoryIds: input.memoryIds, ...(input.outcome === "needs_user" && input.ask ? { ask: input.ask, ...(input.stated ? { stated: input.stated } : {}) } : {}), ...(input.outcome === "needs_user" && !input.ask && input.askedIn ? { askedIn: input.askedIn } : {}), ...(input.outcome === "needs_user" && input.alert ? { alert: input.alert } : {}), ...(lesson ? { lessonMemoryId: lesson.id } : {}), ...(forJobCopilot ? { forJobCopilot: true } : {}), ...(skroutz || skippedOrder ? { skroutzOrder: true } : {}), ...(restored ? { operatorRestored: true } : {}) } });
     },
     // ---- questions and reviews ---------------------------------------------------------------
     async askQuestion(owner: string, pane: Pane, input: { question: string; options?: string[]; recommended?: string; accountEmail?: string; threadId?: string; afterMemory?: boolean; stated?: NeedsYouStated }) {
@@ -1844,16 +1909,16 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       return { questionId, answered: false as const };
     },
     /** by NOUS: Nous, the mind of SpaceApp, answered for the operator (its answer is the agent's memory, not the operator's voice). */
-    async answerQuestion(owner: string, pane: Pane, input: { questionId: string; answer: string }, by: "USER" | "NOUS" = "USER") {
+    async answerQuestion(owner: string, pane: Pane, input: { questionId: string; answer: string }, by: "USER" | "NOUS" = "USER", railBy?: RailAnswerBy) {
       const events = await repository.listEvents(owner, { types: ["QUESTION"] });
       const question = events.find((event) => event.payload.questionId === input.questionId);
-      if (!question) throw new SpaceNotFoundError("The question was not found.");
+      if (!question) throw withHoldCode(new SpaceNotFoundError("The question was not found."), "QUESTION_GONE");
       // Audit 19/12: an answer about one thread was saved for every mail; it keeps the thread's sender (recall reads contact and domain).
       const [received] = question.threadId ? await repository.listEvents(owner, { threadId: question.threadId, types: ["MAIL_RECEIVED"], limit: 1 }) : [];
       const sender = (received?.payload.from as { address?: string } | null | undefined)?.address?.toLowerCase() || null;
       const memory = await repository.upsertMemory({ ownerUserId: owner, kind: "FACT", key: String(question.payload.question).toLowerCase().slice(0, 300), text: input.answer, contactEmail: sender,
         domain: sender ? senderDomain(sender) || null : null, accountEmail: question.accountEmail, tags: ["question"], source: by === "NOUS" ? "AGENT" : "USER", confidence: 0.9, pinned: false });
-      await record(owner, { paneId: pane.id, type: "ANSWERED", accountEmail: question.accountEmail, threadId: question.threadId, message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`, payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by } });
+      await record(owner, { paneId: pane.id, type: "ANSWERED", accountEmail: question.accountEmail, threadId: question.threadId, message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`, payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by, ...(railBy ? { by: railBy } : {}) } });
       return { memory };
     },
     async waitForAnswer(owner: string, input: { questionId: string; waitMs: number }) {
@@ -1871,39 +1936,43 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
      * 1a1a6dd84e85adcd: our own application with the CV, refused by a rejection memory): the thread was read and holds only the account's own
      * mail (drafts, sent), so it answers no rejection, closing or receipt. `inboundText`: that mail's own words, quoted history stripped (reply-word-rule.ts).
      */
-    async threadAsks(owner: string, pane: Pane, account?: string, threadId?: string | null): Promise<{ asks: boolean; ownOnly: boolean; jobInvite: boolean; inboundText?: string }> {
+    async threadAsks(owner: string, pane: Pane, account?: string, threadId?: string | null): Promise<{ asks: boolean; ownOnly: boolean; jobInvite: boolean; inboundText?: string; inboundSubject?: string }> {
       if (!account || !threadId) return { asks: false, ownOnly: false, jobInvite: false };
       const thread = await this.thread(owner, pane, account, threadId).catch(() => null);
       const inbound = thread ? [...thread.messages].reverse().find((message) => message.from.address.toLowerCase() !== thread.account.toLowerCase()) : undefined;
       const text = inbound ? `${inbound.subject}\n${inbound.text}` : "";
-      // REV1130-005: a job invite only in a thread Job Copilot filed, and the invite sentence itself names the test or interview.
-      const invite = Boolean(inbound && sentences(text).some((sentence) => asksForTestOrInterview(sentence) && JOB_INVITE.test(sentence)));
-      const jobInvite = invite && await clientFor(owner, thread!.account).then((client) => client.labels()).then((labels) => {
-        const jobIds = new Set(jobLabelIdsOf(labels));
+      // Φ3 (16): the classifier's typed kind of that mail; REV1130-005: a job invite only in a thread Job Copilot filed.
+      const kind = inbound ? await threadAskKind(text, options.classify) : null;
+      const invite = kind === "JOB_INVITE";
+      // 23/12: 9 of 10 micro1 invites got no answer and became cards; unread, only "Action needed" (test and interview invites) says so.
+      const jobInvite = (invite || (Boolean(inbound) && kind === null)) && await clientFor(owner, thread!.account).then((client) => client.labels()).then((labels) => {
+        const jobIds = new Set(invite ? jobLabelIdsOf(labels) : labels.filter((label) => label.name === JOB_APPLY_MAIL_LABELS.ACTION_NEEDED).map((label) => label.id));
         return thread!.messages.some((message) => message.labelIds.some((id) => jobIds.has(id)));
       }, () => false);
-      return { asks: Boolean(inbound && (asksToSchedule(text) || asksForAction(text) || asksAboutAssessment(text))), ownOnly: Boolean(thread && !inbound), jobInvite,
-        inboundText: inbound ? mailQuoteSplit(inbound.text).text : undefined };
+      return { asks: invite || kind === "ASKS", ownOnly: Boolean(thread && !inbound), jobInvite,
+        inboundText: inbound ? mailQuoteSplit(inbound.text).text : undefined, inboundSubject: inbound?.subject };
     },
     /**
      * Operator 2/12 (nous_msg:bf44f2bd, STACKIT thread 1a232183470b41f1): funding, program, credits or investor mail whose newest inbound
      * mail offers a next step (a call, a partnership, an alternative, a contact) and that no review, question or needs-you item took up yet
-     * may not leave the inbox (mailmem:SLvZ9IZgCRc4: a draft and the operator's review). Throws naming the offer; an unreadable thread passes.
+     * may not leave the inbox (mailmem:SLvZ9IZgCRc4: a draft and the operator's review). Throws on an offer (stepKind), also when the classifier is unsure or silent on it; a thread Gmail does not return passes.
      */
     async refuseOfferArchive(owner: string, pane: Pane | null, account: string, threadId: string): Promise<void> {
       const thread = await this.thread(owner, pane, account, threadId).catch(() => null);
       const inbound = thread ? [...thread.messages].reverse().find((message) => message.from.address.toLowerCase() !== thread.account.toLowerCase()) : undefined;
-      if (!inbound || !FUNDING_MAIL.test(`${inbound.subject}\n${inbound.text}`)) return;
-      const offer = offeredStep(inbound.text);
-      if (!offer) return;
+      if (!inbound) return;
+      const text = `${inbound.subject}\n${inbound.text}`;
+      const funding = await fundingKind(text, options.classify);
+      if (funding !== "PROGRAM" && funding !== "FUNDING") return;
+      if (await stepKind(text, options.classify) === "NONE") return;
       const since = inbound.receivedAt ? new Date(Date.parse(inbound.receivedAt) - 60_000).toISOString() : undefined;
       if ((await repository.listEvents(owner, { accountEmail: account, threadId, types: HANDED_OVER, ...(since ? { since } : {}) })).length) return;
-      throw new SpaceConflictError(`Not archived: "${inbound.subject}" is funding or program mail that offers a next step ("${offer}"). `
-        + "Such mail is never closed as a plain rejection or \"no answer\" (operator rule mailmem:SLvZ9IZgCRc4): draft the reply that takes the offer up "
-        + "and raise it with space_mail_review_request, or report needs_user with the offer as the ask. Nothing was changed.");
+      throw new SpaceConflictError(`Not archived: "${inbound.subject}" is funding or program mail that offers, or may offer, a next step. Read it again. `
+        + "If it offers one, it is never closed as a plain rejection or \"no answer\" (operator rule mailmem:SLvZ9IZgCRc4): draft the reply that takes the offer up "
+        + "and raise it with space_mail_review_request, or report needs_user with the offer as the ask. If it offers none, leave it in the inbox and report skipped. Nothing was changed.");
     },
     /** The agent's reply waits for the operator: approve (the server sends it), edit (sends the edit, learns the difference) or reject. */
-    async requestReview(owner: string, pane: Pane, input: { draft: MailComposeInput; summary: string; reasoning?: string; operatorOrder?: string; attachmentsFrom?: string; paymentCheck?: PaymentCheck; stockCheck?: StockCheck; courtesy?: true }) {
+    async requestReview(owner: string, pane: Pane, input: { draft: MailComposeInput; summary: string; reasoning?: string; operatorOrder?: string; attachmentsFrom?: string; paymentCheck?: PaymentCheck; stockCheck?: StockCheck; courtesy?: true; askerPaneId?: string; replaces?: string[] }) {
       await mailAccounts(owner, pane, input.draft.account);
       const placeholder = placeholderDraft(input.draft, input.summary);
       if (placeholder) throw new SpaceConflictError(`Not a review: ${placeholder}. Raise a review only for the real mail you mean to send, with its real recipient, text and a summary of what it is. No review was raised.`);
@@ -1914,7 +1983,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         .map((file) => ({ filename: file.filename, mimeType: file.mimeType, size: file.size })) : [];
       if (input.attachmentsFrom && !files.length) throw new SpaceConflictError(`${input.attachmentsFrom} holds no attachments; nothing was recorded.`);
       const order = await operatorOrder(options.operatorMessages, owner, input.operatorOrder);
-      const { asks: scheduling, ownOnly, inboundText } = await this.threadAsks(owner, pane, input.draft.account, input.draft.threadId);
+      const { asks: scheduling, ownOnly, inboundText, inboundSubject } = await this.threadAsks(owner, pane, input.draft.account, input.draft.threadId);
       let overrides: string | undefined;
       let from: string | undefined;
       try {
@@ -1939,8 +2008,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const same = await sameReview(owner, input.draft);
       if (same?.sentAt) throw new SpaceConflictError(`This mail already went out at ${same.sentAt} (${same.reviewId}, approved). No new review was raised and nothing was sent again.`);
       if (same) return { reviewId: same.reviewId, ...(same.operatorReads ? { operatorReads: same.operatorReads } : {}) };
-      // R12-4: a reply an approved REPLY rule covers (the recipient as its sender, the subject without "Re:") recommends Approve on the card.
-      const facts = { from: input.draft.to[0] ?? "", subject: input.draft.subject.replace(/^(?:re|aw|απ)\s*:\s*/iu, ""), labelIds: [], hasAttachment: false };
+      // R12-4: a reply an approved REPLY rule covers (the recipient as its sender, the thread's inbound subject) recommends Approve on the card.
+      const facts = { from: input.draft.to[0] ?? "", subject: inboundSubject ?? input.draft.subject, labelIds: [], hasAttachment: false };
       const vouched = (await repository.listRules(owner, { status: ["APPROVED"], accountEmail: input.draft.account }))
         .some((rule) => rule.action.type === "REPLY" && mailRuleMatches(rule.condition, facts)) ? "RULE" : null;
       const reviewId = `mailrev:${randomBytes(9).toString("base64url")}`;
@@ -1953,11 +2022,11 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const operatorReads = operatorReadsAccount([input.draft.account, from]) && !courtesy ? "example.invalid"
         : (await requiredMemory(owner, input.draft, message, input.draft.account, input.reasoning, courtesy).catch(() => null))?.id;
       await record(owner, { paneId: pane.id, type: "REVIEW_REQUESTED", accountEmail: input.draft.account, threadId: input.draft.threadId ?? null, messageId: input.draft.inReplyToMessageId ?? null,
-        message, payload: { reviewId, draft: input.draft, ...(operatorReads ? { operatorReads } : {}), ...(courtesy ? { courtesy } : {}), ...(from ? { from } : {}),
+        message, payload: { reviewId, draft: input.draft, ...(input.askerPaneId ? { askerPaneId: input.askerPaneId } : {}), ...(operatorReads ? { operatorReads } : {}), ...(courtesy ? { courtesy } : {}), ...(from ? { from } : {}),
           ...(files.length ? { attachmentsFrom: input.attachmentsFrom, attachments: files } : {}),
           reasoning: [paymentLine(input.paymentCheck), stockLine(input.stockCheck), overrides, input.reasoning].filter(Boolean).join("\n") || null,
           ...(input.paymentCheck ? { paymentCheck: input.paymentCheck } : {}), ...(input.stockCheck ? { stockCheck: input.stockCheck } : {}), ...(order ? { operatorOrder: order } : {}), ...(vouched ? { vouched } : {}) } });
-      await supersedeReplaced(owner, pane, input.draft, `${input.summary}\n${input.reasoning ?? ""}`, reviewId);
+      await supersedeReplaced(owner, pane, input.draft, input.replaces ?? [], reviewId);
       return { reviewId, ...(overrides ? { overrides } : {}), ...(operatorReads ? { operatorReads } : {}) };
     },
     /** An answer to a calendar invitation waits for the operator like a reply (Nous 12/11): the server answers only once it is approved. */
@@ -1985,12 +2054,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       // Daily Nous errors 27/11 (decision e561e184, E2B thanks): the card said "From: space_mailbox_2@gmail.com", the mailbox, while a reply goes from the
       // Send-as address the thread was written to; the operator declined over it. Show the sender the send uses (replySender), the mailbox only if Gmail is unreachable.
       // The sender and the answered thread are separate Gmail reads, read together: the decision card waited for both in turn (13/12: 57 opens ≥1 s a week, p50 2.3 s).
-      const [from, thread] = await Promise.all([(async () => {
-        const client = await clientFor(owner, draft.account);
-        const original = draft.inReplyToMessageId ? await client.message(draft.inReplyToMessageId, "metadata") : null;
-        const { sender, unsendable } = await replySender(owner, client, draft, original);
-        return unsendable ? `${sender.from} (cannot send: ${unsendable.why})` : sender.from;
-      })().catch(() => `${draft.account} (sender not checked: Gmail unreachable)`),
+      const [from, thread] = await Promise.all([shownFrom(owner, reviewId, draft),
       // Operator 5/12 nous_msg:0b844c99: the decision shows the mail the reply answers too; without it when Gmail cannot be read.
       draft.threadId ? this.thread(owner, null, draft.account, draft.threadId).catch(() => null) : null]);
       const incoming = thread ? answeredMail(thread, draft.inReplyToMessageId) : undefined;
@@ -2000,13 +2064,14 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         ["Attachments", files.map((file) => file.filename).join(", ")]] as Array<[string, string]>, body: draft.text, ...(answers ? { answers } : {}) };
     },
     /** Queue.md 1219 (decision 7763df63 26/11): why approving this review would fail at the send (its thread's corporate address has no "Send mail as" route), null when it would go. */
-    async reviewUnsendable(owner: string, reviewId: string) {
+    async reviewUnsendable(owner: string, reviewId: string): Promise<{ why: string; replacedBy?: string } | null> {
       // Daily Nous errors 05/12 (nous_decision:df5fd93b): an ask on a review replaced 13 s before was approved at once and failed at the send.
       const replaced = (await repository.listEvents(owner, { types: ["REVIEW_DECIDED"] })).find((event) => event.payload.reviewId === reviewId && event.payload.decision === "superseded");
-      if (replaced) return `${reviewId} was replaced by ${String(replaced.payload.replacedBy)}; nothing was sent.`;
+      if (replaced) return { why: `${reviewId} was replaced by ${String(replaced.payload.replacedBy)}; nothing was sent.`, replacedBy: String(replaced.payload.replacedBy) };
       const review = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).find((event) => event.payload.reviewId === reviewId);
       const draft = review?.payload.draft as MailComposeInput | undefined;
-      return draft ? draftUnsendable(owner, draft) : null;
+      const why = draft ? await draftUnsendable(owner, draft) : null;
+      return why ? { why } : null;
     },
     draftUnsendable,
     draftSender,
@@ -2133,8 +2198,6 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const restart = async () => repository.setSyncState(owner, email, { historyId: (await client.profile()).historyId || null, lastSyncedAt: now(), lastError: null, consecutiveFailures: 0 });
       // The first look at the mailbox runs alongside the sync until it read the last 30 days; a failed step is retried next tick.
       const backfill = async () => imap || state?.backfillDoneAt ? 0 : backfillStep(owner, email, client, state?.backfillPageToken ?? null).catch(() => 0);
-      // 14/12: inbox scans offered an IMAP mailbox's whole backlog (549 old mails) before they skipped it; such waiting items close.
-      if (imap) for (const item of await repository.listEvents(owner, { accountEmail: email, types: ["TRIAGE"], status: ["PENDING"] })) await repository.setItemStatus(owner, item.id, "DONE");
       /** Every new inbox message once: its MAIL_RECEIVED event (an item unless automated), FIX rule and important-mail notice. */
       const ingest = async (added: Map<string, { id: string; threadId: string }>): Promise<number> => {
         let created = 0;
@@ -2154,24 +2217,35 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           const message = await client.message(id, "metadata");
           const facts = ruleSubject(message);
           const from = parseParticipants(facts.from)[0] ?? { name: "", address: "" };
-          const automated = AUTOMATED_SENDER.test(from.address);
+          const automated = automatedMail(message);
+          const bounce = deliveryReport(message);
           const fixRule = fixRules.find((rule) => mailRuleMatches(rule.condition, facts));
-          const snippet = decodeEntities(String(message.snippet ?? "")).slice(0, 500);
-          const surface = mustSurfaceSignal(from.address, facts.subject, snippet);
+          const snippet = decodeHtmlEntities(String(message.snippet ?? "")).slice(0, 500);
+          const arrival = await arrivalSignal({ from: from.address, subject: facts.subject, snippet }, options.classify);
+          const surface = arrival.surface;
           // Our own campaign mail is seed evidence: no rule moves it and it is no work item (Nous 11/12); a must-surface alert from that sender is no campaign.
           const campaignMail = !surface && campaign.has(from.address.toLowerCase()) && campaignHeader(message);
           // A must-surface or example.invalid mail is never moved out of sight on arrival; a rule that fails leaves the mail queued for the copilot.
           const organizeRule = fixRule || surface || campaignMail || operatorReadsAccount([email, from.address]) ? undefined : organizeRules.find((rule) => mailRuleMatches(rule.condition, facts));
           const organized = organizeRule ? await this.modify(owner, pane, threadId, { account: email, action: RULE_THREAD_ACTION[organizeRule.action.type]!,
             ...(organizeRule.action.labels?.length ? { labelIds: organizeRule.action.labels } : {}) }, "agent", organizeRule.id).then(() => true, () => false) : false;
-          if (organized) await repository.updateRule(owner, organizeRule!.id, { appliedCount: (organizeRule!.appliedCount += 1), lastAppliedAt: now() });
+          if (organized && organizeRule) await repository.updateRule(owner, organizeRule.id, { appliedCount: (organizeRule.appliedCount += 1), lastAppliedAt: now() });
           // Score 6/11: `to` lets sentTo read a Bcc copy of our own SMTP send (crew@ via public-host Exim, Bcc space_mailbox_2) as that send.
           const to = parseParticipants([header(headersOf(message), "To"), header(headersOf(message), "Cc")].filter(Boolean).join(", ")).map((entry) => entry.address.toLowerCase());
           // C15: our own send copied to another of our accounts is no news and no work item (308 in 30 days, each cost a copilot run only to be skipped).
           const ownCopy = !surface && from.address.toLowerCase() !== email.toLowerCase() && own.has(from.address.toLowerCase());
-          await record(owner, { paneId: pane.id, type: "MAIL_RECEIVED", status: fixRule || organized || ownCopy || campaignMail || (automated && !surface) ? null : "PENDING", accountEmail: email, threadId, messageId: id,
+          const address = from.address.toLowerCase();
+          const system = arrival.system;
+          // A must-surface mail counts even from the operator's own address (Proxmox writes from info@example.invalid).
+          const important = !address ? null : (system || surface) || (address !== email.toLowerCase() && system !== false ? importantMailSignal(address, arrival.deadline, automated)
+            ?? (automated ? null : await knownCorrespondent(owner, address).catch(() => null)) : null);
+          // No rule id: the operator's restores and the offer guard still refuse it, and a refused one stays the copilot's item.
+          const settled = !paneSettings(pane).paused && !organized && !fixRule && !important && !campaignMail && !ownCopy && !imap && !operatorReadsAccount([email, address])
+            && await settledArchive(owner, email, address, facts.subject).catch(() => false)
+            && await this.modify(owner, pane, threadId, { account: email, action: "archive" }, "agent").then(() => true, () => false);
+          await record(owner, { paneId: pane.id, type: "MAIL_RECEIVED", status: fixRule || organized || settled || ownCopy || campaignMail || (automated && !surface) ? null : "PENDING", accountEmail: email, threadId, messageId: id,
             message: `New mail: ${facts.subject || "(no subject)"} from ${from.name || from.address}`,
-            payload: { from, to, subject: facts.subject, snippet, labelIds: facts.labelIds, receivedAt: iso(message.internalDate), automated, ...(surface ? { mustSurface: surface } : {}), ...(organized ? { organizedBy: organizeRule!.id } : {}),
+            payload: { from, to, subject: facts.subject, snippet, labelIds: facts.labelIds, receivedAt: iso(message.internalDate), automated, ...(bounce ? { bounce } : {}), ...(surface ? { mustSurface: surface } : {}), ...(important ? { important } : {}), ...(organized || settled ? { organizedBy: organized ? organizeRule!.id : "settled" } : {}),
               ...(ownCopy ? { ownCopy: true } : {}), ...(campaignMail ? { campaignMail: true } : {}) } });
           // The card does not wait for the copilot's CLI (2/12: 14 h at a usage limit); an archive later does not close it. A Skroutz order goes to Nous only.
           const skroutz = Boolean(surface) && skroutzOrder(`${from.address}\n${facts.subject}\n${snippet}`);
@@ -2182,12 +2256,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
               message: `${facts.subject || "(no subject)"} from ${from.name || from.address} (${surface}, ${email})`,
               payload: { mustSurface: surface, stated: { why: `Space brings ${surface} to you at once from any sender (operator 2/12); only you decide what happens with it.` }, ask: `"${facts.subject || "(no subject)"}" from ${from.name || from.address} in ${email} is ${surface}. Will you handle it, or tell the copilot what to do?` } });
           }
-          const address = from.address.toLowerCase();
-          const system = systemMailVerdict(facts.subject, snippet);
-          // A must-surface mail counts even from the operator's own address (Proxmox writes from info@example.invalid).
-          const important = !options.notice || !address ? null : (system || surface) || (address !== email.toLowerCase() && system !== false ? importantMailSignal(address, `${facts.subject}\n${snippet}`, automated)
-            ?? (automated ? null : await knownCorrespondent(owner, address).catch(() => null)) : null);
-          if (important) await Promise.resolve(options.notice!(owner, `important-mail:${email}:${id}`, `Important mail to ${email} (${important}) from ${from.name ? `${from.name} ` : ""}<${address}>, `
+          if (important && options.notice) await Promise.resolve(options.notice(owner, `important-mail:${email}:${id}`, `Important mail to ${email} (${important}) from ${from.name ? `${from.name} ` : ""}<${address}>, `
             + `${(iso(message.internalDate) ?? now()).slice(11, 16)} UTC: "${facts.subject || "(no subject)"}"${snippet ? `: ${snippet}` : ""}. Mail Copilot ${pane.paneName ?? pane.title} (${pane.id}) `
             + `${automated && !surface ? "skips automated senders" : "has it queued"}; the operator may be asleep: read it now (space_mail_read ${email} thread ${threadId}) and act, or see that the copilot does.`
             + (skroutz ? ` ${SKROUTZ_ORDER_NOTE}` : ""), true)).catch(() => undefined);
@@ -2343,7 +2412,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const mark = await record(owner, { paneId: pane.id, type: "NOTE", message: `Daily organize run ${day}: the whole inbox`, payload: { dailyRun: day } });
       const daily = await pass(true, active?.id ?? null).catch((error: unknown) => ({ created: 0, failed: [{ account: "all", message: error instanceof Error ? error.message : String(error) }] }));
       if (daily.failed.length) await record(owner, { paneId: pane.id, type: "NOTE", payload: { dailyRunOf: mark.id },
-        message: `Daily inbox scan failed for ${daily.failed.map((error) => `${error.account} (${error.message})`).join("; ")}; it is tried again in ${PASS_RETRY_MS / 60_000} minutes.`.slice(0, 1000) });
+        message: `Daily inbox scan failed for ${daily.failed.map((error) => `${error.account} (${error.message})`).join("; ")}; it is tried again in ${PASS_RETRY_MS / 60_000} minutes.` });
       return this.autostart(owner, pane);
     },
     /**
@@ -2363,6 +2432,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           + ` (${waiting.length} mail item${waiting.length === 1 ? "" : "s"} waiting). The run's kickoff follows at its first empty prompt; if it does not come up, restart it (space_restart_pane).`)).catch(() => undefined);
         return;
       }
+      if (heldForCompany(waiting)) { stalls.delete(pane.id); return; }
       // A CLI session that never got this run's kickoff (restarted by Space, Nous or the operator) gets it at its first empty prompt.
       if (waiting.length && await kickoff.newSession?.(pane).catch(() => false) && await this.autostart(owner, pane, true).catch(() => false)) { stalls.delete(pane.id); return; }
       // The run's status says nothing (31/10: RUNNING 13 hours, counters 0): only its last activity and what it took count.
@@ -2391,9 +2461,10 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       // A CLI busy with a turn is not stuck; a refused kick (a draft, a usage limit, a menu) is a failed one.
       if ((await kickoff.stuck?.(pane).catch(() => null)) ?? null) { state.attempts += 1; state.at = at; }
     },
-    /** New mail that made work items starts the pane's run on its own (operator 2026-10-27: the pane always runs). */
+    /** New mail that made work items starts the pane's run on its own (operator 2026-10-27: the pane always runs); ordinary mail waits NEW_MAIL_HOLD_MS (keepAlive starts it then). */
     async startForNewMail(owner: string, pane: Pane): Promise<boolean> {
-      return (await repository.countPendingItems(owner)) > 0 && this.autostart(owner, pane);
+      const waiting = await repository.listEvents(owner, { status: ["PENDING"] });
+      return waiting.length > 0 && !heldForCompany(waiting) && this.autostart(owner, pane);
     },
     syncState: (owner: string, email: string) => repository.getSyncState(owner, email),
     /** Every mail sent to the copilot to fix (Activity → Sent to AI), newest first: the request, the questions and answers, and the result. */
@@ -2451,7 +2522,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const scope = account ? { accountEmail: account.toLowerCase() } : {};
       const [logged, replies, received, own] = await Promise.all([repository.listEvents(owner, { ...scope, types: ["SENT", "REVIEW_DECIDED"], since: from }),
         repository.listActions(owner, { ...scope, actions: ["REPLY", "FORWARD"], since: from }), repository.listEvents(owner, { ...scope, types: ["MAIL_RECEIVED"], since: from }), ownAddresses(owner)]);
-      const ownDomains = [...own].filter((address) => !SHARED_MAIL_DOMAIN.test(address)).map((address) => address.slice(address.indexOf("@")));
+      const ownDomains = [...own].filter((address) => !sharedMail(address)).map((address) => address.slice(address.indexOf("@")));
       const fromUs = (event: MailCopilotEvent) => {
         const address = String((event.payload.from as { address?: string } | undefined)?.address ?? "").toLowerCase();
         return own.has(address) || ownDomains.some((domain) => address.endsWith(domain));
@@ -2471,7 +2542,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       }
       const sentTo = (recipients: string[], since: string): { state: "SENT" | "BOUNCED"; account: string; threadId: string; messageId: string | null } | null => {
         const wanted = recipients.map((address) => address.toLowerCase());
-        const domains = wanted.filter((address) => !SHARED_MAIL_DOMAIN.test(address)).map((address) => address.slice(address.indexOf("@")));
+        const domains = wanted.filter((address) => !sharedMail(address)).map((address) => address.slice(address.indexOf("@")));
         const ours = (address: string) => wanted.includes(address) || domains.some((domain) => address.endsWith(domain));
         // As the store's `since`: strictly after it, in whole milliseconds.
         const after = Date.parse(since);
@@ -2556,11 +2627,14 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   };
 }
 /** The run's closing line on the real inbox: Gmail's count per account, what the scan listed, why listed threads made no item, and the accounts not fully checked. */
-// Kept reasons that leave a thread in the inbox on purpose: an open item or review, a thread handed to the operator, an unsent draft, our own copy (C15).
-// 18/12 engproj:JOujiwQwCes1: own campaign mail stays on purpose (ed8c7e5e61, seed copies) and never gets an item; NOT HANDLED sent agents hunting it daily.
-const KEPT_FOR_A_REASON = new Set(["waiting", "NEEDS_USER", "DRAFTED", "ownCopy", "skroutzOrder", "campaignMail"]);
+// Kept reasons that leave a thread in the inbox on purpose: an open item or review, a thread handed to the operator, an unsent draft.
+// 20/12 engproj:Aers78y8m9lA: FIXED closes the operator's own hand-off, which may keep the mail in the inbox on their word (every run ended needsAction on it).
+const KEPT_FOR_A_REASON = new Set(["waiting", "NEEDS_USER", "DRAFTED", "skroutzOrder", "operatorRestored", "FIXED"]);
 // 14/12 engproj:tNCLYpX2kzvV: a Skroutz hand-off is recorded TRIAGED (12/12) yet stays in the inbox by operator rule; 51/51 runs a day failed on it and re-triaged it hourly.
-const keptAs = (event: MailCopilotEvent) => event.type === "TRIAGED" && event.payload.skroutzOrder === true ? "skroutzOrder" : event.type;
+// 22/12 report audit: the same order reported "skipped" is kept by the same rule; 9 of 47 runs called two such threads NOT HANDLED.
+const keptAs = (event: MailCopilotEvent) => (event.type === "TRIAGED" || event.type === "SKIPPED") && event.payload.skroutzOrder === true ? "skroutzOrder"
+  // 22/12 report audit: the restore guard tells the agent to leave such mail and report skipped; the run then called it NOT HANDLED.
+  : event.type === "SKIPPED" && event.payload.operatorRestored === true ? "operatorRestored" : event.type;
 export function inboxReport(counts: Array<{ account: string; threads: number | null; error: string | null }>, scan: { failed: MailThreadsPage["errors"]; listed: Record<string, number>; kept: Record<string, number> }) {
   const unchecked: string[] = [];
   const accounts = counts.map(({ account, threads, error }) => {
@@ -2579,12 +2653,12 @@ export function inboxReport(counts: Array<{ account: string; threads: number | n
   const keptSum = Object.values(scan.kept).reduce((sum, count) => sum + count, 0);
   // Kept is the scan's snapshot, the count is read after it; another pane can move mail in between (audit: kept 42 vs 41 in all).
   const delta = counted.length === accounts.length && keptSum > total ? `; the inbox changed after the scan (it kept ${keptSum}, Gmail counts ${total} now)` : "";
-  const label = (type: string) => type === "waiting" ? "waiting on an open item or review" : type === "skroutzOrder" ? "Skroutz order for the API runner" : type === "campaignMail" ? "own campaign mail" : type.toLowerCase().replace("_", " ");
+  const label = (type: string) => type === "waiting" ? "waiting on an open item or review" : type === "skroutzOrder" ? "Skroutz order for the API runner" : type === "operatorRestored" ? "brought back by the operator" : type.toLowerCase().replace("_", " ");
   const why = Object.entries(scan.kept).sort((a, b) => b[1] - a[1]).map(([type, count]) => `${count} ${label(type)}`);
   // 7/12 engproj:Zpf7yDain9Ld: 53 INBOX threads kept by old decisions (18 skipped, archived, labeled...) passed as done; only these keep a thread for a reason.
   const loose = Object.entries(scan.kept).filter(([type]) => !KEPT_FOR_A_REASON.has(type)).sort((a, b) => b[1] - a[1]);
   const looseSum = loose.reduce((sum, [, count]) => sum + count, 0);
-  const notHandled = looseSum ? `${looseSum} INBOX threads no open item, review or decision for you accounts for (${loose.map(([type, count]) => `${count} ${label(type)}`).join(", ")})` : null;
+  const notHandled = looseSum ? `${looseSum} INBOX threads no open item, review or decision accounts for (${loose.map(([type, count]) => `${count} ${label(type)}`).join(", ")})` : null;
   const text = `INBOX now (Gmail): ${accounts.map((entry) => `${entry.account} ${entry.threads ?? "?"}`).join(", ")} (${totalText})`
     + `${why.length ? `; kept in the inbox by an earlier decision: ${why.join(", ")}` : ""}${delta}${notHandled ? `; NOT HANDLED: ${notHandled}` : ""}${unchecked.length ? `; NOT CHECKED: ${unchecked.join("; ")}` : ""}.`;
   return { accounts, text, unchecked, needsAction: notHandled ? [...unchecked, notHandled] : unchecked };

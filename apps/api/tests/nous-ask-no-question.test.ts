@@ -8,9 +8,9 @@ const ask = (args: Record<string, unknown>) => createNousTools({} as unknown as 
 
 describe("space_ask_operator with nothing to answer", () => {
   it("holds status, FYI and acknowledge-only options", async () => {
-    expect(await ask({ title: "spaceapp-hz switches are on", body: "Both switches answer on the network." })).toMatchObject({ ok: false, refused: true, display: "Nothing to answer" });
-    expect(await ask({ title: "Upwork 44913614 waits on you", body: "", options: ["OK", "Εντάξει"] })).toMatchObject({ display: "Nothing to answer" });
-    expect((await ask({ title: "Did you turn on both switches?", body: "" })).result).toMatch(/never asks whether the operator did/);
+    expect(await ask({ title: "spaceapp-hz switches are on", body: "Both switches answer on the network.", asks: "NEWS" })).toMatchObject({ ok: false, refused: true, display: "Nothing to answer" });
+    expect(await ask({ title: "Upwork 44913614 waits on you", body: "", options: ["OK", "Εντάξει"], asks: "NEWS" })).toMatchObject({ display: "Nothing to answer" });
+    expect((await ask({ title: "Did you turn on both switches?", body: "", asks: "DONE_CHECK" })).result).toMatch(/never asks whether the operator did/);
   });
 
   it("lets a question, a proposal (the title, recommendation yes), a real choice or an approval through to the ask's other gates", async () => {

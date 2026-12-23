@@ -5,7 +5,7 @@ import { fetchOpenCodeAgentNames, type OpenCodeServerControl } from "@space/open
 import { makeSpaceId, nowIso, redactMemoryText, SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { cliUsageLimited } from "./agents-dashboard.js";
 import { loadClaudeNativeTurns, type createClaudeNativeRefRecorder } from "./claude-native-turns.js";
-import { cleanupNativeSettingsMenu, inspectedNativeModelId, type createNativeCliModelCatalog } from "./cli-native-model-picker.js";
+import { cleanupNativeSettingsMenu, inspectedNativeModelId, type createNativeCliModelCatalog } from "./cli-adapters/model-picker.js";
 import { codexDirectParityCodexHome, isClaudeDirectParityRuntime, isCodexDirectParityRuntime, isDeepSeekDirectParityRuntime, isOpenCodeDirectParityRuntime } from "./cli-parity.js";
 import { submitCliPrompt } from "./cli-prompt-submit.js";
 import { loadOmpTurnOpen } from "./omp-native-model.js";
@@ -18,7 +18,8 @@ import { roomOpenCodeInspection } from "./opencode-room-inspection.js";
 import { isCliPane } from "./pane-guards.js";
 import { selectRoomCliMenuRow } from "./room-cli-menu.js";
 import type { RoomCommandAction, RoomPaneObservation } from "./room-pane-control.js";
-import { claudeRoomState, roomOpenCodeTerminalState, roomPromptFingerprint, roomTerminalCommands, roomTerminalMode, roomTerminalState, styledRunsFor, type TerminalRun } from "./room-terminal-screen.js";
+import { styledRunsFor, type TerminalRun } from "./room-terminal-screen.js";
+import { claudeRoomState, RAIL_MODES, roomCommandRejected, roomOpenCodeTerminalState, roomPromptFingerprint, roomTerminalCommands, roomTerminalMode, roomTerminalState } from "./cli-adapters/screen.js";
 import { CLAUDE_GATEWAY_PROFILE } from "./claude-limit-move.js";
 import { isCodexAzureProfile } from "./codex-azure-profile.js";
 
@@ -230,7 +231,7 @@ export function createRoomCliControl(options: {
       if (base.state !== "EXITED" && base.state !== "ERROR") {
         base.state = rawState === "RUNNING" ? "RUNNING" : rawState === "WAITING_FOR_INPUT" ? "WAITING_FOR_INPUT" : "IDLE";
       }
-      base.modes = ["workspace", "read-only", "yolo", "plan"];
+      base.modes = ["workspace", "read-only", "ask", "auto", "yolo", "plan"];
     } else if (isClaudeDirectParityRuntime(session.runtimeId)) {
       const pids = await cliTerminalManager.activeSessionPids([session]).catch(() => null);
       const native = claudeNative = await loadClaudeNativeTurns({
@@ -257,6 +258,7 @@ export function createRoomCliControl(options: {
     if (session.runtimeId === "cli:claude") base.modes = ["default", "plan", "accept edits", "bypass permissions", "auto"];
     if (session.runtimeId === "cli:omp" || session.runtimeId === "cli:droid") base.modes = ["build", "plan"];
     if (session.runtimeId === "cli:qoder") base.modes = ["yolo", "auto mode", "don't ask", "default", "accept edits", "plan"];
+    if (RAIL_MODES[session.runtimeId]) base.modes = RAIL_MODES[session.runtimeId]!;
     base.modelId = await inspectedNativeModelId(session, readPaneNativeModelSettings, cliTerminalManager) ?? base.modelId;
     base.nativeMode = roomTerminalMode(session.runtimeId, screen.text, base.modes);
     // Report audit 10/12: a Claude pane on Space Gateway shows a pool's 'no_accounts' as an API error, never as a native limit, so its kick needs the row.
@@ -357,8 +359,8 @@ export function createRoomCliControl(options: {
         screen = await cliTerminalManager.observeRoomScreen(session.sessionId);
         if (screen.revision !== before.revision) break;
       }
-      if (typed && screen.revision === before.revision) throw new SpaceConflictError("CLI command produced no observable response.");
-      if (/unknown command|unrecognized command|invalid slash command/i.test(screen.text)) throw new SpaceConflictError("The CLI rejected the command.");
+      if (typed && screen.revision === before.revision) throw withHoldCode(new SpaceConflictError("CLI command produced no observable response."), "NO_SCREEN_CHANGE");
+      if (roomCommandRejected(screen.text)) throw new SpaceConflictError("The CLI rejected the command.");
       if (action.selection) screen = await selectRoomCliMenuRow({ screen, selection: action.selection, command: action.command,
         send: async (data, step) => { if (timedOut) throw new SpaceConflictError("The command timed out; nothing more was typed.");
           return cliTerminalManager.sendInput(session.sessionId, data, traceId, null, `${inputKey}:${step}`); },

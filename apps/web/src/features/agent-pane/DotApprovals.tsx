@@ -41,7 +41,7 @@ export function DotApprovals({ dot, sessionId, pending, onDecided, read = api.do
   }
   return <section className="dots-approvals" aria-label={t("{name} is waiting for approval", { name: dot.name })}>
     {items.map(item => <div key={item.invocationId} className="dots-approval" role="group" aria-label={t("Approval request {tool}", { tool: item.toolId })}>
-      <div><strong>{t("{name} wants to", { name: dot.name })}</strong><p>{item.approvalSummary ?? item.toolId}</p><small><code>{item.toolId}</code></small></div>
+      <div><strong>{t("{name} is waiting for approval", { name: dot.name })}</strong><p>{item.approvalSummary ?? item.toolId}</p></div>
       <div className="dots-approval-actions">
         <button type="button" disabled={busy !== null} onClick={() => void choose(item, "DECLINE")}>{t("Decline")}</button>
         <button type="button" className="dots-approval-approve" disabled={busy !== null} onClick={() => void choose(item, "APPROVE")}>

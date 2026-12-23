@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { Pane } from "@space/contracts";
-import type { SpaceStore } from "@space/runtime";
+import { eventSchema, type Event, type Pane } from "@space/contracts";
+import { makeSpaceId, nowIso, type SpaceStore } from "@space/runtime";
 import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.js";
 import type { SetupFunctionalChecks } from "./setup-production-actions.js";
 import { browserProfilePathFor } from "./browser-sessions.js";
@@ -10,6 +10,7 @@ import { browserProfilePathFor } from "./browser-sessions.js";
 /** Owns one temporary proof room; uses existing bounded host actions, never shared-session shutdown. */
 export function createSetupBrowserCheck(options: {
   store: SpaceStore; manager: BrowserSessionManagerWithHostHealth; origin: string; profileRoot: string;
+  publish?: (event: Event) => void;
 }): NonNullable<SetupFunctionalChecks["pane:browser"]> {
   const origin = new URL(options.origin);
   if (!["http:", "https:"].includes(origin.protocol) || origin.username || origin.password) {
@@ -58,6 +59,9 @@ export function createSetupBrowserCheck(options: {
           await rm(dirname(browserProfilePathFor(options.profileRoot, room.id, pane.id)), { recursive: true, force: true });
         }
         await options.store.deleteRoom(room.id);
+        // As every room delete (room-routes.ts): open room lists reload, or the wizard's page keeps showing "Test rooms 1".
+        options.publish?.(eventSchema.parse({ id: makeSpaceId("event"), roomId: null, paneId: null, turnId: null, workflowId: null,
+          traceId, type: "ROOM_DELETED", message: "Room deleted.", payload: {}, createdAt: nowIso() }));
       }
     }
   };

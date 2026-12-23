@@ -29,6 +29,19 @@ describe("Anthropic compression across turns", () => {
     expect(first.messages[1]!.content[0]!.content).toBe(log("alpha"));
   });
 
+  it("never shortens a log or JSON in the Cache-safe profile, only in Token", async () => {
+    const strategies = (outcome: Awaited<ReturnType<typeof compressAnthropicBodyAsync>>) => outcome.blocks.flatMap((block) => (block.action.kind === "compressed" ? [block.action.strategy] : []));
+    const rows = JSON.stringify(Array.from({ length: 80 }, (_, id) => ({ id, status: "ok", note: `row ${id} finished` })), null, 2);
+    const body = { messages: [assistant("a"), user("a", log("alpha")), assistant("b"), user("b", rows)] };
+    for (const codeText of ["ON", "OFF"] as const) {
+      const token = await compressAnthropicBodyAsync(body, { run: real, timeBudgetMs: 5000, codeText, profile: "TOKEN" });
+      expect(strategies(token)).toEqual([expect.not.stringMatching("lossless_fold"), "smart_crusher"]);
+      // Folds only: their exact inverse gives back every byte.
+      const cacheSafe = strategies(await compressAnthropicBodyAsync(body, { run: real, timeBudgetMs: 5000, codeText, profile: "CACHE" }));
+      expect(cacheSafe.every((strategy) => strategy === "lossless_fold")).toBe(true);
+    }
+  });
+
   it("keeps a block raw for the rest of its conversation after it missed the budget", async () => {
     const cache = new CompressionCache();
     const rawBlocks = new RawBlockRegistry();

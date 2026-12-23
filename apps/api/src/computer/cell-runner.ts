@@ -33,7 +33,7 @@ const isTurn = (v: unknown): v is CellTurnRequest => {
   const t = v as CellTurnRequest;
   if (!t || typeof t !== "object" || !t.upstream || typeof t.upstream !== "object") return false;
   const { baseUrl, apiKey, headers } = t.upstream;
-  return MODEL.test(t.model) && /^(?:none|minimal|low|medium|high|xhigh|max)$/.test(t.effort) && (t.fallbackModel === null || MODEL.test(t.fallbackModel))
+  return MODEL.test(t.model) && ["none", "minimal", "low", "medium", "high", "xhigh", "max"].includes(t.effort) && (t.fallbackModel === null || MODEL.test(t.fallbackModel))
     && typeof t.system === "string" && t.system.length <= NOUS_SYSTEM_MAX_CHARS && typeof t.prompt === "string" && t.prompt.trim() !== "" && t.prompt.length <= NOUS_PROMPT_MAX_CHARS
     && Number.isInteger(t.maxTurns) && t.maxTurns >= 1 && t.maxTurns <= 99 && Number.isInteger(t.timeoutMs) && t.timeoutMs >= 10_000 && t.timeoutMs <= CELL_TURN_MAX_MS
     && typeof t.shell === "boolean" && typeof t.mcpUrl === "string" && NOUS_MCP_URL.test(t.mcpUrl) && typeof t.mcpToken === "string" && TOKEN.test(t.mcpToken)
@@ -121,6 +121,7 @@ export function createCellRunnerServer(driver: CellDriver, token: string): Serve
     void (async () => {
       const path = await browserTargetPath(await driver.cdp!(tenantId));
       const guest = await driver.cdp!(tenantId);
+      // format: http-header
       const pass = req.rawHeaders.flatMap((value, i, all) => (i % 2 === 0 && !/^(?:authorization|host)$/i.test(value) ? [`${value}: ${all[i + 1]}\r\n`] : []));
       guest.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:9222\r\n${pass.join("")}\r\n`);
       if (head.length) guest.write(head);

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dummyTurnInputSchema } from "@space/contracts";
-import { InMemorySpaceStore } from "@space/runtime";
+import { InMemorySpaceStore, SpaceNotFoundError } from "@space/runtime";
 import { classifyOpenCodeExecutorFailure, runOpenCodeAgentTurn } from "../src/activities.js";
 import { buildCodexAppServerTurnWorkflowId } from "../src/ids.js";
 
@@ -46,6 +46,14 @@ describe("OpenCode turn activity", () => {
     expect(result.status).toBe("FAILED");
     expect(store.getLatestSpaceAgentRun(session.sessionId)).toMatchObject({ status: "FAILED", errorCode: "OPENCODE_TURNS_DISABLED" });
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("ends as FAILED when its room was deleted during the turn, and still reports a run missing from a living room (SPACEAPP-WORKER-3)", async () => {
+    const { store, input } = executionFixture();
+    vi.spyOn(store, "updateSpaceAgentRunByWorkflowId").mockImplementation(() => { throw new SpaceNotFoundError("Space agent run was not found."); });
+    await expect(runOpenCodeAgentTurn(input, { env: {}, completionStore: store })).rejects.toThrow("Space agent run was not found.");
+    vi.spyOn(store, "getRoom").mockImplementation(() => { throw new SpaceNotFoundError("Room was not found."); });
+    expect((await runOpenCodeAgentTurn(input, { env: {}, completionStore: store })).status).toBe("FAILED");
   });
 
   it("requires a provider session before any network request", async () => {
@@ -117,9 +125,11 @@ describe("OpenCode turn activity", () => {
   });
 
   it("classifies executor timeouts separately from other failures without leaking error objects", () => {
-    expect(classifyOpenCodeExecutorFailure(new Error("request timed out after 60000ms"))).toMatchObject({
-      reasonCode: "OPENCODE_TURN_TIMEOUT", metadata: { executorFailure: { kind: "timeout", name: "Error" } }
+    expect(classifyOpenCodeExecutorFailure(new DOMException("The operation was aborted due to timeout", "TimeoutError"))).toMatchObject({
+      reasonCode: "OPENCODE_TURN_TIMEOUT", metadata: { executorFailure: { kind: "timeout", name: "TimeoutError" } }
     });
+    // Φ3 (38): words of an error never make it a timeout.
+    expect(classifyOpenCodeExecutorFailure(new Error("The model said: timeout"))).toMatchObject({ reasonCode: "OPENCODE_EXECUTOR_FAILED" });
     const generic = classifyOpenCodeExecutorFailure(new TypeError("socket hang up"));
     expect(generic).toMatchObject({ reasonCode: "OPENCODE_EXECUTOR_FAILED", message: "socket hang up",
       metadata: { executorFailure: { kind: "unknown", name: "TypeError" } } });

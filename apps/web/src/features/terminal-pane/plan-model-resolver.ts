@@ -2,8 +2,9 @@ import type { ClipboardItem } from "@space/contracts";
 
 export interface PlanStepModelCandidate {
   title: string;
+  modelId?: string;
+  reasoningEffort?: string;
   agent?: string | null;
-  notes?: string | null;
 }
 
 export function isLikelyModelDescriptor(str: string): boolean {
@@ -36,7 +37,7 @@ export function isLikelyModelDescriptor(str: string): boolean {
     lower.includes("sonnet") ||
     lower.includes("opus") ||
     lower.includes("pickle") ||
-    /\b(low|medium|high|xhigh)\b/i.test(lower)
+    lower.split(/\W+/).some((word) => ["low", "medium", "high", "xhigh"].includes(word))
   );
 }
 
@@ -55,7 +56,10 @@ export function resolveStepModel(
   step: PlanStepModelCandidate,
   plan?: Pick<ClipboardItem, "minimumModel" | "minimumReasoning"> | null
 ): string | null {
-  // 1. Check title for bracketed model specification, e.g. [gpt-6.1-sol / high] or [opencode/deepseek-v4-flash-free]
+  // 1. The step's own model field
+  if (step.modelId) return `${step.modelId}${step.reasoningEffort ? ` · ${step.reasoningEffort}` : ""}`;
+
+  // 2. Check title for bracketed model specification, e.g. [gpt-6.1-sol / high] or [opencode/deepseek-v4-flash-free]
   const titleBracketMatch = step.title.match(/\[([^\]]+)\]/);
   if (titleBracketMatch) {
     const candidate = titleBracketMatch[1]?.trim();
@@ -64,25 +68,10 @@ export function resolveStepModel(
     }
   }
 
-  // 2. Check notes for Recommended model or Model declaration
-  if (step.notes) {
-    const notesMatch = step.notes.match(
-      /(?:Recommended model|Model):\s*([a-zA-Z0-9_\-./]+)(?:;\s*reasoning:\s*([a-zA-Z0-9_-]+))?/i
-    );
-    if (notesMatch) {
-      const model = notesMatch[1]?.trim();
-      const reasoning = notesMatch[2]?.trim();
-      if (model) {
-        return reasoning ? `${model} · ${reasoning}` : model;
-      }
-    }
-  }
-
   // 3. Check step.agent if it looks like an actual model (and not a runtime/session failure disclaimer)
   if (
     step.agent &&
-    !step.agent.toLowerCase().includes("unavailable") &&
-    !step.agent.toLowerCase().includes("runtime model id")
+    !step.agent.toLowerCase().includes("unavailable")
   ) {
     if (isLikelyModelDescriptor(step.agent)) {
       return normalizeModelDisplay(step.agent);

@@ -1,3 +1,5 @@
+import { publicInstall } from "../pane-visibility/server-modules.js";
+
 export type OskCliCommand = {
   id: string;
   label: string;
@@ -48,6 +50,10 @@ export const PROMOTE_PROMPT = OSK_CLI_COMMANDS.find((c) => c.id === "promote")!.
 // Runtimes with a native /goal command; others leave the shortcut out.
 const GOAL_RUNTIME_IDS: ReadonlySet<string> = new Set(["cli:claude"]);
 
+// Prompts for Space's own repositories and merge queue; a public install has neither.
+const OWN_SERVER_SHORTCUT_IDS: ReadonlySet<string> = new Set(["deploy", "promote", "clean_worktree"]);
+export const cliShortcutOnThisInstall = (id: string): boolean => !(publicInstall() && OWN_SERVER_SHORTCUT_IDS.has(id));
+
 export const PINNED_CLI_SHORTCUT_ID = "continue";
 // Runtime-specific transcript key (Codex Ctrl+T, Claude Code Ctrl+O); appended after the fixed list.
 export const TRANSCRIPT_CLI_SHORTCUT_ID = "transcript";
@@ -67,7 +73,7 @@ export function normalizeHiddenCliShortcuts(value: unknown): string[] {
 // Keeps the given order, drops hidden entries and never hides or moves Continue off the first cell.
 export function orderVisibleCliShortcuts(commands: readonly OskCliCommand[], hiddenIds: readonly string[] = []): OskCliCommand[] {
   const hidden = new Set(hiddenIds);
-  const visible = commands.filter((command) => command.id === PINNED_CLI_SHORTCUT_ID || !hidden.has(command.id));
+  const visible = commands.filter((command) => command.id === PINNED_CLI_SHORTCUT_ID || (!hidden.has(command.id) && cliShortcutOnThisInstall(command.id)));
   return [
     ...visible.filter((command) => command.id === PINNED_CLI_SHORTCUT_ID),
     ...visible.filter((command) => command.id !== PINNED_CLI_SHORTCUT_ID)
@@ -81,12 +87,32 @@ export type CliModeShortcut = { text: string; enter: boolean; prefix?: string } 
 // TUIs whose current Plan/Build mode Space reads from the screen (cli-build-mode.ts).
 const CLI_BUILD_MODE_RUNTIME_IDS: ReadonlySet<string> = new Set([
   "cli:opencode", "cli:codex", "cli:cursor", "cli:gemini", "cli:deepseek", "cli:copilot", "cli:claude",
-  "cli:kimi", "cli:grok", "cli:hermes", "cli:omp", "cli:qoder", "cli:droid"
+  "cli:kimi", "cli:grok", "cli:hermes", "cli:omp", "cli:qoder", "cli:droid", "cli:qwen"
 ]);
+
+// Where a TUI's own command differs from the shared list (read on the real CLIs, 2026-12-22); null: it has none, so the menu leaves it out.
+// Grok's Enter only completes a bare "/usage"; Codex shows its shortcuts on a plain "?".
+const NATIVE_COMMANDS: Record<string, Record<string, Pick<OskCliCommand, "text" | "enter"> | null>> = {
+  "cli:codex": { help: { text: "?", enter: false } },
+  "cli:copilot": { status: { text: "/context" } },
+  "cli:cursor": { status: { text: "/about" }, help: null },
+  "cli:deepseek": { usage: { text: "/context" } },
+  "cli:droid": { usage: { text: "/stats" } },
+  "cli:gemini": { status: { text: "/context" } },
+  "cli:grok": { status: { text: "/session-info" }, usage: { text: "/usage " } },
+  "cli:omp": { status: { text: "/session" }, help: { text: "/hotkeys" } },
+  "cli:opencode": { usage: { text: "/stats" } }
+};
+
+/** The shortcut as this CLI understands it, or null when it has no such command. */
+export function nativeCliCommand(command: OskCliCommand, runtimeId: string): OskCliCommand | null {
+  const native = NATIVE_COMMANDS[runtimeId]?.[command.id];
+  return native === null ? null : { ...command, ...native };
+}
 
 const runtimeShortcutCommands = new Map<string, readonly OskCliCommand[]>();
 
-/** The shortcut menu for one CLI: mode controls it does not have are left out instead of failing. */
+/** The shortcut menu for one CLI: controls and commands it does not have are left out instead of failing. */
 export function cliShortcutCommandsForRuntime(runtimeId: string | null | undefined): readonly OskCliCommand[] {
   if (!runtimeId) return OSK_CLI_COMMANDS;
   let commands = runtimeShortcutCommands.get(runtimeId);
@@ -95,7 +121,8 @@ export function cliShortcutCommandsForRuntime(runtimeId: string | null | undefin
       command.id === "plan_goal" ? GOAL_RUNTIME_IDS.has(runtimeId) :
       command.action !== "plan" && command.action !== "build" && command.action !== "permissions"
         ? true
-        : cliModeShortcutAvailable(runtimeId, command.action));
+        : cliModeShortcutAvailable(runtimeId, command.action))
+      .flatMap((command) => nativeCliCommand(command, runtimeId) ?? []);
     runtimeShortcutCommands.set(runtimeId, commands);
   }
   return commands;
@@ -104,7 +131,7 @@ export function cliShortcutCommandsForRuntime(runtimeId: string | null | undefin
 /** Whether a CLI has a native control for a mode shortcut, so menus can hide the ones it lacks. */
 export function cliModeShortcutAvailable(runtimeId: string, action: "plan" | "build" | "permissions"): boolean {
   if (action === "build") {
-    return runtimeId === "cli:qwen" || CLI_BUILD_MODE_RUNTIME_IDS.has(runtimeId);
+    return CLI_BUILD_MODE_RUNTIME_IDS.has(runtimeId);
   }
   return !("unavailable" in resolveCliModeShortcut(runtimeId, action));
 }
@@ -112,7 +139,6 @@ export function cliModeShortcutAvailable(runtimeId: string, action: "plan" | "bu
 // Commands refer to the installed native TUIs, not provider/model names.
 export function resolveCliModeShortcut(runtimeId: string, action: "plan" | "build" | "permissions"): CliModeShortcut {
   if (action === "build") {
-    if (runtimeId === "cli:qwen") return { text: "/approval-mode default", enter: true };
     if (!CLI_BUILD_MODE_RUNTIME_IDS.has(runtimeId)) return { unavailable: "This CLI does not expose this mode control." };
     // Remaining TUIs expose a mode cycle or a toggle, selected from live state.
     return { unavailable: "Build mode requires the current native CLI mode." };
@@ -123,7 +149,7 @@ export function resolveCliModeShortcut(runtimeId: string, action: "plan" | "buil
     "cli:gemini": ["/plan", "/permissions"],
     "cli:qwen": ["/plan", "/approval-mode"],
     "cli:kimi": ["/plan", "/permission"],
-    "cli:grok": ["/plan", "/always-approve"],
+    "cli:grok": ["/plan", ""],
     "cli:cursor": ["/plan", "/settings"],
     "cli:copilot": ["/plan", "/permissions"],
     "cli:hermes": ["/plan", "/yolo"],
@@ -136,13 +162,13 @@ export function resolveCliModeShortcut(runtimeId: string, action: "plan" | "buil
   if (runtimeId === "cli:hermes" && action === "plan") return { text: "/plan ", enter: false };
   if (["cli:copilot", "cli:gemini"].includes(runtimeId) && action === "plan") return { text: "\u001b[Z", enter: false };
   if (runtimeId === "cli:deepseek") return { text: action === "plan" ? "\u001b[Z" : "\u0019", enter: false };
-  // Qoder cycles its permission modes on Shift+Tab (app:cyclePermissionMode).
-  if (runtimeId === "cli:qoder" && action === "permissions") return { text: "\u001b[Z", enter: false };
+  // Qoder and Grok cycle their permission modes on Shift+Tab; Grok's /always-approve only fails to save Space's read-only config.
+  if ((runtimeId === "cli:qoder" || runtimeId === "cli:grok") && action === "permissions") return { text: "\u001b[Z", enter: false };
   // Droid toggles Spec mode on Shift+Tab and cycles its autonomy level on Ctrl+L.
   if (runtimeId === "cli:droid") return { text: action === "plan" ? "\u001b[Z" : "\u000c", enter: false };
   if (runtimeId === "cli:opencode") {
-    if (action === "plan") return { text: "\t", enter: false };
-    return { prefix: "\u0010", text: "auto-approve permissions", enter: false };
+    if (action === "plan") return { text: "\u001b[Z", enter: false };
+    return { prefix: "\u0010", text: "permissions", enter: false };
   }
   const command = commands[runtimeId]?.[action === "plan" ? 0 : 1];
   return command ? { text: command, enter: true } : { unavailable: "This CLI does not expose this mode control." };

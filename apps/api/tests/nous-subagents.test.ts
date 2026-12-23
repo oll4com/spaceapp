@@ -200,6 +200,12 @@ describe("Nous's helpers (space_subagents)", () => {
       expect(listed.filter((name) => NOUS_SUBAGENT_EXCLUDED.has(name))).toEqual([]);
       const refused = (await rpc(token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "space_ask_operator", arguments: {} } })).json().result;
       expect(refused).toEqual({ content: [{ type: "text", text: "space_ask_operator stays with Nous: say in your report what it should do." }], isError: true });
+      // Step 17 (y53qIzTT8fWv): a mail a helper reads could steer it, so the server refuses its writes outside pane and plan work.
+      for (const name of ["space_mail_modify", "space_alarm_update", "space_skill_save", "space_site_signin_record"]) {
+        expect(listed).not.toContain(name);
+        expect((await rpc(token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: {} } })).json().result.content[0].text, name).toBe(`${name} stays with Nous: say in your report what it should do.`);
+      }
+      expect(callTool).not.toHaveBeenCalled();
       await rpc(token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "space_read_pane", arguments: { room: "Main", pane: "Andy" }, _meta: { "claudecode/toolUseId": "toolu_h1" } } });
       expect(callTool).toHaveBeenCalledWith(owner, turnId, "space_read_pane", { room: "Main", pane: "Andy" }, "toolu_h1", { subagentId: helperId, title: "Alex" });
       // The parent's own turn token is not a helper's.

@@ -94,7 +94,7 @@ export type DesignPreviewer = (input: DesignRenderInput) => Promise<DesignPrevie
 export function createDesignPreviewer(options: DesignRendererOptions = {}): DesignPreviewer {
   return async (input) => {
     const report = JSON.parse(await (options.run ?? runRender)(renderRequest(input), options.timeoutMs ?? 20_000, "--html")) as Partial<DesignPreview>;
-    if (typeof report.html !== "string" || !report.html.startsWith("<!doctype html>")) throw new SpaceConflictError("The design preview returned no document.");
+    if (typeof report.html !== "string" || !report.html.startsWith("<!doctype html>")) throw new SpaceConflictError("The design preview returned no document."); // format: html
     return { html: report.html, scriptHash: typeof report.scriptHash === "string" && /^sha256-[A-Za-z0-9+/=]+$/.test(report.scriptHash) ? report.scriptHash : null };
   };
 }

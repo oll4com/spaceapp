@@ -41,7 +41,7 @@ function Harness({ actions, overrides = {}, onState }: {
       navigation={{
         desktopToolbarActions: [], roomToolbarActions: [], workspaceNavigationActions: [], workspaceDetailActionIds: [], isAdminMode: false,
         canAdmin: false, onModeChange: vi.fn(), runDesktopAction: vi.fn(), renderDesktopCreateTools: () => null, renderWorkspaceAction: () => null,
-        setWorkspaceNavigationDetail: vi.fn(), availablePanes: 14, emptySlots: undefined
+        setWorkspaceNavigationDetail: vi.fn(), availablePanes: 14, emptySlots: undefined, searchTargets: undefined
       }}
       hiddenRailIds={[]}
       footer={<span data-testid="footer" />}

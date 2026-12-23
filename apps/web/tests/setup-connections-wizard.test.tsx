@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -211,17 +211,17 @@ describe("SetupConnectionsWizard", () => {
       />
     );
 
-    expect(await screen.findByText("1 of 2 functional")).toBeTruthy();
-    expect(screen.getByText("0 live verified")).toBeTruthy();
-    expect(screen.getByText("1 needs setup")).toBeTruthy();
+    expect(await screen.findByText("1 of 2 ready")).toBeTruthy();
+    expect(screen.getByText("0 answered a live check")).toBeTruthy();
+    expect(screen.getByText("1 need attention")).toBeTruthy();
     expect(screen.getByText("Codex")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Check all CLIs" }));
     await waitFor(() => expect(checkClient.startSetupConnectionChecks).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("1 of 2 completed")).toBeTruthy();
-    expect(screen.getByText("1 live verified")).toBeTruthy();
-    expect(screen.getByText("6 steps completed")).toBeTruthy();
-    expect(screen.getAllByText("Verified")).toHaveLength(2);
+    expect(await screen.findByText("1 of 2 checked")).toBeTruthy();
+    expect(screen.getByText("1 answered a live check")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Ready to use" })).getByText("Working")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Needs attention" })).getByRole("heading", { name: "DeepSeek CLI" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Finish for now" }));
     await waitFor(() => expect(finish).toHaveBeenCalledTimes(1));
@@ -252,15 +252,29 @@ describe("SetupConnectionsWizard", () => {
       />
     );
 
-    expect(await screen.findByText("2 of 2 functional")).toBeTruthy();
-    expect(screen.getByText("Quota limited")).toBeTruthy();
-    expect(screen.getByText("Provider failed")).toBeTruthy();
-    expect(screen.queryByText("Connect")).toBeNull();
+    expect(await screen.findByText("0 of 2 ready")).toBeTruthy();
+    expect(screen.getByText("Limit reached")).toBeTruthy();
+    expect(screen.getByText("No answer")).toBeTruthy();
+    expect(screen.queryByText("Sign in")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Check live response for Kimi Code CLI" }));
     await waitFor(() => {
       expect(checkClient.startSetupConnectionCheck).toHaveBeenCalledWith("cli:kimi");
     });
+  });
+
+  it("offers no check where nothing can be checked, and only a new check where the plan is missing", async () => {
+    const claude = { ...connection("cli:claude", "Claude Code CLI", "FUNCTIONAL"), reasonCode: "READY_WITHOUT_LIVE_CHECK", actions: [] };
+    const kimi = { ...connection("cli:kimi", "Kimi Code CLI", "NEEDS_SETUP"), reasonCode: "PLAN_REQUIRED", actions: ["VERIFY" as const] };
+    const data = overview([claude, kimi], true);
+    render(<SetupConnectionsWizard embedded open checks={checks(replay(checkRun(), data))} finish={vi.fn(async () => data)}
+      loadOverview={vi.fn(async () => data)} onOpenChange={vi.fn()} openLogin={vi.fn()} />);
+    const ready = await screen.findByRole("region", { name: "Ready to use" });
+    expect(within(ready).getByText("Ready")).toBeTruthy();
+    expect(within(ready).queryByRole("button")).toBeNull();
+    expect(screen.getByText("Plan needed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Check live response for Kimi Code CLI" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Finish for now" })).toBeNull();
   });
 
   it("recovers missing SSE progress through durable replay after a reconnect error", async () => {
@@ -304,10 +318,10 @@ describe("SetupConnectionsWizard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Check all CLIs" }));
     await waitFor(() => expect(checkClient.openSetupConnectionCheckStream).toHaveBeenCalled());
     act(() => source.emit("error"));
-    expect(await screen.findByText(/Live progress is reconnecting/i)).toBeTruthy();
+    expect(await screen.findByText(/Reconnecting to the live progress/i)).toBeTruthy();
     await waitFor(() => expect(getReplay).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("2 of 2 completed")).toBeTruthy();
-    expect(screen.getByText("1 live verified")).toBeTruthy();
+    expect(await screen.findByText("2 of 2 checked")).toBeTruthy();
+    expect(screen.getByText("1 answered a live check")).toBeTruthy();
   });
 
   it("keeps the SSE stream open for the canonical overview after a terminal run event", async () => {
@@ -349,7 +363,7 @@ describe("SetupConnectionsWizard", () => {
     expect(source.close).not.toHaveBeenCalled();
 
     act(() => source.emit("overview", completedOverview));
-    expect(await screen.findByText("1 live verified")).toBeTruthy();
+    expect(await screen.findByText("1 answered a live check")).toBeTruthy();
   });
 
   it("recovers an active server run after the wizard remounts", async () => {
@@ -388,7 +402,7 @@ describe("SetupConnectionsWizard", () => {
     );
 
     await waitFor(() => expect(checkClient.getSetupConnectionCheckReplay).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("1 of 2 completed")).toBeTruthy();
+    expect(await screen.findByText("1 of 2 checked")).toBeTruthy();
   });
 
   it("finishes for now without losing the active run on reopen", async () => {
@@ -427,7 +441,7 @@ describe("SetupConnectionsWizard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reopen setup" }));
     expect(await screen.findByRole("heading", { name: "Setup & connections" })).toBeTruthy();
     await waitFor(() => expect(checkClient.getSetupConnectionCheckReplay).toHaveBeenCalledTimes(2));
-    expect(screen.getByText("1 of 2 completed")).toBeTruthy();
+    expect(screen.getByText("1 of 2 checked")).toBeTruthy();
   });
 
   it("closes for terminal login and reopens when the CLI becomes functional", async () => {
@@ -455,7 +469,7 @@ describe("SetupConnectionsWizard", () => {
     await waitFor(() => expect(openLogin).toHaveBeenCalledWith("cli:codex"));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(true));
-    expect(await screen.findByText("Codex CLI is functional. Continue with the next tool when you are ready.")).toBeTruthy();
+    expect(await screen.findByText("Codex CLI is ready to use.")).toBeTruthy();
   });
 
   it("reopens with a retry path after login observation times out", async () => {
@@ -479,7 +493,7 @@ describe("SetupConnectionsWizard", () => {
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(true));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/still not functional/i);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/did not finish/i);
     expect(screen.getByRole("button", { name: "Connect Codex CLI" })).toBeTruthy();
   });
 
@@ -502,7 +516,7 @@ describe("SetupConnectionsWizard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Connect Claude Code CLI" }));
 
     expect((await screen.findByRole("alert")).textContent).toMatch(/does not support terminal login/i);
-    expect(screen.queryByText(/Complete login in the Claude Code CLI terminal/i)).toBeNull();
+    expect(screen.queryByText(/Sign in using the Claude Code CLI terminal/i)).toBeNull();
   });
 
   it("opens maintenance for unavailable runtimes that require host repair", async () => {
@@ -584,7 +598,7 @@ describe("SetupConnectionsWizard", () => {
 
     const css = readFileSync("src/features/setup-connections/setup-connections.css", "utf8");
     expect(css).toMatch(/@media \(max-width: 42rem\)[\s\S]*place-items: end center/);
-    expect(css).toMatch(/@media \(max-width: 42rem\)[\s\S]*border-radius: 12px 12px 0 0/);
+    expect(css).toMatch(/@media \(max-width: 42rem\)[\s\S]*border-radius: var\(--space-radius-md\) var\(--space-radius-md\) 0 0/);
     expect(css).not.toContain("!important");
   });
 });

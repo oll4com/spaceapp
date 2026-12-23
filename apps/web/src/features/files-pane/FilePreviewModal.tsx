@@ -253,10 +253,10 @@ function SimpleMarkdownRenderer({ content }: { content: string }) {
         <blockquote
           key={i}
           style={{
-            borderLeft: "3px solid var(--modern-accent, #61d2c3)",
+            borderLeft: "3px solid var(--modern-accent, var(--room-accent, #8fabff))",
             margin: "8px 0",
             padding: "6px 14px",
-            background: "rgba(97, 210, 195, 0.06)",
+            background: "color-mix(in srgb, var(--modern-accent, var(--room-accent, #8fabff)) 6%, transparent)",
             color: "var(--modern-muted, #95a4b1)",
             borderRadius: "0 4px 4px 0"
           }}

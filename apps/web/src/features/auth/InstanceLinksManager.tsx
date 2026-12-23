@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { api, type InstanceLink, type InstanceLinkEvent, type InstanceLinkSyncCategory, type InstanceLinkVersion } from "../../api.js";
 import { SPACE_CLIPBOARD_CAPTURE_OPT_OUT_ATTRIBUTE } from "../clipboard-dock/clipboard-events.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
-import { SettingsLabel } from "../settings/SettingsLabel.js";
+import { SettingsFold } from "../settings/SettingsLabel.js";
 import { InfoTip } from "../ui-controls/InfoTip.js";
 import { STATUS_LABELS } from "../nous/NousRequests.js";
 import { signVaultOperatorRequest } from "../vault/vault-client.js";
@@ -113,9 +113,8 @@ export function InstanceLinksManager() {
 
   if (hidden) return null;
   return <section aria-label={t("Linked SpaceApps")} className="google-accounts-manager">
-    <div className="settings-flat-row" style={{ gridTemplateColumns: "1fr" }}>
-      <SettingsLabel label="Linked SpaceApps" help="Other SpaceApps this one's Nous manages. In the other SpaceApp, open Settings > Account > Mobile app, Pair a phone, Copy code for another SpaceApp, and paste it here within 2 minutes." />
-    </div>
+    <SettingsFold label="Linked SpaceApps" state={links?.length ? t("{count} linked", { count: links.length }) : links ? t("No SpaceApp is linked.") : null}
+      help="Other SpaceApps this one's Nous manages. In the other SpaceApp, open Settings > Account > Mobile app, Pair a phone, Copy code for another SpaceApp, and paste it here within 2 minutes.">
     <form {...{ [SPACE_CLIPBOARD_CAPTURE_OPT_OUT_ATTRIBUTE]: "off" }} onSubmit={(event) => { event.preventDefault(); void link(); }}>
       <div className="settings-flat-row" style={WRAP}>
         <label className="settings-flat-row-copy" style={{ flex: "1 1 100%" }}><small>{t("Pairing code")}</small>
@@ -139,7 +138,6 @@ export function InstanceLinksManager() {
     </form>
     {versions ? <p className="settings-flat-note">{t("This SpaceApp runs {version} ({commit}).", { version: versions.local.version, commit: short(versions.local.commit) })}
       {versions.local.syncing ? "" : ` ${t("Linked SpaceApps do not follow it from here.")}`}</p> : null}
-    {links !== null && links.length === 0 ? <p className="settings-flat-note">{t("No SpaceApp is linked.")}</p> : null}
     {(links ?? []).map((entry) => <Fragment key={entry.id}>
       <div className="settings-flat-row" style={{ gridTemplateColumns: "1fr" }}>
         <span className="settings-flat-row-copy" style={{ minWidth: 0 }}>
@@ -177,6 +175,7 @@ export function InstanceLinksManager() {
     </Fragment>)}
     {note ? <p className="settings-flat-note" role="status">{note}</p> : null}
     {error ? <p className="settings-flat-note" role="alert">{error}</p> : null}
+    </SettingsFold>
   </section>;
 }
 

@@ -47,12 +47,19 @@ export function formatNousClientHeader(context: Partial<NousClientContext>): str
 }
 
 function fromUserAgent(ua: string): Pick<NousClientContext, "os" | "form"> {
+  // format: http-header
   if (/Android/i.test(ua)) return { os: "ANDROID", form: /Mobile/i.test(ua) ? "PHONE" : "TABLET" };
+  // format: http-header
   if (/iPhone|iPod/i.test(ua)) return { os: "IOS", form: "PHONE" };
+  // format: http-header
   if (/iPad/i.test(ua)) return { os: "IOS", form: "TABLET" };
+  // format: http-header
   if (/CrOS/i.test(ua)) return { os: "CHROMEOS", form: "DESKTOP" };
+  // format: http-header
   if (/Windows NT/i.test(ua)) return { os: "WINDOWS", form: "DESKTOP" };
+  // format: http-header
   if (/Macintosh|Mac OS X/i.test(ua)) return { os: "MACOS", form: "DESKTOP" };
+  // format: http-header
   if (/X11|Linux/i.test(ua)) return { os: "LINUX", form: "DESKTOP" };
   return {};
 }

@@ -38,6 +38,10 @@ describe("fetchPublicUrl", () => {
     const options = { timeoutMs: 2000, resolver: async () => [{ address: "127.0.0.1", family: 4 }], allowAddress: (address: string) => address === "127.0.0.1" };
     const page = await fetchPublicUrl(`http://public.example:${port}/`, options);
     expect(page).toMatchObject({ status: 200, ok: true, text: "<title>Public</title>" });
+    expect(page.truncated).toBeUndefined();
+    // A body past maxBytes is cut there and says so (Nous's web read names it); one of exactly maxBytes is whole.
+    expect(await fetchPublicUrl(`http://public.example:${port}/`, { ...options, maxBytes: 7 })).toMatchObject({ text: "<title>", truncated: true });
+    expect((await fetchPublicUrl(`http://public.example:${port}/`, { ...options, maxBytes: 21 })).truncated).toBeUndefined();
     await expect(fetchPublicUrl(`http://public.example:${port}/hop`, options)).rejects.toBeInstanceOf(PublicUrlRefusedError);
   });
 
@@ -54,6 +58,17 @@ describe("fetchPublicUrl", () => {
     expect((await fetchPublicUrl(`http://public.example:${port}/`, options)).text).toBe(html);
     expect((await fetchPublicUrl(`http://public.example:${port}/br`, options)).text).toBe(html);
     expect((await fetchPublicUrl(`http://public.example:${port}/`, { ...options, maxBytes: 100 })).text).toBe(html.slice(0, 100));
+  });
+
+  it("rejects with TimeoutError when the time ran out, before or inside the answer", async () => {
+    server = createServer((request, response) => { if (request.url === "/mid") { response.writeHead(200, { "Content-Length": "100" }); response.write("abc"); } });
+    await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    for (const path of ["/none", "/mid"]) {
+      await expect(fetchPublicUrl(`http://site.example:${port}${path}`, { timeoutMs: 100, resolver: async () => [{ address: "127.0.0.1", family: 4 }], allowAddress: () => true }), path)
+        .rejects.toMatchObject({ name: "TimeoutError" });
+    }
+    server.closeAllConnections();
   });
 
   it("names a redirect loop's chain, and space_net_check / space_web_read answer it instead of failing (nousapp.dev 16/11 05:19Z)", async () => {

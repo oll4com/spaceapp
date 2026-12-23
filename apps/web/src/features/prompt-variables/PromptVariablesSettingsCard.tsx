@@ -1,12 +1,16 @@
 import { useState } from "react";
-import { Hash, Settings } from "../ui-theme/app-icons.js";
+import { Settings } from "../ui-theme/app-icons.js";
+import { DockButton } from "../dock-kit/DockKit.js";
+import { SettingsLabel } from "../settings/SettingsLabel.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import { usePromptVariables } from "./prompt-variables-store.js";
 import { PromptVariablesManagerModal } from "./PromptVariablesManagerModal.js";
 import "./prompt-variables.css";
 
 export function PromptVariablesSettingsCard() {
   const { variables, settings, updateSettings } = usePromptVariables();
+  const t = useUiText();
   const [managerOpen, setManagerOpen] = useState(false);
 
   return (
@@ -14,26 +18,6 @@ export function PromptVariablesSettingsCard() {
       className="agent-settings-card settings-flat-card prompt-variables-settings-card"
       aria-label="Prompt variables settings"
     >
-      <div className="agent-settings-section-title settings-flat-heading">
-        <Hash aria-hidden="true" />
-        <span>
-          <strong>Prompt variables</strong>
-          <small>Custom #variable expansions and prompt shortcuts.</small>
-        </span>
-        <div className="settings-flat-heading-actions">
-          <button
-            type="button"
-            className="keyboard-autocorrect-test-btn"
-            style={{ width: "auto", minHeight: "1.8rem", padding: "0.2rem 0.65rem" }}
-            onClick={() => setManagerOpen(true)}
-            aria-label="Manage prompt variables"
-          >
-            <Settings aria-hidden="true" style={{ width: 13, height: 13 }} />
-            <span>Manage ({variables.length})</span>
-          </button>
-        </div>
-      </div>
-
       <SpaceToggle
         className="settings-flat-row settings-flat-toggle-row"
         name="prompt-variables-master"
@@ -52,6 +36,11 @@ export function PromptVariablesSettingsCard() {
         label="Auto-expand #variables on submission"
         help="Replaces recognized #variable names with their definition when you send the prompt."
       />
+
+      <div className="settings-flat-row settings-flat-toggle-row">
+        <SettingsLabel label="Your variables" help="Add, edit or delete the #names and the text each one stands for.">{t("{count} saved", { count: variables.length })}</SettingsLabel>
+        <DockButton icon={Settings} aria-label={t("Manage prompt variables")} onClick={() => setManagerOpen(true)}>{t("Manage")}</DockButton>
+      </div>
 
       <PromptVariablesManagerModal
         open={managerOpen}

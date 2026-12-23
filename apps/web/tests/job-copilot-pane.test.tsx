@@ -282,7 +282,7 @@ describe("JobCopilotPane", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Agent/ }));
     const account = await screen.findByRole("combobox", { name: "Claude Code account" }) as HTMLSelectElement;
     await waitFor(() => expect(account.value).toBe("main"));
-    expect(screen.getByText(/New Job Copilot panes ask which agent to use. Change it in Settings → Job Copilot./)).toBeTruthy();
+    expect(screen.getByText(/New Job Copilot panes ask which agent to use. Change it in Settings → Copilots./)).toBeTruthy();
     await act(async () => { fireEvent.change(account, { target: { value: "work" } }); });
     await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledWith(pane.id, { runtimeId: "cli:claude", forceRestart: true, includeTranscript: false, accountProfileId: "work" }));
     expect(apiMock.updatePane).not.toHaveBeenCalled();
@@ -448,7 +448,7 @@ describe("JobCopilotPane", () => {
         payload: { category: "ARCHIVED" }, artifactId: null, createdAt: now }
     ] });
     renderPane();
-    const needed = await screen.findByText("Action needed: Interview with Acme from Acme");
+    const needed = await screen.findByText("Action needed: Interview with Acme from Acme", { selector: "li *" });
     expect(needed.closest("li")?.className).toContain("tone-warn");
     expect(screen.getByText("Archived 2 confirmations from me@gmail.com under Job Applications").closest("li")?.className).toContain("tone-muted");
   });
@@ -641,7 +641,7 @@ describe("JobCopilotPane", () => {
   it("teaches the copilot a memory from the Memory tab", async () => {
     apiMock.rememberJobApplyMemory.mockResolvedValue({ memory: { id: "jobmem:m00002" } });
     renderPane();
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Memory" })).toBeTruthy());
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
     await waitFor(() => expect(screen.getByText("Nothing remembered yet")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: /Teach/ }));
@@ -770,7 +770,7 @@ describe("JobCopilotLaunchDialog", () => {
     expect(screen.getByRole("button", { name: "Open with OpenCode" })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /Claude Code CLI/ }));
     fireEvent.click(screen.getByRole("switch", { name: "Remember as my default" }));
-    expect(screen.getByText(/Change it in Settings → Job Copilot/)).toBeTruthy();
+    expect(screen.getByText(/Change it in Settings → Copilots/)).toBeTruthy();
     await waitFor(() => expect((screen.getByRole("button", { name: "Open with Claude Code" }) as HTMLButtonElement).disabled).toBe(false));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open with Claude Code" })); });
     expect(onCreate).toHaveBeenCalledWith({ terminalRuntimeId: "cli:claude", accountProfileId: "space-gateway" });

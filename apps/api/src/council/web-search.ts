@@ -101,7 +101,7 @@ function searchOnce(query: string, question: string, signal: AbortSignal, traceI
     });
     if (!response.ok) {
       // R74: Space Gateway's own words say when a search can run again ("Rate limit exceeded. Try again in 300s").
-      const said = /"message"\s*:\s*"([^"]{1,200})"/.exec(await response.text().catch(() => ""))?.[1];
+      const said = (await response.json().catch(() => null) as { error?: { message?: string } } | null)?.error?.message?.slice(0, 200);
       throw new ProviderFailure(response.status === 429 ? "quota" : "error", `Web search HTTP ${response.status}${said ? `: ${said}` : ""}`);
     }
     const message = finalMessageFromResponsesStream(await response.text());

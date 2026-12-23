@@ -11,10 +11,10 @@ const apiMock = vi.hoisted(() => ({
 vi.mock("../src/api.js", () => ({ api: apiMock }));
 
 const accounts: MailAccountSummary[] = [
-  { email: "me@gmail.com", access: "full", inPane: true, unread: 2, error: null },
+  { email: "me@gmail.com", access: "full", inPane: true, unread: 2, total: 5, error: null },
   { email: "work@gmail.com", access: "read", inPane: true, unread: 0, error: null }
 ];
-const labels: MailLabel[] = [{ id: "INBOX", name: "Inbox", type: "system", unread: 2 }, { id: "STARRED", name: "Starred", type: "system", unread: null }, { id: "Clients", name: "Clients", type: "user", unread: 1 }];
+const labels: MailLabel[] = [{ id: "INBOX", name: "Inbox", type: "system", unread: 2, total: 5 }, { id: "STARRED", name: "Starred", type: "system", unread: null }, { id: "Clients", name: "Clients", type: "user", unread: 1 }];
 const now = new Date().toISOString();
 const rows: MailThreadSummary[] = [
   { account: "me@gmail.com", threadId: "t1", messageId: "m1", from: { name: "Anna", address: "anna@acme.com" }, subject: "Invoice", snippet: "Please find", receivedAt: now, unread: true, starred: false, hasAttachment: true, messageCount: 2, labelIds: ["INBOX", "UNREAD"] },
@@ -83,15 +83,18 @@ describe("MailClient", () => {
     expect(await screen.findByText("No Gmail account yet")).toBeTruthy();
   });
 
-  it("lowers the inbox unread badge at once when an unread conversation is read or archived", async () => {
+  it("counts every inbox conversation, read or not: reading keeps the badge, archiving lowers it at once (operator 22/12)", async () => {
     apiMock.mailThreads.mockResolvedValue({ threads: [{ ...rows[0]!, labels: [{ id: "Label_1", name: "Clients" }] }, rows[1]], nextPageToken: null, errors: [] });
     render(<Harness />);
     const list = await screen.findByRole("list", { name: "Inbox conversations" });
     const badge = () => screen.getByRole("tab", { name: /Inbox/ }).querySelector(".mc-label-count")?.textContent ?? null;
-    expect(badge()).toBe("2");
+    expect(badge()).toBe("5");
     fireEvent.click(within(list).getByRole("button", { name: "Unread: Anna: Invoice" }));
-    await waitFor(() => expect(badge()).toBe("1"));
+    await waitFor(() => expect(within(list).queryByRole("button", { name: "Unread: Anna: Invoice" })).toBeNull());
+    expect(badge()).toBe("5");
     expect(within(screen.getByRole("combobox", { name: "Show label" })).getByRole("option", { name: "Clients" })).toBeTruthy(); // its user label's count follows (was "Clients (1)")
+    fireEvent.click(await screen.findByRole("button", { name: "Archive conversation" }));
+    await waitFor(() => expect(badge()).toBe("4"));
     expect(apiMock.mailLabels).toHaveBeenCalledTimes(1); // no reload: counted locally
   });
 

@@ -53,7 +53,8 @@ export interface OpenedUpstream {
   headers: IncomingHttpHeaders;
 }
 
-const edgeChallenge = (body: string | null) => Boolean(body && /<html|cf-chl|challenge-platform|just a moment/i.test(body));
+// format: html
+const edgeChallenge = (body: string | null) => Boolean(body && /<html|cf-chl|challenge-platform/i.test(body));
 
 export function openUpstreamWebSocket(url: string, headers: Record<string, string>, options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<OpenedUpstream> {
   return new Promise((resolve, reject) => {

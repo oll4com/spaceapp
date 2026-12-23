@@ -602,7 +602,8 @@ export function createRoomAgentChat(deps: {
       const [roomContext, paneTypes, history] = await abortable(Promise.all([
         deps.describeRoom(roomId),
         deps.paneTypes().catch(() => []),
-        Promise.resolve(deps.store.listSpaceAgentMessages(input.sessionId, 500)).then(async (messages) => {
+        // Every message since the clear: buildRoomAgentChatMessages fits them into the context share and names the turns it leaves out.
+        Promise.resolve(deps.store.listSpaceAgentMessages(input.sessionId)).then(async (messages) => {
           const clearedAt = await deps.store.getRoomAgentTranscriptClearedAt(roomId);
           return messages.filter((message) => !clearedAt || message.updatedAt > clearedAt);
         })
@@ -610,8 +611,8 @@ export function createRoomAgentChat(deps: {
       const messages = buildRoomAgentChatMessages({ systemPrompt: roomAgentSystemPrompt({ paneTypes }), history, currentMessageId: messageId,
         roomState: roomAgentRoomState({ roomContext, pending: [...rooms.values()].map(({ token, action }) => ({ token, action })) }) });
       // The dock's Yes button names the token: the server runs that action itself, the model only reports it.
-      const confirmed = /\(confirm ([A-Za-z0-9_-]{4,40})\)/.exec(input.content)?.[1];
-      if (confirmed && rooms.has(confirmed) && rooms.get(confirmed)!.turn !== messageId) {
+      const confirmed = [...rooms.keys()].find((token) => input.content.includes(`(confirm ${token})`));
+      if (confirmed && rooms.get(confirmed)!.turn !== messageId) {
         const call = { id: "call_operator_confirm", name: "confirm_action", arguments: JSON.stringify({ token: confirmed }) };
         messages.push({ role: "assistant", content: null, tool_calls: [{ id: call.id, type: "function", function: { name: call.name, arguments: call.arguments } }] });
         messages.push({ role: "tool", tool_call_id: call.id, content: await runTool(input, call, signal, (display) => toolDisplays.push(display)) });
@@ -754,6 +755,7 @@ export function createRoomAgentChat(deps: {
     let status: RoomAgentToolRowStatus = outcome.ok ? "DONE" : outcome.refused ? "REFUSED" : "FAILED";
     if (outcome.needsConfirmation) {
       status = "NEEDS_CONFIRMATION";
+      // format: id-prefix
       const token = makeSpaceId("confirm").replace(/^confirm[:_]/, "").slice(0, 24);
       const expiresAt = Date.now() + CONFIRMATION_TTL_MS;
       const confirmation: RoomAgentConfirmationRow = { v: 1, type: "CONFIRMATION", turn: input.messageId, token, action: outcome.needsConfirmation.action,

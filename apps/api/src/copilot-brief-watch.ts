@@ -21,7 +21,7 @@ export type BriefsWaiting = { count: number; since: string; ids: string[]; held:
 /** R22-1: Nous's newest space_pane_checked verdict on a pane (nous_pane_checks). */
 export type BriefWatchCheck = { verdict: string | null; nextCheckAt: string | null; note: string | null };
 /** R22-1 (1/11, Bruno/Iris recorded WAITING_DATE until 09:00 BKK got 3 lines 21:39-23:00 UTC): these verdicts hold the line until their next check. */
-const HOLDING_VERDICTS = new Set(["WAITING_DATE", "WAITING_OPERATOR", "KEEP_OPEN"]);
+const HOLDING_VERDICTS = new Set(["WAITING_DATE", "WAITING_OPERATOR", "KEEP_OPEN", "WAITING_OTHER"]);
 export interface BriefWatchSource {
   briefs(owner: string, pane: Pane): Promise<WaitingBrief[]>;
   /** The pause or stop (the operator's or Nous's) that keeps the kickoff from being typed, else null: named to Nous, never overridden. */

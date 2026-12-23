@@ -51,11 +51,17 @@ export const nousContactsQuerySchema = z.object({ q: z.string().trim().max(200).
 export const nousContactMessagesQuerySchema = z.object({ address: nousContactAddressSchema, before: z.string().max(400).optional() });
 
 /** Mailbox providers: an address there is a person, never a company domain. */
-const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|mac|aol|proton|protonmail|pm|gmx|web|mail|yandex|zoho|tutanota|tuta|fastmail|hey|qq|163|126|naver|libero|virgilio|otenet|windowslive|rocketmail|inbox|seznam|wp|o2|t-online|orange|free|laposte|btinternet|comcast|verizon|att|sbcglobal)\.[a-z.]+$/;
-export const nousContactFreeMail = (domain: string) => FREE_MAIL.test(domain.toLowerCase());
+const FREE_MAIL = new Set(["gmail", "googlemail", "yahoo", "ymail", "hotmail", "outlook", "live", "msn", "icloud", "me", "mac", "aol", "proton", "protonmail", "pm", "gmx", "web", "mail", "yandex", "zoho",
+  "tutanota", "tuta", "fastmail", "hey", "qq", "163", "126", "naver", "libero", "virgilio", "otenet", "windowslive", "rocketmail", "inbox", "seznam", "wp", "o2", "t-online", "orange", "free", "laposte",
+  "btinternet", "comcast", "verizon", "att", "sbcglobal"]);
+/** By the registrable domain's own name: gmail.com and yahoo.co.uk, not mail.anthropic.com. */
+export const nousContactFreeMail = (domain: string) => FREE_MAIL.has(nousContactRegistrable(domain).split(".")[0]!);
 /** Automatic senders (sign-in links, receipts robots, bounces): listed per company under «Αυτόματα», apart from people. */
-const AUTOMATIC = /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|automated|auto[-_.]?confirm)([-+_.].*)?$/;
-export const nousContactAutomatic = (address: string) => AUTOMATIC.test(address.toLowerCase().split("@")[0] ?? "");
+const AUTOMATIC = new Set(["noreply", "donotreply", "mailerdaemon", "postmaster", "bounce", "bounces", "notification", "notifications", "notify", "automated", "autoconfirm"]);
+export const nousContactAutomatic = (address: string) => {
+  const parts = (address.toLowerCase().split("@")[0] ?? "").split(/[-+_.]/);
+  return parts.some((_, end) => AUTOMATIC.has(parts.slice(0, end + 1).join("")));
+};
 export const nousContactDomainOf = (address: string): string => address.toLowerCase().split("@")[1] ?? "";
 /** The registrable domain (mail.anthropic.com → anthropic.com); the host itself when it has no public suffix. */
 export function nousContactRegistrable(host: string): string {

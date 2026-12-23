@@ -5,7 +5,7 @@ import type { CliTerminalManager } from "./cli-terminal.js";
 import { nousMemoryOnly } from "./nous/save-request.js";
 import { noteSpacePrompt } from "./space-prompts.js";
 import { notePromptFrom } from "./prompt-senders.js";
-import { roomAnswerInput, roomComposerEmpty, roomComposerHolds, roomComposerNotReady, roomComposerShowsOnly } from "./room-terminal-screen.js";
+import { cliMenuKey, roomAnswerInput, roomComposerEmpty, roomComposerHolds, roomComposerNotReady, roomComposerShowsOnly } from "./cli-adapters/screen.js";
 
 type PromptTerminal = Pick<CliTerminalManager, "sendInput" | "observeRoomScreenUndimmed"> & Partial<Pick<CliTerminalManager, "claudeTurnStartedSince">>;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -14,10 +14,9 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export function noteSpaceWorkPrompt(paneId: string, text: string): void {
   // A text that only asks for a memory save is no work prompt: held and typed after its ask was recorded, it must not read as new work since the ask.
   // Nor a lone menu key: 6/12 Eva/Kate, space_answer_pane's "0" to a CLI survey voided the save ask and let "save to memory" go again 135 s later.
-  if (!nousMemoryOnly(text) && !MENU_KEY.test(text)) noteSpacePrompt(paneId);
+  if (!nousMemoryOnly(text) && !cliMenuKey(text)) noteSpacePrompt(paneId);
   notePromptFrom(paneId, text, "AGENT");
 }
-const MENU_KEY = /^\s*(?:\d{1,2}|[yn]|yes|no|skip|cancel)\s*$/i;
 
 /**
  * Types a prompt into a CLI pane and submits it: a bracketed paste (like the local composer), Enter, then Enter again,

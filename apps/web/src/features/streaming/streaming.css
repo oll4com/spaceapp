@@ -17,29 +17,25 @@
   margin: 0;
 }
 
-/* Tabs: two even rows of three in a narrow dock, one row when it is wide; every label stays whole. */
+/* Tabs: as wide as their label, so every label stays whole; each row fills the dock. */
 .streaming-dock-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.3rem;
-}
-
-@container streaming-dock (min-width: 34rem) {
-  .streaming-dock-tabs {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
 }
 
 /* Overview strip: bot, moderation and memory at a glance; each opens its tab. */
 .streaming-status-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 
 .streaming-status-chip {
-  display: grid;
-  justify-items: start;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
   gap: 0.3rem;
   min-width: 0;
   padding: 0.5rem 0.55rem;
@@ -121,20 +117,18 @@
 }
 
 .streaming-dock-tab {
-  min-width: 0;
+  flex: 1 0 auto;
   min-height: 1.9rem;
   box-sizing: border-box;
   padding: 0 0.5rem;
   border: 1px solid var(--dock-border);
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: var(--dock-raised);
   color: var(--dock-muted);
   font: inherit;
   font-size: var(--dock-font-sm);
   font-weight: 600;
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
@@ -201,7 +195,7 @@
 }
 
 small.streaming-hint {
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
 }
 
 /* Sections and cards */
@@ -244,7 +238,7 @@ small.streaming-hint {
 
 .streaming-tile-count {
   color: var(--dock-muted);
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -321,14 +315,14 @@ small.streaming-hint {
 
 .streaming-provider-meta h4 {
   color: var(--dock-text);
-  font-size: 0.88rem;
+  font-size: var(--space-font-size-md);
   font-weight: 700;
   line-height: 1.2;
 }
 
 .streaming-readiness-detail {
   color: var(--dock-muted);
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.35;
 }
 
@@ -346,7 +340,7 @@ small.streaming-hint {
 .streaming-provider-header-actions .dock-kit-button {
   min-height: 1.75rem;
   padding: 0 0.55rem;
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-copy-link-btn.is-copied,
@@ -382,6 +376,15 @@ small.streaming-hint {
 .streaming-provider-chevron svg {
   width: var(--dock-icon);
   height: var(--dock-icon);
+}
+
+/* A narrow card keeps the chevron beside the name and gives the actions their own row. */
+@container streaming-provider (max-width: 24rem) {
+  .streaming-provider-header { position: relative; }
+  .streaming-provider-meta-row { padding-inline-end: 1.9rem; }
+  .streaming-provider-header-actions { flex: 1 0 100%; justify-content: flex-start; }
+  .streaming-provider-chevron { position: absolute; top: 0; right: 0; }
+  .streaming-provider-mark { align-self: start; }
 }
 
 .streaming-provider-body {
@@ -433,7 +436,7 @@ small.streaming-hint {
 .streaming-safe-error {
   margin: 0;
   color: var(--dock-danger);
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.4;
 }
 
@@ -491,7 +494,7 @@ small.streaming-hint {
 .streaming-account-heading > div:first-child > span {
   margin-top: 0.12rem;
   color: var(--dock-muted);
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-inline-actions {
@@ -506,7 +509,7 @@ small.streaming-hint {
 .streaming-authorizations .dock-kit-button {
   min-height: 1.75rem;
   padding: 0 0.55rem;
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-dock .streaming-danger-button:not(:disabled) {
@@ -536,7 +539,7 @@ small.streaming-hint {
   border-radius: var(--dock-radius-sm);
   background: var(--dock-surface);
   color: var(--dock-muted);
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.2;
 }
 
@@ -554,7 +557,7 @@ small.streaming-hint {
   width: 6px;
   height: 6px;
   flex: 0 0 6px;
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: currentColor;
   opacity: 0.55;
 }
@@ -575,7 +578,7 @@ small.streaming-hint {
   flex-shrink: 0;
   margin-left: auto;
   padding-left: 0.2rem;
-  font-size: 0.64rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -609,7 +612,7 @@ small.streaming-hint {
   flex: 1 1 7.5rem;
   overflow: hidden;
   color: var(--dock-muted);
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -618,7 +621,7 @@ small.streaming-hint {
   min-height: 1.6rem;
   flex-shrink: 0;
   padding: 0 0.5rem;
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-metric-options .space-toggle {
@@ -634,7 +637,7 @@ small.streaming-hint {
 }
 
 .streaming-metric-options .space-toggle-label {
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
 }
 
 @container streaming-provider (max-width: 19rem) {
@@ -657,7 +660,7 @@ small.streaming-hint {
   justify-content: space-between;
   gap: 0.4rem 0.6rem;
   color: var(--dock-muted);
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-authorizations .streaming-safe-error {
@@ -710,12 +713,12 @@ small.streaming-hint {
 
 .streaming-layout-list > li strong {
   color: var(--dock-text);
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-layout-list > li > div:nth-child(2) > span {
   color: var(--dock-muted);
-  font-size: 0.66rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-layout-row-controls {
@@ -742,7 +745,7 @@ small.streaming-hint {
   width: auto;
   max-width: 6rem;
   min-height: 1.75rem;
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-order-actions {
@@ -810,7 +813,7 @@ small.streaming-hint {
 
 .streaming-bot-card-label {
   color: var(--dock-muted);
-  font-size: 0.66rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -819,12 +822,12 @@ small.streaming-hint {
 .streaming-bot-overview-card strong {
   overflow-wrap: anywhere;
   color: var(--dock-text);
-  font-size: 0.98rem;
+  font-size: var(--space-font-size-lg);
 }
 
 .streaming-bot-overview-card small {
   color: var(--dock-muted);
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-bot-controls {
@@ -841,7 +844,7 @@ small.streaming-hint {
   display: grid;
   gap: 0.25rem;
   color: var(--dock-muted);
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .streaming-bot-pair-list {
@@ -982,14 +985,14 @@ small.streaming-hint {
   padding: 0.55rem;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 0.62rem;
+  border-radius: var(--space-radius-md);
   background: linear-gradient(145deg, rgba(17, 21, 20, 0.96), rgba(31, 38, 36, 0.93));
   backdrop-filter: blur(10px);
 }
 
 .streaming-overlay-modern .streaming-metric-tile {
   border-color: rgba(113, 233, 208, 0.24);
-  border-radius: 0.88rem;
+  border-radius: var(--space-radius-md);
   background: linear-gradient(150deg, rgba(14, 28, 25, 0.94), rgba(20, 41, 36, 0.91));
 }
 
@@ -1007,7 +1010,7 @@ small.streaming-hint {
   flex: 0 0 1.15rem;
   display: grid;
   place-items: center;
-  border-radius: 0.32rem;
+  border-radius: var(--space-radius-sm);
   background: rgba(255, 255, 255, 0.11);
 }
 
@@ -1049,7 +1052,7 @@ small.streaming-hint {
 .streaming-metric-tile > strong {
   margin-top: 0.32rem;
   overflow: hidden;
-  font-size: 1.12rem;
+  font-size: var(--space-font-size-lg);
   line-height: 1.08;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1059,7 +1062,7 @@ small.streaming-hint {
   margin-top: 0.16rem;
   overflow: hidden;
   color: rgba(255, 255, 255, 0.72);
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.18;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1070,10 +1073,10 @@ small.streaming-hint {
   top: 0.34rem;
   right: 0.34rem;
   padding: 0.12rem 0.28rem;
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: rgba(0, 0, 0, 0.52);
   color: #ffcc78;
-  font-size: 0.5rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 800;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -1093,10 +1096,10 @@ small.streaming-hint {
   padding: 0.58rem 0.7rem;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 0.62rem;
+  border-radius: var(--space-radius-md);
   background: rgba(15, 18, 17, 0.93);
   color: rgba(255, 255, 255, 0.88);
-  font-size: 0.72rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.35;
   white-space: pre-line;
   display: -webkit-box;
@@ -1124,7 +1127,7 @@ small.streaming-hint {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  font-size: 0.8rem;
+  font-size: var(--space-font-size-sm);
 }
 
 .streaming-overlay-bot-ticker p {
@@ -1160,7 +1163,7 @@ small.streaming-hint {
 
 :is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"], body[data-color-mode="light"], html[data-color-mode="light"]) :is(.streaming-overlay, .streaming-draft-preview) .streaming-metric-tile {
   border: 1px solid #d2dce4;
-  border-radius: 0.62rem;
+  border-radius: var(--space-radius-md);
   background: rgba(255, 255, 255, 0.95);
   color: #17232d;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);

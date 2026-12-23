@@ -9,7 +9,8 @@ const REGEX_USE = new Set(["test", "exec", "match", "matchAll", "search", "repla
 const ERROR_TEXT = new Set(["message", "stderr"]);
 /** The only formats `// format: <spec>` may name; a new one changes this locked file, so the operator approves it (docs/agents/locks.md). */
 export const FORMAT_SPECS = new Set(["url", "mime", "git", "sqlstate", "id-prefix", "iso-date", "semver", "http-header", "mail-header",
-  "file-path", "ansi-escape", "keyboard-layout", "test-runner-output", "secret-redaction", "sql-identifier", "cron", "base64", "hex"]);
+  "file-path", "ansi-escape", "keyboard-layout", "test-runner-output", "secret-redaction", "sql-identifier", "cron", "base64", "hex", "html",
+  "stack-trace", "source-code", "css"]);
 
 /** True when a regex source matches natural-language words rather than a format (ids, paths, codes, URLs). */
 export function isTextPattern(source) {

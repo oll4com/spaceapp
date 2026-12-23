@@ -1,4 +1,4 @@
-import type { Pane, UserSettings } from "@space/contracts";
+import { SLOT_BROWSER_TITLE, type Pane, type UserSettings } from "@space/contracts";
 import type { BrowserHostActorContext } from "@space/browser-host";
 import { SpaceConflictError, SpaceFeatureDisabledError, type SpaceStore } from "@space/runtime";
 import type { BrowserSessionManager, StartBrowserSessionInput } from "./browser-sessions.js";
@@ -9,8 +9,7 @@ import type { BrowserSessionManager, StartBrowserSessionInput } from "./browser-
  * 1.9–2.0 GB and 3 cores. Three is the middle; tune it from the pane.cli.browser_slot and turnWaitMs rows (space-browser-usage-report).
  */
 export const TABS_BEFORE_NEW_BROWSER = 3;
-/** Browsers opened for slots carry this title, so they survive an API restart and a plain space_browser_start never takes one. */
-export const SLOT_BROWSER_TITLE = "Subagent Browser";
+/** Browsers opened for slots carry SLOT_BROWSER_TITLE, so they survive an API restart and a plain space_browser_start never takes one. */
 export const isSlotBrowser = (pane: Pick<Pane, "mode" | "title">) => pane.mode === "BROWSER" && pane.title === SLOT_BROWSER_TITLE;
 
 export type SlotChoice =
@@ -77,7 +76,7 @@ async function placeSlot(deps: SlotDeps, input: Parameters<typeof startBrowserSl
   const { manager, store } = deps;
   if (!manager.listPages || !manager.createPage) throw new SpaceFeatureDisabledError("BROWSER_PAGES_UNAVAILABLE", "Browser page management is unavailable on this runtime.");
   const startedAt = Date.now();
-  const panes = await store.listPanes(input.roomId, false);
+  const panes = await store.listPanes(input.roomId, false, true);
   const open = new Set(panes.filter((pane) => !pane.isClosed).map((pane) => pane.id));
   const roomBrowsers = panes.filter((pane) => pane.mode === "BROWSER" && !pane.isClosed).length;
   const owner = (await store.getRoom(input.roomId)).ownerUserId;

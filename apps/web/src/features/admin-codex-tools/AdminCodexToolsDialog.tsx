@@ -114,6 +114,7 @@ function CleanupResultSummary({ result }: { result: CliSessionCleanupResponse })
         <div><dt>opencode mapping files</dt><dd>{cleaned.opencode.mappingFiles}</dd></div>
         <div><dt>opencode tmp entries</dt><dd>{plural(cleaned.opencodeTmp.entries, "entry")} · {formatBytes(cleaned.opencodeTmp.bytes)}</dd></div>
         <div><dt>codex pane homes</dt><dd>{plural(cleaned.codexPaneHomes.dirs, "dir")} · {formatBytes(cleaned.codexPaneHomes.bytes)}</dd></div>
+        <div><dt>CLI store entries</dt><dd>{cleaned.cliStores.reduce((sum, store) => sum + store.entries, 0)}</dd></div>
         <div><dt>total space</dt><dd>{formatBytes(result.totalBytes)}</dd></div>
       </dl>
       <p className="admin-codex-alert success" role="status" aria-live="polite">
@@ -124,7 +125,7 @@ function CleanupResultSummary({ result }: { result: CliSessionCleanupResponse })
             : "Cleanup completed successfully."}
       </p>
       {failures.length > 0 ? <ul className="admin-codex-failures">
-        {failures.slice(0, 10).map((failure, index) => <li key={index}>{failure}</li>)}
+        {failures.map((failure, index) => <li key={index}>{failure}</li>)}
       </ul> : null}
     </div>
   );

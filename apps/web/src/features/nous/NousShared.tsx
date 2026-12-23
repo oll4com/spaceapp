@@ -7,6 +7,7 @@ import { DockButton, DockIconButton, DockState } from "../dock-kit/DockKit.js";
 import { AgentFileMentionContext } from "../terminal-pane/AgentFileLinks.js";
 import { FileSymlink, X } from "../ui-theme/app-icons.js";
 import { keepSame } from "./keep-same.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Shared (operator request 31/10 00:31 BKK, plan clipboard:RQSrp1EczBbV): the Agent Files Nous shared with the operator for a while,
@@ -24,8 +25,7 @@ export function useSharedFiles(active: boolean) {
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
   const removed = useCallback((shareId: string) => setFiles((current) => current?.filter((file) => file.shareId !== shareId) ?? null), []);
   return { files, error, count: files?.length ?? 0, retry: load, removed };

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Calendar as CalendarIcon, ClipboardCheck, Network, Search, X } from "../ui-theme/app-icons.js";
-import type { MemoryGraphNodeDetail } from "@space/contracts";
+import { AlertTriangle, Calendar as CalendarIcon, ClipboardCheck, Network, Plus, Search, X } from "../ui-theme/app-icons.js";
+import type { MemoryEntry, MemoryGraphNodeDetail } from "@space/contracts";
 import { api, type MemoryGraphOverviewResponse } from "../../api.js";
 import { MemoryGraphErrorBoundary } from "./MemoryGraphErrorBoundary.js";
 import { MemoryNodeDetail } from "./MemoryNodeDetail.js";
@@ -9,7 +9,10 @@ import { isMemoryCoreLabel } from "./memory-graph-visuals.js";
 import { MemoryGraph3D } from "./MemoryGraph3D.js";
 import type { MemoryPoint3D } from "./memory-3d.js";
 import { MemoryCalendarView } from "./MemoryCalendarView.js";
+import { MemoryComposer } from "./MemoryComposer.js";
+import { MemoryEntryDetail } from "./MemoryEntryDetail.js";
 import { MemoryReviewView } from "./MemoryReviewView.js";
+import { MemorySearchResults } from "./MemorySearchResults.js";
 import "./memory-atlas.css";
 import { memoryErrorText } from "./memory-errors.js";
 
@@ -32,6 +35,9 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
   const [graph, setGraph] = useState<MemoryGraphOverviewResponse | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [detail, setDetail] = useState<MemoryGraphNodeDetail | null>(null);
+  const [entry, setEntry] = useState<MemoryEntry | null>(null);
+  const [composer, setComposer] = useState<{ replaces: MemoryEntry | null } | null>(null);
+  const [refreshToken, setRefreshToken] = useState(0);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +48,7 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
     detailRequest.current++;
     setSelectedNodeId(null);
     setDetail(null);
+    setEntry(null);
     setDetailLoading(false);
     setDetailError(null);
   }, []);
@@ -56,6 +63,8 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
       if (event.defaultPrevented) return;
       if (event.key === "Escape") {
         event.preventDefault();
+        // Typed text is never lost to a key: the composer closes with its own Cancel.
+        if (composer) return;
         if (selectedNodeId) closeDetail();
         else if (queryDraft) { setQueryDraft(""); setQuery(""); }
         else onClose();
@@ -67,7 +76,7 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [closeDetail, onClose, queryDraft, selectedNodeId]);
+  }, [closeDetail, composer, onClose, queryDraft, selectedNodeId]);
 
   useEffect(() => {
     if (workspaceMode !== "atlas") return;
@@ -84,17 +93,22 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
   }, [workspaceMode, query, closeDetail]);
 
   useEffect(() => () => { detailRequest.current++; }, []);
-  const selectNode = useCallback((nodeId: string) => {
+  const open = useCallback(<T,>(nodeId: string, read: Promise<T>, show: (payload: T) => void) => {
     const request = ++detailRequest.current;
     setSelectedNodeId(nodeId);
     setDetail(null);
+    setEntry(null);
     setDetailError(null);
     setDetailLoading(true);
-    void api.memoryGraphNode(nodeId)
-      .then(payload => { if (request === detailRequest.current) setDetail(payload); })
+    void read
+      .then(payload => { if (request === detailRequest.current) show(payload); })
       .catch(caught => { if (request === detailRequest.current) setDetailError(memoryErrorText(caught, "This memory could not be opened.")); })
       .finally(() => { if (request === detailRequest.current) setDetailLoading(false); });
   }, []);
+  // The map and the review open a graph node; the Calendar and the search open the entry itself, which needs no graph.
+  const selectNode = useCallback((nodeId: string) => open(nodeId, api.memoryGraphNode(nodeId), setDetail), [open]);
+  const openEntry = useCallback((id: string) => open(id, api.memoryEntry(id), setEntry), [open]);
+  const searching = Boolean(query) && workspaceMode !== "atlas";
 
   const atlas = useMemo(() => createMemoryAtlas(graph?.data.nodes ?? [], graph?.data.edges ?? [], false), [graph]);
   const [layout, setLayout] = useState<{ atlas: typeof atlas; positions: Map<string, MemoryAtlasPosition>; depth: Map<string, MemoryPoint3D> } | null>(null);
@@ -126,7 +140,7 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
         <form className="memory-workspace-controls memory-workspace-search" role="search" onSubmit={event => { event.preventDefault(); setQuery(queryDraft.trim()); }}>
           <label className="memory-search-input">
             <Search aria-hidden="true" />
-            <input ref={searchRef} type="search" name="memoryQuery" aria-label="Search canonical memory" placeholder="Search your memory…" value={queryDraft} onChange={event => setQueryDraft(event.currentTarget.value)} />
+            <input ref={searchRef} type="search" name="memoryQuery" maxLength={200} aria-label="Search canonical memory" placeholder="Search your memory…" value={queryDraft} onChange={event => setQueryDraft(event.currentTarget.value)} />
             {queryDraft ? <button type="button" aria-label="Clear memory search" onClick={() => { setQueryDraft(""); setQuery(""); searchRef.current?.focus(); }}><X aria-hidden="true" /></button> : <kbd>/</kbd>}
           </label>
         </form>
@@ -164,15 +178,19 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
               {view3D ? <button type="button" aria-label="Reset 3D memory view" onClick={() => setReset3D(value => value + 1)}>↺</button> : null}
             </div>
           ) : null}
+          <button type="button" className="memory-mode-pill is-active memory-new" aria-label="New memory" onClick={() => setComposer(current => current ?? { replaces: null })}><Plus aria-hidden="true" /> <span>New</span></button>
           <button type="button" className="icon-button memory-atlas-close" aria-label="Close memory workspace" onClick={onClose}><X aria-hidden="true" /></button>
         </div>
       </header>
       <div className="memory-atlas-stage memory-workspace-body">
-        {workspaceMode === "calendar" ? (
+        {searching ? (
+          <MemorySearchResults query={query} selectedId={selectedNodeId} onOpen={openEntry} refreshToken={refreshToken} />
+        ) : workspaceMode === "calendar" ? (
           <MemoryCalendarView
-            onSelectNode={selectNode}
+            onSelectNode={openEntry}
             selectedNodeId={selectedNodeId}
             onCloseDetail={closeDetail}
+            refreshToken={refreshToken}
           />
         ) : workspaceMode === "review" ? (
           <MemoryReviewView onOpenRecord={selectNode} />
@@ -206,8 +224,10 @@ export function MemoryWorkspace({ shellMode, onClose, initialMode = "calendar" }
             {query && !loading && !error ? <div className="memory-atlas-search-status" role="status">{atlas.nodes.length ? `${atlas.nodes.length.toLocaleString()} matching nodes` : "No memories found. Try another search."}</div> : null}
           </>
         )}
-        {selectedNodeId ? <div className="memory-atlas-detail">
-          {detailError ? <div className="memory-workspace-error" role="alert"><AlertTriangle /><span>{detailError}</span><button onClick={closeDetail}>Close</button></div> : <MemoryNodeDetail detail={detail} loading={detailLoading} onClose={closeDetail} onSelectNode={selectNode} backLabel={workspaceMode === "calendar" ? "Back to day memories" : undefined} />}
+        {composer ? <div className="memory-atlas-detail"><MemoryComposer key={composer.replaces?.id ?? "new"} replaces={composer.replaces} onCancel={() => setComposer(null)}
+          onSaved={saved => { setComposer(null); setRefreshToken(count => count + 1); openEntry(saved.id); }} /></div> : selectedNodeId ? <div className="memory-atlas-detail">
+          {detailError ? <div className="memory-workspace-error" role="alert"><AlertTriangle /><span>{detailError}</span><button onClick={closeDetail}>Close</button></div> : entry ? <MemoryEntryDetail entry={entry} backLabel={searching ? "Back to results" : "Back"} onClose={closeDetail}
+            onReplace={() => setComposer({ replaces: entry })} onShowConnections={() => selectNode(entry.id)} /> : <MemoryNodeDetail detail={detail} loading={detailLoading} onClose={closeDetail} onSelectNode={selectNode} backLabel={workspaceMode === "calendar" ? "Back to day memories" : undefined} />}
         </div> : null}
       </div>
     </section>

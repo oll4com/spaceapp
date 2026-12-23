@@ -214,9 +214,11 @@ export type MonitoringPromQuery = z.infer<typeof monitoringPromQuerySchema>;
  * service, so raw lines never reach the agent or Nous. The server also refuses an answer whose resultType is "streams".
  */
 export const monitoringLogQuerySchema = z.object({
+  // format: source-code
   query: text(1000).refine((query) => /\b(count_over_time|rate|bytes_over_time|bytes_rate|absent_over_time|sum_over_time|avg_over_time|max_over_time|min_over_time|quantile_over_time)\s*\(/.test(query),
     "Only LogQL metric queries (count_over_time, rate, ...): raw log lines are not returned.")
     // A parser or formatter stage turns line text into label values, which would carry log content out as labels.
+    // format: source-code
     .refine((query) => !/\|\s*(json|logfmt|regexp|pattern|unpack|label_format|line_format|decolorize)\b/i.test(query),
       "No parser or formatter stages (| json, | logfmt, | regexp, | pattern, | unpack, | label_format, | line_format): they turn log text into labels. Filter with |= or |~ and count."),
   range: rangeSchema.optional()
@@ -329,6 +331,7 @@ export const monitoringActionStatusSchema = z.enum(MONITORING_ACTION_STATUSES);
 export type MonitoringActionStatus = z.infer<typeof monitoringActionStatusSchema>;
 export const monitoringActionIdSchema = idOf("monact");
 /** Where a change runs: `local` (public-host), `pve`, `qm:<vmid>`, `pct:<ctid>` or an SSH alias (the same reach the Security Copilot uses). */
+// format: id-prefix
 export const monitoringTargetSchema = z.string().regex(/^(local|pve|qm:\d{2,6}|pct:\d{2,6}|[A-Za-z][A-Za-z0-9_.-]{0,62})$/);
 
 export const monitoringActionSchema = z.object({

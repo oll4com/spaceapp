@@ -1,8 +1,9 @@
 // Nous on a real, disposable PostgreSQL: migrations 0211-0212 apply on top of the full chain, the conversation keeps the
 // newest messages in order, a decision is answered once, notes upsert and delete, a restart closes running turns, and
 // the notification check accepts the NOUS source. Skips with a reason when Docker or the image is missing.
+import { readFile } from "node:fs/promises";
 import type pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NOUS_TURN_FAILED_NO_ERROR } from "@space/contracts";
 import { InMemoryNousRepository, PostgresNousRepository, type NousRepository } from "../src/nous-repository.js";
 import { applyPendingMigrations } from "../src/migration-runner.js";
@@ -191,10 +192,10 @@ async function expectFailedTurnError(store: NousRepository, user: string) {
   const base = { ownerUserId: user, reason: "INBOX" as const, tools: {}, planPoints: 0, outcomes: [], startedAt: "2026-11-02T10:00:00.000Z", endedAt: "2026-11-02T10:01:00.000Z" };
   await store.addTurnFacts({ ...base, turnId: "nous_turn:r38a", status: "FAILED", error: null });
   await store.addTurnFacts({ ...base, turnId: "nous_turn:r38b", status: "FAILED", error: "  " });
-  await store.addTurnFacts({ ...base, turnId: "nous_turn:r38c", status: "FAILED", error: "Invalid prompt." });
+  await store.addTurnFacts({ ...base, turnId: "nous_turn:r38c", status: "FAILED", error: "Invalid prompt.", failureCause: "system_prompt" });
   await store.addTurnFacts({ ...base, turnId: "nous_turn:r38d", status: "DONE", error: null });
-  expect((await store.listTurnFacts(user, "2026-11-02T00:00:00.000Z")).map((turn) => [turn.turnId, turn.error]).sort())
-    .toEqual([["nous_turn:r38a", NOUS_TURN_FAILED_NO_ERROR], ["nous_turn:r38b", NOUS_TURN_FAILED_NO_ERROR], ["nous_turn:r38c", "Invalid prompt."], ["nous_turn:r38d", null]]);
+  expect((await store.listTurnFacts(user, "2026-11-02T00:00:00.000Z")).map((turn) => [turn.turnId, turn.error, turn.failureCause]).sort())
+    .toEqual([["nous_turn:r38a", NOUS_TURN_FAILED_NO_ERROR, null], ["nous_turn:r38b", NOUS_TURN_FAILED_NO_ERROR, null], ["nous_turn:r38c", "Invalid prompt.", "system_prompt"], ["nous_turn:r38d", null, null]]);
 }
 
 it("stores a FAILED turn's error, never none (in memory)", () => expectFailedTurnError(new InMemoryNousRepository(), owner));
@@ -309,17 +310,49 @@ describe.skipIf(unavailable !== null)(`Nous repository on PostgreSQL${unavailabl
     expect((await files.removeUnsent("2027-01-01T00:00:00Z")).length).toBe(2);
   });
 
+  it("migration 0503 gives older approved decisions the code of the opening Space wrote, and nothing else", async () => {
+    const lines: Array<[string, string | null, "APPROVED" | "DECLINED" | null]> = [
+      ["Sent to Bob in Ops; its failed import is gone.", "OK", "APPROVED"], ["Answered Eva's prompt in Main.", "ANSWERED", "APPROVED"],
+      ["Failed: the pane is closed", "FAILED", "APPROVED"], ["Not answered: Eva's prompt changed.", "FAILED", "APPROVED"],
+      ["Failed: Eva runs another CLI session: nothing typed; the approved question went with that CLI session. Read Eva.", "SESSION_GONE", "APPROVED"],
+      ["Failed: This post is no longer waiting for a decision.", "ITEM_DECIDED", "APPROVED"], ["Failed: Review secrev:1 is already decided.", "ITEM_DECIDED", "APPROVED"],
+      ["Held: MARKETING_STALE: its time passed.", "ITEM_STALE", "APPROVED"], ["Not run: the API restarted.", "NOT_RUN", "APPROVED"],
+      ["Held for Eva's prompt: typed after its turn.", "HELD", "APPROVED"], ["Reopened Eva; Held for Eva's prompt: typed after its turn.", "HELD", "APPROVED"],
+      ["Held, nothing sent: a reply went out.", "NOT_SENT", "APPROVED"], ["NOT verified as sent: Exim took it.", "UNCONFIRMED", "APPROVED"],
+      ["Done (marked by Nous): msg-1 — by hand", "DONE", "APPROVED"], ["Void (marked by Nous): moot", "VOID", "APPROVED"],
+      ["Failed to reject the draft", null, "DECLINED"], ["operator reads first", null, null]];
+    await pool.query("INSERT INTO users(id, email, role) VALUES ('user:codes', 'codes@space.local', 'OPERATOR')");
+    const ids: string[] = [];
+    for (const [outcome, , status] of lines) {
+      const { id } = await repository.createDecision({ ownerUserId: "user:codes", category: "DIRECTION", title: "x", body: "", options: [], recommendation: null, refs: {}, action: null });
+      if (status) await repository.answerDecision("user:codes", id, { status, answer: null });
+      await repository.setDecisionOutcome("user:codes", id, outcome, null);
+      ids.push(id);
+    }
+    await pool.query(await readFile(new URL("../migrations/0503_nous_decision_outcome_code.sql", import.meta.url), "utf8"));
+    const codes = (await pool.query<{ id: string; outcome_code: string | null }>("SELECT id, outcome_code FROM nous_decisions WHERE owner_user_id = 'user:codes'")).rows;
+    expect(ids.map((id) => codes.find((row) => row.id === id)!.outcome_code)).toEqual(lines.map(([, code]) => code));
+  });
+
   it("answers a decision once and keeps its action and outcome", async () => {
     const decision = await repository.createDecision({ ownerUserId: owner, category: "RELEASE", title: "Release 1.2.0", body: "All done.", options: [],
-      recommendation: "Approve.", refs: { planId: "clipboard:plan01", prediction: { answer: "yes", confidence: 90 } }, action: { type: "RELEASE_APPROVE", product: "run-spaceapp" } });
+      recommendation: "Approve.", refs: { planId: "clipboard:plan01", prediction: { optionId: "approve", confidence: 90 } }, action: { type: "RELEASE_APPROVE", product: "run-spaceapp" } });
     expect(await repository.listDecisions(owner, { statuses: ["OPEN"], limit: 10 })).toHaveLength(1);
     expect(await repository.listDecisions(owner, { statuses: ["OPEN"] })).toHaveLength(1);
     expect(await repository.answerDecision(owner, decision.id, { status: "APPROVED", answer: null })).toMatchObject({ status: "APPROVED" });
     expect(await repository.answerDecision(owner, decision.id, { status: "DECLINED", answer: null })).toBeNull();
-    await repository.setDecisionOutcome(owner, decision.id, "Approved the run-spaceapp release train.");
-    expect(await repository.getDecision(owner, decision.id)).toMatchObject({ action: { type: "RELEASE_APPROVE" }, outcome: "Approved the run-spaceapp release train." });
+    await repository.setDecisionOutcome(owner, decision.id, "Approved the run-spaceapp release train.", "OK");
+    expect(await repository.getDecision(owner, decision.id)).toMatchObject({ action: { type: "RELEASE_APPROVE" }, outcome: "Approved the run-spaceapp release train.", outcomeCode: "OK" });
     // R12-11: the prediction the server stored comes back with the decision, for the ledger to score.
-    expect((await repository.getDecision(owner, decision.id))!.refs.prediction).toEqual({ answer: "yes", confidence: 90 });
+    expect((await repository.getDecision(owner, decision.id))!.refs.prediction).toEqual({ optionId: "approve", confidence: 90 });
+    // Φ1.3 (4): a no's scope joins its refs, which keep the rest.
+    const refused = await repository.createDecision({ ownerUserId: owner, category: "EXTERNAL", title: "Send it", body: "", options: [], recommendation: null, refs: { planId: "clipboard:plan01" }, action: null });
+    expect(await repository.answerDecision(owner, refused.id, { status: "DECLINED", answer: null, refusal: { until: "ALWAYS", subject: "TOPIC" } }))
+      .toMatchObject({ status: "DECLINED", refs: { planId: "clipboard:plan01", refusal: { until: "ALWAYS", subject: "TOPIC" } } });
+    // Φ1.3 (6): who answered and the npm request join the refs too, written by the server.
+    const npm = await repository.createDecision({ ownerUserId: owner, category: "RELEASE", title: "Publish", body: "", options: [], recommendation: null, refs: { planId: "clipboard:plan01" }, action: null });
+    expect(await repository.answerDecision(owner, npm.id, { status: "APPROVED", answer: "ok", by: "NPM_REQUEST", npmRequest: { messageId: "nous_msg:human", product: "run-spaceapp", version: "1.2.6" } }))
+      .toMatchObject({ refs: { planId: "clipboard:plan01", answeredBy: "NPM_REQUEST", npmRequest: { messageId: "nous_msg:human", product: "run-spaceapp", version: "1.2.6" } } });
     expect(await repository.getDecision("user:someone", decision.id)).toBeNull();
     // The operator's feedback (migration 0213) only on an answered decision.
     expect(decision.couldHaveDecided).toBe(false);
@@ -334,6 +367,18 @@ describe.skipIf(unavailable !== null)(`Nous repository on PostgreSQL${unavailabl
     // The mailbox holding the threads gives way to its kind (the operator's own address, 2/11 follow-up).
     expect((await repository.getDecision(owner, facts.id))!.body)
       .toBe("- Mail from acme.io in 30 days: none\n- Mail from github.com in 30 days: 3 threads in a connected mailbox, newest 2026-11-01 \"Your push\"\n\nPush it.");
+  });
+  it("stores how a decision closed unanswered, and backfills only the named ids (Φ3 (40), migration 0496)", async () => {
+    const repository = new PostgresNousRepository(pool);
+    const add = (title: string) => repository.createDecision({ ownerUserId: owner, category: "DIRECTION", title, body: "Which?", options: [], recommendation: null, refs: {}, action: null });
+    const typed = await add("typed"), named = await add("named"), other = await add("other");
+    expect((await repository.answerDecision(owner, typed.id, { status: "CANCELLED", answer: "x", closedAs: "REPLACED" }))?.closedAs).toBe("REPLACED");
+    for (const id of [named.id, other.id]) await repository.answerDecision(owner, id, { status: "CANCELLED", answer: "Withdrawn by Nous: x" });
+    const listed = "nous_decision:4a68c68ebca04a8fb666e5de";
+    await pool.query("UPDATE nous_decisions SET id = $2 WHERE id = $1", [named.id, listed]);
+    await pool.query((await loadMigrations()).find((migration) => migration.id.startsWith("0496"))!.sql);
+    expect((await repository.getDecision(owner, listed))?.closedAs).toBe("WITHDRAWN");
+    expect((await repository.getDecision(owner, other.id))?.closedAs).toBeNull();
   });
 
   it("upserts and deletes notes, and accepts NOUS notifications", async () => {
@@ -439,7 +484,7 @@ describe.skipIf(unavailable !== null)(`Nous repository on PostgreSQL${unavailabl
     await repository.addTurnFacts(refused);
     await repository.clearMessages(owner);
     expect(await repository.listTurnFacts(owner, "2026-10-17T00:00:00.000Z")).toEqual([{ ...facts, model: null, effort: null, costUsd: null, tokens: null, goalId: null, error: null },
-      { ...priced, goalId: null, error: null }, { ...review, goalId: null, error: null }, { ...goal, error: null }, { ...refused, goalId: null }]);
+      { ...priced, goalId: null, error: null }, { ...review, goalId: null, error: null }, { ...goal, error: null }, { ...refused, goalId: null }].map((fact) => ({ failureCause: null, ...fact })));
     expect(await repository.listTurnFacts(owner, "2026-10-16T00:00:00.000Z")).toHaveLength(6);
     expect(await repository.listTurnFacts("user:someone", "2026-10-16T00:00:00.000Z")).toEqual([]);
   });
@@ -469,7 +514,7 @@ describe.skipIf(unavailable !== null)(`Nous repository on PostgreSQL${unavailabl
     await pool.query(`INSERT INTO nous_decision_ledger (owner_user_id, at, source, kind, title, answer) VALUES ($1, now() - interval '200 days', 'NOUS_DECISION', 'k', 'Old', 'APPROVED')`, [owner]);
     for (const store of [repository, new InMemoryNousRepository()]) {
       await store.appendLedger({ ownerUserId: owner, source: "NOUS_DECISION", kind: "EXTERNAL", title: "Send the mail?", predicted: "APPROVE", answer: "DECLINED: not today", match: false, ref: "nous_decision:a" });
-      await store.appendLedger({ ownerUserId: owner, source: "NEEDS_YOU:AGENT", kind: "needs-you:k", title: "x".repeat(400), predicted: "Blue", answer: "Blue", match: true, ref: null });
+      await store.appendLedger({ ownerUserId: owner, source: "NEEDS_YOU:AGENT", kind: "needs-you:k", title: "x".repeat(400), predicted: "Blue", answer: "Blue", match: true, ref: "notification:a" });
       const rows = await store.listLedger(owner, "2000-01-01T00:00:00.000Z");
       expect(rows.map((row) => [row.source, row.title.length, row.predicted, row.answer, row.match])).toEqual([
         ["NEEDS_YOU:AGENT", 300, "Blue", "Blue", true], ["NOUS_DECISION", 14, "APPROVE", "DECLINED: not today", false]]);
@@ -481,5 +526,46 @@ describe.skipIf(unavailable !== null)(`Nous repository on PostgreSQL${unavailabl
       expect(await store.ledgerAnswers(owner, "NEEDS_YOU:AGENT", ["needs-you:k", "needs-you:other"], month)).toEqual(["Blue"]);
       expect(await store.ledgerAnswers(owner, "NEEDS_YOU:AGENT", ["needs-you:other"], month)).toEqual([]);
     }
+  });
+
+  it("holds one ledger row per decision, allowance or rail event, also against rows older than the index, and every answer of a card (migration 0500)", async () => {
+    const user = "user:nous-ledger-once";
+    await pool.query("INSERT INTO users(id, email, role) VALUES ($1, $2, 'OPERATOR')", [user, "nous-ledger-once@example.invalid"]);
+    const row = { ownerUserId: user, source: "RAIL:Mail Copilot", kind: "REVIEW_DECIDED", title: "Reply", predicted: null, answer: "approve", match: null, ref: "Mail Copilot:mailevt:1" };
+    // Two rows of one event from before the index: the migration keeps both rows and the ref on the first. Rolled back, so the shared database keeps its index.
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DROP INDEX nous_decision_ledger_ref_once_idx");
+      for (const answer of ["approve", "repeat"]) await client.query("INSERT INTO nous_decision_ledger (owner_user_id, source, kind, title, answer, ref) VALUES ($1, $2, $3, $4, $5, $6)", [user, row.source, row.kind, row.title, answer, row.ref]);
+      await client.query(await readFile(new URL("../migrations/0500_nous_ledger_row_identity.sql", import.meta.url), "utf8"));
+      expect((await client.query("SELECT answer, ref FROM nous_decision_ledger WHERE owner_user_id = $1 ORDER BY id", [user])).rows).toEqual([{ answer: "approve", ref: row.ref }, { answer: "repeat", ref: null }]);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+    // A ref whose row is past the 180 days is free again.
+    const memory = new InMemoryNousRepository();
+    await pool.query("INSERT INTO nous_decision_ledger (owner_user_id, at, source, kind, title, answer, ref) VALUES ($1, now() - interval '200 days', 'ALLOWANCE', 'k', 'Old', 'expired', 'shared')", [user]);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() - 200 * 86_400_000 });
+    try { await memory.appendLedger({ ...row, source: "ALLOWANCE", answer: "expired", ref: "shared" }); } finally { vi.useRealTimers(); }
+    for (const store of [repository, memory]) {
+      await store.appendLedger(row);
+      await Promise.all([store.appendLedger({ ...row, answer: "late" }), store.appendLedger({ ...row, answer: "late" })]);
+      for (const source of ["NOUS_DECISION", "NOUS_DECISION", "ALLOWANCE", "NEEDS_YOU:NOUS", "NEEDS_YOU:NOUS", "ASKS_BACK:NOUS", "ASKS_BACK:NOUS"]) await store.appendLedger({ ...row, source, ref: "shared" });
+      expect((await store.listLedger(user, "2000-01-01T00:00:00.000Z")).map((entry) => `${entry.source} ${entry.answer}`).sort()).toEqual([
+        "ALLOWANCE approve", "ASKS_BACK:NOUS approve", "ASKS_BACK:NOUS approve", "NEEDS_YOU:NOUS approve", "NEEDS_YOU:NOUS approve", "NOUS_DECISION approve", "RAIL:Mail Copilot approve"]);
+    }
+  });
+
+  it("reads every ledger row past one page, once and newest first, with one `at` across pages and microseconds apart", async () => {
+    const user = "user:nous-ledger-pages";
+    await pool.query("INSERT INTO users(id, email, role) VALUES ($1, $2, 'OPERATOR')", [user, "nous-ledger-pages@example.invalid"]);
+    // 1..1200 share one `at`; 1201..1800 are 1 microsecond apart, so many share a JS millisecond.
+    await pool.query(`INSERT INTO nous_decision_ledger (owner_user_id, at, source, kind, title, answer)
+      SELECT $1, date_trunc('second', now()) - interval '1 day' + greatest(n - 1200, 0) * interval '1 microsecond', 'NOUS_DECISION', 'k', n::text, 'APPROVED' FROM generate_series(1, 1800) n`, [user]);
+    const rows = await repository.listLedger(user, new Date(0).toISOString());
+    expect(rows.map((row) => Number(row.title))).toEqual(Array.from({ length: 1800 }, (_, index) => 1800 - index));
+    expect(Object.keys(rows[0]!).sort()).toEqual(["answer", "at", "kind", "match", "ownerUserId", "predicted", "ref", "source", "title"]);
   });
 });

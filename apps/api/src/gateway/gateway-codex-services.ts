@@ -24,7 +24,7 @@ export function createGatewayCodexUsageProvider(options: { repository: GatewayRe
       const accounts = (await options.repository.listAccounts())
         .filter((account) => account.provider === "CODEX" && !outOfRotation(account, Date.parse(checkedAt)));
       return codexUsageAccountListSchema.parse({
-        data: accounts.slice(0, 100).map((account) => {
+        data: accounts.map((account) => {
           const { fiveHour, weekly } = codexUsageWindows(account);
           return {
             id: account.id, label: account.label, planType: account.planType,
@@ -33,7 +33,7 @@ export function createGatewayCodexUsageProvider(options: { repository: GatewayRe
             resetCredits: account.resetCreditsAvailable
           };
         }),
-        pagination: { page: 1, pageSize: 100, totalItems: Math.min(accounts.length, 100), totalPages: 1 },
+        pagination: { page: 1, pageSize: 100, totalItems: accounts.length, totalPages: 1 },
         source: "space-gateway", isStale: false, error: null, checkedAt
       });
     } catch {
@@ -73,7 +73,7 @@ export function createGatewayCodexResetCreditsService(options: { repository: Gat
       // button can say "Fable usage only" for an account whose only grant never gives a week (dev@ 14/11).
       const accounts = (await options.repository.listAccounts()).filter((account) => account.provider === "CODEX" || account.provider === "CLAUDE");
       return codexResetCreditAvailabilitySchema.parse({
-        data: accounts.slice(0, 100).map((account) => ({ accountId: account.id,
+        data: accounts.map((account) => ({ accountId: account.id,
           availableCreditCount: account.resetCreditGrants ? gatewayWeekResetCredits(account) : account.resetCreditsAvailable,
           ...(account.resetCreditGrants?.length ? { grants: account.resetCreditGrants.map(({ kind, left }) => ({ kind, left })) } : {}) })),
         source: "space-gateway", isStale: false, error: null, checkedAt: now().toISOString()

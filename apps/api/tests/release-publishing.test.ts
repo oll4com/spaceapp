@@ -152,6 +152,24 @@ describe("release publishing manager", () => {
       .rejects.toMatchObject({ code: "RELEASE_IN_PROGRESS" });
   });
 
+  it("closes a run whose runner died, so it no longer blocks publishing", async () => {
+    const store = connectedStore();
+    let now = new Date();
+    const manager = new ReleasePublishingManager({
+      store,
+      control: { preview: vi.fn(async () => previewState), dispatch: vi.fn(async () => undefined) },
+      now: () => now
+    });
+    const stuck = store.createAdminOperationRun({
+      operationType: "SPACE_RELEASE", actorUserId: "user:admin", summary: "Queued.", result: { tag: "v2026.07.22.9" }
+    });
+    expect((await manager.listRuns())[0]?.status).toBe("QUEUED");
+    now = new Date(now.getTime() + 2 * 60 * 60_000);
+    expect((await manager.listRuns())[0]).toMatchObject({
+      id: stuck.id, status: "FAILED", result: { tag: "v2026.07.22.9", code: "RELEASE_ABANDONED" }
+    });
+  });
+
   it("allows an expired preview only as an explicit retry of a matching partial run", async () => {
     const store = connectedStore();
     const control: ReleaseControl = {

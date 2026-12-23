@@ -3,7 +3,7 @@ import type {
   GatewayCompressionMode, GatewayCompressionProfile, GatewayCompressionProviderId, GatewayCompressionProviders, GatewayCompressionProviderSettings,
   GatewayCompressionStats, GatewayHeadroomHistory, GatewayHeadroomLifetime, GatewayHeadroomSession, GatewayHistorySeries, GatewayOutputPolicy, GatewaySettings
 } from "@space/contracts";
-import { RemainingBar, TrendChart } from "./gateway-charts.js";
+import { MagnitudeBars, RemainingBar, TrendChart } from "./gateway-charts.js";
 import { errorText, type SpaceGatewayClient } from "./gateway-client.js";
 import { SaveMessage, useSettingsSaver } from "./GatewaySettingsTab.js";
 import {
@@ -44,23 +44,6 @@ const tps = (value: number | null) => (value === null ? "—" : `${Math.round(va
 
 function Stat({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return <div className="space-gateway-stat"><dt>{label}</dt><dd>{value}</dd>{detail ? <span>{detail}</span> : null}</div>;
-}
-
-/** Magnitudes of one kind: one hue, bar length relative to the largest, value as text. */
-function MagnitudeBars({ rows, label, format }: { rows: { key: string; label: string; value: number }[]; label: string; format: (value: number) => string }) {
-  if (rows.length === 0) return <p className="space-gateway-empty">Nothing recorded yet.</p>;
-  const max = Math.max(1, ...rows.map((row) => row.value));
-  return (
-    <ul className="gw-magnitudes" aria-label={label}>
-      {rows.map((row) => (
-        <li key={row.key}>
-          <span className="gw-magnitude-label">{row.label}</span>
-          <span className="gw-magnitude-track"><span style={{ width: `${Math.max(1, (row.value / max) * 100)}%` }} /></span>
-          <span className="gw-magnitude-value">{format(row.value)}</span>
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 function ClientTable({ rows, label }: { rows: GatewayHeadroomSession["agents"]; label: string }) {
@@ -160,7 +143,6 @@ function SessionView({ session, timeFormat }: { session: GatewayHeadroomSession;
           <dt>Saved by compression</dt><dd>{formatTokens(session.compressionVsCache.savedTokens)} tokens</dd>
           <dt>Lost to cache busts</dt><dd>{formatTokens(session.compressionVsCache.lostToBustTokens)} tokens</dd>
           <dt>Net</dt><dd>{formatTokens(session.compressionVsCache.netTokens)} tokens</dd>
-          <dt>Prefix freeze</dt><dd>Not needed: only the newest part of a request is compressed, so the cached prefix never changes.</dd>
           <dt>Misses</dt><dd>{cache.misses.ttlExpiry} after the cache expired · {cache.misses.accountSwitch} after an account switch · {cache.misses.prefixChange} after a prefix change</dd>
         </dl>
         {cache.byProvider.length > 0 ? (
@@ -188,7 +170,7 @@ function SessionView({ session, timeFormat }: { session: GatewayHeadroomSession;
           {session.models.length === 0 ? <p className="space-gateway-empty">No requests yet.</p> : (
             <div className="space-gateway-table-wrap"><table className="space-gateway-table" aria-label="Savings by model">
               <thead><tr><th>Model</th><th>Requests</th><th>Saved</th><th>Sent</th><th>Reduction</th></tr></thead>
-              <tbody>{session.models.slice(0, 12).map((row) => (
+              <tbody>{session.models.map((row) => (
                 <tr key={row.model}><td>{row.model}</td><td>{formatTokens(row.requests)}</td><td>{formatTokens(row.savedTokens)}</td><td>{formatTokens(row.sentTokens)}</td><td>{formatPercent(row.reductionPercent)}</td></tr>
               ))}</tbody>
             </table></div>
@@ -255,8 +237,8 @@ function LifetimeView({ lifetime }: { lifetime: GatewayHeadroomLifetime }) {
         <Stat label="Output tokens" value={formatTokens(lifetime.tokens.output)} />
         <Stat label="Tokens saved" value={formatTokens(lifetime.tokens.saved)} detail={lifetime.tokens.savingsPercent === null ? undefined : `${formatPercent(lifetime.tokens.savingsPercent)} of input`} />
       </dl>
-      <dl className="space-gateway-stats gw-compact-stats" aria-label="Lifetime cost">
-        <Stat label="API cost" value={formatCostPrecise(lifetime.cost.apiCostUsd)} detail="What the same requests cost on the API" />
+      <dl className="space-gateway-stats gw-compact-stats" aria-label="Lifetime API value">
+        <Stat label="API value" value={formatCostPrecise(lifetime.cost.apiCostUsd)} detail="What the same requests cost on the API" />
         <Stat label="Saved by compression" value={formatCostPrecise(lifetime.cost.compressionSavedUsd)} />
         <Stat label="Saved by the prompt cache" value={formatCostPrecise(lifetime.cost.cacheSavedUsd)} detail={lifetime.cost.unpricedRequests ? `${formatTokens(lifetime.cost.unpricedRequests)} requests on unpriced models` : undefined} />
       </dl>
@@ -290,7 +272,7 @@ function LifetimeView({ lifetime }: { lifetime: GatewayHeadroomLifetime }) {
         <header><h3>Top models</h3></header>
         <div className="space-gateway-table-wrap"><table className="space-gateway-table" aria-label="Top models">
           <thead><tr><th>Model</th><th>Requests</th><th>Input + output</th><th>Saved</th></tr></thead>
-          <tbody>{lifetime.models.slice(0, 15).map((row) => (
+          <tbody>{lifetime.models.map((row) => (
             <tr key={row.model}><td>{row.model === "other" ? "Other models" : row.model}</td><td>{formatTokens(row.requests)}</td><td>{formatTokens(row.inputTokens + row.outputTokens)}</td><td>{formatTokens(row.savedTokens)}</td></tr>
           ))}</tbody>
         </table></div>
@@ -299,7 +281,7 @@ function LifetimeView({ lifetime }: { lifetime: GatewayHeadroomLifetime }) {
         <header><h3>Projects</h3><span className="space-gateway-note">From the x-space-project request header</span></header>
         {lifetime.projects.length === 0 ? <p className="space-gateway-empty">No request named a project.</p> : (
           <div className="space-gateway-table-wrap"><table className="space-gateway-table" aria-label="Projects">
-            <thead><tr><th>Project</th><th>Requests</th><th>Saved</th><th>Saved $</th><th>Input</th><th>API cost</th><th>Last day</th></tr></thead>
+            <thead><tr><th>Project</th><th>Requests</th><th>Saved</th><th>Saved $</th><th>Input</th><th>API value</th><th>Last day</th></tr></thead>
             <tbody>{lifetime.projects.map((row) => (
               <tr key={row.project}><td>{row.project}</td><td>{formatTokens(row.requests)}</td><td>{formatTokens(row.savedTokens)} <small>({formatPercent(row.savingsPercent)})</small></td>
                 <td>{formatCostPrecise(row.savedUsd)}</td><td>{formatTokens(row.inputTokens)}</td><td>{formatCostPrecise(row.inputCostUsd)}</td><td>{row.lastDay}</td></tr>
@@ -316,7 +298,6 @@ function HistoryView({ history }: { history: GatewayHeadroomHistory }) {
   const [measure, setMeasure] = useState<"tokens" | "cost">("tokens");
   const buckets = history.series[series];
   const point = (key: string) => `${key.length === 7 ? `${key}-01` : key}T00:00:00.000Z`;
-  const recent = (list: GatewayHeadroomHistory["series"]["daily"], count: number) => [...list].reverse().slice(0, count);
   return (
     <>
       <dl className="space-gateway-stats gw-compact-stats" aria-label="Savings history">
@@ -334,25 +315,25 @@ function HistoryView({ history }: { history: GatewayHeadroomHistory }) {
           </div>
           <div className="filter-tabs" role="tablist" aria-label="Measure">
             {(["tokens", "cost"] as const).map((item) => <button key={item} type="button" role="tab" aria-selected={measure === item}
-              className={`filter-tab${measure === item ? " active" : ""}`} onClick={() => setMeasure(item)}>{item === "tokens" ? "Tokens" : "Cost"}</button>)}
+              className={`filter-tab${measure === item ? " active" : ""}`} onClick={() => setMeasure(item)}>{item === "tokens" ? "Tokens" : "API value"}</button>)}
           </div>
           <a className="space-gateway-button" href="/api/admin/gateway/compression/export?format=json" download>Export JSON</a>
           <a className="space-gateway-button" href={`/api/admin/gateway/compression/export?format=csv&series=${series}`} download>Export CSV</a>
         </div>
-        <TrendChart dateOnly label={measure === "tokens" ? "Tokens saved over time (cumulative)" : "API cost with and without compression (cumulative)"}
+        <TrendChart dateOnly label={measure === "tokens" ? "Tokens saved over time (cumulative)" : "API value with and without compression (cumulative)"}
           formatValue={(value) => (measure === "tokens" ? formatTokens(Math.round(value)) : formatCostPrecise(value))}
           series={measure === "tokens"
             ? [{ id: "saved", label: "Tokens saved", points: buckets.map((bucket) => ({ t: point(bucket.key), value: bucket.cumulativeSavedTokens })) }]
-            : [{ id: "actual", label: "API cost", points: buckets.map((bucket) => ({ t: point(bucket.key), value: bucket.cumulativeApiCostUsd })) },
+            : [{ id: "actual", label: "API value", points: buckets.map((bucket) => ({ t: point(bucket.key), value: bucket.cumulativeApiCostUsd })) },
               { id: "expected", label: "Without compression", points: buckets.map((bucket) => ({ t: point(bucket.key), value: bucket.cumulativeApiCostUsd + bucket.cumulativeSavedUsd })) }]} />
       </section>
       <div className="gw-three">
-        {([["Daily", recent(history.series.daily, 7)], ["Weekly", recent(history.series.weekly, 6)], ["Monthly", recent(history.series.monthly, 6)]] as const).map(([title, rows]) => (
+        {([["Daily", history.series.daily], ["Weekly", history.series.weekly], ["Monthly", history.series.monthly]] as const).map(([title, rows]) => (
           <section key={title} className="gw-card" aria-label={`${title} savings`}>
             <header><h3>{title}</h3></header>
             {rows.length === 0 ? <p className="space-gateway-empty">Nothing yet.</p> : (
-              <table className="space-gateway-table"><thead><tr><th>{title === "Weekly" ? "Week of" : title === "Monthly" ? "Month" : "Day"}</th><th>Saved</th><th>$</th></tr></thead>
-                <tbody>{rows.map((row) => <tr key={row.key}><td>{row.key}</td><td>{formatTokens(row.savedTokens)}</td><td>{formatCostPrecise(row.savedUsd)}</td></tr>)}</tbody></table>
+              <div className="space-gateway-table-wrap gw-scroll"><table className="space-gateway-table"><thead><tr><th>{title === "Weekly" ? "Week of" : title === "Monthly" ? "Month" : "Day"}</th><th>Saved</th><th>Value</th></tr></thead>
+                <tbody>{[...rows].reverse().map((row) => <tr key={row.key}><td>{row.key}</td><td>{formatTokens(row.savedTokens)}</td><td>{formatCostPrecise(row.savedUsd)}</td></tr>)}</tbody></table></div>
             )}
           </section>
         ))}
@@ -361,8 +342,8 @@ function HistoryView({ history }: { history: GatewayHeadroomHistory }) {
         <header><h3>By model</h3></header>
         {history.models.length === 0 ? <p className="space-gateway-empty">Nothing yet.</p> : (
           <div className="space-gateway-table-wrap"><table className="space-gateway-table" aria-label="History by model">
-            <thead><tr><th>Model</th><th>Tokens saved</th><th>API cost</th><th>Saved</th><th>Without compression</th></tr></thead>
-            <tbody>{history.models.slice(0, 20).map((row) => (
+            <thead><tr><th>Model</th><th>Tokens saved</th><th>API value</th><th>Saved</th><th>Without compression</th></tr></thead>
+            <tbody>{history.models.map((row) => (
               <tr key={row.model}><td>{row.model}</td><td>{formatTokens(row.savedTokens)}</td><td>{formatCostPrecise(row.apiCostUsd)}</td><td>{formatCostPrecise(row.savedUsd)}</td><td>{formatCostPrecise(row.costWithoutUsd)}</td></tr>
             ))}</tbody>
           </table></div>
@@ -527,14 +508,17 @@ export function GatewayCompressionTab({ settings, client, onSaved }: { settings:
           ))}
         </fieldset>
         <p className="space-gateway-note">{compressionModeOptions.find((option) => option.value === mode)?.description}</p>
+        <p className="gw-callout">Measured on Space&apos;s own traffic, October to December 2026 (Token profile): compression raised the cost on Claude by 30% and on Antigravity by 16%, and
+          changed nothing on Codex. About 94% of input is already read from the providers&apos; prompt cache, and changed text has to be written to it again. Keep it off unless
+          a client does not use the prompt cache.</p>
         <div className="space-gateway-field-row">
           <label className="space-gateway-field">Profile
             <select value={profile} onChange={(event) => setProfile(event.target.value as GatewayCompressionProfile)}>
               <option value="CACHE">Cache-safe</option>
               <option value="TOKEN">Token</option>
             </select>
-            <span>{profile === "CACHE" ? "Keeps the provider prompt cache intact; code and prose get lossless folds only."
-              : "Compresses more aggressively, code and prose included."}</span>
+            <span>{profile === "CACHE" ? "Exact folds only: the model can read back every line, in logs, JSON and diffs too."
+              : "Shortens logs, JSON, diffs and search results: larger savings, but details are dropped."}</span>
           </label>
           <label className="space-gateway-field">Code and prose
             <select value={codeText} onChange={(event) => setCodeText(event.target.value as GatewayCompressionMode)}>

@@ -7,6 +7,7 @@ import { changedSinceCheck } from "./pane-change-log.js";
 // Pane Watch step 4 (plan clipboard:JDehxybeEgwv): one pane's history (created, changes, closes, resumes, moves) from audit_events,
 // and every pane's watch row beside Nous's last check. Read only.
 /** Per-click browser and upload rows: the audit log keeps them, a pane's timeline would drown in them. */
+// format: id-prefix
 const NOISE = /^pane\.cli\.(browser|upload)/;
 
 export interface PaneTimelineEntry { at: string; action: string; detail: Record<string, unknown> }
@@ -14,6 +15,12 @@ export interface PaneTimelineEntry { at: string; action: string; detail: Record<
 export async function paneTimeline(store: Pick<SpaceStore, "listAuditEventsSince">, paneId: string, since: string): Promise<PaneTimelineEntry[]> {
   const events: AuditEvent[] = await Promise.resolve(store.listAuditEventsSince?.({ actions: [], since, targetId: paneId }) ?? []);
   return events.filter((event) => !NOISE.test(event.action)).map((event) => ({ at: event.createdAt, action: event.action, detail: event.metadata ?? {} }));
+}
+
+/** The panes whose agent added this task (space-task add). */
+export async function taskMakers(store: Pick<SpaceStore, "listAuditEventsSince">, taskId: string): Promise<unknown[]> {
+  const events: AuditEvent[] = await Promise.resolve(store.listAuditEventsSince?.({ actions: ["task.agent.create"], since: "1970-01-01T00:00:00.000Z", targetId: taskId }) ?? []);
+  return events.map((event) => event.metadata.paneId);
 }
 
 /** One line per entry, newest first: the change's parts, a close's actor, else the action alone. */

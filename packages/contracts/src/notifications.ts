@@ -89,6 +89,7 @@ export const NOUS_FIRST_SOURCES: readonly NotificationSource[] = [...COPILOT_QUE
  */
 export const NEEDS_YOU_TOPIC_KINDS = /^(?:NEEDS_USER|NEEDS_YOU)$/;
 // Mail providers' hosts name no topic (nearly every mail matches one).
+// format: url
 const TOPIC_HOST_SKIP = /^(?:gmail|googlemail|google|outlook|hotmail|live|yahoo|icloud|proton|protonmail)\.[a-z.]+$/;
 function topicOf(card: { kind: string; title: string; body: string; payload?: Record<string, unknown> }) {
   const asked = (card.payload?.ask as { question?: unknown } | undefined)?.question;
@@ -110,6 +111,7 @@ export function sameNeedsYouTopic(left: { source: NotificationSource; kind: stri
   right: typeof left): boolean {
   if (left.source !== right.source || left.kind !== right.kind || left.paneId !== right.paneId || !NEEDS_YOU_TOPIC_KINDS.test(left.kind)) return false;
   const target = left.link?.target;
+  // format: id-prefix
   if (target && target === right.link?.target && /^(?:thread|url):/.test(target)) return true;
   const [a, b] = [topicOf(left), topicOf(right)];
   if ([...a.keys].some((key) => b.keys.has(key))) return true;
@@ -219,6 +221,7 @@ export type NotificationLink = z.infer<typeof notificationLinkSchema>;
  * Go to pane opens the item itself (operator 1/11 11:58 BKK «πρέπει πάντα να βλέπω ακριβώς την σελίδα ή το εμαιλ»): a needs-you producer
  * names it as the link's target, which the pane opens on Go now.
  */
+// format: id-prefix
 export const needsYouTargetSchema = z.string().trim().max(500).regex(/^(?:browser|activity|setup|[a-z][a-z-]*:\S+)$/, "a target such as thread:<account>:<threadId> or url:https://…")
   .describe("What Go to pane opens in the pane: thread:<gmail account>:<threadId> (a Mail Copilot thread), url:https://… (that page in a browser pane: its open tab, else a new tab), "
     + "tab:<tabId> (a browser pane's tab), browser (a copilot's browser), or a copilot item: question:<id>, review:<id>, post:<id>, lead:<id>, request:<id>, campaign:<id>.");
@@ -307,6 +310,8 @@ export const needsYouAskSchema = z.object({
   risk: needsYouRiskSchema.optional(),
   options: z.array(z.string().trim().min(1).max(80)).max(6).optional(),
   recommended: z.string().trim().min(1).max(80).optional(),
+  /** The options the operator does on the card's page: picking one also opens it (nous_msg:4eed6a40); any other answer stays on the card. */
+  onPage: z.array(z.string().trim().min(1).max(80)).max(6).optional(),
   /** R27-3: the answer is a one-time code (2FA, OTP): typed into the pane only, never kept on the record, in the ledger or with Nous. */
   code: z.literal(true).optional(),
   /**
@@ -372,6 +377,15 @@ export function needsYouAsk(notification: Pick<SpaceNotification, "title" | "bod
   const first = notification.body.split("\n").map((line) => line.trim()).find(Boolean) ?? notification.title;
   return { question: first.length > 300 ? `${first.slice(0, 299)}…` : first, answer: { kind: "NOUS" } };
 }
+/** Why Space recommends a card's option, beside the English line it writes in the card's text: the web shows that line in the operator's language. */
+const recommendedBySchema = z.union([z.object({ option: z.string(), answers: z.number() }).strict(),
+  z.object({ option: z.string(), id: z.string(), title: z.string() }).strict()]);
+export type RecommendedBy = z.infer<typeof recommendedBySchema>;
+export const recommendedByOf = (payload: SpaceNotification["payload"]): RecommendedBy[] => z.array(recommendedBySchema).safeParse(payload.recommendedBy).data ?? [];
+export const RECOMMENDED_BY_ANSWERS = 'Recommended "{option}" by your last {answers} answers.';
+export const RECOMMENDED_BY_RULE = 'Recommended "{option}" by your rule [{id}] "{title}".';
+export const recommendedByLine = (by: RecommendedBy): string => "id" in by ? `Recommended "${by.option}" by your rule [${by.id}] "${by.title}".`
+  : `Recommended "${by.option}" by your last ${by.answers} answers.`;
 /** Operator 20/12: the question the low-cost model wrote for the card (`payload.written`, apps/api notifications/needs-you-writer.ts), else the producer's. */
 export function needsYouQuestion(notification: Pick<SpaceNotification, "title" | "body" | "payload">): string {
   const written = (notification.payload.written as { question?: unknown } | undefined)?.question;
@@ -407,12 +421,28 @@ export const NEEDS_YOU_BRIEF_GAPS = ["SUBJECT", "SUBJECT_IS_QUESTION", "WHY", "O
  * The questions Space writes itself, the same words on every card of their kind (audit 7-12/12: 54 browser phrases, 11 "Start now?"): such a
  * card needs its subject beside the question. Guard: apps/api/tests/needs-you-brief.test.ts holds the producers' phrases against this list.
  */
-export const NEEDS_YOU_FIXED_QUESTIONS: readonly RegExp[] = [
-  /^Start now\?$/, /^What should happen next\?$/, /^The browser needs you$/,
-  /^(?:Sign in|Enter the sign-in code|Solve the check) in the pane's browser(?: \(\S+\))?$/,
-  /^(?:Sign in to|Enter the sign-in code on|Solve the check on|Take over the browser on) \S+(?: \(\S+\))?$/,
-  /It still waits on you: what should happen with this mail\?$/
-];
+export const needsYouFixedQuestion = (question: string): boolean =>
+  question === NEEDS_YOU_START_NOW || question === "What should happen next?" || needsYouHandoffOf(question) !== null;
+/** A browser handoff's own words per kind: the whole phrase without a site (`here`), or what the site follows (`on`). */
+const NEEDS_YOU_HANDOFFS = {
+  LOGIN: { here: "Sign in in the pane's browser", on: "Sign in to" },
+  MFA: { here: "Enter the sign-in code in the pane's browser", on: "Enter the sign-in code on" },
+  CAPTCHA: { here: "Solve the check in the pane's browser", on: "Solve the check on" },
+  OTHER: { here: "The browser needs you", on: "Take over the browser on" }
+} as const;
+export type NeedsYouHandoffKind = keyof typeof NEEDS_YOU_HANDOFFS;
+export const needsYouHandoffPhrase = (kind: NeedsYouHandoffKind, site: string | null): string =>
+  site ? `${NEEDS_YOU_HANDOFFS[kind].on} ${site}` : NEEDS_YOU_HANDOFFS[kind].here;
+/** The kind, site and account of a question that is only such a phrase, else null. */
+export function needsYouHandoffOf(question: string): { kind: NeedsYouHandoffKind; site: string | null; account: string | null } | null {
+  const account = /\s\(([^()\s]+)\)$/.exec(question)?.[1] ?? null;
+  const phrase = account ? question.slice(0, -(account.length + 3)) : question;
+  const last = phrase.slice(phrase.lastIndexOf(" ") + 1);
+  for (const kind of Object.keys(NEEDS_YOU_HANDOFFS) as NeedsYouHandoffKind[]) for (const site of [null, last]) {
+    if (phrase === needsYouHandoffPhrase(kind, site)) return { kind, site, account };
+  }
+  return null;
+}
 /** A title that names only who asks («Andy needs you», «Mail Copilot needs you (Mail 1)», «Cody has a question for you»): raise stores the subject instead. */
 export const NEEDS_YOU_GENERIC_TITLE = /\b(?:needs you|has a question(?: for you)?)(?:\s*\([^()]*\))?\s*$/i;
 const briefLine = (value: unknown, max = NEEDS_YOU_BRIEF_LINE_MAX) => {
@@ -433,7 +463,7 @@ function briefGaps(brief: NeedsYouBrief, card: BriefCard): string[] {
   const own = (card.payload.ask as { options?: unknown } | undefined)?.options;
   const found: Array<(typeof NEEDS_YOU_BRIEF_GAPS)[number] | false> = [!brief.subject && "SUBJECT", Boolean(brief.subject) && sameWords(brief.subject, ask.question) && "SUBJECT_IS_QUESTION",
     !brief.why && "WHY", !brief.origin.room && !brief.origin.pane && !brief.origin.agent && !brief.origin.triggers.length && "ORIGIN",
-    NEEDS_YOU_FIXED_QUESTIONS.some((fixed) => fixed.test(ask.question)) && "FIXED_QUESTION",
+    needsYouFixedQuestion(ask.question) && "FIXED_QUESTION",
     Array.isArray(own) && own.length > 0 && brief.effects?.length !== own.length && "EFFECTS"];
   const known = new Set<string>(NEEDS_YOU_BRIEF_GAPS);
   return [...found.filter((gap): gap is (typeof NEEDS_YOU_BRIEF_GAPS)[number] => Boolean(gap)), ...brief.gaps.filter((gap) => !known.has(gap))];
@@ -458,9 +488,26 @@ export const needsYouStatedFields = {
   why: z.string().trim().min(10).max(NEEDS_YOU_BRIEF_LINE_MAX).optional(),
   effects: z.array(z.string().trim().min(3).max(NEEDS_YOU_BRIEF_LINE_MAX)).min(1).max(12).optional()
 };
-/** A copilot's ask says what it is about and why it needs the operator (stage 6, task 3); required at its route when a card comes of it. */
-export const needsYouAboutWhy = { about: needsYouStatedFields.about, why: needsYouStatedFields.why };
-export interface NeedsYouStated { about?: string | undefined; why?: string | undefined; effects?: readonly string[] | undefined }
+/** Φ1.6: what only the operator's hands can do, declared by the asker (labels: apps/api/src/nous/operator-hands.ts; the MCP tools' copy: scripts/lib/stated-ask.mjs). */
+export const OPERATOR_HANDS = ["SIGN_IN", "CODE", "CAPTCHA", "PAIRING", "VAULT", "PAYMENT", "IDENTITY", "DEVICE_APPROVAL", "SIGNATURE", "CALL_PRINT", "HARDWARE", "ROOT_HOST", "PERSONAL_DATA", "OPERATOR_ORDER"] as const;
+export type OperatorHands = typeof OPERATOR_HANDS[number];
+export const operatorHandsSchema = z.enum(OPERATOR_HANDS);
+/** Φ6 (24): what a card asks and what its `checked` lines prove, declared by the asker, so no check reads its words (the MCP tools' copy: scripts/lib/stated-ask.mjs). */
+export const NEEDS_YOU_ASKS = ["ACT", "QUESTION", "SEND_DRAFT", "APP_VERSION", "FORM_CLICKS", "STEPS", "SCHEDULE", "READINESS", "DONE_CHECK", "NEWS"] as const;
+export type NeedsYouAsks = typeof NEEDS_YOU_ASKS[number];
+export const NEEDS_YOU_EVIDENCE = ["VAULT", "MAIL", "MEMORY", "PORTAL", "FORM_FILLED", "SOLVER_FAILED", "SITE_BLOCKED", "VPN_TRIED", "AT_COMPUTER", "CHANGED", "FLOW_PASSES"] as const;
+export type NeedsYouEvidence = typeof NEEDS_YOU_EVIDENCE[number];
+export const needsYouTypedFields = {
+  asks: z.enum(NEEDS_YOU_ASKS).optional().describe("What this asks of the operator: ACT (the one act only they can do), QUESTION (a choice or a value), SEND_DRAFT (send or approve a drafted mail, message or post), "
+    + "APP_VERSION (which app version they run). No card is raised for FORM_CLICKS (only ticks and a button on a form), STEPS (a list of steps), SCHEDULE (when they are free), READINESS (whether they are ready, or whether or when they will do it), "
+    + "DONE_CHECK (whether they did it) or NEWS (status, FYI, words for an agent). Space reads this, not the words."),
+  evidence: z.array(z.enum(NEEDS_YOU_EVIDENCE)).max(NEEDS_YOU_EVIDENCE.length).optional().describe("What the `checked` lines prove; Space reads this, not the lines: VAULT, MAIL, MEMORY (searched there for what is asked), PORTAL (tried the site that issues the document), "
+    + "FORM_FILLED (every field is filled, only the bot check is left), SOLVER_FAILED (the solver's loop is finished and could not pass), SITE_BLOCKED (the site blocks this server), VPN_TRIED (every CLI VPN route was tried), "
+    + "AT_COMPUTER (the operator is at a computer now), CHANGED (what is different since their last answer), FLOW_PASSES (the flow that failed passes now).")
+};
+/** A copilot's ask says what it is about and why it needs the operator (stage 6, task 3), required at its route when a card comes of it, and the hands it needs, if any. */
+export const needsYouAboutWhy = { about: needsYouStatedFields.about, why: needsYouStatedFields.why, hands: operatorHandsSchema.optional() };
+export interface NeedsYouStated { about?: string | undefined; why?: string | undefined; effects?: readonly string[] | undefined; hands?: OperatorHands | undefined }
 /** The same check before a card exists: what an author's ask lacks, of the blocking gaps and one effect per option it gives. */
 export function needsYouEntryGaps(source: NotificationSource, ask: { question: string; options?: readonly string[] | undefined }, stated: NeedsYouStated): string[] {
   const brief: NeedsYouBrief = { subject: briefLine(stated.about), origin: { source, triggers: [] }, why: briefLine(stated.why), ...(stated.effects ? { effects: [...stated.effects] } : {}), gaps: [] };
@@ -510,16 +557,22 @@ export function needsYouHasPlace(notification: Pick<SpaceNotification, "source" 
  * μου ερχεται με needs you και να δινω feedback οτι το εκανα και ολα καλα»): sent as his words, they reach Nous (or the asking pane) and close it.
  */
 export const NEEDS_YOU_DONE_ANSWERS = ["Done, all good", "There is a problem"] as const;
+/** The options a hands card adds for a failure (pane-notices), in English and Greek. */
+export const NEEDS_YOU_HANDS_EXTRAS = { en: ["Failed", "Need links/steps"], el: ["Απέτυχε", "Χρειάζομαι link/βήματα"] } as const;
+/** Stage 4: the preset options that report a problem; the card keeps open with them. Typed words never are one (Φ1.3): the card's button sends `back`. */
+export const NEEDS_YOU_PROBLEM_OPTIONS: readonly string[] = [NEEDS_YOU_DONE_ANSWERS[1], ...NEEDS_YOU_HANDS_EXTRAS.en, ...NEEDS_YOU_HANDS_EXTRAS.el];
 /**
  * Operator 20/11 18:24 BKK (nous_msg:e519138e): a card closes with one tap «Completed», sent as "Done, all good" (its option when it lists it, else
  * as his words), unless it asks for a code, a review or a typed value; null then. The Needs you card and the Notifications dock row both use it.
  */
-export function needsYouCompletedAnswer(notification: Pick<SpaceNotification, "title" | "body" | "payload">): { option: string } | { text: string } | null {
+export function needsYouCompletedAnswer(notification: Pick<SpaceNotification, "title" | "body" | "payload">): { optionId: NeedsYouOptionId } | { text: string } | null {
   const ask = needsYouAsk(notification);
   if (ask.answer.kind === "COPILOT_DECISION" || ask.code || ask.answerKind === "text") return null;
+  // Φ1.3: the option goes by its id, as every card button.
+  const handled = needsYouOptionId(ask, "I handled it"), done = needsYouOptionId(ask, NEEDS_YOU_DONE_ANSWERS[0]);
   // A Mail Copilot flag takes words as a job for the copilot (pane-board-routes MAIL_FIX), so Completed is its own «I handled it».
-  if (ask.answer.kind === "MAIL_FIX") return (ask.options ?? []).includes("I handled it") ? { option: "I handled it" } : null;
-  return (ask.options ?? []).includes(NEEDS_YOU_DONE_ANSWERS[0]) ? { option: NEEDS_YOU_DONE_ANSWERS[0] } : { text: NEEDS_YOU_DONE_ANSWERS[0] };
+  if (ask.answer.kind === "MAIL_FIX") return handled ? { optionId: handled } : null;
+  return done ? { optionId: done } : { text: NEEDS_YOU_DONE_ANSWERS[0] };
 }
 
 /** The header the web folds "What Nous checked" on (Nous's cards, pane-notices.ts); a translation keeps it as it is. */
@@ -612,6 +665,17 @@ export function needsYouApprovalRate(record: Pick<SpaceNotification, "payload">)
   return rate && [rate.approved, rate.answers, rate.percent, rate.threshold].every((value) => typeof value === "number") ? rate as NeedsYouApprovalRate : null;
 }
 
+/** The fixed words a trigger's label starts with (needs-you-brief.ts), in the operator's language. */
+const SET_OFF_WORDS: Partial<Record<UiLanguage, Array<[from: string, to: string]>>> = { el: [["Asked by ", "Ρώτησε: "], ['Card "', 'Κάρτα "']] };
+/** What set a card off as its From line says it: never again its own subject or the agent already named beside it (audit 22/12: "Jack · … · Asked by Jack"). */
+export const needsYouSetOff = ({ subject, origin }: NeedsYouBrief, language: UiLanguage = "en"): string[] => [...new Set(origin.triggers
+  .map(({ label }) => subject && label.startsWith(subject) ? label.slice(subject.length).replace(/^[\s,:]+/, "") : label))]
+  .filter((label) => label && label !== `Asked by ${origin.agent}`)
+  .map((label) => {
+    const word = SET_OFF_WORDS[language]?.find(([from]) => label.startsWith(from));
+    return word ? word[1] + label.slice(word[0].length) : label;
+  });
+
 /** R27-2: the answer a Nous hands card recommends: the operator goes to the pane now, to the page it names (the card stays for the visit). */
 export const NEEDS_YOU_GO_NOW = "Go now";
 /** Goal 7365014c (Nous 13/11): an agent's hands card for a page, with no options of its own, asks whether to start now, never "when". */
@@ -622,6 +686,9 @@ export const NEEDS_YOU_CHECK_AGAIN = "Check again";
 /** Space's own words on those cards in the operator's language, as Nous asked them; the card translator never rewords them. */
 export const NEEDS_YOU_FIXED_WORDS: Partial<Record<UiLanguage, Record<string, string>>> = {
   el: { [NEEDS_YOU_GO_NOW]: "Πάμε τώρα", [NEEDS_YOU_LATER_TODAY]: "Αργότερα σήμερα", [NEEDS_YOU_START_NOW]: "Ξεκινάς τώρα;", [NEEDS_YOU_CHECK_AGAIN]: "Έλεγξέ το ξανά",
+    // 22/12: the options Space writes itself, as the web's buttons say them (ui-language-el.ts); the model wrote «Αγνόρέήστο», «Εγκρίθηκε».
+    Approve: "Έγκριση", Decline: "Απόρριψη", "I handled it": "Το χειρίστηκα", "Ignore it": "Αγνόησέ το", Failed: "Απέτυχε", "Need links/steps": "Χρειάζομαι συνδέσμους/βήματα",
+    Done: "Έγινε", "Do it yourself": "Κάν' το εσύ", [NEEDS_YOU_DONE_ANSWERS[0]]: "Το έκανα, όλα καλά", [NEEDS_YOU_DONE_ANSWERS[1]]: "Υπάρχει πρόβλημα", Yes: "Ναι", No: "Όχι",
     // Stage 8: Space's own whole-text phrases (the ones with a site or a name in them go to the model whole: apps/api browser-handoff.ts, mail-copilot/notify.ts).
     "What should happen next?": "Τι να γίνει στη συνέχεια;", "The browser needs you": "Ο browser σε χρειάζεται",
     "Sign in in the pane's browser": "Συνδέσου στον browser του pane", "Enter the sign-in code in the pane's browser": "Βάλε τον κωδικό σύνδεσης στον browser του pane",
@@ -656,15 +723,23 @@ export function needsYouTimingNow(record: Pick<SpaceNotification, "title" | "bod
   return now && options.some((option) => option !== now && /\b(?:later|tomorrow|batch|together)\b|all at once|αύριο|αργότερα|μετά|μαζί/i.test(option)) ? now : null;
 }
 
-/** The operator's answer to a needs-you record (POST /api/notifications/:id/answer): one of its options, words, or both. */
+/** Φ1.3: a card's option by id, `o<n>` the ask's n-th option (an ask lists up to 6); the label is only shown. */
+export const NEEDS_YOU_OPTION_IDS = ["o0", "o1", "o2", "o3", "o4", "o5"] as const;
+export const needsYouOptionIdSchema = z.enum(NEEDS_YOU_OPTION_IDS);
+export type NeedsYouOptionId = z.infer<typeof needsYouOptionIdSchema>;
+export const needsYouOptionId = (ask: Pick<NeedsYouAsk, "options">, option: string): NeedsYouOptionId | null => NEEDS_YOU_OPTION_IDS[(ask.options ?? []).indexOf(option)] ?? null;
+export const needsYouOptionById = (ask: Pick<NeedsYouAsk, "options">, id: NeedsYouOptionId): string | null => ask.options?.[NEEDS_YOU_OPTION_IDS.indexOf(id)] ?? null;
+
+/** The operator's answer to a needs-you record (POST /api/notifications/:id/answer): one of its options (by id; a label from Space's own code), words, or both. */
 export const notificationAnswerInputSchema = z.object({
+  optionId: needsYouOptionIdSchema.optional(),
   option: z.string().trim().min(1).max(80).optional(),
   text: z.string().trim().min(1).max(2000).optional(),
   /** "Always answer like this": with the recommended option, the next card of this kind is answered with it (needsYouAnswerKind). */
   always: z.boolean().optional(),
   /** Stage 4 (12/12): the card's "I need more information" (UNCLEAR) or a problem report; the card stays open and its asker owes a reply on it. */
   back: z.enum(NEEDS_YOU_BACK_KINDS).optional()
-}).strict().refine((input) => input.option || input.text, { message: "Pick an option or write an answer." });
+}).strict().refine((input) => input.optionId || input.option || input.text, { message: "Pick an option or write an answer." });
 export type NotificationAnswerInput = z.infer<typeof notificationAnswerInputSchema>;
 export const notificationAnswerResultSchema = z.object({ routed: needsYouAnswerKindSchema, display: z.string(), notification: spaceNotificationSchema.nullable() }).strict();
 export type NotificationAnswerResult = z.infer<typeof notificationAnswerResultSchema>;
@@ -693,7 +768,7 @@ export const notificationRaiseInputSchema = z.object({
 }).strict();
 export type NotificationRaiseInput = z.infer<typeof notificationRaiseInputSchema>;
 
-/** What the shared event stream carries: ids only, never title or body, because every signed-in user receives every event. */
+/** What the shared event stream carries: ids only, never title or body, because an ADMIN or OPERATOR receives everyone's events. */
 export const notificationStreamPayloadSchema = z.object({
   notificationId: notificationIdSchema,
   ownerUserId: z.string().min(1).max(200),
@@ -720,7 +795,7 @@ export const requestDonePayloadSchema = z.object({
   request: z.string().trim().min(1).max(300),
   summary: z.string().trim().min(1).max(600),
   planId: z.string().max(160).regex(/^clipboard:[A-Za-z0-9_-]+$/).optional(),
-  tickets: z.array(z.string().regex(/^q-\d{8}-\d{6}-[0-9a-f]{4}$/)).max(20).optional(),
+  tickets: z.array(z.string().regex(/^q-\d{8}-\d{6}-[0-9a-f]{4}$/)).optional(),
   where: z.enum(["stable", "dev", "no code"]),
   /** What Nous checked on the surface the operator uses and what it showed (31/10: "done" claimed three times without it). */
   verified: z.string().trim().min(10).max(300).optional()

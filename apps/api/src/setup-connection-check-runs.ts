@@ -21,6 +21,7 @@ const setupConnectionIds = cliRuntimeDescriptors.map((descriptor) => descriptor.
 const setupConnectionIdSet = new Set<string>(setupConnectionIds);
 const terminalStages = new Set<SetupConnectionCheckStage>([
   "Verified",
+  "Ready",
   "Quota limited",
   "Timed out",
   "Needs setup",
@@ -47,6 +48,7 @@ function terminalStageFor(connection: SetupConnection): SetupConnectionCheckStag
   if (connection.liveVerificationState === "QUOTA_LIMITED") return "Quota limited";
   if (connection.liveVerificationState === "TIMED_OUT") return "Timed out";
   if (connection.liveVerificationState === "CREDENTIAL_CHANGED") return "Credential changed";
+  if (connection.liveVerificationState === "NOT_CHECKED") return "Ready";
   return "Provider failed";
 }
 
@@ -97,7 +99,7 @@ export class SetupConnectionCheckRunManager {
     actorUserId: string
   ): Promise<SetupConnectionCheckRunAdmission> {
     const actorId = idSchema.parse(actorUserId);
-    const runs = await this.options.store.listSetupConnectionCheckRuns(500);
+    const runs = await this.options.store.listSetupConnectionCheckRuns();
     for (const run of runs) {
       if (run.status === "RUNNING" && !this.running.has(run.id)) await this.finishOrphanedRun(run);
     }

@@ -102,6 +102,15 @@ describe("api provider balance services", () => {
     expect((await failing(async () => { throw new Error("db down"); })()).data[0]).toMatchObject({ id: "anthropic", status: "UNCONFIGURED" });
   });
 
+  it("shows a Claude API key Anthropic stopped as used up, not the rest of Space's own budget (23/12: $400 Console limit, $500 budget)", async () => {
+    const card = async (blockedUntil: string) => (await createApiProviderAccountProvider({ now: () => new Date(now),
+      anthropic: { billing: async () => bill(), settings: async () => ({ anthropicMonthlyBudgetUsd: 1000, anthropicCreditsUsd: null }), usage: async () => [], configured: async () => true },
+      gatewayAccounts: async () => [{ provider: "CLAUDE", source: "API_KEY", status: "QUOTA_EXCEEDED", statusReason: "Usage limit reached.", blockedUntil }] })()).data[0];
+    expect(await card(new Date(now + 60_000).toISOString())).toMatchObject({ id: "anthropic", status: "EXHAUSTED", usage: "$248.21", limit: null, remainingPercent: 0,
+      detail: "Stopped by Anthropic: Usage limit reached. · Today $61.18 (estimate) · 7 days $189.79 · 31 days $258.21" });
+    expect(await card(new Date(now - 60_000).toISOString())).toMatchObject({ status: "CONNECTED", limit: "$1000.00", remainingPercent: 75 });
+  });
+
   it("meters Make credits against the allowance Make reports, never a fixed figure", () => {
     // Org 9526068 on 5/11: the Free plan, 10.00 credits used of 1,000.
     const org = { id: 9526068, name: "My Organization", productName: "Free", centicreditsConsumed: "1000",

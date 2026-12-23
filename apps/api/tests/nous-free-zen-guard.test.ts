@@ -151,6 +151,24 @@ describe("free Zen models (never big-pickle)", () => {
     expect(f.roomTool).not.toHaveBeenCalled();
     // The refusal without a model names the paid route for code.
     expect((await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 1 }] }, ctx)).result)
-      .toMatch(/space-gateway-azure\/gpt-6\.2-astra.*space-gateway-bedrock\/claude-opus-4-6/);
+      .toMatch(/space-gateway-azure\/gpt-6\.2-astra.*space-gateway-bedrock\/claude-opus-4-6.*space-gateway-zai\/glm-5\.4/);
+  });
+
+  it("operator 21/12: opens no OpenCode pane and sends one no work while the Gateway does not serve its model, and names only the routes that serve", async () => {
+    const azure = "space-gateway-azure/gpt-6.2-astra", bedrock = "space-gateway-bedrock/claude-opus-4-6";
+    const gatewayAdmin = { listApiKeys: async () => ({ data: [{ id: "gw_key:oc", name: "opencode-free-pools" }] }),
+      listRequestLogs: async ({ filter }: { filter: { providers: string[] } }) => ({ data: [filter.providers[0] === "AZURE_OPENAI" ? { status: "success" } : { status: "error", errorCode: "no_accounts", accountId: null }] }) };
+    const zoe = pane("pane:zoe00001", "Zoe", "cli:opencode", bedrock), max = pane("pane:max00001", "Max", "cli:opencode", azure);
+    const f = tools([zoe, max], { ops: { gatewayAdmin } as never });
+    const open = { room: "Bruno", panes: [{ type: "opencode", count: 1 }] };
+    const refused = await f.tools.execute("space_open_panes", { ...open, modelId: bedrock }, ctx);
+    expect(refused).toMatchObject({ ok: false, refused: true, result: expect.stringContaining(`does not serve ${bedrock}`) });
+    expect(refused.result).toContain(`modelId ${azure})`);
+    expect(refused.result).not.toContain("glm");
+    expect(await f.tools.execute("space_execute", { room: "Bruno", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { opencode: 1 }, modelId: bedrock } }] }, ctx)).toMatchObject({ refused: true });
+    expect(await f.tools.execute("space_send_to_pane", { room: "Bruno", panes: ["Zoe"], text: "Summarize today's news" }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining(`does not serve ${bedrock}`) });
+    expect(f.roomTool).not.toHaveBeenCalled();
+    expect(await f.tools.execute("space_send_to_pane", { room: "Bruno", panes: ["Max"], text: "Summarize today's news" }, ctx)).toMatchObject({ ok: true });
+    expect(await f.tools.execute("space_open_panes", { ...open, modelId: azure }, ctx)).toMatchObject({ ok: true });
   });
 });

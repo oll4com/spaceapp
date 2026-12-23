@@ -46,6 +46,7 @@ import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { readStoredSuppressNotifications } from "../../notifications-settings.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import { DockNotice, DockState } from "../dock-kit/DockKit.js";
 import { CliEgressRouteSelect } from "./CliEgressRouteSelect.js";
 import { cliEgressRouteLabel, cliVpnProfileLabel } from "./cli-egress-options.js";
@@ -208,6 +209,7 @@ function DisableRuntimeDialog({
   onDismissNotice: () => void;
   onDismissError: () => void;
 }) {
+  const t = useUiText();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   // Closing open work needs its own confirmation, renewed whenever the reviewed impact changes.
@@ -263,28 +265,28 @@ function DisableRuntimeDialog({
         <div className="cli-runtime-disable-heading">
           <AlertTriangle aria-hidden="true" />
           <span>
-            <strong id="cli-runtime-disable-title">Disable {dialog.runtimeName}?</strong>
+            <strong id="cli-runtime-disable-title">{t("Disable {name}?", { name: dialog.runtimeName })}</strong>
             <small>{isCodexMaster
-              ? "This turns off Codex CLI, Chat, Room Agent, and Codex tools globally."
-              : "This runtime disappears globally until an administrator enables it again."}</small>
+              ? t("This turns off Codex CLI, Chat, Room Agent, and Codex tools globally.")
+              : t("This runtime disappears globally until an administrator enables it again.")}</small>
           </span>
         </div>
         {isCodexMaster ? (
           <ul id="cli-runtime-disable-impact" className="cli-runtime-disable-impact cli-runtime-master-impact">
-            <li><strong>{sessions}</strong> active Codex CLI {sessions === 1 ? "session" : "sessions"} will stop.</li>
-            <li><strong>{panes}</strong> open Codex CLI {panes === 1 ? "pane" : "panes"} will close.</li>
-            <li><strong>{dialog.preview.activeChatRunCount}</strong> active native Chat {dialog.preview.activeChatRunCount === 1 ? "run" : "runs"} will stop.</li>
-            <li><strong>{dialog.preview.openChatPaneCount}</strong> open Chat {dialog.preview.openChatPaneCount === 1 ? "pane" : "panes"} will close.</li>
-            <li><strong>{dialog.preview.activeRoomAgentMissionCount}</strong> active Room Agent {dialog.preview.activeRoomAgentMissionCount === 1 ? "mission" : "missions"} will stop.</li>
-            <li><strong>{dialog.preview.matchingProcessCount}</strong> running Codex {dialog.preview.matchingProcessCount === 1 ? "process" : "processes"} will be terminated.</li>
+            <li><strong>{sessions}</strong> {sessions === 1 ? t("active Codex CLI session will stop.") : t("active Codex CLI sessions will stop.")}</li>
+            <li><strong>{panes}</strong> {panes === 1 ? t("open Codex CLI pane will close.") : t("open Codex CLI panes will close.")}</li>
+            <li><strong>{dialog.preview.activeChatRunCount}</strong> {dialog.preview.activeChatRunCount === 1 ? t("active native Chat run will stop.") : t("active native Chat runs will stop.")}</li>
+            <li><strong>{dialog.preview.openChatPaneCount}</strong> {dialog.preview.openChatPaneCount === 1 ? t("open Chat pane will close.") : t("open Chat panes will close.")}</li>
+            <li><strong>{dialog.preview.activeRoomAgentMissionCount}</strong> {dialog.preview.activeRoomAgentMissionCount === 1 ? t("active Room Agent mission will stop.") : t("active Room Agent missions will stop.")}</li>
+            <li><strong>{dialog.preview.matchingProcessCount}</strong> {dialog.preview.matchingProcessCount === 1 ? t("running Codex process will be terminated.") : t("running Codex processes will be terminated.")}</li>
           </ul>
         ) : (
           <p id="cli-runtime-disable-impact" className="cli-runtime-disable-impact">
-            <strong>{sessions}</strong> active {sessions === 1 ? "session" : "sessions"} will stop and <strong>{panes}</strong> open {panes === 1 ? "pane" : "panes"} will close.
+            <strong>{sessions}</strong> {sessions === 1 ? t("active session will stop and") : t("active sessions will stop and")} <strong>{panes}</strong> {panes === 1 ? t("open pane will close.") : t("open panes will close.")}
           </p>
         )}
         <p className="cli-runtime-disable-note">
-          Saved task history and transcripts stay intact. Enabling {dialog.runtimeName} again reopens the CLI panes closed here and resumes their tasks.
+          {t("Saved task history and transcripts stay intact. Enabling {name} again reopens the CLI panes closed here and resumes their tasks.", { name: dialog.runtimeName })}
         </p>
         {requiresAcknowledgement ? (
           <SpaceToggle
@@ -294,17 +296,17 @@ function DisableRuntimeDialog({
             onChange={(checked) => setAcknowledgedToken(checked ? dialog.preview.confirmationToken : null)}
             help="Confirms that you accept the panes closing and the work stopping listed above. Disable stays unavailable until you switch it on."
             label={closingPanes > 0
-              ? `Close ${closingPanes} open ${closingPanes === 1 ? "pane" : "panes"} and stop their work`
-              : `Stop ${stoppingWork} active ${stoppingWork === 1 ? "task" : "tasks"}`}
+              ? closingPanes === 1 ? t("Close 1 open pane and stop its work") : t("Close {count} open panes and stop their work", { count: closingPanes })
+              : stoppingWork === 1 ? t("Stop 1 active task") : t("Stop {count} active tasks", { count: stoppingWork })}
           />
         ) : null}
-        {dialog.notice ? <DockNotice tone="warning" className="cli-runtime-notice" onDismiss={onDismissNotice}>{dialog.notice}</DockNotice> : null}
-        {dialog.error ? <DockNotice className="cli-runtime-notice" onDismiss={onDismissError}>{dialog.error}</DockNotice> : null}
+        {dialog.notice ? <DockNotice tone="warning" className="cli-runtime-notice" onDismiss={onDismissNotice}>{t(dialog.notice)}</DockNotice> : null}
+        {dialog.error ? <DockNotice className="cli-runtime-notice" onDismiss={onDismissError}>{t(dialog.error)}</DockNotice> : null}
         <div className="cli-runtime-disable-actions">
-          <button ref={cancelRef} type="button" onClick={onCancel} disabled={pending}>Cancel</button>
+          <button ref={cancelRef} type="button" onClick={onCancel} disabled={pending}>{t("Cancel")}</button>
           <button className="is-danger" type="button" onClick={onConfirm} disabled={pending || !acknowledged}>
             {pending ? <Loader2 className="spin" aria-hidden="true" /> : null}
-            Disable {dialog.runtimeName}
+            {t("Disable {name}", { name: dialog.runtimeName })}
           </button>
         </div>
       </div>
@@ -324,6 +326,7 @@ function RestartRuntimeDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const t = useUiText();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
 
@@ -370,18 +373,18 @@ function RestartRuntimeDialog({
         <div className="cli-runtime-disable-heading">
           <AlertTriangle aria-hidden="true" />
           <span>
-            <strong id="cli-runtime-restart-title">Restart {dialog.runtimeName}?</strong>
-            <small>Other CLI runtimes are not affected.</small>
+            <strong id="cli-runtime-restart-title">{t("Restart {name}?", { name: dialog.runtimeName })}</strong>
+            <small>{t("Other CLI runtimes are not affected.")}</small>
           </span>
         </div>
         <p id="cli-runtime-restart-impact" className="cli-runtime-disable-impact">
-          All active {dialog.runtimeName} sessions will stop and start again.
+          {t("All active {name} sessions will stop and start again.", { name: dialog.runtimeName })}
         </p>
         <div className="cli-runtime-disable-actions">
-          <button ref={cancelRef} type="button" onClick={onCancel} disabled={pending}>Cancel</button>
+          <button ref={cancelRef} type="button" onClick={onCancel} disabled={pending}>{t("Cancel")}</button>
           <button className="is-danger" type="button" onClick={onConfirm} disabled={pending}>
             {pending ? <Loader2 className="spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
-            {pending ? "Restarting…" : `Restart ${dialog.runtimeName}`}
+            {pending ? t("Restarting…") : t("Restart {name}", { name: dialog.runtimeName })}
           </button>
         </div>
       </div>
@@ -403,6 +406,7 @@ export function CliRuntimeSettingsCard({
   restartAllPending?: boolean;
   disclosures?: boolean;
 }) {
+  const t = useUiText();
   const [response, setResponse] = useState<CliRuntimeSettingsResponse | null>(
     () => client.cliRuntimeSettingsSnapshot?.() ?? null
   );
@@ -540,13 +544,13 @@ export function CliRuntimeSettingsCard({
           : (() => { throw new Error("Per-CLI restart controls are unavailable."); })();
       client.invalidateCliRuntimeSettings?.();
       if (runtimeId === "cli:harness") {
-        setFeedback("DeepSeek Harness restarted.");
+        setFeedback(t("DeepSeek Harness restarted."));
       } else if ("restartedSessionIds" in result) {
         const restarted = result.restartedSessionIds.length;
         const failed = result.failedSessionIds.length;
         setFeedback(failed > 0
-          ? `${runtimeName}: ${restarted} restarted, ${failed} failed.`
-          : `${runtimeName}: ${restarted} session${restarted === 1 ? "" : "s"} restarted.`);
+          ? t("{name}: {restarted} restarted, {failed} failed.", { name: runtimeName, restarted, failed })
+          : restarted === 1 ? t("{name}: 1 session restarted.", { name: runtimeName }) : t("{name}: {count} sessions restarted.", { name: runtimeName, count: restarted }));
       }
       void loadSettings({ forceRefresh: true });
     } catch (restartError) {
@@ -589,12 +593,12 @@ export function CliRuntimeSettingsCard({
       + unresolvedRoomAgentMissions > 0;
     if (!readStoredSuppressNotifications()) {
       setFeedback(hasUnresolvedCleanup && runtimeId === "cli:codex"
-        ? `${displayName} is disabled, but cleanup remains unresolved: ${unresolvedSessions} CLI sessions, ${unresolvedPanes} panes, ${unresolvedChatRuns} Chat runs/panes, and ${unresolvedRoomAgentMissions} Room Agent missions.`
+        ? t("{name} is disabled, but cleanup remains unresolved: {sessions} CLI sessions, {panes} panes, {chats} Chat runs/panes, and {missions} Room Agent missions.", { name: displayName, sessions: unresolvedSessions, panes: unresolvedPanes, chats: unresolvedChatRuns, missions: unresolvedRoomAgentMissions })
         : hasUnresolvedCleanup
-          ? `${displayName} is disabled, but ${unresolvedSessions} sessions and ${unresolvedPanes} panes remain unresolved.`
+          ? t("{name} is disabled, but {sessions} sessions and {panes} panes remain unresolved.", { name: displayName, sessions: unresolvedSessions, panes: unresolvedPanes })
           : result.restoredPaneIds?.length
-            ? `${displayName} is now enabled. Reopening ${result.restoredPaneIds.length} ${result.restoredPaneIds.length === 1 ? "pane" : "panes"} it closed.`
-            : `${displayName} is now ${result.setting.enabled ? "enabled" : "disabled"}.`);
+            ? result.restoredPaneIds.length === 1 ? t("{name} is now enabled. Reopening 1 pane it closed.", { name: displayName }) : t("{name} is now enabled. Reopening {count} panes it closed.", { name: displayName, count: result.restoredPaneIds.length })
+            : result.setting.enabled ? t("{name} is now enabled.", { name: displayName }) : t("{name} is now disabled.", { name: displayName }));
     }
   }
 
@@ -643,7 +647,7 @@ export function CliRuntimeSettingsCard({
       dispatchCliRuntimeVisibilityChange({ enabled: result.status.enabled, source: "settings-card" });
       publishCliVpnRoutingStatus();
       if (!readStoredSuppressNotifications()) {
-        setFeedback(`DeepSeek Harness is now ${result.status.enabled ? "active" : "inactive"}.`);
+        setFeedback(result.status.enabled ? t("DeepSeek Harness is now active.") : t("DeepSeek Harness is now inactive."));
       }
     } catch (updateError) {
       setError(errorMessage(updateError, "Harness service state could not be changed."));
@@ -706,7 +710,7 @@ export function CliRuntimeSettingsCard({
       setVpnProfilePending(true);
       await client.replaceCliEgressProfile(profileId, config);
       await loadSettings();
-      setFeedback(`${cliVpnProfileLabel(profileId)} profile imported and verified.`);
+      setFeedback(t("{profile} profile imported and verified.", { profile: cliVpnProfileLabel(profileId) }));
     } catch (profileError) {
       setError(errorMessage(profileError, "WireGuard profile could not be read, saved and verified."));
     } finally {
@@ -732,7 +736,7 @@ export function CliRuntimeSettingsCard({
       if (!client.verifyCliEgressProfile) throw new Error("Global CLI egress profile controls are unavailable.");
       await client.verifyCliEgressProfile(profileId);
       await loadSettings();
-      setFeedback(`${cliVpnProfileLabel(profileId)} handshake, DNS and egress were verified.`);
+      setFeedback(t("{profile} handshake, DNS and egress were verified.", { profile: cliVpnProfileLabel(profileId) }));
     } catch (verifyError) {
       setError(errorMessage(verifyError, "CLI VPN verification failed."));
     } finally {
@@ -750,7 +754,7 @@ export function CliRuntimeSettingsCard({
       await client.removeCliEgressProfile(profileId);
       await loadSettings();
       setRemoveConfirmationProfileId(null);
-      setFeedback(`${cliVpnProfileLabel(profileId)} profile removed.`);
+      setFeedback(t("{profile} profile removed.", { profile: cliVpnProfileLabel(profileId) }));
     } catch (removeError) {
       setError(errorMessage(removeError, "WireGuard profile could not be removed."));
     } finally {
@@ -769,8 +773,8 @@ export function CliRuntimeSettingsCard({
       await loadSettings();
       publishCliVpnRoutingStatus();
       setFeedback(connection.relay
-        ? `Mullvad changed to ${connection.relay.cityName}, ${connection.relay.countryName} (${connection.egressIpv4 ?? "public IP verifying"}).`
-        : "Mullvad city changed and the new egress was verified.");
+        ? t("Mullvad changed to {city}, {country} ({ip}).", { city: connection.relay.cityName, country: connection.relay.countryName, ip: connection.egressIpv4 ?? t("public IP verifying") })
+        : t("Mullvad city changed and the new egress was verified."));
       setFeedbackSensitive(Boolean(connection.relay));
     } catch (rotateError) {
       setError(errorMessage(rotateError, "Mullvad city could not be changed."));
@@ -790,8 +794,8 @@ export function CliRuntimeSettingsCard({
       await loadSettings();
       publishCliVpnRoutingStatus();
       setFeedback(connection.relay
-        ? `NordVPN changed to ${connection.relay.cityName}, ${connection.relay.countryName} (${connection.egressIpv4 ?? "public IP verifying"}).`
-        : "NordVPN city changed and the new egress was verified.");
+        ? t("NordVPN changed to {city}, {country} ({ip}).", { city: connection.relay.cityName, country: connection.relay.countryName, ip: connection.egressIpv4 ?? t("public IP verifying") })
+        : t("NordVPN city changed and the new egress was verified."));
       setFeedbackSensitive(Boolean(connection.relay));
     } catch (rotateError) {
       setError(errorMessage(rotateError, "NordVPN city could not be changed."));
@@ -810,13 +814,15 @@ export function CliRuntimeSettingsCard({
       const result = await client.updateCliGlobalEgress(routeId);
       await loadSettings();
       publishCliVpnRoutingStatus();
-      const routeLabel = cliEgressRouteLabel(routeId);
+      const routeLabel = cliEgressRouteLabel(routeId, t);
       setFeedback(
         routeId === "direct"
-          ? "Direct selected; VPN was turned off for every CLI."
+          ? t("Direct selected; VPN was turned off for every CLI.")
           : result.failedSessionIds.length
-            ? `${routeLabel} selected for VPN-enabled CLIs; ${result.failedSessionIds.length} legacy sessions could not restart.`
-            : `${routeLabel} selected for VPN-enabled CLIs${result.restartedSessionIds.length ? `; ${result.restartedSessionIds.length} legacy sessions restarted automatically` : ""}.`
+            ? t("{route} selected for VPN-enabled CLIs; {count} legacy sessions could not restart.", { route: routeLabel, count: result.failedSessionIds.length })
+            : result.restartedSessionIds.length
+              ? t("{route} selected for VPN-enabled CLIs; {count} legacy sessions restarted automatically.", { route: routeLabel, count: result.restartedSessionIds.length })
+              : t("{route} selected for VPN-enabled CLIs.", { route: routeLabel })
       );
     } catch (vpnError) {
       setError(errorMessage(vpnError, "Global CLI egress could not be changed."));
@@ -848,8 +854,8 @@ export function CliRuntimeSettingsCard({
       publishCliVpnRoutingStatus();
       const displayName = cliRuntimePresentation(runtimeId)?.displayName ?? runtimeId;
       setFeedback(enabled
-        ? `${displayName} now uses ${cliEgressRouteLabel(selectedRoute)}. Active sessions were restarted when needed.`
-        : `${displayName} now uses Direct network access. Active sessions were restarted when needed.`);
+        ? t("{name} now uses {route}. Active sessions were restarted when needed.", { name: displayName, route: cliEgressRouteLabel(selectedRoute, t) })
+        : t("{name} now uses Direct network access. Active sessions were restarted when needed.", { name: displayName }));
       void loadSettings({ forceRefresh: true });
     } catch (vpnError) {
       setError(errorMessage(vpnError, "CLI VPN route could not be changed."));
@@ -936,24 +942,21 @@ export function CliRuntimeSettingsCard({
     <div hidden={!response} className={`cli-vpn-profile settings-flat-vpn${selectedRouteStatus === "DIRECT" || selectedRouteStatus === "CONNECTED" ? " is-connected" : ""}`} aria-label="Global CLI network route">
       <div className="cli-vpn-profile-heading">
         <Shield aria-hidden="true" />
-        <span>
-          <strong>CLI VPN route</strong>
-          <small>Choose one route, then turn VPN on for each CLI that should use it.</small>
-        </span>
+        <span><strong>{t("Status")}</strong></span>
         <span className={`cli-vpn-health is-${selectedRouteStatus === "DIRECT" ? "connected" : selectedRouteStatus.toLowerCase()}`}>
-          {cliVpnStatusLabel(selectedRouteStatus)}
+          {t(cliVpnStatusLabel(selectedRouteStatus))}
         </span>
       </div>
       {response?.vpnSupported ? (
         <>
           <dl className="cli-vpn-profile-details settings-flat-metrics">
-            <div><dt>Route</dt><dd>{cliEgressRouteLabel(selectedRoute)}</dd></div>
+            <div><dt>{t("Route")}</dt><dd>{cliEgressRouteLabel(selectedRoute, t)}</dd></div>
             {selectedEgressIp ? <div><dt>IPv4</dt><dd data-sensitive-masked="manual">{selectedEgressIp}</dd></div> : null}
-            <div><dt>Leak guard</dt><dd>Protected</dd></div>
+            <div><dt>{t("Leak guard")}</dt><dd>{t("Protected")}</dd></div>
           </dl>
           <label className="settings-flat-row cli-egress-route-select">
             <SettingsLabel label="Route" help="The network route used by every CLI whose VPN switch is on. Each connected route shows its verified exit IP. Import and verify a server’s WireGuard profile before choosing it.">
-              {pendingEgressRoute ? `Applying ${cliEgressRouteLabel(pendingEgressRoute)}…` : null}
+              {pendingEgressRoute ? t("Applying {route}…", { route: cliEgressRouteLabel(pendingEgressRoute, t) }) : null}
             </SettingsLabel>
             <CliEgressRouteSelect
               egress={response.egress}
@@ -963,7 +966,7 @@ export function CliRuntimeSettingsCard({
           </label>
           <div className="cli-egress-profile-manager" aria-label="VPN profile manager">
             {availableProfileIds.length === 0 ? (
-              <small className="cli-egress-profile-helper">All VPN profiles were removed. No profile can be configured.</small>
+              <small className="cli-egress-profile-helper">{t("All VPN profiles were removed. No profile can be configured.")}</small>
             ) : (
               <>
                 <label className="settings-flat-row cli-egress-route-select">
@@ -971,7 +974,7 @@ export function CliRuntimeSettingsCard({
                   <select
                     id="cli-egress-profile"
                     name="cli-egress-profile"
-                    aria-label="VPN profile to manage"
+                    aria-label={t("VPN profile to manage")}
                     value={vpnProfileId}
                     disabled={vpnControlsPending}
                     onChange={(event) => selectVpnProfileManager(event.target.value as CliVpnProfileId)}
@@ -985,12 +988,11 @@ export function CliRuntimeSettingsCard({
                   <div className="cli-egress-profile-title">
                     <span className="settings-flat-row-copy">
                       <strong>{managedProfileLabel}</strong>
-                      <small>WireGuard settings stored on the server.</small>
                     </span>
                     <div className="settings-flat-heading-actions">
-                      <span data-sensitive-masked={vpnProfileId === "mullvad" || vpnProfileId === "nord" ? "manual" : undefined}>{cliVpnStatusLabel(managedProfile?.status ?? "NOT_CONFIGURED")}</span>
+                      <span data-sensitive-masked={vpnProfileId === "mullvad" || vpnProfileId === "nord" ? "manual" : undefined}>{t(cliVpnStatusLabel(managedProfile?.status ?? "NOT_CONFIGURED"))}</span>
                       <SettingsActionMenu
-                        label={`${managedProfileLabel} actions`}
+                        label={t("{name} actions", { name: managedProfileLabel })}
                         actions={profileMenuActions}
                         disabled={vpnControlsPending}
                       />
@@ -1002,7 +1004,7 @@ export function CliRuntimeSettingsCard({
                     hidden
                     name={`cli-vpn-profile-${vpnProfileId}`}
                     accept=".conf,text/plain"
-                    aria-label={`Choose ${managedProfileLabel} configuration`}
+                    aria-label={t("Choose {name} configuration", { name: managedProfileLabel })}
                     disabled={vpnControlsPending}
                     onChange={(event) => {
                       const file = event.currentTarget.files?.[0] ?? null;
@@ -1012,23 +1014,23 @@ export function CliRuntimeSettingsCard({
                   />
                   <div data-sensitive-masked={vpnProfileId === "mullvad" || vpnProfileId === "nord" ? "block" : undefined}>
                     <dl className="cli-vpn-profile-details settings-flat-metrics">
-                      <div><dt>Public IPv4</dt><dd data-sensitive-masked="manual">{managedProfile?.egressIpv4 ?? "Not verified"}</dd></div>
+                      <div><dt>{t("Public IPv4")}</dt><dd data-sensitive-masked="manual">{managedProfile?.egressIpv4 ?? t("Not verified")}</dd></div>
                       {(vpnProfileId === "mullvad" || vpnProfileId === "nord") && managedProfile?.relay ? (
                         <>
-                          <div><dt>City</dt><dd>{managedProfile.relay.cityName}</dd></div>
-                          <div><dt>Country</dt><dd>{managedProfile.relay.countryName}</dd></div>
-                          <div><dt>Relay</dt><dd>{managedProfile.relay.hostname}</dd></div>
+                          <div><dt>{t("City")}</dt><dd>{managedProfile.relay.cityName}</dd></div>
+                          <div><dt>{t("Country")}</dt><dd>{managedProfile.relay.countryName}</dd></div>
+                          <div><dt>{t("Relay")}</dt><dd>{managedProfile.relay.hostname}</dd></div>
                         </>
                       ) : null}
                     </dl>
                   </div>
-                  {managedProfileIsActive ? <small className="cli-egress-profile-helper">Select Direct before removing the currently active profile.</small> : null}
+                  {managedProfileIsActive ? <small className="cli-egress-profile-helper">{t("Select Direct before removing the currently active profile.")}</small> : null}
                   {removeConfirmationProfileId === vpnProfileId ? (
-                    <div className="cli-vpn-remove-confirmation" role="alertdialog" aria-label={`Confirm ${managedProfileLabel} removal`}>
-                      <p>Remove this stored WireGuard profile?</p>
+                    <div className="cli-vpn-remove-confirmation" role="alertdialog" aria-label={t("Confirm {name} removal", { name: managedProfileLabel })}>
+                      <p>{t("Remove this stored WireGuard profile?")}</p>
                       <div>
-                        <button type="button" disabled={vpnProfilePending} onClick={() => setRemoveConfirmationProfileId(null)}>Cancel</button>
-                        <button type="button" className="is-danger" disabled={vpnProfilePending} onClick={() => void removeVpnProfile(vpnProfileId)}>Remove</button>
+                        <button type="button" disabled={vpnProfilePending} onClick={() => setRemoveConfirmationProfileId(null)}>{t("Cancel")}</button>
+                        <button type="button" className="is-danger" disabled={vpnProfilePending} onClick={() => void removeVpnProfile(vpnProfileId)}>{t("Remove")}</button>
                       </div>
                     </div>
                   ) : null}
@@ -1038,7 +1040,7 @@ export function CliRuntimeSettingsCard({
           </div>
         </>
       ) : (
-        <small className="cli-vpn-profile-note">CLI VPN support is disabled on this Space installation.</small>
+        <small className="cli-vpn-profile-note">{t("CLI VPN support is disabled on this Space installation.")}</small>
       )}
     </div>
   );
@@ -1048,12 +1050,8 @@ export function CliRuntimeSettingsCard({
   const runtimeListContent = (
     <div hidden={!response} className="cli-runtime-settings-list">
       <div className="cli-runtime-settings-columns" aria-hidden="true">
-        <span>CLI Runtime</span>
-        <div className="cli-runtime-settings-columns-actions">
-          <span>Restart</span>
-          <span>VPN</span>
-          <span>Active</span>
-        </div>
+        <span>{t("CLI Runtime")}</span>
+        <span>{t("Active")}</span>
       </div>
       {CLI_MAINTENANCE_PRESENTATIONS.map((presentation) => {
         const runtimeId = presentation.id as MaintenanceRuntimeId;
@@ -1083,8 +1081,8 @@ export function CliRuntimeSettingsCard({
                 }}
                 className="cli-runtime-restart-button"
                 type="button"
-                aria-label={`Restart ${presentation.displayName}`}
-                title={`Restart ${presentation.displayName}`}
+                aria-label={t("Restart {name}", { name: presentation.displayName })}
+                title={t("Restart {name}", { name: presentation.displayName })}
                 disabled={!response || !enabled || runtimeActionsPending || restartAllPending}
                 onClick={() => {
                   if (isHarness) {
@@ -1103,8 +1101,8 @@ export function CliRuntimeSettingsCard({
                 help="Sends this CLI's traffic through the VPN route chosen in CLI VPN route. Choose a route there first."
                 label={pendingVpnRuntimeId === runtimeId ? <Loader2 className="spin" aria-hidden="true" /> : "VPN"}
                 title={selectedRoute === "direct" && !vpnEnabled
-                  ? "Choose a VPN route before enabling this CLI."
-                  : `VPN ${vpnEnabled ? "on" : "off"} for ${presentation.displayName}`}
+                  ? t("Choose a VPN route before enabling this CLI.")
+                  : vpnEnabled ? t("VPN on for {name}", { name: presentation.displayName }) : t("VPN off for {name}", { name: presentation.displayName })}
                 checked={vpnEnabled}
                 disabled={!response || !enabled || runtimeActionsPending || restartAllPending || (selectedRoute === "direct" && !vpnEnabled)}
                 onChange={(checked) => void updateRuntimeVpn(runtimeId, checked)}
@@ -1115,7 +1113,7 @@ export function CliRuntimeSettingsCard({
                 ariaLabel={`Enable ${presentation.displayName}`}
                 label="Active"
                 help="Turns this CLI on or off for everyone. Turning it off stops its active sessions; saved task history stays."
-                title={isHarness ? `DeepSeek Harness ${enabled ? "active" : "inactive"}` : `${presentation.displayName} ${enabled ? "on" : "off"}`}
+                title={enabled ? t("{name}: on", { name: presentation.displayName }) : t("{name}: off", { name: presentation.displayName })}
                 checked={enabled}
                 disabled={!response || runtimeActionsPending || restartAllPending}
                 onChange={(checked) => void (isHarness ? updateHarnessEnabled(checked) : requestToggle(runtimeId as CliToggleRuntimeId, checked))}
@@ -1129,7 +1127,7 @@ export function CliRuntimeSettingsCard({
 
   const runtimeDialogsContent = (
     <>
-      {error ? <DockNotice className="cli-runtime-notice" onDismiss={() => setError(null)}>{error}</DockNotice> : null}
+      {error ? <DockNotice className="cli-runtime-notice" onDismiss={() => setError(null)}>{t(error)}</DockNotice> : null}
       {!readStoredSuppressNotifications() && feedback ? (
         <DockNotice tone="success" className="cli-runtime-notice" onDismiss={() => setFeedback(null)}>
           <span data-sensitive-masked={feedbackSensitive ? "manual" : undefined}>{feedback}</span>
@@ -1164,10 +1162,10 @@ export function CliRuntimeSettingsCard({
   }).length;
 
   const loadState = response ? null : loadError ? (
-    <DockState kind="error" title="CLI runtime settings could not be loaded" detail={loadError}
-      action={{ label: "Try again", icon: RefreshCw, onClick: () => void loadSettings({ forceRefresh: true }) }} />
+    <DockState kind="error" title={t("CLI runtime settings could not be loaded")} detail={t(loadError)}
+      action={{ label: t("Try again"), icon: RefreshCw, onClick: () => void loadSettings({ forceRefresh: true }) }} />
   ) : (
-    <DockState kind="loading" title="Loading CLI runtime settings…" />
+    <DockState kind="loading" title={t("Loading CLI runtime settings…")} />
   );
 
   if (disclosures) {
@@ -1184,11 +1182,11 @@ export function CliRuntimeSettingsCard({
             <div className="agent-settings-section-title settings-flat-heading cli-runtime-settings-title">
               <Terminal aria-hidden="true" />
               <span>
-                <strong>CLI runtimes</strong>
-                <small>{!response && loadError ? "Not loaded" : !response || loading ? "Loading CLI runtime settings…" : `${enabledCount} of ${CLI_MAINTENANCE_PRESENTATIONS.length} runtimes active`}</small>
+                <strong>{t("CLI runtimes")}</strong>
+                <small>{!response && loadError ? t("Not loaded") : !response || loading ? t("Loading CLI runtime settings…") : t("{enabled} of {total} runtimes active", { enabled: enabledCount, total: CLI_MAINTENANCE_PRESENTATIONS.length })}</small>
               </span>
               <SettingsActionMenu
-                label="CLI runtime actions"
+                label={t("CLI runtime actions")}
                 actions={runtimeMenuActions}
                 disabled={!response || loading || runtimeActionsPending || restartAllPending}
               />
@@ -1235,11 +1233,11 @@ export function CliRuntimeSettingsCard({
       <div className="agent-settings-section-title settings-flat-heading cli-runtime-settings-title">
         <Terminal aria-hidden="true" />
         <span>
-          <strong>CLI runtimes</strong>
-          <small>Turn CLIs on or off, restart them and choose which use the VPN.</small>
+          <strong>{t("CLI runtimes")}</strong>
+          <small>{t("Turn CLIs on or off, restart them and choose which use the VPN.")}</small>
         </span>
         <SettingsActionMenu
-          label="CLI runtime actions"
+          label={t("CLI runtime actions")}
           actions={runtimeMenuActions}
           disabled={!response || loading || runtimeActionsPending || restartAllPending}
         />

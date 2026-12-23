@@ -83,9 +83,9 @@ describe("approvalStates", () => {
       decision("nous_decision:48a079f5", { action: review("mktpost:yxRhsAAAAAAA") }),
       decision("nous_decision:b4e8eea8", { action: review("mktpost:1VOZAQFJPDUN") }),
       // Rule 5: Vibe Art 6 marked done once settles its duplicate; the Hetzner notice sent once settles the second decision for it.
-      decision("nous_decision:c4fe6f12", { action: review("mktpost:_qpjT825vzdL"), outcome: "Done (marked by Nous): https://linkedin.com/pulse/x — 6/11 audit" }),
+      decision("nous_decision:c4fe6f12", { action: review("mktpost:_qpjT825vzdL"), outcome: "Done (marked by Nous): https://linkedin.com/pulse/x — 6/11 audit", outcomeCode: "DONE" }),
       decision("nous_decision:bbf2429b", { action: review("_qpjT825vzdL") }),
-      decision("nous_decision:171a186a", { refs: { recipients: hetzner }, outcome: "Done (marked by Nous): thread 1a17b65672b48124 — 6/11 audit" }),
+      decision("nous_decision:171a186a", { refs: { recipients: hetzner }, outcome: "Done (marked by Nous): thread 1a17b65672b48124 — 6/11 audit", outcomeCode: "DONE" }),
       decision("nous_decision:087b9f06", { refs: { recipients: ["Info@hetzner.com", "legal@hetzner.com"] } })
     ], Date.parse("2026-11-01T00:00:00.000Z"), stores);
     expect(settled).toEqual({

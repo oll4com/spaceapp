@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { InMemoryMonitoringCopilotRepository } from "@space/db";
+import { describe, expect, it, vi } from "vitest";
+import { InMemoryMonitoringCopilotRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
 import type { NotificationRaiseInput } from "@space/contracts";
 import type { MonitoringCollector } from "../src/monitoring-copilot/collector.js";
@@ -10,7 +10,7 @@ import { sentryReleaseLines, sentryReleasesDeployedSince, sentryUnresolvedIssues
 const issue = (id: string, substatus: string): SentryIssue => ({ id, shortId: `SPACEAPP-API-${id}`, title: "TypeError: [Filtered]", culprit: "app:///apps/api/dist/x.js",
   project: "spaceapp-api", level: "error", substatus, count: 3, firstSeen: "2026-11-05T03:00:00Z", lastSeen: "2026-11-05T03:10:00Z", permalink: `https://spaceapp-u9.sentry.io/issues/${id}/` });
 
-function fixture(read: () => Promise<SentryIssue[] | null>) {
+function fixture(read: () => Promise<SentryIssue[] | null>, stored = false) {
   const store = new InMemorySpaceStore();
   const room = store.createRoom({ name: "Monitoring", initialPaneCount: 0 });
   (room as { ownerUserId?: string }).ownerUserId = "user:operator";
@@ -20,13 +20,16 @@ function fixture(read: () => Promise<SentryIssue[] | null>) {
   const open = () => [...new Map(raised.map((input) => [input.dedupeKey, input])).values()].filter((input) => !resolved.includes(input.dedupeKey!))
     .map((input) => ({ ...input, ownerUserId: "user:operator" }));
   const repository = new InMemoryMonitoringCopilotRepository(() => new Date(clock).toISOString());
+  const cards = new InMemorySpaceNotificationsRepository(() => new Date(clock).toISOString());
   const service = createMonitoringCopilotService({
     repository, collector: {} as MonitoringCollector, collectorConfig: { network: null, defaults: null }, now: () => clock,
     store: { updateMonitoringCopilotMetadata: (paneId, metadata) => store.updateMonitoringCopilotMetadata(paneId, metadata), listRooms: () => [room], listPanes: (roomId, closed) => store.listPanes(roomId, closed) },
-    notifications: { raise: async (input) => { raised.push(input as NotificationRaiseInput); return {} as never; }, resolve: async (_owner, key) => { resolved.push(key); return 1; }, unresolvedBySource: async () => open() as never },
+    notifications: stored ? { raise: async (input) => (await cards.raise(input as NotificationRaiseInput)).notification, resolve: (owner, key) => cards.resolveByDedupeKey(owner, key),
+      unresolvedBySource: (source) => cards.unresolvedBySource(source), list: (owner, query) => cards.list(owner, query), addPayload: (owner, id, payload, closed) => cards.addPayload(owner, id, payload, closed) }
+      : { raise: async (input) => { raised.push(input as NotificationRaiseInput); return {} as never; }, resolve: async (_owner, key) => { resolved.push(key); return 1; }, unresolvedBySource: async () => open() as never },
     sentry: { issues: async () => { reads += 1; return read(); } }
   });
-  return { service, raised, resolved, repository, reads: () => reads, tick: (ms: number) => { clock += ms; } };
+  return { service, cards, raised, resolved, repository, reads: () => reads, tick: (ms: number) => { clock += ms; } };
 }
 
 describe("Sentry issues in the Monitoring Copilot watch", () => {
@@ -43,6 +46,7 @@ describe("Sentry issues in the Monitoring Copilot watch", () => {
     expect(f.raised.map((card) => [card.kind, card.severity, card.dedupeKey])).toEqual([["MONITORING_SENTRY", "ATTENTION", "monitoring:sentry:1"], ["MONITORING_SENTRY", "ATTENTION", "monitoring:sentry:3"]]);
     expect(f.raised[0]!.title).toBe("Sentry new: TypeError: [Filtered] (spaceapp-api)");
     expect(f.raised[0]!.body).toContain("https://spaceapp-u9.sentry.io/issues/1/");
+    expect(await f.repository.listEvents("user:operator", f.raised[0]!.paneId!, { types: ["BRIEF"], status: ["PENDING"] })).toHaveLength(2);
     await f.service.watch();
     expect(f.reads()).toBe(1);
     f.tick(MONITORING_SENTRY_READ_MS);
@@ -53,6 +57,28 @@ describe("Sentry issues in the Monitoring Copilot watch", () => {
     const failing = fixture(async () => { throw new Error("Sentry answered HTTP 502"); });
     await failing.service.watch();
     expect(failing.resolved).toEqual([]);
+  });
+});
+
+describe("An acknowledged Sentry card (23/12: ten cards came back after every ACK)", () => {
+  it("stays closed while its issue alerts unchanged, and a change or a new regression raises one again", async () => {
+    let issues = [issue("1", "new")];
+    const f = fixture(async () => issues, true);
+    const pass = async () => { f.tick(MONITORING_SENTRY_READ_MS); await f.service.watch(); return (await f.cards.list("user:operator", { status: "ALL", limit: 50 })).length; };
+    const ack = async () => { for (const card of await f.cards.unresolvedBySource("MONITORING_COPILOT")) await f.cards.setStatus("user:operator", card.id, "ACKED"); };
+    expect(await pass()).toBe(1);
+    await ack();
+    expect([await pass(), await pass()]).toEqual([1, 1]);
+    issues = [issue("1", "escalating")];
+    expect(await pass()).toBe(2);
+    await ack();
+    expect(await pass()).toBe(2);
+    issues = [];
+    const cleared = vi.spyOn(f.cards, "addPayload");
+    expect([await pass(), await pass()]).toEqual([2, 2]);
+    expect(cleared).toHaveBeenCalledTimes(2); // one per card, none on the next pass
+    issues = [issue("1", "escalating")];
+    expect(await pass()).toBe(3);
   });
 });
 

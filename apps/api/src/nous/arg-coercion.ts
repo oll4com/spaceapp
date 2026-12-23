@@ -7,7 +7,7 @@ const scalarFromText = (value: unknown, expected: string): unknown => {
   if (typeof value !== "string") return undefined;
   const text = value.trim();
   if ((expected === "number" || expected === "int") && /^-?\d+(?:\.\d+)?$/.test(text)) return Number(text);
-  if (expected === "boolean" && /^(?:true|false)$/i.test(text)) return text.toLowerCase() === "true";
+  if (expected === "boolean" && ["true", "false"].includes(text.toLowerCase())) return text.toLowerCase() === "true";
   return undefined;
 };
 
@@ -79,7 +79,9 @@ export function flatPlanStep(raw: Record<string, unknown>): Record<string, unkno
 
 // Review 12/12: a value with the model's own tool-call markup leaked in ("<parameter name=\"step\">2") is the value inside it; a whole number is that number.
 export function withoutToolMarkup(value: unknown): unknown {
+  // format: html
   if (typeof value !== "string" || !/<\/?parameter\b/i.test(value)) return value;
+  // format: html
   const text = value.replace(/<\/?parameter\b[^>]*>/gi, "").trim();
   return /^\d+$/.test(text) ? Number(text) : text;
 }

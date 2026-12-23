@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearLiveRoomCaches, describeLiveControlReceipt, executeLiveFunction } from "../src/features/live-pane/live-session.js";
+import { clearLiveRoomCaches, describeLiveControlReceipt, executeLiveFunction, type ConfirmStreamingAction } from "../src/features/live-pane/live-session.js";
 import { liveAnswerDeclines, noteLiveUserText, noteLiveUserTurn } from "../src/features/live-pane/live-command-origin.js";
 import { registerRoomPlaybackTarget } from "../src/features/room-agent/room-playback-control.js";
 import { api } from "../src/api.js";
@@ -8,6 +8,7 @@ import { api } from "../src/api.js";
 vi.mock("../src/api.js", () => ({ api: {
   inspectControlMcp: vi.fn(), executeControlMcp: vi.fn(), callControlMcpTool: vi.fn(), reportLiveVoiceLog: vi.fn(async () => ({})),
   cliModelSettingsStatus: vi.fn(), updateCliModelSettings: vi.fn(async () => ({})),
+  streamingLiveContext: vi.fn(), streamingLiveAction: vi.fn(async () => ({ ok: true, result: {} })),
   watchesControlMcp: vi.fn(), updateRoomPaneLayout: vi.fn(), getLiveRoomActivity: vi.fn(),
   dashboardAgents: vi.fn(async () => ({ data: [], activity: {} })),
   rooms: vi.fn(async () => ({ data: [] })),
@@ -49,6 +50,17 @@ describe("Live action receipts and identity", () => {
   it("does not confirm completion without individual effects or after a skipped effect", () => {
     expect(JSON.parse(describeLiveControlReceipt({ status: "COMPLETED", results: [] }, "layout.tree")).completed).toBe(false);
     expect(JSON.parse(describeLiveControlReceipt({ status: "COMPLETED", results: [{ status: "COMPLETED" }, { status: "SKIPPED" }] }, "layout.tree")).completed).toBe(false);
+  });
+  it.each([
+    ['{"preset":"Fullscreen"}', 0], ['{"preset":"automatic","columns":3}', null], ['{"preset":"4 columns"}', 4], ['{"columns":-1}', null], ['{"columns":1}', 1], ['{"height":2}', null], ['{"preset":"next"}', 3]
+  ])("applies the layout preset %s by its id as %s columns", async (args, columns) => {
+    vi.mocked(api.inspectControlMcp).mockResolvedValue({ result: { structuredContent: { room: { paneLayoutColumns: 2 }, panes: [] } } });
+    await executeLiveFunction("space_set_pane_layout", args, { roomId: "room:one", callbacks: {} });
+    expect(vi.mocked(api.executeControlMcp).mock.calls[0]?.[1][0]).toEqual({ kind: "layout", operation: "apply", layout: { mode: "GRID", columns, placements: [] } });
+  });
+  it("refuses a layout preset the menu does not have instead of applying another", async () => {
+    expect(await executeLiveFunction("space_set_pane_layout", '{"preset":"diagonal"}', { roomId: "room:one", callbacks: {} })).toContain("Use one of: automatic, fullscreen");
+    expect(api.executeControlMcp).not.toHaveBeenCalled();
   });
   it("reports layout execution failure and does not silently confirm the requested preset", async () => {
     vi.mocked(api.executeControlMcp).mockRejectedValueOnce(new Error("layout unavailable"));
@@ -412,5 +424,41 @@ describe("Live action receipts and identity", () => {
     expect(result.workingAgents).toEqual(["Andy", "Bob"]);
     expect(result.doneAgents).toEqual(["Jack"]);
     expect(result.idleAgents).toEqual(["Cody"]);
+  });
+});
+
+describe("Streaming actions in Live", () => {
+  const run = async (args: unknown, confirmStreamingAction?: ConfirmStreamingAction) =>
+    JSON.parse(await executeLiveFunction("space_streaming_action", JSON.stringify(args), { streamingMode: true, callbacks: {}, confirmStreamingAction }));
+  beforeEach(() => {
+    vi.mocked(api.streamingLiveContext).mockResolvedValue({ generatedAt: "now", bot: {}, metrics: [], messages: [], memory: [], knowledge: [],
+      targets: [{ id: "activity:1", author: "Viewer One" }, { id: "activity:2", author: null }], moderation: [{ id: "moderation:1", author: null }] });
+  });
+
+  it.each([
+    [{ action: "PAUSE" }, { action: "PAUSE" }, ""],
+    [{ action: "REPLY", platform: "TWITCH", message: "Hello" }, { action: "REPLY", platform: "TWITCH", message: "Hello" }, ""],
+    [{ action: "TIMEOUT", activityId: "activity:1", durationSeconds: 300 }, { action: "TIMEOUT", activityId: "activity:1", durationSeconds: 300 }, "Viewer One"],
+    [{ action: "UNDO", moderationActionId: "moderation:1" }, { action: "UNDO", moderationActionId: "moderation:1" }, "moderation:1"]
+  ])("runs %o only after the operator confirms exactly that", async (args, input, target) => {
+    const confirm = vi.fn(async () => true);
+    expect(await run(args, confirm)).toMatchObject({ ok: true });
+    expect(confirm).toHaveBeenCalledWith(input, target);
+    expect(api.streamingLiveAction).toHaveBeenCalledWith(input);
+  });
+
+  it("does nothing when the operator declines or nobody can be asked", async () => {
+    expect(await run({ action: "PAUSE" }, async () => false)).toEqual({ ok: false, code: "OPERATOR_DECLINED" });
+    expect(await run({ action: "PAUSE" })).toEqual({ ok: false, code: "OPERATOR_DECLINED" });
+    expect(api.streamingLiveAction).not.toHaveBeenCalled();
+  });
+
+  it("refuses an incomplete action or an unnamed target before asking", async () => {
+    const confirm = vi.fn(async () => true);
+    for (const args of [{ action: "BAN" }, { action: "REPLY", platform: "TWITCH", message: " " }, { action: "TIMEOUT", activityId: "activity:1", durationSeconds: 60 }])
+      expect(await run(args, confirm)).toEqual({ ok: false, code: "INVALID_ACTION" });
+    for (const activityId of ["activity:2", "activity:gone"])
+      expect(await run({ action: "TIMEOUT", activityId, durationSeconds: 300 }, confirm)).toEqual({ ok: false, code: "TARGET_NOT_FOUND" });
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

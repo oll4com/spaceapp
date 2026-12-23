@@ -131,14 +131,15 @@ describe("job report", () => {
   });
 
   it("counts a test appointment as a stage and the same subject again after 14 days as another (Agoda, stable 5/11)", () => {
-    const appt = (id: string, title: string, kind: Appointment["kind"], startsAt: string): Appointment => ({ id, ownerUserId: "user:operator", title, startsAt, endsAt: null,
+    // Φ3 (17): a test appointment is known by its typed format (TEST), the visa deadline by none.
+    const appt = (id: string, title: string, kind: Appointment["kind"], startsAt: string, format: Appointment["format"] = null): Appointment => ({ id, ownerUserId: "user:operator", title, startsAt, endsAt: null, format,
       timeZone: "Asia/Bangkok", kind, location: null, notes: null, sourceRef: "manual", status: "DONE", remindersSent: [], createdAt: startsAt, updatedAt: startsAt });
     const hackerrank = "Agoda Software Engineer - HackerRank Test";
     const report = buildJobReport({ applications: [app("jobapp:agoda1", "Agoda"), app("jobapp:hackr1", "HackerRank")], events: [],
       tasks: [{ ...task("task:h1", "Test", hackerrank, "Agoda <noreply@hackerrankforwork.com>", "t-h1", "DONE"), createdAt: "2026-10-18T03:00:00.000Z" },
         { ...task("task:h2", "Test", hackerrank, "Agoda <noreply@hackerrankforwork.com>", "t-h2", "DONE"), createdAt: "2026-11-02T03:00:00.000Z" }],
       appointments: [appt("appointment:7bce0d7350fd438b", "Agoda: recruiter screen", "INTERVIEW", "2026-08-20T07:00:00.000Z"),
-        appt("appointment:ed72d611f740460d", "Agoda: SHL assessment", "DEADLINE", "2026-08-31T07:00:00.000Z"),
+        appt("appointment:ed72d611f740460d", "Agoda: SHL assessment", "DEADLINE", "2026-08-31T07:00:00.000Z", "TEST"),
         appt("appointment:29ea2718f25f42fb", "Agoda · Back End Lead Software Engineer: HackerRank Coding Interview (Andrei Chalkov)", "INTERVIEW", "2026-09-04T09:30:00.000Z"),
         appt("appointment:agodavisa0000001", "Agoda: send visa documents", "DEADLINE", "2026-09-10T07:00:00.000Z")],
       timeZone: "Asia/Bangkok", now: new Date("2026-11-05T00:00:00.000Z") });
@@ -162,12 +163,12 @@ describe("crypto report", () => {
     "| D28 | yield | Stablecoin lending | aave | paper | public-host | 29/10 | 179 pool events | 97 % | 1.8 | 1000 | L | WORKS | Dana | dana/D28.md |",
     "| F12 | testnet | Monad tasks | docs | testnet | public-host | 29/10 | 0 runtime; eligibility/source review only | n/a | 0 | 0 | M | SKIP (operator action required) | Finn | finn/F12 |"].join("\n");
   const table = ["# Draft of the final table", "", "- **189 rows** checked.", "", "| State | Count |", "|---|---:|", "| PASS | 1 |", "",
-    "| ID | Μέθοδος | Κατηγορία | Ποσοστό επιτυχίας / δείγμα | Κέρδος ανά μήνα / βάση πηγής | Κεφάλαιο | Κίνδυνος | Πηγή / τεκμήριο | PASS/FAIL ≥70% / εκκρεμότητα |",
-    "|---|---|---|---|---|---|---|---|---|",
-    "| B01 | Cross-exchange arb | Arbitrage | 16/64 = 25 % (CI 10.2-49.5) | -0.2 €/mo | 0 | M | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:5) | FAIL βάσει καταγεγραμμένης αξιολόγησης |",
+    "| ID | Μέθοδος | Κατηγορία | Ποσοστό επιτυχίας / δείγμα | Κέρδος ανά μήνα / βάση πηγής | Κεφάλαιο | Κίνδυνος | Πηγή / τεκμήριο | PASS/FAIL ≥70% / εκκρεμότητα | Reasons |",
+    "|---|---|---|---|---|---|---|---|---|---|",
+    "| B01 | Cross-exchange arb | Arbitrage | 16/64 = 25 % (CI 10.2-49.5) | -0.2 €/mo | 0 | M | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:5) | FAIL βάσει καταγεγραμμένης αξιολόγησης | Success rate below 70% · Net result negative after costs |",
     "| D28 | Stablecoin lending | Staking / yield | 75/77 = 97.4 % (CI 91.0-99.3) | 1.8 per 1,000 | 1000 | L | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:6)<br>aave.com | **PASS ≥70%** στην παραλλαγή USD |",
     "| D28-n2 | Stablecoin lending retest | Staking / yield | pending | – | 1000 | L | [rows](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:6) | εκκρεμεί έως 03/11 23:12 BKK |",
-    "| F12 | Monad tasks | node/testnet | 48 h logged | 0 | 0 | M | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:7) [code](/var/lib/spaceapp-user/agent-workspace/nous/crypto/binance-code.txt:1) | SKIP / χωρίς οικονομική τεκμηρίωση ≥70% |",
+    "| F12 | Monad tasks | node/testnet | 48 h logged | 0 | 0 | M | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:7) [code](/var/lib/spaceapp-user/agent-workspace/nous/crypto/binance-code.txt:1) | SKIP / χωρίς οικονομική τεκμηρίωση ≥70% | Needs capital or the operator · Reviewed only, never run |",
     "| X1 | Research | Other | – | – | – | – | none | ΕΡΕΥΝΑ / δεν υπάρχει οικονομικό δείγμα |", ""].join("\n");
 
   it("reads every row with its registry cells, days run, second checks and reasons", () => {
@@ -177,7 +178,7 @@ describe("crypto report", () => {
     expect(report.notes).toEqual(["189 rows checked."]);
     expect(report.rows.map((row) => [row.id, row.verdict])).toEqual([["B01", "FAIL"], ["D28", "PASS"], ["D28-n2", "PENDING"], ["F12", "SKIP"], ["X1", "RESEARCH"]]);
     const [b01, d28, retest, f12] = report.rows;
-    // The source column is found by its first word, not "βάση πηγής" in the monthly column.
+    // Columns by position; a row without a Reasons cell (the older tables) has none.
     expect(b01!.monthly).toBe("-0.2 €/mo");
     expect(b01!.registry).toMatchObject({ where: "public-host /opt/crypto/bob/B01", "test mode": "paper", started: "2026-10-29 12:30Z", owner: "Bob" });
     expect(b01!.hours).toBe(60.4);
@@ -228,12 +229,8 @@ describe("crypto report", () => {
     const now = Date.parse("2026-11-04T03:00:00Z");
     expect(["2026-10-29 12:30Z", "14/10", "29/10 19:30 BKK", "25/12", "-", undefined, "31/13"].map((text) => startedOf(text, now))).toEqual(["2026-10-29T00:00:00.000Z",
       "2026-10-14T00:00:00.000Z", "2026-10-29T00:00:00.000Z", "2025-12-25T00:00:00.000Z", null, null, null]);
-    expect(reasonsOf("COMPLETED_ECONOMIC: FAILS")).toEqual(["Not grouped (see the row)"]);
-    // How a test ran and what it counted are no reason (stable 3/11: 19 of 26 "Needs capital" and 8 of 17 "Program closed" rows).
-    expect(reasonsOf("SKIP (no live contests) zero-capital (read) 0.3")).toEqual(["Program closed or nothing open"]);
-    expect(reasonsOf("FAIL 0/4 closed trades; mean -2.98% after costs")).toEqual(["Net result negative after costs"]);
-    expect(reasonsOf("SKIP (closed, no date for the next)")).toEqual(["Program closed or nothing open"]);
-    expect(reasonsOf("FAILS (every route needs capital) zero-capital (read)")).toEqual(["Needs capital or the operator"]);
-    expect(reasonsOf("hardware unavailable; zero operator money.")).toEqual(["Not grouped (see the row)"]);
+    // Only the named reasons count, never other words of the row.
+    expect(["", "FAILS: below 70, needs capital", "One-off or not repeatable · Not eligible"].map(reasonsOf)).toEqual([["Not grouped (see the row)"], ["Not grouped (see the row)"],
+      ["One-off or not repeatable", "Not eligible"]]);
   });
 });

@@ -1,10 +1,10 @@
-import { isCopilotQuestion, NEEDS_YOU_BACK_REPLY_MS, needsYou, needsYouBack, needsYouBriefGaps, type NousDecision, type NousTurnFacts, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
+import { isCopilotQuestion, NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_BACK_REPLY_MS, needsYou, needsYouBack, needsYouBriefGaps, type NousDecision, type NousTurnFacts, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
 import type { NousLedgerRow, RailDecisionCount } from "@space/db";
-import { closedWithoutAnswer } from "../notifications/needs-you-history.js";
+import { closedByWhy } from "../notifications/needs-you-history.js";
 import { NOUS_GENERAL_NOTICE_KEY, NOUS_PANE_NOTICE_PREFIX, sameCardSubject } from "./pane-notices.js";
-import { cardAnswerMatched, predictionAccuracy, predictionText, textPrediction } from "./predictions.js";
-import { heldToolFailures, historicalToolHold } from "./tool-holds.js";
-import { coordinationOf, coordinationText, failureCauses, failureCausesText, NOUS_CLI_CLOSED_MS, operatorAsksText, toolErrorSamples, type OperatorAsksDay, waitCloser, waitQuestion } from "./progress.js";
+import { autoAnswered, cardAnswerMatched, predictionAccuracy, predictionText } from "./predictions.js";
+import { coordinationOf, coordinationText, failureCauses, failureCausesText, NOUS_CLI_CLOSED_MS, operatorAsksText, paneMovedOn, toolErrorSamples, type OperatorAsksDay, waitCloser, waitQuestion } from "./progress.js";
+import { PLAN_REASON, WAIT_REASON } from "../space-lines.js";
 
 /**
  * Nous's daily self-review (operator decision 2026-10-24): Space itself brings Nous, once a day at the operator's chosen hour, the
@@ -67,64 +67,32 @@ export function askLines(asks: SpaceNotification[], since: string): string[] {
   const inHour = held.filter((item) => !released.includes(item) && !forwarded.includes(item) && settledAt(item) - Date.parse(item.createdAt) <= 3_600_000);
   // Copilot NEEDS_USER cards go straight to the operator (never held for Nous), so they carry "Checked first" too (goal ee5a573e).
   const cards = asks.filter((item) => (item.source === "AGENT" ? item.kind === "NEEDS_YOU" : item.kind === "NEEDS_USER") && String(item.payload.alertAt ?? item.createdAt) >= since);
-  const bare = cards.filter((item) => !item.body.includes("\n\nChecked first:\n"));
+  const bare = cards.filter((item) => !item.body.includes(NEEDS_YOU_CHECKED_HEADER));
   return [`- Copilot questions held for you: ${held.length}; answered within their hour: ${inHour.length}; escalated to the operator: ${released.length + forwarded.length} `
     + `(after the hold ${released.length}, on your cards ${forwarded.length}); later or still waiting: ${held.length - inHour.length - released.length - forwarded.length}`,
   `- Agents' and copilots' needs-you cards: ${cards.length}; without "Checked first": ${bare.length}${bare.length ? ` (${bare.map((item) => item.title).join("; ")})` : ""}`];
 }
 
 /** R22-5: one deferral Nous made: a plan's or goal's DATE wait, or a follow-up on a time; `at` is when it was set. */
-/** waitsOn: a follow-up's typed hold (followups.ts), null when none was given; absent on rows set before it existed. */
+/** waitsOn: the declared hold (contracts WAIT_HOLDS), null when none was given; absent on rows set before it existed, which are not judged. */
 export interface NousDeferral { at: string; kind: "PLAN" | "GOAL" | "FOLLOWUP"; id: string; until: string | null; what: string; waitsOn?: string | null }
 /** A wait an hour or less ahead is a check, not a deferral (tools.ts runNowProblem lets it through; 14/11 REVIEW item 6: plans and goals too). */
 export const DEFERRAL_FOLLOWUP_MIN_MS = 60 * 60_000;
-/** The hold a quota reset names; tools.ts refuses it while the pool the wait names has room now (2026-11-06 REVIEW). */
-export const QUOTA_RESET_HOLD = "a cap or quota reset";
-/** The hold a running job's words name; tools.ts wakes a plan's wait on it when the plan's pane finishes (1057). */
-export const RUNNING_JOB_HOLD = "a running job's ETA";
-// R22-5's heuristic: a reason naming one of these is a real hold; anything else could have run the same day.
-const DEFERRAL_HOLDS: Array<[string, RegExp]> = [
-  ["the operator's hands", /\boperator\b|\bapprov|χειριστ|έγκρισ/i],
-  ["a sign-in", /sign[- ]?in|log[- ]?in|\b(?:2fa|mfa|otp|captcha)\b|hand-?off|verification code|σύνδεσ/i],
-  ["a third party", /third[- ]party|\b(?:vendor|client|customer|support|recruiter)s?\b|their (?:reply|answer)|reply from|τρίτ/i],
-  // Step log 7-8/12 (5 night follow-ups refused, 3 never set): a decision prepared at night for the operator's morning batch waits on quiet hours.
-  ["quiet hours", /quiet hours|held for the morning|ώρες ησυχίας|\bmorning (?:batch|review)\b|\bmorning\b[^.\n]{0,40}?\b(?:0?9:00|decision|card)\b/i],
-  // 2026-11-07 REVIEW: «Επαναφορά του Claude Max dev» (Greek for its reset) was read as no hold at all.
-  [QUOTA_RESET_HOLD, /\breset|\b(?:daily|weekly|hourly) (?:cap|limit)|\bquota\b|rate[- ]limit|usage limit|low[- ]spend|επαναφορ|μηδενισμ/i],
-  // 2026-11-02 REVIEW (20 of 85 "could have run today", most of them follow-ups on the batched promote, rule 04c051fe): a promote or a ticket on its way is a real hold.
-  ["the promote cadence or a ticket", /\bpromot|\bdeploying\b|\bq-\d{8}-\d{6}-[0-9a-f]{4}\b|merge queue|space-queue/i],
-  ["a real date", /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|deadline|\bdue (?:on|by|at)\b|προθεσμ/i],
-  // Queue items 846 + 915 (goal 35813e48): a fixed window ("reboot window 04:30-05:00") and a running job's ETA are real holds too.
-  ["a fixed time window", /\b\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2}\b|\b(?:maintenance|reboot|backup|release|change) window\b/i],
-  // Queue 10/11 REVIEW (5 "held only by your reason" on scheduled timer waits): a timer, cron or scheduled run at a clock time is a fixed time.
-  // Step log 8/12 03:03Z ("Timer task … at 13:00Z" refused): a UTC "Z" suffix is still a clock time.
-  ["a scheduled time", /\b(?:timers?|cron|scheduled|space-task)\b[^.\n]{0,60}?\b\d{1,2}:\d{2}Z?\b|\b\d{1,2}:\d{2}Z?\b[^.\n]{0,40}?\b(?:timers?|cron)\b/i],
-  // 14/11 REVIEW item 6 (plan bpqbhztxAFG3: "Bob's battery measurement owns it until ~19:57 UTC"): another job holding the slot is one too.
-  // 14/11 02:51 (refused: "once hypervisor public-host restic/vzdump backup finishes (~04:15 UTC)"): an approximate time after the verb is an ETA too.
-  [RUNNING_JOB_HOLD, /\beta\b|\b(?:finish|complet|end)(?:es|s)? (?:(?:at|by|around)\b|\(?~\s*\d)|still running|\b(?:owns|holds|occupies) (?:it|the \w+) until\b|\bbusy until\b/i],
-  // 5/11 (3 of 5 refusals: a goal's next pendings list at its own «ανά 3 ώρες» rhythm): a set cadence is a real hold.
-  ["a set cadence", /\bevery \d+ (?:min|hour|day|week)|(?:ανά|κάθε) \d+ (?:λεπτ|ώρ|μέρ|ημέρ|εβδομ)/i]
-];
 /** What tools.ts appends to a follow-up the run-now check found no hold for (set anyway, operator 10/12 7e946cdd); it names no hold itself. */
 export const NO_HOLD_MARK = "[no hold named: could run now, do it when this fires]";
 /** The reason tools.ts appends to a wait the run-now gate let through on it: "(wait reason: …)" on a follow-up, "(reason: …)" on a plan or goal. */
-const WAIT_REASON = /\((?:wait )?reason: [^]+\)\s*$/;
-/** The hold a deferral's words name (R22-5's heuristic), undefined when none: then it could run the same day. */
-// Lesson 10/12 17:10Z (lessons-public-repo-pii): "Do not … contact GitHub without the applicable approval" read as the operator's hands, so a Temu
-// legal removal waited 2 h on a guessed time unchallenged; a prohibition names what not to do, never what the work waits for.
-const PROHIBITION = /(?<!\p{L})(?:do not|don't|never|must not|μην|ποτέ)(?!\p{L})[^.\n]*/giu;
-export const deferralHold = (what: string) => { const told = what.replace(PROHIBITION, ""); return DEFERRAL_HOLDS.find(([, words]) => words.test(told))?.[0]; };
-/** Every hold a deferral's words name. */
-export const deferralHolds = (what: string) => DEFERRAL_HOLDS.filter(([, words]) => words.test(what)).map(([hold]) => hold);
-
+const REASON_TAIL = new RegExp(`\\((?:${WAIT_REASON}|${PLAN_REASON})[^]+\\)\\s*$`);
 /** 16/11 REVIEW (nous_msg:a6bd8d9a ×8 follow-ups): an operator request or plan a wait's words name; one is the same by its first 8 characters (short or full id). */
+// format: id-prefix
 export const REQUEST_IDS = /\b(?:nous_msg|clipboard):[A-Za-z0-9_-]{6,80}/g;
 export const requestKey = (id: string) => id.slice(0, id.indexOf(":") + 9);
 
 /** R22-5 (goal 35813e48, operator «Μην αφήνεις για αύριο ότι μπορείς να κάνεις σήμερα τώρα!!»): each deferral of the day, justified or not, then the misses. */
 export function deferralLines(deferrals: NousDeferral[], since: string): string[] {
   // 6/12 REVIEW (7 of 71 were inMinutes 60): the tool row is written ms before the gate computes `until`, so a whole minute over the hour counts.
-  const sorted = deferrals.filter((item) => item.at >= since && (!item.until || Date.parse(item.until) - Date.parse(item.at) >= DEFERRAL_FOLLOWUP_MIN_MS + 60_000))
+  // engproj:F7nxWaZBx0nl: a follow-up with a typed waitsOn null was told so when set (NO_HOLD_MARK, operator 7e946cdd) and is no code item; shown here
+  // marked "no code item", the REVIEW of 22/12 queued it all the same. The step log's "Deferrals over an hour" line counts them.
+  const sorted = deferrals.filter((item) => item.at >= since && item.waitsOn !== undefined && !(item.kind === "FOLLOWUP" && item.waitsOn === null) && (!item.until || Date.parse(item.until) - Date.parse(item.at) >= DEFERRAL_FOLLOWUP_MIN_MS + 60_000))
     .sort((left, right) => left.at.localeCompare(right.at));
   // 16/11 REVIEW: the waits of one request are one line (its newest), with how many there were.
   const groups = new Map<string, NousDeferral[]>();
@@ -139,11 +107,10 @@ export function deferralLines(deferrals: NousDeferral[], since: string): string[
   const lines = day.map((items) => {
     const item = items.at(-1)!;
     const times = items.length > 1 ? ` (×${items.length}: ${items.map((each) => each.id).join(", ")})` : "";
-    const typed = item.kind === "FOLLOWUP" && item.waitsOn !== undefined;
-    const hold = typed ? (item.waitsOn ? `waits on ${item.waitsOn}` : undefined) : deferralHold(item.what);
+    const hold = item.waitsOn ? `waits on ${item.waitsOn}` : undefined;
     // Daily self-upgrade 5/11 (2026-11-05 REVIEW item 5, 7 of 138): the run-now gate already refused every such wait without a reason, so a
-    // wait whose words name no hold passed on the reason Nous gave (tools.ts runNowProblem); that is Nous's judgment to check, not a code item.
-    const reason = !typed && !hold && WAIT_REASON.test(item.what);
+    // wait that declares no hold passed on the reason Nous gave (tools.ts runNowProblem); that is Nous's judgment to check, not a code item.
+    const reason = !hold && REASON_TAIL.test(item.what);
     if (reason) reasoned += 1;
     else if (!hold) missed += 1;
     return `- ${item.at.slice(0, 16).replace("T", " ")} UTC ${item.kind.toLowerCase()} ${item.id}${times} until ${item.until ?? "no time"}: "${item.what.replace(/\s+/g, " ").trim()}" → ${hold ? `justified (${hold})` : reason ? "HELD ONLY BY YOUR REASON" : "COULD HAVE RUN TODAY"}`;
@@ -165,7 +132,7 @@ export function waitLines(events: RoomAgentEvent[], since: string): string[] {
   return waits.length ? waits.map((event) => {
     const closer = waitCloser(event);
     const how = event.status === "OPEN" ? "still open" : `${closer.byAgent ? "answered" : "UNANSWERED"} (${minutes(event)} min): closed by ${closer.who}`
-      + (!closer.byAgent && closer.who.startsWith("the pane itself") && minutes(event) * 60_000 < NOUS_CLI_CLOSED_MS ? " (closed by its CLI within 3 min: out of the adjusted score)" : "");
+      + (!closer.byAgent && paneMovedOn(event) && minutes(event) * 60_000 < NOUS_CLI_CLOSED_MS ? " (closed by its CLI within 3 min: out of the adjusted score)" : "");
     return `- ${event.createdAt.slice(11, 16)} UTC ${event.paneName ?? event.paneId ?? event.roomId} ${event.kind} "${waitQuestion(event)}": ${how}`;
   })
     : ["- No pane waited (flickers under 30 s left out)."];
@@ -230,7 +197,7 @@ export function railDecisionLines(rows: RailDecisionCount[] | null, decisions: N
   const answered = decisions.filter((decision) => decision.status !== "OPEN" && decision.status !== "CANCELLED" && (decision.answeredAt ?? "") >= since);
   const count = (status: NousDecision["status"]) => answered.filter((decision) => decision.status === status).length;
   return [
-    ...(rows === null ? ["- The rails could not be read here."] : bySource.size ? [...bySource].map(([source, kinds]) => `- ${source}: ${[...kinds].map(([kind, parts]) => `${kind} ${parts.join(", ")}`).join("; ")}`) : ["- No answers in the copilot rails or needs-you cards."]),
+    ...(rows === null ? ["- The rails could not be read here."] : bySource.size ? [...[...bySource].map(([source, kinds]) => `- ${source}: ${[...kinds].map(([kind, parts]) => `${kind} ${parts.join(", ")}`).join("; ")}`), ...(rows.some((row) => ["Nous", "Space", "unknown", "Go now"].includes(row.decision)) ? ["- (Nous, Space and unknown are not the operator's answers; Go now is a visit to the pane, not an answer to it.)"] : [])] : ["- No answers in the copilot rails or needs-you cards."]),
     `- Nous decisions: approved ${count("APPROVED")}, declined ${count("DECLINED")}, in words ${count("ANSWERED")}`
   ];
 }
@@ -268,7 +235,7 @@ function stage10Lines(raised: SpaceNotification[], since: string): string[] {
   const inTime = backs.filter((entry) => entry.to.kind !== "SPACE" && entry.repliedAt && Date.parse(entry.repliedAt) - Date.parse(entry.at) <= NEEDS_YOU_BACK_REPLY_MS).length;
   const bySpace = backs.filter((entry) => entry.to.kind === "SPACE").length;
   const alone = raised.filter((item) => item.status === "RESOLVED" && !item.payload.answer);
-  const closes = tally(alone.map((item) => closedWithoutAnswer(item).replace(/^Closed without your answer · /, "")));
+  const closes = tally(alone.map((item) => closedByWhy(item)));
   return [`- Needs you cards that reached the operator with an incomplete brief (target 0): ${gaps.length}`
       + `${gaps.length ? ` (by gap: ${[...byGap].map(([gap, count]) => `${gap} ${count}`).join(", ")}). Each one's producer wrote a card without what, why or where: fix it there.` : ""}`,
     `- Questions back on Needs you cards ("I need more information" or a problem): ${backs.length}; answered by the pane or Nous they went to within ${NEEDS_YOU_BACK_REPLY_MS / 60_000} minutes: ${inTime}`
@@ -277,8 +244,6 @@ function stage10Lines(raised: SpaceNotification[], since: string): string[] {
       + `${closes.size ? ` (${[...closes].map(([why, count]) => `"${why}" ${count}`).join("; ")}). A close with no reason is its closer's miss.` : ""}`];
 }
 
-/** A decision Space answered or withdrew without the operator (a standing answer, an away grant, an allowance). */
-const AUTO_DECISION_ANSWER = /^(?:Approved by (?:your "Always approve"|away grant|allowance )|Withdrawn by Space)/;
 /**
  * Goal 7365014c criterion (4), target at most 5 a day: what reached the operator per local day (`dayOf`), by source: decisions not answered by
  * Space, Nous's cards, agents' cards and browser handoffs, copilot questions. A card counts once, on its last alert (a repeat within 24 h keeps the first).
@@ -290,8 +255,8 @@ export function operatorAsksByDay(records: SpaceNotification[], decisions: NousD
     const row = days.get(day) ?? { day, decisions: 0, nous: 0, agents: 0, copilots: 0, total: 0 };
     row[key] += 1; row.total += 1; days.set(day, row);
   };
-  // 2026-11-27 REVIEW: a decision "Replaced by" its corrected one is one ask, counted on the replacement.
-  for (const decision of decisions) if (decision.createdAt >= since && !AUTO_DECISION_ANSWER.test(decision.answer ?? "") && !(decision.answer ?? "").startsWith("Replaced by ")) add(decision.createdAt, "decisions");
+  // 2026-11-27 REVIEW: a decision its corrected one replaced is one ask, counted on the replacement.
+  for (const decision of decisions) if (decision.createdAt >= since && !autoAnswered(decision) && decision.closedAs !== "BY_SPACE" && decision.closedAs !== "REPLACED") add(decision.createdAt, "decisions");
   const seen = new Set<string>();
   for (const item of records) {
     const at = String(item.payload.alertAt ?? item.createdAt);
@@ -320,9 +285,8 @@ export function renderDailyReview({ facts, decisions, cards = [], rails, ledger,
   for (const turn of window) {
     for (const [name, counts] of Object.entries(turn.tools)) {
       const entry = tools.get(name) ?? { calls: 0, failed: 0, refused: 0, errors: new Map() };
-      // Slice 9 (14/11): a recorded cause today's rules hold is a gate here as in the score (tool-holds.ts).
-      entry.calls += counts.calls; entry.failed += counts.failed; entry.refused += counts.refused + heldToolFailures(name, counts);
-      for (const error of toolErrorSamples(counts).filter((text) => !historicalToolHold(name, text))) entry.errors.set(error, (entry.errors.get(error) ?? 0) + 1);
+      entry.calls += counts.calls; entry.failed += counts.failed; entry.refused += counts.refused;
+      for (const error of toolErrorSamples(counts)) entry.errors.set(error, (entry.errors.get(error) ?? 0) + 1);
       tools.set(name, entry);
     }
   }
@@ -350,7 +314,7 @@ export function renderDailyReview({ facts, decisions, cards = [], rails, ledger,
   const asked = decisions.filter((decision) => decision.createdAt >= since);
   const questions = asked.filter((decision) => decision.category === "DIRECTION" || !decision.action).length;
   const couldHave = answered.filter((decision) => decision.couldHaveDecided === true);
-  const byAllowance = decisions.filter((decision) => (decision.answeredAt ?? "") >= since && decision.answer?.startsWith("Approved by allowance "));
+  const byAllowance = decisions.filter((decision) => (decision.answeredAt ?? "") >= since && decision.refs?.answeredBy === "ALLOWANCE");
   // Goal 7365014c-a: the operator answered as predicted; the 30 days come from the same lists (the review reads up to 500 decisions).
   const month = new Date(Date.parse(since) - 29 * 86_400_000).toISOString();
   const week = new Date(Date.parse(since) - 6 * 86_400_000).toISOString();
@@ -390,10 +354,10 @@ export function renderDailyReview({ facts, decisions, cards = [], rails, ledger,
     ...(asks ? askLines(asks, since) : []),
     `- Decisions asked: ${asked.length}; questions among them (DIRECTION or without an action): ${questions}`,
     // R12-11: 0 since the server refuses an ask without one; anything else is a decision asked outside space_ask_operator.
-    `- Decisions asked without a prediction: ${asked.filter((decision) => !textPrediction(decision)).length}`,
+    `- Decisions asked without a prediction: ${asked.filter((decision) => !decision.refs?.prediction).length}`,
     `- "You could have decided this": ${couldHave.length}${couldHave.length ? `: ${couldHave.map((decision) => `"${decision.title}"`).join("; ")}` : ""}`,
     `- Predictions (goal 7365014c): decisions ${predictionText(weekly.decisions)} over 7 days, ${predictionText(monthly.decisions)} over 30; cards ${predictionText(weekly.cards)} over 7 days, `
-      + `${predictionText(monthly.cards)} over 30. Write "Prediction: yes|no (N%)" in every recommendation and a recommended option on every card; learn from each miss.`,
+      + `${predictionText(monthly.cards)} over 30. Give every ask a prediction (its answer id) and every card a recommended option; learn from each miss.`,
     // R16-9: cards answered with no recommended option (below the base-rate threshold) cannot be scored.
     ...(ledger === undefined ? [] : [`- Cards answered without a prediction: ${ledger.filter((row) => row.source.startsWith("NEEDS_YOU:") && row.predicted === null && row.at >= since).length}`]),
     `- Cards answered against your recommendation: ${against.length}${against.length ? `: ${against.join("; ")}` : ""}`,
@@ -415,7 +379,7 @@ export function renderDailyReview({ facts, decisions, cards = [], rails, ledger,
     + "Run space_lessons {\"duplicates\": true} and merge each group of one cause (space_lessons merge); delete a lesson that turned out wrong. A cause a code guard can stop goes to a pane now, never only a lesson.",
     `3. Save one Space Memory entry titled "Nous daily review ${day}" tagged nous-review (space_memory_save) with the figures above and the lessons you changed; tag operator-rule only when the operator's own words set a rule.`,
     // Item 13: the day's repeated causes go to the daily upgrade round's queue, which codes them.
-    `4. Append to nous/upgrades/queue.md (space_files_write, mode append) a "## ${day} REVIEW" block with one "- OPEN ${day} REVIEW: <cause>; metric:tool:<the tool whose failed calls must fall>; evidence: <tools and counts above>; fix: <the code change you want>" line per cause that repeated (metric: no spaces; add ~<a word of the error> to count one error only, a comma for a second tool; Space counts it a week before and a week after the fix and writes the verdict; a step-log cause takes the metric:steplog: its section names instead; leave metric out only when neither shows the cause) (the RED checks and repeated calls of the Step log section, the tools that failed most, the corrections, the cards answered against your recommendation, every UNANSWERED wait above, every deferral that could have run today); nothing when no cause repeats.`,
+    `4. Append to nous/upgrades/queue.md (space_files_write, mode append) a "## ${day} REVIEW" block with one "- OPEN ${day} REVIEW: <cause>; metric:tool:<the tool whose failed calls must fall>; evidence: <tools and counts above>; fix: <the code change you want>" line per cause that repeated (metric: no spaces; add ~<a word of the error> to count one error only, a comma for a second tool; Space counts it a week before and a week after the fix and writes the verdict; a step-log cause takes the metric:steplog: its section names instead; leave metric out only when neither shows the cause) (the RED checks and the same whole answers sent again of the Step log section, the tools that failed most, the corrections, the cards answered against your recommendation, every UNANSWERED wait above, every deferral that could have run today and that nothing really held). Never a line for follow-ups set with no waitsOn (operator 7e946cdd: no refusal, no code item). First read the end of nous/upgrades/queue.md (space_files_read says the total; then offset total - 12000): a cause closed there as CHECK gets a new line only when its number above is higher than that line's. Nothing when no cause repeats.`,
     "5. End with five lines: turns and failures, lessons changed, what you will do differently from today, what needs the operator (nothing: say so). No helpers for this turn; no new decisions unless a failure needs the operator's hands."
   ].join("\n");
 }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { CliEgressRouteId, CliGlobalEgressStatus } from "@space/contracts";
+import { useUiText } from "../ui-language/ui-language.js";
 import { cliEgressOptions } from "./cli-egress-options.js";
 
 function subscribeMaskChange(onChange: () => void) {
@@ -17,13 +18,14 @@ export function CliEgressRouteSelect({ egress, disabled, onChange }: {
   disabled: boolean;
   onChange: (id: CliEgressRouteId) => void;
 }) {
+  const t = useUiText();
   // Native option popups ignore CSS masking, so private mode removes addresses from their text.
   const hideAddresses = useSyncExternalStore(subscribeMaskChange, addressesHidden, () => true);
-  const options = cliEgressOptions(egress, hideAddresses);
+  const options = cliEgressOptions(egress, hideAddresses, t);
   return <select
     id="cli-egress-route"
     name="cli-egress-route"
-    aria-label="VPN route for enabled CLIs"
+    aria-label={t("VPN route for enabled CLIs")}
     value={egress?.selectedRoute ?? "direct"}
     disabled={disabled}
     onChange={(event) => {

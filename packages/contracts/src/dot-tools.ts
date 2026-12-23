@@ -24,14 +24,14 @@ import {
  * the current user, Dot, room, session and active run.
  */
 export const DOT_TOOL_GATEWAY_VERSION = "space-dot-tools-v1" as const;
-export const dotToolSourceSchema = z.enum(["SPACE_CONTROL", "SPACE_RESOURCE", "SPACE_NATIVE", "SPACE_GOAL", "SPACE_SCHEDULE", "SPACE_COMPUTER", "SPACE_MEMORY", "CONNECTOR", "BROWSER", "MCP", "INSTALLED_MCP"]);
+export const dotToolSourceSchema = z.enum(["SPACE_CONTROL", "SPACE_RESOURCE", "SPACE_NATIVE", "SPACE_GOAL", "SPACE_SCHEDULE", "SPACE_COMPUTER", "SPACE_MEMORY", "CONNECTOR", "BROWSER", "MCP", "INSTALLED_MCP", "NOUS"]);
 export const dotToolRiskSchema = z.enum(["READ", "WRITE", "DESTRUCTIVE"]);
 export const dotToolAvailabilitySchema = z.enum(["AVAILABLE", "UNAVAILABLE", "NEEDS_CONNECTION", "FORBIDDEN"]);
 export const dotToolIdSchema = z.string().trim().min(3).max(200).regex(/^[a-z][a-z0-9_]*(?:\.[A-Za-z0-9_-]+){1,4}$/);
 export const dotToolEntrySchema = z.object({
   id: dotToolIdSchema,
   title: z.string().min(1).max(160),
-  description: z.string().min(1).max(1000),
+  description: z.string().min(1),
   source: dotToolSourceSchema,
   risk: dotToolRiskSchema,
   requiredRole: z.enum(["USER", "ADMIN"]),
@@ -159,6 +159,8 @@ export function needsDotApproval(risk: DotActionRisk, permissionMode: string | n
   return risk === "SENSITIVE" || (risk === "WRITE" && permissionMode === "ask_for_approval");
 }
 
+/** One of Nous's tools as a Dot may see it (apps/api/src/nous/dot-tools.ts). DESTRUCTIVE: every call waits for the owner. */
+export interface DotNousTool { name: string; description: string; risk: DotToolRisk; inputSchema: Record<string, unknown> }
 export interface DotToolCatalogContext {
   role: "ADMIN" | "USER";
   browserSessionsEnabled: boolean;
@@ -171,6 +173,8 @@ export interface DotToolCatalogContext {
   connectorProviders?: { google: boolean; microsoft: boolean };
   /** Stage 6: Slack and Teams, whether this server can reach them and whether the owner linked an account. */
   channels?: ReadonlyArray<{ provider: ChannelProvider; configured: boolean; linked: boolean }>;
+  /** Nous's tools, for an administrator's Dots only. */
+  nousTools?: readonly DotNousTool[];
 }
 
 function jsonSchema(schema: z.ZodType, omit: readonly string[] = []): Record<string, unknown> {
@@ -428,6 +432,9 @@ export function buildDotToolCatalog(context: DotToolCatalogContext): DotToolEntr
       ...(reason ? { availability: "FORBIDDEN" as const, statusReason: reason } : {}),
       inputSchema: { type: "object", description: "Use space_dispatcher.space_mcp_server_info for this server's tool schemas." } });
   }
+  for (const { name, ...tool } of context.nousTools ?? []) {
+    add({ id: `nous.${name}`, title: name.replace(/^space_/, "").replaceAll("_", " "), ...tool, source: "NOUS", requiredRole: "ADMIN" });
+  }
   return entries;
 }
 
@@ -455,3 +462,6 @@ export function searchDotTools(entries: readonly DotToolEntry[], input: Partial<
     .slice(0, options.limit)
     .map(({ entry: { inputSchema: _schema, ...summary } }) => summary);
 }
+
+/** Opens a failed call's statusReason when its effect is unknown: the worker writes it, the repository reads it. */
+export const DOT_UNKNOWN_OUTCOME_PREFIX = "Outcome unknown:";

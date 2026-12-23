@@ -59,3 +59,22 @@ export function usePanePolling(
     };
   }, [enabled, intervalMs, immediate, resetKey]);
 }
+
+/** setInterval for a presentation read: a hidden page skips its ticks and reads once when it shows again. Returns the stop. */
+export function startVisiblePoll(read: () => void, intervalMs: number): () => void {
+  let skipped = false;
+  const timer = window.setInterval(() => {
+    if (document.visibilityState === "hidden") skipped = true;
+    else read();
+  }, intervalMs);
+  const shown = () => {
+    if (!skipped || document.visibilityState === "hidden") return;
+    skipped = false;
+    read();
+  };
+  document.addEventListener("visibilitychange", shown);
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", shown);
+  };
+}

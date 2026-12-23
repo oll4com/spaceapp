@@ -143,10 +143,10 @@ export function RailVisibilityMenu({
       buttons[nextIndex]?.focus();
       buttons[nextIndex]?.scrollIntoView({ block: "nearest" });
     }
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown, true);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [onClose, anchorRef, label]);
@@ -164,6 +164,7 @@ export function RailVisibilityMenu({
         maxHeight: position.maxHeight ? `${position.maxHeight}px` : undefined,
         visibility: position.ready ? "visible" : "hidden",
       }}
+      data-toolbar-layer
       onPointerDown={(event) => event.stopPropagation()}
       onContextMenu={(event) => {
         event.preventDefault();

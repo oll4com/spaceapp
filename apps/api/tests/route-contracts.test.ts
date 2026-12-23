@@ -22,7 +22,8 @@ type Exceptions = {
 const LOCK_FILE = "./route-contracts/answers.json";
 const exceptions = JSON.parse(readFileSync(new URL("./route-contracts/exceptions.json", import.meta.url), "utf8")) as Exceptions;
 // Each list only shrinks: lower its ceiling with every removal, never raise it.
-const CEILINGS: Record<keyof Exceptions, number> = { excluded: 19, skippedCases: 3, open: 74, knownBugs: 38, protocolShapes: 20 };
+// 2026-12-22: knownBugs 38 → 36, pool-models (e78cbcd7c7) and azure-limits answer 503 GATEWAY_UNAVAILABLE on purpose (guard: gateway-admin-routes.test.ts).
+const CEILINGS: Record<keyof Exceptions, number> = { excluded: 19, skippedCases: 3, open: 74, knownBugs: 36, protocolShapes: 20 };
 const BODY_METHODS = new Set(["POST", "PUT", "PATCH"]);
 
 // format: find-my-way path syntax (":name", ":name(regex)", "*")

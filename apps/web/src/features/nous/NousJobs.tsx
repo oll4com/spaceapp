@@ -5,6 +5,7 @@ import { formatAppDate, formatAppDateTime } from "../date-time-settings/date-tim
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
 import { Briefcase, ChevronDown, ChevronRight, ExternalLink } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Job applications (operator 3/11 22:33 BKK, nous_msg:e734994004dd): the funnel on top, every application below; a row opens its company's
@@ -16,7 +17,7 @@ const PAGE = 100;
 const POLL_MS = 300_000;
 const SENT = new Set(["SUBMITTED", "VERIFIED"]);
 const OUTCOMES: Record<NousJobCompany["outcome"], string> = { OFFER: "Offer", IN_PROCESS: "Test or interview open", INVITED: "Invited", REJECTED: "Rejected", NO_REPLY: "No reply" };
-const STATUSES: Record<string, string> = { VERIFIED: "Confirmed", SUBMITTED: "Sent, not confirmed", FAILED: "Not sent (failed)", QUEUED: "Queued", FILLING: "Filling in", NEEDS_USER: "Needs you" };
+const STATUSES: Record<string, string> = { VERIFIED: "Confirmed", SUBMITTED: "Sent, not confirmed", FAILED: "Not sent (failed)", QUEUED: "Queued", FILLING: "Started, not finished", NEEDS_USER: "Needs you" };
 const KINDS: Record<NousJobMail["kind"], string> = { REJECTION: "Rejection", TEST: "Test", INTERVIEW: "Interview", OFFER: "Offer", ACTION_NEEDED: "Action needed (no test or interview)" };
 const percent = (part: number, whole: number) => (whole ? `${(Math.round((part / whole) * 1000) / 10).toLocaleString()}%` : "–");
 
@@ -35,8 +36,7 @@ export function NousJobs({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
   const companyOf = useMemo(() => new Map((report?.companies ?? []).flatMap((company) => company.applicationIds.map((id) => [id, company] as const))), [report]);
   const zone = report?.timeZone;

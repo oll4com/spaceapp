@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { approvalWithoutFile, artifactIdsIn, needsYou, needsYouAsksData, needsYouBackOwed, needsYouDataFields, needsYouStatedFields, COPILOT_QUESTION_SOURCES, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
+import { recommendedByLine, type RecommendedBy, approvalWithoutFile, NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_HANDS_EXTRAS, artifactIdsIn, needsYou, needsYouAsksData, needsYouBackOwed, needsYouDataFields, needsYouStatedFields, COPILOT_QUESTION_SOURCES, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, needsYouTypedFields, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
 import { isBrowserPane } from "../pane-guards.js";
 import { heldForNousNote } from "./copilot-questions.js";
 import { entryRefusal, heldBriefCompleted, statedPayload } from "../notifications/needs-you-gate.js";
@@ -8,6 +8,11 @@ import { cardTextMatched } from "./predictions.js";
 import { typedCodeItem, TYPED_CODE_REFUSAL } from "./code-ask-card.js";
 import { inSlices } from "./retrieval.js";
 import { operatorDocumentRequestSchema } from "./operator-document-request.js";
+import { operatorHandsSchema, paymentAskSchema } from "./operator-hands.js";
+import { CARD_ANSWER } from "../space-lines.js";
+
+/** Why a card for the operator was not raised; `label`: its short line in Nous's log, else the text's first line. */
+export interface SigninRefusal { text: string; label?: string }
 
 /**
  * space_notify_operator (operator request 2026-10-17, plan clipboard:8FfXWclYUfOH): what only the operator's hands can do
@@ -25,7 +30,12 @@ export const NOUS_PLAN_NOTICE_PREFIX = "nous:plan:";
 export const CLOSED_PANE_NOTICE_PREFIX = "nous:closed-pane:";
 /** Operator 3/12 («δεν θελω να κλεινει χωρις να το ξερει ο Nous»): the inbox key and line of a close Space made itself (standing-orders.ts). */
 /** Operator 3/12 (report 69080 lost): a pane's wait or error keeps its own inbox line, so a later turn end of that pane never replaces it before Nous reads it. */
-export const reportNoticeKey = (paneId: string, kind: "ERROR" | "WAITING" | "FINISHED") => kind === "FINISHED" ? `report:${paneId}` : `report:${paneId}:${kind.toLowerCase()}`;
+/** 20/12 (decision 91675 lost): a pane's decision or question has its own key outside the Pane Steward's (it cannot decide), so it reaches Nous and no later wait of that pane replaces it. */
+const asksNous = (status?: string) => status === "NEEDS_DECISION" || status === "QUESTION";
+export const reportNoticeKey = (paneId: string, kind: "ERROR" | "WAITING" | "FINISHED", status?: string) => asksNous(status) ? `pane-decision:${paneId}`
+  : kind === "FINISHED" ? `report:${paneId}` : `report:${paneId}:${kind.toLowerCase()}`;
+/** 22/12 (plan clipboard:y53qIzTT8fWv step 5): 16 of the day's 29 sends refused QUESTION_OPEN came from this line, which named no tool. */
+export const reportAnswerTool = (status: string) => asksNous(status) ? " · your answer goes with space_answer_pane, never space_send_to_pane" : "";
 export const spaceClosedNotice = (where: string, paneId: string, why: string): [string, string] => [`space-closed:${paneId}`,
   `Space closed ${where} (${paneId}) ${why}; it reopens with its history (space_execute pane reopen) or with a task bound to it.`];
 const nousKey = (key: string | null) => Boolean(key?.startsWith(NOUS_PANE_NOTICE_PREFIX) || key?.startsWith(NOUS_PLAN_NOTICE_PREFIX) || key === NOUS_GENERAL_NOTICE_KEY);
@@ -54,9 +64,17 @@ const askFields = {
   question: z.string().trim().min(1).max(300).optional().describe("The ONE question the operator answers from the card, in the operator's language (their answer reaches you as their message about this pane)."),
   options: z.array(z.string().trim().min(1).max(80)).min(1).max(6).optional().describe("The answers to pick from, at most 6."),
   recommended: z.string().trim().min(1).max(80).optional().describe("Your recommendation: one of the options; required whenever you give options."),
+  onPage: z.array(z.string().trim().min(1).max(80)).min(1).max(6).optional().describe("With a page as target: the options, word for word, that the operator does on that page (\"I'll do it now\"); picking one also opens the page. Any other answer stays on the card."),
   code: z.literal(true).optional().describe("R27-3: the item asks the operator for a one-time code (2FA, OTP, SMS) that only reaches them: they type it on the card and "
     + "it goes straight into this pane's prompt; Space keeps it nowhere (not the card, the ledger, notes or your conversation). `question` says which site and where "
     + "the code arrives; no options, link or steps."),
+  hands: operatorHandsSchema.describe("Required: what only the operator's hands can do here (Φ1.6): SIGN_IN, CODE, CAPTCHA, PAIRING, VAULT, PAYMENT (card, KYC), IDENTITY (ID check, "
+    + "their own interview or test), DEVICE_APPROVAL (their phone or bank app), SIGNATURE, CALL_PRINT, HARDWARE, ROOT_HOST, PERSONAL_DATA. An item that needs none of these is no Needs you card: answer it yourself. Space reads this, not the item's words."),
+  asks: needsYouTypedFields.asks,
+  // Φ6 (24): the time each option names, so the quiet-hours and unproven-flow checks read no words.
+  slots: z.array(z.union([z.literal("NOW"), z.literal("ANY"), z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)])).max(6).optional()
+    .describe("With options that name a time: the time of each, in the options' order: NOW, its start as \"HH:MM\" in the operator's time zone, or ANY when it names none."),
+  payment: paymentAskSchema.optional().describe("Required with hands PAYMENT: the payment at the open card form {amount, currency, payee, at: \"CARD_FORM\"}; Space reads it, not `checked`."),
   answerKind: z.literal("text").optional().describe("The item asks for a value only the operator has (a phone number, a name, an amount, an address): the card shows a "
     + "text field and Send, and what they type reaches you as their answer. A question without options (not sign-in or install work) is asked so by default.")
 };
@@ -75,14 +93,12 @@ export const NOUS_ASK_LAST_RULE = "Ask last (operator goal ee5a573e, 2026-10-27)
 export const NOUS_PREDICT_FROM_WORDS = "Predict from the operator's own words first: a value, scope or combination they wrote on this subject (chat or a card answer) is the answer, "
   + "so act on it or predict exactly that, not a plain yes; a personal or company fact is read from Space Memory, and a guess keeps a low confidence.";
 /** R12-11 (29/10: 5 of the day's 17 decisions had no prediction and could not be scored): every decision and every card question predicts. */
-export const NOUS_PREDICTION_RULE = "Every decision carries a prediction (goal 7365014c criterion 3): give space_ask_operator `prediction` {answer: \"yes\", \"no\" or one "
-  + "of the options word for word, or with no options the words you expect, e.g. \"yes, but by Friday\"; confidence 0-100} (or end the recommendation with \"Prediction: yes|no|option N (X %)\"), and give every card item with options "
-  + "its `recommended` option. " + NOUS_PREDICT_FROM_WORDS;
+export const NOUS_PREDICTION_RULE = "Every decision carries a prediction (goal 7365014c criterion 3): give space_ask_operator `prediction` {optionId: \"approve\", \"decline\" "
+  + "or \"o0\"… for its options in order; confidence 0-100}, and give every card item with options its `recommended` option. " + NOUS_PREDICT_FROM_WORDS;
 export const nousCheckedSchema = z.array(z.string().trim().min(3).max(200), { error: NOUS_ASK_LAST_RULE }).min(1, { error: NOUS_ASK_LAST_RULE }).max(8)
   .describe("What you checked before asking, 1-8 items: each a source and what it showed, e.g. \"Space Memory: no entry on X\", \"mail: no reply from Y since 27/10\".");
-const CHECKED_HEADER = "\n\nChecked first:\n";
 /** The "Checked first:" block the operator reads under a card or a decision; empty without items. */
-export const checkedBlock = (checked: readonly string[] | undefined) => checked?.length ? `${CHECKED_HEADER}${checked.map((item) => `• ${item}`).join("\n")}` : "";
+export const checkedBlock = (checked: readonly string[] | undefined) => checked?.length ? `${NEEDS_YOU_CHECKED_HEADER}${checked.map((item) => `• ${item}`).join("\n")}` : "";
 /** Text clipped to leave room for its checked block at the end, so the operator always sees what was checked. */
 export function withCheckedBlock(text: string, checked: readonly string[] | undefined, max: number): string {
   const block = checkedBlock(checked);
@@ -111,7 +127,8 @@ export const notifyOperatorArgsSchema = z.object({
     ...stepsField,
     ...filesField
   })).min(1).max(12).describe("The whole list for that pane now: it replaces the card's earlier list."),
-  checked: nousCheckedSchema
+  checked: nousCheckedSchema,
+  evidence: needsYouTypedFields.evidence
 });
 export type NotifyOperatorArgs = z.infer<typeof notifyOperatorArgsSchema>;
 
@@ -131,7 +148,8 @@ export const focusPaneSchema = z.object({
   ...askFields,
   ...stepsField,
   ...filesField,
-  checked: nousCheckedSchema
+  checked: nousCheckedSchema,
+  evidence: needsYouTypedFields.evidence
 });
 export const FOCUS_PANE_DESCRIPTION = "Bring the operator to a pane that needs their hands (a sign-in or browser handoff, a one-time code, a CAPTCHA, pairing, the Vault, "
   + "a payment or KYC, their own interview or test; the full list is space_notify_operator's, anything else is refused): the same card as space_notify_operator with one item. Their screen offers Go now / Not now, switches room, maximizes the pane, focuses what needs "
@@ -157,7 +175,7 @@ export interface NousPaneNoticesDeps {
   /** The owner's quiet hours now (night): a "now or later?" question waits for the morning instead of being refused. */
   quiet?(owner: string): Promise<boolean>;
   /** A sign-in card's Google account against the tab it opens (site-signin-account.ts): why no card forms, or null. */
-  signinCard?(input: NotificationRaiseInput): Promise<string | null>;
+  signinCard?(input: NotificationRaiseInput): Promise<SigninRefusal | null>;
   /** R23-3: whether an artifact a card names opens for the owner (not deleted, in one of their rooms): Needs you shows it. */
   artifactOpens?(owner: string, id: string): Promise<boolean>;
   /** A gone pane's open asks move to their plan's item before its card resolves (plan-needs-you.ts `carry`). */
@@ -207,8 +225,9 @@ export function sharedStems(question: Set<string>, text: Set<string>): { shared:
  * question holds at least two of this one's stems and half of them. Only the quoted question counts: matched against a whole rule's text, short
  * questions met 5 unrelated rules in 13 (4/11 evaluation, ~/agent-workspace/active/20261104-nous-r65/eval.txt).
  */
+const CARD_QUESTION = new RegExp(`${CARD_ANSWER} to "(.+?)":`);
 export function answersSameQuestion(question: Set<string>, rule: { title: string }): boolean {
-  const quoted = /My answer to "(.+?)":/.exec(rule.title)?.[1];
+  const quoted = CARD_QUESTION.exec(rule.title)?.[1];
   if (!quoted) return false;
   const { shared, share } = sharedStems(question, cardStems(quoted));
   return shared >= 2 && share >= 0.5;
@@ -434,9 +453,8 @@ const RESULT_OPTION = /^(?:done|saved|added|card added|updated|set|ready|complet
 const RESULT_OPTION_EL = /^(?:ναι|έγινε|εγινε|το έκανα|το εκανα|έκανα|εκανα|έτοιμο|ετοιμο|ολοκληρώθηκε|αποθηκεύτηκε|προστέθηκε)(?=$|[\s,.!;:—–-])/iu;
 const PAGE_SEEN = /\b(?:page|screen|space_look)\b.*\b(?:shows?|showed|lists?|listed|has|had|no card|empty)\b|\b(?:cannot|can't|could not) (?:see|open|reach)\b/i;
 /** R21-3: a status the operator reports after acting, never the recommended answer of a hands card without their base rate. */
-/** R60: the hands extras in Greek, and what says each extra in either language (an option Nous wrote itself counts). */
-const EXTRAS_EL = ["Απέτυχε", "Χρειάζομαι link/βήματα"];
-const EXTRA_SAME = [/^(?:failed|απέτυχε)/i, /^(?:need (?:links|help)|χρειάζομαι (?:link|βήματα|οδηγίες)|θέλω βοήθεια)/i];
+/** R60: the hands extras in Greek; an extra is the same option only by its exact label (Φ1.3 (6)). */
+const EXTRAS_EL = NEEDS_YOU_HANDS_EXTRAS.el;
 // The Greek words end on a lookahead: \b sees no word edge after a Greek letter, so «Έγινε» was never held.
 const STATUS_OPTION = /^(?:(?:done|installed|finished|completed|ready|signed in)\b|(?:έγινε|έτοιμο|ολοκληρώθηκε)(?!\p{L}))/iu;
 const FACT_GUESS = /^(?:(?:yes,?\s+)?(?:credited|paid|received|sent|arrived|delivered)\b|(?:ναι,?\s+)?(?:πιστώθηκε|πληρώθηκε|εστάλη|στάλθηκε|ελήφθη|έφτασε|παραδόθηκε)(?!\p{L}))/iu;
@@ -494,7 +512,7 @@ function askOf(items: NotifyOperatorArgs["items"], lead?: NotifyOperatorArgs["it
   const item = (lead && (asks(lead) || goes(lead)) ? lead : undefined) ?? items.find(asks) ?? items.find(goes);
   if (!item) return null;
   return { question: item.question ?? item.text, ...(item.answerKind === "text" ? { answerKind: "text" as const } : {}), ...(item.options?.length ? { options: item.options } : {}),
-    ...(item.recommended && item.options?.includes(item.recommended) ? { recommended: item.recommended } : {}), answer: { kind: "NOUS" } };
+    ...(item.recommended && item.options?.includes(item.recommended) ? { recommended: item.recommended } : {}), ...(item.onPage ? { onPage: item.onPage } : {}), answer: { kind: "NOUS" } };
 }
 
 /** Every notification the query matches, page by page (the list answers 200 at most). */
@@ -528,13 +546,18 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       const rules = deps.operatorRules ? await deps.operatorRules().catch(() => []) : [];
       const ledger = deps.ledger && args.items.some((item) => item.question)
         ? await deps.ledger(owner, new Date(now() - 90 * 86_400_000).toISOString()).catch(() => []) : [];
+      const recommendedBy: RecommendedBy[] = [];
+      const recommend = <T extends { text: string }>(item: T, by: RecommendedBy) => {
+        recommendedBy.push(by);
+        return { ...item, recommended: by.option, text: `${item.text} (${recommendedByLine(by)})` };
+      };
       if (rules.length || ledger.length) args = { ...args, items: args.items.map((item) => {
         const hit = rules.length && !item.ruleDiffers ? ruleRecommendation(item, rules) : null;
         // 30/10 12:10 BKK: a rule agreeing with Nous's own recommendation adds nothing to the card.
         if (hit && hit.option === item.recommended) return item;
-        if (hit) return { ...item, recommended: hit.option, text: `${item.text} (Recommended "${hit.option}" by your rule [${hit.rule.id}] "${hit.rule.title.slice(0, 80)}".)` };
+        if (hit) return recommend(item, { option: hit.option, id: hit.rule.id, title: hit.rule.title.slice(0, 80) });
         const found = ledgerRecommendation(item, ledger);
-        return found ? { ...item, recommended: found.option, text: `${item.text} (Recommended "${found.option}" by your last ${found.answers} answers.)` } : item;
+        return found ? recommend(item, found) : item;
       }) };
       // R16-2 (29/10: three cards for the 4 allowance switches in 50 minutes, the third answered «Δεν καταλαβαίνω την ερώτηση σου!!»): a question
       // the operator answered on a Nous card in the last 2 hours is not asked again unless the item says what changed since.
@@ -631,6 +654,7 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       if (unattached) return { ok: false, refused: true, display: "Attach the files it names", result: `"${unattached.text.slice(0, 120)}" names files in Agent Files `
         + "but carries none: give the item `files` with each one's artifact:<id> (space_files_list artifacts), so the card shows them. Nothing raised." };
       // Operator nous_msg:9e8947ef (4/12 14:20 BKK, «Δεν μου έχεις επισυνάψει το βιογραφικό!!! Πως να το εγκρίνω;»): an approve-this-document item carries it.
+      // format: id-prefix
       const unread = args.items.find((item) => !/^(?:thread|review):/.test(item.target ?? "")
         && approvalWithoutFile(`${item.text}\n${item.question ?? ""}\n${item.about ?? ""}`, item.files));
       if (unread) return { ok: false, refused: true, display: "Attach the document it asks about", result: `"${unread.text.slice(0, 120)}": `
@@ -655,7 +679,7 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       if (clicks.length) return { ok: false, refused: true, display: "An agent presses it", result: `"${clicks[0]!.text.slice(0, 120)}": pressing a control on a page `
         + "is an agent's work: have a browser pane open the page and press it (space_browser, or a pane with the browser), then read what the page shows. "
         + "A card goes to the operator only for what their hands alone can do there (sign-in, a code, a payment, a send). Nothing raised." };
-      const extras = ["Failed", "Need links/steps"];
+      const extras = NEEDS_YOU_HANDS_EXTRAS.en;
       const hands = (item: NotifyOperatorArgs["items"][number]) => HANDS_WORK.test(`${item.text} ${item.question ?? ""}`);
       // Operator 13/11 15:37 BKK («δεν καταλαβαίνω καν τι αφορά»): a plan's card shows no item as a bare free-text box: it asks with its options, is hands work,
       // or says it wants a typed value (answerKind "text").
@@ -678,7 +702,8 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
         // R60 (1/11 Twitch 2FA: «Έγινε, Απέτυχε, Θέλω βοήθεια» got "Failed" and "Need links/steps" too): the extras speak the options' language,
         // and an option saying the same in either language is the extra.
         const greek = item.options.some((option) => /\p{Script=Greek}/u.test(option));
-        return { ...item, options: [...item.options, ...(greek ? EXTRAS_EL : extras).filter((_, index) => !item.options!.some((option) => EXTRA_SAME[index]!.test(option)))].slice(0, 6) };
+        // Φ1.3 (6): an extra already there by its exact label in either language is not added twice; no other words are read.
+        return { ...item, options: [...item.options, ...(greek ? EXTRAS_EL : extras).filter((_, index) => !item.options!.some((option) => option === extras[index] || option === EXTRAS_EL[index]))].slice(0, 6) };
       }) };
       // R21-3 (REVIEW 1/11: cards predicted 30 of 57 against decisions 80 %; 31/10 NVIDIA → "Need links/steps", Lendable → «Βάλε agent να το κανει»):
       // a hands item never recommends a status ("Done", "Installed"); since 16/11 21:55 BKK not even by the base rate.
@@ -688,7 +713,7 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
         + `"${doneGuess.recommended}" is never recommended on a hands card: only the operator says it is done (16/11); hands cards recommending a status were wrong `
         + "most (REVIEW 1/11: 30 of 57). Recommend what they will pick (\"Need links/steps\", or what they will do), or have an agent do it. Nothing raised." };
       // R60 (1/11 X Premium card recommended "Failed", answered "Updated the card"): the fallback a card offers is never its prediction.
-      const fallback = args.items.find((item) => item.recommended && /^(?:failed|απέτυχε)$/i.test(item.recommended.trim()));
+      const fallback = args.items.find((item) => item.recommended && [NEEDS_YOU_HANDS_EXTRAS.en[0], EXTRAS_EL[0]].some((label) => label === item.recommended!.trim()));
       if (fallback) return { ok: false, refused: true, display: `"${fallback.recommended}" is no recommendation`, result: `"${(fallback.question ?? fallback.text).slice(0, 120)}": `
         + `"${fallback.recommended}" is the fallback the card offers, never a prediction: recommend what the operator will do, or "Need links/steps". Nothing raised.` };
       // 2/12 REVIEW (cards 9 of 23 as predicted): an item asking a fact or an act of the operator's recommends what carries out their earlier words,
@@ -735,6 +760,7 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       // Operator 12/11 23:19 BKK: an item naming a Mail review (its ref or words, mailrev:…) opens that review and its mail, without Nous naming it.
       target ??= needsYouMail({ body: "", payload: { items: args.items } })?.target;
       // R27-2: a hands card on a browser pane opens the exact page the operator acts on.
+      // format: id-prefix
       if (pane && isBrowserPane(pane) && !/^(?:url|tab):/.test(target ?? "") && args.items.some((item) => !item.code && HANDS_WORK.test(`${item.text} ${item.question ?? ""}`))) {
         return { ok: false, refused: true, display: "A hands card on a browser pane needs its page", result: `${where} is a browser pane: give the hands item \`target\` `
           + "\"url:https://…\" (the exact page to act on) or \"tab:<tabId>\" (space_browser_tabs lists them), so Go now opens it (R27-2: the operator answered «open the "
@@ -749,18 +775,18 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       const asking = args.items.find((item) => ask?.options && item.options === ask.options);
       const current = (await openCards(owner)).find((item) => item.dedupeKey === key);
       // Other wording of what was checked is no new list: the operator is not alerted again for it (a changed gate note is one, as when it was in the item).
-      if (current && (current.payload.raisedTitle ?? current.title) === title && current.body.split(CHECKED_HEADER)[0] === items && [ask, askBefore].some((same) => JSON.stringify(current.payload.ask ?? null) === JSON.stringify(same))
+      if (current && (current.payload.raisedTitle ?? current.title) === title && current.body.split(NEEDS_YOU_CHECKED_HEADER)[0] === items && [ask, askBefore].some((same) => JSON.stringify(current.payload.ask ?? null) === JSON.stringify(same))
         && (current.link.target ?? null) === (target ?? null) && noteKey(current.payload.items) === noteKey(args.items)) {
         return { ok: true, display: `The card for ${where} already lists this`, result: `Unchanged (${current.id}); the operator was not alerted again.` };
       }
       const raise: NotificationRaiseInput = {
         ownerUserId: owner, roomId, paneId, source: "NOUS", kind: "NEEDS_HANDS", severity: "ATTENTION", title, body,
         link: { ...(roomId ? { roomId } : {}), ...(paneId ? { paneId, ...(target ? { target } : {}) } : planPane ?? {}) }, dedupeKey: key, telegram: null,
-        payload: { items: args.items, checked: args.checked, ...(args.plan ? { planId: args.plan } : {}), ...(args.items.some((item) => item.files) ? { files: [...new Set(args.items.flatMap((item) => item.files ?? []))] } : {}), alertAt: new Date(now()).toISOString(), ...(ask ? { ask } : {}),
+        payload: { items: args.items, checked: args.checked, ...(args.evidence ? { evidence: args.evidence } : {}), ...(recommendedBy.length ? { recommendedBy } : {}), ...(args.plan ? { planId: args.plan } : {}), ...(args.items.some((item) => item.files) ? { files: [...new Set(args.items.flatMap((item) => item.files ?? []))] } : {}), alertAt: new Date(now()).toISOString(), ...(ask ? { ask } : {}),
           ...statedPayload("NOUS", { why: (asking ?? args.items[0]!).why, effects: asking?.effects }) }
       };
       const signinRefused = await deps.signinCard?.(raise).catch(() => null);
-      if (signinRefused) return { ok: false, refused: true, display: signinRefused.startsWith("Not raised: nothing shows an account") ? "No account shows at that site yet" : signinRefused.startsWith("Not raised: a bot check comes last") ? "Fill the page first" : signinRefused.includes("nous_msg:83c0acb8") ? "Not needed: focus only when needed" : signinRefused.split("\n")[0]!, result: signinRefused };
+      if (signinRefused) return { ok: false, refused: true, display: signinRefused.label ?? signinRefused.text.split("\n")[0]!, result: signinRefused.text };
       const card = await deps.notifications.raise(raise, { realert: Boolean(current) });
       for (const ref of held.keys()) await deps.notifications.addPayload?.(owner, ref, { heldForNous: { until: new Date(now() + 30 * 86_400_000).toISOString(), card: card.id } }).catch(() => null);
       return { ok: true, display: `${current ? "Updated" : "Sent"} the operator's card for ${where} (${args.items.length} item${args.items.length === 1 ? "" : "s"})`,

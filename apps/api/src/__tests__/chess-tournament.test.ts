@@ -713,6 +713,14 @@ describe("chess CLI providers", () => {
     ).toBe("crew");
     expect(pickClaudeProfile([account("main", "CONNECTED", 80, 90), account("dev", "CONNECTED", 40, 100)])).toBeNull();
     expect(pickClaudeProfile([account("main", "CONNECTED", 0, 0), account("api", "NOT_CONNECTED", null, null)])).toBeNull();
+    // Council and the engineer review panel: every signed-in account spent, a pooled Gateway account with room serves Claude.
+    const gateway = (pool: Array<{ signInRequired: boolean; fiveHourRemainingPercent: number; weeklyRemainingPercent: number }>) => ({ ...account("space-gateway", "GATEWAY", null, null), pool });
+    const spent = [account("main", "NOT_CONNECTED", 100, 0), account("lab", "CONNECTED", 100, 0)];
+    const roomy = gateway([{ signInRequired: false, fiveHourRemainingPercent: 46, weeklyRemainingPercent: 80 }]);
+    expect(pickClaudeProfile([...spent, roomy], { gateway: true })).toBe("space-gateway");
+    expect(pickClaudeProfile([...spent, roomy])).toBeNull();
+    expect(pickClaudeProfile([...spent, gateway([{ signInRequired: true, fiveHourRemainingPercent: 90, weeklyRemainingPercent: 90 }, { signInRequired: false, fiveHourRemainingPercent: 50, weeklyRemainingPercent: 0 }])], { gateway: true })).toBeNull();
+    expect(pickClaudeProfile([account("main", "CONNECTED", 50, 50), roomy], { gateway: true })).toBeNull();
   });
 
   it("uses the last saved catalog when a CLI is slow to list its models", async () => {

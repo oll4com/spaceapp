@@ -20,15 +20,19 @@ export function cleanTaskText(value: string): string {
     .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, " ")
     // eslint-disable-next-line no-control-regex -- strips ANSI CSI escape sequences on purpose
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, " ")
+    // format: html
     .replace(/<(?:environment_context|system-reminder|INSTRUCTIONS|instructions|turn_aborted)\b[^>]*>[\s\S]*?<\/(?:environment_context|system-reminder|INSTRUCTIONS|instructions|turn_aborted)>/gi, " ")
     // Paste and handoff wrappers (<pasted_content id="…">): keep the pasted text, drop the tags.
     .replace(/<\/?pasted_content\b[^>]*>/gi, " ")
+    // format: html
     .replace(/<image\b[^>]*>([\s\S]*?)<\/image>/gi, " ")
+    // format: html
     .replace(/<image\b[^>]*>/gi, " ")
     .replace(/\[(?:image|file|attachment|εικόνα|εικονα|αρχείο|αρχειο|συνημμένο)\s*#?\s*\d+\]/giu, " ")
     .replace(/\b(?:Image|File|Attachment)\s*#\s*\d+\b/gi, " ")
     .replace(/(?:αρχείο|αρχειο|εικόνα|εικονα|συνημμένο)\s*#?\s*\d+/giu, " ")
     .replace(/(['"]?)(?:https?:\/\/[^\s<>]*\/)?(?:\/[^\s<>]*)?\/cli-uploads\/[^\s<>"']+\1/gi, " ")
+    // format: file-path
     .replace(/\b(?:upload[_-][\w-]+|clipboard-image-\d+)\.[\w]+\b/gi, " ")
     // eslint-disable-next-line no-control-regex -- strips control characters on purpose
     .replace(/[\u0000-\u001f\u007f]/g, " ")
@@ -41,6 +45,7 @@ export function shortTaskTitle(value: string, fallback = ""): string {
   const clean = cleanTaskText(value)
     .replace(/^(?:title|suggested title|τίτλος)\s*[:：-]\s*/iu, "")
     .replace(/(?:^|\s)(?:[A-Za-z]:\\|[./~])[^\s]+/g, " ")
+    // format: file-path
     .replace(/(?:^|\s)[^\s<>]+\.(?:png|jpe?g|gif|webp|svg|pdf|docx?|xlsx?|csv|txt|md|json|jsonl|tsx?|jsx?|py|ya?ml|toml|sql|log)(?=\s|$|[.,;:])/gi, " ")
     .replace(/^[\s"'\x60*#]+|[\s"'\x60*.!?;:,]+$/g, "")
     .replace(/\s+/g, " ")
@@ -73,6 +78,7 @@ export function isSubstantiveTaskRequest(value: string): boolean {
   if (looksLikeCredentialToken(text)) return false;
   const normalized = taskRequestFingerprint(text).normalize("NFD").replace(/\p{M}/gu, "");
   if (!normalized || /^(?:yes|no|ok|okay|thanks|thank you|continue|go ahead|proceed|resume|ναι|οχι|ενταξει|συνεχισε|συνεχεια|ευχαριστω|προχωρα|κανε το)(?:\s+(?:please|παρακαλω))?$/.test(normalized)) return false;
+  // format: source-code
   if (/^(?:\/\w+|[$>]\s|(?:cd|ls|pwd|cat|rg|git|npm|pnpm|node|curl|sudo|systemctl)\s)/i.test(text)) return false;
   return normalized.length >= 8 && normalized.split(" ").length >= 2;
 }

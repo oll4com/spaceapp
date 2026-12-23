@@ -59,9 +59,10 @@ export function keyCategory(name: string): { key: string; label: string; kind: T
   if (name === "Claude Code (panes)") return { key: "mode:TERMINAL", label: modeName("TERMINAL"), kind: "pane", part: "without pane tag" };
   if (/^(spaceapp-pilot-rehearsal-|lab-)/.test(name)) return { key: "group:lab", label: "Lab / pilot rehearsals", kind: "other", part: name };
   if (CLI_TOOLS.has(name)) return { key: "group:cli", label: "CLI outside panes", kind: "other", part: name };
-  if (/^(Space internal|Mission Control|MC |space-|nbpro-test-)|-free-proof$/.test(name)) return { key: "group:internal", label: "Space internal", kind: "other", part: name };
+  if (INTERNAL_KEYS.some((start) => name.startsWith(start)) || name.endsWith("-free-proof")) return { key: "group:internal", label: "Space internal", kind: "other", part: name };
   return null;
 }
+const INTERNAL_KEYS = ["Space internal", "Mission Control", "MC ", "space-", "nbpro-test-"];
 const CLI_TOOLS = new Set(["Codex CLI", "Claude API credits (CLIs)", "OpenCode", "Oh My Pi", "Hermes", "DeepSeek Harness", "Reasonix (DeepSeek CLI)", "T3 Code"]);
 /** Project tags CLIs send outside panes (agent-chat runs, the shared OpenCode server). */
 const CLI_TAGS: Record<string, string> = { "claude-code": "Claude Code (outside panes)", "opencode": "OpenCode", "agent-chat": "Agent chat" };
@@ -142,7 +143,7 @@ export async function tokenUsageBreakdown(sources: TokenUsageSources, owner: str
     const { label, kind } = (grouped.get(key) ?? groupedBefore.get(key))!;
     return { key, label, kind, tokens: grouped.has(key) ? tokenUsageTotal(grouped.get(key)!.figures) : 0,
       before: groupedBefore.has(key) ? tokenUsageTotal(groupedBefore.get(key)!.figures) : 0 };
-  }).filter((entry) => entry.tokens > entry.before).sort((a, b) => (b.tokens - b.before) - (a.tokens - a.before)).slice(0, 10);
+  }).filter((entry) => entry.tokens > entry.before).sort((a, b) => (b.tokens - b.before) - (a.tokens - a.before));
 
   const providers = new Map<string, TokenUsageFigures>();
   const models = new Map<string, TokenUsageFigures>();

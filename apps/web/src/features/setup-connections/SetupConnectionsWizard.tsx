@@ -1,8 +1,8 @@
 import { createPortal } from "react-dom";
 import { Check as CheckCheck, RefreshCw, X } from "../ui-theme/app-icons.js";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
-import type { SetupOverview } from "@space/contracts";
-import { SetupConnectionCard } from "./SetupConnectionCard.js";
+import type { SetupConnection, SetupOverview } from "@space/contracts";
+import { needsAttention, SetupConnectionCard } from "./SetupConnectionCard.js";
 import {
   useSetupConnectionsWizard,
   type SetupConnectionChecksClient
@@ -133,6 +133,34 @@ export function SetupConnectionsWizard({
     ? toolConnections.filter(connection => connection.id === "cli:opencode")
     : toolConnections;
 
+  const attentionCount = toolConnections.filter(needsAttention).length;
+  const attention = visibleConnections.filter(needsAttention);
+  const ready = visibleConnections.filter((connection) => !needsAttention(connection));
+  const renderConnection = (connection: SetupConnection) => {
+    const connectionEvents = wizard.checkEvents.filter((event) =>
+      event.connectionId === connection.id
+    );
+    const checking =
+      wizard.pendingIds.has(connection.id) ||
+      wizard.waitingConnectionId === connection.id ||
+      Boolean(
+        activeRun &&
+        wizard.checkRun?.connectionIds.includes(connection.id) &&
+        !completedConnectionIds.has(connection.id)
+      );
+    return (
+      <SetupConnectionCard
+        key={connection.id}
+        checking={checking}
+        connection={connection}
+        events={connectionEvents}
+        onCheck={() => void wizard.checkConnection(connection)}
+        onConnect={() => void wizard.connect(connection)}
+        onOpenMaintenance={onOpenMaintenance}
+      />
+    );
+  };
+
   const content = (
     <div className={`setup-connections-backdrop${embedded ? " manage-embedded" : ""}`} onClick={wizard.dismiss}>
       <section
@@ -147,24 +175,18 @@ export function SetupConnectionsWizard({
       >
         <header className="setup-connections-header">
           <div>
-            <span>Space setup</span>
             <h2 id="setup-connections-title" ref={wizard.headingRef} tabIndex={-1}>
               Setup &amp; connections
             </h2>
             <p>
               {guided ? "Set up what you need now. You can return here to add more tools at any time." :
-                "Functional means the CLI is installed, launchable, and has a recognized credential. Live verification is stronger provider evidence and is tracked separately."}
+                "Sign in to the AI tools you use and check that each one answers."}
             </p>
           </div>
           <button type="button" aria-label="Close Setup & connections" onClick={wizard.dismiss}>
             <X aria-hidden="true" />
           </button>
         </header>
-
-        {wizard.overview?.isComplete ? <div className="setup-connections-toolbar">
-          <p>Review your current workspace tools and apply a verified setup.</p>
-          <button type="button" onClick={() => setConfiguringTools(true)}>Configure workspace tools</button>
-        </div> : null}
 
         {guided ? <nav className="setup-guide-steps" aria-label="Setup steps">
           {steps.map((label, index) => <button key={label} type="button" aria-current={step === index ? "step" : undefined}
@@ -182,60 +204,15 @@ export function SetupConnectionsWizard({
         </div> : null}
 
         <div hidden={guided && step !== 1} className="setup-guide-tools">
-        <div className="setup-connections-summary" aria-label="CLI setup summary">
-          <div>
-            <strong>{summary.functional} of {summary.total} functional</strong>
-            <span>Ready in Space</span>
-          </div>
-          <div>
-            <strong>{summary.liveVerified} live verified</strong>
-            <span>Fresh provider evidence</span>
-          </div>
-          <div>
-            <strong>{summary.needsSetup} needs setup</strong>
-            <span>Login or runtime action required</span>
-          </div>
-        </div>
-
-        {wizard.checkRun ? (
-          <div className="setup-connections-run-progress" role="status" aria-live="polite">
-            <div>
-              <strong>
-                {wizard.checkRun.completedCount} of {wizard.checkRun.totalCount} completed
-              </strong>
-              <span>Elapsed {formatElapsed(wizard.elapsedSeconds)}</span>
-            </div>
-            <progress
-              aria-label="CLI check progress"
-              value={wizard.checkRun.completedCount}
-              max={wizard.checkRun.totalCount}
-            />
-          </div>
-        ) : (
-          <progress
-            className="setup-connections-functional-progress"
-            aria-label="Functional CLI setup progress"
-            value={summary.functional}
-            max={Math.max(summary.total, 1)}
-          />
-        )}
-
-        {wizard.notice ? (
-          <p className="setup-connections-notice" role="status"><span>{wizard.notice}</span><button type="button" className="notice-close" aria-label="Dismiss message" onClick={wizard.dismissNotice}><X aria-hidden="true" /></button></p>
-        ) : null}
-        {wizard.streamNotice ? (
-          <p className="setup-connections-stream-notice" role="status"><span>{wizard.streamNotice}</span><button type="button" className="notice-close" aria-label="Dismiss message" onClick={wizard.dismissStreamNotice}><X aria-hidden="true" /></button></p>
-        ) : null}
-        {wizard.error ? (
-          <p className="setup-connections-error" role="alert"><span>{wizard.error}</span><button type="button" className="notice-close" aria-label="Dismiss message" onClick={wizard.dismissError}><X aria-hidden="true" /></button></p>
-        ) : null}
-
         <div className="setup-connections-toolbar">
-          <p>
-            Checks run independently and continue on the server if you finish or close this wizard.
+          <p className="setup-connections-summary" aria-label="CLI setup summary">
+            <strong>{summary.total - attentionCount} of {summary.total} ready</strong>
+            <span>{summary.liveVerified} answered a live check</span>
+            {attentionCount ? <span>{attentionCount} need attention</span> : null}
           </p>
           <button
             type="button"
+            title="The checks keep running on the server if you close this page."
             disabled={wizard.checkAllPending || wizard.loading || activeRun || !summary.total}
             onClick={() => void wizard.checkAll()}
           >
@@ -245,6 +222,32 @@ export function SetupConnectionsWizard({
             Check all CLIs
           </button>
         </div>
+
+        {wizard.checkRun ? (
+          <div className="setup-connections-run-progress" role="status" aria-live="polite">
+            <div>
+              <strong>
+                {wizard.checkRun.completedCount} of {wizard.checkRun.totalCount} checked
+              </strong>
+              <span>Elapsed {formatElapsed(wizard.elapsedSeconds)}</span>
+            </div>
+            <progress
+              aria-label="CLI check progress"
+              value={wizard.checkRun.completedCount}
+              max={wizard.checkRun.totalCount}
+            />
+          </div>
+        ) : null}
+
+        {wizard.notice ? (
+          <p className="setup-connections-notice" role="status"><span>{wizard.notice}</span><button type="button" className="notice-close" aria-label="Dismiss message" onClick={wizard.dismissNotice}><X aria-hidden="true" /></button></p>
+        ) : null}
+        {wizard.streamNotice && activeRun ? (
+          <p className="setup-connections-stream-notice" role="status"><span>{wizard.streamNotice}</span><button type="button" className="notice-close" aria-label="Dismiss message" onClick={wizard.dismissStreamNotice}><X aria-hidden="true" /></button></p>
+        ) : null}
+        {wizard.error ? (
+          <p className="setup-connections-error" role="alert"><span>{wizard.error}</span><button type="button" className="notice-close" aria-label="Dismiss message" onClick={wizard.dismissError}><X aria-hidden="true" /></button></p>
+        ) : null}
 
         {guided ? <div className="setup-guide-tool-choice">
           <p><strong>Recommended first tool: OpenCode</strong><br />Starts on a free OpenCode Zen model. Tools already set up stay ready.</p>
@@ -264,30 +267,12 @@ export function SetupConnectionsWizard({
             </div>
           ) : null}
 
-          {visibleConnections.map((connection) => {
-            const connectionEvents = wizard.checkEvents.filter((event) =>
-              event.connectionId === connection.id
-            );
-            const checking =
-              wizard.pendingIds.has(connection.id) ||
-              wizard.waitingConnectionId === connection.id ||
-              Boolean(
-                activeRun &&
-                wizard.checkRun?.connectionIds.includes(connection.id) &&
-                !completedConnectionIds.has(connection.id)
-              );
-            return (
-              <SetupConnectionCard
-                key={connection.id}
-                checking={checking}
-                connection={connection}
-                events={connectionEvents}
-                onCheck={() => void wizard.checkConnection(connection)}
-                onConnect={() => void wizard.connect(connection)}
-                onOpenMaintenance={onOpenMaintenance}
-              />
-            );
-          })}
+          {([["Needs attention", attention], ["Ready to use", ready]] as const).map(([title, connections]) => connections.length ? (
+            <section key={title} aria-label={title}>
+              <h3 className="setup-connections-group">{title} <span>{connections.length}</span></h3>
+              {connections.map(renderConnection)}
+            </section>
+          ) : null)}
         </div>
         </div>
 
@@ -295,6 +280,10 @@ export function SetupConnectionsWizard({
           <summary>Optional connections &amp; defaults</summary>
           {connectionsVisited ? connectionsContent : null}
         </details> : null}
+        {!guided && wizard.overview?.isComplete ? <div className="setup-connections-toolbar">
+          <p>Choose which AI tools, voice and services this Space uses.</p>
+          <button type="button" onClick={() => setConfiguringTools(true)}>Configure workspace tools</button>
+        </div> : null}
         {guided ? <div hidden={step !== 2} className="setup-guide-connections">
           <h3>Optional connections & defaults</h3>
           <p>Open only what you want to configure. These settings are also available under Admin → Advanced settings.</p>
@@ -308,21 +297,22 @@ export function SetupConnectionsWizard({
           <StarterPrompts />
         </div> : null}
 
-        <footer className="setup-connections-footer">
+        {embedded && wizard.overview?.isComplete ? null : <footer className="setup-connections-footer">
           {guided && step !== 1 && wizard.error ? <p role="alert" className="setup-connections-error">{wizard.error}</p> : null}
           <span>
-            Finish for now closes this wizard without cancelling an active CLI check.
+            You can come back at any time. A running check continues.
           </span>
           {guided && step > 0 ? <button type="button" onClick={() => setStep(step - 1)}>Back</button> : null}
           {guided && step < 3 ? <button type="button" onClick={() => setStep(step + 1)}>Continue</button> : null}
           <button
             type="button"
+            className="setup-connections-primary"
             disabled={wizard.finishPending}
             onClick={() => void wizard.finishNow()}
           >
             {wizard.finishPending ? "Saving…" : "Finish for now"}
           </button>
-        </footer>
+        </footer>}
       </section>
     </div>
   );

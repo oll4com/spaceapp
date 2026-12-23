@@ -62,7 +62,7 @@ export function poolBackAt(accounts: GatewayAccount[], gatewayProvider: string, 
 }
 const subscription = (account: GatewayAccount) => account.provider === "CLAUDE" && account.planType !== "api" && !isGatewayFreePlan(account.planType);
 const eligible = (account: GatewayAccount) => subscription(account) && ["ACTIVE", "RATE_LIMITED", "QUOTA_EXCEEDED"].includes(account.status);
-const isMax = (account: GatewayAccount) => /max/i.test(account.planType ?? "");
+const isMax = (account: GatewayAccount) => (account.planType ?? "").toLowerCase().includes("max");
 // Room in the 5-hour window, and a week not used up (unknown weekly samples do not take room away); `minimum` is what the pool keeps of a window.
 const hasRoom = (account: GatewayAccount, at: number, minimum: (window: Window) => number) => {
   const value = nousWindowUsed(account.primaryWindow, at);
@@ -81,10 +81,10 @@ const points = (value: number | null) => value === null ? "?" : value > 0 ? `+${
 const paced = (account: GatewayAccount) => (eligible(account) && isMax(account)) || (account.provider === "CODEX" && !["PAUSED", "DEACTIVATED"].includes(account.status));
 /** Today's share of the week (plan clipboard:DotwYXVD2N3n): " today 9%/12%", "over" once it is used. Pace cap ON again (operator 11/12, nous_msg:1dea3f4f);
  * "over", not HELD: 21/11 12:48Z Nous read HELD as all of Claude held, yet Nous runs and operator-request panes always pass. */
-const paceToday = (account: GatewayAccount, now: number) => {
+const paceToday = (account: GatewayAccount, now: number, label = " today") => {
   const resetAt = Date.parse(account.secondaryWindow.resetAt ?? "");
   const day = account.paceDayStart ? gatewayPaceDay({ usedPercent: account.secondaryWindow.usedPercent, resetAt: Number.isFinite(resetAt) ? resetAt : null, credits: gatewayWeekResetCredits(account) }, account.paceDayStart, now) : null;
-  return day ? ` today ${Math.round(day.usedTodayPercent)}%/${Math.round(day.allowancePercent)}%${day.daysLeft === 1 ? " last day" : day.capped ? " over" : ""}` : "";
+  return day ? `${label} ${Math.round(day.usedTodayPercent)}%/${Math.round(day.allowancePercent)}%${day.daysLeft === 1 ? " last day" : day.capped ? " over" : ""}` : "";
 };
 
 
@@ -364,7 +364,7 @@ export async function readNousTokens(input: Omit<NousTokenInput, "accounts" | "n
   ]);
   const month = input.profiles?.data.find((profile) => profile.apiKeyMonth)?.apiKeyMonth;
   return { ...computeNousTokens({ ...input, accounts: accounts?.data ?? null, now,
-    budget: input.includeBudget ? { budgetUsd: settings?.anthropicMonthlyBudgetUsd ?? month?.budgetUsd ?? null,
+    budget: input.includeBudget ? { budgetUsd: month?.budgetUsd ?? settings?.anthropicMonthlyBudgetUsd ?? null,
       spentUsd: (bill ? anthropicMonthSpendUsd(bill, now) : null) ?? month?.spentUsd ?? null } : input.budget }), paceCap: settings?.paceCapEnabled ?? null };
 }
 
@@ -439,7 +439,7 @@ export function nousTokenModel(settings: NousSettings, reason: NousTurnReason | 
 }
 
 type TokenModelContext = { settings: NousSettings; reason?: NousTurnReason | "HELPER"; choice?: NousModelChoice };
-const modelLabel = (choice: NousModelChoice) => `${nousModelLabel(choice.model).replace(/^Claude /, "")}${choice.effort === "none" ? "" : ` (${choice.effort})`}`;
+const modelLabel = (choice: NousModelChoice) => `${nousModelLabel(choice.model).replace("Claude ", "")}${choice.effort === "none" ? "" : ` (${choice.effort})`}`;
 const automaticModelLabel = (settings: NousSettings, mode: NousSpendMode) => ([
   ["INBOX", "inbox"], ["STANDING", "standing/heartbeat/review"], ["HELPER", "helper"]
 ] as const).map(([reason, label]) => `${label}: ${modelLabel(nousTokenModel(settings, reason, mode))}`).join("; ");
@@ -485,6 +485,6 @@ export function renderNousTokens(tokens: NousTokens, zone: string, now = Date.no
       `- ${account.provider} ${account.alias ?? account.label} · ${account.status}${account.id === tokens.servingAccountId ? " · serves Nous" : ""}`
       + `${account.resetCreditsAvailable ? ` · ${account.resetCreditsAvailable} reset credit${account.resetCreditsAvailable === 1 ? "" : "s"}${account.resetCreditGrants?.length ? ` (${account.resetCreditGrants.map((grant) => `${grant.left} ${grant.kind}`).join(", ")})` : ""} (the operator's, Resources button)` : ""}: `
       + (account.planType === "api" ? "API account (no subscription windows)" : account.quotaGroups?.length
-        ? account.quotaGroups.map((group) => `${group.key === "claude" ? "Claude · GPT" : group.key} models: ${accountWindows(group, true)}`).join(" | ") : accountWindows(account, paced(account)) + (paced(account) ? paceToday(account, now).replace(/^ today/, "; today used/allowance") : "")))),
+        ? account.quotaGroups.map((group) => `${group.key === "claude" ? "Claude · GPT" : group.key} models: ${accountWindows(group, true)}`).join(" | ") : accountWindows(account, paced(account)) + (paced(account) ? paceToday(account, now, "; today used/allowance") : "")))),
     ...(tokens.api ?? []).map((account) => `- API ${account.label} · ${account.status}: ${[account.balance && `balance ${account.balance}`, account.remainingPercent != null && `${account.remainingPercent}% left`, account.detail].filter(Boolean).join("; ") || "no balance reported"}`)].join("\n");
 }

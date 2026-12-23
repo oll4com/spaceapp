@@ -304,6 +304,7 @@ export function DesktopActionManager({
         maxHeight: position.maxHeight === null ? undefined : `${position.maxHeight}px`,
         visibility: position.ready ? "visible" : "hidden"
       }}
+      data-toolbar-layer
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={handleMenuKeyDown}
     >

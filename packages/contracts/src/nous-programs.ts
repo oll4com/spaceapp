@@ -14,43 +14,14 @@ export type NousProgramStatus = (typeof NOUS_PROGRAM_STATUSES)[number];
 // choose (operator 13/11 08:39 BKK, plan clipboard:mmmeF0-e3x4G): worth joining: AI tokens or servers SpaceApp uses, over $1,000, nothing to pay.
 export const NOUS_PROGRAM_TAGS = ["cash-grants", "ai-tokens", "server-access", "dev-tools", "perks", "choose"] as const;
 export type NousProgramTag = (typeof NOUS_PROGRAM_TAGS)[number];
-const CASH_WORDS = /\b(grants?|cash|equity|invest\w*|funding|non-dilutive|prizes?|awards?|bount(?:y|ies)|seed|loans?|subsid\w*|stipends?)\b/i;
-const TAG_WORDS: Array<[NousProgramTag, RegExp]> = [
-  ["ai-tokens", /\b(api credits?|tokens?|llms?|inference|openai|anthropic|claude|gemini|mistral|cohere|groq|ai credits?)\b/i],
-  ["server-access", /\b(cloud|gpus?|compute|aws|azure|gcp|servers?|hosting|vps|kubernetes|digitalocean|hetzner|ovh)\b/i],
-  ["cash-grants", CASH_WORDS],
-  ["dev-tools", /\b(saas|github|gitlab|sentry|algolia|datadog|jetbrains|figma|notion|licen[cs]es?|software|dev tools?|ide|monitoring)\b/i]
-];
-const AI_TOKENS_ONLY = /\b(codex|claude for startups)\b/i;
-const CLOUD = /\b(aws|amazon web services|azure|upcloud|google cloud|gcp|digitalocean|hetzner|ovh\w*|oracle|scaleway|vultr|linode|akamai|ibm cloud|alibaba cloud|tencent cloud|outscale|cloudflare|backblaze)\b/i;
-const CONTEST = /\b(bug bounty|bount(?:y|ies)|hackathons?|prizes?|competitions?|challenges?|arena)\b/i;
-const PERK = /\b(credits?|tokens?|seats?|membership|vouchers?|coupons?|vps|hosting|licen[cs]es?|subscriptions?|plans?|tiers?|free|discounts?|off|value|equivalent|allocation|premium|minutes|mentor\w*|workshops?)\b/i;
 /**
- * A program's categories as the pages show them (operator 7/11 14:26 BKK, nous_msg:02ad746e), read from its stored tags (else its words) and
- * never written back: Cash is only money paid into our account (grants, prizes, bounties paid, investment), never credits, tokens, seats, plans
- * or perks; the Gateway pools, Claude for Startups and Codex are AI tokens only; a cloud provider's program is Servers/Cloud only.
+ * A program's categories as the pages show them (operator 7/11 14:26 BKK, nous_msg:02ad746e): the declared `categories`, else its tags. Cash is
+ * only money paid into our account (grants, prizes, bounties paid, investment), never credits, tokens, seats, plans or perks; a Gateway pool's
+ * program is AI tokens only. choose is a mark on top of the type, never a type itself.
  */
-type CategorySource = Pick<NousProgram, "id" | "parent" | "program" | "amount" | "tags" | "whatItIs" | "howWeUse" | "notes" | "benefits">;
-export function nousProgramCategories(program: CategorySource): string[] {
-  // choose is a mark on top of the type, never a type itself: the stored tag rides along every path.
-  const chosen = program.tags.includes("choose"), types = categories(chosen ? { ...program, tags: program.tags.filter((tag) => tag !== "choose") } : program);
-  return chosen ? [...types, "choose"] : types;
-}
-function categories(program: CategorySource): string[] {
-  const name = `${program.parent} ${program.program}`;
-  if (GATEWAY_PROGRAM_PROVIDERS[program.id] || AI_TOKENS_ONLY.test(`${program.id} ${name}`)) return ["ai-tokens"];
-  if (CLOUD.test(name) && !CONTEST.test(name)) return ["server-access"];
-  const raw = program.amount?.text ?? "", amount = raw.replace(/\b(?:no|zero)\b[\w ]*?\b(?:cash|equity|funding)\b/gi, "");
-  const text = [name, amount, program.whatItIs, program.howWeUse, program.notes, ...program.benefits.map((line) => line.what)].filter(Boolean).join(" ");
-  const tags = program.tags.length ? program.tags : TAG_WORDS.filter(([, words]) => words.test(text)).map(([tag]) => tag);
-  // A cash tag stays unless the amount's lead names a perk and the amount (outside brackets) no money: "$10,000 in API credits" from a
-  // "Grant Program" is not cash, "$20,000 Cash and AWS credits", "$500k on a SAFE" or "accelerator; EUR 12,500 investment" is.
-  const lead = raw.split(/;|\(|\s(?:plus|and|\+)\s/i)[0] ?? "";
-  const perk = PERK.test(lead) || (!/[$€£]|\b(?:usd|eur|gbp)\b/i.test(lead) && PERK.test(raw));
-  const bare = amount.replace(/\([^)]*\)/g, "");
-  const cash = CASH_WORDS.test(bare) || /\bSAFE\b/.test(bare) || !perk;
-  const kept = tags.filter((tag) => tag !== "cash-grants" || cash);
-  return kept.length ? kept : ["perks"];
+export function nousProgramCategories(program: Pick<NousProgram, "id" | "tags" | "categories">): string[] {
+  const types = GATEWAY_PROGRAM_PROVIDERS[program.id] ? ["ai-tokens"] : (program.categories ?? program.tags).filter((tag) => tag !== "choose");
+  return [...(types.length ? types : ["perks"]), ...(program.tags.includes("choose") ? ["choose"] : [])];
 }
 
 const blankToNull = (value: unknown) => typeof value === "string" && !value.trim() ? null : value;
@@ -65,17 +36,14 @@ const webUrl = z.preprocess(blankToNull, z.string().trim().url().refine((value) 
 const texts = z.preprocess(list, z.array(z.string().trim().min(1)));
 // The applying company (operator 16/11 12:39 BKK, nous_msg:52aab2695d1e421ca1c71928): its short name, so the page's company chips group
 // ("INTRATRADE SINGLE MEMBER P.C." is INTRATRADE): the legal form at the end is dropped, the rest upper-cased.
-// The lookbehind starts a match only at a run's first space or comma (CodeQL js/polynomial-redos: a long run of tabs was quadratic).
-const LEGAL_FORM = /(?<![\s,])[\s,]+(?:single[- ]member\s+)?(?:p\.?\s?c\.?|i\.?\s?k\.?\s?e\.?|ltd\.?|llc|inc\.?|gmbh|s\.?a\.?|(?:μονοπρόσωπη\s+)?ι\.?\s?κ\.?\s?ε\.?|α\.?\s?ε\.?|ο\.?\s?ε\.?)$/iu;
-export const nousProgramCompanyName = (value: string) => value.trim().replace(LEGAL_FORM, "").trim().toLocaleUpperCase("el");
-/** The "Εταιρεία αίτησης: …" (or "Applicant company: …") line a program's notes carry, as a company name; null without one. */
-export function nousProgramCompanyFromNotes(notes: string | null | undefined): string | null {
-  // The name ends at the line's end, a comma, a semicolon, a bracket or a sentence's full stop ("P.C. (SpaceApp)", "EXAMPLECO. Applied 16/11").
-  // Cut in code, not with a lazy group and lookahead: that regex took seconds on a long note's run of spaces (CodeQL js/polynomial-redos).
-  const line = /(?:εταιρεία αίτησης|εταιρεια αιτησης|applicant company)\s*:\s*([^\n;,(]+)/iu.exec(notes ?? "")?.[1];
-  const name = line?.split(/\.(?:\s|$)/)[0]!.trimEnd().replace(/\.$/, "");
-  return name ? nousProgramCompanyName(name) || null : null;
-}
+const LEGAL_FORMS = new Set(["", "SINGLEMEMBER", "ΜΟΝΟΠΡΟΣΩΠΗ"].flatMap((kind) => ["PC", "IKE", "LTD", "LLC", "INC", "GMBH", "SA", "ΙΚΕ", "ΑΕ", "ΟΕ"].map((form) => kind + form)));
+export const nousProgramCompanyName = (value: string) => {
+  const name = value.trim(), words = [...name.matchAll(/[^\s,]+/g)];
+  // The longest legal form at the end, in up to five words ("Single Member P. C.").
+  const cut = [5, 4, 3, 2, 1].find((count) => words.length > count && LEGAL_FORMS.has(words.slice(-count).join("").replace(/[.-]/g, "").toLocaleUpperCase("el")));
+  const last = cut ? words.at(-cut - 1)! : null;
+  return (last ? name.slice(0, last.index + last[0].length) : name).toLocaleUpperCase("el");
+};
 
 // A provider's yes in another word is APPROVED (operator 7/11: every approved record under Approved; tailscale-for-startups came as REDEEMED).
 const APPROVED_WORDS = new Set(["REDEEMED", "ACCEPTED", "GRANTED", "AWARDED", "ACTIVATED", "ACTIVE"]);
@@ -92,7 +60,9 @@ export const nousProgramMailSchema = z.object({
   subject: z.preprocess((value) => value ?? "", z.string()),
   gmailAccount: text.optional().default(null),
   // Gmail's own id: it goes into the "Open in Gmail" link.
-  threadId: z.preprocess(blankToNull, z.string().trim().regex(/^[A-Za-z0-9_-]+$/, "Gmail thread ids are letters and digits").nullable()).optional().default(null)
+  threadId: z.preprocess(blankToNull, z.string().trim().regex(/^[A-Za-z0-9_-]+$/, "Gmail thread ids are letters and digits").nullable()).optional().default(null),
+  // A calendar invitation or a mail that sets a meeting (the Investors page's "Meeting held").
+  meeting: z.boolean().optional()
 }).passthrough();
 export type NousProgramMail = z.infer<typeof nousProgramMailSchema>;
 
@@ -194,7 +164,7 @@ export const nousProgramInputSchema = z.object({
   program: z.string().trim().min(1).optional(),
   project: text.optional(),
   url: webUrl.optional(),
-  // Which company applied (INTRATRADE, TOP IMPORTS, EXAMPLECO...); without it an upsert reads the notes' "Εταιρεία αίτησης: …" line.
+  // Which company applied (INTRATRADE, TOP IMPORTS, EXAMPLECO...).
   company: z.preprocess(blankToNull, z.string().trim().transform(nousProgramCompanyName).nullable()).optional(),
   status: nousProgramStatusSchema.optional(),
   statusReason: text.optional(),
@@ -205,6 +175,8 @@ export const nousProgramInputSchema = z.object({
   amount: z.preprocess(blankToNull, nousProgramAmountSchema.nullable()).optional(),
   commitments: text.optional(),
   account: text.optional(),
+  // The operator's message that orders mail from this account, free mail included (Φ3 (24)): the From resolver reads it, never the account's words.
+  accountOrder: z.string().regex(/^nous_msg:[A-Za-z0-9_-]{6,80}$/).nullable().optional(),
   contacts: texts.optional(),
   mails: z.preprocess((value) => value ?? [], z.array(nousProgramMailSchema)).optional(),
   nextAction: text.optional(),
@@ -222,6 +194,8 @@ export const nousProgramInputSchema = z.object({
   usage: nousProgramUsageSchema.nullable().optional(),
   // Grouped tags (NOUS_PROGRAM_TAGS; another slug is kept and shown as written). Replaced whole when given.
   tags: z.preprocess(list, z.array(z.string().trim().min(1).transform((tag) => tag.toLowerCase()))).optional(),
+  // What the page files it under (NOUS_PROGRAM_TAGS without choose), when it is not simply its tags. Replaced whole when given; null: its tags.
+  categories: z.array(z.enum(["cash-grants", "ai-tokens", "server-access", "dev-tools", "perks"])).nullable().optional(),
   // Operator 4/11 15:09 BKK (R73): what the service or program is, in one line, and how SpaceApp/oll4 uses it with what that needs (a card, a
   // paid plan, a DSN, a deadline). The operator's report leads with them and waits for them; an approval without them is still saved (7/11).
   whatItIs: text.optional(),
@@ -245,7 +219,7 @@ export interface NousProgram {
   amount: { text: string; value: number | null; currency: string | null } | null;
   commitments: string | null; account: string | null; contacts: string[]; mails: NousProgramMail[]; nextAction: string | null;
   reapply: { needed: boolean; why: string | null; when: string | null } | null;
-  sources: string[]; notes: string | null; givesMoney: boolean | null; tags: string[]; whatItIs: string | null; howWeUse: string | null; benefits: NousProgramBenefit[]; tiers: NousProgramTier[]; affiliate?: NousProgramAffiliate | null; investor?: NousProgramInvestor | null; company?: string | null; locked?: string[]; awaitingCompletion?: boolean; usage?: NousProgramUsage | null; createdAt: string; updatedAt: string;
+  sources: string[]; notes: string | null; givesMoney: boolean | null; tags: string[]; categories?: string[] | null; whatItIs: string | null; howWeUse: string | null; benefits: NousProgramBenefit[]; tiers: NousProgramTier[]; affiliate?: NousProgramAffiliate | null; investor?: NousProgramInvestor | null; company?: string | null; accountOrder?: string | null; locked?: string[]; awaitingCompletion?: boolean; usage?: NousProgramUsage | null; createdAt: string; updatedAt: string;
 }
 
 /** The usage report's file (plan clipboard:MUFqsrKfQtAt): `{ generatedAt, entries: [{ id, benefits }] }`, merged into the stored lines. */
@@ -276,37 +250,32 @@ export type NousInvestorContact = (typeof NOUS_INVESTOR_CONTACTS)[number];
 const MULTIPLIER: Record<string, number> = { k: 1e3, m: 1e6, mm: 1e6, b: 1e9 };
 /** The smallest first cheque the check size names, in its own currency (€, £ and $ are taken as one scale); null when it names none. */
 export function nousInvestorTicketFrom(checkSize: string | null | undefined): number | null {
-  if (!checkSize || /\bno(ne)? investment\b|^none\b/i.test(checkSize)) return null;
-  const text = checkSize.replace(/,(?=\d{3}\b)/g, "");
-  // "$1-5M", "€0.5m-€5m", "250-500K": a number whose unit only follows the range's end takes that unit.
-  const match = /(?:[$€£]|\b(?:usd|eur|gbp)\s*)?(\d+(?:\.\d+)?)\s*(k|mm|m|b)?\b(?:\s*(?:-|–|to)\s*[$€£]?\s*(\d+(?:\.\d+)?)\s*(k|mm|m|b)?\b)?/i.exec(text.replace(/\b(fund|cohort|batch|w|s)\s*\d+\b/gi, ""));
-  if (!match) return null;
-  const unit = (match[2] ?? match[4] ?? "").toLowerCase();
-  const value = Number(match[1]) * (MULTIPLIER[unit] ?? 1);
-  // "0-€100k" starts at nothing; a bare small number is no amount (a count, a percent).
-  return value >= 1000 || (value === 0 && match[3]) ? value : null;
+  // "$1-5M", "€0.5m-€5m", "250-500K": a number whose unit only follows the range's end takes that unit. "0-€100k" starts at nothing; a bare
+  // small number is no amount (a fund's number, a count, a percent), so the next one is read.
+  for (const match of (checkSize ?? "").replace(/,(?=\d{3}\b)/g, "").matchAll(/(\d+(?:\.\d+)?)\s*(k|mm|m|b)?\b(?:\s*(?:-|–|to)\s*[$€£]?\s*(\d+(?:\.\d+)?)\s*(k|mm|m|b)?\b)?/gi)) {
+    const value = Number(match[1]) * (MULTIPLIER[(match[2] ?? match[4] ?? "").toLowerCase()] ?? 1);
+    if (value >= 1000 || (value === 0 && match[3])) return value;
+  }
+  return null;
 }
 export function nousInvestorTicket(checkSize: string | null | undefined): NousInvestorTicket {
   const from = nousInvestorTicketFrom(checkSize);
   if (from === null) return "unpublished";
   return from < 100e3 ? "under-100k" : from < 250e3 ? "100k-250k" : from < 500e3 ? "250k-500k" : from < 1e6 ? "500k-1m" : from < 5e6 ? "1m-5m" : "5m-plus";
 }
-const STAGE_WORDS: Array<[NousInvestorStage, RegExp]> = [
-  ["idea", /\b(idea|inception|pre-?incubation|pre-?idea)\b/i], ["angel", /\bangels?\b/i], ["pre-seed", /\bpre-?seed\b/i],
-  ["seed", /(?<!pre-?)\bseed\b|\bearly(?:[- ]stage)?$/i], ["series-a", /\b(pre-)?series[- ]?a\b/i],
-  ["series-b-plus", /\bseries[- ]?[b-z]\+?|\blater?[- ]stage\b|\bipo\b/i], ["growth", /\bgrowth\b/i]
-];
+// The other spellings the entries use for a stage, lower-cased with hyphens.
+const STAGE_SPELLINGS: Record<string, NousInvestorStage> = { inception: "idea", "pre-incubation": "idea", "early-stage": "seed", early: "seed", "late-seed": "seed",
+  "post-seed": "seed", "pre-series-a": "series-a", "series-b": "series-b-plus", "series-b+": "series-b-plus", "series-c": "series-b-plus", "series-d": "series-b-plus", ipo: "series-b-plus", "late-stage": "series-b-plus", "later-stage": "series-b-plus" };
 /** The stages an investor backs, one canonical tag each in NOUS_INVESTOR_STAGES order; an angel or angel network backs angel rounds. */
 export function nousInvestorStages(investor: Pick<NousProgramInvestor, "stages" | "kind"> | null | undefined): NousInvestorStage[] {
   if (!investor) return [];
   const found = new Set<NousInvestorStage>(investor.kind === "ANGEL" || investor.kind === "ANGEL_NETWORK" ? ["angel"] : []);
-  for (const stage of investor.stages) for (const [tag, words] of STAGE_WORDS) if (words.test(stage.trim())) found.add(tag);
+  for (const stage of investor.stages) { const slug = stage.split("(")[0]!.trim().toLowerCase().replace(/\s+/g, "-"); found.add(STAGE_SPELLINGS[slug] ?? slug as NousInvestorStage); }
   return NOUS_INVESTOR_STAGES.filter((tag) => found.has(tag));
 }
-const MEETING = /^invitation:|\b(meeting|zoom|google meet|calendly|cal\.com|intro call|catch(?:ing)? up)\b|\bcall\b.*@|ραντεβού/i;
 /** Meeting: a calendar invitation or meeting mail with them; replied: a mail from them or a decision; no reply: we applied or wrote; else not contacted. */
 export function nousInvestorContact(program: Pick<NousProgram, "status" | "mails">): NousInvestorContact {
-  if (program.mails.some((mail) => MEETING.test(mail.subject))) return "meeting";
+  if (program.mails.some((mail) => mail.meeting)) return "meeting";
   if (program.mails.some((mail) => mail.direction === "RECEIVED") || ["APPROVED", "REJECTED", "IN_PROGRESS"].includes(program.status)) return "replied";
   if (program.mails.some((mail) => mail.direction === "SENT") || program.status === "APPLIED") return "no-reply";
   return "not-contacted";

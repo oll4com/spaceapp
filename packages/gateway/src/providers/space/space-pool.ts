@@ -103,13 +103,12 @@ export interface SpaceRefusal { route: GatewayProviderRoute; model: string | nul
  * What a native refusal means. One account's exhaustion never reaches here (its pool moves to the next account); a pool whose every
  * account is spent is `quota`/`provider_pool`. The client's own key limits apply on every route, so they are `key_limit` and never fail over.
  */
-export function spaceRefusalOf(status: number, code: string, message = ""): { kind: SpaceRefusalKind; scope: SpaceLimitScope | null } {
+export function spaceRefusalOf(status: number, code: string, limitScope?: unknown): { kind: SpaceRefusalKind; scope: SpaceLimitScope | null } {
   if (code === "DAILY_ALLOWANCE_REACHED") return { kind: "budget", scope: "api_budget_daily" };
   if (code === "MONTHLY_BUDGET_REACHED") return { kind: "budget", scope: "api_budget_monthly" };
   if (code === "usage_limit_reached") return { kind: "quota", scope: "provider_pool" };
   if (code === "insufficient_quota" || status === 402) return { kind: "quota", scope: "provider_credit" };
-  if (code === "rate_limit_exceeded" && /^This API key sent too many requests/.test(message)) return { kind: "key_limit", scope: "gateway_key_rate" };
-  if (code === "rate_limit_exceeded" && /^API key \w+ \w+ limit exceeded/.test(message)) return { kind: "key_limit", scope: "gateway_key" };
+  if (limitScope === "gateway_key_rate" || limitScope === "gateway_key") return { kind: "key_limit", scope: limitScope };
   if (status === 429) return { kind: "throttle", scope: "provider_rate" };
   if (status === 401 || status === 403) return { kind: "auth", scope: null };
   // An end-of-life model (NVIDIA, Cloudflare: 410) or one the provider lists but does not serve this key (NVIDIA: 404): that model only,
@@ -186,8 +185,10 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
     const text = (await response.text()).slice(0, MAX_ERROR_BODY);
     let code = "";
     let message = text.trim().slice(0, 500);
+    let limitScope: unknown;
     try {
-      const error = (JSON.parse(text) as { error?: { code?: unknown; param?: unknown; message?: unknown; type?: unknown } }).error ?? {};
+      const error = (JSON.parse(text) as { error?: { code?: unknown; param?: unknown; message?: unknown; type?: unknown; limit_scope?: unknown } }).error ?? {};
+      limitScope = error.limit_scope;
       code = typeof error.code === "string" ? error.code : typeof error.type === "string" ? error.type : "";
       if (typeof error.message === "string") message = error.message;
       if (route === "AZURE_OPENAI" && response.status === 400) message = azureCodexRefusal(error)?.detail ?? message;
@@ -195,7 +196,7 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
     const seconds = Number(response.headers.get("retry-after"));
     // A reset only when the upstream says it (Retry-After); otherwise unknown, never guessed.
     const resetsAt = Number.isFinite(seconds) && seconds > 0 ? new Date(now() + seconds * 1000).toISOString() : null;
-    return { route, model: model === null ? null : idOf(route, model), status: response.status, ...spaceRefusalOf(response.status, code, message), code: code || `http_${response.status}`,
+    return { route, model: model === null ? null : idOf(route, model), status: response.status, ...spaceRefusalOf(response.status, code, limitScope), code: code || `http_${response.status}`,
       message, resets_at: resetsAt };
   }
 

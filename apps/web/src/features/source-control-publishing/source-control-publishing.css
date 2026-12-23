@@ -38,15 +38,13 @@
 .source-control-provider-heading strong,
 .source-control-provider-heading small {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .source-control-provider-heading small,
 .source-control-account {
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.65rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
 }
 
 .source-control-status {
@@ -55,10 +53,10 @@
   align-items: center;
   gap: 0.25rem;
   border: 1px solid #48504e;
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   padding: 0.15rem 0.35rem;
   color: #c6cfcd;
-  font-size: 0.58rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .source-control-status.connected {
@@ -98,7 +96,7 @@
 
 .source-control-provider form > label > small {
   color: var(--room-muted, #a2a7ad);
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .source-control-provider input {
@@ -106,9 +104,9 @@
   width: 100%;
   min-height: 2.2rem;
   border: 1px solid var(--room-border, #343638);
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: var(--room-surface, #141617);
-  color: var(--room-text, #f4efe5);
+  color: var(--room-text, #eceef2);
   padding: 0 0.55rem;
   font: inherit;
 }
@@ -121,7 +119,7 @@
   justify-content: center;
   gap: 0.35rem;
   padding: 0 0.6rem;
-  font-size: 0.78rem;
+  font-size: var(--space-font-size-sm);
 }
 
 .source-control-provider form > button svg {
@@ -131,11 +129,11 @@
 
 .source-control-feedback {
   border: 1px solid #3f675d;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: #14211f;
   color: #bce7df;
   padding: 0.45rem;
-  font-size: 0.68rem;
+  font-size: var(--space-font-size-xs);
   line-height: 1.4;
 }
 
@@ -149,11 +147,11 @@
   display: grid;
   gap: 0.45rem;
   border: 1px solid #714047;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: color-mix(in srgb, #714047 14%, transparent);
   padding: 0.5rem;
   color: #f0abb4;
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .source-control-disconnect-confirmation > div {

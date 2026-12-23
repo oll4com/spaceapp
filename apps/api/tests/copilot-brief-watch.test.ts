@@ -63,6 +63,8 @@ describe("the copilot brief watch (operator 31/10 08:31 BKK: Alex/Emma idle 7 h 
       now = Date.parse(`2026-10-31T${at}:00.000Z`);
       expect(await watch.tick()).toBe(0);
     }
+    check = { verdict: "WAITING_OTHER", nextCheckAt: "2026-11-01T02:00:00.000Z", note: null };
+    expect(await watch.tick()).toBe(0);
     expect(notice).not.toHaveBeenCalled();
     expect(watch.waiting(emma.id)).toBeNull();
     // OK_WORKING holds nothing.

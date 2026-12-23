@@ -58,6 +58,7 @@ export async function captureLiveVisual(source: "camera" | "screen", signal: Abo
       dataUrl = canvas.toDataURL("image/jpeg", quality);
       if (dataUrl.length <= LIVE_IMAGE_MAX_DATA_URL_CHARS) break;
     }
+    // format: mime
     if (!dataUrl.startsWith("data:image/jpeg;base64,") || dataUrl.length > LIVE_IMAGE_MAX_DATA_URL_CHARS) {
       throw new Error("The selected capture source did not produce an image.");
     }

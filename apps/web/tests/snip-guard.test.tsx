@@ -77,9 +77,14 @@ describe("snip-guard utility", () => {
   it("detects active snip tool via data attribute or DOM overlay", () => {
     expect(isSnipToolActive()).toBe(false);
 
+    // The idle capsule (tool open, not capturing) must not hold every menu open (operator 22/12).
+    const capsule = document.createElement("div");
+    capsule.className = "snip-tool-float-icon";
+    document.body.appendChild(capsule);
     document.body.setAttribute("data-snip-tool-active", "true");
-    expect(isSnipToolActive()).toBe(true);
+    expect(isSnipToolActive()).toBe(false);
     document.body.removeAttribute("data-snip-tool-active");
+    capsule.remove();
 
     const overlay = document.createElement("div");
     overlay.className = "snip-tool-overlay";
@@ -107,11 +112,13 @@ describe("snip-guard utility", () => {
     // When focus blurs to snip rail button: true
     expect(shouldPreserveForSnipTool({ target: outsideDiv, relatedTarget: railBtn })).toBe(true);
 
-    // When snip tool active attribute is set: always true
-    document.body.setAttribute("data-snip-tool-active", "true");
+    // While the capture layer is mounted: always true
+    const overlay = document.createElement("div");
+    overlay.className = "snip-tool-overlay";
+    document.body.appendChild(overlay);
     expect(shouldPreserveForSnipTool({ target: outsideDiv })).toBe(true);
 
-    document.body.removeAttribute("data-snip-tool-active");
+    overlay.remove();
     document.body.removeChild(railBtn);
     document.body.removeChild(outsideDiv);
   });
@@ -154,13 +161,17 @@ describe("snip-guard utility", () => {
     expect(screen.queryByRole("dialog", { name: "Open plans" })).not.toBeNull();
 
     // While snip tool is active (overlay mounted): should NOT close CliPlansMenu!
-    document.body.setAttribute("data-snip-tool-active", "true");
+    const overlay = document.createElement("div");
+    overlay.className = "snip-tool-overlay";
+    document.body.appendChild(overlay);
     fireEvent.pointerDown(outsidePane);
     expect(screen.queryByRole("dialog", { name: "Open plans" })).not.toBeNull();
-    document.body.removeAttribute("data-snip-tool-active");
+    overlay.remove();
 
-    // Click on outside pane when snip tool is not active: SHOULD close CliPlansMenu!
+    // Click on outside pane with only the idle capsule up: SHOULD close CliPlansMenu!
+    document.body.setAttribute("data-snip-tool-active", "true");
     fireEvent.pointerDown(outsidePane);
+    document.body.removeAttribute("data-snip-tool-active");
     expect(screen.queryByRole("dialog", { name: "Open plans" })).toBeNull();
 
     document.body.removeChild(snipButton);

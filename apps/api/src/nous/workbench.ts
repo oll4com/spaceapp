@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import type { DeployQueueReport, DeployQueueTicket, NousDecision } from "@space/contracts";
+import { nousDecisionOptions, type DeployQueueReport, type DeployQueueTicket, type NousDecision } from "@space/contracts";
+import { isPromotion } from "../deploy-queue.js";
+import { outcomeFailed } from "./decision-outcome.js";
 
 /**
  * Nous's workbench (operator request 2026-10-21, plan clipboard:GZNzxm7FNwjM): the Space reads it used to ask panes for (merge queue, its
@@ -9,23 +11,22 @@ const ticketLine = (ticket: DeployQueueTicket) => `- ${ticket.id} ${ticket.statu
   + `${ticket.submitter?.paneTitle ? ` · ${ticket.submitter.paneTitle}${ticket.submitter.roomName ? ` (${ticket.submitter.roomName})` : ""}` : ""} · "${ticket.summary}"`
   + `${ticket.note && ticket.status !== "DEPLOYED" ? `\n  note: ${ticket.note.replace(/\s+/g, " ")}` : ""}`;
 
-/** At most one promote an hour (scripts/space-queue.mjs PROMOTE_GAP_MS; operator 14/11 15:13Z). */
-const PROMOTE_GAP_MS = 60 * 60_000;
-const promotes = (ticket: DeployQueueTicket) => /^Promote dev /.test(ticket.summary);
+/** At most one promote every 6 hours (scripts/space-queue.mjs PROMOTE_GAP_MS; operator 22/12). */
+const PROMOTE_GAP_MS = 6 * 60 * 60_000;
 const hhmm = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
 /**
  * Step log 30/11 06:22-06:30Z: with the hour over, Nous put the promote off three times behind dev tickets and told the operator "a promote
  * now would be refused", which no rule says (space-queue.mjs promotableDevHead, operator 21/10). The stable queue's own line says when one may run.
  */
 function promoteLine(stable: DeployQueueReport, now: number, turbo = false): string {
-  const flying = stable.active.find(promotes);
-  if (flying) return `Promote: ${flying.id} is in flight (${flying.status}); the next one waits one hour from when it is DEPLOYED.`;
+  const flying = stable.active.find(isPromotion);
+  if (flying) return `Promote: ${flying.id} is in flight (${flying.status}); the next one waits 6 hours from when it is DEPLOYED.`;
   if (stable.paused) return "Promote: held while this queue is PAUSED.";
-  const last = stable.recent.filter((ticket) => ticket.status === "DEPLOYED" && promotes(ticket)).map((ticket) => Date.parse(ticket.statusSince ?? ticket.updatedAt)).filter(Number.isFinite).sort((a, b) => b - a)[0];
+  const last = stable.recent.filter((ticket) => ticket.status === "DEPLOYED" && isPromotion(ticket)).map((ticket) => Date.parse(ticket.statusSince ?? ticket.updatedAt)).filter(Number.isFinite).sort((a, b) => b - a)[0];
   // Turbo (turbo.ts) outranks the hour: the allowed promote runs now with --urgent.
-  if (turbo && last !== undefined && last + PROMOTE_GAP_MS > now) return `Promote: TURBO ON, so an allowed promote runs now with space-queue promote --urgent (no one-an-hour gap; the last went live ${hhmm(last)}).`;
-  if (last !== undefined && last + PROMOTE_GAP_MS > now) return `Promote: the next may run from ${hhmm(last + PROMOTE_GAP_MS)} (one an hour; the last went live ${hhmm(last)}).`;
-  return `Promote: may run now${last === undefined ? "" : ` (the last went live ${hhmm(last)}, over an hour ago)`}. A dev batch still verifying or deploying never blocks it or gets it refused: `
+  if (turbo && last !== undefined && last + PROMOTE_GAP_MS > now) return `Promote: TURBO ON, so an allowed promote runs now with space-queue promote --urgent (no 6-hour gap; the last went live ${hhmm(last)}).`;
+  if (last !== undefined && last + PROMOTE_GAP_MS > now) return `Promote: the next may run from ${hhmm(last + PROMOTE_GAP_MS)} (one every 6 hours; the last went live ${hhmm(last)}).`;
+  return `Promote: may run now${last === undefined ? "" : ` (the last went live ${hhmm(last)}, over 6 hours ago)`}. A dev batch still verifying or deploying never blocks it or gets it refused: `
     + "the promote ships the newest verified dev commit, so do not wait for a dev ticket to end.";
 }
 
@@ -58,12 +59,9 @@ function queueSections(queues: Array<{ name: string; report: DeployQueueReport |
   });
 }
 
-/** An outcome space_settle_decision wrote: Nous marked the approved decision done with proof, or void (goal 84ba917a). */
-export const SETTLED_DECISION_OUTCOME = /^(?:Done|Void) \(marked by Nous\): /;
-
-/** An approved action whose run failed or did not happen: the outcome the server recorded says so. */
+/** An approved action whose run failed or did not happen. */
 export const decisionActionFailed = (decision: NousDecision) => decision.status === "APPROVED" && decision.action !== null
-  && (decision.outcome === null || (!SETTLED_DECISION_OUTCOME.test(decision.outcome) && /^(?:Failed|Not answered|Not run)\b|\b(?:failed|refused|error)\b/i.test(decision.outcome)));
+  && (decision.outcome === null || decision.outcomeCode === "NOT_RUN" || outcomeFailed(decision));
 
 /** space_nous_decisions: Nous's own decisions of the last days with the answer and what the server did, failed approved actions first. */
 export function nousDecisionsText(decisions: NousDecision[], options: { status?: NousDecision["status"]; days: number; now: number }): string {
@@ -74,7 +72,8 @@ export function nousDecisionsText(decisions: NousDecision[], options: { status?:
   const failed = listed.filter(decisionActionFailed).length;
   return [`${listed.length} decisions in the last ${options.days} days${failed ? `; ${failed} approved action${failed === 1 ? "" : "s"} FAILED: act on ${failed === 1 ? "it" : "them"} first` : ""}.`,
     ...listed.map((decision) => `- ${decisionActionFailed(decision) ? "ACTION FAILED · " : ""}${decision.id} · ${decision.status} · ${decision.category} · ${decision.createdAt.slice(0, 16)} · ${decision.title}`
-      + `${decision.action ? ` · action ${decision.action.type}` : ""}${decision.answer ? `\n  answer: ${decision.answer.replace(/\s+/g, " ")}` : ""}`
+      + `${decision.action ? ` · action ${decision.action.type}` : ""}`
+      + `${decision.status === "OPEN" ? `\n  answers: ${nousDecisionOptions(decision).map((option) => `${option.id} (${option.label})`).join(" · ")}` : ""}${decision.answer ? `\n  answer: ${decision.answer.replace(/\s+/g, " ")}` : ""}`
       + `${decision.outcome ? `\n  outcome: ${decision.outcome.replace(/\s+/g, " ")}` : ""}`)].join("\n");
 }
 

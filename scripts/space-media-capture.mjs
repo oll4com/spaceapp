@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { renderHtml, sleep, startChrome } from "./lib/space-chrome-render.mjs";
+import { settingsCategoryShown } from "./lib/space-settings-category.mjs";
 import { scopeRoomList } from "./space-dots-home-check.mjs";
 
 export const OUTPUT_ROOT = "/var/lib/spaceapp-user/agent-workspace/active";
@@ -97,7 +98,7 @@ export const SETTINGS_SECTIONS = {
   plugins: "Plugins", "agent-capabilities": "Agent capabilities", "default-provider": "Default provider", "voice-input": "Voice input",
   releases: "Releases", "cli-pane-controls": "CLI pane controls", "date-time": "Date & time", "image-previews": "Image previews",
   "prompt-variables": "Prompt variables", "room-cache": "Room cache", "git-worktrees": "Git worktrees", diagnostics: "Diagnostics",
-  "job-copilot": "Job Copilot", "mail-copilot": "Mail Copilot", "marketing-copilot": "Marketing Copilot", "freelance-copilot": "Freelance Copilot", nous: "Nous",
+  copilots: "Copilots", nous: "Nous",
   history: "History"
 };
 
@@ -230,10 +231,10 @@ export function validateStep(raw, instance) {
   return step;
 }
 
-/** Scenario file for --video: at most 20 steps and 180 seconds. */
+/** Scenario file for --video: any number of steps (each at least 500 ms) within 180 seconds. */
 export function validateScenario(raw, instance) {
-  if (!raw || typeof raw !== "object" || !Array.isArray(raw.steps) || raw.steps.length < 1 || raw.steps.length > 20) {
-    throw new Error('A video scenario is {"steps":[...]} with 1 to 20 steps.');
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.steps) || raw.steps.length < 1) {
+    throw new Error('A video scenario is {"steps":[...]} with at least one step.');
   }
   let total = 0;
   const steps = raw.steps.map((entry, index) => {
@@ -774,6 +775,7 @@ async function applyStep(page, step) {
     const selector = JSON.stringify(`.settings-disclosure button[aria-label="${title}"], .settings-disclosure[data-title="${title}"] > h3 > button`);
     try {
       await page.until(`Boolean(document.querySelector(${selector}))`, "The Settings section", 15_000);
+      await page.until(settingsCategoryShown(JSON.parse(selector)), "The Settings category", 5_000);
       if (step.settingsFullscreen && !await page.evaluate(`(() => { const b = document.querySelector(".agent-settings-dock .dock-fullscreen-toggle");
         if (b && !b.classList.contains("is-active")) b.click(); return Boolean(b); })()`)) skipped.push("settings-fullscreen");
       await page.evaluate(`(() => { const b = document.querySelector(${selector}); if (b.getAttribute("aria-expanded") !== "true") b.click();

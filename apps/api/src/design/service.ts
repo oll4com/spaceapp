@@ -8,7 +8,7 @@ import {
   type Artifact, type CreateArtifactInput, type DesignAsset, type DesignChecks, type DesignAssetEngine, type DesignAssetMadeBy, type DesignBrandKit, type DesignBrandKitInput, type DesignEvent, type DesignEventType, type DesignFormat,
   type DesignGeneratingEngine, type DesignNetwork, type DesignPaneMetadata, type DesignPaneSettings, type DesignRequest, type DesignRequestCreate, type DesignRequester, type DesignRequestStatus,
   type DesignSafeArea, type DesignTemplateId, type DesignView, type Event as SpaceEvent, type Pane, type Room,
-  makeNeedsYouAsk, type NeedsYouStated
+  makeNeedsYouAsk, withHoldCode, type NeedsYouStated
 } from "@space/contracts";
 import { withStated } from "../notifications/needs-you-gate.js";
 import type { DesignAssetFilter, DesignDocumentKind, DesignRepository, DesignRequestFilter } from "@space/db";
@@ -743,7 +743,7 @@ export function createDesignService(options: DesignServiceOptions) {
     },
     async answer(owner: string, requestId: string, answer: string) {
       const current = await requestOf(owner, requestId);
-      if (!current.question || current.answer) throw new SpaceConflictError("This design request has no open question.");
+      if (!current.question || current.answer) throw withHoldCode(new SpaceConflictError("This design request has no open question."), "NOT_WAITING");
       const request = await transition(owner, requestId, ["TAKEN", "IN_PROGRESS", "NEEDS_APPROVAL"], { answer: trimmed(answer, 2000) });
       const pane = await paneOrNull(request.designPaneId);
       await record(owner, pane, { requestId, type: "ANSWER", message: `Answer: ${trimmed(answer, 500)}` });

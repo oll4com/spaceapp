@@ -19,6 +19,7 @@ import { CliRuntimeDisableConfirmationStaleError } from "./cli-runtime-visibilit
 import { CliVpnError } from "./cli-vpn.js";
 import { CodexRuntimeModelSettingsUnconfirmedError } from "./codex-model-settings.js";
 import { FilesystemError } from "./filesystem-error.js";
+import { GmailMailboxError } from "./job-apply/gmail-mailbox.js";
 import { holdHeaderOf, sendApiError, SPACE_HOLD_HEADER } from "./http-errors.js";
 import { PaneClosedConflictError, PaneCloseRefusedError } from "./pane-guards.js";
 import { ReleasePublishingError } from "./release-publishing.js";
@@ -169,6 +170,10 @@ export function registerApiErrorHandler(app: FastifyInstance) {
       return sendApiError(reply, error.statusCode, error.code, error.message);
     }
     if (error instanceof PaneCloseRefusedError) return sendApiError(reply, 409, error.code, error.message, error.details);
+    if (error instanceof SpaceConflictError && error.cause instanceof GmailMailboxError && error.cause.rateLimited) {
+      request.log.info({ err: error, requestId: request.requestIdForSpace }, "Gmail rate limit");
+      return sendApiError(reply, 429, "GMAIL_RATE_LIMITED", error.message, error.cause.retryAfterMs ? { retryAfterSeconds: Math.ceil(error.cause.retryAfterMs / 1000) } : undefined);
+    }
     if (error instanceof SpaceConflictError) {
       request.log.info({ err: error, requestId: request.requestIdForSpace }, "request conflicted");
       return sendApiError(reply, 409, "CONFLICT", error.message);
@@ -200,7 +205,7 @@ export function registerApiErrorHandler(app: FastifyInstance) {
     const trace = traceContextForRawRequest(request.raw);
     captureSentryException(error, { trace_id: trace.w3cTraceId, span_id: trace.spanId });
     request.log.error({ err: error, requestId: request.requestIdForSpace }, "request failed");
-    const cause = error instanceof Error ? `${error.name}: ${error.message.split("\n")[0]}` : String(error);
+    const cause = error instanceof Error ? String(error).split("\n")[0]! : String(error);
     // shortcut: first line, 500 characters (a message can echo a whole payload), the rest is in the API log under the request id.
     internalErrorCauses.set(request.raw, `${redactSecretText(cause).slice(0, 500)}${request.requestIdForSpace ? ` (request ${request.requestIdForSpace})` : ""}`);
     return sendApiError(reply, 500, "INTERNAL_ERROR", "The request could not be completed.");

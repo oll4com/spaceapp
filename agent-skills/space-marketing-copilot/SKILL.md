@@ -106,7 +106,7 @@ Show HN, weekly tip, demo video): `references/campaigns.md`.
    Media Studio room through `node /opt/spaceapp/scripts/space-admin-action.mjs control space_screenshot '<json>'`
    (skill `space-media-studio`). `aspect` is `16:9`, `1:1`, `4:5`, `9:16` (the phone layout) or `full`; `paneId`,
    `dock`, `settings` or `health` choose what is shown. Sizes per channel: `references/channels.md`.
-2. A video adds `video: {steps: [{dock?, settings?, health?, dwellMs}]}` (at most 20 steps and 180 s). It answers
+2. A video adds `video: {steps: [{dock?, settings?, health?, dwellMs}]}` (any number of steps within 180 s). It answers
    RUNNING with an `operationId`: read `space_operations {operation: "get", id}` until COMPLETED; the result holds
    the `artifactId`.
 3. Attach it with `assets: [{artifactId, label}]` on `space_marketing_post_create` or `_post_update`, before a
@@ -137,7 +137,10 @@ Show HN, weekly tip, demo video): `references/campaigns.md`.
    `space_marketing_publish_done {postId, url, screenshotPath}` with the post's own https URL on the channel's
    site. Nothing else counts as published.
 5. When it fails (the site refused, the form changed, the handoff timed out): `space_marketing_publish_failed
-   {postId, reason}`; the operator retries it.
+   {postId, reason}`; the operator retries it. When only this pane cannot reach the account (`BROWSER_ROUTE`, another
+   Google profile), first try `space_marketing_publish_api` (it also takes a post you already began, if nothing was typed on the site),
+   then report with `otherPane: true`: the approval stays and another open Marketing pane publishes it. When a post you
+   reported failed turns out to be live, report `space_marketing_publish_done` with its URL; never post it again.
 6. When your own pacing or a channel's rule says a due post must wait (a 5-a-day rule, a subreddit's spacing):
    `space_marketing_publish_defer {postId, until, reason}`. It keeps its approval and comes back as a PUBLISH item
    then; call `space_marketing_next` for the next item. Never stop the loop for a held post.

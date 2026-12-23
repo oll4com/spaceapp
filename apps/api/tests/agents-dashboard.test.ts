@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { hibernatedReason } from "@space/contracts";
+import { engineerCopilotPaneMetadataSchema, hibernatedReason } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { geminiTurnRunning } from "../src/gemini-native-turns.js";
-import { roomTerminalState } from "../src/room-terminal-screen.js";
-import { claudeDashboardActivity, cliUsageLimited, createCliDashboardActivityReader, createDashboardAgentsReader, gatewayQuotaStop, DASHBOARD_SCREEN_SETTLE_MS, dashboardScreenState, openCodeDashboardActivity, readDashboardActivity, waitsForQuota, ACCOUNT_VERIFICATION_RULE, needsAccountVerification, type CliDashboardActivityReaders } from "../src/agents-dashboard.js";
+import { roomTerminalState } from "../src/cli-adapters/screen.js";
+import { claudeDashboardActivity, cliUsageLimited, createCliDashboardActivityReader, createDashboardAgentsReader, gatewayQuotaStop, DASHBOARD_SCREEN_SETTLE_MS, openCodeDashboardActivity, readDashboardActivity, waitsForQuota, needsAccountVerification, type CliDashboardActivityReaders } from "../src/agents-dashboard.js";
+import { dashboardScreenState, ACCOUNT_VERIFICATION_RULE } from "../src/cli-adapters/activity.js";
 
 describe("dashboard native activity", () => {
   it("shares one read per room among its callers, keeps it 2.5 s, and keeps no answer an invalidation overtook (API audit 4/11 F2)", async () => {
@@ -42,6 +43,14 @@ describe("dashboard native activity", () => {
     busy.delete(sessions[0]!.sessionId);
     expect((await readDashboardActivity(panes, store, read)).activity[panes[0]!.id]).toBe("done");
     expect(read).toHaveBeenCalledTimes(10);
+  });
+  it("23/12: reads an Engineer Copilot CLI tab for the sleep sweep, never into the room's own activity", async () => {
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Dashboard", initialPaneCount: 0 });
+    const tab = store.createPane({ roomId: room.id, title: "Tab", mode: "TERMINAL", terminalRuntimeId: "cli:claude", engineerCopilotMetadata: engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: "engproj:abcdef12" }) });
+    const result = await readDashboardActivity([tab], store, vi.fn());
+    expect(result.activity).toEqual({});
+    expect(result.details[tab.id]).toMatchObject({ status: "idle", reason: "Not running" });
   });
   it("does not launch missing sessions or inspect root and login terminals", async () => {
     const store = new InMemorySpaceStore();
@@ -191,7 +200,13 @@ describe("dashboard native activity", () => {
     expect(await read(session)).toMatchObject({ status: "idle" });
     messages = [{ info: { role: "assistant", providerID: "space-gateway-azure", modelID: "gpt-test", time: { created: 3 },
       error: { name: "APIError", data: { code: "no_accounts", message: "Service unavailable" } } } }];
-    expect(await read(session)).toMatchObject({ reason: "Run failed", source: "native", modelId: "space-gateway-azure/gpt-test", error: error.slice(7) });
+    expect(await read(session)).toMatchObject({ reason: "Run failed", source: "native", modelId: "space-gateway-azure/gpt-test", error: error.slice(7), quota: true });
+    // The error's type says quota, never its words.
+    const failedWith = (name: string) => [{ info: { role: "assistant", time: { created: 4 }, error: { name, data: { message: "The credit limit field is not valid." } } } }];
+    messages = failedWith("provider.quota");
+    expect(await read(session)).toMatchObject({ reason: "Run failed", quota: true });
+    messages = failedWith("provider.invalid-request");
+    expect(await read(session)).not.toHaveProperty("quota");
   });
 
   it("resolves Codex, Gemini, OpenCode and screen-only CLIs with native state first", async () => {

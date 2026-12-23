@@ -45,8 +45,7 @@ export const probeChromeSandbox: ChromeSandboxProbe = async (chromePath) => {
       child.on("close", (code, signal) => {
         clearTimeout(timer);
         if (code === 0 && stdout.includes(MARKER)) return resolve({ ok: true, detail: "" });
-        const cause = /No usable sandbox[^\n.]*|FATAL[^\n]*/.exec(stderr)?.[0]?.trim();
-        resolve({ ok: false, detail: cause ?? (signal ? `stopped by ${signal}` : `exit ${code}`) });
+        resolve({ ok: false, detail: stderr.trim().split("\n", 1)[0]!.slice(0, 300) || (signal ? `stopped by ${signal}` : `exit ${code}`) });
       });
     });
   } finally {

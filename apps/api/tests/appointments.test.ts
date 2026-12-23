@@ -12,6 +12,8 @@ import { localAgentFilePath } from "../src/cli-agent-files.js";
 import { appointmentReminderPlan, appointmentReminderText, appointmentsFor, createAppointmentsService, writeAppointment } from "../src/appointments.js";
 import { createCsrfToken, signSession } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
+import type { TextRead } from "../src/text-classifier.js";
+import { bookInterview } from "../src/job-apply/interview-appointment.js";
 import { closeInterviewTask, recordInterviewTask } from "../src/job-apply/interview-tasks.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "../src/nous/subagents.js";
 
@@ -240,17 +242,51 @@ describe("appointments routes", () => {
       const service = appointmentsFor(store)!;
       const mail = { account: "me@gmail.com", threadId: "19a0wim", subject: "Quick chat with WIM Engineering", from: "McArthur <hr@wim.test>",
         text: "Your interview is scheduled for 12:00 PM GMT+7 on Wednesday, November 4, 2099.", sentAt: "2026-11-02T03:00:00.000Z", application: null };
-      const task = await recordInterviewTask(store, owner, mail);
+      // Φ3 (17): the model's typed reading of each WIM mail (an interview at the time it states).
+      const read = (async ({ text, parse }) => parse.parse({ kind: "INTERVIEW", dueAt: text.includes("Rescheduled") ? "2099-11-04T13:00:00+07:00" : "2099-11-04T12:00:00+07:00", confidence: 0.95 })) as TextRead;
+      const task = await recordInterviewTask(store, owner, mail, { read });
       // Operator 4/11 (nous_msg:a6016259): before, this wrote "Interview: Quick chat with WIM Engineering" with no notes.
       expect((await service.list(owner, "all")).appointments).toEqual([]);
       expect(task.objective).toContain("space_appointment_add, sourceRef this task's id, kind INTERVIEW, its format and timing");
       // The agent records it with every section; the subject-line title never replaces its own.
       await service.add(owner, { title: "WIM Engineering quick chat (McArthur)", startsAt: "2099-11-04T05:00:00.000Z", kind: "INTERVIEW", sourceRef: task.id, notes: NOTES, ...FIXED });
-      await recordInterviewTask(store, owner, { ...mail, text: "Rescheduled: your interview is now at 1:00 PM GMT+7 on Wednesday, November 4, 2099." });
+      await recordInterviewTask(store, owner, { ...mail, text: "Rescheduled: your interview is now at 1:00 PM GMT+7 on Wednesday, November 4, 2099." }, { read });
       expect((await service.list(owner, "all")).appointments).toEqual([expect.objectContaining({ title: "WIM Engineering quick chat (McArthur)",
         startsAt: "2099-11-04T06:00:00.000Z", notes: expect.stringContaining(`${NOTES}\nPREP FILE: 20991104-wim-engineering-quick-chat-mcarthur-prep.md (artifact:`), sourceRef: task.id, status: "UPCOMING" })]);
       await closeInterviewTask(store, owner, mail.threadId);
       expect((await service.list(owner, "all")).appointments[0]!.status).toBe("DONE");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("books an interview mail by itself (operator 23/12): an agreed time as FIXED in the operator's language, once; a later mail moves a FLEXIBLE one's deadline", async () => {
+    const store = new InMemorySpaceStore();
+    const app = await appFor(store);
+    try {
+      const owner = (await store.upsertUser({ id: "user:appts", email: "appts@space.local", role: "ADMIN" })).id;
+      await store.updateUserSettings(owner, { dateTime: { timeZone: "Asia/Bangkok" }, agentLanguage: "el" });
+      const service = appointmentsFor(store)!;
+      const nowMs = Date.parse("2099-11-01T03:00:00.000Z");
+      let dueAt = "2099-11-04T12:00:00+07:00";
+      let time = "NEITHER";
+      const read = (async ({ name, parse }) => parse.parse(name === "interview_appointment"
+        ? { time, format: time === "STARTS_AT" ? "LIVE_HUMAN_VIDEO" : "AI_INTERVIEW", minutes: null, title: "WIM Engineering", what: "Κλήση.", why: "Το επόμενο βήμα.", prepare: "Κάμερα.", confidence: 0.95 }
+        : { kind: "INTERVIEW", dueAt, confidence: 0.95 })) as TextRead;
+      const book = async (threadId: string) => {
+        const mail = { account: "me@gmail.com", threadId, subject: "Quick chat", from: "McArthur <hr@wim.test>", text: "See you then.", sentAt: "2099-11-01T03:00:00.000Z", application: null };
+        return bookInterview(store, owner, await recordInterviewTask(store, owner, mail, { read }), mail, read, nowMs);
+      };
+      expect(await book("t1")).toBeNull(); // a time still to be booked stays with the agent
+      time = "STARTS_AT";
+      expect(await book("t1")).toMatchObject({ timing: "FIXED", startsAt: "2099-11-04T05:00:00.000Z", deadlineAt: null, notes: expect.stringContaining("ΠΗΓΗ: gmail:me@gmail.com:t1") });
+      expect(await book("t1")).toBeNull();
+      time = "ALONE_UNTIL";
+      const alone = await book("t2");
+      expect(alone).toMatchObject({ timing: "FLEXIBLE", deadlineAt: "2099-11-04T05:00:00.000Z", startsAt: "2099-11-01T04:00:00.000Z" });
+      dueAt = "2099-11-05T12:00:00+07:00";
+      await book("t2");
+      expect(await service.repository.get(owner, alone!.id)).toMatchObject({ deadlineAt: "2099-11-05T05:00:00.000Z", startsAt: alone!.startsAt });
     } finally {
       await app.close();
     }

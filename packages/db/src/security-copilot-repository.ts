@@ -273,7 +273,7 @@ const memoryRow = (raw: Record<string, unknown>): SecurityMemory => ({ ...(raw a
   lastUsedAt: isoOrNull(raw.lastUsedAt), createdAt: iso(raw.createdAt), updatedAt: iso(raw.updatedAt) });
 const eventRow = (raw: Record<string, unknown>): SecurityEvent => ({ ...(raw as unknown as SecurityEvent), status: (raw.status as SecurityEventStatus | null) ?? null,
   payload: object(raw.payload), createdAt: iso(raw.createdAt), updatedAt: iso(raw.updatedAt) });
-const PRIORITY_SQL = "CASE priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END";
+const prioritySql = (table = "") => `CASE ${table}priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END`;
 
 export class PostgresSecurityCopilotRepository implements SecurityCopilotRepository {
   constructor(private pool: PgPoolLike) {}
@@ -317,7 +317,7 @@ export class PostgresSecurityCopilotRepository implements SecurityCopilotReposit
       VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,'NEW')
       ON CONFLICT (owner_user_id, host_id, advisory_id, package) DO UPDATE SET advisory=EXCLUDED.advisory, installed_version=EXCLUDED.installed_version,
         fixed_version=coalesce(EXCLUDED.fixed_version, security_copilot_findings.fixed_version), last_seen_at=now(),
-        priority=CASE WHEN ${PRIORITY_SQL.replace(/priority/g, "EXCLUDED.priority")} < ${PRIORITY_SQL.replace(/priority/g, "security_copilot_findings.priority")}
+        priority=CASE WHEN ${prioritySql("EXCLUDED.")} < ${prioritySql("security_copilot_findings.")}
           THEN EXCLUDED.priority ELSE security_copilot_findings.priority END,
         status=CASE WHEN ${REOPEN_SQL} THEN 'NEW' ELSE security_copilot_findings.status END,
         closed_at=CASE WHEN ${REOPEN_SQL} THEN NULL ELSE security_copilot_findings.closed_at END
@@ -329,7 +329,7 @@ export class PostgresSecurityCopilotRepository implements SecurityCopilotReposit
   getFinding(owner: string, id: string) { return this.one(`SELECT ${FINDING_COLUMNS} FROM security_copilot_findings WHERE owner_user_id=$1 AND id=$2`, [owner, id], findingRow); }
   listFindings(owner: string, filter: SecurityFindingFilter) {
     return this.many(`SELECT ${FINDING_COLUMNS} FROM security_copilot_findings WHERE owner_user_id=$1 AND ($2::text IS NULL OR host_id=$2)
-      AND ($3::text[] IS NULL OR status = ANY($3::text[])) ORDER BY ${PRIORITY_SQL}, last_seen_at DESC LIMIT $4`,
+      AND ($3::text[] IS NULL OR status = ANY($3::text[])) ORDER BY ${prioritySql()}, last_seen_at DESC LIMIT $4`,
     [owner, filter.hostId ?? null, filter.status?.length ? filter.status : null, filter.limit ?? null], findingRow);
   }
   updateFinding(owner: string, id: string, patch: { status?: SecurityFindingStatus; note?: string | null; confirmedBy?: string | null }) {

@@ -1,6 +1,7 @@
 import { extractLinks, matches, sourceToText, type MailboxMessageSummary, type MailboxReader, type MailboxSearchFilter } from "./mailbox.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
-import { logGmailRateLimit, noteJobGmailCall } from "./gmail-quota-log.js";
+import { decodeHtmlEntities } from "../mail-html-text.js";
+import { gmailRefusal, logGmailRateLimit, noteJobGmailCall } from "./gmail-quota-log.js";
 
 // Job Copilot reads the Gmail of its Google account through the owner's Google connector: the API
 // holds the token, scans the newest messages and hands the agent codes, links and short snippets,
@@ -24,12 +25,6 @@ function header(headers: unknown, name: string): string {
 /** `Name <address>` becomes the address, as IMAP envelopes report it. */
 function address(from: string): string {
   return (from.match(/<([^>]+)>/)?.[1] ?? from).trim();
-}
-/** Gmail's `snippet` field is HTML-escaped ("You&#39;re"); this gives back the text. */
-export function decodeEntities(text: string): string {
-  return text.replace(/&#(\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
-    .replace(/&quot;/g, "\"").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
 }
 async function mapLimited<T, R>(items: T[], limit: number, map: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
@@ -58,7 +53,7 @@ export function openGmailMailbox(input: { accessToken: string; fetchImpl?: typeo
     });
     const body = maskPasswordResetJson(await response.json().catch(() => ({})) as Record<string, unknown>);
     if (!response.ok) {
-      if (account && gmailRateLimited(response.status, body)) logGmailRateLimit(account);
+      if (account && gmailRefusal(response.status, body) === "RATE_LIMIT") logGmailRateLimit(account);
       throw new GmailMailboxError(response.status, response.status === 401 ? "Google access to Gmail expired."
         : response.status === 403 ? "Gmail refused the request: the Gmail API may be off for this server's Google project, or read access was not allowed."
           : `Gmail request failed (${response.status}).`);
@@ -87,7 +82,7 @@ export function openGmailMailbox(input: { accessToken: string; fetchImpl?: typeo
       return { receivedAtMs: Number.isFinite(receivedAtMs) ? receivedAtMs : 0, summary: {
         messageId: id, from: address(header(headers, "from")), subject: header(headers, "subject"),
         receivedAt: Number.isFinite(receivedAtMs) && receivedAtMs > 0 ? new Date(receivedAtMs).toISOString() : null,
-        snippet: decodeEntities(typeof message.snippet === "string" ? message.snippet : "").slice(0, 300)
+        snippet: decodeHtmlEntities(typeof message.snippet === "string" ? message.snippet : "").slice(0, 300)
       } };
     });
     return entries.filter((entry) => (!Number.isFinite(since) || entry.receivedAtMs >= since) && matches(entry.summary, filter))
@@ -121,14 +116,6 @@ const GMAIL_UNITS_PER_SECOND = 100;
 const GMAIL_RETRIES = 4;
 const GMAIL_MAX_WAIT_MS = 60_000;
 
-/** A 429, or a 403 whose error names a rate or quota limit (not a permission error). */
-export function gmailRateLimited(status: number, body: unknown): boolean {
-  if (status === 429) return true;
-  if (status !== 403) return false;
-  const error = (body as { error?: { errors?: Array<{ reason?: unknown }>; message?: unknown; status?: unknown } } | null)?.error;
-  return Boolean(error?.errors?.some((item) => /rateLimitExceeded|userRateLimitExceeded|quotaExceeded/.test(String(item?.reason ?? "")))
-    || /quota exceeded|rate limit/i.test(String(error?.message ?? "")) || error?.status === "RESOURCE_EXHAUSTED");
-}
 /** Retry-After in seconds or as an HTTP date, in milliseconds from `nowMs`. */
 export function retryAfterMs(value: string | null, nowMs: number): number | null {
   if (!value) return null;
@@ -165,15 +152,15 @@ export async function searchGmail(input: { accessToken: string; query: string; m
       });
       const body = maskPasswordResetJson(await response.json().catch(() => ({})) as Record<string, unknown>);
       if (response.ok) return body;
-      if (account && gmailRateLimited(response.status, body)) logGmailRateLimit(account);
-      if (gmailRateLimited(response.status, body) && attempt < GMAIL_RETRIES) {
+      if (account && gmailRefusal(response.status, body) === "RATE_LIMIT") logGmailRateLimit(account);
+      if (gmailRefusal(response.status, body) === "RATE_LIMIT" && attempt < GMAIL_RETRIES) {
         const wait = retryAfterMs(response.headers.get("retry-after"), Date.now()) ?? 2000 * 2 ** attempt;
         const until = Date.now() + Math.min(wait, GMAIL_MAX_WAIT_MS);
         nextSlot = Math.max(nextSlot, until);  // the other reads of this search wait too
         await sleep(until - Date.now());
         continue;
       }
-      const limited = gmailRateLimited(response.status, body);
+      const limited = gmailRefusal(response.status, body) === "RATE_LIMIT";
       throw new GmailMailboxError(response.status, response.status === 401 ? "Google access to Gmail expired."
         : limited ? `Gmail rate limit (${response.status}) after ${GMAIL_RETRIES} retries.` : `Gmail request failed (${response.status}).`, limited);
     }
@@ -194,7 +181,7 @@ export async function searchGmail(input: { accessToken: string; query: string; m
       const headers = (message.payload as { headers?: unknown } | undefined)?.headers;
       const received = Number(message.internalDate);
       return { messageId: id, from: header(headers, "from"), subject: header(headers, "subject"),
-        snippet: decodeEntities(typeof message.snippet === "string" ? message.snippet : ""), receivedAt: Number.isFinite(received) && received > 0 ? new Date(received).toISOString() : null };
+        snippet: decodeHtmlEntities(typeof message.snippet === "string" ? message.snippet : ""), receivedAt: Number.isFinite(received) && received > 0 ? new Date(received).toISOString() : null };
     } catch (error) {
       if (error instanceof GmailMailboxError && error.status === 401) throw error;
       failed += 1;

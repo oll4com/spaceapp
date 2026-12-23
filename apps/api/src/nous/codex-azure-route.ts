@@ -1,4 +1,4 @@
-import { readManagedCatalog, type ManagedCatalog } from "../gateway/managed-codex-catalog.js";
+import { AZURE_DEPLOYMENT, readManagedCatalog, type ManagedCatalog } from "../gateway/managed-codex-catalog.js";
 import type { Pane } from "@space/contracts";
 import { quotaPool, runtimeOfType } from "./quota-handover.js";
 
@@ -7,22 +7,21 @@ import { quotaPool, runtimeOfType } from "./quota-handover.js";
  * (q-20261216-064202-1dab), so such a pane draws on the Azure pool, not on the Codex subscription; an explicit ask never falls back to another CLI.
  */
 export const AZURE_POOL = "gateway-azure_openai";
-const AZURE_ROW = /^Azure OpenAI deployment\b/;
 type Model = { id: string; description?: string | null };
 type Rooms = ReadonlyArray<{ key: string; name?: string; accounts: number; api?: { exhausted: boolean } | null }>;
 
 /** Whether the catalogue lists this model as an Azure OpenAI deployment. */
 export const azureRow = (models: readonly Model[] | null | undefined, id: string | null | undefined): boolean =>
-  Boolean(id && models?.some((model) => model.id === id && AZURE_ROW.test(model.description ?? "")));
+  Boolean(id && models?.some((model) => model.id === id && model.description?.startsWith(AZURE_DEPLOYMENT)));
 
 /** The Codex model id of a modelId given as the OpenCode form (space-gateway-azure/<deployment>) or bare. */
 export const codexAzureModel = (modelId: string): string => modelId.replace(/^space-gateway-azure\//, "");
 
 /** space_open_panes Codex with a modelId: the model, or why it does not open (the catalog must list it as Azure and an Azure account must serve). */
 export async function codexAzureOpen(types: string[], modelId: string, rooms: Rooms, catalog: () => Promise<ManagedCatalog> = readManagedCatalog): Promise<{ model: string } | { refusal: string }> {
-  if (types.some((type) => /^open ?code$/i.test(type.trim()))) return { refusal: "A modelId opens either OpenCode or Codex panes: open them in two space_open_panes calls. Nothing was opened." };
+  if (types.some((type) => ["opencode", "open code"].includes(type.trim().toLowerCase()))) return { refusal: "A modelId opens either OpenCode or Codex panes: open them in two space_open_panes calls. Nothing was opened." };
   const model = codexAzureModel(modelId), listed = await catalog().catch(() => ({ status: "unavailable", models: [] } as ManagedCatalog));
-  const azure = listed.models.filter((row) => AZURE_ROW.test(row.description ?? "")).map((row) => row.id);
+  const azure = listed.models.filter((row) => row.description?.startsWith(AZURE_DEPLOYMENT)).map((row) => row.id);
   const nothing = "Nothing was opened and no other CLI or model was chosen: tell the operator this reason.";
   if (listed.status !== "managed") return { refusal: `Codex on Azure OpenAI is not available: Space Gateway's managed Codex catalog is ${listed.status}. ${nothing}` };
   // 19/12 (engproj:blGXUAJlHEh0): the Gateway's catalog keeps one row per slug, the Codex subscription's first, so an Azure deployment of the same name is not listed as Azure.

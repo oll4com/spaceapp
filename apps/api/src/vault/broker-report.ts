@@ -18,6 +18,7 @@ export const VAULT_BROKER_SOURCES = [
   "package-lock.json"
 ] as const;
 /** The build banner (apps/api build:vault-broker, scripts/space-vault-broker-reinstall.mjs): the bundle's first line. */
+// format: source-code
 export const VAULT_BROKER_BANNER = /^\/\/ space-vault-broker ([0-9a-f]{7,40}) built (\S+)/;
 
 export interface VaultBrokerReportDeps { bundlePath?: string; repo?: string; sources?: readonly string[] }

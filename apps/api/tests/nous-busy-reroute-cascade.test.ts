@@ -25,7 +25,7 @@ describe("send_to_pane busy reroute", () => {
 
   it("opens at most one round of panes per send, never a chain", async () => {
     const andy = opencode("pane:andy", "Andy"), panes: Pane[] = [andy];
-    const open = vi.fn(async () => { panes.push(opencode(`pane:p${panes.length}`, `P${panes.length}`)); return ok("opened"); });
+    const open = vi.fn(async () => { const id = `pane:p${panes.length}`; panes.push(opencode(id, `P${panes.length}`)); return { ...ok("opened"), paneIds: [id] }; });
     const close = vi.fn(async () => ok("closed"));
     // Each send to a new pane is held again, as the free-model guard did on 7/12.
     const send = async (): Promise<NousToolOutcome> => busyHandOff({ held: [panes.at(-1)!], text: "held", sent: NEW }, [], { name: "Bruno" }, open, async () => [...panes], send, () => undefined, hold, close);
@@ -38,7 +38,7 @@ describe("send_to_pane busy reroute", () => {
 
   it("keeps the new pane that took the work open", async () => {
     const andy = opencode("pane:andy", "Andy"), panes: Pane[] = [andy];
-    const open = vi.fn(async () => { panes.push(opencode("pane:bob", "Bob")); return ok("opened"); });
+    const open = vi.fn(async () => { panes.push(opencode("pane:bob", "Bob")); return { ...ok("opened"), paneIds: ["pane:bob"] }; });
     const close = vi.fn(async () => ok("closed"));
     const outcome = await busyHandOff({ held: [andy], text: "held", sent: NEW }, [], { name: "Bruno" }, open, async () => [...panes], async () => ok("sent"), () => undefined, hold, close);
     expect(outcome.ok).toBe(true);

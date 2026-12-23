@@ -31,8 +31,8 @@ describe("version-check helpers", () => {
     expect(versionLabel(null)).toBe("…");
   });
 
-  it("versionLabel prefers the latest GitHub tag over the local release", () => {
-    expect(versionLabel({ ...sample, githubLatest: "v0.1.29" })).toBe("v0.1.29");
+  it("versionLabel shows the running release, never the latest GitHub tag", () => {
+    expect(versionLabel({ ...sample, githubLatest: "v0.1.29" })).toBe("v0.1.17");
     expect(versionLabel({ ...sample, githubLatest: null })).toBe("v0.1.17");
   });
 });

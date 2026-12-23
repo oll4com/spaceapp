@@ -32,10 +32,10 @@ function fixture(options: { updates?: TelegramUpdate[][]; record?: Partial<Teleg
   };
   // /goal and /goals (2026-10-27) are answered by Space itself: the stored message carries the reply for the chat.
   const send = vi.fn(async (_owner: string, text: string) => ({ id: `nous_msg:${text.length}`, meta: /^\/goals?\b/.test(text) ? { reply: text === "/goals" ? "1. [ACTIVE] 0% Sell 100 licences" : "Goal recorded: ..." } : {} }) as never);
-  const answer = vi.fn(async (_owner: string, id: string, input: { answer: string; text?: string }) => {
+  const answer = vi.fn(async (_owner: string, id: string, input: { answer: string; text?: string; optionId?: string }) => {
     if (id.endsWith("gone")) throw new SpaceNotFoundError("This decision does not exist.");
     if (id.endsWith("done")) throw new SpaceConflictError("This decision was already answered.");
-    return decision(id, input.answer === "DECLINE" || input.text === "όχι" ? "DECLINED" : input.text && input.text !== "ναι" ? "ANSWERED" : "APPROVED", input.answer === "APPROVE" || input.text === "ναι" ? "Sent to Andy." : null);
+    return decision(id, input.optionId ? "ANSWERED" : input.answer === "DECLINE" || input.text === "όχι" ? "DECLINED" : input.text && input.text !== "ναι" ? "ANSWERED" : "APPROVED", input.answer === "APPROVE" || input.text === "ναι" ? "Sent to Andy." : null);
   });
   const owners = [...(options.owners ?? [])];
   const telegram = createNousTelegram({
@@ -88,7 +88,7 @@ describe("Nous on Telegram", () => {
     expect(f.sent[0]!.markup).toEqual({ inline_keyboard: [[{ text: "Start now", callback_data: "nd:abc123def456:o0" }],
       [{ text: "Start after the release", callback_data: "nd:abc123def456:o1" }], [{ text: "None of these", callback_data: "nd:abc123def456:d" }]] });
     await f.telegram.poll();
-    expect(f.answer.mock.calls.map((call) => call[2])).toEqual([{ answer: "ANSWER", text: "Start after the release" }]);
+    expect(f.answer.mock.calls.map((call) => call[2])).toEqual([{ answer: "ANSWER", optionId: "o1" }]);
     expect(f.acknowledged).toEqual([{ id: "q30", text: "Answered: Start after the release" }, { id: "q31", text: "This decision no longer exists." }, { id: "q32", text: "This decision no longer exists." }]);
   });
 

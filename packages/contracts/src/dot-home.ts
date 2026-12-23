@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { AgentRunCost, AgentRunUsage } from "./agent-run-ledger.js";
+import { GOAL_STEP } from "./dot-goals.js";
+import { SCHEDULED_TASK } from "./dot-schedules.js";
 import { dotIdSchema, dotPermissionModeSchema } from "./dots.js";
 import type { AgentPaneModelOption } from "./schemas.js";
 import { atLeastOneField } from "./update-rules.js";
@@ -7,6 +9,8 @@ import { atLeastOneField } from "./update-rules.js";
 // Space Dots Stage 8: every Dot setting lives in SpaceApp Settings → Dots, and each
 // Dot has one continuous feed across rooms (its messages plus notices it sends itself).
 
+/** How a message spoken in Live opens in the Dot's conversation. */
+export const VOICE_TURN = "(Voice)";
 const clockSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const dotProactiveSettingsSchema = z.object({
   enabled: z.boolean(),
@@ -70,8 +74,8 @@ export const dotProactiveUsageSchema = z.object({
   unknownCostCalls: count,
   /** Why the latest unpriced call has no cost. */
   unknownCostReason: z.string().max(1000).nullable(),
-  priceCatalogVersions: z.array(z.string().max(160)).max(10),
-  models: z.array(z.string().max(200)).max(10),
+  priceCatalogVersions: z.array(z.string().max(160)),
+  models: z.array(z.string().max(200)),
   lastCallAt: z.iso.datetime().nullable()
 }).strict();
 export type DotProactiveUsage = z.infer<typeof dotProactiveUsageSchema>;
@@ -86,7 +90,7 @@ export function summarizeDotProactiveUsage(entries: DotProactiveUsageEntry[], da
     summary.lastCallAt ??= new Date(entry.calledAt).toISOString();
     if (entry.status === "FAILED") summary.failedCalls += 1;
     summary.notices += entry.notices;
-    if (!summary.models.includes(entry.model) && summary.models.length < 10) summary.models.push(entry.model);
+    if (!summary.models.includes(entry.model)) summary.models.push(entry.model);
     if (entry.usage.status === "MEASURED") {
       summary.measuredCalls += 1;
       summary.inputTokens += entry.usage.inputTokens; summary.cachedInputTokens += entry.usage.cachedInputTokens;
@@ -100,7 +104,7 @@ export function summarizeDotProactiveUsage(entries: DotProactiveUsageEntry[], da
       summary.estimatedCalls += 1;
       cost += entry.cost.amountUsd;
       const version = entry.cost.priceCatalogVersion;
-      if (version && !summary.priceCatalogVersions.includes(version) && summary.priceCatalogVersions.length < 10) summary.priceCatalogVersions.push(version);
+      if (version && !summary.priceCatalogVersions.includes(version)) summary.priceCatalogVersions.push(version);
     }
   }
   summary.estimatedCostUsd = summary.estimatedCalls ? Math.round(cost * 1_000_000) / 1_000_000 : null;
@@ -140,6 +144,8 @@ export const dotFeedItemSchema = z.object({
   origin: dotFeedOriginSchema,
   content: z.string().max(50000),
   summary: z.string().max(400).nullable(),
+  /** An APPROVAL event the user declined. */
+  declined: z.boolean().optional(),
   status: z.enum(["PENDING", "RUNNING", "COMPLETED", "FAILED", "INTERRUPTED"]),
   createdAt: z.iso.datetime(),
   sessionId: z.string().min(1).max(200).nullable(),
@@ -178,6 +184,7 @@ export function parseDotFeedCursor(cursor: string): { createdAt: string; id: str
   return { createdAt: match[1]!, id: match[2]! };
 }
 
+export const DOT_DECLINED_REQUEST_PREFIX = "approval-declined-";
 /** Request-key prefixes of turns Space starts for the user (Stages 4–6); a plain key is the user's own message. */
 export function dotFeedOrigin(clientRequestId: string | null | undefined): DotFeedOrigin | "EVALUATION" {
   const key = clientRequestId ?? "";
@@ -191,6 +198,7 @@ export function dotFeedOrigin(clientRequestId: string | null | undefined): DotFe
   return "USER";
 }
 
+// format: id-prefix
 const internalActionBlockPattern = /```space-(?:room|memory|clipboard|chat|task|skill|mcp|browser)-actions\b[\s\S]*?(?:```|$)/gi;
 /** Assistant text without the fenced action blocks Space executes. */
 export function visibleAssistantText(content: string): string {
@@ -203,13 +211,13 @@ function firstLine(content: string, max = 240): string {
 }
 function eventSummary(origin: DotFeedOrigin, content: string): string {
   if (origin === "SCHEDULE") {
-    const title = /^Scheduled task “(.+?)”/.exec(content)?.[1];
+    const title = new RegExp(`^${SCHEDULED_TASK}(.+?)”`).exec(content)?.[1];
     return title ? `Reminder: ${firstLine(title, 200)}` : firstLine(content);
   }
   if (origin === "GOAL") {
-    const step = /^Goal step (\d+)/.exec(content)?.[1];
+    const step = new RegExp(`^${GOAL_STEP}(\\d+)`).exec(content)?.[1];
     const objective = /^Objective: (.+)$/m.exec(content)?.[1];
-    return step ? `Goal step ${step}${objective ? `: ${firstLine(objective, 160)}` : ""}` : firstLine(content);
+    return step ? `${GOAL_STEP}${step}${objective ? `: ${firstLine(objective, 160)}` : ""}` : firstLine(content);
   }
   return firstLine(content);
 }
@@ -249,6 +257,7 @@ export function projectDotFeedRow(row: DotFeedMessageRow): DotFeedItem | null {
   // A photo or file sent without text is the user's request too (Stage 5).
   if (!content && !(attachments.length && origin === "USER")) return null;
   if (origin === "USER" || origin === "CHANNEL") return { ...base, kind: "MESSAGE", author: "USER", origin, content: content.slice(0, 50000), attachments };
-  if (origin === "VOICE") return { ...base, kind: "MESSAGE", author: "USER", origin, content: content.replace(/^\(Voice\)\s*/, "").slice(0, 50000) };
-  return { ...base, kind: "EVENT", author: "USER", origin, content: content.slice(0, 50000), summary: eventSummary(origin, content) };
+  if (origin === "VOICE") return { ...base, kind: "MESSAGE", author: "USER", origin, content: (content.startsWith(VOICE_TURN) ? content.slice(VOICE_TURN.length).trimStart() : content).slice(0, 50000) };
+  return { ...base, kind: "EVENT", author: "USER", origin, content: content.slice(0, 50000), summary: eventSummary(origin, content),
+    ...(row.clientRequestId?.startsWith(DOT_DECLINED_REQUEST_PREFIX) ? { declined: true } : {}) };
 }

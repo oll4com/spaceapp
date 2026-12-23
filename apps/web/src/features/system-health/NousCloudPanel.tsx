@@ -3,6 +3,7 @@ import type { NousCloudInstall, NousCloudReport } from "@space/contracts";
 import { api } from "../../api.js";
 import { formatAppTime } from "../date-time-settings/date-time-settings.js";
 import { useHistoryPeriodDays } from "../history-period/use-history-period.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /** Resources › Nous Cloud (ADMIN): every Nous Cloud install's telemetry from oll4.com (docs/agents/nous-cloud-telemetry.md). */
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
@@ -70,8 +71,8 @@ export function NousCloudPanel() {
     const load = () => api.nousCloud(days).then((next) => { if (active) { setReport(next); setError(null); } },
       (cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : "Nous Cloud telemetry could not be read."); });
     void load();
-    const timer = window.setInterval(load, 60_000);
-    return () => { active = false; window.clearInterval(timer); };
+    const stopPoll = startVisiblePoll(load, 60_000);
+    return () => { active = false; stopPoll(); };
   }, [days]);
   return (
     <div className="health-stack">

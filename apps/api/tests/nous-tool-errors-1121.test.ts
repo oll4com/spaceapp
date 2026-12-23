@@ -65,11 +65,12 @@ describe("token audit 21/11: first calls that used to be refused", () => {
   it("answers an outcome naming no request in a turn without an operator message, and still refuses it in an operator turn", async () => {
     const nous = createNousTools({ listConversation: async () => [] } as unknown as NousToolDeps);
     const inbox = { ...ctx, turn: { reason: "INBOX", operatorMessage: null, replyTo: [] } } as never;
-    for (const args of [{ summary: "Inbox turn, no operator message: kicked Leo." }, {}]) {
+    for (const args of [{ summary: "Inbox turn, no operator message: kicked Leo." }, {}, { requests: [], claims: [] }]) {
       expect(await nous.execute("space_nous_outcome", args, inbox), JSON.stringify(args)).toMatchObject({ ok: true, result: expect.stringContaining("needs no outcome") });
     }
     const operator = { ...ctx, turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:op1", content: "Fix it", person: true }, replyTo: ["nous_msg:op1"] } } as never;
     expect(await nous.execute("space_nous_outcome", { summary: "Fixed it" }, operator)).toMatchObject({ ok: false });
+    expect(await nous.execute("space_nous_outcome", { requests: [], claims: [] }, operator)).toMatchObject({ ok: false });
   });
 
   it("reads a pane written Room/Pane with no room as that pane in that room, and one pane in a list as that pane", async () => {

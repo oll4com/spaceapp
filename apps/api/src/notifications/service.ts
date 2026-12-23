@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import {
+import { recommendedByLine, recommendedByOf,
   NOTIFICATION_SOURCE_LABELS, eventSchema, needsYouBack, needsYouBackOwed, needsYouHistory, needsYouBackState, notificationChannelEnabled, notificationRaiseInputSchema, resolveNotificationSettings,
   type Event, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NeedsYouTranslation, type NotificationStreamPayload, type PushDevice, type PushDeviceRegistration, type PushLevel, type SpaceNotification, type UiLanguage, type UserSettings, heldForNous, isHandRequest, heldUnderAllowance, isNousApproval, isNousFirstCard, needsOperatorHands, needsOperatorHandsText, NEEDS_YOU_TOPIC_KINDS, sameNeedsYouTopic, needsYou, needsYouAsk, needsYouCardTexts, needsYouBriefGaps, needsYouBriefSchema, needsYouTranslation, needsYouMail, agentLanguageOf, agentFilesNamedIn, cutAtBoundary, type AgentFileRef, type NeedsYouApprovalRate, needsYouReviewKind } from "@space/contracts";
-import type { SpaceNotificationsRepository } from "@space/db";
+import type { NotificationMove, SpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
 import { logNeedsYou } from "./needs-you-log.js";
@@ -17,8 +17,8 @@ export { storeBriefLookups } from "./needs-you-brief.js";
 export { logDecisions } from "./needs-you-log.js";
 import { ownerQuietNow } from "../owner-clock.js";
 import { ollaShopCard, shopOrderIds } from "../olla-shop.js";
-import { answeredOn, decidesOneItem, foldedEntries, foldedOn, foldTargetOf } from "./folded-cards.js";
-import { cardWriterInput, writeCard } from "./needs-you-writer.js";
+import { answeredOn, decidesOneItem, foldedEntries, foldedOn, foldTargetOf, operatorAnswered } from "./folded-cards.js";
+import { keepWriting, statedEffects, writeCard, writingKey, type CardComplete } from "./needs-you-writer.js";
 import { CARD_TRANSLATOR_VERSION, readsEnglish, translateCard, translateMail, type CardTranslate } from "./translate.js";
 
 /** A push device's public id: a hash of its FCM token, so the devices list never carries the token itself. */
@@ -41,6 +41,8 @@ export interface NotificationServiceDeps {
    * Nous first and their phone only through Nous's own decisions; anything urgent still goes out.
    */
   nous?: { held(owner: string): Promise<boolean>; raised(notification: SpaceNotification): void;
+    /** 22/12: the card writer reads two waiting cards as one ask; Nous decides (it may fold one into the other), nothing closes here. */
+    sameAsk?(card: SpaceNotification, other: SpaceNotification): void;
     /** "Copilot questions go to Nous first" is on, Nous is on and its model is not paused (Ask Last step 7). */
     holdsCopilotQuestions?(owner: string): Promise<boolean>;
     /** Operator 2/11 15:08 BKK: Nous is on with "May send to third parties": the approvals it covers (isNousApproval) are Nous's alone. */
@@ -64,7 +66,7 @@ export interface NotificationServiceDeps {
   /** A needs-you card's text in the owner's language (Settings → Language), added as `payload.translated` once it is raised. */
   translate?: CardTranslate;
   /** Operator 20/12: the Room Agent's low-cost model, which writes every needs-you card's words once it is raised (needs-you-writer.ts). */
-  write?: (systemPrompt: string, content: string, traceId?: string) => Promise<string | null>;
+  write?: CardComplete;
 }
 
 export type MobileWake = (owner: string, urgent: boolean) => Promise<void>;
@@ -120,6 +122,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   let threadOf: ((owner: string, notificationId: string) => Promise<string | null>) | null = null;
   // The mail a card names, as Needs you shows it (set where the Mail Copilot is made, copilot-pane-routes-wiring.ts).
   let mailOf: CardMailReader | null = null;
+  // The Engineer Copilot pane that shows a CLI tab, which no room lists: Go opens it there. Null for every other pane (set by engineer-copilot/wiring.ts).
+  let engineerLeadOf: ((owner: string, paneId: string) => Promise<{ id: string; roomId: string } | null>) | null = null;
   // What a card's brief reads (needs-you-brief.ts): the store's and Nous's side is set by the Nous wiring; the mail and the other cards are this service's.
   let briefLookups: BriefLookups = {};
   let dossierReaders: Pick<DossierReaders, "thread" | "reports"> = {};
@@ -136,7 +140,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const base = { roomId: notification.roomId ?? "", paneId: notification.paneId, turnId: null, workflowId: null, traceId: `notification:${notification.id}`, type,
       message: `${NOTIFICATION_SOURCE_LABELS[notification.source]}: ${notification.kind}`.slice(0, 1000), payload: payloadOf(notification) as unknown as Record<string, unknown> };
     try {
-      // Ids only on the shared stream: every signed-in user receives every event; the owner reads the record through the API.
+      // Ids only on the shared stream: an ADMIN or OPERATOR receives everyone's events; the owner reads the record through the API.
       if (notification.roomId) deps.eventBus.publish(await deps.recordRoomEvent({ ...base, roomId: notification.roomId }));
       else deps.eventBus.publish(eventSchema.parse({ ...base, id: makeSpaceId("event"), roomId: null, createdAt: now() }));
     } catch (error) {
@@ -192,26 +196,40 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   };
   // Technical: a card raised again with the same words reuses its writing instead of another model call; the newest 200 are kept.
   const writings = new Map<string, Awaited<ReturnType<typeof writeCard>>>();
+  const owesWriting = (record: SpaceNotification, from: string) =>
+    Boolean(deps.write) && record.source !== "ROOM_AGENT" && (record.payload.written as { from?: unknown } | undefined)?.from !== from;
+  const writeKey = (record: SpaceNotification, from: string) => `write\n${record.id}\n${from}`;
   /** Operator 20/12: the model writes the card's words (a pane's question is already the model's), then its translation is made from them. */
   async function writeThenTranslate(record: SpaceNotification, language: UiLanguage) {
     let card = record;
-    const from = cardWriterInput(record);
-    if (deps.write && record.source !== "ROOM_AGENT" && (record.payload.written as { from?: unknown } | undefined)?.from !== from) {
+    const from = writingKey(record, language);
+    if (owesWriting(record, from)) {
+      const key = writeKey(record, from);
+      if (translating.has(key)) return;
+      translating.add(key);
       try {
-        const writing = writings.get(from) ?? await writeCard(record, deps.write);
+        // A card that decides its own item is never another's duplicate (folded-cards.ts).
+        const others = decidesOneItem(record) ? [] : (await everyRecord(record.ownerUserId, { status: "WAITING", aboveInfo: true })).filter((other) => other.id !== record.id && needsYou(other) && !decidesOneItem(other));
+        const writing = writings.get(from) ?? await writeCard(record, language, deps.write!, others);
+        const same = others.find((other) => other.id === writing.sameAs);
+        const told = (card: SpaceNotification, id: string) => (card.payload.written as { sameAs?: string } | undefined)?.sameAs === id;
         writings.delete(from);
         writings.set(from, writing);
         if (writings.size > 200) writings.delete(writings.keys().next().value!);
         const options = needsYouAsk(record).options ?? [];
         const stored = needsYouBriefSchema.safeParse(record.payload.brief).data;
-        const brief = stored ? { ...stored, subject: writing.subject, why: writing.why || stored.why, ...(options.length ? { effects: writing.effects } : {}) } : null;
+        const brief = stored ? { ...stored, subject: writing.subject, why: writing.why || (record.payload.derived === true ? "" : stored.why), ...(options.length ? { effects: writing.effects } : {}) } : null;
         // Operator 20/12: a card from before keeps no fallback Recommended nobody predicted.
         const unpicked = record.payload.recommendedDefault === true ? { recommendedDefault: false, ask: { ...(record.payload.ask as object), recommended: undefined } } : {};
-        const payload = { written: { question: writing.question, from }, ...unpicked, ...(brief ? { brief: { ...brief, gaps: needsYouBriefGaps({ ...record, payload: { ...record.payload, brief } }) } } : {}) };
+        const payload = { written: { question: writing.question, from, stated: statedEffects(record), ...(same ? { sameAs: same.id } : {}) }, ...unpicked, ...(brief ? { brief: { ...brief, gaps: needsYouBriefGaps({ ...record, payload: { ...record.payload, brief } }) } } : {}) };
         const updated = await deps.repository.addPayload(record.ownerUserId, record.id, payload);
         if (updated) { card = updated; await publish("NOTIFICATION_UPDATED", updated); }
+        if (updated && same && !told(record, same.id) && !told(same, record.id)) deps.nous?.sameAsk?.(updated, same);
       } catch (error) {
+        markFailed(key);
         deps.log?.warn({ err: error, notificationId: record.id }, "The card writer failed: the card keeps its producer's words.");
+      } finally {
+        translating.delete(key);
       }
     }
     if (deps.translate) await translateLater(card, language).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: record.id }, "Notification translation failed."));
@@ -297,6 +315,17 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   async function dropCarriedDuplicates(owner: string): Promise<number> {
     const open = (await everyRecord(owner, { status: "WAITING", source: "NOUS" })).filter(needsYou);
     let closed = 0;
+    // The twins from before 22/12 (`carriedCard`): the ask was raised again under its own key while its moved card waited.
+    for (const carry of open) {
+      const key = carriedKey(carry);
+      const twin = key ? (await deps.repository.list(owner, { status: "WAITING", dedupeKey: key, limit: 1 }))[0] : undefined;
+      // The card it was moved from still waits for a moment when a move had to raise a new one: that is no twin.
+      const original = (carry.payload.carried as Array<{ id?: string }> | undefined)?.[0]?.id;
+      const updated = twin && twin.id !== original ? await deps.repository.setStatus(owner, carry.id, "RESOLVED", { resolvedReason: `its own card asks it again (${twin.id})` }) : null;
+      if (updated?.status !== "RESOLVED") continue;
+      closed += 1;
+      await publish("NOTIFICATION_UPDATED", updated);
+    }
     // A card carried alone decides its own item (folded-cards.ts): two rule cards read alike, yet neither is the other.
     for (const carry of open.filter((item) => item.dedupeKey?.startsWith(CLOSED_PANE_KEY) && !decidesOneItem(item))) {
       const carried = Array.isArray(carry.payload.carried) ? carry.payload.carried as Array<{ dedupeKey?: string | null }> : [];
@@ -310,6 +339,26 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     }
     return closed;
   }
+  /** The key a moved card's one ask had before its pane closed; null for several, or for the pane's own key (that pane's next ask is another matter). */
+  function carriedKey(card: SpaceNotification): string | null {
+    const carried = Array.isArray(card.payload.carried) ? card.payload.carried as Array<{ dedupeKey?: string | null; paneId?: string }> : [];
+    const { dedupeKey, paneId } = carried[0] ?? {};
+    return carried.length === 1 && dedupeKey && paneId && !dedupeKey.endsWith(paneId) ? dedupeKey : null;
+  }
+  /** The waiting card a key's ask moved to when its pane closed (plan-needs-you `carry`): 22/12, two Mail re-asks waited beside their moved card. */
+  const carriedCard = async (owner: string, dedupeKey: string) =>
+    (await everyRecord(owner, { status: "WAITING", payloadHas: "carried" })).find((card) => carriedKey(card) === dedupeKey);
+  /** Moves a waiting card to another key in place (no alert, status and times kept); the model's writing stays while its words do. */
+  async function moveCard(card: SpaceNotification, change: NotificationMove): Promise<SpaceNotification | null> {
+    const language = agentLanguageOf(await deps.userSettings(card.ownerUserId).catch(() => null));
+    const written = card.payload.written as { from?: string } | undefined;
+    const same = written?.from === writingKey(card, language) && card.body === change.body;
+    const next = { ...card, ...change, payload: { ...change.payload, brief: await briefOf({ ...card, ...change }) } as Record<string, unknown> };
+    if (same) next.payload.written = { ...written, from: writingKey(next, language) };
+    const moved = await deps.repository.move(card.ownerUserId, card.id, { ...change, payload: next.payload });
+    if (moved) await publish("NOTIFICATION_UPDATED", moved);
+    return moved;
+  }
   /** A card closed as a duplicate of a waiting one rides on it; a closed card raises again the ones riding on it (folded-cards.ts). */
   async function passOnFolded(owner: string, closed: SpaceNotification[]): Promise<void> {
     for (const card of closed) {
@@ -320,7 +369,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         continue;
       }
       for (const { id, ...item } of foldedOn(card)) {
-        if (answeredOn(card, id)) continue;
+        // 21/12 («τώρα απάντησα και ήρθε ξανά»): the operator's own answer answers the folded duplicates of its own source and kind; another
+        // kind (a mail card folded into a browser handoff, 7/12) is still raised again.
+        if (answeredOn(card, id) || (operatorAnswered(card) && item.source === card.source && item.kind === card.kind)) continue;
         await service.raise({ ownerUserId: owner, ...item, payload: { ...item.payload, unfoldedFrom: card.id }, telegram: null })
           .catch((error: unknown) => deps.log?.warn({ err: error, notificationId: id }, "A folded card could not be raised again."));
       }
@@ -340,6 +391,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
      */
     async raise(rawInput: NotificationRaiseInput, options: { realert?: boolean; held?: boolean; telegramSend?: (text: string) => Promise<boolean | string> } = {}): Promise<SpaceNotification> {
       let parsed = notificationRaiseInputSchema.parse(rawInput);
+      const lead = parsed.paneId ? await engineerLeadOf?.(parsed.ownerUserId, parsed.paneId).catch(() => null) : null;
+      if (lead) parsed = { ...parsed, link: { target: `cli:${parsed.paneId}`, ...parsed.link, roomId: lead.roomId, paneId: lead.id } };
       // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 2): every needs-you card says what it is about and where it comes from; a failed read is a gap, never a lost card.
       if (needsYou(parsed)) parsed = { ...parsed, payload: { ...parsed.payload, brief: await briefOf(parsed) } };
       // nous_msg:8e7e6c25: files a card, a reminder or a Done record names are always in Agent Files, and open from the card.
@@ -360,16 +413,19 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       if (asked?.options?.length && !asked.recommended && needsYou(parsed)) {
         // Daily Nous errors 18/12 (Dana's «probe» review: "Approve by your last 37 answers", kind's own rate 1 answer, 50 %): a review learns only its own kind's rate.
         const base = needsYouReviewKind(parsed) ? null : await deps.nous?.recommend?.({ ownerUserId: parsed.ownerUserId, source: parsed.source, kind: parsed.kind, options: asked.options }).catch(() => null);
-        if (base) parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\nRecommended "${base.option}" by your last ${base.answers} answers.`),
-          payload: { ...parsed.payload, ask: { ...asked, recommended: base.option }, baseRate: base } };
+        if (base) parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\n${recommendedByLine(base)}`),
+          payload: { ...parsed.payload, ask: { ...asked, recommended: base.option }, baseRate: base, recommendedBy: [...recommendedByOf(parsed.payload), base] } };
         // Operator 19-20/12: no other default; a card recommends only what its producer or the operator's own answers recommend.
       }
       // 23/11 REVIEW (Village Global, ledger 1813): an agent's or copilot's pick goes against a saved operator rule; Nous's own cards are held in its tools.
       const picked = parsed.payload.ask ? needsYouAsk({ title: parsed.title, body: parsed.body, payload: parsed.payload }) : null;
       if (picked?.recommended && picked.options?.length && parsed.source !== "NOUS" && needsYou(parsed)) {
         const fix = await deps.nous?.principlePick?.({ recommended: picked.recommended, context: `${parsed.title}\n${parsed.body}\n${picked.question ?? ""}`, options: picked.options }).catch(() => null);
-        if (fix) parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\nRecommended "${fix.option}" by your rule [${fix.rule.id}] "${fix.rule.title.slice(0, 80)}".`),
-          payload: { ...parsed.payload, ask: { ...picked, recommended: fix.option } } };
+        if (fix) {
+          const by = { option: fix.option, id: fix.rule.id, title: fix.rule.title.slice(0, 80) };
+          parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\n${recommendedByLine(by)}`),
+            payload: { ...parsed.payload, ask: { ...picked, recommended: fix.option }, recommendedBy: [...recommendedByOf(parsed.payload), by] } };
+        }
       }
       // Operator 14/12: a review card shows the operator's acceptance rate of its kind; at the Settings threshold autoAnswer approves it.
       const rate = needsYou(parsed) ? await deps.nous?.approvalRate?.(parsed).catch(() => null) : null;
@@ -389,6 +445,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       // kind and pane is about refreshes that one (its key joins `mergedKeys`, so resolving either key closes it); and a refreshed card held
       // for Nous stays held (a raise replaces the payload, which let an agent's second ask skip Nous).
       let prior: SpaceNotification | undefined;
+      if (parsed.dedupeKey && needsYou(parsed)) {
+        // Its earlier card moved when its pane closed: it takes its own key back, so this raise refreshes it instead of adding a second one.
+        const moved = await carriedCard(parsed.ownerUserId, parsed.dedupeKey).catch(() => undefined);
+        if (moved) await moveCard(moved, { roomId: parsed.roomId, paneId: parsed.paneId, source: parsed.source, kind: parsed.kind, title: moved.title, body: moved.body, link: parsed.link,
+          dedupeKey: parsed.dedupeKey, payload: { ...moved.payload, carried: undefined } });
+      }
       // A plan's own card (plan-needs-you.ts, no pane) is one per plan: never merged into another plan's by topic.
       if (parsed.dedupeKey && !parsed.dedupeKey.startsWith("nous:plan:") && needsYou(parsed) && (isNousFirstCard(parsed) || NEEDS_YOU_TOPIC_KINDS.test(parsed.kind))) {
         // Speed audit 14/11: its own key's card and the waiting ones of its kind (a topic is one kind's), not every waiting record of the source
@@ -429,6 +491,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       // keeps his words, says what was added and alerts once. One indexed read of the key's open card, where `prior` did not read it already.
       const owing = prior ?? (needsYou(input) && input.dedupeKey
         ? (await deps.repository.list(input.ownerUserId, { status: "WAITING", dedupeKey: input.dedupeKey, limit: 1 }).catch(() => [] as SpaceNotification[]))[0] : undefined);
+      if (owing) input = keepWriting(owing, input, agentLanguageOf(settings));
       const replied = owing ? needsYouBackReply(owing, input, now()) : null;
       if (replied) input = { ...input, payload: { ...input.payload, back: replied, alertAt: now() } };
       // Stage 7 (plan clipboard:wPbwNNNHg2q7): a refresh that changes nothing is no event (a plan card was written 536 times in 134 minutes).
@@ -502,6 +565,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     get: (owner: string, id: string) => deps.repository.get(owner, id),
     byShortId: async (owner: string, shortId: string) => await deps.repository.byShortId?.(owner, shortId) ?? null,
     dropCarriedDuplicates,
+    move: moveCard,
     /** The owner's night now: a producer with its own direct line (the Room Agent's Telegram notice) waits too. */
     quiet: async (owner: string) => (await ownerQuietNow(await deps.userSettings(owner).catch(() => null), owner, new Date(now()))).quiet,
     pushAvailable: () => Boolean(deps.push),
@@ -514,6 +578,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     setWake(sender: MobileWake | null) { wake = sender; },
     setThreadOf(lookup: typeof threadOf) { threadOf = lookup; },
     setMail(reader: CardMailReader | null) { mailOf = reader; },
+    setEngineerLead(reader: typeof engineerLeadOf) { engineerLeadOf = reader; },
     setBriefLookups(lookups: BriefLookups) { briefLookups = lookups; },
     /** The Inbox Thread and pane report readers Show everything needs, set where those repositories live (Nous wiring). */
     setDossierReaders(readers: Pick<DossierReaders, "thread" | "reports">) { dossierReaders = readers; },
@@ -523,16 +588,17 @@ export function createNotificationService(deps: NotificationServiceDeps) {
      * `needs-you-rebuild` and a card's "Rebuild this card": the card as `make` (needs-you-remake.ts) writes it, stored quietly (no alert, status kept).
      * `make` comes from the caller: the producers it reuses import this file, so importing it here would close a dependency cycle.
      */
-    async remake(record: SpaceNotification, make: (card: SpaceNotification, readers: { brief: typeof briefOf; cards: (owner: string, query: NotificationListQuery) => Promise<SpaceNotification[]>;
-      reports: DossierReaders["reports"]; mail: CardMailReader | null; now: () => string }) => Promise<{ title: string; body: string; payload: Record<string, unknown> } | null>): Promise<{ card: SpaceNotification; remade: boolean }> {
-      const change = await make(record, { brief: briefOf, cards: (owner, query) => deps.repository.list(owner, query), reports: dossierReaders.reports, mail: mailOf, now });
-      const updated = change ? await deps.repository.rewrite(record.ownerUserId, record.id, change) : null;
+    async remake(record: SpaceNotification, make: (card: SpaceNotification, readers: { brief: typeof briefOf; reports: DossierReaders["reports"]; now: () => string }) => Promise<{ title: string; body: string; payload: Record<string, unknown> } | null>): Promise<{ card: SpaceNotification; remade: boolean }> {
+      const language = agentLanguageOf(await deps.userSettings(record.ownerUserId).catch(() => null));
+      const made = await make(record, { brief: briefOf, reports: dossierReaders.reports, now });
+      const change = made && keepWriting(record, { ...record, ...made, payload: { ...record.payload, ...made.payload } }, language);
+      const updated = change && !sameCard(record, change) ? await deps.repository.rewrite(record.ownerUserId, record.id, { title: change.title, body: change.body, payload: { ...made!.payload, brief: change.payload.brief } }) : null;
       // Operator 20/12: a card raised before the model wrote cards (or whose writing failed) is written on a rebuild even when nothing else changed.
-      if (!updated && (deps.translate || deps.write)) void writeThenTranslate(record, agentLanguageOf(await deps.userSettings(record.ownerUserId).catch(() => null)));
+      if (!updated && (deps.translate || deps.write)) void writeThenTranslate(record, language);
       if (!updated) return { card: record, remade: false };
       await publish("NOTIFICATION_UPDATED", updated);
       // Its old translation no longer matches its words (needsYouTranslation), so it is made again.
-      if (deps.translate || deps.write) void writeThenTranslate(updated, agentLanguageOf(await deps.userSettings(updated.ownerUserId).catch(() => null)));
+      if (deps.translate || deps.write) void writeThenTranslate(updated, language);
       return { card: updated, remade: true };
     },
     clearThreadPush,
@@ -560,9 +626,15 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       }
       // A card raised before the operator chose their language (or whose translation failed) is translated when Needs you is read.
       if (deps.translate && query.status === "NEEDS_YOU") {
-        const language = agentLanguageOf(await deps.userSettings(owner).catch(() => null), browserLanguages);
+        const settings = await deps.userSettings(owner).catch(() => null);
+        const language = agentLanguageOf(settings, browserLanguages);
+        // The language raise() writes in, so two browsers never write one card in turns.
+        const writingLanguage = agentLanguageOf(settings);
         for (const record of records) {
-          void translateLater(record, language).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: record.id }, "Notification translation failed."));
+          // 22/12 (19 of 127 cards never written: every free route was at its limit): a failed writing is tried again 10 minutes later, as a translation is.
+          const from = writingKey(record, writingLanguage);
+          if (needsYou(record) && owesWriting(record, from) && (failed.get(writeKey(record, from)) ?? 0) <= Date.parse(now()) - 10 * 60_000) void writeThenTranslate(record, writingLanguage);
+          else void translateLater(record, language).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: record.id }, "Notification translation failed."));
           void translateMailLater(record, language).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: record.id }, "Notification mail translation failed."));
         }
       }
@@ -647,6 +719,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const updated = await deps.repository.setStatus(owner, item.id, "RESOLVED");
         if (updated?.status === "RESOLVED") { count += 1; closed.push(updated); }
       }
+      // A key whose card moved with its closed pane closes the moved card.
+      const moved = count ? undefined : await carriedCard(owner, dedupeKey);
+      const ended = moved ? await deps.repository.setStatus(owner, moved.id, "RESOLVED", why) : null;
+      if (ended?.status === "RESOLVED") { count += 1; closed.push(ended); }
       if (count && ASK_KEY.test(dedupeKey) && askEndedListeners.size && before.some(waiting)) tellAskEnded(before.filter(waiting), reason);
       // Each card it closed is announced (the inbox follows a decision answered anywhere); the newest record only when none was listed.
       for (const item of closed) await publish("NOTIFICATION_UPDATED", item);

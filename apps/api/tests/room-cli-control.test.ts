@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRoomCliControl } from "../src/room-cli-control.js";
-import { roomPromptFingerprint } from "../src/room-terminal-screen.js";
+import { roomPromptFingerprint } from "../src/cli-adapters/screen.js";
 
 const pane = { id: "pane:one", roomId: "room:one", mode: "TERMINAL", terminalRuntimeId: "cli:codex", title: "One", isClosed: false };
 const session = { sessionId: "cli:one", runtimeId: "cli:codex", purpose: "NORMAL", status: "RUNNING" };

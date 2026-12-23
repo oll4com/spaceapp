@@ -36,11 +36,21 @@ describe("template HTML and imports", () => {
   });
   it("reads CSV with a header, quotes and semicolons, free text and refuses what is not an address", () => {
     expect(parseCsv('a;"b ""c""";d\r\n1;"line\nbreak";3\n')).toEqual([["a", "b \"c\"", "d"], ["1", "line\nbreak", "3"]]);
-    const parsed = contactsFromCsv("Email;First name;Last name;City\nAlice@Shop.gr;Alice;A;Athens\nbad;X;Y;Z\nalice@shop.gr;dup;;\nbob@shop.gr;;;Patra\n");
+    // Φ3 (10): the name columns are the caller's typed choice by exact header; the address column is the one whose cells are addresses.
+    const parsed = contactsFromCsv("Email;First name;Last name;City\nAlice@Shop.gr;Alice;A;Athens\nbad;X;Y;Z\nalice@shop.gr;dup;;\nbob@shop.gr;;;Patra\n", { firstName: "First name", lastName: "Last name" });
     expect(parsed).toEqual({ invalid: 1, duplicates: 1, contacts: [
       { address: "alice@shop.gr", name: "Alice A", attributes: { city: "Athens" } }, { address: "bob@shop.gr", name: "", attributes: { city: "Patra" } }] });
     expect(contactsFromCsv("x@shop.gr,X\ny@shop.gr,Y\n").contacts.map((row) => row.address)).toEqual(["x@shop.gr", "y@shop.gr"]);
     expect(() => contactsFromCsv("name,city\nA,B\n")).toThrow(/e-mail column/);
+    // 23/12: every column and the whole cell (a merge field was cut at 500 characters, the 41st column left out).
+    const wide = contactsFromCsv(`email,${Array.from({ length: 41 }, (_, index) => `f${index}`).join(",")}\nsomeone@example.invalid,${Array(40).fill("v").join(",")},${"w".repeat(600)}\n`).contacts[0]!.attributes;
+    expect([Object.keys(wide).length, wide.f40?.length]).toEqual([41, 600]);
+    // No word in a header decides: an unnamed "name" column stays an attribute, any header names a column, a missing one is refused.
+    expect(contactsFromCsv("email,name\nsomeone@example.invalid,Alice\n").contacts).toEqual([{ address: "someone@example.invalid", name: "", attributes: { name: "Alice" } }]);
+    expect(contactsFromCsv("Note,Πελάτης,Contact\nsee x@old.example.invalid,Βίκυ,v@shop.example.invalid\nok,Νίκος,n@shop.example.invalid\n", { name: "Πελάτης" }).contacts).toEqual([
+      { address: "v@shop.example.invalid", name: "Βίκυ", attributes: { note: "see x@old.example.invalid" } }, { address: "n@shop.example.invalid", name: "Νίκος", attributes: { note: "ok" } }]);
+    expect(contactsFromCsv("Note,Mail\nhi,a@shop.gr\n", { address: "Note" }).contacts).toEqual([]);
+    expect(() => contactsFromCsv("email,name\nsomeone@example.invalid,Alice\n", { name: "Full name" })).toThrow(/column "Full name"/);
     expect(contactsFromText('Write to "Info Desk" <info@example.invalid>, sales@example.invalid. or nobody@').contacts).toEqual([
       { address: "info@example.invalid", name: "Info Desk", attributes: {} }, { address: "sales@example.invalid", name: "", attributes: {} }]);
   });
@@ -108,7 +118,7 @@ describe("Mail Campaigns routes", () => {
       // Suppressions apply on import; invalid and duplicate rows are counted.
       expect((await app.inject({ method: "POST", url: `${cli}/suppressions`, headers: agent, payload: { source: "kits-suppression.csv", items: [{ pattern: "@blocked.gr", reason: "DO_NOT_CONTACT" }, { pattern: "nope", reason: "MANUAL" }] } })).json())
         .toEqual({ added: 1, alreadySuppressed: 0, invalid: 1 });
-      const imported = (await app.inject({ method: "POST", url: `${listCli}/import`, headers: agent, payload: { csv: "email,name\nalice@shop.gr,Alice\nbob@blocked.gr,Bob\nbad,X\nalice@shop.gr,again\ncarol@shop.gr,\n" } })).json();
+      const imported = (await app.inject({ method: "POST", url: `${listCli}/import`, headers: agent, payload: { csv: "email,name\nalice@shop.gr,Alice\nbob@blocked.gr,Bob\nbad,X\nalice@shop.gr,again\ncarol@shop.gr,\n", columns: { name: "name" } } })).json();
       expect(imported).toEqual({ received: 5, invalid: 1, duplicates: 1, suppressed: 1, added: 2, alreadyMembers: 0 });
       expect((await app.inject({ method: "POST", url: `${listCli}/import`, headers: agent, payload: { text: "alice@shop.gr dave@shop.gr" } })).json()).toMatchObject({ added: 1, alreadyMembers: 1 });
       const health = (await app.inject({ method: "GET", url: listApi, headers })).json().health;

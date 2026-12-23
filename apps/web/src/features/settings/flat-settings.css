@@ -6,7 +6,7 @@
   display: grid;
   gap: 0.15rem;
   border: 1px solid var(--room-border, #343638);
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   background: var(--room-surface, #141617);
   padding: 0.3rem;
   box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.38);
@@ -31,9 +31,9 @@
   align-items: center;
   gap: 0.5rem;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   background: transparent;
-  color: var(--room-text, #f4efe5);
+  color: var(--room-text, #eceef2);
   padding: 0.4rem 0.5rem;
   text-align: left;
 }
@@ -113,14 +113,14 @@
 }
 
 .settings-flat-row-copy > strong {
-  color: var(--room-text, #f4efe5);
-  font-size: 0.78rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-sm);
   line-height: 1.3;
 }
 
 .settings-flat-row-copy > small {
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.68rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
   line-height: 1.35;
 }
 
@@ -137,15 +137,17 @@
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.settings-dock.is-fullscreen .settings-flat-row > .dock-kit-button { justify-self: end; }
+
 .settings-flat-row.space-toggle .space-toggle-label {
-  color: var(--room-text, #f4efe5);
-  font-size: 0.78rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-sm);
   line-height: 1.3;
 }
 
 .settings-flat-row.space-toggle .space-toggle-copy small {
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.68rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
   line-height: 1.35;
 }
 
@@ -158,15 +160,67 @@
 }
 
 .settings-flat-subheading strong {
-  color: var(--room-text, #f4efe5);
-  font-size: 0.74rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-xs);
 }
 
 .settings-flat-subheading small,
 .settings-flat-note {
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.68rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
   line-height: 1.4;
+}
+
+.settings-flat-button {
+  min-height: 2rem;
+  padding: 0.3rem 0.8rem;
+}
+
+/* SettingsFold: rows most people never change, behind one line. */
+.settings-fold {
+  min-width: 0;
+  border-top: 1px solid var(--room-border, #303437);
+}
+
+.settings-fold > summary {
+  min-height: 2.7rem;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.settings-fold > summary::-webkit-details-marker { display: none; }
+.settings-fold > summary > .settings-flat-row-copy { flex: 1 1 auto; }
+.settings-fold > summary:focus-visible { outline: 2px solid var(--room-accent, #79b8ff); outline-offset: 2px; }
+
+.settings-fold > summary::after {
+  content: "";
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-inline: auto 0.3rem;
+  border: solid var(--room-muted, #a9adb6);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+
+.settings-fold[open] > summary::after { transform: rotate(135deg); }
+.settings-fold > :not(summary) { margin-inline-start: 0.75rem; }
+
+.settings-disclosure-content > .settings-flat-card > :is(.settings-flat-row, .settings-fold):first-child,
+.settings-disclosure-content > .settings-flat-card > :first-child > .settings-flat-row:first-child {
+  border-top: 0;
+}
+
+/* A section with several cards reads as one list. */
+.settings-disclosure-content > .settings-flat-card + .settings-flat-card > .settings-flat-row:first-child {
+  border-top: 1px solid var(--room-border, #303437);
 }
 
 /* A card's buttons: one row that wraps; in the narrow dock each button takes the row's width it gets, never squeezing text beside it. */
@@ -176,19 +230,29 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
-  border-top: 1px solid var(--room-border, #303437);
-  padding: 0.5rem 0;
+  padding: 0.1rem 0 0.6rem;
 }
 
-.agent-settings-dock:not(.is-fullscreen) .settings-flat-actions > :is(button, a) {
+.settings-dock:not(.is-fullscreen) .settings-flat-actions > :is(button, a) {
   flex: 1 1 auto;
   justify-content: center;
 }
 
+.settings-dock .settings-flat-actions > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 0.8rem;
+  border: 1px solid var(--room-border, #303437);
+  border-radius: var(--space-radius-md);
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-sm);
+  text-decoration: none;
+}
+
 .settings-flat-note {
   margin: 0;
-  border-top: 1px solid var(--room-border, #303437);
-  padding-top: 0.5rem;
+  padding: 0.2rem 0 0.5rem;
 }
 
 .settings-flat-card .empty-mini {
@@ -223,23 +287,23 @@
 }
 
 .settings-flat-metrics dt {
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.65rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
 }
 
 .settings-flat-metrics dd {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
-  color: var(--room-text, #f4efe5);
-  font-size: 0.74rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-xs);
   line-height: 1.3;
 }
 
 .settings-flat-card .validation-result,
 .settings-flat-card .source-control-feedback,
 .settings-flat-card .telegram-feedback {
-  margin-top: 0.45rem;
+  margin-block: 0.45rem;
 }
 
 .telegram-integration-card.settings-flat-card {
@@ -288,7 +352,7 @@
   align-items: center;
   gap: 0.35rem;
   padding: 0 0.7rem;
-  font-size: 0.78rem;
+  font-size: var(--space-font-size-sm);
   font-weight: 600;
 }
 
@@ -315,7 +379,7 @@
 }
 
 .cli-runtime-settings-card .cli-runtime-settings-title > span > strong {
-  font-size: 0.82rem;
+  font-size: var(--space-font-size-sm);
 }
 
 .cli-vpn-settings-card .cli-vpn-profile.settings-flat-vpn,
@@ -371,8 +435,8 @@
 }
 
 .settings-flat-vpn .cli-egress-profile-title .settings-flat-heading-actions > span {
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.64rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
 }
 
 .settings-flat-vpn .cli-egress-profile-helper {
@@ -387,7 +451,7 @@
   border-top: 1px solid #714047;
   padding: 0.5rem 0;
   color: #f0abb4;
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .cli-vpn-remove-confirmation p {
@@ -416,28 +480,13 @@
   align-items: center;
   justify-content: space-between;
   padding: 0.4rem 0.45rem 0.28rem;
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 650;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--room-muted, #a2a7ad);
   border-bottom: 1px solid color-mix(in srgb, var(--room-border, #303437) 60%, transparent);
   user-select: none;
-}
-
-.cli-runtime-settings-columns-actions {
-  display: flex;
-  align-items: center;
-  gap: 1.05rem;
-  padding-right: 0.25rem;
-}
-
-.cli-runtime-settings-columns-actions > span {
-  font-size: 0.6rem;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--room-muted, #a2a7ad);
 }
 
 .settings-flat-card .cli-runtime-settings-row {
@@ -459,11 +508,11 @@
 }
 
 .settings-flat-card .cli-runtime-settings-row.is-disabled .cli-runtime-settings-name strong {
-  color: var(--room-muted, #a7a59e);
+  color: var(--room-muted, #a9adb6);
 }
 
 .settings-flat-card .cli-runtime-settings-name strong {
-  font-size: 0.78rem;
+  font-size: var(--space-font-size-sm);
   font-weight: 550;
 }
 
@@ -480,10 +529,10 @@
   block-size: 1.45rem;
   min-inline-size: 1.45rem;
   min-height: 1.45rem;
-  border-radius: 5px;
+  border-radius: var(--space-radius-sm);
   border: 1px solid color-mix(in srgb, var(--room-border, #303437) 80%, transparent);
   background: color-mix(in srgb, var(--room-surface, #141617) 70%, transparent);
-  color: var(--room-muted, #a7a59e);
+  color: var(--room-muted, #a9adb6);
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -493,9 +542,9 @@
 }
 
 .settings-flat-card .cli-runtime-restart-button:hover:not(:disabled) {
-  border-color: var(--room-accent, #6db7aa);
-  color: var(--room-text, #f4efe5);
-  background: color-mix(in srgb, var(--room-accent, #6db7aa) 15%, transparent);
+  border-color: var(--room-accent, #8fabff);
+  color: var(--room-text, #eceef2);
+  background: color-mix(in srgb, var(--room-accent, #8fabff) 15%, transparent);
 }
 
 .settings-flat-card .cli-runtime-restart-button:disabled {
@@ -515,8 +564,8 @@
 }
 
 .settings-flat-card .cli-runtime-vpn-label {
-  color: var(--room-muted, #a7a59e);
-  font-size: 0.65rem;
+  color: var(--room-muted, #a9adb6);
+  font-size: var(--space-font-size-xs);
   font-weight: 700;
   letter-spacing: 0.03em;
 }
@@ -556,7 +605,7 @@
 }
 
 .settings-flat-tool-list label.selected > .space-toggle-copy {
-  color: var(--room-text, #f4efe5);
+  color: var(--room-text, #eceef2);
   font-weight: 650;
 }
 
@@ -587,14 +636,20 @@
 
 .cli-provider-badge {
   display: inline-block;
-  font-size: 0.62rem;
+  font-size: var(--space-font-size-xs);
   font-weight: 500;
   padding: 0.1rem 0.4rem;
-  border-radius: 4px;
+  border-radius: var(--space-radius-sm);
   background: var(--room-surface-soft, rgba(255, 255, 255, 0.08));
-  color: var(--room-muted, #a7a59e);
+  color: var(--room-muted, #a9adb6);
   line-height: 1.2;
 }
+
+/* A model and its effort are one control: side by side in fullscreen, stacked in the dock. */
+.nous-model-fields { min-width: 0; display: grid; gap: 0.35rem; }
+.nous-model-fields > select { min-width: 0; width: 100%; min-height: 2rem; }
+.settings-dock.is-fullscreen .nous-model-fields { grid-template-columns: minmax(0, 1fr) 7.5rem; }
+.settings-dock .settings-flat-row:has(> .nous-space-routes) { align-items: start; }
 
 /* Nous's Space provider: its routes in the Gateway's order (plan clipboard:52W5YTibb65k). */
 .nous-space-routes {
@@ -603,11 +658,11 @@
   padding-left: 1.1rem;
   display: grid;
   gap: 0.2rem;
-  color: var(--room-text, #f4efe5);
-  font-size: 0.72rem;
+  color: var(--room-text, #eceef2);
+  font-size: var(--space-font-size-xs);
 }
 
 .nous-space-routes small {
-  color: var(--room-muted, #a7a59e);
+  color: var(--room-muted, #a9adb6);
   overflow-wrap: anywhere;
 }

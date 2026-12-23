@@ -9,6 +9,7 @@ import {
 } from "react";
 import { MoreHorizontal, type LucideIcon } from "../ui-theme/app-icons.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import "./flat-settings.css";
 
 export interface SettingsActionMenuItem {
@@ -46,6 +47,7 @@ export function SettingsActionMenu({
   disabled?: boolean;
   label: string;
 }) {
+  const t = useUiText();
   const popupId = `settings-actions-${useId().replaceAll(":", "")}`;
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -178,7 +180,7 @@ export function SettingsActionMenu({
                 }}
               >
                 <Icon aria-hidden="true" />
-                <span>{action.label}</span>
+                <span>{t(action.label)}</span>
               </button>
             );
           })}

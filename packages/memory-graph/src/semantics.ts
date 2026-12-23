@@ -3,8 +3,10 @@ import type { MemoryGraphRecord, MemoryGraphTopicAssignment } from "./types.js";
 const maximumDerivedTopics = 3;
 const maximumSemanticRelationsPerRecord = 3;
 const semanticSimilarityThreshold = 0.18;
+// format: secret-redaction
 const credentialAssignmentPattern = /\b(?:api[_-]?key|secret|token|password)\s*[:=]\s*([^\s,;]+)/giu;
 const credentialKeyPattern = /\bsk-[A-Za-z0-9_-]{8,}\b/giu;
+// format: secret-redaction
 const credentialLikeLabelPattern = /\b(?:sk-[A-Za-z0-9_-]{8,}|(?:api[_-]?key|secret|token|password)\s*[:=]\s*[^\s,;]+)/iu;
 const opaqueIdentifierPattern = /^(?:[a-f0-9]{7,48}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu;
 
@@ -45,7 +47,7 @@ function normalizeTerm(value: string): string {
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()
-    .replace(/ς/g, "σ");
+    .replaceAll("ς", "σ");
 }
 
 function semanticSafeText(value: string): { value: string; excludedTerms: Set<string> } {
@@ -110,7 +112,7 @@ function tokenize(value: string): string[] {
 function semanticBody(body: string): string {
   return body
     .split(/\r?\n/)
-    .filter((line) => !/^\s*-\s*(?:Source|Tags):/i.test(line) && !/<!--\s*space-memory:/i.test(line))
+    .filter((line) => !/^\s*-\s*(?:Source:|Tags:)/i.test(line) && !/<!--\s*space-memory:/i.test(line))
     .join("\n");
 }
 

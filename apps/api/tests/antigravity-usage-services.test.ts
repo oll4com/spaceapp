@@ -149,15 +149,15 @@ describe("antigravity usage services", () => {
                 {
                   displayName: "Gemini Models",
                   buckets: [
-                    { window: "5h", remainingFraction: 0.9987, resetTime: "2026-09-15T16:00:00Z" },
-                    { window: "weekly", remainingFraction: 0.9998, resetTime: "2026-09-22T12:00:00Z" }
+                    { bucketId: "gemini-5h", window: "5h", remainingFraction: 0.9987, resetTime: "2026-09-15T16:00:00Z" },
+                    { bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.9998, resetTime: "2026-09-22T12:00:00Z" }
                   ]
                 },
                 {
                   displayName: "Claude and GPT models",
                   buckets: [
-                    { window: "5h", remainingFraction: 1.0, resetTime: "2026-09-15T16:00:00Z" },
-                    { window: "weekly", remainingFraction: 1.0, resetTime: "2026-09-22T12:00:00Z" }
+                    { bucketId: "3p-5h", window: "5h", remainingFraction: 1.0, resetTime: "2026-09-15T16:00:00Z" },
+                    { bucketId: "3p-weekly", window: "weekly", remainingFraction: 1.0, resetTime: "2026-09-22T12:00:00Z" }
                   ]
                 }
               ]

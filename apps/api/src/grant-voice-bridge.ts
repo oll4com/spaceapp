@@ -24,11 +24,10 @@ const asBuffer = (data: RawData) => Array.isArray(data) ? Buffer.concat(data) : 
 const parse = (data: RawData): Record<string, unknown> | null => {
   try { const value = JSON.parse(asBuffer(data).toString("utf8")); return value && typeof value === "object" ? value : null; } catch { return null; }
 };
-/** "Unexpected server response: 401" (ws) or an HTTP status becomes `<grant>_401`; anything else `<grant>_unreachable`. */
-const failureCode = (grant: string, error: unknown) => {
-  const status = typeof error === "number" ? String(error) : /Unexpected server response: (\d{3})/.exec(error instanceof Error ? error.message : "")?.[1];
-  return status ? `${grant}_${status}` : `${grant}_unreachable`;
-};
+/** A refused handshake becomes `<grant>_<HTTP status>`; any other failure `<grant>_unreachable`. */
+const onFailure = (socket: WebSocket, grant: string, fail: (reason: string) => void) => socket
+  .on("unexpected-response", (_request, response) => fail(`${grant}_${response.statusCode}`))
+  .on("error", () => fail(`${grant}_unreachable`));
 /** The voice the browser asked for when it fits this voice engine; otherwise the model's default. */
 export function grantVoice(tts: GrantVoicePlan["tts"], requested: unknown): string {
   const voice = typeof requested === "string" ? requested : "";
@@ -107,7 +106,7 @@ function speak(plan: GrantVoicePlan, text: string, voice: string, deps: { connec
       else if (message?.type === "done") done("stop");
       else if (message?.type === "error") done("livekit_error");
     });
-    socket.on("error", (error) => done(failureCode("livekit", error)));
+    onFailure(socket, "livekit", done);
     socket.on("close", () => done("livekit_closed"));
     return () => { if (socket.readyState < 2) socket.terminate(); };
   }
@@ -121,10 +120,10 @@ function speak(plan: GrantVoicePlan, text: string, voice: string, deps: { connec
   void (async () => {
     const response = await deps.fetch(request.url, { method: "POST", signal: controller.signal,
       headers: { ...request.headers, "Content-Type": "application/json" }, body: JSON.stringify(request.body) });
-    if (!response.ok || !response.body) { done(failureCode(engine, response.status)); return; }
+    if (!response.ok || !response.body) { done(`${engine}_${response.status}`); return; }
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) audio(Buffer.from(chunk));
     done("stop");
-  })().catch((error) => { if (!controller.signal.aborted) done(failureCode(engine, error)); });
+  })().catch(() => { if (!controller.signal.aborted) done(`${engine}_unreachable`); });
   return () => controller.abort();
 }
 
@@ -185,7 +184,7 @@ export function bridgeGrantVoice(client: WebSocket, options: {
     commit: (text) => event({ type: "committed", text, user_turn: true }),
     fail: (reason) => stop(reason)
   });
-  speech.socket.on("error", (error) => stop(failureCode(plan.stt.engine, error)));
+  onFailure(speech.socket, plan.stt.engine, stop);
   speech.socket.on("close", () => stop(`${plan.stt.engine}_closed`));
 
   client.on("message", (data: RawData, isBinary: boolean) => {

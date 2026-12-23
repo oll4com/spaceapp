@@ -12,8 +12,8 @@ export const STEPLOG_METRIC = "steplog:";
 const DAY_MS = 86_400_000;
 // The reader the operator and the panes run by hand (scripts/space-nous-step-log.mjs), so the review shows the same checks.
 const READER = new URL("../../../../../scripts/space-nous-step-log.mjs", import.meta.url).href;
-type StepEvent = { at: string; step: string; turnId?: string; key?: string; name?: string; reason?: string; args?: unknown };
-type Reader = { parse(text: string): StepEvent[]; coverageReport(events: StepEvent[]): string; costReport(events: StepEvent[]): string; REPEAT_MS: number };
+type StepEvent = { at: string; step: string; turnId?: string; key?: string; name?: string; reason?: string; args?: unknown; result?: unknown; helper?: string };
+type Reader = { parse(text: string): StepEvent[]; coverageReport(events: StepEvent[]): string; costReport(events: StepEvent[]): string; REPEAT_MS: number; WASTE_LINES: Record<string, string>; resentWhole(): (event: StepEvent) => boolean | null };
 const dayFile = (root: string, owner: string, day: string) => join(root, encodeURIComponent(owner), `${day}.jsonl`);
 
 /** The daily review's step-log lines: the RED checks and the waste of the last whole UTC day, as `--coverage` and `--cost` print them. */
@@ -24,12 +24,12 @@ export async function stepLogReview(root: string, owner: string, now: number): P
   const reader = await import(READER) as Reader;
   const events = reader.parse(text);
   const red = reader.coverageReport(events).split("\n").map((line) => line.trim()).filter((line) => /^(RED|MISSING)\b/.test(line));
-  const waste = reader.costReport(events).split("\n").map((line) => line.trim()).filter((line) => /^(Cost:|turns that moved nothing|same call again)/.test(line));
+  const waste = reader.costReport(events).split("\n").map((line) => line.trim()).filter((line) => Object.values(reader.WASTE_LINES).some((lead) => line.startsWith(lead)));
   return [`## Step log ${day} (UTC; node scripts/space-nous-step-log.mjs --coverage, --cost or --turn <id> --day ${day} reads it all)`,
     ...(red.length ? red : ["GREEN: every duty check"]).map((line) => `- ${line}`), ...waste.map((line) => `- ${line}`),
-    "- Each RED check and each repeated call above that no OPEN or DONE line of nous/upgrades/queue.md already names is a cause for order 4, measured by the step log: "
+    "- Each RED check and each tool that sent the same whole answer again above that no OPEN or DONE line of nous/upgrades/queue.md already names is a cause for order 4, measured by the step log: "
     + "metric:steplog:<step>[:<key, tool or reason it starts with>] counts those steps per turn (steplog:line:copilot-round:MAIL, steplog:turn.start:STANDING, steplog:items.held), "
-    + "metric:steplog:repeat:<tool> the same call again within 10 minutes (steplog:repeat:space_queue_status)."];
+    + "metric:steplog:resent:<tool> the same whole answer again within 10 minutes (steplog:resent:space_files_read). Reads repeated with a new answer (--cost: same call again) are no cause."];
 }
 
 /**
@@ -37,9 +37,10 @@ export async function stepLogReview(root: string, owner: string, now: number): P
  * Streamed a line at a time: a day's file is tens of MB and a window reads eight of them.
  */
 export async function countStepLog(root: string, owner: string, metric: string, from: number, to: number): Promise<NousChangeCounts | null> {
-  const parts = metric.split(",").map((part) => /^steplog:(repeat:)?([a-z.]+|space_[a-z0-9_]+)(?::(\S+))?$/i.exec(part.trim()));
+  const parts = metric.split(",").map((part) => /^steplog:(repeat:|resent:)?([a-z.]+|space_[a-z0-9_]+)(?::(\S+))?$/i.exec(part.trim()));
   if (parts.some((part) => !part)) return null;
-  const { REPEAT_MS } = await import(READER) as Reader;
+  const { REPEAT_MS, resentWhole } = await import(READER) as Reader;
+  const isResent = parts.map(() => resentWhole());
   let count = 0, turns = 0;
   const last = new Map<string, number>();
   for (let day = Math.floor(from / DAY_MS) * DAY_MS; day < to; day += DAY_MS) {
@@ -54,9 +55,10 @@ export async function countStepLog(root: string, owner: string, metric: string, 
       const at = Date.parse(event.at);
       if (!(at >= from && at < to)) continue;
       if (event.step === "turn.end") turns += 1;
-      for (const part of parts) {
+      for (const [index, part] of parts.entries()) {
         if (part![1]) {
           if (event.step !== "tool" || event.name !== part![2]) continue;
+          if (part![1] === "resent:") { if (isResent[index]!(event)) count += 1; continue; }
           const key = `${event.name}\u0000${JSON.stringify(event.args ?? null)}`;
           if (at - (last.get(key) ?? -Infinity) < REPEAT_MS) count += 1;
           last.set(key, at);

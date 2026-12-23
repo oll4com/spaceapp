@@ -22,6 +22,7 @@ export type VersionSyncState = { state: "running" | "ok" | "refused" | "failed" 
 export type VersionSyncAnswer = { commit: string | null; version: string; enabled: boolean; last: VersionSyncState | null };
 
 export const VERSION_SYNC_UNIT = "space-version-sync.service";
+const SYSTEMCTL = "/usr/bin/systemctl";
 const bodySchema = z.object({ commit: z.string().regex(/^[0-9a-f]{7,40}$/).optional() }).strict();
 
 /**
@@ -44,7 +45,16 @@ export function registerVersionSyncRoutes(app: FastifyInstance, options: {
   enabled: boolean; root?: string; runner?: Pick<ServerOpsRunner, "run">;
 }) {
   const root = options.root ?? SPACE_INSTALL_ROOT, runner = options.runner ?? hostServerOpsRunner;
-  const last = async (): Promise<VersionSyncState | null> => JSON.parse(await readFile(join(root, "var/version-sync.json"), "utf8").catch(() => "null")) as VersionSyncState | null;
+  const last = async (): Promise<VersionSyncState | null> => {
+    const state = await readFile(join(root, "var/version-sync.json"), "utf8").then((text) => JSON.parse(text) as VersionSyncState).catch(() => null);
+    // A sync that died before writing its end (ENOSPC on host-vm_lab_i, 19/12) left "running" forever and every later POST answered BUSY.
+    // Only a loaded unit that systemd says is not running and has no queued job ends it: the oneshot is "activating" while it works, a
+    // --no-block start waits as Job=<id> while still inactive; a missing unit or no answer stays busy.
+    if (state?.state !== "running") return state;
+    const unit = (await runner.run(SYSTEMCTL, ["show", VERSION_SYNC_UNIT, "--property=LoadState,ActiveState,Job"]).catch(() => "")).split("\n").map((line) => line.trim());
+    return unit.includes("LoadState=loaded") && unit.includes("Job=") && (unit.includes("ActiveState=inactive") || unit.includes("ActiveState=failed"))
+      ? { ...state, state: "failed", reason: "It stopped before it wrote how it ended." } : state;
+  };
   // A link device (the only device whose table lists these routes) or this SpaceApp's ADMIN in person.
   const denied = (request: FastifyRequest, reply: FastifyReply) => {
     if (!request.mobileDevice) options.assertPerson(request);
@@ -65,7 +75,7 @@ export function registerVersionSyncRoutes(app: FastifyInstance, options: {
     if ((await last())?.state === "running") return sendApiError(reply, 409, "VERSION_SYNC_BUSY", "This SpaceApp is already updating itself.");
     if (from === target) return { status: "current", commit: from };
     await writeFile(join(root, "var/version-sync-target"), `${target}\n`);
-    try { await runner.run("/usr/bin/sudo", ["-n", "/usr/bin/systemctl", "--no-block", "start", VERSION_SYNC_UNIT]); } catch {
+    try { await runner.run("/usr/bin/sudo", ["-n", SYSTEMCTL, "--no-block", "start", VERSION_SYNC_UNIT]); } catch {
       return sendApiError(reply, 409, "VERSION_SYNC_UNAVAILABLE", `This SpaceApp cannot start ${VERSION_SYNC_UNIT}; install it with its next deploy.`);
     }
     await recordAudit(options.store, request, { action: "version_sync.requested", targetType: "server", targetId: target, metadata: { from } });
@@ -79,11 +89,13 @@ const execFileAsync = promisify(execFile);
  * the commit this side runs; a 7-40 hex id is the one this side runs when it starts so, else what this side's git resolves it to. Null: unknown.
  */
 export async function fullSyncCommit(given: unknown, local: string | null = null, gitRoot = resolveGitRoot(process.env)): Promise<string | null> {
+  // format: git
   const raw = typeof given === "string" ? given.trim().replace(/^(?:commit|sha|git):/i, "").trim().toLowerCase() : "";
   if (/^[0-9a-f]{40}$/.test(raw)) return raw;
   const empty = given === undefined || given === null || raw === "";
   if (empty && local && /^[0-9a-f]{40}$/.test(local)) return local;
   // DEV3D-030: raw is lowercased, and git knows only "HEAD", not "head".
+  // format: git
   const ref = empty || raw === "head" ? "HEAD" : /^[0-9a-f]{7,40}$/.test(raw) || /^(?:main|dev)$/.test(raw) ? raw : null;
   if (!ref) return null;
   if (!empty && local && /^[0-9a-f]{40}$/.test(local) && local.startsWith(ref)) return local;

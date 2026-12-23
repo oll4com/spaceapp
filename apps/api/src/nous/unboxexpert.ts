@@ -7,12 +7,13 @@ import { SPACE_AGENT_HOME, UBX_GOAL_ID, UBX_MONTHLY_TARGET_EUR, UBX_PLAN_IDS, UB
 import type { SpaceStore } from "@space/runtime";
 import type { MonitoringCopilotService } from "../monitoring-copilot/service.js";
 import type { MailCampaignsService } from "../mail-campaigns/service.js";
-import type { NousRequests } from "./requests.js";
+import { UNBOXEXPERT_OPTIN } from "../mail-campaigns/site-optin.js";
 
 export const UBX_SNAPSHOT_PATH = join(SPACE_AGENT_HOME, "agent-workspace/reports/unboxexpert-100k/data/nous-status.json");
 export const UBX_SNAPSHOT_STALE_MS = 120_000;
 const REMOTE_SOURCES = [
   ["traffic", "Visitors and partner clicks"], ["sales", "Sales and commissions"], ["analytics", "Google Analytics and Search Console"],
+  ["catalog", "Items and categories"], ["accounts", "Site accounts"],
   ["site", "Site health"], ["feeds", "Catalog and feeds"], ["queue", "UnboxExpert deploy queue"]
 ] as const;
 type Table = UnboxExpertSource["tables"][number];
@@ -62,7 +63,7 @@ interface Dependencies {
   notifications(owner: string): Promise<SpaceNotification[]>;
   requests(owner: string): Promise<NousOperatorRequest[]>;
   monitoring?: Pick<MonitoringCopilotService, "alerts">;
-  campaigns?: Pick<MailCampaignsService, "campaigns" | "stats">;
+  campaigns?: Pick<MailCampaignsService, "campaigns" | "stats" | "list">;
   publicDistribution?: boolean;
   snapshotPath?: string;
   now?(): number;
@@ -131,16 +132,6 @@ async function projectSources(deps: Dependencies, owner: string, at: string): Pr
   return [work, attention, problems];
 }
 
-export async function unboxExpertRequests(requests: Pick<NousRequests, "page">, owner: string): Promise<NousOperatorRequest[]> {
-  const rows: NousOperatorRequest[] = [];
-  for (let before: string | undefined; ;) {
-    const page = await requests.page(owner, { limit: 100, ...(before ? { before } : {}) });
-    rows.push(...page.requests);
-    if (!page.hasMore || !page.requests.length) return rows;
-    before = page.requests.at(-1)!.messageId;
-  }
-}
-
 async function campaignSource(deps: Dependencies, owner: string, at: string): Promise<UnboxExpertSource> {
   const result = source("campaigns", "Mail campaigns", "UNREAD", "Not read: Mail campaigns is unavailable.");
   if (!deps.campaigns) return result;
@@ -150,6 +141,13 @@ async function campaignSource(deps: Dependencies, owner: string, at: string): Pr
     const stats = await Promise.allSettled(campaigns.map((campaign) => deps.campaigns!.stats(owner, campaign.id)));
     result.state = stats.some((entry) => entry.status === "rejected") ? "ERROR" : "OK";
     result.observedAt = at;
+    // One unread campaign makes a total unknown, never smaller.
+    const total = (read: (value: Awaited<ReturnType<MailCampaignsService["stats"]>>) => number) =>
+      stats.reduce<number | null>((sum, entry) => sum === null || entry.status === "rejected" ? null : sum + read(entry.value), 0);
+    const newsletter = await deps.campaigns.list(owner, UNBOXEXPERT_OPTIN.listId).catch(() => null);
+    result.metrics = [{ id: "subscribers", label: "Newsletter subscribers", value: newsletter?.health.sendable ?? null, unit: "COUNT" },
+      { id: "sent", label: "Campaign mails sent", value: total((value) => value.byStatus.SENT ?? 0), unit: "COUNT" },
+      { id: "replied", label: "Campaign replies", value: total((value) => value.replied), unit: "COUNT" }];
     result.detail = "Selected by the project's sender IDs and account ownership. Sent means accepted by the transport; delivery is not inferred from sent counts.";
     result.tables.push(table("campaigns", "Campaigns and deliverability", [["name", "Campaign"], ["status", "Status"], ["sent", "Sent"], ["queued", "Queued"], ["bounced", "Bounces"], ["replied", "Replies"], ["complained", "Complaints"], ["read", "Read status"]], campaigns.map((campaign, index) => {
       const read = stats[index]!;
@@ -165,7 +163,8 @@ async function campaignSource(deps: Dependencies, owner: string, at: string): Pr
 export function createUnboxExpert(deps: Dependencies) {
   const now = deps.now ?? Date.now;
   let cache: { at: number; pending: Promise<UnboxExpertReport> } | null = null;
-  return {
+  const service = {
+    async status(owner: string, id?: string) { return ubxStatus(await service.report(owner), id); },
     async report(owner: string): Promise<UnboxExpertReport> {
       const generatedAt = new Date(now()).toISOString();
       const base = { schemaVersion: 1, generatedAt, refreshMs: UBX_REFRESH_MS, goalId: UBX_GOAL_ID, monthlyTargetEur: UBX_MONTHLY_TARGET_EUR } as const;
@@ -178,6 +177,16 @@ export function createUnboxExpert(deps: Dependencies) {
       return pending;
     }
   };
+  return service;
+}
+
+/** Token cost 22/12: the whole report was 128k characters, so all 117 reads of 3 days paid for its first 40k, cut mid-table, and missed the last sources. */
+function ubxStatus(report: UnboxExpertReport, id?: string): { ok: boolean; display: string; result: string } {
+  if (id === undefined) return { ok: true, display: "Read UnboxExpert status", result: JSON.stringify({ ...report,
+    sources: report.sources.map((entry) => ({ ...entry, tables: entry.tables.map((part) => ({ id: part.id, label: part.label, rows: part.rows.length })) })) }) };
+  const found = report.sources.find((entry) => entry.id === id);
+  return found ? { ok: true, display: `Read UnboxExpert ${found.label}`, result: JSON.stringify(found) }
+    : { ok: false, display: "No such UnboxExpert source", result: `source is one of: ${report.sources.map((entry) => entry.id).join(", ")}` };
 }
 
 export function registerUnboxExpertRoute(app: FastifyInstance, service: ReturnType<typeof createUnboxExpert>, deps: {

@@ -24,6 +24,7 @@ import { clearLifecycleDebugEvents, readLifecycleDebugSnapshot } from "../src/li
 import { publishCliVpnRoutingStatus, resetCliVpnRoutingStatusForTests } from "../src/cli-vpn-routing.js";
 import { api as liveApi } from "../src/live-api.js";
 
+import { noteChatPaneReady } from "../src/features/pane-visibility/server-modules.js";
 import { __dirname, paginated, isRoomCatalogRequest, userLinks, cliRuntime, cliRuntimeRegistry, roomPayload, pane, reviewPanes, terminalPanes, chatPanes, agentSession, setViewport, openDesktopMenu, workspaceAction, openSettingsSection, openCliDockSection, setWarmRoomTelemetry, deferred, installFetchFixture, showMinimizedBar } from "./responsive-shell-fixture.js";
 
 // Each test renders the full live App shell in jsdom, where role queries recompute styles for
@@ -311,7 +312,6 @@ describe("Space responsive shell", () => {
   it("routes SSE events to one runtime category and polls only after the stream is unavailable", () => {
     expect(roomRefreshCategoriesForEvent("PANE_CREATED")).toEqual(["panes"]);
     expect(roomRefreshCategoriesForEvent("TURN_COMPLETED")).toEqual(["turns"]);
-    expect(roomRefreshCategoriesForEvent("SWARM_TASK_UPDATED")).toEqual(["swarm"]);
     expect(roomRefreshCategoriesForEvent("ARTIFACT_CREATED")).toEqual([]);
 
     expect(shouldUseEventStreamFallback("connected")).toBe(false);
@@ -580,6 +580,20 @@ describe("Space responsive shell", () => {
     });
 
     expect(await screen.findByLabelText("Browser 1 agent 1")).toBeTruthy();
+  });
+
+  it("offers no Open Chat quick start when the server has no chat pane (public install)", async () => {
+    setViewport(1440, 900);
+    installFetchFixture({ panes: [] });
+    noteChatPaneReady({ isChatPaneReady: false });
+    try {
+      render(<App />);
+      expect(await screen.findByRole("heading", { name: "Start your workspace" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Open CLI" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Open Chat" })).toBeNull();
+    } finally {
+      noteChatPaneReady({ isChatPaneReady: true });
+    }
   });
 
   it("restores quick-start actions and shows the API error when pane creation fails", async () => {
@@ -1193,7 +1207,7 @@ describe("Space responsive shell", () => {
     const drawer = await screen.findByRole("dialog", { name: "Workspace" });
     expect(await within(drawer).findByRole("region", { name: "Settings dock" })).toBeTruthy();
     await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
-    const focusable = Array.from(drawer.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'));
+    const focusable = Array.from(drawer.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')).filter((element) => !element.closest("[hidden]"));
     focusable.at(-1)?.focus();
     fireEvent.keyDown(drawer, { key: "Tab" });
     expect(document.activeElement).toBe(within(drawer).getByRole("textbox", { name: "Find an action" }));
@@ -1800,7 +1814,7 @@ describe("Space responsive shell", () => {
     expect(within(resources).getByRole("button", { name: "Close Resources" })).toBeTruthy();
     // The Resources overview: CLI sessions, CPU/RAM with latency, and alerts; the AI row only when an account exists
     // (plan clipboard:sJpyQIBFGszW); the embedded view has no expand toggle.
-    for (const metric of [/^CLI sessions/, /^System.*Latency.*CPU.*RAM/, /^(Alerts & thresholds|\d+ alerts? need attention|Some measurements are unavailable)$/]) {
+    for (const metric of [/^CLI sessions/, /^System.*Latency.*CPU.*RAM/, /^(Alerts & thresholds|\d+ alerts? needs? attention|Some measurements are unavailable)$/]) {
       expect(within(resources).getByRole("button", { name: metric })).toBeTruthy();
     }
     expect(within(resources).queryByRole("button", { name: /^Connection/ })).toBeNull();
@@ -1844,7 +1858,7 @@ describe("Space responsive shell", () => {
     expect(css).toContain("width: var(--terminal-upload-badge-size);");
     expect(css).toContain("min-height: 0;");
     // Photo colors follow the active theme, accent and color mode; no per-mode copies.
-    expect(css).toContain("--photo-accent: var(--modern-accent, var(--room-accent, #6db7aa));");
+    expect(css).toContain("--photo-accent: var(--modern-accent, var(--room-accent, #8fabff));");
     expect(css).not.toMatch(/data-color-mode="light"[^{]*\.terminal-upload-/);
   });
 
@@ -5029,7 +5043,7 @@ describe("Space responsive shell", () => {
     expect(css).toContain("prefers-reduced-motion: reduce");
     expect(css).toContain('button[aria-expanded="true"]:has(> svg)');
     expect(css).toContain('button[aria-pressed="true"]:has(> svg)');
-    expect(css).toContain("--active-icon-border: #ff4d5e;");
+    expect(css).toContain("--active-icon-border: #8fabff;");
     expect(css.lastIndexOf('button[aria-expanded="true"]:has(> svg)')).toBeGreaterThan(css.lastIndexOf(".space-shell[data-room-theme] button:hover"));
     expect(css).toMatch(/\.space-brand-control \{[^}]*width: var\(--toolbar-control-size\);[^}]*height: var\(--toolbar-control-size\);/);
     expect(css).not.toContain("--space-brand-reserved-space");
@@ -5050,7 +5064,7 @@ describe("Space responsive shell", () => {
     );
     expect(roomToolbarRules.flatMap((rule) => rule.selectors)).toEqual(expect.arrayContaining([
       ".toolbar-actions-scroll", ".toolbar-lb-strip", ".pane-actions", ".board", ".board-toolbar",
-      ".room-toolbar-floating-controls", ".space-brand-control", '.space-shell button[aria-expanded="true"]:has(> svg):where(:not(.side-surface-room-panel *))'
+      ".room-toolbar-floating-controls", ".space-brand-control", '.space-shell button[aria-expanded="true"]:has(> svg):where(:not(.side-surface *, .workspace-dock-detail *))'
     ]));
     expect(roomToolbarRules
       .filter((rule) => rule.declarations.includes("!important"))

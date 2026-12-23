@@ -18,6 +18,7 @@ import {
   APP_DIAGNOSTICS_PERFORMANCE_EVENT,
   parseAppDiagnosticsPerformanceDetail
 } from "./app-diagnostics-performance.js";
+import { startLayoutReadProbe } from "./layout-read-probe.js";
 
 type AppDiagnosticsEventInput = AppDiagnosticsTechnicalEvent extends infer Event
   ? Event extends AppDiagnosticsTechnicalEvent
@@ -57,6 +58,7 @@ type UploadFailure = Error & { code?: string; status?: number };
 const diagnosticsPathPattern = /^\/api\/(?:auth\/csrf|app-diagnostics|admin\/app-diagnostics)(?:\/|$)/;
 const safeNamePattern = /^[A-Za-z][A-Za-z0-9._:-]{0,99}$/;
 const safeIdPattern = /^[A-Za-z0-9][A-Za-z0-9:_-]{5,99}$/;
+// format: id-prefix
 const safeCorrelationIdPattern = /^(?:correlation|req|request|trace):[A-Za-z0-9_-]{3,80}$/;
 const maxSnapshotPayloadBytes = 240 * 1024;
 const flickerMutationThreshold = 6;
@@ -75,31 +77,35 @@ const normalizedErrorNames = new Set([
   "NetworkError", "NotAllowedError", "RangeError", "ReferenceError", "ResourceError",
   "SyntaxError", "TypeError", "URIError", "UnhandledRejection"
 ]);
+// format: secret-redaction
 const sensitiveTechnicalNamePattern = /(api[_-]?key|authorization|bearer|cookie|credential|password|secret|session|token)/i;
 
 type LongFrameScript = { invokerType: string; invoker?: string; sourceURL?: string; sourceFunctionName?: string; sourceCharPosition?: number; duration: number; forcedStyleAndLayoutDuration?: number };
 const longFrameInvokerTypes = ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script"] as const;
 
+function scriptName(value: string | undefined): string | undefined {
+  // Element ids ("BUTTON#x.onclick") and URLs never leave the page.
+  const cleaned = value && !/[/?]/.test(value) ? value.replace(/#[^.]*/g, "").replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 100) : "";
+  return /^[A-Za-z0-9]/.test(cleaned) && !sensitiveTechnicalNamePattern.test(cleaned) ? cleaned : undefined;
+}
+
+function scriptFile(sourceURL: string | undefined): string | undefined {
+  try {
+    const url = sourceURL ? new URL(sourceURL, window.location.href) : null;
+    return url ? url.origin === window.location.origin ? scriptName(url.pathname.split("/").pop()) : "external" : undefined;
+  } catch { return undefined; }
+}
+
 function longTaskScript(script: LongFrameScript, frameLayout?: number) {
   const invokerType = longFrameInvokerTypes.find((type) => type === script.invokerType);
   if (!invokerType) return undefined;
-  const name = (value: string | undefined) => {
-    // Element ids ("BUTTON#x.onclick") and URLs never leave the page.
-    const cleaned = value && !/[/?]/.test(value) ? value.replace(/#[^.]*/g, "").replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 100) : "";
-    return /^[A-Za-z0-9]/.test(cleaned) && !sensitiveTechnicalNamePattern.test(cleaned) ? cleaned : undefined;
-  };
-  let sourceFile: string | undefined;
-  try {
-    const url = script.sourceURL ? new URL(script.sourceURL, window.location.href) : null;
-    sourceFile = url ? url.origin === window.location.origin ? name(url.pathname.split("/").pop()) : "external" : undefined;
-  } catch { sourceFile = undefined; }
   const charPosition = script.sourceCharPosition;
   const ms = (value: number | undefined) => typeof value === "number" && Number.isFinite(value) ? Math.min(120_000, Math.max(0, value)) : undefined;
   return {
     invokerType,
-    invoker: name(script.invoker),
-    sourceFile,
-    sourceFunctionName: name(script.sourceFunctionName),
+    invoker: scriptName(script.invoker),
+    sourceFile: scriptFile(script.sourceURL),
+    sourceFunctionName: scriptName(script.sourceFunctionName),
     sourceCharPosition: Number.isInteger(charPosition) && charPosition! >= -1 ? Math.min(charPosition!, 1_000_000_000) : undefined,
     durationMs: Math.min(120_000, Math.max(0, script.duration)),
     forcedLayoutMs: ms(script.forcedStyleAndLayoutDuration),
@@ -576,10 +582,31 @@ export function createAppDiagnosticsCollector(
       visibilityState: document.visibilityState
     });
   };
+  let finishRoomLayoutReads: (() => void) | null = null;
+  // From the start of a room switch to the end of its task, which includes React's synchronous commit.
+  const measureRoomLayoutReads = (roomId: string | undefined) => {
+    finishRoomLayoutReads?.();
+    const stopProbe = startLayoutReadProbe();
+    const timer = window.setTimeout(() => finishRoomLayoutReads?.(), 0);
+    finishRoomLayoutReads = () => {
+      finishRoomLayoutReads = null;
+      window.clearTimeout(timer);
+      const { count, durationMs, sites } = stopProbe();
+      const event = { category: "PERFORMANCE", metric: "ROOM_LAYOUT_READ", ...(roomId ? { roomId } : {}) } as const;
+      record({ ...event, phase: "COMPLETE", durationMs, totalCount: count });
+      for (const site of sites) record({
+        ...event, phase: "SAMPLE", durationMs: site.durationMs, totalCount: site.count,
+        layoutRead: { property: site.property, frames: site.frames.map((frame) => ({
+          sourceFile: scriptFile(frame.url), sourceFunctionName: scriptName(frame.functionName), line: frame.line, column: frame.column
+        })) }
+      });
+    };
+  };
   const onPerformanceMetric = (event: Event) => {
     if (!(event instanceof CustomEvent)) return;
     const detail = parseAppDiagnosticsPerformanceDetail(event.detail);
     if (detail) record(detail);
+    if (detail?.metric === "ROOM_PRESENTATION" && detail.phase === "START") measureRoomLayoutReads(detail.roomId);
   };
   const onPageShow = () => record({ category: "LIFECYCLE", event: "PAGE_SHOW" });
   const onPageHide = () => {
@@ -902,6 +929,7 @@ export function createAppDiagnosticsCollector(
     stats: currentStats,
     stop: () => {
       if (stopped) return;
+      finishRoomLayoutReads?.();
       stopped = true;
       terminalRenderSampler.stop();
       uploadAbort?.abort();

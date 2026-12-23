@@ -14,6 +14,7 @@ export function safeBrowserObservationUrl(raw: string | null): string | null {
     // A fragment carries implicit-flow and magic-link tokens (#access_token=...): never echoed (15/11 23:20 transcript leak).
     url.hash = "";
     for (const key of Array.from(url.searchParams.keys())) {
+      // format: secret-redaction
       if (/(auth|code|credential|key|pass|secret|session|ticket|token)/i.test(key)) {
         url.searchParams.set(key, "[REDACTED]");
       }

@@ -116,6 +116,12 @@ describe("observeActivityExecution", () => {
       .rejects.toBeInstanceOf(CancelledFailure);
     expect(logs.records.at(-1)).toMatchObject({ level: "warn", outcome: "CANCELLED", category: "CANCELLED" });
 
+    // The exact class name decides; a name that only contains such a word does not.
+    for (const [name, reasonCode] of [["TimeoutError", "ACTIVITY_TIMEOUT"], ["SpaceNotFoundError", "STATE_NOT_FOUND"], ["CancelledOrderError", "ACTIVITY_ERROR"]]) {
+      await expect(observeActivityExecution(info(), [], async () => { throw Object.assign(new Error(secretPrompt), { name }); }, { metrics })).rejects.toThrow();
+      expect(logs.records.at(-1)).toMatchObject({ outcome: "FAILED", reasonCode });
+    }
+
     await expect(observeActivityExecution(info(), [], async () => { throw new TypeError(secretPrompt); }, { metrics })).rejects.toThrow();
     expect(logs.records.at(-1)).toMatchObject({ outcome: "FAILED", reasonCode: "ACTIVITY_ERROR", category: "INTERNAL", errorName: "TypeError" });
 

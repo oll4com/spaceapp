@@ -48,7 +48,7 @@ export async function dnsCheck(dns: LabDns, sender: Pick<MailSender, "domain" | 
   const spf = (await dns.txt(sender.domain)).filter((record) => /^v=spf1\b/i.test(record));
   if (spf.length !== 1) { fails++; findings.push(spf.length ? "more than one SPF record" : "no SPF record"); fixes.push(`publish one TXT "v=spf1 ... ${what} ~all" on ${sender.domain}`); }
   else if (!auth.spf(spf[0]!, egressIp)) { fails++; findings.push(`SPF does not allow this route (${what})`); fixes.push(`add ${what} to the SPF record of ${sender.domain}`); }
-  else if (/\+all/.test(spf[0]!)) { fails++; findings.push("SPF ends in +all (anyone may send)"); fixes.push("end the SPF record with ~all or -all"); }
+  else if (spf[0]!.toLowerCase().split(/\s+/).some((term) => term === "+all" || term === "all")) { fails++; findings.push("SPF ends in +all (anyone may send)"); fixes.push("end the SPF record with ~all or -all"); }
   const selector = sender.config.route === "SMTP" && sender.config.dkim ? sender.config.dkim.selector : auth.selector;
   const dkim = (await dns.txt(`${selector}._domainkey.${sender.domain}`)).find((record) => /(^|;)\s*p=[A-Za-z0-9+/]/.test(record));
   if (!dkim) { fails++; findings.push(`no DKIM key at ${selector}._domainkey.${sender.domain}`); fixes.push(`publish the route's DKIM key (selector ${selector}) for ${sender.domain}`); }
@@ -90,7 +90,7 @@ export async function dnsblCheck(dns: LabDns, sender: Pick<MailSender, "domain" 
     const reversed = egressIp.split(".").reverse().join(".");
     for (const list of IP_LISTS) if (await listed(reversed, list)) { fails++; findings.push(`${egressIp} is listed on ${list}`); fixes.push(`request delisting of ${egressIp} at ${list} and find what sent spam from it`); }
   }
-  for (const domain of [...new Set([sender.domain, ...linkDomains])].slice(0, 10)) {
+  for (const domain of new Set([sender.domain, ...linkDomains])) {
     for (const list of DOMAIN_LISTS) if (await listed(domain, list)) { fails++; findings.push(`${domain} is listed on ${list}`); fixes.push(`remove links to ${domain} or get it delisted at ${list}`); }
   }
   if (unknown.length) findings.push(`not answered (needs a registered resolver): ${[...new Set(unknown)].join(", ")}`);
@@ -119,17 +119,17 @@ export function lintCheck(content: Pick<MailTemplateContent, "subject" | "prehea
   const findings: string[] = []; const fixes: string[] = []; let fails = 0; let warns = 0;
   const htmlBytes = Buffer.byteLength(content.html, "utf8");
   if (htmlBytes > 90_000) { fails++; findings.push(`HTML is ${Math.round(htmlBytes / 1024)} KB`); fixes.push("cut the HTML under 90 KB (Gmail clips at 102 KB and hides the unsubscribe line)"); }
-  const visible = content.html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, "").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
-  const images = (content.html.match(/<img\b/gi) ?? []).length;
+  const visible = content.html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, "").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim(); // format: html
+  const images = (content.html.match(/<img\b/gi) ?? []).length; // format: html
   if (images && visible.length < 200) { warns++; findings.push(`${images} image(s) with only ${visible.length} characters of text`); fixes.push("write the offer in real text; images alone read as spam and show nothing when images are off"); }
   if (content.text.trim().length < Math.min(200, visible.length / 3)) { warns++; findings.push("the plain-text part is much shorter than the HTML"); fixes.push("make the plain-text part say what the HTML says"); }
-  if (/<img\b(?![^>]*\balt=)/i.test(content.html)) { warns++; findings.push("images without alt text"); fixes.push("give every image an alt text"); }
+  if (/<img\b(?![^>]*\balt=)/i.test(content.html)) { warns++; findings.push("images without alt text"); fixes.push("give every image an alt text"); } // format: html
   const domains = linkDomains(`${content.html}\n${content.text}`);
   const short = domains.filter((domain) => SHORTENERS.test(domain));
   if (short.length) { fails++; findings.push(`link shorteners: ${short.join(", ")}`); fixes.push("link to the real page on our own domain"); }
   const foreign = domains.filter((domain) => !domain.endsWith(senderDomain) && !SHORTENERS.test(domain));
   if (foreign.length > 3) { warns++; findings.push(`links to ${foreign.length} other domains`); fixes.push("keep links on the brand's own domain"); }
-  if (/(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(px)?\b)/i.test(content.html)) { fails++; findings.push("hidden text in the template"); fixes.push("remove hidden text (the server adds the preheader itself)"); }
+  if (/(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(px)?\b)/i.test(content.html)) { fails++; findings.push("hidden text in the template"); fixes.push("remove hidden text (the server adds the preheader itself)"); } // format: html
   if (content.subject.length > 78) { warns++; findings.push(`the subject is ${content.subject.length} characters`); fixes.push("keep the subject under about 60 characters"); }
   const letters = content.subject.replace(/[^\p{L}]/gu, "");
   if (letters.length >= 8 && letters === letters.toUpperCase()) { warns++; findings.push("the subject is in capitals"); fixes.push("write the subject in sentence case"); }

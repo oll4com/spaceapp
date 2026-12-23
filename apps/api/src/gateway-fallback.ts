@@ -1,3 +1,5 @@
+/** Every route refused, or answered nothing usable. */
+export class GatewayNoRoomError extends Error {}
 /** One route on Space Gateway's chat completions: `/v1` is the Codex pool, `/pools/<provider>/v1` a key pool. */
 /** `timeoutMs` overrides the caller's for this route (a reasoning model asked last needs longer than the free pools before it). */
 export type GatewayRoute = { path: string; model: string; body?: Record<string, unknown>; timeoutMs?: number };
@@ -11,10 +13,10 @@ export type GatewayMessage = { content?: unknown; executed_tools?: unknown; mode
 export const FREE_POOLS: readonly GatewayRoute[] = [{ path: "/pools/gemini/v1", model: "gemini-3-flash-preview" },
   { path: "/pools/gemini/v1", model: "gemini-3.5-flash-lite" }, { path: "/pools/groq/v1", model: "openai/gpt-oss-120b" }];
 /**
- * The granted pools (Adaption $1500, Z.AI $300 to 5/1/2027), asked before the free tiers by the API's non-Nous background asks (Dot, the card translator):
+ * The granted pools (Adaption $2,481.88, Z.AI $300 to 5/1/2027), asked before the free tiers by the API's non-Nous background asks (Dot, the card translator):
  * on 7/12 the free tiers were spent by 17:00 BKK while these sat idle. Never Nous (operator rule 13/11) and never code work.
  */
-export const GRANTED_POOLS: readonly GatewayRoute[] = [{ path: "/pools/adaption/v1", model: "deepseek-v4-flash" }, { path: "/pools/zai/v1", model: "glm-4.7" }];
+export const GRANTED_POOLS: readonly GatewayRoute[] = [{ path: "/pools/adaption/v1", model: "deepseek-v4.1-flash-1017" }, { path: "/pools/zai/v1", model: "glm-4.7" }];
 // shortcut: a Codex 429 rests Codex 30 minutes because the pool's refusal names no reset; read the reset once Space Gateway sends it.
 const CODEX_REST_MS = 30 * 60_000;
 const POOL_REST_MS = 5 * 60_000;
@@ -63,6 +65,6 @@ export function createGatewayFallback(fetchImpl?: typeof fetch) {
       refused.push(`${route.model} ${response ? (response.ok ? "empty" : response.status) : "unreachable"}`);
     }
     if (cut) return cut;
-    throw new Error(`Space Gateway found no route with room: ${refused.join(", ")}.`);
+    throw new GatewayNoRoomError(`Space Gateway found no route with room: ${refused.join(", ")}.`);
   };
 }

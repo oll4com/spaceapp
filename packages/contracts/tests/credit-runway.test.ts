@@ -20,7 +20,7 @@ describe("creditRunway", () => {
     expect(row!.pauseUntil).toBe("2027-05-31T00:00:00.000Z");
     expect(row!.targetPerDay).toBeCloseTo(400 / 182);
   });
-  it("calls a slow grant underused, a paced one on track, and leaves out seats, counts, expired, unused and unapproved lines", () => {
+  it("calls a slow grant underused, a paced one on track, and leaves out seats, counts, expired and unapproved lines", () => {
     const rows = creditRunway([
       program("slow", [line({ used: amount(30), validUntil: "2027-01-19T00:00:00Z" })]),
       program("paced", [line({ used: amount(500), validUntil: "2027-01-19T00:00:00Z" })]),
@@ -30,12 +30,26 @@ describe("creditRunway", () => {
       program("applied", [line({ used: amount(1), validUntil: "2027-06-01T00:00:00Z" })], { status: "APPLIED" }),
       program("codes", [line({ total: { text: "20 codes", value: 20, currency: null }, used: { text: "14", value: 14, currency: null }, validUntil: "2027-06-01T00:00:00Z" })])
     ], now);
-    expect(rows.map((row) => [row.programId, row.verdict])).toEqual([["slow", "UNDERUSED"], ["paced", "ON_TRACK"]]);
+    // Operator 21/12: an approved credit not used yet (the second Azure) is shown, as underused.
+    expect(rows.map((row) => [row.programId, row.verdict])).toEqual([["slow", "UNDERUSED"], ["unused", "UNDERUSED"], ["paced", "ON_TRACK"]]);
     // The slow one lasts past its expiry: no run-out date.
     expect(rows[0]!.runOutAt).toBeNull();
   });
   it("says not measured, and stale, when a line has no usage reading", () => {
     const [row] = creditRunway([program("civo", [line({ usageAt: null, validUntil: "2027-05-31T00:00:00Z" })])], now);
     expect(row).toMatchObject({ verdict: "NOT_MEASURED", stale: true, perDay: null });
+  });
+  it("shows a money program with no credit line (AWS, UpCloud) from its amount, not measured; never a perk, an unused one or one with a line", () => {
+    const money = { givesMoney: true, amount: { text: "$10,000 AWS credits", value: 10_000, currency: "USD" } } as Partial<NousProgram>;
+    const rows = creditRunway([
+      program("aws", [], { ...money, validUntil: "2028-12-08T00:00:00Z" }),
+      program("b2", [line({ status: "PENDING" })], money),
+      program("perk", [], { ...money, givesMoney: false }),
+      program("idle", [], { ...money, usage: { state: "UNUSED", evidence: "x", checkedAt: null } } as Partial<NousProgram>),
+      program("lined", [line({ used: amount(500), validUntil: "2027-01-19T00:00:00Z" })], money)
+    ], now);
+    expect(rows.map((row) => [row.programId, row.verdict, row.what])).toEqual([["aws", "NOT_MEASURED", "$10,000 AWS credits"], ["b2", "NOT_MEASURED", "$10,000 AWS credits"],
+      ["lined", "ON_TRACK", "Credits"]]);
+    expect(rows[0]).toMatchObject({ total: 10_000, currency: "USD", used: null, endAt: "2028-12-08T00:00:00.000Z" });
   });
 });

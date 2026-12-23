@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
-  ENGINEER_ACTIVE_STATUSES, ENGINEER_CLOSED_STATUSES, ENGINEER_MAX_ATTEMPTS, ENGINEER_STATUS_MOVES, engineerAreaConflict, engineerDedupeKey, engineerPickNext,
+  ENGINEER_ACTIVE_STATUSES, ENGINEER_CLOSED_STATUSES, ENGINEER_LEASE_MS, ENGINEER_MAX_ATTEMPTS, ENGINEER_STATUS_MOVES, engineerAreaConflict, engineerDedupeKey, engineerPickNext,
   type EngineerEvent, type EngineerEventType, type EngineerMemory, type EngineerProject, type EngineerProjectStatus, type EngineerProjectSubmit
 } from "@space/contracts";
 import { rollbackKeepingError } from "./rollback.js";
@@ -16,14 +16,17 @@ const plusMs = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOSt
 const isActive = (status: EngineerProjectStatus) => ENGINEER_ACTIVE_STATUSES.includes(status);
 
 export interface EngineerProjectFilter { statuses?: EngineerProjectStatus[]; /** No limit: every matching project. */ limit?: number; /** Newest updated first (a page of finished projects). */ recent?: boolean }
-export type EngineerTriagePatch = Partial<Pick<EngineerProject, "kind" | "title" | "brief" | "priority" | "areas" | "planId">>;
+/** `model: null` clears the required model; an omitted one keeps it. */
+export type EngineerTriagePatch = Partial<Pick<EngineerProject, "kind" | "title" | "brief" | "priority" | "areas" | "planId" | "model">>;
 /** Fields a status move may set alongside the status. */
-export type EngineerMovePatch = Partial<Pick<EngineerProject, "paneId" | "model" | "worktree" | "branch" | "blockedReason">> & { ticket?: string };
+/** No `model`: it is the model the lead required at triage, never the running worker's. */
+export type EngineerMovePatch = Partial<Pick<EngineerProject, "paneId" | "worktree" | "branch" | "blockedReason">> & { ticket?: string };
 export type EngineerMemoryCreateRecord = Omit<EngineerMemory, "id" | "uses" | "lastUsedAt" | "createdAt" | "updatedAt">;
 export interface EngineerMemoryQuery { query?: string | null; kinds?: EngineerMemory["kind"][]; area?: string | null; limit?: number }
 export type EngineerEventCreateRecord = Omit<EngineerEvent, "id" | "createdAt">;
 export interface EngineerEventFilter { projectId?: string; types?: EngineerEventType[]; limit?: number }
-export interface EngineerLeaseExpiry { requeued: EngineerProject[]; blocked: EngineerProject[] }
+/** `kept`: its CLI tab is still open, so it holds the project for one more lease. */
+export interface EngineerLeaseExpiry { requeued: EngineerProject[]; blocked: EngineerProject[]; kept: EngineerProject[] }
 
 export interface EngineerCopilotRepository {
   /** A new project, or the open project with the same dedupe key (`duplicate: true`) and a DUPLICATE event on it. */
@@ -34,7 +37,8 @@ export interface EngineerCopilotRepository {
   /** Changes a QUEUED or READY project and makes it READY; null otherwise. */
   triage(owner: string, id: string, patch: EngineerTriagePatch): Promise<EngineerProject | null>;
   /** The next READY project whose areas no active project holds becomes LEASED (one owner-wide lock, so two ticks never take one area twice). */
-  leaseNext(owner: string, leaseMs: number): Promise<EngineerProject | null>;
+  /** The next READY project with free areas that requires no model or `model`. */
+  leaseNext(owner: string, leaseMs: number, model: string): Promise<EngineerProject | null>;
   /** A move ENGINEER_STATUS_MOVES allows; an active target renews the lease, READY frees the pane, a closed one stamps finishedAt. Null if refused. */
   move(owner: string, id: string, to: EngineerProjectStatus, patch: EngineerMovePatch, leaseMs: number): Promise<EngineerProject | null>;
   /** The worker's heartbeat: renews an active project's lease while `paneId` is its pane; null otherwise. */
@@ -43,8 +47,8 @@ export interface EngineerCopilotRepository {
   transferPane(owner: string, id: string, fromPaneId: string, toPaneId: string, leaseMs: number): Promise<EngineerProject | null>;
   /** Adds areas to an active project, or names the project that holds one of them. */
   widenAreas(owner: string, id: string, areas: string[]): Promise<{ project: EngineerProject } | { conflict: { projectId: string; area: string } } | null>;
-  /** Active projects past their lease go back to READY (attempts + 1), or BLOCKED once attempts reach ENGINEER_MAX_ATTEMPTS. */
-  expireLeases(): Promise<EngineerLeaseExpiry>;
+  /** Active projects past their lease (attempts + 1): held by an open tab (`openPanes`) they get one more lease on it, else they go back to READY; BLOCKED once attempts reach ENGINEER_MAX_ATTEMPTS. */
+  expireLeases(openPanes?: readonly string[]): Promise<EngineerLeaseExpiry>;
   countActive(owner: string): Promise<number>;
   listMemory(owner: string, query: EngineerMemoryQuery): Promise<EngineerMemory[]>;
   /** Inserts, or replaces the memory with the same kind, key and area. */
@@ -86,7 +90,7 @@ export class InMemoryEngineerCopilotRepository implements EngineerCopilotReposit
     const at = this.now();
     const project: EngineerProject = { id: newId("engproj"), ownerUserId: owner, kind: input.kind, title: input.title, brief: input.brief, source: input.source,
       sourceRef: input.sourceRef, dedupeKey, priority: input.priority, status, planId: input.planId, areas: [...input.areas], paneId: null, worktree: null, branch: null,
-      tickets: [], model: null, leaseUntil: null, attempts: 0, blockedReason: null, createdAt: at, updatedAt: at, finishedAt: null };
+      tickets: [], model: input.model ?? null, leaseUntil: null, attempts: 0, blockedReason: null, createdAt: at, updatedAt: at, finishedAt: null };
     this.projects.set(project.id, project);
     return { project: copy(project), duplicate: false };
   }
@@ -99,11 +103,12 @@ export class InMemoryEngineerCopilotRepository implements EngineerCopilotReposit
     const row = this.projects.get(id);
     if (row?.ownerUserId !== owner || !["QUEUED", "READY"].includes(row.status)) return null;
     const next = { ...row, ...Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined && value !== null)), status: "READY" as const, updatedAt: this.now() };
+    if (patch.model === null) next.model = null;
     this.projects.set(id, next);
     return copy(next);
   }
-  async leaseNext(owner: string, leaseMs: number) {
-    const pick = engineerPickNext(this.owned(owner));
+  async leaseNext(owner: string, leaseMs: number, model: string) {
+    const pick = engineerPickNext(this.owned(owner), model);
     if (!pick) return null;
     const next = moved(pick, "LEASED", {}, leaseMs, this.now());
     this.projects.set(pick.id, next);
@@ -142,17 +147,19 @@ export class InMemoryEngineerCopilotRepository implements EngineerCopilotReposit
     this.projects.set(id, next);
     return { project: copy(next) };
   }
-  async expireLeases() {
+  async expireLeases(openPanes: readonly string[] = []) {
     const at = this.now();
-    const result: EngineerLeaseExpiry = { requeued: [], blocked: [] };
+    const result: EngineerLeaseExpiry = { requeued: [], blocked: [], kept: [] };
     for (const row of this.projects.values()) {
       if (!isActive(row.status) || !row.leaseUntil || row.leaseUntil >= at) continue;
       const attempts = row.attempts + 1;
       const blocked = attempts >= ENGINEER_MAX_ATTEMPTS;
-      const next: EngineerProject = { ...row, attempts, status: blocked ? "BLOCKED" : "READY", paneId: null, leaseUntil: null, updatedAt: at,
+      const kept = row.paneId !== null && openPanes.includes(row.paneId);
+      const next: EngineerProject = { ...row, attempts, status: blocked ? "BLOCKED" : kept ? row.status : "READY", paneId: kept ? row.paneId : null,
+        leaseUntil: kept && !blocked ? plusMs(at, ENGINEER_LEASE_MS) : null, updatedAt: at,
         blockedReason: blocked ? `Lease ran out ${attempts} times without a heartbeat.` : row.blockedReason };
       this.projects.set(row.id, next);
-      (blocked ? result.blocked : result.requeued).push(copy(next));
+      (blocked ? result.blocked : kept ? result.kept : result.requeued).push(copy(next));
     }
     return result;
   }
@@ -253,10 +260,10 @@ export class PostgresEngineerCopilotRepository implements EngineerCopilotReposit
 
   async submit(owner: string, input: EngineerProjectSubmit, status: "QUEUED" | "READY"): Promise<{ project: EngineerProject; duplicate: boolean }> {
     const dedupeKey = engineerDedupeKey(input);
-    const created = await this.one(`INSERT INTO engineer_copilot_projects(id, owner_user_id, kind, title, brief, source, source_ref, dedupe_key, priority, status, plan_id, areas, created_at, updated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text[],$13::timestamptz,$13::timestamptz)
+    const created = await this.one(`INSERT INTO engineer_copilot_projects(id, owner_user_id, kind, title, brief, source, source_ref, dedupe_key, priority, status, plan_id, areas, created_at, updated_at, model)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text[],$13::timestamptz,$13::timestamptz,$14)
       ON CONFLICT (owner_user_id, dedupe_key) WHERE status NOT IN ('DONE','FAILED','CANCELLED') DO NOTHING RETURNING ${PROJECT_COLUMNS}`,
-    [newId("engproj"), owner, input.kind, input.title, input.brief, input.source, input.sourceRef, dedupeKey, input.priority, status, input.planId, input.areas, this.now()], projectRow);
+    [newId("engproj"), owner, input.kind, input.title, input.brief, input.source, input.sourceRef, dedupeKey, input.priority, status, input.planId, input.areas, this.now(), input.model ?? null], projectRow);
     if (created) return { project: created, duplicate: false };
     const open = await this.one(`SELECT ${PROJECT_COLUMNS} FROM engineer_copilot_projects WHERE owner_user_id=$1 AND dedupe_key=$2
       AND status NOT IN ('DONE','FAILED','CANCELLED')`, [owner, dedupeKey], projectRow);
@@ -272,19 +279,20 @@ export class PostgresEngineerCopilotRepository implements EngineerCopilotReposit
   }
   triage(owner: string, id: string, patch: EngineerTriagePatch) {
     return this.one(`UPDATE engineer_copilot_projects SET kind=coalesce($3, kind), title=coalesce($4, title), brief=coalesce($5, brief), priority=coalesce($6, priority),
-        areas=coalesce($7::text[], areas), plan_id=coalesce($8, plan_id), status='READY', updated_at=$9::timestamptz
+        areas=coalesce($7::text[], areas), plan_id=coalesce($8, plan_id), model=CASE WHEN $11::boolean THEN $10::text ELSE model END, status='READY', updated_at=$9::timestamptz
       WHERE owner_user_id=$1 AND id=$2 AND status IN ('QUEUED','READY') RETURNING ${PROJECT_COLUMNS}`,
-    [owner, id, patch.kind ?? null, patch.title ?? null, patch.brief ?? null, patch.priority ?? null, patch.areas ?? null, patch.planId ?? null, this.now()], projectRow);
+    [owner, id, patch.kind ?? null, patch.title ?? null, patch.brief ?? null, patch.priority ?? null, patch.areas ?? null, patch.planId ?? null, this.now(), patch.model ?? null, patch.model !== undefined], projectRow);
   }
-  leaseNext(owner: string, leaseMs: number) {
+  leaseNext(owner: string, leaseMs: number, model: string) {
     return this.ownerLocked(owner, async (client) => {
       const candidates = await this.many(`SELECT ${PROJECT_COLUMNS} FROM engineer_copilot_projects WHERE owner_user_id=$1 AND (status='READY' OR ${ACTIVE_SQL})`,
         [owner], projectRow, client);
-      const pick = engineerPickNext(candidates);
+      const pick = engineerPickNext(candidates, model);
       if (!pick) return null;
       const at = this.now();
+      // Triage takes no owner lock: the lease refuses a row whose required model changed since it was read.
       return this.one(`UPDATE engineer_copilot_projects SET status='LEASED', lease_until=$3::timestamptz, updated_at=$4::timestamptz
-        WHERE owner_user_id=$1 AND id=$2 AND status='READY' RETURNING ${PROJECT_COLUMNS}`, [owner, pick.id, plusMs(at, leaseMs), at], projectRow, client);
+        WHERE owner_user_id=$1 AND id=$2 AND status='READY' AND model IS NOT DISTINCT FROM $5::text RETURNING ${PROJECT_COLUMNS}`, [owner, pick.id, plusMs(at, leaseMs), at, pick.model], projectRow, client);
     });
   }
   async move(owner: string, id: string, to: EngineerProjectStatus, patch: EngineerMovePatch, leaseMs: number) {
@@ -292,11 +300,11 @@ export class PostgresEngineerCopilotRepository implements EngineerCopilotReposit
     if (!from.length) return null;
     const at = this.now();
     // $5 must stay referenced (READY clears the pane): an unused parameter fails with "could not determine data type of parameter $5".
-    return this.one(`UPDATE engineer_copilot_projects SET status=$3, pane_id=CASE WHEN $3 = 'READY' THEN NULL ELSE coalesce($5::text, pane_id) END, model=coalesce($6, model), worktree=coalesce($7, worktree), branch=coalesce($8, branch),
-        blocked_reason=coalesce($9, blocked_reason), tickets=CASE WHEN $10::text IS NULL OR $10 = ANY(tickets) THEN tickets ELSE array_append(tickets, $10) END,
-        lease_until=$11::timestamptz, finished_at=CASE WHEN $12 THEN $13::timestamptz ELSE finished_at END, updated_at=$13::timestamptz
+    return this.one(`UPDATE engineer_copilot_projects SET status=$3, pane_id=CASE WHEN $3 = 'READY' THEN NULL ELSE coalesce($5::text, pane_id) END, worktree=coalesce($6, worktree), branch=coalesce($7, branch),
+        blocked_reason=coalesce($8, blocked_reason), tickets=CASE WHEN $9::text IS NULL OR $9 = ANY(tickets) THEN tickets ELSE array_append(tickets, $9) END,
+        lease_until=$10::timestamptz, finished_at=CASE WHEN $11 THEN $12::timestamptz ELSE finished_at END, updated_at=$12::timestamptz
       WHERE owner_user_id=$1 AND id=$2 AND status = ANY($4::text[]) RETURNING ${PROJECT_COLUMNS}`,
-    [owner, id, to, from, patch.paneId ?? null, patch.model ?? null, patch.worktree ?? null, patch.branch ?? null, patch.blockedReason ?? null, patch.ticket ?? null,
+    [owner, id, to, from, patch.paneId ?? null, patch.worktree ?? null, patch.branch ?? null, patch.blockedReason ?? null, patch.ticket ?? null,
       isActive(to) ? plusMs(at, leaseMs) : null, ENGINEER_CLOSED_STATUSES.includes(to), at], projectRow);
   }
   renewLease(owner: string, id: string, paneId: string, leaseMs: number) {
@@ -321,13 +329,15 @@ export class PostgresEngineerCopilotRepository implements EngineerCopilotReposit
       return project ? { project } : null;
     });
   }
-  async expireLeases() {
+  async expireLeases(openPanes: readonly string[] = []) {
     const at = this.now();
-    const rows = await this.many(`UPDATE engineer_copilot_projects SET attempts=attempts+1, pane_id=NULL, lease_until=NULL, updated_at=$1::timestamptz,
-        status=CASE WHEN attempts+1 >= $2 THEN 'BLOCKED' ELSE 'READY' END,
+    const rows = await this.many(`UPDATE engineer_copilot_projects SET attempts=attempts+1, updated_at=$1::timestamptz,
+        pane_id=CASE WHEN pane_id = ANY($3::text[]) THEN pane_id END,
+        lease_until=CASE WHEN attempts+1 < $2 AND pane_id = ANY($3::text[]) THEN $4::timestamptz END,
+        status=CASE WHEN attempts+1 >= $2 THEN 'BLOCKED' WHEN pane_id = ANY($3::text[]) THEN status ELSE 'READY' END,
         blocked_reason=CASE WHEN attempts+1 >= $2 THEN 'Lease ran out ' || (attempts+1) || ' times without a heartbeat.' ELSE blocked_reason END
-      WHERE ${ACTIVE_SQL} AND lease_until < $1::timestamptz RETURNING ${PROJECT_COLUMNS}`, [at, ENGINEER_MAX_ATTEMPTS], projectRow);
-    return { requeued: rows.filter((row) => row.status === "READY"), blocked: rows.filter((row) => row.status === "BLOCKED") };
+      WHERE ${ACTIVE_SQL} AND lease_until < $1::timestamptz RETURNING ${PROJECT_COLUMNS}`, [at, ENGINEER_MAX_ATTEMPTS, openPanes, plusMs(at, ENGINEER_LEASE_MS)], projectRow);
+    return { requeued: rows.filter((row) => row.status === "READY"), blocked: rows.filter((row) => row.status === "BLOCKED"), kept: rows.filter((row) => isActive(row.status)) };
   }
   async countActive(owner: string) {
     const row = (await this.pool.query<{ count: string }>(`SELECT count(*) AS count FROM engineer_copilot_projects WHERE owner_user_id=$1 AND ${ACTIVE_SQL}`, [owner])).rows[0];

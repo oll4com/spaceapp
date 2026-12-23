@@ -1,12 +1,14 @@
 // Operator 5/11 14:47 BKK: unused pane browsers close by themselves, an agent browser never refuses the operator's, and the browser limit
 // follows the memory the browsers may use (browser-reaper.ts, browserSessionCap; plan clipboard:DpmApwi78Fdh step 2).
 import { defaultFreelanceCopilotPaneMetadata } from "@space/contracts";
-import { SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
+import { InMemorySpaceStore, SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
+import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { BROWSER_PANE_CLOSED_ACTION, BROWSER_REAPED_ACTION, BROWSER_RELEASED_ACTION, BROWSER_TABS_CLOSED_ACTION, browserInUse, driverWorkEnded, idleRoomBrowser, idleTabs, operatorFirstBrowsers, startBrowserReaper, unusedBrowsers, type BrowserRow,
   type ReleaseDeps } from "../src/browser-reaper.js";
 import { createBrowserControlActivity } from "../src/browser-control-activity.js";
 import { browserMemoryBytes, browserSessionCap } from "../src/browser-sessions.js";
+import { registerNous } from "../src/nous/wiring.js";
 
 const NOW = Date.parse("2026-11-05T08:00:00.000Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -53,6 +55,56 @@ describe("unusedBrowsers", () => {
     expect(stopPane).toHaveBeenCalledWith("pane:idle", expect.stringMatching(/^trace:/));
     expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: BROWSER_REAPED_ACTION, targetId: "pane:idle",
       metadata: expect.objectContaining({ ownerUserId: "user:operator", why: "no agent or operator use for 60 min" }) }));
+  });
+
+  it("keeps a browser an open needs-you card waits on (Finn report 93971); an unbound card keeps nothing", async () => {
+    const stopPane = vi.fn(async () => undefined);
+    const cards = [{ id: "n1", paneId: "pane:cli", source: "AGENT", payload: { browserPage: { roomId: "room:a", paneId: "pane:asked" } } },
+      { id: "n2", paneId: "pane:handoff", source: "BROWSER_HANDOFF", payload: {} }, { id: "n3", paneId: "pane:idle", source: "AGENT", payload: {} }];
+    const needsYou = vi.fn(async () => cards as never);
+    const reaper = startBrowserReaper({ store: { dueTaskSchedules: async () => [], getRoom: async () => ({ ownerUserId: "user:operator" }),
+      listRooms: async () => [{ id: "room:a", ownerUserId: "user:operator" }], recordAuditEvent: vi.fn(async () => undefined) } as never,
+      census: async () => ({ sessions: [row("pane:asked"), row("pane:handoff"), row("pane:idle")] }), usedAt: () => null, needsYou, stopPane, warn: vi.fn(), now: () => NOW });
+    await reaper.sweep();
+    reaper.stop();
+    expect(needsYou).toHaveBeenCalledWith("user:operator");
+    expect(stopPane.mock.calls.map(([paneId]) => paneId)).toEqual(["pane:idle"]);
+  });
+
+  it("Score's Idle open browsers leaves out a browser an open needs-you waits on (the real nous/wiring.ts, Kate 21/12)", async () => {
+    const owner = "user:operator";
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "A", initialPaneCount: 0 }, "trace:t", owner);
+    const [asked, idle] = ["Asked", "Idle"].map((title, index) => {
+      const pane = store.createPane({ roomId: room.id, title, mode: "BROWSER" });
+      store.createPaneBrowserSession({ paneId: pane.id, roomId: room.id, ownerAgentId: null, agentNumber: index + 1, profileId: `profile:${title}`, profilePath: `/tmp/space-${title}`,
+        viewport: "desktop", targetUrl: "https://example.com/", currentUrl: "https://example.com/", status: "READY", isActive: true });
+      return pane;
+    });
+    const cards = [{ id: "n1", paneId: "pane:cli", source: "AGENT", status: "NEEDS_YOU", payload: { browserPage: { roomId: room.id, paneId: asked!.id } } }];
+    const list = async (of: string, query: { status?: string }) => of === owner && query.status === "NEEDS_YOU" ? cards : [];
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60 * 60_000 }); // before registerNous, which keeps Date.now
+    const app = Fastify();
+    app.addHook("onRequest", async (request) => { Object.assign(request, { sessionPrincipal: "api-token:test", user: { id: owner, email: "someone@example.invalid", displayName: "Op", role: "ADMIN" }, cookies: {} }); });
+    registerNous(app, { config: { instance: "dev" }, apiBaseUrl: "http://127.0.0.1", autonomous: false, auth: { sessionSecret: "browser-reaper-secret-with-enough-length" }, store,
+      routeOptions: {}, parseBody: (schema, body) => schema.parse(body), parseQuery: (schema, query) => schema.parse(query),
+      readActivity: async () => ({ data: [], details: {}, activity: {}, sampledAt: new Date().toISOString() }), roomTools: { execute: vi.fn() }, inspectPane: vi.fn(), answerCli: vi.fn(),
+      releaseTrain: async () => "", notifications: { raise: vi.fn(), resolve: vi.fn(), list, setStatus: vi.fn() }, copilots: {}, runner: vi.fn() } as never);
+    try {
+      const { tiles } = (await app.inject("/api/nous/score")).json();
+      expect(tiles.find((tile: { key: string }) => tile.key === "browsers").items.map((item: { id: string }) => item.id)).toEqual([idle!.id]);
+    } finally { vi.useRealTimers(); await app.close(); }
+  });
+
+  it("a running copilot run's recent event keeps its own browser; an old one does not (W52: 42 of 47 Job Copilot reaps fell inside a run)", async () => {
+    const stopPane = vi.fn(async () => undefined);
+    const worked = new Map([["pane:searching", Date.parse(ago(3))], ["pane:stalled", Date.parse(ago(40))]]);
+    const reaper = startBrowserReaper({ store: { dueTaskSchedules: async () => [], getRoom: async () => ({ ownerUserId: "user:operator" }), recordAuditEvent: vi.fn(async () => undefined) } as never,
+      census: async () => ({ sessions: [row("pane:searching", { mode: "JOB_APPLY" }), row("pane:stalled", { mode: "JOB_APPLY" })] }), usedAt: () => null,
+      workedAt: (paneId) => worked.get(paneId) ?? null, stopPane, warn: vi.fn(), now: () => NOW });
+    await reaper.sweep();
+    reaper.stop();
+    expect(stopPane.mock.calls.map(([paneId]) => paneId)).toEqual(["pane:stalled"]);
   });
 
   it("waits the room owner's Close unused browsers after (operator 13/12; 15 min unless set)", async () => {
@@ -120,6 +172,32 @@ describe("release when the driver is done (score lever Idle open browsers, 14/11
       ["pane:b-fenced", BROWSER_RELEASED_ACTION, "its driver dana ended its turn"]
     ]);
     expect(stopPane.mock.calls.map(([paneId]) => paneId)).toEqual(["pane:b-idle", "pane:b-done", "pane:b-closed", "pane:b-fenced"]);
+  });
+});
+
+describe("an owner's idle time under the default closes on time but charges as the default does (step log 23/12: 49 of 175 reaps at 5 min)", () => {
+  it("releases a done driver's browser and a running run's between its steps; reaps a working driver's, an idle copilot's and one past 15 min", async () => {
+    const driver: Record<string, string> = { "pane:t-done": "pane:dana", "pane:t-old": "pane:dana", "pane:t-busy": "pane:busy", "pane:t-typed": "pane:dana" };
+    const drivenAt = (paneId: string) => Date.parse(ago(paneId === "pane:t-old" ? 16 : 11));
+    const job = { mode: "JOB_APPLY" } as const;
+    const sessions = [...Object.keys(driver).map((paneId) => row(paneId, { updatedAt: new Date(drivenAt(paneId)).toISOString() })),
+      row("pane:j-run", job), row("pane:j-idle", { ...job, updatedAt: ago(7) }), row("pane:j-stalled", job), row("pane:j-closed", { ...job, paneClosed: true, updatedAt: ago(7) })];
+    const worked: Record<string, number> = { "pane:j-run": 6, "pane:j-stalled": 16, "pane:j-closed": 6 };
+    const recordAuditEvent = vi.fn(async (input: unknown) => input);
+    const closePane = vi.fn(async () => undefined);
+    const reaper = startBrowserReaper({ store: { dueTaskSchedules: async () => [], listRooms: async () => [], getRoom: async () => ({ ownerUserId: "user:operator" }),
+      getUserSettings: async () => ({ browserIdle: { minutes: 5 } }), getPane: async (id: string) => ({ id, mode: "TERMINAL", title: "Claude", paneName: id.slice(5), isClosed: false }), recordAuditEvent } as never,
+      census: async () => ({ sessions }), usedAt: () => null, workedAt: (paneId) => worked[paneId] ? Date.parse(ago(worked[paneId])) : null,
+      release: { agentFor: (paneId) => driver[paneId] ? { paneId: driver[paneId], at: drivenAt(paneId), active: false } : null,
+        reports: async (pane) => [{ at: ago(1), status: pane.id === "pane:dana" ? "TURN_END" : "PROGRESS" }], typedForm: async (paneId) => paneId === "pane:t-typed" },
+      stopPane: vi.fn(async () => undefined), closePane, warn: vi.fn(), now: () => NOW });
+    await reaper.sweep();
+    reaper.stop();
+    const closed = (action: string) => recordAuditEvent.mock.calls.map(([event]) => event as { targetId: string; action: string }).filter((event) => event.action === action).map((event) => event.targetId);
+    expect(closed(BROWSER_RELEASED_ACTION)).toEqual(["pane:t-done", "pane:j-run"]);
+    expect(closed(BROWSER_REAPED_ACTION)).toEqual(["pane:t-old", "pane:t-busy", "pane:t-typed", "pane:j-idle", "pane:j-stalled", "pane:j-closed"]);
+    // A copilot's pane stays open.
+    expect(closePane.mock.calls.map(([paneId]) => paneId)).toEqual(["pane:t-old", "pane:t-busy", "pane:t-typed", "pane:t-done"]);
   });
 });
 

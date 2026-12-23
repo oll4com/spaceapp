@@ -6,8 +6,11 @@ import { InMemoryEngineerCopilotRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
 import { engineerCopilotPaneMetadataSchema, engineerReviewSchema, type EngineerReview } from "@space/contracts";
 import { ProviderFailure } from "../src/asteroids-arena/providers.js";
-import { ENGINEER_REVIEW_MODELS, parseEngineerVerdict, runEngineerReviewPanel, type EngineerModelCaller } from "../src/engineer-copilot/review-panel.js";
+import { ENGINEER_REVIEW_MODELS, ENGINEER_REVIEW_PROMPT_MAX_BYTES, parseEngineerVerdict, runEngineerReviewPanel, type EngineerModelCaller } from "../src/engineer-copilot/review-panel.js";
 import { createEngineerCopilotService, type EngineerReviewer } from "../src/engineer-copilot/service.js";
+import { createCouncilModelCaller } from "../src/council/wiring.js";
+import type { CliAgentChatInput } from "../src/chess/chess-cli.js";
+import { submitReady } from "./support/engineer-ready.js";
 
 const OWNER = "user:operator";
 const SHA = "a".repeat(40);
@@ -30,17 +33,40 @@ describe("Engineer review panel", () => {
     expect(engineerReviewSchema.parse(review).outcome).toBe("SHIP");
   });
 
-  it("marks a family missing on a provider failure or a bad answer, and holds on a medium risk", async () => {
+  it("skips a family on a provider failure or a bad answer, and holds on a medium risk", async () => {
     const failing: EngineerModelCaller = async ({ modelId }) => {
       if (modelId === ENGINEER_REVIEW_MODELS.GEMINI) throw new ProviderFailure("quota", "limit");
       return modelId === ENGINEER_REVIEW_MODELS.CODEX ? "I think it is fine" : LOW;
     };
     const review = await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "d", call: failing, signal: new AbortController().signal });
-    expect(review.outcome).toBe("MISSING");
-    expect(review.reviews.find((item) => item.family === "GEMINI")).toMatchObject({ verdict: null, failure: "quota" });
+    expect(review.outcome).toBe("SHIP");
+    expect(review.reviews.find((item) => item.family === "GEMINI")).toMatchObject({ verdict: null, failure: "quota: limit" });
     expect(review.reviews.find((item) => item.family === "CODEX")).toMatchObject({ verdict: null, failure: "invalid_answer" });
+    const unknownModel: EngineerModelCaller = async () => { throw new Error("model gemini-4-neon is not recognized"); };
+    expect((await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "d", call: unknownModel, signal: new AbortController().signal })).reviews[0]?.failure).toBe("error: model gemini-4-neon is not recognized");
     const medium: EngineerModelCaller = async ({ modelId }) => modelId === ENGINEER_REVIEW_MODELS.CLAUDE ? LOW.replace('"LOW"', '"MEDIUM"') : LOW;
     expect((await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "d", call: medium, signal: new AbortController().signal })).outcome).toBe("HOLD");
+    const outOfTokens: EngineerModelCaller = async () => { throw new ProviderFailure("quota", "limit"); };
+    expect((await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "d", call: outOfTokens, signal: new AbortController().signal })).outcome).toBe("MISSING");
+  });
+
+  it("fails a diff over the agent-chat bound as too_large without calling a model", async () => {
+    let calls = 0;
+    const call: EngineerModelCaller = async () => { calls += 1; return LOW; };
+    const big = await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "x".repeat(ENGINEER_REVIEW_PROMPT_MAX_BYTES), call, signal: new AbortController().signal });
+    expect(calls).toBe(0);
+    expect(big.reviews.every((item) => item.failure === "too_large")).toBe(true);
+    expect((await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "x".repeat(20_000), call, signal: new AbortController().signal })).outcome).toBe("SHIP");
+  });
+
+  it("sends Claude and Gemini review turns to the worker with the review scope (the agent-review bound)", async () => {
+    const sent: CliAgentChatInput[] = [];
+    const call = createCouncilModelCaller({ config: { instance: "stable" }, claudeUsageProvider: async () => { throw new Error("no usage"); }, gatewayAccounts: async () => [],
+      runCliMove: async (input) => { sent.push(input); return LOW; } });
+    for (const modelId of [ENGINEER_REVIEW_MODELS.CLAUDE, ENGINEER_REVIEW_MODELS.GEMINI]) {
+      await call({ modelId, prompt: "x".repeat(20_000), role: "member", signal: new AbortController().signal, runId: "engineer-review:t" });
+    }
+    expect(sent.map((input) => [input.runtimeId, input.scope])).toEqual([["cli:claude", "review"], ["cli:gemini", "review"]]);
   });
 });
 
@@ -49,19 +75,22 @@ function fixture(outcome: EngineerReview["outcome"]) {
   const room = store.createRoom({ name: "Engineer", initialPaneCount: 0 });
   const repository = new InMemoryEngineerCopilotRepository();
   let head = SHA;
+  let onTarget = true;
+  const bases: (string | undefined)[] = [];
   let finish: () => void = () => undefined;
   const ran = new Promise<void>((resolve) => { finish = resolve; });
   const reviewer: EngineerReviewer = {
     head: async () => head,
-    read: async () => ({ commit: head, diff: "diff --git a/x b/x" }),
+    read: async (_worktree, base) => { bases.push(base); return { commit: head, diff: "diff --git a/x b/x", baseCommit: SHA2 }; },
+    onTarget: async (_worktree, baseCommit) => onTarget && baseCommit === SHA2,
     run: async (_project, commit) => { setTimeout(finish, 0); return { kind: "REVIEW", commit, outcome, reviews: [], evidence: [] }; },
     checkEvidence: async (evidence) => { if (evidence.some((item) => !item.path.startsWith("/reports/"))) throw new Error("outside reports"); }
   };
   const service = createEngineerCopilotService({ repository, store, reviewer });
-  return { store, room, service, ran, setHead: (sha: string) => { head = sha; } };
+  return { store, room, service, ran, bases, setHead: (sha: string) => { head = sha; }, setOnTarget: (value: boolean) => { onTarget = value; } };
 }
 async function runningWorker(f: ReturnType<typeof fixture>, areas = ["docs/x/**"]) {
-  const { project } = await f.service.submit(OWNER, { kind: "FIX", title: "Folders", brief: "Faster folders.", source: "NOUS", areas });
+  const { project } = await submitReady(f.service, OWNER, { kind: "FIX", title: "Folders", brief: "Faster folders.", source: "NOUS", areas });
   await f.service.lease(OWNER, { parallelLimit: 10, model: "claude:opus", claudeShut: false });
   const pane = f.store.updateEngineerCopilotMetadata(f.store.createPane({ roomId: f.room.id, title: "w", mode: "TERMINAL", terminalRuntimeId: "cli:claude" }).id,
     engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: project.id }));
@@ -80,6 +109,32 @@ describe("Engineer review gate", () => {
     expect(project.status).toBe("WAITING_QUEUE");
   });
 
+  it("holds a SHIP whose reviewed base is off the ticket's target (an update-ref'd origin/dev)", async () => {
+    const f = fixture("SHIP");
+    const { pane, id } = await runningWorker(f);
+    await f.service.requestReview(OWNER, pane, { worktree: "/wt", evidence: [] });
+    await f.ran;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const [note] = await f.service.events(OWNER, { projectId: id, types: ["NOTE"] });
+    expect(engineerReviewSchema.parse(note!.payload).baseCommit).toBe(SHA2);
+    f.setOnTarget(false);
+    expect((await f.service.report(OWNER, pane, { message: "Submitted.", ticket: "q-20261220-000005-abcd", worktree: "/wt" })).project.status).toBe("NEEDS_DECISION");
+    const [question] = await f.service.events(OWNER, { projectId: id, types: ["QUESTION"] });
+    expect(question!.payload).toMatchObject({ kind: "REVIEW_GATE", commit: SHA });
+    await f.service.answer(OWNER, question!.id, "Ship it.", { role: "NOUS", paneId: null });
+    expect((await f.service.report(OWNER, pane, { message: "Again.", ticket: "q-20261220-000006-abcd", worktree: "/wt" })).project.status).toBe("WAITING_QUEUE");
+  });
+
+  it("lets a ticket through when no family could review its commit (operator 21/12: tokens run out for days)", async () => {
+    const f = fixture("MISSING");
+    f.setOnTarget(false);
+    const { pane } = await runningWorker(f);
+    await f.service.requestReview(OWNER, pane, { worktree: "/wt", evidence: [] });
+    await f.ran;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await f.service.report(OWNER, pane, { message: "Submitted.", ticket: "q-20261220-000004-abcd", worktree: "/wt" })).project.status).toBe("WAITING_QUEUE");
+  });
+
   it("sends a ticket without SHIP for its commit to NEEDS_DECISION, and the gate answer clears that commit only", async () => {
     const f = fixture("HOLD");
     const { pane, id } = await runningWorker(f);
@@ -94,14 +149,15 @@ describe("Engineer review gate", () => {
     expect((await f.service.project(OWNER, id)).status).toBe("RUNNING");
     f.setHead(SHA2);
     expect((await f.service.report(OWNER, pane, { message: "Again.", ticket: "q-20261220-000001-abcd", worktree: "/wt" })).project.status).toBe("NEEDS_DECISION");
-    await f.service.answer(OWNER, (await f.service.events(OWNER, { projectId: id, types: ["QUESTION"] }))[0]!.id, "Ship.", { role: "NOUS", paneId: null });
+    // By commit, not [0]: two questions in the same millisecond have no fixed order.
+    await f.service.answer(OWNER, (await f.service.events(OWNER, { projectId: id, types: ["QUESTION"] })).find((item) => item.payload.commit === SHA2)!.id, "Ship.", { role: "NOUS", paneId: null });
     expect((await f.service.report(OWNER, pane, { message: "Again.", ticket: "q-20261220-000002-abcd", worktree: "/wt" })).project.status).toBe("WAITING_QUEUE");
   });
 
   it("applies no gate where the panel is not wired (dev, tests)", async () => {
     const f = fixture("SHIP");
     const plain = createEngineerCopilotService({ repository: new InMemoryEngineerCopilotRepository(), store: f.store });
-    const { project } = await plain.submit(OWNER, { kind: "FIX", title: "F", brief: "B.", source: "NOUS", areas: ["docs/y/**"] });
+    const { project } = await submitReady(plain, OWNER, { kind: "FIX", title: "F", brief: "B.", source: "NOUS", areas: ["docs/y/**"] });
     await plain.lease(OWNER, { parallelLimit: 10, model: "claude:opus", claudeShut: false });
     const pane = f.store.updateEngineerCopilotMetadata(f.store.createPane({ roomId: f.room.id, title: "w", mode: "TERMINAL", terminalRuntimeId: "cli:claude" }).id,
       engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: project.id }));
@@ -136,5 +192,109 @@ describe("checkEngineerEvidence", () => {
     await expect(checkEngineerEvidence([{ kind: "SCREENSHOT", path: join(dir, "reports", "shot.png") }], join(dir, "reports"))).resolves.toBeUndefined();
     await expect(checkEngineerEvidence([{ kind: "SCREENSHOT", path: join(dir, "reports", "..", "outside.png") }], join(dir, "reports"))).rejects.toThrow(/not a file under/);
     await expect(checkEngineerEvidence([{ kind: "VIDEO", path: join(dir, "reports", "missing.mp4") }], join(dir, "reports"))).rejects.toThrow(/not a file under/);
+  });
+});
+
+describe("engineer review worktree and base", () => {
+  it("passes the typed base to the reader, none by default, and rejects option-like or local refs", async () => {
+    const { engineerReviewRequestSchema } = await import("../src/engineer-copilot/service.js");
+    expect(engineerReviewRequestSchema.parse({ worktree: "/wt" }).base).toBeUndefined();
+    expect(engineerReviewRequestSchema.parse({ worktree: "/wt", base: "origin/rel/nous-0.7.6" }).base).toBe("origin/rel/nous-0.7.6");
+    for (const base of ["--output=/tmp/x", "origin/dev..HEAD", "a b", "main", "HEAD~1"]) expect(engineerReviewRequestSchema.safeParse({ worktree: "/wt", base }).success).toBe(false);
+    const f = fixture("SHIP");
+    const { pane } = await runningWorker(f);
+    await f.service.requestReview(OWNER, pane, { worktree: "/wt", base: "origin/rel/nous-0.7.6", evidence: [] });
+    expect(f.bases).toEqual(["origin/rel/nous-0.7.6"]);
+  });
+
+  it("accepts a worktree under any root after realpath and rejects paths outside or escaping through a symlink", async () => {
+    const { mkdtemp, mkdir, realpath, symlink } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const { engineerWorktreePath } = await import("../src/engineer-copilot/review-panel.js");
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "engineer-worktree-")));
+    for (const sub of ["space/wt", "active/nous-app", "outside", "active/scratch"]) await mkdir(join(dir, sub), { recursive: true });
+    for (const sub of ["space/wt", "active/nous-app", "outside"]) execFileSync("git", ["init", "-q", join(dir, sub)]);
+    await symlink(join(dir, "outside"), join(dir, "active", "escape"));
+    const roots = { space: join(dir, "space"), other: join(dir, "active") };
+    await expect(engineerWorktreePath(join(dir, "space", "wt"), roots)).resolves.toEqual({ path: join(dir, "space", "wt"), space: true });
+    await expect(engineerWorktreePath(join(dir, "active", "nous-app"), roots)).resolves.toEqual({ path: join(dir, "active", "nous-app"), space: false });
+    await expect(engineerWorktreePath(join(dir, "outside"), roots)).rejects.toThrow(/is not a worktree under/);
+    await expect(engineerWorktreePath(join(dir, "active", "escape"), roots)).rejects.toThrow(/is not a worktree under/);
+    await expect(engineerWorktreePath(join(dir, "active", "..", "outside"), roots)).rejects.toThrow(/is not a worktree under/);
+    await expect(engineerWorktreePath(join(dir, "active"), roots)).rejects.toThrow(/is not a worktree under/);
+    await expect(engineerWorktreePath(join(dir, "active", "scratch"), roots)).rejects.toThrow(/not the top level of a git worktree/);
+  });
+
+  it("diffs a real repo against its typed base and keeps SpaceApp worktrees on origin/dev", async () => {
+    const { mkdtemp, mkdir, realpath, stat, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const { readEngineerDiff } = await import("../src/engineer-copilot/review-panel.js");
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "engineer-diff-")));
+    const roots = { space: join(dir, "space"), other: join(dir, "active") };
+    const repo = (path: string) => {
+      const git = (...args: string[]) => execFileSync("git", ["-C", path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args]);
+      git("init", "-q", "-b", "main");
+      return git;
+    };
+    for (const sub of ["space/wt", "active/nous-app"]) await mkdir(join(dir, sub), { recursive: true });
+    const nous = repo(join(dir, "active", "nous-app"));
+    await writeFile(join(dir, "active", "nous-app", "a.txt"), "old\n");
+    nous("add", "."); nous("commit", "-qm", "base"); nous("update-ref", "refs/remotes/origin/rel/nous-0.7.6", "HEAD");
+    await writeFile(join(dir, "active", "nous-app", "a.txt"), "new\n");
+    nous("commit", "-qam", "change");
+    const { diff } = await readEngineerDiff(join(dir, "active", "nous-app"), "origin/rel/nous-0.7.6", roots);
+    expect(diff).toContain("+new");
+    await expect(readEngineerDiff(join(dir, "active", "nous-app"), "origin/rel/nous-0.7.5", roots)).rejects.toThrow(/does not exist/);
+    await expect(readEngineerDiff(join(dir, "active", "nous-app"), undefined, roots)).rejects.toThrow(/pass its base/);
+    nous("tag", "origin/rel/nous-0.7.5", "HEAD");
+    await expect(readEngineerDiff(join(dir, "active", "nous-app"), "origin/rel/nous-0.7.5", roots)).rejects.toThrow(/does not exist/);
+    // The repo's own diff.external never runs as the API user.
+    nous("config", "diff.external", `touch ${join(dir, "ran")}`);
+    expect((await readEngineerDiff(join(dir, "active", "nous-app"), "origin/rel/nous-0.7.6", roots)).diff).toContain("+new");
+    await expect(stat(join(dir, "ran"))).rejects.toThrow();
+    // SpaceApp: the base is dev's live clone HEAD, not a stale or worker-moved origin/dev or dev ref.
+    const space = repo(join(dir, "space", "wt")), devRepo = join(dir, "dev");
+    const commitFile = async (name: string) => { await writeFile(join(dir, "space", "wt", name), `${name}\n`); space("add", "."); space("commit", "-qm", name); };
+    await commitFile("base.txt"); space("update-ref", "refs/remotes/origin/dev", "HEAD"); space("branch", "dev", "HEAD");
+    await commitFile("theirs.txt");
+    execFileSync("git", ["clone", "-q", join(dir, "space", "wt"), devRepo]);
+    await commitFile("mine.txt");
+    const spaceDiff = await readEngineerDiff(join(dir, "space", "wt"), undefined, roots, devRepo);
+    expect(spaceDiff.diff).toContain("+mine.txt");
+    expect(spaceDiff.diff).not.toContain("theirs.txt");
+    // Dev's HEAD the worktree's repo has not got yet: a clear error, never a diff from another base.
+    execFileSync("git", ["-C", devRepo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "ahead"]);
+    await expect(readEngineerDiff(join(dir, "space", "wt"), undefined, roots, devRepo)).rejects.toThrow(/live HEAD .* is not in/);
+    await expect(readEngineerDiff(join(dir, "space", "wt"), "origin/rel/nous-0.7.6", roots)).rejects.toThrow(/review base is origin\/dev/);
+  });
+
+  it("puts a SpaceApp review's merge-base on target only when dev's live clone has it", async () => {
+    const { mkdtemp, mkdir, realpath, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const { engineerBaseOnTarget, readEngineerDiff } = await import("../src/engineer-copilot/review-panel.js");
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "engineer-target-")));
+    const roots = { space: join(dir, "space"), other: join(dir, "active") };
+    const git = (path: string, ...args: string[]) => execFileSync("git", ["-C", path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args]).toString().trim();
+    const devRepo = join(dir, "dev"), wt = join(dir, "space", "wt"), other = join(dir, "active", "nous-app");
+    for (const path of [devRepo, wt, other]) { await mkdir(path, { recursive: true }); git(path, "init", "-q"); }
+    await writeFile(join(devRepo, "a.txt"), "dev\n");
+    git(devRepo, "add", "."); git(devRepo, "commit", "-qm", "dev");
+    git(wt, "fetch", "-q", devRepo, "HEAD"); git(wt, "checkout", "-q", "FETCH_HEAD"); git(wt, "branch", "dev", "HEAD");
+    for (const n of ["1", "2"]) { await writeFile(join(wt, "a.txt"), `wt ${n}\n`); git(wt, "commit", "-qam", n); }
+    const honest = await readEngineerDiff(wt, undefined, roots, devRepo);
+    expect(await engineerBaseOnTarget(wt, honest.baseCommit, roots, devRepo)).toBe(true);
+    // A worker moving its own dev ref neither shrinks the diff nor puts a worker commit on target.
+    git(wt, "branch", "-f", "dev", "HEAD~1");
+    expect((await readEngineerDiff(wt, undefined, roots, devRepo)).baseCommit).toBe(honest.baseCommit);
+    expect(await engineerBaseOnTarget(wt, git(wt, "rev-parse", "HEAD~1"), roots, devRepo)).toBe(false);
+    git(other, "commit", "-q", "--allow-empty", "-m", "x");
+    expect(await engineerBaseOnTarget(other, git(other, "rev-parse", "HEAD"), roots, devRepo)).toBe(false);
+    expect(await engineerBaseOnTarget(join(dir, "space", "gone"), honest.baseCommit, roots, devRepo)).toBe(false);
   });
 });

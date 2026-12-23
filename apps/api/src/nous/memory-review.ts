@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { listMemoryQuerySchema, NOUS_PROMPT_MAX_CHARS, NOUS_SILENT_REASONS, nousReviewMemorySchema, nousReviewSkillSchema, type ListMemoryQuery, type NousDecision, type NousSettings, type NousTurnFacts } from "@space/contracts";
+import { listMemoryQuerySchema, NOUS_PROMPT_MAX_CHARS, NOUS_SILENT_REASONS, nousReviewMemorySchema, nousReviewSkillSchema, type ListMemoryQuery, type NousDecision, type NousFailureCause, type NousSettings, type NousTurnFacts } from "@space/contracts";
 import type { NewNousDecision, NousRepository } from "@space/db";
+import { turnFailureCause } from "./space-provider.js";
 import { CODEX_LB_BASE_URL, getCodexApiKey } from "../asteroids-arena/providers.js";
-import { createGatewayFallback, FREE_POOLS, type GatewayRoute } from "../gateway-fallback.js";
+import { createGatewayFallback, FREE_POOLS, GatewayNoRoomError, type GatewayRoute } from "../gateway-fallback.js";
 import { gatewayRequestIdHeader } from "../gateway-request-id.js";
 import { rankByWords } from "./retrieval.js";
 import type { NousToolContext, NousToolOutcome } from "./tool-deps.js";
@@ -149,17 +150,17 @@ export function createMemoryReview(deps: MemoryReviewDeps) {
     // Technical bound: the model's prompt (NOUS_PROMPT_MAX_CHARS); the oldest dialogue goes first, so the newest turns are always reviewed.
     const room = NOUS_PROMPT_MAX_CHARS - tail.length - 40;
     const prompt = `## Recent work (data)\n${transcript.length > room ? `… ${transcript.slice(transcript.length - room)}` : transcript}${tail}`;
-    const record = (status: NousTurnFacts["status"], error: string | null, answer?: Awaited<ReturnType<MemoryReviewDeps["ask"]>>) => deps.addFacts({
+    const record = (status: NousTurnFacts["status"], error: string | null, answer?: Awaited<ReturnType<MemoryReviewDeps["ask"]>>, failureCause: NousFailureCause | null = null) => deps.addFacts({
       turnId: `nous_turn:${randomUUID().replace(/-/g, "").slice(0, 24)}`, ownerUserId: owner, reason: "MEMORY_REVIEW", status, tools: {}, planPoints: 0, outcomes: [],
       startedAt, endedAt: new Date(now()).toISOString(), model: answer?.model?.slice(0, 80) ?? null, effort: null, costUsd: answer?.costUsd ?? null,
-      tokens: answer?.tokens ?? null, goalId: null, error: error?.slice(0, 300) ?? null });
+      tokens: answer?.tokens ?? null, goalId: null, error: error?.slice(0, 300) ?? null, failureCause });
     // A failed review still writes its row so the cursor moves; only "no route with room" waits instead and keeps its turns.
     const answer = await deps.ask({ system: MEMORY_REVIEW_SYSTEM, prompt }).catch(async (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
-      const noRoom = message.includes("found no route with room");
+      const noRoom = error instanceof GatewayNoRoomError;
       deps.stepLog(owner, "memory-review", { ok: false, error: message, ...(noRoom ? { deferredMs: MEMORY_REVIEW_NO_ROOM_WAIT_MS } : {}) });
       if (noRoom) waitUntil.set(owner, now() + MEMORY_REVIEW_NO_ROOM_WAIT_MS);
-      else await record("FAILED", message);
+      else await record("FAILED", message, undefined, turnFailureCause(error));
       return null;
     });
     if (!answer) return;
@@ -203,7 +204,7 @@ export const gatewayReviewAsk = async ({ system, prompt, accept = (text) => pars
       const pools = light ? [] : await zenFreeRoutes();
       if (!pools.length) throw gateway;
       return askGateway({ root: ZEN_BRIDGE, pools, timeoutMs: 120_000, accept: usable, headers: ZEN_HEADERS, body })
-        .catch((zen: unknown) => { throw new Error(`${String((gateway as Error)?.message ?? gateway)} OpenCode Zen: ${String((zen as Error)?.message ?? zen)}`); });
+        .catch((zen: unknown) => { throw new GatewayNoRoomError(`${String((gateway as Error)?.message ?? gateway)} OpenCode Zen: ${String((zen as Error)?.message ?? zen)}`); });
     });
   return { text: typeof answer.content === "string" ? answer.content : "", model: typeof answer.model === "string" ? answer.model : null,
     tokens: answer.usage && typeof answer.usage === "object" ? answer.usage as Record<string, unknown> : null, costUsd: null };

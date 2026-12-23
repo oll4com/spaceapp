@@ -5,6 +5,7 @@ import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockState } from "../dock-kit/DockKit.js";
 import { CalendarCheck } from "../ui-theme/app-icons.js";
 import { useNousUiState } from "./nous-ui-state.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./nous-requests.css";
 
 /**
@@ -56,8 +57,7 @@ export function NousTaskRuns({ active }: { active: boolean }) {
     if (!active) return;
     const load = () => void loadLatest().catch((failure: unknown) => setError(messageOf(failure, "The task runs could not be loaded.")));
     load();
-    const timer = window.setInterval(load, POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(load, POLL_MS);
   }, [active, loadLatest]);
   const loadEarlier = async () => {
     const oldest = runs?.at(-1);

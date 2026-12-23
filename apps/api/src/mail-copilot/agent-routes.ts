@@ -163,8 +163,9 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     const attachments = files.map((entry) => ({ filename: entry.filename, mimeType: entry.mimeType, data: Buffer.from(entry.data, "base64") }));
     const draft = await service.draft(bridge.owner, bridge.pane, input, attachments, "agent");
     // A new conversation's draft carries Gmail's thread id, so watchDrafts can follow it (2/12: 3 of 5 had none).
-    await service.record(bridge.owner, { paneId: bridge.pane.id, type: "DRAFTED", accountEmail: input.account, threadId: input.threadId ?? draft.threadId, message: `The copilot drafted: ${input.subject || "(no subject)"} → ${input.to.join(", ")}${files.length ? ` [attachments: ${files.map((entry) => entry.filename).join(", ")}]` : ""}`,
-      payload: { draftId: draft.draftId, draftMessageId: draft.messageId, ...(files.length ? { attachments: files.map((entry) => entry.filename) } : {}) } });
+    const summary = `${input.subject || "(no subject)"} → ${input.to.join(", ")}${files.length ? ` [attachments: ${files.map((entry) => entry.filename).join(", ")}]` : ""}`;
+    await service.record(bridge.owner, { paneId: bridge.pane.id, type: "DRAFTED", accountEmail: input.account, threadId: input.threadId ?? draft.threadId, message: `The copilot drafted: ${summary}`,
+      payload: { draftId: draft.draftId, draftMessageId: draft.messageId, summary, ...(files.length ? { attachments: files.map((entry) => entry.filename) } : {}) } });
     return draft;
   });
   app.post(route("draft/delete"), routeOptions, async (request, reply) => {
@@ -244,8 +245,8 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     const bridge = await context(request, reply, true);
     if (!bridge) return reply;
     const input = parseBody(mailCopilotReviewRequestSchema, request.body ?? {});
-    // The operator reads which pane asked on the review card.
-    const review = await service.requestReview(bridge.owner, bridge.pane, bridge.asker ? { ...input, summary: `[${bridge.asker.title}] ${input.summary}` } : input);
+    // The operator reads which pane asked on the review card; askerPaneId (Φ1.4) lets that pane's close hand the review's outcome to Nous (pane-closed.ts).
+    const review = await service.requestReview(bridge.owner, bridge.pane, bridge.asker ? { ...input, summary: `[${bridge.asker.title}] ${input.summary}`, askerPaneId: bridge.asker.id } : input);
     const { to, cc = [], bcc = [] } = input.draft;
     if (!bridge.asker) return review;
     const lines = deps.operatorLines?.(bridge.asker.id) ?? [];
@@ -253,7 +254,7 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     const ordered = operatorLineOrders(lines, [...to, ...cc, ...bcc]);
     if (holdsPaneMail(lines) || (review.operatorReads && !ordered)) return review;
     // Every gate requestReview ran (memories, commitments, sender) still held.
-    const decided = await service.decideReview(bridge.owner, bridge.pane, { reviewId: review.reviewId, decision: "approve", note: ordered ? `Your order in ${bridge.asker.title}` : `Sent from ${bridge.asker.title} (no approval needed)` });
+    const decided = await service.decideReview(bridge.owner, bridge.pane, { reviewId: review.reviewId, decision: "approve", note: ordered ? `Your order in ${bridge.asker.title}` : `Sent from ${bridge.asker.title} (no approval needed)` }, ordered ? undefined : "space");
     return { ...review, sent: decided.sent, approvedBy: ordered ? "operator-line" : "auto" };
   });
   app.post(route("calendar/respond"), routeOptions, async (request, reply) => {

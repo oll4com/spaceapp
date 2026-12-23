@@ -16,6 +16,8 @@ export const NOUS_FOCUS_PHASE_EVENT = "space:nous-focus-phase";
 export type NousFocusPhase = "go" | "back" | "stay";
 /** NOUS_PANE_BOARD_UPDATED from the server stream (ids only): the Nous dock's pane board refetches. */
 export const NOUS_PANE_BOARD_EVENT = "space:nous-pane-board";
+/** NOUS_UPDATED from the server stream (`{ownerUserId}` only): the Nous dock reads its state and new messages at once. */
+export const NOUS_UPDATED_EVENT = "space:nous-updated";
 /** The app's server stream (re)connected (replay-complete): the focus hook offers the newest open needs-you the tab may have missed. */
 export const NOUS_FOCUS_CHECK_EVENT = "space:nous-focus-check";
 /** NOUS_FOCUS_PREVIEW from the server stream (`nous-focus-preview`, operator 13/12): `{ownerUserId, notificationId}` for the visit bar's test message. */
@@ -60,12 +62,18 @@ export function forwardNousPaneBoardEvents(source: Pick<EventSource, "addEventLi
     try { event = JSON.parse(message.data) as typeof event; } catch { return; }
     if (event?.type === "NOUS_FOCUS_PREVIEW") window.dispatchEvent(new CustomEvent(NOUS_FOCUS_PREVIEW_EVENT, { detail: event.payload ?? {} }));
   };
+  const updated = (message: MessageEvent<string>) => {
+    let event: { payload?: { ownerUserId?: unknown } } | null;
+    try { event = JSON.parse(message.data) as typeof event; } catch { return; }
+    window.dispatchEvent(new CustomEvent(NOUS_UPDATED_EVENT, { detail: event?.payload ?? {} }));
+  };
   source.addEventListener("NOUS_PANE_BOARD_UPDATED", board as EventListener);
+  source.addEventListener("NOUS_UPDATED", updated as EventListener);
   source.addEventListener("NOUS_FOCUS_PREVIEW", preview as EventListener);
   source.addEventListener("replay-complete", connected);
   return () => {
     source.removeEventListener("NOUS_PANE_BOARD_UPDATED", board as EventListener); source.removeEventListener("NOUS_FOCUS_PREVIEW", preview as EventListener);
-    source.removeEventListener("replay-complete", connected);
+    source.removeEventListener("NOUS_UPDATED", updated as EventListener); source.removeEventListener("replay-complete", connected);
   };
 }
 

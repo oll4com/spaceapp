@@ -35,11 +35,14 @@ describe("mail site feed", () => {
       const list = await repository.createList({ ownerUserId: owner, name: "example.invalid customers", description: "", source: "CSV", consentBasis: "CUSTOMER" });
       const contacts = await repository.upsertContacts(owner, Array.from({ length: 205 }, (_, index) => ({ address: `buyer${index}@shop.gr`, name: "", attributes: {} })));
       await repository.addMembers(owner, list.id, contacts.map((row) => row.id), "test");
-      // No sender writes from unboxexpert.example yet: nothing to show.
-      expect((await feed(key)).statusCode).toBe(404);
-      await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.example",
+      const siteSender = (ownerUserId: string) => repository.createSender({ ownerUserId, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.example",
         config: { route: "GMAIL_DELEGATED", subject: "info@unboxexpert.example", vaultKeyId: "vault_key:delegation1" }, replyTo: null, footerAddress: "UnboxExpert",
         status: "SETUP", warmup: { stage: 0, since: "2026-11-23T00:00:00.000Z" }, caps: { perMinute: 1, perDay: 500 }, bulk: true, bulkNote: null, createdBy: "test" });
+      // Another member's sender with the site's address is not the site's, and the operator has none yet: nothing to show.
+      await repository.upsertContacts("user:a-member", [{ address: "buyer@shop.example", name: "", attributes: {} }]);
+      await siteSender("user:a-member");
+      expect((await feed(key)).statusCode).toBe(404);
+      await siteSender(owner);
 
       const overview = (await feed(key)).json();
       expect(overview.senders).toHaveLength(1);

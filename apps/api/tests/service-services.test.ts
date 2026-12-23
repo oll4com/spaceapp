@@ -67,6 +67,15 @@ describe("system services listing", () => {
             "UnitFileState=static"
           ].join("\n")
         });
+      })
+      .mockImplementationOnce((_command, _args, _options, callback) => {
+        callback(null, {
+          stdout: [
+            "NRestarts=2\nId=space-api.service\nInactiveExitTimestamp=@1784023200",
+            "NRestarts=0\nId=space-cli-vpn-network.service\nInactiveExitTimestamp=",
+            "Id=space-memory-maintenance.timer\nInactiveExitTimestamp=@1784023200"
+          ].join("\n\n")
+        });
       });
 
     const result = await runSystemServicesCollector();
@@ -92,8 +101,12 @@ describe("system services listing", () => {
       type: "service",
       activeState: "active",
       subState: "running",
-      unitFileState: "enabled"
+      unitFileState: "enabled",
+      lastStartedAt: "2026-07-14T10:00:00.000Z",
+      automaticRestarts: 2
     });
+    expect(result.units.find((unit) => unit.unit === "space-cli-vpn-network.service")?.lastStartedAt).toBeNull();
+    expect(mockExecFile.mock.calls[3]?.[1]).not.toContain("unrelated.service");
     const timerUnit = result.units.find((unit) => unit.unit === "space-memory-maintenance.timer");
     expect(timerUnit).toMatchObject({
       type: "timer",

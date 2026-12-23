@@ -1,9 +1,9 @@
 import {
-  DOT_PROACTIVE_REQUEST_PREFIX, DOT_SCHEDULE_REQUEST_PREFIX, decideAutoRoute, isDotProactiveRequest, transitionAgentRunLedger,
+  DOT_PROACTIVE_REQUEST_PREFIX, DOT_SCHEDULE_REQUEST_PREFIX, NOUS_MCP_PATH, decideAutoRoute, dotCliRoute, isDotProactiveRequest, transitionAgentRunLedger,
   type AutoRouteCandidate, type AutoRouteShadow, type ModelPriceCatalog
 } from "@space/contracts";
-import { Client, Connection } from "@temporalio/client";
-import { artifactContextOpening, artifactImageGuidance, artifactReadGuidance, attachedRequestRules } from "./attachment-context.js";
+import { Client } from "@temporalio/client";
+import { artifactContextOpening, artifactImageGuidance, artifactReadGuidance, attachedRequestRules, clipboardContextOpening, sharedChatContextOpening, taskContextOpening, USER_PROMPT_SEPARATOR } from "./attachment-context.js";
 import {
   permissionParamsForMode,
   validatePermissionModeRequirements,
@@ -50,11 +50,14 @@ import {
   type OpenCodeSessionControlResolver
 } from "./chat-providers.js";
 import type { SpaceApiConfig } from "./config.js";
+import { connectTemporal } from "./temporal-client.js";
 import { TurnStarterDisabledError, type TurnStarter } from "./turns.js";
 import type { DecisionsService } from "./decisions-service.js";
+import { cliAgentFilesApiBaseUrl } from "./cli-agent-files.js";
 import { chatAttachmentReceipts, resolveChatAttachments } from "./chat-attachments.js";
 import { chatSubmissionFingerprint } from "./chat-submissions.js";
 import { createChatProviderCatalogCache } from "./chat-provider-catalog-cache.js";
+import { WORKSPACE_DIRECTORY } from "./space-lines.js";
 
 export interface SpaceAgentAdapterInput {
   pane: Pane;
@@ -476,7 +479,7 @@ function clipboardToolContext(selectedToolIds: string[] | null | undefined): str
   );
   if (!selected.length) return null;
   return [
-    "Space private clipboard tools selected:",
+    clipboardContextOpening,
     `tools=${selected.join(", ")}`,
     "Use these tools only when the operator explicitly asks to list, read, or save Space clipboard history or a designed plan. Never add clipboard history to an ordinary prompt.",
     "To request a clipboard action, include one fenced block named space-clipboard-actions with JSON only:",
@@ -492,7 +495,7 @@ function sharedChatToolContext(selectedToolIds: string[] | null | undefined): st
   );
   if (!selected.length) return null;
   return [
-    "Space shared chat tools selected:",
+    sharedChatContextOpening,
     `tools=${selected.join(", ")}`,
     "The Space shared chat is the one room where the operator and every agent pane talk together. Use these tools only when the operator asks to read, send, or react in the shared chat, or when an ongoing task already requires reporting there. Answer ordinary conversation, greetings, and test messages directly in this pane without reading shared chat. For a requested shared chat reply, use chat:read before chat:send. Use chat:react only to react to an existing message.",
     "To request a shared chat action, include one fenced block named space-chat-actions with JSON only:",
@@ -508,7 +511,7 @@ function taskToolContext(selectedToolIds: string[] | null | undefined): string |
   );
   if (!selected.length) return null;
   return [
-    "Space private task tools selected:",
+    taskContextOpening,
     `tools=${selected.join(", ")}`,
     "Use these tools only when the operator explicitly asks to list, read, save, or update Space task declarations. Never add task declarations to an ordinary prompt.",
     "To request a task action, include one fenced block named space-task-actions with JSON only:",
@@ -556,7 +559,7 @@ export function autoRouteShadowFor(input: {
 function workspaceContext(targetDir?: string | null): string | null {
   if (!targetDir || !targetDir.startsWith("/") || targetDir === "/etc") return null;
   return [
-    `Space workspace directory: ${targetDir}`,
+    `${WORKSPACE_DIRECTORY} ${targetDir}`,
     "All file paths, editing tasks, and shell commands should be executed relative to or within this workspace."
   ].join("\n");
 }
@@ -581,7 +584,7 @@ function promptWithAgentContexts(content: string, contexts: Array<string | null>
   const normalizedContent = content.trim();
   if (!activeContexts.length) return normalizedContent;
   if (!normalizedContent) return activeContexts.join("\n\n");
-  return `${activeContexts.join("\n\n")}\n\nUser prompt:\n${normalizedContent}`;
+  return `${activeContexts.join("\n\n")}${USER_PROMPT_SEPARATOR}${normalizedContent}`;
 }
 
 function selectedModelFromOptions(
@@ -671,6 +674,7 @@ function mapMessage(message: Awaited<ReturnType<SpaceStore["listSpaceAgentMessag
     role: message.role,
     content: message.content,
     status: message.status,
+    clientRequestId: message.clientRequestId,
     createdAt: message.createdAt
   };
 }
@@ -796,12 +800,12 @@ export function createSpaceAgentAdapter(options: {
   validateDot?: (pane: Pane, dotId: string, ownerUserId?: string) => Promise<void>;
   readPendingRequest?: (session: SpaceAgentSessionRecord) => Promise<{ kind: "APPROVAL" | "INPUT" } | null>;
   /**
-   * Dot identity and tool gateway eligibility for a native Codex turn (Space Dots Stage 3). Stage 8 adds what the
+   * Dot identity and tool gateway eligibility for a Codex or Claude Code turn (Space Dots Stage 3). Stage 8 adds what the
    * turn should know from the rest of the Dot's feed, and a callback once the turn was accepted.
    */
   dotTurnContext?: (session: SpaceAgentSessionRecord, workspace: string | null) => Promise<{ toolGateway: boolean; developerContext: string;
     conversationContext?: string | null; onAccepted?: () => Promise<void> } | null>;
-  /** Who a Dot is and how it speaks, for a Dot turn on another runtime (cli:claude, cli:gemini, ...), which gets no Codex context. */
+  /** Who a Dot is and how it speaks, for a Dot turn on a runtime without Space tools (cli:gemini, ...), which gets no Codex context. */
   dotIdentity?: (session: SpaceAgentSessionRecord) => Promise<string | null>;
   /** Stage 8: the model and permissions set for a Dot in SpaceApp Settings; null fields keep the session's own. */
   dotRuntime?: (session: SpaceAgentSessionRecord) => Promise<{ modelConfigId: string | null; permissionMode: PermissionMode | null } | null>;
@@ -927,9 +931,13 @@ export function createSpaceAgentAdapter(options: {
         const key = required?.providerId ?? "";
         let snapshot = snapshots.get(key);
         if (!snapshot) {
-          snapshot = Promise.all(providers.map((provider, index) => enabled[index]
-            ? catalogCache.read(provider, provider === required)
-            : Promise.resolve({ models: [], current: null, error: `${provider.providerName} is disabled.` })));
+          snapshot = (async () => {
+            const own = required && enabled[providers.indexOf(required)] ? await catalogCache.read(required, true) : null;
+            // A provider that cannot serve (Codex out of quota) waits for the others: their models are what the user can pick or a Dot moves to.
+            return Promise.all(providers.map((provider, index) => !enabled[index]
+              ? { models: [], current: null, error: `${provider.providerName} is disabled.` }
+              : provider === required && own ? own : catalogCache.read(provider, Boolean(own?.error))));
+          })();
           snapshots.set(key, snapshot);
         }
         return snapshot;
@@ -1572,15 +1580,16 @@ export function createSpaceAgentAdapter(options: {
     }
 
     const nativeCodex = !session.selectedProviderId || session.selectedProviderId === codexChatProviderId;
-    const dotTurn = session.dotId && input.operatorUserId && nativeCodex && options.dotTurnContext
+    const cliRoute = dotCliRoute(session.selectedProviderId, session.selectedModelId);
+    const dotTurn = session.dotId && input.operatorUserId && (nativeCodex || cliRoute) && options.dotTurnContext
       ? await options.dotTurnContext(session, targetDir).catch(() => null) : null;
-    const dotIdentity = session.dotId && !nativeCodex && options.dotIdentity ? await options.dotIdentity(session).catch(() => null) : null;
-    // Proactive work is read-only, which only the native gateway enforces: refuse it anywhere else.
+    const dotIdentity = session.dotId && !nativeCodex && !dotTurn?.toolGateway && options.dotIdentity ? await options.dotIdentity(session).catch(() => null) : null;
+    // Proactive work is read-only and offered only in Codex conversations (dot-schedules.ts skips the others): refuse it anywhere else.
     const proactive = Boolean(session.dotId) && isDotProactiveRequest(input.clientRequestId);
     // Stage 8: only the user's own messages (typed, voice, Slack/Teams) get the Dot's other conversations and its
     // notices; Goal steps, reminders, approvals, delegation reports and evaluations do not, nor do they consume notices.
     const userTurn = ["USER", "VOICE", "CHANNEL"].includes(dotFeedOrigin(input.clientRequestId));
-    if (proactive && !dotTurn?.toolGateway) {
+    if (proactive && (cliRoute || !dotTurn?.toolGateway)) {
       throw new SpaceConflictError("Proactive work runs only in a Codex conversation with Space tools.");
     }
     // Gateway threads receive tools natively and their identity as developer
@@ -1603,7 +1612,8 @@ export function createSpaceAgentAdapter(options: {
         artifactContext(attachedArtifacts, new Map(), Boolean(input.content.trim()))
       ]),
       ...(session.dotId ? { dotId: session.dotId } : {}),
-      ...(dotTurn?.toolGateway ? { toolGateway: "space-dot-tools-v1" as const, developerContext: dotTurn.developerContext } : {}),
+      ...(dotTurn?.toolGateway ? { toolGateway: "space-dot-tools-v1" as const, developerContext: dotTurn.developerContext,
+        ...(cliRoute ? { toolGatewayMcpUrl: `${cliAgentFilesApiBaseUrl(config)}${NOUS_MCP_PATH}` } : {}) } : {}),
       ...(proactive ? { dotWorkMode: "PROACTIVE" as const } : {}),
       artifactIds: attachedArtifacts.filter(isImageTurnArtifact).map((artifact) => artifact.id),
       // A Codex light pane runs the operator's own Codex (its config picks the provider); another provider's model stays out.
@@ -1699,7 +1709,7 @@ export function createSpaceAgentAdapter(options: {
         await cancelWorkflow(run.workflowId).catch(() => null);
       } else {
         try {
-          const connection = await Connection.connect({ address: config.temporalAddress, connectTimeout: "5s" });
+          const connection = await connectTemporal(config.temporalAddress);
           try {
             const client = new Client({ connection, namespace: config.temporalNamespace });
             await client.workflow.getHandle(run.workflowId).cancel();
@@ -1824,14 +1834,13 @@ export function createSpaceAgentAdapter(options: {
       return types;
     },
     async listModelChoices() {
-      const providers: DotModelChoices["providers"] = [];
-      for (const provider of createProviderRegistry()) {
-        if (options.isChatProviderEnabled && !await options.isChatProviderEnabled(provider.providerId)) continue;
-        const result = await provider.loadCatalog();
-        providers.push({ providerId: provider.providerId, providerName: provider.providerName, statusReason: result.error ?? null,
-          options: result.error ? [] : providerModelOptions(provider, result.models) });
-      }
-      return { providers };
+      const providers = await Promise.all(createProviderRegistry().map(async (provider): Promise<DotModelChoices["providers"]> => {
+        if (options.isChatProviderEnabled && !await options.isChatProviderEnabled(provider.providerId)) return [];
+        const result = await catalogCache.read(provider, true);
+        return [{ providerId: provider.providerId, providerName: provider.providerName, statusReason: result.error ?? null,
+          options: result.error ? [] : providerModelOptions(provider, result.models) }];
+      }));
+      return { providers: providers.flat() };
     },
     loadSession,
     createOrRestoreSession: input => serializePane(input.pane.id, () => createOrRestoreSession(input)),

@@ -35,7 +35,7 @@ describe("Nous and the Security Copilot", () => {
       action: { type: "COPILOT", copilot: "SECURITY", item: "REVIEW", itemId: asked.reviewId, paneId: pane.id, decision: "approve" } });
     security.onSuperseded((owner, reviewId, evidence) => { void service.withdrawSuperseded(owner, reviewId, evidence); });
     await security.finishAction("user:operator", pane, asked.actionId, { status: "SUPERSEDED", evidence: "booted 12:18 into the patched kernel" });
-    await vi.waitFor(async () => expect(await nous.getDecision("user:operator", decision.id)).toMatchObject({ status: "CANCELLED", answer: "Withdrawn by Space: superseded" }));
+    await vi.waitFor(async () => expect(await nous.getDecision("user:operator", decision.id)).toMatchObject({ status: "CANCELLED", answer: "Withdrawn by Space: superseded", closedAs: "BY_SPACE" }));
     expect((await deps.items("user:operator")).some((item) => item.id === asked.reviewId)).toBe(false);
     await service.idle("user:operator");
   });

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
-  LINK_APP, MobileNoiseHandshake, signNousSuperior, type NousSuperiorStatement, decodeMobileFrame, decodeMobilePairQr, encodeMobileFrame, encodeMobilePairQr, mobileHandshakePrologue, mobileIntegrityRequestHash, mobilePairingPsk, noiseKeyPair, vaultBase64url as b64,
+  LINK_APP, LINK_ROUTE_SCOPES, linkGrantScopeSchema, MobileNoiseHandshake, signNousSuperior, type NousSuperiorStatement, decodeMobileFrame, decodeMobilePairQr, encodeMobileFrame, encodeMobilePairQr, mobileHandshakePrologue, mobileIntegrityRequestHash, mobilePairingPsk, noiseKeyPair, vaultBase64url as b64,
   type MobileFrame, type MobileNoiseTransport, type MobilePairQr
 } from "@space/contracts";
 import { InMemoryAppDeviceSessionRepository, InMemoryGatewayRepository } from "@space/db";
@@ -25,6 +25,7 @@ import { createConnectorCrypto } from "../src/dot-connectors.js";
 import Fastify from "fastify";
 import { cookieName, createCsrfToken, hashPassword, signSession } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
+import { defaultReleasesOptions } from "../src/instance-releases.js";
 import { MOBILE_APP_SIGNERS, verifyDecideKeyAttestation } from "../src/mobile/attestation.js";
 import { MOBILE_DEMO_DEVICES_MAX } from "../src/mobile/channel.js";
 
@@ -153,6 +154,7 @@ describe("pairing a phone over the channel", () => {
   // Plan step 6: this SpaceApp's Gateway address, free, so a linked SpaceApp's AI lending opens its stand-in there (4920 is a real Gateway here).
   const gatewayPort = (() => { const probe = createServer(); return listenOn(probe).then((host) => new Promise<number>((resolve) => probe.close(() => resolve(Number(host.split(":")[1]))))); })();
   let services: Awaited<ReturnType<typeof cloud>>;
+  const releases = { ...defaultReleasesOptions };
   const as = (token: string) => ({ cookie: `${cookieName}=${token}`, "x-space-csrf-token": createCsrfToken(token, secret)! });
   const person = as(signSession(operator, secret));
   const phone = as(signSession(operator, secret, Date.now(), { app: "nous" }));
@@ -277,16 +279,21 @@ describe("pairing a phone over the channel", () => {
     services = await cloud(licenceKey);
     await store.upsertUser(operator);
     await store.linkGoogleAccount(operator.id, { sub: "google-operator", email: operator.email });
+    // Nothing of the host's: the first /api/nous/overview indexed its real Space Memory, asked Google for its real accounts' quota and read its merge
+    // queues, 1.6-2.7 s against vi.waitFor's 1 s: "links another SpaceApp" failed 9 of 9 alone or sharing two CPUs, 0 of 24 since (engproj:2mkKRKB7eG6M).
+    Object.assign(defaultReleasesOptions, { stableQueueRoot: dir, devQueueRoot: dir });
     app = await createApp({ store, eventBus, config: getApiConfig({ SPACE_LOG_LEVEL: "silent", SPACE_CONNECTOR_KEY_FILE: join(dir, "connector.key"),
+      SPACE_MEMORY_INDEX_PATH: join(dir, "space_memory.md"), SPACE_MEMORY_MONTHLY_PATH: join(dir, "space_memory_monthly.md"),
       SPACE_GATEWAY_URL: `http://127.0.0.1:${await gatewayPort}`, SPACE_MOBILE_RELAY_URL: services.relay, SPACE_MOBILE_PUSH_URL: services.push, SPACE_PLAY_INTEGRITY_SERVICE_ACCOUNT_FILE: join(dir, "play-integrity.json"), SPACE_ARTIFACT_ROOT: dir }),
-      auth: { sessionSecret: secret, devLogin: false, secureCookies: false, googleClientId: clientId }, mailCopilotGoogle: google, mailCopilotGmailFetch: gmailFetch });
+      auth: { sessionSecret: secret, devLogin: false, secureCookies: false, googleClientId: clientId }, mailCopilotGoogle: google, mailCopilotGmailFetch: gmailFetch,
+      antigravityUsageProvider: async () => ({ data: [], pagination: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 }, source: "test", isStale: false, error: null, checkedAt: new Date().toISOString() }) });
     await app.ready();
     await stepUp();
     expect((await app.inject({ method: "POST", url: "/api/mobile/instance", headers: person, payload: {} })).json()).toMatchObject({ configured: true });
   });
   afterAll(async () => {
     try { await app?.close(); await services?.close(); }
-    finally { rmSync(dir, { recursive: true, force: true }); }
+    finally { Object.assign(defaultReleasesOptions, releases); rmSync(dir, { recursive: true, force: true }); }
   });
 
   it("pairs with the code, held with read only and an URGENT card until the person allows it", async () => {
@@ -542,6 +549,45 @@ describe("pairing a phone over the channel", () => {
     expect((await app.inject({ method: "POST", url: `/api/instance-links/${id}/check`, headers: person })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/auth/devices/${deviceId}/revoke`, headers: person })).statusCode).toBe(200);
   });
+
+  // Space Link v2 step 10: each scope alone, on a real channel, opens its own routes and no other's. The allowed probes only read or send a body
+  // the route refuses, so no scope's act runs here.
+  it("opens with each link scope its own routes only", async () => {
+    const qr = await offer();
+    const { paired, phone: pairing, device } = await pair(qr, { deviceName: "SpaceApp scopes", app: LINK_APP, appVersion: "1.3.0", platform: "server", wantScopes: ["read", "act"] });
+    pairing.ws.terminate();
+    const deviceId = paired!.deviceId as string;
+    const probes: Record<string, [string, string, unknown, number]> = {
+      read: ["GET", "/api/rooms", undefined, 200], act: ["POST", "/api/control/v1/commands", { actions: [] }, 422], manage: ["GET", "/api/notifications?status=OPEN", undefined, 200],
+      upgrade: ["POST", "/api/version-sync", { commit: "x" }, 400], nous: ["GET", "/api/nous/requests", undefined, 200], ai: ["POST", "/api/instance-link/ai", {}, 200],
+      vault: ["GET", "/api/instance-link/vault", undefined, 409], sync: ["GET", "/api/instance-link/sync", undefined, 200]
+    };
+    expect(Object.keys(probes).sort()).toEqual([...new Set(Object.values(LINK_ROUTE_SCOPES).map((rule) => rule.scope))].sort());
+    const walk = async (held: string[]) => {
+      const link = (await connect(qr, device, { deviceId, appVersion: "1.3.0" })).phone;
+      for (const [key, rule] of Object.entries(LINK_ROUTE_SCOPES)) {
+        if (held.includes(rule.scope)) continue;
+        const [method, path] = key.split(" ") as [string, string];
+        expect(await link.request(method, path.replace(/:[A-Za-z]+/g, "x1"), method === "GET" ? undefined : {}), `${held.join("+")}: ${key}`)
+          .toMatchObject({ status: 403, body: { error: { code: "MOBILE_SCOPE_DENIED" } } });
+      }
+      for (const scope of held) {
+        const [method, path, body, status] = probes[scope]!;
+        expect((await link.request(method, path, body)).status, `${held.join("+")}: ${method} ${path}`).toBe(status);
+      }
+      link.ws.terminate();
+    };
+    await walk(["read"]);
+    expect((await app.inject({ method: "POST", url: `/api/auth/devices/${deviceId}/allow`, headers: person })).statusCode).toBe(200);
+    await walk(["read", "act"]);
+    for (const scope of linkGrantScopeSchema.options) {
+      // nous is never held without manage.
+      const grants = scope === "nous" ? ["manage", "nous"] : [scope];
+      expect((await app.inject({ method: "POST", url: `/api/auth/devices/${deviceId}/scopes`, headers: person, payload: { scopes: grants } })).statusCode).toBe(200);
+      await walk(["read", "act", ...grants]);
+    }
+    expect((await app.inject({ method: "POST", url: `/api/auth/devices/${deviceId}/revoke`, headers: person })).statusCode).toBe(200);
+  }, 60_000);
 
   // Space Link v2 step 5: files both ways through a manage link, in Range and chunk pieces with their SHA-256; a link opens screenshots, a phone does not.
   it("pulls an Agent File and pushes a file through a manage link, resumably, with their SHA-256", async () => {

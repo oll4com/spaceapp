@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { MOBILE_PAIRING_CONFIRM_MS, type AppDeviceSession } from "@space/contracts";
 import { api, SpaceApiError } from "../../api.js";
+import { plainError } from "../../runtime/SpaceRuntime.js";
 import { NOTIFICATION_STREAM_EVENT } from "../notifications/useNotifications.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
@@ -69,7 +70,7 @@ export function AppDevicesManager({ googleAuthEnabled = false }: { googleAuthEna
       const { device: changed } = await (action === "allow" ? api.allowAppDevice(device.id) : api.revokeAppDevice(device.id));
       setDevices((current) => (current ?? []).map((entry) => entry.id === changed.id ? changed : entry));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : `The device could not be ${action === "allow" ? "allowed" : "revoked"}.`);
+      setError(failure instanceof Error ? failure.message : action === "allow" ? "The device could not be allowed." : "The device could not be revoked.");
     } finally {
       setPendingId(null);
     }
@@ -85,7 +86,7 @@ export function AppDevicesManager({ googleAuthEnabled = false }: { googleAuthEna
     try {
       await work();
     } catch (failure) {
-      if (failure instanceof SpaceApiError && failure.code === "STEP_UP_REQUIRED") setStepUp({ reason: failure.message.replace(/^STEP_UP_REQUIRED: /, ""), retry: work, deviceId: device.id, scopes });
+      if (failure instanceof SpaceApiError && failure.code === "STEP_UP_REQUIRED") setStepUp({ reason: plainError(failure), retry: work, deviceId: device.id, scopes });
       else setError(failure instanceof Error ? failure.message : "That did not change.");
     } finally {
       setPendingId(null);
@@ -108,18 +109,20 @@ export function AppDevicesManager({ googleAuthEnabled = false }: { googleAuthEna
     <div className="settings-flat-row" style={{ gridTemplateColumns: "1fr" }}>
       <SettingsLabel label="Devices" help="Phone apps signed in to this account. Each sign-in lasts 30 days; revoke a lost or replaced phone. A newly paired phone only reads until you allow it here, within 10 minutes." />
     </div>
-    {devices !== null && live.length === 0 ? <p className="settings-flat-note">No phone app is signed in.</p> : null}
+    {devices !== null && live.length === 0 ? <p className="settings-flat-note">{t("No phone app is signed in.")}</p> : null}
     {live.map((device) => {
-      const label = `${APP_LABELS[device.app] ?? device.app} on ${device.deviceName}`;
+      const label = t("{app} on {device}", { app: t(APP_LABELS[device.app] ?? device.app), device: device.deviceName });
       const paired = device.paired, held = paired && !paired.allowedAt;
       const left = Math.ceil((Date.parse(device.createdAt) + MOBILE_PAIRING_CONFIRM_MS - now) / 60_000);
       return <Fragment key={device.id}>
         <div className="settings-flat-row" style={{ gridTemplateColumns: "1fr" }}>
           <span className="settings-flat-row-copy" style={{ minWidth: 0 }}>
             <strong>{label}</strong>
-            <small>{!paired ? `Signed in ${day(device.createdAt)} · until ${day(device.expiresAt)}`
-              : held ? `Paired ${day(device.createdAt)} · it only reads until you allow it; it asks to ${paired.requestedScopes.join(", ")} · ${left > 0 ? `${left} min left to allow` : "its 10 minutes to allow are up"}`
-                : `Paired ${day(device.createdAt)} · may ${paired.scopes.join(", ")}${paired.decide ? " (decisions signed with a hardware key)" : ""} · until ${day(device.expiresAt)}`}</small>
+            <small>{!paired ? t("Signed in {day} · until {until}", { day: day(device.createdAt), until: day(device.expiresAt) })
+              : held ? `${t("Paired {day} · it only reads until you allow it; it asks to {scopes}", { day: day(device.createdAt), scopes: paired.requestedScopes.join(", ") })} · ${
+                left > 0 ? t("{count} min left to allow", { count: left }) : t("its 10 minutes to allow are up")}`
+                : `${t("Paired {day} · may {scopes}", { day: day(device.createdAt), scopes: paired.scopes.join(", ") })}${paired.decide ? ` ${t("(decisions signed with a hardware key)")}` : ""} · ${
+                  t("until {day}", { day: day(device.expiresAt) })}`}</small>
           </span>
         </div>
         {device.app === "spaceapp-link" && paired && !held ? <div className="settings-flat-row" style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem 1rem" }}>
@@ -128,14 +131,14 @@ export function AppDevicesManager({ googleAuthEnabled = false }: { googleAuthEna
             onChange={(on) => void grant(device, toggled(paired.scopes, option.scope, on))} />)}
         </div> : null}
         <div className="settings-flat-actions">
-          {held ? <button type="button" className="button" disabled={pendingId !== null} aria-label={`Allow ${label}`} onClick={() => void change(device, "allow")}>Allow</button> : null}
-          <button type="button" className="button" disabled={pendingId !== null} aria-label={`Revoke ${label}`} onClick={() => void change(device, "revoke")}>Revoke</button>
+          {held ? <button type="button" className="button" disabled={pendingId !== null} data-device-action="allow" aria-label={t("Allow {name}", { name: label })} onClick={() => void change(device, "allow")}>{t("Allow")}</button> : null}
+          <button type="button" className="button" disabled={pendingId !== null} aria-label={t("Revoke {name}", { name: label })} onClick={() => void change(device, "revoke")}>{t("Revoke")}</button>
         </div>
       </Fragment>;
     })}
     {stepUp ? <StepUpConfirm reason={t("Confirm it is you to grant this link more.")} google={google}
       beforeGoogle={() => markStepUpResume({ purpose: "link-scopes", deviceId: stepUp.deviceId, scopes: stepUp.scopes })}
       onConfirmed={confirmed} onCancel={() => { setStepUp(null); setError(null); }} /> : null}
-    {error ? <p className="settings-flat-note" role="alert">{error}</p> : null}
+    {error ? <p className="settings-flat-note" role="alert">{t(error)}</p> : null}
   </section>;
 }

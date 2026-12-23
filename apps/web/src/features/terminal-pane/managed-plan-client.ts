@@ -123,8 +123,9 @@ export class ManagedPlanClient {
           const conflict = (error as { status?: number })?.status === 409;
           if (!conflict) throw error;
           await this.refresh(target.executionId);
-          this.validate(target);
-          if (this.intents.get(key) !== intent || retry || !/revision.*stale/i.test(errorMessage(error))) throw error;
+          const latest = this.validate(target);
+          // A 409 at an unchanged revision is another refusal: sending it again changes nothing.
+          if (this.intents.get(key) !== intent || retry || latest.revision === current.revision) throw error;
         }
       }
       throw new Error("Execution revision changed. Review the latest stage before retrying.");

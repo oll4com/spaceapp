@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { JobApplyLabelIds } from "../src/job-apply/gmail-organize.js";
 import { cleanupJobMailLabels, cleanupNote } from "../src/job-apply/mail-label-cleanup.js";
+import type { TextClassify } from "../src/text-classifier.js";
 
 const now = Date.parse("2026-11-03T12:00:00.000Z");
 const minutesAgo = (minutes: number) => String(now - minutes * 60_000);
@@ -62,7 +63,9 @@ describe("job mail label cleanup", () => {
       ],
       onlyOther: [{ id: "u1", labelIds: ["L-old", "INBOX"], internalDate: minutesAgo(60), from: "friend@example.com", subject: "Lunch", text: "Lunch on Friday?" }]
     });
-    const result = await cleanupJobMailLabels({ accessToken: "t", fetchImpl: gmail.fetchImpl, account: "a@example.com", labels, nowMs: now });
+    // Φ3 (14), plan 3.2: the classifier's typed kind files a thread (the rejection's subject is "Engineer role"; "Lunch" is no job mail).
+    const classify = (async ({ text }) => ({ kind: text.includes("\nSubject: Engineer role\n") ? "REJECTION" : "OTHER", confidence: 0.95 })) as TextClassify;
+    const result = await cleanupJobMailLabels({ accessToken: "t", fetchImpl: gmail.fetchImpl, account: "a@example.com", labels, nowMs: now, classify });
 
     expect(result).toEqual({ account: "a@example.com", other: 3, multiLabel: 1, rejections: 1, confirmations: 0, actionNeeded: 0, unlabelled: 1, kept: 1, trashOrSpam: 1, otherDeleted: true });
     expect(gmail.modifies).toEqual(expect.arrayContaining([

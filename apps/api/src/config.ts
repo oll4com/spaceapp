@@ -225,7 +225,6 @@ export interface SpaceApiConfig {
   dotWorkspaceRoot: string;
   browserHostTransport: "in-process" | "unix";
   browserHostSocketPath: string;
-  swarmExecutionEnabled: boolean;
   internalApiToken: string | null;
   /** Signs the agents' bridge, Agent Files and control tokens; falls back to the internal token until it is set. */
   agentTokenSecret?: string | null;
@@ -497,7 +496,7 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     mcpToolExecutionEnabled: env.SPACE_MCP_TOOL_EXECUTION_ENABLED === "true",
     mcpToolBridgeEnabled: env.SPACE_MCP_TOOL_BRIDGE_ENABLED === "true",
     mcpAllowlistedSchemaHashes: parseCsvList(env.SPACE_MCP_ALLOWLISTED_SCHEMA_HASHES),
-    mcpToolExecutionTimeoutMs: Number.parseInt(env.SPACE_MCP_TOOL_EXECUTION_TIMEOUT_MS ?? "10000", 10),
+    mcpToolExecutionTimeoutMs: parsePositiveInt(env.SPACE_MCP_TOOL_EXECUTION_TIMEOUT_MS, 10000),
     memoryEmbeddingSmokeEnabled: env.SPACE_MEMORY_EMBEDDING_SMOKE_ENABLED === "true",
     memoryEmbeddingProvider: env.SPACE_MEMORY_EMBEDDING_PROVIDER || null,
     // Space Gateway's default is the local bge-m3 (on this server's CPU: no key, nothing leaves it; plan clipboard:o7SATwaOHqca).
@@ -569,7 +568,7 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     mobileRelayUrl: parseMobileServiceUrl(env.SPACE_MOBILE_RELAY_URL, "SPACE_MOBILE_RELAY_URL", "wss:", "ws:"),
     mobilePushUrl: parseMobileServiceUrl(env.SPACE_MOBILE_PUSH_URL, "SPACE_MOBILE_PUSH_URL", "https:", "http:"),
     mobileDemo: env.SPACE_MOBILE_DEMO === "1" && env.SPACE_PUBLIC_DISTRIBUTION === "true",
-    browserEvidenceTimeoutMs: Number.parseInt(env.SPACE_BROWSER_EVIDENCE_TIMEOUT_MS ?? "20000", 10),
+    browserEvidenceTimeoutMs: parsePositiveInt(env.SPACE_BROWSER_EVIDENCE_TIMEOUT_MS, 20000),
     appDiagnosticsRoot: env.SPACE_APP_DIAGNOSTICS_ROOT || `${SPACE_INSTALL_ROOT}/var/app-diagnostics`,
     maintenanceAutopilotStateFile: env.SPACE_MAINTENANCE_AUTOPILOT_STATE_FILE || `${SPACE_INSTALL_ROOT}/var/maintenance-autopilot/state.json`,
     cliAccountBalancerStateFile: env.SPACE_CLI_ACCOUNT_BALANCER_STATE_FILE
@@ -593,7 +592,6 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     dotWorkspaceRoot: env.SPACE_DOT_WORKSPACE_ROOT && isAbsolute(env.SPACE_DOT_WORKSPACE_ROOT) ? env.SPACE_DOT_WORKSPACE_ROOT : DOT_WORKSPACE_ROOT,
     browserHostTransport: env.SPACE_BROWSER_HOST_TRANSPORT === "unix" ? "unix" : "in-process",
     browserHostSocketPath: env.SPACE_BROWSER_HOST_SOCKET || "/run/space-browser-host/browser-host.sock",
-    swarmExecutionEnabled: env.SPACE_SWARM_EXECUTION_ENABLED === "true",
     internalApiToken: env.SPACE_INTERNAL_API_TOKEN || null,
     // One secret per purpose (security addendum step 9); unset, each falls back to the internal token, so nothing changes.
     agentTokenSecret: env.SPACE_AGENT_TOKEN_SECRET || null,

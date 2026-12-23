@@ -371,6 +371,15 @@ describe("Space Gateway admin routes", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  it.each(["pool-models", "azure-limits"])("%s answers 503, not a logged 500, while Space Gateway is not running, and asks again next time (22/12)", async (list) => {
+    const fetchImpl = vi.fn(async () => { throw new TypeError("fetch failed"); });
+    const { app } = await setup(fetchImpl as unknown as typeof fetch, "internal-secret");
+    for (const calls of [1, 2]) {
+      const answer = await app.inject({ method: "GET", url: `/api/admin/gateway/${list}`, headers: authHeaders("ADMIN") });
+      expect([answer.statusCode, answer.json().error.code, fetchImpl.mock.calls.length]).toEqual([503, "GATEWAY_UNAVAILABLE", calls]);
+    }
+  });
+
   it("caches the pools' supported models until a key is added or an account's usage is refreshed (7/11)", async () => {
     let lists = 0;
     const fetchImpl = vi.fn(async (url: string) => {

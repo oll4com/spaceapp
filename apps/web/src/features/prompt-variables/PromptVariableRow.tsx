@@ -24,7 +24,7 @@ export function PromptVariableRow({ variable, onInsert, onEdit, onDelete }: Prom
       <button type="button" className="terminal-variable-summary" aria-label="Insert" aria-describedby={tagId}
         title={`Insert ${tag}`} onClick={() => onInsert(variable)}>
         {content}
-        <span className="terminal-variable-insert" aria-hidden="true"><TextCursorInput /><span>Insert</span></span>
+        <span className="terminal-variable-insert" aria-hidden="true"><TextCursorInput /></span>
       </button>
     ) : <div className="terminal-variable-summary">{content}</div>}
     <div className="terminal-variable-tools">

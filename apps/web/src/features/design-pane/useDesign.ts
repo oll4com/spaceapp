@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRuntimeRegistry, DesignAsset, DesignBrandKit, DesignEvent, DesignPaneMetadata, DesignRequest, Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
+import { useKeptAnswer } from "../copilot-kit/kept-answers.js";
 import { subscribeDesignLiveEvents } from "./live-events.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -44,6 +45,12 @@ export function useDesignData(pane: Pane, enabled: boolean): DesignData {
   const languageRef = useRef(language);
   languageRef.current = language;
 
+  // The settings are not shown from the kept copy: an edit would save old ones back.
+  const show = useCallback((kept: { requests: typeof requestsPage; assets: typeof assetsPage; brandKits: DesignBrandKit[]; events: DesignEvent[] }) => {
+    setRequestsPage(kept.requests); setAssetsPage(kept.assets); setBrandKits(kept.brandKits); setEvents(kept.events);
+  }, []);
+  const { keep } = useKeptAnswer(`design:${pane.id}`, enabled, show);
+
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
@@ -60,6 +67,7 @@ export function useDesignData(pane: Pane, enabled: boolean): DesignData {
         if (assetsResponse) setAssetsPage(unlessSame(assetsResponse));
         if (kitsResponse) setBrandKits(unlessSame(kitsResponse.brandKits));
         if (eventsResponse) setEvents(unlessSame(eventsResponse.events));
+        if (requestsResponse && assetsResponse && kitsResponse && eventsResponse) keep({ requests: requestsResponse, assets: assetsResponse, brandKits: kitsResponse.brandKits, events: eventsResponse.events });
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "Design data could not be loaded."));
@@ -69,7 +77,7 @@ export function useDesignData(pane: Pane, enabled: boolean): DesignData {
       }
     })();
     return inFlight.current;
-  }, [pane.id]);
+  }, [keep, pane.id]);
 
   useEffect(() => {
     if (!enabled) return;

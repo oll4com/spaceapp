@@ -3,6 +3,7 @@ import {
   needsYouBrowserPage, needsYouMail, type ClipboardItem, type NeedsYouBrief, type NeedsYouTrigger, type NotificationRaiseInput, type SpaceNotification
 } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
+import { declaredHands, HANDS_LABEL } from "../nous/operator-hands.js";
 
 /**
  * Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 2): a card's `payload.brief`, filled from what the server already knows at the one place
@@ -39,14 +40,14 @@ const clip = (value: unknown, max = NEEDS_YOU_BRIEF_LINE_MAX): string => {
 const firstSentence = (text: string) => text.split(NEEDS_YOU_CHECKED_HEADER)[0]!.split(/(?<=[.!?;·])\s|\n/).map((part) => part.replace(/^[•\-*\d.)\s]+/, "").trim()).find(Boolean) ?? "";
 const same = (left: string, right: string) => left.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() === right.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const hostOf = (url: string | null | undefined) => url && URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : "";
-/** The plan's open step as "step N of M "title"": the one the wait names, else its only blocked one, else the first not done. */
+/** The plan's open step as "N/M "title"", the same in every language: the one the wait names, else its only blocked one, else the one in progress; never a guess (22/12: a card about the Shopflix reviews gave an unrelated first open step). */
 export function planStep(plan: Pick<ClipboardItem, "steps">, what: string): string {
   const steps = plan.steps ?? [];
   // A plan's wait is written in the operator's language: the Greek word for step too.
   const named = /(?<!\p{L})(?:step|βήμα(?:τος)?)\s+(\d+)\b/iu.exec(what)?.[1];
   const blocked = steps.filter((step) => step.status === "BLOCKED");
-  const step = (named ? steps.find((entry) => entry.order === Number(named)) : undefined) ?? (blocked.length === 1 ? blocked[0] : undefined) ?? steps.find((entry) => !entry.completedAt && entry.status !== "COMPLETED");
-  return step ? `step ${step.order} of ${steps.length} "${step.title}"` : "";
+  const step = (named ? steps.find((entry) => entry.order === Number(named)) : undefined) ?? (blocked.length === 1 ? blocked[0] : undefined) ?? steps.find((entry) => entry.status === "IN_PROGRESS");
+  return step ? `${step.order}/${steps.length} "${step.title}"` : "";
 }
 
 export async function buildBrief(card: BriefCard, lookups: BriefLookups = {}): Promise<NeedsYouBrief> {
@@ -113,7 +114,8 @@ export async function buildBrief(card: BriefCard, lookups: BriefLookups = {}): P
     for (const kept of prior?.origin.triggers ?? []) if (!triggers.some((trigger) => trigger.kind === kept.kind && trigger.ref === kept.ref)) triggers.push(kept);
 
     const text = [card.title, card.body.split(NEEDS_YOU_CHECKED_HEADER)[0]!, question].join("\n");
-    const hands = lookups.handsKind ? (() => { try { return lookups.handsKind!(text); } catch { return null; } })() : null;
+    const declared = declaredHands(payload)[0];
+    const hands = declared ? HANDS_LABEL[declared] : lookups.handsKind ? (() => { try { return lookups.handsKind!(text); } catch { return null; } })() : null;
     const review = payload.review as { text?: unknown } | undefined;
     // In order (stage 2 task 6); a candidate that only repeats the question is no subject.
     const pick = (values: unknown[]) => values.map((value) => clip(value)).find((value) => value && !same(value, question)) ?? "";

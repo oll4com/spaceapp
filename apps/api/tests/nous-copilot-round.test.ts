@@ -2,30 +2,32 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { COPILOT_QUIET_MS, copilotRoundFileStore, createCopilotRound } from "../src/nous/copilot-round.js";
+import { copilotRoundFileStore, createCopilotRound } from "../src/nous/copilot-round.js";
 import type { NousCopilotItem } from "../src/nous/tool-deps.js";
+import { nousPace } from "../src/nous/turbo.js";
 import { itemActed, type NousTurnAct } from "../src/nous/turn-items.js";
 
 const at = Date.parse("2026-11-30T12:00:00Z"), hour = 3_600_000;
 const item = (copilot: string, id: string, hoursOld: number) => ({ copilot, kind: "DRAFT", id, paneId: null, title: `title ${id}`, detail: "", createdAt: new Date(at - hoursOld * hour).toISOString() }) as NousCopilotItem;
 
-it("lists a copilot once its open items sat the named 4 h, again only after another 4 h (plan ctLH0WLP19Wf B7)", async () => {
-  const round = createCopilotRound(), items = [item("job", "j1", 4.5), item("job", "j2", 1), item("marketing", "m1", 2)];
-  expect(await round("o", items, at)).toEqual([["copilot-round:job", expect.stringMatching(/^Copilot round: job has 2 open items, the oldest 5 h with no move: read its items \(space_copilot_items\).*DRAFT j1 "title j1"; DRAFT j2/), expect.any(Array)]]);
+it("lists a copilot once its open items sat 2 h, again only after another 2 h; Turbo each hour (operator 22/12)", async () => {
+  const round = createCopilotRound(), items = [item("job", "j1", 2.5), item("job", "j2", 1), item("marketing", "m1", 0.5)];
+  expect(await round("o", items, at)).toEqual([["copilot-round:job", expect.stringMatching(/^Copilot round: job has 2 open items, the oldest 3 h with no move: read its items \(space_copilot_items\).*DRAFT j1 "title j1"; DRAFT j2/), expect.any(Array)]]);
   expect(await round("o", items, at + hour)).toEqual([]);
-  expect((await round("o", items, at + 3 * hour)).map(([key]) => key)).toEqual(["copilot-round:marketing"]);
-  expect((await round("o", items, at + 4 * hour)).map(([key]) => key)).toEqual(["copilot-round:job"]);
+  expect((await round("o", items, at + 1.6 * hour)).map(([key]) => key)).toEqual(["copilot-round:job", "copilot-round:marketing"]);
+  // Turbo turned on: the next full hour lists again; turned off: the next 2 h crossing, none lost.
+  expect((await round("o", items, at + 2.6 * hour, [], nousPace(true).copilotQuietHours)).map(([key]) => key)).toEqual(["copilot-round:job", "copilot-round:marketing"]);
+  expect(await round("o", items, at + 2.7 * hour, [], nousPace(true).copilotQuietHours)).toEqual([]);
+  expect((await round("o", items, at + 3.6 * hour)).map(([key]) => key)).toEqual(["copilot-round:job", "copilot-round:marketing"]);
   expect(await round("o", [], at + 9 * hour)).toEqual([]);
-  expect(readFileSync(new URL("../../../scripts/space-nous-step-log.mjs", import.meta.url), "utf8")).toContain(`export const COPILOT_QUIET_MS = 4 * 3_600_000;`);
-  expect(COPILOT_QUIET_MS).toBe(4 * hour);
 });
 
 it("1/12 stable (MAIL re-listed at each API restart): a new round lists only a 4 h crossing of the last hour, then at the next crossing", async () => {
   const restarted = createCopilotRound(), items = [item("mail", "c1", 5)];
-  expect(await restarted("o", items, at)).toEqual([]);
-  expect(await restarted("o", items, at + 2 * hour)).toEqual([]);
-  expect((await restarted("o", items, at + 3 * hour)).map(([key]) => key)).toEqual(["copilot-round:mail"]);
-  expect((await createCopilotRound()("o", [item("mail", "c1", 4.25)], at)).map(([key]) => key)).toEqual(["copilot-round:mail"]);
+  expect(await restarted("o", items, at, [], 4)).toEqual([]);
+  expect(await restarted("o", items, at + 2 * hour, [], 4)).toEqual([]);
+  expect((await restarted("o", items, at + 3 * hour, [], 4)).map(([key]) => key)).toEqual(["copilot-round:mail"]);
+  expect((await createCopilotRound()("o", [item("mail", "c1", 4.25)], at, [], 4)).map(([key]) => key)).toEqual(["copilot-round:mail"]);
 });
 
 it("1/12 stable (FREELANCE's account item, the operator's, listed to Nous 7 times a day): items only the operator moves are never listed", async () => {
@@ -42,12 +44,12 @@ it("11-14/12 stable (mcamp:S03YMG0vEEjH listed every 4 h for 68 h after Nous res
 
 it("3-4/12 stable (MAIL re-listed within the restart hour by deploys minutes apart): with a store a restarted round lists each 4 h crossing once", async () => {
   const dir = join(mkdtempSync(join(tmpdir(), "copilot-round-")), "upgrades"), store = copilotRoundFileStore(dir), items = [item("MAIL", "c1", 44.2)];
-  expect((await createCopilotRound(store)("o", items, at)).map(([key]) => key)).toEqual(["copilot-round:MAIL"]);
-  expect(JSON.parse(readFileSync(join(dir, "copilot-round.json"), "utf8"))).toEqual({ "o/MAIL": 11 });
-  for (const minutes of [9, 21, 30]) expect(await createCopilotRound(store)("o", items, at + minutes * 60_000)).toEqual([]);
-  expect((await createCopilotRound(store)("o", items, at + 4 * hour)).map(([key]) => key)).toEqual(["copilot-round:MAIL"]);
+  expect((await createCopilotRound(store)("o", items, at, [], 4)).map(([key]) => key)).toEqual(["copilot-round:MAIL"]);
+  expect(JSON.parse(readFileSync(join(dir, "copilot-round.json"), "utf8"))).toEqual({ "o/MAIL": 44 });
+  for (const minutes of [9, 21, 30]) expect(await createCopilotRound(store)("o", items, at + minutes * 60_000, [], 4)).toEqual([]);
+  expect((await createCopilotRound(store)("o", items, at + 4 * hour, [], 4)).map(([key]) => key)).toEqual(["copilot-round:MAIL"]);
   const unreadable = createCopilotRound({ read: async () => { throw new Error("EACCES"); }, write: async () => { throw new Error("EACCES"); } });
-  expect((await unreadable("o", items, at)).map(([key]) => key)).toEqual(["copilot-round:MAIL"]);
+  expect((await unreadable("o", items, at, [], 4)).map(([key]) => key)).toEqual(["copilot-round:MAIL"]);
 });
 
 it("step log 18/12 (MARKETING review mktpost:_nFkXOmEoLNB passed in words by 5 turns over 20 h): each open item rides the line as a held turn item", async () => {

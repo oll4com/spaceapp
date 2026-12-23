@@ -22,6 +22,7 @@ const between = (min: number, max: number) => min + Math.random() * (max - min);
 export function alibabaSliderPage(raw: string) {
   try {
     const url = new URL(raw);
+    // format: url
     return url.protocol === "https:" && !url.port && !url.username && !url.password && /(^|\.)(alibabacloud|aliyun)\.com$/.test(url.hostname);
   } catch { return false; }
 }

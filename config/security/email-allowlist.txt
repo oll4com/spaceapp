@@ -130,7 +130,6 @@ me@gmail.com
 me@outlook.com
 me@x.com
 member@company.com
-msg-1@mail.gmail.com
 myhome@vodafone.gr
 na@shop-a.gr
 nalice@shop.gr

@@ -1,5 +1,6 @@
 import type {} from "./request-context.js";
 import type { FastifyInstance, RouteShorthandOptions } from "fastify";
+import { decodeHtmlEntities } from "./mail-html-text.js";
 import { fetchPublicUrl } from "./public-url-fetch.js";
 
 /** Link preview inspection for pasted URLs; the parent retains authentication, CSRF, errors and rate limits. */
@@ -124,20 +125,15 @@ export function registerLinkInspectRoutes(app: FastifyInstance, options: {
       const contentType = response.headers["content-type"] || "";
       if (contentType.includes("text/html") || contentType.includes("application/xhtml") || !contentType) {
         const text = response.text;
+        const siteName = text.match(/<meta[^>]*property=["']og:site_name["'][^>]*content=["']([^"']+)["']/i)?.[1]; // format: html
 
         const sanitize = (raw: string) => {
-          let cleaned = raw.trim()
-            .replace(/&amp;/g, "&")
-            .replace(/&lt;/g, "<")
-            .replace(/&gt;/g, ">")
-            .replace(/&quot;/g, '"')
-            .replace(/&#39;/g, "'")
-            .replace(/&nbsp;/g, " ")
+          let cleaned = decodeHtmlEntities(raw.trim())
             .replace(/\\u0026/g, "&")
             .replace(/\\"/g, '"')
             .replace(/\s+/g, " ");
           if (isYouTube) {
-            cleaned = cleaned.replace(/\s*[-–—|]\s*YouTube$/i, "").trim();
+            if (siteName && cleaned.endsWith(` - ${siteName}`)) cleaned = cleaned.slice(0, -` - ${siteName}`.length).trim();
             if (cleaned === "- YouTube" || cleaned.toLowerCase() === "youtube" || cleaned === "-" || cleaned === "undefined") {
               return "";
             }
@@ -148,32 +144,35 @@ export function registerLinkInspectRoutes(app: FastifyInstance, options: {
         let candidateTitle = "";
 
         if (isYouTube) {
+          // format: html
           const vdMatch = text.match(/"videoDetails":\{"videoId":"[^"]+","title":"([^"]+)"/);
           if (vdMatch && vdMatch[1]) {
             candidateTitle = sanitize(vdMatch[1]);
           }
           if (!candidateTitle) {
+            // format: html
             const plMatch = text.match(/"header":\{"playlistHeaderRenderer":\{"title":\{"runs":\[\{"text":"([^"]+)"/);
             if (plMatch && plMatch[1]) candidateTitle = sanitize(plMatch[1]);
           }
           if (!candidateTitle) {
+            // format: html
             const runsMatch = text.match(/"title":\{"runs":\[\{"text":"([^"]+)"\}/);
             if (runsMatch && runsMatch[1]) candidateTitle = sanitize(runsMatch[1]);
           }
         }
 
         if (!candidateTitle) {
-          const ogTitleMatch = text.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/i)
-            || text.match(/<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:title["']/i)
-            || text.match(/<meta[^>]*name=["']title["'][^>]*content=["']([^"']+)["']/i)
-            || text.match(/<meta[^>]*content=["']([^"']+)["'][^>]*name=["']title["']/i);
+          const ogTitleMatch = text.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/i) // format: html
+            || text.match(/<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:title["']/i) // format: html
+            || text.match(/<meta[^>]*name=["']title["'][^>]*content=["']([^"']+)["']/i) // format: html
+            || text.match(/<meta[^>]*content=["']([^"']+)["'][^>]*name=["']title["']/i); // format: html
           if (ogTitleMatch && ogTitleMatch[1]) {
             candidateTitle = sanitize(ogTitleMatch[1]);
           }
         }
 
         if (!candidateTitle) {
-          const titleMatch = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+          const titleMatch = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i); // format: html
           if (titleMatch && titleMatch[1]) {
             candidateTitle = sanitize(titleMatch[1]);
           }

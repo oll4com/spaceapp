@@ -3,7 +3,7 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
 import { formatWorkingTime, usePaneWorkingTime, WORKING_TIME_SYNC_MS } from "../src/features/pane-working-time/usePaneWorkingTime.js";
-import { extractTerminalScreenWorkingTimeMs } from "../src/features/terminal-pane/TerminalPane.js";
+import { extractTerminalScreenWorkingTimeMs } from "../src/cli-adapters/terminal-screen.js";
 import { PaneWorkingTimeBadge } from "../src/features/pane-working-time/PaneWorkingTimeBadge.js";
 import { learnServerClock } from "../src/server-clock.js";
 

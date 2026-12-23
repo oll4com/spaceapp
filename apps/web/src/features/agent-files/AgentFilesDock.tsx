@@ -126,6 +126,7 @@ function bytesToHex(bytes: ArrayBuffer): string {
 function windowsAgentFileSavePicker(entry: AgentFileEntry): AgentFileSavePicker | null {
   if (entry.previewKind !== "DOCX") return null;
   const platform = `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`;
+  // format: http-header
   if (!/\bWin(?:32|64|dows)?\b/i.test(platform)) return null;
   const picker = (window as typeof window & { showSaveFilePicker?: AgentFileSavePicker }).showSaveFilePicker;
   return typeof picker === "function" ? picker.bind(window) : null;
@@ -687,6 +688,7 @@ export function AgentFilePreviewDialog({ artifact, paneTitles, onClose }: {
 export type FilePreviewKind = AgentFilePreviewKind;
 
 /** Text files the Reading view lays out as a document (operator nous_msg:c70b18e1); code, logs and data stay raw. */
+// format: file-path
 const READABLE_TEXT = /\.(?:md|markdown|txt)$/i;
 /** HTML files run as a working page (operator nous_msg:709c40fa: a rating form showed as source). No allow-same-origin: the file is
  *  untrusted and must not reach Space's origin, cookies or API (its response carries the same sandbox, artifact-read-routes.ts). */

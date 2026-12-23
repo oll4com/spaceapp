@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { dotProfileSchema, dotToolInvocationSchema, updateDotProfileSchema, DOT_TOOL_GATEWAY_VERSION, type AgentPaneGoal, type DotProfile,
+import { dotProfileSchema, dotToolInvocationSchema, updateDotProfileSchema, DOT_TOOL_GATEWAY_VERSION, DOT_UNKNOWN_OUTCOME_PREFIX, type AgentPaneGoal, type DotProfile,
   type DotResource, type DotToolInvocation, type DotToolInvocationStatus, type DotToolRisk, type DotToolSource, type UpdateDotProfile } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 
@@ -46,7 +46,7 @@ export interface DotsRepository {
    */
   consumeApprovedNativeCall(sessionId: string, toolId: string, args: unknown): Promise<string | null>;
   /** This Dot's queued or running work in open panes of the owner's rooms, newest first. */
-  listActiveRuns(owner: string, dotId: string, limit: number): Promise<DotActiveRun[]>;
+  listActiveRuns(owner: string, dotId: string): Promise<DotActiveRun[]>;
   /** The Dot's own open Browser pane in a room, if it has one. */
   dotBrowserPane(dotId: string, roomId: string): Promise<string | null>;
   /** Records the pane unless the Dot already has an open one in the room; returns the pane that won. */
@@ -206,7 +206,7 @@ export class PostgresDotsRepository implements DotsRepository {
     if (!await this.get(owner, dotId)) return null;
     const rows = await this.pool.query<Record<string, unknown>>(`${invocationSelect} t WHERE t.owner_user_id=$1 AND t.dot_id=$2 AND ${pendingApproval}
       AND ($3::text IS NULL OR t.session_id=$3) AND EXISTS (SELECT 1 FROM space_agent_sessions s WHERE s.session_id=t.session_id AND s.is_active)
-      ORDER BY t.started_at, t.invocation_id LIMIT 20`, [owner, dotId, sessionId ?? null]);
+      ORDER BY t.started_at, t.invocation_id`, [owner, dotId, sessionId ?? null]);
     return rows.rows.map(invocation);
   }
   async hasPendingApproval(sessionId: string) {
@@ -274,23 +274,21 @@ export class PostgresDotsRepository implements DotsRepository {
   }
   async unresolvedToolCall(sessionId: string, toolId: string, args: unknown) {
     // An owner-approved native call waiting to be run (PENDING with a decision) is not an unknown outcome.
-    const rows = (await this.pool.query<{ status: string; statusReason: string | null; startedAt: unknown; pending: boolean }>(`SELECT status,
+    // A pending approval always blocks an identical request, even after a reconcile notice: it comes first, else the latest call.
+    const latest = (await this.pool.query<{ status: string; statusReason: string | null; startedAt: unknown; pending: boolean }>(`SELECT status,
       status_reason AS "statusReason", started_at AS "startedAt", (${pendingApproval}) AS pending FROM dot_tool_invocations
       WHERE session_id=$1 AND tool_id=$2 AND arguments_hash=$3 AND started_at > now() - interval '24 hours'
         AND NOT (status='PENDING' AND decided_at IS NOT NULL)
-      ORDER BY started_at DESC, invocation_id DESC LIMIT 50`, [sessionId, toolId, dotToolArgumentsHash(args)])).rows;
+      ORDER BY pending DESC, started_at DESC, invocation_id DESC LIMIT 1`, [sessionId, toolId, dotToolArgumentsHash(args)])).rows[0];
     const iso = (value: unknown) => new Date(value as string).toISOString();
-    // A pending approval always blocks an identical request, even after a reconcile notice.
-    const waiting = rows.find(row => row.status === "APPROVAL_REQUIRED" && row.pending);
-    if (waiting) return { state: "AWAITING_APPROVAL" as const, startedAt: iso(waiting.startedAt) };
-    const latest = rows[0];
     if (!latest) return null;
+    if (latest.pending) return { state: "AWAITING_APPROVAL" as const, startedAt: iso(latest.startedAt) };
     if (latest.status === "RUNNING" || latest.status === "PENDING") return { state: "RUNNING" as const, startedAt: iso(latest.startedAt) };
-    if (latest.status === "FAILED" && latest.statusReason?.startsWith("Outcome unknown:")) return { state: "UNKNOWN" as const, startedAt: iso(latest.startedAt) };
+    if (latest.status === "FAILED" && latest.statusReason?.startsWith(DOT_UNKNOWN_OUTCOME_PREFIX)) return { state: "UNKNOWN" as const, startedAt: iso(latest.startedAt) };
     // Settled, or a reconcile notice was already given: the next identical call runs.
     return null;
   }
-  async listActiveRuns(owner: string, dotId: string, limit: number) {
+  async listActiveRuns(owner: string, dotId: string) {
     const rows = (await this.pool.query<Omit<DotActiveRun, "startedAt"> & { startedAt: unknown }>(`SELECT r.run_id AS "runId", r.session_id AS "sessionId",
       r.room_id AS "roomId", rm.name AS "roomName", r.pane_id AS "paneId", s.title, r.status, r.client_request_id AS "clientRequestId",
       r.created_at AS "startedAt" FROM space_agent_runs r
@@ -298,7 +296,7 @@ export class PostgresDotsRepository implements DotsRepository {
       JOIN rooms rm ON rm.id=r.room_id AND rm.owner_user_id=$1
       LEFT JOIN space_agent_sessions s ON s.session_id=r.session_id
       WHERE r.dot_id=$2 AND r.status IN ('QUEUED','RUNNING') AND r.updated_at > now() - interval '6 hours'
-      ORDER BY r.created_at DESC LIMIT $3`, [owner, dotId, Math.min(20, Math.max(1, limit))])).rows;
+      ORDER BY r.created_at DESC`, [owner, dotId])).rows;
     return rows.map(row => ({ ...row, startedAt: new Date(row.startedAt as string).toISOString() }));
   }
   // A pane counts as the Dot's browser only while it is open and still in the recorded room.

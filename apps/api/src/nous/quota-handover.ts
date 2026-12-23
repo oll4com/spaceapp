@@ -15,7 +15,8 @@ import { codexServiceRoot } from "../room-agent-model-resolver.js";
 import type { PaneLastAnswerDeps } from "./last-answer.js";
 import { longQuotaWait, needsAccountVerification, waitsForQuota } from "../agents-dashboard.js";
 import type { DashboardAgentsSample } from "../room-routes.js";
-import { lastPromptAt, operatorPaneReason, operatorWorkHold } from "../queue-operator-grants.js";
+import { lastPromptAt, operatorWorkHold } from "../queue-operator-grants.js";
+import { BUSY_PANE_GUARD } from "../space-lines.js";
 import { paneLabel } from "./digest.js";
 import { NO_PANE_QUOTA, nousProviderAdvice, poolLocked, type NousProviderRoom } from "./tokens.js";
 import { providerHasPaneQuota } from "./provider-pane-quota.js";
@@ -219,7 +220,7 @@ export function handoverText(from: Pane, roomName: string, pool: string, target:
 
 /** A copilot's switch keeps `from` (its first runtime) and `until` (its reset) to switch back to once that pool has room again. */
 export type { QuotaHandoverRecord } from "./provider-recovery.js";
-export interface QuotaHandoverOutcome { ok: boolean; result: string; holdCode?: NousHoldCode }
+export interface QuotaHandoverOutcome { ok: boolean; result: string; refused?: boolean; holdCode?: NousHoldCode }
 export interface QuotaHandoverDeps {
   poolRecovery?: import("./provider-recovery.js").RecoveryCheck;
   /** Owners whose Nous works on their behalf. */
@@ -239,6 +240,8 @@ export interface QuotaHandoverDeps {
   notice(owner: string, key: string, text: string): Promise<void>;
   /** Restarts an always-on copilot pane's CLI on another runtime, in place (its rail, run and memory stay). */
   switchRuntime?(owner: string, pane: Pane, runtimeId: string): Promise<void>;
+  /** Why the close guard still leaves the pane to the operator (operatorCloseHold), null when it would let it close: only then is its task handed over. */
+  operatorHold(owner: string, pane: Pane, since: string | null): Promise<string | null>;
   /** space_send_to_pane's busy-pane guard holds this pane against this text (its own task is unfinished). */
   busy?(owner: string, roomId: string, pane: Pane, text: string): Promise<boolean>;
   isCode?(cwd: string | null): boolean;
@@ -287,8 +290,8 @@ export function createQuotaHandover(deps: QuotaHandoverDeps) {
     const same = (copilot ? record?.value.since === since : handoverCovers(record?.value, pane.id, since)) ? record!.value : null;
     if (record?.value.status.startsWith("POOL_") && record.value.status !== "POOL_WAIT" && Date.parse(record.value.at) >= Date.parse(since ?? "")) return;
     if (same?.status === "HANDED_OVER" || (same?.status === "HANDING_OVER" && now() - Date.parse(same.at) < CLAIM_STALE_MS)) return;
-    // 4/12 Cleo: the operator's own panes (Andy, Finn, Iris, Kate) were handed to Codex but kept open by the close guard, so their HANDED_OVER kept resume() off them after the reset; they wait and resume instead.
-    if (!copilot && operatorPaneReason(pane, now())) {
+    // 4/12 Cleo: the operator's own panes (Andy, Finn, Iris, Kate) were handed to Codex but kept open by the close guard, so their HANDED_OVER kept resume() off them after the reset; they wait and resume instead, while the same guard holds them.
+    if (!copilot && await deps.operatorHold(owner, pane, since)) {
       if (same?.status !== "NO_ROOM" && same?.status !== "POOL_WAIT") await deps.record.write(pane, { status: "NO_ROOM", since, at: new Date(now()).toISOString() }, record?.version ?? 0);
       return;
     }
@@ -383,7 +386,7 @@ export function createQuotaHandover(deps: QuotaHandoverDeps) {
     if (typeof to === "string") return fail(to);
     let sent = await handTo(to);
     // Busy-pane guard (operator 28/11): a reused pane whose own task is unfinished refuses the handover, which then goes to a new pane.
-    if (!sent.ok && to === reuse && /Busy-pane guard/.test(sent.result)) {
+    if (!sent.ok && to === reuse && sent.result.includes(BUSY_PANE_GUARD)) {
       to = await openFresh();
       if (typeof to === "string") return fail(to);
       sent = await handTo(to);
@@ -415,7 +418,8 @@ export function createQuotaHandover(deps: QuotaHandoverDeps) {
     const sent = await deps.execute(owner, "space_send_to_pane", { room: room.id, panes: [pane.id], text: RESUME_TEXT, when: "after_turn" });
     // Restamped after the send, so a monitor re-check shifting `since` without a new prompt stays this one resume.
     if (sent.ok) await deps.record.write(pane, { status: "RESUMED", since, at: new Date(now()).toISOString() }, (record?.version ?? 0) + 1);
-    else if (/not sent|nothing was (?:sent|done|typed)/i.test(sent.result)) await deps.record.write(pane, { status: "NO_ROOM", since, at: new Date(now()).toISOString() }, (record?.version ?? 0) + 1);
+    // A guard's refusal sent nothing, so the next tick may try again; a DRAFT_LEFT text sits in the pane's input.
+    else if (sent.refused && sent.holdCode !== "DRAFT_LEFT") await deps.record.write(pane, { status: "NO_ROOM", since, at: new Date(now()).toISOString() }, (record?.version ?? 0) + 1);
     await deps.notice(owner, `quota-handover:${pane.id}`, sent.ok
       ? `Room "${room.name}": ${paneLabel(pane)}'s ${pool.name} quota has room again, so Space told it to continue its task on its own model.`
       : `Room "${room.name}": ${paneLabel(pane)}'s ${pool.name} quota has room again, but Space could not tell it to continue: ${sent.result}`);

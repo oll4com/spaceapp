@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { CliTerminalManager, geminiInputReady } from "../src/cli-terminal.js";
+import { CliTerminalManager } from "../src/cli-terminal.js";
+import { geminiInputReady } from "../src/cli-adapters/readiness.js";
 
   it("waits for the Gemini composer instead of sending into startup or sign-in", () => {
     expect(geminiInputReady("")).toBe(false);

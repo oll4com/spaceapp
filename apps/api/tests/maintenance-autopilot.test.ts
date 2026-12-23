@@ -324,6 +324,13 @@ describe("custom-aware update step", () => {
       status: "FAILED",
       summary: "DeepSeek CLI not updated; the previous version was kept (UPDATE_FAILED_ROLLED_BACK). Custom code needs attention for Qwen Code CLI: a tracked custom procedure changed or could not be re-applied. Open Update all CLIs for details."
     });
+
+    const waiting = (code: string) => summarizeUpdateAll({
+      mode: "UPDATE_ALL", overallStatus: "WARN", scope: ["harness"], reinstall: true, startedAt: null, finishedAt: "2026-10-12T00:05:00.000Z", customSummary: [],
+      runtimes: [updateAllRuntime("harness", "DeepSeek Harness", { status: "WARN", code, summary: "Waits.", customPreserved: false })]
+    });
+    expect(waiting("PATCH_REBASE_REQUIRED")).toEqual({ status: "DONE", summary: "Waits." });
+    expect(waiting("ACTIVE_SESSIONS").status).toBe("WARNING");
   });
 });
 

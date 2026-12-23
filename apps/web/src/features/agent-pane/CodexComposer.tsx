@@ -13,6 +13,7 @@ import {
 import { CliShortcutsMenu } from "../terminal-pane/CliShortcutsMenu.js";
 import { OSK_CLI_COMMANDS, type OskCliCommand } from "../osk-keyboard/cli-shortcuts.js";
 import { api } from "../../api.js";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { VoiceInputButton } from "../voice-input/VoiceInputButton.js";
 import {
@@ -183,6 +184,8 @@ export function CodexComposer({
   const isComposingRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement>(null);
+  useDismissibleToolbarLayer({ containerRef: addMenuRef, active: addMenuOpen, onDismiss: () => setAddMenuOpen(false) });
   const [hasText, setHasText] = useState(() => Boolean(initialPromptRef.current.trim()));
   const [layoutSuggestion, setLayoutSuggestion] = useState<LayoutMismatchDetection | null>(null);
   const dismissedLayoutTextRef = useRef<string | null>(null);
@@ -772,8 +775,8 @@ export function CodexComposer({
         title={disabledTitle}
       />
       <div className="codex-composer-toolbar" aria-label={t("Agent composer controls {pane}", { pane: paneTitle })}>
-        {onAddFiles ? <button type="button" className="room-agent-add-trigger" aria-label={t("Add files or set a goal")} aria-expanded={addMenuOpen} disabled={isDisabled || pending} onClick={() => { setAddMenuOpen(value => !value); }}><Plus aria-hidden="true" /></button> : null}
-        {addMenuOpen && onAddFiles ? <div className="room-agent-add-menu" role="group" aria-label={t("Add to conversation")}>
+        {onAddFiles ? <button type="button" className="room-agent-add-trigger" aria-label={t("Add files or set a goal")} aria-expanded={addMenuOpen} disabled={isDisabled || pending} data-toolbar-layer={addMenuOpen || undefined} onClick={() => { setAddMenuOpen(value => !value); }}><Plus aria-hidden="true" /></button> : null}
+        {addMenuOpen && onAddFiles ? <div ref={addMenuRef} className="room-agent-add-menu" role="group" aria-label={t("Add to conversation")}>
           <button type="button" onClick={() => { setAddMenuOpen(false); onAddFiles(); }}><Paperclip aria-hidden="true" /><span><strong>{t("Files")}</strong><small>{t("Attach a document or image")}</small></span></button>
           {onSetGoal ? <button type="button" onClick={() => { setAddMenuOpen(false); onSetGoal(); }}><Sparkles aria-hidden="true" /><span><strong>{t("Set a goal")}</strong><small>{t("Keep the objective in this chat")}</small></span></button> : null}
           {onSetAcceptance ? <button type="button" onClick={() => { setAddMenuOpen(false); onSetAcceptance(); }}><Sparkles aria-hidden="true" /><span><strong>{hasAcceptance ? t("Edit result check") : t("Result check")}</strong><small>{t("Check the next answer against expected text")}</small></span></button> : null}

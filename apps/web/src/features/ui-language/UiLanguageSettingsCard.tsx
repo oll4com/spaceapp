@@ -43,9 +43,9 @@ export function UiLanguageSettingsCard() {
 
   return <section className="agent-settings-card settings-flat-card" aria-label="Language settings">
     {ROWS.map(({ key, label, help }) => <label key={key} className="settings-flat-row">
-      <SettingsLabel label={label} help={help}>{error && key === "interface" ? <span role="alert">{error}</span> : null}</SettingsLabel>
+      <SettingsLabel label={label} help={help}>{error && key === "interface" ? <span role="alert">{t(error)}</span> : null}</SettingsLabel>
       <select aria-label={t(label)} value={choice?.[key] ?? ""} disabled={choice === null} onChange={(event) => void choose(key, event.target.value as UiLanguage)}>
-        {choice === null ? <option value="">Loading…</option> : null}
+        {choice === null ? <option value="">{t("Loading…")}</option> : null}
         {UI_LANGUAGES.map((option) => <option key={option} value={option}>{UI_LANGUAGE_NAMES[option]}</option>)}
       </select>
     </label>)}

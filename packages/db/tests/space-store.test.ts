@@ -407,12 +407,12 @@ class FakePgClient implements PgClientLike {
         }, -1) + 1;
       return { rows: [{ nextOrder } as T], rowCount: 1 };
     }
-    if (sql.includes("SELECT count(*) AS count FROM panes WHERE room_id = $1 AND is_closed = false")) {
+    if (sql.includes("SELECT mode, title FROM panes WHERE room_id = $1 AND is_closed = false")) {
       const roomId = String(values[0] ?? this.roomId);
-      const count = this.paneRows.filter(
+      const rows = this.paneRows.filter(
         (row) => (row as { roomId?: unknown; isClosed?: unknown }).roomId === roomId && (row as { isClosed?: unknown }).isClosed !== true
-      ).length;
-      return { rows: [{ count: String(count) } as T], rowCount: 1 };
+      );
+      return { rows: rows as T[], rowCount: rows.length };
     }
     if (sql.includes("INSERT INTO rooms")) {
       this.roomId = String(values[0]);
@@ -1965,8 +1965,7 @@ class FakePgClient implements PgClientLike {
         if (sql.includes("issue_id = $2") && row.issueId !== values[1]) return false;
         return true;
       });
-      const limitedRows = sql.includes("LIMIT $2") ? rows.slice(0, Number(values[1])) : rows;
-      return { rows: limitedRows as T[], rowCount: limitedRows.length };
+      return { rows: rows as T[], rowCount: rows.length };
     }
     if (sql.includes("INSERT INTO memory_consolidation_operations")) {
       const row = {
@@ -1996,8 +1995,7 @@ class FakePgClient implements PgClientLike {
         if (sql.includes("run_id = $1") && !sql.includes("WHERE id = $1") && row.runId !== values[0]) return false;
         return true;
       });
-      const limitedRows = sql.includes("LIMIT $2") ? rows.slice(0, Number(values[1])) : rows;
-      return { rows: limitedRows as T[], rowCount: limitedRows.length };
+      return { rows: rows as T[], rowCount: rows.length };
     }
     if (sql.includes("INSERT INTO memory_command_idempotency")) {
       const existing = this.memoryCommandIdempotencyRows.find((item) => {
@@ -3016,7 +3014,7 @@ describe("PostgresSpaceStore", () => {
     ]);
     const batchCalls = pool.txClient.calls.slice(callsBeforeBatch);
     const lockIndex = batchCalls.findIndex((call) => call.sql.includes("FROM rooms") && call.sql.includes("FOR UPDATE"));
-    const countIndex = batchCalls.findIndex((call) => call.sql.includes("SELECT count(*) AS count FROM panes"));
+    const countIndex = batchCalls.findIndex((call) => call.sql.includes("SELECT mode, title FROM panes"));
     const insertIndex = batchCalls.findIndex((call) => call.sql.includes("INSERT INTO panes"));
     expect(lockIndex).toBeGreaterThanOrEqual(0);
     expect(countIndex).toBeGreaterThan(lockIndex);
@@ -3761,8 +3759,18 @@ describe("PostgresSpaceStore", () => {
       roomId: otherPane.roomId,
       sequence: 0,
       stream: "stdin",
-      content: "Unrelated task"
+      content: "\u001b[<35;78;21M\u001b[I\u001b]11;rgb:1e1e/1e1e/1e1e\u0007\u001b"
     });
+    await store.appendPaneCliTranscriptChunk({
+      sessionId: otherSession.sessionId,
+      paneId: otherPane.id,
+      roomId: otherPane.roomId,
+      sequence: 1,
+      stream: "stdin",
+      content: "\u001b[200~Unrelated task\u001b[201~"
+    });
+    // The mouse, focus and colour reports before the pasted request are not the task's first message (macOS trial 23/12).
+    expect((await store.getCliTaskRevision(otherSession.sessionId)).firstUserMessage).toContain("Unrelated task");
 
     await expect(store.listPaneCliTaskHistory({ page: 1, pageSize: 10, query: "100%" })).resolves.toEqual({
       items: [
@@ -4794,10 +4802,8 @@ describe("PostgresSpaceStore", () => {
       appliedOperationCount: 1
     });
     expect(succeeded.status).toBe("SUCCEEDED");
-    expect(await store.listMemoryConsolidationFindings(run.id, 1)).toHaveLength(1);
-    expect(await store.listMemoryConsolidationOperations(run.id, 1)).toHaveLength(1);
-    expect(pool.txClient.calls.at(-2)?.sql).toContain("LIMIT $2");
-    expect(pool.txClient.calls.at(-1)?.sql).toContain("LIMIT $2");
+    expect(await store.listMemoryConsolidationFindings(run.id)).toHaveLength(1);
+    expect(await store.listMemoryConsolidationOperations(run.id)).toHaveLength(1);
 
     const command = {
       commandScope: "memory.consolidation.create",

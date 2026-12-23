@@ -113,8 +113,8 @@ export function DotInfoCard({ dot, roomId, visible, working, lastActiveAt, sessi
       <DotAvatar character={dot.appearance.character} mood={working ? "working" : "idle"} size={52} motion={visible ? "on" : "off"} />
       <div><strong>{dot.name}</strong><span>{dotActiveLabel(lastActiveAt, working, now, t)}</span></div>
     </div>
-    <p className="dots-info-personality"><strong>{dotPersonalities[dot.appearance.character].archetype}</strong>
-      {dotPersonalities[dot.appearance.character].summary}</p>
+    <p className="dots-info-personality"><strong>{t(dotPersonalities[dot.appearance.character].archetype)}</strong>
+      {t(dotPersonalities[dot.appearance.character].summary)}</p>
     <div className="dots-info-actions">
       <button type="button" onClick={onCall} disabled={Boolean(callDisabledReason)} title={callDisabledReason ? t(callDisabledReason) : t("Call {name}", { name: dot.name })}><Phone aria-hidden="true" />{t("Call")}</button>
       {slack?.configured ? <button type="button" title={slackLinked ? t("Open Slack") : t("Link Slack in Settings → Dots")} onClick={() => {

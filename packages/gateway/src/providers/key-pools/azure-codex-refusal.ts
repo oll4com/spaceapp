@@ -25,9 +25,8 @@ export function requestedAzureCapability(body: Record<string, unknown>, param: A
   return hasCustom(body.tools) || (Array.isArray(body.input) && body.input.some(i => i?.type === "additional_tools" && hasCustom(i.tools)));
 }
 
-/** Azure serves hosted web search only on some deployments (16/12: gpt-6.3-astra-2026-12-11 rejected web_search_preview with a 400). */
-export const isAzureWebSearchRefusal = (error: { message?: unknown } | null | undefined) =>
-  typeof error?.message === "string" && /web_search/i.test(error.message) && /not supported|unsupported/i.test(error.message);
+/** Azure's 400 to hosted web search a deployment does not serve names neither a code nor a parameter (16/12: gpt-6.3-astra-2026-12-11). */
+export const isUntypedAzureRefusal = (error: { code?: unknown; param?: unknown } | null | undefined) => Boolean(error) && error!.code == null && error!.param == null;
 
 /** The body without hosted web search tools (null: none to drop); the turn runs on, only without web search. */
 export function withoutHostedWebSearch<T extends Record<string, unknown>>(body: T): T | null {

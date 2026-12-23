@@ -12,8 +12,6 @@ import { SPACE_AGENT_HOME } from "@space/contracts";
 
 const codexRolloutTailMaxBytes = 8 * 1024 * 1024;
 const codexStateDbCandidatesMax = 64;
-const modelStatsErrorsMax = 20;
-const modelStatsModelsMax = 50;
 
 export interface ToolbarModelStatsCollector {
   (input: { roomId: string; windowMinutes: number }): Promise<ToolbarModelStats>;
@@ -691,9 +689,9 @@ export function createToolbarModelStatsCollector(input: {
     return toolbarModelStatsSchema.parse({
       windowMinutes,
       sampledAt: now().toISOString(),
-      models: models.slice(0, modelStatsModelsMax),
+      models,
       sources,
-      errors: errors.slice(0, modelStatsErrorsMax)
+      errors
     });
   };
 }

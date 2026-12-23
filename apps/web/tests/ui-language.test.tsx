@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { needsYouCardTexts, type SpaceNotification } from "@space/contracts";
+import { needsYouCardTexts, recommendedByLine, type RecommendedBy, type SpaceNotification } from "@space/contracts";
 import { NousNeedsYou } from "../src/features/nous/NousNeedsYou.js";
 import { UiLanguageSettingsCard } from "../src/features/ui-language/UiLanguageSettingsCard.js";
 import { announceAgentLanguage, announceUiLanguage, uiServerText, uiSourceLabel, uiText } from "../src/features/ui-language/ui-language.js";
@@ -61,7 +61,7 @@ describe("UI language (operator 1/11 11:59 BKK)", () => {
     expect(screen.getByRole("button", { name: "Απόρριψη" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Να σταλεί η απάντηση;" })).toBeTruthy();
     fireEvent.click(approve);
-    await waitFor(() => expect(calls.find((call) => call.url.endsWith("/answer"))?.body).toEqual({ option: "Approve" }));
+    await waitFor(() => expect(calls.find((call) => call.url.endsWith("/answer"))?.body).toEqual({ optionId: "o0" }));
   });
 
   it("a card agents wrote in English reads in Greek, explained once under its labels, with its original one click away (operator 1/11 23:09 BKK)", async () => {
@@ -89,7 +89,7 @@ describe("UI language (operator 1/11 11:59 BKK)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Δες τη μετάφραση" }));
     // Space's own answer words read from its table, not the model's (12/11).
     fireEvent.click(screen.getByRole("button", { name: "Έγκριση Προτείνεται" }));
-    await waitFor(() => expect(calls.find((call) => call.url.endsWith("/answer"))?.body).toEqual({ option: "Approve" }));
+    await waitFor(() => expect(calls.find((call) => call.url.endsWith("/answer"))?.body).toEqual({ optionId: "o0" }));
     // A copilot's card asks its body's first line, clipped: the line shows once, as the heading, and the why is the rest (stable 1/11: Security Copilot card).
     cleanup();
     const line = "db1 Postgres (secfind:r6Xk_dywyK4l, P1): pulled the same pinned tag again and recreated the container.";
@@ -135,7 +135,7 @@ describe("UI language (operator 1/11 11:59 BKK)", () => {
       expect(readFileSync(resolve(__dirname, "../src/styles.css"), "utf8")).toContain(".space-shell[data-room-theme] button:where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .ny-opt))");
       expect(screen.getByRole("textbox", { name: uiText(language, "Your answer") }).compareDocumentPosition(buttons[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: approve }));
-      await waitFor(() => expect(calls.find((call) => call.url.endsWith("/answer"))?.body).toEqual({ option: "Approve" }));
+      await waitFor(() => expect(calls.find((call) => call.url.endsWith("/answer"))?.body).toEqual({ optionId: "o0" }));
     }
   });
 
@@ -250,9 +250,11 @@ describe("UI language (operator 1/11 11:59 BKK)", () => {
   });
 
   it("the lines the server writes into a card read in Greek; the producer's own words stay", () => {
-    const body = "• Pay the invoice (Recommended \"Approve\" by your rule [mem:1] \"Pay accountant\".) (Since your answer: the amount changed)\n\nSpace's account facts:\n• Vault: 1 login\n\nRecommended \"Approve\" by your last 6 answers.";
-    expect(uiServerText("el", body)).toBe("• Pay the invoice (Προτείνεται «Έγκριση» από τον κανόνα σου [mem:1] «Pay accountant».) (Από την απάντησή σου: the amount changed)\n\nΣτοιχεία λογαριασμών του Space:\n• Vault: 1 login\n\nΠροτείνεται «Έγκριση» από τις τελευταίες 6 απαντήσεις σου.");
-    expect(uiServerText("en", body)).toBe(body);
+    const recommendedBy = [{ option: "Approve", id: "mem:1", title: "Pay accountant" }, { option: "Approve", answers: 6 }];
+    const body = `• Pay the invoice (${recommendedByLine(recommendedBy[0] as RecommendedBy)})\n\n${recommendedByLine(recommendedBy[1] as RecommendedBy)} Recommended "Skip" by your last 2 answers.`;
+    expect(uiServerText("el", body, { recommendedBy })).toBe("• Pay the invoice (Προτείνεται «Έγκριση» από τον κανόνα σου [mem:1] «Pay accountant».)\n\nΠροτείνεται «Έγκριση» από τις τελευταίες 6 απαντήσεις σου. Recommended \"Skip\" by your last 2 answers.");
+    expect(uiServerText("en", body, { recommendedBy })).toBe(body);
+    expect(uiServerText("el", body, { recommendedBy: "broken" })).toBe(body);
   });
 
   it("the copilot rails and Done speak Greek too (plan clipboard:32etNsBgtbI- step 3: every pane, not only Needs you)", async () => {

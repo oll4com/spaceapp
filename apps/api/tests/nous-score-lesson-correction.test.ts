@@ -35,7 +35,7 @@ describe("a lesson that cites a corrected operator message", () => {
 describe("a lesson that cites a decision the score charged", () => {
   const NOW = Date.parse("2026-11-13T12:00:00.000Z");
   const decision = (id: string, status: string, answer: string, prediction = "yes") => nousDecisionSchema.parse({ id, ownerUserId: "user:operator", category: "DIRECTION", title: "Ask",
-    body: `Prediction: ${prediction} (90%)`, options: [], recommendation: null, refs: {}, action: null, status, answer, outcome: null,
+    body: "", options: [], recommendation: null, refs: { prediction: { optionId: prediction === "yes" ? "approve" : "decline", confidence: 90 } }, action: null, status, answer, outcome: null,
     createdAt: "2026-11-13T01:00:00.000Z", answeredAt: "2026-11-13T02:00:00.000Z" });
   const decisions = [decision("nous_decision:missed123456", "APPROVED", "Yes", "no"), decision("nous_decision:declined1234", "DECLINED", "No"), decision("nous_decision:matched12345", "APPROVED", "Yes")];
   const lessons = (text: string) => nousScoreErrors({ now: NOW, timeZone: "UTC", facts: [], decisions,
