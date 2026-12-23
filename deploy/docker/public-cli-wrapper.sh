@@ -294,7 +294,7 @@ if [ "$opencode_pane" = 1 ]; then
       OPENCODE_SERVER_PASSWORD) export OPENCODE_SERVER_PASSWORD="$value" ;;
       OPENCODE_SESSION_ID) session_id="$value" ;;
     esac
-  done < <(node /app/deploy/docker/opencode-shared-server.mjs "$PWD" "${1:-}" || true)
+  done < <(node /app/deploy/docker/opencode-shared-server.mjs "$PWD" "$$" "${1:-}" || true)
   if [ -z "$server_url" ]; then
     echo "SpaceApp could not start OpenCode. Reopen this pane; run spaceapp doctor if it keeps failing." >&2
     exit 69

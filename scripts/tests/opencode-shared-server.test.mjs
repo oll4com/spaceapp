@@ -170,6 +170,28 @@ test('a pane gets its own session and a control file the core model picker reads
   } finally { await f.close(); }
 });
 
+test('a closed pane takes its control file with it, but not the one of a pane reopened on the same session', { skip: process.platform !== 'linux' }, async () => {
+  const f = await fixture();
+  const { spawn } = await import('node:child_process');
+  const { access } = await import('node:fs/promises');
+  const pane = () => spawn('sleep', ['300'], { stdio: 'ignore' });
+  const [closed, before, reopened] = [pane(), pane(), pane()];
+  try {
+    const server = await f.ensure();
+    const open = (id, panePid) => preparePane(server, { env: { ...f.env, SPACE_CLI_SESSION_ID: id }, directory: '/workspaces/a', panePid });
+    const control = (id) => join(f.env.XDG_STATE_HOME, 'opencode', 'space-cli-control', `${id}.json`);
+    await open('closed', closed.pid);
+    await open('kept', before.pid);
+    await open('kept', reopened.pid);
+    closed.kill('SIGKILL');
+    before.kill('SIGKILL');
+    for (let i = 0; i < 50 && await access(control('closed')).then(() => true, () => false); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    await assert.rejects(access(control('closed')));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await access(control('kept'));
+  } finally { reopened.kill('SIGKILL'); await f.close(); }
+});
+
 test('the wrapper attaches pane TUIs to the shared server; other OpenCode commands stay --standalone', async () => {
   const wrapper = await readFile(new URL('../../deploy/docker/public-cli-wrapper.sh', import.meta.url), 'utf8');
   const launch = wrapper.slice(wrapper.indexOf('# OpenCode 2 starts a per-user background service'));
@@ -179,7 +201,7 @@ test('the wrapper attaches pane TUIs to the shared server; other OpenCode comman
   assert.match(launch, /node \/app\/deploy\/docker\/opencode-shared-server\.mjs/);
   assert.match(launch, /set -- --server "\$server_url" "\$@" "\$PWD"/);
   // The pane opens the session the helper picked and wrote a control file for.
-  assert.match(launch, /node \/app\/deploy\/docker\/opencode-shared-server\.mjs "\$PWD" "\$\{1:-\}"/);
+  assert.match(launch, /node \/app\/deploy\/docker\/opencode-shared-server\.mjs "\$PWD" "\$\$" "\$\{1:-\}"/);
   assert.match(launch, /set -- --server "\$server_url" --session "\$session_id" "\$PWD"/);
   assert.ok(launch.indexOf('opencode-shared-server.mjs') > launch.indexOf('opencode-first-run.mjs'), 'the server starts after the first-run model choice');
 });
