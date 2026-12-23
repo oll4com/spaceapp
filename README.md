@@ -81,7 +81,7 @@ npx --yes run-spaceapp@latest install
 > For agents that keep working after you close the laptop, install on an always-on Linux server or VPS of that size.
 > SpaceApp listens on `127.0.0.1:4911` only; from your laptop run `ssh -N -L 4911:127.0.0.1:4911 you@your-server` and open `http://127.0.0.1:4911` ([other ways in](https://github.com/oll4com/spaceapp/blob/main/docs/operations.md#exposure-and-reverse-proxies)).
 
-Copilots and studios are optional modules: turn one on with `optionalModules` in the launcher's `config.json`, then run `repair`. What a self-hosted install cannot do yet is in the [Known Limitations](docs/quality/KNOWN_LIMITATIONS.md).
+Copilots and studios are optional modules: turn one on in Settings → Maintenance → Modules, or with `optionalModules` in the launcher's `config.json` and `repair`. What a self-hosted install cannot do yet is in the [Known Limitations](docs/quality/KNOWN_LIMITATIONS.md).
 
 ## 🌅 First 5 minutes → Day 2
 

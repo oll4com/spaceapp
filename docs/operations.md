@@ -292,8 +292,11 @@ Modules beyond the coding workspace run only when enabled: `games`,
 in `apps/api/src/config.ts`). Installations created with
 1.1.5 or later start with none of them (`"optionalModules": "none"` in the
 launcher's `config.json`); an installation upgraded from an earlier version has
-no such field and keeps all of them. To change the set, edit the field (`all`,
-`none` or a comma-separated list such as `job-copilot,games`) and run:
+no such field and keeps all of them. While the field is `none`, an administrator
+turns modules on and off in Settings → Maintenance → Modules; SpaceApp restarts
+itself and keeps the choice. To fix the set in the file instead, which locks
+those switches, edit the field (`all` or a comma-separated list such as
+`job-copilot,games`) and run:
 
 ```bash
 npx --yes run-spaceapp@latest repair
