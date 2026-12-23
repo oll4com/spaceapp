@@ -40,6 +40,8 @@
   "apps/api/tests/vault-phase6-mcp.test.ts": "starts the Vault MCP server from scripts/, which the public tree does not ship (2026-10-30)",
   "apps/web/tests/dots-proof-probe-dom.test.tsx": "imports scripts/dots-chat-proof.mjs, which the public tree does not ship (2026-10-30)",
   "apps/web/tests/public-deployment-config.test.ts": "reads a private deploy file or script",
+  "apps/worker/tests/chess-cli-move-review.test.ts": "reads deploy/claude-vscode-parity and deploy/gemini-vscode-parity, the maintainer host's wrappers the export does not ship (run-spaceapp 1.3.1 rc)",
+  "apps/worker/tests/chess-cli-move.test.ts": "reads deploy/claude-vscode-parity and deploy/gemini-vscode-parity, the maintainer host's wrappers the export does not ship (run-spaceapp 1.3.1 rc)",
   "apps/worker/tests/memory-worker-units.test.ts": "reads the memory workers' systemd units in deploy/ and scripts/space-deploy-commit.sh, which the public tree does not ship (2026-10-30)",
   "packages/cli-host/tests/ipc.test.ts": "needs a git checkout for the pane host build commit (review 2026-10-16)",
   "packages/cli-host/tests/session-registry.test.ts": "the export rewrites private values in the test or the code (review F18)",
