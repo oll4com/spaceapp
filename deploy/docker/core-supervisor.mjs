@@ -5,12 +5,13 @@ import { childProcessEnv } from "../../packages/runtime/dist/child-process-env.j
 // The web proxy reads no Space credential, so it starts without them (INT5-C-F5); the api needs them, the worker only
 // the database URL (EXT-C-F8), never the pane bridge's signing secret (1.2.0).
 const { SPACE_SESSION_SECRET: _sessionSecret, SPACE_AGENT_TOKEN_SECRET: _agentTokenSecret, ...workerEnv } = process.env;
-// The entrypoint starts this supervisor as root; gosu drops each service to its user. The web proxy runs as spaceapp-web,
-// which can read neither the api's credential files nor its /proc environ (SEC-014).
+// The entrypoint starts this supervisor as root; gosu drops each service to its user. The web proxy runs as uid 10002,
+// which can read neither the api's credential files nor its /proc environ (SEC-014); it has no /etc/passwd entry, so that a
+// fast bundle, which changes only /app, can carry it.
 const services = [
   ["api", "spaceapp", "apps/api/dist/server.js", process.env],
   ...(process.env.SPACEAPP_WORKFLOWS_ENABLED === "false" ? [] : [["worker", "spaceapp", "apps/worker/dist/worker.js", workerEnv]]),
-  ["web", "spaceapp-web", "apps/web/server.mjs", childProcessEnv()]
+  ["web", "10002:10002", "apps/web/server.mjs", childProcessEnv()]
 ];
 const children = new Map();
 let stopping = false;

@@ -47,7 +47,7 @@ install -d -o spaceapp -g spaceapp -m 0700 \
   /run/spaceapp-cli
 
 # run-spaceapp mounts the secrets 0644 (other containers read them as their own users): only root and the spaceapp group
-# may enter the folder, so the web proxy (spaceapp-web) reads none of them (SEC-014).
+# may enter the folder, so the web proxy (uid 10002) reads none of them (SEC-014).
 install -d -o root -g spaceapp -m 0750 /run/secrets
 # The same for the Make and Nous Cloud mounts: Docker Desktop's bind mounts need not keep the host's 0700 (SEC-014).
 install -d -o root -g spaceapp -m 0750 /run/spaceapp-secrets
