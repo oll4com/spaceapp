@@ -29,7 +29,7 @@ SpaceApp is a web app you run on your own machine with Docker. It replaces a wal
     <td align="center" width="40%">🗂️<br><b>Rooms of panes</b><br><sub>AI coding CLIs · copilots · studios · browsers · files</sub></td>
   </tr>
   <tr>
-    <td colspan="5" align="center">Every pane shares 💾 <b>Space Memory</b> · 🔐 <b>Vault</b> · 🚪 <b>Space Gateway</b> · 🧩 <b>skills and MCP servers</b></td>
+    <td colspan="5" align="center">Your panes share 💾 <b>Space Memory</b> · 🧩 <b>skills</b></td>
   </tr>
 </table>
 
@@ -49,7 +49,7 @@ Work in any pane yourself, or give Nous a goal and let it run the panes. Every C
   </tr>
   <tr>
     <td width="33%" valign="top"><h3>🎨 3 studios</h3>Design, Video and App Studio make graphics, videos and mobile apps for any agent that asks.</td>
-    <td width="33%" valign="top"><h3>🔐 Vault and Gateway</h3>The Vault fills your logins without showing them to agents. Space Gateway uses your subscriptions first and your API key last.</td>
+    <td width="33%" valign="top"><h3>🔑 Your own logins</h3>Each CLI signs in with your account or API key. The sign-ins stay in the CLI container's own volume, which the app's core does not mount.</td>
     <td width="33%" valign="top"><h3>💾 Shared memory</h3>Decisions and project knowledge that every agent session reads and writes, shown as a 3D graph.</td>
   </tr>
 </table>
