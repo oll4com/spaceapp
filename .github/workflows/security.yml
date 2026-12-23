@@ -80,6 +80,9 @@ jobs:
           docker pull "$pinned" && docker tag "$pinned" "${pinned%@*}"
           echo "SPACE_TEST_PG_IMAGE=$pinned" >> "$GITHUB_ENV"
 
+      - name: Give the runner the connector key folders a public core writes its key to at start (/var/lib/spaceapp/connector; /opt/spaceapp/secrets when a test sets publicDistribution in config, until the export carries Space e49a8d40d5's temp key)
+        run: sudo install -d -m 700 -o "$(id -un)" /var/lib/spaceapp/connector /opt/spaceapp/secrets
+
       - run: npm run test:public
       - run: npm run public:export:verify
 
