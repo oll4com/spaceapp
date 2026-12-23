@@ -274,7 +274,7 @@ test("core never runs OpenCode itself", async () => {
   const direct = /spawn\("opencode"|"\/usr\/local\/bin\/opencode"|\["credential-smoke"\]|\[definition\.credentialObservationAction\]/;
   const found = execFileSync("grep", ["-rlE", direct.source, "--include=*.ts", "--exclude-dir=__tests__", src], { encoding: "utf8" })
     .trim().split("\n").map((path) => path.slice(src.length + 1)).sort();
-  assert.deepEqual(found, ["cli-runtimes.ts", "cli-terminal.ts", "opencode-model-bench.ts", "room-agent-model-resolver.ts", "setup-assistant.ts", "setup-room-agent-check.ts"]);
+  assert.deepEqual(found, ["cli-runtimes.ts", "cli-terminal.ts", "opencode-model-bench.ts", "setup-assistant.ts", "setup-room-agent-check.ts"]);
   // Each one takes the public credential host's path when there is one.
   const app = await read("app.ts");
   assert.match(app, /const publicCredentialHost = createPublicCredentialHost\(config\);\n  const runOpenCode = publicCredentialHost\?\.openCodeText \?\? runOpenCodeText;/);
@@ -357,6 +357,36 @@ test("memory-names moves legacy gemini_history memory once and keeps the old nam
   }
 });
 
+test("web-relay-state copies the 1.3.0 relay identity once and leaves the old folder for a rollback (SEC-014)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spaceapp-web-relay-"));
+  try {
+    const { chmod, mkdir } = await import("node:fs/promises");
+    const [bin, old, state] = ["bin", "old", "state"].map((name) => join(dir, name));
+    await mkdir(bin);
+    await mkdir(old);
+    // Stand-in for root's install: notes the owner it was asked for, then copies as the caller.
+    await writeFile(join(bin, "install"), `#!/bin/bash\nargs=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) echo "$2" >> "${dir}/owners"; shift 2;; *) args+=("$1"); shift;; esac; done\nPATH="${process.env.PATH}" exec install "\${args[@]}"\n`);
+    await chmod(join(bin, "install"), 0o755);
+    const run = () => execFileSync("sh", [join(root, "deploy", "docker", "web-relay-state.sh"), old, state], { env: { PATH: `${bin}:${process.env.PATH}` } });
+    await writeFile(join(old, "identity.pem"), "old-identity");
+    await writeFile(join(old, "cert.pem"), "old-cert");
+    run();
+    assert.equal(await readFile(join(state, "identity.pem"), "utf8"), "old-identity");
+    assert.equal(await readFile(join(state, "cert.pem"), "utf8"), "old-cert");
+    assert.deepEqual([...new Set((await readFile(join(dir, "owners"), "utf8")).trim().split("\n"))], ["spaceapp-web"]);
+    await writeFile(join(state, "cert.pem"), "renewed-cert");
+    run();
+    assert.equal(await readFile(join(state, "cert.pem"), "utf8"), "renewed-cert");
+    assert.equal(await readFile(join(old, "identity.pem"), "utf8"), "old-identity");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  // The web proxy cannot enter spaceapp-data, so its folder is a volume of its own.
+  const compose = await readFile(join(root, "packages", "run-spaceapp", "templates", "compose.yml"), "utf8");
+  assert.match(compose, /SPACE_WEB_RELAY_STATE_DIR: \/var\/lib\/spaceapp-web\n/);
+  assert.match(compose, /- spaceapp-web:\/var\/lib\/spaceapp-web\n/);
+});
+
 test("core seeds generic starter memory only when mutable owner memory is absent", async () => {
   const core = await readFile(join(root, "deploy", "docker", "core-entrypoint.sh"), "utf8");
   const starter = await readFile(join(root, "starter-memory", "space_memory.md"), "utf8");
@@ -435,7 +465,7 @@ test("core entrypoint runs migrations without the session secret and hands it to
     const { chmod, cp, mkdir } = await import("node:fs/promises");
     await mkdir(join(dir, "deploy", "docker"), { recursive: true });
     await cp(join(root, "deploy", "docker", "core-entrypoint.sh"), join(dir, "deploy", "docker", "core-entrypoint.sh"));
-    await writeFile(join(dir, "deploy", "docker", "memory-names.sh"), "exit 0\n");
+    for (const helper of ["memory-names.sh", "web-relay-state.sh"]) await writeFile(join(dir, "deploy", "docker", helper), "exit 0\n");
     // Stand-ins: install writes nothing, gosu drops its user, each node step records which credentials it saw.
     await mkdir(join(dir, "bin"));
     for (const [name, body] of [["install", "exit 0"], ["gosu", 'shift\nexec "$@"']]) {

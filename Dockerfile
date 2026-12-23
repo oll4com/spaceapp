@@ -90,7 +90,8 @@ COPY --from=build --chown=spaceapp:spaceapp \
   /app/scripts/space-security-probe.sh /app/scripts/space-security-scanner-setup.mjs /app/scripts/space-site-signins-tools.mjs \
   /app/scripts/space-task.mjs /app/scripts/space-task-triggers.mjs /app/scripts/space-test-resource.mjs /app/scripts/space-video-engine.mjs \
   /app/scripts/space-video-tools-setup.mjs ./scripts/
-COPY --from=build --chown=spaceapp:spaceapp /app/scripts/lib/mcp-result.mjs /app/scripts/lib/space-chrome-render.mjs /app/scripts/lib/space-design-checks.mjs ./scripts/lib/
+COPY --from=build --chown=spaceapp:spaceapp /app/scripts/lib/mcp-result.mjs /app/scripts/lib/space-chrome-render.mjs /app/scripts/lib/space-design-checks.mjs \
+  /app/scripts/lib/space-settings-category.mjs /app/scripts/lib/stated-ask.mjs ./scripts/lib/
 COPY --from=build --chown=spaceapp:spaceapp /app/scripts/design-templates ./scripts/design-templates
 COPY --from=build --chown=spaceapp:spaceapp /app/scripts/video-tools ./scripts/video-tools
 COPY --from=build --chown=spaceapp:spaceapp /app/scripts/android-toolchain ./scripts/android-toolchain
