@@ -250,7 +250,8 @@ test("an OpenCode pane still starts when the first-run free-model check fails; c
   const launch = wrapper.slice(wrapper.lastIndexOf('if [ "$runtime_name" = "opencode" ]; then'));
   assert.match(launch, /\*\) if ! node \/app\/deploy\/docker\/opencode-first-run\.mjs; then\s+echo "[^"]*OpenCode starts anyway[^"]*" >&2\s+fi ;;/);
   const smoke = wrapper.match(/credential-smoke\)[\s\S]*?;;/)?.[0] || "";
-  assert.match(smoke, /^\s+node \/app\/deploy\/docker\/opencode-first-run\.mjs$/m);
+  // Every failure but the used-up free allowance (75) still leaves with its own code.
+  assert.match(smoke, /opencode-first-run\.mjs \|\| status=\$\?\n(?:\s+#.*\n)?\s+if \[ "\$status" -eq 75 \]; then .*exit 0; fi\n\s+\[ "\$status" -eq 0 \] \|\| exit "\$status"$/m);
   assert.match(wrapper, /^set -euo pipefail$/m);
 });
 
