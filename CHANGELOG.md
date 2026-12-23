@@ -5,6 +5,21 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Security
+
+- The web proxy runs as its own user (`spaceapp-web`), outside the group that reads the container secrets (SEC-014).
+- Temporal moved to its own internal network, shared only with the core and Postgres; the agents' CLI and the browser no longer reach it (EXT121-C2).
+- Node.js 26.15.1 (CVE-2026-143945) and postcss-selector-parser 7.1.8 (CVE-2026-144684) in the images.
+
+### Added
+
+- `run-spaceapp selftest [--json]`; unattended `restore` with explicit answers.
+
+### Fixed
+
+- `run-spaceapp rollback` waits for `/readyz` and exits 1 when the runtime is not ready.
+- The model picker works for OpenCode panes in Docker installs.
+
 ## [1.3.0] - 2026-12-19
 
 - ship latest sanitized Space app source @ 56333e6ace (7199 files, sanitized);
