@@ -205,6 +205,7 @@ const publicScripts = new Set([
   "scripts/space-dots-home-check.mjs",
   "scripts/space-video-engine.mjs",
   "scripts/space-video-tools-setup.mjs",
+  "scripts/space-video-worker.py",
   "scripts/video-tools/manifest.json",
   "scripts/video-tools/requirements.txt",
   "scripts/video-tools/requirements-chatterbox.txt",
