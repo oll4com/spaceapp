@@ -11,6 +11,7 @@ Semantic Versioning.
 - A second `restore` takes the same backup again instead of undoing the first one, and the confirmation names the backup. `restore <backup-id>` restores a chosen backup, also the pre-restore one.
 - First setup says that the free OpenCode usage limit is reached instead of showing a general failure.
 - A browser pane on a Google account opens in Docker installs; its browser runs without a visible window there.
+- `init`, `rollback`, `uninstall` and `reinstall` exit 1 instead of 0 when they refuse a change because there is no terminal.
 
 ## [1.3.1] - 2026-12-23
 
