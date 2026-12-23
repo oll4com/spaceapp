@@ -104,3 +104,12 @@ test("browser-data-init copies an earlier installation's browser data once and k
   run();
   assert.equal(await readFile(join(root, "new", "browser-evidence", "rec.webm"), "utf8"), "changed since");
 });
+
+test("only the core and Postgres share a network with Temporal, which has no sign-in", () => {
+  const services = template.slice(0, template.indexOf("\nnetworks:\n")).split(/\n(?=  [a-z][a-z-]*:\n)/).slice(1);
+  const networks = Object.fromEntries(services.map((service) =>
+    [service.match(/^  ([a-z-]+):/)[1], [...(service.match(/\n    networks:\n((?:      - \S+\n?)+)/)?.[1] ?? "").matchAll(/- (\S+)/g)].map((match) => match[1])]));
+  assert.deepEqual(networks.temporal, ["workflows"]);
+  assert.deepEqual(Object.keys(networks).filter((name) => networks[name].includes("workflows")).sort(), ["postgres", "spaceapp-core", "temporal"]);
+  assert.match(template, /\n  workflows:\n    internal: true\n/);
+});
