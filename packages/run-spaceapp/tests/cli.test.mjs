@@ -1760,6 +1760,7 @@ test("a fresh install whose port is taken stops before image pulls and names the
     stderr: stderr.stream,
     request: offlineRequest,
     stdin: ttyStdin(...FRESH_APPROVALS),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
     portFree: async (port, host) => { asked.push([port, host]); return false; },
     execute: async (spec) => { calls.push(spec); return 0; }
   }), 1);
