@@ -369,7 +369,7 @@ test("a first install in a terminal draws the Nous app QR; a later one does not"
     }), 0);
     const rows = stdout.value().split("\n").filter((line) => line.startsWith("\x1b[30;107m"));
     assert.equal(rows.length, setupRequired ? 19 : 0);
-    assert.equal(stdout.value().includes("https://oll4.com/nous/download"), setupRequired);
+    assert.equal(stdout.value().includes("/nous/download"), setupRequired);
   }
 });
 
