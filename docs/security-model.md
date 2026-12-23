@@ -140,3 +140,87 @@ should not be placed directly on the public Internet.
 
 Report suspected vulnerabilities using the private process in
 [`SECURITY.md`](../SECURITY.md).
+
+## The Nous app
+
+This section describes the security design of the Nous Android app's connection to
+a self-hosted SpaceApp 1.3. The server side is in this repository
+(`apps/api/src/mobile/`, `packages/contracts/src/mobile-noise.ts` and
+`mobile-channel.ts`). The app itself is not open source.
+
+The design has had internal reviews only. No outside firm has tested it yet.
+
+### What it protects against
+
+| Risk | Control |
+|---|---|
+| A proxy or CDN in front of your server reads or changes traffic | A Noise channel inside TLS, with your server's key pinned from the QR code |
+| Someone else pairs a phone | A fresh sign-in check, a single-use code, and a hold until you allow the phone |
+| A lost phone | Revoke it under Devices; its open connections close and its sessions stop working |
+| A phone does more than you meant | Scopes per phone, checked against an explicit list of routes |
+| An approval changes after you read it | A signature over the exact content shown, checked by the server |
+
+It does not protect you from an attacker who already controls your server, or
+from someone who holds your unlocked phone before you revoke it.
+
+### Pairing
+
+1. You press **Pair a phone** on a computer and confirm it is you again. Agents,
+   automation and phones with the Nous app cannot start a pairing. An
+   administrator signed in to the SpaceApp Android app can, after the same check.
+2. SpaceApp shows a QR code with its public keys and a 128-bit code. The code
+   lives for 120 seconds, only in the server's memory, and works once. After
+   five failed tries within 15 minutes SpaceApp makes no new code; one already
+   shown works until it is used or expires.
+3. App and server run `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s`, keyed with that
+   code. The app stops if the server's key is not the one in the QR code.
+4. The new phone can only read until you allow it in SpaceApp. If you do not
+   allow it within 10 minutes, it is revoked. Reading already covers what the
+   app shows, such as your Nous chat and your mail in Mail Copilot, so revoke a
+   phone you do not recognise at once. SpaceApp raises a notification for each
+   pairing and mails you when a Gmail account is connected. Neither is
+   guaranteed to arrive, so check Devices too.
+
+### Every connection after that
+
+The app uses `Noise_IK_25519_ChaChaPoly_BLAKE2s` with the pinned key. A replayed
+or stale first message is refused, and any message that fails to decrypt closes
+the channel. Keys are renewed every 10,000 messages or every hour, and a
+connection lasts at most 24 hours.
+
+A phone you have not used for 90 days expires. You can have 10 paired phones.
+
+### What a phone may do
+
+The server checks each request against `MOBILE_ROUTE_SCOPES`
+(`packages/contracts/src/mobile-channel.ts`). A route that is not on the list is
+refused.
+
+- `read`: see what the app shows.
+- `act`: write to Nous, send a mail you wrote, control a browser pane, set
+  alarms and similar actions. Some delete things, such as a media item or an
+  alarm. These need no signature, with two exceptions that need `decide` and a
+  signature: raising Nous's autonomy and answering a risky request.
+- `decide`: answer risky decisions and run the few server actions in the app.
+
+The Vault, pairing and the management of devices are not on the list. A phone
+cannot type into a terminal, but `read` includes the screen text of a CLI pane.
+
+### Risky approvals
+
+When Nous asks you to approve a release, a destructive action or something sent
+to a third party, the answer needs `decide` and a signature from a P-256 key in
+the phone's secure hardware (TEE or StrongBox). The server accepts such a key only with an Android Key Attestation
+that shows our app, a locked bootloader and a verified boot, and it checks
+Google's list of revoked attestation certificates. A phone without that can
+still pair, but it cannot get `decide`.
+
+The signature covers the content you saw and your answer. If the content has
+changed, the server refuses it. The app does not ask for a fingerprint for each
+approval, so your phone's screen lock matters.
+
+### Your server's keys
+
+**Rotate keys** moves paired phones to new keys when they next connect. The old
+keys answer for 30 days; a phone that connects later must pair again.
+**Keys exposed** drops the old keys at once and revokes every paired phone.

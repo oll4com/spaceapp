@@ -1133,6 +1133,7 @@ async function installSteps(args, {
     runtimeMutationAttempted = false;
     funnel.ended = true;
     await reportFunnel?.("install_completed", { profile });
+    if (setupToken) stdout.write(nousAppText(stdout.isTTY));
     stdout.write(`SpaceApp is ready at ${url}\n`);
     if (setupToken) {
       stdout.write(`One-time setup token: ${setupToken}\n`);
@@ -2826,6 +2827,37 @@ function validateCommandEnvironment(commandEnvironment) {
     throw new Error("SpaceApp refused untrusted command environment values.");
   }
   return { ...process.env, ...commandEnvironment };
+}
+
+// The QR code of NOUS_APP_URL, drawn once because the URL is fixed; redraw it when the URL changes.
+const NOUS_APP_URL = "https://oll4.com/nous/download";
+const NOUS_APP_QR = [
+  "                                     ",
+  "                                     ",
+  "    █▀▀▀▀▀█ ▀ █▄▀   ▄ ▀▄  █▀▀▀▀▀█    ",
+  "    █ ███ █ ▄▀█▄▄▀▄██▀▄█▀ █ ███ █    ",
+  "    █ ▀▀▀ █ █▄▀ ███▄▀█▀▄▀ █ ▀▀▀ █    ",
+  "    ▀▀▀▀▀▀▀ █ █ ▀ █ ▀▄█▄▀ ▀▀▀▀▀▀▀    ",
+  "    █▄  █ ▀██▀▄▀▀▀▀▀▀▀ ▀ ▀█▀██▄▄█    ",
+  "    ▄ ▀█▄█▀▄█▄  ██▀█▄▄█ █▄ ▀ ▄ ▄█    ",
+  "    ▀▀ ▄▀ ▀██▀  ▀█▄ ▄█▄▀ ▀▄▀▄▄▄█▄    ",
+  "    ███▀█▄▀ █▀ █▀ ▄ ▀▄▀▄█▀▀▀▄▀▀▄█    ",
+  "    ▄▀▄▀ █▀▀▀ █▄▄▀▀▀▀█▄ ▀▀▄▄▄▄ █▄    ",
+  "      ▄▄▄▄▀█▀  ▀ █▀█▄█▀▄▄  ▀▄ ▀▄█    ",
+  "    ▀▀ ▀ ▀▀ ▄▀▄█▀█▄ ▄█▄▄█▀▀▀█▀  █    ",
+  "    █▀▀▀▀▀█ ▀ █▀█ ▄ ▀▄███ ▀ █▀▀▄▀    ",
+  "    █ ███ █ ▀▀ ▀▀▀▀▀ ▀▄▀▀█▀▀▀▀ █▀    ",
+  "    █ ▀▀▀ █  ▄ █▄███▀█▄▀█▀  ▄█▀██    ",
+  "    ▀▀▀▀▀▀▀ ▀ ▀▀ ▀   ▀ ▀▀▀ ▀ ▀ ▀     ",
+  "                                     ",
+  "                                     "
+];
+
+/** Only until the first owner exists: the QR needs a terminal (black on white, so dark themes scan too); a log gets the link. */
+function nousAppText(isTTY) {
+  const qr = isTTY ? NOUS_APP_QR.map((row) => `\x1b[30;107m${row}\x1b[0m\n`).join("") : "";
+  return `${qr}Get the Nous app for your phone: ${NOUS_APP_URL}\n` +
+    "To pair it, the phone must reach this SpaceApp: the same network, a VPN or your own domain.\n\n";
 }
 
 // Clean install 12/12: headless VPS installs got no hint how to reach the page from the user's own computer.
