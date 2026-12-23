@@ -2017,7 +2017,10 @@ test("confirmed purge reports removed volumes and retained host files", async ()
     stdin: Readable.from(["DELETE\n"])
   }), 0);
   assert.match(stdout.value(), /Docker volumes removed/);
-  assert.match(stdout.value(), /old configuration \(config\.purged\.json\) remain/);
+  assert.ok(stdout.value().includes(`Still on disk at ${root}: secrets (provider API keys`));
+  assert.match(stdout.value(), /old configuration \(config\.purged\.json\)/);
+  assert.match(stdout.value(), /delete that folder yourself/);
+  assert.ok((await stat(join(root, "secrets", "session-secret"))).isFile(), "the purge keeps the secrets it names");
   assert.match(stdout.value(), /npm uninstall -g run-spaceapp/);
   // W3 (Windows rc8): no config.json stays behind to make a later older install ask for DOWNGRADE.
   await assert.rejects(stat(join(root, "config.json")), { code: "ENOENT" });

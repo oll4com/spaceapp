@@ -31,6 +31,7 @@ Semantic Versioning.
 - Pages in Chinese, Japanese, Korean, Arabic, Hindi and other scripts, and emoji, show their characters in the browser pane instead of boxes.
 - `run-spaceapp rollback` waits for `/readyz` and exits 1 when the runtime is not ready.
 - The model picker works for OpenCode panes in Docker installs, also for team accounts.
+- `uninstall --purge-data` says that `secrets`, backups and checkpoints stay on disk, and how to delete them.
 
 ## [1.3.0] - 2026-12-19
 

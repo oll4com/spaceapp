@@ -244,10 +244,32 @@ npx --yes run-spaceapp@latest uninstall --purge-data
 ```
 
 `--purge-data` is destructive to application, database, memory, provider
-state, and workspace-volume data. Host files below `SPACEAPP_HOME`, including
-backups and provider key files, remain and must be reviewed separately. The
-old `config.json` is renamed to `config.purged.json`, so a later install of
-any version starts fresh.
+state, and workspace-volume data. It does not delete the host files below
+`SPACEAPP_HOME`:
+
+- `secrets/`: provider API keys and generated passwords, in plain text;
+- `backups/` and `checkpoints/`: database dumps, and copies of `secrets/` in
+  the checkpoints;
+- `config.purged.json`, the renamed old `config.json`, and the generated
+  Compose files.
+
+A later install of any version in the same folder starts with an empty
+database, but uses the saved keys and passwords again.
+
+To erase these files too, delete the folder after the purge. This also deletes
+your backups, so copy the ones you need first. For the default folders:
+
+```bash
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/spaceapp"          # Linux
+rm -rf "$HOME/Library/Application Support/SpaceApp"          # macOS
+```
+
+```powershell
+Remove-Item -Recurse -Force "$env:APPDATA\SpaceApp"          # Windows
+```
+
+If you set `SPACEAPP_HOME`, delete that folder instead, and first check that it
+holds nothing else.
 
 ## Team accounts
 
