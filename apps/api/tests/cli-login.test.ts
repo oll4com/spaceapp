@@ -1,4 +1,4 @@
-import { chmod, mkdtemp as createTempDir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp as createTempDir, readFile, rm, writeFile, stat } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -700,13 +700,19 @@ describe("CLI login endpoint", () => {
     await writeFile(commandPath, "#!/bin/sh\nexit 1\n", "utf8");
     await chmod(commandPath, 0o755);
     const actions: string[] = [];
+    let ready = false;
     const agent = createServer({ allowHalfOpen: true }, (client) => {
       client.once("data", (raw) => {
         const { action } = JSON.parse(raw.toString("utf8")) as { action: string };
         actions.push(action);
-        client.end(`${JSON.stringify(action === "credential-observation"
-          ? { exitCode: 0, stdout: "OBSERVATION:MISSING\n" }
-          : { exitCode: 1, stdout: "NOT_READY\n" })}\n`);
+        const signedIn: Record<string, string> = {
+          "credential-observation": `OBSERVATION:${"3".repeat(64)}\n`, "credential-smoke": "SPACE_GROK_OK\n", "credential-status": "READY\n"
+        };
+        client.end(`${JSON.stringify(ready
+          ? { exitCode: 0, stdout: signedIn[action] ?? "" }
+          : action === "credential-observation"
+            ? { exitCode: 0, stdout: "OBSERVATION:MISSING\n" }
+            : { exitCode: 1, stdout: "NOT_READY\n" })}\n`);
       });
     });
     await new Promise<void>((resolve) => agent.listen(join(commandDir, "credentials.sock"), resolve));
@@ -722,15 +728,17 @@ describe("CLI login endpoint", () => {
         },
         replay: []
       }));
+      const workspaceRoot = await mkdtemp(join(tmpdir(), "space-public-login-workspaces-"));
       const app = await createApp({
         store,
+        cliLoginObservationIntervalMs: 10,
         config: getApiConfig({
           SPACE_CLI_ENABLED: "true",
           SPACE_PUBLIC_DISTRIBUTION: "true",
           SPACE_CLI_COMMAND_PATH: commandDir,
           SPACE_CLI_HOST_SOCKET: join(commandDir, "host.sock"),
           SPACE_CONNECTOR_KEY_FILE: join(commandDir, "connector.key"),
-          SPACE_CLI_WORKSPACE_ROOT: await mkdtemp(join(tmpdir(), "space-public-login-workspaces-"))
+          SPACE_CLI_WORKSPACE_ROOT: workspaceRoot
         }),
         cliHostClient: {
           health: async () => ({ hostPid: 1, startedAt: new Date().toISOString(), buildCommit: null, sessions: [] }),
@@ -761,6 +769,13 @@ describe("CLI login endpoint", () => {
       await waitForWsMessage(messages, (message) => message.type === "ready");
       expect(actions).toContain("credential-observation");
       expect(attach.mock.calls[0]?.[0].spawn?.args).toEqual(["login"]);
+
+      // The session after the login opens in the room's own folder: in /etc Claude asked to trust the folder, and "No" left a dead pane.
+      ready = true;
+      await waitForWsMessage(messages, (message) => message.type === "session_replaced");
+      const { cwd } = store.getActivePaneCliSession(created.pane.id)!;
+      expect(cwd).toContain(`${workspaceRoot}/`);
+      expect((await stat(cwd!)).isDirectory()).toBe(true);
       socket.terminate();
       await app.close();
     } finally {

@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -98,6 +99,16 @@ export function publicRoomWorkspacePath(workspaceRoot: string, roomId: string): 
  * <install root>) in its room's folder. One rule for the UI start and Space Control's (Nous's panes; 1.2.0 lab 2/11: they ran in /etc). */
 export function publicPaneCwd(cwd: string | null | undefined, workspaceRoot: string, roomId: string): string {
   return !cwd || cwd === codexDirectParityCwd || cwd === SPACE_INSTALL_ROOT ? publicRoomWorkspacePath(workspaceRoot, roomId) : cwd;
+}
+
+/** Where a public install's normal session starts after its CLI login; /etc makes the CLI ask to trust it and is not
+ * writable. Only the managed room folder is created (SEC-009), and a user's own CLI container sees only its root. */
+export async function publicLoginCwd(pane: { cwd: string | null; roomId: string }, projectPath: string | null | undefined, workspaceRoot: string, onUserHost: boolean): Promise<string> {
+  const cwd = publicPaneCwd(pane.cwd && pane.cwd !== codexDirectParityCwd ? pane.cwd : projectPath, workspaceRoot, pane.roomId);
+  if (cwd !== publicRoomWorkspacePath(workspaceRoot, pane.roomId)) return cwd;
+  if (onUserHost) return workspaceRoot;
+  await mkdir(cwd, { recursive: true, mode: 0o750 });
+  return cwd;
 }
 
 export function resolveDirectOperatorParityCwd(cwd: string | null | undefined, workspaceRoot: string): string {
