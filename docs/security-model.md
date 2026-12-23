@@ -198,8 +198,9 @@ refused.
 
 - `read`: see what the app shows.
 - `act`: write to Nous, send a mail you wrote, control a browser pane, set
-  alarms and similar actions. These need no signature, and some delete things,
-  such as a media item or an alarm.
+  alarms and similar actions. Some delete things, such as a media item or an
+  alarm. These need no signature, with two exceptions that need `decide` and a
+  signature: raising Nous's autonomy and answering a risky request.
 - `decide`: answer risky decisions and run the few server actions in the app.
 
 The Vault, pairing and the management of devices are not on the list. A phone
