@@ -80,6 +80,8 @@ test("CLI image removes the npm download cache in the same layer as bundled CLI 
     normalizedCliStage,
     /RUN apt-get update[\s\S]*npm install[\s\S]*@opencode\/cli@2\.0\.32[\s\S]*&& npm cache clean --force/
   );
+  // npm keeps every x64 build of OpenCode (musl, baseline): three unused binaries, about 300 MB of download.
+  assert.match(normalizedCliStage, /@opencode\/cli@2\.0\.32\s+&& rm -rf \/usr\/local\/lib\/node_modules\/@opencode\/cli\/node_modules/);
   // Pilot F18: agents check their work with python3; the apt lists leave in the same layer.
   assert.match(normalizedCliStage, /apt-get install -y --no-install-recommends python3-minimal\s+&& rm -rf \/var\/lib\/apt\/lists\/\*/);
 });
@@ -274,7 +276,7 @@ test("core never runs OpenCode itself", async () => {
   const direct = /spawn\("opencode"|"\/usr\/local\/bin\/opencode"|\["credential-smoke"\]|\[definition\.credentialObservationAction\]/;
   const found = execFileSync("grep", ["-rlE", direct.source, "--include=*.ts", "--exclude-dir=__tests__", src], { encoding: "utf8" })
     .trim().split("\n").map((path) => path.slice(src.length + 1)).sort();
-  assert.deepEqual(found, ["cli-runtimes.ts", "cli-terminal.ts", "opencode-model-bench.ts", "setup-assistant.ts", "setup-room-agent-check.ts"]);
+  assert.deepEqual(found, ["cli-runtimes.ts", "cli-terminal.ts", "opencode-model-bench.ts", "room-agent-model-resolver.ts", "setup-assistant.ts", "setup-room-agent-check.ts"]);
   // Each one takes the public credential host's path when there is one.
   const app = await read("app.ts");
   assert.match(app, /const publicCredentialHost = createPublicCredentialHost\(config\);\n  const runOpenCode = publicCredentialHost\?\.openCodeText \?\? runOpenCodeText;/);
