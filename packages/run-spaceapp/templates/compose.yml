@@ -16,7 +16,7 @@ services:
       SPACE_OPTIONAL_MODULES: "${SPACEAPP_OPTIONAL_MODULES:-none}"
       SPACE_INSTALL_ID: "${SPACEAPP_INSTALL_ID:-}"
       SPACE_WEB_RELAY_URL: "${SPACEAPP_WEB_RELAY_URL:-}"
-      SPACE_WEB_RELAY_STATE_DIR: /var/lib/spaceapp/web-relay
+      SPACE_WEB_RELAY_STATE_DIR: /var/lib/spaceapp-web
       SPACE_RUNTIME_STORE: postgres
       SPACE_DATABASE_URL_SOURCE_FILE: /run/secrets/database-url
       SPACE_DATABASE_URL_FILE: /run/spaceapp/database-url
@@ -64,6 +64,8 @@ services:
       - "${SPACEAPP_BIND_HOST}:${SPACEAPP_PORT}:4911"
     volumes:
       - spaceapp-data:/var/lib/spaceapp
+      # The web proxy runs as its own user and may not enter spaceapp-data (SEC-014).
+      - spaceapp-web:/var/lib/spaceapp-web
       - spaceapp-memory:/var/lib/spaceapp/memory
       - spaceapp-cli-socket:/run/spaceapp-cli
       - spaceapp-browser-socket:/run/spaceapp-browser
@@ -314,6 +316,7 @@ secrets:
 
 volumes:
   spaceapp-data:
+  spaceapp-web:
   spaceapp-cli-state:
   spaceapp-codex-sessions:
   spaceapp-opencode-control:
