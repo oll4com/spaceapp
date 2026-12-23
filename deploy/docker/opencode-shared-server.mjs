@@ -138,8 +138,9 @@ async function paneSession(server, directory, resume) {
 /**
  * Picks the pane's session and writes its control file, read by the core's model picker (readOpenCodeServerControl in
  * packages/opencode-control) from the read-only spaceapp-opencode-control volume. Returns the session id, or null.
+ * The file goes when the pane's process (panePid) ends.
  */
-export async function preparePane(server, { env = process.env, directory, resume = false } = {}) {
+export async function preparePane(server, { env = process.env, directory, resume = false, panePid } = {}) {
   const sessionId = await paneSession(server, directory, resume);
   const spaceSessionId = env.SPACE_CLI_SESSION_ID;
   if (!sessionId || !spaceSessionId) return sessionId;
@@ -152,15 +153,20 @@ export async function preparePane(server, { env = process.env, directory, resume
     serverPort: Number(port), serverHost: hostname, serverNetwork: 'docker', serverUsername: server.username,
     serverPassword: server.password, updatedAt: new Date().toISOString() })}\n`, { mode: 0o600 });
   await rename(`${path}.${process.pid}.tmp`, path);
+  // Detached: closing a pane kills its process group. The inode check spares the file of a pane reopened meanwhile.
+  if (panePid) {
+    spawn('sh', ['-c', 'tail --pid="$1" -f /dev/null; [ "$(stat -c %i "$2" 2>/dev/null)" != "$3" ] || rm -f "$2"',
+      'sh', String(panePid), path, String((await stat(path)).ino)], { detached: true, stdio: 'ignore', cwd: '/', env: { PATH: env.PATH } }).unref();
+  }
   return sessionId;
 }
 
-// argv: the pane's directory and its first argument (--continue or -c resumes the directory's latest session).
+// argv: the pane's directory, its process and its first argument (--continue or -c resumes the directory's latest session).
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   ensureSharedServer().then(async (server) => {
-    const [directory, first] = process.argv.slice(2);
+    const [directory, panePid, first] = process.argv.slice(2);
     // A pane without its own session (or control file) still opens on the server, as before 1.3.1.
-    const sessionId = directory ? await preparePane(server, { directory, resume: first === '--continue' || first === '-c' })
+    const sessionId = directory ? await preparePane(server, { directory, panePid, resume: first === '--continue' || first === '-c' })
       .catch(() => null) : null;
     process.stdout.write(`OPENCODE_SERVER_URL=${server.url}\nOPENCODE_SERVER_USERNAME=${server.username}\nOPENCODE_SERVER_PASSWORD=${server.password}\n`
       + (sessionId ? `OPENCODE_SESSION_ID=${sessionId}\n` : ''));
