@@ -5,19 +5,20 @@ import { nextDotScheduleRun, nousFailureCause, nousScoreRangeSchema, type NousSc
 import type { NousScoreSnapshot, PaneReport } from "@space/db";
 import type { SpaceEventBus } from "@space/runtime";
 import { BROWSER_IDLE_MS } from "../browser-reaper.js";
-import { spaceFailedUnderTurn } from "../room-agent-tools.js";
 import { tokenCount } from "./lost-tokens.js";
 import { NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
 import type { ApprovalSettlement } from "./approvals.js";
 import { predictionAccuracy } from "./predictions.js";
 import { titleWords } from "./pane-notices.js";
 import { NOUS_WEIGHTS, type NousDimension, type NousDimensionScore, type NousScorecard } from "./progress.js";
-import { classifySpaceFailure } from "./space-provider.js";
-import { SETTLED_DECISION_OUTCOME } from "./workbench.js";
+import { nousPace } from "./turbo.js";
+import { outcomeFailed, outcomeNotDone, outcomeSettled } from "./decision-outcome.js";
 import { CLOSE_PARKED, scorePushItems, type PanelessPlan, type UnworkedScoreVariable } from "./score-push.js";
-import { heldToolFailures, historicalToolHold, toolErrorSamples } from "./tool-holds.js";
+import { toolErrorSamples } from "./tool-holds.js";
 import { correctionCounter } from "./correction-count.js";
 import { workUnitsScore, type WorkUnitsDay } from "./work-units.js";
+import type { NousLoadSummary } from "./utilization.js";
+import { LESSON_INCIDENT, LESSON_MERGED, LESSON_SAVED_AS } from "../space-lines.js";
 
 /**
  * Score (operator 3/11 23:11 BKK «θα σε βαθμολογεί αρνητικά όσο πλάνα και request μένουν ανοιχτά», plan clipboard:1NF6u6gcCwtj): Nous's
@@ -125,7 +126,8 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
 /** An incident line a lesson gained (tools.ts same-cause save, lessons.ts merge): its date or time. */
-const LESSON_INCIDENT = /^--- Incident \((?:merged from \S+, )?(\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z)?)/gm;
+const INCIDENT_LINE = new RegExp(`^${LESSON_INCIDENT} \\((?:${LESSON_MERGED} \\S+, )?(\\d{4}-\\d{2}-\\d{2}(?:T[\\d:.]+Z)?)`, "gm");
+const INCIDENT_SAVED_AS = new RegExp(`^${LESSON_INCIDENT} \\([^,)]*, ${LESSON_SAVED_AS} (\\S+)\\)`);
 /** Counts are grouped in the owner's local day; refused calls are included in failed by the fact recorder, so subtract them once. */
 export interface NousScoreDayErrors { day: string; calls: number; failed: number; refused: number; corrections: number; lessons: number;
   declined: number; predictionMisses: number; couldHaveDecided: number; chatErrors: number; decisionsFailed: number;
@@ -159,7 +161,7 @@ const emptyDay = (day: string): NousScoreDayErrors => ({ day, calls: 0, failed: 
 /**
  * 14/11 slice 13: hypervisor was shut down twice for its resize on 12/11 (its guests stopped 05:33-05:35Z and again by 05:43:46Z, back at 05:45:04Z;
  * the gateway logged nothing 05:41:54-05:46:08Z). The two Claude turns cut there (05:33:00, 05:42:04) failed with a fragment of their own stream
- * (the reader was fixed in 0e2bc46d9d): Space's own host going down, held like spaceFailedUnderTurn. Only a FAILED turn ending in these windows.
+ * (the reader was fixed in 0e2bc46d9d): Space's own host going down, held like turn-space-down.ts's turns. Only a FAILED turn ending in these windows.
  */
 const HOST_SHUTDOWNS = [["2026-11-12T05:32:30Z", "2026-11-12T05:35:30Z"], ["2026-11-12T05:41:30Z", "2026-11-12T05:46:10Z"]]
   .map(([from, to]) => [Date.parse(from!), Date.parse(to!)] as const);
@@ -187,13 +189,11 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
     const day = on(fact.endedAt);
     if (!day) continue;
     for (const [name, tool] of Object.entries(fact.tools)) {
-      const recordedFailures = Math.max(0, tool.failed - tool.refused);
-      const held = heldToolFailures(name, tool);
-      const failed = recordedFailures - held;
-      day.calls += tool.calls; day.failed += failed; day.refused += tool.refused + held;
+      const failed = Math.max(0, tool.failed - tool.refused);
+      day.calls += tool.calls; day.failed += failed; day.refused += tool.refused;
       if (failed) { day.tools = { ...day.tools, [name]: (day.tools?.[name] ?? 0) + failed }; seen(day, name, fact.endedAt); }
       // Slice 8 (14/11: space_task_update ×6 and 13 other tools counted with no cause any view showed): the latest counted sample names it.
-      const cause = failed ? toolErrorSamples(tool).filter((error) => !historicalToolHold(name, error)).at(-1) : undefined;
+      const cause = failed ? toolErrorSamples(tool).at(-1) : undefined;
       if (cause) day.causes = { ...day.causes, [name]: cause.split("\n")[0]!.slice(0, 120) };
     }
     for (const outcome of fact.outcomes) {
@@ -202,16 +202,13 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
       day.corrections += 1; day.records = [...day.records ?? [], `correction ${chargedId}: ${outcome.summary}`]; seen(day, "corrections", fact.endedAt);
     }
     // Daily Nous errors 13/11 (09:36, 09:37): a turn no account had quota for waits and runs again by design; the reliability score leaves it out too.
-    // Daily Nous errors 13/11 (6 of 10 on 12/11, recorded FAILED before service.ts STOPPED them): Space's own restart or database is left out too.
+    // Space's own restart or database: service.ts records those turns STOPPED from codes (turn-space-down.ts), so a FAILED fact is never one.
     // 14/11: Codex's five historical 429s said "already acted", before quota holds were recorded. Only the final route's cause counts;
     // an earlier quota refusal must not forgive a later auth error, empty answer or genuine timeout. No turn is replayed here.
-    const error = (fact.error ?? "").replace(/ \(earlier: [\s\S]*$/, "");
-    const route = classifySpaceFailure(error);
     const cause = nousFailureCause(fact);
     // A route fault the router fails over on ("unavailable": 50x, VPN, Gemini sign-in, HTTP 400/403/404, an empty answer, a tool outside Nous,
     // no first reply) ends a turn only when every route had it: the providers' or the gateway's outage, not Nous's (Daily Nous errors 18/11, 23/11).
-    const held = route === "quota" || route === "throttle" || route === "unavailable" || cause === "quota" || cause === "gateway" || spaceFailedUnderTurn(error)
-      || /Gemini requested a tool outside the Nous allowlist\./.test(error) || endedInHostShutdown(fact.endedAt);
+    const held = cause === "quota" || cause === "gateway" || endedInHostShutdown(fact.endedAt);
     if (fact.status === "TIMEOUT" || (fact.status === "FAILED" && !held)) { day.chatErrors += 1; seen(day, "chatErrors", fact.endedAt); }
   }
   // Decisions first: a lesson citing one they charged costs nothing (below).
@@ -241,7 +238,7 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
         || NOT_DECLINES.has(decision.id);
       if (decision.status === "DECLINED" && !ruleMisfire) { answered.declined += 1; seen(answered, "declined", at); }
       // 22/11 (21/11 11:05Z ×2): a yes after a Marketing post's time went stale is held since 7337f27e7c ("Held: MARKETING_STALE…"), its ask since 1c782add38.
-      if (decision.outcome?.startsWith("Failed") && !decision.outcome.startsWith("Failed: MARKETING_STALE: ")) { answered.decisionsFailed += 1; seen(answered, "decisionsFailed", at); }
+      if (outcomeFailed(decision)) { answered.decisionsFailed += 1; seen(answered, "decisionsFailed", at); }
       const prediction = predictionAccuracy([decision], [], sinceIso).decisions;
       // 14/11 (Kevin/Akamai, 2 declined asks predicted yes, −16): a declined ask is charged once, as declined, not also as a missed prediction.
       if (decision.status !== "DECLINED" && prediction.total > prediction.matched) {
@@ -252,7 +249,7 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
           missed.push({ createdAt: decision.createdAt, answeredAt: at, words, chose: choseOption(decision) });
         }
       }
-      if ((decision.status === "DECLINED" && !ruleMisfire) || decision.outcome?.startsWith("Failed") || prediction.total > prediction.matched) chargedDecisions.add(decision.id);
+      if ((decision.status === "DECLINED" && !ruleMisfire) || outcomeFailed(decision) || prediction.total > prediction.matched) chargedDecisions.add(decision.id);
     }
     // Feedback is stored on the decision; attribute it to its answer, or creation while still open.
     // 13/11 (Kevin's mail, 2 asks −16): a declined ask is charged once, as declined; Nous deciding alone would have done what the operator refused.
@@ -284,6 +281,7 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
     const list = chargedByPrefix.get(prefix);
     if (list) list.push(id); else chargedByPrefix.set(prefix, [id]);
   }
+  // format: id-prefix
   const citesCharged = (text: string) => chargedByPrefix.size > 0 && [...text.matchAll(/nous_(?:msg|decision):[A-Za-z0-9_-]{8,80}/g)].some(([cited]) => {
     const bucket = chargedByPrefix.get(cited.slice(0, cited.indexOf(":") + 9));
     return Boolean(bucket?.some((full) => full.startsWith(cited)));
@@ -292,16 +290,16 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
   // "saved as K" whose lesson K exists is counted once, on K.
   const lessonKeys = new Set(input.lessons.map((lesson) => lesson.key));
   for (const lesson of input.lessons) {
-    if (!/^lessons(?:-|$)/.test(lesson.key)) continue;
+    if (lesson.key !== "lessons" && !lesson.key.startsWith("lessons-")) continue;
     const text = lesson.text ?? "";
-    const incidents = [...text.matchAll(LESSON_INCIDENT)];
+    const incidents = [...text.matchAll(INCIDENT_LINE)];
     // Each part is the creation (text before the first incident) or one incident (its line up to the next).
     const parts = [{ at: lesson.createdAt ?? null, text: text.slice(0, incidents[0]?.index ?? text.length) },
       ...incidents.map((match, i) => ({ at: match[1]!.length === 10 ? `${match[1]}T00:00:00.000Z` : match[1]!, text: text.slice(match.index, incidents[i + 1]?.index ?? text.length) }))];
     for (const { at, text: part } of parts) {
       // The window first and one parse per part: every part parsed its date twice per charged turn (stable 14/11: 571 turns, 869 ms of main thread per compute).
       const time = Date.parse(at ?? "");
-      const savedAs = /^--- Incident \([^,)]*, saved as (\S+)\)/.exec(part)?.[1];
+      const savedAs = INCIDENT_SAVED_AS.exec(part)?.[1];
       if (!at || !(time >= since && time <= input.now) || charged.some(([from, to]) => time >= from && time <= to) || citesCharged(part)
         || (savedAs && savedAs !== lesson.key && lessonKeys.has(savedAs))) continue;
       const day = on(at); if (day) { day.lessons += 1; day.records = [...day.records ?? [], `lesson ${lesson.key} ${at}`]; seen(day, "lessons", at); }
@@ -312,17 +310,21 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
 
 export interface NousScoreInput {
   now: number;
+  /** An open plan with no working pane becomes a push item past this age (turbo.ts nousPace). */
+  panelessPlanMs?: number;
   /** progress and pane (the working or idle pane's name) only name the lever's move; they cost nothing. */
   /** `waits`: its next step when no step can run (all open ones BLOCKED): the 90 % push sends it nothing, so its lever says so (13/11, 14 levers said "send"). */
   plans: Array<{ id: string; title: string; createdAt: string; working: boolean; stalled: string | null; progress?: number; pane?: string | null; waits?: string | null;
     /** `held`: the plan map's wait on someone else (plan-map planHoldText: the operator, a third party, a promote, a date, another plan, the server): no pane to open for it. */
     held?: string | null;
     /** `parkable`: the wait is recorded on the plan itself (its waitsOn, its park, an open plan it depends on), so it can be parked. */
-    parkable?: boolean }>;
+    parkable?: boolean;
+    /** `endsItself`: that wait ends with no act (parked-plans.ts waitEndsItself): a lever, never a push item. */
+    endsItself?: boolean }>;
   completedPlans: Array<{ id: string; title: string; at: string }>;
   /** Plans parked now, open or closed: `since` its clock (parkedSince), `own` its open NOUS or AGENT conditions, `waits` the other open ones ("c1 OPERATOR: what"). */
   parked?: Array<{ id: string; title: string; progress: number; since: string; met: number; total: number; own: string[]; waits: string[] }>;
-  requests: Array<{ id: string | null; summary: string; openedAt: string }>;
+  requests: Array<{ id: string | null; summary: string; openedAt: string; /** What Nous last reported on it. */ state?: string }>;
   done: Array<{ id: string; title: string; at: string }>;
   utilization: { value: number; target: number; what: string } | null;
   /** `idleSince`: when it stopped working (no turn, no browser in use), null while it works; `mode` names the Mail Copilot, never charged idle. */
@@ -330,7 +332,7 @@ export interface NousScoreInput {
   /** The live pane browsers unused past the owner's browser idle time that nothing keeps (browser-reaper.ts), and those the reaper closed in the window. */
   browsers?: { idle: Array<{ id: string; title: string; idleSince: string }>; reaped: Array<{ id: string | null; title: string; at: string }> };
   /** The decisions; `sent` is a mail thread's SENT check (mailThreadSent) by decision id, absent where it has no thread or it was not read. */
-  approvals?: { decisions: Array<Pick<NousDecision, "id" | "title" | "category" | "status" | "outcome" | "createdAt" | "answeredAt" | "refs">>;
+  approvals?: { decisions: Array<Pick<NousDecision, "id" | "title" | "category" | "status" | "outcome" | "outcomeCode" | "createdAt" | "answeredAt" | "refs">>;
     /** By decision id, what the mail store holds for its thread since the ask (MailCopilotService.threadSend); absent: no reply of ours logged. */
     sends: Record<string, "SENT" | "BOUNCED">;
     /** By decision id, its COPILOT item's final state (approvals.ts): DONE with evidence, or VOID (declined, cancelled, superseded); either drops it. */
@@ -381,6 +383,13 @@ export interface NousScoreInput {
 export const NOUS_SCORE_RESET_NOTE = "score:reset";
 /** `tiles` (operator 11/11): each tile's points at the reset, taken off that tile so every tile reads 0 then; a reset without it has the one offset tile. */
 export interface NousScoreReset { at: string; offset: number; tiles?: Record<string, number> }
+/** The score's utilization: none while no CLI pane may take work (a fresh public install has none), so an empty server never costs 45 points. */
+export function scoreUtilization(summary: NousLoadSummary | null): NousScoreInput["utilization"] {
+  if (!summary || summary.parts.find((part) => part.key === "panes")?.percent == null) return null;
+  const value = summary.averages.today.value ?? summary.averages.hour.value ?? summary.overall;
+  return { value, target: summary.target, what: summary.averages.today.value !== null ? "Today's average" : "Now" };
+}
+
 export function parseScoreReset(text: string | null | undefined): NousScoreReset | null {
   try {
     const value = JSON.parse(text ?? "null") as Partial<NousScoreReset> | null;
@@ -416,7 +425,8 @@ function marketingItems(input: NonNullable<NousScoreInput["marketing"]>, now: nu
   return [
     ...(short ? [{ id: null, label: `Marketing score ${marketing.score}/100, target ${marketing.target}`,
       points: round(short * w.marketingPerPoint + marketing.daysBelowTarget * w.marketingDayBelowTarget * (short / marketing.target)),
-      detail: `${marketing.daysBelowTarget} d in a row below it · ${w.marketingPerPoint} a point short, ${w.marketingDayBelowTarget} a day × the share short` }] : []),
+      // Report audit 21/12: the detail names the real days in a row (the tile shows them); only the days since the reset are charged.
+      detail: `${input.daysBelowTarget} d in a row below it${input.daysBelowTarget > marketing.daysBelowTarget ? ` (${marketing.daysBelowTarget} since the reset count)` : ""} · ${w.marketingPerPoint} a point short, ${w.marketingDayBelowTarget} a day × the share short` }] : []),
     ...recent.filter((entry) => entry.status === "FAILED").map((entry) => post(entry, w.marketingFailed, "failed to publish")),
     // A reply is a conversation (step 1.6): it never counts as a post that reached no one.
     ...recent.filter((entry) => entry.status === "PUBLISHED" && entry.score === 0 && entry.kind !== "REPLY").map((entry) => post(entry, w.marketingZeroReach, "published, reached no one")),
@@ -478,8 +488,8 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
     return late < 0 ? 0 : w.approvedNotDone + w.approvedNotDonePerHour * late ** w.approvedNotDoneAgeExponent;
   };
   const notDone = (input.approvals?.decisions ?? []).filter((decision) => decision.status === "APPROVED" && decision.category === "EXTERNAL"
-    && approvedInWindow(decision) && scheduledFor(decision.id) <= input.now && !input.approvals!.settled?.[decision.id] && !SETTLED_DECISION_OUTCOME.test(decision.outcome ?? "")
-    && !(isMailSend(decision) ? input.approvals!.sends[decision.id] === "SENT" : !!decision.outcome && !/\b(Failed|Held|Not answered)\b/.test(decision.outcome)));
+    && approvedInWindow(decision) && scheduledFor(decision.id) <= input.now && !input.approvals!.settled?.[decision.id] && !outcomeSettled(decision)
+    && !(isMailSend(decision) ? input.approvals!.sends[decision.id] === "SENT" : !!decision.outcome && !outcomeNotDone(decision)));
   // The cause, so the lever names which send failed and why.
   const notDoneCause = (decision: (typeof notDone)[number]) => {
     if (!isMailSend(decision)) return decision.outcome ?? "no outcome recorded: its action never ran";
@@ -530,7 +540,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
   const requests = input.requests.map((request): NousScoreItem => {
     const age = Math.max(0, input.now - from(request.openedAt));
     const stuck = stuckDays(age);
-    return { id: request.id, label: request.summary, points: requestPoints(age), detail: `open ${ageText(age)}${stuck ? ` · stuck ${stuck} d (${w.requestStuckDay} a day)` : ""}` };
+    return { id: request.id, label: request.summary, points: requestPoints(age), detail: `open ${ageText(age)}${stuck ? ` · stuck ${stuck} d (${w.requestStuckDay} a day)` : ""}${request.state ? ` · ${request.state}` : ""}` };
   });
   const stuckRequests = input.requests.filter((request) => input.now - from(request.openedAt) > DAY_MS).length;
   const completed = input.completedPlans.filter((plan) => inWindow(plan.at))
@@ -792,11 +802,11 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
   // The same variables as hold A items on every snapshot (score-push.ts, operator 13/11 07:23 BKK).
   // 1071 (13/11: 20 of 34 pushes repeated the last set, four right after a follow-up named the variable): a recorded wait is not pushed again while it is open.
   const unworkedVariables = withMove.filter((entry) => unworkedVariable(entry) && !(input.waits ?? []).some((text) => names(text, entry.label))).map((entry): UnworkedScoreVariable => ({ label: entry.label, share: entry.share, points: entry.points, move: variableMoves[entry.key]! }));
-  // Open past 24 h, no working pane, no recorded wait: a hold A item each (score-push.ts, plan clipboard:nLYbDf3TqBPm step 1).
-  // A wait recorded on the plan is one too, until it is parked (21/11: held open, it had no move and kept ageing).
+  // Open past `panelessPlanMs`, no working pane, no recorded wait: a hold A item each (score-push.ts, plan clipboard:nLYbDf3TqBPm step 1).
+  // A wait recorded on the plan is one too past 24 h, until it is parked (21/11: held open, it had no move and kept ageing); one that ends by itself never (22/12).
   const paneless = input.plans.flatMap((plan, index): PanelessPlan[] => {
     const age = Math.max(0, input.now - from(plan.createdAt));
-    return !plan.working && (!plan.held || plan.parkable) && age > DAY_MS
+    return !plan.working && (!plan.held || (plan.parkable && !plan.endsItself)) && age > (plan.held ? DAY_MS : input.panelessPlanMs ?? nousPace(false).panelessPlanMs)
       ? [{ id: plan.id, title: plan.title, points: plans[index]!.points, age: ageText(age), ...(plan.held ? { held: plan.held } : {}) }] : [];
   });
   return { score, tiles, breakdown, levers: [...unworked, ...levers], unworked: unworkedVariables, paneless, projects: projectRows.map((row) => ({ name: row.name, points: row.points })) };
@@ -804,8 +814,8 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
 
 /**
  * The world's "## Score levers now": a variable over 5 % of a negative Score that no pane works on first, then every lever costliest by tomorrow first.
- * A move several lines share (the whole action or its tail after a ": ") is written once above them and named on each line (20/11, plan
- * clipboard:VypZ4sl7NR04: 21 request lines repeated one 198-character move, ~6,000 characters of every INBOX prompt).
+ * A move several lines share (the whole action or its tail after a ": ") is written on the first of them and only named on the rest (20/11, plan
+ * clipboard:VypZ4sl7NR04: 21 request lines repeated one 198-character move), so a prompt that cuts the list's tail never loses a kept line's move.
  */
 export function nousScoreLeversText(levers: NousScoreLever[]): string {
   const tails = (action: string) => [action, ...[...action.matchAll(/: /g)].map((match) => action.slice(match.index + 2))];
@@ -816,12 +826,13 @@ export function nousScoreLeversText(levers: NousScoreLever[]): string {
   const names = new Map<string, string>();
   const lines = levers.map((lever) => {
     const move = shared(lever.action);
-    if (move && !names.has(move)) names.set(move, `[move ${names.size + 1}]`);
-    const action = move ? `${lever.action.slice(0, lever.action.length - move.length)}${names.get(move)}` : lever.action;
+    const named = move && names.get(move);
+    if (move && !named) names.set(move, `[move ${names.size + 1}]`);
+    const action = move ? `${lever.action.slice(0, lever.action.length - move.length)}${named ?? `${names.get(move)} ${move}`}` : lever.action;
     return `- ${lever.label.replace(/\s+/g, " ")} · ${signed(lever.points)} now → ${signed(lever.points + lever.perDay)} tomorrow · ${action}`;
   });
   return ["## Score levers now (your first measure: take the top move first; points now → tomorrow if left · the move that cuts them)",
-    ...(names.size ? ["Moves several lines share (a line ending in [move N] takes that move):", ...[...names].map(([move, name]) => `${name} ${move}`)] : []),
+    ...(names.size ? ["A line ending in [move N] takes the move written after the first [move N]."] : []),
     ...(lines.length ? lines : ["- none"])].join("\n");
 }
 
@@ -835,11 +846,14 @@ export function nousScoreLine(score: NousScore): string {
     + score.tiles.filter((tile) => ["panes", "idlePanes", "browsers", "goals", "dailyErrors", "dailyTasks", "response", "projects", "marketing", "lostTokens", "workCost", "approvedNotDone", "parked"].includes(tile.key))
       .map((tile) => `, ${tile.label}: ${tile.detail} (${signed(tile.points)})`).join("")
     + (score.breakdown.length ? `. Negative by variable: ${score.breakdown.map((entry) => `${entry.label} ${signed(entry.points)} (${entry.share} %)`).join(", ")}` : "")
-    + `. Open panes (now and each past day's average), each started hour a pane sits idle past 60 min, browsers kept open unused past ${BROWSER_IDLE_MS / 60_000} min (per hour, and each Space had to close) and requests cost points (more each full day one stays stuck past 24 h); plan age grows quadratically. Unmet goals cost per day, more without progress or past deadline. Daily errors count failed tools, failed or timed-out turns and declined, mispredicted or failed decisions.`
+    + ". What each variable counts: space_nous_progress.";
+}
+
+/** What moves the Score, for space_nous_progress: the same ~1,600 characters rode in every turn's prompt (22/12). */
+export const NOUS_SCORE_RULES = `Open panes (now and each past day's average), each started hour a pane sits idle past 60 min, browsers kept open unused past ${BROWSER_IDLE_MS / 60_000} min (per hour, and each Space had to close) and requests cost points (more each full day one stays stuck past 24 h); plan age grows quadratically. Unmet goals cost per day, more without progress or past deadline. Daily errors count failed tools, failed or timed-out turns and declined, mispredicted or failed decisions.`
     + " Each missed day of a daily task costs points, so does a first answer slower than 2 min or a Done slower than 6 h, and the big projects' (funding, jobs, crypto, freelance) low success, more each day without it, and marketing below its target (failed and no-reach posts, days without a result)."
     + ` Lost tokens (a subscription week left unused at its reset) cost ${-NOUS_SCORE_WEIGHTS.lostAtResetPerPoint} a point.`
     + ` EXTERNAL decisions approved and not confirmed done (their copilot item's final state or its replacement post's, not before an approved post's scheduled date, one done settles its duplicates, a send of ours to their recipients or in any thread of any account with no bounce for them after it, else an outcome that ran; space_settle_decision marks one done with proof or void) cost points past a ${NOUS_SCORE_WEIGHTS.approvedNotDoneGraceHours} h grace, more each hour.`;
-}
 
 type ScoreRow = { at: string; score: number; parts?: Record<string, number> };
 interface Repository {

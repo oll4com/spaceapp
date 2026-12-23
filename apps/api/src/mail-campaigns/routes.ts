@@ -49,7 +49,8 @@ const templateUpdateSchema = mailTemplateContentPatchSchema.extend({ name: z.str
 const listUpdateSchema = z.object({ name: z.string().trim().min(1).max(120).optional(), description: z.string().trim().max(1000).optional(),
   consentBasis: mailConsentBasisSchema.optional(), archived: z.boolean().optional() }).strict();
 const importSchema = z.union([
-  z.object({ csv: z.string().min(1).max(2_000_000), overwrite: z.boolean().optional() }).strict(),
+  z.object({ csv: z.string().min(1).max(2_000_000), overwrite: z.boolean().optional(),
+    columns: z.object({ address: z.string().min(1).max(200), name: z.string().min(1).max(200), firstName: z.string().min(1).max(200), lastName: z.string().min(1).max(200) }).partial().strict().optional() }).strict(),
   z.object({ text: z.string().min(1).max(500_000) }).strict(),
   z.object({ rows: z.array(z.object({ address: z.string().max(320), name: z.string().max(200).optional(), attributes: z.record(z.string(), z.string().max(500)).optional() }).strict()).min(1),
     overwrite: z.boolean().optional() }).strict(),

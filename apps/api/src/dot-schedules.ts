@@ -13,7 +13,8 @@ import {
   dotScheduleRecurrenceSchema,
   isValidTimeZone,
   nextDotScheduleRun,
-  type DotSchedule
+  type DotSchedule,
+  SCHEDULED_TASK
 } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import type { DotSchedulesRepository, DotsRepository } from "@space/db";
@@ -101,7 +102,7 @@ export function createDotScheduleService(deps: DotScheduleServiceDeps) {
     const requestKey = `${proactive ? DOT_PROACTIVE_REQUEST_PREFIX : DOT_SCHEDULE_REQUEST_PREFIX}${createHash("sha256").update(`${schedule.scheduleId}:${dueAt}`).digest("hex").slice(0, 40)}`;
     try {
       await deps.send({ paneId: open!.paneId, sessionId: open!.sessionId, ownerUserId: schedule.ownerUserId, requestKey,
-        content: `Scheduled task “${schedule.title}” (${describeDotScheduleRecurrence(schedule.recurrence, schedule.timeZone)}):\n${schedule.prompt}${proactive
+        content: `${SCHEDULED_TASK}${schedule.title}” (${describeDotScheduleRecurrence(schedule.recurrence, schedule.timeZone)}):\n${schedule.prompt}${proactive
           ? "\n\nYou proposed this recurring work, so it runs read-only: read, research and report. Ask me before changing anything." : ""}` });
     } catch {
       return "WAITING";

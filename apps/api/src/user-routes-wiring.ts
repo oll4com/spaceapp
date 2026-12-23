@@ -7,6 +7,8 @@ import { isClaudeDirectParityRuntime } from "./cli-parity.js";
 import type { MailCopilotGoogleAccess } from "./mail-copilot/service.js";
 import { chosenAgentLanguageOf, controlExecuteSchema, mailComposeInputSchema, SPACE_INSTALL_ROOT, type Pane } from "@space/contracts";
 import { dirname, join } from "node:path";
+import { openCodeRouteServes, routeClosedText } from "./nous/gateway-no-accounts.js";
+import { runtimeOfType } from "./nous/quota-handover.js";
 import { jsonFileStore } from "./nous/json-file-store.js";
 import type { MailCopilotService } from "./mail-copilot/service.js";
 import { PostgresSpaceStore } from "@space/db";
@@ -210,7 +212,9 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   });
   const reopenClosedPane = async (pane: Pane, owner: string) => spaceControl.execute(await controlUser(owner), controlExecuteSchema.parse({ roomId: pane.roomId, requestId: makeSpaceId("task_reopen"), actions: [{ kind: "pane", operation: pane.mode === "TERMINAL" ? "reopen" : "start", target: { paneIds: [pane.id], state: "ALL" }, when: "NOW" }] }));
   // R44-3: a recurring agent task whose pane is gone gets a new Claude Code pane in its room (the pane Space Control's panes.open adds).
+  const openCodeRoute = (modelId: string) => openCodeRouteServes(gatewayAdminService, modelId);
   const openTaskPane = async (asked: string, owner: string, type = "claude", modelId?: string | null) => {
+    if (runtimeOfType(type) === "cli:opencode" && !(modelId && await openCodeRoute(modelId))) throw new Error(modelId ? routeClosedText(modelId) : "Space opens no OpenCode pane without a paid model");
     const roomId = await autoPaneRoom(store, owner, asked);
     if (!roomId) throw new Error("its room is Copilots only and every other room is full");
     const before = new Set((await store.listPanes(roomId, true)).map((pane) => pane.id));
@@ -231,7 +235,7 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   registerTaskItemRoutes(app, { store, crypto: connectorCrypto, routeOptions: defaultRouteRateLimitOptions, recordAudit: (request, input) => recordAudit(store, request, input),
     schedules: config.instanceJobs["task-schedules"] ? { inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }),
       // Operator 4/12 (Bruno/Nik: a 2-min scheduled turn left no turn end, so its pane never settled): the monitor reads the room at once, as for Space Control sends.
-      answer: (pane, input, requestId) => (notePanePrompted(pane.roomId), commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, requestId ?? makeSpaceId("trace"))), reopen: reopenClosedPane, openPane: openTaskPane, setModel: setTaskPaneModel,
+      answer: (pane, input, requestId) => (notePanePrompted(pane.roomId), commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, requestId ?? makeSpaceId("trace"))), reopen: reopenClosedPane, openPane: openTaskPane, openCodeRouteServes: openCodeRoute, setModel: setTaskPaneModel,
       brief: async (pane, owner, text) => { if (!taskBrief.current) throw new Error("The copilots are not available here."); return taskBrief.current(pane, owner, text); }, notice: async (owner, key, line, onDone, items, alone) => { await nousRef.current?.service.notice(owner, key, line, onDone, ...(items || alone ? [{ ...(items ? { items } : {}), ...(alone ? { alone } : {}) }] : [])); }, routines: managedBox(config),
       // Plan clipboard:ProxdWUf5jYV step 3: an approval task's prepared action is a Nous decision; its approved PANE_TEXT types the go-ahead.
       reviewMarks: jsonFileStore<string>(join(dirname(config.browserEvidenceArtifactRoot ?? `${SPACE_INSTALL_ROOT}/var/artifacts`), "task-schedules"), "task-review.json"),

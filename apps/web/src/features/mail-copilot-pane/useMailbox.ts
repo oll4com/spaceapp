@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MailAccountSummary, MailLabel, MailThread, MailThreadSummary, MailThreadsPage } from "@space/contracts";
 import { api } from "../../api.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
+import { keepAnswer, keptAnswer } from "../copilot-kit/kept-answers.js";
 import { subscribeMailCopilotLiveEvents } from "./live-events.js";
 
 export interface MailboxSelection { account: "all" | string; labelId: string; query: string }
@@ -28,7 +29,7 @@ export interface MailboxState {
   /** Replaces one thread row after an action (read, star, …) without a reload. */
   patchThread(threadId: string, update: Partial<MailThreadSummary>): void;
   /** Drops a conversation from the list; `keepOpen` leaves it open in the reader (a move shows where it went). */
-  removeThread(threadId: string, keepOpen?: boolean): void;
+  removeThread(threadId: string, keepOpen?: boolean, leftInbox?: boolean): void;
 }
 
 const LIVE_REFRESH_DEBOUNCE_MS = 600;
@@ -52,6 +53,7 @@ export function useMailbox(paneId: string, enabled: boolean, initial: Partial<Ma
   const languageRef = useRef(language);
   languageRef.current = language; // read at error time, so a language change never refetches
   const generation = useRef(0);
+  const shownKey = useRef("");
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
 
@@ -60,6 +62,15 @@ export function useMailbox(paneId: string, enabled: boolean, initial: Partial<Ma
     const current = ++generation.current;
     const { account, labelId, query } = selectionRef.current;
     setLoading(true);
+    const show = (kept: Pick<MailboxState, "accounts" | "labels" | "threads">) => { shownKey.current = query ? "" : key; setAccounts(kept.accounts); setLabels(kept.labels); setThreads(kept.threads); };
+    // The list this pane last read for the label shows at once; its "Load more" waits for the read (an old page token would skip mail).
+    const key = `mailbox:${paneId}:${account}:${labelId}`;
+    let answered = false;
+    if (!query && shownKey.current !== key) void keptAnswer<Parameters<typeof show>[0]>(key).then((kept) => {
+      if (!kept || answered || current !== generation.current) return;
+      show(kept);
+      setNextPageToken(null);
+    });
     try {
       const [accountsResponse, labelsResponse, page] = await Promise.all([
         api.mailAccounts(paneId),
@@ -67,9 +78,10 @@ export function useMailbox(paneId: string, enabled: boolean, initial: Partial<Ma
         api.mailThreads(paneId, { account, labelId, q: query || undefined })
       ]);
       if (current !== generation.current) return;
-      setAccounts(accountsResponse.accounts);
-      setLabels(labelsResponse.labels);
-      setThreads(page.threads);
+      answered = true;
+      const read = { accounts: accountsResponse.accounts, labels: labelsResponse.labels, threads: page.threads };
+      show(read);
+      if (!query) void keepAnswer(key, read);
       setNextPageToken(page.nextPageToken);
       setErrors(page.errors);
       setError(null);
@@ -103,21 +115,21 @@ export function useMailbox(paneId: string, enabled: boolean, initial: Partial<Ma
   accountsRef.current = accounts;
   threadsRef.current = threads; // read at action time, so patch/remove stay stable callbacks
   // User labels are keyed by name in the label list; read state moves them too, archive and trash only the inbox.
-  const countUnread = useCallback((row: MailThreadSummary | undefined, delta: number, withUserLabels: boolean) => {
+  const countUnread = useCallback((row: MailThreadSummary | undefined, delta: number, withUserLabels: boolean, left = 0) => {
     if (!row) return;
     const inInbox = row.labelIds.includes("INBOX");
     const counted = new Set([...(inInbox ? ["INBOX"] : []), ...(withUserLabels ? (row.labels ?? []).map((label) => label.name) : [])]);
-    setLabels((current) => current.map((label) => counted.has(label.id) && label.unread !== null ? { ...label, unread: Math.max(0, label.unread + delta) } : label));
-    if (inInbox) setAccounts((current) => current.map((account) => account.email === row.account && account.unread !== null ? { ...account, unread: Math.max(0, account.unread + delta) } : account));
+    setLabels((current) => current.map((label) => counted.has(label.id) && label.unread !== null ? { ...label, unread: Math.max(0, label.unread + delta), ...(label.total === undefined ? {} : { total: Math.max(0, label.total - left) }) } : label));
+    if (inInbox) setAccounts((current) => current.map((account) => account.email === row.account && account.unread !== null ? { ...account, unread: Math.max(0, account.unread + delta), ...(account.total === undefined ? {} : { total: Math.max(0, account.total - left) }) } : account));
   }, []);
   const patchThread = useCallback((threadId: string, update: Partial<MailThreadSummary>) => {
     const row = threadsRef.current.find((entry) => entry.threadId === threadId);
     if (row && update.unread !== undefined && update.unread !== row.unread) countUnread(row, update.unread ? 1 : -1, true);
     setThreads((current) => current.map((entry) => entry.threadId === threadId ? { ...entry, ...update } : entry));
   }, [countUnread]);
-  const removeThread = useCallback((threadId: string, keepOpen = false) => {
+  const removeThread = useCallback((threadId: string, keepOpen = false, leftInbox = true) => {
     const row = threadsRef.current.find((entry) => entry.threadId === threadId);
-    if (row?.unread) countUnread(row, -1, false);
+    if (leftInbox) countUnread(row, row?.unread ? -1 : 0, false, 1);
     setThreads((current) => current.filter((entry) => entry.threadId !== threadId));
     if (keepOpen) return;
     setSelectedThreadId((current) => current === threadId ? null : current);

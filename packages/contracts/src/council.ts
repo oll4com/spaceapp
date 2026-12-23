@@ -22,6 +22,7 @@ export const COUNCIL_MAX_CLAIMS = 6;
 
 const isoDateTime = z.string().datetime({ offset: true });
 export const councilRunIdSchema = z.string().regex(/^council_run:[A-Za-z0-9_-]{6,80}$/);
+// format: id-prefix
 export const councilModelIdSchema = z.string().regex(/^(?:codex|claude|antigravity|opencode|openrouter)\/[A-Za-z0-9][A-Za-z0-9._:/+-]{0,159}$/);
 export type CouncilModelId = z.infer<typeof councilModelIdSchema>;
 

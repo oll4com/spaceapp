@@ -1,7 +1,8 @@
 import type { createLiveHistorySync } from "./live-history-sync.js";
 import type { ControlWatch, LiveRoomContext } from "@space/contracts";
 import type { LiveInputPart, LiveSessionCallbacks, LiveSessionHandle, LiveSessionOptions, LiveTranscriptItem } from "./live-session.js";
-import { updateLiveSessionStats } from "./live-stats.js";
+import { createLevelStore } from "./live-level.js";
+import { unmeasuredLiveSession, updateLiveSessionStats } from "./live-stats.js";
 import { isSilentWatch } from "./live-watch-notices.js";
 
 import { liveDeclinedSince, liveUserTurn, noteLiveUserText, noteLiveUserTurn } from "./live-command-origin.js";
@@ -11,6 +12,8 @@ export interface LiveCoordinatorState {
   ownerId: string; roomId: string | null; roomName: string;
   context: LiveRoomContext | null; contextState: "loading" | "ready" | "unavailable";
   status: LiveStatus; enabled: boolean; muted: boolean; error: string | null;
+  /** The microphone gives no sound at all: blocked, unplugged or switched off (a quiet person is not silence). */
+  micSilent: boolean;
   transcripts: LiveTranscriptItem[]; handle: LiveSessionHandle | null;
 }
 
@@ -25,14 +28,20 @@ export function createLiveCoordinator(deps: {
   /** false: Live left on comes back off after a reload (mute and conversation kept); one tap starts it. */
   restoreEnabled?: boolean;
   onStream?: (stream: MediaStream) => void;
+  /** Follows how loud the assistant's voice is; the returned function stops it. */
+  meterVoice?: (stream: MediaStream, report: (level: number) => void) => () => void;
   onState?: (state: LiveCoordinatorState) => void;
   onTurn?: (item: LiveTranscriptItem) => void;
   notifications?: { list: () => Promise<ControlWatch[]>; ack: (roomId: string, id: string) => Promise<unknown>; visible: () => boolean };
   /** Further spoken notices (the Room Agent's questions for the operator), delivered after watches, one per round. */
   announcements?: { list: () => Promise<Array<{ id: string; roomId: string; roomName?: string; text: string }>>; ack: (id: string) => void };
 }) {
-  let state: LiveCoordinatorState = { ownerId: "", roomId: null, roomName: "", context: null, contextState: "unavailable", status: "idle", enabled: false, muted: false, error: null, transcripts: [], handle: null };
+  let state: LiveCoordinatorState = { ownerId: "", roomId: null, roomName: "", context: null, contextState: "unavailable", status: "idle", enabled: false, muted: false, error: null, micSilent: false, transcripts: [], handle: null };
   const listeners = new Set<() => void>();
+  /** `mic`: the microphone. `voice`: whoever is talking, for the orb. */
+  const levels = { mic: createLevelStore(), voice: createLevelStore() };
+  let meteredHandle: LiveSessionHandle | null = null;
+  let stopVoiceMeter: (() => void) | null = null;
   let generation = 0;
   let roomGeneration = 0;
   let inputRoom: string | null = null;
@@ -63,8 +72,19 @@ export function createLiveCoordinator(deps: {
     if (!state.ownerId) return;
     try { deps.storage?.setItem(key(), JSON.stringify({ enabled: state.enabled, muted: state.muted, transcripts: state.transcripts.slice(-200), hasConnected, liveSessionId })); } catch { /* best-effort: nothing to do if it fails */ }
   };
+  const syncVoiceMeter = () => {
+    const speaking = state.status === "speaking" ? state.handle : null;
+    if (!state.enabled) levels.mic.set(0);
+    if (!state.enabled || speaking !== meteredHandle) levels.voice.set(0);
+    if (speaking === meteredHandle) return;
+    stopVoiceMeter?.(); stopVoiceMeter = null; meteredHandle = speaking;
+    if (!speaking?.tapPlayback || !deps.meterVoice) return;
+    try { stopVoiceMeter = deps.meterVoice(speaking.tapPlayback(), level => levels.voice.set(level)); }
+    catch { /* no voice stream yet: the orb keeps its status motion for this reply */ }
+  };
   const patch = (change: Partial<LiveCoordinatorState>) => {
     state = { ...state, ...change };
+    syncVoiceMeter();
     for (const listener of listeners) listener();
     deps.onState?.(state);
     if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = null; persist(); }, 250);
@@ -162,7 +182,7 @@ export function createLiveCoordinator(deps: {
     starting = true; cancelReconnect();
     const version = resume ? generation : ++generation;
     const old = state.handle;
-    patch({ enabled: true, status: "connecting", handle: null, error: null }); persist();
+    patch({ enabled: true, status: "connecting", handle: null, error: null, micSilent: false }); persist();
     connectStartedAt = Date.now(); inputEndedAt = 0;
     if (!resume) old?.close();
     // The room context reaches the open session through updateContext; the microphone never waits for it.
@@ -172,6 +192,7 @@ export function createLiveCoordinator(deps: {
     const current = () => version === generation && !disposed && state.enabled;
     // Every attempt opens the microphone (pausing the phone's other audio), so only a conversation that went live reconnects.
     let live = false;
+    let micHeard = false;
     const giveUp = (message: string) => { stop(); patch({ error: message, status: "error" }); };
     const callbacks: LiveSessionCallbacks = {
       onInputStart: () => { if (current()) { if (!inputActive) inputRoom = state.roomId; inputActive = true; lastInputAt = Date.now(); } },
@@ -181,7 +202,7 @@ export function createLiveCoordinator(deps: {
         if (!current()) return;
         patch({ status });
         if ((status === "active" || status === "listening") && connectStartedAt) { updateLiveSessionStats({ connectMs: Date.now() - connectStartedAt }); connectStartedAt = 0; }
-        if (status === "speaking" && inputEndedAt) { updateLiveSessionStats({ lastReplyMs: Date.now() - inputEndedAt }); inputEndedAt = 0; }
+        if (status === "speaking" && inputEndedAt) { const ms = Date.now() - inputEndedAt; updateLiveSessionStats(prev => ({ replyMs: [...prev.replyMs, ms] })); inputEndedAt = 0; }
         if (status === "idle" || status === "error") { if (live) scheduleReconnect(); else giveUp(state.error ?? "Live connection closed before it started."); }
         else if (status === "active" || status === "listening") { live = true; reconnectAttempts = 0; }
       },
@@ -192,6 +213,15 @@ export function createLiveCoordinator(deps: {
         patch({ error: message, status: "error" }); scheduleReconnect();
       },
       onReconnect: resumeSession => { if (current()) { cancelReconnect(); scheduleReconnect(resumeSession); } },
+      onAudioLevel: (level, source) => {
+        if (!current()) return;
+        if (source === "user") {
+          levels.mic.set(level);
+          if (level > 0) { micHeard = true; if (state.micSilent) patch({ micSilent: false }); }
+        }
+        if ((source === "assistant") === (state.status === "speaking")) levels.voice.set(level);
+      },
+      onMicSilence: silent => { if (current() && !micHeard) patch({ micSilent: silent }); },
       onRemoteStream: stream => { if (current()) deps.onStream?.(stream); }
     };
     try {
@@ -211,6 +241,8 @@ export function createLiveCoordinator(deps: {
             ? room ?? undefined : undefined;
         }
       };
+      if (!resume) updateLiveSessionStats({ ...unmeasuredLiveSession, model: connectionOptions.model, voice: connectionOptions.voice, language: connectionOptions.language,
+        delegatedModel: connectionOptions.delegatedModel, delegatedReasoningEffort: connectionOptions.delegatedReasoningEffort, webSearch: connectionOptions.delegatedWebSearch !== false });
       const handle = resume ? await resume() : await deps.open(connectionOptions, callbacks, current);
       if (!current()) { handle.close(); return; }
       handle.setMuted(state.muted);
@@ -233,10 +265,11 @@ export function createLiveCoordinator(deps: {
     generation++; commandEpoch++; liveSessionId = crypto.randomUUID(); starting = false; inputActive = false; cancelReconnect();
     if (notificationTimer) clearTimeout(notificationTimer); notificationTimer = null;
     const handle = state.handle;
-    patch({ enabled: false, handle: null, status: "idle", error: null }); persist();
+    patch({ enabled: false, handle: null, status: "idle", error: null, micSilent: false }); persist();
     handle?.close(); releaseMicrophone?.(); releaseMicrophone = null;
   };
   return {
+    levels,
     getSnapshot: () => state,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     setOwner(ownerId: string) {
@@ -330,7 +363,7 @@ export function createLiveCoordinator(deps: {
       disposed = true; generation++; commandEpoch++; starting = false; cancelReconnect(); contextAbort?.abort(); contextRead = null;
       if (refreshTimer) clearTimeout(refreshTimer); refreshTimer = null;
       if (saveTimer) clearTimeout(saveTimer); saveTimer = null;
-      state.handle?.close(); releaseMicrophone?.(); releaseMicrophone = null; state = { ...state, handle: null, status: "idle", enabled: wanted }; persist(); listeners.clear();
+      state.handle?.close(); releaseMicrophone?.(); releaseMicrophone = null; state = { ...state, handle: null, status: "idle", enabled: wanted }; syncVoiceMeter(); persist(); listeners.clear();
     }
   };
 }

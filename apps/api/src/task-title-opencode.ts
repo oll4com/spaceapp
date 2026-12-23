@@ -43,7 +43,7 @@ export class OpenCodeTitleRateLimited extends Error {
 export const openCodeTitleMaxInputTokens = 32_000;
 export const openCodeTitleMaxImageInputTokens = 96_000;
 
-function isolatedEnvironment(root: string, config: unknown): NodeJS.ProcessEnv {
+export function isolatedEnvironment(root: string, config: unknown): NodeJS.ProcessEnv {
   return {
     PATH: process.env.PATH,
     HOME: root,
@@ -72,7 +72,8 @@ const openCodeVersionByBinary = new Map<string, { identity: string; version: str
  * used, so an update cannot silently weaken it. OpenCode 1 was retired (plan clipboard:kJ1BIeylJRLG).
  */
 export function openCodeRunRejectsPermissionRequests(version: string, runHelp: string): boolean {
-  return /^opencode v2\.\d+\.\d+$/.test(version) && /^\s*--auto\s+Auto-approve permissions\b/m.test(runHelp);
+  // format: semver
+  return /^opencode v2\.\d+\.\d+$/.test(version) && runHelp.split("\n").some((line) => line.trim().split(/\s+/, 1)[0] === "--auto");
 }
 
 /** yargs prints `run --help` to stderr; read both streams, bounded. */

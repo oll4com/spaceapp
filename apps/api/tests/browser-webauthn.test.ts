@@ -81,6 +81,7 @@ describe("pane browser passkey requests", () => {
     expect(parseBridgedCredential({ id: "AQ", response: {} })).toEqual({ id: "AQ", response: {} });
     expect(parseBridgedCredential({ id: "AQ" })).toBeNull();
     expect(bridgedErrorName("NotAllowedError")).toBe("NotAllowedError");
+    expect(bridgedErrorName("MadeUpError")).toBe("NotAllowedError");
     expect(bridgedErrorName("x\"); alert(1); //Error")).toBe("NotAllowedError");
   });
 

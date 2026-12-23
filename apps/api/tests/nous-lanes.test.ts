@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { mergeNousSettings, nousSettingsSchema, nousSettingsWithProvider, type NousSpendMode } from "@space/contracts";
 import { InMemoryNousRepository } from "@space/db";
 import type { NousTurnFacts, Pane, Room } from "@space/contracts";
-import { laneFor, laneHeld, laneModel, laneOperatorPaneHold, laneRefusal, nousLane, NOUS_LANES, stewardStanding, type NousLaneId } from "../src/nous/lanes.js";
+import { CUSTOM_LANE_RULE, laneFor, laneHeld, laneModel, laneOperatorPaneHold, operatorPaneNames, laneRefusal, nousLane, NOUS_LANES, stewardStanding, type NousLaneId } from "../src/nous/lanes.js";
+import { noteOperatorPaneInput } from "../src/queue-operator-grants.js";
+import { noteOperatorPromoteLine } from "../src/queue-operator-grants.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { copilotWindowed, createCopilotWindows } from "../src/nous/copilot-window.js";
 import { lightPersona, NOUS_LIGHT_PROMPT_CHARS, PANES_SHORT, STANDING_PANES_RULE } from "../src/nous/lanes-light.js";
@@ -15,6 +17,8 @@ import { laneCatalogRetryAt } from "../src/nous/lane-quota.js";
 import { laneStats } from "../src/nous/lane-stats.js";
 import { readLaneLog } from "../src/nous/lane-log.js";
 import { finishedLineHeld } from "../src/nous/lane-pane-hold.js";
+import { noteRaised, raisedText, type LaneRaised } from "../src/nous/lane-raised.js";
+import { reportAnswerTool, reportNoticeKey } from "../src/nous/pane-notices.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +26,7 @@ import { join } from "node:path";
 const owner = "user:operator";
 const FINISHED = "Finished pane Andy (pane:a1) · DONE: tests green";
 
-function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: string | null; lanes?: boolean; selectModel?: Parameters<typeof createNousService>[0]["selectModel"]; checks?: Map<string, { checkedAt: string; nextCheckAt: string | null }>; runner?: NousRunner; now?: () => number; limits?: Parameters<typeof createNousService>[0]["limits"] } = {}) {
+function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: string | null; lanes?: boolean; selectModel?: Parameters<typeof createNousService>[0]["selectModel"]; operatorPanes?: () => Promise<Array<{ id: string; name: string }>>; checks?: Map<string, { checkedAt: string; nextCheckAt: string | null }>; runner?: NousRunner; now?: () => number; limits?: Parameters<typeof createNousService>[0]["limits"] } = {}) {
   const repository = new InMemoryNousRepository();
   const state = { on: new Set<NousLaneId>(options.on ?? []), mode: options.mode ?? "NORMAL" as NousSpendMode, load: options.load ?? "CALM" };
   const requests: Array<Parameters<NousRunner>[0]> = [];
@@ -46,7 +50,7 @@ function fixture(options: { on?: NousLaneId[]; mode?: NousSpendMode; load?: stri
     limits: { inboxDebounceMs: 10, ...(options.limits ?? {}) },
     ...(options.selectModel ? { selectModel: options.selectModel } : {}),
     ...(options.now ? { now: options.now } : {}),
-    ...(options.lanes === false ? {} : { lanes: { on: async () => state.on, load: async () => state.load, checked: async (_owner: string, paneId: string) => options.checks?.get(paneId) ?? null } })
+    ...(options.lanes === false ? {} : { lanes: { ...(options.operatorPanes ? { operatorPanes: options.operatorPanes } : {}), on: async () => state.on, load: async () => state.load, checked: async (_owner: string, paneId: string) => options.checks?.get(paneId) ?? null } })
   });
   return { service, repository, requests, state, gates, worldBudgets };
 }
@@ -63,6 +67,20 @@ describe("Nous lanes: the registry", () => {
     expect(laneFor({ key: "score-push", line: "Score -1479.3: open or brief a code-fix pane now" }, both)).toBeNull(); // step 26
     expect(laneFor({ key: "report:pane:p1", line: "Room \"Alex\" pane Dana reported done: Security Copilot discovery finished" }, both)).toBe("pane-steward");
     expect(laneFor({ key: "notification:agent:needs-you:pane:p2", line: "AGENT NEEDS_YOU: the Copilots' shared header" }, both)).toBeNull();
+    // Step log 21/12: 190 Steward acts on the operator's panes were refused; a line about a pane the operator prompted goes to Nous, the others stay the Steward's.
+    noteOperatorPromoteLine("pane:opr1", "run the tests", "pane-prompt");
+    expect(laneFor({ key: "finished:pane:opr1", line: FINISHED }, both)).toBeNull();
+    expect(laneFor({ key: "monitor:pane:opr1:FINISHED", line: "Room \"Alex\" pane Olga: FINISHED" }, both)).toBeNull();
+    expect(laneFor({ key: "finished:pane:a2", line: FINISHED }, both)).toBe("pane-steward");
+    // Step 14 (91675 lost 20/12): a pane's decision or question reaches Nous on its own key; its waits stay the Steward's and never replace it.
+    for (const status of ["NEEDS_DECISION", "QUESTION"]) {
+      const key = reportNoticeKey("pane:p3", status === "QUESTION" ? "FINISHED" : "WAITING", status);
+      expect(laneFor({ key, line: "Room \"Cleo\" pane Bob reported needs decision: A or B" }, both)).toBeNull();
+      expect(key).not.toBe(reportNoticeKey("pane:p3", "WAITING", "WAITING"));
+      expect(reportAnswerTool(status)).toContain("space_answer_pane");
+    }
+    for (const status of ["BLOCKED", "WAITING", "DONE", "NEEDS_YOU"]) expect(reportAnswerTool(status)).toBe("");
+    expect(laneFor({ key: reportNoticeKey("pane:p3", "WAITING", "BLOCKED"), line: "Room \"Cleo\" pane Bob reported blocked" }, both)).toBe("pane-steward");
     expect(laneFor({ key: "finished:pane:a1", line: FINISHED }, new Set())).toBeNull();
     expect(laneFor({ key: "notification:mail-1", line: "MAIL_COPILOT NEEDS_USER" }, new Set(["pane-steward"]))).toBeNull();
     for (const lane of NOUS_LANES) expect(lane).toMatchObject({ reason: `LANE:${lane.id}`, model: { model: "claude-sonnet-5-5" } });
@@ -106,6 +124,7 @@ describe("Nous lanes: the slot", () => {
     expect(f.requests[0]!.prompt).toContain("train-42");
     expect(f.service.turnLaneTools(owner, lane.turnId)).toContain("space_close_pane");
     expect(f.service.turnLaneTools(owner, f.requests[0]!.turnId)).toBeNull();
+    expect(f.service.operatorTurn(owner, f.requests[0]!.turnId)).toBe(false);
     expect(await f.service.callTool(owner, lane.turnId, "space_ask_operator", {}, "c1")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("raise it to Nous") });
     expect(await f.service.callTool(owner, lane.turnId, "space_close_pane", { pane: "pane:a1" }, "c2")).toMatchObject({ ok: true });
     release();
@@ -369,6 +388,38 @@ describe("Nous lanes: the Pane Steward (Phase 2.1-2.3)", () => {
     expect(nous!.text).toBe([STANDING_HEAD, STANDING.split("\n\n")[1], "## Stalled plans (operator rule: every open plan moves to 100%)\n- [clipboard:p1] \"Ship\" 40% · next: step 3", ["## Open requests (requests sweep)", "Each one now, one at a time.", loneRequest, loneWorking].join("\n"), STANDING.split("\n\n")[5]].join("\n\n"));
     expect(nous!.items.map((item) => item.key)).toEqual(["plan:clipboard:p1", "request:r2"]);
     expect(stewardStanding(`${STANDING_HEAD}\n\n## Stuck panes\n- Cody`, []).nous).toBeNull();
+    // 22/12: the paneless tasks alone start no Nous turn; beside another Nous part they ride along (above).
+    expect(stewardStanding(`${STANDING_HEAD}\n\n## Stuck panes\n- Cody\n\n${STANDING.split("\n\n")[5]}`, []).nous).toBeNull();
+  });
+
+  it("2.1 an idle pane of the operator's that takes an act goes to Nous, whose turn may act there; the flag-only one and the rest stay the Steward's", () => {
+    const idle = (id: string, operator?: true) => ({ key: `idle:${id}`, kind: "IDLE" as const, pane: id, line: `Alpha/${id} · idle: one act.`, ...(operator ? { operator } : {}) });
+    const items = [idle("pane:mine"), idle("pane:theirs"), idle("pane:flag", true), { ...idle("pane:torn"), line: "Alpha/pane:torn · note\nsecond line" }];
+    const head = "## Idle panes past 60 min with no act from you: 4", text = `${STANDING_HEAD}\n\n${[head, ...items.map((item) => `- ${item.line}`)].join("\n")}`;
+    const { lane, nous } = stewardStanding(text, items, new Set(["pane:theirs", "pane:flag", "pane:torn"]));
+    expect(nous!.items.map((item) => item.pane)).toEqual(["pane:theirs"]);
+    expect(nous!.text).toContain(`${head} · 1 listed here\n`);
+    expect(lane!.text).toContain(`${head} · 2 listed here\n`);
+    expect(nous!.text).toContain("- Alpha/pane:theirs");
+    expect(nous!.text).not.toMatch(/pane:mine|pane:flag/);
+    expect(lane!.items.map((item) => item.pane)).toEqual(["pane:mine", "pane:flag", "pane:torn"]);
+    expect(lane!.text).toMatch(/pane:mine[\s\S]*pane:flag/);
+    expect(lane!.text).not.toContain("pane:theirs");
+    expect(stewardStanding(text, items).nous).toBeNull();
+    // A part with no heading gains no blank first line.
+    expect(stewardStanding(`${STANDING_HEAD}\n\n- ${items[1]!.line}`, [items[1]!], new Set(["pane:theirs"])).nous!.text).toBe(`${STANDING_HEAD}\n\n- ${items[1]!.line}`);
+  });
+
+  it("2.1 an operator's idle pane reaches Nous's own Standing orders turn; when the panes cannot be read it stays the lane's", async () => {
+    const item: NousTurnItem = { key: "idle:pane:op1", kind: "IDLE", pane: "pane:op1", line: "Alpha/Olga (pane:op1) · idle: one act." };
+    const text = `${STANDING_HEAD}\n\n## Idle panes: 1\n- ${item.line}`;
+    for (const [operatorPanes, reason] of [[async () => [{ id: "pane:op1", name: "Alpha/Olga" }], "STANDING"], [async () => { throw new Error("db"); }, "LANE"]] as const) {
+      const f = fixture({ on: ["pane-steward"], operatorPanes });
+      await f.service.standing(owner, "STANDING", text, { items: [item] });
+      await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual([reason]), { timeout: 5_000 });
+      expect(f.requests[0]!.prompt).toContain(item.line);
+      await f.service.idle(owner);
+    }
   });
 
   it("2.1 routes the Standing orders turn to the lane only while it is on; the pendings list stays Nous's", async () => {
@@ -420,6 +471,28 @@ describe("Nous lanes: the Pane Steward (Phase 2.1-2.3)", () => {
     expect(roomTool).not.toHaveBeenCalled();
   });
 
+  it("reads which panes are the operator's before it acts (step log 21/12: 190 lane calls refused on them), by the guard's own rule; Nous's turns do not", async () => {
+    const names = operatorPaneNames([fresh, { ...fresh, id: "pane:old1", paneName: "Otto", createdAt: "2026-01-01T00:00:00.000Z" }]);
+    expect(names).toEqual([{ id: "pane:op1", name: expect.stringMatching(/^Olga \(opened \d+ min ago/) }]);
+    // Operator 22/12: a line they typed holds the pane from a lane 2 h, never for good.
+    const asked = (id: string, minutes: number) => { noteOperatorPaneInput(id, "go on\r", Date.now() - minutes * 60_000); return { ...fresh, id, createdAt: "2026-01-01T00:00:00.000Z" }; };
+    expect(operatorPaneNames([asked("pane:lane2212a", 60), asked("pane:lane2212b", 121)]).map((pane) => pane.id)).toEqual(["pane:lane2212a"]);
+    const f = fixture({ on: ["pane-steward"], operatorPanes: async () => names });
+    await f.service.notice(owner, "finished:pane:a1", FINISHED, undefined, { soonMs: 0 });
+    await f.service.notice(owner, "request-waits:r1", "A request waits 3 min", undefined, { soonMs: 0 });
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason).sort()).toEqual(["INBOX", "LANE"]));
+    const prompt = (reason: string) => f.requests.find((request) => request.reason === reason)!.prompt;
+    expect(prompt("LANE")).toMatch(/# The operator's panes now [^\n]*needsNous\)\n- pane:op1 · Olga \(opened/);
+    expect(prompt("INBOX")).not.toContain("# The operator's panes now");
+    await f.service.idle(owner);
+    // A failed read leaves the section out; the lane's turn still runs.
+    const broken = fixture({ on: ["pane-steward"], operatorPanes: async () => { throw new Error("db"); } });
+    await broken.service.notice(owner, "finished:pane:a1", FINISHED, undefined, { soonMs: 0 });
+    await vi.waitFor(() => expect(broken.requests.map((request) => request.reason)).toEqual(["LANE"]));
+    expect(broken.requests[0]!.prompt).not.toContain("# The operator's panes now");
+    await broken.service.idle(owner);
+  });
+
   it("its prompt is its own file, and the shared guards judge its calls as they judge Nous's (Chat panes private, the save guard)", async () => {
     expect(nousLane("pane-steward")!.orders).toMatch(/^You are Nous's Pane Steward[\s\S]*"save to memory"[\s\S]*never work around it/);
     const chat = { ...fresh, id: "pane:chat", title: "Andy", paneName: "Andy", mode: "CHAT", createdAt: "2026-01-01T00:00:00.000Z" } as unknown as Pane;
@@ -460,6 +533,36 @@ describe("Nous lanes: a finished pane's line waits for the Steward's check (plan
     expect(finishedLineHeld({ checkedAt: "2026-12-19T09:00:00Z", nextCheckAt: "2026-12-19T09:30:00Z" }, undefined, now)).toBeNull();
     expect(finishedLineHeld({ checkedAt: "2026-12-19T09:00:00Z", nextCheckAt: "2026-12-19T11:00:00Z" }, undefined, now)).toContain("next check 2026-12-19T11:00:00Z");
     expect(finishedLineHeld({ checkedAt: "2026-12-19T09:00:00Z", nextCheckAt: "2026-12-19T11:00:00Z" }, Date.parse("2026-12-19T09:10:00Z"), now)).toBeNull();
+    // Operator-approved 21/12: a dated wait goes in now, so the Steward closes it with its reopen task.
+    expect(finishedLineHeld({ checkedAt: "2026-12-19T09:00:00Z", nextCheckAt: "2026-12-21T11:00:00Z", verdict: "WAITING_DATE" }, undefined, now)).toBeNull();
+    expect(finishedLineHeld({ checkedAt: "2026-12-19T09:00:00Z", nextCheckAt: "2026-12-19T11:00:00Z", verdict: "KEEP_OPEN" }, undefined, now)).toContain("next check");
+  });
+});
+
+describe("Nous lanes: what the lane already raised (step log 21/12: 339 of 1,280 raises repeated a subject)", () => {
+  it("shows the lane's next turn its own raises on that turn's ids, and only those", async () => {
+    const f = fixture({ on: ["pane-steward"] });
+    let release!: () => void;
+    f.gates.push(new Promise<void>((resolve) => { release = resolve; }));
+    await f.service.notice(owner, "finished:pane:a1", FINISHED);
+    await vi.waitFor(() => expect(f.requests.length).toBe(1));
+    expect(f.requests[0]!.prompt).not.toContain("You already raised these to Nous");
+    await f.service.callTool(owner, f.requests[0]!.turnId, "space_lane_report", { done: [], needsNous: ["pane:a1 needs a plan step", "pane:b2 asks for a login"], needsOperator: [] }, "c1");
+    release();
+    await f.service.idle(owner);
+    await f.service.notice(owner, "monitor:pane:a1:FINISHED", "Andy finished a turn");
+    await vi.waitFor(() => expect(f.requests.filter((request) => request.reason === "LANE").length).toBe(2), { timeout: 3_000 });
+    const { prompt } = f.requests.filter((request) => request.reason === "LANE")[1]!;
+    expect(prompt).toMatch(/You already raised these to Nous[^\n]*\n- \d\d:\d\dZ: pane:a1 needs a plan step/);
+    expect(prompt).not.toContain("pane:b2 asks for a login");
+    await f.service.idle(owner);
+  });
+
+  it("forgets a raise after a day, so its subject goes up again", () => {
+    const raised: LaneRaised = new Map();
+    noteRaised(raised, ["pane:a1 waits"], 0);
+    expect(raisedText(raised, ["finished:pane:a1"], 3_600_000)).toContain("pane:a1 waits");
+    expect(raisedText(raised, ["finished:pane:a1"], 25 * 3_600_000)).toBe("");
   });
 });
 
@@ -488,6 +591,38 @@ describe("Nous lanes: the Custom lane (plan step 24)", () => {
     expect(turn.prompt).toContain("train-42");
     expect(f.service.turnLaneTools(owner, turn.turnId)!.includes("space_lane_assign")).toBe(false);
     release();
+    await f.service.idle(owner);
+  });
+
+  it("Phase 6: Nous's own turns read when to assign while the lane is on; no lane turn does, nor Nous with it off", async () => {
+    for (const on of [true, false]) {
+      const f = fixture({ on: on ? ["custom"] : ["pane-steward"] });
+      await f.service.notice(owner, "watch:page", "The page changed");
+      await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["INBOX"]));
+      expect(f.requests[0]!.system.includes(CUSTOM_LANE_RULE)).toBe(on);
+      await f.service.idle(owner);
+      if (!on) continue;
+      await f.service.laneAssign(owner, "Compare three hosts");
+      await vi.waitFor(() => expect(f.requests.find((request) => request.reason === "LANE")?.system).not.toContain(CUSTOM_LANE_RULE));
+      await f.service.idle(owner);
+    }
+  });
+
+  it.each(["fails", "ends without a report", "reports"])("Phase 6: an assigned task comes back to Nous when its turn %s", async (how) => {
+    const f = fixture({ on: ["custom"], runner: async ({ reason }) => {
+      if (reason === "LANE" && how === "fails") throw new Error("worker exited");
+      return { isError: false, text: "NOTHING_NEW" };
+    } });
+    let release!: () => void;
+    f.gates.push(new Promise<void>((resolve) => { release = resolve; }));
+    await f.service.laneAssign(owner, "Compare three hosts for goal g1");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    if (how === "reports") await f.service.callTool(owner, f.requests[0]!.turnId, "space_lane_report", { done: [], needsNous: ["g1: the second is cheapest"], needsOperator: [] }, "r1");
+    release();
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE", "INBOX"]), { timeout: 3_000 });
+    const nous = f.requests[1]!.prompt;
+    expect(nous.includes("without a report on: Compare three hosts for goal g1")).toBe(how !== "reports");
+    expect(nous.includes("g1: the second is cheapest")).toBe(how === "reports");
     await f.service.idle(owner);
   });
 });
@@ -656,7 +791,7 @@ describe("Nous lanes: a lighter Nous while a lane is on (Phase 5.1-5.2)", () => 
 
 describe("Nous lanes: debounce and urgent coalescing (tokens daily audit 20/12)", () => {
   it("batches normal lane lines across inboxDebounceMs without lanesTick firing them early, and drops a routine line over a real waiting one", async () => {
-    const f = fixture({ on: ["pane-steward"], limits: { inboxDebounceMs: 80, urgentAfterTurnMs: 40 } });
+    const f = fixture({ on: ["pane-steward"], limits: { inboxDebounceMs: 80, stewardUrgentAfterTurnMs: 40 } });
     await f.service.notice(owner, "report:pane:a1:finished", "Room \"Alpha\" pane Andy reported done · ticket q-1");
     await f.service.notice(owner, "report:pane:a1:finished", "Room \"Alpha\" pane Andy started", undefined, { routine: true });
     await f.service.notice(owner, "pane-round", "Pane round: 1 closed pane");
@@ -670,8 +805,8 @@ describe("Nous lanes: debounce and urgent coalescing (tokens daily audit 20/12)"
     f.service.stopAll();
   });
 
-  it("coalesces urgent lane lines after a turn ends for urgentAfterTurnMs, while asap bypasses the cooldown", async () => {
-    const f = fixture({ on: ["pane-steward"], limits: { inboxDebounceMs: 500, urgentAfterTurnMs: 90 } });
+  it("coalesces urgent lane lines after a turn ends for the Steward's own stewardUrgentAfterTurnMs, while asap bypasses the cooldown", async () => {
+    const f = fixture({ on: ["pane-steward"], limits: { inboxDebounceMs: 500, urgentAfterTurnMs: 0, stewardUrgentAfterTurnMs: 90 } });
     await f.service.notice(owner, "finished:pane:a1", FINISHED, undefined, { soonMs: 5 });
     await vi.waitFor(() => expect(f.requests).toHaveLength(1), { timeout: 1_000 });
     await f.service.idle(owner);

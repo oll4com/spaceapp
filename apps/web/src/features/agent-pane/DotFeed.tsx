@@ -7,6 +7,7 @@ import { writeClipboardText } from "../clipboard-dock/clipboard-events.js";
 import { TaskDetails } from "./TaskDetails.js";
 import { DotAvatar } from "./DotAvatar.js";
 import { CodexSteps, type CodexReplySteps } from "./CodexTranscript.js";
+import { dotDoingNow } from "./dot-doing-now.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
 type Translate = (text: string, vars?: Record<string, string | number>) => string;
@@ -40,7 +41,7 @@ export function needsDotFeedSeparator(previous: DotFeedItem | undefined, item: D
   return gap >= HOUR || dayKey(new Date(previous.createdAt), zone(settings)) !== dayKey(new Date(item.createdAt), zone(settings));
 }
 
-const eventIcon = (item: DotFeedItem) => item.origin === "APPROVAL" ? (/^Declined\b/.test(item.summary ?? "") ? X : Check)
+const eventIcon = (item: DotFeedItem) => item.origin === "APPROVAL" ? (item.declined ? X : Check)
   : item.origin === "SCHEDULE" ? Bell : item.origin === "GOAL" ? Sparkles : item.origin === "DELEGATION" ? Users : Sparkles;
 
 function FeedEvent({ item }: { item: DotFeedItem }) {
@@ -57,6 +58,9 @@ function FeedEvent({ item }: { item: DotFeedItem }) {
   </div>;
 }
 
+/** One tap in an empty conversation sends the question in the user's language. */
+const starters = ["What needs me now?", "What is on my day?", "Do I have important new mail?", "How is SpaceApp doing?"];
+
 export interface DotFeedLiveRun { status: string; elapsedSeconds: number; progress: string | null }
 
 function elapsed(seconds: number): string {
@@ -65,7 +69,7 @@ function elapsed(seconds: number): string {
 }
 
 /** One Dot's conversation as the user sees it: bubbles, one-line events, date separators and the running task. */
-export function DotFeed({ dot, mood = "idle", motion = true, items, status, hasOlder, loadingOlder, onLoadOlder, onRetry, running, latestRun, steps }: {
+export function DotFeed({ dot, mood = "idle", motion = true, items, status, hasOlder, loadingOlder, onLoadOlder, onRetry, running, latestRun, steps, onStarter }: {
   dot: { name: string; character: DotCharacter };
   mood?: DotMood;
   motion?: boolean;
@@ -79,6 +83,8 @@ export function DotFeed({ dot, mood = "idle", motion = true, items, status, hasO
   latestRun: AgentPaneTaskRun | null;
   /** Codex's work behind each reply (Chat panes): shown closed above the reply, and live under the working bubble. */
   steps?: CodexReplySteps | null;
+  /** Sends a starter question; missing while nothing can be sent. */
+  onStarter?: ((text: string) => void) | undefined;
 }) {
   const language = useUiLanguage();
   const t: Translate = (text, vars) => uiText(language, text, vars);
@@ -92,6 +98,7 @@ export function DotFeed({ dot, mood = "idle", motion = true, items, status, hasO
       window.setTimeout(() => setCopied((value) => value?.id === item.id ? null : value), 2500);
     });
   }
+  const doingNow = steps ? dotDoingNow(steps.pending) : null;
   const settings = readDateTimeSettings();
   const now = new Date();
   return <main className="dots-feed" role="log" aria-live="polite" aria-label={t("Conversation with {name}", { name: dot.name })}>
@@ -103,9 +110,8 @@ export function DotFeed({ dot, mood = "idle", motion = true, items, status, hasO
     {status === "ready" && !items.length && !running ? <section className="dots-feed-welcome" aria-label={t("Start talking with {name}", { name: dot.name })}>
       <DotAvatar character={dot.character} mood={mood} size={104} motion={motion ? "on" : "off"} />
       <h2>{t("Hi, I'm {name}", { name: dot.name })}</h2>
-      <span className="dots-feed-archetype">{dotPersonalities[dot.character].archetype}</span>
-      <p className="dots-feed-greeting">{dotPersonalities[dot.character].greeting}</p>
-      <p>{t("Send me a message. I keep one conversation with you across all your rooms.")}</p>
+      <p className="dots-feed-greeting">{t(dotPersonalities[dot.character].greeting)}</p>
+      <div className="dots-starters">{starters.map((text) => <button key={text} type="button" disabled={!onStarter} onClick={() => onStarter?.(t(text))}>{t(text)}</button>)}</div>
     </section> : null}
     {items.map((item, index) => {
       const previous = items[index - 1];
@@ -148,7 +154,7 @@ export function DotFeed({ dot, mood = "idle", motion = true, items, status, hasO
       <DotAvatar character={dot.character} mood="working" size={26} motion={motion ? "on" : "off"} className="dots-working-avatar" />
       <span className="dots-typing" aria-hidden="true"><span /><span /><span /></span>
       <span className="dots-working-label">{running.status === "QUEUED" ? t("{name} is about to start", { name: dot.name }) : running.status === "INTERRUPTING"
-        ? t("{name} is stopping", { name: dot.name }) : t("{name} is working", { name: dot.name })} · <time>{elapsed(running.elapsedSeconds)}</time></span>
+        ? t("{name} is stopping", { name: dot.name }) : doingNow ? t(doingNow) : t("{name} is working", { name: dot.name })} · <time>{elapsed(running.elapsedSeconds)}</time></span>
       {running.progress ? <p className="dots-working-progress">{running.progress}</p> : null}
       {steps?.pending.length ? <CodexSteps steps={steps.pending} /> : null}
     </article> : null}

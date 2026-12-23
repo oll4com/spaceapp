@@ -1,7 +1,7 @@
 // «Εισερχόμενα» v2 step 2 (plan clipboard:aE7U1J_gU9OV, spec §10): the Threads read, the verbs through the sources' own paths, and the stream.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { eventSchema, NEEDS_YOU_ANSWERED_SHOW_MS, type InboxEvent, type InboxPage, type NousDecision, type NousMessage, type NousOperatorRequest, type Pane, type Room } from "@space/contracts";
+import { eventSchema, type InboxEvent, type InboxPage, type NousDecision, type NousMessage, type NousOperatorRequest, type Pane, type Room } from "@space/contracts";
 import { InMemoryInboxRepository, InMemorySpaceNotificationsRepository, type PaneReport } from "@space/db";
 import { makeSpaceId, SpaceConflictError, SpaceEventBus, SpaceNotFoundError } from "@space/runtime";
 import { ZodError } from "zod";
@@ -84,11 +84,6 @@ describe("the v2 inbox routes", () => {
     // Operator 29/11 (nous_msg:81dbd065): the answer row says the answer, not the question again.
     const events = (await f.app.inject({ method: "GET", url: `/api/inbox/threads/${encodeURIComponent(cardThread)}` })).json().events as Array<{ type: string; actor: string; title: string }>;
     expect(events.find((event) => event.type === "ANSWER")).toMatchObject({ actor: "You", title: "red" });
-    // Operator nous_msg:4035f0c5: the answered card stays in Needs you as Answered for its window, then leaves.
-    expect((await f.get()).answered?.map((thread) => [thread.id, thread.answered!.map((event) => event.title)])).toEqual([[cardThread, ["red"]]]);
-    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + NEEDS_YOU_ANSWERED_SHOW_MS + 1_000);
-    expect((await f.get()).answered).toBeUndefined();
-    later.mockRestore();
 
     const approved = await f.act(await f.threadOf("nous_decision:d1"), { verb: "APPROVE", askId: "nous_decision:d1" });
     expect(approved.json()).toMatchObject({ badge: 1, attention: false });
@@ -191,10 +186,27 @@ describe("the v2 inbox routes", () => {
     expect(await f.notifications.get(owner, card)).toMatchObject({ status: "READ", payload: { back: [{ kind: "UNCLEAR", text: "I need more information" }] } });
     const page = await f.get();
     expect(page.summary).toMatchObject({ operator: 0, working: 1, held: 0 });
-    // Typed words that ask back need no button; the reply returns the same Thread to the operator.
-    const again = await f.act(thread, { verb: "ANSWER", askId: card, text: "What do you mean by red?" });
+    // Φ1.3: only the back button asks back (words are never read); a second ask back keeps the same Thread.
+    const again = await f.act(thread, { verb: "ANSWER", askId: card, text: "What do you mean by red?", back: "UNCLEAR" });
     expect(again.json()).toMatchObject({ thread: { id: thread, closedAt: null, waitingFor: "AGENT" } });
     expect((await f.notifications.get(owner, card))!.payload.back).toHaveLength(2);
+  });
+
+  it("Φ1.3 (5): the Inbox answers by option id; Approve picks only an option named exactly so, never a word match", async () => {
+    const f = await fixture();
+    const card = await f.raise("NEEDS_YOU", { payload: { ask: { question: "Red or blue?", options: ["red", "blue"], answer: { kind: "PANE" } } } });
+    const thread = await f.threadOf(card);
+    expect((await f.act(thread, { verb: "ANSWER", askId: card, optionId: "o5" })).statusCode).toBe(409);
+    const go = await f.raise("NEEDS_YOU", { payload: { ask: { question: "Go?", options: ["Yes, go", "No"], answer: { kind: "PANE" } } } });
+    expect((await f.act(await f.threadOf(go), { verb: "APPROVE", askId: go })).statusCode).toBe(409);
+    expect((await f.act(thread, { verb: "ANSWER", askId: card, optionId: "o1" })).statusCode).toBe(200);
+    expect((await f.notifications.get(owner, card))!).toMatchObject({ status: "ACKED", payload: { answer: { text: "blue", optionId: "o1" } } });
+
+    await f.decide("nous_decision:o1", "Ship it?");
+    const decision = await f.threadOf("nous_decision:o1");
+    expect((await f.act(decision, { verb: "ANSWER", askId: "nous_decision:o1", option: "Maybe" })).statusCode).toBe(409);
+    await f.act(decision, { verb: "ANSWER", askId: "nous_decision:o1", option: "Decline", text: "not yet" });
+    expect(f.answerDecision).toHaveBeenLastCalledWith(owner, "nous_decision:o1", { answer: "ANSWER", optionId: "o1", text: "not yet" });
   });
 
   it("DISMISS cancels a decision unanswered and closes its Thread; done-all skips what still waits for an answer", async () => {
@@ -353,6 +365,21 @@ describe("the v2 inbox routes", () => {
     expect((await f.get()).threads.filter((thread) => thread.closedAt).map((thread) => thread.id).sort()).toEqual([await f.threadOf(update), await f.threadOf(alert)].sort());
     expect((await f.get("?tab=UPDATES")).threads.filter((thread) => thread.closedAt).map((thread) => thread.id)).toEqual([await f.threadOf(update)]);
     expect((await f.app.inject({ method: "GET", url: "/api/inbox?tab=NOPE" })).statusCode).toBe(422);
+  });
+
+  it("Seen all settles the progress of two requests that share one plan", async () => {
+    const f = await fixture();
+    const at = new Date().toISOString();
+    for (const messageId of ["nous_msg:one", "nous_msg:two"]) f.requests.push({ messageId, createdAt: at, text: messageId, status: "IN_PROGRESS" });
+    await f.inbox.syncRequests(owner);
+    // Each has its own Thread by the time both get the plan.
+    f.requests.splice(0, 2, ...f.requests.map((request) => ({ ...request, planId: "clipboard:shared01", planPercent: 20 })));
+    await f.inbox.syncRequests(owner);
+    const ids = [await f.threadOf("nous_msg:one"), await f.threadOf("nous_msg:two")];
+    for (const threadId of ids) await f.repository.append(owner, `${threadId}:line`, { threadId, type: "PROGRESS", at, actor: "Andy", title: "Step 1", body: "", priority: "INFO", ref: "progress:clipboard:shared01" });
+    expect((await f.get()).summary.tabs.updates).toBe(2);
+    await f.app.inject({ method: "POST", url: "/api/inbox/done-all", payload: { ids } });
+    expect((await f.get()).summary.tabs).toMatchObject({ updates: 0, requests: 2 });
   });
 
   it("spec v2 §7 (step 4): a push names its Thread as its tag, and a Thread that stops alerting sends every phone one silent clear", async () => {

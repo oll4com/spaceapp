@@ -27,7 +27,7 @@ describe("preview-first (3/12 REVIEW, metric:tool:space_ask_operator)", () => {
     expect(previewAskedFor(found, send)).toBe("nous_msg:ask");
     expect(previewAskedFor(found, { title: "Send the invoice to Hetzner", body: "", recipients: ["billing@hetzner.com"] })).toBeNull();
     // An allowance's approval is not the operator's yes; theirs is.
-    expect(previewAskedFor({ ...found, approved: [approved("Send the ElevenLabs reply", 30, "Approved by allowance maySend", ["startups@elevenlabs.io"])] }, send)).toBe("nous_msg:ask");
+    expect(previewAskedFor({ ...found, approved: [{ ...approved("Send the ElevenLabs reply", 30, "Approved by allowance maySend"), refs: { recipients: ["startups@elevenlabs.io"], answeredBy: "ALLOWANCE" } }] }, send)).toBe("nous_msg:ask");
     expect(previewAskedFor({ ...found, approved: [approved("Send the ElevenLabs reply", 30, "APPROVE", ["startups@elevenlabs.io"])] }, send)).toBeNull();
     // An order in the dialogue whose answer names the subject ends it; one about something else does not.
     const order = (content: string, reply: string) => ({ message: message("nous_msg:o", "OPERATOR", content, 40), replies: [message("nous_msg:r2", "ANSWER", reply, 41, ["nous_msg:o"])] });

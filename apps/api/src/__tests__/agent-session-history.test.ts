@@ -185,6 +185,12 @@ describe("AgentSessionHistoryService", () => {
     // "24h" should only include recent item
     const dayResult = await service.list({ interval: "24h" });
     expect(dayResult.data.map((d) => d.threadId)).toEqual(["recent"]);
+
+    // "7d" filters by itself, also without a retention period or with a longer one.
+    for (const maxAgeDays of [null, 90]) {
+      const weekResult = await service.list({ interval: "7d", maxAgeDays });
+      expect(weekResult.data.map((d) => d.threadId)).toEqual(["recent", "two-days"]);
+    }
   });
 
   it("filters by status (active vs completed)", async () => {

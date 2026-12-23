@@ -1,5 +1,6 @@
 import { promises as dns } from "node:dns";
 import type { JobApplyMailboxConfig } from "@space/contracts";
+import { decodeHtmlEntities } from "../mail-html-text.js";
 import { maskPasswordResetLinks } from "../password-reset-mask.js";
 
 // The agent never sees the mailbox credential: the API opens IMAP, searches the mailbox for the messages that match, and hands
@@ -57,11 +58,10 @@ export function decodeBase64Parts(source: string): string {
 
 export function sourceToText(source: string): string {
   const decoded = decodeQuotedPrintable(decodeBase64Parts(source));
-  return decoded
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, "\"").replace(/&#39;/gi, "'")
+  return decodeHtmlEntities(decoded
+    .replace(/<style[\s\S]*?<\/style>/gi, " ") // format: html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ") // format: html
+    .replace(/<[^>]+>/g, " "))
     .replace(/[ \t]+/g, " ")
     .replace(/\s*\n\s*/g, "\n")
     .trim();
@@ -94,6 +94,7 @@ export function matches(summary: { from: string; subject: string }, filter: Mail
 
 /** Who and what a DMARC aggregate report looks like before its attachment is seen: Google's sender, or any "Report domain:" subject. */
 export function isReportSender(summary: { from: string; subject: string }): boolean {
+  // format: mail-header (the report subject of RFC 7489 7.2.1.1)
   return summary.from.trim().toLowerCase() === "noreply-dmarc-support@google.com" || /^\s*report domain:/i.test(summary.subject);
 }
 
@@ -101,6 +102,7 @@ export function isReportSender(summary: { from: string; subject: string }): bool
 export function isMailReport(summary: { from: string; subject: string }, source: string): boolean {
   const head = (source.split(/\r?\n\r?\n/, 1)[0] ?? "").replace(/\r?\n[ \t]+/g, " ");
   if (/^content-type:\s*multipart\/report\b[^\n]*\breport-type="?feedback-report/im.test(head)) return true;
+  // format: mime (the report file of RFC 7489 7.2.1.1)
   return isReportSender(summary) && /\bname\*?=\s*"?[^"\r\n;]*\.(?:zip|gz|xml)\b/i.test(source);
 }
 

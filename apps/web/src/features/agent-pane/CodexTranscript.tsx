@@ -1,3 +1,4 @@
+import { CODEX_TURN_TIMEOUT_TEXT } from "@space/contracts";
 import { useState } from "react";
 import { ArrowUp, CircleAlert, Clock3, Loader2, MessageSquare, RotateCw, ShieldCheck, Sparkles, X } from "../ui-theme/app-icons.js";
 import type { AgentPaneMessage, AgentPaneTaskRun, CodexThreadItem } from "@space/contracts";
@@ -8,7 +9,7 @@ import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 type VisibleChatMessage = Pick<CodexThreadItem, "id" | "role" | "content" | "createdAt">;
 
 const internalSpaceActionBlockPattern =
-  /```space-(?:room|memory|clipboard|chat|task|skill|mcp|browser)-actions\b[\s\S]*?(?:```|$)/gi;
+  /```space-[a-z]+-actions\b[\s\S]*?(?:```|$)/gi;
 
 export function visibleAssistantContent(content: string): string {
   return content
@@ -75,8 +76,6 @@ export function codexStepsByReply(items: CodexThreadItem[], replies: Array<{ id:
   return { byReply, pending: steps };
 }
 
-const exitCodePattern = /(?:Exit code:?|exited with code)\s*(-?\d+)/i;
-
 /** A closed list of the steps behind a reply; long outputs scroll inside their box. */
 export function CodexSteps({ steps }: { steps: CodexThreadItem[] }) {
   const language = useUiLanguage();
@@ -84,8 +83,8 @@ export function CodexSteps({ steps }: { steps: CodexThreadItem[] }) {
   return <details className="dots-feed-steps">
     <summary>{steps.length === 1 ? t("1 step") : t("{count} steps", { count: steps.length })}</summary>
     <ol>{steps.map((step) => {
-      const exitCode = step.kind === "tool_result" ? exitCodePattern.exec(step.content)?.[1] : undefined;
-      return <li key={step.id} data-kind={step.kind} data-failed={exitCode !== undefined && exitCode !== "0" ? "true" : undefined}>
+      const { exitCode } = step;
+      return <li key={step.id} data-kind={step.kind} data-failed={exitCode !== undefined && exitCode !== 0 ? "true" : undefined}>
         {step.kind === "tool_call" ? <><strong>{step.toolName ?? t("Command")}</strong><pre>{step.content}</pre></>
           : step.kind === "tool_result" ? <><strong>{t("Output")}{exitCode !== undefined ? ` · ${t("Exit code {code}", { code: exitCode })}` : ""}</strong><pre>{step.content}</pre></>
           : step.kind === "reasoning" ? <><strong>{t("Thinking")}</strong><p>{step.content}</p></>
@@ -206,7 +205,7 @@ export function CodexTranscript({
 }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const visibleItems = visibleChatMessages(items, messages).filter((item) => !(failureMessage && item.role === "assistant" && (item.content.trim() === failureMessage.trim() || item.content.startsWith("Codex App Server turn timed out"))));
+  const visibleItems = visibleChatMessages(items, messages).filter((item) => !(failureMessage && item.role === "assistant" && (item.content.trim() === failureMessage.trim() || item.content.startsWith(CODEX_TURN_TIMEOUT_TEXT))));
   return (
     <main className="codex-transcript" aria-live="polite">
       {loading && !visibleItems.length ? <div className="codex-transcript-state" role="status"><Loader2 aria-hidden="true" /><span>{t("Loading task")}</span></div> : null}

@@ -282,7 +282,7 @@ export function useSetupConnectionsWizard({
         const connection = next.connections.find((item) => item.id === waitingConnectionId);
         if (connection?.functionalState === "FUNCTIONAL") {
           setWaitingConnectionId(null);
-          setNotice(`${connection.label} is functional. Continue with the next tool when you are ready.`);
+          setNotice(`${connection.label} is ready to use.`);
           actionsRef.current.onOpenChange(true);
           return;
         }
@@ -291,7 +291,7 @@ export function useSetupConnectionsWizard({
       }
       if (Date.now() - startedAt >= pollTimeoutMs) {
         setWaitingConnectionId(null);
-        setError("Login is still not functional. Reopen the terminal or retry the connection.");
+        setError("The sign-in did not finish. Open the terminal again or press Sign in.");
         actionsRef.current.onOpenChange(true);
         return;
       }
@@ -330,7 +330,7 @@ export function useSetupConnectionsWizard({
       latestSequenceRef.current
     );
     if (!source) {
-      setStreamNotice("Live progress is unavailable; durable replay remains active.");
+      setStreamNotice("Live progress is not available. This page updates every few seconds.");
       return;
     }
 
@@ -358,10 +358,10 @@ export function useSetupConnectionsWizard({
       }
     };
     const handleReconnect = () => {
-      setStreamNotice("Live progress is reconnecting; durable replay will recover any missed stages.");
+      setStreamNotice("Reconnecting to the live progress…");
     };
     const handleStreamError = () => {
-      setStreamNotice("Live progress paused; durable replay remains active.");
+      setStreamNotice("Live progress paused. This page updates every few seconds.");
       source.close();
     };
 
@@ -387,7 +387,7 @@ export function useSetupConnectionsWizard({
         checkRunId,
         latestSequenceRef.current
       ).then(applyReplay).catch(() => {
-        setStreamNotice("Live progress is reconnecting; durable replay remains available.");
+        setStreamNotice("Reconnecting to the live progress…");
       });
     }, replayIntervalMs);
     return () => window.clearInterval(timer);
@@ -419,7 +419,7 @@ export function useSetupConnectionsWizard({
     setNotice(null);
     try {
       await openLogin(connection.id);
-      setNotice(`Complete login in the ${connection.label} terminal. Space will detect the credential automatically.`);
+      setNotice(`Sign in using the ${connection.label} terminal. Space notices it by itself.`);
       closeIntentRef.current = "login";
       setWaitingConnectionId(connection.id);
       onOpenChange(false);
@@ -442,7 +442,7 @@ export function useSetupConnectionsWizard({
       const next = await checks.getSetupConnectionCheckReplay(run.id, 0);
       applyReplay(next);
     } catch {
-      setStreamNotice("The CLI check started; live progress is reconnecting through durable replay.");
+      setStreamNotice("The check started. Reconnecting to the live progress…");
     }
   }
 

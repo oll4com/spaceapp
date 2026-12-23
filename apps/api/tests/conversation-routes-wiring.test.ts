@@ -12,6 +12,7 @@ vi.mock("../src/live-routes.js", async (orig) => ({ ...await orig<object>(),
   registerLiveRoutes: rec("live", { livePersonalMemory: "live-personal-memory", liveHistory: "live-history" }) }));
 vi.mock("../src/council/wiring.js", async (orig) => ({ ...await orig<object>(), registerCouncil: rec("council", { council: "service" }) }));
 vi.mock("../src/nous/wiring.js", async (orig) => ({ ...await orig<object>(), registerNous: rec("nous", { nous: "wiring" }), nousLessonEmbedder: rec("embedder", "lesson-embedder") }));
+vi.mock("../src/nous/models-catalog.js", async (orig) => ({ ...await orig<object>(), registerNousModelsRoute: rec("nousModels") }));
 vi.mock("../src/cli-agent-files.js", async (orig) => ({ ...await orig<object>(), cliAgentFilesApiBaseUrl: rec("apiBase", "https://api.space.local") }));
 vi.mock("../src/turn-routes.js", async (orig) => ({ ...await orig<object>(), registerTurnRoutes: rec("turns") }));
 vi.mock("../src/event-routes.js", async (orig) => ({ ...await orig<object>(), registerEventRoutes: rec("events") }));
@@ -66,7 +67,7 @@ const nous = () => arg("nous") as unknown as Record<string, unknown> & {
 describe("conversation routes wiring (ARCH-001 step 81)", () => {
   it("registers in app.ts's order and sets Nous on nousRef", () => {
     const { result, nousRef } = wire();
-    expect(captured.order).toEqual(["agentPane", "voice", "live", "council", "embedder", "apiBase", "nous", "issueLabelWatch", "voiceAttachments", "turns", "events"]);
+    expect(captured.order).toEqual(["agentPane", "voice", "live", "council", "embedder", "apiBase", "nous", "nousModels", "issueLabelWatch", "voiceAttachments", "turns", "events"]);
     expect(result).toBeUndefined();
     expect(nousRef.current).toEqual({ nous: "wiring" });
   });
@@ -91,7 +92,7 @@ describe("conversation routes wiring (ARCH-001 step 81)", () => {
       roomAgentService: "room-agent-service", routeOptions: deps.defaultRouteRateLimitOptions, assertRoomAccess: "assert-room-access", readDashboardAgents: "read-dashboard-agents" });
     expect(arg("council")).toEqual({ config: deps.config, auth: deps.auth, store: deps.store, parseBody, parseQuery, routeOptions: deps.defaultRouteRateLimitOptions,
       claudeUsageProvider: "claude-usage", jobApplyRepository: "job-repository", jobApplyService: "jobApplyService-value", livePersonalMemory: "live-personal-memory",
-      canonicalMemory: "canonical-memory", notifications: "notifications" });
+      canonicalMemory: "canonical-memory", notifications: "notifications", gatewayAccounts: expect.any(Function) });
     expect(nous()).toMatchObject({ council: { council: "service" }, liveHistory: "live-history" });
   });
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { isNousRuleTag, MEMORY_TITLE } from "@space/contracts";
 import { questionWordMatch } from "@space/db";
 import { newestOnTopicFirst } from "@space/memory-graph/recency"; // not the index: the graph stays out of startup (tests/memory-graph-startup.test.ts)
 import { fitWhole, indexWords, inSlices, NOUS_RETRIEVED_SECTION_CHARS, rankByWords, rankIndexed, warmFolds, type WordIndex } from "./retrieval.js";
@@ -13,7 +14,7 @@ import { fitWhole, indexWords, inSlices, NOUS_RETRIEVED_SECTION_CHARS, rankByWor
  * The same scan recalls entries for the operator's message (2026-10-24): a lexical match over titles and bodies, no model.
  * Operator 31/10 16:25 BKK («Σταμάτα να βάζεις αυθαίρετα όρια»): no "newest 25"; the facts that match the turn's words come whole.
  */
-const PINNED_TAG = /^operator-(?:rule|fact)s?$/i;
+const PINNED_TAGS: ReadonlySet<string> = new Set(["operator-rule", "operator-rules", "operator-fact", "operator-facts"]);
 
 export interface OperatorFact { id: string; date: string; title: string; body: string }
 export interface MemoryEntryLite { id: string; date: string; createdAt: string; title: string; body: string; tags: string[] }
@@ -37,8 +38,8 @@ let parsedBlocks = new Map<string, ParsedBlock>();
 const blockKey = (block: string) => createHash("sha1").update(block).digest("base64");
 function parseBlock(block: string): ParsedBlock {
   const id = /^<!-- space-memory:id=([A-Za-z0-9:_-]{3,200}) -->/.exec(block)?.[1];
-  const heading = /^## (\d{4}-\d{2}-\d{2}) - (?:Space canonical memory: )?(.+)$/m.exec(block);
-  if (!id || !heading || /(?:lifecycle_status|status)=ARCHIVED\b/.test(block)) return false;
+  const heading = /^## (\d{4}-\d{2}-\d{2}) - (.+)$/m.exec(block);
+  if (!id || !heading || /status=ARCHIVED\b/.test(block)) return false;
   const lines = block.split("\n");
   const headingAt = lines.findIndex((line) => line.startsWith("## "));
   // The body: the entry's lines after its heading, without the metadata lines (source, created_at, tags) and the next entry's heading.
@@ -46,7 +47,7 @@ function parseBlock(block: string): ParsedBlock {
     .join("\n").split(/\n## /)[0]!.trim();
   const createdAt = /\bcreated_at=(\d{4}-\d{2}-\d{2}T[\d:.]+Z)/.exec(block)?.[1] ?? `${heading[1]!}T00:00:00.000Z`;
   // Its own strings (structuredClone): the entry outlives this memory text, and V8 keeps a substring as a slice that holds the whole text alive.
-  return structuredClone({ entry: { id, date: heading[1]!, createdAt, title: heading[2]!.replace(/\s+/g, " ").trim().slice(0, 200), body,
+  return structuredClone({ entry: { id, date: heading[1]!, createdAt, title: heading[2]!.replace(MEMORY_TITLE, "").replace(/\s+/g, " ").trim().slice(0, 200), body,
     tags: [...block.matchAll(/^\s*-\s*Tags:\s*(.+)$/gim)].flatMap((match) => match[1]!.split(",").map((tag) => tag.trim()).filter(Boolean)) },
   supersedes: [...block.matchAll(/\bsupersedes=([A-Za-z0-9:_-]{3,200})\b/g)].map((match) => match[1]!) });
 }
@@ -54,12 +55,12 @@ function parseBlock(block: string): ParsedBlock {
 /** R11-2 (6): the operator-rule entries (tag operator-rule), with their text, newest first. */
 export function operatorRules(entries: MemoryEntryLite[]): MemoryEntryLite[] {
   // An operator order (tag operator-order, e.g. 30/11 «move VMs to Civo») binds as a rule (Daily Nous errors 01/12, decision c596bec3).
-  return entries.filter((entry) => entry.tags.some((tag) => /^operator-(?:rules?|orders?)$/i.test(tag)));
+  return entries.filter((entry) => entry.tags.some(isNousRuleTag));
 }
 
 /** The pinned entries of canonical memory text, newest first. */
 export function operatorFacts(entries: MemoryEntryLite[]): OperatorFact[] {
-  return entries.filter((entry) => entry.tags.some((tag) => PINNED_TAG.test(tag)))
+  return entries.filter((entry) => entry.tags.some((tag) => PINNED_TAGS.has(tag.toLowerCase())))
     .map((entry) => ({ id: entry.id, date: entry.date, title: entry.title, body: entry.body }));
 }
 
@@ -126,7 +127,7 @@ let pinnedCache: { at: number; path: string; entries: Promise<MemoryEntryLite[]>
  */
 export async function pinnedMemoryFor(monthlyPath: string, question: string, at = Date.now()): Promise<PinnedMemoryHit[]> {
   if (!pinnedCache || pinnedCache.path !== monthlyPath || pinnedCache.at < at - 5 * 60_000) {
-    pinnedCache = { at, path: monthlyPath, entries: readMemoryEntries(monthlyPath).then((entries) => entries.filter((entry) => entry.tags.some((tag) => PINNED_TAG.test(tag)))) };
+    pinnedCache = { at, path: monthlyPath, entries: readMemoryEntries(monthlyPath).then((entries) => entries.filter((entry) => entry.tags.some((tag) => PINNED_TAGS.has(tag.toLowerCase())))) };
   }
   return (await pinnedCache.entries).filter((entry) => { const match = questionWordMatch(question, `${entry.title} ${entry.body}`); return match.matched >= 2 && match.share >= 0.5; })
     .map((entry) => ({ id: entry.id, title: entry.title, body: entry.body, rule: entry.tags.some((tag) => /^operator-rules?$/i.test(tag)) }));

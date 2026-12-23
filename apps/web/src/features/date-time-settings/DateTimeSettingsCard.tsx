@@ -5,7 +5,6 @@ import {
   allTimeZones,
   browserTimeZone,
   defaultDateTimeSettings,
-  formatUserTime,
   DATE_FORMAT_OPTIONS,
   TIME_ZONE_GROUPS,
   useDateTimeSettings,
@@ -45,7 +44,7 @@ export function DateTimeSettingsCard({ userId }: { userId?: string }) {
         <Clock3 aria-hidden="true" />
         <span>
           <strong>{t("Date & time")}</strong>
-          <small>{t("Reset returns to UTC, 24-hour time and day/month/year.")}</small>
+          <small aria-label={t("Clock preview")}>{t("Now:")} {preview}</small>
         </span>
         <div className="settings-flat-heading-actions">
           <button
@@ -61,39 +60,39 @@ export function DateTimeSettingsCard({ userId }: { userId?: string }) {
       </div>
 
       <div className="settings-flat-row">
-        <SettingsLabel label="Working time zone" help="Every time in Space is shown in this zone, and new scheduled tasks run in it. Detect picks this browser's time zone.">
-          {t("Now: {time}", { time: formatUserTime(now, {}, settings) })}
-        </SettingsLabel>
-        <button
-          type="button"
-          className="date-time-detect-btn"
-          title={t("Use this browser's time zone ({zone})", { zone: detected })}
-          onClick={() => updateSettings({ timeZone: detected })}
-          disabled={settings.timeZone === detected}
-        >
-          {t("Detect")}
-        </button>
-        <select
-          aria-label={t("Working time zone")}
-          name="space-date-time-timezone"
-          value={settings.timeZone}
-          onChange={(event) => updateSettings({ timeZone: event.target.value })}
-        >
-          {TIME_ZONE_GROUPS.map((group) => (
-            <optgroup key={group.group} label={group.group}>
-              {group.options.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-          {others.length ? (
-            <optgroup label={t("All time zones")}>
-              {others.map((zone) => <option key={zone} value={zone}>{zone.replace(/_/g, " ")}</option>)}
-            </optgroup>
-          ) : null}
-        </select>
+        <SettingsLabel label="Working time zone" help="Every time in Space is shown in this zone, and new scheduled tasks run in it. Detect picks this browser's time zone." />
+        <div className="date-time-zone-controls">
+          <select
+            aria-label={t("Working time zone")}
+            name="space-date-time-timezone"
+            value={settings.timeZone}
+            onChange={(event) => updateSettings({ timeZone: event.target.value })}
+          >
+            {TIME_ZONE_GROUPS.map((group) => (
+              <optgroup key={group.group} label={t(group.group)}>
+                {group.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {t(opt.label)}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+            {others.length ? (
+              <optgroup label={t("All time zones")}>
+                {others.map((zone) => <option key={zone} value={zone}>{zone.replace(/_/g, " ")}</option>)}
+              </optgroup>
+            ) : null}
+          </select>
+          <button
+            type="button"
+            className="date-time-detect-btn"
+            title={t("Use this browser's time zone ({zone})", { zone: detected })}
+            onClick={() => updateSettings({ timeZone: detected })}
+            disabled={settings.timeZone === detected}
+          >
+            {t("Detect")}
+          </button>
+        </div>
       </div>
 
       <label className="settings-flat-row">
@@ -119,18 +118,11 @@ export function DateTimeSettingsCard({ userId }: { userId?: string }) {
         >
           {DATE_FORMAT_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
-              {opt.label}
+              {t(opt.label)}
             </option>
           ))}
         </select>
       </label>
-
-      <div className="settings-flat-row date-time-preview-row">
-        <SettingsLabel label="Preview" help="The current time with your choices, so you can check them before you leave." />
-        <code className="date-time-preview-value" aria-label={t("Clock preview")}>
-          {preview}
-        </code>
-      </div>
     </section>
   );
 }

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { WebSocketServer } from 'ws';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultFreelanceCopilotPaneMetadata } from '@space/contracts';
@@ -170,7 +171,17 @@ describe('managed browser runtime lifecycle', () => {
     const free = () => { const all: number[] = []; for (let d = allocateDisplay(); d !== null; d = allocateDisplay()) all.push(d); all.forEach(releaseDisplay); return all; };
     const chrome = fake(false), xvfb = fake(true), display = allocateDisplay()!;
     let freed = 0;
-    await expect(stopChromeAndDisplay(chrome, undefined, xvfb, display, () => { freed += 1; })).rejects.toThrow(/Chrome did not exit/);
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const stopping = stopChromeAndDisplay(chrome, undefined, xvfb, display, () => { freed += 1; }).finally(() => { settled = true; });
+      stopping.catch(() => undefined);
+      // SIGTERM gets 1 s, then a killed Chrome 10 s to finish its disk writes, before the stop gives up (21/12, load 30).
+      await vi.advanceTimersByTimeAsync(10_500);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(stopping).rejects.toThrow(/Chrome did not exit/);
+    } finally { vi.useRealTimers(); }
     expect(free()).not.toContain(display);
     expect(xvfb.signalCode).toBeNull();
     chrome.signalCode = 'SIGKILL';
@@ -449,6 +460,18 @@ describe('managed browser runtime lifecycle', () => {
         expect(f.manager.capacity?.().activeSessions).toBe(0);
       } finally { await f.cleanup(); }
     });
+    it('a stored route the host cannot read or route never opens Chrome direct, and is logged (operator 21/12, UpCloud left direct)', async () => {
+      const f = await fixture('BROWSER');
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        f.store.getPaneBrowserRoute = () => { throw new Error('unknown route'); };
+        await expect(f.manager.getActive(f.pane)).rejects.toThrow(/unknown route/);
+        f.store.getPaneBrowserRoute = () => 'upcloud';
+        await expect(f.manager.getActive(f.pane)).rejects.toThrow(/BROWSER_ROUTE/);
+        expect(chromes(f)).toHaveLength(0);
+        expect(log.mock.calls.map(([line]) => String(line)).some(line => line.includes('"browser_route_unavailable"') && line.includes('"upcloud"'))).toBe(true);
+      } finally { log.mockRestore(); await f.cleanup(); }
+    });
     it('a browser stopped on a non-http page (a route change restart) starts again on its http target, not failing (19/11 set_route)', async () => {
       const f = await fixture('BROWSER');
       try {
@@ -518,6 +541,7 @@ describe('managed browser runtime lifecycle', () => {
       const args = freelance.children.find(child => child.command === process.execPath)?.args ?? [];
       const pacArg = args.find(arg => arg.startsWith('--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,'));
       expect(pacArg).toBeTruthy();
+      expect(args.some(arg => arg.startsWith('--proxy-server='))).toBe(false);
       const pac = Buffer.from(pacArg!.split('base64,')[1]!, 'base64').toString('utf8');
       expect(pac).toContain('["upwork.com","SOCKS5 10.20.2.2:1080"]');
       expect(pac).toContain('return "SOCKS5 10.20.2.2:1080"');
@@ -533,8 +557,26 @@ describe('managed browser runtime lifecycle', () => {
       await plain.manager.getActive(plain.pane);
       const args = plain.children.find(child => child.command === process.execPath)?.args ?? [];
       expect(args.some(arg => arg.startsWith('--proxy-pac-url') || arg.startsWith('--accept-lang'))).toBe(false);
+      // EXT121-G12: http goes through the address check, https and Space's own origin do not.
+      expect(args.some(arg => /^--proxy-server=http=127\.0\.0\.1:\d+$/.test(arg))).toBe(true);
+      expect(args.find(arg => arg.startsWith('--proxy-bypass-list='))).toMatch(/^--proxy-bypass-list=<-loopback>;[^;/]+:\d+(;|$)/);
       expect(plain.children.find(child => child.command === process.execPath)?.env?.TZ).toBe(process.env.TZ);
     } finally { await plain.cleanup(); }
+  });
+  it('fences the direct http hosts of a Freelance pane that sends only some platforms through a VPN (EXT121-G12)', async () => {
+    const f = await fixture('FREELANCE_COPILOT', 'profile', undefined, { SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: 'http://127.0.0.1:4911' });
+    try {
+      const { settings, ...metadata } = defaultFreelanceCopilotPaneMetadata();
+      f.store.updateFreelanceCopilotMetadata(f.pane.id, { ...metadata, settings: { ...settings, browserEgress: 'direct', channels: { ...settings.channels, UPWORK: { ...settings.channels.UPWORK, egress: 'thailand' } } } });
+      await f.manager.getActive((await f.store.getPane(f.pane.id))!);
+      const args = f.children.find(child => child.command === process.execPath)?.args ?? [];
+      const pac = Buffer.from(args.find(arg => arg.startsWith('--proxy-pac-url='))!.split('base64,')[1]!, 'base64').toString('utf8');
+      const route = (url: string) => runInNewContext(`${pac}\nFindProxyForURL(${JSON.stringify(url)}, ${JSON.stringify(new URL(url).hostname)})`, { dnsDomainIs: (host: string, domain: string) => host.endsWith(domain) }) as string;
+      expect(route('http://www.upwork.com/')).toBe('SOCKS5 10.20.2.2:1080');
+      expect(route('https://example.com/')).toBe('DIRECT');
+      for (const url of ['http://example.com/', 'http://example.com:8080/a:1', 'ws://example.com/live']) expect(route(url)).toMatch(/^PROXY 127\.0\.0\.1:\d+$/);
+      for (const url of ['http://127.0.0.1:4911/', 'ws://127.0.0.1:4911/api/events']) expect(route(url)).toBe('DIRECT');
+    } finally { await f.cleanup(); }
   });
   it('starts any pane browser on the network route chosen for it, and an explicit "This server" restarts a routed Chrome (plan clipboard:iLvBs5eOMZjF)', async () => {
     const f = await fixture('BROWSER');

@@ -24,6 +24,7 @@ export type LinkGrantScope = z.infer<typeof linkGrantScopeSchema>;
 // ---- The pairing QR (design §2.1): plain text the app scans with its own camera, never a deep link. ----
 
 export const MOBILE_PAIR_PREFIX = "SPACEAPP-PAIR:1:";
+// format: url
 const PRIVATE_HOST = /^(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|\[(?:::1|f[cd][0-9a-f]{0,2}:[0-9a-f:]*)\])$/i;
 /** `https:` anywhere; `http:` only on private and loopback addresses (lab installs). An origin only: no path, query or credentials. */
 export const mobileOriginSchema = z.string().max(200).refine((value) => {
@@ -55,7 +56,7 @@ export function encodeMobilePairQr(qr: MobilePairQr): string {
 export function decodeMobilePairQr(text: string, now: number): MobilePairQr {
   if (!text.startsWith(MOBILE_PAIR_PREFIX)) throw new Error("Not a SpaceApp pairing code.");
   const qr = mobilePairQrSchema.parse(JSON.parse(new TextDecoder().decode(vaultBase64url.decode(text.slice(MOBILE_PAIR_PREFIX.length)))));
-  if (qr.x <= now) throw new Error("This pairing code has expired; show a new one.");
+  if (qr.x <= now) throw Object.assign(new Error("This pairing code has expired; show a new one."), { code: "PAIR_CODE_EXPIRED" });
   return qr;
 }
 
@@ -228,6 +229,9 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "GET /api/nous/contacts": read, "GET /api/nous/contacts/companies/:id": read, "GET /api/nous/contacts/messages": read, "POST /api/nous/contacts/sync": act,
   "POST /api/nous/contacts/companies": actPerson, "PATCH /api/nous/contacts/companies/:id": actPerson, "POST /api/nous/contacts/companies/:id/domains": actPerson,
   "POST /api/nous/contacts/companies/:id/merge": actPerson, "POST /api/nous/contacts/addresses": actPerson, "PATCH /api/nous/contacts/addresses": actPerson,
+  // Nous app «Σύνδεσμοι» (plan clipboard:JcCA0tqzFUvL): the owner's saved links, their analysis and discussion.
+  "GET /api/nous/link-library": read, "GET /api/nous/link-library/:id": read, "POST /api/nous/link-library": act, "POST /api/nous/link-library/:id/retry": act,
+  "POST /api/nous/link-library/:id/material": act, "POST /api/nous/link-library/:id/messages": act, "DELETE /api/nous/link-library/:id": act,
   // The box's capability list for the Nous app's generic cards (plan clipboard:lIJvTm_bz0ck step Β1).
   "GET /api/nous/capabilities": read,
   // The phone's "I learned something" card deletes a skill (plan clipboard:lIJvTm_bz0ck step Δ6).

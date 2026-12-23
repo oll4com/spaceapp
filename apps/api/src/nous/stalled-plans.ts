@@ -2,6 +2,7 @@ import type { ClipboardItem, ManagedPlanExecution } from "@space/contracts";
 import type { NousPlanMarksRepository, PaneReport } from "@space/db";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import { nextPlanStep } from "./digest.js";
+import { parkEndsItself } from "./parked-plans.js";
 
 /**
  * Stalled plans (plan clipboard:8s0ZNiO3q5ZT S4; standing orders 2026-10-21): for every open plan, when it last moved (its
@@ -36,13 +37,19 @@ export interface NousPlanActivity {
   hold: string | null;
   /** Its first step that can run: PENDING or IN_PROGRESS, never one marked BLOCKED; null when none. */
   openStep: string | null;
+  /**
+   * What its turn item is compared on (NousTurnItem.shape): the step to run and whether an open pane has it. 22/12: a left plan came back as
+   * changed when its pane's name, its wait's words or its step's status did (21/12: 63 of 175 held).
+   */
+  shape: string;
   /** R57: its open pane is idle or done and `openStep` can run (no hard server hold on a held plan, no managed execution sending it): the 90 % push hands it the step before the plan stalls. */
   ready: boolean;
 }
 
+const runnableStep = (plan: Pick<ClipboardItem, "steps">) => [...(plan.steps ?? [])].sort((left, right) => left.order - right.order).find((entry) => entry.status === "PENDING" || entry.status === "IN_PROGRESS");
 /** A plan's first step that is not done and not marked BLOCKED, as "N. title (STATUS)". */
 export function openPlanStep(plan: Pick<ClipboardItem, "steps">): string | null {
-  const step = [...(plan.steps ?? [])].sort((left, right) => left.order - right.order).find((entry) => entry.status === "PENDING" || entry.status === "IN_PROGRESS");
+  const step = runnableStep(plan);
   return step ? `${step.order}. ${oneLine(step.title, 120)} (${step.status})` : null;
 }
 
@@ -87,11 +94,11 @@ export async function nousPlanActivity(input: {
     const waited = pane?.state === "waiting" ? hoursSince(pane.since) : 0;
     const silent = pane?.state === "working" ? Math.min(hoursSince(pane.since), hoursSince(report?.at ?? pane.since)) : 0;
     const hold = input.held?.(plan.id) ?? null;
-    const openStep = openPlanStep(plan);
+    const openStep = openPlanStep(plan), step = runnableStep(plan);
     // Operator 1/11 23:05 and 3/11 23:11 BKK (10 plans "Not on a pane" for hours, 6 of them behind a dependsOn, the rest behind a closed pane's
     // board line or an unreadable room): no wait on the whole plan (recorded, another plan, its pane's board or report) hides a step that can
     // run while no pane works on it. Only a hard server hold, or a plan with no runnable step (the waiting ones marked BLOCKED), stays held.
-    const hidden = hold !== null && (input.hardHold === true || !openStep || pane?.state === "working");
+    const hidden = parkEndsItself(plan, now.getTime()) || (hold !== null && (input.hardHold === true || !openStep || pane?.state === "working"));
     // 28/11 08:02 UTC (operator ran clipboard:CCIzkVBIbPpG in their Nous-off room Alex; Nous dispatched it again): their pane counts as the plan's.
     const elsewhere = !open && input.elsewhere?.has(plan.id) === true;
     // 28/11 14:10 UTC (Emma worked on clipboard:wlUxcV7ZoUHe while its own pane Bob sat done; Space sent Bob "Continue plan"): another open pane working with its newest report on the plan holds it.
@@ -105,7 +112,7 @@ export async function nousPlanActivity(input: {
     return { planId: plan.id, title: plan.title ?? plan.text.slice(0, 80), status: plan.executionStatus ?? "IN_PROGRESS", percent: plan.progressPercentage,
       nextStep: openStep ?? nextPlanStep(plan), changedAt, hours, pane, elsewhere,
       lastReport: report ? `${report.at.slice(11, 16)} UTC ${report.status.toLowerCase().replace(/_/g, " ")}: "${oneLine(report.summary, Infinity)}"` : null,
-      managed: managedPlans.has(plan.id), lastNudgedAt: mark?.lastNudgedAt ?? null, stalled: reason !== null, reason, hold, openStep,
+      managed: managedPlans.has(plan.id), lastNudgedAt: mark?.lastNudgedAt ?? null, stalled: reason !== null, reason, hold, openStep, shape: JSON.stringify([step?.id ?? null, step?.title ?? null, pane !== null]),
       ready: !hidden && !workedBy && openStep !== null && (pane?.state === "idle" || pane?.state === "done") && !managedPlans.has(plan.id) };
   });
 }
@@ -140,7 +147,7 @@ export const paneInterrupted = (samples: Array<{ sample: DashboardAgentsSample |
 export function renderNousPlanActivity(items: NousPlanActivity[]): string {
   if (!items.length) return "";
   return ["## Plan activity (when each open plan last moved, and its pane; STALLED plans come to you in Standing orders turns)",
-    ...items.map((item) => `- "${oneLine(item.title, 100)}" ${item.percent}%: unchanged ${hoursText(item.hours)} (since ${minute(item.changedAt)}); ${paneText(item)}`
+    ...items.map((item) => `- "${oneLine(item.title, Infinity)}" ${item.percent}%: unchanged ${hoursText(item.hours)} (since ${minute(item.changedAt)}); ${paneText(item)}`
       + (item.stalled ? ` — STALLED (${item.reason})` : "") + (item.hold ? ` — ${item.hold}` : "") + (item.managed ? " · managed by plan execution" : ""))].join("\n");
 }
 
@@ -149,7 +156,7 @@ export function renderStandingPlansPrompt(items: NousPlanActivity[]): string {
   const stalled = items.filter((item) => item.stalled);
   if (!stalled.length) return "";
   return [`## Stalled plans (operator rule: every open plan moves to 100%; take exactly one concrete action per plan now)`,
-    ...stalled.map((item) => `- [${item.planId}] "${oneLine(item.title, 100)}" ${item.status} ${item.percent}% · unchanged ${hoursText(item.hours)} (since ${minute(item.changedAt)})`
+    ...stalled.map((item) => `- [${item.planId}] "${oneLine(item.title, Infinity)}" ${item.status} ${item.percent}% · unchanged ${hoursText(item.hours)} (since ${minute(item.changedAt)})`
       + `${item.nextStep ? ` · next: ${item.nextStep}` : ""} · ${paneText(item)}${item.lastReport ? ` · last report ${item.lastReport}` : ""} · STALLED: ${item.reason}`
       + (item.hold ? ` · its plan ${item.hold}: that wait covers only the steps it names; run the next step that needs no one, or mark the waiting steps BLOCKED` : "")
       + (item.managed ? " · managed by plan execution: do not change its steps, nudge only its pane" : ""))].join("\n");

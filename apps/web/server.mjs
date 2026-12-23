@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { webSentryConfig } from "./sentry-config.mjs";
 import { createSignInBudget, RELAY_SIGN_IN_PATHS, relayRequestCookie, relaySetCookie } from "./web-relay/boundary.mjs";
+import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -461,7 +462,7 @@ const demoWorkspaceContentSecurityPolicy = [
   "manifest-src 'self'"
 ].join("; ");
 
-// The app shell has no inline script; the YouTube player loads its IFrame API from www.youtube.com. Enforced since 2026-10-22
+// The app shell's only inline script is its import map, whose hash is added per build (readPageImportMap); the YouTube player loads its IFrame API from www.youtube.com. Enforced since 2026-10-22
 // (security addendum step 7: no report from the operator's pages on stable or dev since zod went jitless on 2026-10-19);
 // violations are still reported to /csp-report. The hash is the mail frames' link script (src/features/mail-copilot-pane/mail-links.ts, operator 13/12).
 const operatorAppContentSecurityPolicy = "frame-ancestors 'self'; script-src 'self' https://www.youtube.com 'sha256-MavElX9YtbsST1lkP5mUs3f7MG2iT6BobKDQcYPr4+U='; object-src 'none'; base-uri 'self'; report-uri /csp-report";
@@ -490,7 +491,26 @@ function receiveCspReport(request, response) {
   });
 }
 
+let pageImportMap = { mtimeMs: -1, imports: {}, source: "" };
+/** The built page's inline import map (vite.stable-imports.ts): its files and its CSP hash, read again when a build replaces the page. */
+function readPageImportMap() {
+  const page = path.join(distDir, "index.html");
+  if (!existsSync(page)) return pageImportMap;
+  const { mtimeMs } = statSync(page);
+  if (mtimeMs !== pageImportMap.mtimeMs) {
+    const text = /<script type="importmap">(.*?)<\/script>/s.exec(readFileSync(page, "utf8"))?.[1];
+    pageImportMap = { mtimeMs, imports: text ? JSON.parse(text).imports : {}, source: text ? ` 'sha256-${createHash("sha256").update(text).digest("base64")}'` : "" };
+  }
+  return pageImportMap;
+}
+
 function publicHomepageSecurityHeaders(request, filePath) {
+  const headers = pageSecurityHeaders(request, filePath);
+  const policy = headers["content-security-policy"];
+  return policy ? { ...headers, "content-security-policy": policy.replace("script-src 'self'", `$&${readPageImportMap().source}`) } : headers;
+}
+
+function pageSecurityHeaders(request, filePath) {
   if (path.extname(filePath) !== ".html") return {};
   const pathname = new URL(request.url ?? "/", "http://space.local").pathname.replace(/\/+$/, "") || "/";
   if (pathname === "/demo-workspace") {
@@ -750,6 +770,13 @@ function handleRequest(request, response, requestUrl) {
   const staticPath = resolveStaticPath(requestUrl.pathname);
   if (isAssetPath(requestUrl.pathname)) {
     const assetEntry = staticPath && isResolvedAssetPath(staticPath) ? getImmutableAssetEntry(staticPath) : null;
+    // A browser without import maps asks for a chunk by its stable name.
+    const mapped = assetEntry ? undefined : readPageImportMap().imports[requestUrl.pathname];
+    if (mapped) {
+      response.writeHead(302, { location: mapped, "cache-control": "no-store" });
+      response.end();
+      return;
+    }
     if (!assetEntry) {
       sendJson(
         response,

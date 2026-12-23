@@ -486,6 +486,11 @@ export function paceCapApplies(project: string | null, priorityPanes?: { has(pro
   return !((project !== null && NOUS_PROJECTS.has(project)) || priorityPanes?.has(project) === true);
 }
 
+/** Optional work: no Nous run and no pane on an open operator request. A pace cap emergency for all background work leaves it optional. */
+export function optionalWork(project: string | null, priorityPanes?: { list(): string[] }): boolean {
+  return project === null || !(NOUS_PROJECTS.has(project) || priorityPanes?.list().includes(project));
+}
+
 /** Fill first: this account's 5-hour window already counts (used and not reset). */
 export function fillFirstWindowStarted(state: AccountState, current: number): boolean {
   return (state.usedPercent ?? 0) > 0 && (!state.primaryResetAt || state.primaryResetAt > current);
@@ -493,6 +498,18 @@ export function fillFirstWindowStarted(state: AccountState, current: number): bo
 export const FILL_FIRST_WEEKLY_CAP_PERCENT = 95;
 export const FILL_FIRST_DEFAULT_RESERVE_PERCENT = 20;
 export const FILL_FIRST_RESERVE_SHARED_PERCENT = 100 - FILL_FIRST_DEFAULT_RESERVE_PERCENT;
+
+/** Under this much of the week left the operator uses the reset credit (operator 22/12). */
+export const WEEK_CREDIT_DRAIN_LEFT_PERCENT = 5;
+/**
+ * Operator 22/12 (engproj:KDslUZ5uQsOo): the account holds a full week reset credit and 5% or more of its week, so optional work spends
+ * that week first and the operator can use the credit. Not while its 5-hour window is at the switch point, nor when its week's use is unknown.
+ */
+export function drainsWeekCredit(state: AccountState, current: number): boolean {
+  if (!state.weekResetCredits || state.secondaryUsedPercent === null || state.secondaryUsedPercent === undefined) return false;
+  const fiveHour = state.primaryResetAt && state.primaryResetAt <= current ? 0 : state.usedPercent ?? 0;
+  return 100 - state.secondaryUsedPercent >= WEEK_CREDIT_DRAIN_LEFT_PERCENT && fiveHour < FILL_FIRST_FIVE_HOUR_CAP_PERCENT;
+}
 
 /** A week that resets within a day: with room left it serves first (the weekly-pace `losing` order), as it would lose that room. */
 export function fillFirstNearWeeklyReset(state: AccountState, current: number): boolean {
@@ -692,6 +709,8 @@ export interface SelectAccountOptions {
   paceCap?: boolean;
   /** Weekly pace only (the Claude pool): an account short of its week (`weekShort`) serves only when no other with room can. */
   weekRunway?: boolean;
+  /** Weekly pace only, optional work (`optionalWork`): accounts that `drainsWeekCredit` serve first, least week left first, past the pace cap and the reserve. */
+  drainWeekCredits?: boolean;
   /** Account id → the name the operator sees, for the fill-first refusal's text. */
   accountNames?: Readonly<Record<string, string>>;
   allowBackoffFallback?: boolean;
@@ -811,9 +830,10 @@ export function selectAccount(states: Iterable<AccountState>, options: SelectAcc
     }
   }
 
+  const drains = (state: AccountState) => Boolean(options.drainWeekCredits) && drainsWeekCredit(state, current);
   if (options.paceCap) {
     const days = new Map(available.map((state) => [state.accountId, paceDay(state, current)]));
-    const open = available.filter((state) => !days.get(state.accountId)?.capped);
+    const open = available.filter((state) => !days.get(state.accountId)?.capped || drains(state));
     // A spent week is the usage limit's to report: held only while no account left has week room either.
     if (open.length < available.length && !open.some((state) => (state.secondaryUsedPercent ?? 0) < 100)) {
       const name = (id: string) => options.accountNames?.[id] ?? id;
@@ -859,6 +879,8 @@ export function selectAccount(states: Iterable<AccountState>, options: SelectAcc
   const effectivePool = burnFirst.length ? burnFirst : normalPool.length ? normalPool : preservePool.length ? preservePool : healthPool;
   const preferEarlierReset = Boolean(options.preferEarlierReset) && strategy !== "RELATIVE_AVAILABILITY";
   if (options.weeklyPace) {
+    const credited = effectivePool.filter(drains);
+    if (credited.length) return { account: minBy(credited, (state) => [-(state.secondaryUsedPercent ?? 0), state.accountId]), errorMessage: null };
     const tiers = (options.planPriority ?? []).map(normalizePlanPriorityType);
     const tier = (state: AccountState) => { const index = tiers.indexOf(normalizePlanPriorityType(state.planType)); return index < 0 ? tiers.length : index; };
     // Goal d844e0cc: an account under pace is never fed to 100% while another has room; unknown or reset windows have room.

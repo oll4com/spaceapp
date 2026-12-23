@@ -5,10 +5,12 @@ import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { SOURCE_CONTROL_CONNECTION_EVENT, repositoryProviderSettings, sourceControlClient, type SourceControlClient } from "./client.js";
 import { ProviderConnectForm } from "./ProviderConnectForm.js";
 import { ProviderIcon, availabilityLabel, providerAvailability } from "./ProviderIcon.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import "./repository-providers.css";
 
 /** Plugins group: one card per repository service with its own personal toggle, credentials, test and status. */
 export function RepositoryProvidersSection({ client = sourceControlClient, filter = "" }: { client?: SourceControlClient; filter?: string }) {
+  const t = useUiText();
   const [states, setStates] = useState<RepositoryProviderState[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState<RepositoryProviderId | null>(null);
@@ -38,11 +40,10 @@ export function RepositoryProvidersSection({ client = sourceControlClient, filte
   return (
     <section className="repository-providers-section" aria-labelledby="repository-providers-heading">
       <div className="repository-providers-heading">
-        <h3 id="repository-providers-heading">Repository Providers</h3>
-        <p>Personal accounts for cloning, Source Control and publishing. Turning one off hides it from pickers without removing its account or projects.</p>
+        <h3 id="repository-providers-heading">{t("Repository Providers")}</h3>
       </div>
-      {loadError ? <p role="alert" className="repository-provider-error">{loadError}</p> : null}
-      {!states && !loadError ? <p role="status" className="repository-provider-muted">Loading repository providers…</p> : null}
+      {loadError ? <p role="alert" className="repository-provider-error">{t(loadError)}</p> : null}
+      {!states && !loadError ? <p role="status" className="repository-provider-muted">{t("Loading repository providers…")}</p> : null}
       <div className="repository-providers-grid">
         {visible.map(state => {
           const availability = providerAvailability(state), connected = state.connection.status === "CONNECTED";
@@ -53,43 +54,43 @@ export function RepositoryProvidersSection({ client = sourceControlClient, filte
                 <span className="repository-provider-icon"><ProviderIcon provider={state.id} size={18} /></span>
                 <span className="repository-provider-title">
                   <strong>{state.label}</strong>
-                  <small>{connected ? `${state.connection.accountLogin ?? "Connected"}${state.connection.serverUrl && !["github", "bitbucket"].includes(state.id) ? ` · ${state.connection.serverUrl.replace(/^https?:\/\//, "")}` : ""}` : state.connection.status === "ERROR" ? state.connection.error || "The saved credentials need attention." : "Not connected"}</small>
+                  <small>{connected ? `${state.connection.accountLogin ?? t("Connected")}${state.connection.serverUrl && !["github", "bitbucket"].includes(state.id) ? ` · ${state.connection.serverUrl.replace(/^https?:\/\//, "")}` : ""}` : state.connection.status === "ERROR" ? t(state.connection.error || "The saved credentials need attention.") : t("Not connected")}</small>
                 </span>
-                <span className={`repository-provider-status is-${availability}`}>{availabilityLabel[availability]}</span>
+                <span className={`repository-provider-status is-${availability}`}>{t(availabilityLabel[availability])}</span>
               </header>
-              <SpaceToggle className="repository-provider-toggle" label="Show in project pickers" checked={state.enabled} disabled={busy === state.id}
+              <SpaceToggle className="repository-provider-toggle" label="Show in project pickers"
+                help="On: this service appears in Source Control and Open project. Off: it is hidden there; its account and projects are kept." checked={state.enabled} disabled={busy === state.id}
                 ariaLabel={`Enable ${state.label}`}
-                detail={state.enabled ? "Available in Source Control and Open project." : "Hidden. The account and projects are kept."}
                 onChange={enabled => void run(state.id, async () => { await repositoryProviderSettings.setEnabled(state.id, enabled); })} />
               <div className="repository-provider-actions">
                 {connected ? <>
                   <button type="button" disabled={busy === state.id} onClick={() => void run(state.id, async () => {
                     const result = await repositoryProviderSettings.test(state.id);
                     return { tone: result.ok ? "ok" : "error", text: result.message };
-                  })}><RefreshCw size={13} aria-hidden="true" className={busy === state.id ? "spin" : undefined} />Test connection</button>
-                  <button type="button" disabled={busy === state.id} onClick={() => setOpen(current => current === state.id ? null : state.id)} aria-expanded={open === state.id}>Change token</button>
+                  })}><RefreshCw size={13} aria-hidden="true" className={busy === state.id ? "spin" : undefined} />{t("Test connection")}</button>
+                  <button type="button" disabled={busy === state.id} onClick={() => setOpen(current => current === state.id ? null : state.id)} aria-expanded={open === state.id}>{t("Change token")}</button>
                   <button type="button" className="is-danger" disabled={busy === state.id} onClick={() => void run(state.id, async () => {
                     await repositoryProviderSettings.disconnect(state.id);
-                    return { tone: "ok", text: `${state.label} disconnected. Local projects and Git history are unchanged.` };
-                  })}>Disconnect</button>
+                    return { tone: "ok", text: t("{name} disconnected. Local projects and Git history are unchanged.", { name: state.label }) };
+                  })}>{t("Disconnect")}</button>
                 </> : state.connection.status === "ERROR" ? <>
                   {/* A saved account in error may only be facing a provider outage: retry before replacing the token. */}
                   <button type="button" disabled={busy === state.id} onClick={() => void run(state.id, async () => {
                     const result = await repositoryProviderSettings.test(state.id);
                     return { tone: result.ok ? "ok" : "error", text: result.message };
-                  })}><RefreshCw size={13} aria-hidden="true" className={busy === state.id ? "spin" : undefined} />Retry</button>
-                  <button type="button" className="is-primary" disabled={busy === state.id} onClick={() => setOpen(current => current === state.id ? null : state.id)} aria-expanded={open === state.id}>Reconnect</button>
+                  })}><RefreshCw size={13} aria-hidden="true" className={busy === state.id ? "spin" : undefined} />{t("Retry")}</button>
+                  <button type="button" className="is-primary" disabled={busy === state.id} onClick={() => setOpen(current => current === state.id ? null : state.id)} aria-expanded={open === state.id}>{t("Reconnect")}</button>
                   <button type="button" className="is-danger" disabled={busy === state.id} onClick={() => void run(state.id, async () => {
                     await repositoryProviderSettings.disconnect(state.id);
-                    return { tone: "ok", text: `${state.label} disconnected. Local projects and Git history are unchanged.` };
-                  })}>Disconnect</button>
+                    return { tone: "ok", text: t("{name} disconnected. Local projects and Git history are unchanged.", { name: state.label }) };
+                  })}>{t("Disconnect")}</button>
                 </> : <button type="button" className="is-primary" disabled={busy === state.id} onClick={() => setOpen(current => current === state.id ? null : state.id)} aria-expanded={open === state.id}>
-                  Connect
+                  {t("Connect")}
                 </button>}
               </div>
-              {message ? <p role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "repository-provider-error" : "repository-provider-ok"}>{message.text}</p> : null}
+              {message ? <p role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "repository-provider-error" : "repository-provider-ok"}>{t(message.text)}</p> : null}
               {open === state.id ? <ProviderConnectForm state={state} autoFocus openDockOnConnect reconnect={state.connection.status !== "NOT_CONNECTED"}
-                onCancel={() => setOpen(null)} onConnected={async () => { setOpen(null); setMessages(current => ({ ...current, [state.id]: { tone: "ok", text: `${state.label} connected.` } })); await load(); }} /> : null}
+                onCancel={() => setOpen(null)} onConnected={async () => { setOpen(null); setMessages(current => ({ ...current, [state.id]: { tone: "ok", text: t("{name} connected.", { name: state.label }) } })); await load(); }} /> : null}
             </article>
           );
         })}

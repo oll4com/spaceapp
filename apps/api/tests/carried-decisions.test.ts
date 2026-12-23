@@ -11,6 +11,16 @@ const rule = (id: string, question: string) => ({ ask: { question, options: ["Ap
   answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: id } } });
 
 describe("Lost Needs you decisions", () => {
+  it("23/12: a card from an Engineer Copilot CLI tab opens that tab inside the copilot; another pane's card keeps its link", async () => {
+    const service = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(undefined, true), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
+      recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }) });
+    service.setEngineerLead(async (_owner, paneId) => paneId === "pane:tab" ? { id: "pane:lead", roomId: "room:lead" } : null);
+    const raise = (paneId: string) => service.raise({ ownerUserId: owner, roomId: "room:r1", paneId, source: "NOUS", kind: "NEEDS_HANDS", severity: "ATTENTION", title: paneId, body: "b",
+      link: { roomId: "room:r1", paneId }, dedupeKey: paneId, telegram: null });
+    expect(await raise("pane:tab")).toMatchObject({ paneId: "pane:tab", link: { roomId: "room:lead", paneId: "pane:lead", target: "cli:pane:tab" } });
+    expect((await raise("pane:other")).link).toMatchObject({ roomId: "room:r1", paneId: "pane:other" });
+  });
+
   it("applies the answer to the card the operator saw, asks the merged rules again one by one, and runs once", async () => {
     const repository = new InMemorySpaceNotificationsRepository(undefined, true);
     const service = createNotificationService({ repository, eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,

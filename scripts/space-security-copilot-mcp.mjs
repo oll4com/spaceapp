@@ -10,6 +10,7 @@ import { execFile } from "node:child_process";
 import readline from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mcpText } from "./lib/mcp-result.mjs";
+import { STATED, stated } from "./lib/stated-ask.mjs";
 
 const protocolVersion = "2025-11-25";
 const serverInfo = { name: "space-securitycopilot", version: "0.1.0" };
@@ -23,10 +24,6 @@ const memoryKind = { type: "string", enum: ["HOST", "RULE", "FACT", "LESSON", "E
 const engineerFlag = { type: "object", description: "Only when the card needs a SpaceApp code change: hands it to the Engineer Copilot as a project (answer engineer.projectId; projectId null = no lead pane, so say the change in your report for Nous). Title and brief are yours: what is wrong and where.", properties: {
   kind: { type: "string", enum: ["UPGRADE", "AUTOMATION", "IMPROVEMENT", "FIX", "CHECK"] }, title: text(200), brief: text(20000),
   areas: { type: "array", items: { type: "string", minLength: 1, maxLength: 300 }, description: "Repo-relative paths or globs it touches, if known (apps/api/src/x/**)." } }, required: ["title", "brief"], additionalProperties: false };
-// Operator 12/12 (Needs you stage 6): an ask that becomes a card says what it is about and why it needs the operator, or it is refused.
-const STATED = " The ask also says what it is about (about) and why it needs the operator and not you or Nous (why), or it is refused.";
-const stated = { about: { type: "string", minLength: 10, maxLength: 200, description: "Required with an ask: what this is and which account, client or project, for an operator who has never heard of it." },
-  why: { type: "string", minLength: 10, maxLength: 300, description: "Required with an ask: why this needs the operator and not you or Nous." } };
 function tool(name, description, properties = {}, required = []) {
   return { name: `space_security_${name}`, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
 }
@@ -49,7 +46,7 @@ export const toolDefinitions = [
   tool("findings", "Findings with structured fields only (advisory id, CVE aliases, sources, severity, CVSS, KEV, installed and fixed version, references). Open ones by default.", {
     hostId: id("sechost"), all: { type: "boolean" }, limit: { type: "integer", minimum: 1 }
   }),
-  tool("finding_update", "Record your triage: TRIAGING, FIXING, MITIGATED (a stopgap holds), NOT_AFFECTED (with the evidence), ACCEPTED (P2/P3; a P0/P1 only with questionId: your space_security_ask naming the finding id that the operator answered yes) or FIXED.", {
+  tool("finding_update", "Record your triage: TRIAGING, FIXING, MITIGATED (a stopgap holds), NOT_AFFECTED (with the evidence), ACCEPTED (P2/P3; a P0/P1 only with questionId: your space_security_ask with findingId, answered Accept the risk) or FIXED.", {
     findingId: id("secfind"), status: { type: "string", enum: ["TRIAGING", "FIXING", "MITIGATED", "NOT_AFFECTED", "ACCEPTED", "FIXED"] }, note: text(2000), engineer: engineerFlag, questionId: id("secevt")
   }, ["findingId", "status", "note"]),
   tool("exclude_hosts", "Add or remove hosts (sechost ids) in Settings → excludedHosts, only on the operator's order: an excluded host gets no inventory and no action. Returns the excluded list.", {
@@ -77,7 +74,7 @@ export const toolDefinitions = [
   tool("brief_done", "Close a brief with a few lines on what you did (the operator and Nous read it); failed=true with the reason when it cannot be done.", {
     briefId: id("secevt"), summary: text(2000), failed: { type: "boolean" }
   }, ["briefId", "summary"]),
-  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them." + STATED, { ...stated, question: text(2000), options: { type: "array", items: text(200), maxItems: 6 } }, ["question"]),
+  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them. To accept a P0/P1 finding's risk pass findingId: its answers are fixed (Accept the risk / Keep it open) and only Accept the risk lets space_security_finding_update take ACCEPTED with this questionId." + STATED, { ...stated, question: text(2000), options: { type: "array", items: text(200), maxItems: 6 }, findingId: id("secfind") }, ["question"]),
   tool("wait", "Wait (up to waitMs, at most 50 s; call again to keep waiting) until a question is answered or a review decided.", { eventId: id("secevt"), waitMs: { type: "integer", minimum: 0, maximum: 50000 } }, ["eventId"]),
   tool("note", "Add a line to the pane's activity (a milestone the operator should see).", { message: text(2000) }, ["message"]),
   tool("memory_recall", "Recall the copilot's own memory (host facts, the operator's rules, accepted exceptions, lessons, playbooks): do this for a host before you change anything on it.", {
@@ -98,7 +95,7 @@ export function securityEndpoint(env) {
 }
 function safeErrorMessage(value) {
   const message = value instanceof Error ? value.message : String(value || "Space Security Copilot request failed.");
-  return message.replace(/clibrowser\.v1\.[A-Za-z0-9_.-]+/g, "[REDACTED]").replace(/(authorization|cookie|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]").slice(0, 1000);
+  return message.replace(/clibrowser\.v1\.[A-Za-z0-9_.-]+/g, "[REDACTED]").replace(/(authorization|cookie|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]");
 }
 async function requestJson(path, init = {}) {
   const endpoint = securityEndpoint(process.env);

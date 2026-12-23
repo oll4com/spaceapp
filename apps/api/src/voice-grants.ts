@@ -8,7 +8,8 @@ import { getLiveAudioProvider, SPACE_AGENT_HOME, SPACE_INSTALL_ROOT, type LiveAu
  * `~/.config/space` (where the grant signups saved them). They stay on the server.
  */
 export type LiveKitKeys = { url: string; apiKey: string; apiSecret: string };
-export type GrantKeys = { livekit?: LiveKitKeys; cartesia?: string; cartesiaAdmin?: string; murf?: string; assemblyai?: string };
+export type GrantKeys = { livekit?: LiveKitKeys; cartesia?: string; cartesiaAdmin?: string; murf?: string; assemblyai?: string; civo?: string;
+  upcloud?: string; fishAudio?: string; adaption?: string; make?: string; deepgram?: string };
 export type GrantSttEngine = "assemblyai" | "cartesia" | "livekit";
 export type GrantTtsEngine = "murf" | "cartesia" | "livekit";
 export type GrantVoicePlan = {
@@ -26,6 +27,14 @@ const SOURCES = {
   // Cartesia's usage API takes only an admin key (the Used meter, program-meters.ts).
   cartesiaAdmin: { fileEnv: "SPACE_CARTESIA_ADMIN_KEY_FILE", keyEnv: "CARTESIA_ADMIN_API_KEY", file: "space-cartesia-admin.key", home: "cartesia-admin.key", label: "Cartesia admin" },
   murf: { fileEnv: "SPACE_MURF_KEY_FILE", keyEnv: "MURF_API_KEY", file: "space-murf.key", home: "murf.key", label: "Murf AI" },
+  // Civo's charges API, for the credits meter (program-meters.ts); not a voice grant.
+  civo: { fileEnv: "SPACE_CIVO_KEY_FILE", keyEnv: "CIVO_API_KEY", file: "space-civo.key", home: "civo.key", label: "Civo" },
+  // Balance reads for the same meters.
+  upcloud: { fileEnv: "SPACE_UPCLOUD_KEY_FILE", keyEnv: "UPCLOUD_TOKEN", file: "space-upcloud.key", home: "upcloud.key", label: "UpCloud" },
+  fishAudio: { fileEnv: "SPACE_FISH_AUDIO_KEY_FILE", keyEnv: "FISH_AUDIO_API_KEY", file: "space-fish-audio.key", home: "fish-audio.key", label: "Fish Audio" },
+  adaption: { fileEnv: "SPACE_ADAPTION_KEY_FILE", keyEnv: "ADAPTION_API_KEY", file: "space-adaption.key", home: "adaption.key", label: "Adaption" },
+  make: { fileEnv: "SPACE_MAKE_KEY_FILE", keyEnv: "MAKE_API_KEY", file: "space-make.key", home: "make-api.key", label: "Make" },
+  deepgram: { fileEnv: "SPACE_DEEPGRAM_BILLING_KEY_FILE", keyEnv: "DEEPGRAM_BILLING_API_KEY", file: "space-deepgram-billing.key", home: "deepgram-billing.key", label: "Deepgram billing" },
   assemblyai: { fileEnv: "SPACE_ASSEMBLYAI_KEY_FILE", keyEnv: "ASSEMBLYAI_API_KEY", file: "space-assemblyai.key", home: "assemblyai.key", label: "AssemblyAI" }
 } as const;
 const grantFiles = (grant: keyof typeof SOURCES, env: NodeJS.ProcessEnv) =>
@@ -49,7 +58,7 @@ export async function readGrantKeys(env: NodeJS.ProcessEnv = process.env): Promi
   keys.livekit = env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET && env.LIVEKIT_URL
     ? { url: env.LIVEKIT_URL, apiKey: env.LIVEKIT_API_KEY, apiSecret: env.LIVEKIT_API_SECRET }
     : parseLiveKitEnv((await firstFile(grantFiles("livekit", env))) ?? "");
-  for (const grant of ["cartesia", "cartesiaAdmin", "murf", "assemblyai"] as const) keys[grant] = env[SOURCES[grant].keyEnv]?.trim() || await firstFile(grantFiles(grant, env));
+  for (const grant of ["cartesia", "cartesiaAdmin", "murf", "assemblyai", "civo", "upcloud", "fishAudio", "adaption", "make", "deepgram"] as const) keys[grant] = env[SOURCES[grant].keyEnv]?.trim() || await firstFile(grantFiles(grant, env));
   if (!keys.livekit) delete keys.livekit;
   return keys;
 }

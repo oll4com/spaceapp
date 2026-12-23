@@ -28,6 +28,7 @@ function setup(answers: Array<(body: { model: string; messages: Array<{ role: st
     inbox: async () => ({ badge: 2, threads: [{ title: "Invoice from Acme" }] }),
     recentMessages: async () => messages,
     addMessage: vi.fn(async (input) => { const message = { id: `m${messages.length + 1}`, ...input, createdAt: new Date().toISOString() } as unknown as NousMessage; messages.push(message); return message; }),
+    operatorMessageByClientId: async (_owner: string, clientId: string) => messages.find((message) => message.kind === "OPERATOR" && message.meta.clientId === clientId) ?? null,
     send: vi.fn(async () => ({ id: "handoff:1" }) as unknown as NousMessage),
     saveNote: vi.fn(async () => undefined),
     audit: vi.fn(async () => undefined), warn: vi.fn(),
@@ -259,6 +260,23 @@ describe("Nous Live's realtime voice (nous_msg:7f739948)", () => {
     expect(handoff).toMatchObject({ handoff: { messageId: "handoff:1" }, event: { tool: "ask_nous", ok: true } });
     expect(deps.send).toHaveBeenCalledWith("user:1", expect.stringContaining("Operator: Deploy the fix"), expect.objectContaining({ person: true, clientId: "c2:handoff" }));
     await expect(live.realtimeTool(caller, { sessionId: "nous_live:other", name: "time_now" })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("writes an exchange the phone repeats once, also after silence closed its session", async () => {
+    let at = Date.now();
+    const { live, messages } = setup([], { now: () => at });
+    const { sessionId } = live.start(caller);
+    const exchange = { sessionId, heard: "Deploy the fix", said: "Passing it on.", clientId: "c1" };
+    const [first, second] = await Promise.all([live.realtimeExchange(caller, exchange), live.realtimeExchange(caller, exchange)]);
+    expect(second.userMessageId).toBe(first.userMessageId);
+    at += NOUS_LIVE_SILENCE_CLOSE_MS + 1;
+    await live.realtimeExchange(caller, exchange);
+    expect(messages).toHaveLength(2);
+    await live.realtimeExchange(caller, { ...exchange, heard: "And tell me", clientId: "c2" });
+    expect(messages.map((message) => message.content)).toEqual(["Deploy the fix", "Passing it on.", "And tell me", "Passing it on."]);
+    // The late lines never open the closed session again.
+    await expect(live.realtimeTool(caller, { sessionId, name: "time_now" })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(live.realtimeExchange(caller, { sessionId, heard: "No id", said: "" })).rejects.toMatchObject({ statusCode: 409 });
   });
 
   it("saves the chosen voice through setVoiceChoice and rejects unknown providers", async () => {

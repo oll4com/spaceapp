@@ -16,6 +16,7 @@ import { managedBox } from "./app-version.js";
 import type { SpaceApiConfig } from "./config.js";
 import { DemoCredentialStore } from "./demo-projects/credentials.js";
 import { DemoProjectsService } from "./demo-projects/service.js";
+import { localAuthSecret } from "./local-auth.js";
 
 // The services createApp builds from config when its options supply none: PostgreSQL-backed when the store is, else in
 // memory (app diagnostics then write under a per-process temporary root removed on dispose).
@@ -58,7 +59,8 @@ export function createDefaultStore(config: SpaceApiConfig): SpaceStore {
       codexLbBaseUrl: config.codexLbBaseUrl,
       mcpServerConfigs: config.mcpServerConfigs ?? [],
       mcpConfigError: config.mcpConfigError ?? null,
-      managedBox: managedBox(config)
+      managedBox: managedBox(config),
+      localOwner: Boolean(localAuthSecret(process.env))
     }, {
       idleTimeoutMillis: config.databasePoolIdleTimeoutMs,
       connectionTimeoutMillis: config.databasePoolConnectionTimeoutMs

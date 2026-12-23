@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute } from "node:path";
 import { z } from "zod";
 import type { Pane } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
@@ -74,6 +74,13 @@ export function createCliUserHosting(options: {
       return !opener || opener === actorId || await defaultHostAllowed(opener);
     },
     onUserCliHost: async (paneId: string) => Boolean(sockets?.[(await paneHostUser(paneId)) ?? ""]),
+    /** Where the launcher mounts the OpenCode control files of a user's container, and its name on the compose network; null on the default host. */
+    openCodeHost: async (paneId: string) => {
+      const socket = sockets?.[(await paneHostUser(paneId)) ?? ""];
+      if (!socket) return null;
+      const slug = basename(dirname(socket));
+      return { stateRoot: `/run/spaceapp-opencode-users/${slug}`, serverHost: `spaceapp-cli-${slug}` };
+    },
     userRegistry: createUserRuntimeRegistries(config, sockets)
   };
 }

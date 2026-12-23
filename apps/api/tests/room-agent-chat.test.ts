@@ -73,7 +73,7 @@ function fixture(options: { steps?: Step[]; tier?: AdvancedMissionModelSelection
     answerCli: vi.fn(async () => ({})),
     controlExecute: vi.fn(async (_actorId, command) => completedOperation(command, "Done.")),
     controlCall: vi.fn(async () => ({ ok: true })),
-    openPanes: vi.fn(async () => ["Cody"]),
+    openPanes: vi.fn(async () => [{ id: "pane:cody", name: "Cody" }]),
     search: vi.fn(async () => "Opened Google search."),
     ...options.tools
   };

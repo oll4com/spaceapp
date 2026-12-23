@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { NousNote } from "@space/db";
 import { fitWhole, foldWords, NOUS_RETRIEVED_SECTION_CHARS } from "./retrieval.js";
 import { nousProtectedNote } from "./memory-authority.js";
+import { LESSON_INCIDENT, LESSON_MERGED } from "../space-lines.js";
 
 /**
  * Nous's lessons as a memory (operator 31/10 16:25 BKK «Από εκατοντάδες σημειώσεις βλέπω μόνο τις 5 πιο πρόσφατες… φτιάξε μια νέα λογική
@@ -30,13 +31,11 @@ export async function within<T>(work: Promise<T>, ms: number): Promise<T | null>
   const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); timer.unref?.(); });
   try { return await Promise.race([work, late]); } finally { clearTimeout(timer); }
 }
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+// format: id-prefix
 export const isLessonNote = (key: string) => /^lessons(?:-|$)/.test(key);
+// Technical: bge-m3 reads at most 8,192 tokens, so text past 10,000 (documents) or 4,000 (queries) characters would not change the vector; matches are shown whole.
 const lessonText = (note: NousNote) => `${note.key}\n${note.text}`.slice(0, 10_000);
 const hashOf = (note: NousNote) => createHash("sha256").update(lessonText(note)).digest("hex");
-/** An answer that says the work is done, ready or fixed (Greek and English, accents folded). */
-export const NOUS_DONE_CLAIM = /\b(?:done|ready|fixed|shipped|deployed|works now|is live)\b|εγινε|ετοιμ|διορθω|φτιαχτηκε|φτιαξαμε|ολοκληρωθηκε|δουλευει πια|λειτουργει πια/;
-export const claimsDone = (text: string) => NOUS_DONE_CLAIM.test(fold(text));
 
 export interface LessonMatch { key: string; text: string; updatedAt: string; similarity: number | null; shared: string[] }
 
@@ -200,23 +199,23 @@ export function createNousLessons(deps: NousLessonsDeps) {
   }
 
   /** Merges lessons of one cause: each source's text joins the target as an incident, then the source goes (its text is in the target first). */
-  async function merge(owner: string, into: string, from: string[]): Promise<string> {
+  async function merge(owner: string, into: string, from: string[]): Promise<{ merged: boolean; refused?: true; text: string }> {
     if (!deps.setNote) throw new Error("Lessons cannot be written here.");
     const notes = await deps.notes(owner);
     const target = notes.find((note) => note.key === into && isLessonNote(note.key));
-    if (!target) return `No lesson ${into}.`;
+    if (!target) return { merged: false, text: `No lesson ${into}.` };
     const sources = from.filter((key) => key !== into).map((key) => notes.find((note) => note.key === key && isLessonNote(note.key)));
     const missing = from.filter((key, position) => key !== into && !sources[position]);
     const found = sources.filter((note): note is NousNote => Boolean(note));
-    if (!found.length) return `Nothing merged: ${missing.join(", ") || "no source"} ${missing.length === 1 ? "is" : "are"} not a lesson.`;
+    if (!found.length) return { merged: false, text: `Nothing merged: ${missing.join(", ") || "no source"} ${missing.length === 1 ? "is" : "are"} not a lesson.` };
     // 9/11 REVIEW (9 of 12 groups refused): the one operator instruction of a group is the target, so it keeps its own source and note.
     const kept = [target, ...found].filter((note) => nousProtectedNote(note.key, note.text));
-    if (kept.length > 1) return `Nothing merged: operator instructions keep their own source and note (${kept.map((note) => note.key).join(", ")}); merge the others into one of them.`;
+    if (kept.length > 1) return { merged: false, refused: true, text: `Nothing merged: operator instructions keep their own source and note (${kept.map((note) => note.key).join(", ")}); merge the others into one of them.` };
     const head = kept[0] ?? target;
     const rest = [target, ...found].filter((note) => note.key !== head.key);
-    await deps.setNote(owner, head.key, [head.text.trim(), ...rest.map((note) => `--- Incident (merged from ${note.key}, ${note.createdAt ?? note.updatedAt}):\n${note.text.trim()}`)].join("\n\n"));
+    await deps.setNote(owner, head.key, [head.text.trim(), ...rest.map((note) => `${LESSON_INCIDENT} (${LESSON_MERGED} ${note.key}, ${note.createdAt ?? note.updatedAt}):\n${note.text.trim()}`)].join("\n\n"));
     for (const note of rest) await deps.setNote(owner, note.key, null);
-    return `Merged ${rest.map((note) => note.key).join(", ")} into ${head.key}${head === target ? "" : ` (the operator's instruction stays the target, not ${into})`}.${missing.length ? ` Not lessons: ${missing.join(", ")}.` : ""}`;
+    return { merged: true, text: `Merged ${rest.map((note) => note.key).join(", ")} into ${head.key}${head === target ? "" : ` (the operator's instruction stays the target, not ${into})`}.${missing.length ? ` Not lessons: ${missing.join(", ")}.` : ""}` };
   }
 
   return { recall,
@@ -242,6 +241,7 @@ export const SPACE_DEFECT_NOTE = "If this asks for something you can fix in your
 // The guard families the operator named (close and working guards, busy-pane guard, card refusals, Vault FIELD_NOT_FOUND); lookup misses and arg errors are Nous's own.
 const SPACE_GUARD = /not ready to close|\bwas not closed\b|Could not read whether the panes finished|the CLI turn still runs|\bBusy-pane guard:|\bNothing raised\.|"reason":"FIELD_NOT_FOUND/m;
 // Real operator gates (a RELEASE, EXTERNAL or DESTRUCTIVE ask) are never a Space defect.
+// format: source-code
 const OPERATOR_GATE = /"category":"(?:RELEASE|EXTERNAL|DESTRUCTIVE)"/;
 
 /** The note to append to a handler's refusal from a Space guard, or "" (ok, a HELPER turn, another refusal, or an operator gate). */

@@ -110,6 +110,12 @@ export function claudeGatewayApiKeyAccount(accounts: GatewayAccountRecord[]): Ga
   return accounts.find((account) => isClaudeApiKeyAccount(account) && account.status !== "PAUSED" && account.status !== "DEACTIVATED") ?? null;
 }
 
+/** The Claude API key account Anthropic refuses now (Console spend limit or credit used up): it has nothing left, whatever budget is set in Space. */
+export function claudeApiKeyStopped<T extends Partial<Pick<GatewayAccountRecord, "provider" | "source" | "status" | "blockedUntil">>>(accounts: T[], nowMs: number): T | null {
+  return accounts.find((account) => account.provider === "CLAUDE" && account.source === "API_KEY" && account.status === "QUOTA_EXCEEDED"
+    && !(account.blockedUntil && Date.parse(account.blockedUntil) <= nowMs)) ?? null;
+}
+
 /** Whether Space Gateway uses a Claude API key when every pooled account is out of quota. */
 export function claudeGatewayFallbackState(accounts: GatewayAccountRecord[], settings: { claudeApiKeyFallback: boolean }): "ON" | "OFF" | "NOT_ADDED" {
   return !claudeGatewayApiKeyAccount(accounts) ? "NOT_ADDED" : settings.claudeApiKeyFallback ? "ON" : "OFF";
@@ -141,7 +147,6 @@ function gatewayAccountUsage(account: GatewayAccountRecord, nowMs: number): Clau
 /** The gateway's Claude accounts as the gateway holds them, for the gateway profile's pool. */
 export function claudeGatewayPool(accounts: GatewayAccountRecord[], nowMs: number): ClaudeGatewayPoolAccount[] {
   return routedClaudeAccounts(accounts)
-    .slice(0, 50)
     .map((account) => {
       const usage = gatewayAccountUsage(account, nowMs);
       return {
@@ -228,9 +233,10 @@ export function createClaudeUsageAccountProvider(
     } : undefined;
     // The gateway account behind a subscription profile: its reset credits and the id the Resources button spends on (nous_msg:2cdc2f9a).
     const linked = usage?.email && status !== "GATEWAY" && status !== "API_KEY" ? claudeGatewayAccountFor((await gateway()) ?? [], usage.email) : null;
+    const spentUsd = apiKey && options.anthropicMonthUsd ? await options.anthropicMonthUsd().catch(() => null) : null;
     const apiKeyMonth = apiKey ? {
-      spentUsd: options.anthropicMonthUsd ? await options.anthropicMonthUsd().catch(() => null) : null,
-      budgetUsd: apiKey.settings?.anthropicMonthlyBudgetUsd ?? null
+      spentUsd,
+      budgetUsd: (claudeApiKeyStopped(apiKey.accounts ?? [], now().getTime()) && spentUsd) || (apiKey.settings?.anthropicMonthlyBudgetUsd ?? null)
     } : null;
     return {
       id: profile.profileId,
@@ -260,7 +266,7 @@ export function createClaudeUsageAccountProvider(
     const gateway = () => (accounts ??= options.gatewayAccounts ? options.gatewayAccounts().catch(() => null) : Promise.resolve(null));
     let settings: Promise<GatewayClaudeSettings | null> | null = null;
     const gatewaySettings = () => (settings ??= options.gatewaySettings ? options.gatewaySettings().catch(() => null) : Promise.resolve(null));
-    const data = await Promise.all(profiles.slice(0, 100).map((profile) => account(profile, gateway, gatewaySettings)));
+    const data = await Promise.all(profiles.map((profile) => account(profile, gateway, gatewaySettings)));
     const collectedAt = now();
     const value = claudeUsageAccountListSchema.parse({
       data,

@@ -4,7 +4,7 @@ import {
   type VaultAuditEvent, type VaultAuditRecord, type VaultEnrollment, type VaultItemMetadata, type VaultItemRecord, type VaultItemRecordInput, type VaultNoncePurpose,
   type VaultRecovery, newVaultHandle, vaultAuditEventSchema, vaultCanonicalJson, vaultDelegationCertificateSchema, vaultDigest,
   vaultEnrollmentSchema, vaultFillEnvelopesSchema, vaultItemRecordSchema, vaultRecoverySchema, vaultSymmetricEnvelopeSchema,
-  vaultInboxKeyRequestSchema, vaultPendingSecretSchema, vaultSignupGrantCertificateSchema, type VaultPendingSecret
+  vaultInboxKeyRequestSchema, vaultPendingSecretSchema, vaultSignupGrantCertificateSchema, type VaultPendingSecret, type GatewayFreeKeyProvider
 } from "@space/contracts";
 import { createSpacePgPool, type PgClientLike, type PgPoolLike } from "./space-store.js";
 
@@ -529,9 +529,9 @@ export class PostgresVaultRepository {
   // API key handoff (operator request 2026-10-22, plan clipboard:-qvpC_Q0rAVg): a key the operator pasted, sealed by the API
   // (ConnectorCrypto, a string here), taken once by one of the owner's panes and deleted once that pane wrote it where it belongs.
   // Kept keys (migration 0256, operator request 2026-10-26): stay after use, for any of the owner's panes, and may never expire.
-  async addHandoffKey(owner: string, input: { id: string; label: string; valueSealed: string; expiresAt: string | null; kept?: boolean; savedBy?: string | null }): Promise<boolean> {
-    const result = await this.pool.query(`INSERT INTO vault_handoff_keys (id, owner_user_id, label, value_sealed, expires_at, kept, saved_by)
-      SELECT $1, $2, $3, $4, $5, $6, $7 FROM users WHERE id = $2 AND disabled_at IS NULL`, [input.id, owner, input.label, input.valueSealed, input.expiresAt, input.kept ?? false, input.savedBy ?? null]);
+  async addHandoffKey(owner: string, input: { id: string; label: string; valueSealed: string; expiresAt: string | null; kept?: boolean; savedBy?: string | null; gatewayProvider?: GatewayFreeKeyProvider | null }): Promise<boolean> {
+    const result = await this.pool.query(`INSERT INTO vault_handoff_keys (id, owner_user_id, label, value_sealed, expires_at, kept, saved_by, gateway_provider)
+      SELECT $1, $2, $3, $4, $5, $6, $7, $8 FROM users WHERE id = $2 AND disabled_at IS NULL`, [input.id, owner, input.label, input.valueSealed, input.expiresAt, input.kept ?? false, input.savedBy ?? null, input.gatewayProvider ?? null]);
     return ((result as { rowCount?: number | null }).rowCount ?? 0) === 1;
   }
   /** The owner's keys, newest first, never a value; a key past its expiry loses its value here. */
@@ -558,21 +558,22 @@ export class PostgresVaultRepository {
       WHERE id = $2 AND owner_user_id = $1 AND (kept OR (used_at IS NULL AND taken_by_pane_id = $3))`, [owner, id, paneId]);
     return ((result as { rowCount?: number | null }).rowCount ?? 0) === 1;
   }
-  /** Every enabled user's kept keys that still hold a value, sealed (the API's Space Gateway reconcile opens them); oldest first. */
-  async listKeptKeySeals(): Promise<Array<{ owner: string; id: string; label: string; valueSealed: string }>> {
-    return (await this.pool.query<{ owner: string; id: string; label: string; valueSealed: string }>(`SELECT k.owner_user_id AS owner, k.id, k.label, k.value_sealed AS "valueSealed"
+  /** Every enabled user's kept keys for a Space Gateway pool that still hold a value, sealed (the API's reconcile opens them); oldest first. */
+  async listGatewayKeySeals(): Promise<Array<{ owner: string; id: string; label: string; valueSealed: string; gatewayProvider: GatewayFreeKeyProvider }>> {
+    return (await this.pool.query<{ owner: string; id: string; label: string; valueSealed: string; gatewayProvider: GatewayFreeKeyProvider }>(`SELECT k.owner_user_id AS owner, k.id, k.label,
+        k.value_sealed AS "valueSealed", k.gateway_provider AS "gatewayProvider"
       FROM vault_handoff_keys k JOIN users u ON u.id = k.owner_user_id AND u.disabled_at IS NULL
-      WHERE k.kept AND k.value_sealed IS NOT NULL AND (k.expires_at IS NULL OR k.expires_at > now()) ORDER BY k.created_at`)).rows;
+      WHERE k.kept AND k.gateway_provider IS NOT NULL AND k.value_sealed IS NOT NULL AND (k.expires_at IS NULL OR k.expires_at > now()) ORDER BY k.created_at`)).rows;
   }
   /** The sealed value for the owner's own dock to show or edit (operator request 2026-11-12); null when unknown, used or expired. */
   async handoffKeySeal(owner: string, id: string): Promise<string | null> {
     return (await this.pool.query<{ valueSealed: string }>(`SELECT value_sealed AS "valueSealed" FROM vault_handoff_keys
       WHERE owner_user_id = $1 AND id = $2 AND value_sealed IS NOT NULL AND (expires_at IS NULL OR expires_at > now())`, [owner, id])).rows[0]?.valueSealed ?? null;
   }
-  /** The owner's edit of a key that still holds a value: label, value and kept; times and panes stay. */
-  async updateHandoffKey(owner: string, id: string, input: { label: string; valueSealed: string; kept: boolean }): Promise<boolean> {
-    const result = await this.pool.query(`UPDATE vault_handoff_keys SET label = $3, value_sealed = $4, kept = $5
-      WHERE owner_user_id = $1 AND id = $2 AND value_sealed IS NOT NULL AND (expires_at IS NULL OR expires_at > now())`, [owner, id, input.label, input.valueSealed, input.kept]);
+  /** The owner's edit of a key that still holds a value: label, value, kept and its Gateway pool; times and panes stay. */
+  async updateHandoffKey(owner: string, id: string, input: { label: string; valueSealed: string; kept: boolean; gatewayProvider: GatewayFreeKeyProvider | null }): Promise<boolean> {
+    const result = await this.pool.query(`UPDATE vault_handoff_keys SET label = $3, value_sealed = $4, kept = $5, gateway_provider = $6
+      WHERE owner_user_id = $1 AND id = $2 AND value_sealed IS NOT NULL AND (expires_at IS NULL OR expires_at > now())`, [owner, id, input.label, input.valueSealed, input.kept, input.gatewayProvider]);
     return ((result as { rowCount?: number | null }).rowCount ?? 0) === 1;
   }
   async deleteHandoffKey(owner: string, id: string): Promise<boolean> {
@@ -605,7 +606,7 @@ export class PostgresVaultRepository {
   /**
    * The linked Vault's state lands here in one transaction, audited once as LINK_SYNC (SYSTEM). The same vault id only: a different
    * vault of this owner is refused (VAULT_DIFFERS; its person decides), unless replaceEmpty and it holds nothing (no item, nothing
-   * pending, no agent access): then it is dropped and the linked one lands in its place. No vault yet: it is created with the linked one's id.
+   * pending, no agent access, no live sign-up grant): then it is dropped and the linked one lands in its place. No vault yet: it is created with the linked one's id.
    */
   async applyLinkSync(owner: string, input: {
     vault?: Omit<VaultEnrollment, "vaultId"> & { vaultId: string; recovery: VaultRecovery | null; epoch: number; inbox: { publicKey: string; privateKeyEnvelope: unknown } | null };
@@ -625,8 +626,10 @@ export class PostgresVaultRepository {
       let vault = await this.lock(client, owner);
       let replaced: string | null = null;
       if (vault && next && next.vaultId !== vault.id) {
-        // Operator 23/11 (nous_msg:931c907c): a pinned link may replace a Vault only while it holds nothing; one item, waiting login or agent access keeps it.
-        const held = await client.query(`SELECT 1 FROM vault_items WHERE vault_id = $1 UNION ALL SELECT 1 FROM vault_pending WHERE vault_id = $1 LIMIT 1`, [vault.id]);
+        // Operator 23/11 (nous_msg:931c907c): a pinned link may replace a Vault only while it holds nothing; one item, waiting login or agent access keeps it,
+        // and so does a live sign-up grant, which the DELETE would cascade away (REV1127-008, 23/12).
+        const held = await client.query(`SELECT 1 FROM vault_items WHERE vault_id = $1 UNION ALL SELECT 1 FROM vault_pending WHERE vault_id = $1
+          UNION ALL SELECT 1 FROM vault_signup_grants WHERE vault_id = $1 AND revoked_at IS NULL AND expires_at > now() LIMIT 1`, [vault.id]);
         if (!input.replaceEmpty || vault.agentAccess || held.rows.length) throw new VaultConflictError("VAULT_DIFFERS");
         await client.query(`DELETE FROM vaults WHERE id = $1`, [vault.id]);
         replaced = vault.id;
@@ -684,11 +687,13 @@ export interface VaultHandoffKey {
   hasValue: boolean;
   kept: boolean;
   savedBy: string | null;
+  /** The Space Gateway pool it joins; null: a password or another key. */
+  gatewayProvider: GatewayFreeKeyProvider | null;
 }
-interface HandoffRow { id: string; label: string; createdAt: Date | string; expiresAt: Date | string | null; takenAt: Date | string | null; takenByPaneId: string | null; usedAt: Date | string | null; usedByPaneId: string | null; hasValue: boolean; kept: boolean; savedBy: string | null }
+interface HandoffRow { id: string; label: string; createdAt: Date | string; expiresAt: Date | string | null; takenAt: Date | string | null; takenByPaneId: string | null; usedAt: Date | string | null; usedByPaneId: string | null; hasValue: boolean; kept: boolean; savedBy: string | null; gatewayProvider: GatewayFreeKeyProvider | null }
 const handoffColumns = `k.id, k.label, k.created_at AS "createdAt", k.expires_at AS "expiresAt", k.taken_at AS "takenAt", k.taken_by_pane_id AS "takenByPaneId",
-  k.used_at AS "usedAt", k.used_by_pane_id AS "usedByPaneId", (k.value_sealed IS NOT NULL) AS "hasValue", k.kept, k.saved_by AS "savedBy"`;
+  k.used_at AS "usedAt", k.used_by_pane_id AS "usedByPaneId", (k.value_sealed IS NOT NULL) AS "hasValue", k.kept, k.saved_by AS "savedBy", k.gateway_provider AS "gatewayProvider"`;
 const fromHandoffRow = (row: HandoffRow): VaultHandoffKey => ({
   id: row.id, label: row.label, createdAt: iso(row.createdAt), expiresAt: row.expiresAt === null ? null : iso(row.expiresAt), takenAt: row.takenAt === null ? null : iso(row.takenAt), takenByPaneId: row.takenByPaneId,
-  usedAt: row.usedAt === null ? null : iso(row.usedAt), usedByPaneId: row.usedByPaneId, hasValue: row.hasValue, kept: row.kept, savedBy: row.savedBy
+  usedAt: row.usedAt === null ? null : iso(row.usedAt), usedByPaneId: row.usedByPaneId, hasValue: row.hasValue, kept: row.kept, savedBy: row.savedBy, gatewayProvider: row.gatewayProvider
 });

@@ -1,13 +1,13 @@
 import type {} from "../request-context.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ENGINEER_CLOSED_STATUSES, ENGINEER_EVENT_TYPES, ENGINEER_PROJECT_STATUSES, engineerCopilotPaneSettingsSchema, engineerEventIdSchema, engineerMemoryIdSchema, engineerMemoryKindSchema, engineerProjectIdSchema, engineerProjectStatusSchema, type Pane } from "@space/contracts";
+import { ENGINEER_CLOSED_STATUSES, ENGINEER_EVENT_TYPES, ENGINEER_PROJECT_STATUSES, engineerCopilotOn, engineerCopilotPaneSettingsSchema, engineerEventIdSchema, engineerMemoryIdSchema, engineerMemoryKindSchema, engineerProjectIdSchema, engineerProjectStatusSchema, isEngineerTab, type Pane } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { assertMonitoringPerson } from "../monitoring-copilot/routes.js";
 import { engineerMemoryCreateSchema, engineerTriageSchema, type EngineerCopilotService } from "./service.js";
 
 export interface EngineerCopilotRouteDependencies {
-  store: Pick<SpaceStore, "getPane">;
+  store: Pick<SpaceStore, "getPane" | "getUserSettings" | "listRooms" | "listPanes">;
   routeOptions: Record<string, unknown>;
   authenticatedOwner(request: FastifyRequest): Promise<string>;
   assertPaneAccess(request: FastifyRequest, pane: Pane): Promise<void>;
@@ -46,10 +46,12 @@ export function registerEngineerCopilotRoutes(app: FastifyInstance, service: Eng
     // Open projects come whole: the board, the counts and the open questions read them.
     const [open, finished, feed, talk] = await Promise.all([service.projects(owner, OPEN_STATUSES), service.projects(owner, [...ENGINEER_CLOSED_STATUSES], { limit: finishedCount + 1, recent: true }),
       service.events(owner, { types: FEED_TYPES, limit: eventCount + 1 }), service.events(owner, { types: ["QUESTION", "ANSWER"] })]);
+    // Every room: a worker opened before 23/12 runs outside the lead's room, and this strip is the only place that shows it.
+    const tabs = (await Promise.all((await deps.store.listRooms(owner)).map((room) => deps.store.listPanes(room.id, false, true)))).flat().filter(isEngineerTab);
     const page = feed.slice(0, eventCount), shown = new Set(page.map((event) => event.id)), openIds = new Set(open.map((project) => project.id));
     // Past the page only an open project's questions and answers can still wait on the operator; they are older than the page, so appending keeps newest first.
     const waiting = talk.filter((event) => !shown.has(event.id) && (!event.projectId || openIds.has(event.projectId)));
-    return { metadata, projects: [...open, ...finished.slice(0, finishedCount)], events: [...page, ...waiting],
+    return { metadata, enabled: engineerCopilotOn(await deps.store.getUserSettings(owner)), projects: [...open, ...finished.slice(0, finishedCount)], events: [...page, ...waiting], tabs,
       more: { events: feed.length > eventCount, finished: finished.length > finishedCount } };
   });
   app.put(`${base}/settings`, routeOptions, async (request) => {
@@ -61,7 +63,7 @@ export function registerEngineerCopilotRoutes(app: FastifyInstance, service: Eng
   app.post(`${base}/projects`, routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);
     const body = z.object({}).passthrough().parse(request.body ?? {});
-    const result = await service.submit(owner, { ...body, source: "OPERATOR" }, service.metadata(pane).settings, pane.id);
+    const result = await service.submit(owner, { ...body, source: "OPERATOR" }, pane.id);
     await deps.audit(request, "engineer_copilot.project.submit", result.project.id, { paneId: pane.id, duplicateOf: result.duplicateOf });
     return result;
   });

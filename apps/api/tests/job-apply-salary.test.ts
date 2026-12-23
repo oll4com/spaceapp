@@ -104,6 +104,18 @@ describe("Job Copilot salary research", () => {
     await expect(readFile(cacheFile, "utf8")).rejects.toThrow();
   });
 
+  it("tries Payscale's next title on a missing page, and stops at a blocked one", async () => {
+    const root = await mkdtemp(join(tmpdir(), "space-job-salary-"));
+    roots.push(root);
+    for (const [status, pages] of [[404, 2], [403, 1]] as const) {
+      const requested: string[] = [];
+      const service = createSalaryResearch({ cacheFile: join(root, `titles-${status}.json`), now: () => new Date("2026-10-25T08:00:00Z"),
+        fetch: async (url) => { requested.push(url); return { status, text: "" }; } });
+      await service.research({ title: "Senior Software Engineer", city: "Athens", country: "Greece" }, 20);
+      expect(requested.filter((url) => url.includes("payscale")), String(status)).toHaveLength(pages);
+    }
+  });
+
   it("caches the market for 30 days per title, seniority and city; refresh reads the pages again", async () => {
     const { service, requested } = await research({ [PAYSCALE_GR]: "payscale-gr-senior-software-engineer.html", [PAYLAB_GR]: "paylab-gr-information-technology.html", [ECB]: "ecb-eurofxref-daily.xml" });
     const query = { title: "Software Engineer", seniority: "senior", city: "Athens", country: "GR" };
@@ -156,5 +168,18 @@ describe("Job Copilot salary research", () => {
     expect(matchPosition("Senior Backend Engineer (Payments)", positions)?.name).toBe("Backend developer");
     expect(matchPosition("Head Chef", positions)).toBeNull();
     expect([countryCode("Greece"), countryCode("gr"), countryCode("UK"), countryCode("United Kingdom"), countryCode("Atlantis")]).toEqual(["GR", "GR", "GB", "GB", null]);
+  });
+
+  it.each([
+    ["Germany", "DD", "DE"], ["Vietnam", "VD", "VN"], ["Serbia", "CS", "RS"], ["Serbia", "YU", "RS"], ["Myanmar (Burma)", "BU", "MM"],
+    ["Curaçao", "AN", "CW"], ["Vanuatu", "NH", "VU"], ["Zimbabwe", "RH", "ZW"], ["Yemen", "YD", "YE"], ["Russia", "SU", "RU"],
+    ["Congo - Kinshasa", "ZR", "CD"], ["Timor-Leste", "TP", "TL"], ["France", "FX", "FR"], ["Burkina Faso", "HV", "BF"], ["Benin", "DY", "BJ"]
+  ])("resolves %s and its retired code %s to %s", (name, retired, current) => {
+    expect([countryCode(name), countryCode(retired), countryCode(current)]).toEqual([current, current, current]);
+  });
+
+  it("researches Germany as DE in EUR when no currency is given", async () => {
+    const { service } = await research({});
+    expect(await service.research({ title: "Senior Software Engineer", city: "Berlin", country: "Germany" }, 10)).toMatchObject({ query: { country: "DE", currency: "EUR" } });
   });
 });

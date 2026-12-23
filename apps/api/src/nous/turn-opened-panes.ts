@@ -20,12 +20,11 @@ export const heldForOpeningTurn = (owner: string, paneId: string, at = Date.now(
  * check (sign-up address, the operator's limit, the account check) and the turn opened another pane, which met the same check. Until that pane
  * gets its work, the turn's next open is held once, naming it; a second open passes (parallel distinct work).
  */
-const HOLD_ONCE = /^(Held once|Check the account first)/;
 type Opened = { id: string; label: string | null; at: number; held?: string; named?: boolean };
 const byTurn = new Map<string, Opened[]>();
 
 /** Called after every tool call of a Nous turn (step-log-duties.ts withDutySteps). */
-export function noteTurnPanes(turnId: string, name: string, args: Record<string, unknown>, outcome: { ok: boolean; refused?: boolean; display?: string; result?: unknown },
+export function noteTurnPanes(turnId: string, name: string, args: Record<string, unknown>, outcome: { ok: boolean; refused?: boolean; heldOnce?: true; display?: string; result?: unknown },
   opened: Array<{ id: string; label: string | null }>, at = Date.now()): void {
   for (const [turn, panes] of byTurn) if (panes.every((pane) => at - pane.at >= TURN_OPENED_HOLD_MS)) byTurn.delete(turn);
   if (name === "space_open_panes" && outcome.ok) byTurn.set(turnId, [...(byTurn.get(turnId) ?? []), ...opened.map((pane) => ({ ...pane, at }))]);
@@ -33,7 +32,7 @@ export function noteTurnPanes(turnId: string, name: string, args: Record<string,
   const refs = [...(Array.isArray(args.panes) ? args.panes : []), args.pane].filter((ref): ref is string => typeof ref === "string").map((ref) => ref.toLowerCase());
   const panes = (byTurn.get(turnId) ?? []).filter((pane) => refs.includes(pane.id.toLowerCase()) || (pane.label !== null && refs.includes(pane.label.toLowerCase())));
   if (outcome.ok) byTurn.set(turnId, (byTurn.get(turnId) ?? []).filter((pane) => !panes.includes(pane)));
-  else if (outcome.refused && HOLD_ONCE.test(outcome.display ?? "")) for (const pane of panes) pane.held = String(outcome.result ?? outcome.display).replace(/\s+/g, " ").slice(0, 200);
+  else if (outcome.heldOnce) for (const pane of panes) pane.held = String(outcome.result ?? outcome.display).replace(/\s+/g, " ").slice(0, 200);
 }
 
 /** The refusal for this turn's next open while a pane it opened waits for a held brief; null when none does (or it was named once already). */

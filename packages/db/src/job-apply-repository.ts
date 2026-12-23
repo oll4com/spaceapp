@@ -239,6 +239,8 @@ export interface JobApplyRepository {
   deleteQueuedApplication(owner: string, id: string): Promise<boolean>;
   /** Applications of one site that reached `statuses` since `sinceIso` (daily pacing caps). */
   countApplications(owner: string, ats: string, statuses: string[], sinceIso: string): Promise<number>;
+  /** When the newest application of one site reached `statuses` (submission spacing); null without one. */
+  latestApplicationAt(owner: string, ats: string, statuses: string[]): Promise<string | null>;
   /** QUEUED rows in queue order (then creation order); `paneId` narrows to one pane's rows plus unassigned ones. */
   listQueue(owner: string, paneId: string | null): Promise<JobApplicationRecord[]>;
   /** Starts counting again when the campaign start is still `expected` (compare-and-set); null when it moved meanwhile. */
@@ -442,6 +444,11 @@ export class PostgresJobApplyRepository implements JobApplyRepository {
     const row = (await this.pool.query<{ count: string }>(`SELECT count(*)::text AS count FROM job_applications
       WHERE owner_user_id=$1 AND ats=$2 AND status = ANY($3::text[]) AND COALESCE(applied_at, updated_at) >= $4`, [owner, ats, statuses, sinceIso])).rows[0];
     return Number.parseInt(row?.count ?? "0", 10);
+  }
+  async latestApplicationAt(owner: string, ats: string, statuses: string[]) {
+    const row = (await this.pool.query<{ at: unknown }>(`SELECT max(COALESCE(applied_at, updated_at)) AS at FROM job_applications
+      WHERE owner_user_id=$1 AND ats=$2 AND status = ANY($3::text[])`, [owner, ats, statuses])).rows[0];
+    return iso(row?.at);
   }
   async listQueue(owner: string, paneId: string | null) {
     // A posting whose pane was closed or deleted belongs to no pane, so another Job Copilot pane can start it.

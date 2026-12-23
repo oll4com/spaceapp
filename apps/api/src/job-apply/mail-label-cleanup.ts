@@ -1,6 +1,7 @@
 import { JOB_APPLY_MAIL_LEGACY_OTHER_LABEL, JOB_APPLY_MAIL_ROOT_LABEL, type JobApplyMailCategory } from "@space/contracts";
 import { fileGmailThreads, gmailHeader, gmailMessageText, jobGmailCall, type JobApplyLabelIds } from "./gmail-organize.js";
 import { classifyApplicationMail } from "./mail-triage.js";
+import type { TextClassify } from "../text-classifier.js";
 
 export interface JobMailLabelCleanup {
   account: string;
@@ -31,7 +32,7 @@ type GmailMessage = { id?: string; labelIds?: string[]; internalDate?: string; s
  * Other just loses it, its inbox state unchanged. Once Other holds nothing the label goes (labels only: no mail is deleted). Null when
  * the mailbox has no Other label: the triage calls it every pass, so a failed run continues on the next one.
  */
-export async function cleanupJobMailLabels(input: { accessToken: string; fetchImpl?: typeof fetch; account: string; labels: JobApplyLabelIds; nowMs: number }): Promise<JobMailLabelCleanup | null> {
+export async function cleanupJobMailLabels(input: { accessToken: string; fetchImpl?: typeof fetch; account: string; labels: JobApplyLabelIds; nowMs: number; classify?: TextClassify }): Promise<JobMailLabelCleanup | null> {
   const legacy = input.labels.legacyOther;
   if (!legacy) return null;
   const call = jobGmailCall(input.accessToken, input.fetchImpl);
@@ -71,8 +72,8 @@ export async function cleanupJobMailLabels(input: { accessToken: string; fetchIm
       const headers = newest.payload?.headers;
       const received = Number(newest.internalDate);
       const text = await gmailMessageText({ accessToken: input.accessToken, fetchImpl: input.fetchImpl, messageId: newest.id, max: 6000 }).catch(() => newest.snippet ?? "");
-      category = classifyApplicationMail({ from: gmailHeader(headers, "from"), subject: gmailHeader(headers, "subject"), text,
-        receivedAt: Number.isFinite(received) && received > 0 ? new Date(received).toISOString() : null, listUnsubscribe: gmailHeader(headers, "list-unsubscribe") !== "" }, input.nowMs);
+      category = await classifyApplicationMail({ from: gmailHeader(headers, "from"), subject: gmailHeader(headers, "subject"), text,
+        receivedAt: Number.isFinite(received) && received > 0 ? new Date(received).toISOString() : null, listUnsubscribe: gmailHeader(headers, "list-unsubscribe") !== "" }, input.nowMs, input.classify);
     }
     if (category && category !== "NONE") {
       await file(threadId, input.labels.ids[category], category === "CONFIRMATION" || category === "REJECTION");

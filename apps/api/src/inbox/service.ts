@@ -88,6 +88,7 @@ interface Mirror {
 const PAGE = 200;
 const ORIGIN: Partial<Record<SpaceNotification["source"], InboxOrigin>> = { NOUS: "NOUS", AGENT: "AGENT", ROOM_AGENT: "AGENT", BROWSER_HANDOFF: "AGENT",
   COUNCIL: "AGENT", SYSTEM: "SYSTEM", ROOM_WATCHDOG: "SYSTEM" };
+// format: id-prefix
 const PLAN_KEY = /^nous:(?:plan|done):(clipboard:[\w-]+)/;
 const DONE_REQUEST = /^nous:done:(nous_msg:\S+)/;
 const DECISION_CARD = /^nous:decision:(nous_decision:\S+)/;
@@ -175,6 +176,7 @@ export function createInboxService(deps: InboxServiceDeps) {
       const place = needsYouPlace(record);
       // 17/11 (card 7454e78e): a closed pane's carried card has no pane yet is the operator's, as the pending count and Needs you list say.
       const owed = needsYouBackState(record, clock());
+      // format: id-prefix
       const forOperator = waits(record) && !heldForNous(record, clock()) && (/^nous:(?:plan|closed-pane):/.test(record.dedupeKey ?? "")
         || (record.paneId ? await paneKept(record.paneId) : false));
       const ask: InboxAsk = defined({ open: waits(record), forOperator,
@@ -498,7 +500,8 @@ export function createInboxService(deps: InboxServiceDeps) {
         const last = events.findLast((event) => event.ref?.startsWith("progress:"));
         if (last?.type !== "PROGRESS") return;
         const n = events.filter((event) => event.type === "CLOSED" && event.ref === last.ref).length;
-        await repository.append(owner, `${last.ref}:CLOSED:${n}`, { threadId, type: "CLOSED", at: iso(), actor: "You", title: "Seen", body: "", priority: "INFO", ref: last.ref! });
+        // Keyed by Thread too: two requests can share a plan, and a key the other one used is dropped without a word.
+        await repository.append(owner, `${threadId}:${last.ref}:CLOSED:${n}`, { threadId, type: "CLOSED", at: iso(), actor: "You", title: "Seen", body: "", priority: "INFO", ref: last.ref! });
         await refresh(owner, threadId, [], false);
       });
     },

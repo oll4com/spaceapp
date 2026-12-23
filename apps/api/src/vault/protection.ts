@@ -204,6 +204,7 @@ export type VaultProtection = ReturnType<typeof createVaultProtection>;
 
 const paneBrowserRoute = /^\/api\/panes\/:id\/browser(\/|$)/;
 // The owner keeps the live view and control; recordings, captures and diagnostics stay off until the filled page is gone.
+// format: url
 const ownerRefused = /^\/api\/panes\/:id\/browser\/(captures|diagnostics)(\/|$)/;
 const cliBrowserRoutes = new Set(["/api/cli/browser/actions", "/api/cli/browser/commands", "/api/cli/browser/cdp", "/api/cli/browser/cdp/status", "/api/cli/browser/context"]);
 const interactionActions = new Set(["navigate", "click", "type", "scroll", "set_viewport", "press"]);

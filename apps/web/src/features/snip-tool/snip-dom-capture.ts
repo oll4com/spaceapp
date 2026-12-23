@@ -30,9 +30,10 @@ const EMPTY_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAAL
 const INVALID_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const SKIPPED_TAGS = new Set(["SCRIPT", "NOSCRIPT", "TEMPLATE", "LINK", "STYLE", "META", "TITLE", "BASE"]);
 const FRAME_TAGS = new Set(["IFRAME", "EMBED", "OBJECT", "PORTAL", "FRAME"]);
+// format: url
 const CSS_URL = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
 const KEEP_CHILDREN_TAGS = new Set(["SELECT", "VIDEO", "AUDIO", "OBJECT", "PICTURE", "TABLE", "TBODY", "THEAD", "TR"]);
-const PRUNABLE_DISPLAY = /^(block|flex|grid|inline-block|inline-flex|inline-grid|flow-root|list-item)$/;
+const PRUNABLE_DISPLAY = ["block", "flex", "grid", "inline-block", "inline-flex", "inline-grid", "flow-root", "list-item"];
 
 /** A top-level rule plus the class names it needs; null needs means "always keep". */
 type CompiledRule = { text: string; needs: string[][] | null; children?: CompiledRule[]; header?: string };
@@ -80,7 +81,7 @@ function fetchAsDataUrl(url: string): Promise<string> {
   return cache(resourceCache, url, request, 32);
 }
 
-const DYNAMIC_PSEUDO = /:(hover|active|focus|focus-visible|focus-within)\b/;
+const DYNAMIC_PSEUDO = /:(hover|active|focus|focus-visible|focus-within)\b/; // format: css
 
 /** Splits a selector list on top-level commas. */
 function splitSelectors(list: string): string[] {
@@ -217,7 +218,7 @@ export function prepareDomCapture() {
   for (const sheet of Array.from(document.styleSheets)) if (!sheet.disabled) readSheet(sheet);
 }
 
-const PSEUDO_ELEMENT = /::?(before|after|marker|placeholder|selection|backdrop|first-line|first-letter|file-selector-button|-webkit-[\w-]+|-moz-[\w-]+)(\([^)]*\))?/g;
+const PSEUDO_ELEMENT = /::?(before|after|marker|placeholder|selection|backdrop|first-line|first-letter|file-selector-button|-webkit-[\w-]+|-moz-[\w-]+)(\([^)]*\))?/g; // format: css
 // The snapshot is one frozen moment: animations must not restart from their first keyframe.
 const FREEZE_CSS = "*,*::before,*::after{animation:none!important;transition:none!important}";
 
@@ -383,7 +384,7 @@ export async function captureDomFrame({ region, signal, scale, exclude }: DomCap
       if (a instanceof HTMLElement && b instanceof HTMLElement && a.childElementCount && !KEEP_CHILDREN_TAGS.has(a.tagName) && !touches(a)
         && !(guardSelector && a.querySelector(guardSelector))) {
         const computed = getComputedStyle(a);
-        if (PRUNABLE_DISPLAY.test(computed.display)) {
+        if (PRUNABLE_DISPLAY.includes(computed.display)) {
           b.replaceChildren();
           pin(a, b, computed);
           continue;

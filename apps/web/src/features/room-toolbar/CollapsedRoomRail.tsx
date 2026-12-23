@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import type { Room } from "@space/contracts";
 import type { IconToolbarAction } from "../../icon-toolbar.js";
 import { toggleBrowserFullscreen } from "../desktop-titlebar/fullscreen.js";
@@ -18,7 +18,8 @@ import {
   type useRailVisibility
 } from "../ui-theme/use-rail-visibility.js";
 import type { useTouchContextMenu } from "../ui-theme/use-touch-context-menu.js";
-import { Bell, ChevronLeft, ChevronRight, Crop, Keyboard, Maximize2, Minimize2, Music2, Nous, PanelLeft, PanelTopOpen, PanelsTopLeft, Star, StickyNote } from "../ui-theme/app-icons.js";
+import { Bell, ChevronLeft, ChevronRight, Crop, Keyboard, ListFilter, Maximize2, Minimize2, Music2, Nous, PanelLeft, PanelTopOpen, PanelsTopLeft, Star, StickyNote } from "../ui-theme/app-icons.js";
+import { PaneFiltersMenu, type PaneFiltersMenuState } from "../pane-filters/PaneFiltersMenu.js";
 import { VIBE_MUSIC_PANEL_ID } from "../vibe-music/vibe-music-session.js";
 import { OSK_PANEL_ID } from "./room-toolbar-actions.js";
 import type { ToolbarPopovers } from "./useToolbarPopovers.js";
@@ -43,6 +44,7 @@ export interface WorkspaceNavigationBinding {
   setWorkspaceNavigationDetail: (id: string | null) => void;
   availablePanes: number;
   emptySlots: DesktopNavigationProps["emptySlots"];
+  searchTargets: DesktopNavigationProps["searchTargets"];
 }
 
 export interface CollapsedRoomRailProps {
@@ -52,6 +54,7 @@ export interface CollapsedRoomRailProps {
   navigation: WorkspaceNavigationBinding;
   roomNavigation: { previousRoom: Room | null; nextRoom: Room | null; selectRoom: (roomId: string) => Promise<void> };
   docks: Pick<SideSurfaces, "isSideSurfaceOpen" | "activeSideSurface" | "sideSurfaceToggleLabel" | "toggleSideSurface"> & { availableDocks?: readonly SideSurface[] };
+  paneFilters: PaneFiltersMenuState;
   liveRail: LiveRail;
   onActivateLive: () => void;
   liveDisabled: boolean;
@@ -76,7 +79,7 @@ export interface CollapsedRoomRailProps {
 
 /** The floating lower rail shown while the room toolbar is hidden. */
 export function CollapsedRoomRail({
-  popovers, railVisibility, touchContext, navigation, roomNavigation, docks, liveRail, onActivateLive, liveDisabled, hasActiveRoom,
+  popovers, railVisibility, touchContext, navigation, roomNavigation, docks, paneFilters, liveRail, onActivateLive, liveDisabled, hasActiveRoom,
   paneLayoutPending, stickyWindowCount, openStickyNote, snip, isBrowserFullscreen, minimized, onShowToolbar, paneMenus
 }: CollapsedRoomRailProps) {
   const {
@@ -87,13 +90,16 @@ export function CollapsedRoomRail({
   } = popovers;
   const {
     desktopToolbarActions, roomToolbarActions, workspaceNavigationActions, workspaceDetailActionIds, isAdminMode, canAdmin, onModeChange,
-    runDesktopAction, renderDesktopCreateTools, renderWorkspaceAction, setWorkspaceNavigationDetail, availablePanes, emptySlots
+    runDesktopAction, renderDesktopCreateTools, renderWorkspaceAction, setWorkspaceNavigationDetail, availablePanes, emptySlots, searchTargets
   } = navigation;
   const { previousRoom, nextRoom, selectRoom } = roomNavigation;
   const { isSideSurfaceOpen, activeSideSurface, sideSurfaceToggleLabel, toggleSideSurface, availableDocks } = docks;
   const dockAvailable = (id: SideSurface) => !availableDocks || availableDocks.includes(id);
   const { isSnipToolOpen, setIsSnipToolOpen } = snip;
   const unread = notificationsBadge(useNotificationStore());
+  const [isPaneFiltersOpen, setIsPaneFiltersOpen] = useState(false);
+  const paneFiltersButtonRef = useRef<HTMLButtonElement>(null);
+  const closePaneFilters = useCallback(() => setIsPaneFiltersOpen(false), []);
   return (
     <div
       ref={collapsedToolbarRef}
@@ -241,6 +247,34 @@ export function CollapsedRoomRail({
           <PanelsTopLeft aria-hidden="true" />
         </button>
       ) : null}
+      {railVisibility.isVisible("pane-filters") ? (
+        <button
+          ref={paneFiltersButtonRef}
+          type="button"
+          className={`room-toolbar-visibility-button room-rail-pane-filters${isPaneFiltersOpen ? " is-active" : ""}`}
+          title={paneFilters.filters.length ? `Pane filters · ${paneFilters.filters.length}` : "Pane filters"}
+          data-rail-id="pane-filters"
+          aria-label="Pane filters"
+          aria-controls="pane-filters-menu"
+          aria-expanded={isPaneFiltersOpen}
+          aria-haspopup="dialog"
+          onClick={() => {
+            setIsThemeMenuOpen(false);
+            setIsPaneLayoutMenuOpen(false);
+            setIsCollapsedPaneLayoutMenuOpen(false);
+            setIsPaneSpanAllMenuOpen(false);
+            setIsWorkspaceTextSizePickerOpen(false);
+            setIsVibeMusicOpen(false);
+            setLowerRailVisibilityMenu(null);
+            setIsPaneFiltersOpen((current) => !current);
+          }}
+          disabled={!hasActiveRoom}
+        >
+          <ListFilter aria-hidden="true" />
+          {paneFilters.filters.length ? <span className="room-rail-count" aria-hidden="true">{paneFilters.filters.length}</span> : null}
+        </button>
+      ) : null}
+      {isPaneFiltersOpen ? <PaneFiltersMenu {...paneFilters} triggerRef={paneFiltersButtonRef} onClose={closePaneFilters} /> : null}
       {railVisibility.isVisible("sticky") ? (
         <button
           type="button"
@@ -434,7 +468,7 @@ export function CollapsedRoomRail({
             renderWorkspaceAction={renderWorkspaceAction} onWorkspaceDetailChange={setWorkspaceNavigationDetail} workspaceDetailActionIds={workspaceDetailActionIds}
             renderCreateTools={renderDesktopCreateTools} hiddenRailIds={railVisibility.hiddenIds}
             adminMode={isAdminMode} canAdmin={canAdmin}
-            availablePanes={availablePanes}
+            availablePanes={availablePanes} searchTargets={searchTargets}
             onModeChange={onModeChange} onAction={runDesktopAction} />
         </div>
       ) : null}

@@ -119,6 +119,7 @@ export function jobApplicationQueueHolds<T extends Pick<JobApplication, "status"
 
 /** Rows imported from an earlier campaign tracker carry a synthetic URL and their original id in the notes. */
 export const JOB_APPLY_IMPORTED_URL_PREFIX = "https://space.local/imported/";
+export const JOB_APPLY_IMPORTED_ID = "imported id: ";
 export const JOB_APPLY_UNRECORDED_ROLE = "Title not recorded";
 /** Note a sent application gets when Check with Gmail found no confirmation email for it. */
 export const JOB_APPLY_NO_CONFIRMATION_NOTE = "no confirmation email found";
@@ -131,7 +132,7 @@ export function isImportedJobApplication(application: Pick<JobApplication, "url"
  */
 export function importedJobPostingUrl(application: Pick<JobApplication, "url" | "notes" | "ats">): string | null {
   if (!isImportedJobApplication(application)) return null;
-  const id = /imported id: ([^\s|]+)/.exec(application.notes ?? "")?.[1] ?? decodeURIComponent(application.url.split("/").pop() ?? "");
+  const id = new RegExp(`${JOB_APPLY_IMPORTED_ID}([^\\s|]+)`).exec(application.notes ?? "")?.[1] ?? decodeURIComponent(application.url.split("/").pop() ?? "");
   const linkedin = /^linkedin_(\d{6,})$/.exec(id);
   if (linkedin) return `https://www.linkedin.com/jobs/view/${linkedin[1]}/`;
   const greenhouse = /^([a-z0-9][a-z0-9-]{0,80})_(\d{5,})$/i.exec(id);
@@ -147,7 +148,8 @@ export const jobApplicationTransitions: Readonly<Record<JobApplicationStatus, Re
   FILLING: ["NEEDS_USER", "SUBMITTED", "FAILED", "QUEUED"],
   NEEDS_USER: ["FILLING", "SUBMITTED", "FAILED", "QUEUED"],
   SUBMITTED: ["VERIFIED", "FAILED"],
-  VERIFIED: [],
+  // A wrong verification: the API takes it only with notes saying why.
+  VERIFIED: ["FAILED"],
   FAILED: ["QUEUED"]
 });
 
@@ -517,6 +519,7 @@ export function jobPostingFromUrl(raw: string): JobPostingFromUrl | null {
     role = key ? `Posting ${key}` : null;
   }
   if (!company) {
+    // format: url
     const labels = host.replace(/^(www|jobs|careers|boards|apply)\./, "").split(".");
     company = titleCase(labels.length > 1 ? labels[labels.length - 2]! : labels[0]!);
   }
@@ -760,7 +763,8 @@ const questionIdSchema = z.string().regex(/^jobq:[A-Za-z0-9_-]{6,80}$/);
 const reviewIdSchema = z.string().regex(/^jobrev:[A-Za-z0-9_-]{6,80}$/);
 export const jobApplyQuestionAskSchema = z.object({
   question: z.string().trim().min(1).max(1000),
-  options: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
+  /** Technical: the Needs you card shows 6 buttons (`makeNeedsYouAsk`); a seventh is refused, never left out silently. */
+  options: z.array(z.string().trim().min(1).max(200)).max(6).optional(),
   /** Which form control the answer is for, so the Fields tab can show it. */
   label: z.string().trim().min(1).max(300).optional(),
   /** Queue item 34: the agent read the memory hits the first ask returned and none answers it; the question is recorded now. */
@@ -832,7 +836,7 @@ export const jobApplyDiscoverRequestSchema = z.object({
   /** Title keywords; every word must appear in the title (case-insensitive). Empty returns every posting. */
   query: z.string().trim().max(300).optional(),
   sites: z.array(jobApplyDiscoverySiteSchema).min(1).max(JOB_APPLY_DISCOVERY_SITES.length).default([...JOB_APPLY_DISCOVERY_SITES]),
-  /** Board tokens (company slugs) to scan, in addition to the ones remembered as SITE memories tagged board-token. */
+  /** Board tokens (company slugs) to scan, in addition to the remembered ones (SITE memories tagged board-token) and the tracker's Greenhouse and Ashby boards. */
   tokens: z.array(boardTokenSchema).max(40).default([]),
   location: z.string().trim().max(120).optional(),
   /** true: only postings the board marks fully remote; unset or false: every workplace, remote postings first. */

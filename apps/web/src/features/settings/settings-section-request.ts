@@ -2,14 +2,23 @@ import { useEffect, useState } from "react";
 
 /** The shell opens the Settings dock on it; the dock opens the section (a SettingsDisclosure's sectionKey). */
 export const OPEN_SETTINGS_SECTION_EVENT = "space:open-settings-section";
-export interface SettingsSectionRequest { key: string; nonce: number }
+export interface SettingsSectionRequest { key: string; nonce: number; /** Text to type into the Settings search instead. */ query?: string }
 
 // Kept for a Settings dock that mounts after the request; claimSettingsRequest opens each nonce once.
 let pending: SettingsSectionRequest | null = null;
 
 /** Opens SpaceApp Settings at one section, from any surface. */
 export function openSettingsSection(key: string): void {
-  pending = { key, nonce: Date.now() };
+  request({ key, nonce: Date.now() });
+}
+
+/** Opens SpaceApp Settings showing only what matches the text. */
+export function openSettingsSearch(query: string): void {
+  request({ key: "", nonce: Date.now(), query });
+}
+
+function request(next: SettingsSectionRequest): void {
+  pending = next;
   window.dispatchEvent(new CustomEvent<SettingsSectionRequest>(OPEN_SETTINGS_SECTION_EVENT, { detail: pending }));
 }
 

@@ -266,17 +266,17 @@ export function dispatchTerminalPaneAction(paneId: string, action: TerminalPaneA
 
 export function terminalPlanModeAction(runtimeId: string): TerminalPaneAction {
   if (runtimeId === "cli:claude") return { action: "ensure_plan_mode" };
-  if (runtimeId === "cli:gemini" || runtimeId === "cli:qwen" || runtimeId === "cli:omp") {
+  if (runtimeId === "cli:qwen") {
     return { action: "enter_native_plan_mode", runtimeId };
   }
-  // The per-runtime Plan shortcut (Codex /plan, OpenCode Tab, Kimi /plan, ...) guards drafts and running turns.
+  // Antigravity's /plan is a prompt that starts a turn, and Oh My Pi's toggles Plan off when it is on.
+  // The per-runtime Plan shortcut (Codex /plan, OpenCode Shift+Tab, Kimi /plan, ...) guards drafts and running turns.
   return { action: "enable_plan_mode" };
 }
 
 /** Native key hint for the pane menu Plan action; slash-command runtimes show none. */
 export function terminalPlanModeShortcut(runtimeId: string): string | undefined {
-  if (runtimeId === "cli:claude" || runtimeId === "cli:copilot" || runtimeId === "cli:droid") return "Shift+Tab";
-  if (runtimeId === "cli:opencode") return "Tab";
+  if (runtimeId === "cli:claude" || runtimeId === "cli:copilot" || runtimeId === "cli:droid" || runtimeId === "cli:gemini" || runtimeId === "cli:deepseek" || runtimeId === "cli:opencode") return "Shift+Tab";
   return undefined;
 }
 
@@ -3000,6 +3000,20 @@ export const PaneCard = memo(function PaneCard({
             <LazyEngineerCopilotPane
               pane={pane}
               isVisible={isVisibleInShell}
+              renderTab={(tab) => (
+                <TerminalPane
+                  pane={tab}
+                  terminalFontSize={terminalFontSize}
+                  hideFloatingControls={hideCliFloats}
+                  isTarget={isTarget}
+                  isVisible={isTerminalOutputVisible}
+                  cliDebugModeEnabled={cliDebugModeEnabled}
+                  observerOnly={terminalObserverOnly}
+                  maxImagePreviews={cliImagePreviewLimit}
+                  oskOpen={oskOpen}
+                  mobile={shellMode === "mobile" || isCoarsePointer}
+                />
+              )}
               terminal={(
                 <TerminalPane
                   pane={pane}

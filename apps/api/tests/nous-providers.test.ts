@@ -142,6 +142,11 @@ describe("Nous provider catalog", () => {
     expect(routes.find((route) => route.route === "CLAUDE_OPENCODE")).toMatchObject({ available: false, reason: "The Claude API key is paused or out of quota." });
   });
 
+  it("says no Claude API key is connected when there is none, not that it is paused", async () => {
+    const catalog = createNousProviderCatalog({ listAccounts: async () => ({ data: [] }), modelLoaders: { claude: async () => [] } });
+    expect((await catalog.routes()).find((route) => route.route === "CLAUDE_OPENCODE")).toMatchObject({ available: false, reason: "No Claude API key is connected." });
+  });
+
   it("does not include free pools or third-party relays on the Space provider", async () => {
     const catalog = createNousProviderCatalog({ listAccounts: accountReader(active("INCEPTION", "api"), active("OPENROUTER", "api"), { ...active("GROQ", "api"), status: "PAUSED" },
       active("AGENTROUTER", "api")), modelLoaders: { codex: async () => [], claude: async () => [], gemini: async () => [] }, fetchImpl: (async () => Response.json({ data: [] })) as unknown as typeof fetch });

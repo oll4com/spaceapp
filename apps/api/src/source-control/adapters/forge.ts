@@ -61,6 +61,7 @@ export class ForgeAdapter extends AdapterBase implements RepositoryProviderAdapt
     return this.result(page, data);
   }
   private async target(id: string): Promise<RepositoryTarget> {
+    // format: id-prefix
     if (!/^(user|organization):[1-9][0-9]*$/.test(id)) requiredTarget();
     let cursor: string | undefined;
     for (let i = 0; i < 1000; i++) {

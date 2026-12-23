@@ -1,4 +1,5 @@
 import { workspaceAction } from "./workspace-navigation.js";
+import { openSettingsSection } from "./responsive-shell-fixture.js";
 import { act, configure, fireEvent, getConfig, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cliToggleRuntimeIds, pickNextAvailableRoomName } from "@space/contracts";
@@ -729,7 +730,7 @@ describe("Space public demo app", () => {
     const settings = await screen.findByRole("region", { name: "Settings dock" });
     const unidentifiedControls = "input:not([id]):not([name]), select:not([id]):not([name]), textarea:not([id]):not([name])";
     expect(settings.querySelectorAll(unidentifiedControls)).toHaveLength(0);
-    fireEvent.click(within(settings).getByRole("button", { name: "Default provider" }));
+    await openSettingsSection("Default provider");
     await act(async () => { await vi.dynamicImportSettled(); });
     expect(settings.querySelectorAll(unidentifiedControls)).toHaveLength(0);
     const provider = await within(settings).findByRole("combobox", { name: "Default provider" }) as HTMLSelectElement;
@@ -739,7 +740,7 @@ describe("Space public demo app", () => {
       (within(settings).getByRole("combobox", { name: "Default provider" }) as HTMLSelectElement).value
     ).toBe("demo-direct"));
 
-    fireEvent.click(within(settings).getByRole("button", { name: "Telegram notifications" }));
+    await openSettingsSection("Telegram notifications");
     await act(async () => { await vi.dynamicImportSettled(); });
     const telegram = await within(settings).findByRole("region", { name: "Telegram notifications" });
     expect(await within(telegram).findByText("Connected")).toBeTruthy();
@@ -760,7 +761,7 @@ describe("Space public demo app", () => {
     fireEvent.submit(within(telegram).getByRole("form", { name: "Connect Telegram bot" }));
     expect((await within(telegram).findByRole("link", { name: "Open private Telegram pairing" })).getAttribute("href")).toBe("#");
 
-    fireEvent.click(within(settings).getByRole("button", { name: "Voice input" }));
+    await openSettingsSection("Voice input");
     const voice = await within(settings).findByRole("region", { name: "Voice input settings" });
     expect(within(voice).getByText("Microphone capture stays disabled in the public demo.")).toBeTruthy();
     expect(settings.querySelectorAll(unidentifiedControls)).toHaveLength(0);

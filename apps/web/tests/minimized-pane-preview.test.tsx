@@ -9,7 +9,7 @@ import {
 import {
   appendTerminalPreviewChunk,
   seedTerminalPreviewLines
-} from "../src/features/terminal-pane/terminal-preview-service.js";
+} from "../src/cli-adapters/terminal-preview-service.js";
 
 function pane(overrides: Partial<Pane> = {}): Pane {
   return {

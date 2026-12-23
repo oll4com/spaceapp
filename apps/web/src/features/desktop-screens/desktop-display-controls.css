@@ -44,7 +44,7 @@
   padding: 0 0.3rem;
   border-radius: 999px;
   background: var(--room-accent, #58a6ff);
-  color: #0d1117;
+  color: var(--modern-on-accent, #0d1117);
   font-size: 0.7rem;
   font-weight: 700;
   line-height: 1;

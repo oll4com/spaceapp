@@ -82,7 +82,7 @@ interface MemoryConsolidationStore {
     findingId: string,
     input: UpdateMemoryConsolidationFindingInput
   ): Promise<MemoryConsolidationFinding> | MemoryConsolidationFinding;
-  listMemoryConsolidationFindings(runId: string, limit?: number): Promise<MemoryConsolidationFinding[]> | MemoryConsolidationFinding[];
+  listMemoryConsolidationFindings(runId: string): Promise<MemoryConsolidationFinding[]> | MemoryConsolidationFinding[];
   createMemoryConsolidationOperation(
     input: CreateMemoryConsolidationOperationInput
   ): Promise<MemoryConsolidationOperation> | MemoryConsolidationOperation;
@@ -90,7 +90,7 @@ interface MemoryConsolidationStore {
     operationId: string,
     input: UpdateMemoryConsolidationOperationInput
   ): Promise<MemoryConsolidationOperation> | MemoryConsolidationOperation;
-  listMemoryConsolidationOperations(runId: string, limit?: number): Promise<MemoryConsolidationOperation[]> | MemoryConsolidationOperation[];
+  listMemoryConsolidationOperations(runId: string): Promise<MemoryConsolidationOperation[]> | MemoryConsolidationOperation[];
   createMemoryChangeSet(
     input: CreateMemoryChangeSetInput,
     traceId?: string,
@@ -325,8 +325,8 @@ async function completePreparedRepair(
   store: MemoryConsolidationStore,
   run: MemoryConsolidationRun
 ): Promise<MemoryConsolidationRun> {
-  const findings = await store.listMemoryConsolidationFindings(run.id, 500);
-  const operations = await store.listMemoryConsolidationOperations(run.id, 500);
+  const findings = await store.listMemoryConsolidationFindings(run.id);
+  const operations = await store.listMemoryConsolidationOperations(run.id);
   return store.updateMemoryConsolidationRun(run.id, {
     status: "SUCCEEDED",
     progressCompleted: findings.length,
@@ -549,8 +549,8 @@ export async function prepareMemoryConsolidation(
     } : candidate);
   }
 
-  const existingFindings = await store.listMemoryConsolidationFindings(run.id, 500);
-  const existingOperations = await store.listMemoryConsolidationOperations(run.id, 500);
+  const existingFindings = await store.listMemoryConsolidationFindings(run.id);
+  const existingOperations = await store.listMemoryConsolidationOperations(run.id);
   const safe: Array<{ candidate: RepairCandidate; finding: MemoryConsolidationFinding; operation: MemoryConsolidationOperation }> = [];
   for (const candidate of candidates) {
     const finding = existingFindings.find((item) => item.issueId === candidate.issue.id) ??
@@ -630,8 +630,8 @@ export async function finalizeMemoryRepair(
   const run = await store.getMemoryConsolidationRun(input.runId);
   if (run.status === "SUCCEEDED") return run;
   if (run.status !== "RUNNING") throw new Error(`Memory consolidation ${run.id} cannot finalize from ${run.status}.`);
-  const operations = await store.listMemoryConsolidationOperations(run.id, 500);
-  const findings = await store.listMemoryConsolidationFindings(run.id, 500);
+  const operations = await store.listMemoryConsolidationOperations(run.id);
+  const findings = await store.listMemoryConsolidationFindings(run.id);
   const targeted = operations.filter((operation) => operation.changeSetId === input.changeSetId);
   const applied = input.mutationResult.status === "APPLIED";
   const failed = input.mutationResult.status === "FAILED";
@@ -654,8 +654,8 @@ export async function finalizeMemoryRepair(
       if (finding?.status === "OPEN") await store.updateMemoryConsolidationFinding(finding.id, { status: "SKIPPED" });
     }
   }
-  const finalOperations = await store.listMemoryConsolidationOperations(run.id, 500);
-  const finalFindings = await store.listMemoryConsolidationFindings(run.id, 500);
+  const finalOperations = await store.listMemoryConsolidationOperations(run.id);
+  const finalFindings = await store.listMemoryConsolidationFindings(run.id);
   const terminalStatus = applied ? "SUCCEEDED" : "FAILED";
   return store.updateMemoryConsolidationRun(run.id, {
     status: terminalStatus,

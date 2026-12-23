@@ -17,10 +17,10 @@
   gap: 0.5rem;
   padding: 0.75rem;
   border: 1px solid var(--dock-border);
-  border-radius: var(--dock-radius, 10px);
+  border-radius: var(--space-radius-md);
   background: var(--dock-surface);
 }
-.vault-card h3 { margin: 0; font-size: 1rem; color: var(--dock-text); }
+.vault-card h3 { margin: 0; font-size: var(--space-font-size-lg); color: var(--dock-text); }
 .vault-card p { margin: 0; color: var(--dock-muted); font-size: var(--dock-font-sm); }
 .vault-card > summary { cursor: pointer; font-weight: 600; color: var(--dock-text); }
 
@@ -32,7 +32,7 @@
   color: var(--dock-text);
   background: var(--dock-input-bg, transparent);
   border: 1px solid var(--dock-border);
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   padding: 0.35rem 0.5rem;
 }
 .vault-form input[type="number"] { width: 6rem; }
@@ -54,24 +54,24 @@
 
 .vault-hint { margin: 0; font-size: var(--dock-font-sm); color: var(--dock-muted); }
 .vault-hint.is-error { color: var(--dock-danger); }
-.vault-recovery { display: block; padding: 0.5rem; word-break: break-all; user-select: all; border-radius: 6px; background: var(--dock-surface-strong, var(--dock-surface)); }
-.vault-risk { margin: 0.25rem 0 0; font-size: var(--dock-font-xs, 0.75rem); color: var(--dock-muted); }
+.vault-recovery { display: block; padding: 0.5rem; word-break: break-all; user-select: all; border-radius: var(--space-radius-sm); background: var(--dock-surface-strong, var(--dock-surface)); }
+.vault-risk { margin: 0.25rem 0 0; font-size: var(--space-font-size-xs); color: var(--dock-muted); }
 
 .vault-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
-.vault-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-start; padding: 0.5rem 0.6rem; border: 1px solid var(--dock-border); border-radius: 8px; }
+.vault-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-start; padding: 0.5rem 0.6rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); }
 .vault-row[data-status="PENDING"] { border-color: var(--dock-warning); }
 .vault-row-main { flex: 1 1 0; display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
 .vault-row-actions { flex: none; }
 .vault-row-review { flex-basis: 100%; }
-.vault-meta { font-size: var(--dock-font-xs, 0.75rem); color: var(--dock-muted); }
+.vault-meta { font-size: var(--space-font-size-xs); color: var(--dock-muted); }
 .vault-origins { font-size: var(--dock-font-sm); color: var(--dock-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vault-tags { display: flex; gap: 0.3rem; flex-wrap: wrap; }
-.vault-tag { font-size: var(--dock-font-xs, 0.75rem); padding: 0 0.4rem; border-radius: 999px; border: 1px solid var(--dock-border); color: var(--dock-muted); }
+.vault-tag { font-size: var(--space-font-size-xs); padding: 0 0.4rem; border-radius: var(--space-radius-full); border: 1px solid var(--dock-border); color: var(--dock-muted); }
 .vault-tag.is-pending { border-color: var(--dock-warning); color: var(--dock-warning); }
 .vault-audit-row { flex-direction: column; gap: 0.1rem; padding: 0.4rem 0.6rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
-.vault-audit-time { font-size: var(--dock-font-xs, 0.75rem); color: var(--dock-muted); white-space: nowrap; }
+.vault-audit-time { font-size: var(--space-font-size-xs); color: var(--dock-muted); white-space: nowrap; }
 .vault-filter { display: flex; align-items: center; gap: 0.4rem; font-size: var(--dock-font-sm); color: var(--dock-muted); }
-.vault-filter select { font: inherit; color: var(--dock-text); background: var(--dock-input-bg, transparent); border: 1px solid var(--dock-border); border-radius: 6px; padding: 0.2rem 0.4rem; min-width: 0; }
+.vault-filter select { font: inherit; color: var(--dock-text); background: var(--dock-input-bg, transparent); border: 1px solid var(--dock-border); border-radius: var(--space-radius-sm); padding: 0.2rem 0.4rem; min-width: 0; }
 .vault-import-summary { display: flex; flex-direction: column; gap: 0.2rem; }
 .vault-settings { display: flex; flex-direction: column; gap: 0.6rem; }
 .vault-more { display: flex; flex-direction: column; gap: 0.5rem; }
@@ -82,10 +82,10 @@
 /* Authenticator (plan clipboard:3aH7Gpr9F-yJ): the live code, a ring for the seconds left; a click copies it. */
 .vault-totp { display: inline-flex; align-items: center; gap: 0.45rem; align-self: flex-start; padding: 0.15rem 0.5rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius-sm); background: var(--dock-soft); color: var(--dock-text); font: inherit; cursor: pointer; }
 .vault-totp:hover, .vault-totp:focus-visible { border-color: var(--dock-accent); }
-.vault-totp-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1rem; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+.vault-totp-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--space-font-size-lg); letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
 .vault-totp-ring { width: 1rem; height: 1rem; transform: rotate(-90deg); }
 .vault-totp-ring circle { fill: none; stroke-width: 2.5; stroke: var(--dock-border); }
 .vault-totp-ring circle + circle { stroke: var(--dock-accent); transition: stroke-dashoffset 1s linear; }
 .vault-totp[data-ending] .vault-totp-ring circle + circle, .vault-totp[data-ending] .vault-totp-code { stroke: var(--dock-warning); color: var(--dock-warning); }
-.vault-totp-left { min-width: 3.2em; font-size: var(--dock-font-xs, 0.75rem); color: var(--dock-muted); }
+.vault-totp-left { min-width: 3.2em; font-size: var(--space-font-size-xs); color: var(--dock-muted); }
 @media (prefers-reduced-motion: reduce) { .vault-totp-ring circle + circle { transition: none; } }

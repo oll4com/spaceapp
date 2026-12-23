@@ -16,8 +16,10 @@ export const LEGACY_MEMORY_INDEX_FILENAME = "gemini_history.md";
 export const MONTHLY_MEMORY_FILE_PATTERN = /^(?:space_memory|gemini_history)_(\d{4}-\d{2})\.md$/;
 export const MEMORY_INDEX_FILE_PATTERN = /^(?:space_memory|gemini_history)\.md$/;
 /** The agent core rules file every agent reads first: the root of the memory graph. */
+// format: file-path
 export const MEMORY_CORE_FILE_PATTERN = /^(?:space|gemini)\.md$/;
 /** Core and domain reference files that recall searches beside the monthly files. */
+// format: file-path
 export const MEMORY_REFERENCE_FILE_PATTERN = /^(?:space|gemini|(?:space|gemini)_core(?:_[a-z_]+)?|agent_task_policies)\.md$/;
 
 export const isMonthlyMemoryFile = (name: string) => MONTHLY_MEMORY_FILE_PATTERN.test(name);

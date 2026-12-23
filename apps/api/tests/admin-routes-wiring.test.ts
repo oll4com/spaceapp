@@ -19,7 +19,7 @@ function wire() {
   const deps = {
     config: { config: true }, defaultRouteRateLimitOptions: { config: { rateLimit: 1 } }, spaceCapabilityInventoryCollector: "inventory",
     store: { upsertUser: async (user: { id: string }) => ({ id: `${user.id}:stored` }), recordAuditEvent: async (event: unknown) => { audits.push(event); } },
-    memoryGraphService: "graph", memoryConsolidationCoordinator: "consolidation", memoryMutationCoordinator: "mutation", apiStartedAt: "2026-11-01T00:00:00Z",
+    memoryGraphService: "graph", canonicalMemory: "canonical", memoryConsolidationCoordinator: "consolidation", memoryMutationCoordinator: "mutation", apiStartedAt: "2026-11-01T00:00:00Z",
     auth: { sessionSecret: "s".repeat(32) }, observability: "observability", workerReadinessChecker: "worker-ready", storageReadinessChecker: "storage-ready",
     cliRuntimeVisibility: "visibility", healthMonitor: "health", systemTopologyService: "topology", serviceRestarter: "restarter",
     serviceRestartCooldownPath: "/var/space/restart-cooldown.json"
@@ -50,7 +50,7 @@ describe("admin routes wiring (ARCH-001 step 83)", () => {
   it("gives the memory graph routes the graph service, its coordinators and an audit in the caller's account", async () => {
     const { deps, audits } = wire();
     const graph = arg("memoryGraph");
-    expect(graph).toMatchObject({ config: deps.config, service: "graph", store: deps.store, consolidationCoordinator: "consolidation", mutationCoordinator: "mutation" });
+    expect(graph).toMatchObject({ config: deps.config, service: "graph", canonicalMemory: "canonical", store: deps.store, consolidationCoordinator: "consolidation", mutationCoordinator: "mutation" });
     const recordAudit = graph.recordAudit as (request: unknown, input: unknown) => Promise<void>;
     await recordAudit({ user: { id: "user:admin01" }, requestIdForSpace: "trace:graph01" }, { action: "memory.graph.merge", targetType: "memory", targetId: "m1" });
     expect(audits).toEqual([expect.objectContaining({ actorUserId: "user:admin01:stored", traceId: "trace:graph01", action: "memory.graph.merge", targetType: "memory",

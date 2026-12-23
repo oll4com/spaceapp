@@ -1,4 +1,4 @@
-import { PANE_TYPES, type NousSettings, type Room } from "@space/contracts";
+import { PANE_TYPES, panesTowardCap, type NousSettings, type Room } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 
 /** Operator 13/12: "Copilots only" rooms (room setting) and where Nous opens new panes (Nous setting `panePlacement`). */
@@ -31,7 +31,7 @@ export async function autoPaneRoom(store: Pick<SpaceStore, "getRoom" | "listRoom
   if (!(await Promise.resolve(store.getRoom(roomId))).copilotsOnly) return roomId;
   const rooms = (await Promise.resolve(store.listRooms(owner))).filter((room) => room.kind === "WORKSPACE" && !room.archivedAt);
   // shortcut: spread placement, not the owner's Nous panePlacement setting; read it here if fill is wanted for these panes too.
-  return placeRoom(undefined, await Promise.all(rooms.map(async (room) => ({ room, open: (await Promise.resolve(store.listPanes(room.id, false))).length }))))?.room.id ?? null;
+  return placeRoom(undefined, await Promise.all(rooms.map(async (room) => ({ room, open: panesTowardCap(await Promise.resolve(store.listPanes(room.id, false))) }))))?.room.id ?? null;
 }
 
 /** One line for Nous's world: the operator's placement rule and the room it names now. */

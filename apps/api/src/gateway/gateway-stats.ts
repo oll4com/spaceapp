@@ -22,7 +22,8 @@ const ranges: Record<GatewayDashboardRange, { ms: number; bucketSeconds: number;
   "28d": { ms: 28 * DAY, bucketSeconds: 86_400, unit: "day" }
 };
 
-const errorStatuses = ["RATE_LIMITED", "QUOTA", "CLIENT_CLOSED", "ERROR"] as const;
+/** Every failure; a request that met a limit is counted apart. */
+const errorStatuses = ["QUOTA", "CLIENT_CLOSED", "ERROR"] as const;
 
 /** codex-lb upstream thresholds: TTFT (or completion) p95 of 8 s degrades, 15 s is critical; 5% errors degrade. */
 const UPSTREAM_WARN_MS = 8000;
@@ -31,7 +32,7 @@ const ROUTE_DONE_CRITICAL_MS = 30_000;
 const ERROR_RATE_DEGRADED = 0.05;
 
 export const emptyAggregate = (key = "total"): GatewayUsageAggregate => ({
-  key, requests: 0, errors: 0, rateLimited: 0, inputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 0, reasoningTokens: 0,
+  key, requests: 0, errors: 0, rateLimited: 0, unpriced: 0, inputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 0, reasoningTokens: 0,
   costUsd: 0, compressionTokensSaved: 0, latency: { samples: 0, averageMs: null, p50Ms: null, p95Ms: null },
   ttft: { samples: 0, averageMs: null, p50Ms: null, p95Ms: null }, lastAt: null
 });
@@ -86,27 +87,22 @@ function latencyRow(row: GatewayUsageAggregate, parts: { label: string; provider
 function fillBuckets(rows: GatewayUsageAggregate[], fromMs: number, toMs: number, bucketSeconds: number) {
   const size = bucketSeconds * 1000;
   const start = Math.floor(fromMs / size) * size;
-  const buckets = new Map<number, { t: string; requests: number; errors: number; tokens: number; costUsd: number }>();
-  for (let at = start; at <= toMs; at += size) buckets.set(at, { t: iso(at), requests: 0, errors: 0, tokens: 0, costUsd: 0 });
+  const buckets = new Map<number, { t: string; requests: number; errors: number; rateLimited: number; tokens: number; costUsd: number }>();
+  for (let at = start; at <= toMs; at += size) buckets.set(at, { t: iso(at), requests: 0, errors: 0, rateLimited: 0, tokens: 0, costUsd: 0 });
   for (const row of rows) {
     const at = Math.floor(Date.parse(row.key.length === 10 ? `${row.key}T00:00:00.000Z` : row.key) / size) * size;
     const bucket = buckets.get(at);
     if (!bucket) continue;
     bucket.requests += row.requests;
     bucket.errors += row.errors;
+    bucket.rateLimited += row.rateLimited;
     bucket.tokens += row.inputTokens + row.outputTokens;
     bucket.costUsd = round(bucket.costUsd + row.costUsd, 6);
   }
   return [...buckets.values()];
 }
 
-function topWithOther<T extends { requests: number; costUsd: number }>(rows: T[], limit: number, other: (requests: number, costUsd: number) => T): T[] {
-  const sorted = [...rows].sort((a, b) => b.costUsd - a.costUsd || b.requests - a.requests);
-  const top = sorted.slice(0, limit);
-  const rest = sorted.slice(limit);
-  if (rest.length > 0) top.push(other(rest.reduce((sum, row) => sum + row.requests, 0), round(rest.reduce((sum, row) => sum + row.costUsd, 0), 6)));
-  return top;
-}
+const byCost = (a: { costUsd: number; requests: number }, b: { costUsd: number; requests: number }) => b.costUsd - a.costUsd || b.requests - a.requests;
 
 export interface GatewayLiveSnapshot {
   /** Requests in flight per account, from the gateway status endpoint (null when the gateway does not report them). */
@@ -125,34 +121,34 @@ export async function buildGatewayDashboard(input: {
   const config = ranges[input.range];
   const fromMs = now - config.ms;
   const filter: GatewayRequestLogFilter = { from: iso(fromMs), to: iso(now + 1) };
-  const [totalsRows, trendRows, byKey, byModel, latency, routes, errorRate, errorRate7d, errorRate5m, recent, lastMinute] = await Promise.all([
+  const [totalsRows, trendRows, byKey, byModel, routes, errorRate, errorRate7d, errorRate5m, recent, lastMinute, providers, failures] = await Promise.all([
     repository.aggregateRequestLogs(filter, "total"),
     repository.aggregateRequestLogs(filter, config.bucketSeconds === 86_400 ? "day" : "hour", { orderBy: "key" }),
     repository.aggregateRequestLogs(filter, "apiKey", { orderBy: "costUsd" }),
     repository.aggregateRequestLogs(filter, "model", { orderBy: "costUsd" }),
-    repository.aggregateRequestLogs(filter, "model", { limit: 8 }),
-    repository.aggregateRequestLogs(filter, "route", { limit: 40 }),
+    repository.aggregateRequestLogs(filter, "route"),
     errorSummary(repository, fromMs, now + 1),
     errorSummary(repository, now - 7 * DAY, now + 1),
     errorSummary(repository, now - 5 * 60_000, now + 1),
     repository.listRequestLogs({ limit: 10 }),
-    repository.listRequestLogs({ limit: 200, filter: { from: iso(now - 60_000) } })
+    repository.listRequestLogs({ limit: 200, filter: { from: iso(now - 60_000) } }),
+    repository.aggregateRequestLogs(filter, "provider"),
+    repository.aggregateRequestLogs({ ...filter, statuses: [...errorStatuses] }, "failure")
   ]);
   const totals = totalsRows[0] ?? emptyAggregate();
   const periods = Math.max(1, config.ms / (config.unit === "hour" ? HOUR : DAY));
   const keyNames = new Map(input.keys.map((key) => [key.id, key.name]));
   const accountById = new Map(input.accounts.map((account) => [account.id, account]));
 
-  const topKeys = topWithOther(byKey.map((row) => ({ apiKeyId: row.key, name: (row.key ? keyNames.get(row.key) ?? "Removed key" : "No key").slice(0, 120),
-    requests: row.requests, costUsd: row.costUsd })), 5, (requests, costUsd) => ({ apiKeyId: "other", name: "Other keys", requests, costUsd }));
-  const topModels = topWithOther(byModel.map((row) => ({ model: row.key.slice(0, 200), requests: row.requests, costUsd: row.costUsd })), 5,
-    (requests, costUsd) => ({ model: "Other models", requests, costUsd }));
+  const topKeys = byKey.map((row) => ({ apiKeyId: row.key, name: (row.key ? keyNames.get(row.key) ?? "Removed key" : "No key").slice(0, 120),
+    requests: row.requests, tokens: row.inputTokens + row.outputTokens, costUsd: row.costUsd })).sort(byCost);
+  const topModels = byModel.map((row) => ({ model: row.key.slice(0, 200), requests: row.requests, tokens: row.inputTokens + row.outputTokens, costUsd: row.costUsd })).sort(byCost);
 
   const routeRows = routes.map((row) => {
     const [provider = "", model = "", tier = "", apiKeyId = ""] = row.key.split("|");
     const keyName = apiKeyId ? keyNames.get(apiKeyId) ?? "Removed key" : "No key";
     return latencyRow(row, { label: `${model}${tier ? ` · ${tier}` : ""} · ${keyName}`, provider, model, serviceTier: tier, apiKeyId }, true);
-  }).sort((a, b) => (b.p95Ms ?? -1) - (a.p95Ms ?? -1) || (b.ttftP95Ms ?? -1) - (a.ttftP95Ms ?? -1)).slice(0, 8);
+  }).sort((a, b) => (b.p95Ms ?? -1) - (a.p95Ms ?? -1) || (b.ttftP95Ms ?? -1) - (a.ttftP95Ms ?? -1));
 
   const liveByAccount = new Map<string, { requests: number; tokens: number; lastAt: string; model: string; transport: string | null }>();
   for (const log of lastMinute.filter((item) => item.accountId && item.source !== "limit_warmup")) {
@@ -182,8 +178,13 @@ export async function buildGatewayDashboard(input: {
       tokens: round((totals.inputTokens + totals.outputTokens) / periods, 2) },
     errorRate, errorRate7d, errorRate5m,
     trend: fillBuckets(trendRows, fromMs, now, config.bucketSeconds),
+    providers,
+    failures: failures.map((row) => {
+      const [provider = "", model = "", code = ""] = row.key.split("|");
+      return { provider: provider.slice(0, 40), model: model.slice(0, 200), code: code.slice(0, 120), count: row.requests, lastAt: row.lastAt };
+    }),
     topKeys, topModels,
-    latencyByModel: latency.map((row) => latencyRow(row, { label: row.key, model: row.key })),
+    latencyByModel: [...byModel].sort((a, b) => b.requests - a.requests).map((row) => latencyRow(row, { label: row.key, model: row.key })),
     routes: routeRows,
     pools: gatewayPools(input.accounts, now),
     live,
@@ -261,11 +262,11 @@ export class GatewayHealthSampler {
         const recent = row ?? emptyAggregate();
         const status = upstreamStatus(recent);
         this.record("upstream", recent.ttft.p50Ms ?? recent.latency.p50Ms, `${recent.requests} requests in 15 min; ${status.detail}`,
-          recent.requests === 0 ? "UNAVAILABLE" : status.status === "DEGRADED" ? "DEGRADED" : null);
+          recent.requests === 0 ? "IDLE" : status.status === "DEGRADED" ? "DEGRADED" : null);
       })().catch((error: unknown) => this.record("upstream", null, error instanceof Error ? error.message : "Request logs are unavailable.")),
       (async () => {
         const lan = await probes.lanListen();
-        if (!lan) { this.record("lan", null, "LAN access is off.", "UNAVAILABLE"); return; }
+        if (!lan) { this.record("lan", null, "LAN access is off.", "IDLE"); return; }
         const separator = lan.lastIndexOf(":");
         const host = lan.slice(0, separator);
         const port = Number(lan.slice(separator + 1));
@@ -275,7 +276,7 @@ export class GatewayHealthSampler {
         const rows = await repository.compressionSince(iso(now - HOUR));
         const requests = rows.filter((item) => item.strategy === "").reduce((sum, item) => sum + item.requests, 0);
         const overhead = rows.filter((item) => item.strategy === "").reduce((sum, item) => sum + item.overheadMs, 0);
-        if (requests === 0) { this.record("compression", null, "No compressed or measured requests in the last hour.", "UNAVAILABLE"); return; }
+        if (requests === 0) { this.record("compression", null, "No compressed or measured requests in the last hour.", "IDLE"); return; }
         this.record("compression", Math.round((overhead / requests) * 10) / 10, `Average overhead of ${requests} requests in the last hour`);
       })().catch(() => this.record("compression", null, "Compression statistics are unavailable."))
     ];

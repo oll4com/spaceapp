@@ -2,13 +2,15 @@ import { holdCodeOf, holdFactsOf, isNousHoldCode, type NousHoldCode } from "@spa
 import { z } from "zod";
 import { ENGINEER_MODEL_RULE, engineerModelAllowed, engineerPinnedPane } from "./engineer-copilot/model-pin.js";
 import {
-  NOUS_GATEWAY_UNREACHABLE, PANE_TYPES, paneTypeIdSchema, roomAgentControlTools,
-  type ControlOperation, type Pane, type RoomAgentEvent, type RoomAgentEventStatus
+  PANE_TYPES, paneTypeIdSchema, roomAgentControlTools,
+  type ControlOperation, type Pane, type RoomAgentEvent, type RoomAgentEventOutcome, type RoomAgentEventStatus
 } from "@space/contracts";
 import { releaseTrainInputSchema, type ReleaseTrainActor, type ReleaseTrainInput } from "./release-trains.js";
-import { classifyPaneApproval } from "./room-agent-guardrails.js";
+import { controlEffects, effectsPolicy } from "./effects.js";
+import { classifyPaneApproval } from "./cli-adapters/approval.js";
 import { notePaneReached, notePaneSent } from "./room-agent-monitor.js";
 import type { RoomPaneObservation } from "./room-pane-control.js";
+import { errorCause } from "./error-cause.js";
 
 /**
  * The Room Agent's tools in its conversation. Every tool acts as the operator through the same Space Control,
@@ -48,6 +50,8 @@ export interface RoomAgentToolOutcome {
   paneCap?: number;
   /** The pane a NO_BROWSER refusal named. */
   paneId?: string;
+  /** open_panes: the ids of the panes this call opened. */
+  paneIds?: string[];
 }
 
 export interface RoomAgentToolDeps {
@@ -60,14 +64,14 @@ export interface RoomAgentToolDeps {
   answerCli(pane: Pane, input: { sessionId: string; answer?: string; submit?: boolean; key?: "ESCAPE"; expectedPromptFingerprint?: string }, traceId: string): Promise<unknown>;
   controlExecute(actorId: string, command: { roomId: string; requestId: string; actions: unknown[]; userExplicitlyAuthorized?: boolean }): Promise<ControlOperation>;
   controlCall(actorId: string, tool: string, args: Record<string, unknown>): Promise<unknown>;
-  /** Opens the panes and returns their names (Andy, Bob, ...). */
-  openPanes(input: { roomId: string; actorId: string; requestId: string; traceId: string; counts: Record<string, number> }): Promise<string[]>;
+  /** Opens the panes and returns their ids and names (Andy, Bob, ...). */
+  openPanes(input: { roomId: string; actorId: string; requestId: string; traceId: string; counts: Record<string, number> }): Promise<Array<{ id: string; name: string }>>;
   search(input: { roomId: string; actorId: string; requestId: string; traceId: string; query: string; engine: "GOOGLE" | "YOUTUBE"; paneId?: string }): Promise<string>;
   /** Reads (op status) or changes a product's release train; returns the trains as text. */
   releaseTrain?(input: ReleaseTrainInput, by: ReleaseTrainActor): Promise<string>;
   monitor?: {
     listEvents(roomId: string, options: { limit?: number; statuses?: RoomAgentEventStatus[]; paneId?: string }): Promise<RoomAgentEvent[]>;
-    updateEvent(eventId: string, patch: { status?: RoomAgentEventStatus; decision?: string | null }, from?: RoomAgentEventStatus[]): Promise<RoomAgentEvent | null>;
+    updateEvent(eventId: string, patch: { status?: RoomAgentEventStatus; decision?: string | null; outcome?: RoomAgentEventOutcome | null }, from?: RoomAgentEventStatus[]): Promise<RoomAgentEvent | null>;
     changed(event: RoomAgentEvent): Promise<void>;
   };
 }
@@ -188,31 +192,7 @@ function closedPanes(panes: Pane[], verb: string): RoomAgentToolOutcome | null {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? `${error.message.slice(0, 1_000)}${errorCause(error.message)}` : "The action failed.";
-}
-
-/** PostgreSQL not answering or its pool full: Space's own outage (Nous turns stopped by it are no Daily Nous error, service.ts). */
-export const SPACE_DATABASE_DOWN = /timeout exceeded when trying to connect|Connection terminated|ECONNREFUSED|database system is (?:starting up|shutting down|in recovery)|too many clients|statement timeout|\b(?:57P0[13]|53300)\b/i;
-/** 12/11: a turn error (its "(earlier: ...)" part cut off) of Space's own restart or database, not of Space Gateway: not Nous failing. */
-export const spaceFailedUnderTurn = (error: string) => /The CLI was stopped by SIG(?:TERM|KILL)\b/.test(error) || (SPACE_DATABASE_DOWN.test(error) && !NOUS_GATEWAY_UNREACHABLE.test(error));
-
-/** 12/11 (8 min after a boot every Nous pane tool failed with a bare pool timeout): a tool error's cause, and when to retry it. */
-export function errorCause(message: string): string {
-  // 13/11 Score lever (57014 on 13/11 02:08 read as "database unavailable"): the database answered; the query ran past its limit.
-  if (/statement timeout|\b57014\b/i.test(message)) {
-    return " (Cause: query too slow: it ran past its time limit and was cancelled. Narrow it (a WHERE on an indexed or time column, fewer joins, a LIMIT) and run it again.)";
-  }
-  if (SPACE_DATABASE_DOWN.test(message)) {
-    return " (Cause: database unavailable: PostgreSQL is not answering or the connection pool is full, as just after a boot. Space reconnects by itself: retry in 1 minute; "
-      + "read the pane first if this was a send.)";
-  }
-  if (/ROOM_LOCK_TIMEOUT|Lock acquisition timed out|timed out holding lock/i.test(message)) {
-    return " (Cause: room lock held: another operation in this room had not finished. Retry in 1 minute; read the pane first, that operation may have done it.)";
-  }
-  if (/Pane controller is unavailable|Space control is unavailable|has no active CLI session|not ready/i.test(message)) {
-    return " (Cause: runtime not ready: the pane's CLI is starting, stopped or not attached yet. Retry in 30 seconds, once space_read_pane shows its prompt; reopen it if it is closed.)";
-  }
-  return "";
+  return error instanceof Error ? `${error.message.slice(0, 1_000)}${errorCause(error)}` : "The action failed.";
 }
 
 /** Running label of a tool call, before it has a result. */
@@ -251,16 +231,13 @@ function countsLabel(value: unknown): string {
 /** Space Control actions that only the operator may approve, or that need their explicit yes. */
 /** What a Space Control operation is, by its type (hardening plan step 12): the wording of its arguments never lowers it. */
 export type ControlActionClass = { level: "SAFE" | "DESTRUCTIVE" | "PROTECTED"; category: "RELEASE" | "DESTRUCTIVE" | "EXTERNAL" | null; reason: string | null };
+// Φ1.6 (plan clipboard:eGnPLOrIPPAU): its level and category come from the effects registry (effects.ts) and its policy; deploys stay the operator's.
 export function controlActionClass(kind: string, operation: string): ControlActionClass {
   if (kind === "resource" && operation === "ops.deploy") return { level: "PROTECTED", category: "RELEASE", reason: "Deploys go only through the merge queue, by the operator." };
-  if (kind === "resource" && ["files.publish", "media.publish"].includes(operation)) return { level: "DESTRUCTIVE", category: "EXTERNAL", reason: operation };
-  if (kind === "pane" && ["close", "restart", "stop", "cancel"].includes(operation)) return { level: "DESTRUCTIVE", category: "DESTRUCTIVE", reason: `${operation} panes` };
-  if (kind === "resource" && (operation.endsWith(".delete") || ["settings.update", "settings.rollback", "ops.test", "ops.verify", "ops.proof", "access.cli"].includes(operation))) {
-    return { level: "DESTRUCTIVE", category: "DESTRUCTIVE", reason: operation };
-  }
-  if (kind === "clipboard" && operation === "delete") return { level: "DESTRUCTIVE", category: "DESTRUCTIVE", reason: "delete a clipboard record" };
-  if (["room", "cli", "vpn"].includes(kind)) return { level: "DESTRUCTIVE", category: "DESTRUCTIVE", reason: `${kind} ${operation}`.trim() };
-  return { level: "SAFE", category: null, reason: null };
+  const decision = effectsPolicy(controlEffects(kind, operation));
+  if (!decision) return { level: "SAFE", category: null, reason: null };
+  const reason = kind === "resource" ? operation : kind === "pane" ? `${operation} panes` : kind === "clipboard" ? "delete a clipboard record" : `${kind} ${operation}`.trim();
+  return { level: "DESTRUCTIVE", category: decision.category === "EXTERNAL" ? "EXTERNAL" : "DESTRUCTIVE", reason };
 }
 
 export function roomAgentControlRisk(tool: string, args: Record<string, unknown>): ControlActionClass {
@@ -329,27 +306,28 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
     return operationOutcome(operation, done, failure);
   }
 
-  async function settleMonitorEvents(ctx: RoomAgentToolContext, pane: Pane, said: string, kinds?: RoomAgentEvent["kind"][]) {
+  async function settleMonitorEvents(ctx: RoomAgentToolContext, pane: Pane, said: (who: string) => string, kinds?: RoomAgentEvent["kind"][]) {
     if (!deps.monitor) return;
     // Round 9 item 3: a call Nous made through these tools says so, so the unblocking list names Nous, not the Room Agent.
-    const decision = ctx.requestId?.startsWith("nous:") ? said.replace(/^The Room Agent/, "Nous") : said;
+    const byNous = ctx.requestId?.startsWith("nous:") ?? false;
+    const decision = said(byNous ? "Nous" : "The Room Agent");
     const open = await deps.monitor.listEvents(ctx.roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"] }).catch(() => []);
     for (const event of open) {
       if (kinds && !kinds.includes(event.kind)) continue;
-      const updated = await deps.monitor.updateEvent(event.eventId, { status: "HANDLED", decision }, ["OPEN", "ESCALATED"]).catch(() => null);
+      const updated = await deps.monitor.updateEvent(event.eventId, { status: "HANDLED", decision, outcome: byNous ? "NOUS" : "ROOM_AGENT" }, ["OPEN", "ESCALATED"]).catch(() => null);
       if (updated) await deps.monitor.changed(updated).catch(() => {});
     }
   }
 
   /**
-   * Claude says it waits on a question (the monitor's open "Question for you") while its screen shows an empty prompt: the answer
+   * Claude says it waits on a question (the monitor's open QUESTION event) while its screen shows an empty prompt: the answer
    * goes as its next prompt. Daily review 2026-10-22: 18 one-word answers ("1", "3") in 7 days were refused as "not waiting"; Nous
    * then sent them with send_to_pane and the panes moved on, but the waits never counted as answered.
    */
   async function waitsOnTextQuestion(ctx: RoomAgentToolContext, pane: Pane): Promise<boolean> {
     if (!deps.monitor) return false;
     const open = await deps.monitor.listEvents(ctx.roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"] }).catch(() => []);
-    return open.some((event) => event.kind === "WAITING" && /waiting: Question for you/.test(event.title));
+    return open.some((event) => event.kind === "QUESTION");
   }
 
   const handlers: { [K in RoomAgentToolName]: (args: z.infer<typeof schemas[K]>, ctx: RoomAgentToolContext, raw: Record<string, unknown>) => Promise<RoomAgentToolOutcome> } = {
@@ -399,7 +377,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
       // W45 step 1: a text queued after the pane's turn is still the agent's coordination of an overlap naming the pane.
       for (const result of operation.results) if (result.status === "PENDING" && result.paneId) notePaneSent(result.paneId);
       for (const pane of panes.filter((entry) => delivered.has(entry.id))) {
-        await settleMonitorEvents(ctx, pane, `The Room Agent sent "${args.text.trim().replace(/\s+/g, " ").slice(0, 80)}" for you.`, ["WAITING", "STUCK"]);
+        await settleMonitorEvents(ctx, pane, (who) => `${who} sent "${args.text.trim().replace(/\s+/g, " ").slice(0, 80)}" for you.`, ["WAITING", "STUCK", "QUESTION"]);
       }
       return operationOutcome(operation, `Sent to ${names(panes)}`, `Could not send to ${names(panes)}`);
     },
@@ -436,20 +414,20 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
         const sent = await control(ctx, [{ kind: "pane", operation: "prompt", target: { paneIds: [pane.id], state: "OPEN" }, text: args.answer!.trim(), when: "NOW" }],
           `Answered ${paneName(pane)}: "${args.answer!.trim().slice(0, 60)}"`, `Could not answer ${paneName(pane)}`);
         if (!sent.ok) return sent;
-        const decision = `The Room Agent answered "${args.answer!.trim().slice(0, 80)}" for you.`;
+        const decision = (who: string) => `${who} answered "${args.answer!.trim().slice(0, 80)}" for you.`;
         notePaneReached(pane.id);
         await settleMonitorEvents(ctx, pane, decision);
-        return { ...sent, result: `${decision.replace("The Room Agent", "You")} ${paneName(pane)} asked it at an empty prompt, so it went as its next prompt; read it again to see the effect.` };
+        return { ...sent, result: `${decision("You")} ${paneName(pane)} asked it at an empty prompt, so it went as its next prompt; read it again to see the effect.` };
       }
       await deps.answerCli(pane, args.decline
         ? { sessionId: observed.sessionId, key: "ESCAPE" }
         : { sessionId: observed.sessionId, answer: args.answer!.trim(), submit: args.submit ?? true,
           ...(observed.promptFingerprint ? { expectedPromptFingerprint: observed.promptFingerprint } : {}) }, ctx.traceId);
-      const decision = args.decline ? "The Room Agent declined it for you." : `The Room Agent answered "${args.answer!.trim().slice(0, 80)}" for you.`;
+      const decision = (who: string) => args.decline ? `${who} declined it for you.` : `${who} answered "${args.answer!.trim().slice(0, 80)}" for you.`;
       notePaneReached(pane.id);
       await settleMonitorEvents(ctx, pane, decision);
       return { ok: true, display: args.decline ? `Declined ${paneName(pane)}'s prompt` : `Answered ${paneName(pane)}: "${args.answer!.trim().slice(0, 60)}"`,
-        result: `${decision.replace("The Room Agent", "You")} ${paneName(pane)} continues; read it again to see the effect.` };
+        result: `${decision("You")} ${paneName(pane)} continues; read it again to see the effect.` };
     },
     async stop_pane(args, ctx) {
       const { panes: [pane], problem } = await resolvePanes(ctx, [args.pane]);
@@ -463,13 +441,10 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
       for (const entry of args.panes) counts[entry.type] = (counts[entry.type] ?? 0) + entry.count;
       const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
       if (total > 16) return fail("Too many panes", "Open at most 16 panes at once.");
-      const names = await deps.openPanes({ roomId: ctx.roomId, actorId: ctx.actorId!, requestId: ctx.requestId, traceId: ctx.traceId, counts });
-      // 12/11 Cleo: a closed pane's name went to the next pane opened 0.8 s later, so a caller holding only the name reached that pane.
-      // Names are unique among a room's open panes (panes_room_id_pane_name_open_idx), so each one names one pane id.
-      const open = await deps.listPanes(ctx.roomId).catch(() => [] as Pane[]);
-      const opened = names.map((name) => { const pane = open.find((entry) => !entry.isClosed && (entry.paneName ?? entry.title) === name); return pane ? `${name} (${pane.id})` : name; });
-      return { ok: true, display: `Opened ${countsLabel(args.panes)}`,
-        result: `Opened ${opened.length} pane${opened.length === 1 ? "" : "s"}${opened.length ? `: ${opened.join(", ")}` : ""}. They connect in a few seconds.` };
+      // 12/11 Cleo: a pane name can pass to the next pane opened, so the open returns each pane's own id.
+      const opened = await deps.openPanes({ roomId: ctx.roomId, actorId: ctx.actorId!, requestId: ctx.requestId, traceId: ctx.traceId, counts });
+      return { ok: true, display: `Opened ${countsLabel(args.panes)}`, paneIds: opened.map((pane) => pane.id),
+        result: `Opened ${opened.length} pane${opened.length === 1 ? "" : "s"}${opened.length ? `: ${opened.map((pane) => `${pane.name} (${pane.id})`).join(", ")}` : ""}. They connect in a few seconds.` };
     },
     async close_pane(args, ctx) {
       const { panes, problem } = await resolvePanes(ctx, args.panes);

@@ -15,5 +15,8 @@ describe("Room Agent @mentions", () => {
       expect(parseRoomAgentMention(text), text).toBeNull();
     }
     expect(parseSpaceControlQuick("@Bob run the tests")).toBeNull();
+    expect(parseSpaceControlQuick("close all panes and reopen them")).toBeNull();
+    expect(parseSpaceControlQuick("/restart")).toBeNull();
+    expect(parseSpaceControlQuick("/restart all")).toMatchObject({ actions: [{ kind: "pane", operation: "restart", when: "AFTER_TURN" }] });
   });
 });

@@ -52,6 +52,20 @@ describe("Codex sign-in (gateway admin)", () => {
     expect((await call(`/__space-gateway/admin/codex/device/${started.flowId}/poll`)).json()).toEqual({ status: "EXPIRED" });
   });
 
+  it("keeps the sign-in when saving the account fails, so the next poll finishes it without a new code", async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(json(200, { device_auth_id: "dev-1", user_code: "ABCD-EFGH", interval: 5, expires_in: 86_400 }))
+      .mockResolvedValueOnce(json(200, tokens))
+      .mockResolvedValueOnce(usageBody());
+    const { call, repository } = setup(fetchImpl as unknown as typeof fetch);
+    const started = (await call("/__space-gateway/admin/codex/device")).json();
+    expect(started.expiresInSeconds).toBe(900);
+    vi.spyOn(repository, "upsertAccount").mockRejectedValueOnce(new Error("database is restarting"));
+    expect((await call(`/__space-gateway/admin/codex/device/${started.flowId}/poll`)).statusCode).toBe(500);
+    expect((await call(`/__space-gateway/admin/codex/device/${started.flowId}/poll`)).json()).toMatchObject({ status: "CONNECTED" });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
   it("completes browser sign-in only for the matching state", async () => {
     const fetchImpl = vi.fn().mockResolvedValueOnce(json(200, tokens)).mockResolvedValueOnce(usageBody());
     const { call, repository } = setup(fetchImpl as unknown as typeof fetch);

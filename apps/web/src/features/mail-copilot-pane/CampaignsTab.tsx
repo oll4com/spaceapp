@@ -7,6 +7,7 @@ import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Maximize2, Pause, Play, RefreshCw, Search, Square, X } from "../ui-theme/app-icons.js";
 import { MAIL_FRAME_HEAD } from "./mail-links.js";
 import { mailTime, SenderAvatar } from "./MailClient.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 // Mail Campaigns in the Mail Copilot pane (plan clipboard:IJ2ovfLg1Lbw step 9): campaigns with every mail they would send (the operator
 // reads them one by one, with search and next/previous, and approves exactly what they read), lists with each address's health and the
@@ -143,8 +144,7 @@ function CampaignDetail({ id, isVisible, full, onBack }: { id: string; isVisible
   // A sending campaign's counts move: read them again every 30 s while the pane shows them.
   useEffect(() => {
     if (!isVisible || campaign?.status !== "SENDING") return;
-    const timer = window.setInterval(() => void detail.reload(), 30_000);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void detail.reload(), 30_000);
   }, [campaign?.status, detail, isVisible]);
   const act = useCallback(async (run: () => Promise<{ campaign: MailCampaign; display?: string }>) => {
     if (busy) return;

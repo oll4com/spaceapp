@@ -478,17 +478,18 @@ describe("first setup wizard", () => {
     await waitFor(() => expect(api.reconcileSetupTask).toHaveBeenCalledWith(run.id, task.id));
     expect(api.retrySetupRun).not.toHaveBeenCalled();
   });
-  it("explains a failed native OpenCode check using the runner's actual error code", async () => {
+  it.each([["ACTION_APPLY_FAILED", /OpenCode runtime check failed.*retry/i], ["PROVIDER_QUOTA_LIMITED", /usage limit is reached/i]])(
+    "explains a failed native OpenCode check using the runner's actual error code: %s", async (errorCode, message) => {
     const api = client();
     const failedRun = { ...run, status: "FAILED" as const, revision: 6 };
     const task = { id: "task:opencode-apply", featureId: "agent:opencode" as SetupFeatureId,
-      actionId: "PREPARE_OPENCODE", status: "NEEDS_ATTENTION", errorCode: "ACTION_APPLY_FAILED" };
+      actionId: "PREPARE_OPENCODE", status: "NEEDS_ATTENTION", errorCode };
     api.getSetupDraft = vi.fn().mockResolvedValue({ ...initialDraft, id: plan.draftId, revision: plan.draftRevision });
     api.getCurrentSetup = vi.fn().mockResolvedValue({ run: failedRun, plan, tasks: [task] });
     api.getSetupRun = vi.fn().mockResolvedValue({ run: failedRun, plan, tasks: [task], receipts: [] });
     render(<FirstSetupWizard client={api} onOpenChange={() => undefined} />);
     await screen.findByRole("heading", { name: "Setting up" });
-    expect(screen.getByText(/OpenCode runtime check failed.*retry/i)).toBeTruthy();
+    expect(screen.getByText(message)).toBeTruthy();
   });
   it("pauses and resumes the same setup run without starting a new plan", async () => {
     const api = client();

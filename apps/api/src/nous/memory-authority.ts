@@ -15,6 +15,7 @@ const imposedRestriction = /\b(?:agents?|nous|copilots?|assistants?|we|i) (?:mus
 // Only complete non-authority disclaimers are excluded; every surrounding claim still needs its source.
 const disclaimer = /^(?:no operator (?:preference|instruction|rule|choice) is (?:inferred|changed|established)|this observation changes no operator (?:instruction|preference|rule)(?: or choice)?|παρατηρηση nous, οχι κανονας του χειριστη)[.!]?$/u;
 /** Operator message and decision ids a text cites inline; Nous often shortens them to their first 8 characters. */
+// format: id-prefix
 export const citedMessageIds = (text: string) => [...new Set(text.match(/nous_(?:msg|decision):[0-9a-f]{8,}/g) ?? [])];
 // 3/12 REVIEW: a sentence citing a verified operator message reports a sourced order, so only uncited claims need operatorMessageId.
 const authorityClaims = (text: string, sourced: readonly string[]) => fold(text).split(/(?<=[.!?])\s+|\n/u)
@@ -36,22 +37,36 @@ const citesOnly = (ids: string[], sourced: readonly string[]) => ids.length > 0 
 
 /** 19/12 REVIEW: Nous marks its own observation with this tag; it may then mention the operator's orders, stored under the nousObservation prefix. */
 export const NOUS_OBSERVATION_TAG = "nous-observation";
+/** How operatorMemoryText opens a stored operator message, before its id. */
+const OPERATOR_MESSAGE = "Operator message ";
+const STORED_MESSAGE = new RegExp(`^${OPERATOR_MESSAGE}nous_msg:`, "im");
 /** `sourced`: ids from citedMessageIds the caller verified as the owner's own operator messages. */
 export function nousMemoryNeedsSource(title: string, body: string, tags: readonly string[] = [], key = "", sourced: readonly string[] = []): boolean {
   const observation = tags.includes(NOUS_OBSERVATION_TAG);
   return tags.some((tag) => /^operator[-_ ](?:rule|order|preference|decision|request|instruction|fact|source)(?:s|[-_ ].*)?$/i.test(tag))
+    // format: id-prefix
     || /^operator-(?:preferences|rules|orders|decisions)(?:-|$)/.test(key)
-    || /^operator(?::| message nous_msg:)/im.test(`${title}\n${body}`)
+    || /^operator:/im.test(`${title}\n${body}`) || STORED_MESSAGE.test(`${title}\n${body}`)
     || (!observation && authority.test(authorityClaims(`${title}\n${body}`, sourced))) || imposedRestriction.test(fold(`${title}\n${body}`));
 }
 
 export const nousProtectedNote = (key: string, text: string, sourced: readonly string[] = []) => key.startsWith("operator-message-")
-  || /^Operator message nous_msg:/m.test(text) || nousMemoryNeedsSource("", text, [], key, sourced);
+  || nousMemoryNeedsSource("", text, [], key, sourced);
 
 /** A deletion command, not merely a mention such as "do not delete <key>". */
 export function operatorDeletesNote(content: string, key: string): boolean {
   const command = fold(content).trim().replace(/[.!]$/, "").trim();
   return new RegExp(`^(?:please |παρακαλω )?(?:(?:delete|remove|forget) (?:the )?(?:note )?|(?:διαγραψε|σβησε|ξεχασε) (?:την? )?(?:σημειωση )?)${key}$`).test(command);
+}
+
+/** Replaces a protected note when the operator message the call cites (any turn: operator 22/12, an order is never asked again) names its whole key (never part of a longer one); null when it does not. */
+export async function operatorEditsNote(deps: { setNote(owner: string, key: string, text: string): Promise<void>;
+  auditNoteReplaced?(owner: string, key: string, change: { operatorMessageId: string; previousText: string }): Promise<void> },
+owner: string, note: { key: string; text: string }, text: string, order: { id: string; content: string }) {
+  if (!deps.auditNoteReplaced || !order.content.toLowerCase().split(/[^a-z0-9-]+/).includes(note.key)) return null;
+  await deps.auditNoteReplaced(owner, note.key, { operatorMessageId: order.id, previousText: note.text });
+  await deps.setNote(owner, note.key, text);
+  return { ok: true, display: `Edited the note ${note.key} on the operator's order`, result: "Saved: your text replaced the whole note; the old text is kept in the audit log." };
 }
 
 /** One immutable note per source: selecting an older message must not replace a newer preference. */
@@ -64,7 +79,7 @@ export const nousObservation = (text: string) => text.startsWith(OBSERVATION) ? 
 
 export function operatorMemoryText(message: { id: string; content: string; createdAt?: string }): { title: string; body: string } {
   return { title: `Operator: ${message.content.replace(/\s+/g, " ").trim()}`.slice(0, 160),
-    body: `Operator message ${message.id}${message.createdAt ? ` at ${message.createdAt}` : ""} (verbatim; no assistant interpretation):\n${message.content}` };
+    body: `${OPERATOR_MESSAGE}${message.id}${message.createdAt ? ` at ${message.createdAt}` : ""} (verbatim; no assistant interpretation):\n${message.content}` };
 }
 
 /** 4/12 (nous_decision:4b4c10df): the operator's answer to a decision, stored with the question it answered, both verbatim. */

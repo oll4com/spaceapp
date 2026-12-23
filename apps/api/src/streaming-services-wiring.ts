@@ -11,7 +11,7 @@ import { isClaudeDirectParityRuntime, isCodexDirectParityRuntime, isDeepSeekDire
 import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
 import { geminiTurnRunning, loadGeminiNativeTurns } from "./gemini-native-turns.js";
-import { roomTerminalState } from "./room-terminal-screen.js";
+import { roomTerminalState } from "./cli-adapters/screen.js";
 import { StreamingBotService } from "./streaming-bot-service.js";
 import { StreamingCredentialStore } from "./streaming-credential-store.js";
 import { StreamingService } from "./streaming-service.js";

@@ -134,6 +134,19 @@ describe("MobileAppManager", () => {
     await waitFor(() => expect(screen.queryByRole("img", { name: "Pairing code" })).toBeNull());
   });
 
+  it("offers the Nous app download, hidden while a pairing code shows", async () => {
+    apiMock.mobileInstance.mockResolvedValue(configured);
+    apiMock.createMobilePairing.mockResolvedValue(offered);
+    render(<MobileAppManager />);
+    expect(screen.getByRole("link", { name: "Get the Nous app" }).getAttribute("href")).toBe("https://oll4.com/nous/download");
+    expect(screen.getByRole("img", { name: "Nous app download code" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Pair a phone" }));
+    await screen.findByRole("img", { name: "Pairing code" });
+    expect(screen.queryByRole("img", { name: "Nous app download code" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("img", { name: "Nous app download code" })).toBeTruthy();
+  });
+
   it("rotates only after the person confirms, and says which keys still answer", async () => {
     apiMock.mobileInstance.mockResolvedValue(configured);
     apiMock.rotateMobileInstance.mockResolvedValue({ ...configured, fingerprint: "ZZZZ-EFGH-IJKL-MNOP-QRST-UVWX", retiring: [{ fingerprint: configured.fingerprint, until: "2026-12-01T00:00:00.000Z" }] });

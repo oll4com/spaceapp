@@ -41,6 +41,9 @@ describe.skipIf(unavailable !== null)(`Nous plan marks on PostgreSQL${unavailabl
       verdict: { verdict: "WAITING_DATE", note: "Visa on 20 Oct", nextCheckAt: "2026-10-20T08:00:00.000Z" } });
     expect(await repository.record(owner, { paneId: "pane:andy0001", roomId: "room:bruno0001", at: "2026-10-17T15:20:00.000Z" }))
       .toEqual({ paneId: "pane:andy0001", roomId: "room:bruno0001", checkedAt: "2026-10-17T15:20:00.000Z", verdict: "WAITING_DATE", note: "Visa on 20 Oct", nextCheckAt: "2026-10-20T08:00:00.000Z" });
+    // Migration 0504.
+    expect(await repository.record(owner, { paneId: "pane:andy0001", roomId: "room:bruno0001", at: "2026-10-17T15:30:00.000Z", verdict: { verdict: "WAITING_OTHER", note: null, nextCheckAt: null } }))
+      .toMatchObject({ verdict: "WAITING_OTHER" });
     expect(await repository.list(owner)).toHaveLength(1);
     expect(await repository.list("user:someone")).toEqual([]);
   });

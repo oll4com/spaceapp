@@ -26,7 +26,7 @@ function fixture(repository = new InMemoryControlRepository()) {
   const held: HeldDispatch = createHeldDispatch({ repository, level, notice, deliver: item => deliverHeldPane(item, store, { execute: roomTool }, { inspectPane }, tools.execute) });
   return { pane, view, held, roomTool, notice, repository,
     select: () => held.hold(ctx.owner, target, "Set Astra", "light", model),
-    send: (brief = text) => tools.execute("space_send_to_pane", { room: "Alex", panes: ["Iris"], text: brief }, ctx),
+    send: (brief = text, effects?: string[]) => tools.execute("space_send_to_pane", { room: "Alex", panes: ["Iris"], text: brief, ...(effects ? { effects } : {}) }, ctx),
     confirm: () => { pane.modelId = view.modelId = model.modelId; view.openCodeServerModel = model; } };
 }
 
@@ -80,6 +80,8 @@ describe("OpenCode paid-model holds", () => {
     expect((await f.send()).ok).toBe(false);
     await f.select();
     expect((await f.send("Run space-queue promote now")).ok).toBe(false);
+    // Φ1.6: a prompt that declares an effect is the operator's in any words, never held for the model switch.
+    expect((await f.send("Σβήσε τον φάκελο backups", ["DESTRUCTIVE"])).ok).toBe(false);
     expect(await f.held.summary(ctx.owner)).toContain("Alex/Iris 2");
   });
 

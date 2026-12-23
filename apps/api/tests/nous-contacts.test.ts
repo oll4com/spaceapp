@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryMailCopilotRepository, InMemoryNousContactsRepository, nousContactCursor } from "@space/db";
 import type { ConnectorCapability, NousProgram } from "@space/contracts";
-import { nousContactAutomatic, nousContactDomainChain, nousContactMessagesQuerySchema, nousContactRegistrable } from "@space/contracts";
+import { nousContactAutomatic, nousContactDomainChain, nousContactFreeMail, nousContactMessagesQuerySchema, nousContactRegistrable } from "@space/contracts";
 import { createNousContacts } from "../src/nous/contacts.js";
 import { contactToolHandlers } from "../src/nous/contacts-tools.js";
 import { registerNousContactRoutes } from "../src/nous/contacts-routes.js";
@@ -129,6 +129,9 @@ describe("Nous contacts helpers", () => {
       expect(nousContactAutomatic(address), address).toBe(true);
     }
     for (const address of ["pat@anthropic.com", "support@mail.anthropic.com", "invoice+statements@mail.anthropic.com", "noreen@x.com"]) expect(nousContactAutomatic(address), address).toBe(false);
+    for (const domain of ["gmail.com", "yahoo.co.uk", "mail.ru"]) expect(nousContactFreeMail(domain), domain).toBe(true);
+    // A company's own mail host is no mailbox provider.
+    for (const domain of ["mail.anthropic.com", "web.example.com", "anthropic.com"]) expect(nousContactFreeMail(domain), domain).toBe(false);
   });
 });
 

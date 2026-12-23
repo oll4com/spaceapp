@@ -1,7 +1,7 @@
 // Plan clipboard:wPbwNNNHg2q7 stage 2 (operator 12/12): every needs-you card leaves `raise` with `payload.brief` (origin and subject), a title that
 // only names who asks becomes the subject, and a lookup that fails or hangs never costs a card. Fixtures are made up; no line of the audit log is here.
 import { describe, expect, it, vi } from "vitest";
-import { eventSchema, makeNeedsYouAsk, needsYouBrief, needsYouBriefSchema, NEEDS_YOU_FIXED_QUESTIONS, NEEDS_YOU_GENERIC_TITLE, NEEDS_YOU_START_NOW, type NotificationRaiseInput } from "@space/contracts";
+import { eventSchema, makeNeedsYouAsk, needsYouBrief, needsYouBriefSchema, needsYouFixedQuestion as fixed, NEEDS_YOU_GENERIC_TITLE, NEEDS_YOU_START_NOW, type NotificationRaiseInput } from "@space/contracts";
 import { InMemoryInboxRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { SpaceEventBus, makeSpaceId } from "@space/runtime";
 import { createInboxService } from "../src/inbox/service.js";
@@ -51,7 +51,7 @@ const CASES: Array<{ name: string; raise: NotificationRaiseInput; subject: strin
   { name: "NOUS NEEDS_YOU (plan card)",
     raise: card("NOUS", "NEEDS_YOU", null, "Launch the test shop", "The plan waits on you.", { dedupeKey: `nous:plan:${PLAN}`,
       payload: { derived: true, planId: PLAN, what: "The DNS record at the registrar", why: "Step 2 cannot go on without it", ask: makeNeedsYouAsk("Add the DNS record?", { kind: "NOUS" }, ["Done", "Later"]) } }),
-    subject: "The DNS record at the registrar", title: "Launch the test shop", origin: { source: "NOUS" }, triggers: [["PLAN", "Launch the test shop: step 2 of 3 \"DNS record\"", PLAN]], why: "Step 2 cannot go on without it" },
+    subject: "The DNS record at the registrar", title: "Launch the test shop", origin: { source: "NOUS" }, triggers: [["PLAN", "Launch the test shop: 2/3 \"DNS record\"", PLAN]], why: "Step 2 cannot go on without it" },
   { name: "BROWSER_HANDOFF",
     raise: card("BROWSER_HANDOFF", "BROWSER_HANDOFF_REQUESTED", "pane:browser", "The browser needs you", "LOGIN: The shop's admin asks for the password again. Open the tab and sign in.", { dedupeKey: "browser-handoff:pane:browser",
       link: { roomId: "room:1", paneId: "pane:browser", target: "tab:page-1" }, payload: { ask: paneAsk("Sign in to shop.example.test (someone@example.invalid)") } }),
@@ -156,9 +156,9 @@ describe("needs-you brief at raise", () => {
     const carried = (await service.raise(card("NOUS", "NEEDS_YOU", null, first.title, first.body, { dedupeKey: `nous:plan:${PLAN}`, payload: { ...first.payload, planId: PLAN, carried: [{ paneId: "pane:cli", dedupeKey: first.dedupeKey, id: first.id }] } })))!;
     const brief = needsYouBrief(carried);
     // On a plan's card the plan and its step are the subject (task 6's order); the pane's own subject was its work report.
-    expect(brief).toMatchObject({ subject: "Launch the test shop: step 2 of 3 \"DNS record\"", origin: { source: "NOUS", pane: "Claude Code 2", agent: "Andy" } });
+    expect(brief).toMatchObject({ subject: "Launch the test shop: 2/3 \"DNS record\"", origin: { source: "NOUS", pane: "Claude Code 2", agent: "Andy" } });
     expect([carried.title, carried.payload.raisedTitle]).toEqual(["Test shop deploy to staging", "Andy needs you"]);
-    expect(brief.origin.triggers.map((trigger) => [trigger.kind, trigger.label])).toEqual([["PLAN", "Launch the test shop: step 2 of 3 \"DNS record\""], ["TASK", "Asked by Andy"]]);
+    expect(brief.origin.triggers.map((trigger) => [trigger.kind, trigger.label])).toEqual([["PLAN", "Launch the test shop: 2/3 \"DNS record\""], ["TASK", "Asked by Andy"]]);
   });
 
   it("the same producer title on a refreshed card is still one card, and Nous's compare still reads the producer's title", async () => {
@@ -195,7 +195,6 @@ describe("needs-you brief at raise", () => {
   });
 
   it("the questions Space writes itself are on the fixed list, so their cards are flagged until a subject stands beside them", () => {
-    const fixed = (question: string) => NEEDS_YOU_FIXED_QUESTIONS.some((pattern) => pattern.test(question));
     // Stage 5 (12/12): the bare phrase is what a handoff with no words of its own still asks; the agent's words make it the real question.
     for (const reason of ["LOGIN:", "MFA:", "CAPTCHA:", "OTHER:", null]) for (const site of ["shop.example.test", null]) expect(fixed(browserHandoffQuestion(reason, site)), `${reason} ${site}`).toBe(true);
     for (const reason of ["LOGIN: the order form", "MFA: the order form", "CAPTCHA: the order form", "OTHER: the order form"]) for (const site of ["shop.example.test", null]) expect(fixed(browserHandoffQuestion(reason, site)), `${reason} ${site}`).toBe(false);

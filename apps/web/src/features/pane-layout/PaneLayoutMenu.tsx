@@ -125,6 +125,8 @@ export function PaneLayoutMenu({
   const canMinus = emptySlots ? emptySlots.count > emptySlots.min && !pending : false;
   const canPlus = emptySlots ? emptySlots.count < emptySlots.max && !pending : false;
   const emptySlotsReason = emptySlots?.disabledReason;
+  // visiblePaneCount includes the empty slots, because both take a place in the grid.
+  const paneCount = Math.max(0, visiblePaneCount - emptySlotsCount);
 
   useRailPopover(menuRef, triggerRef, !embedded);
   useMenuWheel(menuRef, '[role="menuitemradio"]', true, triggerRef, !embedded);
@@ -134,10 +136,11 @@ export function PaneLayoutMenu({
   );
 
   useEffect(() => {
-    const options = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
-    const selectedIndex = visibleOptions.findIndex((option) => option.value === currentColumns);
-    options?.[Math.max(0, selectedIndex)]?.focus();
-  }, [currentColumns, visibleOptions]);
+    // Only when a floating menu opens: later changes must not take focus from the control in use.
+    if (embedded) return;
+    const menu = menuRef.current;
+    (menu?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? menu?.querySelector<HTMLButtonElement>('[role="menuitemradio"]'))?.focus();
+  }, [embedded]);
 
   function closeAndRestoreFocus() {
     onClose();
@@ -184,7 +187,7 @@ export function PaneLayoutMenu({
       <header className="pane-layout-header">
         <div className="pane-layout-header-title">
           <strong>Pane layout</strong>
-          <span className="pane-layout-pane-count">{visiblePaneCount} visible pane{visiblePaneCount === 1 ? "" : "s"}</span>
+          <span className="pane-layout-pane-count">{paneCount} visible pane{paneCount === 1 ? "" : "s"}</span>
         </div>
         <div className="pane-layout-height-control" role="group" aria-label="Height multiplier">
           <span className="pane-layout-height-label">Height</span>
@@ -198,7 +201,8 @@ export function PaneLayoutMenu({
                   className={`pane-layout-height-btn${isSelected ? " selected" : ""}`}
                   aria-pressed={isSelected}
                   aria-label={`Height ${height}`}
-                  disabled={pending}
+                  title={currentColumns === 0 ? "Fullscreen always fills the room height" : height === 1 ? "Normal row height" : `Rows ${height} times as tall`}
+                  disabled={pending || currentColumns === 0}
                   onClick={() => {
                     const nextHeight = isSelected && height !== 1 ? 1 : height;
                     setOptimisticHeight(nextHeight);
@@ -220,6 +224,9 @@ export function PaneLayoutMenu({
           aria-label="Empty slots"
           title={emptySlotsReason ?? (emptySlots.count >= emptySlots.max ? "Maximum empty slots reached" : "Adjust empty slots in room")}
           onKeyDown={(e) => {
+            // The − and + buttons inside handle their own keys.
+            if (e.target !== e.currentTarget) return;
+            if (["ArrowRight", "ArrowLeft"].includes(e.key)) e.stopPropagation();
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               if (canPlus && emptySlots) emptySlots.onIncrement();
@@ -291,7 +298,6 @@ export function PaneLayoutMenu({
           </span>
         </div>
       ) : null}
-      {visiblePaneCount <= 1 ? <p className="pane-layout-status">{visiblePaneCount === 0 ? "Add panes to choose a layout." : "One pane uses the available space. More layouts appear when you add panes."}</p> : null}
       <div className="pane-layout-options">
         {visibleOptions.map((option) => {
           const isCurrent = option.value === currentColumns;
@@ -303,7 +309,7 @@ export function PaneLayoutMenu({
               type="button"
               role="menuitemradio"
               aria-checked={isCurrent}
-              aria-label={optionAccessibleName(option.label, visiblePaneCount, metrics)}
+              aria-label={optionAccessibleName(option.label, paneCount, metrics)}
               className={isCurrent ? "selected" : undefined}
               data-preview-columns={metrics.columns}
               data-preview-rows={metrics.rows}
@@ -316,7 +322,7 @@ export function PaneLayoutMenu({
                 aria-hidden="true"
               >
                 {Array.from({ length: option.value === 0 ? 1 : visiblePaneCount }, (_, index) => (
-                  <span key={index} data-testid="pane-layout-preview-pane" />
+                  <span key={index} className={index >= paneCount && option.value !== 0 ? "is-empty" : undefined} data-testid="pane-layout-preview-pane" />
                 ))}
               </span>
               <span className="pane-layout-option-copy">
@@ -327,6 +333,7 @@ export function PaneLayoutMenu({
             </button>
           );
         })}
+        {visiblePaneCount <= 1 ? <p className="pane-layout-hint">{visiblePaneCount === 0 ? "Add panes to choose a layout." : "One pane fills the room. Add a pane or an empty slot to choose a layout."}</p> : null}
       </div>
       {pending ? (
         <p className="pane-layout-status" role="status" aria-live="polite">

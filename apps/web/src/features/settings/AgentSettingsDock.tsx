@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentPaneSession, AuthMe, Pane, Provider, ProviderSettings } from "@space/contracts";
 import { api } from "../../api.js";
 import { RecoverableSurface } from "../SurfaceErrorBoundary.js";
@@ -8,13 +8,14 @@ import {
   Activity,
   ArrowUpDown,
   Bell,
-  Bot, Mail,
+  Bot,
+  ChevronLeft,
+  ChevronRight,
   Clock3,
   Compass,
   GitBranch,
   Grid2X2,
   Hash,
-  Film,
   Keyboard,
   Mic,
   Nous,
@@ -23,12 +24,7 @@ import {
   PanelsTopLeft,
   Plug,
   Rocket,
-  Handshake,
-  PenTool,
-  TabletSmartphone,
-  Radar,
   Wrench,
-  ShieldHalf,
   KeyRound,
   Network,
   Search,
@@ -56,7 +52,7 @@ import { TransferSettingsCard } from "./TransferSettingsCard.js";
 import { SignatureLibrary } from "../agent-files/SignatureLibrary.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import type { ModernAppearance, ModernIconPack, UiBackground, UiTheme } from "../../ui-theme.js";
-import { SettingsDisclosure, SettingsGroup, SettingsSearchable, SettingsSections } from "./SettingsDisclosure.js";
+import { SettingsDisclosure, SettingsGroup, SettingsSearchable, SettingsSections, claimSettingsRequest } from "./SettingsDisclosure.js";
 import { SettingsLabel } from "./SettingsLabel.js";
 import { settingsCardLoadingFallback } from "./settings-card-loading.js";
 import type { EnvironmentPresetCard } from "./EnvironmentPresetCard.js";
@@ -76,23 +72,15 @@ import type { KeyboardAutocorrectSettingsCard } from "../keyboard-autocorrect/Ke
 import type { PromptVariablesSettingsCard } from "../prompt-variables/PromptVariablesSettingsCard.js";
 import type { ConfigurationMigrationCard } from "./ConfigurationMigrationCard.js";
 import type { DotSettingsRequest, DotsSettingsCard } from "../agent-pane/DotsSettingsCard.js";
-import type { JobCopilotSettingsCard } from "../job-apply-pane/JobCopilotSettingsCard.js";
-import type { MailCopilotSettingsCard } from "../mail-copilot-pane/MailCopilotSettingsCard.js";
-import type { MarketingCopilotSettingsCard } from "../marketing-copilot-pane/MarketingCopilotSettingsCard.js";
-import type { FreelanceCopilotSettingsCard } from "../freelance-copilot-pane/FreelanceCopilotSettingsCard.js";
-import type { DesignSettingsCard } from "../design-pane/DesignSettingsCard.js";
-import type { AppStudioSettingsCard } from "../app-studio-pane/AppStudioSettingsCard.js";
-import type { VideoSettingsCard } from "../video-pane/VideoSettingsCard.js";
-import type { SecurityCopilotSettingsCard } from "../security-copilot-pane/SecurityCopilotSettingsCard.js";
-import type { MonitoringCopilotSettingsCard } from "../monitoring-copilot-pane/MonitoringCopilotSettingsCard.js";
-import type { EngineerCopilotSettingsCard } from "../engineer-copilot-pane/EngineerCopilotSettingsCard.js";
+import { COPILOT_KINDS } from "../copilot-kit/copilot-kind.js";
+import type { CopilotsSettingsCard } from "../copilot-kit/CopilotsSettingsCard.js";
 import { NotificationSettingsCard } from "../notifications/NotificationSettingsCard.js";
 import { NousSettingsCard } from "../nous/NousSettingsCard.js";
 import { useSettingsSectionRequest } from "./settings-section-request.js";
-import { serverModuleOn } from "../pane-visibility/server-modules.js";
+import { publicInstall, serverModuleOn } from "../pane-visibility/server-modules.js";
 
-// The Settings dock (and the Workspace "Advanced settings" page): a search field, then
-// sections grouped by what they change, each with plain-language help.
+// The Settings dock (and the Workspace "Advanced settings" page): a search field and the categories; a
+// category opens its sections, each with plain-language help.
 
 /** The settings cards the dock renders; App declares them with lazyWithPreload. */
 export interface AgentSettingsCards {
@@ -113,29 +101,20 @@ export interface AgentSettingsCards {
   PromptVariables: typeof PromptVariablesSettingsCard;
   ConfigurationMigration: typeof ConfigurationMigrationCard;
   Dots: typeof DotsSettingsCard;
-  JobCopilot: typeof JobCopilotSettingsCard;
-  MailCopilot: typeof MailCopilotSettingsCard;
-  MarketingCopilot: typeof MarketingCopilotSettingsCard;
-  FreelanceCopilot: typeof FreelanceCopilotSettingsCard;
-  Design: typeof DesignSettingsCard;
-  AppStudio: typeof AppStudioSettingsCard;
-  Video: typeof VideoSettingsCard;
-  SecurityCopilot: typeof SecurityCopilotSettingsCard;
-  MonitoringCopilot: typeof MonitoringCopilotSettingsCard;
-  EngineerCopilot: typeof EngineerCopilotSettingsCard;
+  Copilots: typeof CopilotsSettingsCard;
 }
-
 
 const AGENT_PANE_SETTINGS_EVENT = "space:agent-pane-settings-updated";
 
-/** The groups in page order; fullscreen lists them for quick jumps. */
+/** The categories: the dock opens on their list, one opens its sections. */
 const settingsGroups = [
-  { key: "workspace", title: "Workspace" },
-  { key: "personal", title: "Personal" },
-  { key: "assistants", title: "Assistants & AI" },
-  { key: "connections", title: "Accounts & connections" },
-  { key: "maintenance", title: "Maintenance" }
+  { key: "workspace", title: "Workspace", description: "Docks, panes, widgets and limits.", icon: PanelsTopLeft },
+  { key: "personal", title: "Personal", description: "Appearance, language, notifications and voice.", icon: Palette },
+  { key: "assistants", title: "Assistants & AI", description: "Your assistants, copilots and the services they use.", icon: Bot },
+  { key: "connections", title: "Accounts & connections", description: "Sign-in, password and outside services.", icon: KeyRound },
+  { key: "maintenance", title: "Maintenance", description: "Backup, updates and options for everyone on this Space.", icon: Wrench }
 ] as const;
+type SettingsGroupKey = typeof settingsGroups[number]["key"];
 
 function dispatchAgentPaneSettingsUpdated(paneId: string | null, session?: AgentPaneSession) {
   window.dispatchEvent(new CustomEvent(AGENT_PANE_SETTINGS_EVENT, { detail: { paneId, session } }));
@@ -170,6 +149,7 @@ export function AgentSettingsDock({
   onProviderSettingsRefresh,
   auth,
   onAuthRefresh,
+  onRoomLimitSaved,
   roomId = null,
   dotSettingsRequest = null
 }: {
@@ -199,6 +179,7 @@ export function AgentSettingsDock({
   onProviderSettingsRefresh: (settings: ProviderSettings) => void;
   auth?: AuthMe | null;
   onAuthRefresh?: () => Promise<void>;
+  onRoomLimitSaved?: (limit: number) => void;
   /** The current room: Dot memory, tools and evaluation runs there. */
   roomId?: string | null;
   /** Opens Settings → Dots at a Dot and section (from a Dot pane). */
@@ -222,16 +203,7 @@ export function AgentSettingsDock({
     PromptVariables: LazyPromptVariablesSettingsCard,
     ConfigurationMigration: LazyConfigurationMigrationCard,
     Dots: LazyDotsSettingsCard,
-    JobCopilot: LazyJobCopilotSettingsCard,
-    MailCopilot: LazyMailCopilotSettingsCard,
-    MarketingCopilot: LazyMarketingCopilotSettingsCard,
-    FreelanceCopilot: LazyFreelanceCopilotSettingsCard,
-    Design: LazyDesignSettingsCard,
-    AppStudio: LazyAppStudioSettingsCard,
-    Video: LazyVideoSettingsCard,
-    SecurityCopilot: LazySecurityCopilotSettingsCard,
-    MonitoringCopilot: LazyMonitoringCopilotSettingsCard,
-    EngineerCopilot: LazyEngineerCopilotSettingsCard
+    Copilots: LazyCopilotsSettingsCard
   } = cards;
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
@@ -242,6 +214,23 @@ export function AgentSettingsDock({
   // The Workspace menu shows docks in place, so fullscreen is offered only in the dock itself.
   const inWorkspaceMenu = useWorkspaceSurface();
   const dockRef = useRef<HTMLDivElement>(null);
+  const [page, setPage] = useState<SettingsGroupKey | null>(null);
+  // The page the user just left by a click: focus follows that move only, never a search or a section request.
+  const leftPage = useRef<SettingsGroupKey | null | undefined>(undefined);
+  const searching = Boolean(query.trim());
+  // Fullscreen shows the categories beside the sections, so one is always open.
+  const shownPage = page ?? (isFullscreen ? "workspace" : null);
+  // Every group stays mounted, so drafts, search and section requests reach the hidden ones.
+  const group = (key: SettingsGroupKey) => {
+    const { title, description } = settingsGroups.find((entry) => entry.key === key)!;
+    return { groupKey: key, title, description, hidden: !searching && shownPage !== key };
+  };
+  function openPage(next: SettingsGroupKey | null) {
+    leftPage.current = isFullscreen ? undefined : page;
+    setPage(next);
+    setQuery("");
+    dockRef.current?.scrollTo?.({ top: 0 });
+  }
 
   const defaultProvider = providers.find((provider) => provider.id === providerSettings?.defaultProviderId) ?? null;
 
@@ -263,38 +252,61 @@ export function AgentSettingsDock({
   const isAdmin = auth?.user?.role === "ADMIN";
   const canManageInstallation = isAdmin || auth?.user?.role === "OPERATOR";
   const sectionRequest = useSettingsSectionRequest();
+  useEffect(() => {
+    if (sectionRequest?.query && claimSettingsRequest("search", sectionRequest.nonce)) setQuery(sectionRequest.query);
+  }, [sectionRequest]);
   const wireGuardBridge = desktopWireGuardBridge();
   const dotsRequest = dotSettingsRequest ? { key: "dots", nonce: dotSettingsRequest.nonce } : null;
+  const request = (sectionRequest?.nonce ?? 0) > (dotsRequest?.nonce ?? 0) ? sectionRequest : dotsRequest;
+  const requestKey = request?.key;
+  const requestNonce = request?.nonce;
+  // A requested section opens with its category.
+  useEffect(() => {
+    if (!requestKey || requestNonce === undefined || !claimSettingsRequest(`page:${requestKey}`, requestNonce)) return;
+    const section = [...dockRef.current?.querySelectorAll<HTMLElement>("[data-section]") ?? []].find((entry) => entry.dataset.section === requestKey);
+    const key = section?.closest<HTMLElement>("[data-settings-group]")?.dataset.settingsGroup;
+    const target = settingsGroups.find((entry) => entry.key === key);
+    leftPage.current = undefined;
+    if (target) { setQuery(""); setPage(target.key); }
+  }, [requestKey, requestNonce]);
 
   return (
-    <div ref={dockRef} className={`dock-panel agent-settings-dock basic-settings-dock${isFullscreen ? " is-fullscreen" : ""}`}
-      data-searching={query.trim() ? "true" : undefined} role={isFullscreen ? "dialog" : undefined}
+    <div ref={dockRef} className={`dock-panel settings-dock agent-settings-dock basic-settings-dock${isFullscreen ? " is-fullscreen" : ""}`}
+      data-searching={searching ? "true" : undefined} role={isFullscreen ? "dialog" : undefined}
       aria-modal={isFullscreen || undefined} aria-label={isFullscreen ? t("Settings") : undefined}>
       {/* The shell header already names this dock (Settings or Advanced settings); fullscreen covers it. */}
-      <SettingsSections request={(sectionRequest?.nonce ?? 0) > (dotsRequest?.nonce ?? 0) ? sectionRequest : dotsRequest} query={query} revealOnOpen>
+      <SettingsSections request={request} query={query} revealOnOpen>
       <div className="settings-dock-toolbar">
         {isFullscreen ? <h2 className="settings-dock-fullscreen-title">{t("Settings")}</h2> : null}
         <div className="settings-search">
           <Search aria-hidden="true" />
           <input type="search" name="settings-search" aria-label={t("Search settings")} placeholder={t("Search settings")}
-            value={query} onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); } }} />
+            value={query} onChange={(event) => { leftPage.current = undefined; setQuery(event.target.value); }}
+            onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); leftPage.current = undefined; setQuery(""); } }} />
         </div>
         {inWorkspaceMenu ? null : <DockFullscreenButton name="settings" active={isFullscreen} onToggle={() => setIsFullscreen((value) => !value)} />}
       </div>
-      {isFullscreen ? (
+      {isFullscreen || (!page && !searching) ? (
         <nav className="settings-dock-nav" aria-label={t("Settings groups")}>
-          {settingsGroups.map((group) => (
-            <button key={group.key} type="button" onClick={() => {
-              dockRef.current?.querySelector(`[data-settings-group="${group.key}"]`)?.scrollIntoView?.({ block: "start" });
-            }}>{t(group.title)}</button>
+          {settingsGroups.map(({ key, title, description, icon: Icon }) => (
+            <button key={key} type="button" data-settings-page={key} aria-label={t(title)} aria-description={t(description)} aria-current={isFullscreen && !searching && shownPage === key ? "page" : undefined}
+              autoFocus={leftPage.current === key} onClick={() => openPage(key)}>
+              <Icon aria-hidden="true" />
+              <span><strong>{t(title)}</strong><small>{t(description)}</small></span>
+              <ChevronRight aria-hidden="true" />
+            </button>
           ))}
         </nav>
+      ) : null}
+      {page && !isFullscreen && !searching ? (
+        <button type="button" className="settings-dock-back" autoFocus={leftPage.current !== undefined} onClick={() => openPage(null)}>
+          <ChevronLeft aria-hidden="true" />{t("All settings")}
+        </button>
       ) : null}
       <div className="settings-dock-body">
       <div className="settings-search-empty" role="status">{t("No settings match “{query}”. Try another word.", { query: query.trim() })}</div>
 
-      <SettingsGroup groupKey="workspace" title="Workspace" description="What you see in your rooms.">
+      <SettingsGroup {...group("workspace")}>
         <SettingsSearchable keywords={`workspace environment custom max everything all tools docks panes widgets clis ${t("Workspace environment")}`}>
           <RecoverableSurface fallback={settingsCardLoadingFallback}>
             <LazyEnvironmentPresetCard
@@ -305,21 +317,16 @@ export function AgentSettingsDock({
           </RecoverableSurface>
         </SettingsSearchable>
 
-        <SettingsDisclosure sectionKey="rooms" title="Rooms, panes and browsers" description="How many rooms, panes, Browser panes and browser tabs you can open." scope="Your account" icon={PanelLeft}
-          help="Choose how many rooms you can open (6 unless you change it), how many panes each room holds (16), how many of them can be Browser panes (2) and how many tabs each browser holds (6). Test rooms that agents open for their checks never count against the room limit, and agents must delete them when their task ends."
-          keywords="rooms room limit maximum how many test rooms agent proof panes per room browser browsers browser panes per room second browser tabs per browser tab limit idle unused browser cli pane close after minutes">
-          <RoomLimitSettingsCard />
+        <SettingsDisclosure sectionKey="rooms" title="Rooms, panes and browsers" description="How many you can open, and when unused ones close or sleep." scope="Your account" icon={PanelLeft}
+          help="Choose how many rooms you can open (6 unless you change it), how many panes each room holds (16), how many of them can be Browser panes (2) and how many tabs each browser holds (6). Test rooms that agents open for their checks never count against the room limit, and agents must delete them when their task ends. Browsers nobody uses close, and idle CLI panes sleep, after the times you set here."
+          keywords="rooms room limit maximum how many test rooms agent proof panes per room browser browsers browser panes per room second browser tabs per browser tab limit idle unused browser cli pane close after minutes sleep sleeping hibernate memory suspend resume">
+          <RoomLimitSettingsCard onRoomLimitSaved={onRoomLimitSaved} />
           <BrowserIdleSettingsCard />
-        </SettingsDisclosure>
-
-        <SettingsDisclosure sectionKey="pane-sleep" title="Sleeping panes" description="Idle CLI panes free their memory." scope="Your account" icon={PanelLeft}
-          help="An idle CLI pane stops after this long (30 minutes unless you change it) and keeps its conversation; the next message, or Start, resumes it. Panes that are working, waiting for you or running a background job never sleep. Off keeps every pane running."
-          keywords="sleep hibernate idle pane memory cli suspend resume">
           <PaneHibernateSettingsCard />
         </SettingsDisclosure>
 
         <SettingsDisclosure title="Docks" description="Side panels in your menu and toolbar." scope="Your account" icon={Grid2X2}
-          help="Docks are the side panels, such as Files, Clipboard or Source Control. Turn off the ones you never use to keep your menu short. Nothing is deleted, and you can turn them back on at any time."
+          help="Docks are the side panels, such as Files, Clipboard or Source Control. Turn off the ones you never use to keep your menu short. Nothing is deleted, and you can turn them back on at any time. Source control, worktrees and Demo Projects come with the Developer set: in Admin mode, open Accounts & connections → Setup wizard."
           keywords="side panel menu toolbar files clipboard source control">
           <RecoverableSurface fallback={settingsCardLoadingFallback}>
             <LazyDocksSettingsCard
@@ -346,7 +353,7 @@ export function AgentSettingsDock({
         </SettingsDisclosure>
       </SettingsGroup>
 
-      <SettingsGroup groupKey="personal" title="Personal" description="Only you see these changes.">
+      <SettingsGroup {...group("personal")}>
         <SettingsDisclosure title="Appearance" description="Theme, light or dark colors, icons and background." scope="Your account" icon={Palette}
           help="Change how Space looks. Your choice is saved to your account, so every device you sign in on looks the same. Space reloads once to apply it."
           keywords="theme dark light mode colors icons background look">
@@ -414,10 +421,11 @@ export function AgentSettingsDock({
         </SettingsDisclosure>
       </SettingsGroup>
 
-      <SettingsGroup groupKey="assistants" title="Assistants & AI" description="How your AI helpers and agents work.">
-        {canManageInstallation ? <SettingsDisclosure sectionKey="nous" title="Nous" description="The mind of SpaceApp: its provider and model, work on your behalf, promote and approve Warm changes." scope="Your account" icon={Nous}
-          help="Provider and models come first: the provider Nous runs on (Space, every provider in the Gateway order, or Codex, Claude, Gemini, OpenAI API, OpenRouter, DeepSeek alone), then the model and effort for each kind of turn. Work on my behalf turns Nous on: it answers panes and copilots in every room and brings you only releases, irreversible actions, third parties and direction. The next two let it promote dev to stable and approve Warm changes without asking you; the last one, on this device, lets it bring you to a pane that needs you. The Nous dock shows the same switches."
-          keywords="nous mind provider model effort codex openai claude anthropic gemini antigravity openrouter deepseek work on my behalf promote dev stable warm approve autonomy focus bring me panes">
+      <SettingsGroup {...group("assistants")}>
+        {canManageInstallation ? <SettingsDisclosure sectionKey="nous" title="Nous" description={publicInstall() ? "The mind of SpaceApp: its provider and model, and work on your behalf." : "The mind of SpaceApp: its provider and model, work on your behalf, promote and approve Warm changes."} scope="Your account" icon={Nous}
+          help={publicInstall() ? "Provider and models come first, then the model and effort for each kind of turn. Work on my behalf turns Nous on: it answers panes and copilots in every room and brings you only irreversible actions, third parties and direction. The Nous dock shows the same switches."
+            : "Provider and models come first: the provider Nous runs on (Space, every provider in the Gateway order, or Codex, Claude, Gemini, OpenAI API, OpenRouter, DeepSeek alone), then the model and effort for each kind of turn. Work on my behalf turns Nous on: it answers panes and copilots in every room and brings you only releases, irreversible actions, third parties and direction. The next two let it promote dev to stable and approve Warm changes without asking you; the last one, on this device, lets it bring you to a pane that needs you. The Nous dock shows the same switches."}
+          keywords={`nous mind provider model effort codex openai claude anthropic gemini antigravity openrouter deepseek work on my behalf autonomy focus bring me panes${publicInstall() ? "" : " promote dev stable warm approve"}`}>
           <NousSettingsCard sharedMemoryAdmin={isAdmin} />
         </SettingsDisclosure> : null}
 
@@ -429,116 +437,26 @@ export function AgentSettingsDock({
           </RecoverableSurface>
         </SettingsDisclosure>
 
-        {isAdmin ? <SettingsDisclosure sectionKey="task-titles" title="Task titles" description="Automatic pane titles and summaries, and SpaceApp Model on or off." scope="Installation" icon={Sparkles}
-          help="Space names each task and writes a short summary of it. Free models go first; subscription quota you already have is the fallback, never a new charge. SpaceApp Model runs on this machine's CPU: turn it on to name tasks first with it, where it is installed."
-          keywords="task titles summaries pane names spaceapp model local cpu llama offline">
-          <TaskTitleSettings />
+        {COPILOT_KINDS.some((kind) => serverModuleOn(kind.controlPrefix)) ? <SettingsDisclosure sectionKey="copilots" title="Copilots" description="Which AI agent and account each copilot opens with." scope="Your account" icon={Rocket}
+          help="Pick a copilot, then the AI agent and account its new panes open with, on every device. Turn on asking to choose each time instead."
+          keywords="job mail gmail email marketing freelance upwork clients design graphics app studio android ios video shorts captions security cve patch monitoring alerts engineer applications agent claude codex account default ask launch">
+          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyCopilotsSettingsCard /></RecoverableSurface>
         </SettingsDisclosure> : null}
 
-        <SettingsDisclosure sectionKey="job-copilot" title="Job Copilot" description="The agent and account new Job Copilot panes open with." scope="Your account" icon={Bot}
-          help="Job Copilot applies for jobs with an AI coding agent. Choose that agent and its account once and every new Job Copilot pane, on every device, opens with it; turn on asking to pick each time."
-          keywords="job copilot applications agent claude codex account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyJobCopilotSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
-        <SettingsDisclosure sectionKey="mail-copilot" title="Mail Copilot" description="The agent and account new Mail Copilot panes open with." scope="Your account" icon={Mail}
-          help="Mail Copilot shows your Gmail accounts and handles mail with an AI coding agent. Choose that agent and its account once and every new Mail Copilot pane, on every device, opens with it; turn on asking to pick each time."
-          keywords="mail copilot gmail email inbox agent claude codex account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyMailCopilotSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
-        <SettingsDisclosure sectionKey="marketing-copilot" title="Marketing Copilot" description="The agent and account new Marketing Copilot panes open with." scope="Your account" icon={Rocket}
-          help="Marketing Copilot promotes SpaceApp with an AI coding agent and the pane's browser. Choose that agent and its account once and every new Marketing Copilot pane, on every device, opens with it; turn on asking to pick each time."
-          keywords="marketing copilot promote social posts launch campaign agent claude codex account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyMarketingCopilotSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
-        <SettingsDisclosure sectionKey="freelance-copilot" title="Freelance Copilot" description="The agent and account new Freelance Copilot panes open with." scope="Your account" icon={Handshake}
-          help="Freelance Copilot finds clients on freelance platforms with an AI coding agent and the pane's browser. Choose that agent and its account once and every new Freelance Copilot pane, on every device, opens with it; turn on asking to pick each time."
-          keywords="freelance copilot upwork contra fiverr toptal clients proposals agent claude codex account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyFreelanceCopilotSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
-        <SettingsDisclosure sectionKey="design" title="Design" description="The designer and account new Design panes open with." scope="Your account" icon={PenTool}
-          help="The Design pane makes graphics with an AI coding agent as its designer. Choose that agent and its account once and every new Design pane, on every device, opens with it; turn on asking to pick each time."
-          keywords="design graphics banner social images studio designer agent claude codex account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyDesignSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
-        <SettingsDisclosure sectionKey="app-studio" title="App Studio" description="The app builder and account new App Studio panes open with." scope="Your account" icon={TabletSmartphone}
-          help="App Studio builds mobile apps for Android and iOS with an AI coding agent and shows every screen on the most-used phones. Choose that agent and its account once and every new App Studio pane, on every device, opens with it; turn on asking to pick each time."
-          keywords="app studio mobile app android ios iphone expo react native preview phone agent claude codex account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyAppStudioSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
-        <SettingsDisclosure sectionKey="video" title="Video" description="The editor and account new Video panes open with." scope="Your account" icon={Film}
-          help="The Video pane cuts videos into every social format with an AI coding agent as its editor: clipping, transitions, captions, narration and music. Choose that agent and its account once and every new Video pane, on every device, opens with it; turn on asking to pick each time."
-          keywords="video studio editor clips shorts reels captions narration music agent claude codex account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyVideoSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
-        <SettingsDisclosure sectionKey="security-copilot" title="Security Copilot" description="The security engineer and account new Security Copilot panes open with." scope="Your account" icon={ShieldHalf}
-          help="The Security Copilot keeps every Proxmox host and SpaceApp patched with an AI coding agent: Space watches the vulnerability feeds, the agent inventories the hosts and fixes what they need through Space's gate. Choose that agent and its account once and every new Security Copilot pane, on every device, opens with it; turn on asking to pick each time."
-          keywords="security copilot vulnerabilities cve kev patch updates servers proxmox hosts agent claude codex account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazySecurityCopilotSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
-        <SettingsDisclosure sectionKey="monitoring-copilot" title="Monitoring Copilot" description="The watch officer and account new Monitoring Copilot panes open with." scope="Your account" icon={Radar}
-          help="The Monitoring Copilot explains what the monitoring collector reports (critical alerts, failing probes, AI Guardian messages) with an AI coding agent and answers your and Nous's questions about the fleet. Choose that agent and its account once and every new Monitoring Copilot pane, on every device, opens with it; turn on asking to pick each time."
-          keywords="monitoring copilot alerts prometheus alertmanager loki probes uptime guardian servers sites agent claude codex account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyMonitoringCopilotSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
-        <SettingsDisclosure sectionKey="engineer-copilot" title="Engineer Copilot" description="The lead engineer and account new Engineer Copilot panes open with." scope="Your account" icon={Wrench}
-          help="The Engineer Copilot takes every SpaceApp upgrade, fix, automation and check Nous hands it as a project and runs many at once, each on its own worker pane on Opus. Choose the lead's agent and its account once and every new Engineer Copilot pane opens with them."
-          keywords="engineer copilot spaceapp projects upgrades fixes automations checks workers worktree merge queue agent claude opus account default ask launch">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyEngineerCopilotSettingsCard /></RecoverableSurface>
-        </SettingsDisclosure>
         <SettingsDisclosure sectionKey="youtube-summary" title="YouTube" description="The AI model that summarizes YouTube videos, and where and at what resolution Download saves them." scope="Your account" icon={Youtube}
           help="In a YouTube pane, Summarize with AI has this Gemini model watch the video you are on and write a short summary with its key points; Full text writes down everything said in it, from the video's captions when it has them. Download saves the video in the Agent Files folder and resolution chosen here, adds it to the Video library and tells you in Notifications when it is done. The YouTube pane's Settings button opens the same settings."
           keywords="youtube video summary summarize full text transcript ai gemini model antigravity download folder agent files resolution 4k 1080p">
           <YouTubeSettingsCard />
         </SettingsDisclosure>
 
-        {canManageCliRuntimes ? <SettingsDisclosure hidden={!adminMode} title="Default provider" description="The AI service new chats start with." scope="New sessions" icon={ServerCog}
-          help="New chats and agents start with this AI service. Chats that already exist keep the one they use."
-          keywords="ai service openai model chat agent">
-          <section className="agent-settings-card settings-flat-card settings-provider-card" aria-label={t("Global provider settings")}>
-            <label className="provider-default-select settings-flat-row">
-              <SettingsLabel label="Provider" help="The AI service new chats and agents start with. Chats that already exist keep theirs; change it when you want new work to run on another service.">
-                {!isCodexEnabled ? t("Codex is turned off, so the provider can't be changed.")
-                  : defaultProvider ? t("Route: {route}", { route: providerRouteLabel(defaultProvider) }) : t("Loading providers…")}
-              </SettingsLabel>
-              <select
-                aria-label={t("Default provider")}
-                name="settings-default-provider"
-                value={providerSettings?.defaultProviderId ?? ""}
-                onChange={(event) => void selectDefaultProvider(event.target.value)}
-                disabled={!isCodexEnabled || providerPending || providers.length === 0}
-                title={!isCodexEnabled ? t("Enable Codex in Settings") : undefined}
-              >
-                {providers.length ? (
-                  providers.map((provider) => (
-                    <option key={provider.id} value={provider.id}>
-                      {provider.displayName}
-                    </option>
-                  ))
-                ) : (
-                  <option value="">{t("No providers")}</option>
-                )}
-              </select>
-            </label>
-            {providerError ? (
-              <DockNotice onDismiss={() => setProviderError(null)}>{t("The default provider could not be changed: {error}", { error: providerError })}</DockNotice>
-            ) : null}
-          </section>
-        </SettingsDisclosure> : null}
-
-        {isAdmin ? <SettingsDisclosure title="Agent capabilities" description="Skills and extra tools your AI coding agents may use." scope="Installation" icon={Sparkles}
-          help="Choose which skills and tool servers your AI coding agents (Claude Code, Codex and others) may use, and see how often they used them. Everything stays on unless you switch it off."
-          keywords="skills mcp backends tools routing claude codex usage">
-          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyAgentCapabilitiesCard /></RecoverableSurface>
-        </SettingsDisclosure> : null}
-
-        <SettingsDisclosure title="Plugins" description="Services your assistants can act through." scope="Installation" icon={Plug}
-          help="Connect outside services, such as GitHub or Slack, so your assistants can work with them for you. You can disconnect a service at any time."
+        <SettingsDisclosure sectionKey="plugins" title="Plugins" description="Services your assistants can act through." scope="Installation" icon={Plug}
+          help="Connect outside services, such as GitHub or Slack, so your assistants can work with them for you. A connected plugin works for every agent on this Space; built-in ones (such as Context7) start only when a task needs them. Repository providers (GitHub, Gitea and others) are personal: each person connects their own account. You can disconnect a service at any time."
           keywords="integrations github slack connect services accounts">
           <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyPluginsSettingsCard canManage={canManageInstallation} /></RecoverableSurface>
         </SettingsDisclosure>
       </SettingsGroup>
 
-      <SettingsGroup groupKey="connections" title="Accounts & connections" description="Sign-in and outside services.">
+      <SettingsGroup {...group("connections")}>
         {adminMode && canManageCliRuntimes ? <SettingsSearchable keywords={`setup wizard install connect tools accounts first time ${t("Setup wizard")}`}>
           <div className="settings-setup-shortcut">
             <Compass aria-hidden="true" />
@@ -593,13 +511,7 @@ export function AgentSettingsDock({
         </SettingsDisclosure> : null}
       </SettingsGroup>
 
-      <SettingsGroup groupKey="maintenance" title="Maintenance" description="Backups, problem reports and updates.">
-        {isAdmin ? <SettingsDisclosure sectionKey="modules" title="Modules" description="Turn copilots, games and other parts of Space on or off." scope="Installation" icon={Plug}
-          help="Each module adds panes, routes and background work. On the desktop app, turning one on or off restarts Space in a few seconds; your panes keep running and your data stays. On a server, SPACE_OPTIONAL_MODULES sets them."
-          keywords="modules copilots games design video channels telegram optional features turn on off enable disable">
-          <ModulesSettingsCard />
-        </SettingsDisclosure> : null}
-
+      <SettingsGroup {...group("maintenance")}>
         <SettingsDisclosure title="Backup & migration" description="Save or restore rooms, panes and settings." scope="Installation" icon={ArrowUpDown}
           help="Download a backup file of your rooms, panes, bookmarks, plans and settings, or load one to restore them or move to another computer."
           keywords="backup restore export import move migrate file">
@@ -614,13 +526,65 @@ export function AgentSettingsDock({
           <TransferSettingsCard />
         </SettingsDisclosure> : null}
 
+        {isAdmin ? <SettingsDisclosure sectionKey="modules" title="Modules" description="Turn copilots, games and other parts of Space on or off." scope="Installation" icon={Plug}
+          help="Each module adds panes, routes and background work. Turning one on or off restarts Space, usually in under a minute; your CLI panes keep running and your data stays. Where the switches are locked, SPACE_OPTIONAL_MODULES sets them."
+          keywords="modules copilots games design video channels telegram optional features turn on off enable disable">
+          <ModulesSettingsCard />
+        </SettingsDisclosure> : null}
+
+        {canManageCliRuntimes ? <SettingsDisclosure hidden={!adminMode} title="Default provider" description="The AI service new chats start with." scope="New sessions" icon={ServerCog}
+          help="New chats and agents start with this AI service. Chats that already exist keep the one they use."
+          keywords="ai service openai model chat agent cli providers">
+          <section className="agent-settings-card settings-flat-card settings-provider-card" aria-label={t("Global provider settings")}>
+            <label className="provider-default-select settings-flat-row">
+              <SettingsLabel label="Provider" help="The AI service new chats and agents start with. Chats that already exist keep theirs; change it when you want new work to run on another service.">
+                {!isCodexEnabled ? t("Codex is turned off, so the provider can't be changed.")
+                  : defaultProvider ? t("Route: {route}", { route: providerRouteLabel(defaultProvider) }) : t("Loading providers…")}
+              </SettingsLabel>
+              <select
+                aria-label={t("Default provider")}
+                name="settings-default-provider"
+                value={providerSettings?.defaultProviderId ?? ""}
+                onChange={(event) => void selectDefaultProvider(event.target.value)}
+                disabled={!isCodexEnabled || providerPending || providers.length === 0}
+                title={!isCodexEnabled ? t("Enable Codex in Settings") : undefined}
+              >
+                {providers.length ? (
+                  providers.map((provider) => (
+                    <option key={provider.id} value={provider.id}>
+                      {provider.displayName}
+                    </option>
+                  ))
+                ) : (
+                  <option value="">{t("No providers")}</option>
+                )}
+              </select>
+            </label>
+            {providerError ? (
+              <DockNotice onDismiss={() => setProviderError(null)}>{t("The default provider could not be changed: {error}", { error: providerError })}</DockNotice>
+            ) : null}
+          </section>
+        </SettingsDisclosure> : null}
+
+        {isAdmin ? <SettingsDisclosure title="Agent capabilities" description="Skills and extra tools your AI coding agents may use." scope="Installation" icon={Sparkles}
+          help="Skills are ready-made instructions an agent reads only when a task needs them; switch one off to stop every agent from using it. Tool servers (MCP) add abilities such as a browser and start only when needed; Routing keeps one away from a specific agent. The counts cover the last 30 days."
+          keywords="skills mcp backends tools routing claude codex usage">
+          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyAgentCapabilitiesCard /></RecoverableSurface>
+        </SettingsDisclosure> : null}
+
+        {isAdmin ? <SettingsDisclosure sectionKey="task-titles" title="Task titles" description="Automatic pane titles and summaries, and SpaceApp Model on or off." scope="Installation" icon={Sparkles}
+          help="Space names each task and writes a short summary of it. Free models go first; subscription quota you already have is the fallback, never a new charge. SpaceApp Model runs on this machine's CPU: turn it on to name tasks first with it, where it is installed."
+          keywords="task titles summaries pane names spaceapp model local cpu llama offline">
+          <TaskTitleSettings />
+        </SettingsDisclosure> : null}
+
         {canManageDiagnostics ? <SettingsDisclosure title="Diagnostics" description="Record technical details to find a problem." scope="Installation" icon={Activity}
           help="Turn this on only while you track down a problem. Space then keeps technical details, and a video of this tab if you choose, for 24 hours."
           keywords="debug recording problem bug support logs">
           <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyAppDiagnosticsSettingsCard canManage={canManageDiagnostics} /></RecoverableSurface>
         </SettingsDisclosure> : null}
 
-        {canManageDiagnostics ? <SettingsDisclosure title="Releases" description="Publish tested changes to your Space." scope="Installation" icon={Rocket}
+        {canManageDiagnostics && !publicInstall() ? <SettingsDisclosure title="Releases" description="Publish tested changes to your Space." scope="Installation" icon={Rocket}
           help="New changes are tried on the test copy of Space (dev) first. Promote them here when you want them in the Space you use every day (stable). Live deploy progress is in the Source Control dock."
           keywords="update version promote dev stable deploy hotfix">
           <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyReleasesSettingsCard /></RecoverableSurface>

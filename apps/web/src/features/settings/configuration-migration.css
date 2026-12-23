@@ -14,15 +14,16 @@
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  background: var(--surface-subtle, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  border-radius: 8px;
-  padding: 0.85rem;
   width: 100%;
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
   overflow: hidden;
+}
+
+.config-migration-section + .config-migration-section {
+  border-top: 1px solid var(--room-border, #303437);
+  padding-top: 1rem;
 }
 
 .config-migration-section-header {
@@ -37,12 +38,14 @@
   align-items: center;
   gap: 0.5rem;
   font-weight: 600;
-  font-size: 0.85rem;
+  font-size: var(--space-font-size-md);
   color: var(--text-normal, #f0f0f0);
 }
 
+.config-migration-section-title > svg { flex: none; }
+
 .config-migration-desc {
-  font-size: 0.76rem;
+  font-size: var(--space-font-size-xs);
   color: var(--text-muted, #999);
   line-height: 1.4;
   margin: 0;
@@ -65,8 +68,8 @@
   justify-content: center;
   gap: 0.5rem;
   padding: 0.55rem 0.85rem;
-  border-radius: 6px;
-  font-size: 0.825rem;
+  border-radius: var(--space-radius-sm);
+  font-size: var(--space-font-size-sm);
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -80,6 +83,8 @@
   white-space: normal;
   word-break: break-word;
 }
+
+.settings-dock.is-fullscreen .config-migration-btn { width: auto; }
 
 .config-migration-btn:hover:not(:disabled) {
   background: var(--surface-button-hover, rgba(255, 255, 255, 0.12));
@@ -118,8 +123,8 @@
   justify-content: center;
   gap: 0.5rem;
   border: 2px dashed var(--border-subtle, rgba(255, 255, 255, 0.15));
-  border-radius: 8px;
-  padding: 1.5rem 1rem;
+  border-radius: var(--space-radius-md);
+  padding: 0.9rem 1rem;
   text-align: center;
   cursor: pointer;
   background: rgba(0, 0, 0, 0.1);
@@ -151,7 +156,7 @@
   gap: 0.75rem;
   padding: 0.75rem 0.85rem;
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   cursor: pointer;
   background: var(--surface-soft, rgba(255, 255, 255, 0.02));
   transition: all 0.15s ease;
@@ -208,14 +213,14 @@
 }
 
 .config-migration-mode-info strong {
-  font-size: 0.85rem;
+  font-size: var(--space-font-size-md);
   font-weight: 600;
   color: var(--text-normal, #f0f0f0);
   line-height: 1.3;
 }
 
 .config-migration-mode-info small {
-  font-size: 0.74rem;
+  font-size: var(--space-font-size-xs);
   color: var(--text-muted, #999);
   line-height: 1.4;
   word-break: normal;
@@ -228,7 +233,7 @@
   gap: 0.75rem;
   background: rgba(0, 0, 0, 0.2);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   padding: 0.85rem;
   margin-top: 0.5rem;
   width: 100%;
@@ -254,20 +259,20 @@
   padding: 0.5rem 0.25rem;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   text-align: center;
   min-width: 0;
   box-sizing: border-box;
 }
 
 .config-migration-stat-badge .stat-count {
-  font-size: 1.1rem;
+  font-size: var(--space-font-size-lg);
   font-weight: 700;
   color: var(--color-primary-light, #60a5fa);
 }
 
 .config-migration-stat-badge .stat-label {
-  font-size: 0.7rem;
+  font-size: var(--space-font-size-xs);
   color: var(--text-muted, #888);
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -276,7 +281,7 @@
 }
 
 .config-migration-meta {
-  font-size: 0.75rem;
+  font-size: var(--space-font-size-xs);
   color: var(--text-muted, #888);
   display: flex;
   gap: 1rem;
@@ -289,8 +294,8 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.6rem 0.8rem;
-  border-radius: 6px;
-  font-size: 0.8rem;
+  border-radius: var(--space-radius-sm);
+  font-size: var(--space-font-size-sm);
   margin-top: 0.25rem;
   word-break: break-word;
   width: 100%;
@@ -314,110 +319,10 @@
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
-  background: var(--surface-field, rgba(0, 0, 0, 0.2));
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  border-radius: 8px;
-  padding: 0.75rem 0.85rem;
   width: 100%;
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
-}
-
-.config-migration-toggle-row.space-toggle {
-  display: grid !important;
-  grid-template-columns: auto 1fr !important;
-  grid-template-areas:
-    "control title"
-    "desc    desc" !important;
-  align-items: center !important;
-  column-gap: 0.65rem !important;
-  row-gap: 0.3rem !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  box-sizing: border-box !important;
-  padding: 0.45rem 0 !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
-  cursor: pointer;
-}
-
-.config-migration-toggle-row.space-toggle:last-child {
-  border-bottom: none !important;
-}
-
-.config-migration-toggle-row .space-toggle-control {
-  grid-area: control !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 0 !important;
-  flex-shrink: 0 !important;
-}
-
-.config-migration-toggle-row .space-toggle-track {
-  width: 2.25rem;
-  height: 1.28rem;
-}
-
-.config-migration-toggle-row .space-toggle-thumb {
-  width: 0.92rem;
-  height: 0.92rem;
-}
-
-.config-migration-toggle-row > input:checked ~ .space-toggle-control .space-toggle-thumb {
-  transform: translateX(0.97rem);
-}
-
-.config-migration-toggle-row .space-toggle-state {
-  display: none !important;
-}
-
-.config-migration-toggle-row .space-toggle-copy {
-  display: contents !important;
-}
-
-.config-migration-toggle-row .space-toggle-label {
-  grid-area: title !important;
-  display: flex !important;
-  align-items: center !important;
-  min-width: 0 !important;
-}
-
-.config-migration-toggle-row .space-toggle-copy small {
-  grid-area: desc !important;
-  display: block !important;
-  font-size: 0.725rem !important;
-  color: var(--text-muted, #a0a0a0) !important;
-  line-height: 1.4 !important;
-  margin: 0 !important;
-  padding-left: 0.1rem !important;
-  word-break: normal !important;
-  overflow-wrap: break-word !important;
-}
-
-.config-migration-toggle-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  flex-wrap: wrap;
-  font-size: 0.825rem;
-  font-weight: 600;
-  color: var(--text-normal, #f0f0f0);
-}
-
-.config-migration-badge {
-  font-size: 0.65rem;
-  font-weight: 600;
-  padding: 0.1rem 0.35rem;
-  border-radius: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  display: inline-block;
-}
-
-.config-migration-badge.sensitive {
-  background: rgba(245, 158, 11, 0.2);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  color: #fcd34d;
 }
 
 .config-migration-alert.warn {
@@ -441,7 +346,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  font-size: 0.8rem;
+  font-size: var(--space-font-size-sm);
   min-width: 0;
 }
 
@@ -449,7 +354,7 @@
 .config-migration-field select {
   font: inherit;
   padding: 0.4rem 0.55rem;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
   background: var(--surface-field, rgba(0, 0, 0, 0.2));
   color: inherit;
@@ -460,7 +365,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.8rem;
+  font-size: var(--space-font-size-sm);
 }
 
 .config-migration-check-row small {
@@ -470,7 +375,7 @@
 .config-migration-list {
   margin: 0;
   padding-left: 1.1rem;
-  font-size: 0.8rem;
+  font-size: var(--space-font-size-sm);
   display: flex;
   flex-direction: column;
   gap: 0.3rem;

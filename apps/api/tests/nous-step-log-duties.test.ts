@@ -60,7 +60,7 @@ describe("Nous's duty steps", () => {
   it("holds a turn's next open once while the pane it opened waits for a brief held once; a sent brief or a second open passes", async () => {
     let opens = 0;
     const execute = withDutySteps(async (name, args) => name === "space_open_panes" ? done(`Opened 1 pane: P${++opens} (pane:po${opens}). They connect in a few seconds.`)
-      : (args as { text: string }).text === "held" ? { ok: false, refused: true, display: "Held once: the sign-up names no address", result: "The brief has the pane sign up and names no address." }
+      : (args as { text: string }).text === "held" ? { ok: false, refused: true, heldOnce: true, display: "The sign-up names no address", result: "The brief has the pane sign up and names no address." }
       : (args as { text: string }).text === "busy" ? { ok: false, refused: true, display: "Not sent: busy pane", result: "Busy-pane guard" } : done("Sent"));
     const ctx = { owner: "user:brief-held", callId: "c", traceId: "t", turnId: "nous_turn:bh1" };
     const open = () => execute("space_open_panes", { room: "Dino", panes: [{ type: "claude", count: 1 }] }, ctx);

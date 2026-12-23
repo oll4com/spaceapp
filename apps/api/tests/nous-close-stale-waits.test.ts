@@ -11,7 +11,7 @@ const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const closeouts = (...entries: Array<ReturnType<typeof entry>>) => ({ roomCloseouts: async () => entries, saveRequested: async () => undefined, closed: async () => undefined }) as never;
 const entry = (patch: Record<string, unknown> = {}) => ({ pane, state: "idle", since: ago(45), idleMinutes: 45, save: "save not asked", closable: false, skip: null, ...patch });
 
-function tools(report: { status: string; at: string }, overrides: Partial<NousToolDeps> = {}) {
+function tools(report: { status: string; at: string; left?: string[] }, overrides: Partial<NousToolDeps> = {}) {
   const roomTool = vi.fn(async () => ({ ok: true, display: "done", result: "done" }));
   const deps: NousToolDeps = {
     rooms: async () => [room], listPanes: async () => [pane], allowances: async () => ({ promote: false, warm: false }),
@@ -50,9 +50,9 @@ describe("a stale waiting / needs-decision / blocked pane is finished (operator 
   });
 
   it("Nous's own keep-open mark does not hold its later save, and its close passes once the save is verified", async () => {
-    const marked = tools({ status: "DONE", at: ago(5) }, { closeouts: closeouts(entry({ skip: "keep-open" })) });
+    const marked = tools({ status: "DONE", at: ago(5), left: [] }, { closeouts: closeouts(entry({ skip: "keep-open" })) });
     expect((await save(marked.run)).ok).toBe(true);
-    const saved = tools({ status: "DONE", at: ago(5) }, { closeouts: closeouts(entry({ skip: "keep-open", save: "save verified mem:1", closable: true })) });
+    const saved = tools({ status: "DONE", at: ago(5), left: [] }, { closeouts: closeouts(entry({ skip: "keep-open", save: "save verified mem:1", closable: true })) });
     expect((await close(saved.run)).ok).toBe(true);
   });
 

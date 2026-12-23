@@ -133,8 +133,8 @@ export function RoomThemeMenu({
       if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
       onClose();
     };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    return () => document.removeEventListener("pointerdown", handlePointerDown, true);
   }, [onClose, triggerRef, embedded]);
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -178,6 +178,7 @@ export function RoomThemeMenu({
       data-placement={position?.placement}
       style={desktopStyle}
       onKeyDown={handleKeyDown}
+      data-toolbar-layer
       onPointerDown={(event) => event.stopPropagation()}
     >
       {roomThemes.map((theme, index) => (

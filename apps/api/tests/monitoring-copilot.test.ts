@@ -10,7 +10,7 @@ import { InMemoryMonitoringCopilotRepository, InMemorySpaceNotificationsReposito
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
 import { defaultMonitoringCopilotPaneMetadata, monitoringCollectorDefaults, type AlertmanagerAlert, type MonitoringPromQuery, notificationRaiseInputSchema, type NotificationRaiseInput } from "@space/contracts";
 import { createMonitoringCollector, seriesOf, type GuardianLine, type MonitoringCollector } from "../src/monitoring-copilot/collector.js";
-import { MONITORING_CHARTS, MONITORING_REFIRE_MS, MONITORING_QUERIES_PER_HOUR, createMonitoringCopilotService, guardianMessages } from "../src/monitoring-copilot/service.js";
+import { MONITORING_CHARTS, MONITORING_REFIRE_MS, MONITORING_QUERIES_PER_HOUR, alertRecord, createMonitoringCopilotService, guardianMessages } from "../src/monitoring-copilot/service.js";
 import type { CopilotReopenDeps } from "../src/copilot-pane-reopen.js";
 import { createApp } from "../src/app.js";
 import { signSessionWithTtl } from "../src/auth.js";
@@ -70,6 +70,11 @@ function serviceFixture(reopen?: CopilotReopenDeps, askOwnHosts = true, unresolv
 /** The open cards the fake store holds: each dedupe key's newest raise, until it is resolved. */
 const openCards = (fixture: { raised: NotificationRaiseInput[]; resolved: string[] }) => [...new Map(fixture.raised.map((input) => [input.dedupeKey, input])).values()]
   .filter((input) => !fixture.resolved.includes(input.dedupeKey!));
+
+/** Closes the briefs the alerts opened, so the next one served is the test's own. */
+async function closeBriefs({ service, owner, pane }: Pick<ReturnType<typeof serviceFixture>, "service" | "owner" | "pane">) {
+  for (const brief of (await service.items(owner, pane)).briefs) await service.finishBrief(owner, pane, brief.id, { failed: false, summary: "seen" });
+}
 
 describe("Monitoring Copilot collector answers", () => {
   it("groups guardian lines into messages and leaves out the notifier's own bookkeeping", () => {
@@ -153,10 +158,10 @@ describe("Monitoring Copilot watch", () => {
     expect(await service.watch()).toMatchObject({ fired: 1 });
     expect(await open()).toHaveLength(1);
     for (const mount of mounts) expect((await open())[0]!.body).toContain(`- ${mount}: `);
-    // The event and the playbook brief: once for the group, never for a warning.
+    // The event (critical only) and the brief: once for the group.
     const events = await service.events(owner, pane);
     expect(events.filter((event) => event.type === "ALERT")).toHaveLength(severity === "critical" ? 1 : 0);
-    expect(events.filter((event) => event.type === "BRIEF")).toHaveLength(severity === "critical" ? 1 : 0);
+    expect(events.filter((event) => event.type === "BRIEF")).toHaveLength(1);
     // Another disk on the host is its own card.
     state.alerts = [disk(0), disk(1), disk(2), disk(0, "/dev/sdb1")];
     tick(60_000);
@@ -221,11 +226,13 @@ describe("Monitoring Copilot watch", () => {
     await service.watch();
     const guardianCards = (await cards.list(owner, { status: "ALL", limit: 50 })).filter((card) => card.kind === "MONITORING_GUARDIAN");
     expect(guardianCards).toEqual([expect.objectContaining({ status: "ACKED", payload: expect.objectContaining({ count: 2 }) })]);
+    expect((await service.events(owner, pane)).filter((event) => event.type === "BRIEF" && event.message.startsWith("Guardian alert"))).toHaveLength(1);
     // Healed: one card per target; a second heal refreshes it with its count, an acked one only counts.
     const heal = async (summary: string) => {
       const started = await service.beginAction(owner, pane, { target: "local", alertIds: [], kind: "CACHE_CLEAR", summary, commands: "docker builder prune -a -f", backup: "", rollback: "none" });
       await service.finishAction(owner, pane, started.actionId, { status: "VERIFIED", verification: "disk 73%" });
     };
+    await closeBriefs({ service, owner, pane });
     await service.addBrief(owner, pane, "Free space on local", "NOUS");
     await service.next(owner, pane);
     await heal("Prune the build cache");
@@ -526,23 +533,46 @@ describe("Monitoring Copilot self-healing gate", () => {
     return (await fixture.service.alerts(fixture.owner, {})).find((item) => item.alertname === name)!.id;
   }
 
-  it("opens a brief for a critical alert one of the copilot's playbooks names", async () => {
+  it("opens a brief for every alert, with the playbook that names it; a flapping one without a playbook once per 6 h (operator 22/12)", async () => {
     const fixture = serviceFixture();
     const { service, owner, pane, kickoffs } = fixture;
     await service.remember(owner, { kind: "PLAYBOOK", key: "LiteSpeedServiceDown", text: "systemctl restart lshttpd, then HTTP 200 on http://192.0.2.2", tags: [], pinned: false }, "AGENT");
-    fixture.state.alerts.push(alert("4444444444444444", "LiteSpeedServiceDown", "warning"));
-    await service.watch();
-    expect((await service.events(owner, pane)).filter((event) => event.type === "BRIEF")).toHaveLength(0);
+    const briefsNow = async () => (await service.events(owner, pane)).filter((event) => event.type === "BRIEF");
     const alertId = await firing(fixture);
-    const briefs = (await service.events(owner, pane)).filter((event) => event.type === "BRIEF");
+    const briefs = await briefsNow();
     expect(briefs).toHaveLength(1);
     expect(briefs[0]).toMatchObject({ status: "PENDING", payload: { requester: "WATCH", alertId } });
     expect(briefs[0]!.message).toContain('playbook "LiteSpeedServiceDown"');
     await vi.waitFor(() => expect(kickoffs.length).toBeGreaterThan(0));
-    // The same episode does not brief again; an alert no playbook names never does.
+    // The same episode does not brief again; a heartbeat (INFO) never does.
+    fixture.state.alerts.push(alert("2222222222222222", "Watchdog", "none"));
     await service.watch();
-    await firing(fixture, "OpenwrtHttpsProbeDown");
-    expect((await service.events(owner, pane)).filter((event) => event.type === "BRIEF")).toHaveLength(1);
+    expect(await briefsNow()).toHaveLength(1);
+    // A warning no playbook names briefs too, without a playbook to vouch for a change; one kickoff a pass, however many alerts.
+    const swap = [alert("5555555555555555", "NodeActiveSwappingWarning", "warning"), alert("6666666666666666", "HighIOWait", "warning")];
+    fixture.state.alerts = [...swap];
+    fixture.tick(60_000);
+    const sent = kickoffs.length;
+    await service.watch();
+    expect(kickoffs.length - sent).toBe(1);
+    expect(await briefsNow()).toHaveLength(3);
+    const plain = (await briefsNow()).find((event) => event.message.includes("HighIOWait"))!;
+    expect(plain.message).toContain("HighIOWait summary. No playbook names it"); // the summary names the disk and host: an alert vm_lab_j sends for another machine says "vm_lab_j" in its title
+    expect(plain.payload).not.toHaveProperty("playbookIds");
+    // Flapping stays one brief; its critical twin joining is news.
+    for (const alerts of [[], swap]) { fixture.state.alerts = [...alerts]; fixture.tick(60_000); await service.watch(); }
+    expect(await briefsNow()).toHaveLength(3);
+    fixture.state.alerts.push(alert("7777777777777777", "NodeActiveSwapping", "critical"));
+    fixture.tick(60_000);
+    await service.watch();
+    expect((await briefsNow()).filter((event) => event.message.includes("NodeActiveSwapping on"))).toHaveLength(1);
+    fixture.state.alerts = [];
+    fixture.tick(MONITORING_REFIRE_MS);
+    await service.watch();
+    fixture.state.alerts = [swap[1]!];
+    fixture.tick(60_000);
+    await service.watch();
+    expect((await briefsNow()).filter((event) => event.message.includes("HighIOWait"))).toHaveLength(2);
   });
 
   it("supersedes a held restart whose alerts stopped firing: the watch closes it, its review and card, never the operator (R13-14)", async () => {
@@ -579,6 +609,7 @@ describe("Monitoring Copilot self-healing gate", () => {
     await service.finishAction(owner, pane, restart.actionId, { status: "VERIFIED", verification: "LiteSpeed answers" });
     expect((await service.beginAction(owner, pane, begin([alertId], { kind: "HOST_REBOOT", target: "qm:100" }))).gate).toBe("ASK");
     expect(await service.beginAction(owner, pane, begin([]))).toMatchObject({ gate: "ASK", reason: expect.stringContaining("Assist") });
+    await closeBriefs(fixture);
     await service.addBrief(owner, pane, "Clear the LiteSpeed cache on vm_lab_b", "NOUS");
     await service.next(owner, pane);
     expect((await service.beginAction(owner, pane, begin([], { kind: "CACHE_CLEAR" }))).gate).toBe("GO");
@@ -600,7 +631,10 @@ describe("Monitoring Copilot self-healing gate", () => {
     }
     expect(await service.beginAction(owner, pane, begin([]))).toMatchObject({ gate: "ASK", reason: expect.stringContaining("Assist") });
     expect(await service.beginAction(owner, pane, begin([alertId], { kind: "HOST_REBOOT", target: "ct210" }))).toMatchObject({ gate: "ASK" });
+    // Operator 22/12: a reboot's card is theirs alone, never answered by the acceptance rate.
+    expect(fixture.raised.at(-1)).toMatchObject({ kind: "MONITORING_REVIEW", payload: { personOnly: true } });
     expect(await service.beginAction(owner, pane, begin([], { kind: "DATA_DELETE", target: "ct211" }))).toMatchObject({ gate: "ASK" });
+    expect(fixture.raised.at(-1)!.payload).not.toHaveProperty("personOnly");
     // "Ask me before changes on my own hosts" on: the same config change waits for a person.
     const asking = serviceFixture(undefined, true);
     expect(await asking.service.beginAction(asking.owner, asking.store.getPane(asking.pane.id), begin([], config))).toMatchObject({ gate: "ASK" });
@@ -743,7 +777,7 @@ describe("Monitoring Copilot routes", () => {
     expect((await app.inject({ method: "GET", url: `${url}/charts` })).statusCode).toBe(401);
 
     expect((await app.inject({ method: "POST", url: "/api/cli/monitoring-copilot/next", payload: {} })).statusCode).toBeGreaterThanOrEqual(400);
-    expect((await app.inject({ method: "POST", url: "/api/cli/monitoring-copilot/next", headers: bridge, payload: {} })).json()).toMatchObject({ done: true });
+    expect((await app.inject({ method: "POST", url: "/api/cli/monitoring-copilot/next", headers: bridge, payload: {} })).json()).toMatchObject({ done: false, type: "BRIEF", brief: { requester: "WATCH" } });
     expect((await app.inject({ method: "GET", url: "/api/cli/monitoring-copilot/alerts", headers: bridge })).json().alerts.map((item: { alertname: string }) => item.alertname)).toEqual(["OpenwrtHttpsProbeDown"]);
     expect((await app.inject({ method: "GET", url: "/api/cli/monitoring-copilot/targets?down=true", headers: bridge })).json().targets).toHaveLength(1);
     expect((await app.inject({ method: "POST", url: "/api/cli/monitoring-copilot/logs", headers: bridge, payload: { query: '{job="vm100_web"}' } })).statusCode).toBe(422);
@@ -804,5 +838,17 @@ describe("Monitoring Copilot on an installation with no collector configured (MO
     expect((await service.updateSettings(owner, pane, metadata)).settings.collector.alertmanagerUrl).toBe("http://192.168.50.10:9093");
     expect(await service.watch()).toMatchObject({ fired: 1 });
     expect(state.urls).toEqual(["http://192.168.50.10:9093"]);
+  });
+});
+
+describe("alertRecord start time (report audit 20/12)", () => {
+  it("never stores a start later than now: Alertmanager gives endsAt as the start of an alert sent without startsAt", () => {
+    const raw = (startsAt: string) => ({ fingerprint: "f1", labels: { alertname: "DiskSpaceHigh" }, annotations: {}, startsAt }) as unknown as AlertmanagerAlert;
+    const before = Date.now();
+    const future = Date.parse(alertRecord("user:o", raw(new Date(before + 15 * 60_000).toISOString())).startsAt);
+    expect(future).toBeGreaterThanOrEqual(before);
+    expect(future).toBeLessThanOrEqual(Date.now());
+    expect(alertRecord("user:o", raw("2026-12-20T02:18:17.518Z")).startsAt).toBe("2026-12-20T02:18:17.518Z");
+    expect(Date.parse(alertRecord("user:o", raw("not a date")).startsAt)).toBeLessThanOrEqual(Date.now());
   });
 });

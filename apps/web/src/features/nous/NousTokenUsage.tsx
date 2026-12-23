@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { tokenUsageTotal, type NousWorkUnits, type TokenUsageBreakdown, type TokenUsageFigures, type TokenUsagePeriod } from "@space/contracts";
-import { api } from "../../api.js";
+import { SpaceApiError, api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockChips } from "../dock-kit/DockKit.js";
 import { rangeFits, useHistoryPeriodDays } from "../history-period/use-history-period.js";
@@ -33,7 +33,10 @@ export function NousTokenUsage({ active, nousOnly = false }: { active: boolean; 
     if (nousOnly) void api.nousLoad("1h").then((load) => setWork(load.work ?? null), () => undefined);
     let stopped = false;
     const read = () => void api.nousTokenUsage(period).then((next) => { if (!stopped) { setData(next); setError(null); } },
-      (failure: unknown) => { if (!stopped) setError(failure instanceof Error && failure.message ? failure.message : "Token usage could not be read."); });
+      (failure: unknown) => { if (!stopped) setError(failure instanceof SpaceApiError && failure.status === 404
+        // Mac rc6f: a public install has no Space Gateway request logs, and the dock said only NOT_FOUND.
+        ? "Token costs come from Space Gateway's request logs, and this installation does not run Space Gateway."
+        : failure instanceof Error && failure.message ? failure.message : "Token usage could not be read."); });
     read();
     const timer = window.setInterval(() => { if (document.visibilityState === "visible") read(); }, 60_000);
     return () => { stopped = true; window.clearInterval(timer); };
@@ -43,7 +46,7 @@ export function NousTokenUsage({ active, nousOnly = false }: { active: boolean; 
 
   return (
     <section className="nous-load nous-token-usage" aria-label={nousOnly ? "Nous token costs" : "Token usage"}>
-      <h3>{nousOnly ? "Nous token costs" : "Token usage"}</h3>
+      {nousOnly ? null : <h3>Token usage</h3>}
       <DockChips label="Token usage period" value={period} onChange={setPeriod}
         options={PERIODS.filter((option) => rangeFits(option.days, historyDays)).map(({ id, label }) => ({ id, label: nousOnly ? ({ day: "Today", week: "7 days", month: "30 days" })[id] : label }))} />
       {!shown ? <p className="nous-muted">{error ?? "Reading token usage…"}</p> : nousOnly ? <NousCosts data={shown} work={work} /> : <TokenUsageView data={shown} daily={daily} animate={active} />}

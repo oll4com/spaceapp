@@ -52,8 +52,8 @@ export function installMockStorage(): void {
         // The document viewport is deliberately excluded from embedded demos.
         if (container === document.body || container === document.documentElement) break;
         const style = getComputedStyle(container);
-        const vertical = /^(auto|scroll|hidden)$/.test(style.overflowY) && container.scrollHeight > container.clientHeight;
-        const horizontal = /^(auto|scroll|hidden)$/.test(style.overflowX) && container.scrollWidth > container.clientWidth;
+        const vertical = ["auto", "scroll", "hidden"].includes(style.overflowY) && container.scrollHeight > container.clientHeight;
+        const horizontal = ["auto", "scroll", "hidden"].includes(style.overflowX) && container.scrollWidth > container.clientWidth;
         if (!vertical && !horizontal) continue;
         const target = this.getBoundingClientRect();
         const bounds = container.getBoundingClientRect();

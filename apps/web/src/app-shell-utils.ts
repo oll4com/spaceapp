@@ -14,7 +14,6 @@ export function isTransientUpstreamErrorMessage(message: string | null): boolean
   if (!message) return false;
   return (
     message.startsWith("UPSTREAM_UNAVAILABLE:") ||
-    message.includes("Space API is not reachable from the web server.") ||
     message.startsWith("Request failed: 502")
   );
 }

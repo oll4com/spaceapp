@@ -17,7 +17,7 @@ describe("a new lesson that re-counts charged errors", () => {
   it("is held once outside the REVIEW and passes when saved again unchanged", async () => {
     const { repository, tools, ctx } = setup();
     expect(await tools.execute("space_note", { key: "lessons-own-tool-failures", text: RECOUNT }, ctx("STANDING")))
-      .toMatchObject({ ok: false, refused: true, display: "Held once: the lesson re-counts errors the score already charged" });
+      .toMatchObject({ ok: false, refused: true, heldOnce: true, display: "Held once: the lesson re-counts errors the score already charged" });
     expect((await repository.listNotes(owner)).find((note) => note.key === "lessons-own-tool-failures")).toBeUndefined();
     expect(await tools.execute("space_note", { key: "lessons-own-tool-failures", text: RECOUNT }, ctx("STANDING"))).toMatchObject({ ok: true });
   });

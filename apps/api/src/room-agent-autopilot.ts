@@ -1,9 +1,9 @@
-import { cliModelUnavailable } from "./model-unavailable.js";
-import type { Pane, RoomAgentEvent } from "@space/contracts";
+import { cliModelUnavailable } from "./cli-adapters/activity.js";
+import type { Pane, RoomAgentEvent, RoomAgentEventOutcome } from "@space/contracts";
 import type { RoomAgentMonitorRepository } from "@space/db";
-import { classifyPaneApproval } from "./room-agent-guardrails.js";
+import { classifyPaneApproval } from "./cli-adapters/approval.js";
 import type { RoomPaneObservation } from "./room-pane-control.js";
-import { roomApprovalPromptCue, roomComposerEmpty } from "./room-terminal-screen.js";
+import { roomApprovalPromptCue, roomComposerEmpty } from "./cli-adapters/screen.js";
 
 /**
  * The Room Agent answers its panes' questions and approval prompts by itself (operator decision 2026-10-13:
@@ -63,8 +63,8 @@ export const CONTINUE_RETRY_MS = 5 * 60_000;
  * then the continue landed in 2 s): an escalated continue that missed the empty prompt is tried again at every sweep until it lands
  * or the monitor resolves the stop. The draft guard and CONTINUES_PER_HOUR still hold.
  */
-export const missedContinue = (event: Pick<RoomAgentEvent, "kind" | "status" | "decision">) => event.kind === "STUCK" && event.status === "ESCALATED"
-  && /^Needs you: the Room Agent could not (find the pane's empty prompt|tell the pane to continue)/.test(event.decision ?? "");
+export const missedContinue = (event: Pick<RoomAgentEvent, "kind" | "status" | "outcome">) => event.kind === "STUCK" && event.status === "ESCALATED"
+  && event.outcome === "CONTINUE_MISSED";
 /** Typed into a CLI whose turn broke on a server error (operator decision 2026-10-15: the Room Agent continues the task). */
 export const AUTOPILOT_CONTINUE_PROMPT = "Continue the task: your last response was cut off by an API error.";
 
@@ -130,8 +130,9 @@ export function createRoomAgentAutopilot(options: RoomAgentAutopilotOptions) {
   const continues = new Map<string, number[]>();
   const continueMisses = new Map<string, number>();
 
-  async function settle(event: RoomAgentEvent, status: "HANDLED" | "ESCALATED", decision: string, question?: string) {
-    const updated = await options.repository.updateEvent(event.eventId, { status, decision, ...(question ? { detail: question } : {}) }, [event.status]);
+  async function settle(event: RoomAgentEvent, status: "HANDLED" | "ESCALATED", decision: string, question?: string,
+    outcome: RoomAgentEventOutcome = status === "HANDLED" ? "AUTOPILOT" : "ESCALATED") {
+    const updated = await options.repository.updateEvent(event.eventId, { status, decision, outcome, ...(question ? { detail: question } : {}) }, [event.status]);
     if (updated) await options.onEvent?.(updated);
     return updated;
   }
@@ -144,7 +145,7 @@ export function createRoomAgentAutopilot(options: RoomAgentAutopilotOptions) {
     continueMisses.set(event.eventId, first);
     if (now() - first < CONTINUE_RETRY_MS) return null;
     continueMisses.delete(event.eventId);
-    return settle(event, "ESCALATED", decision);
+    return settle(event, "ESCALATED", decision, undefined, event.kind === "STUCK" ? "CONTINUE_MISSED" : "ESCALATED");
   }
 
   /** A pane that stopped on a server error gets "continue" at its empty prompt, a few times an hour at most. */
@@ -154,7 +155,7 @@ export function createRoomAgentAutopilot(options: RoomAgentAutopilotOptions) {
     const pane = await options.getPane(event.paneId);
     const observed = pane.mode === "TERMINAL" ? await options.inspect(pane) : null;
     // An escalated stop that runs again was not the Room Agent's doing: the monitor resolves it when the pane moves on.
-    if (observed?.state === "RUNNING") return event.status === "ESCALATED" ? null : settle(event, "HANDLED", "The pane continued on its own.");
+    if (observed?.state === "RUNNING") return event.status === "ESCALATED" ? null : settle(event, "HANDLED", "The pane continued on its own.", undefined, "PANE_CONTINUED");
     if (!observed || !atEmptyPrompt(observed)) {
       return retryThenEscalate(event, "Needs you: the Room Agent could not find the pane's empty prompt to continue the task.");
     }
@@ -234,7 +235,7 @@ export function createRoomAgentAutopilot(options: RoomAgentAutopilotOptions) {
   const expiring = async (event: RoomAgentEvent) => {
     if (event.kind !== "WAITING" || !event.paneId || !await options.repository.autopilotEnabled(event.roomId)) return false;
     const age = now() - Date.parse(event.createdAt);
-    return age >= NOUS_WAIT_WINDOW_MS || (age >= NOUS_PROMPT_WINDOW_MS && event.title.endsWith("Permission prompt")
+    return age >= NOUS_WAIT_WINDOW_MS || (age >= NOUS_PROMPT_WINDOW_MS && event.permissionPrompt
       && (await options.getPane(event.paneId).catch(() => null))?.terminalRuntimeId === "cli:claude");
   };
 

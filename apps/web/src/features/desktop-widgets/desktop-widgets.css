@@ -32,11 +32,11 @@
 }
 
 .desktop-float-widget:focus-within {
-  border-color: var(--room-accent, var(--modern-accent, #61d2c3));
+  border-color: var(--room-accent, var(--modern-accent, #8fabff));
   box-shadow:
     0 20px 48px -4px rgba(0, 0, 0, 0.5),
     0 8px 24px -2px rgba(0, 0, 0, 0.28),
-    0 0 0 1px var(--room-accent, var(--modern-accent, #61d2c3)) inset;
+    0 0 0 1px var(--room-accent, var(--modern-accent, #8fabff)) inset;
 }
 
 /* Light mode adjustments */
@@ -85,7 +85,7 @@
   margin-right: 6px;
   font-size: 0.82rem;
   font-weight: 600;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
   white-space: nowrap;
 }
 
@@ -264,8 +264,8 @@
 
 .desktop-float-widget.is-header-preview {
   opacity: 0.92;
-  border-color: var(--room-accent, var(--modern-accent, #61d2c3)) !important;
-  box-shadow: 0 0 16px rgba(97, 210, 195, 0.45) !important;
+  border-color: var(--room-accent, var(--modern-accent, #8fabff)) !important;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--modern-accent, var(--room-accent, #8fabff)) 45%, transparent) !important;
 }
 
 .desktop-float-widget.is-minimized.is-header-docked.is-drag-undocked {
@@ -311,7 +311,7 @@
 }
 
 .desktop-float-widget.is-minimized.is-header-docked:hover {
-  border-color: var(--room-accent, var(--modern-accent, #61d2c3)) !important;
+  border-color: var(--room-accent, var(--modern-accent, #8fabff)) !important;
 
 }
 
@@ -444,7 +444,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
 }
 
 .widget-header-svg {
@@ -526,12 +526,12 @@
 
 .widget-tag-btn:hover {
   color: var(--modern-text, #f2f6f8);
-  border-color: var(--room-accent, var(--modern-accent, #61d2c3));
+  border-color: var(--room-accent, var(--modern-accent, #8fabff));
 }
 
 .widget-tag-btn.is-active {
-  background: var(--room-accent, var(--modern-accent, #61d2c3));
-  border-color: var(--room-accent, var(--modern-accent, #61d2c3));
+  background: var(--room-accent, var(--modern-accent, #8fabff));
+  border-color: var(--room-accent, var(--modern-accent, #8fabff));
   color: var(--modern-on-accent, #071b19);
 }
 
@@ -555,7 +555,7 @@
 
 .widget-icon-btn:hover {
   background: var(--modern-surface-soft, rgba(255, 255, 255, 0.14));
-  border-color: var(--room-accent, var(--modern-accent, #61d2c3));
+  border-color: var(--room-accent, var(--modern-accent, #8fabff));
 }
 
 .widget-icon-btn.is-adjust {
@@ -577,7 +577,7 @@
   padding: 0 14px;
   border-radius: 7px;
   border: 0;
-  background: var(--room-accent, var(--modern-accent, #61d2c3));
+  background: var(--room-accent, var(--modern-accent, #8fabff));
   color: var(--modern-on-accent, #071b19);
   font-size: 0.8rem;
   font-weight: 600;
@@ -645,20 +645,20 @@
   font-weight: 700;
   color: var(--modern-text, #f2f6f8);
   line-height: 1;
-  text-shadow: 0 0 20px var(--modern-accent-soft, rgba(97, 210, 195, 0.3));
+  text-shadow: 0 0 20px var(--modern-accent-soft, var(--room-accent-soft, rgba(143, 171, 255, 0.3)));
 }
 
 .widget-clock-digits.is-seconds {
   font-size: 1.35rem;
   opacity: 0.85;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
 }
 
 .widget-clock-colon {
   font-size: 1.8rem;
   font-weight: 600;
   margin: 0 1px;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
   animation: widgetClockBlink 1s infinite steps(1, start);
 }
 
@@ -676,7 +676,7 @@
   font-size: 0.75rem;
   font-weight: 700;
   margin-left: 6px;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
   text-transform: uppercase;
 }
 
@@ -733,7 +733,7 @@
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
   color: var(--modern-text, #f2f6f8);
-  text-shadow: 0 0 16px var(--modern-accent-soft, rgba(97, 210, 195, 0.25));
+  text-shadow: 0 0 16px var(--modern-accent-soft, var(--room-accent-soft, rgba(143, 171, 255, 0.25)));
 }
 
 .widget-timer-container.is-completed .widget-timer-time {
@@ -763,13 +763,13 @@
 
 .widget-timer-progress-fill {
   height: 100%;
-  background: var(--room-accent, var(--modern-accent, #61d2c3));
+  background: var(--room-accent, var(--modern-accent, #8fabff));
   border-radius: 4px;
   transition: width 0.3s linear;
 }
 
 .widget-timer-progress-fill.is-pushup-fill {
-  background: linear-gradient(90deg, #61d2c3, #efc56c);
+  background: linear-gradient(90deg, var(--modern-accent, var(--room-accent, #8fabff)), #efc56c);
 }
 
 .widget-timer-presets {
@@ -799,7 +799,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--room-accent, var(--modern-accent, #61d2c3));
+  background: var(--room-accent, var(--modern-accent, #8fabff));
   margin-left: 6px;
   animation: widgetPulseDot 1.2s infinite ease-in-out;
 }
@@ -1053,7 +1053,7 @@
 .widget-pushup-total-score strong {
   font-size: 1.35rem;
   font-weight: 700;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
   margin-right: 4px;
 }
 
@@ -1147,7 +1147,7 @@
 .desktop-tools-widgets-header svg {
   width: 13px;
   height: 13px;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
 }
 
 /* =========================================================
@@ -1177,11 +1177,11 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
-  background: var(--modern-accent-soft, rgba(97, 210, 195, 0.12));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
+  background: var(--modern-accent-soft, var(--room-accent-soft, rgba(143, 171, 255, 0.12)));
   padding: 2px 8px;
   border-radius: 12px;
-  border: 1px solid var(--room-accent, var(--modern-accent, rgba(97, 210, 195, 0.25)));
+  border: 1px solid var(--room-accent, var(--modern-accent, rgba(143, 171, 255, 0.25)));
 }
 
 .widget-promo-badge-svg {
@@ -1190,7 +1190,7 @@
 }
 
 .widget-promo-headline-box {
-  background: linear-gradient(135deg, rgba(97, 210, 195, 0.08) 0%, rgba(23, 33, 43, 0.5) 100%);
+  background: linear-gradient(135deg, rgba(143, 171, 255, 0.08) 0%, rgba(23, 33, 43, 0.5) 100%);
   border: 1px solid var(--modern-border, rgba(255, 255, 255, 0.08));
   border-radius: 10px;
   padding: 12px 10px;
@@ -1210,14 +1210,14 @@
   font-weight: 800;
   letter-spacing: -0.01em;
   color: var(--modern-text, #f2f6f8);
-  text-shadow: 0 0 16px var(--modern-accent-soft, rgba(97, 210, 195, 0.3));
+  text-shadow: 0 0 16px var(--modern-accent-soft, var(--room-accent-soft, rgba(143, 171, 255, 0.3)));
 }
 
 .widget-promo-subheadline {
   font-size: 0.92rem;
   font-weight: 800;
   letter-spacing: 0.06em;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
   text-transform: uppercase;
 }
 
@@ -1272,7 +1272,7 @@
   gap: 4px;
   font-size: 0.8rem;
   font-weight: 700;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
 }
 
 .widget-promo-mini-icon {
@@ -1381,7 +1381,7 @@
 .widget-alarm-log-icon {
   width: 15px;
   height: 15px;
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  color: var(--room-accent, var(--modern-accent, #8fabff));
 }
 
 .widget-alarm-log-count-badge {
@@ -1483,8 +1483,8 @@
 }
 
 .widget-alarm-badge.is-source {
-  background: rgba(97, 210, 195, 0.15);
-  color: var(--room-accent, var(--modern-accent, #61d2c3));
+  background: color-mix(in srgb, var(--modern-accent, var(--room-accent, #8fabff)) 15%, transparent);
+  color: var(--room-accent, var(--modern-accent, #8fabff));
 }
 
 .widget-alarm-badge.is-provider {
@@ -1584,4 +1584,4 @@
 
 
 /* An open floating window wears a clear frame so it stands out from what is under it (operator 13/12). */
-.desktop-float-widget:not(.is-minimized):not(.is-rail-docked) { border-color: var(--modern-accent, var(--room-accent, #61d2c3)); }
+.desktop-float-widget:not(.is-minimized):not(.is-rail-docked) { border-color: var(--modern-accent, var(--room-accent, #8fabff)); }

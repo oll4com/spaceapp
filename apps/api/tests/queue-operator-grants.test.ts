@@ -15,6 +15,7 @@ describe("merge queue operator grants (hardening step 5)", () => {
     expect(queueOperatorOp("space-queue approve q-20261019-051103-9daf")).toBe("approve:q-20261019-051103-9daf");
     expect(queueOperatorOp("Finish the tests; never space-queue promote.")).toBeNull();
     expect(queueOperatorOp("space-queue submit --worktree . --wait")).toBeNull();
+    expect(["space-queue promote_x", "space-queue promoted", "space-queue approve now"].map(queueOperatorOp)).toEqual([null, null, null]);
   });
 
   it("names the exact reason a pane has no promote grant", async () => {

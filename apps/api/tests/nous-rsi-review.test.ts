@@ -27,6 +27,7 @@ describe("Nous RSI review lines", () => {
     expect(lines).toContain('WORSE q-20261120-130000-bbbb: - DONE y REVIEW: mail read failed (tool:space_db_query: 8 in 300 turns before, 30 in 300 after): unless an OPEN line in nous/upgrades/queue.md already names q-20261120-130000-bbbb');
     expect(lines).toContain('"the fix of q-20261120-140000-cccc did not move the count"');
     expect(lines.match(/lessons-db-columns \(/g)?.length).toBe(1);
+    expect(lines).toContain("- 3 of 4 lessons name no tool and no metric: they are notes, never counted as improvements.");
     // Never recalled or last recalled over 30 days ago, and old enough to have had the chance.
     expect(lines).toContain("Lessons no turn recalled in 30 days (1): lessons-old.");
     expect(renderRsiReview({ now, notes: [], stats: [], changes: [] })).toEqual([]);

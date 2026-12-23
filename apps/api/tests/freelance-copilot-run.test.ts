@@ -118,7 +118,13 @@ describe("freelance copilot run loop", () => {
       const state = (await app.inject({ method: "GET", url: `${cli}/state`, headers: agent })).json();
       expect(state.channels.UPWORK).toMatchObject({ effectiveAutonomy: "FULL", signIn: "GOOGLE", alias: null });
       expect(state.channels.CONTRA).toMatchObject({ signIn: "EMAIL", alias: "contra@brand.example" });
-      expect(state.accounts.map((account: { channel: string }) => account.channel)).toEqual(["UPWORK", "CONTRA", "FIVERR", "TOPTAL", "ARC", "BRAINTRUST", "GURU", "PEOPLEPERHOUR", "WELLFOUND", "WEWORKREMOTELY", "REMOTEOK", "WORKINGNOMADS", "SUPERTEAM", "CRYPTOJOBSLIST"]);
+      expect(state.accounts.map((account: { channel: string }) => account.channel)).toEqual(["UPWORK", "CONTRA", "FIVERR", "TOPTAL", "ARC", "BRAINTRUST", "GURU", "PEOPLEPERHOUR", "WELLFOUND", "WEWORKREMOTELY", "REMOTEOK", "WORKINGNOMADS", "SUPERTEAM", "CRYPTOJOBSLIST", "FREELANCER", "GUNIO"]);
+      // 22/12: Emma's account updates on these two were refused with "invalid channel".
+      for (const channel of ["FREELANCER", "GUNIO"]) {
+        const updated = await app.inject({ method: "POST", url: `${cli}/accounts`, headers: agent, payload: { channel, status: "ACTIVE" } });
+        expect(updated.statusCode, channel).toBe(200);
+        expect(updated.json().account).toMatchObject({ channel, status: "ACTIVE" });
+      }
 
       const brief = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json();
       expect(brief).toMatchObject({ done: false, kind: "BRIEF" });

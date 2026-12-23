@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type TransferAction, type TransferStatus } from "../../api.js";
 import { useDockConfirm } from "../dock-kit/DockKit.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
-import { SettingsLabel } from "./SettingsLabel.js";
+import { SettingsFold, SettingsLabel } from "./SettingsLabel.js";
 
 const ONE = { gridTemplateColumns: "1fr" } as const;
 
@@ -58,26 +58,28 @@ export function TransferSettingsCard() {
       <button type="button" className="settings-flat-button" disabled={running} onClick={() => void run("keys")}>{t("Create keys")}</button>
     </div> : null}
 
-    <div className="settings-flat-row" style={ONE}>
+    {status && !status.target ? <SettingsFold label="Target" help="The new host this Space moves to. Pair it once with the card.json and the code its keys step printed."
+      state={t("Not paired. On the target run keys, then paste its card.json and the code it printed.")}>
+      <form onSubmit={(event) => { event.preventDefault(); void act(() => api.transferPair(card, code)); }}>
+        <div className="settings-flat-row" style={ONE}>
+          <label className="settings-flat-row-copy">
+            <span>{t("Target card")}</span>
+            <textarea value={card} onChange={(event) => setCard(event.target.value)} rows={4} spellCheck={false} required />
+          </label>
+          <label className="settings-flat-row-copy">
+            <span>{t("Target code")}</span>
+            <input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" spellCheck={false} required />
+          </label>
+        </div>
+        <div className="settings-flat-actions">
+          <button type="submit" className="settings-flat-button" disabled={running}>{t("Pair")}</button>
+        </div>
+      </form>
+    </SettingsFold> : <div className="settings-flat-row" style={ONE}>
       <SettingsLabel label="Target" help="The new host this Space moves to. Pair it once with the card.json and the code its keys step printed.">
-        {status?.target ? t("Paired, code {code}", { code: status.target.pairingCode }) : t("Not paired. On the target run keys, then paste its card.json and the code it printed.")}
+        {status?.target ? t("Paired, code {code}", { code: status.target.pairingCode }) : null}
       </SettingsLabel>
-    </div>
-    {status && !status.target ? <form onSubmit={(event) => { event.preventDefault(); void act(() => api.transferPair(card, code)); }}>
-      <div className="settings-flat-row" style={ONE}>
-        <label className="settings-flat-row-copy">
-          <span>{t("Target card")}</span>
-          <textarea value={card} onChange={(event) => setCard(event.target.value)} rows={4} spellCheck={false} required />
-        </label>
-        <label className="settings-flat-row-copy">
-          <span>{t("Target code")}</span>
-          <input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" spellCheck={false} required />
-        </label>
-      </div>
-      <div className="settings-flat-actions">
-        <button type="submit" className="settings-flat-button" disabled={running}>{t("Pair")}</button>
-      </div>
-    </form> : null}
+    </div>}
 
     <div className="settings-flat-row" style={ONE}>
       <SettingsLabel label="Standby" help="The last bundle the target holds: this Space's tables and files. Manifest reads what this Space would send; Sync sends it to the paired target.">
@@ -85,23 +87,21 @@ export function TransferSettingsCard() {
       </SettingsLabel>
     </div>
     {state?.cutoverAt ? <p className="settings-flat-note">{t("Cut over at {time}.", { time: state.cutoverAt })}</p> : null}
-    {!commandsReady ? <p className="settings-flat-note">{t("Cutover and rollback need the apply and switch commands in var/transfer/commands.json on this host.")}</p> : null}
     <div className="settings-flat-actions">
       <button type="button" className="settings-flat-button" disabled={running} onClick={() => void run("manifest")}>{t("Manifest")}</button>
       <button type="button" className="settings-flat-button" disabled={running || !status?.target} onClick={() => void run("sync")}>{t("Sync")}</button>
     </div>
 
-    <div className="settings-flat-row" style={ONE}>
-      <SettingsLabel label="Cutover" help="Cut over turns this Space read-only, sends its last changes to the target and moves the route there; Roll back brings it back. Run the rollback dry run first: cutover needs it.">
-        {state?.rollbackDryRun ? t("Rollback rehearsed at {time}.", { time: state.rollbackDryRun }) : t("Rehearse the rollback first: cutover needs it.")}
-      </SettingsLabel>
-    </div>
-    <div className="settings-flat-actions">
-      <button type="button" className="settings-flat-button" disabled={running || !status?.commands.switch} onClick={() => void run("rollback", true)}>{t("Rollback dry run")}</button>
-      <button type="button" className="settings-flat-button" disabled={running || !commandsReady || !state} onClick={() => void run("cutover", true)}>{t("Cutover dry run")}</button>
-      <button type="button" className="settings-flat-button" disabled={running || !commandsReady || !state?.rollbackDryRun} onClick={() => void guarded("cutover")}>{t("Cut over")}</button>
-      <button type="button" className="settings-flat-button" disabled={running || !status?.commands.switch} onClick={() => void guarded("rollback")}>{t("Roll back")}</button>
-    </div>
+    <SettingsFold label="Cutover" help="Cut over turns this Space read-only, sends its last changes to the target and moves the route there; Roll back brings it back. Run the rollback dry run first: cutover needs it."
+      state={state?.rollbackDryRun ? t("Rollback rehearsed at {time}.", { time: state.rollbackDryRun }) : t("Rehearse the rollback first: cutover needs it.")}>
+      {!commandsReady ? <p className="settings-flat-note">{t("Cutover and rollback need the apply and switch commands in var/transfer/commands.json on this host.")}</p> : null}
+      <div className="settings-flat-actions">
+        <button type="button" className="settings-flat-button" disabled={running || !status?.commands.switch} onClick={() => void run("rollback", true)}>{t("Rollback dry run")}</button>
+        <button type="button" className="settings-flat-button" disabled={running || !commandsReady || !state} onClick={() => void run("cutover", true)}>{t("Cutover dry run")}</button>
+        <button type="button" className="settings-flat-button" disabled={running || !commandsReady || !state?.rollbackDryRun} onClick={() => void guarded("cutover")}>{t("Cut over")}</button>
+        <button type="button" className="settings-flat-button" disabled={running || !status?.commands.switch} onClick={() => void guarded("rollback")}>{t("Roll back")}</button>
+      </div>
+    </SettingsFold>
 
     <div className="settings-flat-row" style={ONE} aria-live="polite">
       <SettingsLabel label="Last job" help="The last transfer step and how it ended; it refreshes every two seconds while a step runs. Report shows the full result of a finished step.">

@@ -18,16 +18,17 @@ export const glmPane = (pane: { modelId?: string | null }): boolean => /(?:^|[/:
 
 /** space_open_panes: whether its OpenCode panes open on GLM (an OpenCode type asked and the grant serves). */
 export async function glmOpening(types: string[], rooms: () => Promise<Rooms> | undefined): Promise<boolean> {
-  return types.some((type) => /^open ?code$/i.test(type.trim())) && glmGrantOpen(await Promise.resolve().then(rooms).catch(() => undefined) ?? []);
+  return types.some((type) => ["opencode", "open code"].includes(type.trim().toLowerCase())) && glmGrantOpen(await Promise.resolve().then(rooms).catch(() => undefined) ?? []);
 }
 
 /** space_open_panes: the model its new panes get: an OpenCode open takes the caller's modelId (freeZenOpenRefusal checks it), else GLM while the grant serves. */
 export async function openPaneModel(types: string[], modelId: string | undefined, rooms: () => Promise<Rooms> | undefined): Promise<{ glm: boolean; model: string | null }> {
-  const glm = !modelId && await glmOpening(types, rooms), openCode = types.some((type) => /^open ?code$/i.test(type.trim()));
+  const glm = !modelId && await glmOpening(types, rooms), openCode = types.some((type) => ["opencode", "open code"].includes(type.trim().toLowerCase()));
   return { glm, model: openCode ? modelId ?? (glm ? GLM_HELPER_MODEL : null) : null };
 }
 
 /** The paid Space Gateway models a new OpenCode pane may open on (operator 15/12): Azure, Bedrock and Z.ai. */
+// format: id-prefix
 export const PAID_OPEN_MODEL = /^space-gateway-(?:azure|bedrock|zai)\/[\w.:-]+$/;
 
 /** A new OpenCode pane starts on big-pickle: each one opened gets `model` (GLM or the caller's paid modelId), held until its CLI starts; freeZenGuard holds work until then. */

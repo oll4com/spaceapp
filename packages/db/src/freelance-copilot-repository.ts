@@ -25,7 +25,7 @@ export type FreelanceAccountPatch = Partial<Pick<FreelanceAccount, "status" | "e
 export type FreelanceMemoryCreateRecord = Omit<FreelanceMemory, "id" | "uses" | "lastUsedAt" | "createdAt" | "updatedAt">;
 export type FreelanceMemoryPatch = Partial<Pick<FreelanceMemory, "text" | "pinned">>;
 export type FreelanceEventCreateRecord = Omit<FreelanceEvent, "id" | "createdAt">;
-export interface FreelanceEventFilter { paneId?: string | null; leadId?: string | null; types?: string[]; status?: string[]; /** No limit: every matching event (a brief watch must see every waiting brief, operator 31/10). */ limit?: number }
+export interface FreelanceEventFilter { paneId?: string | null; leadId?: string | null; types?: string[]; status?: string[]; /** No limit: every matching event (a brief watch must see every waiting brief, operator 31/10). */ limit?: number; /** Only events created before this ISO time (paging back). */ before?: string }
 export type FreelanceRunPatch = Partial<Pick<FreelanceRun, "status" | "counters" | "kickoffSentAt" | "stoppedAt" | "lastActivityAt">>;
 export type FreelanceRuleCreateRecord = Omit<FreelanceRule, "id" | "appliedCount" | "lastAppliedAt" | "decidedAt" | "createdAt" | "updatedAt">;
 export type FreelanceRulePatch = Partial<Pick<FreelanceRule, "status" | "decidedAt" | "appliedCount" | "lastAppliedAt">>;
@@ -222,7 +222,8 @@ export class InMemoryFreelanceCopilotRepository implements FreelanceCopilotRepos
   }
   async listEvents(owner: string, filter: FreelanceEventFilter) {
     return this.events.filter((row) => row.ownerUserId === owner && (!filter.paneId || row.paneId === filter.paneId) && (!filter.leadId || row.leadId === filter.leadId)
-      && (!filter.types?.length || filter.types.includes(row.type)) && (!filter.status?.length || (row.status !== null && filter.status.includes(row.status))))
+      && (!filter.types?.length || filter.types.includes(row.type)) && (!filter.status?.length || (row.status !== null && filter.status.includes(row.status)))
+      && (!filter.before || Date.parse(row.createdAt) < Date.parse(filter.before)))
       .sort(byNewest).slice(0, filter.limit ?? undefined).map((row) => ({ ...row }));
   }
   async takeNextWorkItem(owner: string, paneId: string, staleMs: number) {
@@ -477,9 +478,9 @@ export class PostgresFreelanceCopilotRepository implements FreelanceCopilotRepos
   }
   async listEvents(owner: string, filter: FreelanceEventFilter) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(eventTable)} FROM freelance_copilot_events WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
-        AND ($3::text IS NULL OR lead_id=$3) AND ($4::text[] IS NULL OR type = ANY($4::text[])) AND ($5::text[] IS NULL OR status = ANY($5::text[]))
+        AND ($3::text IS NULL OR lead_id=$3) AND ($4::text[] IS NULL OR type = ANY($4::text[])) AND ($5::text[] IS NULL OR status = ANY($5::text[])) AND ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
       ORDER BY created_at DESC, id DESC LIMIT $6`,
-      [owner, filter.paneId ?? null, filter.leadId ?? null, filter.types?.length ? filter.types : null, filter.status?.length ? filter.status : null, filter.limit])).rows.map(eventTable.row);
+      [owner, filter.paneId ?? null, filter.leadId ?? null, filter.types?.length ? filter.types : null, filter.status?.length ? filter.status : null, filter.limit ?? null, filter.before ?? null])).rows.map(eventTable.row);
   }
   async takeNextWorkItem(owner: string, paneId: string, staleMs: number) {
     const row = (await this.pool.query<Record<string, unknown>>(`UPDATE freelance_copilot_events SET status='TAKEN',
@@ -501,7 +502,7 @@ export class PostgresFreelanceCopilotRepository implements FreelanceCopilotRepos
   updateRun(owner: string, id: string, patch: FreelanceRunPatch) { return this.update(runTable, owner, id, patch); }
   async listRules(owner: string, status?: FreelanceRule["status"][]) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(ruleTable)} FROM freelance_copilot_rules WHERE owner_user_id=$1 AND ($2::text[] IS NULL OR status = ANY($2))
-      ORDER BY created_at DESC LIMIT 500`, [owner, status?.length ? status : null])).rows.map(ruleTable.row);
+      ORDER BY created_at DESC`, [owner, status?.length ? status : null])).rows.map(ruleTable.row);
   }
   getRule(owner: string, id: string) { return this.one(ruleTable, owner, id); }
   createRule(input: FreelanceRuleCreateRecord) {

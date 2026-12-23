@@ -2,6 +2,7 @@ import { useWorkspaceSurface } from "../ui-theme/WorkspaceSurface.js";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Pane, Room } from "@space/contracts";
 import { api } from "../../api.js";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { cliRuntimePresentation } from "../../cli-runtime-presentation.js";
 import { formatPaneFullTitle } from "../pane-float/pane-mode-labels.js";
@@ -245,6 +246,7 @@ export function AgentsDashboard({ open = true, userId, rooms, completions, activ
     element?.addEventListener("keydown", escape);
     return () => { element?.removeEventListener("keydown", escape); element?.close(); opener?.focus(); };
   }, [open, userId, currentRoomId]);
+  useDismissibleToolbarLayer({ containerRef: dialog, active: open && !embedded, onDismiss: onClose });
   // After the open effect, so the tile's filter wins over the remembered one; saved like a choice made here.
   useEffect(() => {
     if (!preset) return;

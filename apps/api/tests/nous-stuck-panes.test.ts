@@ -7,7 +7,7 @@ import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
 import { createNousTools } from "../src/nous/tools.js";
 import { claudeDashboardActivity } from "../src/agents-dashboard.js";
-import { roomComposerNotReady } from "../src/room-terminal-screen.js";
+import { roomComposerNotReady } from "../src/cli-adapters/screen.js";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-11-01T18:50:00.000Z");
@@ -87,6 +87,8 @@ describe("R35-1: a CLI pane frozen on a spinner, or never taking a queued text, 
     expect(itemActed(item, [act("space_pane_checked", { room: "Alex", pane: "Emma", verdict: "WAITING_DATE" })])).toBe(false);
     expect(itemActed(item, [act("space_restart_pane", { room: "Alex", pane: "Emma" })])).toBe(true);
     expect(itemActed(item, [act("space_execute", { actions: [{ kind: "pane", operation: "restart", target: { paneIds: ["pane:kDGQgEZG1Ws1"] } }] })])).toBe(true);
+    // Only an action's own operation counts, never the same words inside a text it carries.
+    expect(itemActed(item, [act("space_execute", { actions: [{ kind: "pane", operation: "rename", text: "x", input: { operation: "restart" }, target: { paneIds: ["pane:kDGQgEZG1Ws1"] } }] })])).toBe(false);
     expect(itemActed(item, [act("space_restart_pane", { room: "Alex", pane: "Bob" })])).toBe(false);
   });
 
@@ -129,7 +131,7 @@ describe("R35-1: a CLI pane frozen on a spinner, or never taking a queued text, 
     const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [emma], paneWatch: watch, inspectPane: async () => ({ state: "IDLE" }),
       stuckPane: (paneId: string) => paneId === emma.id ? "STUCK: screen and CLI state unchanged 40 min" : null } as never);
     const ctx = { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" };
-    for (const verdict of ["OK_WORKING", "WAITING_DATE"]) {
+    for (const verdict of ["OK_WORKING", "WAITING_DATE", "WAITING_OTHER"]) {
       expect(await tools.execute("space_pane_checked", { room: "Alex", pane: "Emma", verdict, nextCheckInMinutes: 30 }, ctx)).toMatchObject({ ok: true,
         result: expect.stringContaining(`From your memory: Emma: STUCK: screen and CLI state unchanged 40 min. A ${verdict} verdict would hide it; act on it, or record NEEDS_ACTION or BLOCKED.`) });
     }

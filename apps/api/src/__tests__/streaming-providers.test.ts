@@ -27,7 +27,8 @@ describe("streaming provider adapters", () => {
     await expect(adapters.YOUTUBE.refreshToken({ client, token })).rejects.toMatchObject({
       code: "YOUTUBE_REAUTH_REQUIRED", transient: false, message: "YouTube sign-in expired or was revoked. Reconnect it in Overview."
     });
-    const other = vi.fn(async () => new Response("{}", { status: 400 }));
+    // Another error that only quotes invalid_grant in its details is not an ended sign-in.
+    const other = vi.fn(async () => new Response(JSON.stringify({ error: "invalid_request", details: { "error": "invalid_grant" } }), { status: 400 }));
     await expect(createStreamingProviderAdapters(other as unknown as typeof fetch).YOUTUBE.refreshToken({ client, token })).rejects.toMatchObject({ code: "YOUTUBE_HTTP_400" });
   });
 

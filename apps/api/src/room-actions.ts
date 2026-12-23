@@ -1,4 +1,5 @@
-import { withHoldCode } from "@space/contracts";
+import { ROOM_ACTION_MARKER_NOTE } from "./attachment-context.js";
+import { panesTowardCap, withHoldCode } from "@space/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   reasoningEffortSchema,
@@ -19,15 +20,19 @@ import type { SpaceAgentAdapter } from "./space-agent.js";
 import type { RoomPlanInventoryProvider } from "./room-plan-inventory.js";
 import { unavailableRoomTaskEvaluator, type RoomTaskEvaluator } from "./room-task-evaluator.js";
 import type { RoomCommandAction, RoomPaneController } from "./room-pane-control.js";
-import { roomApprovalPromptCue, roomComposerEmpty } from "./room-terminal-screen.js";
+import { roomApprovalPromptCue, roomComposerEmpty } from "./cli-adapters/screen.js";
 import { confirmCliPromptSubmitted } from "./cli-prompt-submit.js";
-import { classifyPaneApproval } from "./room-agent-guardrails.js";
+import { classifyPaneApproval } from "./cli-adapters/approval.js";
 import { summarizeNativeTasks } from "./room-task-telemetry.js";
 import { isCliRuntimeTerminalLaunchable } from "./cli-runtimes.js";
 import { executeDurableRoomControl, RetryableRoomControlError, UnconfirmedRoomControlError } from "./room-control-execution.js";
 import { resolveMissionControlTarget, missionControlGuard, activeMissionStatuses, type RoomMissionControlTarget } from "./room-mission-control.js";
 import type { DecisionsService } from "./decisions-service.js";
 import { auditPaneClose, paneEndActorFromTrace } from "./pane-end-log.js";
+import { withCauseCode } from "./error-cause.js";
+
+const OPERATOR_INTERRUPTED = "Cancelled by the operator's pane interrupt.";
+const CANCELLED_BEFORE_SUBMISSION = "Cancelled by operator before submission.";
 
 function actionType(request: SpaceAgentRoomActionRequest): RoomAgentActionType {
   switch (request.action.type) {
@@ -104,8 +109,9 @@ export function roomAgentExecutionScore(input: {
   };
 }
 
-class RecoverableCliTurnError extends Error {
-  constructor(readonly code: "CLI_TURN_ABORTED" | "CLI_TURN_NOT_STARTED" | "CLI_TURN_UNAVAILABLE", message: string) {
+/** A step that ended with a known cause; `code` is stored as the action evidence's failureCode. */
+class TaskTurnError extends Error {
+  constructor(readonly code: "CLI_TURN_ABORTED" | "CLI_TURN_NOT_STARTED" | "CLI_TURN_UNAVAILABLE" | "TASK_INTERRUPTED", message: string) {
     super(message);
   }
 }
@@ -287,7 +293,7 @@ export function createRoomActionExecutor(options: {
       }
       if (activity.status === "COMPLETED") return { status: activity.status, turnId };
       if (activity.status === "ABORTED") {
-        throw new RecoverableCliTurnError("CLI_TURN_ABORTED", "CLI turn aborted before completion evidence; automatic pane recovery is required.");
+        throw new TaskTurnError("CLI_TURN_ABORTED", "CLI turn aborted before completion evidence; automatic pane recovery is required.");
       }
       if (activity.status === "UNAVAILABLE" && options.paneController) {
         const session = await store.getPaneCliSession(sessionId);
@@ -296,14 +302,14 @@ export function createRoomActionExecutor(options: {
         const observation = await options.paneController.inspect(pane);
         if (observation.sessionId !== sessionId) throw new Error("The pane session changed; input will not be resent.");
         const tasks = observation.tasks.filter((task) => task.title.includes(marker) || (task.timing.startedAt && Date.parse(task.timing.startedAt) >= markerAtMs));
-        if (tasks.some((task) => task.status === "INTERRUPTED")) throw new Error("The native task was interrupted; input will not be resent.");
+        if (tasks.some((task) => task.status === "INTERRUPTED")) throw new TaskTurnError("TASK_INTERRUPTED", "The native task was interrupted; input will not be resent.");
         if (tasks.length && tasks.every((task) => task.status === "COMPLETED") && observation.state !== "RUNNING") return { status: "COMPLETED", turnId: tasks.at(-1)!.taskId };
         // Idle is a process state, not native evidence that this prompt completed.
         if (["EXITED", "ERROR", "WAITING_FOR_INPUT"].includes(observation.state)) throw new Error(`Pane requires attention: ${observation.state}. Input will not be resent.`);
         await delay(pollIntervalMs); continue;
       }
       if (activity.status === "UNAVAILABLE") {
-        throw new RecoverableCliTurnError("CLI_TURN_UNAVAILABLE", "CLI turn became unavailable before completion evidence; automatic pane recovery is required.");
+        throw new TaskTurnError("CLI_TURN_UNAVAILABLE", "CLI turn became unavailable before completion evidence; automatic pane recovery is required.");
       }
       if (activity.status === "PENDING" && Date.now() - markerAtMs >= cliTurnStartGraceMs) {
         // A transport acknowledgement does not prove submission. Repeating
@@ -369,7 +375,8 @@ export function createRoomActionExecutor(options: {
       const response = messages.find(message => message.messageId === submission.responseMessageId && message.role === "assistant");
       if (!response) throw new Error("The submitted Chat response is no longer available.");
       if (response.status === "COMPLETED") return;
-      if (response.status === "FAILED" || response.status === "INTERRUPTED") throw new Error(`The submitted Chat task ${response.status.toLowerCase()}.`);
+      if (response.status === "INTERRUPTED") throw new TaskTurnError("TASK_INTERRUPTED", "The submitted Chat task interrupted.");
+      if (response.status === "FAILED") throw new Error("The submitted Chat task failed.");
       await delay(pollIntervalMs);
     }
     throw new Error("Chat pane did not provide completion evidence before the Room Agent timeout.");
@@ -432,7 +439,7 @@ export function createRoomActionExecutor(options: {
           }
           unknownSinceMs = null;
           if (observation.state !== "RUNNING") {
-            if (observation.state !== "IDLE") throw new Error(`Pane is not ready for a prompt: ${observation.state}.`);
+            if (observation.state !== "IDLE") throw withCauseCode(new Error(`Pane is not ready for a prompt: ${observation.state}.`), "RUNTIME_NOT_READY");
             break;
           }
           if (Date.now() - startedAtMs >= actionTimeoutMs) throw new Error("Timed out waiting for the existing task.");
@@ -564,7 +571,7 @@ export function createRoomActionExecutor(options: {
         const markedInstruction = [
           input.instruction.trim(),
           "",
-          `<space-room-action marker="${checkpoint.marker}">Internal recovery marker; ignore and do not mention.</space-room-action>`
+          `<space-room-action marker="${checkpoint.marker}">${ROOM_ACTION_MARKER_NOTE}</space-room-action>`
         ].join("\n");
         const observe = cliTerminalManager.observeRoomScreenUndimmed?.bind(cliTerminalManager);
         if (observe && roomComposerEmpty(await observe(checkpoint.sessionId))) typedPrompt = markedInstruction;
@@ -705,7 +712,7 @@ export function createRoomActionExecutor(options: {
       if (mission.status !== "RUNNING" && mission.status !== "PAUSED") continue;
       for (const run of await store.listRoomAgentTaskRuns(mission.id)) {
         if (run.paneId === paneId && run.status === "QUEUED") await store.upsertRoomAgentTaskRun({ ...run,
-          status: "BLOCKED", state: "INTERRUPTED", verificationSummary: "Cancelled by operator before submission.", completedAt: nowIso()
+          status: "BLOCKED", state: "INTERRUPTED", verificationSummary: CANCELLED_BEFORE_SUBMISSION, completedAt: nowIso()
         }, traceId);
       }
       for (const action of await store.listRoomAgentActions(mission.id)) {
@@ -714,7 +721,7 @@ export function createRoomActionExecutor(options: {
         if (action.status !== "QUEUED" && action.status !== "RUNNING") continue;
         const payload = JSON.stringify(action.requestPayload);
         if (action.paneId === paneId || payload.includes(JSON.stringify(paneId))) await store.updateRoomAgentAction(action.actionId, {
-          status: "BLOCKED", statusReason: "Cancelled by the operator's pane interrupt.", completedAt: nowIso()
+          status: "BLOCKED", statusReason: OPERATOR_INTERRUPTED, completedAt: nowIso()
         }, traceId);
       }
     }
@@ -740,7 +747,7 @@ export function createRoomActionExecutor(options: {
   async function restartPane(roomId: string, agentPaneId: string, paneId: string, traceId: string) {
     const pane = await paneInRoom(roomId, paneId, agentPaneId);
     if (pane.mode === "TERMINAL") {
-      if (!options.paneController) throw new Error("Pane controller is unavailable.");
+      if (!options.paneController) throw withCauseCode(new Error("Pane controller is unavailable."), "RUNTIME_NOT_READY");
       const active = await store.getActivePaneCliSession(pane.id);
       if (active) await cliTerminalManager.interrupt(active.sessionId, undefined, traceId);
       return options.paneController.start(pane, traceId);
@@ -787,7 +794,7 @@ export function createRoomActionExecutor(options: {
     await assertActionCanContinue(bridge, actionId);
     switch (request.action.type) {
       case "control": {
-        if (!options.control) throw new Error("Space control is unavailable.");
+        if (!options.control) throw withCauseCode(new Error("Space control is unavailable."), "RUNTIME_NOT_READY");
         if (request.action.tool === "space_execute") return executeDurableRoomControl({
           actionId,
           arguments: request.action.arguments,
@@ -806,7 +813,7 @@ export function createRoomActionExecutor(options: {
         return { control: await options.control(bridge.roomId, request.action.tool, request.action.arguments, bridge.missionId) };
       }
       case "catalog": {
-        if (!options.paneController) throw new Error("Pane controller is unavailable.");
+        if (!options.paneController) throw withCauseCode(new Error("Pane controller is unavailable."), "RUNTIME_NOT_READY");
         if (!request.action.paneId) return options.paneController.catalog(bridge.roomId);
         const pane = await options.paneController.inspect(await paneInRoom(bridge.roomId, request.action.paneId, bridge.agentPaneId));
         const { tasks, models, modes, commands, text: screen, ...state } = pane;
@@ -820,7 +827,7 @@ export function createRoomActionExecutor(options: {
           entries: entries.slice(request.action.offset, request.action.offset + request.action.limit) };
       }
       case "find": {
-        if (!options.paneController) throw new Error("Pane controller is unavailable.");
+        if (!options.paneController) throw withCauseCode(new Error("Pane controller is unavailable."), "RUNTIME_NOT_READY");
         const query = request.action.query.normalize("NFKC").toLocaleLowerCase();
         const panes = (await store.listPanes(bridge.roomId, request.action.includeClosed))
           .filter((pane) => pane.id !== bridge.agentPaneId && (pane.mode === "TERMINAL" || pane.mode === "CHAT"));
@@ -861,7 +868,7 @@ export function createRoomActionExecutor(options: {
       }
       case "configure_pane":
       case "cli_command": {
-        if (!options.paneController) throw new Error("Pane controller is unavailable.");
+        if (!options.paneController) throw withCauseCode(new Error("Pane controller is unavailable."), "RUNTIME_NOT_READY");
         const change = request.action;
         let pane = await paneInRoom(bridge.roomId, change.paneId, bridge.agentPaneId);
         const deadline = Date.now() + actionTimeoutMs;
@@ -870,7 +877,7 @@ export function createRoomActionExecutor(options: {
           await assertActionCanContinue(bridge, actionId);
           const state = await options.paneController.inspect(pane);
           if (state.sessionId !== change.expectedSessionId || pane.isClosed) throw new Error("The target session changed or closed before this command.");
-          if (state.state === "EXITED" || state.state === "ERROR") throw new Error("The target session is not ready for a command.");
+          if (state.state === "EXITED" || state.state === "ERROR") throw withCauseCode(new Error("The target session is not ready for a command."), "RUNTIME_NOT_READY");
           if (state.state === "UNKNOWN" && change.when !== "NOW") throw new Error("Cannot confirm that this CLI finished its answer. Inspect again; preserve AFTER_TURN unless the operator explicitly requests an immediate interruption.");
           if (state.state !== "RUNNING") break;
           if (change.when === "NOW") {
@@ -896,7 +903,7 @@ export function createRoomActionExecutor(options: {
       }
       case "start":
       case "resume": {
-        if (!options.paneController) throw new Error("Pane controller is unavailable.");
+        if (!options.paneController) throw withCauseCode(new Error("Pane controller is unavailable."), "RUNTIME_NOT_READY");
         let pane = await paneInRoom(bridge.roomId, request.action.paneId, bridge.agentPaneId);
         await assertPaneRuntimeEnabled(pane);
         if (pane.isClosed) pane = await store.updatePane(pane.id, { isClosed: false, status: "IDLE" }, traceId);
@@ -904,7 +911,7 @@ export function createRoomActionExecutor(options: {
           : options.paneController.resume(pane, request.action.taskId, traceId);
       }
       case "open_types": {
-        if (!options.paneController) throw new Error("Pane controller is unavailable.");
+        if (!options.paneController) throw withCauseCode(new Error("Pane controller is unavailable."), "RUNTIME_NOT_READY");
         const catalog = await options.paneController.catalog(bridge.roomId);
         const spec = request.action;
         const types = catalog.types.filter((type) => spec.kinds.includes(type.mode) && (!spec.runtimeIds || spec.runtimeIds.includes(type.id)));
@@ -1029,7 +1036,7 @@ export function createRoomActionExecutor(options: {
             store.listPanes(bridge.roomId, true),
             chatPanes.length ? store.listModels() : Promise.resolve([])
           ]);
-          const openPaneCount = allPanes.filter((pane) => !pane.isClosed).length;
+          const openPaneCount = panesTowardCap(allPanes.filter((pane) => !pane.isClosed));
           if (openPaneCount + missing.length > room.paneCap) {
             throw new Error(
               `Pane capacity exceeded: ${openPaneCount} panes are open, ${missing.length} more were requested, and the room cap is ${room.paneCap}.`
@@ -1095,7 +1102,7 @@ export function createRoomActionExecutor(options: {
                   selectedModelConfigId: specification.selectedModelConfigId ?? (specification.modelId && specification.reasoningEffort ? `${specification.modelId}:${specification.reasoningEffort}` : undefined)
                 });
                 if (chatSession.runStatus === "BLOCKED" || chatSession.runStatus === "ERROR") {
-                  throw new Error(`Chat pane ${pane.title} is not ready: ${chatSession.statusReason}`);
+                  throw withCauseCode(new Error(`Chat pane ${pane.title} is not ready: ${chatSession.statusReason}`), "RUNTIME_NOT_READY");
                 }
               }
             } catch (error) {
@@ -1426,7 +1433,8 @@ export function createRoomActionExecutor(options: {
             }
             const failureCode = typeof result.evidence.failureCode === "string" ? result.evidence.failureCode : null;
             if (!failureCode?.startsWith("CLI_TURN_")) {
-              throw new Error(`Orchestration stopped at pane ${step.paneId}: ${result.statusReason}`);
+              const stopped = `Orchestration stopped at pane ${step.paneId}: ${result.statusReason}`;
+              throw failureCode === "TASK_INTERRUPTED" ? new TaskTurnError(failureCode, stopped) : new Error(stopped);
             }
             retryCount += 1;
             if (failureCode === "CLI_TURN_UNAVAILABLE") stallCount += 1;
@@ -1472,7 +1480,7 @@ export function createRoomActionExecutor(options: {
             const relevantTasks = () => observation && (!executionSessionId || observation.sessionId === executionSessionId)
               ? observation.tasks.filter(task => task.timing.startedAt !== null && Date.parse(task.timing.startedAt) >= Date.parse(startedAt) && Date.parse(task.timing.startedAt) <= Date.parse(completedAt)) : [];
             let tasks = relevantTasks();
-            const operatorInterrupted = /cancelled by (?:the )?operator|submitted Chat task interrupted|native task was interrupted/i.test(reason);
+            const operatorInterrupted = error instanceof TaskTurnError && error.code === "TASK_INTERRUPTED";
             // The operational cancellation can precede the worker's native
             // turn/completed event. Read it once settled, without inventing an
             // end from this API clock or collecting a replacement/new task.
@@ -1762,7 +1770,8 @@ export function createRoomActionExecutor(options: {
           statusReason: stopped.statusReason,
           paneId: stopped.paneId,
           missionId: bridge.missionId,
-          evidence: stopped.evidence
+          // Someone else blocked it while it ran: the operator's pane interrupt or a stopped mission.
+          evidence: { ...stopped.evidence, failureCode: "TASK_INTERRUPTED" }
         };
       }
       const mission = await missionInRoom(bridge.roomId, bridge.missionId);
@@ -1812,7 +1821,7 @@ export function createRoomActionExecutor(options: {
         }
       }
       const failureEvidence = {
-        ...(error instanceof RecoverableCliTurnError
+        ...(error instanceof TaskTurnError
           ? { ...latestEvidence, failureCode: error.code }
           : featureErrorCode === "CLI_RUNTIME_DISABLED"
             ? { ...latestEvidence, failureCode: "CLI_RUNTIME_DISABLED" }

@@ -17,6 +17,7 @@ export const LOWER_RAIL_LABELS: Record<string, string> = {
   notifications: "Notifications",
   create: "Create",
   layout: "Pane layout",
+  "pane-filters": "Pane filters",
   sticky: "Sticky note",
   keyboard: "On-screen keyboard",
   music: "Music",

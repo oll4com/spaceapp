@@ -32,12 +32,15 @@ export function runGit(root: string, args: string[], options: CommandOptions = {
       if (ownProcessGroup && code === GIT_NOT_FOUND_EXIT_CODE) return reject(new GitControlError("GIT_UNAVAILABLE", "Git could not start.", 503));
       if (!(options.accepted ?? [0]).includes(code ?? -1)) {
         // Credentials and hook output never enter an API response.
-        const message = /non-fast-forward|fetch first|rejected/i.test(error) ? "Push rejected. Fetch and resolve outgoing commits before retrying."
-          : /conflict|not possible to fast-forward/i.test(error) ? "Pull requires conflict resolution or a fast-forward."
-          : /Authentication failed|could not read Username|returned error: 40[13]\b/i.test(error) ? "Authentication failed or repository permission is insufficient."
-          : /hook|identity|user.email|user.name/i.test(error) ? "Commit failed. Check the repository identity and commit hooks."
+        const authentication = /Authentication failed|could not read Username|returned error: 40[13]\b/i.test(error);
+        const command = args.find((arg, index) => !arg.startsWith("-") && args[index - 1] !== "-c");
+        // `push --porcelain` marks each refused ref with "!"; a fast-forward that is not possible exits 128, a failed pull download 1.
+        const message = command === "push" && /^!\t/m.test(output) ? "Push rejected. Fetch and resolve outgoing commits before retrying."
+          : (command === "pull" || command === "merge") && code === 128 ? "Pull requires conflict resolution or a fast-forward."
+          : authentication ? "Authentication failed or repository permission is insufficient."
+          : command === "commit" ? "Commit failed. Check the repository identity and commit hooks."
           : "Git operation failed. Check repository state, permissions and connectivity.";
-        return reject(new GitControlError("GIT_FAILED", message, 409));
+        return reject(Object.assign(new GitControlError("GIT_FAILED", message, 409), { authentication }));
       }
       resolveResult(output);
     });
@@ -51,6 +54,8 @@ export type EngineOperation = {
   message?: string; confirmed?: boolean; remoteUrl?: string; comparison?: RemoteComparisonTarget; env?: NodeJS.ProcessEnv;
   author?: { name: string; email: string };
 };
+// format: git
+const BINARY_DIFF = /Binary files|GIT binary patch/;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const inside = (root: string, target: string) => { const path = relative(root, target); return path === "" || (!path.startsWith("..") && !isAbsolute(path)); };
 
@@ -338,7 +343,7 @@ export class GitEngine {
       else if (hunks.length) hunks.at(-1)!.lines.push(line);
     }
     for (const hunk of hunks) { while (hunk.lines.at(-1) === "") hunk.lines.pop(); hunk.id = digest(`${path}:${staged}:${hunk.header}\n${hunk.lines.join("\n")}`); }
-    return { path, staged, text, binary: /Binary files|GIT binary patch/.test(text), hunks, version: snapshot.version };
+    return { path, staged, text, binary: BINARY_DIFF.test(text), hunks, version: snapshot.version };
   }
   async diff(project: string, path: string, staged: boolean, target?: RemoteComparisonTarget, remoteComparison = false): Promise<GitFileDiff> {
     const root = await this.root(project); await this.queues.get(root)?.catch(() => undefined);
@@ -354,7 +359,7 @@ export class GitEngine {
         if (line.startsWith("@@ ")) hunks.push({ id: digest(`${base}:${path}:${line}`), header: line, lines: [] });
         else if (hunks.length) hunks.at(-1)!.lines.push(line);
       }
-      diff = { path, staged: false, text, binary: /Binary files|GIT binary patch/.test(text), hunks, version: before.version };
+      diff = { path, staged: false, text, binary: BINARY_DIFF.test(text), hunks, version: before.version };
     } else diff = await this.diffAt(root, path, staged, before);
     if ((await this.snapshot(root, target)).version !== before.version) throw new GitControlError("STALE_STATE", "Repository changed. Refresh the diff.", 409);
     return diff;
@@ -457,7 +462,9 @@ export class GitEngine {
           if (!hunk || diff.binary) throw new GitControlError("STALE_DIFF", "Hunk changed. Refresh the diff.", 409);
           let prefix = diff.text.split("@@ ")[0]!;
           // Unstaging part of an added file leaves the remaining index content.
+          // format: git
           if (input.operation === "unstage" && prefix.includes("new file mode")) {
+            // format: git
             prefix = prefix.replace(/^new file mode.*\n/m, "").replace(/^--- \/dev\/null/m, `--- a/${paths[0]}`);
           }
           const patch = prefix + hunk.header + "\n" + hunk.lines.join("\n") + "\n";
@@ -496,7 +503,7 @@ export class GitEngine {
           else if (input.operation === "pull") { await fetchSelected(); await exec(["merge", "--ff-only", reference.ref]); }
           else {
             try {
-              await exec(["push", "--", input.remoteUrl, `HEAD:refs/heads/${before.branch || input.comparison.defaultBranch || "main"}`], { timeout: 60000 }); pushed = true;
+              await exec(["push", "--porcelain", "--", input.remoteUrl, `HEAD:refs/heads/${before.branch || input.comparison.defaultBranch || "main"}`], { timeout: 60000 }); pushed = true;
               await exec(["update-ref", reference.ref, (await exec(["rev-parse", "HEAD"])).trim()]);
               this.remoteChecks.set(reference.key, new Date().toISOString());
             } catch (error) {
@@ -511,7 +518,7 @@ export class GitEngine {
           else if (input.operation === "pull") await exec(["pull", "--ff-only", "--no-recurse-submodules", "origin", before.branch ?? "main"], { timeout: 60000 });
           else if (input.operation !== "publish") {
             if (!before.branch) throw new GitControlError("DETACHED_HEAD", "Check out a branch before pushing.");
-            try { await exec(["push", "--set-upstream", "origin", `HEAD:refs/heads/${before.branch}`], { timeout: 60000 }); pushed = true; }
+            try { await exec(["push", "--porcelain", "--set-upstream", "origin", `HEAD:refs/heads/${before.branch}`], { timeout: 60000 }); pushed = true; }
             catch (error) {
               if (!committed) throw error;
               return { ok: false, committed: true, pushed: false, message: "Commit succeeded, but push failed. Retry Push without creating another commit.", snapshot: await this.snapshot(root, input.comparison) };

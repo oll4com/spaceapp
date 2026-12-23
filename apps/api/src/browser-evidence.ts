@@ -14,6 +14,7 @@ import { SpaceFeatureDisabledError, makeSpaceId, nowIso, redactArtifactMetadata,
 import { childProcessEnv } from "./child-process-env.js";
 import { chromeSandboxCheck } from "./browser-sandbox.js";
 import { maskQrCodes } from "./browser-qr-mask.js";
+import { CdpGoneError, cdpCommandError } from "./browser-cdp-conflict.js";
 
 export interface BrowserEvidenceCaptureInput extends CreateBrowserEvidenceInput {
   targetUrl: string;
@@ -73,10 +74,10 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms: number, error: string | Error): Promise<T> {
   let timeout: NodeJS.Timeout | undefined;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
-    timeout = setTimeout(() => reject(new Error(message)), ms);
+    timeout = setTimeout(() => reject(typeof error === "string" ? new Error(error) : error), ms);
   });
   return Promise.race([promise, timeoutPromise]).finally(() => {
     if (timeout) clearTimeout(timeout);
@@ -164,7 +165,7 @@ export function buildBrowserEvidenceTargetUrl(origin: string): string {
 
 export class CdpClient {
   private nextId = 1;
-  private readonly pending = new Map<number, { resolve: (value: unknown) => void; reject: (reason: Error) => void }>();
+  private readonly pending = new Map<number, { method: string; resolve: (value: unknown) => void; reject: (reason: Error) => void }>();
   private readonly listeners = new Set<(event: CdpEvent) => void>();
 
   private constructor(private readonly ws: WebSocket) {
@@ -173,7 +174,7 @@ export class CdpClient {
       const message = JSON.parse(data) as {
         id?: number;
         result?: unknown;
-        error?: { message?: string };
+        error?: { code?: number; message?: string };
         method?: string;
         params?: Record<string, unknown>;
         sessionId?: string;
@@ -183,7 +184,7 @@ export class CdpClient {
         this.pending.delete(message.id);
         if (!pending) return;
         if (message.error) {
-          pending.reject(new Error(message.error.message ?? "Chrome DevTools Protocol command failed."));
+          pending.reject(cdpCommandError(pending.method, message.error));
         } else {
           pending.resolve(message.result ?? {});
         }
@@ -197,7 +198,7 @@ export class CdpClient {
     });
     this.ws.addEventListener("close", () => {
       for (const pending of this.pending.values()) {
-        pending.reject(new Error("Chrome DevTools Protocol socket closed."));
+        pending.reject(new CdpGoneError("Chrome DevTools Protocol socket closed."));
       }
       this.pending.clear();
     });
@@ -208,10 +209,10 @@ export class CdpClient {
     await withTimeout(
       new Promise<void>((resolve, reject) => {
         ws.addEventListener("open", () => resolve(), { once: true });
-        ws.addEventListener("error", () => reject(new Error("Chrome DevTools Protocol socket failed to open.")), { once: true });
+        ws.addEventListener("error", () => reject(new CdpGoneError("Chrome DevTools Protocol socket failed to open.")), { once: true });
       }),
       timeoutMs,
-      "Timed out opening Chrome DevTools Protocol socket."
+      new CdpGoneError("Timed out opening Chrome DevTools Protocol socket.")
     );
     return new CdpClient(ws);
   }
@@ -225,7 +226,7 @@ export class CdpClient {
     const id = this.nextId;
     this.nextId += 1;
     const response = new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject });
+      this.pending.set(id, { method, resolve: (value) => resolve(value as T), reject });
     });
     this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     return response;
@@ -257,7 +258,7 @@ export async function waitForChromeWebSocket(process: ChildProcessWithoutNullStr
       let stderr = "";
       process.stderr.on("data", (chunk: Buffer) => {
         stderr += chunk.toString("utf8");
-        const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        const match = stderr.match(/(ws:\/\/\S+)/);
         if (match?.[1]) resolve(match[1]);
       });
       process.once("error", (error) => reject(error));

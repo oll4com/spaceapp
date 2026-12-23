@@ -208,7 +208,7 @@ export function registerRoomAgentRoutes(app: FastifyInstance, options: {
     if (event.status !== "OPEN" && event.status !== "ESCALATED") throw new SpaceConflictError("This question was already handled.");
     await options.monitor.answer(event, input);
     const decision = input.decline ? "You declined in the Room Agent." : `You answered "${input.answer!.trim().slice(0, 80)}" in the Room Agent.`;
-    const updated = await options.monitor.repository.updateEvent(event.eventId, { status: "HANDLED", decision }, ["OPEN", "ESCALATED"]);
+    const updated = await options.monitor.repository.updateEvent(event.eventId, { status: "HANDLED", decision, outcome: "OPERATOR" }, ["OPEN", "ESCALATED"]);
     if (updated) await options.monitor.changed(updated);
     await recordAudit(store, request, { action: "room.agent.event.answer", targetType: "room", targetId: params.id,
       metadata: { eventId: event.eventId, paneId: event.paneId, decline: input.decline } });

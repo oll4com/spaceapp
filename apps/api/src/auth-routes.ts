@@ -1,6 +1,6 @@
 import type {} from "./request-context.js";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import { acceptUserInviteInputSchema, appWebViewIdSchema, appWebViewOf, appWebViewReturnUrl, type AppWebViewId, type AuthUser, loginInputSchema } from "@space/contracts";
@@ -16,6 +16,7 @@ import type { GoogleAccountBrowserCheckResult } from "./browser-sessions.js";
 import type { SpaceApiConfig } from "./config.js";
 import { completeConnectorCallback, type ConnectorOAuthStateTools, type ConnectorService } from "./dot-connectors.js";
 import type { GoogleBrowserStatusSummary } from "./google-browser-session-check.js";
+import { isOtherSiteBrowserRequest } from "./http-origin-guard.js";
 import { sendApiError } from "./http-errors.js";
 import { createDesktopAuthHandoffStore, decodeDesktopAuthHandoffCookie, desktopAuthHandoffRedirect, encodeDesktopAuthHandoffCookie, parseDesktopAuthHandoffBinding } from "./desktop-auth-handoffs.js";
 import { recordAudit } from "./request-audit.js";
@@ -134,7 +135,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
       maxAge: operatorSessionTtlSeconds
     });
     reply.clearCookie("space_logged_out", { path: "/" });
-    return { user: persistedUser, isAuthenticated: true, isSetupRequired: false, optionalModules: [...config.optionalModules] };
+    return { user: persistedUser, isAuthenticated: true, isSetupRequired: false, optionalModules: [...config.optionalModules], publicInstall: config.publicDistribution };
   });
   // Accepting an invite creates the invited account with its own password and signs it in (SPACE_MULTI_USER_ENABLED).
   app.post("/api/auth/invites/accept", {
@@ -168,7 +169,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
       path: "/",
       maxAge: operatorSessionTtlSeconds
     });
-    return { user, isAuthenticated: true, isSetupRequired: false, optionalModules: [...config.optionalModules] };
+    return { user, isAuthenticated: true, isSetupRequired: false, optionalModules: [...config.optionalModules], publicInstall: config.publicDistribution };
   });
   // A revocation takes effect at once; the answer says whether it was saved (external review 2026-10-16).
   const revocationsSaved = async (...pending: Promise<void>[]) =>
@@ -230,8 +231,11 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     return { ok: true, message: "All user sessions have been revoked." };
   });
   const handleGetLogout = async (request: FastifyRequest, reply: FastifyReply) => {
+    // A Lax cookie travels with a link from another site: that link must not sign the person out.
+    if (isOtherSiteBrowserRequest(request, [])) return reply.redirect("/");
     const currentToken = request.cookies[cookieName];
     const saved = await revocationsSaved(...(currentToken ? [defaultSessionRevocationStore.revokeToken(currentToken)] : []));
+    await options.appSignIn?.loggedOut(currentToken);
     if (request.user) {
       await recordAudit(store, request, {
         actorUserId: request.user.id,
@@ -270,11 +274,10 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     for (const dir of [`${SPACE_INSTALL_ROOT}/secrets`, "/var/lib/spaceapp"]) {
       try {
         await mkdir(dir, { recursive: true, mode: 0o700 });
-        await writeFile(
-          `${dir}/google-oauth.json`,
-          JSON.stringify({ clientId, clientSecret, updatedAt: new Date().toISOString() }, null, 2),
-          { mode: 0o600 }
-        );
+        // Renamed into place: a crash mid-write must not leave a half file that turns Google login off.
+        const temporary = `${dir}/google-oauth.json.${randomBytes(6).toString("hex")}.tmp`;
+        await writeFile(temporary, JSON.stringify({ clientId, clientSecret, updatedAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
+        await rename(temporary, `${dir}/google-oauth.json`);
         saved = true;
       } catch (error) {
         request.log.warn({ err: error, dir }, "google oauth config not written");
@@ -306,7 +309,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
       return created;
     }
     // Self-hosted login only reads membership. Only the authenticated linking flow can create it.
-    throw new Error("This Google account is not linked to any SpaceApp user. Please log in with your credentials and link your Google account in Settings.");
+    throw new SpaceConflictError("This Google account is not linked to any SpaceApp user. Please log in with your credentials and link your Google account in Settings.");
   }
   function isGoogleProofSession(request: FastifyRequest): boolean {
     const session = verifySession(request.cookies[cookieName], auth.sessionSecret);
@@ -393,7 +396,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     // R10b: the phone's system browser has no SpaceApp session; its ticket (POST /api/auth/app/step-up/start) names the app session.
     let ticket: StepUpTicket | null = null;
     if (stepUp && query?.ticket !== undefined) {
-      if (!options.appSignIn || linking || query.app !== undefined || query.desktopHandoff !== undefined || query.mobile !== undefined) {
+      if (!options.appSignIn || linking || query.app !== undefined || query.desktopHandoff !== undefined) {
         return sendApiError(reply, 403, "FORBIDDEN", "Start confirming it is you from SpaceApp on your phone again.");
       }
       ticket = options.appSignIn.stepUp.take(query.ticket);
@@ -401,14 +404,14 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     } else if (stepUp) {
       if (!request.user || !options.appSignIn) return sendApiError(reply, 401, "UNAUTHORIZED", "Sign in to SpaceApp before confirming it is you.");
       options.appSignIn.assertPerson(request);
-      if (request.appSession || linking || query?.app !== undefined || query?.desktopHandoff !== undefined || query?.mobile !== undefined) {
+      if (request.appSession || linking || query?.app !== undefined || query?.desktopHandoff !== undefined) {
         return sendApiError(reply, 403, "FORBIDDEN", "Confirm it is you from SpaceApp in a browser on your computer.");
       }
     }
     // Login screen › Forgot password? (operator 13/11, nous_msg 01:50 BKK): no mail channel for sign-in mail exists here, so the reset is a
     // fresh sign-in of the linked Google account (checked like a step-up); the callback marks the new session, which may then set a password.
     const reset = query?.reset === "password";
-    if (reset && (!options.appSignIn || stepUp || linking || query?.app !== undefined || query?.desktopHandoff !== undefined || query?.mobile !== undefined || query?.handoff !== undefined)) {
+    if (reset && (!options.appSignIn || stepUp || linking || query?.app !== undefined || query?.desktopHandoff !== undefined)) {
       return sendApiError(reply, 400, "RESET_UNAVAILABLE", "Reset your password from the SpaceApp sign-in page in a browser.");
     }
     // K2 §4: a headless sign-up names the terms version it accepted and confirms 18+; the callback makes the account only for an invited email.
@@ -489,18 +492,6 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
       reply.setCookie(APP_SIGNIN_COOKIE, encodeAppSignInCookie(appBinding), { httpOnly: true, secure: auth.secureCookies, sameSite: "lax", path: "/", maxAge: 600 });
     } else {
       reply.clearCookie(APP_SIGNIN_COOKIE, { path: "/" });
-    }
-
-    if (query?.mobile === "true" || query?.handoff === "true") {
-      reply.setCookie("space_oauth_mobile", "true", {
-        httpOnly: true,
-        secure: auth.secureCookies,
-        sameSite: "lax",
-        path: "/",
-        maxAge: 600
-      });
-    } else {
-      reply.clearCookie("space_oauth_mobile", { path: "/" });
     }
 
     if (linking && request.user) {
@@ -741,7 +732,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
   // Forgot password by mail (operator 13/11, Nous option A): a single-use link to the owner's stored address, sent through the
   // owner's Mail Campaigns sender as one transactional mail. Only the owner (or the .env operator) has one; invited users ask the owner.
   // shortcut: pending links live in memory, so an API restart voids them (fail closed); move them to the store if that bites.
-  const passwordResets = new Map<string, { tokenHash: string; bindHash: string; passwordSha: string; expiresAt: number }>();
+  const passwordResets = new Map<string, { tokenHash: string; bindHash: string; passwordSha: string; expiresAt: number }[]>();
   const resetRequestTimes = new Map<string, number[]>();
   const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
   const RESET_COOKIE = "space_pwreset", RESET_PATH = "/api/auth/password-reset", RESET_TTL_MS = 30 * 60_000;
@@ -798,13 +789,18 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     if (!(await canMailResetLinks(request))) {
       return sendApiError(reply, 503, "RESET_MAIL_UNAVAILABLE", "This server cannot send reset mail. Sign in with Google, or ask the owner of this SpaceApp to reset your password.");
     }
-    // Binds the link to this browser: whoever reads the mail elsewhere (an agent reading the mailbox) cannot use it.
-    const bind = randomBytes(32).toString("base64url");
+    const bind = resetBind(request);
     reply.setCookie(RESET_COOKIE, bind, { httpOnly: true, secure: auth.secureCookies, sameSite: "strict", path: RESET_PATH, maxAge: RESET_TTL_MS / 1000 });
     // The answer never waits for the lookup or the mail, so neither its words nor its time say whether the account exists.
     void mailPasswordReset(request, { email: input.data.email }, sha256(bind), input.data.inApp ? "sign-in" : null).catch((error) => request.log.error({ err: error }, "The password reset mail could not be sent."));
     return { ok: true };
   });
+  /** Binds the link to this browser: whoever reads the mail elsewhere (an agent reading the mailbox) cannot use it. A browser that asks
+   * again keeps its value, so its earlier links still work; kept for any address, or the cookie would tell whether the account exists. */
+  function resetBind(request: FastifyRequest): string {
+    const own = request.cookies[RESET_COOKIE];
+    return own && /^[A-Za-z0-9_-]{43}$/.test(own) ? own : randomBytes(32).toString("base64url");
+  }
   /** Mails a link and answers null, or names why not ("no_account" when the address is not the owner's). */
   async function mailPasswordReset(request: FastifyRequest, who: { email: string } | { userId: string }, bindHash: string, inApp: "settings" | "sign-in" | null = null) {
     const account = await resetAccount();
@@ -819,10 +815,12 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
       targetId: account.userId, metadata: { mailed: !reason, ...(reason ? { reason } : {}), ...(inApp ? { inApp: true } : {}) } });
     if (refused) { await audit(refused); return refused; }
     const token = randomBytes(32).toString("base64url");
-    passwordResets.set(account.userId, { tokenHash: sha256(token), bindHash, passwordSha: sha256(account.passwordHash), expiresAt: now + RESET_TTL_MS });
+    // Asking again never voids an earlier link (operator 23/12): anyone who knows the address could void the owner's.
+    const link = { tokenHash: sha256(token), bindHash, passwordSha: sha256(account.passwordHash), expiresAt: now + RESET_TTL_MS };
+    passwordResets.set(account.userId, [...(passwordResets.get(account.userId) ?? []).filter((other) => other.expiresAt > now), link]);
     // A refused or timed-out SMTP send is recorded too (reason send_failed), so whoever checks the audit sees the mail never left.
     try { await sendResetMail(); } catch (error) {
-      passwordResets.delete(account.userId);
+      passwordResets.set(account.userId, (passwordResets.get(account.userId) ?? []).filter((other) => other !== link));
       await audit("send_failed").catch(() => undefined);
       throw error;
     }
@@ -852,7 +850,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     reply.header("Cache-Control", "no-store");
     const refusal = ownResetRefusal(request, reply);
     if (refusal) return refusal;
-    const bind = randomBytes(32).toString("base64url");
+    const bind = resetBind(request);
     let refused: string | null;
     try { refused = await mailPasswordReset(request, { userId: request.user!.id }, sha256(bind), "settings"); } catch (error) {
       request.log.error({ err: error }, "The password reset mail could not be sent.");
@@ -860,7 +858,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     }
     // Signed in, the answer can say what happened: the person already knows the account exists.
     if (refused === "no_account") return sendApiError(reply, 409, "PASSWORD_NOT_STORED", "Only the owner's password resets by mail: ask the owner of this SpaceApp for a new one.");
-    if (refused === "account_rate_limit") return sendApiError(reply, 429, "RESET_RATE_LIMITED", "Three reset links were sent in the last hour: use the newest one, or try again later.");
+    if (refused === "account_rate_limit") return sendApiError(reply, 429, "RESET_RATE_LIMITED", "Three reset links were sent in the last hour: use one from the last 30 minutes where you asked for it, or try again later.");
     if (refused) return sendApiError(reply, 503, "RESET_MAIL_UNAVAILABLE", "This server cannot mail reset links (no mail sender or no configured address).");
     reply.setCookie(RESET_COOKIE, bind, { httpOnly: true, secure: auth.secureCookies, sameSite: "strict", path: RESET_PATH, maxAge: RESET_TTL_MS / 1000 });
     return { ok: true };
@@ -873,15 +871,15 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     const input = z.object({ token: z.string().min(32).max(200), newPassword: acceptUserInviteInputSchema.shape.password }).strict().safeParse(request.body ?? {});
     if (!input.success) return sendApiError(reply, 400, "INVALID_INPUT", "The new password needs 12 to 500 characters.");
     const account = await resetAccount();
-    const pending = account && (!signedIn || signedIn.id === account.userId) ? passwordResets.get(account.userId) : undefined;
+    const tokenHash = sha256(input.data.token);
+    const pending = account && (!signedIn || signedIn.id === account.userId) ? passwordResets.get(account.userId)?.find((link) => link.tokenHash === tokenHash) : undefined;
     const bind = request.cookies[RESET_COOKIE];
-    if (!account || !pending || pending.tokenHash !== sha256(input.data.token)) {
-      return sendApiError(reply, 400, "RESET_LINK_INVALID", "This reset link does not work any more: it was used, it expired, or a newer one was sent. Ask for a new one.");
+    if (!account || !pending) {
+      return sendApiError(reply, 400, "RESET_LINK_INVALID", "This reset link does not work any more: it or another one was used, or it expired. Ask for a new one.");
     }
     const reason = pending.expiresAt <= Date.now() ? "expired" : pending.passwordSha !== sha256(account.passwordHash) ? "password_changed" : !bind || sha256(bind) !== pending.bindHash ? "other_browser" : null;
-    // Single use: a try with the right token spends it, except in another browser, which cannot use it anyway (the bind cookie): the
-    // asking browser or app can still paste it.
-    if (reason !== "other_browser") passwordResets.delete(account.userId);
+    // Single use: using one link voids all of them. A refused try voids none: the asking browser or app can still paste its own.
+    if (!reason) passwordResets.delete(account.userId);
     if (reason) {
       await recordAudit(store, request, { actorUserId: account.userId, action: "auth.password_reset_failed", targetType: "user", targetId: account.userId, metadata: { reason } });
       return sendApiError(reply, 400, "RESET_LINK_INVALID", reason === "other_browser"
@@ -925,7 +923,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     const linkCookie = request.cookies["space_oauth_link_user"];
     const desktopHandoff = decodeDesktopAuthHandoffCookie(request.cookies["space_oauth_desktop_handoff"]);
     const appHandoff = decodeAppSignInCookie(request.cookies[APP_SIGNIN_COOKIE]);
-    for (const name of ["space_oauth_state", "space_oauth_pkce", "space_oauth_link_user", "space_oauth_desktop_handoff", "space_oauth_mobile", APP_SIGNIN_COOKIE]) reply.clearCookie(name, { path: "/" });
+    for (const name of ["space_oauth_state", "space_oauth_pkce", "space_oauth_link_user", "space_oauth_desktop_handoff", APP_SIGNIN_COOKIE]) reply.clearCookie(name, { path: "/" });
     const verifiedState = verifyOAuthState(state, auth.sessionSecret);
     let transaction: { nonce?: string; userId: string | null; sessionHash: string | null; codeChallenge: string; expiresAt: number; stepUp?: boolean; reset?: boolean; startedAt?: number;
       appState?: string; appId?: "nous"; webView?: AppWebViewId; signup?: { terms: string } } | null = null;
@@ -1074,35 +1072,11 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
         return reply.redirect(await options.appSignIn.issue(appHandoff, user, request));
       }
 
-      if (request.cookies["space_oauth_mobile"] === "true") {
-        reply.clearCookie("space_oauth_mobile", { path: "/" });
-        const callbackUrl = `spaceapp://auth/callback?token=${encodeURIComponent(token)}&email=${encodeURIComponent(user.email || "")}`;
-        return reply.type("text/html; charset=utf-8").send(`<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SpaceApp</title>
-<script>
-window.location.href = "${callbackUrl}";
-setTimeout(function() { window.location.href = "${callbackUrl}"; }, 500);
-</script>
-</head>
-<body style="background:#0d1117;color:#c9d1d9;font-family:sans-serif;text-align:center;padding:40px 20px;">
-<div style="max-width:400px;margin:0 auto;background:#161b22;padding:30px;border-radius:12px;border:1px solid #30363d;">
-<h2 style="color:#58a6ff;margin-top:0;">Authentication Successful</h2>
-<p>Returning to SpaceApp Mobile...</p>
-<p><a href="${callbackUrl}" style="display:inline-block;padding:12px 24px;background:#238636;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;margin-top:15px;">Open SpaceApp</a></p>
-</div>
-</body>
-</html>`);
-      }
-
       // Missing Google access is offered only in Settings → Connected accounts (operator 01/12: no workspace banner).
       return reply.redirect("/");
     } catch (err) {
       request.log.warn({ event: "GOOGLE_OAUTH_FAILED" }, "Google OAuth callback failed");
-      const clientMessage = err instanceof SpaceConflictError || (err instanceof Error && err.message.includes("not linked"))
+      const clientMessage = err instanceof SpaceConflictError
         ? err.message : "Google authentication failed. Please try again or sign in with your password.";
       return fail(clientMessage, "GOOGLE_EXCHANGE_FAILED");
     }
@@ -1167,7 +1141,7 @@ setTimeout(function() { window.location.href = "${callbackUrl}"; }, 500);
         path: "/",
         maxAge: operatorSessionTtlSeconds
       });
-      return { user, isAuthenticated: true, isSetupRequired: false, optionalModules: [...config.optionalModules] };
+      return { user, isAuthenticated: true, isSetupRequired: false, optionalModules: [...config.optionalModules], publicInstall: config.publicDistribution };
     } catch (err) {
       request.log.error({ err }, "Google credential verification failed");
       return sendApiError(reply, 401, "INVALID_CREDENTIALS", err instanceof Error ? err.message : "Google token verification failed.");

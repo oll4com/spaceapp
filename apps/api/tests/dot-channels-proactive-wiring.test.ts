@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { cookieName, signSession } from "../src/auth.js";
 
 type Fn = (...args: never[]) => Promise<unknown>;
@@ -97,6 +100,7 @@ describe("Dots stages 6-8 wiring", () => {
   });
 
   it("names why Slack and Teams are off, and turns them on from the environment", () => {
+    vi.stubEnv("SPACE_WHATSAPP_ENV_FILE", "/nonexistent/whatsapp.env");
     wire();
     expect(captured.channel?.providers).toEqual([
       { provider: "SLACK", configured: false, reason: expect.stringContaining("SPACE_SLACK_SIGNING_SECRET"), appUrl: null },
@@ -125,6 +129,19 @@ describe("Dots stages 6-8 wiring", () => {
     expect(whatsapp.challenge({ "hub.mode": "subscribe", "hub.verify_token": "wa-verify", "hub.challenge": "42" })).toBe("42");
     expect(captured.channelRoutes.at(-1)?.options).toMatchObject({ verifySlack: expect.any(Function), verifyTeams: expect.any(Function) });
     expect((captured.channelRoutes.at(-1)?.options.verifySlack as (input: unknown) => boolean)({ rawBody: "{}", timestamp: "1", signature: "v0=bad" })).toBe(false);
+  });
+
+  it("turns WhatsApp on from the keys file outside /srv, and the environment wins over it", () => {
+    const keys = ["SPACE_WHATSAPP_APP_SECRET", "SPACE_WHATSAPP_VERIFY_TOKEN", "SPACE_WHATSAPP_ACCESS_TOKEN", "SPACE_WHATSAPP_PHONE_NUMBER_ID"];
+    const file = join(mkdtempSync(join(tmpdir(), "wa-env-")), "dev.env");
+    writeFileSync(file, "SPACE_WHATSAPP_APP_SECRET=file-secret\nSPACE_WHATSAPP_VERIFY_TOKEN=file-verify\nSPACE_WHATSAPP_ACCESS_TOKEN=file-token\nSPACE_WHATSAPP_PHONE_NUMBER_ID=pn-file\n");
+    vi.stubEnv("SPACE_WHATSAPP_ENV_FILE", file); vi.stubEnv("SPACE_WHATSAPP_VERIFY_TOKEN", "env-verify");
+    try {
+      wire();
+      expect(captured.channel?.providers).toContainEqual({ provider: "WHATSAPP", configured: true, reason: null });
+      const whatsapp = captured.channelRoutes.at(-1)?.options.whatsapp as { challenge(q: Record<string, unknown>): string | null };
+      expect(whatsapp.challenge({ "hub.mode": "subscribe", "hub.verify_token": "env-verify", "hub.challenge": "7" })).toBe("7");
+    } finally { vi.unstubAllEnvs(); for (const key of keys) delete process.env[key]; }
   });
 
   it("takes the app origin from SPACE_PUBLIC_ORIGIN, else the Google redirect, else none", () => {

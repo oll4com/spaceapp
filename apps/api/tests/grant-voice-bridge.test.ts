@@ -53,6 +53,21 @@ describe("startup voice grants", () => {
     expect(grantVoicePlan("murf", undefined, { murf: "m" }).missing).toMatch(/AssemblyAI or LiveKit/);
   });
 
+  it("names a refused handshake by its HTTP status and any other failure as unreachable", () => {
+    const plan = grantVoicePlan("livekit", "livekit/rime-arcana", keys, "el").plan!;
+    const refused = setup(plan);
+    refused.upstreams[0]!.socket.emit("unexpected-response", {}, { statusCode: 401 });
+    expect(refused.closes).toEqual(["livekit_401"]);
+    const away = setup(plan);
+    away.upstreams[0]!.socket.emit("error", new Error("Unexpected server response: 401"));
+    expect(away.closes).toEqual(["livekit_unreachable"]);
+    const reply = setup(plan);
+    reply.upstreams[0]!.socket.open();
+    reply.say("hi");
+    reply.upstreams[1]!.socket.emit("unexpected-response", {}, { statusCode: 402 });
+    expect(reply.json()).toContainEqual({ type: "tts_done", reason: "livekit_402" });
+  });
+
   it("reads the LiveKit env file and signs an inference token with the API secret", () => {
     expect(parseLiveKitEnv('LIVEKIT_URL="wss://a" LIVEKIT_API_KEY=k\nLIVEKIT_API_SECRET=s')).toEqual({ url: "wss://a", apiKey: "k", apiSecret: "s" });
     expect(parseLiveKitEnv("LIVEKIT_URL=wss://a")).toBeUndefined();

@@ -2,6 +2,7 @@ import { scrubSentryEvent } from "@space/contracts/sentry";
 
 // Includes hidden/kept-alive panes and docks. Never start again on this document after one appears.
 export const SENTRY_PRIVATE_SURFACES = '[data-pane-mode="TERMINAL"], [data-pane-mode="T3CODE"], [data-pane-mode="MAIL_COPILOT"], [data-dock-id*="vault"], [data-dock-id*="mail"], .vault-dock, .xterm, .mail-copilot-pane, .mc-client';
+// format: url
 const privatePath = /(?:^|[/?#=&_-])(?:terminal|vault|mail|gmail|inbox|t3code)(?:[/?#=&_-]|$)/i;
 export function replayForbidden(location: Pick<Location, "pathname" | "search" | "hash"> = window.location, root: ParentNode = document): boolean {
   return privatePath.test(location.pathname + location.search + location.hash) || Boolean(root.querySelector(SENTRY_PRIVATE_SURFACES));
@@ -24,6 +25,7 @@ export function createReplayGuard(onForbidden: () => void): { allowed(): boolean
 
 // Every navigation (plan clipboard:vK0t_Fa5yrBR step 11): one span each, spans stripped, against the sponsored plan's 1B spans.
 export function webTraceSampleRate(name: string): number {
+  // format: url
   return /health|readyz|livez|metrics|websocket|(?:^|\/)ws(?:\/|$)|poll|events|heartbeat/i.test(name) ? 0 : 1;
 }
 

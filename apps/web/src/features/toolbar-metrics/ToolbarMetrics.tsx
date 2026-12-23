@@ -396,7 +396,6 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
   onOpenResources?: () => void;
   hideTrigger?: boolean;
   canManage?: boolean;
-  allowChanges?: boolean;
   client?: ToolbarMetricsClient;
   environment: CodexEnvironment | null;
   onChanged?: () => void | Promise<void>;
@@ -412,7 +411,6 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
   sharedTelemetry,
   hideTrigger = false,
   canManage = true,
-  allowChanges = canManage,
   client = defaultClient,
   environment,
   onChanged,
@@ -686,11 +684,11 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
   }
 
   const openConfirmation = useCallback((kind: ConfirmationKind, trigger?: HTMLButtonElement | null) => {
-    if (!canManage || !allowChanges) return;
+    if (!canManage) return;
     actionTriggerRef.current = trigger ?? anchorsRef.current[kind === "cli" ? "cli" : "memory"];
     setActionMessage(null);
     setConfirmation(kind);
-  }, [canManage, allowChanges]);
+  }, [canManage]);
 
   useEffect(() => {
     const dismiss = () => { setDrawerOpen(false); setActivePanel(null); };
@@ -724,7 +722,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
   }
 
   async function confirmAction() {
-    if (!confirmation || actionBusy || !allowChanges || !canManage) return;
+    if (!confirmation || actionBusy || !canManage) return;
     setActionBusy(true);
     setActionMessage(null);
     try {

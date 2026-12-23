@@ -28,6 +28,7 @@ export const securityCopilotPaneSettingsSchema = z.object({
   /** Hosts the copilot leaves alone (no inventory, no action). */
   excludedHosts: z.array(securityHostIdSchema).max(100).default([]),
   /** Public IPv4 addresses Shodan's InternetDB is asked about, each with the host alias that serves it. */
+  // format: id-prefix
   publicAddresses: z.array(z.object({ ip: z.string().regex(/^\d{1,3}(\.\d{1,3}){3}$/), alias: z.string().regex(/^(local|pve|qm:\d{2,6}|pct:\d{2,6}|[A-Za-z][A-Za-z0-9_.-]{0,62})$/) }).strict()).max(20).default([]),
   notifications: z.object({
     needsYou: z.boolean().default(true),
@@ -61,6 +62,7 @@ export const securityOsFamilySchema = z.enum(SECURITY_OS_FAMILIES);
 export const securityHostStatusSchema = z.enum(SECURITY_HOST_STATUSES);
 
 /** An SSH alias, `local`, `pve`, `qm:<vmid>` or `pct:<ctid>` (with `@<server>` on a Proxmox server other than pve), or `e2b:<sandboxId|template>`: the key the collector takes. */
+// format: id-prefix
 export const securityHostAliasSchema = z.string().regex(/^(local|pve|(qm|pct):\d{2,6}(@[A-Za-z][A-Za-z0-9_.-]{0,62})?|e2b:(template|[a-z0-9]{8,58})|[A-Za-z][A-Za-z0-9_.-]{0,62})$/);
 // Strict shapes for everything a guest prints: a compromised guest must not smuggle text into the agent's context.
 export const securityImageIdSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);

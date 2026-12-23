@@ -228,9 +228,8 @@ describe("Space notifications", () => {
       store.updatePane(pane.id, { isClosed: true, status: "CLOSED" });
       eventBus.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: room.id, paneId: pane.id, turnId: null, workflowId: null, traceId: "trace:close", type: "PANE_CLOSED",
         message: "Pane closed.", payload: {}, createdAt: new Date().toISOString() }));
-      // 15/11 nous_msg:9f70dbbe: the handoff card resolves, its ask moves to one closed-pane card that stays in Needs you.
+      // 15/11 nous_msg:9f70dbbe: the handoff's ask stays in Needs you as one closed-pane card (22/12: the same card, moved).
       await vi.waitFor(async () => expect((await app.inject({ method: "GET", url: "/api/notifications?status=ALL", headers })).json().notifications).toEqual(expect.arrayContaining([
-        expect.objectContaining({ source: "BROWSER_HANDOFF", status: "RESOLVED" }),
         expect.objectContaining({ source: "NOUS", kind: "NEEDS_HANDS", status: "OPEN", dedupeKey: `nous:closed-pane:${pane.id}` })])));
       expect((await app.inject({ method: "GET", url: "/api/notifications/pending", headers })).json().total).toBe(1);
     } finally {

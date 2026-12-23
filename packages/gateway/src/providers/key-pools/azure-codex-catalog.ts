@@ -5,9 +5,9 @@ export function azureResponseCapability(error: { code?: unknown; param?: unknown
   if (error.param !== 'reasoning.effort') return;
   if (error.code === 'unsupported_parameter') return [];
   if (error.code !== 'unsupported_value') return;
-  const list = /^Unsupported value: '[\w.-]+' is not supported with the '[^']+' model\. Supported values are: (.+)\.$/.exec(error.message)?.[1];
-  if (!list || !/^(?:'[a-zA-Z0-9][\w.-]*'(?:, (?:and )?| and )?)+$/.test(list)) return;
-  return [...new Set(Array.from(list.matchAll(/'([^']+)'/g), m => m[1]!))];
+  // The message quotes the refused effort, the model, then each supported effort.
+  const efforts = Array.from(error.message.matchAll(/'([^']+)'/g), m => m[1]!).slice(1).filter(level => rank(level) >= 0);
+  return efforts.length ? [...new Set(efforts)] : undefined;
 }
 
 const order = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];

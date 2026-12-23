@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { api, SpaceApiError } from "../../api.js";
+import { plainError } from "../../runtime/SpaceRuntime.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { InfoTip } from "../ui-controls/InfoTip.js";
 import { StepUpConfirm } from "../auth/StepUpConfirm.js";
@@ -22,7 +23,6 @@ export function rememberPasswordStepUp(): void {
 }
 
 const WRAP = { display: "flex", flexWrap: "wrap", gap: 8 } as const;
-const plainError = (cause: unknown) => cause instanceof Error ? cause.message.replace(/^[A-Z_]+: /, "") : String(cause);
 
 /** Settings › Login password (operator 12/11): the signed-in person changes their own password. Operator 17/11 (nous_msg:db5f61cafe3847b1ad5f59f6,
  * nous_msg:ccf452a2bf474536b8d4e685): no Current password field. It confirms it is you first, with Google or a link by mail (StepUpConfirm;

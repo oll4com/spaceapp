@@ -6,6 +6,7 @@ import { DockButton, DockChips, DockIconButton, DockNotice, DockState, useDockCo
 import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Pause, Pencil, Play, Plus, RotateCcw, Target, Trash2, X } from "../ui-theme/app-icons.js";
 import { useNousUiIds, useNousUiState } from "./nous-ui-state.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Nous Goals (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1): the operator's standing objectives in priority order, with
@@ -103,8 +104,8 @@ export function NousGoals({ active, overview, onChanged, onOpenPlan }: { active:
     let cancelled = false;
     const tick = async () => { if (!cancelled) await load(); };
     void tick();
-    const timer = window.setInterval(() => void tick(), 10_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    const stopPoll = startVisiblePoll(() => void tick(), 10_000);
+    return () => { cancelled = true; stopPoll(); };
   }, [active, load]);
   const act = async (work: () => Promise<unknown>, fallback: string) => {
     setBusy(true);

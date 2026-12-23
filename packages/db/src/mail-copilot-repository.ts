@@ -39,7 +39,7 @@ export interface MailCopilotRepository {
   /** QUESTION and REVIEW_REQUESTED events (of the pane, or every pane for null) no ANSWERED or REVIEW_DECIDED names by id, newest first. */
   listOpenPrompts(owner: string, paneId: string | null): Promise<MailCopilotEvent[]>;
   getEvent(owner: string, id: string): Promise<MailCopilotEvent | null>;
-  /** Atomically takes the next work item for the pane: the operator's hand-offs (FIX_REQUESTED) first, then the oldest PENDING one (or one TAKEN longer than `staleMs` ago). */
+  /** Atomically takes the next work item for the pane: the operator's hand-offs (FIX_REQUESTED) first, then new mail before the backlog, then the oldest PENDING one (or one TAKEN longer than `staleMs` ago). */
   takeNextItem(owner: string, paneId: string, staleMs: number): Promise<MailCopilotEvent | null>;
   countPendingItems(owner: string): Promise<number>;
   setItemStatus(owner: string, id: string, status: "PENDING" | "TAKEN" | "DONE"): Promise<MailCopilotEvent | null>;
@@ -143,7 +143,8 @@ export class InMemoryMailCopilotRepository implements MailCopilotRepository {
     const stale = new Date(Date.parse(at) - staleMs).toISOString();
     const ready = (event: MailCopilotEvent) => event.ownerUserId === owner && (event.status === "PENDING" || (event.status === "TAKEN" && String(event.payload.takenAt ?? "") < stale));
     const fix = this.events.findIndex((event) => ready(event) && event.type === "FIX_REQUESTED");
-    const index = fix >= 0 ? fix : this.events.findIndex(ready);
+    const fresh = fix >= 0 ? fix : this.events.findIndex((event) => ready(event) && event.type === "MAIL_RECEIVED");
+    const index = fresh >= 0 ? fresh : this.events.findIndex(ready);
     if (index < 0) return null;
     const taken = { ...this.events[index]!, status: "TAKEN" as const, payload: { ...this.events[index]!.payload, takenAt: at, takenByPaneId: paneId,
       prevTakenAt: this.events[index]!.payload.takenAt ?? null, prevTakenByPaneId: this.events[index]!.payload.takenByPaneId ?? null } };
@@ -325,7 +326,7 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
         payload = payload || jsonb_build_object('takenAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'takenByPaneId', $2::text,
           'prevTakenAt', payload->'takenAt', 'prevTakenByPaneId', payload->'takenByPaneId')
       WHERE id = (SELECT id FROM mail_copilot_events WHERE owner_user_id=$1 AND (status='PENDING' OR (status='TAKEN' AND taken_at < now() - ($3::int * interval '1 millisecond')))
-        ORDER BY (type = 'FIX_REQUESTED') DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING ${eventColumns}`, [owner, paneId, staleMs])).rows[0];
+        ORDER BY (type = 'FIX_REQUESTED') DESC, (type = 'MAIL_RECEIVED') DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING ${eventColumns}`, [owner, paneId, staleMs])).rows[0];
     return row ? eventRow(row) : null;
   }
   async countPendingItems(owner: string) {
@@ -360,7 +361,7 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
   }
   async listRules(owner: string, filter: { status?: MailRule["status"][]; accountEmail?: string | null } = {}) {
     const rows = await this.pool.query<Record<string, unknown>>(`SELECT ${ruleColumns} FROM mail_copilot_rules WHERE owner_user_id=$1 AND ($2::text[] IS NULL OR status = ANY($2))
-      AND ($3::text IS NULL OR account_email IS NULL OR account_email = $3) ORDER BY created_at DESC LIMIT 500`, [owner, filter.status?.length ? filter.status : null, filter.accountEmail ?? null]);
+      AND ($3::text IS NULL OR account_email IS NULL OR account_email = $3) ORDER BY created_at DESC`, [owner, filter.status?.length ? filter.status : null, filter.accountEmail ?? null]);
     return rows.rows.map(ruleRow);
   }
   async getRule(owner: string, id: string) {

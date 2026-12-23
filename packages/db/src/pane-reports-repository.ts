@@ -10,6 +10,8 @@ export type PaneReportSource = "AGENT" | "AUTO";
 export interface NewPaneReport {
   roomId: string; paneId: string; at: string; source: PaneReportSource; status: PaneReportStatus; summary: string;
   planId?: string | null; step?: number | null; percent?: number | null; ticket?: string | null; next?: string | null; needs?: string | null; body?: string | null;
+  /** DONE only (migration 0488): what is still to do, [] = nothing left; null elsewhere. */
+  left?: string[] | null;
 }
 export interface PaneReport extends Required<NewPaneReport> { id: string }
 
@@ -34,7 +36,7 @@ export interface PaneReportsRepository {
   dispose(): Promise<void>;
 }
 
-const full = (id: string, input: NewPaneReport): PaneReport => ({ id, planId: null, step: null, percent: null, ticket: null, next: null, needs: null, body: null, ...input });
+const full = (id: string, input: NewPaneReport): PaneReport => ({ id, planId: null, step: null, percent: null, ticket: null, next: null, needs: null, body: null, left: null, ...input });
 
 export class InMemoryPaneReportsRepository implements PaneReportsRepository {
   private readonly rows: Array<PaneReport & { owner: string }> = [];
@@ -80,7 +82,7 @@ export class InMemoryPaneReportsRepository implements PaneReportsRepository {
 
 interface Row extends Omit<PaneReport, "id" | "at"> { id: string | number; at: Date | string }
 const columns = `id, room_id AS "roomId", pane_id AS "paneId", at, source, status, summary, plan_id AS "planId", step, percent, ticket,
-  next_step AS "next", needs, body`;
+  next_step AS "next", needs, body, left_items AS "left"`;
 const reportOf = (row: Row): PaneReport => ({ ...row, id: String(row.id), at: new Date(row.at).toISOString() });
 
 export class PostgresPaneReportsRepository implements PaneReportsRepository {
@@ -101,9 +103,9 @@ export class PostgresPaneReportsRepository implements PaneReportsRepository {
     const row = full("", input);
     let stored: PaneReport | undefined;
     try {
-      const result = await this.pool.query<Row>(`INSERT INTO pane_reports (owner_user_id, room_id, pane_id, at, source, status, summary, plan_id, step, percent, ticket, next_step, needs, body)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ${columns}`,
-      [owner, row.roomId, row.paneId, row.at, row.source, row.status, row.summary, row.planId, row.step, row.percent, row.ticket, row.next, row.needs, row.body]);
+      const result = await this.pool.query<Row>(`INSERT INTO pane_reports (owner_user_id, room_id, pane_id, at, source, status, summary, plan_id, step, percent, ticket, next_step, needs, body, left_items)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb) RETURNING ${columns}`,
+      [owner, row.roomId, row.paneId, row.at, row.source, row.status, row.summary, row.planId, row.step, row.percent, row.ticket, row.next, row.needs, row.body, row.left === null ? null : JSON.stringify(row.left)]);
       stored = reportOf(result.rows[0]!);
       return { ...stored };
     } finally {

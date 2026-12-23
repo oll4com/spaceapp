@@ -72,7 +72,9 @@ export function redactDemoLogLine(line: string, secrets: string[]): string {
     if (redacted.includes(secret)) redacted = redacted.split(secret).join("[REDACTED]");
   }
   return redacted
+    // format: secret-redaction
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [REDACTED]")
+    // format: secret-redaction
     .replace(/\b(refresh_token|access_token|client_secret|password|api_key|apikey)=([^\s&"']+)/gi, "$1=[REDACTED]")
     .replace(/\b00[013D][A-Za-z0-9]{12,17}\b/g, "[SALESFORCE-ID]");
 }

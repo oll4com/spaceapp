@@ -13,6 +13,7 @@ import { RoomAgentHeader } from "./RoomAgentHeader.js";
 import { RoomAgentTimeline, type RoomAgentPendingMessage } from "./RoomAgentTimeline.js";
 import { RoomAgentComposer } from "./RoomAgentComposer.js";
 import { useRoomAgentStream } from "./use-room-agent-stream.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./room-agent-dock.css";
 
 interface RoomAgentDockProps {
@@ -138,8 +139,7 @@ export function RoomAgentDock({ activeRoom, selectedBrowserPaneId, refreshKey = 
   const roomPending = pending.filter((message) => message.roomId === activeRoomId);
   useEffect(() => {
     if (activeRoomId === null || !isDockActive) return;
-    const timer = window.setInterval(() => void loadSession(activeRoomId), answering || roomPending.length ? ANSWERING_POLL_MS : IDLE_POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void loadSession(activeRoomId), answering || roomPending.length ? ANSWERING_POLL_MS : IDLE_POLL_MS);
   }, [activeRoomId, loadSession, answering, roomPending.length, isDockActive]);
 
   async function send(contentOverride?: string): Promise<boolean> {

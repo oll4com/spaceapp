@@ -487,11 +487,12 @@ export interface BodyCompressionOptions {
   rawBlocks?: RawBlockRegistry;
 }
 
-/** Block options for a tool result; file reads, which agents patch byte for byte, get lossless folds only. */
+/** Block options for a tool result; file reads, which agents patch byte for byte, and the Cache-safe profile get lossless folds only. */
 function blockOptions(options: BodyCompressionOptions, read: boolean): BlockOptions {
   const codeText = options.codeText ?? "OFF";
-  const exact = read ? { exact: true } : {};
-  return codeText === "OFF" ? exact : { codeText, lossy: options.profile !== "CACHE" && !read, ...exact };
+  const lossless = read || options.profile === "CACHE";
+  const exact = lossless ? { exact: true } : {};
+  return codeText === "OFF" ? exact : { codeText, lossy: !lossless, ...exact };
 }
 
 const variant = (block: BlockOptions) =>
@@ -524,12 +525,12 @@ export class RawBlockRegistry {
   get size(): number { return this.sessions.size; }
 }
 
-/** Results by content hash, so a tool output compressed once is reused byte-for-byte in later turns. */
+/** Results by content hash, so a tool output compressed once is reused byte-for-byte in later turns; an evicted one could go out raw and bust the prompt cache. */
 export class CompressionCache {
   private entries = new Map<string, BlockResult>();
   hits = 0;
   misses = 0;
-  constructor(private readonly limit = 2000) {}
+  constructor(private readonly limit = 10_000) {}
   /** Token counts differ per tokenizer and results per block options, so both are part of the key. */
   key(text: string, tokenizer: TokenizerKind = "o200k", options = "") {
     return `${tokenizer}:${options ? `${options}:` : ""}${createHash("sha256").update(text, "utf8").digest("hex")}`;

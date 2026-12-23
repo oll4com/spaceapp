@@ -72,6 +72,7 @@ export function MonitoringCopilotPane({ pane, isVisible, terminal }: MonitoringC
   // A notification click (a question, a guardian message) opens Activity; an alert opens the alerts; the collector card opens Setup.
   useEffect(() => {
     return onPaneTarget(pane.id, (target) => {
+      // format: id-prefix
       if (/^(question|event):/.test(target)) setRail((current) => ({ ...current, collapsed: false, tab: "activity" }));
       else if (target === "setup") setRail((current) => ({ ...current, collapsed: false, tab: "setup" }));
       else if (/^alert:/.test(target) && layout === "stacked") setRail((current) => ({ ...current, tab: "alerts" }));
@@ -79,7 +80,7 @@ export function MonitoringCopilotPane({ pane, isVisible, terminal }: MonitoringC
   }, [layout, pane.id]);
 
   const togglePaused = useCallback(async (checked: boolean) => {
-    if (!state) return;
+    if (!state || !data.live) return;
     const next = { ...state.metadata, settings: { ...state.metadata.settings, paused: checked } };
     data.setSettings(next);
     try { data.setSettings((await api.updateMonitoringCopilotSettings(pane.id, next)).metadata); } catch { void data.refresh(); }
@@ -131,10 +132,10 @@ export function MonitoringCopilotPane({ pane, isVisible, terminal }: MonitoringC
       <CopilotCommandBar ariaLabel={t("Monitoring Copilot command bar")} layout={layout}
         agent={<AgentChip kind={MONITORING_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
         status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : collector?.reachable === false || firing?.CRITICAL ? "running" : "idle", label: runLabel,
-          needsYou, needsTitle: t("Questions waiting for you"), started: run?.started }}
-        run={{ state: run?.status ?? "IDLE", busy: runBusy || !state, onRun: (action) => void runAction(action),
+          needsYou, needsTitle: t("Questions waiting for you"), started: run?.started, now: state?.events[0] }}
+        run={{ state: run?.status ?? "IDLE", busy: runBusy || !data.live, onRun: (action) => void runAction(action),
           titles: { start: t("Start: the agent works through the briefs and answers waiting for it") } }}
-        paused={{ checked: paused, disabled: !state, onChange: togglePaused }}
+        paused={{ checked: paused, disabled: !data.live, onChange: togglePaused }}
         rail={{ open: railOpen, collapseLabel: t("Collapse the Monitoring Copilot rail"), expandLabel: t("Expand the Monitoring Copilot rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.state)} />
       <div className="jc-body">
@@ -148,7 +149,7 @@ export function MonitoringCopilotPane({ pane, isVisible, terminal }: MonitoringC
           {railOpen && activeTab === "targets" ? <TargetsTab paneId={pane.id} /> : null}
           {railOpen && activeTab === "charts" ? <ChartsTab paneId={pane.id} visible={isVisible} /> : null}
           {railOpen && activeTab === "memory" ? <MemoryTab paneId={pane.id} /> : null}
-          {railOpen && activeTab === "setup" && state ? (
+          {railOpen && activeTab === "setup" && state && data.live ? (
             <SetupTab pane={pane} settings={state.metadata} collectorConfig={state.collectorConfig} runtimeOptions={runtimeOptions} switching={agent.switching} accountRevision={agent.accountRevision}
               onSettingsChange={data.setSettings} onSwitchAgent={(runtimeId, accountProfileId) => void agent.switchAgent(runtimeId, accountProfileId)} onSetDefault={() => void agent.setAsDefault()} />
           ) : null}

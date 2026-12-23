@@ -6,6 +6,7 @@ import { Calendar, Phone, Timer, Users, Video, type LucideIcon } from "../ui-the
 import { browserTimeZone, formatAppDate, formatAppTime, formatDateByPattern, useDateTimeSettings, type DateFormat, type DateTimeSettings, type TimeFormat } from "../date-time-settings/date-time-settings.js";
 import { dayLabel, shiftDay } from "../task-dock/calendar-days.js";
 import { uiText } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 // What the Appointments pane and Nous's fullscreen card share (operator 2/11 15:22 BKK): times in the operator's working zone, countdowns.
 
@@ -196,9 +197,9 @@ export function useAppointments(when: "upcoming" | "past" | "all", active = true
     if (!active) return;
     setList(null);
     void reload();
-    const read = window.setInterval(() => void reload(), 60_000);
+    const stopPoll = startVisiblePoll(() => void reload(), 60_000);
     const tick = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => { window.clearInterval(read); window.clearInterval(tick); };
+    return () => { stopPoll(); window.clearInterval(tick); };
   }, [active, reload]);
   return { list, error, reload, now, settings, zone };
 }

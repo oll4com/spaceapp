@@ -5,8 +5,9 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { googleConnectorScopes } from "@space/contracts";
+import { googleConnectorScopes, mailCopilotPaneMetadataSchema } from "@space/contracts";
 import type { ConnectorAccountRecord, ConnectorAccountsRepository } from "@space/db";
+import { addAccountToMailPanes } from "../src/mail-copilot/pane-accounts.js";
 import {
   completeConnectorCallback,
   connectorSealContext,
@@ -341,7 +342,7 @@ describe("connector service", () => {
     const service = createConnectorService({ accounts, crypto, google, audit: vi.fn(async () => undefined), now: () => clock });
     const account = await service.complete("user:1", "GOOGLE", { code: "c", codeVerifier: "v", redirectUri: "x" }, null);
     clock += 2 * 3_600_000;
-    expect(await service.tool("user:1", "calendar.list", {})).toMatchObject({ status: "BLOCKED", statusReason: expect.stringMatching(/Reconnect it/) });
+    expect(await service.tool("user:1", "calendar.list", {})).toMatchObject({ status: "BLOCKED", code: "CONNECTOR_RECONNECT", statusReason: expect.stringMatching(/Reconnect it/) });
     await expect(service.disconnect("user:2", account.accountId, null)).rejects.toMatchObject({ status: 404 });
     await service.disconnect("user:1", account.accountId, null);
     expect(google.revoke).toHaveBeenCalledWith("refresh-1");
@@ -506,5 +507,38 @@ describe("connector routes and callback", () => {
     expect((await app.inject({ method: "POST", url: "/api/connectors/google/server-code", payload: { code: "short" } })).statusCode).toBe(400);
     expect((await app.inject({ method: "DELETE", url: `/api/connectors/${listed.accounts[1]!.accountId}` })).json()).toMatchObject({ disconnected: true });
     expect((await service.status("user:1")).accounts.map((account) => account.email)).toEqual(["alice@gmail.com"]);
+  });
+  it("a mailbox the app connects for the first time joins the Mail panes with chosen accounts, never on a reconnect; a failure keeps the connection (nous_msg:7b24263b)", async () => {
+    const { accounts } = repository();
+    const google = { exchange: vi.fn(async ({ code }: { code: string }) => ({ accessToken: "a", refreshToken: "r", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), scopes: [], email: `${code.split("-")[0]}@example.com` })) };
+    const service = createConnectorService({ accounts, crypto, google: google as never, audit: vi.fn(async () => undefined) });
+    const mailPane = (id: string, chosen: string[]) => ({ id, mode: "MAIL_COPILOT", mailCopilotMetadata: mailCopilotPaneMetadataSchema.parse({ version: 1, settings: { accounts: chosen, dailyRunHour: 7 } }) });
+    const panes = [mailPane("pane:chosen", ["alice@example.com"]), mailPane("pane:all", []), { id: "pane:cli", mode: "TERMINAL" }] as Array<ReturnType<typeof mailPane>>;
+    const store = {
+      listRooms: vi.fn(async () => [{ id: "room:1" }]), listPanes: vi.fn(async () => panes),
+      updateMailCopilotMetadata: vi.fn(async (id: string, metadata: never) => { panes.find((pane) => pane.id === id)!.mailCopilotMetadata = metadata; })
+    };
+    const app = Fastify(); apps.push(app);
+    await app.register(cookie);
+    app.addHook("preHandler", async (request) => { request.user = { id: "user:1", role: "ADMIN" } as never; });
+    registerConnectorRoutes(app, service, { routeOptions: {}, authenticatedOwner: async (request) => request.user!.id, state: stateTools as never,
+      onNewAppAccount: (owner, email) => addAccountToMailPanes(store as never, owner, email) });
+    const connect = (code: string) => app.inject({ method: "POST", url: "/api/connectors/google/server-code", payload: { code } });
+    const chosen = () => panes[0]!.mailCopilotMetadata.settings.accounts;
+
+    expect((await connect("bob-code-0123456789")).statusCode).toBe(200);
+    expect(store.listRooms).toHaveBeenCalledWith("user:1");
+    expect(chosen()).toEqual(["alice@example.com", "bob@example.com"]);
+    expect(panes[0]!.mailCopilotMetadata.settings.dailyRunHour).toBe(7);
+    expect(panes[1]!.mailCopilotMetadata.settings.accounts).toEqual([]);
+
+    // The operator takes bob out of the pane; allowing bob's access again does not put it back.
+    panes[0]!.mailCopilotMetadata.settings.accounts = ["alice@example.com"];
+    expect((await connect("bob-code-again-012345")).statusCode).toBe(200);
+    expect(chosen()).toEqual(["alice@example.com"]);
+
+    store.updateMailCopilotMetadata.mockRejectedValueOnce(new Error("database is away"));
+    expect((await connect("dave-code-0123456789")).json()).toMatchObject({ email: "dave@example.com" });
+    expect((await service.googleAccounts("user:1")).map((account) => account.email)).toContain("dave@example.com");
   });
 });

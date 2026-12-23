@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { NEEDS_YOU_GROUPS, needsYouGroup, withoutAccountFacts, type ClipboardItem, type NeedsYouGroup, type NousDecision,
-  type NousOverview, type NousPaneBoard, type NousPlanHold, type SpaceNotification, type UiLanguage } from "@space/contracts";
+import { NEEDS_YOU_GROUPS, needsYouGroup, type ClipboardItem, type NeedsYouGroup, type NousDecision,
+  type NousOverview, type NousPaneBoard, type NousPlanHold, type SpaceNotification } from "@space/contracts";
 import { api } from "../../api.js";
 import { DockIconButton, DockState } from "../dock-kit/DockKit.js";
 import { useNotificationStore } from "../notifications/notification-store.js";
-import { NeedsYouBriefLines, NeedsYouCard, needsYouAskedAt, needsYouDueToday, soonestDue, type NeedsYouBoardPane } from "../needs-you/NeedsYouCard.js";
+import { NeedsYouCard, needsYouAskedAt, needsYouDueToday, soonestDue, type NeedsYouBoardPane } from "../needs-you/NeedsYouCard.js";
 import { Nous, Send } from "../ui-theme/app-icons.js";
 import { useNousUiIds } from "./nous-ui-state.js";
 import { scrollWithin } from "./nous-scroll.js";
-import { useUiLanguage, uiServerText, uiText } from "../ui-language/ui-language.js";
+import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
 export { needsYouMarkdown } from "../needs-you/NeedsYouCard.js";
 
@@ -38,17 +38,6 @@ export function useNeedsYouRequests(active: boolean): SpaceNotification[] | null
     return () => { cancelled = true; };
   }, [active, items]);
   return requests;
-}
-
-/** The mail facts the server writes above a decision's body (mail-context.ts). Account facts are Nous's and never shown (operator 2/11 09:49 BKK). */
-const DECISION_FACT = /^Mail (?:from|with) \S+ in \d+ days: /;
-
-/**
- * A decision's body as markdown in the operator's language (nous_msg:40900116, stable 1/11: the facts ran together in English): each fact
- * Space wrote is its own list item, also on records stored before the server wrote them as items; Nous's own text stays as written.
- */
-export function decisionMarkdown(language: UiLanguage, body: string): string {
-  return uiServerText(language, withoutAccountFacts(body).split("\n").map((line) => DECISION_FACT.test(line) ? `- ${line}` : line).join("\n"));
 }
 
 /**
@@ -121,10 +110,7 @@ export function NousNeedsYou({ requests, decisions = [], renderDecision, plans =
       const unblocks = plans.filter((plan) => planIds.includes(plan.id));
       const pane = item.paneId ? panes.get(item.paneId) : undefined;
       return { id: item.id, at: needsYouAskedAt(item), due: soonestDue(unblocks)?.dueAt ?? null, group: needsYouGroup(item, pane?.mode),
-        node: <div key={item.id} style={{ display: "contents" }}>
-          <NeedsYouBriefLines item={item} />
-          <NeedsYouCard variant="row" item={item} pane={pane} unblocks={unblocks} open={openId === item.id} onOpenChange={(open) => setOpenId(open ? item.id : null)} onOpenPlan={onOpenPlan} panes={panes} />
-        </div> };
+        node: <NeedsYouCard key={item.id} variant="row" item={item} pane={pane} unblocks={unblocks} open={openId === item.id} onOpenChange={(open) => setOpenId(open ? item.id : null)} onOpenPlan={onOpenPlan} panes={panes} /> };
     }),
     ...decisions.map((decision): Row => ({ id: decision.id, at: decision.createdAt, due: null, group: "QUESTIONS",
       node: <div key={decision.id} style={{ display: "contents" }}>{renderDecision?.(decision)}</div> }))

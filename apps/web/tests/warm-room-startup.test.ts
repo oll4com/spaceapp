@@ -48,6 +48,16 @@ describe("warm room startup", () => {
     expect(readRoomMru(storage, new Set(["room:g", "room:b"]))).toEqual(["room:g", "room:b"]);
   });
 
+  it("retains MRU entries beyond six, reorders a revisit, and truncates to a smaller saved room limit", () => {
+    const storage = memoryStorage();
+    const ids = Array.from({ length: 16 }, (_, i) => `room:${i}`);
+    for (const id of ids) recordRoomMru(storage, id, 16);
+    expect(readRoomMru(storage, undefined, 16)).toEqual([...ids].reverse());
+    expect(readRoomMru(storage, new Set(ids.slice(0, 3)), 3)).toEqual(ids.slice(0, 3).reverse());
+    expect(recordRoomMru(storage, ids[0]!, 3)).toEqual([ids[0], ids[15], ids[14]]);
+    expect(readRoomMru(storage, undefined, 16)).toEqual([ids[0], ids[15], ids[14]]);
+  });
+
   it("selects recent rooms first and fills missing capacity from adjacent rooms up to safe capacity", () => {
     expect(
       selectWarmHydrationRoomIds({

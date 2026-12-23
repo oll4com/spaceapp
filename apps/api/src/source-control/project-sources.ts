@@ -93,7 +93,7 @@ export class ProjectSourceOpener {
       // Without ADMIN/OPERATOR, checked-out symlinks become plain files so a clone cannot point outside the workspace.
       await runGit(path, ["clone", ...(restricted ? ["-c", "core.symlinks=false"] : []), "--no-recurse-submodules", "--", url, "."], { env, timeout: 120000 });
     } catch (error) {
-      if (anonymous && error instanceof GitControlError && error.code === "GIT_FAILED" && /Authentication/.test(error.message)) {
+      if (anonymous && error instanceof GitControlError && error.authentication) {
         throw new GitControlError("AUTHENTICATION_REQUIRED", "The repository requires sign-in. Connect and enable its provider in Plugins, then try again.", 409);
       }
       throw error;

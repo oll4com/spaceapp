@@ -33,12 +33,19 @@ describe("lab checks", () => {
     expect((await dnsCheck(dns(records), smtp)).details.findings).toEqual([`${MAIL_SITE.egressIp} has no forward-confirmed reverse name`]);
     expect(await dnsCheck({ ...dns(records), publicA: async () => [MAIL_SITE.egressIp] }, smtp)).toMatchObject({ status: "PASS" });
   });
+  it("fails an SPF record that lets anyone send: +all, or a bare all (RFC 7208: no qualifier is a pass)", async () => {
+    const findings = async (end: string) => (await dnsCheck(dns({ txt: { "example.invalid": [`v=spf1 include:_spf.google.com ${end}`] } }), gmail)).details.findings;
+    for (const open of ["+all", "+ALL", "all"]) expect(await findings(open)).toContain("SPF ends in +all (anyone may send)");
+    for (const closed of ["~all", "-all"]) expect(await findings(closed)).not.toContain("SPF ends in +all (anyone may send)");
+  });
   it("reads a listing, and Spamhaus's refusal of public resolvers as unknown", async () => {
     const reversed = MAIL_SITE.egressIp.split(".").reverse().join(".");
     const listed = await dnsblCheck(dns({ a: { [`${reversed}.bl.spamcop.net`]: ["127.0.0.2"], [`${reversed}.zen.spamhaus.org`]: ["127.255.255.254"], "brand.example.dbl.spamhaus.org": ["127.255.255.254"] } }), smtp, ["brand.example"]);
     expect(listed).toMatchObject({ status: "FAIL", details: { unknown: ["zen.spamhaus.org", "dbl.spamhaus.org"] } });
     expect(listed.details.findings[0]).toBe(`${MAIL_SITE.egressIp} is listed on bl.spamcop.net`);
     expect((await dnsblCheck(dns({}), gmail, ["example.invalid"])).status).toBe("PASS");
+    const many = [...Array.from({ length: 12 }, (_, index) => `link${index}.example`), "listed.example"];
+    expect((await dnsblCheck(dns({ a: { "listed.example.dbl.spamhaus.org": ["127.0.1.2"] } }), gmail, many)).details.findings).toEqual(["listed.example is listed on dbl.spamhaus.org"]);
   });
   it("with no own mail site set, the SMTP route has no egress address and no own server (review EXT-C-F18 R2)", async () => {
     const site = mailSite({});
@@ -144,7 +151,7 @@ describe("the lab on a campaign", () => {
     const campaign = await service.createCampaign(owner, mailCampaignCreateSchema.parse({ name: "C", templateId: template.id, senderId: sender.id, listIds: [list.id], testSeeds: seeds }), "t", null);
     await service.testCampaign(owner, campaign.id);
     expect((await service.seedPlacement(owner, campaign.id)).status).toBe("FAIL");
-    await expect(service.submit(owner, campaign.id)).rejects.toThrow(/Fix the failed checks first: SEED\./);
+    await expect(service.submit(owner, campaign.id)).rejects.toMatchObject({ holdCode: "CHECKS_FAILED", message: expect.stringContaining("SEED.") });
     await service.allowSeed(owner, campaign.id, "Nous", "Gmail recovery send to past clickers");
     // An edit gives a new fingerprint: the allowance (and the seed result) no longer count.
     await service.updateCampaign(owner, campaign.id, { pacing: { perMinute: 1, perDay: 200 } });

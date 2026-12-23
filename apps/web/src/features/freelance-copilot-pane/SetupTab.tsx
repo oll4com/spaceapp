@@ -269,7 +269,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
                   return launch.accountProfileId ? t("New Freelance Copilot panes open with {agent} ({account} account) without asking.", { agent, account: launch.accountProfileId })
                     : t("New Freelance Copilot panes open with {agent} without asking.", { agent });
                 })()
-                : t("New Freelance Copilot panes ask which agent to use.")} {t("Change it in Settings → Freelance Copilot.")}
+                : t("New Freelance Copilot panes ask which agent to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

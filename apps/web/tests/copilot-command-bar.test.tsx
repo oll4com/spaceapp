@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CopilotRail } from "../src/features/copilot-kit/CopilotRail.js";
+import { Activity } from "../src/features/ui-theme/app-icons.js";
 import { CopilotCommandBar, CopilotRunControls, type CopilotRunState } from "../src/features/copilot-kit/CopilotCommandBar.js";
 
 afterEach(cleanup);
@@ -50,6 +52,40 @@ describe("CopilotRunControls (operator 19/12: one Start or Stop in every copilot
     expect(screen.getByRole("status").textContent).toContain("by Space Control");
     view.rerender(bar(true));
     expect(screen.getByRole("status").textContent).not.toContain("by Space Control");
+  });
+
+  it("shows the newest activity under the bar", () => {
+    render(<CopilotCommandBar ariaLabel="bar" layout="split" agent={null} rail={{ open: false, collapseLabel: "c", expandLabel: "e", onToggle: vi.fn() }}
+      status={{ tone: "running", label: "Running", now: { message: "Reads a new mail", createdAt: new Date().toISOString() } }} run={{ state: "RUNNING", onRun: vi.fn() }} />);
+    expect(screen.getByTitle("Reads a new mail").textContent).toBe("just now Reads a new mail");
+  });
+
+  it("keeps the reference tabs behind More, except the open one", () => {
+    const tabs = ["activity", "memory", "rules"].map((id) => ({ id, label: id, icon: Activity, available: true }));
+    const names = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+    const rail = (active: string, list = tabs) => <CopilotRail tabs={list} active={active} collapsed={false} onSelect={vi.fn()}>{null}</CopilotRail>;
+    const view = render(rail("activity"));
+    expect(names()).toEqual(["activity"]);
+    view.rerender(rail("rules"));
+    expect(names()).toEqual(["activity", "rules"]);
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(names()).toEqual(["activity", "memory", "rules"]);
+    view.rerender(rail("activity", tabs.slice(0, 2)));
+    expect(names()).toEqual(["activity", "memory"]);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("a phone strip keeps Setup and Fields behind More too, and folds again after a choice", () => {
+    const tabs = ["queue", "fields", "setup"].map((id) => ({ id, label: id, icon: Activity, available: true }));
+    const names = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+    const onSelect = vi.fn();
+    render(<CopilotRail tabs={tabs} active="queue" collapsed={false} layout="stacked" onSelect={onSelect}>{null}</CopilotRail>);
+    expect(names()).toEqual(["queue"]);
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(names()).toEqual(["queue", "fields", "setup"]);
+    fireEvent.click(screen.getByRole("tab", { name: "setup" }));
+    expect(onSelect).toHaveBeenCalledWith("setup");
+    expect(names()).toEqual(["queue"]);
   });
 
   it("no copilot pane renders its own command bar or run buttons", () => {

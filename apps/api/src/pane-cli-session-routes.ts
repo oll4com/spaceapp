@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import { type CliAccountBalancer, isCliBalancedRuntimeId } from "./cli-account-balancer.js";
-import { claudeCopilotDefault, geminiLaunchModel, type createNativeCliModelCatalog } from "./cli-native-model-picker.js";
+import { claudeCopilotDefault, geminiLaunchModel, type createNativeCliModelCatalog } from "./cli-adapters/model-picker.js";
 import {
   createPaneCliSessionRequestSchema, type Pane, paneCliInterruptInputSchema, type PaneCliSession,
   paneCliUploadMaxBytes, paneCliUploadMaxCount, paneCliUploadResponseSchema, paneCliUploadSourceSchema,
@@ -54,6 +54,7 @@ import {
   clearGeminiPaneConversation, geminiNativeConversationIdPattern, readGeminiNativeConversationIdFromProcessTree,
   readGeminiPaneConversation, writeGeminiPaneConversation
 } from "./gemini-native-session.js";
+import { createCliStartSlots } from "./cli-start-slots.js";
 import { sendApiError } from "./http-errors.js";
 import { withPersistedUpload, withStagedUploads } from "./multipart-upload.js";
 import { buildPaneCliSessionResponse } from "./pane-cli-session-response.js";
@@ -354,6 +355,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
   // Public CLI images have neither /opt/spaceapp/docs nor the memory bridge; their bootstrap names the memory files the core uses.
   const publicMemoryFiles = config.publicDistribution ? { indexPath: config.spaceMemoryIndexPath, monthlyPath: config.spaceMemoryMonthlyPath } : null;
   const paneCliSessionStartTails = new Map<string, Promise<void>>();
+  const cliStartSlots = createCliStartSlots(store);
   function serializePaneCliSessionStart<T>(
     operation: (request: FastifyRequest) => Promise<T>
   ): (request: FastifyRequest) => Promise<T> {
@@ -370,6 +372,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
       try {
         return await operation(request);
       } finally {
+        cliStartSlots.settle(paneId);
         release();
         if (paneCliSessionStartTails.get(paneId) === tail) paneCliSessionStartTails.delete(paneId);
       }
@@ -405,6 +408,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
       throw new SpaceConflictError(`Terminal pane requires runtime ${pane.terminalRuntimeId}.`);
     }
     await cliPaneReopener?.settled(pane.id);
+    await cliStartSlots.take(pane);
     // Start on a hibernated pane continues its conversation (pane-hibernate-sweep.ts); Restart and Resume keep their own meaning.
     const active = await store.getActivePaneCliSession(pane.id) ?? (!input.forceRestart && !input.resume &&
       await cliTerminalManager.wakeHibernatedPane(pane, request.requestIdForSpace) ? await store.getActivePaneCliSession(pane.id) : null);

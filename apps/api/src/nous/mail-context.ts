@@ -1,4 +1,4 @@
-import type { MailThread, MailThreadsPage, MailThreadsQuery } from "@space/contracts";
+import type { MailThread, MailThreadsPage, MailThreadsQuery, UiLanguage } from "@space/contracts";
 
 /**
  * R10-17 (lesson 28/10 19:31 BKK third-party-silence: the Shopflix card 7de64329 said «δεν έχει γράψει τίποτα» while two threads from
@@ -38,37 +38,44 @@ function mailTargets(entries: string[], own: string[] = []): string[] {
   }))];
 }
 
-/** Card lines: per connected account "Mail from <domain>" (or "Mail with <address>") "in 30 days: <account>: N threads, newest <date> "<subject>"", else "none" or "unknown". */
-export function mailContextLines(target: string, page: MailThreadsPage | null): string[] {
-  const head = `Mail ${target.includes("@") ? "with" : "from"} ${target} in ${NOUS_MAIL_CONTEXT_DAYS} days:`;
-  if (!page || (!page.threads.length && page.errors.length)) return [`${head} unknown (the mail read failed)`];
-  if (!page.threads.length) return [`${head} none`];
+/** Card lines: per connected account "Mail from <domain>" (or "Mail with <address>") "in 30 days: <account>: N threads, newest <date> "<subject>"", else "none" or "unknown". `operator`: the language a decision shows them in, without the mailbox (operator 2/11 09:49 BKK). */
+export function mailContextLines(target: string, page: MailThreadsPage | null, operator?: UiLanguage): string[] {
+  const el = operator === "el", address = target.includes("@");
+  const head = el ? `Αλληλογραφία ${address ? "με" : "από"} ${target} τις τελευταίες ${NOUS_MAIL_CONTEXT_DAYS} ημέρες:`
+    : `Mail ${address ? "with" : "from"} ${target} in ${NOUS_MAIL_CONTEXT_DAYS} days:`;
+  if (!page || (!page.threads.length && page.errors.length)) return [`${head} ${el ? "άγνωστο (η ανάγνωση της αλληλογραφίας απέτυχε)" : "unknown (the mail read failed)"}`];
+  if (!page.threads.length) return [`${head} ${el ? "καμία" : "none"}`];
   const accounts = new Map<string, typeof page.threads>();
   for (const thread of page.threads) accounts.set(thread.account, [...accounts.get(thread.account) ?? [], thread]);
   return [...accounts].map(([account, threads]) => {
-    const count = `${threads.length}${page.nextPageToken ? "+" : ""}`;
-    return `${head} ${account}: ${count} thread${threads.length === 1 && !page.nextPageToken ? "" : "s"}, newest ${threads[0]!.receivedAt?.slice(0, 10) ?? "undated"} "${threads[0]!.subject.replace(/\s+/g, " ").trim().slice(0, 80)}"`;
+    const count = `${threads.length}${page.nextPageToken ? "+" : ""}`, one = threads.length === 1 && !page.nextPageToken;
+    const date = threads[0]!.receivedAt?.slice(0, 10), subject = `"${threads[0]!.subject.replace(/\s+/g, " ").trim().slice(0, 80)}"`;
+    if (el) return `${head} ${count} ${one ? "νήμα" : "νήματα"} σε συνδεδεμένο γραμματοκιβώτιο, νεότερο ${date ?? "χωρίς ημερομηνία"} ${subject}`;
+    return `${head} ${operator ? "" : `${account}: `}${count} thread${one ? "" : "s"}${operator ? " in a connected mailbox" : ""}, newest ${date ?? "undated"} ${subject}`;
   });
 }
 
 export function createNousMailContext(deps: NousMailContextDeps) {
   const now = deps.now ?? Date.now;
-  const cache = new Map<string, { at: number; lines: string[] }>();
-  async function cached(key: string, load: () => Promise<string[]>): Promise<string[]> {
+  const cache = new Map<string, { at: number; value: unknown }>();
+  async function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
     const hit = cache.get(key);
-    if (hit && now() - hit.at < CACHE_MS) return hit.lines;
-    const lines = await load();
-    cache.set(key, { at: now(), lines });
-    return lines;
+    if (hit && now() - hit.at < CACHE_MS) return hit.value as T;
+    const value = await load();
+    cache.set(key, { at: now(), value });
+    return value;
   }
-  const targetLines = (owner: string, target: string) => cached(`${owner}\n${target}`, async () => mailContextLines(target,
-    await deps.threads(owner, { account: "all", labelId: "ALL", q: `from:${target} OR to:${target} newer_than:${NOUS_MAIL_CONTEXT_DAYS}d`, max: 50 }).catch(() => null)));
+  /** `found`: whether the target has mail; null when the read failed. */
+  const targetMail = (owner: string, target: string) => cached(`${owner}\n${target}`, async () => {
+    const page = await deps.threads(owner, { account: "all", labelId: "ALL", q: `from:${target} OR to:${target} newer_than:${NOUS_MAIL_CONTEXT_DAYS}d`, max: 50 }).catch(() => null);
+    return { page, found: page?.threads.length ? true : !page || page.errors.length ? null : false };
+  });
   return {
     /**
      * The lines for a decision's recipients and mail thread (its other participants), and (R13-12) the sites its texts name,
      * those only when they hold mail; [] when it names none.
      */
-    async lines(owner: string, refs: { recipients?: string[]; mailThread?: { account: string; threadId: string } }, named: string[] = []): Promise<string[]> {
+    async lines(owner: string, refs: { recipients?: string[]; mailThread?: { account: string; threadId: string } }, named: string[] = [], operator?: UiLanguage): Promise<string[]> {
       const addresses = [...(refs.recipients ?? [])];
       if (refs.mailThread && deps.thread) {
         const thread = await deps.thread(owner, refs.mailThread.account, refs.mailThread.threadId).catch(() => null);
@@ -81,7 +88,10 @@ export function createNousMailContext(deps: NousMailContextDeps) {
       // linkedin.com, the operator's own sites) filled the card with 16 lines about other mail. Named sites count only for an ask to no one.
       const extra = targets.length ? [] : mailTargets(named, own).filter((target) => !targets.includes(target));
       const picked = [...targets.map((target) => ({ target, quiet: false })), ...extra.map((target) => ({ target, quiet: true }))];
-      return (await Promise.all(picked.map(async ({ target, quiet }) => (await targetLines(owner, target)).filter((line) => !quiet || !/: (?:none|unknown \(the mail read failed\))$/.test(line))))).flat();
+      return (await Promise.all(picked.map(async ({ target, quiet }) => {
+        const mail = await targetMail(owner, target);
+        return quiet && !mail.found ? [] : mailContextLines(target, mail.page, operator);
+      }))).flat();
     },
     /**
      * Plan clipboard:1NF6u6gcCwtj step 23: whether the connected mailboxes hold mail with a site's domain in 30 days; null when that cannot be
@@ -91,8 +101,7 @@ export function createNousMailContext(deps: NousMailContextDeps) {
       const accounts = deps.accounts ? await cached(`${owner}\n@accounts`, () => deps.accounts!(owner).catch(() => [])) : [];
       const [target] = mailTargets([site], accounts);
       if (!target || target.includes("@")) return null;
-      const lines = await targetLines(owner, target);
-      return lines.some((line) => line.endsWith(" unknown (the mail read failed)")) ? null : !lines.some((line) => line.endsWith(" none"));
+      return (await targetMail(owner, target)).found;
     }
   };
 }

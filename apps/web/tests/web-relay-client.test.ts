@@ -151,6 +151,7 @@ describe("web relay client", () => {
           const message = JSON.parse(String(data));
           const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: message.identity }, format: "jwk" });
           expect(verify(null, Buffer.concat([Buffer.from("spaceapp-web-relay-listen-v1"), nonce]), key, Buffer.from(message.sig, "base64url"))).toBe(true);
+          expect(message.version).toBe("1.3.1");
           control = ws;
           ws.send(JSON.stringify({ t: "listening", id: "abc", host }));
         });
@@ -162,7 +163,7 @@ describe("web relay client", () => {
 
     const child: ChildProcess = spawn(process.execPath, [serverPath], {
       env: { ...process.env, SPACE_API_ORIGIN: `http://127.0.0.1:${apiPort}`, SPACE_WEB_DIST: stateDir, SPACE_WEB_HOST: "127.0.0.1",
-        SPACE_WEB_PORT: "0", SPACE_WEB_RELAY_URL: `ws://127.0.0.1:${relayPort}`, SPACE_WEB_RELAY_STATE_DIR: stateDir },
+        SPACE_WEB_PORT: "0", SPACE_APP_VERSION: "1.3.1", SPACE_WEB_RELAY_URL: `ws://127.0.0.1:${relayPort}`, SPACE_WEB_RELAY_STATE_DIR: stateDir },
       stdio: ["ignore", "pipe", "pipe"]
     });
     cleanup.push(() => child.kill("SIGTERM"));

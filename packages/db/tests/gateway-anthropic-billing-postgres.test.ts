@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { createSpacePgPool } from "../src/space-store.js";
 import { loadMigrations } from "../src/migrations.js";
 import { PostgresGatewayRepository } from "../src/gateway-repository.js";
-import { disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
+import { disposablePostgresImage, disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
 
 const postgresUnavailable = disposablePostgresUnavailableReason();
 
@@ -25,7 +25,7 @@ it.skipIf(postgresUnavailable)("stores the sealed Anthropic admin key, the repor
   let created = false;
   try {
     docker(["run", "--tmpfs", "/var/lib/postgresql/data", "--detach", "--rm", "--pull=never", "--name", name, "--label", "space.disposable-test=1", "--network", "none", "--mount", `type=bind,source=${socket},target=/var/run/postgresql`,
-      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "pgvector/pgvector:0.8.7-pg17-trixie", "-c", "listen_addresses="]);
+      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", disposablePostgresImage, "-c", "listen_addresses="]);
     created = true;
     let ready = false;
     for (let i = 0; i < 100; i++) {

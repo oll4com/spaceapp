@@ -5,6 +5,7 @@ import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
 import { ChevronDown, ChevronRight, TrendingUp } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Crypto (operator 3/11 22:33 BKK, nous_msg:e734994004dd): every method the crypto team tested, from its final table (the draft until
@@ -37,8 +38,7 @@ export function NousCrypto({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
 
   if (error && !report) return <div className="nous-decisions nous-programs"><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></div>;

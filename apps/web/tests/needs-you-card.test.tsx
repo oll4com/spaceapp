@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { needsYouHasPlace, NEEDS_YOU_MORE_INFO, type SpaceNotification } from "@space/contracts";
+import { needsYouHasPlace, needsYouSetOff, NEEDS_YOU_MORE_INFO, type SpaceNotification } from "@space/contracts";
 import { mailTextParts, NeedsYouCard, type NeedsYouBoardPane } from "../src/features/needs-you/NeedsYouCard.js";
 import { NOUS_FOCUS_EVENT } from "../src/features/nous-focus/nous-focus-events.js";
 import { consumePlanView, NOUS_DONE_OPEN_EVENT } from "../src/features/nous/nous-done-events.js";
@@ -62,7 +62,7 @@ describe("NeedsYouCard", () => {
     const words = screen.getByRole("textbox", { name: "What went wrong?" });
     fireEvent.change(words, { target: { value: "The Play Store still shows 0.2.12" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(answers).toEqual([{ text: "There is a problem: The Play Store still shows 0.2.12" }]));
+    await waitFor(() => expect(answers).toEqual([{ text: "There is a problem: The Play Store still shows 0.2.12", back: "PROBLEM" }]));
     expect(await screen.findByText("Sent to Iris.")).toBeTruthy();
   });
 
@@ -137,14 +137,14 @@ describe("NeedsYouCard", () => {
     render(<NeedsYouCard variant="row" item={card({})} open />);
     fireEvent.change(screen.getByRole("textbox", { name: "What went wrong?" }), { target: { value: "Installed 0.2.14 instead" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(answers.at(-1)).toEqual({ text: "There is a problem: Installed 0.2.14 instead" }));
+    await waitFor(() => expect(answers.at(-1)).toEqual({ text: "There is a problem: Installed 0.2.14 instead", back: "PROBLEM" }));
   });
 
   it("here: the recommended answer is the one button, sent as the card's option; in a pane: Go to pane, only on his click", async () => {
     render(<NeedsYouCard variant="row" item={card({ payload: { paneMode: "TERMINAL", ask: { question: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", answer: { kind: "PANE" } } } })} />);
     expect(closedButtons()).toEqual(["Details", "Blue", "1 more answer"]);
     fireEvent.click(screen.getByRole("button", { name: "Blue" }));
-    await waitFor(() => expect(answers).toEqual([{ option: "Blue" }]));
+    await waitFor(() => expect(answers).toEqual([{ optionId: "o1" }]));
     cleanup();
     const seen: unknown[] = [];
     const onFocus = (event: Event) => seen.push((event as CustomEvent).detail);
@@ -184,7 +184,7 @@ describe("NeedsYouCard", () => {
     render(<NeedsYouCard variant="row" open item={mail} />);
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Completed" }));
-    await waitFor(() => expect(answers).toEqual([{ option: "I handled it" }]));
+    await waitFor(() => expect(answers).toEqual([{ optionId: "o0" }]));
     cleanup();
     answers = [];
     render(<NeedsYouCard variant="row" open item={card({ title: "Cody needs you", payload: { paneMode: "BROWSER", ask: { question: "Start now?", options: ["Go now"], recommended: "Go now", answer: { kind: "PANE" } } } })} />);
@@ -408,7 +408,7 @@ describe("NeedsYouCard", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Preview Variant B" }));
       fireEvent.click(within(await screen.findByRole("dialog", { name: "Preview Variant B" })).getByRole("button", { name: "Choose this" }));
-      await waitFor(() => expect(answers).toEqual([{ option: "Variant B: artifact:cutB000001" }]));
+      await waitFor(() => expect(answers).toEqual([{ optionId: "o1" }]));
     } finally {
       window.removeEventListener(NOUS_FOCUS_EVENT, onFocus);
     }
@@ -469,6 +469,20 @@ describe("NeedsYouCard", () => {
     reply(Response.json({ code: "UPSTREAM", message: "Gmail is down" }, { status: 502 }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not sent"));
     expect(screen.getByRole("button", { name: /Approve/ })).toBeTruthy();
+  });
+
+  it("operator 22/12: a problem on a hands card or on an ask that lists it goes as back PROBLEM; a value or an answer goes as typed", async () => {
+    const send = async (ask: Record<string, unknown>, field: string, words: string, expected: unknown) => {
+      render(<NeedsYouCard variant="row" open item={card({ payload: { paneMode: "BROWSER", ask: { question: "Sign in?", answer: { kind: "PANE" }, ...ask } } })} />);
+      fireEvent.change(screen.getByRole("textbox", { name: field }), { target: { value: words } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(answers.at(-1)).toEqual(expected));
+      cleanup();
+    };
+    await send({ options: ["Go now"] }, "What went wrong?", "The page is blank", { text: "The page is blank", back: "PROBLEM" });
+    await send({ options: ["Done, all good", "There is a problem"] }, "What went wrong?", "No code came", { optionId: "o1", text: "No code came", back: "PROBLEM" });
+    await send({ options: ["There is a problem"], answerKind: "text" }, "Your answer", "+66 00 000 0000", { text: "+66 00 000 0000" });
+    await send({ options: ["Wed", "Thu"] }, "Your answer", "Friday", { text: "Friday" });
   });
 
   it("operator 13/12: Enter on a review's words sends them as a problem report; the card waits for Approve or Decline", async () => {
@@ -568,7 +582,7 @@ describe("NeedsYouCard", () => {
     render(<NeedsYouCard variant="row" open item={card({ source: "MAIL_COPILOT", kind: "REVIEW_REQUESTED", title: "Mail Copilot needs you (Mail Copilot 10)", body: "Review: a short thank-you.",
       link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "thread:info@example.invalid:1a23da455ff75e6a" },
       payload: { ask: { question: "Review: a short thank-you.", options: ["Approve", "Decline"], recommended: "Approve", answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:exampleRev40" } },
-        review: { text: "Καλησπέρα,\n\nΣας ευχαριστούμε πολύ για τα καλά σας λόγια.", from: "info@example.invalid", to: ["manolis@example.gr"], cc: [], subject: "Re: Τελική παρτίδα", attachments: [], inReplyTo: "m2" } } })} />);
+        review: { text: "Καλησπέρα,\n\nΣας ευχαριστούμε πολύ για τα καλά σας λόγια.", from: "info@example.invalid", to: ["manolis@example.gr"], cc: [], bcc: ["hidden@example.test"], subject: "Re: Τελική παρτίδα", attachments: [], inReplyTo: "m2" } } })} />);
     // Operator 19/12: both mails show on the open card, above Approve / Decline, with no More click.
     const incoming = await screen.findByRole("region", { name: "The mail you answer" });
     expect(incoming.compareDocumentPosition(screen.getByRole("button", { name: /Approve/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -579,6 +593,8 @@ describe("NeedsYouCard", () => {
     expect(incoming.querySelector(".ny-mail-body")?.textContent).toContain("> Η τελική παρτίδα είναι διαθέσιμη.");
     const reply = screen.getByRole("region", { name: "What Approve sends" });
     expect(within(reply).getByText("To").nextElementSibling?.textContent).toBe("manolis@example.gr");
+    // 22/12: a hidden recipient is never hidden from the one who approves.
+    expect(within(reply).getByText("Bcc").nextElementSibling?.textContent).toBe("hidden@example.test");
     expect(reply.querySelector(".ny-mail-body")?.textContent).toBe("Καλησπέρα,\n\nΣας ευχαριστούμε πολύ για τα καλά σας λόγια.");
     // The reply rides on the card, so no store read is needed (the Nous app cannot make one).
     expect(events).not.toHaveBeenCalled();
@@ -589,16 +605,22 @@ describe("NeedsYouCard", () => {
     const onFocus = (event: Event) => seen.push((event as CustomEvent).detail);
     window.addEventListener(NOUS_FOCUS_EVENT, onFocus);
     const idme = card({ title: "Max needs you", body: "Accept the ID.me agreement and take the selfie.", link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "url:https://api.id.me/en/agreements/new" },
-      payload: { paneMode: "TERMINAL", ask: { question: "Do the ID.me check?", options: ["Go now", "I'll accept and do the ID + selfie now", "Skip this verification"], recommended: "Go now", answer: { kind: "PANE" } } } });
+      payload: { paneMode: "TERMINAL", ask: { question: "Do the ID.me check?", options: ["Go now", "I'll accept and do the ID + selfie now", "Skip this verification", "Send me the link by mail"], onPage: ["I'll accept and do the ID + selfie now"], recommended: "Go now", answer: { kind: "PANE" } } } });
     try {
       render(<NeedsYouCard variant="row" item={idme} open />);
       fireEvent.click(screen.getByRole("button", { name: "Skip this verification" }));
-      await waitFor(() => expect(answers).toEqual([{ option: "Skip this verification" }]));
+      await waitFor(() => expect(answers).toEqual([{ optionId: "o2" }]));
+      expect(seen).toEqual([]);
+      cleanup();
+      // Φ5: only the options the asker names in `onPage` go to the page, whatever their words.
+      render(<NeedsYouCard variant="row" item={idme} open />);
+      fireEvent.click(screen.getByRole("button", { name: "Send me the link by mail" }));
+      await waitFor(() => expect(answers.at(-1)).toEqual({ optionId: "o3" }));
       expect(seen).toEqual([]);
       cleanup();
       render(<NeedsYouCard variant="row" item={idme} open />);
       fireEvent.click(screen.getByRole("button", { name: "I'll accept and do the ID + selfie now" }));
-      await waitFor(() => expect(answers.at(-1)).toEqual({ option: "I'll accept and do the ID + selfie now" }));
+      await waitFor(() => expect(answers.at(-1)).toEqual({ optionId: "o1" }));
       await waitFor(() => expect(seen).toEqual([expect.objectContaining({ paneId: "pane:iris0000001", immediate: true })]));
     } finally {
       window.removeEventListener(NOUS_FOCUS_EVENT, onFocus);
@@ -767,11 +789,17 @@ describe("NeedsYouCard face (plan clipboard:wPbwNNNHg2q7 stage 3, was What it is
     expect([...document.querySelectorAll(".ny-opt")].map((button) => button.querySelector(".ny-effect")?.textContent)).toEqual(["Andy deploys to the EU region", "Andy deploys to the US region"]);
     unmount();
     // Nothing stated: one sentence each, never "not stated" twice; no Data needed line.
-    render(<NeedsYouCard variant="row" facts item={card({})} />);
-    expect(document.querySelector(".ny-about")?.textContent).toBe("Subject: Nobody stated what this is aboutFrom: AgentWhy you: Nobody stated why this needs you");
-    cleanup();
     render(<NeedsYouCard variant="row" item={card({})} />);
-    expect(document.querySelector(".ny-about")).toBeNull();
+    expect(document.querySelector(".ny-about")?.textContent).toBe("Subject: Nobody stated what this is aboutFrom: AgentWhy you: Nobody stated why this needs you");
+  });
+
+  it("audit 22/12: From never repeats the subject or the agent, and no acceptance line shows before the first answer", () => {
+    const triggers = [{ kind: "MAIL", label: "\"Offer\" from Ann, 2026-12-21", ref: "thread:a:1" }, { kind: "TASK", label: "Asked by Andy", ref: "notification:old00000001" }, { kind: "TASK", label: "Asked by Iris", ref: "notification:old00000002" }];
+    render(<NeedsYouCard variant="row" item={card({ payload: { paneMode: "TERMINAL", ask: regionAsk, approvalRate: { approved: 0, answers: 0, percent: 0, threshold: 85 },
+      brief: { ...brief, subject: "\"Offer\" from Ann", origin: { ...brief.origin, triggers } } } })} />);
+    expect(document.querySelector(".ny-about")?.textContent).toBe("Subject: \"Offer\" from AnnFrom: Agent · Test room · Claude Code 2 · Andy · 2026-12-21 · Asked by IrisWhy you: The deploy waits on it");
+    // In Greek, Space's own words too (card and phone alert share this list).
+    expect(needsYouSetOff({ ...brief, subject: "", origin: { ...brief.origin, triggers: [...triggers.slice(1), { kind: "TASK", label: "Card \"Offer\"", ref: "notification:old00000003" }] } } as never, "el")).toEqual(["Ρώτησε: Iris", "Κάρτα \"Offer\""]);
   });
 
   it("operator 12/12 (plan stage 4): «I need more information» next to the text line asks back with his words, or the button's own, and never as a plain answer", async () => {

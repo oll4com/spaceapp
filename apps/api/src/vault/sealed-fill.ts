@@ -279,6 +279,23 @@ async function locate(page: SealedFillPage, at: Where, role: Role, late: Set<Rol
   return present;
 }
 
+/**
+ * An app draws its form after the reloaded document is ready (Workday's Create Account, 22/12): waits until every role's field has
+ * stayed found for VAULT_DRAWN_QUIET_MS, or `deadline`; the caller then looks as on any page. False: the document went away meanwhile.
+ * shortcut: a new/confirm pair whose second box comes later than the quiet time reads as one box; watch the DOM if a site does that.
+ */
+async function fieldsDrawn(page: SealedFillPage, at: Where, roles: Role[], deadline: number): Promise<boolean> {
+  try {
+    for (let since = 0; ;) {
+      let all = true;
+      for (const role of roles) if (!await locate(page, at, role, new Set())) { all = false; break; }
+      since = all ? since || Date.now() : 0;
+      if (all ? Date.now() - since >= VAULT_DRAWN_QUIET_MS : Date.now() >= deadline) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } catch { return false; }
+}
+
 /** A sign-up's or change's retype field gets the same password even when the call named only NEW_PASSWORD (SuccessFactors, 30/10). */
 async function withConfirm(page: SealedFillPage, at: Where, roles: Role[], late: Set<Role>): Promise<Role[]> {
   if (!roles.includes("NEW_PASSWORD") || roles.includes("CONFIRM_PASSWORD")) return roles;
@@ -334,8 +351,10 @@ type Answer = (status: VaultHostFillResult["status"], reason: string | null, sea
 const answering = (document: () => string | null): Answer => (status, reason, sealedGenerated = null, typed = false, fields) =>
   ({ status, reason, sealedGenerated, typed, document: document(), ...(fields && { fields }) });
 
-/** How long the reload before a fill may take; a page that never settles (a beforeunload dialog, a dead server) stops the fill. */
+/** How long the reload before a fill and the drawing of its fields may take together; a page that never settles (a beforeunload dialog, a dead server) stops the fill. */
 export const VAULT_FILL_RELOAD_TIMEOUT_MS = 15_000;
+/** How long the fields of a reloaded page must stay found before the fill trusts its form. */
+const VAULT_DRAWN_QUIET_MS = 500;
 /** How long a disabled field may take to open once the fields before it are typed; one still shut is named in the answer's `fields.disabled`. */
 export const VAULT_LATE_FIELD_WAIT_MS = 3_000;
 export interface SealedFillOptions { reloadTimeoutMs?: number; lateFieldWaitMs?: number }
@@ -408,7 +427,9 @@ async function sealedFill(page: SealedFillPage, broker: SealedFillBroker, rawReq
   // session scripted (freshDocument: false) is filled as it is, so a login that lives in one document keeps its step.
   const reloaded = request.freshDocument !== false;
   if (reloaded && await formResult(page)) return result("BLOCKED", "RELOAD_WOULD_RESUBMIT");
-  document = reloaded ? await freshDocument(page, claims.frameId, options.reloadTimeoutMs ?? VAULT_FILL_RELOAD_TIMEOUT_MS) : (await readVaultTarget(page)).document ?? null;
+  const reloadMs = options.reloadTimeoutMs ?? VAULT_FILL_RELOAD_TIMEOUT_MS;
+  const drawnBy = Date.now() + reloadMs;
+  document = reloaded ? await freshDocument(page, claims.frameId, reloadMs) : (await readVaultTarget(page)).document ?? null;
   if (reloaded && !document) return result("BLOCKED", "NO_FRESH_DOCUMENT");
   const after = await sameTarget();
   if (after !== "OK") return after === "NOT_ELIGIBLE" ? result("BLOCKED", "NO_WEB_ORIGIN") : result("ORIGIN_MISMATCH", after);
@@ -426,6 +447,12 @@ async function sealedFill(page: SealedFillPage, broker: SealedFillBroker, rawReq
     at = (role) => found.at.get(role)!;
   } else {
     const top: Where = { sessionId: page.sessionId, contextId: await isolatedWorld(page, claims.frameId) };
+    // shortcut: one-time codes (computed for the call's start) and cards (the branch above) are looked for once; wait for them too if a reloaded page draws them late.
+    if (reloaded && request.mode !== "TOTP") {
+      if (!await fieldsDrawn(page, top, roles, drawnBy)) return result("BLOCKED", "NO_FRESH_DOCUMENT");
+      const drawn = await sameTarget();
+      if (drawn !== "OK") return drawn === "NOT_ELIGIBLE" ? result("BLOCKED", "NO_WEB_ORIGIN") : result("ORIGIN_MISMATCH", drawn);
+    }
     const roleAt = new Map<Role, Where>();
     at = (role) => roleAt.get(role) ?? top;
     for (const role of roles) {
@@ -598,12 +625,19 @@ export async function runSealedSignup(page: SealedFillPage, broker: SealedFillBr
   if (before !== "OK") return result("ORIGIN_MISMATCH", before);
   const reloaded = request.freshDocument !== false;
   if (reloaded && await formResult(page)) return result("BLOCKED", "RELOAD_WOULD_RESUBMIT");
-  document = reloaded ? await freshDocument(page, request.frameId, options.reloadTimeoutMs ?? VAULT_FILL_RELOAD_TIMEOUT_MS) : (await readVaultTarget(page)).document ?? null;
+  const reloadMs = options.reloadTimeoutMs ?? VAULT_FILL_RELOAD_TIMEOUT_MS;
+  const drawnBy = Date.now() + reloadMs;
+  document = reloaded ? await freshDocument(page, request.frameId, reloadMs) : (await readVaultTarget(page)).document ?? null;
   if (reloaded && !document) return result("BLOCKED", "NO_FRESH_DOCUMENT");
   const after = await sameTarget();
   if (after !== "OK") return after === "NOT_ELIGIBLE" ? result("BLOCKED", "NO_WEB_ORIGIN") : result("ORIGIN_MISMATCH", after);
   const roles: Role[] = request.roles;
   const top: Where = { sessionId: page.sessionId, contextId: await isolatedWorld(page, request.frameId) };
+  if (reloaded) {
+    if (!await fieldsDrawn(page, top, roles, drawnBy)) return result("BLOCKED", "NO_FRESH_DOCUMENT");
+    const drawn = await sameTarget();
+    if (drawn !== "OK") return drawn === "NOT_ELIGIBLE" ? result("BLOCKED", "NO_WEB_ORIGIN") : result("ORIGIN_MISMATCH", drawn);
+  }
   const constraints = new Map<Role, Record<string, unknown>>();
   const late = new Set<Role>();
   for (const role of roles) {

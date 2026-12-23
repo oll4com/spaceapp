@@ -36,10 +36,10 @@ describe("the step budget of a turn on a route not run by Claude", () => {
   });
 
   it("ends a background turn that used its budget quietly, so what is left waits for the next turn instead of a red failure", async () => {
-    const run = vi.fn(async () => ({ text: "OpenCode stopped at the Nous turn limit.", isError: true, costUsd: null, tokens: null }));
+    const run = vi.fn(async () => ({ text: "OpenCode stopped at the Nous turn limit.", isError: true, code: "TURN_LIMIT", costUsd: null, tokens: null }));
     expect(await runOn(run, "opencode", "zai:glm-5.4", "GOAL")).toMatchObject({ text: NOUS_NOTHING_NEW, isError: false });
     expect(await runOn(run, "claude", "claude-sonnet-5-5", "GOAL")).toMatchObject({ isError: true });
-    const gemini = vi.fn(async () => ({ text: "Gemini Nous reached its tool call limit.", isError: true, costUsd: null, tokens: null }));
+    const gemini = vi.fn(async () => ({ text: "Gemini Nous reached its tool call limit.", isError: true, code: "TURN_LIMIT", costUsd: null, tokens: null }));
     expect(await runOn(gemini, "gemini", "gemini-4-neon-high", "STANDING")).toMatchObject({ text: NOUS_NOTHING_NEW, isError: false });
   });
 });

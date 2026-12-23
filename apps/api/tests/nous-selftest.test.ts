@@ -68,4 +68,20 @@ describe("Nous selftest (plan clipboard:wlUxcV7ZoUHe step 8)", () => {
     expect((await rpc("nous_turn:ended", "tools/list")).statusCode).toBe(403);
     await app.close();
   });
+
+  it("hands a Dot turn's token to the worker and never to Nous's tools", async () => {
+    const app = Fastify();
+    const handed: unknown[] = [];
+    const callTool = async () => { throw new Error("never called"); };
+    registerNousMcpRoute(app, { secret: SECRET, tools: [{ name: "space_status" }] as never, routeOptions: {}, service: { turnRunning: () => true, callTool } as never,
+      dotMcp: async (token, message) => { handed.push([token, message]); return { status: 403, body: { error: "This Dot turn is over." } }; } });
+    const token = `dot.${"a".repeat(43)}`;
+    const payload = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+    const answer = (bearer: string) => app.inject({ method: "POST", url: "/api/cli/nous/mcp", headers: { authorization: `Bearer ${bearer}` }, payload });
+    expect((await answer(token)).statusCode).toBe(403);
+    expect(handed).toEqual([[token, payload]]);
+    expect((await answer("dot.short")).statusCode).toBe(401);
+    expect(handed).toHaveLength(1);
+    await app.close();
+  });
 });

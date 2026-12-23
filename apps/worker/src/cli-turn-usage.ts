@@ -1,5 +1,5 @@
 import type { CodexTokenTotals } from "@space/codex-app-server";
-import { agentRunMeasuredUsageSchema } from "@space/contracts";
+import { agentRunMeasuredUsageSchema, type DotCliRoute } from "@space/contracts";
 
 export const claudeTurnUsageSource = "claude-cli:result";
 const prefix = "SPACE_CLI_TURN_USAGE_V1 ";
@@ -33,6 +33,15 @@ export function claudeTurnUsage(stderr: string): { totals: CodexTokenTotals; mod
   if (totals.totalTokens <= 0 || !agentRunMeasuredUsageSchema.safeParse({ ...totals, status: "MEASURED",
     source: claudeTurnUsageSource, observedAt: new Date().toISOString(), model }).success) return null;
   return { totals, model };
+}
+
+/** A Dot's turn (agent-tools) reports camelCase counters per model instead of the wrapper's receipt. Gemini counts cache reads in its input and thinking apart. */
+export function cliModelUsage(models: Record<string, unknown> | null, provider: DotCliRoute["provider"]): ReturnType<typeof claudeTurnUsage> {
+  const rows = Object.values(models ?? {}).map((row) => record(row) ?? {});
+  const sum = (key: string) => rows.reduce((total, row) => total + Number(row[key]), 0);
+  return claudeTurnUsage(`${prefix}${JSON.stringify({ modelUsage: models, usage: { input_tokens: sum("inputTokens") - (provider === "gemini" ? sum("cacheReadInputTokens") : 0),
+    output_tokens: sum("outputTokens") + (provider === "gemini" ? sum("reasoningTokens") : 0),
+    cache_read_input_tokens: sum("cacheReadInputTokens"), cache_creation_input_tokens: provider === "claude" ? sum("cacheCreationInputTokens") : 0 } })}\n`);
 }
 
 export const openCodeCliTurnUsageSource = "opencode-cli:step_finish";

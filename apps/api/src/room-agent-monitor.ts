@@ -129,7 +129,7 @@ export interface RoomAgentMonitorOptions {
   /** A new attention event for the Room Agent to handle; never awaited, so a slow decision cannot hold the scan. */
   onAttention?(event: RoomAgentEvent): void;
   /** Where the panes' work collides; a title names one overlap for as long as it lasts. */
-  readOverlaps?(roomId: string): Promise<Array<{ title: string; detail: string; files?: string[]; paneIds?: string[] }>>;
+  readOverlaps?(roomId: string): Promise<Array<{ title: string; detail: string; conflict?: boolean; files?: string[]; paneIds?: string[] }>>;
   /** Every 30 s: open attention events of the monitored rooms (left by a restart or a failed handler). */
   onAttentionSweep?(roomIds: string[]): Promise<void>;
   now?: () => number;
@@ -174,9 +174,10 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       if (event.kind === "FINISHED") continue;
       const answered = (event.kind === "WAITING" || event.kind === "STUCK") && event.status === "OPEN" && reached !== undefined
         && reached >= Date.parse(event.createdAt) - ROOM_MONITOR_ANSWER_LEAD_MS;
-      const resolved = await options.repository.updateEvent(event.eventId, answered ? { status: "HANDLED", decision: "A text Space sent for Nous or the Room Agent reached the pane and it moved on." }
-        // Goal 401b115b: a resolved escalation keeps its "Needs you:" reason (the scorecard names the operator from it) and says it ended.
-        : { status: "RESOLVED", decision: event.status === "ESCALATED" && event.decision ? `${event.decision} The pane moved on before anyone answered.` : event.decision ?? "The pane moved on." }, ["OPEN", "ESCALATED"]);
+      const resolved = await options.repository.updateEvent(event.eventId, answered ? { status: "HANDLED", decision: "A text Space sent for Nous or the Room Agent reached the pane and it moved on.", outcome: "SENT_TEXT" as const }
+        // Goal 401b115b: a resolved escalation keeps its "Needs you:" reason and its outcome (the scorecard names the operator from it) and says it ended.
+        : { status: "RESOLVED", decision: event.status === "ESCALATED" && event.decision ? `${event.decision} The pane moved on before anyone answered.` : event.decision ?? "The pane moved on.",
+          outcome: event.outcome ?? (event.status === "ESCALATED" ? "ESCALATED" as const : null) }, ["OPEN", "ESCALATED"]);
       if (resolved) await options.onEvent?.(resolved);
     }
   }
@@ -196,7 +197,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
     for (const [eventId, entry] of open) {
       if (!entry.paneIds.some((paneId) => (sentPanes.get(paneId) ?? -1) >= entry.at)) continue;
       open.delete(eventId);
-      const handled = await options.repository.updateEvent(eventId, { status: "HANDLED", decision: OVERLAP_COORDINATED }, ["OPEN", "ESCALATED"]);
+      const handled = await options.repository.updateEvent(eventId, { status: "HANDLED", decision: OVERLAP_COORDINATED, outcome: "COORDINATION_TEXT" }, ["OPEN", "ESCALATED"]);
       if (handled) await options.onEvent?.(handled);
     }
   }
@@ -234,8 +235,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       if (recorded.has(overlap.title)) continue;
       const before = seen.get(overlap.title);
       const files = new Set(overlap.files ?? []);
-      const conflict = / hit a merge conflict$/.test(overlap.title);
-      if (!conflict && before && now() - before.at < ROOM_MONITOR_OVERLAP_REPEAT_MS && [...files].every((file) => before.files.has(file))) continue;
+      if (!overlap.conflict && before && now() - before.at < ROOM_MONITOR_OVERLAP_REPEAT_MS && [...files].every((file) => before.files.has(file))) continue;
       seen.set(overlap.title, { at: now(), files });
       const event = await options.repository.addEvent({ roomId, paneId: null, paneName: null, kind: "OVERLAP", severity: "ATTENTION",
         title: overlap.title.slice(0, 200), detail: overlap.detail.slice(0, 2000) });
@@ -298,13 +298,13 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       if (repeatKey && now() - (limitAnnounced.get(repeatKey) ?? -Infinity) < ROOM_MONITOR_LIMIT_REPEAT_MS) continue;
       if (transition.severity === "ATTENTION") {
         // One open attention event per pane and question.
-        const open = await options.repository.listEvents(roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"], limit: 5 });
+        const open = await options.repository.listEvents(roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"] });
         if (open.some((event) => event.kind === transition.kind)) { if (wait) wait.announced = true; continue; }
       }
       const name = item.paneName ?? item.title;
       const text = roomMonitorEventText(transition.kind, name, item.reason, { title: item.taskTitle, summary: item.taskSummary });
       const event = await options.repository.addEvent({ roomId, paneId: pane.id, paneName: item.paneName, kind: transition.kind,
-        severity: transition.severity, title: text.title, detail: text.detail });
+        severity: transition.severity, title: text.title, detail: text.detail, permissionPrompt: item.reason === "Permission prompt" });
       if (repeatKey) limitAnnounced.set(repeatKey, now());
       if (wait) wait.announced = true;
       await options.onEvent?.(event);

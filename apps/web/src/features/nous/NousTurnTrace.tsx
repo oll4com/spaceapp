@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { nousModelLabel, type NousTurnFacts } from "@space/contracts";
 import { api, type NousTurnTrace as Trace } from "../../api.js";
-import { formatAppTime, formatUserTime } from "../date-time-settings/date-time-settings.js";
+import { formatAppDate, formatAppTime, formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockNotice, DockState, useDockConfirm } from "../dock-kit/DockKit.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Send } from "../ui-theme/app-icons.js";
@@ -14,6 +14,7 @@ type Step = Trace["steps"][number];
 type T = (text: string, vars?: Record<string, string | number>) => string;
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 const shiftDay = (day: string, by: number) => new Date(Date.parse(`${day}T00:00:00Z`) + by * 86_400_000).toISOString().slice(0, 10);
+const localDay = (at: string | number) => formatAppDate(at, { format: "YYYY-MM-DD" });
 const duration = (ms: number | null | undefined) => typeof ms !== "number" ? "–" : ms < 1_000 ? `${ms} ms` : ms < 60_000 ? `${(ms / 1_000).toFixed(1)} s` : `${Math.floor(ms / 60_000)}m ${Math.round(ms % 60_000 / 1_000)}s`;
 const cost = (usd: number | null | undefined) => typeof usd === "number" ? `$${usd.toFixed(4)}` : "–";
 const clock = (at: string | number) => formatAppTime(at, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -34,7 +35,7 @@ export default function NousTurnTrace({ turnId, onOpen, active }: { turnId: stri
 }
 
 function TurnList({ onOpen, active, t }: { onOpen(turnId: string): void; active: boolean; t: T }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay(Date.now());
   const [day, setDay] = useState(today);
   const [turns, setTurns] = useState<NousTurnFacts[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,15 +43,15 @@ function TurnList({ onOpen, active, t }: { onOpen(turnId: string): void; active:
     if (!active) return;
     let live = true;
     setTurns(null);
-    api.nousTurns(day).then((page) => { if (live) { setTurns(page.turns); setError(null); } }, (failure: unknown) => { if (live) setError(messageOf(failure, t("The turns could not be loaded."))); });
+    // The server lists UTC days; the user's day overlaps two of the three around it.
+    Promise.all([1, 0, -1].map((by) => api.nousTurns(shiftDay(day, by)))).then((pages) => { if (live) { setTurns(pages.flatMap((page) => page.turns).filter((turn) => localDay(turn.startedAt) === day)); setError(null); } }, (failure: unknown) => { if (live) setError(messageOf(failure, t("The turns could not be loaded."))); });
     return () => { live = false; };
   }, [day, active, t]);
   return (
     <section className="nous-overview nous-turn-trace" aria-label="Turn trace">
       <div className="nous-turn-trace-head">
         <DockButton icon={ChevronLeft} onClick={() => setDay(shiftDay(day, -1))}>{t("Earlier day")}</DockButton>
-        <input type="date" className="dock-kit-field nous-turn-trace-day" aria-label={t("Day (UTC)")} value={day} max={today} onChange={(event) => { if (event.target.value) setDay(event.target.value); }} />
-        <span className="nous-muted">UTC</span>
+        <input type="date" className="dock-kit-field nous-turn-trace-day" aria-label={t("Day")} value={day} max={today} onChange={(event) => { if (event.target.value) setDay(event.target.value); }} />
         <DockButton onClick={() => setDay(shiftDay(day, 1))} disabled={day >= today}>{t("Later day")}<ChevronRight aria-hidden="true" /></DockButton>
       </div>
       {error ? <DockNotice>{error}</DockNotice> : turns === null ? <DockState kind="loading" title={t("Loading the turns…")} />

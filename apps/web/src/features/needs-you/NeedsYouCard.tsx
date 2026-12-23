@@ -1,7 +1,8 @@
-import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { answeredMail, artifactIdsIn, needsYouApprovalRate, needsYouFacts, mailQuoteSplit, needsYouBackState, NEEDS_YOU_MORE_INFO, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouQuestion, needsYouBrief, needsYouBriefGaps, needsYouHistory, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { answeredMail, artifactIdsIn, needsYouApprovalRate, needsYouSetOff, needsYouFacts, mailQuoteSplit, needsYouBackState, NEEDS_YOU_MORE_INFO, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouOptionById, needsYouOptionId, needsYouQuestion, needsYouBrief, needsYouBriefGaps, needsYouHistory, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
   type InboxAskLive, type MailComposeInput, type MailCopilotEvent, type MailParticipant, type MailThread, type NotificationAnswerInput, type NousOverview, type NousPaneBoardPane, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
 import { browserTimeZone, formatUserTime, readDateTimeSettings } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockIconButton, useDockConfirm } from "../dock-kit/DockKit.js";
@@ -65,21 +66,21 @@ export const needsYouAskedAt = (item: SpaceNotification) => typeof item.payload.
 /** The soonest due date among the plans a card unblocks. */
 export const soonestDue = (plans: NousOverview["plans"]) => plans.filter((plan) => plan.dueAt).sort((left, right) => left.dueAt!.localeCompare(right.dueAt!))[0];
 
-/** The mail a card is about as the operator reads it (operator 12/11 23:19 BKK): a review's reply (what Approve sends), else the thread's newest message. */
-export interface MailPreview { from: string; to: string; cc: string; subject: string; at: string | null; text: string; attachments: string[] }
+/** The mail a card is about as the operator reads it (operator 12/11 23:19 BKK): a review's reply (what Approve sends), else the thread's newest message that is not our own. */
+export interface MailPreview { from: string; to: string; cc: string; bcc?: string; subject: string; at: string | null; text: string; attachments: string[] }
 const who = (person: MailParticipant) => person.name ? `${person.name} <${person.address}>` : person.address;
 function reviewPreview(event: MailCopilotEvent | undefined): MailPreview | null {
   const draft = event?.payload.draft as MailComposeInput | undefined;
   if (!draft) return null;
   const files = Array.isArray(event!.payload.attachments) ? event!.payload.attachments as Array<{ filename?: unknown }> : [];
-  return { from: draft.account, to: draft.to.join(", "), cc: (draft.cc ?? []).join(", "), subject: draft.subject, at: null, text: draft.text, attachments: files.map((file) => String(file.filename ?? "")).filter(Boolean) };
+  return { from: draft.account, to: draft.to.join(", "), cc: (draft.cc ?? []).join(", "), bcc: (draft.bcc ?? []).join(", "), subject: draft.subject, at: null, text: draft.text, attachments: files.map((file) => String(file.filename ?? "")).filter(Boolean) };
 }
 /** The reply a Mail review's card carries (notify.ts mailReview, 5/12); null on older cards and other reviews. */
 function storedReview(item: SpaceNotification): (MailPreview & { inReplyTo: string | null }) | null {
-  const review = item.payload.review as { text?: unknown; from?: unknown; to?: unknown; cc?: unknown; subject?: unknown; attachments?: unknown; inReplyTo?: unknown } | undefined;
+  const review = item.payload.review as { text?: unknown; from?: unknown; to?: unknown; cc?: unknown; bcc?: unknown; subject?: unknown; attachments?: unknown; inReplyTo?: unknown } | undefined;
   if (typeof review?.text !== "string" || typeof review.subject !== "string" || !Array.isArray(review.to)) return null;
   const list = (value: unknown) => Array.isArray(value) ? value.map(String) : [];
-  return { from: String(review.from ?? ""), to: list(review.to).join(", "), cc: list(review.cc).join(", "), subject: review.subject, at: null, text: review.text,
+  return { from: String(review.from ?? ""), to: list(review.to).join(", "), cc: list(review.cc).join(", "), bcc: list(review.bcc).join(", "), subject: review.subject, at: null, text: review.text,
     attachments: list(review.attachments), inReplyTo: typeof review.inReplyTo === "string" ? review.inReplyTo : null };
 }
 export function threadPreview(thread: MailThread, message = thread.messages.at(-1)): MailPreview | null {
@@ -99,6 +100,7 @@ export function htmlAsText(html: string): string {
   return (doc.body.textContent ?? "").replace(/^ +| +$/gm, "");
 }
 const INVISIBLE = /\u034f|[\u00ad\u200b-\u200f\u2060\ufeff]/g;
+// format: html (character references)
 const ENTITY = /&(nbsp|amp|lt|gt|quot|apos|#\d{1,7}|#x[\da-f]{1,6});/gi;
 const NAMED: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };
 const decodeEntity = (entity: string, name: string) => {
@@ -152,6 +154,7 @@ export function MailSection({ label, heading = label, mail, text = mail?.text ??
           <dt>{t("From")}</dt><dd>{mail.from}</dd>
           <dt>{t("To")}</dt><dd>{mail.to}</dd>
           {mail.cc ? <><dt>{t("Cc")}</dt><dd>{mail.cc}</dd></> : null}
+          {mail.bcc ? <><dt>{t("Bcc")}</dt><dd>{mail.bcc}</dd></> : null}
           <dt>{t("Subject")}</dt><dd>{mail.subject || t("(no subject)")}</dd>
           {mail.at ? <><dt>{t("Received")}</dt><dd>{formatUserTime(mail.at, { withDate: true })}</dd></> : null}
           {mail.attachments.length ? <><dt>{t("Attachments")}</dt><dd>{mail.attachments.join(" · ")}</dd></> : null}
@@ -183,7 +186,7 @@ function useAbout(item: SpaceNotification, enabled: boolean): { mail: MailPrevie
       if (!cancelled && event) setRead(reviewPreview(event));
       const thread = account && threadId ? (await api.mailThread(item.paneId ?? undefined, account, threadId)).thread : null;
       const inReplyTo = (event?.payload.draft as MailComposeInput | undefined)?.inReplyToMessageId ?? storedInReplyTo;
-      if (!cancelled && thread) setMail(threadPreview(thread, reviewId ? answeredMail(thread, inReplyTo) : undefined));
+      if (!cancelled && thread) setMail(threadPreview(thread, answeredMail(thread, inReplyTo)));
     };
     void load().catch(() => undefined);
     return () => { cancelled = true; };
@@ -195,6 +198,8 @@ const httpsLinks = (text: string) => [...new Set(text.match(/https?:\/\/[^\s<>()
 const linkLabel = (url: string) => { try { const parsed = new URL(url); return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`; } catch { return url; } };
 
 /** Only one run of numbered lines is the steps; steps in several places (a Nous card with several items) stay with their text. */
+// format: id-prefix
+const isPageTarget = (target: string | null | undefined) => /^(?:url|tab):/.test(target ?? "");
 const STEP_LINE = /^\s*(?:•\s*)?(?:(?:Step|Βήμα)\s+)?\d+\s*[.):]\s/i;
 function splitSteps(text: string): { why: string; steps: string[] } {
   const lines = text.split("\n");
@@ -230,19 +235,15 @@ export interface NeedsYouCardProps {
   history?: ReactNode;
   /** The pane board's panes by id: a pane id in the card's text reads as the pane's name. */
   panes?: ReadonlyMap<string, { name: string }>;
-  /** Subject, From and Why you on the card (plan clipboard:wPbwNNNHg2q7 stage 3); on by default for the peek, the Needs you list prints them above its rows itself. */
-  facts?: boolean;
 }
 
 // Plan clipboard:va__qa_eBMYr: the generic answers fold under More → Other answers; the card's own answers are numbered.
 const GENERIC = new Set<string>([NEEDS_YOU_GO_NOW, "Failed", "Need links/steps", NEEDS_YOU_LATER_TODAY, NEEDS_YOU_CHECK_AGAIN]);
-// An agent's own answer that is no "doing it now" (a skip, a no, later, already done): it stays on the card. Greek has no \b in JS.
-const STAYS_HERE = /\b(?:skip|no|not|later|decline|cancel|stop|never|already|done|instead|don't)\b|παράλειψ|όχι|αργότερα|ήδη|ακύρω|άκυρ/iu;
 const LIVE_TONE: Record<InboxAskLive["state"], string> = { READY: "", EXPIRED: " is-warn", PAGE_GONE: " is-gone", PANE_CLOSED: " is-gone", PANE_GONE: " is-gone", MOVED_ON: " is-info" };
 interface Answer { key: string; label: string; tone?: "recommended" | "approve" | "decline"; badge?: boolean; icon?: typeof Check; effect?: string; run(): void }
 interface MenuItem { key: string; label: string; title?: string; disabled?: boolean; run(): void }
 
-export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openProp, onOpenChange, onLater, onAnswered, onOpenPlan, live, onDismiss, onSend, history, panes, facts: showFacts = variant === "peek" }: NeedsYouCardProps) {
+export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openProp, onOpenChange, onLater, onAnswered, onOpenPlan, live, onDismiss, onSend, history, panes }: NeedsYouCardProps) {
   const [ownOpen, setOwnOpen] = useState(false);
   const open = openProp ?? ownOpen;
   const setOpen = (next: boolean) => { if (onOpenChange) onOpenChange(next); else setOwnOpen(next); };
@@ -258,6 +259,8 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const [studio, setStudio] = useState<NeedsYouStudio | null>(null);
   const [more, setMore] = useState(false);
   const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useDismissibleToolbarLayer({ containerRef: menuRef, active: menu, onDismiss: () => setMenu(false) });
   const [everything, setEverything] = useState(false);
   const [rebuilt, setRebuilt] = useState<string | null>(null);
   const { confirm, confirmDialog } = useDockConfirm();
@@ -308,7 +311,8 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     setBusy(true);
     setError(null);
     // Operator 17/12: the answer shows as sent at once (an approval's mail took 10+ s); the server's line replaces it, a failure brings the card back.
-    setSent(input.option ? optionLabel(input.option) : t("Sent"));
+    const option = input.optionId ? needsYouOptionById(ask, input.optionId) : input.option;
+    setSent(option ? optionLabel(option) : t("Sent"));
     try {
       const work = api.answerNotification(item.id, input);
       onSend?.(work);
@@ -327,11 +331,12 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     }
   };
   // An answer the ask lists goes as its option (scored); Space's off-Space words on a card that does not list them go as the operator's words.
-  const pick = (option: string, words?: string) => (ask.options ?? []).includes(option)
-    ? answer({ option, ...(words ? { text: words } : {}) })
-    : answer({ text: words ? `${option}: ${words}` : option });
+  const pick = (option: string, words?: string, back?: NotificationAnswerInput["back"]) => {
+    const optionId = needsYouOptionId(ask, option);
+    return answer({ ...(optionId ? { optionId, ...(words ? { text: words } : {}) } : { text: words ? `${option}: ${words}` : option }), ...(back ? { back } : {}) });
+  };
   const choose = (option: string) => void pick(option, text.trim() || undefined);
-  const pickCompleted = () => void pick(completedAnswer && "option" in completedAnswer ? completedAnswer.option : DONE_OK, text.trim() || undefined);
+  const pickCompleted = () => void (completedAnswer && "optionId" in completedAnswer ? answer({ ...completedAnswer, ...(text.trim() ? { text: text.trim() } : {}) }) : pick(DONE_OK, text.trim() || undefined));
   // Operator 27/11 C: one way to close a card unanswered, confirmed first; it cancels the ask like the Inbox's Not relevant.
   const close = async () => {
     setMenu(false);
@@ -350,12 +355,12 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
 
   // The body: Space's ids read as what they name. What Nous checked folds below.
   const body = ids(shown?.body ?? item.body);
-  const split = body.lastIndexOf("\n\nChecked first:\n");
+  const split = body.lastIndexOf(NEEDS_YOU_CHECKED_HEADER);
   const details = (split < 0 ? body : body.slice(0, split)).trim();
-  const checked = split < 0 ? "" : body.slice(split + "\n\nChecked first:\n".length).trim();
+  const checked = split < 0 ? "" : body.slice(split + NEEDS_YOU_CHECKED_HEADER.length).trim();
   // A card whose question is its body clipped (copilots, Space's own cards) says it once: the heading takes the body's line(s) holding the question,
   // the rest is the why (operator 1/11 23:09 BKK). Found in the original text, whose line breaks the translation keeps.
-  const ownEnd = item.body.lastIndexOf("\n\nChecked first:\n");
+  const ownEnd = item.body.lastIndexOf(NEEDS_YOU_CHECKED_HEADER);
   const asked = ask.question.endsWith(NEEDS_YOU_QUESTION_MORE) ? `${ask.question.slice(0, -NEEDS_YOU_QUESTION_MORE.length)}…` : ask.question;
   const stem = asked.replace(/[\s.…]+$/, "");
   // Agents' cards raised before 1/11 17:50 UTC list their parts under labels (old pane-reports.ts): a clipped summary the report repeats whole,
@@ -416,25 +421,26 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   }
   for (const id of artifactIdsIn(`${ask.question}\n${item.body}`)) if (!named.has(id)) named.set(id, { id, option: null, caption: "" });
   // A chipped file that is no image or video opens from its chip; a tile would say it twice.
+  // format: mime
   const chipped = new Set(needsYouFiles(item).filter((file) => !/^(?:image|video)\//.test(file.mime)).map((file) => file.artifactId));
   const choices = [...named.values()].filter((choice) => !chipped.has(choice.id));
   const tiled = new Set(choices.map((choice) => choice.option));
   // The approved §8.1 choice: a question about a mail or a page links it inside Details only (never on the closed card); any other card answered
   // here keeps its pane one click away there (a campaign is approved in its pane, a copilot's or Room Agent's card is about its pane).
   // Operator 13/11 07:12 BKK (plan clipboard:T2uboz26Oh3q S2): a card about an open pane, a CLI one too, names it there; still no Go on the closed card.
-  const opensPane = place === "HERE" && !needsYouMail(item) && !/^(?:url|tab):/.test(item.link?.target ?? "") ? pane ?? null : null;
+  const opensPane = place === "HERE" && !needsYouMail(item) && !isPageTarget(item.link?.target) ? pane ?? null : null;
   // NousFocus goes only to a card with a place (needsYouHasPlace): a card about a CLI or studio pane names the pane's own default, "activity".
   const toPane = (roomId: string, paneId: string, target?: string) => goToNeedsYouPane({ ...item, roomId, paneId, link: { ...item.link, roomId, paneId, target: target ?? item.link.target ?? "activity" } });
   // A plan's card with no pane anywhere opens its plan (goToNeedsYouPane); in the dock its own "Open plan" link does.
   // A plan card that names its browser page (payload.browserPage) is about that page, not the plan (operator 7/12).
   const browserPage = needsYouBrowserPage(item);
   const planOnly = !browserPage && !item.paneId && !item.link?.paneId && !item.link?.surface && typeof item.payload.planId === "string";
-  const opens = place !== "HERE" ? null : planOnly ? (onOpenPlan ? null : t("Open plan")) : needsYouMail(item) ? t("Open the mail") : /^(?:url|tab):/.test(item.link?.target ?? "") ? t("Open the page")
+  const opens = place !== "HERE" ? null : planOnly ? (onOpenPlan ? null : t("Open plan")) : needsYouMail(item) ? t("Open the mail") : isPageTarget(item.link?.target) ? t("Open the page")
     : opensPane ? t("Open {name}", { name: opensPane.name }) : needsYouHasPlace(item, pane?.mode) ? t("Go to pane") : null;
   const Icon = kind === "off" ? Smartphone : kind === "review" ? ClipboardCheck : kind === "pane" ? MousePointer2
     : ask.code ? KeyRound : needsYouMail(item) ? Mail : CircleHelp;
   // Go happens only on the operator's click, never by itself.
-  const goWord = planOnly ? "Open plan" : item.link?.surface && item.link.target ? "Open" : /^(?:url|tab):/.test(item.link?.target ?? browserPage?.target ?? "") ? "Go to the page" : "Go to pane";
+  const goWord = planOnly ? "Open plan" : item.link?.surface && item.link.target ? "Open" : isPageTarget(item.link?.target ?? browserPage?.target) ? "Go to the page" : "Go to pane";
   const go = () => goToNeedsYouPane(item);
 
   // The numbered answers: the card's own (recommended first), the generic ones under More unless they are all it has.
@@ -450,9 +456,9 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
       run: () => goesToPage(option) ? void pick(option, text.trim() || undefined).then((done) => { if (done) go(); }) : choose(option) };
   };
   // nous_msg:4eed6a40 (4/12): an agent's own "I'll do it now" on a page card went into its pane and took them nowhere; it goes to the page too.
-  const pageCard = hands && /^(?:url|tab):/.test(item.link?.target ?? "");
+  const pageCard = hands && isPageTarget(item.link?.target);
   const goesToPage = (option: string) => pageCard && live?.state !== "PANE_CLOSED" && live?.state !== "PANE_GONE" && live?.state !== "MOVED_ON"
-    && !GENERIC.has(option) && !STAYS_HERE.test(option);
+    && Boolean(ask.onPage?.includes(option));
   const goAnswer: Answer = { key: "go", label: say(goWord), tone: "recommended", badge: ask.recommended === NEEDS_YOU_GO_NOW, icon: ArrowUpRight, run: go };
   const noLongerAnswer: Answer = { key: "close", label: say("It no longer needs me"), run: () => void close() };
   // nous_msg:2b5890bf (5/12 SaaSHub hCaptcha): a page card keeps Go to the page first while its pane is open; "It no longer needs me" follows it.
@@ -475,7 +481,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   // Operator 7/12 («όταν αφορά captcha να υπάρχει πάντα επιλογή μεταφοράς με teleport»): a card about a browser page offers its live page in the
   // floating window over this screen, with no room switch, right after Go.
   // Operator 7/12 (Google SMS card: «δεν με μεταφέρει σε pane»): a code card for a page opens that page too, beside its code field.
-  const codePage = Boolean(ask.code) && /^(?:url|tab):/.test(item.link?.target ?? "");
+  const codePage = Boolean(ask.code) && isPageTarget(item.link?.target);
   const teleport: Answer | null = first.key === "go" && (pageCard || codePage || Boolean(browserPage))
     ? { key: "teleport", label: say("Teleport"), icon: Zap, run: () => goToNeedsYouPane(item, true) } : null;
   const numberedAnswers: Answer[] = hands
@@ -499,7 +505,8 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     ...(completed && !hands ? [{ key: "completed", label: t("Completed"), disabled: busy, run: pickCompleted }] : []),
     ...(!offDefault && ask.recommended && needsYouAnswerKind(item) ? [{ key: "always", label: t("Always answer like this"), disabled: busy || Boolean(text.trim()),
       title: t("From now on, Space answers \"{answer}\" to cards like this one without asking you (Settings → Assistants & AI → Nous: Ask me again)", { answer: optionLabel(ask.recommended) }),
-      run: () => void answer({ option: ask.recommended!, always: true }) }] : []),
+      // The ask's recommended is one of its options (needsYouAskSchema).
+      run: () => void answer({ optionId: needsYouOptionId(ask, ask.recommended!)!, always: true }) }] : []),
     ...(onOpenPlan && !item.paneId && typeof item.payload.planId === "string" ? [{ key: "plan", label: t("Open plan"), run: () => onOpenPlan(item.payload.planId as string) }] : []),
     ...(studio ? [{ key: "studio", label: t(studio.source === "DESIGN" ? "Open in Design" : "Open in Video"), run: () => toPane(studio.roomId, studio.paneId, studio.target) }] : []),
     ...(opens && !(studio && opensPane?.paneId === studio.paneId) ? [{ key: "opens", label: opens, run: () => opensPane && item.roomId && item.paneId ? toPane(item.roomId, item.paneId) : go() }] : []),
@@ -515,11 +522,11 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     </form>
   );
   // A problem in words: off Space and on a card that lists it, sent as that answer with the words (operator 27/11).
-  const problemWords = answers.includes(PROBLEM);
+  const problemWords = !typed && !decision && answers.includes(PROBLEM);
   // His words on every card (operator 4/11 18:42 BKK: off Space too): the answer itself on a value ask, else a note with a pick or an answer of its own.
   const wordsForm = (
     <form className={`ny-field${decision || typed ? "" : ` ny-own${text.trim() ? " has-words" : ""}`}`}
-      onSubmit={(event) => { event.preventDefault(); if (text.trim()) void (decision ? answer({ text: text.trim(), back: "PROBLEM" }) : problemWords ? pick(PROBLEM, text.trim()) : answer({ text: text.trim() })); }}>
+      onSubmit={(event) => { event.preventDefault(); if (text.trim()) void (problemWords ? pick(PROBLEM, text.trim(), "PROBLEM") : answer({ text: text.trim(), ...(decision || hands ? { back: "PROBLEM" } : {}) })); }}>
       <input value={text} onChange={(event) => setText(event.target.value)} maxLength={2_000} aria-label={t(problemWords || hands ? "What went wrong?" : "Your answer")}
         placeholder={say(decision ? "Note (optional)" : typed ? "Type your answer" : hands ? "Problem? write it to the agent" : problemWords ? "Is there a problem? write it" : answers.length ? "Or answer in your words" : "Your answer")} />
       {/* Operator 13/12: a review's words alone (Enter or Send) go to the agent as a problem report; the card stays for Approve or Decline. */}
@@ -583,7 +590,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
       </div>
       <div className="ny-corners">
         {open && !sent ? (
-          <div className="ny-menu" onKeyDown={(event) => { if (event.key === "Escape" && menu) { event.stopPropagation(); setMenu(false); } }}
+          <div ref={menuRef} className="ny-menu" onKeyDown={(event) => { if (event.key === "Escape" && menu) { event.stopPropagation(); setMenu(false); } }}
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMenu(false); }}>
             <DockIconButton className="ny-corner" label={t("More actions")} icon={MoreHorizontal} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)} />
             {menu ? (
@@ -599,7 +606,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
           ? <DockIconButton className="ny-corner" label={t("Later")} icon={X} onClick={() => onLater?.()} />
           : <DockIconButton className="ny-corner" label={t(open ? "Less" : "Details")} icon={open ? ChevronUp : ChevronDown} aria-expanded={open} onClick={() => setOpen(!open)} />}
       </div>
-      {showFacts ? <NeedsYouBriefLines item={item} original={original} /> : null}
+      <NeedsYouBriefLines item={item} original={original} />
       <NeedsYouFiles item={item} fold={!open} />
       {sent ? null : backLine}
       {liveLine && live && !sent ? <p className={`ny-live${LIVE_TONE[live.state]}`}><LiveIcon aria-hidden="true" />{liveLine}</p> : null}
@@ -615,7 +622,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
         </div>
       ) : (
         <div className="ny-details">
-          {why ? <section className="ny-what"><h4>{t("What it needs")}</h4><div className="ny-text"><ChatMarkdown content={needsYouMarkdown(uiServerText(agents, why))} /></div></section> : null}
+          {why ? <section className="ny-what"><h4>{t("What it needs")}</h4><div className="ny-text"><ChatMarkdown content={needsYouMarkdown(uiServerText(agents, why, item.payload))} /></div></section> : null}
           {/* Operator 19/12: the mail and what Approve sends are what the operator judges, so they sit above the answers, never under More. */}
           {mailShown ? <MailSection label={t(replyShown ? "The mail you answer" : "Mail")} mail={mailShown} t={t} /> : null}
           {replyShown ? <MailSection label={t("What Approve sends")} mail={replyShown} t={t} />
@@ -642,7 +649,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
               {translation || mailTranslation ? <p className="ny-translated">{t(original ? "Original" : "Translated")} · <button type="button" className="ny-link" onClick={() => setOriginal(!original)}>{t(original ? "Show translation" : "Show original")}</button></p> : null}
               {stepsShown.length ? (
                 <section><h4>{t("Steps")}</h4>
-                  <div className="ny-text"><ChatMarkdown content={needsYouMarkdown(uiServerText(agents, stepsShown.join("\n")))} /></div>
+                  <div className="ny-text"><ChatMarkdown content={needsYouMarkdown(uiServerText(agents, stepsShown.join("\n"), item.payload))} /></div>
                   {steps.length > STEPS_SHOWN ? <button type="button" className="ny-link" onClick={() => setAllSteps(!allSteps)}>{allSteps ? t("Fewer steps") : t("{count} more steps", { count: steps.length - STEPS_SHOWN })}</button> : null}
                 </section>
               ) : null}
@@ -669,7 +676,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
 }
 
 /** The card's face (plan clipboard:wPbwNNNHg2q7 stage 3): what it is about, who asks and why you; a missing one says so in its own sentence. */
-export function NeedsYouBriefLines({ item, original = false }: { item: SpaceNotification; original?: boolean }) {
+function NeedsYouBriefLines({ item, original = false }: { item: SpaceNotification; original?: boolean }) {
   const language = useUiLanguage();
   const t = (words: string) => uiText(language, words);
   const agents = useAgentLanguage();
@@ -679,15 +686,15 @@ export function NeedsYouBriefLines({ item, original = false }: { item: SpaceNoti
   const subject = needsYouBriefGaps(item).includes("SUBJECT_IS_QUESTION") ? "" : shown?.subject || brief.subject;
   const why = shown?.why || brief.why;
   const { origin } = brief;
-  const from = [uiSourceLabel(language, origin.source), origin.room, origin.pane, origin.agent !== origin.pane ? origin.agent : null, ...origin.triggers.map((trigger) => t(trigger.label))].filter(Boolean).join(" · ");
+  const from = [uiSourceLabel(language, origin.source), origin.room, origin.pane, origin.agent !== origin.pane ? origin.agent : null, ...needsYouSetOff(brief, language).map(t)].filter(Boolean).join(" · ");
   const facts = needsYouFacts(item);
   const rate = needsYouApprovalRate(item);
   return (
-    <p className="ny-summary ny-about"><strong>{t("Subject")}:</strong> {subject || t("Nobody stated what this is about")}<br />
-      <strong>{t("From")}:</strong> {from}<br />
+    <p className="ny-summary ny-about"><strong>{t("Subject")}:</strong> {subject || t("Nobody stated what this is about")}
+      <span className="ny-from"><strong>{t("From")}:</strong> {from}</span>
       <strong>{t("Why you")}:</strong> {why || t("Nobody stated why this needs you")}
       {/* Operator 14/12: the operator's acceptance rate of this review kind; at the Settings threshold Nous approves such reviews itself. */}
-      {rate ? <><br /><strong>{t("Acceptance")}:</strong> {uiText(language, "{percent}% ({approved} of {answers} approved) · Nous approves on its own from {threshold}%",
+      {rate?.answers ? <><br /><strong>{t("Acceptance")}:</strong> {uiText(language, "{percent}% ({approved} of {answers} approved) · Nous approves on its own from {threshold}%",
         { percent: String(rate.percent), approved: String(rate.approved), answers: String(rate.answers), threshold: String(rate.threshold) })}</> : null}
       {facts.data ? <><br /><strong>{t("Data needed")}:</strong> {`${t(facts.data)}${facts.company ? ` (${facts.company})` : ""}`}</> : null}
       {/* Stage 7 (plan clipboard:wPbwNNNHg2q7): the newest earlier card of this subject and how it ended, and each question replaced on this card; Show everything has the older ones. */}

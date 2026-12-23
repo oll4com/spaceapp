@@ -3,6 +3,7 @@ import type { BrowserHostActorContext } from "@space/browser-host";
 import { WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError } from "@temporalio/client";
 import type { SpaceAgentRoomActionBridgeRequest } from "@space/contracts";
 import {
+  CODEX_RUNTIME_UNAVAILABLE_TEXTS,
   parseRoomQuickCommand,
   CLI_PANE_TYPES,
   roomCommandSchema,
@@ -87,7 +88,7 @@ const roomAgentTurnPromptMaxChars = 100_000;
 const roomAgentOperatorRequestHeader = "\n\nOperator request:\n";
 const roomAgentContextTruncatedMarker = "\n- Initial room context truncated; run room:inspect before targeting omitted panes.";
 
-/** A complete quick phrase as the routed command the batch and browser executors take. */
+/** A slash command as the routed command the batch and browser executors take. */
 export function routedQuickCommand(command: RoomQuickCommand, selectedBrowserPaneId?: string): Exclude<RoomMiniRoute, { type: "ADVANCED" | "CHAT" }> | null {
   if (command.type === "MUSIC") return { type: "PLAYBACK", action: command.action, target: command.target };
   if (command.type === "SEARCH") return { type: "SEARCH", query: command.query, engine: command.engine, ...(selectedBrowserPaneId ? { paneId: selectedBrowserPaneId } : {}) };
@@ -98,7 +99,7 @@ export function routedQuickCommand(command: RoomQuickCommand, selectedBrowserPan
 
 /** A failed mission explained for the operator; the runtime's own wording stays in the worker logs. */
 export function roomAgentFailureText(reason: string): string {
-  if (/Codex App Server (?:exited before|command could not be started)/i.test(reason)) {
+  if (Object.values(CODEX_RUNTIME_UNAVAILABLE_TEXTS).some((text) => reason.includes(text))) {
     return "Missions could not start: the Room Agent's mission runtime (Codex App Server) is not available here. Questions, @mentions and direct commands still work.";
   }
   return reason;
@@ -819,10 +820,10 @@ export function createRoomAgentService(options: {
         return replay(roomId, clientRequestId);
       }
       if (typedAction) return acceptDirect(typedAction);
-      // "@Bob text" and complete control phrases go straight to the panes, without a model.
+      // "@Bob text" and control slash commands go straight to the panes, without a model.
       const control = options.executeRoutedCommand ? parseRoomAgentMention(content) ?? parseSpaceControlQuick(content) : null;
       if (control?.type === "CONTROL") return acceptDirect(control);
-      // Complete pane, search and music phrases keep the routed path the mini router used: batch panes, durable retries.
+      // Pane, search and music slash commands keep the routed path the mini router used: batch panes, durable retries.
       const command = parseRoomQuickCommand(content);
       const routed = command && options.executeRoutedCommand ? routedQuickCommand(command, selectedBrowserPaneId) : null;
       if (routed) return acceptDirect(routed);

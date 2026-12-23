@@ -16,9 +16,9 @@ import {
   type OpenCodeServerControl
 } from "@space/opencode-control";
 import { SpaceConflictError, SpaceFeatureDisabledError, type SpaceStore } from "@space/runtime";
-import { openCodeCurrentSelectionWithSource, openCodeTuiSelection } from "./cli-opencode-model-picker.js";
+import { openCodeCurrentSelectionWithSource, openCodeTuiSelection } from "./cli-adapters/opencode/model-picker.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
-import { roomTerminalState } from "./room-terminal-screen.js";
+import { roomTerminalState } from "./cli-adapters/screen.js";
 
 /**
  * An OpenCode pane's model picker: the server's catalog (Space Gateway's models first), the current model and effort read

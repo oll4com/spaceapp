@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { startChessMoveServer } from "../src/chess-cli-move.js";
 import { captureWorkerLogs } from "../src/worker-log.js";
 import { NOUS_TURN_MAX_BODY_BYTES, type NousTurnInput, NousTurnInputError, parseNousTurnOutput, readNousStreamLine, splitNousStreamLines, validateNousTurnInput } from "../src/nous-turn.js";
-import { NOUS_PROMPT_MAX_CHARS } from "@space/contracts";
+import { NOUS_CLI_KILLED, NOUS_PROMPT_MAX_CHARS } from "@space/contracts";
 import type { ServerSpan } from "@space/runtime";
 
 const base: NousTurnInput = {
@@ -64,7 +64,9 @@ describe("Nous turns in the worker", () => {
     expect(parseNousTurnOutput('{"type":"result","subtype":"success","is_error":false,"result":"Όλα κινούνται.","num_turns":3,"session_id":"s-1"}\n'))
       .toEqual({ text: "Όλα κινούνται.", isError: false, turns: 3, costUsd: null, tokens: null, sessionId: "s-1" });
     expect(parseNousTurnOutput('{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":40}'))
-      .toEqual({ text: "Claude Code stopped (error_max_turns).", isError: true, turns: 40, costUsd: null, tokens: null, sessionId: null });
+      .toEqual({ text: "Claude Code stopped (error_max_turns).", isError: true, turns: 40, costUsd: null, tokens: null, sessionId: null, code: "TURN_LIMIT" });
+    expect(parseNousTurnOutput('{"type":"result","provider":"gemini","subtype":"error","is_error":true,"result":"Gemini returned HTTP 404.","code":"http_404"}').code).toBe("http_404");
+    expect(parseNousTurnOutput('{"type":"result","subtype":"success","is_error":false,"result":"ok","code":"http_404"}')).not.toHaveProperty("code");
     // What the run cost and used per model (2026-10-21, the model study): kept when present, dropped when absurd or huge.
     const usage = { "claude-opus-5-5": { inputTokens: 12, outputTokens: 300, cacheReadInputTokens: 900_000, costUSD: 0.91 } };
     expect(parseNousTurnOutput(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok", num_turns: 2, total_cost_usd: 0.91, modelUsage: usage })))
@@ -114,6 +116,7 @@ describe("Nous turns in the worker", () => {
           const input = validateNousTurnInput(body);
           if (input.stream) { emit({ start: true }); emit({ text: "Όλα " }); emit({ text: "κινούνται." }); }
           if (input.prompt === "fail") throw new Error("socket hang up");
+          if (input.prompt === "killed") throw Object.assign(new Error("The CLI was stopped by SIGTERM (likely a server restart)."), { code: NOUS_CLI_KILLED });
           return { text: "Όλα κινούνται.", isError: false, turns: 2 };
         } }
     });
@@ -124,6 +127,10 @@ describe("Nous turns in the worker", () => {
       expect(await post(socketPath, "/nous-turn", base)).toEqual({ status: 200, body: { text: "Όλα κινούνται.", isError: false, turns: 2 }, raw: expect.any(String), requestId: expect.stringMatching(/^req_/) });
       const failed = await post(socketPath, "/nous-turn", { ...base, stream: true, prompt: "fail" });
       expect(String(failed.raw).trim().split("\n").at(-1)).toBe(JSON.stringify({ error: "socket hang up" }));
+      // Φ2: an error's code goes with it, streamed or not, so the API decides from it (spaceFailedUnderTurn).
+      const killed = await post(socketPath, "/nous-turn", { ...base, stream: true, prompt: "killed" });
+      expect(JSON.parse(String(killed.raw).trim().split("\n").at(-1)!)).toEqual({ error: "The CLI was stopped by SIGTERM (likely a server restart).", code: NOUS_CLI_KILLED });
+      expect((await post(socketPath, "/nous-turn", { ...base, prompt: "killed" })).body).toMatchObject({ code: NOUS_CLI_KILLED });
     } finally {
       server.close();
       await rm(dir, { recursive: true, force: true });

@@ -8,7 +8,7 @@
   --aiq-green: #4ade80;
   --aiq-amber: #f2be55;
   --aiq-red: #ff7582;
-  --aiq-gray: #6b7680;
+  --aiq-gray: var(--aiq-muted);
   --aiq-text: var(--modern-text, #f2f6f8);
   --aiq-muted: var(--modern-muted, #95a4b1);
   --aiq-surface: rgba(255, 255, 255, 0.035);
@@ -230,7 +230,7 @@
 
 .aiq-tabs button.is-active {
   background: var(--room-accent, var(--modern-accent, #53cbb5));
-  color: #08110f;
+  color: var(--modern-on-accent, #08110f);
 }
 
 /* Provider summaries */
@@ -700,7 +700,6 @@ button.aiq-provider:focus-visible {
   --aiq-green: #15803d;
   --aiq-amber: #a16207;
   --aiq-red: #b91c1c;
-  --aiq-gray: #7b8a97;
   --aiq-text: #17232d;
   --aiq-muted: #5f707e;
   --aiq-surface: rgba(255, 255, 255, 0.7);

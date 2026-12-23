@@ -85,7 +85,7 @@ export function CliRuntimeRestartAllDialog({ controller }: { controller: Restart
       summary="Stops and restarts the sessions of every CLI type one after another."
       icon={<Terminal aria-hidden="true" />}
       iconClassName="server-restart-modal-icon"
-      detail="Codex, claude, gemini, opencode, kimi, and the other CLI runtimes are restarted individually; the pane host service itself is not restarted."
+      detail="Every enabled CLI type is restarted individually; the pane host service itself is not restarted."
       confirmLabel="Restart all CLI runtimes"
     />
   );

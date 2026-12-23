@@ -61,13 +61,14 @@ describe("PromptVariableAutocomplete", () => {
     const manageBtn = screen.getByRole("button", { name: "Manage Prompt Variables" });
     fireEvent.click(manageBtn);
     expect(handleOpenManager).toHaveBeenCalledWith("pc");
+    expect(handleClose).toHaveBeenCalledTimes(1);
 
     const closeBtn = screen.getByRole("button", { name: "Close" });
     fireEvent.click(closeBtn);
     expect(handleClose).toHaveBeenCalled();
 
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(handleClose).toHaveBeenCalledTimes(2);
+    expect(handleClose).toHaveBeenCalledTimes(3);
 
     fireEvent.click(screen.getByText(/pc_thai/));
     expect(handleSelect).toHaveBeenCalledWith(mockVariables[0]);
@@ -177,7 +178,7 @@ describe("PromptVariablesSettingsCard", () => {
   it("renders toggle controls and responds to user toggle changes", () => {
     render(<PromptVariablesSettingsCard />);
 
-    expect(screen.getByText("Prompt variables")).toBeTruthy();
+    expect(screen.getByText("Your variables")).toBeTruthy();
     const autoExpandToggle = screen.getByRole("switch", { name: "Auto-expand #variables on submission" }) as HTMLInputElement;
     expect(autoExpandToggle.checked).toBe(true);
 

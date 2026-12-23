@@ -8,6 +8,9 @@ import { orderedRange } from "./range-rules.js";
 import { mailComposeInputSchema } from "./mail-copilot.js";
 import type { GatewayProviderRoute } from "./gateway.js";
 
+/** Where a headless CLI turn calls its Space tools (Nous's, or a Dot's on Claude Code); the launchers accept only this path. */
+export const NOUS_MCP_PATH = "/api/cli/nous/mcp";
+
 /** Nous reads the owner's saved provider, model and effort for every turn (operator request 2026-10-29). */
 export const NOUS_MODEL_ID = "gpt-6-astra";
 export const NOUS_EFFORT = "high";
@@ -28,7 +31,7 @@ export const NOUS_SYSTEM_MAX_CHARS = 60_000;
 export const NOUS_PROMPT_MAX_CHARS = 150_000;
 /**
  * Operator 17/12 (nous_msg:5d1f6715e8b94658967e2aa4, plan clipboard:TSRt6U3FDZof step 6: "90k"): the prompt budget of an INBOX, STANDING,
- * GOAL or DECISION turn; every one sat at the 150,000 bound. Operator turns keep NOUS_PROMPT_MAX_CHARS. Guard: nous-prompt-budget.test.ts.
+ * GOAL or DECISION turn; every one sat at the 150,000 bound. Operator turns too since 22/12 (operator, plan clipboard:y53qIzTT8fWv step 10: "Α"). Guard: nous-prompt-budget.test.ts.
  * INBOX turns back to NOUS_PROMPT_MAX_CHARS after the 24 h A/B (19/12, nous_msg:68b43fa175c747f09571ac11): unhandled must items a turn 3.50 at 90k vs 1.19 at 150k.
  */
 export const NOUS_BACKGROUND_PROMPT_CHARS = 90_000;
@@ -74,7 +77,7 @@ export const NOUS_SPACE_ROUTES: Record<GatewayProviderRoute, { prefix: string; p
  * replaces this order and these models once it has run; they stay the fallback.
  */
 export const NOUS_FREE_POOLS = {
-  ADAPTION: { prefix: "adaption", slug: "adaption", name: "Adaption Labs (granted)", model: "deepseek-v4-flash" },
+  ADAPTION: { prefix: "adaption", slug: "adaption", name: "Adaption Labs (granted)", model: "deepseek-v4.1-flash-1017" },
   ZAI: { prefix: "zai", slug: "zai", name: "Z.AI", model: "glm-5.4" },
   NVIDIA: { prefix: "nvidia", slug: "nvidia", name: "NVIDIA (free)", model: "nvidia/nemotron-3.5-lightning-30b-a3b" },
   OVH: { prefix: "ovh", slug: "ovh", name: "OVH (free)", model: "gpt-oss-120b" },
@@ -84,7 +87,7 @@ export const NOUS_FREE_POOLS = {
 export type NousFreePool = keyof typeof NOUS_FREE_POOLS;
 /** A Space route Nous tries: a Gateway route or a free pool. */
 export type NousRoute = GatewayProviderRoute | NousFreePool;
-/** The free pool a namespaced id ("adaption:deepseek-v4-flash") runs on, else null. */
+/** The free pool a namespaced id ("adaption:deepseek-v4.1-flash-1017") runs on, else null. */
 export const nousFreePoolOf = (id: string): NousFreePool | null =>
   (Object.keys(NOUS_FREE_POOLS) as NousFreePool[]).find((pool) => id.startsWith(`${NOUS_FREE_POOLS[pool].prefix}:`)) ?? null;
 /** Auto models of the Space provider and the tier each asks every route for (3: Opus/Astra class, 2: Sonnet/Sol class, 1: Haiku/Luna class). */
@@ -101,6 +104,7 @@ export function nousSpaceModel(model: string): { auto: 1 | 2 | 3 } | { route: Ga
   if (colon < 0 || colon >= model.length - 1) return null;
   const prefix = model.slice(0, colon);
   const target = model.slice(colon + 1);
+  // format: id-prefix
   if (prefix === "gemini" && /flash/i.test(target)) {
     return { route: "ANTIGRAVITY_FLASH", model: target };
   }
@@ -109,8 +113,10 @@ export function nousSpaceModel(model: string): { auto: 1 | 2 | 3 } | { route: Ga
 }
 /** Model class: 3 Opus/Fable/Astra/Argon/Hydrogen, 1 Haiku/Luna/Flash-low and other light models, 2 the rest (Nous's Space provider and Gateway /pools/space). */
 export function nousModelTier(model: string): 1 | 2 | 3 {
+  // format: id-prefix
   if (/opus|fable|astra|gemini-\d+-neon|argon|hydrogen/i.test(model)) return 3;
   // "mini" only as its own part of the id: "gemini" holds it too.
+  // format: id-prefix
   if (/haiku|luna|flash-low|(?:^|[-_/])(?:mini|nano|lite)(?:$|[-_.:])|[:/]free\b/i.test(model)) return 1;
   return 2;
 }
@@ -186,6 +192,7 @@ export function nousModelLabel(model: string): string {
 }
 function baseModelLabel(model: string): string {
   return model.startsWith("claude-") ? model.replace(/^claude-(\w)/, (_, first: string) => `Claude ${first.toUpperCase()}`).replace(/-(\d)-(\d)$/, " $1.$2")
+    // format: id-prefix
     : model.replace(/^gpt-/, "GPT-").replace(/-(astra|sol|terra|luna)$/, (_, name: string) => ` ${name.charAt(0).toUpperCase()}${name.slice(1)}`);
 }
 /** "auto" (operator 8/11): each Space route picks the effort by its model's class (`nousAutoEffort`); last, so low-spend's "at most high" caps it. */
@@ -243,6 +250,15 @@ export interface NousLaneLogPage { events: NousLaneLogEvent[]; before: string | 
 export interface NousLaneStats { since: string; bucket: "hour" | "day"; buckets: number; nousTurns: number; peakConcurrent: number;
   lanes: Array<{ id: NousLaneId; title: string; turns: number; failed: number; stopped: number; costUsd: number; outputTokens: number; avgSeconds: number; reports: number;
     tools: Array<{ name: string; calls: number; failed: number; held: number }>; series: number[] }> }
+/** Nous › Models (operator 20/12): one row a SpaceApp model; `inputs` are typed facts (gateway pools give none, so their rows are text). */
+export type NousModelInput = "text" | "image" | "audio";
+/** Artificial Analysis' category indices (its `artificial_analysis_<key>_index`), read by the daily ranking. */
+export const NOUS_MODEL_AA_CATEGORIES = ["intelligence", "coding", "agentic", "engineering", "finance_and_accounting", "legal", "healthcare_and_medical", "economics", "strategy_and_ops"] as const;
+export type NousModelAaCategory = typeof NOUS_MODEL_AA_CATEGORIES[number];
+export interface NousModelRow { id: string; name: string; provider: string; source: "gateway" | "cli" | "provider" | "voice"; inputs: NousModelInput[]; available: boolean;
+  /** The ranking's own check (0-4) and its answer time; null where the ranking never checked the model. */
+  check: number | null; ms: number | null; aa: Partial<Record<NousModelAaCategory, number>> }
+export interface NousModelsView { checkedAt: string | null; artificialAnalysis: string | null; models: NousModelRow[] }
 export type NousModelsSettings = z.infer<typeof nousModelsSettingsSchema>;
 /** The turn kind of a reason: HEARTBEAT (the Away round) and REVIEW (the daily self-review) run as standing turns. */
 export function nousTurnKindOf(reason: NousTurnReason | "HELPER"): NousTurnKind {
@@ -456,6 +472,10 @@ export interface NousScore {
 }
 export interface NousScoreHistory { range: NousScoreRange; points: Array<{ at: string; value: number }> }
 
+/** Why a turn failed, stored once when it ends: the provider or gateway had an outage, no account had quota, the prompt was refused, or anything else. */
+export const NOUS_FAILURE_CAUSES = ["gateway", "quota", "system_prompt", "other"] as const;
+export type NousFailureCause = (typeof NOUS_FAILURE_CAUSES)[number];
+
 /** One turn's facts (migration 0212), kept when the conversation is cleared: the source of Nous's scorecard. */
 export const nousTurnFactsSchema = z.object({
   turnId: z.string().min(1).max(120),
@@ -463,9 +483,9 @@ export const nousTurnFactsSchema = z.object({
   reason: z.enum(NOUS_TURN_FACT_REASONS),
   status: z.enum(["DONE", "FAILED", "STOPPED", "TIMEOUT"]),
   /** Per tool name: calls, failures, the failures that were a gate holding back (not mistakes), and the turn's mistakes' texts: `error` the first
-   * (2/11 REVIEW, rows before 8/11), `errors` up to 3 (8/11, brief tool-error-samples). */
+   * (2/11 REVIEW, rows before 8/11), `errors` up to 3 (8/11, brief tool-error-samples); `heldErrors` the samples migration 0489 counted as refused. */
   tools: z.record(z.string(), z.object({ calls: z.number().int().min(0), failed: z.number().int().min(0), refused: z.number().int().min(0), error: z.string().max(300).optional(),
-    errors: z.array(z.string().max(300)).optional() }).strict()),
+    errors: z.array(z.string().max(300)).optional(), heldErrors: z.array(z.string().max(300)).optional() }).strict()),
   /** Plan progress points the turn recorded (space_plan_update, increases only). */
   planPoints: z.number().int().min(0),
   outcomes: z.array(nousTurnOutcomeSchema),
@@ -480,39 +500,19 @@ export const nousTurnFactsSchema = z.object({
   goalId: z.string().max(120).nullable().default(null),
   /** The lane a LANE turn was (Nous Lanes, migration 0482). */
   laneId: z.string().max(40).nullable().optional(),
-  /** R11-1: a failed or timed-out turn's error, short (migration 0261), so failures are counted by cause. */
-  error: z.string().max(300).nullable().default(null)
+  /** R11-1: a failed or timed-out turn's error, short (migration 0261), for people to read. */
+  error: z.string().max(300).nullable().default(null),
+  failureCause: z.enum(NOUS_FAILURE_CAUSES).nullable().default(null)
 }).strict();
 export type NousTurnFacts = z.infer<typeof nousTurnFactsSchema>;
 
-/**
- * R11-1 (Space Gateway down 28/10 23:22 → 29/10 01:16 UTC: about 70 turns failed "API Error: Connection refused (ECONNREFUSED)", a doomed
- * turn every 2-3 minutes): a turn's error that says the model's gateway did not answer at all.
- */
-// R24-1 (7 days to 1/11: 2 turns failed "The provider model catalog is unavailable."): the gateway's catalog not answering is an outage too.
-export const NOUS_GATEWAY_UNREACHABLE = /ECONNREFUSED|connection refused|gateway[^.]{0,40}unreachable|unable to connect to (?:the )?API|ENOTFOUND|EHOSTUNREACH|provider model catalog is unavailable/i;
-/**
- * R17-2 (48 h to 30/10: 10 turns failed "Claude Code has no available tokens/quota"): a turn's error that says its accounts have no quota left.
- * R24-1 (7 days to 1/11: 28 turns failed "No active Claude subscription account. …", read as "other"): no account with room is the same thing.
- * 4/11 09:42Z: Space Gateway's fill-first refusal (code usage_limit_reached, "reached their 5-hour limit") read as a 429 throttle and paused Nous.
- */
-export const NOUS_QUOTA_EXHAUSTED = /no available tokens|quota (?:is )?exhausted|usage[ _]limit|5-hour limit|session limit|hit your \w+ limit|no active claude subscription account/i;
-/**
- * R24-1 (31/10 13:10-13:2x UTC: 35 turns failed "Invalid system prompt." until NOUS_SYSTEM_MAX_CHARS): one incident cause, so a recurrence shows at once.
- * R38-1 (1/11 05:00-08:59 UTC: 42 operator turns failed "Invalid prompt." until NOUS_PROMPT_MAX_CHARS, read as "other"): the worker's prompt check is the same cause.
- */
-export const NOUS_SYSTEM_PROMPT_REFUSED = /invalid (?:system )?prompt/i;
 /** R38-1 (28/10 22:00 → 29/10 01:59 UTC: 80 FAILED turns kept no error, so no cause): a FAILED turn thrown with no message is stored with this reason. */
 export const NOUS_TURN_FAILED_NO_ERROR = "The turn failed with no error message.";
 /** The error a turn's facts store: a FAILED turn's never empty. */
 export const nousTurnFactsError = (turn: Pick<NousTurnFacts, "status" | "error">) => turn.status === "FAILED" && !turn.error?.trim() ? NOUS_TURN_FAILED_NO_ERROR : turn.error;
-/** A turn failure's cause: the gateway did not answer, no account had quota, the system prompt was refused, the turn ran out of time, or anything else (null: no failure). */
-export function nousFailureCause(turn: Pick<NousTurnFacts, "status" | "error">): "gateway" | "quota" | "system_prompt" | "timeout" | "other" | null {
-  if (turn.status === "TIMEOUT") return "timeout";
-  if (turn.status !== "FAILED") return null;
-  const error = turn.error ? turn.error.replace(/ \(earlier: [\s\S]*$/, "") : "";
-  return !error ? "other" : NOUS_GATEWAY_UNREACHABLE.test(error) ? "gateway" : NOUS_QUOTA_EXHAUSTED.test(error) ? "quota"
-    : NOUS_SYSTEM_PROMPT_REFUSED.test(error) ? "system_prompt" : "other";
+/** A turn failure's cause, from what its facts store: TIMEOUT by its status, a FAILED turn with no stored cause (before migration 0495) "other" (null: no failure). */
+export function nousFailureCause(turn: Pick<NousTurnFacts, "status" | "failureCause">): NousFailureCause | "timeout" | null {
+  return turn.status === "TIMEOUT" ? "timeout" : turn.status === "FAILED" ? turn.failureCause ?? "other" : null;
 }
 
 /** The operator's four kinds of critical decisions (2026-10-17). */
@@ -550,7 +550,9 @@ export const nousDecisionActionSchema = z.discriminatedUnion("type", [
     scheduledAt: z.string().datetime({ offset: true }).optional()
   }).strict(),
   /** Approves the product's release train at its current candidate commit. */
-  z.object({ type: z.literal("RELEASE_APPROVE"), product: z.string().min(1).max(80) }).strict(),
+  z.object({ type: z.literal("RELEASE_APPROVE"), product: z.string().min(1).max(80),
+    /** Φ1.3 (6): a public npm release of exactly this version, asked of the operator; their tap on it is the npm request. */
+    channel: z.literal("NPM").optional(), version: z.string().min(1).max(40).optional() }).strict(),
   /** A Space Control batch (space_execute) in one of the owner's rooms that Nous may not run itself: deletes, publishing, settings. */
   z.object({ type: z.literal("SPACE_CONTROL"), roomId: refId, actions: z.array(z.record(z.string(), z.unknown())).min(1).max(20) }).strict(),
   /** Rebuilds the Vault broker from stable's committed code and restarts it, as root (scripts/space-vault-broker-reinstall.mjs). */
@@ -573,6 +575,23 @@ export const nousTestTargetSchema = z.object({
 }).strict();
 export type NousTestTarget = z.infer<typeof nousTestTargetSchema>;
 
+/** approve, decline or o<index into its at most 6 options from 0>: the ids Telegram's buttons already carry (nd:<id>:o<index>). */
+export const nousDecisionOptionIdSchema = z.enum(["approve", "decline", "o0", "o1", "o2", "o3", "o4", "o5"]);
+export type NousDecisionOptionId = z.infer<typeof nousDecisionOptionIdSchema>;
+/** Φ1.3 (4): how far the operator's no reaches, chosen on its button or by Nous from their words: how long, and this action only or its whole subject. */
+export const nousRefusalScopeSchema = z.object({ until: z.enum(["DAY", "ALWAYS"]).describe("DAY: a day; ALWAYS: until the operator raises it themselves."),
+  subject: z.enum(["ACTION", "TOPIC"]).describe("ACTION: this action only; TOPIC: any ask on this subject, whatever its action.") }).strict();
+export type NousRefusalScope = z.infer<typeof nousRefusalScopeSchema>;
+/** Φ1.3 (6): who answered a decision, written by the server with the answer; never read from the answer's words. */
+export const nousAnswerBySchema = z.enum(["OPERATOR", "ALLOWANCE", "ALWAYS", "AWAY", "RELEASE_OK", "NPM_REQUEST"]);
+export type NousAnswerBy = z.infer<typeof nousAnswerBySchema>;
+/** Φ3 (40): how a decision closed with no answer of the operator: Nous took it back, a corrected ask replaced it, or Space found it moot. */
+export const nousDecisionClosedAsSchema = z.enum(["WITHDRAWN", "REPLACED", "BY_SPACE"]);
+export type NousDecisionClosedAs = z.infer<typeof nousDecisionClosedAsSchema>;
+/** Φ3 (51): what an approved decision's action came to. UNCONFIRMED: it left, nothing shows it arrived. HELD: waits for its pane. NOT_SENT: the thread moved on.
+ * ITEM_STALE / ITEM_DECIDED: the copilot item's time passed, or it stopped waiting. SESSION_GONE: the question went with its CLI session. */
+export const nousDecisionOutcomeCodeSchema = z.enum(["OK", "ANSWERED", "UNCONFIRMED", "HELD", "NOT_SENT", "ITEM_STALE", "DONE", "VOID", "FAILED", "NOT_RUN", "SESSION_GONE", "ITEM_DECIDED"]);
+export type NousDecisionOutcomeCode = z.infer<typeof nousDecisionOutcomeCodeSchema>;
 export const nousDecisionRefsSchema = z.object({
   roomId: refId.optional(), paneId: refId.optional(), planId: refId.optional(), notificationId: refId.optional(),
   // Operator request 2026-10-21: the operator reads every text a decision sends before approving it ("Show everything").
@@ -597,11 +616,16 @@ export const nousDecisionRefsSchema = z.object({
     .describe("Written by the server when you ask; never set it."),
   /** Goal 84ba917a (6/11: 8 marketing decisions named their post only in a title or file name): the copilot item the send decides. */
   copilotItem: refId.optional().describe("Written by the server when you ask: the copilot item (mktpost:…, flmsg:…, a review id) this send decides; never set it."),
-  /** R12-11 (goal 7365014c criterion 3): the prediction the ledger scores, written by the server from the ask's `prediction` or its «Πρόβλεψη» line. */
-  prediction: z.object({ answer: z.string().trim().min(1).max(200), confidence: z.number().int().min(0).max(100).nullable(),
-    // A written answer the operator is expected to type (no options), scored by its words.
-    written: z.literal(true).optional() }).strict().optional()
+  /** R12-11 (goal 7365014c criterion 3): the prediction the ledger scores, the answer id the ask's `prediction` named (plan eGnPLOrIPPAU Φ1.3 (3b)). */
+  prediction: z.object({ optionId: nousDecisionOptionIdSchema.optional(), confidence: z.number().int().min(0).max(100).nullable(),
+    // Stored before answer ids: "yes", "no", an option's label, or the words expected (written); read only as those exact values.
+    answer: z.string().trim().min(1).max(200).optional(), written: z.literal(true).optional() }).strict().optional()
     .describe("Written by the server when you ask; give space_ask_operator's `prediction` instead."),
+  /** Φ1.3 (4): the scope of the operator's no, stored with their Decline (service.answer). */
+  refusal: nousRefusalScopeSchema.optional().describe("Written by the server from the operator's Decline."),
+  answeredBy: nousAnswerBySchema.optional().describe("Written by the server with the answer."),
+  npmRequest: z.object({ messageId: z.string().min(1).max(120), product: z.string().min(1).max(80), version: z.string().min(1).max(40) }).strict().optional()
+    .describe("Written by the server: the operator's own npm request message this release approval carries."),
   testDeletes: z.array(nousTestTargetSchema).min(1).max(50).optional()
     .describe("A DESTRUCTIVE PANE_TEXT that removes test VMs/CTs or their snapshots: every target it removes ({host, vmid} for a whole VM or CT, "
       + "{host, vmid, snapshot} for one snapshot). Under \"May delete what Nous created\" it runs at once when each target has the creation record "
@@ -611,6 +635,7 @@ export const nousDecisionRefsSchema = z.object({
     .describe("A DESTRUCTIVE PANE_TEXT that frees disk: every target it removes, each also written in the text (/tmp/space-*, /tmp/tmp.* "
       + "paths, \"docker image prune\", \"docker builder prune\"). Under \"May clean regenerable system files\" it runs at once when the text deletes nothing else.")
 }).strict();
+export type NousDecisionRefs = z.infer<typeof nousDecisionRefsSchema>;
 
 export const nousDecisionSchema = z.object({
   id: nousDecisionIdSchema,
@@ -633,10 +658,24 @@ export const nousDecisionSchema = z.object({
   answeredAt: isoDateTime.nullable(),
   /** The operator's feedback after answering: Nous could have decided this itself (migration 0213). */
   couldHaveDecided: z.boolean().optional(),
+  closedAs: nousDecisionClosedAsSchema.nullable().optional(),
+  /** The code of `outcome`; null while the decision is open (its outcome is then a hold line) or has none. */
+  outcomeCode: nousDecisionOutcomeCodeSchema.nullable().optional(),
   /** Served only (never stored): what an allowance-held decision waits for before it runs by itself (`nousDecisionRunsWhen`). */
   runsWhen: z.string().max(2_000).optional()
 }).strict();
 export type NousDecision = z.infer<typeof nousDecisionSchema>;
+
+/** What an answer sets off (plan eGnPLOrIPPAU Φ1.3): the code acts on the chosen option's effect, never on its words. */
+export const NOUS_OPTION_EFFECTS = ["APPROVE", "DECLINE", "DEFER", "CUSTOM"] as const;
+export type NousOptionEffect = (typeof NOUS_OPTION_EFFECTS)[number];
+export interface NousDecisionOption { id: NousDecisionOptionId; label: string; effect: NousOptionEffect }
+/** A decision's answers with their ids, as the Nous dock shows them: Approve with an action or no options, its own options, Decline. */
+export function nousDecisionOptions(decision: Pick<NousDecision, "options" | "action">): NousDecisionOption[] {
+  const approve: NousDecisionOption[] = decision.action || !decision.options.length ? [{ id: "approve", label: "Approve", effect: "APPROVE" }] : [];
+  return [...approve, ...decision.options.map((label, index): NousDecisionOption => ({ id: nousDecisionOptionIdSchema.parse(`o${index}`), label, effect: "CUSTOM" })),
+    { id: "decline", label: "Decline", effect: "DECLINE" }];
+}
 /** Space Link v2 step 9c: what a linked SpaceApp shows its superior of an open decision: the card and what its content hash covers, no local refs. */
 export const nousLinkDecisionSchema = nousDecisionSchema.pick({ id: true, category: true, title: true, body: true, options: true, recommendation: true, action: true, status: true, createdAt: true })
   .extend({ refs: nousDecisionRefsSchema.pick({ fileHashes: true }) });
@@ -657,6 +696,8 @@ export function withoutAccountFacts(body: string): string {
 /** The first body line only the server writes on a decision an allowance holds: a send of the old maySend hold, a guarded host restart. */
 export const NOUS_SEND_HOLD_LINE = "Approved by allowance maySend: goes out at";
 export const NOUS_RESTART_HOLD_LINE = "Held for \"May run guarded host restarts\":";
+/** On that line, before what the restart waits for. */
+export const NOUS_HOLD_CLEARS = "once this clears: ";
 /** R10-18: the outcome an OPEN decision carries once a yes was held for a changed file; no Approve until Nous's new card replaces it. */
 export const NOUS_TEXT_CHANGED_LINE = "Text changed: wait for the new card.";
 
@@ -667,7 +708,7 @@ export const NOUS_TEXT_CHANGED_LINE = "Text changed: wait for the new card.";
  */
 export function nousDecisionRunsWhen(decision: Pick<NousDecision, "status" | "body" | "outcome">): string | null {
   if (decision.status !== "OPEN" || decision.outcome) return null;
-  if (decision.body.startsWith(NOUS_RESTART_HOLD_LINE)) return /once this clears: (.+?)\.?$/m.exec(decision.body)?.[1] ?? "its preconditions clear";
+  if (decision.body.startsWith(NOUS_RESTART_HOLD_LINE)) return new RegExp(`${NOUS_HOLD_CLEARS}(.+?)\\.?$`, "m").exec(decision.body)?.[1] ?? "its preconditions clear";
   return decision.body.startsWith(NOUS_SEND_HOLD_LINE) ? "Space's next minute check sends it (May send to third parties)" : null;
 }
 
@@ -711,7 +752,7 @@ export const nousSettingsSchema = z.object({
     // The Nous app's own tabs (nous_msg:b4fb69589b394a6aa4679dc2, app 0.2.34): its Settings › Tabs saves them here; the web dock has neither tab.
     appointments: z.boolean().optional(), signature: z.boolean().optional(),
     // Operator 17/12: the operator's rules and the rule review's findings (NousRules.tsx).
-    rules: z.boolean().optional(), lanes: z.boolean().optional()
+    rules: z.boolean().optional(), lanes: z.boolean().optional(), models: z.boolean().optional()
   }).strict().optional(),
   /**
    * The Nous app's Media › YouTube chips (operator 15/11 nous_msg:e90fdeaf): unset shows the app's built-in presets; once saved, this list
@@ -925,6 +966,7 @@ export const nousAttachmentKindSchema = z.enum(["IMAGE", "DOCUMENT", "VIDEO", "F
 export type NousAttachmentKind = z.infer<typeof nousAttachmentKindSchema>;
 /** The server appends the files' block (for Nous's turn) to the operator's message after this line; the dock hides it. */
 export const NOUS_ATTACHMENTS_MARKER = "[[Attachments:";
+export const NOUS_ATTACHMENTS_END = "[[End of attachments]]";
 export const nousAttachmentSchema = z.object({
   id: nousAttachmentIdSchema,
   messageId: nousMessageIdSchema.nullable(),
@@ -982,56 +1024,16 @@ export function mergeNousSettings(before: NousSettings, patch: NousSettingsInput
 export const nousDecisionAnswerInputSchema = z.object({
   answer: z.enum(["APPROVE", "DECLINE", "ANSWER"]),
   text: z.string().trim().min(1).max(2_000).optional(),
+  /** ANSWER: the chosen option (nousDecisionOptions); its effect decides, `text` is only a note beside it. */
+  optionId: nousDecisionOptionIdSchema.optional(),
   /** APPROVE only: approve this kind of decision from now on too. */
-  always: z.boolean().optional()
-}).strict().refine((input) => input.answer !== "ANSWER" || Boolean(input.text), { message: "An answer needs text.", path: ["text"] })
+  always: z.boolean().optional(),
+  /** A no only (DECLINE, or the decline option): how far it holds (Φ1.3 (4)). */
+  scope: nousRefusalScopeSchema.optional()
+}).strict().refine((input) => input.answer !== "ANSWER" || Boolean(input.text || input.optionId), { message: "An answer needs text or an option.", path: ["text"] })
+  .refine((input) => !input.optionId || input.answer === "ANSWER", { message: "An option is an ANSWER.", path: ["optionId"] })
   .refine((input) => !input.always || input.answer === "APPROVE", { message: "Only an approval can be always.", path: ["always"] });
 export type NousDecisionAnswerInput = z.infer<typeof nousDecisionAnswerInputSchema>;
-
-const YES_WORDS = "ναι|ναί|οκ|οκέι|οκει|εντάξει|ενταξει|εγκρίνω|εγκρινω|προχώρα|προχωρα|προχώρησε|προχωρησε|κάν(?:['’] ?|ε )?το|καντο|συμφωνώ|συμφωνω|ωραία|ωραια|τέλεια|τελεια|σωστά|σωστα|βεβαίως|βεβαιως|φυσικά|φυσικα|σίγουρα|σιγουρα"
-  + "|yes|yep|yeah|ok|okay|approve|approved|go|go ahead|do it|proceed|sure|confirm|confirmed|great|fine|perfect|sounds good";
-const ANSWER_YES = new RegExp(`^(?:${YES_WORDS})(?:\\s+(?:παρακαλώ|παρακαλω|ευχαριστώ|ευχαριστω|please|thanks))?$`, "iu");
-/** A yes word with a short note after a plain space: «ωραια την διαγραφεις», «οκ προχώρα». */
-const ANSWER_YES_NOTE = new RegExp(`^(${YES_WORDS})\\s+([\\s\\S]+)$`, "iu");
-/** A short imperative that carries the action out is a yes on its own (operator answers 26/10 «να φυγει τωρα», 27/10 «διάγραψε»). */
-const ACTION_WORDS = "διάγραψε|διαγραψε|διαγράφεις|διαγραφεις|σβήσε|σβησε|στείλε|στειλε|στείλ['’ ]?το|στειλ['’ ]?το|να φύγει|να φυγει|να φύγουν|να φυγουν|τρέξε|τρεξε|κάνε|κανε|κάν['’] ?το|καντο|φτιάξε|φτιαξε|αφαίρεσε|αφαιρεσε|delete it|send it|run it|do it";
-const ANSWER_ACTION = new RegExp(`^(?:${ACTION_WORDS})(?:\\s+(?:το|τα|τον|την|τη))?(?:\\s+(?:τώρα|τωρα|now))?$`, "iu");
-/**
- * "Do it now" anywhere makes the answer a yes even when it brushes a later date aside (operator 27/10 14:37: «ασε τα αυριο κανε το
- * τωρα!!!»): sooner is no condition. A real condition (if, only, unless, when, don't, after the X) still leaves it to Nous.
- */
-const ANSWER_ACTION_NOW = new RegExp(`(?<=^|[\\s,.;:!«"'(-])(?:${ACTION_WORDS})(?:\\s+(?:το|τα|τον|την|τη))?\\s+(?:τώρα|τωρα|now)(?=$|[\\s,.;:!…»"')])`, "iu");
-const ANSWER_HARD_CONDITION = /(?<=^|[\s,.;:!?…«»"'()-])(?:αλλά|αλλα|αν|εάν|εαν|εφόσον|εφοσον|όταν|οταν|μόνο|μονο|εκτός|εκτος|μην|μη|if|unless|only|except|when|but|don'?t|μετά\s+(?:το|τη|την|τον|τα|τις|από)|μετα\s+(?:το|τη|την|τον|τα|τις|απο)|after\s+(?:the|it|that|this))(?=\s|$|[,.;:!?…»"')])/iu;
-const ANSWER_NO = /^(?:όχι|οχι|μην|μη|απορρίπτω|απορριπτω|άκυρο|ακυρο|no|nope|decline|declined|don'?t|do not|stop|cancel|reject|rejected)(?:\s+(?:παρακαλώ|παρακαλω|ευχαριστώ|ευχαριστω|please|thanks))?$/iu;
-/** A note that makes the yes conditional: "yes, but tomorrow", "ναι, μόνο αν…". */
-const ANSWER_CONDITION = /^(?:αλλά|αλλα|όμως|ομως|μόνο|μονο|εκτός|εκτος|αν|εάν|εαν|εφόσον|εφοσον|αφού|αφου|μετά|μετα|πρώτα|πρωτα|όχι|οχι|μην|μη|but|only|except|if|unless|after|first|when|once|instead|not|no|don'?t)(?=\s|$|[,.;:!?])/iu;
-/** A condition or deferral anywhere in the note ("μετά"/"after" only lead one: "πες μου μετά" is no condition). */
-const ANSWER_CONDITION_ANYWHERE = /(?<=^|[\s,.;:!?…«»"'()-])(?:αλλά|αλλα|όμως|ομως|μόνο|μονο|εκτός|εκτος|αν|εάν|εαν|εφόσον|εφοσον|όταν|οταν|πρώτα|πρωτα|αύριο|αυριο|αργότερα|αργοτερα|but|only|except|if|unless|when|first|tomorrow|later)(?=\s|$|[,.;:!?…»"')])/iu;
-const conditional = (note: string) => ANSWER_CONDITION.test(note) || ANSWER_CONDITION_ANYWHERE.test(note);
-/** Safety: a longer reply stays ANSWERED for Nous to read; it never runs the decision as a plain yes. */
-export const NOUS_ANSWER_NOTE_MAX_CHARS = 200;
-
-/**
- * What an answer in words means for a decision with an action (operator gap 2026-10-24: a typed "ναι" closed the card as answered
- * with its action unrun, and Nous asked again). A yes or no decides, with at most a short unconditional note after a comma, dash,
- * line break or (for a yes) a plain space; a short imperative of the action ("διάγραψε", "να φύγει τώρα") is a yes. Conditions,
- * questions and anything longer stay for Nous to read (null).
- */
-export function nousAnswerIntent(text: string): "APPROVE" | "DECLINE" | null {
-  const trimmed = text.trim();
-  if (/[?;\u037e]$/u.test(trimmed)) return null;
-  if (trimmed.length <= NOUS_ANSWER_NOTE_MAX_CHARS && ANSWER_ACTION_NOW.test(trimmed) && !ANSWER_HARD_CONDITION.test(trimmed)) return "APPROVE";
-  const match = /^([^,;:\n—–-]+?)\s*(?:[,;:—–-]|\n)\s*([\s\S]*)$/u.exec(trimmed);
-  const head = (match ? match[1]! : trimmed).trim().replace(/[.!…]+$/u, "").trim();
-  const note = match ? match[2]!.trim() : "";
-  if (note.length > NOUS_ANSWER_NOTE_MAX_CHARS || conditional(note)) return null;
-  if (ANSWER_YES.test(head) || ANSWER_ACTION.test(head)) return "APPROVE";
-  if (ANSWER_NO.test(head)) return "DECLINE";
-  const [, word, spaced] = ANSWER_YES_NOTE.exec(head) ?? [];
-  // "ναι ναι" stays Nous's to read, as before.
-  if (spaced && spaced.toLowerCase() !== word!.toLowerCase() && spaced.length + note.length <= NOUS_ANSWER_NOTE_MAX_CHARS && !conditional(spaced) && !ANSWER_NO.test(spaced)) return "APPROVE";
-  return null;
-}
 
 /** "You could have decided this" on an answered decision, from the operator in the Nous dock. */
 export const nousDecisionFeedbackInputSchema = z.object({ couldHaveDecided: z.boolean() }).strict();
@@ -1100,7 +1102,7 @@ export const nousOverviewSchema = z.object({
   /** The dock's Panes cards (plan clipboard:MAongwnxq9Ro): every open pane with Nous's last check, verdict and next check. */
   panes: z.array(z.object({
     paneId: z.string(), roomId: z.string(), room: z.string(), pane: z.string(), state: z.string().nullable(),
-    checkedAt: z.string().nullable(), verdict: z.enum(["OK_WORKING", "WAITING_OPERATOR", "WAITING_DATE", "NEEDS_ACTION", "BLOCKED", "OPERATOR_TEST", "KEEP_OPEN"]).nullable(),
+    checkedAt: z.string().nullable(), verdict: z.enum(["OK_WORKING", "WAITING_OPERATOR", "WAITING_DATE", "NEEDS_ACTION", "BLOCKED", "OPERATOR_TEST", "KEEP_OPEN", "WAITING_OTHER"]).nullable(),
     note: z.string().nullable(), nextCheckAt: z.string().nullable(), dueAt: z.string(), overdue: z.boolean(),
     /** Pane Watch step 10 (plan clipboard:JDehxybeEgwv): when the pane last changed (report, state, cards, plan, work); after checkedAt = changed since Nous's check. */
     changedAt: z.string().nullable().optional(),

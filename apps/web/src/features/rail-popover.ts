@@ -204,7 +204,7 @@ const wheelMenuStack: HTMLElement[] = [];
 // A list inside the menu that can still scroll in the wheel's direction scrolls natively; the wheel steps the selection only at its ends or when nothing scrolls.
 function canScrollNatively(target: EventTarget | null, root: HTMLElement, deltaY: number): boolean {
   for (let el = target instanceof Element ? target : null; el && root.contains(el); el = el.parentElement) {
-    if (el.scrollHeight <= el.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(el).overflowY)) continue;
+    if (el.scrollHeight <= el.clientHeight + 1 || !["auto", "scroll"].includes(getComputedStyle(el).overflowY)) continue;
     return deltaY > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0;
   }
   return false;

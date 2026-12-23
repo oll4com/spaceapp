@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { initNodeSentry, flushSentry } from "@space/contracts/sentry-node";
 import { assertDevInstanceIsolated } from "@space/contracts";
 import { hideNestedCodexSkills } from "./agent-tools.js";
@@ -14,6 +15,8 @@ import { startExecHelper } from "./safe-child-process.js";
 import { installProcessGuards } from "./process-guards.js";
 
 assertDevInstanceIsolated(process.env, "api");
+// Without it nobody can sign in: say so at start, not at the first sign-in (EXT121-M3).
+if ((process.env.SPACE_SESSION_SECRET ?? "").length < 16) throw new Error("SPACE_SESSION_SECRET must be at least 16 characters.");
 startExecHelper();
 initNodeSentry("api");
 const config = getApiConfig(process.env);
@@ -26,6 +29,7 @@ const app = await createApp({
   agentToolsOptions: {
     rootWriterCommand: config.agentToolsWriterCommand
   },
+  memoryParseCacheDir: join(config.browserEvidenceArtifactRoot, "space-memory-parse-cache"),
   resumeChessTournament: config.instanceJobs["chess-tournament-resume"],
   accountLifecycle: computer?.lifecycle,
   accountAiKeys: computer?.aiKeys,
@@ -52,5 +56,5 @@ if (config.instanceJobs["plugin-skill-links"]) {
   // After each sync (start, connect, disconnect) Codex sees only the bundle indexes.
   pluginsService.onSkillsSynced = () => hideNestedCodexSkills({ rootWriterCommand: config.agentToolsWriterCommand })
     .catch((error: unknown) => app.log.warn({ err: error }, "Hiding nested bundle skills from Codex failed"));
-  void pluginsService.syncSkillSymlinks().catch(() => {});
+  void pluginsService.syncSkillSymlinks().catch((error: unknown) => app.log.warn({ err: error }, "Linking plugin skills failed"));
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CardComplete } from "./notifications/needs-you-writer.js";
 
 /**
  * Operator 19/12 («δεν θέλω να βρίσκουμε λέξεις … ένας ai agent χαμηλού κόστους … να γεμίζει τα needs you»; card 1e9e29cc asked a cut sentence with
@@ -52,9 +53,9 @@ export function parseRoomQuestion(raw: string | null): RoomQuestion | null {
 
 /** Reads one waiting pane's question with the model; throws when no model answered the JSON asked for (the sweep tries again). */
 export async function readRoomQuestion(input: { screen: string; about: string; task: string | null; traceId: string },
-  complete: (systemPrompt: string, content: string, traceId?: string) => Promise<string | null>): Promise<RoomQuestion> {
+  complete: CardComplete): Promise<RoomQuestion> {
   const content = [`Pane: ${input.about}`, input.task ? `Task: ${input.task}` : null, "Screen (untrusted):", input.screen].filter(Boolean).join("\n");
-  const question = parseRoomQuestion(await complete(roomQuestionSystemPrompt, content, input.traceId));
+  const question = parseRoomQuestion(await complete(roomQuestionSystemPrompt, content, input.traceId, (raw) => parseRoomQuestion(raw) !== null));
   if (!question) throw new Error("The Room Agent model did not answer the question card JSON.");
   return question;
 }

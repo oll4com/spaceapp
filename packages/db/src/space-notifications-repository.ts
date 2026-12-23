@@ -9,6 +9,8 @@ import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 const movesForward = (from: NotificationStatus, to: NotificationStatus) => from === "OPEN" || (from === "READ" && to !== "READ");
 
 export interface PushDeviceRecord { token: string; platform: "ANDROID"; appVersion: string | null; level: PushLevel; lastSeenAt: string }
+/** What a card that moves to another key takes on; its id, status and times stay. */
+export type NotificationMove = Pick<SpaceNotification, "roomId" | "paneId" | "source" | "kind" | "title" | "body" | "link" | "dedupeKey" | "payload">;
 export interface SpaceNotificationsRepository {
   /** Inserts, or refreshes the open notification with the same dedupe key; `created` says which. */
   /** `reopen`: refreshing an open or read record makes it unread again (a re-alert). */
@@ -24,6 +26,8 @@ export interface SpaceNotificationsRepository {
   addPayload(owner: string, id: string, payload: Record<string, unknown>, closed?: boolean): Promise<SpaceNotification | null>;
   /** Needs you plan step 11: a waiting record's words written again (payload merged), status, times and order unchanged, no alert; null otherwise. */
   rewrite(owner: string, id: string, change: { title: string; body: string; payload: Record<string, unknown> }): Promise<SpaceNotification | null>;
+  /** Moves a waiting card to another key in place; null when it no longer waits or a waiting card holds that key. */
+  move(owner: string, id: string, change: NotificationMove): Promise<SpaceNotification | null>;
   /** `only`: one card's Mark read (the row's check), stamped as Mark all read would. */
   readAll(owner: string, only?: string): Promise<number>;
   /** Stage 7: the newest closed (ACKED/RESOLVED) card of a subject: its key, a card that folded the key in, or one of its source and kind on the same link target. */
@@ -161,6 +165,14 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
     this.items.set(id, next);
     return { ...next };
   }
+  async move(owner: string, id: string, change: NotificationMove) {
+    const item = this.items.get(id);
+    if (!item || item.ownerUserId !== owner || (item.status !== "OPEN" && item.status !== "READ")) return null;
+    if ([...this.items.values()].some((other) => other.id !== id && other.ownerUserId === owner && other.dedupeKey === change.dedupeKey && (other.status === "OPEN" || other.status === "READ"))) return null;
+    const next = { ...item, ...change, title: clip(change.title, 200), body: clip(change.body, 2000), updatedAt: this.now() };
+    this.items.set(id, next);
+    return { ...next };
+  }
   async readAll(owner: string, only?: string) {
     let count = 0;
     const at = this.now();
@@ -182,7 +194,7 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
   }
   async unresolvedBySource(source: NotificationSource) {
     return [...this.items.values()].filter((item) => item.source === source && (item.status === "OPEN" || item.status === "READ"))
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, 500);
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
   async prune(before: string) {
     let count = 0;
@@ -310,6 +322,14 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
       WHERE owner_user_id = $1 AND id = $2 AND status IN ('OPEN', 'READ') RETURNING ${columns}`, [owner, id, clip(change.title, 200), clip(change.body, 2000), JSON.stringify(change.payload)]);
     return result.rows[0] ? fromRow(result.rows[0]) : null;
   }
+  async move(owner: string, id: string, change: NotificationMove) {
+    const result = await this.pool.query<Row>(`UPDATE space_notifications SET room_id = (SELECT id FROM rooms WHERE id = $3), pane_id = (SELECT id FROM panes WHERE id = $4), source = $5, kind = $6,
+        title = $7, body = $8, link = $9::jsonb, dedupe_key = $10, payload = $11::jsonb, updated_at = now()
+      WHERE owner_user_id = $1 AND id = $2 AND status IN ('OPEN', 'READ')
+        AND NOT EXISTS (SELECT 1 FROM space_notifications other WHERE other.owner_user_id = $1 AND other.dedupe_key = $10 AND other.status IN ('OPEN', 'READ') AND other.id <> $2) RETURNING ${columns}`,
+      [owner, id, change.roomId, change.paneId, change.source, change.kind, clip(change.title, 200), clip(change.body, 2000), JSON.stringify(change.link), change.dedupeKey, JSON.stringify(change.payload)]);
+    return result.rows[0] ? fromRow(result.rows[0]) : null;
+  }
   async readAll(owner: string, only?: string) {
     // An opened needs-you card (READ, a needs-you kind above INFO) is stamped too, or it stays in the unread counts (`unreadForOperator`, operator 17/11 14:04 BKK).
     const result = await this.pool.query(`UPDATE space_notifications SET status = 'READ', read_at = coalesce(read_at, now()), updated_at = now(),
@@ -371,7 +391,7 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
   }
   async pushTokens(owner: string, levels?: readonly PushLevel[]) {
     const result = await this.pool.query<{ token: string }>(
-      "SELECT token FROM space_push_devices WHERE user_id = $1 AND disabled_at IS NULL AND ($2::text[] IS NULL OR level = ANY($2)) ORDER BY last_seen_at DESC LIMIT 20", [owner, levels ?? null]);
+      "SELECT token FROM space_push_devices WHERE user_id = $1 AND disabled_at IS NULL AND ($2::text[] IS NULL OR level = ANY($2)) ORDER BY last_seen_at DESC", [owner, levels ?? null]);
     return result.rows.map((row) => row.token);
   }
   async pushDevices(owner: string) {

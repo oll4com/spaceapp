@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { withHoldCode, type Pane, type Room } from "@space/contracts";
 import { InMemorySpaceStore, SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 import { NEVER_BUY_ANSWER } from "../src/nous/allowances.js";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { createNousWeb } from "../src/nous/web.js";
 
@@ -37,8 +37,8 @@ describe("Daily Nous errors 20/11", () => {
   });
 
   it("reads an old approve of a campaign already sending as held (review 12/12; the tool is gone since, operator 12/12)", () => {
-    expect(historicalToolHold("space_mail_campaign_approve", "\"Paid pilot batch 7\" is SENDING, not waiting for a decision.")).toBe(true);
-    expect(historicalToolHold("space_mail_campaign_approve", "\"Paid pilot batch 7\" changed since you opened it: read it again before approving.")).toBe(false);
+    expectStoredHolds("space_mail_campaign_approve", ["\"Paid pilot batch 7\" is SENDING, not waiting for a decision."]);
+    expectStoredHolds("space_mail_campaign_approve", [], ["\"Paid pilot batch 7\" changed since you opened it: read it again before approving."]);
   });
 
   it("holds a copilot state read on a pane with no run", async () => {
@@ -60,8 +60,8 @@ describe("Daily Nous errors 20/11", () => {
       ["space_copilot_state", "Only copilot panes (Job, Mail, Freelance, Marketing, App Studio) have a run to read here, and Design and Video panes their requests."],
       ["space_git", "git: fatal: bad object 9ba69398dda0d120c161ed3494e871a1af028867"],
       ["space_net_check", "getaddrinfo ENOTFOUND kuponista.pages.dev"]
-    ] as const) expect(historicalToolHold(tool, error), `${tool}: ${error}`).toBe(true);
-    expect(historicalToolHold("space_mail_campaign_resume", "Cannot read properties of undefined (reading 'status')")).toBe(false);
+    ] as const) expectStoredHolds(tool, [error]);
+    expectStoredHolds("space_mail_campaign_resume", [], ["Cannot read properties of undefined (reading 'status')"]);
   });
 
   // 20/11 (fourth pass): a plan map answer is held live; past remote status lines read as the holds their calls are now.
@@ -92,23 +92,23 @@ describe("Daily Nous errors 20/11", () => {
       ["space_plan_update", "Plan clipboard:vStwchpvnWec is not an open plan."],
       ["space_plan_update", "The dependency would loop: clipboard:a -> clipboard:b -> clipboard:a."],
       ["space_ask_operator", "An approved decision cannot decide a design copilot's review: the items it decides are mail review, mail rule."]
-    ] as const) expect(historicalToolHold(tool, error), `${tool}: ${error}`).toBe(true);
+    ] as const) expectStoredHolds(tool, [error]);
     for (const [tool, error] of [
       ["space_remote", "That SpaceApp closed the link: it refused a message."],
       ["space_remote", "No address of that SpaceApp answered (https://example.invalid): Unexpected server response: 502."]
       // The 40 s web search wording is held since 22/11 (fixed by d9bc59a333; nous-tool-errors-1122.test.ts).
-    ] as const) expect(historicalToolHold(tool, error), `${tool}: ${error}`).toBe(false);
+    ] as const) expectStoredHolds(tool, [], [error]);
   });
 
   // 20/11 (fifth pass): the gate's ops.logs failures and the bare no-match, whose wordings no longer occur, are held; today's wordings count.
   it("holds the old ops.logs fallback and the bare no-match, and counts their wordings of today", () => {
-    expect(historicalToolHold("space_execute", "FAILED ops.logs: The protected adapter did not complete this control.")).toBe(true);
-    expect(historicalToolHold("space_send_to_pane", "No panes match this selection.")).toBe(true);
+    expectStoredHolds("space_execute", ["FAILED ops.logs: The protected adapter did not complete this control."]);
+    expectStoredHolds("space_send_to_pane", ["No panes match this selection."]);
     for (const [tool, error] of [
       ["space_execute", "FAILED ops.logs: The protected adapter answered FAILED with no reason; its result is in this receipt's evidence."],
       ["space_execute", "FAILED ops.logs: EXECUTION_FAILED: journalctl exited 1."],
       ["space_send_to_pane", "No panes match this selection. Open panes in this room: Bob (pane:bob00001)."]
-    ] as const) expect(historicalToolHold(tool, error), `${tool}: ${error}`).toBe(false);
+    ] as const) expectStoredHolds(tool, [], [error]);
   });
 
   // 20/11 (sixth pass, 06:54Z): a tab close on a pane Chrome that stopped answering is a target state, held live and in the counted sample.
@@ -117,9 +117,9 @@ describe("Daily Nous errors 20/11", () => {
     const close = (error: Error) => tools({ closeBrowserTab: async () => { throw error; } } as never).execute("space_browser_close_tab", { room: "Felix", pane: "Andy", tabId: "tab:1" }, ctx);
     expect(await close(new SpaceFeatureDisabledError("BROWSER_UNRESPONSIVE", unresponsive))).toMatchObject({ ok: false, refused: true });
     expect((await close(new Error("Target closed unexpectedly"))).refused).toBeFalsy();
-    expect(historicalToolHold("space_browser_close_tab", unresponsive)).toBe(true);
-    expect(historicalToolHold("space_browser_close_tab", "This pane's Chrome lost its DevTools connection, so the action was not run.")).toBe(true);
-    expect(historicalToolHold("space_browser_close_tab", "Target closed unexpectedly")).toBe(false);
+    expectStoredHolds("space_browser_close_tab", [unresponsive]);
+    expectStoredHolds("space_browser_close_tab", ["This pane's Chrome lost its DevTools connection, so the action was not run."]);
+    expectStoredHolds("space_browser_close_tab", [], ["Target closed unexpectedly"]);
   });
 
   it("reads a restarted CLI again until it is back at its prompt, and names an exited one", async () => {
@@ -133,14 +133,14 @@ describe("Daily Nous errors 20/11", () => {
     const exited = await restart(["EXITED"]);
     expect(exited).toMatchObject({ ok: false, result: expect.stringMatching(/^UNKNOWN Andy: CLI readiness has not been confirmed\. Read again for up to 30 s: state EXITED\.\n/) });
     // The live answer is not the counted 19/11 sample, so it still counts.
-    expect(historicalToolHold("space_restart_pane", exited.result)).toBe(false);
+    expectStoredHolds("space_restart_pane", [], [exited.result]);
   });
 
   it("a restart whose CLI did not stop says close and reopen, never restart again (Daily Nous errors 4/12 06:55 Dino/Dana)", async () => {
-    const answer = (detail: string) => ({ ok: false, display: "Could not restart", result: JSON.stringify({ status: "UNKNOWN", operationId: "op", results: [{ paneId: pane.id, status: "UNKNOWN", detail }] }) });
-    const restart = (detail: string) => tools({ roomTool: vi.fn(async () => answer(detail)) } as never).execute("space_restart_pane", { room: "Felix", panes: ["Andy"] }, ctx);
-    // Since the restart forces the CLI out itself (space-control RAIL_CLI_NOT_RESTARTED), what is left is refused with the way out (pane-restart.ts).
-    const stuck = await restart("The CLI did not restart even when forced: it still runs.");
+    const answer = (detail: string, code?: string) => ({ ok: false, display: "Could not restart", result: JSON.stringify({ status: "UNKNOWN", operationId: "op", results: [{ paneId: pane.id, status: "UNKNOWN", detail, evidence: { code } }] }) });
+    const restart = (detail: string, code?: string) => tools({ roomTool: vi.fn(async () => answer(detail, code)) } as never).execute("space_restart_pane", { room: "Felix", panes: ["Andy"] }, ctx);
+    // Since the restart forces the CLI out itself (space-control CLI_NOT_REPLACED), what is left is refused with the way out (pane-restart.ts).
+    const stuck = await restart("The CLI still runs.", "CLI_NOT_REPLACED");
     expect(stuck).toMatchObject({ ok: false, refused: true });
     expect(stuck.result).toMatch(/Do not restart it again\. Next: close it \(space_close_pane\), open a new pane .*\(space_open_panes\)/);
     expect(stuck.result).not.toContain("restart it once more");
@@ -159,13 +159,13 @@ describe("Daily Nous errors 20/11", () => {
       ["space_ask_operator", "\"revise\" is not a decision a mail copilot's review takes: use approve, edit, reject. Waiting in the mail copilot now: REVIEW mailrev:exampleRev31"],
       ["space_restart_pane", "UNKNOWN Andy: CLI readiness has not been confirmed."],
       ["space_restart_pane", "UNKNOWN Andy: CLI readiness has not been confirmed.\nRead the pane (space_read_pane): if its CLI is back at a prompt, the restart took"]
-    ] as const) expect(historicalToolHold(tool, error), `${tool}: ${error}`).toBe(true);
+    ] as const) expectStoredHolds(tool, [error]);
     // Today's wordings of real failures keep counting.
     for (const [tool, error] of [
       ["space_send_to_pane", "Not sent: the send: No panes match this selection. Open panes in this room: Bob (pane:bob00001). (read the pane (space_read_pane) before sending again)."],
       ["space_web_read", "GET https://a.example → redirect loop, https://a.example → https://b.example → https://a.example"],
       ["space_restart_pane", "FAILED Andy: CLI host session cli_session:x is EXITED."]
-    ] as const) expect(historicalToolHold(tool, error), `${tool}: ${error}`).toBe(false);
+    ] as const) expectStoredHolds(tool, [], [error]);
   });
 
   it("holds a purchase ask while \"Never buy\" is on, before any decision exists, with or without an action (Daily Nous errors 23/11)", async () => {
@@ -175,15 +175,19 @@ describe("Daily Nous errors 20/11", () => {
     const tools = createNousTools({ ask, decisions: async () => [], rooms: async () => [room], listPanes: async () => [pane],
       allowances: async () => ({ promote: false, warm: false, neverBuy }) } as unknown as NousToolDeps);
     const question = (title: string, extra: Record<string, unknown> = {}) => tools.execute("space_ask_operator", { category: "EXTERNAL", title, body: "Kate pays on car.gr.",
-      recommendation: "Ναι. Πρόβλεψη: ναι (70%)", checked: ["car.gr: the promotion page"], refs: { planId: "clipboard:PW27POretOHM", site: "car.gr" }, ...extra }, ctx);
+      recommendation: "Ναι.", prediction: { optionId: "approve", confidence: 70 }, checked: ["car.gr: the promotion page"], refs: { planId: "clipboard:PW27POretOHM", site: "car.gr" }, ...extra }, ctx);
     const held = { ok: false, refused: true, display: 'Not asked: "Never buy" is on', result: expect.stringContaining(NEVER_BUY_ANSWER) };
     expect(await question("car.gr: ποια επιλογή προώθησης να αγοράσουμε; 4,99 €")).toMatchObject(held);
     expect(await question("car.gr: αγορά One-click προώθησης 4,99 €", { action: { type: "PANE_TEXT", roomId: room.id, paneId: pane.id, text: "pay the One-click", mode: "PROMPT" } })).toMatchObject(held);
+    // Φ1.6: declared effects decide alone, in any wording.
+    expect(await question("car.gr: βάζουμε την αγγελία πρώτη;", { effects: ["PURCHASE"] })).toMatchObject(held);
+    expect((await question("Να πληρώσει ο πελάτης την αγγελία πριν την παράδοση; 450 €, αγορά με κάρτα", { effects: [] })).ok).toBe(true);
+    expect(ask).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ effects: [] }));
     // Not a purchase, or the operator turned the rule off: asked.
     expect((await question("car.gr: ποια φωτογραφία να μπει πρώτη;")).ok).toBe(true);
     neverBuy = false;
     expect((await question("car.gr: αγορά One-click προώθησης 4,99 €")).ok).toBe(true);
-    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask).toHaveBeenCalledTimes(3);
   });
 
   // Operator 26/11 14:36 BKK: a wait asking the operator for decisions is held until each is its own decision, named on the wait by id.

@@ -1,8 +1,8 @@
 import {
-  gatewayHeadroomHistorySchema, gatewayHeadroomLifetimeSchema, gatewayHeadroomSessionSchema, gatewayPools, type GatewayAccount, type GatewayCompressionMode,
+  gatewayHeadroomHistorySchema, gatewayHeadroomLifetimeSchema, gatewayHeadroomSessionSchema, gatewayPools, isRateLimitCode, type GatewayAccount, type GatewayCompressionMode,
   type GatewayHeadroomHistory, type GatewayHeadroomLifetime, type GatewayHeadroomSession, type GatewayRequestLog
 } from "@space/contracts";
-import type { GatewayCompressionRow, GatewayCompressionSignalRow, GatewayRepository, GatewaySavingsDailyRow } from "@space/db";
+import { GATEWAY_CACHE_TTL_MS, gatewayCacheMisses, type GatewayCompressionRow, type GatewayCompressionSignalRow, type GatewayRepository, type GatewaySavingsDailyRow } from "@space/db";
 import { inputPrices } from "@space/gateway";
 
 /**
@@ -10,19 +10,16 @@ import { inputPrices } from "@space/gateway";
  * (since the gateway worker started), the Lifetime view and the Historical view, with the same quantities and
  * formulas. Headroom keeps a JSON file; Space Gateway reads its request logs and rollups. Differences:
  * - Prefix-cache misses add "account switch" (a load balancer can move a conversation), next to TTL expiry and prefix change.
- * - "Prefix freeze" does not apply: only the live part of a request is ever compressed, so the cached prefix never changes.
+ * - No "prefix freeze": every tool result of a conversation is compressed alike on every turn, so its prefix stays the same while the result is cached.
  * - Unpriced models (no list price) count tokens but no dollars.
  */
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const RATE_LIMIT_CODES = new Set(["rate_limit_exceeded", "usage_limit_reached", "rate_limit_error", "http_429"]);
 /** Provider cache prices relative to input, as Headroom's session view (Anthropic 0.1 read / 1.25 write, OpenAI 0.5 / 1, Gemini 0.1 / 1). */
 const cacheMultipliers: Record<string, { read: number; write: number }> = {
   CLAUDE: { read: 0.1, write: 1.25 }, ANTHROPIC_API: { read: 0.1, write: 1.25 }, CODEX: { read: 0.5, write: 1 }, OPENAI_API: { read: 0.5, write: 1 },
   ANTIGRAVITY: { read: 0.1, write: 1 }, GOOGLE_AI: { read: 0.1, write: 1 }
 };
-/** Idle time after which a provider prompt cache has expired (Anthropic's default five minutes). */
-const CACHE_TTL_MS = 5 * 60_000;
 
 const round = (value: number, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
 const pct = (part: number, whole: number) => (whole > 0 ? Math.min(100, round((part / whole) * 100)) : 0);
@@ -49,8 +46,11 @@ function priceOf(model: string, provider: string) {
   return prices ? { input: prices.input / 1e6, cached: prices.cachedInput / 1e6 } : null;
 }
 
-/** Reads request logs newest first, page by page, up to a limit. */
-export async function logsSince(repository: GatewayRepository, since: string, limit = 20_000): Promise<{ rows: GatewayRequestLog[]; sampled: boolean }> {
+/**
+ * Reads request logs newest first, page by page. Technical: whole rows sit in the API's memory for the Session view's percentiles (~90,000 a day, 12/2026),
+ * so past the limit `sampled` says so in the view; the Lifetime view counts every request and the Gateway logs view pages them.
+ */
+async function logsSince(repository: GatewayRepository, since: string, limit = 20_000): Promise<{ rows: GatewayRequestLog[]; sampled: boolean }> {
   const rows: GatewayRequestLog[] = [];
   let beforeId: number | null = null;
   while (rows.length < limit) {
@@ -60,26 +60,6 @@ export async function logsSince(repository: GatewayRepository, since: string, li
     beforeId = Number(page[page.length - 1]!.id);
   }
   return { rows: rows.slice(0, limit), sampled: true };
-}
-
-/** Cache misses on conversations (same sticky key) that had cache traffic the time before. */
-export function cacheMisses(logs: GatewayRequestLog[]) {
-  const misses = { ttlExpiry: 0, accountSwitch: 0, prefixChange: 0 };
-  const byKey = new Map<string, GatewayRequestLog[]>();
-  for (const log of logs) if (log.stickyKeyHash && log.status === "success") byKey.set(log.stickyKeyHash, [...(byKey.get(log.stickyKeyHash) ?? []), log]);
-  for (const series of byKey.values()) {
-    series.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
-    for (let index = 1; index < series.length; index += 1) {
-      const previous = series[index - 1]!;
-      const current = series[index]!;
-      const previousCache = (previous.cachedInputTokens ?? 0) + (previous.cacheCreationTokens ?? 0);
-      if (previousCache === 0 || (current.cachedInputTokens ?? 0) > 0) continue;
-      if (Date.parse(current.requestedAt) - Date.parse(previous.requestedAt) > CACHE_TTL_MS) misses.ttlExpiry += 1;
-      else if (previous.accountId && current.accountId && previous.accountId !== current.accountId) misses.accountSwitch += 1;
-      else misses.prefixChange += 1;
-    }
-  }
-  return misses;
 }
 
 function prefixCache(logs: GatewayRequestLog[]) {
@@ -118,7 +98,7 @@ function prefixCache(logs: GatewayRequestLog[]) {
       return { provider, requests: entry.requests, readTokens: entry.read, writeTokens: entry.write, readDiscountPercent: round((1 - multipliers.read) * 100),
         writePremiumPercent: round(Math.max(0, multipliers.write - 1) * 100), busts: entry.busts, netUsd: round(entry.savedUsd - entry.premiumUsd, 6) };
     }).sort((a, b) => b.requests - a.requests),
-    misses: cacheMisses(logs)
+    misses: gatewayCacheMisses(logs)
   };
 }
 
@@ -126,7 +106,7 @@ function clientUsage(groups: Map<string, { requests: number; before: number; aft
   return [...groups].map(([key, entry]) => ({
     key, requests: entry.requests, beforeTokens: entry.before, afterTokens: entry.after, savedTokens: entry.saved, outputTokens: entry.output,
     savingsPercent: pct(entry.saved, entry.before), shareOfSavedPercent: pct(entry.saved, totalSaved), shareOfRequestsPercent: pct(entry.requests, totalRequests)
-  })).sort((a, b) => b.savedTokens - a.savedTokens || b.beforeTokens - a.beforeTokens || b.requests - a.requests).slice(0, 100);
+  })).sort((a, b) => b.savedTokens - a.savedTokens || b.beforeTokens - a.beforeTokens || b.requests - a.requests);
 }
 
 function stageRows(signals: GatewayCompressionSignalRow[]) {
@@ -216,10 +196,10 @@ export async function buildHeadroomSession(input: {
   });
   const codexPool = gatewayPools(input.accounts, now).find((pool) => pool.provider === "CODEX");
 
+  const limited = logs.filter((log) => log.status !== "success" && isRateLimitCode(log.errorCode)).length;
   return gatewayHeadroomSessionSchema.parse({
     since: input.startedAt, generatedAt: iso(now), compressionMode: input.compressionMode, sampled,
-    requests: { total: logs.length, completed: ok.length, failed: logs.length - ok.length,
-      rateLimited: logs.filter((log) => RATE_LIMIT_CODES.has(log.errorCode ?? "")).length, cached: ok.filter((log) => (log.cachedInputTokens ?? 0) > 0).length },
+    requests: { total: logs.length, completed: ok.length, failed: logs.length - ok.length - limited, rateLimited: limited, cached: ok.filter((log) => (log.cachedInputTokens ?? 0) > 0).length },
     live: input.live,
     tokens: { input: inputTokens, output: sum(logs, (log) => log.outputTokens), cachedInput: sum(logs, (log) => log.cachedInputTokens),
       cacheWrites: sum(logs, (log) => log.cacheCreationTokens), compressedBefore: before, compressedAfter: after, saved, shadowSaved: Math.max(0, shadowSaved),
@@ -239,7 +219,8 @@ export async function buildHeadroomSession(input: {
     agents: clientUsage(agents, saved, logs.length),
     providers: [...providers].map(([provider, requests]) => ({ provider, requests })).sort((a, b) => b.requests - a.requests),
     models: [...models].map(([model, entry]) => ({ model, requests: entry.requests, savedTokens: entry.saved, sentTokens: entry.sent,
-      reductionPercent: pct(entry.saved, entry.saved + entry.sent) })).sort((a, b) => b.savedTokens - a.savedTokens || b.requests - a.requests).slice(0, 100),
+      reductionPercent: pct(entry.saved, entry.saved + entry.sent) })).sort((a, b) => b.savedTokens - a.savedTokens || b.requests - a.requests),
+    // The newest 25 requests as a preview; the Gateway logs view (/api/admin/gateway/logs) pages every one.
     recent: rows.slice(0, 25),
     rateLimits: input.accounts.filter((account) => account.provider === "CODEX").map((account) => ({ accountId: account.id, label: account.alias ?? account.label,
       planType: account.planType, primary: account.primaryWindow, secondary: account.secondaryWindow, resetCredits: account.resetCreditsAvailable })),
@@ -264,8 +245,8 @@ function dollars(rows: GatewaySavingsDailyRow[]) {
 
 export async function buildHeadroomLifetime(input: { repository: GatewayRepository; now: number }): Promise<GatewayHeadroomLifetime> {
   const { repository, now } = input;
-  const [days, signals, recent] = await Promise.all([repository.savingsDaily(), repository.compressionSignalsSince("2000-01-01T00:00:00.000Z"),
-    logsSince(repository, iso(now - 7 * DAY))]);
+  const [days, signals, misses] = await Promise.all([repository.savingsDaily(), repository.compressionSignalsSince("2000-01-01T00:00:00.000Z"),
+    repository.cacheMissesSince(iso(now - 7 * DAY))]);
   const total = (pick: (row: GatewaySavingsDailyRow) => number) => days.reduce((sum, row) => sum + pick(row), 0);
   const requests = total((row) => row.requests);
   const saved = total((row) => row.compressionSaved);
@@ -286,27 +267,24 @@ export async function buildHeadroomLifetime(input: { repository: GatewayReposito
   const modelRows = [...group((row) => row.model)].map(([model, rows]) => ({ model, requests: rows.reduce((sum, row) => sum + row.requests, 0),
     inputTokens: rows.reduce((sum, row) => sum + row.inputTokens, 0), outputTokens: rows.reduce((sum, row) => sum + row.outputTokens, 0),
     savedTokens: rows.reduce((sum, row) => sum + row.compressionSaved, 0) })).sort((a, b) => (b.inputTokens + b.outputTokens) - (a.inputTokens + a.outputTokens));
-  const top = modelRows.slice(0, 100);
-  const rest = modelRows.slice(100);
-  if (rest.length > 0) top.push({ model: "other", requests: rest.reduce((sum, row) => sum + row.requests, 0), inputTokens: rest.reduce((sum, row) => sum + row.inputTokens, 0),
-    outputTokens: rest.reduce((sum, row) => sum + row.outputTokens, 0), savedTokens: rest.reduce((sum, row) => sum + row.savedTokens, 0) });
+  const top = modelRows;
   const projects = [...group((row) => row.project)].filter(([project]) => project !== "").map(([project, rows]) => {
     const projectSaved = rows.reduce((sum, row) => sum + row.compressionSaved, 0);
     const projectInput = rows.reduce((sum, row) => sum + row.inputTokens, 0);
     return { project, requests: rows.reduce((sum, row) => sum + row.requests, 0), savedTokens: projectSaved, savedUsd: dollars(rows).savedUsd, inputTokens: projectInput,
       inputCostUsd: round(rows.reduce((sum, row) => sum + row.costUsd, 0), 6), lastDay: rows.reduce((last, row) => (row.day > last ? row.day : last), ""),
       savingsPercent: pct(projectSaved, projectSaved + projectInput) };
-  }).sort((a, b) => b.savedTokens - a.savedTokens || b.lastDay.localeCompare(a.lastDay)).slice(0, 50);
+  }).sort((a, b) => b.savedTokens - a.savedTokens || b.lastDay.localeCompare(a.lastDay));
   const cachedRequests = total((row) => row.cachedRequests);
   return gatewayHeadroomLifetimeSchema.parse({
     since: days[0]?.day ?? null, generatedAt: iso(now),
-    requests: { total: requests, completed: requests - total((row) => row.failed), failed: total((row) => row.failed), rateLimited: total((row) => row.rateLimited), cached: cachedRequests },
+    requests: { total: requests, completed: requests - total((row) => row.failed), failed: Math.max(0, total((row) => row.failed) - total((row) => row.rateLimited)), rateLimited: total((row) => row.rateLimited), cached: cachedRequests },
     tokens: { input: inputTokens, output: total((row) => row.outputTokens), attemptedInput: inputTokens + saved, saved, shadowSaved: total((row) => row.shadowSaved),
       savingsPercent: inputTokens + saved > 0 ? pct(saved, inputTokens + saved) : null },
     cost: { apiCostUsd: round(total((row) => row.costUsd), 6), compressionSavedUsd: money.savedUsd, cacheSavedUsd: money.cacheSavedUsd, unpricedRequests: money.unpriced },
     prefixCache: { requests, cachedRequests, hitRatePercent: requests > 0 ? pct(cachedRequests, requests) : null, readTokens: total((row) => row.cachedInputTokens),
-      writeTokens: total((row) => row.cacheCreationTokens), busts: total((row) => row.cacheBusts), bustTokens: total((row) => row.cacheBustTokens), ttlMinutes: CACHE_TTL_MS / 60_000 },
-    misses: cacheMisses(recent.rows),
+      writeTokens: total((row) => row.cacheCreationTokens), busts: total((row) => row.cacheBusts), bustTokens: total((row) => row.cacheBustTokens), ttlMinutes: GATEWAY_CACHE_TTL_MS / 60_000 },
+    misses,
     waste: wasteRows(signals),
     providers: [...group((row) => row.provider)].map(([provider, rows]) => ({ provider, requests: rows.reduce((sum, row) => sum + row.requests, 0),
       inputTokens: rows.reduce((sum, row) => sum + row.inputTokens, 0), outputTokens: rows.reduce((sum, row) => sum + row.outputTokens, 0),
@@ -346,6 +324,7 @@ export async function buildHeadroomHistory(input: { repository: GatewayRepositor
         requests: rows.reduce((sum, row) => sum + row.requests, 0), cumulativeSavedTokens: savedTokens, cumulativeSavedUsd: round(savedUsd, 6), cumulativeApiCostUsd: round(apiCostUsd, 6),
         byModel: [...byModel].map(([model, modelRows]) => ({ model, savedTokens: modelRows.reduce((sum, row) => sum + row.compressionSaved, 0),
           savedUsd: dollars(modelRows).savedUsd, apiCostUsd: round(modelRows.reduce((sum, row) => sum + row.costUsd, 0), 6) }))
+          // The chart's stacked series per bucket (6 stay readable); `models` below lists every model of the range.
           .sort((a, b) => b.savedTokens - a.savedTokens || b.apiCostUsd - a.apiCostUsd).slice(0, 6)
       };
     });
@@ -366,7 +345,7 @@ export async function buildHeadroomHistory(input: { repository: GatewayRepositor
       const apiCostUsd = round(rows.reduce((sum, row) => sum + row.costUsd, 0), 6);
       const savedUsd = dollars(rows).savedUsd;
       return { model, savedTokens: rows.reduce((sum, row) => sum + row.compressionSaved, 0), apiCostUsd, savedUsd, costWithoutUsd: round(apiCostUsd + savedUsd, 6) };
-    }).sort((a, b) => b.savedTokens - a.savedTokens || b.apiCostUsd - a.apiCostUsd).slice(0, 200),
+    }).sort((a, b) => b.savedTokens - a.savedTokens || b.apiCostUsd - a.apiCostUsd),
     retention: { requestLogDays: input.retentionDays, rollups: "kept" }
   });
 }

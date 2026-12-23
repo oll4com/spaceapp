@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { createDailyPickerCatalog } from '../src/daily-picker-catalog.js';
 import { createPickerCatalogCache } from '../src/picker-catalog-cache.js';
-import { createNativeCliModelCatalog } from '../src/cli-native-model-picker.js';
+import { createNativeCliModelCatalog } from '../src/cli-adapters/model-picker.js';
 
 const model = (id: string) => ({id,displayName:id,isDefault:false,defaultReasoningEffort:'low',supportedReasoningEfforts:['low','high']});
 const command = '/opt/spaceapp/bin/gemini-vscode-parity';

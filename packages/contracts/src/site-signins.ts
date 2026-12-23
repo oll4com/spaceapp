@@ -33,6 +33,7 @@ const text = (max: number) => z.string().trim().max(max).nullable().optional();
 export const siteSigninFieldsSchema = z.object({
   method: z.enum(["GOOGLE", "APPLE", "LINKEDIN", "GITHUB", "MICROSOFT", "VAULT_LOGIN", "EMAIL_CODE", "OTHER"]).optional(),
   googleAccountEmail: z.email().max(320).nullable().optional(), browserProfileId: text(200), siteAccountEmail: z.email().max(320).nullable().optional(),
+  // format: id-prefix
   username: text(320), vaultHandle: z.string().regex(/^vault_(?:item|pending|key):[a-zA-Z0-9_-]+$/).max(200).nullable().optional(),
   mailbox: text(500), mfa: text(200), notes: text(500)
 }).strict();

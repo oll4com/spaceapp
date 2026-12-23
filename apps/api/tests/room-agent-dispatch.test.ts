@@ -30,7 +30,7 @@ function fixture() {
 describe("Room Agent direct dispatch", () => {
   it("claims a complete pane phrase once, opens one batch without a model and validates the original payload on retry", async () => {
     const c = fixture();
-    const content = "Άνοιξε 2 codex panes";
+    const content = "/open 2 codex";
     const results = await Promise.all([1, 2].map(() => c.service.send(c.room.id, content, "direct:open", "trace:open", actor)));
     expect(results.map(result => result.directCommand?.status).sort()).toEqual(["COMPLETED", "REPLAYED"]);
     expect(c.store.listPanes(c.room.id)).toHaveLength(2);
@@ -38,20 +38,20 @@ describe("Room Agent direct dispatch", () => {
     expect(c.store.getRoomAgentRequest(c.room.id, "direct:open")).toMatchObject({ directAction: { type: "OPEN_PANES", counts: { codex: 2 } }, requestFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
     await c.service.send(c.room.id, content, "direct:open", "trace:retry", actor);
     expect(c.store.listPanes(c.room.id)).toHaveLength(2);
-    await expect(c.service.send(c.room.id, "open 1 codex pane", "direct:open", "trace:changed", actor)).rejects.toThrow("different actor or payload");
+    await expect(c.service.send(c.room.id, "/open 1 codex", "direct:open", "trace:changed", actor)).rejects.toThrow("different actor or payload");
     await expect(c.service.send(c.room.id, content, "direct:open", "trace:changed", { ...actor, holderId: "user:other" })).rejects.toThrow("different actor or payload");
   });
   it("does not block independent playback while a search is still running", async () => {
     const c = fixture();
     let finishSearch!: () => void;
     c.navigate.mockImplementationOnce(() => new Promise<void>(resolve => { finishSearch = resolve; }));
-    const search = c.service.send(c.room.id, "search on browser: books", "direct:search", "trace:search", actor);
+    const search = c.service.send(c.room.id, "/search books", "direct:search", "trace:search", actor);
     await vi.waitFor(() => expect(c.navigate).toHaveBeenCalledOnce());
-    const music = await c.service.send(c.room.id, "pause music", "direct:pause", "trace:pause", actor);
+    const music = await c.service.send(c.room.id, "/music pause", "direct:pause", "trace:pause", actor);
     expect(music.directCommand).toMatchObject({ status: "CLIENT_PENDING", music: { action: "PAUSE" } });
     const ack = await c.service.acknowledgeCommand(c.room.id, "direct:pause", true);
     expect(ack.messages.some(message => message.content === "Playback control applied.")).toBe(true);
-    expect((await c.service.send(c.room.id, "pause music", "direct:pause", "trace:retry", actor)).directCommand?.music).toBeUndefined();
+    expect((await c.service.send(c.room.id, "/music pause", "direct:pause", "trace:retry", actor)).directCommand?.music).toBeUndefined();
     finishSearch(); await search;
   });
   it("recovers an accepted batch after a lost transcript write without repeating the panes", async () => {
@@ -117,15 +117,15 @@ describe("typed room commands", () => {
 it("uses only the application's selected room browser and rejects a retargeted retry", async () => {
   const c = fixture();
   const browsers = c.store.createPanes([1, 2].map(() => ({ roomId: c.room.id, title: "Browser", mode: "BROWSER" })));
-  await c.service.send(c.room.id, "search on browser: books", "selected:browser", "trace:first", actor, browsers[1]!.id);
+  await c.service.send(c.room.id, "/search books", "selected:browser", "trace:first", actor, browsers[1]!.id);
   expect(c.navigate.mock.calls[0]?.[0].id).toBe(browsers[1]!.id);
   const restarted = createRoomAgentService(c.serviceOptions);
-  await restarted.send(c.room.id, "search on browser: books", "selected:browser", "trace:retry", actor, browsers[1]!.id);
-  await expect(restarted.send(c.room.id, "search on browser: books", "selected:browser", "trace:retarget", actor, browsers[0]!.id)).rejects.toThrow("different browser target");
+  await restarted.send(c.room.id, "/search books", "selected:browser", "trace:retry", actor, browsers[1]!.id);
+  await expect(restarted.send(c.room.id, "/search books", "selected:browser", "trace:retarget", actor, browsers[0]!.id)).rejects.toThrow("different browser target");
   expect(c.navigate).toHaveBeenCalledOnce();
-  const missing = await c.service.send(c.room.id, "search on browser: books", "selected:missing", "trace:missing", actor, "pane:other-room");
+  const missing = await c.service.send(c.room.id, "/search books", "selected:missing", "trace:missing", actor, "pane:other-room");
   expect(missing.directCommand?.status).toBe("FAILED");
-  const ambiguous = await c.service.send(c.room.id, "search on browser: books", "selected:ambiguous", "trace:ambiguous", actor);
+  const ambiguous = await c.service.send(c.room.id, "/search books", "selected:ambiguous", "trace:ambiguous", actor);
   expect(ambiguous.directCommand?.status).toBe("FAILED");
   expect(c.navigate).toHaveBeenCalledOnce();
 });
@@ -147,4 +147,6 @@ it("reads a runtime cached as signed out fresh once before refusing a pane open 
   const ready = vi.fn(async () => registry("READY"));
   await createRoomPaneCommands({ ...base, discover: ready }).resolve(room.id, claude);
   expect(ready).toHaveBeenCalledOnce();
+  await expect(createRoomPaneCommands({ ...base, discover: ready, checkGeminiQuota: async () => ({ allowed: false, reason: "Spent." }) })
+    .resolve(room.id, [{ mode: "TERMINAL", terminalRuntimeId: "cli:gemini" }])).rejects.toMatchObject({ message: "Gemini: Spent.", holdCode: "GEMINI_NO_QUOTA" });
 });

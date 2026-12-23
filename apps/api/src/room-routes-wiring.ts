@@ -35,6 +35,7 @@ type RoomRoutesDeps = Pick<List, "readDashboardAgents" | "visibleCliRuntimeIds">
     defaultRouteRateLimitOptions: List["routeOptions"] & Shares["routeOptions"] & Proof["routeOptions"] & Manage["routeOptions"];
     assertPaneMayClose?: Manage["assertPaneMayClose"];
     nousNotice?: Manage["nousNotice"];
+    closePaneWork?: Manage["closePaneWork"];
     notifications: Pick<SpaceNotificationsRepository, "list">;
   };
 
@@ -97,10 +98,10 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomRoutesDeps) {
   const publish = (event: Event) => eventBus.publish(event);
   registerRoomManagementRoutes(app, {
     config, store, browserSessionManager, cliTerminalManager, routeOptions: defaultRouteRateLimitOptions,
-    assertRoomAccess, cliRenderAi, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, assertPaneMayClose: deps.assertPaneMayClose, nousNotice: deps.nousNotice, publish
+    assertRoomAccess, cliRenderAi, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, assertPaneMayClose: deps.assertPaneMayClose, nousNotice: deps.nousNotice, publish, closePaneWork: deps.closePaneWork
   });
   // Abandoned Agent Proof rooms delete themselves through the same path as DELETE /api/rooms/:id (operator 2/11 10:04 BKK).
-  const deleteDeps = { config, store, browserSessionManager, cliTerminalManager, cliRenderAi, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, assertPaneMayClose: deps.assertPaneMayClose, publish };
+  const deleteDeps = { config, store, browserSessionManager, cliTerminalManager, cliRenderAi, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, assertPaneMayClose: deps.assertPaneMayClose, publish, closePaneWork: deps.closePaneWork };
   const sweepProofRooms = async () => {
     for (const room of await idleProofRooms({ store, readDetails: async (roomId) => (await readDashboardAgents(roomId)).details })) {
       const traceId = makeSpaceId("trace");

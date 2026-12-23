@@ -7,6 +7,7 @@ import { DockButton, DockSearch, DockState, useDockConfirm } from "../dock-kit/D
 import type { MailThreadRef } from "../mail-copilot-pane/MailThreadDialog.js";
 import { ArrowLeft, ChevronRight, Mail, Pin, PinOff, Plus, RefreshCw } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Contacts (operator 3/12, nous_msg:928678b24d964c59ac46a899, plan clipboard:D-VJNPQKyV41): the companies we had mail with, then a company's
@@ -63,8 +64,8 @@ function CompanyList({ active, t, onOpen }: { active: boolean; t: T; onOpen(id: 
   useEffect(() => {
     if (!active) return;
     const first = window.setTimeout(() => void load(), 250);
-    const timer = window.setInterval(() => void load(), catchingUp ? CATCH_UP_POLL_MS : POLL_MS);
-    return () => { window.clearTimeout(first); window.clearInterval(timer); };
+    const stopPoll = startVisiblePoll(() => void load(), catchingUp ? CATCH_UP_POLL_MS : POLL_MS);
+    return () => { window.clearTimeout(first); stopPoll(); };
   }, [active, load, catchingUp]);
 
   if (error && !listing) return <><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></>;

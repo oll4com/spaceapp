@@ -24,6 +24,8 @@ import {
   type KeyboardEvent
 } from "react";
 import { api } from "../../api.js";
+import { formatAppDateTime, formatAppTime } from "../date-time-settings/date-time-settings.js";
+import { formatRelativeTime } from "./service-time.js";
 import "./service-control.css";
 
 export interface SystemServicesClient {
@@ -65,46 +67,12 @@ function enabledLabel(unit: SystemServiceUnit): string {
   return unit.unitFileState ?? "—";
 }
 
-function enabledBadgeTone(state: string | null): string {
-  if (!state) return "badge-neutral";
-  if (state === "enabled" || state === "enabled-runtime") return "badge-enabled";
-  if (state === "disabled") return "badge-disabled";
-  if (state === "static") return "badge-static";
-  if (state === "masked") return "badge-masked";
-  return "badge-neutral";
-}
-
-function formatRelativeTime(isoString: string): string {
-  const targetMs = new Date(isoString).getTime();
-  if (!Number.isFinite(targetMs)) return "";
-  const diffMs = targetMs - Date.now();
-  if (diffMs < 0) {
-    const passedSec = Math.floor(-diffMs / 1000);
-    if (passedSec < 60) return `${passedSec}s ago`;
-    const passedMin = Math.floor(passedSec / 60);
-    if (passedMin < 60) return `${passedMin}m ago`;
-    const passedHr = Math.floor(passedMin / 60);
-    return `${passedHr}h ago`;
-  }
-  const sec = Math.floor(diffMs / 1000);
-  if (sec < 60) return `in ${sec}s`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `in ${min}m`;
-  const hr = Math.floor(min / 60);
-  const remMin = min % 60;
-  if (hr < 24) return remMin > 0 ? `in ${hr}h ${remMin}m` : `in ${hr}h`;
-  const days = Math.floor(hr / 24);
-  return `in ${days}d`;
-}
-
-function formatNextRun(unit: SystemServiceUnit): { full: string; relative: string } | null {
-  if (unit.type !== "timer" || !unit.timerNextElapse) return null;
-  const d = new Date(unit.timerNextElapse);
-  if (!Number.isFinite(d.getTime())) return null;
-  return {
-    full: d.toLocaleString(),
-    relative: formatRelativeTime(unit.timerNextElapse)
-  };
+function rowTime(at: string | null | undefined): { exact: string; full: string; relative: string } | null {
+  return at ? {
+    exact: formatAppDateTime(at, { includeSeconds: true }),
+    full: formatAppDateTime(at),
+    relative: formatRelativeTime(at)
+  } : null;
 }
 
 function useCurrentTheme() {
@@ -287,15 +255,7 @@ export function SystemServicesDialog({
   const activeUnits = useMemo(() => filteredUnits.filter((u) => u.activeState === "active"), [filteredUnits]);
   const inactiveUnits = useMemo(() => filteredUnits.filter((u) => u.activeState !== "active"), [filteredUnits]);
 
-  // Compute distribution percentages for visual meter
-  const totalCount = snapshot?.summary.total || 1;
-  const activeCount = snapshot?.summary.active || 0;
-  const inactiveCount = snapshot?.summary.inactive || 0;
   const failedCount = snapshot?.summary.failed || 0;
-
-  const activePct = Math.round((activeCount / totalCount) * 100);
-  const inactivePct = Math.round((inactiveCount / totalCount) * 100);
-  const failedPct = Math.round((failedCount / totalCount) * 100);
 
   const isFiltered = filter !== "all" || Boolean(search.trim());
 
@@ -326,7 +286,7 @@ export function SystemServicesDialog({
           </span>
           <div className="service-control-header-text">
             <h2>System services</h2>
-            <p>Space and memory systemd services on public-host: status, schedule and enabled state.</p>
+            <p>Every Space service on this server: its state, last restart and schedule.</p>
           </div>
           <button
             ref={closeRef}
@@ -353,69 +313,6 @@ export function SystemServicesDialog({
 
         {snapshot ? (
           <>
-            {/* Visual Graphic Distribution Meter ("γραφικά theme") */}
-            <div className="service-control-distribution" aria-label="Services distribution breakdown">
-              <div className="service-distribution-bar">
-                {activeCount > 0 ? (
-                  <button
-                    type="button"
-                    className={`service-bar-segment is-active ${filter === "active" ? "is-selected" : ""}`}
-                    style={{ width: `${(activeCount / totalCount) * 100}%` }}
-                    onClick={() => setFilter(filter === "active" ? "all" : "active")}
-                    title={`Active: ${activeCount} (${activePct}%) - Click to filter`}
-                  >
-                    <span className="sr-only">{activeCount} active</span>
-                  </button>
-                ) : null}
-                {inactiveCount > 0 ? (
-                  <button
-                    type="button"
-                    className={`service-bar-segment is-inactive ${filter === "inactive" ? "is-selected" : ""}`}
-                    style={{ width: `${(inactiveCount / totalCount) * 100}%` }}
-                    onClick={() => setFilter(filter === "inactive" ? "all" : "inactive")}
-                    title={`Inactive: ${inactiveCount} (${inactivePct}%) - Click to filter`}
-                  >
-                    <span className="sr-only">{inactiveCount} inactive</span>
-                  </button>
-                ) : null}
-                {failedCount > 0 ? (
-                  <button
-                    type="button"
-                    className={`service-bar-segment is-failed ${filter === "failed" ? "is-selected" : ""}`}
-                    style={{ width: `${(failedCount / totalCount) * 100}%` }}
-                    onClick={() => setFilter(filter === "failed" ? "all" : "failed")}
-                    title={`Failed: ${failedCount} (${failedPct}%) - Click to filter`}
-                  >
-                    <span className="sr-only">{failedCount} failed</span>
-                  </button>
-                ) : null}
-              </div>
-              <div className="service-distribution-legend">
-                <span className="legend-item tone-ok">
-                  <span className="legend-dot" />
-                  <strong>{activeCount}</strong> active ({activePct}%)
-                </span>
-                <span className="legend-item tone-inactive">
-                  <span className="legend-dot" />
-                  <strong>{inactiveCount}</strong> inactive ({inactivePct}%)
-                </span>
-                {failedCount > 0 ? (
-                  <span className="legend-item tone-bad">
-                    <span className="legend-dot" />
-                    <strong>{failedCount}</strong> failed ({failedPct}%)
-                  </span>
-                ) : null}
-                <span className="legend-item type-item">
-                  <Cpu aria-hidden="true" />
-                  <strong>{snapshot.summary.services}</strong> services
-                </span>
-                <span className="legend-item type-item">
-                  <Clock3 aria-hidden="true" />
-                  <strong>{snapshot.summary.timers}</strong> timers
-                </span>
-              </div>
-            </div>
-
             {/* Interactive Filter Pills ("δεν δουλεύουν οι επιλογές") */}
             <div className="service-control-summary" role="toolbar" aria-label="Filter system services">
               <div className="service-filter-pills" role="radiogroup" aria-label="Service filters">
@@ -500,7 +397,7 @@ export function SystemServicesDialog({
                 </button>
               </div>
               <span className="service-control-sampled">
-                sampled {new Date(snapshot.sampledAt).toLocaleTimeString()}
+                updated {formatAppTime(snapshot.sampledAt)}
               </span>
             </div>
 
@@ -679,16 +576,18 @@ function UnitTable({
     <div className="service-control-table" role="table" aria-label="System services list">
       <div className="service-control-row service-control-row-head" role="row">
         <span role="columnheader">Unit</span>
-        <span role="columnheader">Type</span>
         <span role="columnheader">State</span>
         <span role="columnheader">Enabled</span>
+        <span role="columnheader">Last restart</span>
         <span role="columnheader">Next run</span>
         <span role="columnheader" className="service-col-actions">Actions</span>
       </div>
 
       {units.map((unit) => {
         const isExpanded = expandedUnit === unit.unit;
-        const nextRun = formatNextRun(unit);
+        const nextRun = rowTime(unit.timerNextElapse);
+        // A service's last start is its last restart; a timer has its last run instead.
+        const started = rowTime(unit.type === "timer" ? unit.timerLastTrigger : unit.lastStartedAt);
         const isFailed = unit.activeState === "failed" || unit.subState === "failed";
 
         return (
@@ -716,27 +615,32 @@ function UnitTable({
               </span>
 
               <span role="cell">
-                <span className={`service-type-badge ${unit.type}`}>
-                  {unit.type}
-                </span>
-              </span>
-
-              <span role="cell">
                 <span className={`service-control-state ${stateTone(unit)}`}>
                   <span className="state-pulse-dot" aria-hidden="true" />
                   {stateLabel(unit)}
                 </span>
               </span>
 
-              <span role="cell">
-                <span className={`service-enabled-tag ${enabledBadgeTone(unit.unitFileState)}`}>
+              <span role="cell" className="service-enabled-cell">
+                <span className="service-enabled-tag">
                   {enabledLabel(unit)}
                 </span>
               </span>
 
+              <span role="cell" className="service-next-run-cell service-last-start-cell">
+                {started ? (
+                  <span className="next-run-wrap" title={started.exact}>
+                    <span className="next-run-relative">{started.relative}</span>
+                    <span className="next-run-full">{started.full}</span>
+                  </span>
+                ) : (
+                  <span className="service-text-muted">—</span>
+                )}
+              </span>
+
               <span role="cell" className="service-next-run-cell">
-                {unit.type === "timer" && nextRun ? (
-                  <span className="next-run-wrap" title={nextRun.full}>
+                {nextRun ? (
+                  <span className="next-run-wrap" title={nextRun.exact}>
                     <span className="next-run-relative">{nextRun.relative}</span>
                     <span className="next-run-full">{nextRun.full}</span>
                   </span>
@@ -815,6 +719,12 @@ function UnitTable({
                     <span className="detail-label">Unit File State</span>
                     <span className="detail-value">{unit.unitFileState ?? "—"}</span>
                   </div>
+                  {unit.automaticRestarts !== undefined ? (
+                    <div className="service-detail-item">
+                      <span className="detail-label">Automatic restarts</span>
+                      <span className="detail-value">{unit.automaticRestarts}</span>
+                    </div>
+                  ) : null}
 
                   {unit.type === "timer" ? (
                     <>
@@ -826,7 +736,7 @@ function UnitTable({
                         <span className="detail-label">Next Scheduled Run</span>
                         <span className="detail-value">
                           {unit.timerNextElapse
-                            ? new Date(unit.timerNextElapse).toLocaleString()
+                            ? formatAppDateTime(unit.timerNextElapse, { includeSeconds: true })
                             : "—"}
                         </span>
                       </div>
@@ -834,7 +744,7 @@ function UnitTable({
                         <span className="detail-label">Last Trigger</span>
                         <span className="detail-value">
                           {unit.timerLastTrigger
-                            ? new Date(unit.timerLastTrigger).toLocaleString()
+                            ? formatAppDateTime(unit.timerLastTrigger, { includeSeconds: true })
                             : "—"}
                         </span>
                       </div>

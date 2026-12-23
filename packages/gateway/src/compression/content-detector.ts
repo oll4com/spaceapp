@@ -12,16 +12,17 @@ export interface DetectionResult {
 }
 
 const searchResult = /^[^\s:]+:\d+:/;
+// format: git
 const diffHeader = /^(diff --git|diff --combined |diff --cc |--- a\/|@@\s+-\d+,\d+\s+\+\d+,\d+\s+@@|@@@+\s+-\d+(?:,\d+)?\s+(?:-\d+(?:,\d+)?\s+)+\+\d+(?:,\d+)?\s+@@@+)/;
 const diffChange = /^[+-][^+-]/;
 
 const codePatterns: { name: string; patterns: RegExp[] }[] = [
-  { name: "python", patterns: [/^\s*(def|class|import|from|async def)\s+\w+/, /^\s*@\w+/, /^\s*"""/, /^\s*if __name__\s*==/] },
-  { name: "javascript", patterns: [/^\s*(function|const|let|var|class|import|export)\s+/, /^\s*(async\s+function|=>\s*\{)/, /^\s*module\.exports/] },
-  { name: "typescript", patterns: [/^\s*(interface|type|enum|namespace)\s+\w+/, /^:\s*(string|number|boolean|any|void)\b/] },
-  { name: "go", patterns: [/^\s*(func|type|package|import)\s+/, /^\s*func\s+\([^)]+\)\s+\w+/] },
-  { name: "rust", patterns: [/^\s*(fn|struct|enum|impl|mod|use|pub)\s+/, /^\s*#\[/] },
-  { name: "java", patterns: [/^\s*(public|private|protected)\s+(class|interface|enum)/, /^\s*@\w+/, /^\s*package\s+[\w.]+;/] }
+  { name: "python", patterns: [/^\s*(def|class|import|from|async def)\s+\w+/, /^\s*@\w+/, /^\s*"""/, /^\s*if __name__\s*==/] }, // format: source-code
+  { name: "javascript", patterns: [/^\s*(function|const|let|var|class|import|export)\s+/, /^\s*(async\s+function|=>\s*\{)/, /^\s*module\.exports/] }, // format: source-code
+  { name: "typescript", patterns: [/^\s*(interface|type|enum|namespace)\s+\w+/, /^:\s*(string|number|boolean|any|void)\b/] }, // format: source-code
+  { name: "go", patterns: [/^\s*(func|type|package|import)\s+/, /^\s*func\s+\([^)]+\)\s+\w+/] }, // format: source-code
+  { name: "rust", patterns: [/^\s*(fn|struct|enum|impl|mod|use|pub)\s+/, /^\s*#\[/] }, // format: source-code
+  { name: "java", patterns: [/^\s*(public|private|protected)\s+(class|interface|enum)/, /^\s*@\w+/, /^\s*package\s+[\w.]+;/] } // format: source-code
 ];
 
 /**
@@ -32,6 +33,7 @@ const codePatterns: { name: string; patterns: RegExp[] }[] = [
 const logPatterns = [
   /\b(ERROR|FAIL|FAILED|FATAL|CRITICAL)\b/i,
   /\b(WARN|WARNING)\b/i,
+  // format: test-runner-output
   /^\s*not ok \d+\b|^[#ℹ] fail [1-9]|^\s*[✖✗×] |^test result: FAILED|^\s*\d+ failing\b/u,
   /\b(INFO|DEBUG|TRACE)\b/i,
   /^\s*\d{4}-\d{2}-\d{2}/,
@@ -39,18 +41,25 @@ const logPatterns = [
   /^={3,}|^-{3,}/,
   /^\s*PASSED|^\s*FAILED|^\s*SKIPPED/,
   /^npm ERR!|^yarn error|^cargo error/,
-  /Traceback \(most recent call last\)/,
+  /Traceback \(most recent call last\)/, // format: stack-trace
   /^\s*at\s+[\w.$]+\(/,
+  // format: test-runner-output
   /^\s*ok \d+\b|^[#ℹ] (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) \d|^\s*# Subtest:|^\s*\d+\.\.\d+$/u,
+  // format: test-runner-output
   /^\s*[✓✔] |^\s*(Tests|Test Suites|Test Files|Snapshots):?\s+\d/u,
   /^(--- PASS|=== RUN)|^(ok|FAIL)\s+\S+\s+[\d.]+s$/,
+  // format: test-runner-output
   /^test \S+ \.\.\. (ok|FAILED|ignored)$|^test result: |^\s*\d+ (passing|pending)\b/
 ];
 
+// format: html
 const htmlDoctype = /^\s*<!doctype\s+html/i;
 const htmlTag = /<html[\s>]/i;
+// format: html
 const htmlHead = /<head[\s>]/i;
+// format: html
 const htmlBody = /<body[\s>]/i;
+// format: html
 const htmlStructural = /<(div|span|script|style|link|meta|nav|header|footer|aside|article|section|main)[\s>]/gi;
 
 const plainText = (confidence: number): DetectionResult => ({ contentType: "text", confidence, metadata: {} });

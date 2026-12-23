@@ -455,7 +455,7 @@ describe("ToolbarMetrics", () => {
 
   it("redeems a reset credit in User mode too (operator 2/11: Resets 2 was greyed out)", async () => {
     const client = createClient();
-    render(<ToolbarMetrics environment={environment} client={client} allowChanges={false} />);
+    render(<ToolbarMetrics environment={environment} client={client} />);
 
     fireEvent.mouseEnter(screen.getByRole("button", { name: "ALL 62%" }));
     const panel = await screen.findByRole("region", { name: "Account usage details" });

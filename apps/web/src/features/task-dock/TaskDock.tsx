@@ -20,7 +20,7 @@ import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { AnimatedNumber } from "../ui-controls/AnimatedNumber.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import type { ClipboardItem, CreateTaskItemRequest, TaskItem, TaskScheduleInput, TaskSource } from "@space/contracts";
-import { nextDotScheduleRun, taskObjectiveMaxCharacters, taskTitleMaxCharacters, zonedWallTimeToUtc } from "@space/contracts";
+import { nextDotScheduleRun, TASK_PANE_CLOSED, taskObjectiveMaxCharacters, taskTitleMaxCharacters, zonedWallTimeToUtc } from "@space/contracts";
 import { api } from "../../api.js";
 import { fetchEveryPage } from "../../paged.js";
 import { dayLabel, monthDays, shiftDay, shiftMonth } from "./calendar-days.js";
@@ -54,6 +54,7 @@ import {
   useDockConfirm,
   useDockFullscreen
 } from "../dock-kit/DockKit.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 let cachedTaskItems: TaskItem[] | null = null;
 let cachedTaskTotal = 0;
@@ -235,8 +236,7 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
   useEffect(() => {
     if (!isDockActive) return;
     const refresh = () => void loadItems();
-    const poll = window.setInterval(refresh, 5_000);
-    return () => window.clearInterval(poll);
+    return startVisiblePoll(refresh, 5_000);
   }, [isDockActive, loadItems]);
 
   useEffect(() => {
@@ -414,7 +414,7 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
         <div className="task-row-body">
           <div className="task-row-title">{item.title}{item.status === "RUNNING" ? <span className="dock-kit-badge is-warning">Running</span> : null}
             {/* The scheduler skips a task whose pane is closed and says so in its last outcome (daily review 2026-10-21). */}
-            {!done && item.schedule?.lastOutcome?.includes("pane is closed") ? (
+            {!done && item.schedule?.lastOutcome?.includes(TASK_PANE_CLOSED) ? (
               <span className="dock-kit-badge is-warning" title={item.schedule.lastOutcome}>Pane closed · rebind</span>
             ) : null}</div>
           <button className={`dock-kit-task-details${expanded ? " expanded" : ""}`} onClick={() => void copyItem(item)}
@@ -435,7 +435,7 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
             {item.approval === "BEFORE_ACTION" ? <span className="task-chip" title="Space asks you before the agent performs the action">Approval first</span> : null}
             {item.workflow ? <span className="task-chip">Workflow · {item.workflow.nodes.length - 1} {item.workflow.nodes.length === 2 ? "step" : "steps"}</span> : null}
             <span className={`task-owner is-${agent ? "agent" : "you"}`} title={agent ? "Added by an agent" : "Added by you"}>
-              {agent ? <Bot aria-hidden="true" /> : <UserCheck aria-hidden="true" />}{whoLabel(item)}
+              {agent ? <Bot aria-hidden="true" /> : <UserCheck aria-hidden="true" />}<span title={whoLabel(item)}>{whoLabel(item)}</span>
             </span>
           </div>
           {copiedId === item.id ? (

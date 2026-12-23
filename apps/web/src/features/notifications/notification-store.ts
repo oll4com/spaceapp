@@ -15,6 +15,8 @@ export interface NotificationToast { id: string; notification: SpaceNotification
 export interface NotificationStoreState {
   userId: string | null;
   loaded: boolean;
+  /** The first read failed: the Center offers a retry instead of loading forever. */
+  failed?: boolean;
   pending: NotificationsPending;
   /** Newest records (open and read), for the Center. */
   items: SpaceNotification[];
@@ -138,7 +140,7 @@ export async function refreshNotifications({ ifChanged = false }: { ifChanged?: 
       // Spec v2 §7 (step 4): a card answered or closed on another client (phone, Telegram, another tab) leaves the toasts too.
       const closed = new Set(list.notifications.filter((item) => item.status === "ACKED" || item.status === "RESOLVED").map((item) => item.id));
       const toasts = state.toasts.filter((toast) => !closed.has(toast.id));
-      const next = { ...state, loaded: true, pending, items: list.notifications, inbox, toasts, hasEarlier: state.earlier?.length ? state.hasEarlier : list.notifications.length >= 100 };
+      const next = { ...state, loaded: true, failed: false, pending, items: list.notifications, inbox, toasts, hasEarlier: state.earlier?.length ? state.hasEarlier : list.notifications.length >= 100 };
       const same = state.loaded && JSON.stringify([state.pending, state.items, state.hasEarlier, state.inbox]) === JSON.stringify([next.pending, next.items, next.hasEarlier, next.inbox])
         && toasts.length === state.toasts.length;
       const force = forceEmit;
@@ -147,6 +149,7 @@ export async function refreshNotifications({ ifChanged = false }: { ifChanged?: 
       if (fresh.length) onNew?.(fresh);
     } catch {
       // Offline or signed out: the last known state stays.
+      if (!state.loaded && !state.failed) emit({ ...state, failed: true });
     } finally {
       refreshing = null;
     }
@@ -168,8 +171,14 @@ export function pushNotificationToast(notification: SpaceNotification): void {
   if (state.toasts.some((toast) => deliveryKey(toast.notification) === deliveryKey(notification))) return;
   const key = notificationToastKey(notification);
   const others = state.toasts.filter((toast) => notificationToastKey(toast.notification) !== key);
-  // Technical (screen space): toasts stay until their X, so at most 3 stand; an older one leaves the stack but stays in the Notification Center (the bell).
-  emit({ ...state, toasts: [...others, { id: notification.id, notification, shownAt: Date.now() }].slice(-3) });
+  emit({ ...state, toasts: [...others, { id: notification.id, notification, shownAt: Date.now() }] });
+}
+/** "+N more" under the toast on screen: every waiting toast is in the Notification Center, so opening it clears them. */
+export function openToastsInCenter(): void {
+  const last = state.toasts.at(-1);
+  if (!last) return;
+  emit({ ...state, toasts: [] });
+  navigator?.({ surface: "notifications" }, last.notification);
 }
 export function dismissNotificationToast(id: string): void {
   emit({ ...state, toasts: state.toasts.filter((toast) => toast.id !== id) });
@@ -220,6 +229,7 @@ export function goToNeedsYouPane(notification: SpaceNotification, float = false)
     return;
   }
   // A card about a mail opens that mail's review or thread (operator 12/11 23:19 BKK), also one raised without a target; a page target stays.
+  // format: id-prefix
   const mail = !notification.link.target || /^(?:thread|review):/.test(notification.link.target) ? needsYouMail(notification)?.target : undefined;
   const opened = mail ? { ...notification, link: { ...notification.link, target: mail } } : notification;
   const linked = needsYouLinkedPane(notification);

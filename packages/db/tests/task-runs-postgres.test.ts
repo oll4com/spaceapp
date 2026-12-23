@@ -211,7 +211,7 @@ describe.skipIf(unavailable !== null)(`Task runs on PostgreSQL${unavailable ? ` 
     const moved = await store.upsertTaskItem({ ownerUserId: owner, title: "Temu watch", objective: "Temu v2", status: "OPEN", source: "AGENT", roomId: "room:taskruns01", paneId: null });
     expect(moved).toMatchObject({ id: task.id, paneId: null, schedule: { recurrence: { kind: "DAILY", time: "02:00" } } });
     const other = await store.upsertTaskItem({ ...fields, title: "Other", objective: "Other" });
-    await expect(store.updateTaskItem(owner, other.id, { objective: "Temu v2" })).rejects.toThrow("Another task already has this exact objective.");
+    await expect(store.updateTaskItem(owner, other.id, { objective: "Temu v2" })).rejects.toMatchObject({ holdCode: "OBJECTIVE_TAKEN" });
 
     const [stale, dupOld, dupScheduled, held, shadow] = await Promise.all(["Stale", "Dup old", "Dup scheduled", "Held", "Shadow"]
       .map((title) => store.upsertTaskItem({ ...fields, title, objective: title, ...(title === "Dup old" ? { schedule: null } : {}) })));

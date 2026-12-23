@@ -7,7 +7,7 @@ import { parseTraceparent } from "@space/contracts";
 import type { SpanExporter } from "@space/runtime";
 import { activityCorrelation } from "./activity-observability.js";
 import { workerLog } from "./worker-log.js";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { REVIEW_PROMPT_MAX_BYTES, SPACE_INSTALL_ROOT } from "@space/contracts";
 
 /**
  * Chess benchmark moves from SpaceApp CLI runtimes: the same isolated agent-chat turn Chat panes
@@ -27,6 +27,8 @@ export interface ChessCliMoveInput {
   claudeProfile: string | null;
   prompt: string;
   timeoutMs: number;
+  /** "review": a review panel or council turn carrying a whole diff, run as the wrappers' agent-review with the larger bound. */
+  scope?: "review" | null;
 }
 
 export const CHESS_MOVE_SOCKET = `${SPACE_INSTALL_ROOT}/var/chess-benchmark/worker.sock`;
@@ -35,16 +37,24 @@ export const CHESS_CLI_WORKSPACE = `${SPACE_INSTALL_ROOT}/var/chess-benchmark/wo
 const BROKER = `${SPACE_INSTALL_ROOT}/bin/space-cli-vpn-broker`;
 const PATH_ENV = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const MAX_OUTPUT_BYTES = 64 * 1024;
-const MAX_BODY_BYTES = 32 * 1024;
 const MAX_PROMPT_CHARS = 12_000;
+// JSON escapes a control character as six bytes (\u0000), so a whole review prompt fits however its diff is encoded.
+export const MAX_BODY_BYTES = 6 * REVIEW_PROMPT_MAX_BYTES + 64 * 1024;
 const MAX_TIMEOUT_MS = 180_000;
 const RUNTIME_PATTERN = /^cli:[a-z][a-z0-9-]{1,30}$/;
 const MODEL_PATTERN = /^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,159}$/;
 const EFFORT_PATTERN = /^[a-z][a-z0-9_-]{0,19}$/;
 const CLAUDE_PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const PROVIDER_FAILURE = /RESOURCE_EXHAUSTED|quota|rate.?limit|\b429\b|unauthori[sz]ed|authentication fail|invalid api key|no available tokens|insufficient balance/i;
+// The CLIs say quota and sign-in failures only in text (Space's wrappers exit 1). The `quota` group, a lookahead anchored at the
+// start (one scan), is set when quota appears anywhere, so quota wins over a sign-in word in the same output.
+const PROVIDER_FAILURE = /^(?=[\s\S]*?(?<quota>RESOURCE_EXHAUSTED|quota|rate.?limit|\b429\b|no available tokens|insufficient balance))|unauthori[sz]ed|authentication fail|invalid api key/i;
 
 export class ChessMoveInputError extends Error {}
+
+/** A failure with a typed cause the caller can act on (the council records quota and timeout apart from errors). */
+export class CliMoveFailure extends Error {
+  constructor(readonly code: "QUOTA" | "TIMEOUT", message: string) { super(message); }
+}
 
 function stripTerminalCodes(text: string): string {
   // eslint-disable-next-line no-control-regex
@@ -63,6 +73,16 @@ export function cliFailureSummary(output: string, fallback: string): string {
   return (typeof result === "string" && result.trim() ? result.trim() : line ?? fallback).slice(0, 180);
 }
 
+/** Some CLIs print the answer and then exit non-zero for terminal reasons; the answer still counts (null), unless what they
+ * printed is a provider failure (quota, rate limit, sign-in). Quota is a CliMoveFailure("QUOTA"), the rest a plain Error. */
+export function cliExitFailure(runtimeId: string, code: number | null, stdout: string, stderr: string): Error | null {
+  const said = stdout.trim() ? stdout : stderr;
+  const providerFailure = PROVIDER_FAILURE.exec(said);
+  if (code === 0 || (stdout.trim() && !providerFailure)) return null;
+  const summary = cliFailureSummary(said, `${runtimeId} exited with code ${code ?? "unknown"}.`);
+  return providerFailure?.groups?.quota ? new CliMoveFailure("QUOTA", summary) : new Error(summary);
+}
+
 export function validateChessCliMoveInput(raw: unknown): ChessCliMoveInput {
   const input = (raw ?? {}) as Partial<ChessCliMoveInput>;
   const optional = (value: unknown) => (value === undefined || value === null ? null : value);
@@ -75,11 +95,14 @@ export function validateChessCliMoveInput(raw: unknown): ChessCliMoveInput {
   if (claudeProfile !== null && (typeof claudeProfile !== "string" || !CLAUDE_PROFILE_PATTERN.test(claudeProfile))) {
     throw new ChessMoveInputError("Invalid Claude account profile.");
   }
-  if (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > MAX_PROMPT_CHARS) {
+  const scope = optional(input.scope);
+  if (scope !== null && scope !== "review") throw new ChessMoveInputError("Invalid prompt scope.");
+  if (typeof input.prompt !== "string" || !input.prompt.trim()
+    || (scope === "review" ? Buffer.byteLength(input.prompt) > REVIEW_PROMPT_MAX_BYTES : input.prompt.length > MAX_PROMPT_CHARS)) {
     throw new ChessMoveInputError("Invalid chess prompt.");
   }
   const timeoutMs = Math.max(1_000, Math.min(MAX_TIMEOUT_MS, Math.round(Number(input.timeoutMs)) || MAX_TIMEOUT_MS));
-  return { runtimeId: input.runtimeId, model, effort, claudeProfile, prompt: input.prompt, timeoutMs };
+  return { runtimeId: input.runtimeId, model, effort, claudeProfile, prompt: input.prompt, timeoutMs, scope };
 }
 
 export function chessCliMoveEnvironment(input: ChessCliMoveInput): NodeJS.ProcessEnv {
@@ -95,12 +118,17 @@ export function chessCliMoveEnvironment(input: ChessCliMoveInput): NodeJS.Proces
   };
 }
 
+/** The broker call that starts the wrapper; `launch` is the tests' stub CLI. */
+export const chessCliMoveCommand = (input: ChessCliMoveInput): [string, string[]] =>
+  ["/usr/bin/sudo", ["-n", BROKER, "exec", input.runtimeId, input.scope === "review" ? "agent-review" : "agent-chat"]];
+
 /** Runs one move and returns the CLI's answer; aborting stops the CLI. */
-export async function runChessCliMove(input: ChessCliMoveInput, signal: AbortSignal): Promise<string> {
+export async function runChessCliMove(input: ChessCliMoveInput, signal: AbortSignal, launch = chessCliMoveCommand): Promise<string> {
   signal.throwIfAborted();
   await mkdir(CHESS_CLI_WORKSPACE, { recursive: true, mode: 0o755 });
   return new Promise<string>((resolve, reject) => {
-    const child = spawn("/usr/bin/sudo", ["-n", BROKER, "exec", input.runtimeId, "agent-chat"], {
+    const [command, args] = launch(input);
+    const child = spawn(command, args, {
       cwd: CHESS_CLI_WORKSPACE,
       stdio: ["pipe", "pipe", "pipe"],
       env: chessCliMoveEnvironment(input),
@@ -129,7 +157,7 @@ export async function runChessCliMove(input: ChessCliMoveInput, signal: AbortSig
     };
     const deadline = setTimeout(() => {
       stop();
-      finish(new Error(`No answer within ${Math.round(input.timeoutMs / 1000)} s.`));
+      finish(new CliMoveFailure("TIMEOUT", `No answer within ${Math.round(input.timeoutMs / 1000)} s.`));
     }, input.timeoutMs);
     signal.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
@@ -146,11 +174,7 @@ export async function runChessCliMove(input: ChessCliMoveInput, signal: AbortSig
     });
     child.on("error", (error) => finish(error));
     child.on("close", (code) => {
-      // Some CLIs print the answer and then exit non-zero for terminal reasons; the answer still
-      // counts, unless what they printed is a provider failure (quota, rate limit, sign-in).
-      const printedFailure = stdout.trim() !== "" && PROVIDER_FAILURE.test(stdout);
-      if (code === 0 || (stdout.trim() && !printedFailure)) finish(null);
-      else finish(new Error(cliFailureSummary(printedFailure ? stdout : stderr, `${input.runtimeId} exited with code ${code ?? "unknown"}.`)));
+      finish(cliExitFailure(input.runtimeId, code, stdout, stderr));
     });
     child.stdin.on("error", () => {});
     child.stdin.end(input.prompt);
@@ -169,7 +193,7 @@ export interface WorkerSocketRoute {
   handle(body: unknown, signal: AbortSignal, emit: (event: unknown) => void): Promise<unknown>;
 }
 
-/** POST /move {runtimeId, model, effort, claudeProfile, prompt, timeoutMs} -> 200 {text} | 400/502 {error}; plus `routes`. */
+/** POST /move {runtimeId, model, effort, claudeProfile, prompt, timeoutMs} -> 200 {text} | 400/502 {error, code?}; plus `routes`. */
 export async function startChessMoveServer(socketPath = CHESS_MOVE_SOCKET, run: MoveRunner = runChessCliMove,
   routes: Record<string, WorkerSocketRoute> = {}, spans: SpanExporter | null = null): Promise<Server> {
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o755 });
@@ -232,7 +256,9 @@ export async function startChessMoveServer(socketPath = CHESS_MOVE_SOCKET, run: 
           (result) => { logged("COMPLETED"); return streaming ? end({ result }) : reply(200, result); },
           (error: unknown) => {
             logged(controller.signal.aborted ? "ABORTED" : route.isInputError(error) || error instanceof SyntaxError ? "INVALID" : "FAILED");
-            const payload = { error: error instanceof Error ? error.message.slice(0, 300) : "The request failed." };
+            // Φ2: an error's string code goes with its text, so the API decides from the code (spaceFailedUnderTurn).
+            const code = (error as { code?: unknown } | null)?.code;
+            const payload = { error: error instanceof Error ? error.message.slice(0, 300) : "The request failed.", ...(typeof code === "string" ? { code } : {}) };
             if (streaming) end(payload);
             else reply(route.isInputError(error) || error instanceof SyntaxError ? 400 : 502, payload);
           }
@@ -254,7 +280,7 @@ export async function startChessMoveServer(socketPath = CHESS_MOVE_SOCKET, run: 
       });
       run(input, controller.signal).then(
         (text) => { logged("COMPLETED"); reply(200, { text }); },
-        (error: unknown) => { logged(controller.signal.aborted ? "ABORTED" : "FAILED"); reply(502, { error: error instanceof Error ? error.message.slice(0, 180) : "The move failed." }); }
+        (error: unknown) => { logged(controller.signal.aborted ? "ABORTED" : "FAILED"); reply(502, { error: error instanceof Error ? error.message.slice(0, 180) : "The move failed.", ...(error instanceof CliMoveFailure ? { code: error.code } : {}) }); }
       );
     });
   });

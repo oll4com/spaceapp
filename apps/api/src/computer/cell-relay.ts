@@ -41,6 +41,7 @@ export function createCellRelays(options: { proof: (cellId: string) => string })
     let url: URL;
     try { url = new URL(req.url ?? "/", "http://relay"); } catch { return deny(res, 404); } // a throw here would exit the API process
     if (url.pathname === MCP_PATH && (req.method === "POST" || req.method === "GET")) {
+      // format: http-header
       const bearer = /^Bearer (\S+)$/.exec(String(req.headers.authorization ?? ""))?.[1];
       const turn = [...turns.values()].find((entry) => entry.mcpToken === bearer);
       if (!turn) return deny(res, 401);
@@ -48,6 +49,7 @@ export function createCellRelays(options: { proof: (cellId: string) => string })
     }
     const path = url.pathname.startsWith(`${RELAY_MODEL_PREFIX}/`) ? url.pathname.slice(RELAY_MODEL_PREFIX.length) : null;
     if (path === null || !MODEL_ROUTES.has(`${req.method} ${path}`)) return deny(res, 404);
+    // format: http-header
     const presented = String(req.headers["x-api-key"] ?? /^Bearer (\S+)$/.exec(String(req.headers.authorization ?? ""))?.[1] ?? "");
     const turn = turns.get(presented);
     if (!turn) return deny(res, 401);

@@ -7,7 +7,7 @@ import { Compass, ExternalLink, Plus, RefreshCw } from "../ui-theme/app-icons.js
 
 export const STATUS_ORDER: JobApplicationStatus[] = ["NEEDS_USER", "FILLING", "QUEUED", "SUBMITTED", "VERIFIED", "FAILED"];
 export const STATUS_LABEL: Record<JobApplicationStatus, string> = {
-  QUEUED: "Queued", FILLING: "Filling", NEEDS_USER: "Needs you", SUBMITTED: "Submitted", VERIFIED: "Verified", FAILED: "Failed"
+  QUEUED: "Queued", FILLING: "Started", NEEDS_USER: "Needs you", SUBMITTED: "Submitted", VERIFIED: "Verified", FAILED: "Failed"
 };
 /** Rows drawn at a time: thousands of rows froze the pane on every refresh; "Show more" draws the next page. */
 export const QUEUE_PAGE_ROWS = 100;
@@ -106,7 +106,7 @@ function DiscoverPanel({ paneId, onQueued }: { paneId: string; onQueued(): void 
         <div className="jc-actions">
           <button type="submit" className="jc-button primary" disabled={busy}><Compass aria-hidden="true" /> {busy ? t("Searching…") : t("Search boards")}</button>
           {fresh.length > 0 ? <button type="button" className="jc-button" disabled={busy} onClick={() => void queue(fresh.slice(0, 10))}>{t("Queue top {count}", { count: Math.min(10, fresh.length) })}</button> : null}
-          <span className="jc-muted">{t("Remembered board tokens (SITE memories tagged board-token) are scanned too.")}</span>
+          <span className="jc-muted">{t("Remembered board tokens (SITE memories tagged board-token) and the boards of tracked applications are scanned too.")}</span>
         </div>
       </form>
       {error ? <p className="jc-message" role="alert">{error}</p> : null}

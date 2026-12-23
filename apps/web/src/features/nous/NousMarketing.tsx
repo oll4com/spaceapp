@@ -6,6 +6,7 @@ import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKi
 import { ChevronDown, ChevronRight, Megaphone } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { Bar } from "./NousCrypto.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Marketing (operator 5/11 10:42 BKK, nous_msg:25daa8b6ebbf, plan clipboard:netzt-nNvtBL): the overall marketing score and its trend on top,
@@ -35,8 +36,7 @@ export function NousMarketing({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
 
   if (error && !report) return <div className="nous-decisions nous-programs"><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></div>;

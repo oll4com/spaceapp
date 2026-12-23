@@ -6,6 +6,7 @@ import { durationText } from "./digest.js";
 import { planMapTime } from "./plan-map.js";
 import { byShortId } from "./short-id.js";
 import { editDistance } from "./tool-guards.js";
+import { nousPace } from "./turbo.js";
 
 /**
  * Nous Goals (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1): the operator's standing objectives, above plans
@@ -37,8 +38,6 @@ export interface GoalTurnOutcome { turnId: string; status: NousTurnFacts["status
 export const NOUS_GOAL_EVENTS_SHOWN = 10;
 const MINUTE = 60_000;
 const BACKOFF_WAITS = new Set(["OPERATOR", "THIRD_PARTY", "PROMOTE"]);
-/** Operator 5/11 20:44 BKK (nous_msg:ffec6f53f5674ba2a86a507b): a goal with nothing changed gets at most this many turns a day. */
-export const GOAL_TURNS_PER_DAY = 3;
 const DAY_MS = 24 * 60 * MINUTE;
 const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 const oneLine = (text: string, max: number) => clip(text.replace(/\s+/g, " ").trim(), max);
@@ -51,11 +50,12 @@ export const goalPercent = (goal: Pick<NousGoal, "progress" | "limit">) => goal.
 /**
  * The goal's state and its linked plans' progress as one hash: unchanged after a turn means the turn moved nothing. Nous's note
  * and the wording of its wait are left out (plan clipboard:ctqx7SPqkWR2 step 2: two goals waiting on third parties took ~50 turns
- * a day each because every turn rewrote the note, so the back-off never held); the wait's kind and date still count.
+ * a day each because every turn rewrote the note, so the back-off never held). Its date is left out too (22/12, goal 401b115b: a new
+ * time each turn read as a move); the date reached or a wait changed outside the turn brings the turn in `pick`.
  */
 export function goalFingerprint(goal: NousGoal, plans: ReadonlyArray<Pick<ClipboardItem, "id" | "progressPercentage" | "executionStatus">>, readyRuntimes?: readonly string[]): string {
   const linked = goal.planIds.map((id) => { const plan = plans.find((entry) => entry.id === id); return plan ? `${id}:${plan.progressPercentage}:${plan.executionStatus}` : `${id}:gone`; });
-  const wait = goal.waitsOn ? [goal.waitsOn.kind, goal.waitsOn.until] : null;
+  const wait = goal.waitsOn?.kind ?? null;
   // The limit joins only when set, so goals without one keep the fingerprints they had; the ready runtimes only while the goal waits on the
   // operator (1.2.0 lab 4/11: a goal refused a pane as "login required" slept 24 h after Claude Code was signed in, the sign-in moved nothing it counted).
   const ready = readyRuntimes && goal.waitsOn?.kind === "OPERATOR" ? [[...readyRuntimes].sort()] : [];
@@ -77,7 +77,7 @@ export function nextGoalTurnAt(goal: Pick<NousGoal, "waitsOn" | "unchangedTurns"
 const TICKET_ID = /\bq-\d{8}-\d{6}-[0-9a-f]{4}\b/g;
 /**
  * 30/11 (958ad761 slept from 28/11 on an undated THIRD_PARTY wait, 19 skips): a wait with no date that nothing wakes (no ticket id
- * endMetPromote checks; an OPERATOR wait wakes on the answer) comes back to Nous once its last turn is a day old.
+ * endMetPromote checks; an OPERATOR wait wakes on the answer) comes back to Nous once its last turn is `undatedGoalMs` old (turbo.ts nousPace).
  */
 export const undatedWait = (goal: Pick<NousGoal, "waitsOn">) => Boolean(goal.waitsOn && !goal.waitsOn.until && goal.waitsOn.kind !== "OPERATOR"
   && !(goal.waitsOn.kind === "PROMOTE" && new RegExp(TICKET_ID.source).test(goal.waitsOn.what)));
@@ -112,7 +112,7 @@ export function createNousGoals(deps: NousGoalsDeps) {
    * worked first), priority as the tiebreak: every goal gets its turns, and a starved one would cost −3 a day without progress. With the loop's
    * settings a goal runs only on a change (operator 5/11 20:44 BKK): woken or edited (nextTurnAt null), its fingerprint moved (a pane
    * moved a linked plan, an inbox turn updated it) or its wait's date reached. Otherwise a goal waiting on others gets no model turn
-   * (Space counts it unchanged and sleeps it again), and any other goal at most GOAL_TURNS_PER_DAY turns since its last change in 24 h.
+   * (Space counts it unchanged and sleeps it again), and any other goal at most `goalTurnsPerDay` turns (operator 5/11 20:44 BKK: 3; Turbo 6) since its last change in 24 h.
    * shortcut: a third party's answer reaches a waiting goal only when an inbox turn updates its wait (recordUpdate wakes it); wake it from mail if that proves slow.
    */
   // The costliest goal keeps the operator's back-off (5/11 20:44 over 12:32, goal 5acd171d 30/11) but never sleeps past its longest step (13/11: "next turn in 23.1 h").
@@ -131,7 +131,7 @@ export function createNousGoals(deps: NousGoalsDeps) {
     await event(owner, { goalId: goal.id, kind: "WAITS", text: `Waits on nothing now: ${tickets.join(", ")} on stable (Space checked)` });
     return await deps.repository.update(owner, goal.id, { waitsOn: null, nextTurnAt: null, unchangedTurns: 0 }) ?? goal;
   }
-  async function pick(owner: string, at = now(), settings?: NousGoalsSettings): Promise<NousGoal | null> {
+  async function pick(owner: string, at = now(), settings?: NousGoalsSettings, { undatedGoalMs, goalTurnsPerDay } = nousPace(false)): Promise<NousGoal | null> {
     const all = await Promise.all((await active(owner)).map((goal) => endMetPromote(owner, goal)));
     const points = deps.scorePoints?.(owner);
     const first = costliestGoal(all, points);
@@ -148,7 +148,7 @@ export function createNousGoals(deps: NousGoalsDeps) {
       const dateReached = wait?.until && Date.parse(wait.until) <= at && (!goal.lastWorkedAt || goal.lastWorkedAt < wait.until);
       if (!settings || !goal.nextTurnAt || !goal.fingerprint || dateReached
         || goalFingerprint(goal, plans ??= await deps.plans(owner).catch(() => []), await readyFor(goal)) !== goal.fingerprint) return goal;
-      if (undatedWait(goal) && at - Date.parse(goal.lastWorkedAt ?? goal.createdAt) >= DAY_MS) return goal;
+      if (undatedWait(goal) && at - Date.parse(goal.lastWorkedAt ?? goal.createdAt) >= undatedGoalMs) return goal;
       if (wait && WAITS_ON_OTHERS.has(wait.kind) && !(wait.until && Date.parse(wait.until) <= at)) {
         const unchangedTurns = goal.unchangedTurns + 1;
         await deps.repository.update(owner, goal.id, { unchangedTurns, nextTurnAt: iso(nextGoalTurnAt({ waitsOn: wait, unchangedTurns }, { status: "DONE", settings }, at).at) });
@@ -157,8 +157,8 @@ export function createNousGoals(deps: NousGoalsDeps) {
       // Turns since its last change (unchangedTurns resets on one; the turn that saw it counts) in the last 24 h, newest first.
       facts ??= await deps.turnFacts(owner, iso(at - DAY_MS)).catch(() => []);
       const turns = facts.filter((fact) => fact.goalId === goal.id).map((fact) => Date.parse(fact.startedAt)).sort((a, b) => b - a).slice(0, goal.unchangedTurns + 1);
-      if (turns.length < GOAL_TURNS_PER_DAY) return goal;
-      await deps.repository.update(owner, goal.id, { nextTurnAt: iso(turns[GOAL_TURNS_PER_DAY - 1]! + DAY_MS) });
+      if (turns.length < goalTurnsPerDay) return goal;
+      await deps.repository.update(owner, goal.id, { nextTurnAt: iso(turns[goalTurnsPerDay - 1]! + DAY_MS) });
     }
     return null;
   }

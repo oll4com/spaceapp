@@ -1,4 +1,4 @@
-import { Client, Connection } from "@temporalio/client";
+import { Client } from "@temporalio/client";
 import {
   MEMORY_CONSOLIDATION_TASK_QUEUE,
   MEMORY_CONSOLIDATION_WORKFLOW_TYPE,
@@ -6,6 +6,7 @@ import {
   type MemoryConsolidationWorkflowInput
 } from "@space/contracts";
 import { SpaceFeatureDisabledError } from "@space/runtime";
+import { connectTemporal } from "./temporal-client.js";
 
 export { MEMORY_CONSOLIDATION_TASK_QUEUE, MEMORY_CONSOLIDATION_WORKFLOW_TYPE };
 
@@ -79,7 +80,7 @@ class TemporalMemoryConsolidationCoordinator implements MemoryConsolidationCoord
   constructor(private readonly options: { address: string; namespace: string }) {}
 
   async start(input: MemoryConsolidationWorkflowInput, workflowId: string): Promise<MemoryConsolidationStartResult> {
-    const connection = await Connection.connect({ address: this.options.address, connectTimeout: "5s" });
+    const connection = await connectTemporal(this.options.address);
     try {
       const client = new Client({ connection, namespace: this.options.namespace });
       return await scheduleMemoryConsolidation(

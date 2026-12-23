@@ -252,6 +252,7 @@ describe("Four SpaceApp fixes", () => {
         paneLastWorkReport: async () => ({
           status: "DONE",
           summary: "Task complete",
+          left: [],
           at: new Date().toISOString()
         } as never),
         paneLastReport: async () => ({

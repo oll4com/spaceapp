@@ -132,14 +132,17 @@ interface AnthropicPrice {
 }
 
 /**
- * Anthropic API list prices per 1M tokens (Claude API reference, cached 2026-10-06). Cache writes cost 1.25x input for
+ * Anthropic API list prices per 1M tokens (platform.claude.com/docs/en/about-claude/pricing, 2026-12-22). Cache writes cost 1.25x input for
  * the 5-minute TTL and 2x for the 1-hour TTL; cache reads 0.1x input unless `cacheRead` says otherwise.
  */
 const anthropicPrices: AnthropicPrice[] = [
+  { prefix: "claude-fable-5-2", input: 8, output: 40, cacheRead: 0.2, fast: 2 },
+  { prefix: "claude-mythos-5-2", input: 8, output: 40, cacheRead: 0.2, fast: 2 },
   { prefix: "claude-fable-5-1", input: 10, output: 50, cacheRead: 0.25 },
   { prefix: "claude-mythos-5-1", input: 10, output: 50, cacheRead: 0.25 },
   { prefix: "claude-fable-5", input: 10, output: 50 },
   { prefix: "claude-mythos-5", input: 10, output: 50 },
+  { prefix: "claude-opus-5-6", input: 4, output: 20, cacheRead: 0.2, fast: 2 },
   { prefix: "claude-opus-5-5", input: 4, output: 20, cacheRead: 0.2, fast: 2 },
   { prefix: "claude-opus-5", input: 5, output: 25, fast: 2 },
   { prefix: "claude-opus-4-8", input: 5, output: 25 },
@@ -148,7 +151,8 @@ const anthropicPrices: AnthropicPrice[] = [
   { prefix: "claude-opus-4-5", input: 5, output: 25 },
   { prefix: "claude-opus-4-1", input: 15, output: 75 },
   { prefix: "claude-opus-4", input: 15, output: 75 },
-  { prefix: "claude-sonnet-5-5", input: 2, output: 10 },
+  { prefix: "claude-sonnet-5-6", input: 2, output: 10, cacheRead: 0.1 },
+  { prefix: "claude-sonnet-5-5", input: 2, output: 10, cacheRead: 0.1 },
   { prefix: "claude-sonnet-5", input: 2, output: 10 },
   { prefix: "claude-sonnet-4-6", input: 3, output: 15 },
   { prefix: "claude-sonnet-4-5", input: 3, output: 15 },
@@ -211,13 +215,19 @@ export function claudeReportCostUsd(model: string, item: string, tokens: number,
 }
 
 /**
- * Gemini API Standard list prices per 1M tokens (ai.google.dev/gemini-api/docs/pricing, 2026-10-15; several double on
- * 2027-01-01). `long` is the card for prompts above 200k tokens.
+ * Gemini API Standard list prices per 1M tokens (aistudio.google.com/docs/pricing, 2026-12-22). `long` is the card for prompts
+ * above 200k tokens; `from2027` marks the models whose prices double on 2027-01-01.
  */
-const geminiPrices: { model: string; input: number; cached: number; output: number; long?: { input: number; cached: number; output: number } }[] = [
+const geminiPrices: { model: string; input: number; cached: number; output: number; from2027?: 2; long?: { input: number; cached: number; output: number } }[] = [
+  { model: "gemini-4-carbon", input: 4, cached: 0.2, output: 20 },
+  { model: "gemini-4-neon", input: 3, cached: 0.15, output: 15 },
+  // Google's API id has no "4"; Antigravity serves the same model with it.
+  { model: "gemini-helium", input: 1.5, cached: 0.075, output: 7.5 },
+  { model: "gemini-4-helium", input: 1.5, cached: 0.075, output: 7.5 },
+  { model: "gemini-4-hydrogen", input: 1.5, cached: 0.075, output: 7.5 },
   { model: "gemini-4-argon", input: 2, cached: 0.1, output: 10 },
-  { model: "gemini-3.8-flash", input: 0.75, cached: 0.075, output: 3.75 },
-  { model: "gemini-3.6-flash", input: 0.75, cached: 0.075, output: 3.75 },
+  { model: "gemini-3.8-flash", input: 0.75, cached: 0.075, output: 3.75, from2027: 2 },
+  { model: "gemini-3.6-flash", input: 0.75, cached: 0.075, output: 3.75, from2027: 2 },
   { model: "gemini-3.5-flash-lite", input: 0.3, cached: 0.03, output: 2.5 },
   { model: "gemini-3.1-flash-lite", input: 0.25, cached: 0.025, output: 1.5 },
   { model: "gemini-3.1-pro-preview", input: 2, cached: 0.2, output: 12, long: { input: 4, cached: 0.4, output: 18 } },
@@ -236,17 +246,31 @@ export interface GeminiCostUsage {
   thoughtsTokens: number | null;
 }
 
-/** API-equivalent cost of a Gemini request, or null for an unknown model or incomplete usage. */
-export function geminiCostUsd(usage: GeminiCostUsage | null, model: string | null): number | null {
+// Exact ids, `-latest`, and Antigravity's names for the same model (gemini-3.8-flash-n, -high, -low), so a newer model is
+// never priced as an older one.
+const geminiPrice = (model: string) => {
+  // format: id-prefix
+  const normalized = model.toLowerCase().replace(/^models\//, "").replace(/-(?:latest|n|tiered|minimal|low|medium|high)$/, "");
+  return geminiPrices.find((entry) => entry.model === normalized) ?? null;
+};
+const geminiMultiplier = (price: { from2027?: 2 }, at: number) => (price.from2027 && at >= Date.UTC(2027, 0, 1) ? price.from2027 : 1);
+
+/** API-equivalent cost of a Gemini request (Antigravity's Claude models by Anthropic's card), or null for an unknown model or incomplete usage. */
+export function geminiCostUsd(usage: GeminiCostUsage | null, model: string | null, at = Date.now()): number | null {
   if (!usage || usage.promptTokens === null || usage.outputTokens === null || !model) return null;
-  // Exact ids, `-latest`, and Antigravity's names for the same model (gemini-3.8-flash-n, -high, -low), so a newer model is
-  // never priced as an older one.
-  const normalized = model.toLowerCase().replace(/^models\//, "").replace(/-(?:latest|n|minimal|low|medium|high)$/, "");
-  const price = geminiPrices.find((entry) => entry.model === normalized);
+  // format: id-prefix
+  if (/^claude-/i.test(model)) {
+    const cached = Math.min(usage.cachedTokens ?? 0, usage.promptTokens);
+    // format: id-prefix
+    const claudeModel = model.replace(/-(?:minimal|low|medium|high|thinking)$/i, "");
+    return claudeCostUsd({ inputTokens: usage.promptTokens - cached, cacheReadInputTokens: cached, cacheCreationInputTokens: 0,
+      outputTokens: usage.outputTokens + (usage.thoughtsTokens ?? 0) }, claudeModel);
+  }
+  const price = geminiPrice(model);
   if (!price) return null;
   const card = price.long && usage.promptTokens > 200_000 ? price.long : price;
   const cached = Math.min(usage.cachedTokens ?? 0, usage.promptTokens);
-  return ((usage.promptTokens - cached) * card.input + cached * card.cached + (usage.outputTokens + (usage.thoughtsTokens ?? 0)) * card.output) / 1e6;
+  return ((usage.promptTokens - cached) * card.input + cached * card.cached + (usage.outputTokens + (usage.thoughtsTokens ?? 0)) * card.output) * geminiMultiplier(price, at) / 1e6;
 }
 
 /**
@@ -258,6 +282,11 @@ export function inputPrices(model: string | null, provider: string): { input: nu
   if (provider === "CLAUDE" || provider === "ANTHROPIC_API" || model.toLowerCase().startsWith("claude-")) {
     const price = anthropicPrice(model);
     return price ? { input: price.input, cachedInput: price.cacheRead ?? price.input * 0.1, cacheWrite: price.input * 1.25 } : null;
+  }
+  const gemini = geminiPrice(model);
+  if (gemini) {
+    const multiplier = geminiMultiplier(gemini, Date.now());
+    return { input: gemini.input * multiplier, cachedInput: gemini.cached * multiplier, cacheWrite: gemini.input * multiplier };
   }
   const found = priceForModel(model);
   if (!found) return null;

@@ -20,7 +20,7 @@ export const deployQueueTicketSchema = z.object({
   id: z.string().max(80),
   status: deployQueueTicketStatusSchema,
   branch: z.string().max(200),
-  summary: z.string().max(240),
+  summary: z.string(),
   sha: z.string().max(40),
   submittedAt: z.string().max(40),
   updatedAt: z.string().max(40),

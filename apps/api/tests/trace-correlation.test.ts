@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ServiceError } from "@temporalio/client";
 import { InMemorySpaceStore } from "@space/runtime";
 import { parseTraceparent, type RoomAgentSupervisorQueueItem } from "@space/contracts";
 import { createApp } from "../src/app.js";
@@ -230,7 +231,7 @@ describe("workflow starters", () => {
   });
 
   it("counts a failed start by category without exporting the error message", async () => {
-    const error = Object.assign(new Error("14 UNAVAILABLE: connect ECONNREFUSED 10.0.0.9:7233 token=sk-live-start-secret"), { name: "ServiceError" });
+    const error = new ServiceError("connect ECONNREFUSED 10.0.0.9:7233 token=sk-live-start-secret", { cause: Object.assign(new Error("unavailable"), { code: 14 }) });
     const clientFactory = vi.fn(async () => ({
       client: { workflow: { start: vi.fn(async () => { throw error; }) } },
       close: vi.fn(async () => undefined)

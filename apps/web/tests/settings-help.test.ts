@@ -23,9 +23,11 @@ const SETTINGS_FILES = [
   "browser-pane/YouTubeSummarySettingsCard.tsx",
   "cli-accounts/CliAccountsPanel.tsx",
   "cli-dock/CliDock.tsx",
+  "engineer-copilot-pane/EngineerCopilotSwitchCard.tsx",
   "cli-providers-settings/CliProvidersSettingsCard.tsx",
   "cli-runtime-settings/CliRuntimeSettingsCard.tsx",
   "copilot-kit/CopilotSettingsCard.tsx",
+  "copilot-kit/CopilotsSettingsCard.tsx",
   "date-time-settings/DateTimeSettingsCard.tsx",
   "history-period/HistoryPeriodSettingsCard.tsx",
   "job-apply-pane/JobCopilotSettingsCard.tsx",
@@ -51,6 +53,7 @@ const SETTINGS_FILES = [
   "settings/WireGuardFileSettingsCard.tsx",
   "source-control-publishing/SourceControlPublishingCard.tsx",
   "t3code-settings/T3CodeServiceSettingsCard.tsx",
+  "task-titles/TaskTitleSettings.tsx",
   "telegram-integration/TelegramIntegrationCard.tsx",
   "ui-language/UiLanguageSettingsCard.tsx",
   "ui-theme/UiThemeSettingsCard.tsx",
@@ -59,7 +62,7 @@ const SETTINGS_FILES = [
 ];
 
 /** Product names a label shows as written in every language. */
-const NAMES = new Set(["Lanes", "Liquid Glass", "Nous", "Vault"]);
+const NAMES = new Set(["Copilots", "Docks", "Dots", "Email", "Git worktrees", "GitHub", "GitHub & Gitea", "Google OAuth", "Google OAuth Client ID", "Google OAuth Client Secret", "IPv4", "Lanes", "Liquid Glass", "Max", "Nous", "Panes", "Plugins", "T3 Code", "Telegram", "Vault", "Warm room cache", "Web relay", "Widgets", "YouTube", "{count} tokens"]);
 const features = fileURLToPath(new URL("../src/features/", import.meta.url));
 const read = (file: string) => readFileSync(join(features, file), "utf8");
 const all = (source: string, pattern: RegExp) => [...source.matchAll(pattern)].map((match) => match[1]!);
@@ -69,7 +72,7 @@ const all = (source: string, pattern: RegExp) => [...source.matchAll(pattern)].m
  */
 const elements = (source: string, tag: string) =>
   all(source, tag === "SettingsDisclosure" ? /<SettingsDisclosure\b([\s\S]*?)["}]>\s*\n/g
-    : tag === "SettingsLabel" ? /<SettingsLabel\b([^>]*)>/g : new RegExp(`<${tag}\\b([\\s\\S]*?)/>`, "g"));
+    : tag === "SettingsLabel" || tag === "SettingsFold" ? new RegExp(`<${tag}\\b([^>]*)>`, "g") : new RegExp(`<${tag}\\b([\\s\\S]*?)/>`, "g"));
 
 describe("Settings help (ⓘ) in English and Greek", () => {
   it("every label and help literal has its Greek", () => {
@@ -80,12 +83,32 @@ describe("Settings help (ⓘ) in English and Greek", () => {
         ...all(source, /\bhelp="([^"]+)"/g),
         ...all(source, /\bhelp: "((?:[^"\\]|\\.)+)"/g).map((text) => JSON.parse(`"${text}"`) as string),
         ...all(source, /\blabel: "([^"]+)", help:/g),
-        ...elements(source, "SettingsLabel").flatMap((attributes) => all(attributes, /\blabel="([^"]+)"/g)),
+        ...elements(source, "SpaceToggle").flatMap((attributes) => all(attributes, /\blabel="([^"]+)"/g)),
+        ...elements(source, "SettingsDisclosure").flatMap((attributes) => all(attributes, /\b(?:title|description)="([^"]+)"/g)),
+        ...all(source, /\b(?:errorMessage\(\w+, |setError\(|new Error\()"([^"]+)"/g),
+        ...all(source, /<PaneBoardNumber label="([^"]+)"/g),
+        ...all(source, /\bt\("((?:[^"\\]|\\.)+)"/g).map((text) => JSON.parse(`"${text}"`) as string),
+        ...["SettingsLabel", "SettingsFold"].flatMap((tag) => elements(source, tag)).flatMap((attributes) => all(attributes, /\blabel="([^"]+)"/g)),
         ...all(source, /<InfoTip text=\{t\("((?:[^"\\]|\\.)+)"\)\}/g).map((text) => JSON.parse(`"${text}"`) as string)
       ];
-      for (const text of literals) if (!NAMES.has(text) && uiText("el", text) === text) missing.push(`${file}: ${text}`);
+      // "{name}: {tab}" and "MAX" hold no words to translate; "tokens" is said as it is.
+      for (const text of literals) if (!NAMES.has(text) && /[a-z]/.test(text.replace(/\{\w+\}/g, "")) && uiText("el", text) === text) missing.push(`${file}: ${text}`);
     }
     expect(missing).toEqual([]);
+  });
+
+  it("every plugin and CLI provider text the server sends has its Greek", () => {
+    const texts = ["plugins-service.ts", "cli-providers.ts"].flatMap((file) =>
+      all(read(`../../../api/src/${file}`), /\b(?:description|overview|label): "((?:[^"\\]|\\.)+)"/g).map((text) => JSON.parse(`"${text}"`) as string));
+    expect(texts.length).toBeGreaterThan(50);
+    expect(texts.filter((text) => uiText("el", text) === text)).toEqual([]);
+  });
+
+  it("no text is written past the language table", () => {
+    // "Copilots" sections and product names stay as written.
+    const bare = SETTINGS_FILES.flatMap((file) =>
+      all(read(file), /[^=]>\s*([A-Z][^<>{}=;()]*[a-z][^<>{}=;]*?)\s*<\//g).filter((text) => !NAMES.has(text)).map((text) => `${file}: ${text}`));
+    expect(bare).toEqual([]);
   });
 
   it("every switch and every section has help, and no row label is written without its ⓘ", () => {

@@ -87,23 +87,25 @@ describe("Space Gateway statistics routes", () => {
   });
 
   it("builds the dashboard: totals, error rates, cost leaders, latency, pools and live accounts", async () => {
-    const { app } = await setup();
+    const { app, repository } = await setup();
     const response = await app.inject({ url: "/api/admin/gateway/dashboard?range=24h", headers: authHeaders("ADMIN") });
     expect(response.statusCode).toBe(200);
     const dashboard = response.json();
     // Warm-up and the 3-day-old request are outside: three requests, one rate limited.
-    expect(dashboard.totals).toMatchObject({ requests: 3, errors: 1, rateLimited: 1, inputTokens: 2000, cachedInputTokens: 500, outputTokens: 200 });
+    expect(dashboard.totals).toMatchObject({ requests: 3, errors: 0, rateLimited: 1, unpriced: 0, inputTokens: 2000, cachedInputTokens: 500, outputTokens: 200 });
     expect(dashboard.totals.costUsd).toBeCloseTo(0.06, 9);
     expect(dashboard.totals.latency).toEqual({ samples: 2, averageMs: 2000, p50Ms: 2000, p95Ms: 2900 });
     expect(dashboard.perPeriod).toMatchObject({ unit: "hour", requests: 0.13 });
-    expect(dashboard.errorRate).toMatchObject({ requests: 3, errors: 1, errorRate: 0.3333, topError: { code: "rate_limit_exceeded", count: 1 } });
+    expect(dashboard.errorRate).toMatchObject({ requests: 3, errors: 0, errorRate: 0, topError: null });
+    expect(dashboard.providers).toEqual([expect.objectContaining({ key: "CODEX", requests: 3, errors: 0, rateLimited: 1 })]);
+    expect(dashboard.failures).toEqual([]);
     expect(dashboard.errorRate5m).toMatchObject({ requests: 1, errors: 0, errorRate: 0, topError: null });
     expect(dashboard.errorRate7d.requests).toBe(4);
     expect(dashboard.trend).toHaveLength(25);
     expect(dashboard.trend.reduce((sum: number, point: { requests: number }) => sum + point.requests, 0)).toBe(3);
-    expect(dashboard.topKeys).toEqual([{ apiKeyId: keyId, name: "Codex CLI", requests: 3, costUsd: 0.06 }]);
+    expect(dashboard.topKeys).toEqual([{ apiKeyId: keyId, name: "Codex CLI", requests: 3, tokens: 2200, costUsd: 0.06 }]);
     expect(dashboard.topModels[0]).toMatchObject({ model: "gpt-6-sol", requests: 3 });
-    expect(dashboard.latencyByModel[0]).toMatchObject({ model: "gpt-6-sol", samples: 3, errors: 1, status: "DEGRADED" });
+    expect(dashboard.latencyByModel[0]).toMatchObject({ model: "gpt-6-sol", samples: 3, errors: 0 });
     expect(dashboard.routes[0]).toMatchObject({ provider: "CODEX", model: "gpt-6-sol", apiKeyId: keyId, label: "gpt-6-sol · Codex CLI" });
     // Plus = 1 and Pro = 20 Plus-equivalents per window; the 5h window cannot hold more than the week has left.
     const pool = dashboard.pools.find((item: { provider: string }) => item.provider === "CODEX");
@@ -115,6 +117,12 @@ describe("Space Gateway statistics routes", () => {
     ]);
     expect(dashboard.recent.map((row: { requestId: string }) => row.requestId)).toContain("w");
     expect((await app.inject({ url: "/api/admin/gateway/dashboard?range=1y", headers: authHeaders("ADMIN") })).statusCode).toBe(422);
+
+    // A real failure counts as one and is named by provider, model and code.
+    await repository.insertRequestLogs([log({ requestId: "x", requestedAt: "2030-01-08T11:58:00.000Z", status: "error", errorCode: "http_500", costUsd: null })]);
+    const failed = (await app.inject({ url: "/api/admin/gateway/dashboard?range=7d", headers: authHeaders("ADMIN") })).json();
+    expect(failed.failures).toEqual([{ provider: "CODEX", model: "gpt-6-sol", code: "http_500", count: 1, lastAt: "2030-01-08T11:58:00.000Z" }]);
+    expect(failed.errorRate).toMatchObject({ errors: 1, errorRate: 0.2, topError: { code: "http_500", count: 1 } });
   });
 
   it("reports health signals with codex-lb thresholds", async () => {
@@ -124,8 +132,8 @@ describe("Space Gateway statistics routes", () => {
     expect(byKey.gateway).toMatchObject({ status: "OK", nowMs: 3, samples: 1, warnMs: 250 });
     expect(byKey.database).toMatchObject({ status: "OK", nowMs: 0 });
     expect(byKey.internet).toMatchObject({ status: "OK", nowMs: 40 });
-    expect(byKey.lan).toMatchObject({ status: "UNAVAILABLE", detail: "LAN access is off." });
-    expect(byKey.compression.status).toBe("UNAVAILABLE");
+    expect(byKey.lan).toMatchObject({ status: "IDLE", detail: "LAN access is off." });
+    expect(byKey.compression.status).toBe("IDLE");
   });
 
   it("filters request logs, lists facets, returns one log and exports CSV", async () => {
@@ -167,7 +175,7 @@ describe("Space Gateway statistics routes", () => {
     expect(detail.account).not.toHaveProperty("credentialsEncrypted");
     expect(JSON.stringify(detail)).not.toContain("secret-envelope");
     expect(detail.lifetime).toEqual({ requests: 3, inputTokens: 2000, cachedInputTokens: 500, outputTokens: 200, costUsd: 0.012 });
-    expect(detail.last7d).toMatchObject({ requests: 3, errors: 1 });
+    expect(detail.last7d).toMatchObject({ requests: 3, errors: 0, rateLimited: 1 });
     expect(detail.tokenStatus).toMatchObject({ accessExpiresAt: "2030-01-09T00:00:00.000Z", refreshStored: true, idTokenParsed: true, source: "oauth" });
     expect(detail.trend.primary.length).toBeGreaterThan(160);
 

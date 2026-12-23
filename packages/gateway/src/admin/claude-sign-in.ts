@@ -19,7 +19,8 @@ import { createAdminGuard, publicAccountSummary, type ProviderAccountActions } f
  */
 const FLOW_TTL_MS = 15 * 60_000;
 
-interface ClaudeFlow { verifier: string; state: string; expiresAt: number }
+/** A code works once: the tokens it gave stay on the flow until the account is saved, so a failed save can be retried. */
+interface ClaudeFlow { verifier: string; state: string; expiresAt: number; tokens?: ClaudeTokens }
 
 export interface ClaudeSignInOptions {
   repository: GatewayRepository;
@@ -89,9 +90,10 @@ export function registerClaudeSignInRoutes(app: FastifyInstance, options: Claude
       if (pasted.state !== null && pasted.state !== flow.state) {
         throw new ClaudeOAuthError("state_mismatch", "This code belongs to a different sign-in. Start again.");
       }
-      const tokens = await exchangeClaudeCode({ code: pasted.code, state: flow.state, verifier: flow.verifier, fetchImpl: options.fetchImpl });
+      flow.tokens ??= await exchangeClaudeCode({ code: pasted.code, state: flow.state, verifier: flow.verifier, fetchImpl: options.fetchImpl });
+      const account = await saveAccount(flow.tokens);
       flows.delete(flowId);
-      return { status: "CONNECTED", account: publicAccountSummary(await saveAccount(tokens)) };
+      return { status: "CONNECTED", account: publicAccountSummary(account) };
     } catch (error) { return fail(reply, error); }
   });
 }

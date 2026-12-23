@@ -1,3 +1,5 @@
+import { NOUS_ATTACHMENTS_END, NOUS_ATTACHMENTS_MARKER } from "@space/contracts";
+
 /**
  * Daily Nous errors 30/11 (10 of 48 corrections in 7 days: a pane did more or less than the operator asked, working from Nous's paraphrase):
  * «δεν σου ειπα να το αφερεσει απο παντου!! … απο το api» (2ea8dcda), «δεν σου είπα να τα σβήσεις … απλά να είναι ανενεργά» (0a791b24),
@@ -7,12 +9,14 @@
 /** room-agent-tools.ts send_to_pane's text bound: a longer prompt is refused as invalid arguments. */
 const PANE_TEXT_MAX = 20_000;
 const CITED = /nous_msg:([0-9a-f]{8,24})/g;
-const ATTACHMENTS = /\s*\[\[Attachments:[\s\S]*?(?:\[\[End of attachments\]\]|$)/g;
+/** The message with each attachments block replaced by a note; a block without its end runs to the end. */
+const withoutFiles = (content: string) => content.split(NOUS_ATTACHMENTS_MARKER)
+  .map((part, index) => index ? ` (attachments are in Nous's chat)${part.split(NOUS_ATTACHMENTS_END).slice(1).join(NOUS_ATTACHMENTS_END)}` : part.trimEnd()).join("");
 
 export function withOperatorWords(text: string, messages: Array<{ id: string; kind: string; content: string }>): string {
   const cited = [...text.matchAll(CITED)].map((match) => messages.find((entry) => entry.kind === "OPERATOR" && entry.id.startsWith(`nous_msg:${match[1]}`)));
   const quoted = [...new Set(cited)].flatMap((message) => {
-    const words = message?.content.replace(ATTACHMENTS, " (attachments are in Nous's chat)").trim();
+    const words = message && withoutFiles(message.content).trim();
     // A brief that already holds the words (Nous pasted them) gets no second copy.
     return message && words && !text.includes(words.slice(0, 80)) ? [`${message.id}:\n"""\n${words}\n"""`] : [];
   });

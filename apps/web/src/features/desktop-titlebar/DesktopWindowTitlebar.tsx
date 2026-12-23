@@ -227,11 +227,11 @@ export function DesktopWindowTitlebar({
       }
     };
     if (isAppMenuOpen || isAboutDialogOpen || isUpdateDialogOpen || isRecordingDialogOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
+      document.addEventListener("mousedown", handleClickOutside, true);
       document.addEventListener("keydown", handleKeyDown);
     }
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("mousedown", handleClickOutside, true);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isAppMenuOpen, isAboutDialogOpen, isUpdateDialogOpen, isRecordingDialogOpen]);
@@ -950,7 +950,7 @@ export function DesktopWindowTitlebar({
 
       {/* Auto-Update Dialog */}
       {isUpdateDialogOpen && (
-        <div className="desktop-window-about-backdrop" role="dialog" aria-modal="true">
+        <div className="desktop-window-about-backdrop" role="dialog" aria-modal="true" onMouseDown={(event) => { if (event.target === event.currentTarget) setIsUpdateDialogOpen(false); }}>
           <div className="desktop-window-update-dialog">
             <div className="desktop-window-about-header">
               <div className="desktop-window-about-title">
@@ -1123,7 +1123,7 @@ export function DesktopWindowTitlebar({
 
       {/* About SpaceApp Specs Dialog */}
       {isAboutDialogOpen && (
-        <div className="desktop-window-about-backdrop" role="dialog" aria-modal="true">
+        <div className="desktop-window-about-backdrop" role="dialog" aria-modal="true" onMouseDown={(event) => { if (event.target === event.currentTarget) setIsAboutDialogOpen(false); }}>
           <div className="desktop-window-about-dialog">
             <div className="desktop-window-about-header">
               <div className="desktop-window-about-title">

@@ -4,6 +4,8 @@ import { api } from "../src/api.js";
 import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
 import { LivePane } from "../src/features/live-pane/LivePane.js";
 import * as liveSessionModule from "../src/features/live-pane/live-session.js";
+import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
+import { liveRuntime } from "../src/live/live-runtime.js";
 import type { Pane } from "@space/contracts";
 
 vi.mock("../src/api.js", () => ({ api: { getLivePersonalMemory: vi.fn(), updatePane: vi.fn().mockResolvedValue({}), liveAudioProviders: vi.fn() } }));
@@ -33,6 +35,7 @@ const mockPane: Pane = {
 
 describe("LivePane Provider Selection & Dynamic Config", () => {
   beforeEach(() => {
+    installSpaceRuntime(liveRuntime);
     vi.spyOn(api, "getLivePersonalMemory").mockResolvedValue({ items: [], revision: 0 });
     vi.spyOn(api, "liveAudioProviders").mockResolvedValue({ providers: [] });
   });
@@ -45,6 +48,37 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
       localStorage.clear();
       sessionStorage.clear();
     } catch {}
+  });
+
+  it("asks for a streaming action outside the pane, and drops the question after 30 seconds or when the voice stops", async () => {
+    localStorage.setItem(`space_live_pane_${mockPane.id}`, JSON.stringify({ streamingMode: true }));
+    let options!: Parameters<typeof liveSessionModule.openLiveConversationSession>[0];
+    let callbacks!: Parameters<typeof liveSessionModule.openLiveConversationSession>[1];
+    vi.spyOn(liveSessionModule, "openLiveConversationSession").mockImplementation(async (opts, cb) => {
+      options = opts; callbacks = cb; cb?.onStatusChange?.("listening");
+      return { close: vi.fn(), setMuted: vi.fn(), isMuted: () => false, sendTextMessage: vi.fn() };
+    });
+    const { container } = render(<LivePane pane={mockPane} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start session" })); });
+    vi.useFakeTimers();
+    const ask = async () => {
+      let answer!: Promise<boolean>;
+      await act(async () => { answer = options!.confirmStreamingAction!({ action: "PAUSE" }, ""); });
+      return { answer, dialog: screen.getByRole("alertdialog", { name: "Pause the streaming bot?" }) };
+    };
+    // A minimized pane is display: none, so a modal question inside it would block the app unseen.
+    const accepted = await ask();
+    expect(container.contains(accepted.dialog)).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Pause" })); });
+    expect(await accepted.answer).toBe(true);
+    const expired = await ask();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(await expired.answer).toBe(false);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    const dropped = await ask();
+    await act(async () => { callbacks?.onStatusChange?.("error"); });
+    expect(await dropped.answer).toBe(false);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("keeps an active session alive when the pane title changes", async () => {

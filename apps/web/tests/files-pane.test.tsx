@@ -113,6 +113,16 @@ describe("FilesPane Component", () => {
     expect(more().textContent).toBe("Show 200 more (200 hidden, search to filter)");
   }, 60_000);
 
+  it("roots the folder tree at the room's folder when it is outside the install (rc11: secrets and var in the tree)", async () => {
+    vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+    const list = vi.spyOn(liveRuntime.api, "filesList").mockImplementation(async ({ path = "" } = {}) =>
+      ({ currentPath: path, parentPath: "/", canGoUp: true, workspaceRoot: "/opt/spaceapp", entries: [] }) as never);
+    render(<FilesPane projectPath="/workspaces/room-1" />);
+    await waitFor(() => expect(screen.getByText("Workspace").closest("[data-tree-path]")?.getAttribute("data-tree-path")).toBe("/workspaces/room-1"));
+    expect(screen.queryByText("Packages")).toBeNull();
+    expect(list.mock.calls.every(([input]) => input?.path === "/workspaces/room-1")).toBe(true);
+  });
+
   it("handles empty entries safely", async () => {
     vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
     vi.spyOn(liveRuntime.api, "filesList").mockResolvedValue({

@@ -28,6 +28,24 @@ describe("persistent wizard assistant help", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ask setup assistant" }));
     expect(screen.queryByText("Late answer")).toBeNull();
   });
+  it("stops waiting when no answer comes in time", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    try {
+      const api = client();
+      api.askSetupAssistant = vi.fn((_question: string, signal?: AbortSignal) => new Promise<SetupAssistantResponse>((_done, fail) => {
+        signal!.addEventListener("abort", () => fail(signal!.reason));
+      }));
+      render(<FirstSetupWizard client={api} onOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Ask setup assistant" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Setup question" }), { target: { value: "Help" } });
+      fireEvent.click(screen.getByRole("button", { name: "Ask OpenCode" }));
+      expect(screen.getByRole("button", { name: "Answering…" })).toBeTruthy();
+      await act(async () => deadline.abort());
+      expect(screen.getByRole("button", { name: "Ask OpenCode" })).toBeTruthy();
+      expect(screen.getByRole("status").textContent).toContain("unavailable");
+    } finally { timeout.mockRestore(); }
+  });
   it("clears obvious credentials and refuses to send them to the assistant", async () => {
     const api = client(); api.askSetupAssistant = vi.fn();
     render(<FirstSetupWizard client={api} onOpenChange={vi.fn()} />);

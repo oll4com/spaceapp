@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { consentDailyCap, mailAttachmentInfo, healthSendable, mailAddressDomain, mailCampaignFingerprintInput, MAIL_CAMPAIGN_APPROVED_STATES, MAIL_WARMUP_DAILY, makeNeedsYouAsk,
   renderMailTemplate, warmupDailyCap, type MailCampaign, type MailEgressRoute, type MailCampaignPreview, type MailCampaignPreviewMail, type MailCampaignCheck, type MailCampaignCreate, type MailCampaignEventType, type MailCampaignSend, type MailCampaignUpdate, type MailContact,
-  type MailSender, type NotificationRaiseInput } from "@space/contracts";
+  type MailSender, type NotificationRaiseInput, withHoldCode } from "@space/contracts";
 import type { MailCampaignsRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
+import { errorCauseCode } from "../error-cause.js";
 import { SmtpError } from "./smtp.js";
 import { buildCampaignMime, campaignOpenToken, htmlWithFooter, openPixel, readUnsubscribeToken, sitePath, textWithFooter, trackLinks, unsubscribeToken } from "./mime.js";
 import type { MailTransports } from "./transports.js";
@@ -77,12 +78,7 @@ const PROVIDER_DOMAINS: Record<string, keyof typeof PROVIDER_PER_MINUTE> = { "gm
   "live.com": "microsoft", "msn.com": "microsoft", "hotmail.gr": "microsoft", "outlook.com.gr": "microsoft", "yahoo.com": "yahoo", "yahoo.gr": "yahoo", "ymail.com": "yahoo", "rocketmail.com": "yahoo" };
 // shortcut: by the address's domain only, so a company domain hosted at Google or Microsoft counts as no provider; resolve its MX if those need throttling too.
 export const receivingProvider = (address: string) => PROVIDER_DOMAINS[address.split("@").pop()!.toLowerCase()] ?? null;
-/** pg's own errors when the database is out of reach (stable 3/11 08:15 UTC, the API out of heap): no sign about the campaign, so its pass is
- * skipped, not paused; the next pass goes on, and a send whose answer was lost stays SENDING until markStaleSending makes it UNKNOWN. */
-const DATABASE_UNREACHABLE = /^(timeout exceeded when trying to connect|Connection terminated)/;
 const JOB_FAILED = "the sender job failed: ";
-/** The pause a failing route leaves (`work`'s ROUTE outcome). */
-const ROUTE_PAUSE = /^the route of \S+ failed;/;
 /** A failing route check is a login attempt: one per sender every 10 minutes stays well under a mail server's fail2ban (technical bound). */
 const ROUTE_RECHECK_MS = 10 * 60_000;
 /** How often a campaign IP route's blocklist status is looked up. */
@@ -249,7 +245,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     if (!(await repository.listChecks(owner, { campaignId: id })).some((check) => check.fingerprint === fingerprint && check.kind === "LINT")) await serverLab(owner, row);
     const failed = (await latestChecks(owner, id, fingerprint)).filter((check) => check.status === "FAIL");
     const allowance = failed.length === 1 ? await seedAllowance(owner, id, fingerprint, failed[0]!) : null;
-    if (failed.length && !allowance) throw new SpaceConflictError(`Fix the failed checks first: ${failed.map((check) => check.kind).join(", ")}.`);
+    if (failed.length && !allowance) throw withHoldCode(new SpaceConflictError(`Fix the failed checks first: ${failed.map((check) => check.kind).join(", ")}.`), "CHECKS_FAILED");
     const updated = (await repository.updateCampaign(owner, id, { status: "IN_REVIEW", fingerprint, approval: null }))!;
     await card(owner, updated, await reviewBody(owner, updated, audience, allowance));
     await deps.event(owner, "REVIEW_REQUESTED", `"${row.name}" waits for the operator's approval: ${audience.recipients.length} recipients.${allowance ? ` Seed check FAIL let through by ${allowance.by}: ${allowance.reason}` : ""}`,
@@ -323,8 +319,8 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       return "RETRY";
     }
   }
-  async function pause(owner: string, row: MailCampaign, reason: string, alert: boolean) {
-    const updated = await repository.updateCampaign(owner, row.id, { status: "PAUSED", pauseReason: reason }, ["APPROVED", "SENDING"]);
+  async function pause(owner: string, row: MailCampaign, reason: string, alert: boolean, pauseCode: MailCampaign["pauseCode"] = null) {
+    const updated = await repository.updateCampaign(owner, row.id, { status: "PAUSED", pauseReason: reason, pauseCode }, ["APPROVED", "SENDING"]);
     if (!updated) return;
     await deps.event(owner, alert ? "AUTO_PAUSED" : "PAUSED", `"${row.name}" paused: ${reason}`, {}, row.id);
     if (alert) await deps.notify?.raise({ ownerUserId: owner, roomId: null, paneId: row.paneId, source: "MAIL_COPILOT", kind: "CAMPAIGN_PAUSED", severity: "ATTENTION",
@@ -446,7 +442,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       if (outcome === "SENT" || outcome === "FAILED" || outcome === "RETRY") minute.push(at.getTime());
       if (provider && outcome !== "SKIPPED" && outcome !== "CHANGED") providerMinute.set(key, [...recent, at.getTime()]);
       if (provider && outcome === "RETRY") providerHold.set(key, at.getTime() + PROVIDER_HOLD_MS);
-      if (outcome === "ROUTE") { await pause(owner, current, `the route of ${sender.address} failed; check the sender (space_mail_sender_check)`, true); break; }
+      if (outcome === "ROUTE") { await pause(owner, current, `the route of ${sender.address} failed; check the sender (space_mail_sender_check)`, true, "ROUTE"); break; }
       if (outcome === "CHANGED") { await backToReview(owner, current, `the mail for ${next.address} changed since the approval (its contact data or the template)`); return; }
     }
     perMinute.set(sender.id, minute);
@@ -484,28 +480,24 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
   }
 
   async function resumeCampaign(owner: string, row: MailCampaign, by: string) {
-    await repository.updateCampaign(owner, row.id, { status: "APPROVED", pauseReason: null }, ["PAUSED"]);
+    await repository.updateCampaign(owner, row.id, { status: "APPROVED", pauseReason: null, pauseCode: null }, ["PAUSED"]);
     await deps.notify?.resolve(owner, campaignNoticeKey(row.id, "paused"), `the campaign was resumed by ${by}`);
     await deps.event(owner, "RESUMED", `"${row.name}" resumed by ${by}.`, { by, pauseReason: row.pauseReason }, row.id);
   }
-  /** Operator 3/11 18:28 BKK («αυτα πρεπει να τα κανεις εσυ»): a campaign the infrastructure paused (its route, or the database before
-   * DATABASE_UNREACHABLE skipped such passes) goes on by itself once the cause is gone, while "May send to third parties" covers resumes.
+  /** Operator 3/11 18:28 BKK («αυτα πρεπει να τα κανεις εσυ»): a campaign its route's failure paused (pauseCode ROUTE) goes on by itself
+   * once the route answers, while "May send to third parties" covers resumes.
    * A bad signal (bounces, complaints, a sender someone stopped) never resumes by itself. */
   const routeChecked = new Map<string, number>();
   async function resumeAfterOutage(owner: string) {
     if (!deps.transports || !await deps.coversApproval?.(owner).catch(() => false)) return;
     const at = Date.parse(deps.now());
     for (const row of await repository.listCampaigns(owner, { status: ["PAUSED"] })) {
-      const reason = row.pauseReason ?? "";
-      const database = reason.startsWith(JOB_FAILED) && DATABASE_UNREACHABLE.test(reason.slice(JOB_FAILED.length));
-      if (!row.approval || (!database && !ROUTE_PAUSE.test(reason))) continue;
-      if (!database) {
-        if (at - (routeChecked.get(row.senderId) ?? -Infinity) < ROUTE_RECHECK_MS) continue;
-        routeChecked.set(row.senderId, at);
-        const sender = await repository.getSender(owner, row.senderId);
-        if (sender?.status !== "ACTIVE" || !await deps.transports.for(owner, sender).check().then(() => true, () => false)) continue;
-      }
-      await resumeCampaign(owner, row, `the server, after ${database ? "the database outage" : "its sender's route failure"} cleared`);
+      if (!row.approval || row.pauseCode !== "ROUTE") continue;
+      if (at - (routeChecked.get(row.senderId) ?? -Infinity) < ROUTE_RECHECK_MS) continue;
+      routeChecked.set(row.senderId, at);
+      const sender = await repository.getSender(owner, row.senderId);
+      if (sender?.status !== "ACTIVE" || !await deps.transports.for(owner, sender).check().then(() => true, () => false)) continue;
+      await resumeCampaign(owner, row, "the server, after its sender's route failure cleared");
     }
   }
 
@@ -634,7 +626,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       const row = await campaign(owner, id);
       const { fingerprint } = await fingerprintOf(owner, row);
       const checks = await repository.listChecks(owner, { campaignId: id });
-      return { fingerprint, current: checks.filter((check) => check.fingerprint === fingerprint), older: checks.filter((check) => check.fingerprint !== fingerprint).slice(0, 10) };
+      return { fingerprint, current: checks.filter((check) => check.fingerprint === fingerprint), older: checks.filter((check) => check.fingerprint !== fingerprint) };
     },
     /** A sample message's exact bytes for SpamAssassin where it runs (public-host); the score comes back bound to their SHA-256. */
     async labMime(owner: string, id: string) {
@@ -654,8 +646,8 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
         if (!handed || handed.owner !== owner || handed.campaignId !== id || handed.until < Date.now()) throw new SpaceConflictError("Score only the MIME space_mail_deliverability_mime handed out for this campaign (within the hour).");
         if (handed.fingerprint !== fingerprint) throw new SpaceConflictError("The campaign changed since that MIME was handed out: fetch it again.");
         const status = input.score >= 5 ? "FAIL" : input.score >= 3 ? "WARN" : "PASS";
-        const check = await record(owner, row, sender, fingerprint, { kind: "SPAMASSASSIN", status, score: input.score, details: { sha256: input.sha256, rules: input.rules.slice(0, 50),
-          findings: input.rules.slice(0, 10), fixes: status === "PASS" ? [] : ["change what the listed rules hit, then score the new MIME"] } });
+        const check = await record(owner, row, sender, fingerprint, { kind: "SPAMASSASSIN", status, score: input.score, details: { sha256: input.sha256, rules: input.rules,
+          findings: input.rules, fixes: status === "PASS" ? [] : ["change what the listed rules hit, then score the new MIME"] } });
         await deps.event(owner, "LAB", `SpamAssassin scored "${row.name}" ${input.score} (${status}).`, { score: input.score }, id);
         return check;
       }
@@ -849,7 +841,8 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       for (const owner of await repository.ownersWithCampaigns(["APPROVED", "SENDING"])) {
         await checkRoutes(owner);
         for (const row of await repository.listCampaigns(owner, { status: ["APPROVED", "SENDING"] })) await work(owner, row).catch((error) => {
-          if (error instanceof Error && DATABASE_UNREACHABLE.test(error.message)) throw error;
+          // The database out of reach (stable 3/11 08:15 UTC) says nothing about the campaign: the pass is skipped, not paused; a lost send's answer goes UNKNOWN via markStaleSending.
+          if (errorCauseCode(error) === "DATABASE_DOWN") throw error;
           return pause(owner, row, `${JOB_FAILED}${error instanceof Error ? error.message : String(error)}`.slice(0, 400), true);
         });
         await climb(owner);
