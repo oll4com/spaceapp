@@ -730,7 +730,9 @@ export async function run(argv, {
         // W3 (Windows rc8): a kept config.json made a later install of an older version stop at DOWNGRADE with no runtime left.
         if (config) await rename(join(root, "config.json"), join(root, "config.purged.json")).catch((error) => { if (error?.code !== "ENOENT") throw error; });
         stdout.write("SpaceApp runtime and Docker volumes removed successfully.\n");
-        stdout.write(`Backups and the old configuration (config.purged.json) remain at ${root} for manual review; a new install starts fresh.\n`);
+        stdout.write(`Still on disk at ${root}: secrets (provider API keys and generated passwords), backups, update checkpoints and the old configuration (config.purged.json).\n`);
+        stdout.write("A new install in that folder starts with an empty database but uses the saved keys and passwords again.\n");
+        stdout.write("To erase them too, delete that folder yourself; its backups cannot be recovered afterwards.\n");
         stdout.write("A global SpaceApp CLI, if installed, is not removed.\n");
         stdout.write("To remove only the global CLI, run: npm uninstall -g run-spaceapp\n");
       } else {
