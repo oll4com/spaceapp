@@ -219,6 +219,8 @@ const publicScripts = new Set([
   "scripts/space-monitoring-copilot-mcp.mjs",
   "scripts/space-engineer-copilot-mcp.mjs",
   "scripts/space-site-signins-tools.mjs",
+  // apps/api/tests/user-mcp-servers.test.ts starts it; missing, the public API suite failed (1.3.2 candidate 7571ac5b).
+  "scripts/space-user-mcp.mjs",
   "scripts/space-security-inventory.mjs",
   "scripts/space-security-probe.sh",
   "scripts/space-security-scanner-setup.mjs",
