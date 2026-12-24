@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import {
   chmod,
-  chown,
+  lchown,
   lstat,
   mkdir,
   readFile,
@@ -235,11 +235,12 @@ export async function setTreeOwnership(path, uid, gid) {
       await setTreeOwnership(join(path, entry), uid, gid);
     }
     await chmod(path, 0o700);
-  } else {
+  } else if (!item.isSymbolicLink()) {
+    // chmod follows a link: Chromium's dangling SingletonLock failed a restore after its data was in (review 2026-12-24).
     await chmod(path, 0o600);
   }
   try {
-    await chown(path, uid, gid);
+    await lchown(path, uid, gid);
   } catch (error) {
     if (error?.code !== "EPERM" && error?.code !== "EINVAL") throw error;
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fsPromises, { chmod, mkdtemp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import fsPromises, { chmod, mkdtemp, mkdir, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -170,6 +170,19 @@ test("restore never moves the browser's profiles and recordings; the backup's re
   assert.equal(await read("browser-profiles/acct/Cookies"), "login");
   assert.deepEqual(await Promise.all(["cap-1/a.webm", "cap-2/b.webm", "cap-3/c.webm"].map((file) => read(`browser-evidence/${file}`))),
     ["backup rec", "live version", "live rec"]);
+});
+
+test("a dangling link in the data, such as Chromium's SingletonLock, does not fail a finished restore", async () => {
+  const restore = await restoreFixture();
+  const outside = join(await mkdtemp(join(tmpdir(), "spaceapp-portable-restore-link-")), "target");
+  await writeFile(outside, "x", { mode: 0o644 });
+  const ok = await restore({}, async (dataRoot) => {
+    await writeTree(dataRoot, { "artifacts/browser-profiles/acct/Cookies": "login" });
+    await symlink("host-123", join(dataRoot, "artifacts/browser-profiles/acct/SingletonLock"));
+    await symlink(outside, join(dataRoot, "artifacts/browser-profiles/acct/link"));
+  });
+  await ok.result;
+  assert.equal((await stat(outside)).mode & 0o777, 0o644);
 });
 
 test("restore swaps the files in only after every database restored", async () => {
