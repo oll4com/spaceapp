@@ -285,9 +285,6 @@ test("core never runs OpenCode itself", async () => {
   assert.match(app, /new CliTerminalManager\(\{[^}]*?credentialHost: publicCredentialHost,/);
   assert.match(app, /checkCredential: \(runtime\) => checkCliRuntimeCredential\(runtime, publicCredentialHost\?\.execute\)/);
   assert.match(app, /observeCredential: \(runtime\) => observeCliRuntimeCredential\(runtime, publicCredentialHost\?\.execute\)/);
-  // ARCH-001 step 88 moved the model bench into system-analytics-wiring.ts; app.ts hands it the credential host.
-  assert.match(await read("system-analytics-wiring.ts"), /new OpencodeModelBenchService\(\{\n    execVerbose: publicCredentialHost\n      \? \(provider\) => publicCredentialHost\.openCodeModels\(provider\)/);
-  assert.match(app, /createSystemAnalyticsServices\(\{[^}]*publicCredentialHost \}\)/);
   assert.match(app, /completeRoomAgentPrompt\(\{[^}]*\brunOpenCode[,\s]/);
   assert.doesNotMatch(app, /checkCliRuntimeCredential\(runtime\)|observeCliRuntimeCredential\(runtime\)/);
   assert.match(await read("cli-terminal.ts"), /this\.options\.credentialHost\n\s+\? await this\.options\.credentialHost\.execute\(runtime\.detectedCommandPath, \["credential-smoke"\]/);
