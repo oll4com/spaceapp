@@ -33,7 +33,7 @@
     "@tiptap/markdown": "^3.35.1",
     "@tiptap/pm": "^3.35.1",
     "@tiptap/react": "^3.35.1",
-    "@tiptap/starter-kit": "^3.35.1",
+    "@tiptap/starter-kit": "^3.35.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@uiw/react-codemirror": "^4.25.12",
