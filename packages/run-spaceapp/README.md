@@ -114,7 +114,7 @@ current user's platform config directory:
 
 - Linux: `$XDG_CONFIG_HOME/spaceapp` or `$HOME/.config/spaceapp`
 - macOS: `$HOME/Library/Application Support/SpaceApp`
-- Windows: `%APPDATA%\SpaceApp`
+- Windows: `%APPDATA%\SpaceApp-Server` (an installation that is already in `%APPDATA%\SpaceApp` stays there)
 
 Set `SPACEAPP_HOME` to an absolute path to use a dedicated installation root.
 

@@ -1270,9 +1270,12 @@ async function planInteractiveSetup({
 
   const resources = await inspectResources(root);
   const resolveProfileChoice = (choice) => {
-    const resolved = choice === "auto" && rawExisting?.profile
-      ? rawExisting.profile : resolveInstallProfile(choice, resources);
-    return { resolved, display: choice === "auto" ? `auto (${resolved})` : resolved };
+    // An installed SpaceApp already has its disk space, so only CPU and memory decide what fits.
+    const fitting = resolveInstallProfile(choice, rawExisting ? { ...resources, freeDiskBytes: Number.MAX_SAFE_INTEGER } : resources);
+    if (choice !== "auto") return { resolved: fitting, display: fitting };
+    const resolved = rawExisting?.profile ?? fitting;
+    return { resolved, display: resolved === fitting ? `auto (${resolved})`
+      : `auto (keeps ${resolved} from the existing configuration; this computer fits ${fitting}, add --profile ${fitting} to change)` };
   };
 
   if (continuation) {
@@ -1509,6 +1512,7 @@ async function repairRuntime({ root, config, platform, stdin, stdout, stderr, ex
     // W2 (Windows rc8): the resume a repair schedules keeps --local-images, else it pulls the images the run loaded.
     installArgs: {root,requestedProfile:repaired.profile,requestedAccessMode:repaired.accessMode,noOpen:true,autoConfirm:true,localImages}});
   if(prerequisites.reexecuted || prerequisites.code !== 0) return prerequisites.code;
+  await warnMissingVolumes({ root, execute, stderr });
   config = withTelemetryInstallId(repaired);
   if (await verifyStorage({ root, config, existingConfig: config, operation: "repair", inspectResources, execute, stdout, stderr }) !== 0) return 1;
   await saveConfig(root, config);
@@ -1957,7 +1961,7 @@ function parseInstallArgs(args) {
       continue;
     }
     throw new Error(
-      `Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--no-web-relay] [--ref <channel>]`
+      `Unexpected or repeated argument "${argument}". Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--no-web-relay] [--ref <channel>]`
     );
   }
   const PROFILES = ["auto", "small", "medium", "large", "light", "standard"];
@@ -2688,6 +2692,13 @@ async function doctor({
     stderr.write(`${dockerEngineHelp(platform)}\n`);
     if (platform === "win32" || platform === "darwin") stderr.write(await dockerDesktopFailureHelp({ platform }));
   }
+  if (dockerReady && operation !== "fresh") await warnMissingVolumes({ root, execute, stderr });
+  if (platform === "win32" && request) {
+    const windowsSays = (name) => execute({ command: "powershell.exe", operation: name, timeoutMs: DOCKER_PROBE_TIMEOUT_MS }, { stdin: null, stdout: null, stderr: null })
+      .then((code) => code === 0, () => false);
+    if (await windowsSays("windows-restart-pending")) stderr.write("WARN Windows: a restart is pending (for example from Windows Update)\n");
+    if (await windowsSays("spaceapp-resume-scheduled")) stderr.write("WARN Setup: SpaceApp setup is scheduled to continue at the next Windows sign-in\n");
+  }
   // INT5-C-F3: where the sandbox ladder ends at --no-sandbox, the running app's health says so; information only, no exit code.
   const running = request && dockerEngine.code === 0 ? await loadConfig(root).catch(() => null) : null;
   if (running) {
@@ -2793,6 +2804,14 @@ async function requestSetupStatus({ url, request }) {
     throw error;
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+/** An existing configuration whose Docker volumes are gone (or in another Docker engine) starts empty: say so before anything runs. */
+async function warnMissingVolumes({ root, execute, stderr }) {
+  const volumes = await captureProbe(execute, { command: "docker", args: ["volume", "ls", "-q", "--filter", `label=com.docker.compose.project=${composeProjectName(root)}`] });
+  if (volumes === "") {
+    stderr.write("WARN Data: Docker has no volumes of this installation, so SpaceApp starts with an empty database. If you expect your data, press Ctrl+C and check that Docker runs the same engine as before.\n");
   }
 }
 

@@ -267,8 +267,11 @@ rm -rf "$HOME/Library/Application Support/SpaceApp"          # macOS
 ```
 
 ```powershell
-Remove-Item -Recurse -Force "$env:APPDATA\SpaceApp"          # Windows
+Remove-Item -Recurse -Force "$env:APPDATA\SpaceApp-Server"   # Windows
 ```
+
+On Windows, an installation made by launcher 1.3.1 or older is in `%APPDATA%\SpaceApp`.
+The desktop client keeps its data in the same folder, so deleting it also resets the client.
 
 If you set `SPACEAPP_HOME`, delete that folder instead, and first check that it
 holds nothing else.

@@ -411,6 +411,34 @@ test("update: Enter applies the plan ([Y/n]), as install does", async () => {
   assert.equal(JSON.parse(await readFile(join(root, "config.json"), "utf8")).version, RUNTIME_VERSION);
 });
 
+test("install over an old configuration says why auto keeps its profile and that its Docker volumes are missing", async () => {
+  for (const [volumes, missing] of [["", true], ["spaceapp_postgres\n", false]]) {
+    const root = await mkdtemp(join(tmpdir(), "spaceapp-install-old-config-"));
+    await initializeInstallation(root, { version: "0.1.14", profile: "light" });
+    const stdout = capture();
+    const stderr = capture();
+    assert.equal(await run(["install", "--no-open"], {
+      env: { SPACEAPP_HOME: root },
+      platform: "linux",
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+      stdin: ttyStdin(""),
+      inspectResources: async () => ({ cpuCount: 16, totalMemoryBytes: 24 * 1024 ** 3, freeDiskBytes: 12 * 1024 ** 3 }),
+      ensureDocker: async () => ({ code: 0, reexecuted: false }),
+      prepareDockerPath: async () => null,
+      request: async (url) => jsonResponse(url.endsWith("/readyz") ? { ok: true } : { setupRequired: false, expiresAt: null }),
+      sleep: async () => {},
+      execute: async (spec, io) => {
+        if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+        if (spec.args?.[0] === "volume") io.stdout.write(volumes);
+        return 0;
+      }
+    }), 0, stderr.value());
+    assert.match(stdout.value(), /auto \(keeps light from the existing configuration; this computer fits large, add --profile large to change\)/);
+    assert.equal(/WARN Data: Docker has no volumes/.test(stderr.value()), missing);
+  }
+});
+
 test("a successful update marks the checkpoint verified and prunes older checkpoints", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-checkpoint-success-"));
   await initializeInstallation(root, { version: "0.1.14", profile: "light" });
