@@ -299,7 +299,7 @@ test("backup dumps the Temporal databases that exist next to the app database", 
     await writeFile(join(dataRoot, leftover, "x"), "x");
   }
   await writeFile(join(shims, "psql"), "#!/bin/sh\nprintf 'temporal\\ntemporal_visibility\\n'\n");
-  await writeFile(join(shims, "pg_dump"), `#!/bin/sh\necho "$PGDATABASE $*" >> ${join(work, "pg_dump.log")}\nfor arg; do case $arg in --file=*) echo "$PGDATABASE" > "\${arg#--file=}";; esac; done\n`);
+  await writeFile(join(shims, "pg_dump"), `#!/bin/sh\necho "$PGDATABASE $*" >> ${join(work, "pg_dump.log")}\necho "$PGDATABASE"\n`);
   await chmod(join(shims, "psql"), 0o755);
   await chmod(join(shims, "pg_dump"), 0o755);
   const target = await createPortableBackup({
@@ -322,6 +322,16 @@ test("backup dumps the Temporal databases that exist next to the app database", 
   const dumps = (await readFile(join(work, "pg_dump.log"), "utf8")).trim().split("\n");
   assert.equal(dumps.length, 3);
   for (const dump of dumps) assert.match(dump, /--lock-wait-timeout=120000/);
+});
+
+test("a dump that fails after it wrote something fails the backup and leaves no folder", async () => {
+  const work = await mkdtemp(join(tmpdir(), "spaceapp-portable-backup-fail-"));
+  await writeFile(join(work, "pg_dump"), "#!/bin/sh\necho partial\nexit 1\n", { mode: 0o755 });
+  await assert.rejects(createPortableBackup({
+    env: { PATH: `${work}:${process.env.PATH}`, SPACE_DATABASE_URL: "postgresql://spaceapp:pw@postgres:5432/spaceapp" },
+    stdout: { write() {} }, backupRoot: join(work, "backups"), dataRoot: work, memoryRoot: work
+  }), /pg_dump failed \(1\)/);
+  assert.deepEqual(await readdir(join(work, "backups")), []);
 });
 
 test("a backup's file list has no size limit, and an unsafe path or a broken archive is still refused", async () => {
