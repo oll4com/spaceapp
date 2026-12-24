@@ -1,0 +1,101 @@
+/* The maximized Nous pages (operator 24/12: every page fills the screen). Only .nous-stage; the docked view keeps nous.css. */
+
+/* Conversation: answers are cards on the left, the operator's messages on the right. */
+.nous-stage .nous-message.is-answer { align-self: flex-start; max-width: min(100%, 120ch); padding: 0.9rem 1.1rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-sm) var(--space-radius-md) var(--space-radius-md) var(--space-radius-md); background: var(--dock-raised); }
+.nous-stage .nous-message.is-operator { max-width: min(88%, 75ch); }
+
+/* Shared: a card per file, its picture on top. */
+.nous-stage .nous-shared { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); grid-auto-rows: max-content; align-content: start; gap: 1rem; }
+.nous-stage .nous-shared > :not(.nous-shared-entry) { grid-column: 1 / -1; }
+.nous-stage .nous-shared-entry { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.4rem; position: relative; padding: 0 0 0.9rem; overflow: hidden; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-raised); }
+.nous-stage .nous-shared-entry:hover { border-color: var(--dock-border-strong); }
+.nous-stage .nous-shared .nous-shared-open.nous-shared-open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+.nous-stage .nous-shared-icon { width: 100%; height: 11rem; border-radius: 0; }
+.nous-stage .nous-shared-icon svg { width: 2.5rem; height: 2.5rem; }
+.nous-stage .nous-shared-entry :is(.nous-shared-name, .nous-shared-note, .nous-shared-meta) { padding-inline: 1rem; }
+.nous-stage .nous-shared-entry > .dock-kit-icon-button { position: absolute; top: 0.5rem; right: 0.5rem; background: var(--dock-surface); }
+
+/* Rules: findings as cards with their answers on one line at the bottom, the rules two or three to a row. */
+.nous-stage .nous-rules { gap: 1.25rem; }
+.nous-stage .nous-rules section > h3 { margin: 0 0 0.25rem; }
+.nous-stage .nous-rule-finding { display: flex; flex-direction: column; padding: 1rem; }
+.nous-stage .nous-rule-finding > .nous-rule-actions { margin-top: auto; padding-top: 0.5rem; }
+.nous-stage .nous-rule-grid > .nous-rule { padding: 0.7rem 0.9rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-raised); overflow-wrap: anywhere; }
+
+/* Overview: the live figures, what needs the operator, the plans as cards, then Nous's own map. */
+.nous-stage .nous-overview :is(.nous-live-plans, .nous-live-plans-legend) { display: none; }
+.nous-stage .nous-overview > section { gap: 0.6rem; }
+.nous-stage .nous-overview > section > h3 { font-size: var(--dock-font); font-weight: 650; }
+.nous-stage .nous-live-counts > div { padding: 0.8rem 1rem; background: var(--dock-raised); }
+.nous-stage .nous-live-counts dd { font-size: var(--space-font-size-xl); }
+.nous-stage .nous-needs-hands { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 0.6rem; padding: 0; list-style: none; }
+.nous-stage .nous-needs-hands > li { padding: 0.7rem 0.9rem; border: 1px solid color-mix(in srgb, var(--dock-warning) 45%, transparent); border-radius: var(--space-radius-md); background: var(--dock-warning-soft); }
+.nous-plan-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 0.6rem; }
+.nous-plan-cards > .nous-board-plan { align-content: start; }
+
+/* Plans: what to unblock beside the dates, every plan a card; the diagram and the graph take the height too. */
+@container (min-width: 56rem) {
+  .nous-plans-list { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+  .nous-plans-list > .nous-plans-section { grid-column: 1 / -1; }
+  .nous-plans-list:has(> .is-dates) > .nous-plans-section:first-child { grid-column: span 2; }
+  .nous-plans-list > .is-dates.nous-plans-section { grid-column: span 1; }
+  .nous-plans .nous-unblock { gap: 0.6rem; border-top: 0; }
+  .nous-unblock-item { padding: 0.8rem 1rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-raised); }
+  /* Small groups share a row: one card takes a column, two take two, more take the row; the cards stand on the same columns. */
+  .nous-plans-section:has(> .nous-plan-group) { grid-template-columns: repeat(auto-fill, minmax(21rem, 1fr)); grid-auto-flow: dense; column-gap: 0.6rem; }
+  .nous-plans-section > h3, .nous-plans-section > .nous-plan-group { grid-column: 1 / -1; }
+  .nous-plan-group:has(li.nous-plan-item:only-child) { grid-column: span 1; }
+  .nous-plan-group:has(li.nous-plan-item:nth-child(2):last-child) { grid-column: span 2; }
+  .nous-plans .nous-plan-group { grid-template-columns: subgrid; align-content: start; margin-top: 0; }
+  .nous-plans .nous-plan-group > * { grid-column: 1 / -1; }
+  .nous-plans .nous-plan-group ul { grid-template-columns: subgrid; gap: 0.6rem; padding-block: 0.5rem 0.75rem; }
+  .nous-plan-item { align-content: start; padding: 0.35rem 1rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-raised); }
+  .nous-plan-dates li { grid-template-columns: auto auto minmax(0, 1fr); gap: 0.15rem 0.75rem; }
+  .nous-plans .nous-plan-date-title.nous-plans-btn { grid-column: 1 / -1; grid-row: 2; }
+  .nous-plan-date-flag { justify-self: end; }
+}
+.dock-panel .nous-stage .nous-overview:has(> .nous-plans:is([data-view="diagram"], [data-view="graph"])) { display: flex; }
+.nous-stage .nous-plans:is([data-view="diagram"], [data-view="graph"]) { display: flex; flex: 1 0 auto; flex-direction: column; height: 100%; min-height: 32rem; gap: 1rem; }
+.nous-stage .nous-plans > :is(.nous-plan-graph, .nous-plan-diagram-wrap) { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; }
+.nous-stage .nous-plan-diagram-scroll { max-height: none; }
+
+/* In a card grid content-visibility lays the whole grid out once per card: 553 programs took 10 s to open, 0.4 s without it. */
+.nous-stage .nous-program { content-visibility: visible; }
+
+/* Contacts: a card per company or person. */
+.nous-stage .nous-contacts-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 23rem), 1fr)); gap: 0.6rem; }
+.nous-stage .nous-contacts-list .nous-program-head.nous-program-head { gap: 0.5rem 0.75rem; height: 100%; padding: 0.8rem 0.9rem; align-content: start; }
+.nous-stage .nous-contacts-list .nous-program-head::after { content: ""; order: 1; flex-basis: 100%; }
+.nous-stage .nous-contacts-list .nous-contacts-avatar { width: 2.5rem; height: 2.5rem; font-size: var(--space-font-size-lg); }
+.nous-stage .nous-contacts-list .nous-program-name { flex: 1 1 0; line-height: 1.35; font-size: var(--dock-font); }
+.nous-stage .nous-contacts-list .nous-program-name small { display: block; margin: 0; font-size: var(--dock-font-sm); }
+.nous-stage .nous-contacts-list :is(.nous-contacts-counts, .nous-program-next) { order: 2; }
+.nous-stage .nous-contacts-list .nous-program-next { margin-left: auto; }
+.nous-stage .nous-contacts-list .nous-program:hover, .nous-stage .nous-programs-list .nous-program:hover { border-color: var(--dock-border-strong); }
+
+/* Affiliate, Startup programs, Investors: a card per program, name and status on its first line; a parent with several, and an open program, take the row. */
+.nous-stage .nous-programs-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); grid-auto-flow: dense; gap: 0.6rem; }
+.nous-stage .nous-programs-group { display: grid; grid-template-columns: subgrid; grid-template-rows: minmax(0, 1fr); }
+.nous-stage .nous-programs-group:has(> h3) { grid-template-rows: auto 1fr; }
+.nous-stage .nous-programs-group:is(:has(> h3), :has(.is-open)) { grid-column: 1 / -1; }
+.nous-stage .nous-programs-group > * { grid-column: 1 / -1; }
+.nous-stage .nous-programs-group ul { grid-template-columns: subgrid; gap: 0.6rem; }
+.nous-stage .nous-programs-list .nous-program.is-open { grid-column: 1 / -1; }
+@media (min-width: 1200px) {
+  .nous-workspace:not(.is-board-open) .nous-programs-group:has(> h3):has(li.nous-program:nth-child(2):last-child):not(:has(.is-open)) { grid-column: span 2; }
+}
+.nous-stage .nous-programs-list .nous-program-head.nous-program-head { row-gap: 0.35rem; padding-block: 0.75rem; }
+.nous-stage .nous-programs-list .nous-program:not(.is-open) > .nous-program-head.nous-program-head { height: 100%; align-content: start; }
+.nous-stage .nous-programs-list .nous-program-head::before { content: ""; order: 1; flex-basis: 100%; }
+.nous-stage .nous-programs-group .nous-program-chevron { top: 0.95rem; }
+.nous-stage .nous-programs-list .nous-program-head > .nous-program-name { flex: 1 1 0; min-width: 45%; font-size: var(--dock-font); line-height: 1.35; }
+.nous-stage .nous-programs-list .nous-program-name small { display: block; margin: 0; font-size: var(--dock-font-sm); }
+.nous-stage .nous-programs-list .nous-program-status { align-self: flex-start; white-space: normal; }
+.nous-stage .nous-programs-list .nous-program-tag { order: 1; }
+.nous-stage .nous-programs-list :is(.nous-program-worth, .nous-program-benefit-count) { order: 2; }
+
+/* Turn trace: the day's figures as tiles across the width. */
+.nous-stage .nous-turn-trace-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; }
+.nous-stage .nous-turn-trace-stats > div { padding: 0.8rem 1rem; }
+.nous-stage .nous-turn-trace-stats dd { font-size: var(--space-font-size-xl); }
+.nous-stage .nous-turn-trace-row { padding-block: 0.55rem; }

@@ -45,6 +45,12 @@ describe("filesystem HTTP security", () => {
     expect(linked.statusCode).toBe(403);
   });
 
+  it.each(["read", "raw", "search"])("answers 400 to /api/files/%s without its required query", async (route) => {
+    const response = await app.inject({ method: "GET", url: `/api/files/${route}` });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe("VALIDATION_ERROR");
+  });
+
   it("preserves sandboxed inline PDF preview", async () => {
     const target = path.join(root, "document.pdf");
     await writeFile(target, "%PDF-1.7 fixture");

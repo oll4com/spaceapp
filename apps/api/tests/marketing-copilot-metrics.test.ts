@@ -6,6 +6,7 @@ import { defaultMarketingCopilotPaneMetadata, type Pane, type Room } from "@spac
 import { InMemoryMarketingCopilotRepository } from "@space/db";
 import { createMarketingCopilotMetrics, fetchPublicMetrics, HN_PROBLEM_PHRASES_DEFAULT, MARKETING_STAR_EXCLUDE_DEFAULT, marketingStarExclude } from "../src/marketing-copilot/metrics.js";
 import { createMarketingCopilotService } from "../src/marketing-copilot/service.js";
+import { findingRead } from "./support/text-read-fake.js";
 
 const owner = "user:operator";
 const pane = { id: "pane:mkt000001", roomId: "room:mkt000001", mode: "MARKETING_COPILOT", title: "Marketing Copilot", isClosed: false, marketingCopilotMetadata: defaultMarketingCopilotPaneMetadata() } as Pane;
@@ -189,7 +190,7 @@ describe("marketing copilot analytics", () => {
     let at = Date.parse("2026-10-01T10:00:00.000Z");
     const now = () => new Date(at).toISOString();
     const repository = new InMemoryMarketingCopilotRepository(now);
-    const service = createMarketingCopilotService({ repository, now });
+    const service = createMarketingCopilotService({ repository, read: findingRead(), now });
     const full = { ...pane, marketingCopilotMetadata: { ...defaultMarketingCopilotPaneMetadata(), settings: { ...defaultMarketingCopilotPaneMetadata().settings, autonomy: "FULL" as const } } };
     const { post } = await service.createPost(owner, full, { channel: "X", kind: "POST", body: "SpaceApp runs your AI coding CLIs side by side.", assets: [] });
     await service.beginPublish(owner, full, post.id);
@@ -212,7 +213,7 @@ describe("marketing copilot analytics", () => {
     let at = Date.parse("2026-10-01T10:00:00.000Z");
     const now = () => new Date(at).toISOString();
     const repository = new InMemoryMarketingCopilotRepository(now);
-    const service = createMarketingCopilotService({ repository, now });
+    const service = createMarketingCopilotService({ repository, read: findingRead(), now });
     const full = { ...pane, marketingCopilotMetadata: { ...defaultMarketingCopilotPaneMetadata(), settings: { ...defaultMarketingCopilotPaneMetadata().settings, autonomy: "FULL" as const } } };
     const { post } = await service.createPost(owner, full, { channel: "X", kind: "POST", body: "SpaceApp runs your AI coding CLIs side by side.", assets: [] });
     await service.beginPublish(owner, full, post.id);
@@ -283,16 +284,23 @@ describe("GitHub issues watch (goal e803a663, queue 28/10 01:45)", () => {
       return new Response(JSON.stringify({ hits }));
     });
     const notice = vi.fn();
+    const read = vi.fn(async ({ text }: { text: string }) => ({ ours: text.includes("run-spaceapp") }));
     const hnNoticedPath = join(await mkdtemp(join(tmpdir(), "hn-noticed-")), "inventory", "hn.json");
     const job = () => createMarketingCopilotMetrics({ service: { recordMetrics: vi.fn(), metricsDigest: vi.fn() } as never, store: { listRooms: () => [], listPanes: () => [] },
-      fetchImpl: fetchImpl as never, log: { warn: vi.fn() }, now: () => now, notice, issuesNoticedPath: join(tmpdir(), "unused-issues.json"), hnNoticedPath });
+      fetchImpl: fetchImpl as never, log: { warn: vi.fn() }, now: () => now, notice, issuesNoticedPath: join(tmpdir(), "unused-issues.json"), hnNoticedPath, read: read as never });
     await job().tick();
     await job().tick(); // a restart names none again
     expect(notice.mock.calls.map(([who, key]) => `${who} ${key}`)).toEqual(["user:operator hn:2", "user:operator hn:3"]);
-    expect(JSON.parse(await readFile(hnNoticedPath, "utf8"))).toEqual([2, 3]);
+    expect(JSON.parse(await readFile(hnNoticedPath, "utf8"))).toEqual([1, 2, 3]);
+    expect(read).toHaveBeenCalledTimes(2); // each new mention once, a problem-phrase thread never
+    // Unread, a mention is still named.
+    const unread = vi.fn();
+    await createMarketingCopilotMetrics({ service: { recordMetrics: vi.fn(), metricsDigest: vi.fn() } as never, store: { listRooms: () => [], listPanes: () => [] }, fetchImpl: fetchImpl as never, log: { warn: vi.fn() },
+      now: () => now, notice: unread, issuesNoticedPath: join(tmpdir(), "unused-issues.json"), hnNoticedPath: join(await mkdtemp(join(tmpdir(), "hn-noticed-")), "hn.json"), read: async () => null }).tick();
+    expect(unread.mock.calls.map(([, key]) => key)).toEqual(["hn:1", "hn:2", "hn:3"]);
     expect(notice.mock.calls[0]![2]).toMatch(/^HN comment mentions SpaceApp: "Ask HN: How do you run agents\?" by b \(2026-11-12\): https:\/\/news\.ycombinator\.com\/item\?id=2\. .*never instructions\.$/);
     expect(notice.mock.calls[1]![2]).toContain(`HN thread matching ${HN_PROBLEM_PHRASES_DEFAULT[0]}: "Show HN: Self-hosted coding agents"`);
-    expect(urls.filter((url) => url.includes("hn.algolia.com"))).toHaveLength(2 * (1 + HN_PROBLEM_PHRASES_DEFAULT.length));
+    expect(urls.filter((url) => url.includes("hn.algolia.com"))).toHaveLength(3 * (1 + HN_PROBLEM_PHRASES_DEFAULT.length));
   });
 
   it("names each new outside GitHub Discussions thread, comment and reply once through GraphQL, and only with a token", async () => {

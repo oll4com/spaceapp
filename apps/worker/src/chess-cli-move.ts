@@ -45,15 +45,12 @@ const RUNTIME_PATTERN = /^cli:[a-z][a-z0-9-]{1,30}$/;
 const MODEL_PATTERN = /^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,159}$/;
 const EFFORT_PATTERN = /^[a-z][a-z0-9_-]{0,19}$/;
 const CLAUDE_PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
-// The CLIs say quota and sign-in failures only in text (Space's wrappers exit 1). The `quota` group, a lookahead anchored at the
-// start (one scan), is set when quota appears anywhere, so quota wins over a sign-in word in the same output.
-const PROVIDER_FAILURE = /^(?=[\s\S]*?(?<quota>RESOURCE_EXHAUSTED|quota|rate.?limit|\b429\b|no available tokens|insufficient balance))|unauthori[sz]ed|authentication fail|invalid api key/i;
 
 export class ChessMoveInputError extends Error {}
 
-/** A failure with a typed cause the caller can act on (the council records quota and timeout apart from errors). */
+/** A failure with a typed cause. EXIT carries what the CLI printed: the API reads it (apps/api/src/cli-adapters/notices.ts) for quota, sign-in or an answer. */
 export class CliMoveFailure extends Error {
-  constructor(readonly code: "QUOTA" | "TIMEOUT", message: string) { super(message); }
+  constructor(readonly code: "EXIT" | "TIMEOUT", message: string, readonly output: { stdout: string; stderr: string } | null = null) { super(message); }
 }
 
 function stripTerminalCodes(text: string): string {
@@ -73,14 +70,11 @@ export function cliFailureSummary(output: string, fallback: string): string {
   return (typeof result === "string" && result.trim() ? result.trim() : line ?? fallback).slice(0, 180);
 }
 
-/** Some CLIs print the answer and then exit non-zero for terminal reasons; the answer still counts (null), unless what they
- * printed is a provider failure (quota, rate limit, sign-in). Quota is a CliMoveFailure("QUOTA"), the rest a plain Error. */
-export function cliExitFailure(runtimeId: string, code: number | null, stdout: string, stderr: string): Error | null {
-  const said = stdout.trim() ? stdout : stderr;
-  const providerFailure = PROVIDER_FAILURE.exec(said);
-  if (code === 0 || (stdout.trim() && !providerFailure)) return null;
-  const summary = cliFailureSummary(said, `${runtimeId} exited with code ${code ?? "unknown"}.`);
-  return providerFailure?.groups?.quota ? new CliMoveFailure("QUOTA", summary) : new Error(summary);
+/** The failure of a CLI that exited non-zero, null for a clean exit. */
+export function cliExitFailure(runtimeId: string, code: number | null, stdout: string, stderr: string): CliMoveFailure | null {
+  if (code === 0) return null;
+  return new CliMoveFailure("EXIT", cliFailureSummary(stdout.trim() ? stdout : stderr, `${runtimeId} exited with code ${code ?? "unknown"}.`),
+    { stdout: stripTerminalCodes(stdout), stderr: stripTerminalCodes(stderr) });
 }
 
 export function validateChessCliMoveInput(raw: unknown): ChessCliMoveInput {
@@ -193,7 +187,7 @@ export interface WorkerSocketRoute {
   handle(body: unknown, signal: AbortSignal, emit: (event: unknown) => void): Promise<unknown>;
 }
 
-/** POST /move {runtimeId, model, effort, claudeProfile, prompt, timeoutMs} -> 200 {text} | 400/502 {error, code?}; plus `routes`. */
+/** POST /move {runtimeId, model, effort, claudeProfile, prompt, timeoutMs} -> 200 {text} | 400/502 {error, code?, stdout?, stderr?}; plus `routes`. */
 export async function startChessMoveServer(socketPath = CHESS_MOVE_SOCKET, run: MoveRunner = runChessCliMove,
   routes: Record<string, WorkerSocketRoute> = {}, spans: SpanExporter | null = null): Promise<Server> {
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o755 });
@@ -280,7 +274,7 @@ export async function startChessMoveServer(socketPath = CHESS_MOVE_SOCKET, run: 
       });
       run(input, controller.signal).then(
         (text) => { logged("COMPLETED"); reply(200, { text }); },
-        (error: unknown) => { logged(controller.signal.aborted ? "ABORTED" : "FAILED"); reply(502, { error: error instanceof Error ? error.message.slice(0, 180) : "The move failed.", ...(error instanceof CliMoveFailure ? { code: error.code } : {}) }); }
+        (error: unknown) => { logged(controller.signal.aborted ? "ABORTED" : "FAILED"); reply(502, { error: error instanceof Error ? error.message.slice(0, 180) : "The move failed.", ...(error instanceof CliMoveFailure ? { code: error.code, ...error.output } : {}) }); }
       );
     });
   });

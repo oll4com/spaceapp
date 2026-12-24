@@ -91,6 +91,8 @@ export interface AppointmentsDeps {
   annotate?(owner: string, text: string, hint: string): Promise<string>;
   /** What an appointment marked DONE also closes (its interview task and application, the cards about it, Nous's inbox line), whoever marked it. */
   onDone?: (owner: string, item: Appointment) => Promise<void>;
+  /** Runs after each reminder went out; `later`: when this appointment is reminded again (epoch ms). */
+  onReminder?: (owner: string, item: Appointment, later: number[]) => Promise<void>;
   /** Prep files (Agent Files): without it a new UPCOMING appointment must name its own. */
   prep?: AppointmentPrep;
   /** Asks an agent to rewrite the appointment's prep file in full (its mail, memory, the web), replacing its PREP FILE line. */
@@ -193,6 +195,7 @@ export function createAppointmentsService(deps: AppointmentsDeps): AppointmentsS
           await repository.markReminded(item.id, due.flatMap((step) => step.leads));
           for (const step of due.slice(0, -1)) await deps.notifications.resolve(item.ownerUserId, reminderKey(item, step.leads)).catch(() => 0);
           sent += 1;
+          await deps.onReminder?.(item.ownerUserId, item, plan.filter((step) => step.at > now.getTime()).map((step) => step.at));
         } catch (error) {
           deps.log?.warn({ err: error, appointmentId: row.id }, "Appointment reminder failed.");
         }

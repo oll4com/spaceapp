@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { CouncilEvidence } from "@space/contracts";
 import { redactMemoryText } from "@space/runtime";
 import { readBufferText } from "../attachment-readers.js";
+import { offerAvailability } from "../json-ld.js";
 import { htmlToText } from "../mail-html-text.js";
 import { fetchPublicUrl, isPublicAddress, PublicUrlRedirectError, PublicUrlRefusedError } from "../public-url-fetch.js";
 import { createNousSelfCheck, ownSpaceHostRefusal, type NousSelfCheckOptions } from "./self-check.js";
@@ -91,7 +92,7 @@ const timedOut = (error: unknown) => {
 /** No answer from a server in our own time. */
 const noAnswer = (message: string) => Object.assign(new Error(message), { name: "TimeoutError" });
 
-interface Page { at: number; url: string; status: number; type: string; title: string; text: string; via?: string; /** The page passed PAGE_MAX_BYTES and was read only that far. */ truncated?: boolean }
+interface Page { at: number; url: string; status: number; type: string; title: string; text: string; via?: string; /** Its offers' schema.org availability. */ availability?: string[] | undefined; /** The page passed PAGE_MAX_BYTES and was read only that far. */ truncated?: boolean }
 const fail = (message: string) => new PublicUrlRefusedError(message);
 // 16/12 06:01Z (space_net_check host-vm_lab_i "is not a public host name." ×1): a refused internal host names where it is checked.
 const INTERNAL_HOST = " space_net_check reads public hosts only: an internal host (an ssh alias such as host-vm_lab_i, a VM, a LAN name or a private address) is checked by a pane that reaches it, with space_send_to_pane asking it to run the check there (e.g. ssh <host> uptime).";
@@ -193,6 +194,7 @@ export function createNousWeb(deps: NousWebDeps = {}) {
     const pdf = type === "application/pdf" || response.body?.subarray(0, 5).toString("latin1") === "%PDF-";
     let title = "";
     let text: string;
+    let availability: string[] | undefined;
     if (pdf) {
       const data = response.body ?? Buffer.from(response.text);
       const read = await (deps.readPdf ? deps.readPdf(data) : readBufferText(data, "page.pdf", "application/pdf", { maxChars: PAGE_MAX_BYTES }));
@@ -209,8 +211,9 @@ export function createNousWeb(deps: NousWebDeps = {}) {
       const html = markup || /^\s*<(?:!doctype|html)/i.test(response.text); // format: html
       title = html ? htmlToText(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(response.text)?.[1] ?? "").slice(0, 200) : ""; // format: html
       text = html ? htmlToText(response.text) : response.text;
+      if (html) availability = offerAvailability(response.text);
     }
-    return keep(url, { at: now(), url: response.url, status: response.status, type: pdf ? "application/pdf" : type || "unknown", title, text, truncated: response.truncated });
+    return keep(url, { at: now(), url: response.url, status: response.status, type: pdf ? "application/pdf" : type || "unknown", title, text, availability, truncated: response.truncated });
   }
 
   function keep(url: string, entry: Page): Page {

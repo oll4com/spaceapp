@@ -71,6 +71,8 @@ describe("a Nous turn's output, read the same in the worker and from the CLI con
       return "no error";
     };
     const codes: Array<string | undefined> = [];
+    // sudo itself refused: its line follows the exit code.
+    expect(() => createNousTurnReader(true).finish(1, "sudo: a password is required\n")).toThrow("The CLI exited with code 1 before it returned a result. sudo: a password is required");
     expect(killed(143, "sudo: unable to mkdir /run/sudo/ts: Read-only file system\n")).toBe("The CLI was stopped by SIGTERM (likely a server restart) before it returned a result.");
     expect(killed(null, "", "SIGKILL")).toBe("The CLI was stopped by SIGKILL (likely a server restart) before it returned a result.");
     expect(killed(1)).toBe("The CLI exited with code 1 before it returned a result.");

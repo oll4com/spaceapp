@@ -23,7 +23,7 @@
   z-index: 5;
 }
 
-/* View Mode Switcher */
+/* View Mode Switcher. Buttons in this file carry #memory-atlas, or the room theme button style wins and hides which one is active. */
 .memory-calendar-view-picker {
   display: inline-flex;
   background: #0e1722;
@@ -33,7 +33,7 @@
   gap: 2px;
 }
 
-.memory-calendar-view-btn {
+#memory-atlas .memory-calendar-view-btn {
   background: transparent;
   border: 0;
   color: #8fa6ba;
@@ -45,12 +45,12 @@
   transition: all 0.15s ease;
 }
 
-.memory-calendar-view-btn:hover {
+#memory-atlas .memory-calendar-view-btn:hover {
   color: #d8eaf6;
   background: #152230;
 }
 
-.memory-calendar-view-btn.is-active {
+#memory-atlas .memory-calendar-view-btn.is-active {
   background: #183e54;
   color: #72d4fc;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
@@ -63,7 +63,7 @@
   gap: 10px;
 }
 
-.memory-cal-nav-btn {
+#memory-atlas .memory-cal-nav-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -77,13 +77,13 @@
   transition: all 0.15s ease;
 }
 
-.memory-cal-nav-btn:hover {
+#memory-atlas .memory-cal-nav-btn:hover {
   background: #172636;
   border-color: #385068;
   color: #ffffff;
 }
 
-.memory-cal-nav-btn svg {
+#memory-atlas .memory-cal-nav-btn svg {
   width: 16px;
   height: 16px;
 }
@@ -122,7 +122,7 @@
   color: #e2f0fb;
 }
 
-.memory-cal-reset-btn {
+#memory-atlas .memory-cal-reset-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -138,12 +138,12 @@
   transition: all 0.15s ease;
 }
 
-.memory-cal-reset-btn:hover {
+#memory-atlas .memory-cal-reset-btn:hover {
   background: #1a364d;
   color: #ffffff;
 }
 
-.memory-cal-reset-btn svg {
+#memory-atlas .memory-cal-reset-btn svg {
   width: 13px;
   height: 13px;
 }
@@ -234,7 +234,7 @@
   font-size: var(--space-font-size-xs);
 }
 
-.memory-calendar-error button {
+#memory-atlas .memory-calendar-error button {
   background: #541c22;
   border: 1px solid #7d2a33;
   color: #fff;
@@ -445,7 +445,7 @@
   min-width: 0;
 }
 
-.memory-year-month-title-btn {
+#memory-atlas .memory-year-month-title-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -459,17 +459,17 @@
   transition: background 0.15s ease;
 }
 
-.memory-year-month-title-btn:hover {
+#memory-atlas .memory-year-month-title-btn:hover {
   background: #111f2e;
 }
 
-.memory-year-month-title-btn span {
+#memory-atlas .memory-year-month-title-btn span {
   font-size: var(--space-font-size-md);
   font-weight: 650;
   color: #dcecf8;
 }
 
-.memory-year-month-title-btn small {
+#memory-atlas .memory-year-month-title-btn small {
   font-size: var(--space-font-size-xs);
   font-family: ui-monospace, monospace;
   color: #6fbce0;
@@ -598,7 +598,7 @@
   color: #829cb0;
 }
 
-.memory-drawer-close-btn {
+#memory-atlas .memory-drawer-close-btn {
   background: #0f1c29;
   border: 1px solid #22374c;
   color: #9cb5c7;
@@ -612,12 +612,12 @@
   transition: all 0.15s ease;
 }
 
-.memory-drawer-close-btn:hover {
+#memory-atlas .memory-drawer-close-btn:hover {
   background: #172a3e;
   color: #ffffff;
 }
 
-.memory-drawer-close-btn svg {
+#memory-atlas .memory-drawer-close-btn svg {
   width: 15px;
   height: 15px;
 }
@@ -777,7 +777,7 @@
   padding-top: 4px;
 }
 
-.card-inspect-btn {
+#memory-atlas .card-inspect-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -792,13 +792,13 @@
   transition: all 0.15s ease;
 }
 
-.card-inspect-btn:hover {
+#memory-atlas .card-inspect-btn:hover {
   background: #193c54;
   border-color: #4daed4;
   color: #ffffff;
 }
 
-.card-inspect-btn svg {
+#memory-atlas .card-inspect-btn svg {
   width: 12px;
   height: 12px;
 }

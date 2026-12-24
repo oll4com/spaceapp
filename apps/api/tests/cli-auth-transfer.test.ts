@@ -174,7 +174,7 @@ describe("CLI login transfer", () => {
     }
   });
 
-  it("asks the badge again while the agent's pool answers busy, instead of reading a signed-in CLI as signed out", async () => {
+  it("asks a badge or a setup check again while the agent's pool answers busy, instead of reading a signed-in CLI as signed out", async () => {
     // c13 lab 9/11: a discovery probes every CLI at once, the agent runs 4 and answers the rest busy (exit 75).
     const root = await mkdtemp("/tmp/space-public-busy-");
     let asked = 0;
@@ -189,9 +189,20 @@ describe("CLI login transfer", () => {
       const host = createPublicCredentialHost({ publicDistribution: true, cliEnabled: true, cliHostSocketPath: join(root, "host.sock") })!;
       expect(await host.status("/usr/local/bin/codex-vscode-parity")).toBe("READY");
       expect(asked).toBe(3);
+      // 1.3.2 lab 24/12: a busy observation read as no login ended the setup check on "Credential changed".
+      asked = 0;
+      expect(await host.execute("/usr/local/bin/opencode-vscode-parity", ["credential-observation"], { encoding: "utf8", env: {}, timeout: 5_000, maxBuffer: 256 })).toEqual({ stdout: "READY\n" });
+      expect(asked).toBe(3);
     } finally {
       agent.close();
     }
+  });
+
+  it("names the agent by its pipe on Windows, where the pipe cannot be stat-ed", () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const host = createPublicCredentialHost({ publicDistribution: true, cliEnabled: true, cliHostSocketPath: "\\\\.\\pipe\\pane-host-1" })!;
+    expect(host.generation()).toContain("pane-host-1");
+    platform.mockRestore();
   });
 
   it("reads a badge again at once when the CLI container's agent starts again, not after the 10-minute missing cache", async () => {

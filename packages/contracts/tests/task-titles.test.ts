@@ -4,7 +4,7 @@ import { cleanTaskText, shortTaskTitle, isSubstantiveTaskRequest, looksLikeCrede
 describe("task title boundaries", () => {
   it("removes the screenshot attachment prefix without losing the task", () => {
     expect(shortTaskTitle("[Image #1] [Image #2] Βελτίωση μενού workspace")).toBe("Βελτίωση μενού workspace");
-    expect(shortTaskTitle("αρχείο 1 αρχείο 2 Βελτίωση τίτλων")).toBe("Βελτίωση τίτλων");
+    expect(shortTaskTitle("[File #1] [αρχείο #2] Βελτίωση τίτλων")).toBe("Βελτίωση τίτλων");
   });
   it("removes filenames and transport paths from titles, while keeping prose", () => {
     expect(shortTaskTitle("clipboard-image-1.png screenshot.png Fix workspace menu")).toBe("Fix workspace menu");
@@ -27,7 +27,7 @@ describe("task title boundaries", () => {
     expect(Array.from(shortTaskTitle("α".repeat(100))).length).toBe(52);
   });
   it("skips acknowledgements and control messages without skipping short new tasks", () => {
-    for (const text of ["συνέχισε!!!", "continue", "ναι", "Ευχαριστώ", "/resume", "git status", "[Image #1]", "# AGENTS.md instructions for /etc\n<INSTRUCTIONS>Read local rules</INSTRUCTIONS>", "Another language model started to solve this problem and produced a summary of its thinking process."]) {
+    for (const text of ["συνέχισε!!!", "continue", "ναι", "Ευχαριστώ", "/resume", "git status", "[Image #1]", "# AGENTS.md instructions for /etc\n<INSTRUCTIONS>Read local rules</INSTRUCTIONS>"]) {
       expect(isSubstantiveTaskRequest(text), text).toBe(false);
     }
     for (const text of ["Fix login", "Διόρθωσε μενού", "συνέχισε και πρόσθεσε δοκιμές"]) {

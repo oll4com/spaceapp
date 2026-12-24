@@ -41,7 +41,7 @@ function wire(input: { telegramManager?: boolean; gateway?: boolean; hostHealth?
     },
     cliRuntimeVisibility: "visibility", roomPaneController: { inspect: async (...args: unknown[]) => { noted.push(["inspect", ...args]); return { sessionId: "s" }; } },
     commandRoomCli: async (...args: unknown[]) => { noted.push(["command", ...args]); return "commanded"; }, assertRoomAccess: "assert-room-access",
-    readDashboardAgents: "read-dashboard-agents", roomAgentService: "room-agent-service", roomAgentTools: "room-agent-tools", roomCoordination: { releaseTrain: "release-train" },
+    readDashboardAgents: "read-dashboard-agents", roomAgentTools: "room-agent-tools", roomCoordination: { releaseTrain: "release-train" },
     roomAgentMonitorRepository: "monitor-repository", controlRepository: "control-repository", controlInvoke: "control-invoke", railCli: "rail-cli", vault: "vault",
     paneBrowserAccounts: "pane-browser-accounts", cliUpdateAllRunner: "update-all", telegramPersistence: "telegram-persistence", telegramSecrets: "telegram-secrets",
     youtubePlaybackStore: { getByPaneId: async (paneId: string) => ({ paneId, updatedAt: 7 }) }, notificationService: "notifications",
@@ -89,7 +89,7 @@ describe("conversation routes wiring (ARCH-001 step 81)", () => {
   it("feeds Live's personal memory to the Council and Live's history and the Council to Nous", () => {
     const { deps } = wire();
     expect(arg("live")).toEqual({ config: deps.config, auth: deps.auth, store: deps.store, roomPaneController: deps.roomPaneController,
-      roomAgentService: "room-agent-service", routeOptions: deps.defaultRouteRateLimitOptions, assertRoomAccess: "assert-room-access", readDashboardAgents: "read-dashboard-agents" });
+      routeOptions: deps.defaultRouteRateLimitOptions, assertRoomAccess: "assert-room-access", readDashboardAgents: "read-dashboard-agents" });
     expect(arg("council")).toEqual({ config: deps.config, auth: deps.auth, store: deps.store, parseBody, parseQuery, routeOptions: deps.defaultRouteRateLimitOptions,
       claudeUsageProvider: "claude-usage", jobApplyRepository: "job-repository", jobApplyService: "jobApplyService-value", livePersonalMemory: "live-personal-memory",
       canonicalMemory: "canonical-memory", notifications: "notifications", gatewayAccounts: expect.any(Function) });

@@ -195,7 +195,7 @@
 .memory-search-results-bar button:disabled { opacity: .5; cursor: not-allowed; }
 .memory-search-results-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; }
 .memory-search-results-grid .card-actions { margin-top: auto; }
-.memory-search-more { display: flex; margin: 20px auto 0; padding: 9px 18px; }
+#memory-atlas .memory-search-more { display: flex; margin: 20px auto 0; padding: 9px 18px; }
 .memory-new { min-height: 36px; }
 .memory-entry-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .memory-entry-actions .chat-copy-control { color: #a8c7d9; font-size: var(--space-font-size-xs); }

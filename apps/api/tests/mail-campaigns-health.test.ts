@@ -106,6 +106,7 @@ describe("signals applied to a sent campaign", () => {
     const asked: string[] = [];
     // The classifier's answer by the reply's text (Φ3 (8)): the service decides from the kind, never from the words.
     const classify = (async ({ kinds, text }: { kinds: readonly string[]; text: string }) => {
+      if (kinds[0] === "BAIT") return null; // the lint's wording check on submit
       asked.push(text);
       return { kind: kinds[text === "Όχι" ? 0 : 1]!, confidence: 0.95 };
     }) as TextClassify;
@@ -135,7 +136,7 @@ describe("signals applied to a sent campaign", () => {
   it("asks once, as data, whether a reply to our mail asks to stop; an unsure or missing answer suppresses nothing and raises a card (Φ3 (8), plan 3.2)", async () => {
     const asked: string[] = [];
     const answers: Record<string, { kind: string; confidence: number } | null> = { "Ίσως αργότερα": { kind: "OPT_OUT", confidence: 0.6 }, "Τι εννοείτε;": null };
-    const classify = (async ({ text }: { text: string }) => { asked.push(text); return answers[text] ?? null; }) as TextClassify;
+    const classify = (async ({ kinds, text }: { kinds: readonly string[]; text: string }) => { if (kinds[0] === "BAIT") return null; asked.push(text); return answers[text] ?? null; }) as TextClassify;
     const raised: Array<{ kind: string; dedupeKey: string; payload: Record<string, unknown> }> = [];
     const notify = { raise: async (input: unknown) => { raised.push(input as never); return null; }, resolve: async () => null };
     const { service, owner, swap } = await sentCampaign(classify, notify);

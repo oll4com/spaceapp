@@ -132,11 +132,8 @@ export function formatRoomActivityHeadline(snapshot: RoomAgentSnapshot): string 
   return `Room activity at ${snapshot.sampledAt}: ${snapshot.counts.total} open panes${parts.length ? `; ${parts.join("; ")}` : ""}.`;
 }
 
-/**
- * Pane lines for a prompt. Compact lines keep the Room Agent turn under its prompt budget;
- * full lines add the task summary, steps and working directory for chat answers.
- */
-export function formatRoomPaneLines(snapshot: RoomAgentSnapshot, detail: "compact" | "full"): string[] {
+/** Pane lines for a prompt, with the task summary, steps and working directory. */
+export function formatRoomPaneLines(snapshot: RoomAgentSnapshot): string[] {
   if (!snapshot.panes.length) return ["- No user-visible panes are currently open."];
   const panes = [...snapshot.panes].sort((left, right) => activityRank[left.activity] - activityRank[right.activity]);
   return panes.map((pane) => {
@@ -144,10 +141,6 @@ export function formatRoomPaneLines(snapshot: RoomAgentSnapshot, detail: "compac
     const flags = [pane.isMinimized ? "minimized" : null, pane.isMaximized ? "maximized" : null].filter(Boolean).join(", ");
     const head = `- ${paneLabel(pane)} [paneId=${pane.paneId}; ${kind}${pane.sessionId ? `; session=${pane.sessionId}` : ""}${pane.modelId ? `; model=${pane.modelId}` : ""}${flags ? `; ${flags}` : ""}]: ${activityText(pane)}`;
     const task = pane.taskTitle ? `; task "${pane.taskTitle}"` : pane.title && pane.title !== pane.paneName ? `; title "${clip(pane.title, 80)}"` : "";
-    if (detail === "compact") {
-      const summary = pane.activity === "WAITING" || pane.activity === "WORKING" ? clip(pane.taskSummary, 140) : null;
-      return `${head}${task}${summary ? ` — ${summary}` : ""}`;
-    }
     return [
       `${head}${task}`,
       pane.taskSummary ? `  summary: ${pane.taskSummary}` : null,
@@ -155,24 +148,4 @@ export function formatRoomPaneLines(snapshot: RoomAgentSnapshot, detail: "compac
       pane.cwd ? `  cwd: ${pane.cwd}` : null
     ].filter(Boolean).join("\n");
   });
-}
-
-const activityWords: Record<RoomAgentPaneActivity, { en: string; el: string }> = {
-  WORKING: { en: "working", el: "δουλεύει" }, WAITING: { en: "waiting", el: "περιμένει" }, DONE: { en: "done", el: "τελείωσε" },
-  IDLE: { en: "idle", el: "σε αναμονή" }, UNKNOWN: { en: "unknown", el: "άγνωστη κατάσταση" }, NONE: { en: "open", el: "ανοιχτό" }
-};
-
-/** Grounded answer from the snapshot alone, for when no chat model can answer: the state of every pane. */
-export function roomSnapshotFallbackAnswer(snapshot: RoomAgentSnapshot, greek: boolean): string {
-  const { total, working, waiting, done, idle } = snapshot.counts;
-  const lines = snapshot.panes.map((pane) => {
-    const kind = pane.runtimeId ?? pane.mode;
-    const state = activityWords[pane.activity][greek ? "el" : "en"];
-    const task = pane.taskTitle ? ` — ${pane.taskTitle}` : "";
-    return `- **${paneLabel(pane)}** (${kind}): ${state}${pane.reason ? ` (${pane.reason})` : ""}${task}`;
-  });
-  const head = greek
-    ? `Βλέπω ${total} ανοιχτά panes: ${working} δουλεύουν, ${waiting} περιμένουν, ${done} τελείωσαν, ${idle} σε αναμονή.`
-    : `I see ${total} open panes: ${working} working, ${waiting} waiting, ${done} done, ${idle} idle.`;
-  return [head, ...lines].join("\n");
 }

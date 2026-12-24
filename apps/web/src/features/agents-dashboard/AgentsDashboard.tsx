@@ -1,7 +1,6 @@
 import { useWorkspaceSurface } from "../ui-theme/WorkspaceSurface.js";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Pane, Room } from "@space/contracts";
-import { api } from "../../api.js";
 import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { cliRuntimePresentation } from "../../cli-runtime-presentation.js";
@@ -13,6 +12,7 @@ import {
   markAgentsSeen, resolveAgentStatus, type AgentActivityDetail, type AgentDashboardSummary, type AgentSeenState, type AgentStatus, type AgentsDashboardPreset,
   type DashboardAgentsSnapshot
 } from "./dashboard-model.js";
+import { forgetRoomAgents, readRoomAgents } from "./room-agents.js";
 import "./agents-dashboard.css";
 
 export const AGENTS_DASHBOARD_FILTER_KEY = "space.agentsDashboard.filter";
@@ -155,7 +155,7 @@ function writeSeenState(state: AgentSeenState, userId?: string): void {
 function readCollapsedGroups(userId?: string): Set<string> {
   try {
     const parsed = JSON.parse(getStorage()?.getItem(userKey(AGENTS_DASHBOARD_COLLAPSED_KEY, userId)) ?? "[]") as unknown;
-    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string").slice(0, 100) : []);
+    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []);
   } catch {
     return new Set();
   }
@@ -294,7 +294,7 @@ export function AgentsDashboard({ open = true, userId, rooms, completions, activ
           if (disposed || !visible() || epoch !== visibilityEpoch) break;
           if (missingRooms.current.has(roomId)) continue;
           try {
-            const snapshot = await api.dashboardAgents(roomId) as DashboardAgentsSnapshot | undefined;
+            const snapshot = await readRoomAgents(roomId) as DashboardAgentsSnapshot | undefined;
             if (disposed || !visible() || epoch !== visibilityEpoch) break;
             if (!snapshot || !Array.isArray(snapshot.data)) throw new Error("Agent activity response was incomplete.");
             snapshots.current.set(roomId, { data: snapshot.data, activity: snapshot.activity ?? {}, details: snapshot.details ?? {} });
@@ -327,7 +327,7 @@ export function AgentsDashboard({ open = true, userId, rooms, completions, activ
       visibilityEpoch++;
       if (document.visibilityState !== "hidden") void load();
     };
-    refreshNow.current = () => { if (!inFlight.current) void load(); };
+    refreshNow.current = () => { if (inFlight.current) return; forgetRoomAgents(); void load(); };
     void load();
     document.addEventListener("visibilitychange", visibility);
     return () => { disposed = true; refreshNow.current = null; clearTimeout(timer); document.removeEventListener("visibilitychange", visibility); };

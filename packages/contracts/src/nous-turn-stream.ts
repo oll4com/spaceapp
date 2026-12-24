@@ -156,13 +156,14 @@ export function createNousTurnReader(stream: boolean, onEvent?: (event: NousTurn
       try { result = parseNousTurnOutput(stream ? lastJsonLine ?? "" : stdout); } catch { /* no result record: said below */ }
       // A completion printed before a crash/kill is not a successful turn.
       if (result && (code === 0 || result.isError)) return result;
-      // sudo's own warnings (its timestamp directory on a read-only /run) say nothing about the turn, and stdout never does: it is the
+      // sudo's own lines (its timestamp directory on a read-only /run) only follow the exit code, and stdout is never read: it is the
       // turn's own stream-json (12/11: a turn killed mid-stream by a host restart put a cut fragment of its tool input in the chat).
-      const line = stderr.split("\n").map((value) => value.trim()).find((value) => value && !/^sudo: unable to (?:mkdir|open)/.test(value));
+      const said = stderr.split("\n").map((value) => value.trim()).filter(Boolean);
+      const line = said.find((value) => !value.startsWith("sudo:"));
       if (line) throw new Error(line.slice(0, 300));
       // The wrapper exits 128+n when Claude Code was killed by signal n.
       const killed = signal ?? ({ 137: "SIGKILL", 143: "SIGTERM" } as Record<number, string>)[code ?? -1];
-      throw Object.assign(new Error(`The CLI ${killed ? `was stopped by ${killed} (likely a server restart)` : `exited with code ${code ?? "unknown"}`}${result ? "" : " before it returned a result"}.`),
+      throw Object.assign(new Error(`The CLI ${killed ? `was stopped by ${killed} (likely a server restart)` : `exited with code ${code ?? "unknown"}`}${result ? "" : " before it returned a result"}.${!killed && said[0] ? ` ${said[0].slice(0, 300)}` : ""}`),
         killed ? { code: NOUS_CLI_KILLED } : {});
     }
   };

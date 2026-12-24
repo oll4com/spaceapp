@@ -7,6 +7,7 @@ import { InMemoryFreelanceCopilotRepository } from "@space/db";
 import type { Event, FreelanceRun, Pane } from "@space/contracts";
 import { buildCliAgentBootstrapMarkdown, buildFreelanceCopilotPersonaMarkdown } from "../src/agent-bootstrap.js";
 import { createApp } from "../src/app.js";
+import { findingRead } from "./support/text-read-fake.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { isCliBridgeRoutePath } from "../src/cli-bridge-paths.js";
 import { getApiConfig } from "../src/config.js";
@@ -27,7 +28,7 @@ const inbox = [{ uid: 3, from: "donotreply@upwork.com", subject: "Your Upwork ve
 const mailboxes: MailboxFactory = { async open() { return { recent: async () => inbox.map(({ text: _text, ...summary }) => summary), texts: async () => inbox, close: async () => undefined }; } };
 
 /** A signed-in owner, a Freelance Copilot pane, the operator's session and the agent's bridge token; the kickoff is recorded, not typed. */
-async function fixture() {
+async function fixture(scheduler = false) {
   const root = await mkdtemp(join(tmpdir(), "space-freelance-copilot-run-"));
   temporaryRoots.push(root);
   const wrapper = join(root, "codex-vscode-parity");
@@ -47,7 +48,7 @@ async function fixture() {
   eventBus.subscribe((event) => { if (event.type === "FREELANCE_COPILOT_UPDATED") roomEvents.push(event); });
   const kickoffs: Array<{ paneId: string; runId: string }> = [];
   const repository = new InMemoryFreelanceCopilotRepository();
-  const app = statedByDefault(await createApp({ store, config, eventBus, jobApplyMailTriage: false, marketingCopilotScheduler: false, freelanceCopilotScheduler: false, freelanceCopilotMailboxes: mailboxes, freelanceCopilotRepository: repository,
+  const app = statedByDefault(await createApp({ store, config, eventBus, jobApplyMailTriage: false, copilotWordingRead: findingRead(), marketingCopilotScheduler: false, freelanceCopilotScheduler: scheduler, freelanceCopilotMailboxes: mailboxes, freelanceCopilotRepository: repository,
     freelanceCopilotKickoff: async (pane: Pane, run: FreelanceRun) => { kickoffs.push({ paneId: pane.id, runId: run.id }); },
     auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } }));
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
@@ -63,12 +64,25 @@ async function fixture() {
   const other = store.createPane({ roomId: room.id, title: "Shell", mode: "TERMINAL", terminalRuntimeId: "cli:codex" });
   const otherSession = store.createPaneCliSession({ paneId: other.id, roomId: room.id, runtimeId: "cli:codex", providerId: "codex", agentId: "codex", status: "RUNNING", purpose: "NORMAL" });
   const outsider = { [cliBrowserBridgeTokenHeader]: issueCliBrowserBridgeToken(config, { roomId: room.id, paneId: other.id, cliSessionId: otherSession.sessionId })!, "content-type": "application/json" };
-  return { app, pane, headers, agent, outsider, roomEvents, kickoffs, repository, paneUrl: `/api/panes/${encodeURIComponent(pane.id)}/freelance-copilot` };
+  return { app, store, room, pane, headers, agent, outsider, roomEvents, kickoffs, repository, paneUrl: `/api/panes/${encodeURIComponent(pane.id)}/freelance-copilot` };
 }
 
 const cli = "/api/cli/freelance-copilot";
 
 describe("freelance copilot run loop", () => {
+  it.each([[true, "JOB_HUNT"], [false, undefined]])("23/12: with the scheduler %s the header's next start is %s, and none with a second open Freelance pane", async (scheduler, reason) => {
+    const { app, store, room, pane, headers, repository, paneUrl } = await fixture(scheduler);
+    try {
+      await repository.createEvent({ ownerUserId: room.ownerUserId, paneId: pane.id, runId: null, leadId: null, messageId: null, type: "BRIEF", status: "DONE", message: "Hunt", payload: { hunt: true } });
+      const next = async () => (await app.inject({ method: "GET", url: `${paneUrl}/run`, headers })).json().next;
+      expect((await next())?.reason).toBe(reason);
+      store.createPane({ roomId: room.id, title: "Freelance Copilot 2", mode: "FREELANCE_COPILOT", terminalRuntimeId: "cli:codex" });
+      expect(await next()).toBeNull();
+    } finally {
+      await app.close();
+    }
+  });
+
   it("answers a question its own memory may answer with the memories first, and asks only with afterMemory (R13-5)", async () => {
     const { app, agent } = await fixture();
     try {

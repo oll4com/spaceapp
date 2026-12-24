@@ -17,8 +17,9 @@ export const fundingKind = (text: string, classify?: TextClassify) => kindOf(cla
 export const STEP_KINDS = ["NONE", "OFFERED_STEP"] as const;
 /** Whether program mail offers a next step; unsure is OFFERED_STEP and the caller treats null as one too, so a possible offer stays in the inbox. */
 export const stepKind = (text: string, classify?: TextClassify) => kindOf(classify, "Does this mail offer its reader a concrete next step they can take up or answer? "
-  + "OFFERED_STEP: yes, such as a call, a meeting, a new partnership or deal, an alternative program or a contact person to write to (a rejection or greeting that offers one counts). "
-  + "NONE: no, such as season's greetings, thanks, news, a plain rejection, or a hope to continue an existing cooperation.", STEP_KINDS, text);
+  + "OFFERED_STEP: yes, such as a call, a meeting, a new partnership or deal, an alternative program or a contact person to write to (a rejection or greeting that offers one counts, also beside a condition about the future), an invitation to apply again with a date or a step to take, agreement to something the reader proposed, or something the reader is asked or told how to submit, complete, choose, activate or book. "
+  + "NONE: no, such as season's greetings, thanks, news, a plain rejection, a hope to continue an existing cooperation, "
+  + "or only a possibility that the sender may reconsider later if some result or condition is met, with nothing to take up or answer now.", STEP_KINDS, text);
 
 export const COMMITMENT_KINDS = ["CALL", "VISIT", "PAYMENT", "NONE"] as const;
 export type Commitment = Exclude<(typeof COMMITMENT_KINDS)[number], "NONE">;

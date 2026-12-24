@@ -47,7 +47,7 @@ describe("lost tokens at weekly resets", () => {
       [`space_mailbox_2 (claude) left 89% of its week at its reset ${iso(now - 3 * DAY).slice(0, 10)}`, -8455],
       [`ops left 31% of its week at its reset ${iso(opsReset).slice(0, 10)}`, -2945]]);
     expect(lostTile.detail).toBe("120 points of weeks left unused at their resets in 7 days ≈ 310M tokens, $1550");
-    expect(score.tiles.find((tile) => tile.key === "utilization")).toMatchObject({ points: 0, items: [], detail: "no sample yet" });
+    expect(score.tiles.find((tile) => tile.key === "utilization")).toMatchObject({ points: 0, items: [], detail: "not counted now" });
   });
 
   it("names every week that resets within a day with more than 15% free, an Antigravity group's too", () => {

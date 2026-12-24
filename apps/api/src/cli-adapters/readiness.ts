@@ -1,5 +1,5 @@
 // eslint-disable-next-line no-control-regex -- terminal escape sequences are what this strips
-const codexControlAnsiPattern = /\u001b(?:\][^\u0007]*(?:\u0007|\u001b\\)|[PX^_][\s\S]*?\u001b\\|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
+const codexControlAnsiPattern = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[PX^_][\s\S]*?\u001b\\|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
 
 function codexStartupProgressIndex(output: string): number {
   const normalized = output.replace(codexControlAnsiPattern, "").toLowerCase();
@@ -113,7 +113,8 @@ const cliComposerReadyPatterns: Readonly<Record<string, RegExp>> = {
   "cli:grok": /│\s*❯/,
   // OpenCode (2.1.2, 2.2.5) draws `Ask anything… "<example>"` only on its home screen; a reopened session shows its prompt footer's
   // "ctrl+p commands" (panes 44+ columns wide). 7/11 Bruno/Kate: a reopened pane's scheduled task waited 45 s for the placeholder each tick.
-  "cli:opencode": /ask anything|ctrl\+p commands/,
+  // OpenCode 2.6.7 can skip the blank cell with a cursor move, so the raw stream reads "ctrl+pcommands".
+  "cli:opencode": /ask anything|ctrl\+p\s*commands/,
   // Qoder: composer.placeholder.message "  Type your message or @path/to/file", or the shell-mode placeholder (qodercli bundle).
   "cli:qoder": /type your message or @path\/to\/file|type your shell command/,
   // Captured in tmux on 2026-10-29 from the installed binaries (no prompt sent): Copilot 1.0.105's footer under its composer,

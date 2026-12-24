@@ -38,7 +38,7 @@ export function contactToolHandlers(deps: Pick<NousToolDeps, "contacts">) {
         });
         // Not found is an answer, not a failed tool call.
         if (!read) return { ok: true, display: "No such company", result: listing.companies.length
-          ? `No company is named ${args.company}. Companies with those words:\n${listing.companies.slice(0, 20).map(companyLine).join("\n")}`
+          ? `No company is named ${args.company}. Companies with those words:\n${listing.companies.map(companyLine).join("\n")}`
           : `No company in Contacts matches ${args.company}. List them with space_contacts {} or search with space_contacts {"query": "..."}.` };
         const { company, addresses } = read;
         const people = addresses.filter((entry) => !entry.automatic);

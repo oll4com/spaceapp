@@ -66,8 +66,6 @@ import {
   codexAppServerTurnSmokeCheckSchema,
   codexAppServerTurnSmokeInputSchema,
   codexAppServerTurnSmokeResultSchema,
-  roomAgentMessageInputSchema,
-  roomAgentControlInputSchema,
   roomAgentSupervisorInputSchema,
   roomAgentSupervisorQueueItemSchema,
   roomAgentSessionSchema,
@@ -282,50 +280,16 @@ describe("Space contracts", () => {
     ).toThrow();
   });
 
-  it("defines a fixed-model room agent session without configurable chat controls", () => {
+  it("keeps the room agent session to what the monitor saw, without chat or mission state", () => {
     const session = roomAgentSessionSchema.parse({
-      roomId: "room:room-agent-1",
-      paneId: "pane:room-agent-1",
-      sessionId: "agent_session:room-agent-1",
-      threadId: null,
-      status: "QUEUED",
-      statusReason: "Mission queued.",
-      modelId: "gpt-5.6-sol",
-      reasoningEffort: "high",
-      messages: [],
-      activeMission: null,
-      queuedMissionCount: 1,
-      currentPaneId: null,
-      activePaneIds: ["pane:browser-upgrade"],
-      progress: {
-        totalSteps: 3,
-        completedSteps: 1,
-        runningSteps: 1,
-        queuedSteps: 1,
-        blockedSteps: 0,
-        peakConcurrency: 2,
-        elapsedMs: 42_000
-      },
-      capabilities: { canSend: true, canPause: true, canResume: false, canStop: true, canClear: true }
+      roomId: "room:room-agent-1", olderEvents: 2, monitor: { enabled: true },
+      messages: [{ id: "room_agent_event:1", role: "system", content: "Bob finished", status: "COMPLETED", createdAt: "2026-12-23T10:00:00.000Z", meta: { eventKind: "FINISHED" } }]
     });
-
-    expect(session).toMatchObject({ modelId: "gpt-5.6-sol", reasoningEffort: "high", queuedMissionCount: 1 });
-    expect(session).not.toHaveProperty("modelOptions");
-    expect(session).not.toHaveProperty("permissionOptions");
-    expect(session).not.toHaveProperty("history");
+    expect(session.messages[0]!.meta).toEqual({ eventKind: "FINISHED" });
+    for (const removed of ["activeMission", "capabilities", "modelId"]) expect(session).not.toHaveProperty(removed);
   });
 
-  it("validates queued room-agent messages and allowlisted room controls", () => {
-    expect(
-      roomAgentMessageInputSchema.parse({
-        content: "Complete the three related CLI panes in dependency order.",
-        clientRequestId: "room-agent-request-0001"
-      })
-    ).toEqual({
-      content: "Complete the three related CLI panes in dependency order.",
-      clientRequestId: "room-agent-request-0001"
-    });
-
+  it("validates allowlisted room controls", () => {
     const envelope = spaceAgentRoomActionEnvelopeSchema.parse({
       version: 1,
       actions: [
@@ -384,12 +348,6 @@ describe("Space contracts", () => {
         }
       }]
     })).toThrow(/Unknown prepared pane key/);
-    expect(roomAgentControlInputSchema.parse({ action: "PAUSE", reason: "Operator pause." })).toEqual({
-      action: "PAUSE",
-      reason: "Operator pause."
-    });
-    expect(roomAgentControlInputSchema.parse({ action: "RESUME" })).toEqual({ action: "RESUME" });
-    expect(roomAgentControlInputSchema.parse({ action: "STOP" })).toEqual({ action: "STOP" });
     expect(() =>
       spaceAgentRoomActionEnvelopeSchema.parse({
         version: 1,

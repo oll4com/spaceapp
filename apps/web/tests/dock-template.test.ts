@@ -55,7 +55,7 @@ describe("dock template", () => {
 
   it("keeps the theme-wide button rules out of the docks, so ghost, primary and danger tones show", () => {
     const outside = ":where(:not(.side-surface *, .workspace-dock-detail *, .dock-kit-confirm *))";
-    const themed = read("styles.css").split("\n").filter((line) => /^\.space-shell\[data-room-theme\] button(:hover:not\(:disabled\)|:focus-visible)?:where/.test(line));
+    const themed = read("styles.css").split("\n").filter((line) => /^\s*\.space-shell\[data-room-theme\] button(:hover:not\(:disabled\)|:focus-visible)?:where/.test(line));
     expect(themed).toHaveLength(3);
     for (const line of themed) expect(line).toContain(outside);
     expect(read("features/ui-theme/modern-theme.css")).not.toMatch(/\[data-ui-theme="modern"\] :where\(button[,)]/);

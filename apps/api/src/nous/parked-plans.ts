@@ -1,4 +1,4 @@
-import { nousDecisionOptions, planIsParked, spaceRefText, type ClipboardItem, type NousDecision, type PlanParked, type PlanResumeCondition, type PlanWaitsOn, type UpdatePlanProgressRequest } from "@space/contracts";
+import { nousDecisionOptions, planIsParked, planStepSettled, spaceRefText, type ClipboardItem, type NousDecision, type PlanParked, type PlanResumeCondition, type PlanWaitsOn, type UpdatePlanProgressRequest } from "@space/contracts";
 import { durationText } from "./digest.js";
 import { decisionPredictedOptionId } from "./predictions.js";
 
@@ -69,7 +69,7 @@ const TICKET = /\bq-\d{8}-\d{6}-[0-9a-f]{4}\b/;
 /** The park a plan gets from what it already records: its whole-plan wait and the open plans it depends on. Null when it needs none. */
 export function derivedPark(plan: ClipboardItem, open: Set<string>, at: string): PlanParked | null {
   if (plan.parked || plan.source !== "PLAN") return null;
-  const openStep = plan.steps.find((step) => step.status !== "COMPLETED");
+  const openStep = plan.steps.find((step) => !planStepSettled(step));
   const closedWithWork = plan.isCompleted && plan.progressPercentage < 100 && Boolean(openStep);
   if (plan.isCompleted ? !closedWithWork : !plan.waitsOn) return null;
   const conditions: PlanResumeCondition[] = [];
@@ -179,7 +179,7 @@ export function createParkedPlans(deps: ParkedPlansDeps) {
         // Reopen: a closed plan with no open step gets one, or its derived 100 % would close it again.
         const reopen: UpdatePlanProgressRequest = !plan.isCompleted ? { parked, waitsOn: null }
           : { parked, waitsOn: null, executionStatus: "IN_PROGRESS",
-            ...(plan.steps.some((step) => step.status !== "COMPLETED") ? {} : { steps: [...plan.steps, { id: `resume-${plan.steps.length + 1}`, order: plan.steps.length + 1, title: `Resume: ${plan.parked.reason}`.slice(0, 200),
+            ...(plan.steps.some((step) => !planStepSettled(step)) ? {} : { steps: [...plan.steps, { id: `resume-${plan.steps.length + 1}`, order: plan.steps.length + 1, title: `Resume: ${plan.parked.reason}`.slice(0, 200),
               status: "PENDING", progress: 0, agent: null, notes: null, proof: null, startedAt: null, completedAt: null }] }) };
         const done = await deps.update(owner, plan.id, reopen).then(() => true, async () =>
           // A managed plan takes only the map: it is marked resumed and Nous restarts its execution.

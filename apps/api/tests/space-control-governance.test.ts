@@ -149,6 +149,8 @@ describe("Space Control Governance & Security", () => {
 
     expect(result.status).toBe("FAILED");
     expect(result.results[0]!.error).toMatch(/Security violation: Direct modification of 'apiKey' is forbidden/);
+    const host = await c.execute([{ kind: "resource", operation: "settings.update", input: { nested: { SSHPort: 22 } } }], "host-access-field");
+    expect(host.results[0]!.error).toMatch(/Direct modification of 'SSHPort' is forbidden/);
     expect(c.integration).not.toHaveBeenCalled();
   });
 

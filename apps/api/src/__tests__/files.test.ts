@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, rm, writeFile, mkdir, chmod, stat, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile, mkdir, chmod, stat, readdir } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import type { AuthUser } from "@space/contracts";
@@ -247,6 +247,12 @@ describe("Filesystem Service & Security", () => {
       const names = listRes.entries.map((e) => e.name);
       expect(names).toContain("greeting.txt");
       expect(names).not.toContain("hello.txt");
+
+      const taken = path.join(tempWorkspace, "taken.txt");
+      await writeFile(taken, "keep me");
+      await expect(renameEntry({ oldPath: newPath, newPath: taken, mode: "admin", user: testOperatorUser, workspaceRoot: tempWorkspace }))
+        .rejects.toMatchObject({ statusCode: 409 });
+      expect(await readFile(taken, "utf8")).toBe("keep me");
     });
 
     it("blocks delete in user mode and deletes safely in admin mode", async () => {

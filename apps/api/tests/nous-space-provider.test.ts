@@ -143,9 +143,16 @@ describe("Space provider: ids, classes and efforts", () => {
     expect(kinds("claude", "TURN_STOPPED", "TURN_TIMEOUT", "INVALID_PROMPT", "new_code", "toString")).toEqual(["other", "other", "other", null, null]);
     const now = Date.parse("2026-11-03T10:00:00.000Z");
     expect(new Date(refusalResetAt("The first one is back in 2h 5m (at 12:40).", now)!).toISOString()).toBe("2026-11-03T12:05:00.000Z");
-    expect(new Date(refusalResetAt("it serves again after 00:00 UTC.", now)!).toISOString()).toBe("2026-11-04T00:00:00.000Z");
+    expect(new Date(refusalResetAt("spent", now, "DAILY_ALLOWANCE_REACHED")!).toISOString()).toBe("2026-11-04T00:00:00.000Z");
     expect(new Date(refusalResetAt("Space Gateway answered 400: You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.", now)!).toISOString()).toBe("2027-01-01T00:00:00.000Z");
-    expect(refusalResetAt("quota exhausted", now)).toBeNull();
+    expect(new Date(refusalResetAt("spent", now, "MONTHLY_BUDGET_REACHED")!).toISOString()).toBe("2026-12-01T00:00:00.000Z");
+    expect(refusalResetAt("quota exhausted", now, "PACE_CAP")).toBeNull();
+  });
+
+  it("reads a refusal's wait as a number and its unit, never milliseconds", () => {
+    const now = Date.parse("2026-11-03T10:00:00.000Z");
+    expect(["Try again in 30 seconds.", "back in 5 minutes", "in 2h"].map((text) => refusalResetAt(text, now)! - now)).toEqual([30_000, 300_000, 7_200_000]);
+    expect(refusalResetAt("answered in 250ms", now)).toBeNull();
   });
 });
 

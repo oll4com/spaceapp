@@ -60,18 +60,18 @@ describe("Sentry issues in the Monitoring Copilot watch", () => {
   });
 });
 
-describe("An acknowledged Sentry card (23/12: ten cards came back after every ACK)", () => {
-  it("stays closed while its issue alerts unchanged, and a change or a new regression raises one again", async () => {
+describe("A closed Sentry card (23/12: ten cards came back after every ACK, four at 09:47Z and 09:52Z after Nous resolved them)", () => {
+  it.each(["ACKED", "RESOLVED"] as const)("%s stays closed while its issue alerts unchanged, and a change or a new regression raises one again", async (closed) => {
     let issues = [issue("1", "new")];
     const f = fixture(async () => issues, true);
     const pass = async () => { f.tick(MONITORING_SENTRY_READ_MS); await f.service.watch(); return (await f.cards.list("user:operator", { status: "ALL", limit: 50 })).length; };
-    const ack = async () => { for (const card of await f.cards.unresolvedBySource("MONITORING_COPILOT")) await f.cards.setStatus("user:operator", card.id, "ACKED"); };
+    const close = async () => { for (const card of await f.cards.unresolvedBySource("MONITORING_COPILOT")) await f.cards.setStatus("user:operator", card.id, closed); };
     expect(await pass()).toBe(1);
-    await ack();
+    await close();
     expect([await pass(), await pass()]).toEqual([1, 1]);
     issues = [issue("1", "escalating")];
     expect(await pass()).toBe(2);
-    await ack();
+    await close();
     expect(await pass()).toBe(2);
     issues = [];
     const cleared = vi.spyOn(f.cards, "addPayload");
@@ -79,6 +79,10 @@ describe("An acknowledged Sentry card (23/12: ten cards came back after every AC
     expect(cleared).toHaveBeenCalledTimes(2); // one per card, none on the next pass
     issues = [issue("1", "escalating")];
     expect(await pass()).toBe(3);
+    issues = []; // the watch closes this one itself; the issue's return still raises a card
+    expect(await pass()).toBe(3);
+    issues = [issue("1", "escalating")];
+    expect(await pass()).toBe(4);
   });
 });
 

@@ -171,13 +171,13 @@ export interface RegistryFinding { id: string; severity: string }
 /**
  * 22/11 (operator nous_msg:0e499daa «load 90%»: 3 of 12 CLI panes working at 02:51Z, every plan parked on a real date, third party or the
  * operator, the daily-improvement queue empty): the quality registry's confirmed findings not yet fixed (resolution open or partial, 10 on dev)
- * are code work the push never named. Warm-owned ones are left out (Warm changes need the operator's prior approval). Most severe first.
+ * are code work the push never named. Those with `protectedBy: "WARM"` are left out (Warm changes need the operator's prior approval). Most severe first.
  */
 export function registryOpen(text: string): RegistryFinding[] {
-  let findings: Array<{ id?: unknown; status?: unknown; resolution?: unknown; severity?: unknown; owner?: unknown; waitsOn?: unknown }> = [];
+  let findings: Array<{ id?: unknown; status?: unknown; resolution?: unknown; severity?: unknown; protectedBy?: unknown; waitsOn?: unknown }> = [];
   try { findings = (JSON.parse(text) as { findings?: typeof findings }).findings ?? []; } catch { return []; }
   // 22/11 (goal 5acd171d): a finding whose `waitsOn` names a release or decision has no code left (SEC-014 went to a pane 3 times in 30 min).
-  return findings.filter((f) => f.status === "confirmed" && (f.resolution === "open" || f.resolution === "partial") && typeof f.id === "string" && !/\bWarm\b/.test(String(f.owner ?? ""))
+  return findings.filter((f) => f.status === "confirmed" && (f.resolution === "open" || f.resolution === "partial") && typeof f.id === "string" && f.protectedBy !== "WARM"
     && !(typeof f.waitsOn === "string" && f.waitsOn.trim()))
     .map((f) => ({ id: f.id as string, severity: typeof f.severity === "string" ? f.severity : "P?" }))
     .sort((a, b) => a.severity.localeCompare(b.severity));

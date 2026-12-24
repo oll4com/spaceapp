@@ -1,3 +1,4 @@
+import { openCodeModelRetired } from "./cli-adapters/opencode/wording.js";
 import { spawn } from "./safe-child-process.js";
 import { access, copyFile, mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -327,7 +328,7 @@ export async function generateNativeOpenCodeTitle(input: {
         while ((newline = lines.indexOf("\n")) >= 0) {
           const line = lines.slice(0, newline); lines = lines.slice(newline + 1);
           let event; try { event = JSON.parse(line); } catch { continue; }
-          if (event.type === "error" && /deprecated|retired/i.test(String(event.error?.data?.message ?? ""))) {
+          if (event.type === "error" && openCodeModelRetired(String(event.error?.data?.message ?? ""))) {
             failure = new OpenCodeTitleModelRetired(); kill(); return;
           }
           if (event.type === "error" && event.error?.status === 429) {

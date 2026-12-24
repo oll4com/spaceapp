@@ -1,7 +1,7 @@
 import {
   heldForNous, INBOX_NOT_RELEVANT, inboxBadge, MARKETING_CHANNEL_LABELS, inboxThreadState, needsYou, needsYouAsk, needsYouBack, needsYouBackOwed, needsYouBackState, needsYouBrowserPage, needsYouFiles, needsYouPlace, needsYouHistory, NOTIFICATION_SOURCE_LABELS, nousDecisionKind, nousDecisionRunsWhen,
   OPERATOR_UPDATE_KIND, operatorUpdatePayloadSchema, type InboxAsk, type InboxEvent, type InboxOrigin, type InboxThread, type InboxThreadRefs, type NotificationListQuery,
-  type MarketingChannel, type NousDecision, type NousDecisionStatus, type NousOperatorRequest, type SpaceNotification
+  NEEDS_YOU_BACK_REPLY_MS, type MarketingChannel, type NousDecision, type NousDecisionStatus, type NousMessage, type NousOperatorRequest, type SpaceNotification
 } from "@space/contracts";
 import type { InboxEventRow, InboxRepository, PaneReport } from "@space/db";
 import { withoutOwnAddresses } from "../nous/tool-guards.js";
@@ -13,16 +13,13 @@ import { closedWithoutAnswer, needsYouClosedBy } from "../notifications/needs-yo
  * or approval is named after what it is and who asks; whom it waits for is the ask's own. Hands and off-Space asks keep their title.
  */
 export function askTitle(record: SpaceNotification): string {
-  // 12/12: a title raise stored as the card's subject keeps the producer's in payload.raisedTitle; who asks is read from that one.
-  const raised = typeof record.payload.raisedTitle === "string" ? record.payload.raisedTitle : record.title;
-  const asker = /\bneeds you(?:\s*\(([^()]+)\))?\s*$/i.exec(raised);
+  const { asker } = record.payload;
   const place = needsYou(record) ? needsYouPlace(record) : null;
-  if (!asker || !place || place === "PANE" || place === "OFF_SPACE") return record.title;
+  if (typeof asker !== "string" || !place || place === "PANE" || place === "OFF_SPACE") return record.title;
   const channel = MARKETING_CHANNEL_LABELS[(record.payload.review as { channel?: MarketingChannel } | undefined)?.channel as MarketingChannel];
   const what = record.kind === "REVIEW_REQUESTED" ? (channel ? `${channel} review` : "Review") : record.kind === "RULE_PROPOSED" ? "Rule proposal"
     : record.kind === "CAMPAIGN_PROPOSED" ? "Campaign proposal" : "Question";
-  const who = asker[1]?.trim() || raised.slice(0, asker.index).trim();
-  return who ? `${what} from ${who}` : what;
+  return asker.trim() ? `${what} from ${asker.trim()}` : what;
 }
 
 /**
@@ -147,6 +144,10 @@ export function createInboxService(deps: InboxServiceDeps) {
   const clock = deps.now ?? Date.now;
   const iso = () => new Date(clock()).toISOString();
   const queues = new Map<string, Promise<unknown>>();
+  // shortcut: in memory, so an API restart brings the card back early; store it on the decision if that is ever noticed.
+  /** Decisions the operator answered in words Nous has not finished answering: they wait on Nous, not on the operator. */
+  const words = new Map<string, { messageId: string; at: number }>();
+  const withNous = (id: string) => clock() - (words.get(id)?.at ?? -Infinity) < NEEDS_YOU_BACK_REPLY_MS;
   /** One sync at a time per owner: the event keys' counters and the Threads' refresh read what the last sync wrote. */
   function serial<T>(owner: string, work: () => Promise<T>): Promise<T> {
     const run = (queues.get(owner) ?? Promise.resolve()).catch(() => undefined).then(work);
@@ -222,7 +223,7 @@ export function createInboxService(deps: InboxServiceDeps) {
 
   function decisionMirror(decision: NousDecision): Mirror {
     const base = { actor: "Nous", title: decision.title, body: decision.body, priority: "ATTENTION" as const, ref: decision.id };
-    const ask: InboxAsk = defined({ open: decision.status === "OPEN", forOperator: decision.status === "OPEN" && nousDecisionRunsWhen(decision) === null,
+    const ask: InboxAsk = defined({ open: decision.status === "OPEN", forOperator: decision.status === "OPEN" && nousDecisionRunsWhen(decision) === null && !withNous(decision.id),
       kind: decision.action ? "APPROVAL" as const : "QUESTION" as const, options: decision.options, action: decision.action?.type,
       recommended: decision.recommendation && decision.options.includes(decision.recommendation) ? decision.recommendation : undefined,
       always: nousDecisionKind(decision) ?? undefined, files: decision.refs.files, category: decision.category });
@@ -302,7 +303,7 @@ export function createInboxService(deps: InboxServiceDeps) {
     await repository.saveThread({ ...thread, waitingFor: state.waitingFor, unseen: state.unseen, closedAt: state.closedAt, closedBy: state.closedBy,
       priority: state.priority, now: state.now, progress, refs, lastEventAt });
     if (!history) deps.onChange?.(owner, threadId);
-    if (!history && inboxThreadAlerts(thread) && !inboxThreadAlerts(state)) deps.onCleared?.(owner, threadId, thread.waitingFor === "OPERATOR");
+    if (!history && inboxThreadAlerts(thread) && !inboxThreadAlerts(state)) deps.onCleared?.(owner, threadId, thread.waitingFor === "OPERATOR" && !state.openAsks.some((event) => withNous(event.ref!)));
   }
 
   /** Appends what changed for each record (keys `<ref>:<TYPE>:<n>`, recorded once), then refreshes the Threads that moved. */
@@ -433,6 +434,21 @@ export function createInboxService(deps: InboxServiceDeps) {
     async syncDecision(owner: string, id: string): Promise<void> {
       const decision = await deps.decisions.get(owner, id);
       if (decision) await syncDecisions(owner, [decision]);
+    },
+    /** The operator's words on a decision went to Nous as `messageId`; the decision itself is still open. */
+    async decisionWords(owner: string, id: string, messageId: string): Promise<void> {
+      words.set(id, { messageId, at: clock() });
+      await api.syncDecision(owner, id);
+    },
+    /** Nous's final answer to those words: a decision it left open is the operator's again. */
+    async wordsAnswered(owner: string, answer: NousMessage): Promise<void> {
+      const { interim, replyTo } = answer.meta;
+      if (interim === true || !Array.isArray(replyTo)) return;
+      for (const [id, { messageId }] of words) {
+        if (!replyTo.includes(messageId)) continue;
+        words.delete(id);
+        await api.syncDecision(owner, id);
+      }
     },
     syncRequests: (owner: string) => syncRequests(owner),
     /** One source record by its ref, after an act wrote to it. */
@@ -598,7 +614,7 @@ export function createInboxService(deps: InboxServiceDeps) {
         unread.push(...page.filter((record) => !needsYou(record) && !heldForNous(record, clock())));
       });
       const decisions = (await deps.decisions.list(owner, { statuses: ["OPEN"] })).filter((decision) => nousDecisionRunsWhen(decision) === null);
-      const expected = new Set([...needs.map((record) => DECISION_CARD.exec(record.dedupeKey ?? "")?.[1] ?? record.id), ...decisions.map((decision) => decision.id)]);
+      const expected = new Set([...needs.map((record) => DECISION_CARD.exec(record.dedupeKey ?? "")?.[1] ?? record.id), ...decisions.map((decision) => decision.id)].filter((ref) => !withNous(ref)));
       const threads = await repository.threads(owner, { open: true });
       const byThread = threads.length ? await repository.eventsOfThreads(owner, threads.map((thread) => thread.id)) : new Map<string, InboxEvent[]>();
       const asks = new Map<string, number>();

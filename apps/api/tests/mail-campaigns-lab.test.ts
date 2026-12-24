@@ -10,6 +10,7 @@ import { buildCampaignMime } from "../src/mail-campaigns/mime.js";
 import { createMailCampaignsService } from "../src/mail-campaigns/service.js";
 import type { MailTransports } from "../src/mail-campaigns/transports.js";
 import { mailSite } from "../src/mail-campaigns/site.js";
+import { kindRead } from "./support/text-read-fake.js";
 import { MAIL_SITE, passingDns, stubMailSite } from "./fixtures/mail-campaigns-dns.js";
 
 stubMailSite();
@@ -56,22 +57,24 @@ describe("lab checks", () => {
     expect(unset.details.fixes).toEqual(["set SPACE_MAIL_EGRESS_IP to the public address SMTP mail leaves from"]);
     expect((await dnsblCheck(dns({}), smtp, [], "")).status).toBe("PASS");
   });
-  it("lints content: hidden text, shorteners and image-only mail fail or warn with fixes", () => {
-    const good = lintCheck({ subject: "Κιτ επισκευής 10 σε 1 για τη βιτρίνα σας", preheader: "Τιμή χονδρικής", html: `<p>${"Περιγραφή του προϊόντος. ".repeat(20)}</p><a href="https://example.invalid/p">Δείτε</a>`, text: "Περιγραφή του προϊόντος. ".repeat(20) }, "example.invalid");
+  it("lints content: hidden text, shorteners and image-only mail fail or warn with fixes", async () => {
+    const bait = kindRead("BAIT", "ΔΩΡΕΑΝ ΠΡΟΣΦΟΡΑ");
+    const good = await lintCheck({ subject: "Κιτ επισκευής 10 σε 1 για τη βιτρίνα σας", preheader: "Τιμή χονδρικής", html: `<p>${"Περιγραφή του προϊόντος. ".repeat(20)}</p><a href="https://example.invalid/p">Δείτε</a>`, text: "Περιγραφή του προϊόντος. ".repeat(20) }, "example.invalid", undefined, bait);
     expect(good).toMatchObject({ status: "PASS", details: { linkDomains: ["example.invalid"] } });
-    const bad = lintCheck({ subject: "ΔΩΡΕΑΝ ΠΡΟΣΦΟΡΑ ΤΩΡΑ!!!", preheader: "", html: '<img src="https://example.invalid/a.jpg"><a href="https://bit.ly/x">x</a><span style="display:none">hidden</span>', text: "x" }, "example.invalid");
+    const bad = await lintCheck({ subject: "ΔΩΡΕΑΝ ΠΡΟΣΦΟΡΑ ΤΩΡΑ!!!", preheader: "", html: '<img src="https://example.invalid/a.jpg"><a href="https://bit.ly/x">x</a><span style="display:none">hidden</span>', text: "x" }, "example.invalid", undefined, bait);
     expect(bad.status).toBe("FAIL");
-    expect(bad.details.findings).toEqual(expect.arrayContaining(["link shorteners: bit.ly", "hidden text in the template", "the subject is in capitals", "images without alt text", 'spam-trigger wording ("ΔΩΡΕΑΝ")', "1 image(s) with only 8 characters of text"]));
+    expect(bad.details.findings).toEqual(expect.arrayContaining(["link shorteners: bit.ly", "hidden text in the template", "the subject is in capitals", "images without alt text", "the wording reads as spam bait", "1 image(s) with only 8 characters of text"]));
+    expect(good.details.findings).toEqual([]);
   });
-  it("checks the built message (plan vxtgxdSGE586 step 7b): one-click unsubscribe, and no shared host in a domain's own mail", () => {
+  it("checks the built message (plan vxtgxdSGE586 step 7b): one-click unsubscribe, and no shared host in a domain's own mail", async () => {
     const content = { subject: "Νέα κιτ", preheader: "Τιμή χονδρικής", html: `<p>${"Περιγραφή του προϊόντος. ".repeat(20)}</p>`, text: "Περιγραφή του προϊόντος. ".repeat(20) };
     const mime = (footerAddress: string, unsubscribeUrl: string | null) => mimeText(buildCampaignMime({ from: "partners@examplestore.example", fromName: "ExampleStore", to: "a@shop.example",
       replyTo: null, ...content, language: "el", campaignId: "mcamp:abcdefgh", contactId: "mcontact:ijklmnop", senderDomain: "examplestore.example", footerAddress,
       listId: "mlist:news1234", senderId: "msender:partners", unsubscribeUrl: unsubscribeUrl }).raw);
     const clean = mime("ExampleStore, Αθήνα", "https://examplestore.example/u/?t=tok");
     expect(clean).toContain("Τιμή χονδρικής");   // the base64 HTML part is decoded
-    expect(lintCheck(content, "examplestore.example", { text: clean, foreignHosts: ["oll4.com"] })).toMatchObject({ status: "PASS" });
-    const leak = lintCheck(content, "examplestore.example", { text: mime("oll4.com, Αθήνα", null), foreignHosts: ["oll4.com"] });
+    expect(await lintCheck(content, "examplestore.example", { text: clean, foreignHosts: ["oll4.com"] })).toMatchObject({ status: "PASS" });
+    const leak = await lintCheck(content, "examplestore.example", { text: mime("oll4.com, Αθήνα", null), foreignHosts: ["oll4.com"] });
     expect(leak.status).toBe("FAIL");
     expect(leak.details.findings).toEqual(expect.arrayContaining(["the message names oll4.com", "no one-click unsubscribe (mailto only)"]));
   });

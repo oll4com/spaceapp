@@ -72,10 +72,14 @@ export function limitsOf(row: Record<string, unknown>): ModelLimits {
  * window, so OpenCode asked its default 32,000. Null when the error is another one or the cap already fits.
  */
 export function fittedOutput(payload: Record<string, unknown>, error: string): Record<string, unknown> | null {
-  const window = Number(/maximum context length is (\d+) tokens/.exec(error)?.[1]);
-  const input = Number(/(\d+) input tokens|\((\d+) in the messages/.exec(error)?.slice(1).find(Boolean));
   const key = ["max_tokens", "max_completion_tokens", "max_output_tokens"].find((name) => typeof payload[name] === "number");
-  return key && input > 0 && window - input > 0 && window - input < (payload[key] as number) ? { ...payload, [key]: window - input } : null;
+  if (!key) return null;
+  const asked = payload[key] as number;
+  // The refusal's own sum names the numbers: prompt + the asked output = total, all three in it, and the window is the one below that total.
+  const numbers = Array.from(error.matchAll(/\d+/g), (match) => Number(match[0]));
+  const input = numbers.find((number) => number > 0 && number !== asked && numbers.includes(number + asked));
+  const window = input === undefined ? undefined : numbers.find((number) => number > input && number < input + asked && number !== asked);
+  return input !== undefined && window !== undefined && window - input < asked ? { ...payload, [key]: window - input } : null;
 }
 const MAX_ERROR_BODY = 64 * 1024;
 /** A route outside the client key's providers (server.ts authenticate): auto passes over it; an explicit model gets the refusal. */

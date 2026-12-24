@@ -14,9 +14,11 @@ const app = (id: string, company: string, status = "VERIFIED", extra: Partial<Jo
   evidenceArtifactIds: [], externalConfirmation: null, notes: null, appliedAt: status === "VERIFIED" || status === "SUBMITTED" ? "2026-10-20T03:00:00.000Z" : null,
   queuePosition: null, notBefore: null, createdAt: "2026-10-20T02:00:00.000Z", updatedAt: "2026-10-20T03:00:00.000Z", ...extra });
 let n = 0;
+// The sender's name as the triage stores it, read here from the fixture's line.
+const senderIn = (category: string, message: string) => category === "REJECTION" ? message.split(": ")[0]!.replace("Rejection email from ", "") : message.split(" from ").at(-1)!;
 const mail = (category: string, subject: string, message: string, payload: Record<string, unknown> = {}, applicationId: string | null = null): JobApplyEventRecord => ({
   id: `jobevt:e${(n += 1)}`, ownerUserId: "user:operator", paneId: null, applicationId, runId: null, type: "MAIL", message, artifactId: null, createdAt: `2026-10-2${n % 9}T05:00:00.000Z`,
-  payload: { category, account: "me@x.com", messageId: `m${n}`, subject, receivedAt: `2026-10-2${n % 9}T04:00:00.000Z`, ...payload } });
+  payload: { category, account: "me@x.com", messageId: `m${n}`, subject, sender: senderIn(category, message), receivedAt: `2026-10-2${n % 9}T04:00:00.000Z`, ...payload } });
 const task = (id: string, kind: "Test" | "Interview", subject: string, from: string, thread: string, status: TaskItem["status"] = "OPEN", deadline = "not stated"): TaskItem => ({
   id, title: `${kind}: ${subject}, deadline not stated`, status, source: "AGENT", roomId: null, paneId: null, paneTitle: null, occurrenceCount: 1, characterCount: 10,
   createdAt: "2026-10-25T00:00:00.000Z", lastUsedAt: "2026-10-25T00:00:00.000Z", schedule: null,
@@ -24,8 +26,8 @@ const task = (id: string, kind: "Test" | "Interview", subject: string, from: str
 
 describe("job report", () => {
   const applications = [app("jobapp:ourap01", "Ourap", "FAILED"), app("jobapp:sonk01", "Sonk"), app("jobapp:sonk02", "Sonk", "SUBMITTED"), app("jobapp:verdo1", "Verdodb"),
-    app("jobapp:scale1", "Slope AI"), app("jobapp:scale2", "Slopeai"), app("jobapp:junk01", "Software Engineer", "SUBMITTED"), app("jobapp:sword1", "Sword"),
-    app("jobapp:queued", "Queued Co", "QUEUED"), app("jobapp:wk0001", "Upstream", "VERIFIED", { ats: "other", url: "https://apply.workable.com/upstream/j/1" })];
+    app("jobapp:scale1", "Slope AI"), app("jobapp:scale2", "Slopeai"), app("jobapp:junk01", "Software Engineer", "SUBMITTED"), app("jobapp:sword1", "Sword", "VERIFIED", { role: "Senior AI Software Engineer" }),
+    app("jobapp:queued", "Queued Co", "QUEUED"), app("jobapp:wk0001", "Upstream", "VERIFIED", { role: "Software Engineer", ats: "other", url: "https://apply.workable.com/upstream/j/1" })];
   const events = [
     // The triage stored these under Ourap ("y-OUR A-pplication"); the sender's domain and the subject say otherwise.
     mail("REJECTION", "Important information about your application to VerdoDB", "Rejection email from no-reply@verdodb.example: Important information about your application to VerdoDB", {}, "jobapp:ourap01"),
@@ -118,7 +120,7 @@ describe("job report", () => {
 
   it("counts one step mailed several times once, and a title's 'Remote' names no company", () => {
     // Stable 3/11: Sonk's invitation, calendar invite and appointment read "passed stage 2"; FELN's assessment "- Remote at Ida Services" invited Remote.
-    const steps = buildJobReport({ applications: [app("jobapp:sonk01", "Sonk"), app("jobapp:remot1", "Remote"), app("jobapp:finn01", "FELN")], events: [],
+    const steps = buildJobReport({ applications: [app("jobapp:sonk01", "Sonk"), app("jobapp:remot1", "Remote"), app("jobapp:finn01", "FELN", "VERIFIED", { role: "Frontend Engineer - Remote" }), app("jobapp:finn02", "FELN", "VERIFIED", { role: "Data Engineer (Remote)" })], events: [],
       tasks: [task("task:a", "Interview", "You're invited to an interview at Sonk!", "Pat <pat@sonk.example>", "t-a"), task("task:b", "Interview", "Invitation: Interview with Sonk", "Pat <pat@sonk.example>", "t-b"),
         task("task:f", "Test", "FELN Frontend Engineer - React Assessment - Remote at Ida Services", "Ida Services <support@hackerrankforwork.com>", "t-f")],
       appointments: [{ id: "appt:s", ownerUserId: "user:operator", title: "Sonk: recruiter call", startsAt: "2026-10-27T05:00:00.000Z", endsAt: null, timeZone: "Asia/Jakarta", kind: "INTERVIEW",
@@ -128,6 +130,26 @@ describe("job report", () => {
     expect(steps.funnel).toMatchObject({ invited: 2, passed: [0, 0, 0, 0] });
     // The merged step keeps the appointment's time though the invitation that opened it had none.
     expect(steps.pending.find((entry) => entry.company === "Sonk")?.deadline).toBe("2026-10-27T05:00:00.000Z");
+  });
+
+  it("lets a mail's words name a company unless other companies' role titles hold the name more often than it was applied to", () => {
+    const rejection = (subject: string) => mail("REJECTION", subject, `Rejection email from no-reply@us.greenhouse-mail.io: ${subject}`);
+    // Stable 23/12: "Applied" stands in 99 titles of other companies (4 applications of its own), "Stripe" in 1 (28 of its own).
+    const report = buildJobReport({ applications: [app("jobapp:appl01", "Applied"), app("jobapp:strp01", "Stripe"), app("jobapp:acme01", "Acme", "VERIFIED", { role: "Applied AI Engineer" }),
+      app("jobapp:acme02", "Acme", "VERIFIED", { role: "Applied Scientist, Stripe" })],
+      events: [rejection("Your application for Applied AI Engineer"), rejection("Your application to Stripe"), mail("REJECTION", "An update", "Rejection email from no-reply@applied.co: An update")],
+      tasks: [], appointments: [], timeZone: "Asia/Jakarta", now: new Date("2026-11-03T00:00:00.000Z") });
+    expect(Object.fromEntries(report.companies.map((entry) => [entry.name, entry.rejections.map((item) => item.subject)]))).toEqual({ Acme: [], Applied: ["An update"], Stripe: ["Your application to Stripe"] });
+    expect(report.unmatched.map((entry) => entry.subject)).toEqual(["Your application for Applied AI Engineer"]);
+  });
+
+  it("shows an offer from the triage's typed OFFER event, never from a subject's words", () => {
+    const report = buildJobReport({ applications: [app("jobapp:acme01", "Acme"), app("jobapp:zeta01", "Zeta")],
+      events: [mail("OFFER", "Welcome aboard", "Job offer from Acme Talent: Welcome aboard", { from: "Acme Talent <people@acme.example>" }),
+        mail("ACTION_NEEDED", "Interview at Zeta before your offer", "Action needed: Interview at Zeta before your offer from Zeta", { from: "talent@zeta.example" })],
+      tasks: [], appointments: [], timeZone: "Asia/Jakarta", now: new Date("2026-11-03T00:00:00.000Z") });
+    expect(report.companies.map((entry) => [entry.name, entry.outcome])).toEqual([["Acme", "OFFER"], ["Zeta", "NO_REPLY"]]);
+    expect(report.funnel.offers).toBe(1);
   });
 
   it("counts a test appointment as a stage and the same subject again after 14 days as another (Almoriva, stable 5/11)", () => {

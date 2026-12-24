@@ -2,9 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildEffectiveToolPlan, defaultToolRoutingState } from "@space/contracts";
 import { AgentCapabilitiesCard } from "../src/features/agent-tools/AgentCapabilitiesCard.js";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 
 const api = vi.hoisted(() => ({
-  agentToolsCatalog: vi.fn(), agentToolsUsage: vi.fn(), applyAgentTools: vi.fn(),
+  agentToolsCatalog: vi.fn(), agentToolsUsage: vi.fn(), applyAgentTools: vi.fn(), userMcpServers: vi.fn(),
   modelCapabilities: vi.fn(), effectiveToolRouting: vi.fn(), saveToolRouting: vi.fn()
 }));
 vi.mock("../src/api.js", () => ({ api }));
@@ -18,6 +19,7 @@ function setup() {
     states: [{ toolId: "skill:space-superpowers", runtimeId: "cli:codex", enabled: true }, { toolId: "skill:space-clipboard-ops", runtimeId: "cli:codex", enabled: true }],
     runtimes: [], writableRuntimeIds: ["cli:codex"]
   });
+  api.userMcpServers.mockResolvedValue({ servers: [] });
   api.agentToolsUsage.mockResolvedValue({
     available: true, windowDays: 30, complete: true,
     skills: [
@@ -67,6 +69,14 @@ describe("AgentCapabilitiesCard", () => {
     const pane = view.container.querySelector('[data-backend="playwright_pane"]') as HTMLElement;
     expect(pane.textContent).toContain("Tool list could not be refreshed");
     expect(pane.textContent).toContain("No calls in 30 days");
+  });
+
+  it.each([[true, 0], [false, 1]])("shows the user's own MCP servers only outside a public install (public: %s)", async (isPublic, count) => {
+    noteServerModules({ publicInstall: isPublic });
+    setup();
+    await waitFor(() => expect(api.agentToolsUsage).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("tab", { name: "Tool servers" }));
+    expect(screen.queryAllByRole("region", { name: "Your MCP servers" })).toHaveLength(count);
   });
 
   it("opens tool routing with the runtimes from the CLI catalogue", async () => {

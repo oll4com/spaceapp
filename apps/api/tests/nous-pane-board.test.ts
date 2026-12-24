@@ -132,7 +132,7 @@ describe("Nous pane board summaries", () => {
       await board.tick(owner);
     }
     expect(run).toHaveBeenCalledTimes(10);
-    snapshot.reports[0] = report(andy.id, "late", "2026-10-19T12:30:00.000Z", { summary: "Waiting for the promote." });
+    snapshot.reports[0] = report(andy.id, "late", "2026-10-19T12:30:00.000Z", { status: "WAITING", ticket: "q-20261019-123000-a1b2", summary: "Waiting for the promote." });
     snapshot.rooms[0]!.sample!.activity[andy.id] = "idle";
     advance(6 * 60_000);
     expect(await board.tick(owner)).toEqual({ called: false, summarized: 0, paused: "DAILY_CAP" });

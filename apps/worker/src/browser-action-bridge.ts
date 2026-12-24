@@ -10,6 +10,7 @@ import {
 } from "@space/contracts";
 import { redactMemoryText } from "@space/runtime";
 import type { CodexAppServerTurnActivityConfig } from "./activities.js";
+import { bridgeOutput, cutNoted } from "./bridge-output.js";
 
 const browserActionBlockPattern = /```space-browser-actions\s*([\s\S]*?)```/gi;
 
@@ -75,10 +76,10 @@ function formatBridgeResponse(response: SpaceAgentBrowserActionBridgeResponse): 
     ];
     if (observation?.currentUrl) details.push(`url=${observation.currentUrl}`);
     if (observation?.title) details.push(`title=${observation.title}`);
-    if (observation?.text) details.push(`text=${observation.text.slice(0, 1200)}`);
+    if (observation?.text) details.push(`text=${cutNoted(observation.text, 3_500)}`);
     lines.push(`- ${details.join("; ")}`);
   }
-  return redactMemoryText(lines.join("\n")).slice(0, 12000);
+  return bridgeOutput(lines);
 }
 
 function blockedMessage(reason: string): string {

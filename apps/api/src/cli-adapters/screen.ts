@@ -345,6 +345,8 @@ export function roomComposerHolds(screen: string, typed: string): boolean {
   const held = composerText(screen);
   return held !== "" && (held.endsWith(compactSpaces(typed).slice(-32)) || PASTE_PLACEHOLDER.test(held));
 }
+/** Whether the last rows show a long paste's placeholder: Claude's "[Pasted text #N]" or OpenCode's "[Pasted ~N lines]". */
+export const roomShowsPastePlaceholder = (screen: string): boolean => /\[Pasted text #\d+|\[Pasted ~?\d+ lines?\]/.test(screen.split("\n").slice(-8).join("\n"));
 /**
  * The composer shows nothing but a typed text: all of it, or the end of a long one scrolled to its end (Claude Code 2.1.307), at least 32
  * characters of it. Never a paste placeholder, which could be anyone's paste.

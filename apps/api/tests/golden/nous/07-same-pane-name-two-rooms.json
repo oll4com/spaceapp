@@ -55,7 +55,7 @@
         "closed": false,
         "state": "RUNNING",
         "prompts": [
-          "Pull the latest dev branch."
+          "Pull the latest dev branch.\n\n(Space: when this work is done, after your last report (space-progress), save what changed to Space Memory (space-memory-save) before you end the turn.)"
         ]
       },
       {
@@ -65,7 +65,7 @@
         "closed": false,
         "state": "RUNNING",
         "prompts": [
-          "Pull the latest dev branch."
+          "Pull the latest dev branch.\n\n(Space: when this work is done, after your last report (space-progress), save what changed to Space Memory (space-memory-save) before you end the turn.)"
         ]
       }
     ],

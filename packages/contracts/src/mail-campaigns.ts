@@ -330,6 +330,7 @@ export type MailHealth = z.infer<typeof mailHealthSchema>;
 /** Whether a campaign may mail an address of this health (the rest are skipped at send time). */
 export const healthSendable = (health: MailHealth) => health === "VALID" || health === "RISKY" || health === "UNKNOWN";
 
+export const mailListSiteSchema = z.string().trim().toLowerCase().min(3).max(253);
 export const mailListSchema = z.object({
   id: mailListIdSchema,
   ownerUserId: z.string().min(1),
@@ -337,6 +338,8 @@ export const mailListSchema = z.object({
   description: z.string().max(1000),
   source: mailListSourceSchema,
   consentBasis: mailConsentBasisSchema,
+  /** The site whose admin window (the site feed) shows this list; null: it stays in Space. */
+  site: mailListSiteSchema.nullable(),
   archivedAt: isoDateTime.nullable(),
   createdAt: isoDateTime,
   updatedAt: isoDateTime
@@ -346,7 +349,8 @@ export const mailListCreateSchema = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(1000).default(""),
   source: mailListSourceSchema.default("MANUAL"),
-  consentBasis: mailConsentBasisSchema
+  consentBasis: mailConsentBasisSchema,
+  site: mailListSiteSchema.optional()
 }).strict();
 export type MailListCreate = z.infer<typeof mailListCreateSchema>;
 /** Counts per health status of a list's members, and how many are suppressed. */

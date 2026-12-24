@@ -290,6 +290,16 @@ describe("App Studio routes", () => {
 });
 
 describe("App Studio service", () => {
+  it("takes the later of two events in the same millisecond as the newest", async () => {
+    const repository = new InMemoryAppStudioRepository(() => "2026-12-24T00:00:00.000Z");
+    for (let i = 0; i < 20; i++) {
+      for (const type of ["RUN_STOPPED", "RUN_STARTED"] as const) {
+        await repository.createEvent({ ownerUserId: "user:a", paneId: "pane:a", roomId: "room:a", type, status: null, payload: {} });
+      }
+      expect((await repository.listEvents("user:a", "pane:a", { limit: 1 }))[0]?.type).toBe("RUN_STARTED");
+    }
+  });
+
   async function service(options: { ready?: boolean; now?: () => number } = {}) {
     const root = await tempRoot();
     const store = new InMemorySpaceStore();

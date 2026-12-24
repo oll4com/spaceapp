@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { GatewayFreeLedger } from "@space/contracts";
+import { assemblyAiSeconds, recordAssemblyAi } from "../src/assemblyai-meter.js";
 import { createProgramMeters, readProgramMeters, type ProgramMeterDocument } from "../src/nous/program-meters.js";
 
 const day = (leftUsd: number, readAt: string) => JSON.stringify({ readAt,
@@ -120,6 +121,32 @@ describe("startup program meters", () => {
     expect(document.entries[1]!.benefits).toMatchObject([{ what: "Deepgram credit of 2026-12-17", used: { value: 1000 }, validUntil: "2027-12-17T04:10:39Z" },
       { what: "Deepgram credit of 2026-11-04", used: { value: 200 }, validUntil: null }]);
     expect(String(warn.mock.calls[0]![0])).toContain("Adaption answered with a dataset");
+  });
+
+  it("prices Backblaze's files since its billing page, adds Future AGI's months, reads an unused Datadog as $0, Neon's balance and AssemblyAI from Space's ledger", async () => {
+    const at = () => Date.parse("2027-01-22T11:32:00.000Z"); // 30 days after Backblaze's billing page was read
+    const answers = (hosts: number) => vi.fn(async (input: string) => { const url = String(input); return new Response(JSON.stringify(
+      url.includes("authorize") ? { authorizationToken: "t", apiInfo: { storageApi: { apiUrl: "https://b2.test", allowed: { buckets: [{ id: "bucket" }] } } } }
+      : url.includes("startFileName=second") ? { files: [{ contentLength: 2e12, uploadTimestamp: at() - 15 * 86_400_000 }], nextFileName: null }
+      : url.includes("b2.test") ? { files: [{ contentLength: 1e12, uploadTimestamp: 0 }], nextFileName: "second" }
+      : url.includes("datadoghq") ? { usage: [{ date: "2026-12" }], agent_host_top99p_sum: hosts, rum_agg_sum: null }
+      : url.includes("neon.tech") ? { credit_balance: { balance_cents: 24_050 } }
+      : { result: { total_estimated_cost: 1.25 } }), { status: 200 }); }) as unknown as typeof fetch;
+    const ledger = join(await mkdtemp(join(tmpdir(), "assemblyai-")), "ledger.log");
+    expect(await assemblyAiSeconds(ledger)).toBe(0);
+    await recordAssemblyAi(3000, ledger); await recordAssemblyAi(4200, ledger);
+    const deps = { azureDir: join(tmpdir(), "program-meters-none"), now: at, liveKitSpent: async () => 0, assemblyAiSeconds: () => assemblyAiSeconds(ledger),
+      keys: async () => ({ backblaze: "id:key", datadog: "d", futureAgi: "api:secret", neon: "n", assemblyai: "a" }) };
+    const fetcher = answers(0);
+    const document = await readProgramMeters({ ...deps, fetch: fetcher });
+    // 1 TB for the whole month and 2 TB for half of it: $13.90 above the billing page's $46.64.
+    expect(Object.fromEntries(document.entries.map((entry) => [entry.id, entry.benefits[0]!.used.value]))).toEqual({ "livekit-startup-program": 0,
+      "backblaze-flamethrower": 60.54, "datadog-for-startups": 0, "future-agi-startup-program": 2.5, "neon-oss-sponsorship": 9.5, "assemblyai-startup-program": 0.62 });
+    expect(vi.mocked(fetcher).mock.calls.find((call) => String(call[0]).includes("futureagi"))![1]!.headers).toEqual({ "x-api-key": "api", "x-secret-key": "secret" });
+    const warn = vi.fn();
+    const used = await readProgramMeters({ ...deps, fetch: answers(3), warn });
+    expect(used.entries.map((entry) => entry.id)).not.toContain("datadog-for-startups");
+    expect(String(warn.mock.calls[0]![0])).toContain("Datadog use not priced: agent_host_top99p_sum");
   });
 
   it("reads every 6 hours and lays its lines on again after a data file rewrote them", async () => {

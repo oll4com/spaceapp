@@ -74,6 +74,18 @@ describe("event loop report", () => {
 });
 
 describe("event loop profiling after the first interval", () => {
+  it("without the start profile, profiles only after a block", async () => {
+    const log = { info: vi.fn() };
+    const messages = () => log.info.mock.calls.map(([, message]) => message);
+    const stop = reportEventLoopLoad(log, 250, { profileAtStart: false, profileEveryMs: 0, profileAfterBlockMs: 150 });
+    await vi.waitFor(() => expect(messages().filter((message) => message === "Event loop load").length).toBeGreaterThan(1), { timeout: 3_000 });
+    expect(messages()).not.toContain("Event loop profile");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    blockTheLoopFor300ms();
+    await vi.waitFor(() => expect(messages()).toContain("Event loop profile"), { timeout: 3_000 });
+    stop();
+  });
+
   it("profiles again only after an interval that blocked the loop", async () => {
     const log = { info: vi.fn() };
     const profiles = () => log.info.mock.calls.filter(([, message]) => message === "Event loop profile");

@@ -3,7 +3,6 @@ import {
   ReplyRateLimiter,
   canReply,
   isSpam,
-  isViewerQuestion,
   messageLengthCap,
   truncateReply,
   youtubeReplyBudget
@@ -53,10 +52,13 @@ describe("isSpam", () => {
 });
 
 describe("question-only replies", () => {
-  it("accepts English and Greek questions without treating statements as questions", () => {
-    expect(isViewerQuestion("How does SpaceApp work")).toBe(true);
-    expect(isViewerQuestion("Πώς λειτουργεί το SpaceApp")).toBe(true);
-    expect(isViewerQuestion("I like this stream")).toBe(false);
+  it("leaves a question without a question mark and a statement to the model, in English and Greek (the prompt holds the rule)", () => {
+    const seen: StreamingChatMessage[] = [];
+    for (const [index, text] of ["How does SpaceApp work", "Πώς λειτουργεί το SpaceApp", "I like this stream"].entries()) {
+      const chat = message({ id: `q${index}`, message: text });
+      expect(isSpam(chat, seen), text).toBe(false);
+      seen.push(chat);
+    }
   });
 });
 

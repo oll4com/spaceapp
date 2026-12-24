@@ -140,7 +140,6 @@ export class StreamingBotService {
       fallbackModelSelection: current.fallbackModelSelection,
       memoryEnabled: current.memoryEnabled,
       moderationEnabled: current.moderationEnabled,
-      jevEnabled: current.jevEnabled,
       overlayTickerEnabled: current.overlayTickerEnabled
     }, updatedBy);
   }

@@ -40,6 +40,25 @@ it("allows team-member reads and ADMIN-person writes; screens activation and det
   expect((await app.inject({ method: "POST", url, headers: headers(), payload: { title: "Evidence", body: "Verify the result.", tags: ["working"] } })).statusCode).toBe(409);
 
 });
+it("asks the model what an entry's words hold: a finding refuses it for all, and an unread proposal waits for the administrator", async () => {
+  const privateWords: Record<string, { kind: string; words: string }> = { "ask nikos": { kind: "PERSON", words: "nikos" }, "is hunter2": { kind: "SECRET", words: "hunter2" } };
+  let answers = true;
+  const shared = createSharedMemory({ repository: new InMemoryNousSharedMemoryRepository(), multiUser: true, read: async ({ parse, text }) => answers
+    ? parse.parse({ findings: Object.entries(privateWords).flatMap(([part, finding]) => text.includes(part) ? [finding] : []) }) : null });
+  await shared.savePolicy("user:a", { autoApprove: true });
+  const named = { title: "who to ask", body: "ask nikos for the plan.", tags: [] };
+  await expect(shared.propose("user:a", named)).rejects.toMatchObject({ code: "SHARED_MEMORY_PRIVACY", statusCode: 422, message: expect.stringContaining('a personal name ("nikos")') });
+  await expect(shared.create("user:a", named)).rejects.toMatchObject({ code: "SHARED_MEMORY_PRIVACY" });
+  // A secret is never echoed.
+  const secret = await shared.propose("user:a", { title: "sign-in", body: "the password is hunter2.", tags: [] }).catch((error: Error) => error.message);
+  expect(secret).toContain("cannot contain a secret.");
+  expect(secret).not.toContain("hunter2");
+  expect((await shared.propose("user:a", { title: "evidence", body: "verify the result first.", tags: [] })).status).toBe("ACTIVE");
+  answers = false;
+  const unread = await shared.propose("user:a", { title: "evidence", body: "verify the result twice.", tags: [] });
+  expect(unread.status).toBe("PROPOSED");
+  expect((await shared.update("user:a", unread.id, unread.revision, { status: "ACTIVE" }))?.status).toBe("ACTIVE");
+});
 it("shares within an installation team, proposes without approval, deduplicates and curates once daily", async () => {
   const repository = new InMemoryNousSharedMemoryRepository();
   let notices = 0;

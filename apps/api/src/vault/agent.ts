@@ -1,5 +1,5 @@
 import { isSlotBrowser } from "../browser-slot.js";
-import { siteSigninKeySchema } from "@space/contracts";
+import { signinOfCompany, siteSigninCompany, siteSigninKey, siteSigninKeySchema, type SiteSignin } from "@space/contracts";
 import type { SiteSigninsRepository, VaultAuditEntry } from "@space/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
@@ -19,7 +19,7 @@ import { VAULT_BLIND_FENCE, vaultFlowStep, type VaultFlowBrowser, type VaultProt
 import { cliVaultPathPrefix, type VaultStore } from "./routes.js";
 import { handOverPendingLogin, queueWipedKeyItems } from "./handover.js";
 import { runVaultSignup } from "./signup.js";
-import { markOriginRefused, markSignin, namedAccounts, resetHold, resetRefusal, VAULT_OTP_SWAP_REASON, VAULT_RESET_REASON } from "../signin-readback.js";
+import { markOriginRefused, markSignin, namedAccounts, resetHold, resetRefusal, workingSignin, VAULT_OTP_SWAP_REASON, VAULT_RESET_REASON } from "../signin-readback.js";
 import { SpaceConflictError } from "@space/runtime";
 
 // What agents and Nous may do with the Vault (operator decision 2026-10-18, plan clipboard:Ml8zElMcc4Ac). One switch in the
@@ -222,7 +222,7 @@ export function createVaultAgent(deps: {
       const fresh = await freshness(target).catch(() => ({ freshDocument: true }));
       const outcome = await run(fresh).catch((): Outcome => blocked("FILL_FAILED"));
       if (outcome.status === "SUBMITTED" && path !== "totp-fill" && siteSigninKeySchema.safeParse({site: target.origin}).success) {
-        await deps.siteSignins?.record(owner, {site: target.origin, accountLabel: "main", outcome: "PENDING", method: "VAULT_LOGIN",
+        await deps.siteSignins?.record(owner, {site: target.origin, accountLabel: company?.label ?? "main", outcome: "PENDING", method: "VAULT_LOGIN",
           username: outcome.itemId ? (await repository.getItem(owner, outcome.itemId))?.metadata.label ?? (typeof body.label === "string" ? body.label : null) : null,
           vaultHandle: outcome.itemId ?? null, browserProfileId: await deps.paneAccount?.(owner, pane) ?? null}, `${pane.mode}:${pane.id}`);
       }
@@ -247,6 +247,7 @@ export function createVaultAgent(deps: {
       const latched = by && (outcome.reason === "FIELD_NOT_FOUND_AFTER_RELOAD" || outcome.reason === "RELOAD_WOULD_RESUBMIT")
         ? await Promise.resolve(deps.paneLatchedBy?.(pane.id)).catch(() => null) : null;
       const extra = { ...(reloaded ? { reloaded: true } : {}), ...(by && vaultDirtiedBySchema.safeParse(by).success ? { dirtiedBy: by } : {}),
+        ...(entered && company ? { next: `This company's sign-in has its own record: pass accountLabel "${company.label}" to space_site_signin_record.` } : {}),
         ...(latched ? { next: VAULT_PANE_LATCHED_NEXT } : {}) };
       return Object.keys(extra).length ? { ...outcome, extra: { ...outcome.extra, ...extra } } : outcome;
     };
@@ -256,18 +257,43 @@ export function createVaultAgent(deps: {
     let operatorOrder: string | null = null;
     let signinLabel = "main";
     // Unknown login (deleted, a key): null, so the domain's record keeps guarding.
-    const loginOrigins = async (handle: string): Promise<string[] | null> => {
+    const storedLogin = async (handle: string): Promise<{ origins: string[]; labels: string[] } | null> => {
       const item = await repository.getItem(owner, handle);
-      if (item) return item.metadata.origins;
+      if (item) return { origins: item.metadata.origins, labels: [item.metadata.label] };
       const saved = (await repository.listPending(owner)).filter((entry) => entry.handle === handle || entry.id === handle);
-      return saved.length ? saved.map((entry) => entry.origin) : null;
+      return saved.length ? { origins: saved.map((entry) => entry.origin), labels: saved.map((entry) => entry.label) } : null;
+    };
+    // 23/12 (ČSOB refused for Allianz's sign-in on career5.successfactors.eu): the live page's company and its own record; null: the domain record stands.
+    let company: { label: string; signin: SiteSignin | null } | null = null;
+    const companySignin = async (target: { targetId: string; origin: string }): Promise<typeof company> => {
+      const url = (await host.listPages?.(pane).catch(() => null))?.pages.find((page) => page.pageId === target.targetId)?.url;
+      const id = url ? siteSigninCompany(url) : null;
+      if (!id || URL.parse(url!)?.origin !== target.origin || !deps.siteSignins) return null;
+      const own: SiteSignin[] = [];
+      let unknownMain = false;
+      for (const row of (await deps.siteSignins.list(owner)).filter((entry) => entry.site === siteSigninKey(target.origin))) {
+        const login = row.vaultHandle ? await storedLogin(row.vaultHandle) : null;
+        // shortcut: a record from before companies had their own is known by the company id in its notes or its login's label; without it, it counts as another company's.
+        const ids = (login?.labels ?? []).flatMap((label) => label.split(/[^\w-]+/));
+        // A filled login belongs to the record that already holds it, whatever its label says.
+        if (path === "fill" && row.vaultHandle === body.handle) return { label: row.accountLabel, signin: row };
+        if (signinOfCompany(row, id) || ids.some((entry) => entry.toLowerCase() === id.toLowerCase())) own.push(row);
+        else if (row.accountLabel === "main" && !row.vaultHandle && workingSignin(row)) unknownMain = true;
+      }
+      const signin = own.find((row) => workingSignin(row)) ?? own[0] ?? null;
+      return !signin && unknownMain ? null : { label: signin?.accountLabel ?? id, signin };
     };
     const resetRefused = async (origin: string, retryOf?: { createdAt: string }): Promise<Outcome | null> => {
       if (path !== "generate-fill" || !deps.siteSignins || !siteSigninKeySchema.safeParse({site: origin}).success) return null;
       let signin = await deps.siteSignins.get(owner, origin);
       // 30/11 GoAffPro (one store per subdomain): a sign-up on a host the domain's stored login never had is another account, checked and recorded under that host.
-      const stored = body.purpose === "NEW_ACCOUNT" && signin?.vaultHandle ? await loginOrigins(signin.vaultHandle) : null;
-      if (stored && !stored.includes(origin)) {
+      const stored = body.purpose === "NEW_ACCOUNT" && !company && signin?.vaultHandle ? await storedLogin(signin.vaultHandle) : null;
+      if (company) {
+        signinLabel = company.label;
+        // A sign-up answers to its company's record alone; a password change also to the domain's, as before.
+        const guards = body.purpose === "NEW_ACCOUNT" ? [company.signin] : [signin, company.signin];
+        signin = guards.find((row) => workingSignin(row)) ?? guards.find((row) => resetHold(owner, origin, row)) ?? guards[0] ?? null;
+      } else if (stored && !stored.origins.includes(origin)) {
         signinLabel = new URL(origin).host;
         signin = await deps.siteSignins.get(owner, origin, signinLabel);
       }
@@ -293,6 +319,7 @@ export function createVaultAgent(deps: {
       // label the dock has not filed yet is retried on its handle; its new password arrives as that login's change, the old one kept in history.
       const label = String(body.label);
       const retryOf = (await repository.listPending(owner)).findLast((entry) => entry.kind === "NEW_ACCOUNT" && entry.origin === target.origin && entry.label === label.trim());
+      company = await companySignin(target);
       const resetWait = await resetRefused(target.origin, retryOf);
       if (resetWait) return resetWait;
       const delegation = await repository.getActiveDelegation(owner);
@@ -337,6 +364,7 @@ export function createVaultAgent(deps: {
       if (path === "fill") markOriginRefused(owner, target.origin, "ORIGIN_NOT_DELEGATED", await ownMailboxOf(owner, label, target.origin).catch(() => null));
       return { status: "ORIGIN_MISMATCH", reason: "ORIGIN_NOT_DELEGATED" };
     }
+    if (path === "fill" || path === "generate-fill") company = await companySignin(target);
     const resetWait = await resetRefused(target.origin);
     if (resetWait) return resetWait;
     // A generated password is sealed by the Browser Host to the operator's inbox key and joins the delegation at once.

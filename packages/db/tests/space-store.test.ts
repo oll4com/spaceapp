@@ -130,6 +130,10 @@ class FakePgClient implements PgClientLike {
         : undefined;
       return { rows: pane ? [pane as T] : [], rowCount: pane ? 1 : 0 };
     }
+    if (sql.startsWith('SELECT pane_id AS "paneId" FROM room_agent_bindings')) {
+      const rows = this.roomAgentBindingRows.filter((row) => (row as { roomId?: unknown }).roomId === values[0]);
+      return { rows: rows as T[], rowCount: rows.length };
+    }
     if (sql.includes("SELECT transcript_cleared_at") && sql.includes("FROM room_agent_bindings")) {
       const roomId = String(values[0]);
       const binding = this.roomAgentBindingRows.find((row) => (row as { roomId?: unknown }).roomId === roomId) as
@@ -3055,6 +3059,7 @@ describe("PostgresSpaceStore", () => {
       isClosed: true
     });
     expect(await store.listPanes(room.id)).toEqual([]);
+    await expect(store.updatePane(hiddenPane.id, { isClosed: false, status: "IDLE" }, "trace:room-agent-open")).rejects.toThrow("Room Agent");
     expect(await store.getRoomAgentTranscriptClearedAt(room.id)).toBeNull();
     await expect(store.clearRoomAgentTranscript(room.id, "2026-07-11T18:00:00.000Z")).resolves.toBe(
       "2026-07-11T18:00:00.000Z"

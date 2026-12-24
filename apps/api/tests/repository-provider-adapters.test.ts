@@ -28,6 +28,73 @@ describe("repository adapter contract", () => {
     expect(calls).toHaveLength(3);
     await expect(a.list({ provider, cursor: first.nextCursor!, query: "different" })).rejects.toMatchObject({ code: "INVALID_CURSOR" });
   });
+  it.each([
+    ["github", "https://github.com", "/repos/team/repo/pulls", { number: 9, draft: false, html_url: "https://github.com/team/repo/pull/9" }],
+    ["gitea", "https://forge.example.test", "/api/v1/repos/team/repo/pulls", { number: 9, html_url: "https://forge.example.test/team/repo/pulls/9" }],
+    ["gitlab", "https://gitlab.com", "/api/v4/projects/42/merge_requests", { iid: 9, draft: false, web_url: "https://gitlab.com/team/repo/-/merge_requests/9" }]
+  ] as const)("%s opens a pull request from the branch into the default branch", async (provider, server, path, answer) => {
+    const sent: unknown[] = [];
+    const a = adapter(provider, server, (url, _auth, method, body) => { sent.push(method, url.pathname, body); return { data: answer }; });
+    expect(await a.createPullRequest!({ id: "42", fullName: "team/repo", defaultBranch: "main" }, { branch: "feat/x", title: "Add x", body: "why" }))
+      .toEqual({ number: 9, title: "Add x", state: "open", draft: false, url: "html_url" in answer ? answer.html_url : answer.web_url, checks: null });
+    expect(sent).toEqual(["POST", path, provider === "gitlab" ? { title: "Add x", description: "why", source_branch: "feat/x", target_branch: "main" } : { title: "Add x", body: "why", head: "feat/x", base: "main" }]);
+  });
+  describe("github pull request review and merge", () => {
+    const sha = "a".repeat(40), page = "https://github.com/team/repo/pull/9";
+    const github = (pull: Record<string, unknown>, runs: unknown[] = [], general: unknown[] = []) => {
+      const posted: unknown[] = [];
+      const a = adapter("github", "https://github.com", (url, _auth, method, body) => {
+        if (method !== "GET") { posted.push([method, url.pathname, body]); return { data: {} }; }
+        if (url.pathname.endsWith("/check-runs")) return { data: { check_runs: runs } };
+        if (url.pathname === "/repos/team/repo/pulls/9") return { data: { title: "Add x", state: "open", html_url: page, mergeable_state: "clean", head: { ref: "feat/x", sha }, base: { ref: "main", repo: {} }, ...pull } };
+        if (url.pathname === "/repos/team/repo") return { data: { allow_squash_merge: true, allow_merge_commit: false, allow_rebase_merge: true } };
+        if (url.pathname === "/repos/team/repo/issues/9/comments") { const n = Number(url.searchParams.get("page")); return { data: general.slice((n - 1) * 100, n * 100) }; }
+        if (url.pathname.endsWith("/reviews")) return { data: [
+          { id: 2, state: "CHANGES_REQUESTED", body: "Fix it", user: { login: "ann" }, submitted_at: "2026-12-24T02:00:00Z" },
+          { id: 3, state: "COMMENTED", body: "", user: { login: "ann" }, submitted_at: "2026-12-24T02:00:00Z" },
+          { id: 4, state: "PENDING", body: "unsent", user: { login: "me" } }] };
+        return { data: [{ id: 5, path: "a.ts", line: 7, body: "here", user: null, created_at: "2026-12-24T01:00:00Z" }] };
+      });
+      return { a, posted };
+    };
+    it("reads the conversation oldest first, every page, without empty or unsent reviews", async () => {
+      const general = Array.from({ length: 101 }, (_, i) => ({ id: 100 + i, body: "c", user: { login: "bob" }, created_at: "2026-12-24T03:00:00Z" }));
+      const detail = await github({}, [], general).a.pullRequestDetail!("team/repo", 9);
+      expect(detail).toMatchObject({ branch: "feat/x", base: "main", headSha: sha, mergeMethods: ["squash", "rebase"], mergeBlock: null });
+      expect(detail.comments).toHaveLength(103);
+      expect(detail.comments.slice(0, 2)).toEqual([
+        { url: `${page}#discussion_r5`, author: "ghost", body: "here", createdAt: "2026-12-24T01:00:00Z", verdict: null, path: "a.ts", line: 7 },
+        { url: `${page}#pullrequestreview-2`, author: "ann", body: "Fix it", createdAt: "2026-12-24T02:00:00Z", verdict: "CHANGES_REQUESTED", path: null, line: null }]);
+    });
+    it.each([
+      [{ mergeable_state: "dirty" }, [], "conflicts"], [{ mergeable_state: "unstable" }, [], "checks"], [{ mergeable_state: "blocked" }, [], "rules"],
+      [{ mergeable_state: "something_new" }, [], "rules"], [{ mergeable_state: "unknown" }, [], "computing"], [{ draft: true }, [], "draft"], [{ state: "closed" }, [], "closed"],
+      [{}, [{ status: "completed", conclusion: "failure" }], "checks"], [{}, [{ status: "in_progress" }], "checks"]
+    ])("never merges %j with checks %j", async (pull, runs, mergeBlock) => {
+      const { a, posted } = github(pull, runs);
+      expect((await a.pullRequestDetail!("team/repo", 9)).mergeBlock).toBe(mergeBlock);
+      await expect(a.mergePullRequest!("team/repo", 9, { sha, method: "squash" })).rejects.toMatchObject({ code: "PULL_REQUEST_NOT_READY" });
+      expect(posted).toEqual([]);
+    });
+    it("lists each check and re-runs only through GitHub Actions", async () => {
+      const { a, posted } = github({}, [{ id: 71, name: "unit", status: "completed", conclusion: "failure", html_url: "https://github.com/team/repo/actions/runs/1/job/71", app: { slug: "github-actions" } }, { id: 72, name: "bot", status: "completed", conclusion: "success", app: { slug: "other" } }]);
+      const detail = await a.pullRequestDetail!("team/repo", 9);
+      expect(detail.jobs).toEqual([{ id: 71, name: "unit", state: "failed", url: "https://github.com/team/repo/actions/runs/1/job/71", canRerun: true }, { id: 72, name: "bot", state: "passed", url: null, canRerun: false }]);
+      expect(detail.checks).toEqual({ passed: 1, failed: 1, pending: 0, failedUrl: "https://github.com/team/repo/actions/runs/1/job/71" });
+      await a.rerunJob!("team/repo", 71);
+      expect(posted).toEqual([["POST", "/repos/team/repo/actions/jobs/71/rerun", {}]]);
+    });
+    it("merges and reviews exactly the commit the user read", async () => {
+      const { a, posted } = github({}, [{ status: "completed", conclusion: "success" }]);
+      await a.reviewPullRequest!("team/repo", 9, { sha, event: "COMMENT", body: "ok" });
+      await a.mergePullRequest!("team/repo", 9, { sha, method: "squash" });
+      expect(posted).toEqual([["POST", "/repos/team/repo/pulls/9/reviews", { commit_id: sha, event: "COMMENT", body: "ok" }], ["PUT", "/repos/team/repo/pulls/9/merge", { sha, merge_method: "squash" }]]);
+    });
+  });
+  it("bitbucket and azure cannot open one yet", () => {
+    expect(adapter("bitbucket", "https://bitbucket.org", () => ({ data: {} }), "proof@example.test").createPullRequest).toBeUndefined();
+    expect(adapter("azure-devops", "https://dev.azure.com/proof", () => ({ data: {} })).createPullRequest).toBeUndefined();
+  });
   it("github reads a branch's newest pull request and counts its check runs; checks it may not read leave the PR", async () => {
     let checksStatus = 200; const calls: string[] = [];
     const a = adapter("github", "https://github.com", url => {

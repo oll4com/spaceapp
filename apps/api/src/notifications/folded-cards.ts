@@ -13,9 +13,9 @@ export const foldTargetOf = (reason: unknown, selfId: string): string | null =>
 
 export type FoldedCard = Pick<NotificationRaiseInput, "roomId" | "paneId" | "source" | "kind" | "severity" | "title" | "body" | "link" | "dedupeKey" | "payload"> & { id: string };
 
-/** What a folded card keeps on its target: enough to raise it again (its own folded cards come along, flat). */
+/** What a folded card keeps on its target: enough to raise it again (its own folded cards come along, flat). Its answer stays behind: raised again, it asks anew. */
 export function foldedEntries(card: SpaceNotification): FoldedCard[] {
-  const { folded: _folded, resolvedReason: _reason, resolvedBy: _by, ...payload } = card.payload;
+  const { folded: _folded, resolvedReason: _reason, resolvedBy: _by, answer: _answer, ...payload } = card.payload;
   return [{ id: card.id, roomId: card.roomId, paneId: card.paneId, source: card.source, kind: card.kind, severity: card.severity, title: card.title,
     body: card.body, link: card.link, dedupeKey: card.dedupeKey, payload }, ...foldedOn(card)];
 }

@@ -518,3 +518,8 @@ export async function createMemoryEmbeddings(
     clearTimeout(timeout);
   }
 }
+
+/** Space Memory's own embeddings (bge-m3 through Space Gateway) for Nous's lessons, when the instance has them configured. */
+export const nousLessonEmbedder = (config: SpaceApiConfig) => config.memoryEmbeddingProvider && config.memoryEmbeddingModel && config.memoryEmbeddingKeyFile
+  ? (texts: string[], purpose: "document" | "query") => createMemoryEmbeddings(config, texts, { taskType: purpose === "query" ? "RETRIEVAL_QUERY" : "RETRIEVAL_DOCUMENT" })
+  : undefined;

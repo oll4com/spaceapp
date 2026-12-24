@@ -11,6 +11,7 @@ import { getApiConfig } from "../src/config.js";
 import { createMailCopilotService, type MailCopilotGoogleAccess } from "../src/mail-copilot/service.js";
 import { arrivalSignal, type ArrivalKind } from "../src/mail-copilot/arrival-signal.js";
 import type { TextClassify } from "../src/text-classifier.js";
+import { NO_REPLY, ruleRead } from "./support/text-read-fake.js";
 import { createMailCopilotSync, syncPaneAccounts } from "../src/mail-copilot/sync.js";
 import { EMPTY_PROMPT_WHY } from "../src/copilot-brief-watch.js";
 import { classifyThreadChange } from "../src/mail-copilot/history.js";
@@ -530,7 +531,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     const repository = new InMemoryMailCopilotRepository(() => clock);
     const gmail = fakeGmail("token-me");
     const lines: Array<{ key: string; line: string; urgent: boolean }> = [];
-    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, now: () => clock, campaignSenders: async () => campaignSenders, classify: arrivals,
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, now: () => clock, campaignSenders: async () => campaignSenders, classify: arrivals, read: ruleRead({ "Telnyx rejection": NO_REPLY }),
       notice: (_owner, key, line, urgent) => { lines.push({ key, line, urgent: urgent === true }); },
       kickoff: { ready: async () => true, send: async () => undefined, ...kickoff } });
     const store = new InMemorySpaceStore();

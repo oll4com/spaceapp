@@ -192,7 +192,27 @@ describe("useSideSurfaces", () => {
     expect(result.current.isDesktopSideSurfaceOpen).toBe(true);
   });
 
-  it("traps focus in the compact drawer and closes it on Escape", () => {
+  it.each([["tablet", false, false], ["mobile", false, false], ["mobile", true, true]] as const)("blocks the page behind the drawer only on a touch phone (%s, touch %s)", (shellMode, touch, modal) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: touch, addEventListener() {}, removeEventListener() {} }));
+    try {
+      function Drawer() {
+        const sideSurfaces = useHarness({ ...base, shellMode, restoredDock: { surface: "tasks", desktopOpen: false, compactOpen: true } });
+        return <><CompactSideSurfaceDrawer sideSurfaces={sideSurfaces} launcherActions={[]} renderSurface={() => <button type="button">Dock control</button>} fallback={null} />
+          <button type="button">Rail menu</button></>;
+      }
+      const { container } = render(<Drawer />);
+      expect(container.querySelector(".side-surface-drawer")!.hasAttribute("aria-modal")).toBe(modal);
+      expect(container.querySelector(".surface-dismiss-layer")).toBeTruthy();
+      if (!modal) {
+        fireEvent.keyDown(screen.getByRole("button", { name: "Rail menu" }), { key: "Escape" });
+        expect(container.querySelector(".side-surface-drawer")).toBeTruthy();
+      }
+      fireEvent.keyDown(screen.getByRole("button", { name: "Dock control" }), { key: "Escape" });
+      expect(container.querySelector(".side-surface-drawer")).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("closes the compact drawer on Escape", () => {
     function Drawer() {
       const sideSurfaces = useHarness({ ...base, shellMode: "tablet", restoredDock: { surface: "tasks", desktopOpen: false, compactOpen: true } });
       return <CompactSideSurfaceDrawer sideSurfaces={sideSurfaces} launcherActions={[]} renderSurface={(surface) => <button type="button">{surface} content</button>} fallback={null} />;
@@ -202,6 +222,28 @@ describe("useSideSurfaces", () => {
     expect(drawer.getAttribute("data-surface-mode")).toBe("drawer");
     fireEvent.keyDown(drawer, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Tasks" })).toBeNull();
+  });
+
+  it.each([["fullscreen", "true"], ["plan", '"clipboard:one"']])("lets the right rail work beside the maximized Nous in the compact drawer (%s)", (key, value) => {
+    window.localStorage.setItem(`space.nous.ui.${key}`, value);
+    try {
+      function Drawer() {
+        const sideSurfaces = useHarness({ ...base, shellMode: "tablet", restoredDock: { surface: "nous", desktopOpen: false, compactOpen: true } });
+        return <><CompactSideSurfaceDrawer sideSurfaces={sideSurfaces} launcherActions={[]} renderSurface={(surface) => <p>{surface}</p>} fallback={null} />
+          <button type="button" onClick={() => sideSurfaces.openSideSurface("tasks")}>Rail</button></>;
+      }
+      const { container } = render(<Drawer />);
+      const drawer = container.querySelector(".side-surface-drawer")!;
+      expect(drawer.hasAttribute("aria-modal")).toBe(false);
+      expect(container.querySelector(".surface-dismiss-layer")).toBeNull();
+      const rail = screen.getByRole("button", { name: "Rail" });
+      expect(fireEvent.keyDown(rail, { key: "Tab" })).toBe(true);
+      expect(fireEvent.keyDown(rail, { key: "Escape" })).toBe(true);
+      expect(drawer.isConnected).toBe(true);
+      fireEvent.click(rail);
+      expect(drawer.hasAttribute("aria-modal")).toBe(false);
+      expect(container.querySelector(".surface-dismiss-layer")).toBeTruthy();
+    } finally { window.localStorage.removeItem(`space.nous.ui.${key}`); }
   });
 
   it("leaves keyboard ownership to a dialog portaled outside the compact drawer", () => {

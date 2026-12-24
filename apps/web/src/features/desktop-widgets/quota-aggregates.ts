@@ -96,10 +96,26 @@ export interface AllQuotaAggregates {
 // Nothing left to spend stays out too (operator 6/11 21:49 WIB, nous_msg:71a41c2e: DeepSeek, OpenRouter, Vercel at $0 or below): EXHAUSTED, or a
 // balance of $0 or less; it comes back by itself once it has credit again. A Gateway pool paused in Space Gateway is not listed by the API at all.
 export function configuredApiProviders(apiList?: ApiProviderAccountList | null): ApiProviderAccount[] {
-  return (apiList?.data ?? []).filter((account) => account.status !== "UNCONFIGURED" && account.status !== "EXHAUSTED" && !(dollars(account.balance) <= 0));
+  return (apiList?.data ?? []).map(withEveryPooledCredit)
+    .filter((account) => account.status !== "UNCONFIGURED" && account.status !== "EXHAUSTED" && !(dollars(account.balance) <= 0));
 }
-/** A "$12.34" / "$-3.20" balance as a number; NaN for none or another form ("Connected"), which never hides a row. */
-const dollars = (balance: string | null | undefined) => balance?.startsWith("$") ? Number.parseFloat(balance.slice(1)) : Number.NaN;
+/** A "$4,613.53" / "$-3.20" balance as a number; NaN for none or another form ("Connected"), which never hides a row. */
+const dollars = (balance: string | null | undefined) => balance?.startsWith("$") ? Number.parseFloat(balance.slice(1).replaceAll(",", "")) : Number.NaN;
+
+/**
+ * Operator 23/12: the Azure figure is every account's credit together, a paused one's too (the API's own balance leaves paused ones out,
+ * so Nous never counts them as spendable). Resources on one billing profile carry the same reading, counted once.
+ */
+function withEveryPooledCredit(account: ApiProviderAccount): ApiProviderAccount {
+  const credits = [...new Map((account.pooledAccounts ?? []).flatMap(({ credit }) =>
+    credit ? [[`${credit.scope}|${credit.left}|${credit.readAt}`, credit] as const] : [])).values()];
+  if (!credits.length) return account;
+  const money = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const left = credits.reduce((sum, credit) => sum + credit.left, 0);
+  const granted = credits.reduce((sum, credit) => sum + credit.granted, 0);
+  return { ...account, balance: money(left), usage: money(Math.max(0, granted - left)), limit: money(granted),
+    remainingPercent: Math.max(0, Math.min(100, Math.round((left / granted) * 1000) / 10)) };
+}
 
 export function computeApiProviderMetrics(apiList?: ApiProviderAccountList | null): ApiProviderMetrics {
   const accounts = configuredApiProviders(apiList);
@@ -111,10 +127,8 @@ export function computeApiProviderMetrics(apiList?: ApiProviderAccountList | nul
 
   let totalBalanceUsd = 0;
   for (const acc of accounts) {
-    if (acc.balance && acc.balance.startsWith("$")) {
-      const num = parseFloat(acc.balance.slice(1));
-      if (!isNaN(num)) totalBalanceUsd += num;
-    }
+    const num = dollars(acc.balance);
+    if (!isNaN(num)) totalBalanceUsd += num;
   }
 
   return {

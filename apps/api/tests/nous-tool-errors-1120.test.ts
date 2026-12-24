@@ -177,16 +177,16 @@ describe("Daily Nous errors 20/11", () => {
     const question = (title: string, extra: Record<string, unknown> = {}) => tools.execute("space_ask_operator", { category: "EXTERNAL", title, body: "Kate pays on car.gr.",
       recommendation: "Ναι.", prediction: { optionId: "approve", confidence: 70 }, checked: ["car.gr: the promotion page"], refs: { planId: "clipboard:PW27POretOHM", site: "car.gr" }, ...extra }, ctx);
     const held = { ok: false, refused: true, display: 'Not asked: "Never buy" is on', result: expect.stringContaining(NEVER_BUY_ANSWER) };
-    expect(await question("car.gr: ποια επιλογή προώθησης να αγοράσουμε; 4,99 €")).toMatchObject(held);
-    expect(await question("car.gr: αγορά One-click προώθησης 4,99 €", { action: { type: "PANE_TEXT", roomId: room.id, paneId: pane.id, text: "pay the One-click", mode: "PROMPT" } })).toMatchObject(held);
+    expect(await question("car.gr: ποια επιλογή προώθησης να αγοράσουμε; 4,99 €", { effects: ["PURCHASE"] })).toMatchObject(held);
+    expect(await question("car.gr: αγορά One-click προώθησης 4,99 €", { action: { type: "PANE_TEXT", roomId: room.id, paneId: pane.id, text: "pay the One-click", mode: "PROMPT" }, effects: ["PURCHASE"] })).toMatchObject(held);
     // Φ1.6: declared effects decide alone, in any wording.
     expect(await question("car.gr: βάζουμε την αγγελία πρώτη;", { effects: ["PURCHASE"] })).toMatchObject(held);
-    expect((await question("Να πληρώσει ο πελάτης την αγγελία πριν την παράδοση; 450 €, αγορά με κάρτα", { effects: [] })).ok).toBe(true);
+    expect((await question("Να πληρώσει ο πελάτης την αγγελία πριν την παράδοση; 450 €, αγορά με κάρτα", { action: { type: "PANE_TEXT", roomId: room.id, paneId: pane.id, text: "ask the client", mode: "PROMPT" }, effects: [] })).ok).toBe(true);
     expect(ask).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ effects: [] }));
     // Not a purchase, or the operator turned the rule off: asked.
-    expect((await question("car.gr: ποια φωτογραφία να μπει πρώτη;")).ok).toBe(true);
+    expect((await question("car.gr: ποια φωτογραφία να μπει πρώτη;", { category: "DIRECTION" })).ok).toBe(true);
     neverBuy = false;
-    expect((await question("car.gr: αγορά One-click προώθησης 4,99 €")).ok).toBe(true);
+    expect((await question("car.gr: αγορά One-click προώθησης 4,99 €", { action: { type: "PANE_TEXT", roomId: room.id, paneId: pane.id, text: "pay the One-click", mode: "PROMPT" }, effects: ["PURCHASE"] })).ok).toBe(true);
     expect(ask).toHaveBeenCalledTimes(3);
   });
 

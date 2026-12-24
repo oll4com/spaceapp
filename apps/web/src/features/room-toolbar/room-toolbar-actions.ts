@@ -1,6 +1,5 @@
 import { panesTowardCap, type Room } from "@space/contracts";
 import type { AgentDashboardSummary } from "../agents-dashboard/dashboard-model.js";
-import type { SystemAnalyticsTab } from "../system-analytics/SystemAnalyticsWorkspace.js";
 import { sideSurfaceMeta } from "../docks/side-surface-meta.js";
 import type { SideSurface } from "../docks/dock-types.js";
 import type { SideSurfaces } from "../docks/useSideSurfaces.js";
@@ -29,7 +28,7 @@ import {
 } from "../ui-theme/app-icons.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import type { ToolbarPopovers } from "./useToolbarPopovers.js";
-import { publicInstall, serverModuleOn } from "../pane-visibility/server-modules.js";
+import { localOwner, publicInstall, serverModuleOn } from "../pane-visibility/server-modules.js";
 
 // The room toolbar's action catalog, in its default order. Users can hide and
 // reorder these; the Workspace menu, rails and overflow menus reuse them.
@@ -103,7 +102,6 @@ export interface RoomToolbarActionsContext {
     /** Space Gateway as a full-screen workspace page (ADMIN), next to the memory workspace. */
     isSpaceGatewayOpen: boolean;
     setIsSpaceGatewayOpen: (open: boolean) => void;
-    setSystemAnalyticsTab: (tab: SystemAnalyticsTab | null) => void;
     agentsDashboardSummary: AgentDashboardSummary | null;
     setIsAgentsDashboardOpen: (open: boolean) => void;
     resourceIndicatorsVisible: boolean;
@@ -143,7 +141,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
   const { isSnipToolOpen, setIsSnipToolOpen } = context.tools.snip;
   const { toolbarVpnRoute, vpnCityPending, rotateVpnCityFromToolbar } = context.tools.vpn;
   const {
-    isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, setSystemAnalyticsTab, agentsDashboardSummary,
+    isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, agentsDashboardSummary,
     setIsAgentsDashboardOpen, resourceIndicatorsVisible, toggleResourceIndicators, isDebugModeActive, debugModePending, toggleDebugMode, isDemoModeActive,
     setIsDemoModeActive, setAdminModeRequested, openHelp, openBenchmark, signOut, isServerActionsMenuOpen, setIsServerActionsMenuOpen,
     gatewayCompression, gatewayPaceCap
@@ -172,7 +170,6 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     ariaLabel: "Open memory workspace",
     icon: Brain,
     onClick: () => {
-      setSystemAnalyticsTab(null);
       setIsSpaceGatewayOpen(false);
       setIsMemoryWorkspaceOpen(true);
     },
@@ -187,7 +184,6 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     ariaLabel: "Space Gateway",
     icon: Router,
     onClick: () => {
-      setSystemAnalyticsTab(null);
       setIsMemoryWorkspaceOpen(false);
       setIsSpaceGatewayOpen(true);
     },
@@ -788,7 +784,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
         disabled: !selectedRoomId || panesTowardCap(panes) >= 16
       }]
     : []),
-  {
+  ...(localOwner() ? [] : [{ // the desktop app has no VPN routes
     id: "vpn-city",
     label: `Change ${toolbarVpnRoute === "nord" ? "NordVPN" : toolbarVpnRoute === "mullvad" ? "Mullvad" : "VPN"} city`,
     title: `Change ${toolbarVpnRoute === "nord" ? "NordVPN" : toolbarVpnRoute === "mullvad" ? "Mullvad" : "VPN"} city`,
@@ -796,7 +792,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     icon: Globe,
     onClick: () => void rotateVpnCityFromToolbar(),
     disabled: vpnCityPending || !toolbarVpnRoute
-  },
+  }]),
   {
     id: "reload-room",
     label: "Reload window",
@@ -891,17 +887,6 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     icon: SlidersHorizontal,
     onClick: () => openManage("setup-connections")
   }, {
-    id: "system-analytics",
-    label: "System analytics",
-    title: "Live system telemetry, model performance, CPU & RAM, and CLI sessions",
-    ariaLabel: "System analytics",
-    icon: Monitor,
-    onClick: () => {
-      setIsMemoryWorkspaceOpen(false);
-      setIsSpaceGatewayOpen(false);
-      setSystemAnalyticsTab("overview");
-    }
-  }, {
     id: "system-services",
     label: "System services",
     title: "Inspect and control systemd services, background workers, and timers",
@@ -940,7 +925,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     ariaHasPopup: "dialog",
     hideable: false
   },
-  {
+  ...(localOwner() ? [] : [{
     id: "sign-out",
     label: "Sign out",
     title: "Sign out",
@@ -948,7 +933,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     icon: LogOut,
     onClick: () => void signOut(),
     hideable: false
-  },
+  }]),
   {
     id: "room-focus",
     label: isRoomFocusMode ? "Restore room" : "Maximize room",

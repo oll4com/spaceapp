@@ -3,17 +3,17 @@ import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 
 /** Chat tasks that carry an Auto shadow decision (Space Dots Stage 7). Reads only routing facts, never content. */
 export interface AutoRouteShadowRepository {
-  recent(sinceIso: string, limit: number): Promise<AutoRouteShadowRun[]>;
+  recent(sinceIso: string): Promise<AutoRouteShadowRun[]>;
   dispose(): Promise<void>;
 }
 export class PostgresAutoRouteShadowRepository implements AutoRouteShadowRepository {
   constructor(private pool: PgPoolLike) {}
   static fromConnectionString(url: string) { return new PostgresAutoRouteShadowRepository(createSpacePgPool(url, { max: 1 })); }
-  async recent(sinceIso: string, limit: number) {
+  async recent(sinceIso: string) {
     const rows = (await this.pool.query<{ autoRoute: unknown; status: string; runtimeModelAtStart: string | null; ledger: unknown }>(
       `SELECT execution_context->'autoRoute' AS "autoRoute", status, runtime_model_at_start AS "runtimeModelAtStart", task_ledger AS ledger
-       FROM space_agent_runs WHERE created_at >= $1 AND execution_context ? 'autoRoute' ORDER BY created_at DESC LIMIT $2`,
-      [sinceIso, Math.min(20_000, Math.max(1, limit))])).rows;
+       FROM space_agent_runs WHERE created_at >= $1 AND execution_context ? 'autoRoute' ORDER BY created_at DESC`,
+      [sinceIso])).rows;
     return rows.flatMap((row) => {
       const autoRoute = autoRouteShadowSchema.safeParse(row.autoRoute);
       if (!autoRoute.success) return [];

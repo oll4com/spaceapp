@@ -1,12 +1,10 @@
 export interface RailScalingOptions {
   viewportHeight: number;
   toolbarButtonCount: number;
-  isHealthExpanded: boolean;
   healthItemCount: number;
   hasHealthRail?: boolean;
   hasLiveOrb?: boolean;
   hasTitlebar?: boolean;
-  hasMinToggle?: boolean;
 }
 
 export const BASE_CONTROL_SIZE = 44; // px
@@ -30,12 +28,10 @@ export function calculateRailScale(options: RailScalingOptions): number {
   const {
     viewportHeight,
     toolbarButtonCount,
-    isHealthExpanded,
     healthItemCount,
     hasHealthRail = true,
     hasLiveOrb = true,
     hasTitlebar = false,
-    hasMinToggle = false,
   } = options;
 
   if (viewportHeight <= 0) return MAX_RAIL_SCALE;
@@ -44,10 +40,7 @@ export function calculateRailScale(options: RailScalingOptions): number {
   const topInset = (hasTitlebar ? 32 : 0) + 12;
   const bottomInset = 12;
 
-  // Health rail count: if expanded, items + expander + minToggle; if collapsed, expander + minToggle
-  const healthCount = hasHealthRail
-    ? (isHealthExpanded ? Math.max(1, healthItemCount) : (1 + (hasMinToggle ? 1 : 0)))
-    : 0;
+  const healthCount = hasHealthRail ? Math.max(1, healthItemCount) : 0;
   const toolbarCount = Math.max(0, toolbarButtonCount);
 
   // Clearance for Live AI orb and breathing room between rails
@@ -167,19 +160,9 @@ export function syncRailScale(targetShell?: HTMLElement | null): number {
     isItemsVisible
   );
 
-  let healthItemCount = 0;
-  const minToggle = healthRail?.querySelector(".minimized-pane-bar-toggle");
-  const hasMinToggle = Boolean(minToggle);
-  if (healthRail && isHealthExpanded) {
-    const items = Array.from(healthRail.querySelectorAll(".health-rail-items > button, .health-rail-items > *")).filter((item) => {
-      if (typeof window !== "undefined") {
-        return window.getComputedStyle(item as HTMLElement).display !== "none";
-      }
-      return true;
-    });
-    const expander = healthRail.querySelector(".health-rail-expander");
-    healthItemCount = items.length + (expander ? 1 : 0) + (hasMinToggle ? 1 : 0);
-  }
+  const healthItemCount = Array.from(
+    healthRail?.querySelectorAll(isHealthExpanded ? ":scope > button, .health-rail-items > *" : ":scope > button") ?? []
+  ).filter((item) => window.getComputedStyle(item).display !== "none").length;
 
   let toolbarButtonCount = 0;
   let hasLiveOrb = false;
@@ -213,11 +196,9 @@ export function syncRailScale(targetShell?: HTMLElement | null): number {
     viewportHeight: typeof window !== "undefined" ? window.innerHeight : 900,
     toolbarButtonCount,
     hasHealthRail,
-    isHealthExpanded,
     healthItemCount,
     hasLiveOrb,
     hasTitlebar,
-    hasMinToggle,
   });
 
   applyRailScaleToShell(shell, scale);

@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { createConnection, type NetConnectOpts } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /**
  * SpaceApp Native: the desktop supervisor (apps/native/supervisor) stops Temporal and its workers while idle and starts the browser
@@ -15,6 +17,12 @@ export async function wakeNativeService(name: "temporal" | "browser-host"): Prom
     socket.setTimeout(90_000, () => socket.destroy());
     socket.on("error", () => undefined).once("close", () => done()).resume();
   });
+}
+
+/** The supervisor starts the API beside Postgres and makes this file once the database is migrated; if Postgres fails, it stops the API. */
+export async function nativeDatabaseReady(): Promise<void> {
+  const file = process.env.SPACE_NATIVE_DATABASE_READY;
+  while (file && !existsSync(file)) await sleep(25);
 }
 
 /** Whether the desktop has a service it has not started, or stopped again; looking never starts it. */

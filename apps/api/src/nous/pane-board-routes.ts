@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  isNousApproval, NEEDS_YOU_GO_NOW, needsYouAnswerKind, needsYouAsk, needsYouBack, needsYouOptionById, needsYouOptionId, NOTIFICATION_SOURCE_LABELS, needsYouTimingNow, notificationAnswerInputSchema, notificationIdSchema, nousCopilotSchema, nousPaneBoardAnswerInputSchema, nousPaneBoardRefreshInputSchema,
+  isNousApproval, NEEDS_YOU_GO_NOW, needsYouAnswerKind, needsYouAsk, needsYouBack, needsYouOptionById, needsYouOptionId, NOTIFICATION_SOURCE_LABELS, notificationAnswerInputSchema, notificationIdSchema, nousCopilotSchema, nousPaneBoardAnswerInputSchema, nousPaneBoardRefreshInputSchema,
   type NotificationAnswerResult, type NotificationStatus, type NousCopilot, type NousDecisionAction, type NousMessage, type NousPaneBoardAnswerResult, type Pane, type Room,
   type NeedsYouBack, type NeedsYouBackKind, type NousClientContext, type SpaceNotification,
   MAIL_FLAG_YES_NO, mailFlagFixNote, needsYouApprovalRate, needsYouApproved, needsYouReviewKind, type NeedsYouApprovalRate, type NotificationListQuery
@@ -17,8 +17,9 @@ import type { PaneBoardService } from "./pane-board.js";
 import { declaredHands } from "./operator-hands.js";
 import { cardOptionMatched, MFA_ASK } from "./predictions.js";
 import { NEEDS_YOU_BACK_NOBODY, needsYouBackKind, needsYouBackNousLine, needsYouBackNousNote, needsYouBackPaneNote } from "../notifications/needs-you-back.js";
-import { handsOnlyAsk, NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
+import { NEVER_BUY_ANSWER, purchaseCard } from "./allowances.js";
 import type { NousToolOutcome } from "./tools.js";
+import type { TextClassify } from "../text-classifier.js";
 import { CARD_ANSWER, FROM_PHONE, NOT_TYPED, SPACE_ANSWERED } from "../space-lines.js";
 
 export interface PaneBoardRouteDeps {
@@ -66,8 +67,8 @@ export interface PaneBoardRouteDeps {
   alwaysKinds(owner: string): Promise<string[]>;
   /** Audit §4 item 4: the operator's "Never buy" switch (Settings → Nous). */
   neverBuy?(owner: string): Promise<boolean>;
-  /** R16-3: the owner's quiet hours now (hands wait for the morning then). */
-  quiet?(owner: string): Promise<boolean>;
+  /** Reads whether a card asks to buy (`purchaseCard`); unset or unanswered, "Never buy" answers no card. */
+  classify?: TextClassify;
   /** Goal 7365014c-e: one decision-ledger row per operator answer. */
   ledger?(owner: string, row: Omit<NewNousLedgerRow, "ownerUserId">): Promise<void>;
   /** Operator 14/12: the ledger's answers of one source and kinds since a time, and the Settings rate at which Space approves a review kind. */
@@ -213,10 +214,9 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
   }
 
   /**
-   * The answer's route: an operator's answer (person), or Space's on their "Always answer like this" (`by` ALWAYS) or their standing
-   * hands-timing rule (`by` TIMING, R16-3); Space's answers are never a message as the person.
+   * The answer's route: an operator's answer (person), or Space's on their "Always answer like this" (`by` ALWAYS); Space's answers are never a message as the person.
    */
-  async function answerNeedsYou(owner: string, record: SpaceNotification, input: { option?: string; text?: string; back?: NeedsYouBackKind }, by?: "ALWAYS" | "TIMING" | "HANDLED" | "NEVER_BUY" | "LEARNED", client?: NousClientContext,
+  async function answerNeedsYou(owner: string, record: SpaceNotification, input: { option?: string; text?: string; back?: NeedsYouBackKind }, by?: "ALWAYS" | "HANDLED" | "NEVER_BUY" | "LEARNED", client?: NousClientContext,
     mobile?: { device: string; scopes: string[] }, recorded = false): Promise<NotificationAnswerResult> {
     const ask = needsYouAsk(record);
     // Operator 23/11 08:56 WIB: words typed into a card that closed meanwhile still reach Nous, never lost; a code or a pick does not.
@@ -236,7 +236,7 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       if (recorded) return "Recorded; Nous has the operator's words.";
       // A plan's card with no pane (plan-needs-you.ts) names its plan, like the web's plan reply.
       const where = found ? `[${found.room.name} · ${paneLabel(found.pane)}] ` : typeof record.payload.planId === "string" ? `[Plan ${record.title} · ${record.payload.planId}] ` : "";
-      await deps.send(owner, `${where}${by === "TIMING" ? `${SPACE_ANSWERED} by the operator's standing rule (hands now, one by one)` : by === "NEVER_BUY" ? `${SPACE_ANSWERED} by the operator's "Never buy" rule`
+      await deps.send(owner, `${where}${by === "NEVER_BUY" ? `${SPACE_ANSWERED} by the operator's "Never buy" rule`
         : by === "LEARNED" ? "Space approved it by the operator's acceptance rate" : by ? `${SPACE_ANSWERED} by the operator's "Always answer like this"` : CARD_ANSWER} to "${ask.question}": ${answer}${why}${staysOpen}`,
         { person: !by, ...(refs ? { refs } : {}), ...(client && !by ? { client } : {}), ...(mobile ? { mobile } : {}) });
       return `Sent to Nous${found ? ` about ${paneLabel(found.pane)}` : ""}.`;
@@ -320,14 +320,15 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       display = await attempt(() => toNous(`\n(${FROM_PHONE}: Space typed nothing into the pane.)`));
     } else if (target.kind === "PANE" && (found || !back)) { // a question back to a closed pane goes to Nous below, never refused
       if (!found) throw new SpaceConflictError("That pane is closed: there is nobody to answer there.");
+      // 23/12: Done or Failed on a handoff's card went to its browser pane, which has no agent; it goes to the CLI that asked.
+      const at = (typeof record.payload.codePane === "string" ? await deps.pane(owner, record.payload.codePane) : null) ?? found;
       const outcome = await attempt(async () => {
-        const sent = await deps.sendToPane(owner, found.room, found.pane, by === "TIMING"
-          ? `Operator's standing answer to your needs-you (${ask.question}): now, one by one; request the handoff.`
-          : `Operator's answer to your needs-you (${ask.question}): ${answer}${back ? needsYouBackPaneNote(record, back) : ""}`);
+        const sent = await deps.sendToPane(owner, at.room, at.pane,
+          `Operator's answer to your needs-you (${ask.question}): ${answer}${back ? needsYouBackPaneNote(record, back) : ""}`);
         if (!sent.ok && !sent.refused) throw new Error(sent.display);
         return sent;
       });
-      if (outcome.ok) display = `Sent to ${paneLabel(found.pane)}: it gets your answer as its next prompt.`;
+      if (outcome.ok) display = `Sent to ${paneLabel(at.pane)}: it gets your answer as its next prompt.`;
       else { routed = "NOUS"; display = await attempt(() => toNous(`\n(${NOT_TYPED}: ${outcome.result})`)); }
     } else if (target.kind === "COPILOT_QUESTION") {
       if (!target.copilot || !target.questionId) throw new SpaceConflictError("This question does not say which copilot asked it.");
@@ -450,17 +451,12 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     /** A new needs-you card of a kind the operator chose "Always answer like this" for: answered with its recommended option, or null. */
     async autoAnswer(record: SpaceNotification): Promise<NotificationAnswerResult | null> {
       if (record.payload.personOnly) return null; // operator 22/12: a server reboot (Security, Monitoring)
-      // R16-3: by day an ask about WHEN to hand over is answered «now»; in quiet hours the morning batch holds it.
-      const now = needsYouTimingNow(record);
-      if (now && !record.payload.heldUntil && !(deps.quiet ? await deps.quiet(record.ownerUserId).catch(() => true) : false)) {
-        return answerNeedsYou(record.ownerUserId, record, { option: now }, "TIMING");
-      }
       // Audit §4 item 4 "Never buy": a question whether to buy something paid is answered "no purchase" (never a review, approval or code).
       const ask = needsYouAsk(record);
       // Φ1.6: declared hands other than PAYMENT (a sign-in, a CAPTCHA) are no purchase, whatever the question's words.
       const hands = declaredHands(record.payload);
-      if (!ask.code && ask.answer.kind !== "COPILOT_DECISION" && !isNousApproval(record) && (!hands.length || hands.includes("PAYMENT")) && purchaseAsk(ask.question) && !handsOnlyAsk(ask.question)
-        && await deps.neverBuy?.(record.ownerUserId).catch(() => false)) {
+      if (!ask.code && ask.answer.kind !== "COPILOT_DECISION" && !isNousApproval(record) && (!hands.length || hands.includes("PAYMENT"))
+        && await deps.neverBuy?.(record.ownerUserId).catch(() => false) && await purchaseCard(ask.question, deps.classify)) {
         return answerNeedsYou(record.ownerUserId, record, { text: NEVER_BUY_ANSWER }, "NEVER_BUY");
       }
       // 2/11 rule 4: a Mail Copilot flag whose base rate (the operator's own answers, 2 or more) is "I handled it" raises no card; Nous gets it to act on (5/11).

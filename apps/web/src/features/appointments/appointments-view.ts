@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { appointmentJoinUrl, appointmentSections, type Appointment, type AppointmentHours, type AppointmentInput, type AppointmentList, type AppointmentSectionKey,
   type UiLanguage } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { Calendar, Phone, Timer, Users, Video, type LucideIcon } from "../ui-theme/app-icons.js";
 import { browserTimeZone, formatAppDate, formatAppTime, formatDateByPattern, useDateTimeSettings, type DateFormat, type DateTimeSettings, type TimeFormat } from "../date-time-settings/date-time-settings.js";
@@ -154,6 +155,7 @@ export function appointmentRecontact(item: Appointment, day: string, hours: Appo
   const has = (key: AppointmentSectionKey) => own.some((section) => section.key === key && section.text);
   // An older record without a required section still gets one, so the server takes the copy.
   const missing = ([["what", `ΤΙ ΕΙΝΑΙ: Επανεπικοινωνία μετά το «${item.title}».`], ["join", "ΕΙΣΟΔΟΣ: Mail ή κλήση στην ίδια επαφή· no sign-in."],
+    ["account", "ΛΟΓΑΡΙΑΣΜΟΣ: Ό,τι γράφει η ΕΙΣΟΔΟΣ."],
     ["why", `ΓΙΑΤΙ ΑΞΙΖΕΙ: Συνέχεια του «${item.title}».`], ["prepare", `ΤΙ ΧΡΕΙΑΖΕΣΑΙ: Τις σημειώσεις μετά την κλήση στο ${item.id}.`],
     ["source", `ΠΗΓΗ: ${item.id}${item.sourceRef ? ` (${item.sourceRef})` : ""}`]] as const).filter(([key]) => !has(key)).map(([, line]) => line);
   const notes = notesWith(item.notes, "after", afterCall);
@@ -181,7 +183,7 @@ export function appointmentLink(item: Pick<Appointment, "location" | "notes">): 
 export function useAppointments(when: "upcoming" | "past" | "all", active = true) {
   const { settings } = useDateTimeSettings();
   const zone = settings.timeZone === "system" ? browserTimeZone() : settings.timeZone;
-  const [list, setList] = useState<AppointmentList | null>(null);
+  const [list, setList] = useKeptState<AppointmentList>(`appointments.${when}`);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const reload = useCallback(async () => {
@@ -192,10 +194,9 @@ export function useAppointments(when: "upcoming" | "past" | "all", active = true
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : "Appointments could not be read.");
     }
-  }, [when]);
+  }, [when, setList]);
   useEffect(() => {
     if (!active) return;
-    setList(null);
     void reload();
     const stopPoll = startVisiblePoll(() => void reload(), 60_000);
     const tick = window.setInterval(() => setNow(Date.now()), 30_000);

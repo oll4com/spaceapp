@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact, BrowserCaptureJob, BrowserCaptureOptions, BrowserFrame, MarketingBookmark, Pane, PaneBrowserSessionResponse } from "@space/contracts";
 import { BROWSER_PANE_ACTION_EVENT, BrowserPane, queueBrowserHttpInput } from "../src/features/browser-pane/BrowserPane.js";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { CopilotBrowserControlHint } from "../src/features/copilot-kit/browser-control-hint.js";
@@ -318,6 +319,29 @@ describe("BrowserPane", () => {
     apiMock.startBrowserSession.mockResolvedValue(sessionResponse({ viewport: "mobile" }));
     render(<BrowserPane pane={browserPane()} agentNumber={4} mobile />);
     await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalledWith("pane:browser-proof", expect.objectContaining({ viewport: "mobile" })));
+  });
+  it("gives the desktop view back when a phone stops showing the pane", async () => {
+    const viewportDimensions = { width: 1600, height: 900 };
+    apiMock.browserSession.mockResolvedValue({ ...sessionResponse(), viewportDimensions });
+    apiMock.setBrowserViewport.mockImplementation(async (_paneId: string, viewport: "desktop" | "mobile") => ({ ...sessionResponse({ viewport }), viewportDimensions }));
+    const pane = browserPane();
+    const { rerender } = render(<BrowserPane pane={pane} agentNumber={4} mobile />);
+    await waitFor(() => expect(apiMock.setBrowserViewport.mock.calls).toEqual([[pane.id, "mobile"]]));
+    await act(async () => undefined);
+    rerender(<BrowserPane pane={pane} agentNumber={4} mobile isVisible={false} />);
+    await waitFor(() => expect(apiMock.setBrowserViewport).toHaveBeenLastCalledWith(pane.id, "desktop", viewportDimensions));
+    await act(async () => undefined);
+    expect(apiMock.setBrowserViewport).toHaveBeenCalledTimes(2);
+    rerender(<BrowserPane pane={pane} agentNumber={4} mobile />);
+    await waitFor(() => expect(apiMock.setBrowserViewport).toHaveBeenLastCalledWith(pane.id, "mobile"));
+  });
+  it("gives a browser the phone started the desktop view when the phone leaves", async () => {
+    apiMock.startBrowserSession.mockResolvedValue(sessionResponse({ viewport: "mobile" }));
+    const { unmount } = render(<BrowserPane pane={browserPane()} agentNumber={4} mobile />);
+    await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalled());
+    expect(apiMock.setBrowserViewport).not.toHaveBeenCalled();
+    unmount();
+    expect(apiMock.setBrowserViewport).toHaveBeenCalledExactlyOnceWith("pane:browser-proof", "desktop", undefined);
   });
   it.each([[400, "mobile" as const], [900, "desktop" as const]])("starts a new session in a %ipx pane in the %s view", async (width, expected) => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width, height: 600, right: width, bottom: 600, x: 0, y: 0, toJSON: () => undefined } as DOMRect);
@@ -984,6 +1008,13 @@ describe("BrowserPane", () => {
     expect(input.disabled).toBe(false);
   });
 
+  it("says why no browser can start instead of a dead Start button", async () => {
+    apiMock.browserStatus.mockResolvedValue({ enabled: false, statusReason: "Browser panes need Chrome.", defaultUrl: "", checkedAt: "2026-12-24T00:00:00.000Z" });
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    expect(await screen.findByText("Browser panes need Chrome.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start browser" })).toBeNull();
+  });
+
   it("keeps the explicitly closed browser stopped until Start browser is pressed", async () => {
     const start = await closeLastBrowserTab();
     apiMock.browserFrame.mockClear();
@@ -1100,6 +1131,18 @@ describe("BrowserPane", () => {
     await waitFor(() => expect(apiMock.browserStatus).toHaveBeenCalledTimes(1));
     await act(async () => resolveStatus(nextStatus));
     await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalledTimes(2));
+  });
+
+  it("offers no bookmarks without the Marketing Copilot module, whose routes serve them", async () => {
+    noteServerModules({ optionalModules: ["browser"] });
+    try {
+      render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+      expect(await screen.findByRole("img", { name: "Research Browser browser frame" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /bookmark/i })).toBeNull();
+      expect(apiMock.marketingBookmarks).not.toHaveBeenCalled();
+    } finally {
+      noteServerModules({ optionalModules: ["browser", "marketing-copilot"] });
+    }
   });
 
   it("wires the shared bookmarks and human handoff through mediated browser actions", async () => {

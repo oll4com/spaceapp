@@ -748,16 +748,12 @@ describe("Load push (13/11)", () => {
     expect(sweepAreaTouched("sweep:lint-ceiling", [])).toBe(false);
     expect(sweepAreaTouched("sweep:lint-ceiling", ["apps/web/src/features/Foo.tsx"])).toBe(true);
 
-    expect(isCleanSweepReport({ status: "DONE", summary: "Hygiene sweep apps/api/src/computer: nothing to fix.", ticket: null })).toBe(true);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Hygiene sweep apps/api/src/vault: τίποτα να διορθωθεί.", ticket: null })).toBe(true);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Lint ceiling: 1074 = current --max-warnings", ticket: null })).toBe(true);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Fixed warning (nothing left to fix).", ticket: "q-20261125-010000-abcd" })).toBe(false);
-    expect(isCleanSweepReport({ status: "PROGRESS", summary: "nothing to fix so far", ticket: null })).toBe(false);
-    // 26/11: wordings the old list missed count; provider stops and named tickets do not.
-    expect(isCleanSweepReport({ status: "DONE", summary: "apps/api/src/vault sweep clean on dev; lint 0 warnings.", ticket: null })).toBe(true);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Η σάρωση σταμάτησε λόγω 503 του Gemini.", ticket: null })).toBe(false);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Gemini usage limit reached; sweep not run.", ticket: null })).toBe(false);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Fixed 2 warnings, submitted q-20261125-010000-abcd.", ticket: null })).toBe(false);
+    // The pane states what is left (`done --left`); the words of its summary decide nothing.
+    expect(isCleanSweepReport({ status: "DONE", ticket: null, left: [] })).toBe(true);
+    expect(isCleanSweepReport({ status: "DONE", ticket: null, left: ["the sweep: Gemini answered 503"] })).toBe(false);
+    expect(isCleanSweepReport({ status: "DONE", ticket: null, left: null })).toBe(false);
+    expect(isCleanSweepReport({ status: "DONE", ticket: "q-20261125-010000-abcd", left: [] })).toBe(false);
+    expect(isCleanSweepReport({ status: "PROGRESS", ticket: null, left: [] })).toBe(false);
 
     const sam = { ...cli("pane:sam00002", "Sam"), title: NOUS_SWEEP_PANE_TITLE, titleSource: "manual" } as Pane;
     const idle = { state: "idle", since: iso(T0 - 20 * MIN), modelId: "gpt-6-astra" };
@@ -769,7 +765,7 @@ describe("Load push (13/11)", () => {
     let persisted: Record<string, CleanSweepMark> = {};
     const cleanSweepStore = { read: async () => ({ ...persisted }), write: async (entries: Record<string, CleanSweepMark>) => { persisted = { ...entries }; } };
     const sweepGit = { head: async () => head, changed: async () => changedFiles };
-    const paneReports: Array<{ id: string; paneId: string; status: string; source: string; summary: string; ticket: string | null; at: string }> = [];
+    const paneReports: Array<{ id: string; paneId: string; status: string; source: string; summary: string; ticket: string | null; left: string[]; at: string }> = [];
     const reportsSince: StandingOrdersDeps["reportsSince"] = async (_o, paneId, since) =>
       paneReports.filter((r) => r.paneId === paneId && r.at >= since) as never;
     const areas = [
@@ -784,7 +780,7 @@ describe("Load push (13/11)", () => {
     expect(dispatch.mock.calls.map((c) => c[3])).toEqual(["Sweep computer"]);
 
     // Sam finishes computer with "nothing to fix" (no ticket).
-    paneReports.push({ id: "r1", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Hygiene sweep apps/api/src/computer: nothing to fix.", ticket: null, at: iso(T0 + 12 * MIN) });
+    paneReports.push({ id: "r1", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Hygiene sweep apps/api/src/computer: nothing to fix.", ticket: null, left: [], at: iso(T0 + 12 * MIN) });
     // Tick 2: computer is marked clean & persisted; Sam gets features.
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
@@ -792,7 +788,7 @@ describe("Load push (13/11)", () => {
     expect(persisted[`${owner}\u0000sweep:apps/api/src/computer`]).toEqual({ at: T0 + 20 * MIN, head: "rev-1" });
 
     // Sam fixes one file in features (DONE with ticket) -> features stays dirty and gets dispatched again; computer stays skipped.
-    paneReports.push({ id: "r2", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Cleared 3 eslint warnings.", ticket: "q-20261125-010000-1111", at: iso(T0 + 22 * MIN) });
+    paneReports.push({ id: "r2", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Cleared 3 eslint warnings.", ticket: "q-20261125-010000-1111", left: [], at: iso(T0 + 22 * MIN) });
     head = "rev-2";
     changedFiles = ["apps/web/src/features/Foo.tsx"];
     f.advance(10 * MIN);
@@ -804,7 +800,7 @@ describe("Load push (13/11)", () => {
     // Sam now finishes features with "nothing to fix" too -> both clean, so nothing is dispatched and no extra sweep pane opens!
     openSweepPane.mockClear();
     allowOpen = true;
-    paneReports.push({ id: "r3", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Nothing to fix in apps/web/src/features.", ticket: null, at: iso(T0 + 32 * MIN) });
+    paneReports.push({ id: "r3", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Nothing to fix in apps/web/src/features.", ticket: null, left: [], at: iso(T0 + 32 * MIN) });
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(dispatch).toHaveBeenCalledTimes(3);
@@ -838,7 +834,7 @@ describe("Load push (13/11)", () => {
     let persisted: Record<string, CleanSweepMark> = {};
     const cleanSweepStore = { read: async () => ({ ...persisted }), write: async (entries: Record<string, CleanSweepMark>) => { persisted = { ...entries }; } };
     const sweepGit = { head: async () => "rev-1", changed: async () => [] };
-    const paneReports: Array<{ id: string; paneId: string; status: string; source: string; summary: string; ticket: string | null; at: string }> = [];
+    const paneReports: Array<{ id: string; paneId: string; status: string; source: string; summary: string; ticket: string | null; left: string[] | null; at: string }> = [];
     const reportsSince: StandingOrdersDeps["reportsSince"] = async (_o, paneId, since) => paneReports.filter((r) => r.paneId === paneId && r.at >= since) as never;
     const areas = [{ key: "sweep:apps/api/src/council", text: "Sweep council" }, { key: "sweep:apps/api/src/mail", text: "Sweep mail" }, { key: "sweep:apps/api/src/vault", text: "Sweep vault" }];
     const deps = { dispatch, openSweepPane: async () => null, reportsSince, cleanSweepStore, sweepGit, sweep: () => areas };
@@ -851,14 +847,14 @@ describe("Load push (13/11)", () => {
     expect(persisted[councilKey]).toEqual({ at: T0 + 10 * MIN, head: null, pane: sam.id });
 
     // A late TURN_END of the previous turn and 5 min of work: the sweep stays pending.
-    paneReports.push({ id: "t1", paneId: sam.id, status: "TURN_END", source: "HOOK", summary: "turn ended", ticket: null, at: iso(T0 + 11 * MIN) });
+    paneReports.push({ id: "t1", paneId: sam.id, status: "TURN_END", source: "HOOK", summary: "turn ended", ticket: null, left: null, at: iso(T0 + 11 * MIN) });
     f.panes[0] = { pane: sam, state: "working", since: iso(T0 + 11 * MIN), modelId: "gpt-6-astra" };
     f.advance(5 * MIN);
     await f.orders.tickOwner(owner);
     expect(persisted[councilKey]?.pane).toBe(sam.id);
 
     // The API restarts; the DONE lands afterwards and the new process still marks council clean.
-    paneReports.push({ id: "d1", paneId: sam.id, status: "DONE", source: "AGENT", summary: "apps/api/src/council sweep clean on dev.", ticket: null, at: iso(T0 + 17 * MIN) });
+    paneReports.push({ id: "d1", paneId: sam.id, status: "DONE", source: "AGENT", summary: "apps/api/src/council sweep clean on dev.", ticket: null, left: [], at: iso(T0 + 17 * MIN) });
     const restarted = fixture([{ pane: sam, state: "done", since: iso(T0 + 17 * MIN), modelId: "gpt-6-astra" }], [], [], deps);
     restarted.advance(20 * MIN);
     await restarted.orders.tickOwner(owner);
@@ -872,7 +868,7 @@ describe("Load push (13/11)", () => {
     await restarted.orders.tickOwner(owner);
     expect(dispatch.mock.calls.at(-1)?.[3]).toBe("Sweep vault");
     expect(persisted[`${owner}\u0000sweep:apps/api/src/mail`]).toBeUndefined();
-    paneReports.push({ id: "d2", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Nothing to fix in apps/api/src/vault.", ticket: null, at: iso(T0 + 35 * MIN) });
+    paneReports.push({ id: "d2", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Nothing to fix in apps/api/src/vault.", ticket: null, left: [], at: iso(T0 + 35 * MIN) });
     restarted.advance(10 * MIN);
     await restarted.orders.tickOwner(owner);
     expect(persisted[`${owner}\u0000sweep:apps/api/src/vault`]).toEqual({ at: T0 + 40 * MIN, head: "rev-1" });

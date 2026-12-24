@@ -1,11 +1,8 @@
 import type { CliSessionStats, HostMemoryDetails } from "@space/contracts";
 import { InMemorySystemAnalyticsRepository, PostgresSpaceStore, PostgresSystemAnalyticsRepository, type GatewayRepository } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
-import type { createPublicCredentialHost } from "./cli-auth-transfer.js";
 import type { CliHostReapAggregate, CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
-import { managedBox } from "./app-version.js";
-import { benchRefreshesInBackground, OpencodeModelBenchService, openCode2Models } from "./opencode-model-bench.js";
 import { createSystemServicesProvider, runSystemServicesCollector, type SystemServicesRunner } from "./service-services.js";
 import { SystemAnalyticsService, tokenUsageSourcesFor, type SystemAnalyticsLiveSession } from "./system-analytics-service.js";
 import { createToolbarModelStatsCollector, type ToolbarModelStatsCollector } from "./toolbar-model-stats.js";
@@ -22,24 +19,21 @@ type SystemAnalyticsDeps = {
     toolbarCliSessionTerminator?: (sessionId: string, traceId?: string) => Promise<boolean>;
     toolbarModelStatsCollector?: ToolbarModelStatsCollector;
     systemAnalyticsService?: SystemAnalyticsService;
-    opencodeModelBenchService?: OpencodeModelBenchService | null;
     opencodeStateRoot?: string;
   };
   config: SpaceApiConfig; store: SpaceStore;
   cliTerminalManager: Pick<CliTerminalManager, "hostHealth" | "reapDetachedSessions" | "interrupt">;
   unifiedCliTaskRegistry: Pick<UnifiedCliTaskRegistry, "findLatestTaskForPane">;
   gatewayRepositoryFor: () => GatewayRepository;
-  publicCredentialHost: ReturnType<typeof createPublicCredentialHost>;
 };
 
 /**
  * The toolbar and system analytics block of app.ts (moved verbatim, ARCH-001 step 88): the CLI session
  * stats of the CLI hosts, the system services, the host memory details with each session's task title, the detached-session
- * reaper and the session terminator, the model stats, the system analytics service with its live sessions, and the OpenCode
- * model bench with its daily refresh outside tests. Returns every provider app.ts hands to the routes.
+ * reaper and the session terminator, the model stats and the system analytics service with its live sessions. Returns every provider app.ts hands to the routes.
  */
 export function createSystemAnalyticsServices(deps: SystemAnalyticsDeps) {
-  const { options, config, store, cliTerminalManager, unifiedCliTaskRegistry, gatewayRepositoryFor, publicCredentialHost } = deps;
+  const { options, config, store, cliTerminalManager, unifiedCliTaskRegistry, gatewayRepositoryFor } = deps;
   const toolbarCliSessionStatsProvider =
     options.toolbarCliSessionStatsProvider ??
     createCliSessionStatsProvider({
@@ -126,26 +120,6 @@ export function createSystemAnalyticsServices(deps: SystemAnalyticsDeps) {
       return [...unique.values()];
     }
   });
-  const opencodeModelBenchService = options.opencodeModelBenchService ?? new OpencodeModelBenchService({
-    execVerbose: publicCredentialHost
-      ? (provider) => publicCredentialHost.openCodeModels(provider).then((stdout) => openCode2Models(stdout, provider)).catch(() => [])
-      : undefined,
-    repository: store instanceof PostgresSpaceStore
-      ? PostgresSystemAnalyticsRepository.fromConnectionString(
-          config.databaseUrl ?? (() => {
-            throw new Error("SPACE_DATABASE_URL is required when SPACE_RUNTIME_STORE=postgres.");
-          })(),
-          {
-            max: 2,
-            idleTimeoutMillis: config.databasePoolIdleTimeoutMs,
-            connectionTimeoutMillis: config.databasePoolConnectionTimeoutMs
-          }
-        )
-      : new InMemorySystemAnalyticsRepository()
-  });
-  if (process.env.NODE_ENV !== "test" && process.env.VITEST !== "true" && benchRefreshesInBackground() && !managedBox(config)) {
-    opencodeModelBenchService.startDailyRefresh();
-  }
   return { toolbarCliSessionStatsProvider, systemServicesProvider, toolbarHostMemoryProvider, toolbarCliSessionReaper, toolbarCliSessionTerminator,
-    toolbarModelStatsCollector, systemAnalyticsService, opencodeModelBenchService };
+    toolbarModelStatsCollector, systemAnalyticsService };
 }

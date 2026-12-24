@@ -1,7 +1,7 @@
 // Plan clipboard:eGnPLOrIPPAU 3.2: what a third party's text means is asked of the model as one typed answer (strict json_schema), never read from its words.
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
-import { createGatewayFallback } from "./gateway-fallback.js";
+import { createGatewayFallback, type GatewayRoute } from "./gateway-fallback.js";
 import { codexServiceRoot } from "./room-agent-model-resolver.js";
 
 /** One typed reading of one text: `schema` (strict JSON schema) shapes the answer and `parse` checks it; null when it could not be read (no gateway, failure, an answer outside the schema). */
@@ -9,6 +9,8 @@ export type TextRead = <T>(input: { question: string; name: string; schema: Reco
 /** One question about one text: the kind out of `kinds`, or null when it could not be asked. */
 export type TextClassify = <K extends string>(input: { question: string; kinds: readonly K[]; text: string }) => Promise<{ kind: K; confidence: number } | null>;
 type ReaderOptions = { baseUrl: string | null | undefined; keyFile: string | null | undefined; model?: string; fetch?: typeof fetch; timeoutMs?: number;
+  /** Asked instead of Codex, for text a subscription account must not serve (the public streaming bot). */
+  route?: GatewayRoute;
   /** Asked when the gateway gives no answer (22/12: the only Codex account out of quota left every mail unread for a day). */
   fallback?: TextRead };
 
@@ -25,7 +27,7 @@ function createGatewayRead(options: ReaderOptions): TextRead {
     if (!options.baseUrl || !key) return null;
     try {
       const { content } = await askGateway({
-        root: codexServiceRoot(options.baseUrl), codexModel: options.model ?? "gpt-5.6-sol", pools: [], timeoutMs: options.timeoutMs ?? 30_000,
+        root: codexServiceRoot(options.baseUrl), codexModel: options.route ? null : options.model ?? "gpt-5.6-sol", pools: options.route ? [options.route] : [], timeoutMs: options.timeoutMs ?? 30_000,
         headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
         body: {
           messages: [
@@ -43,8 +45,10 @@ function createGatewayRead(options: ReaderOptions): TextRead {
   };
 }
 
-export function createTextClassifier(options: ReaderOptions): TextClassify {
-  const read = createTextReader(options);
+export const createTextClassifier = (options: ReaderOptions): TextClassify => classifierOf(createTextReader(options));
+
+/** The one-kind question over any reader (one that keeps its answers). */
+export function classifierOf(read: TextRead): TextClassify {
   return async <K extends string>({ question, kinds, text }: { question: string; kinds: readonly K[]; text: string }) => read({
     question: `${question} Confidence is from 0 to 1.`, name: "text_kind", text,
     schema: { type: "object", additionalProperties: false, required: ["kind", "confidence"],

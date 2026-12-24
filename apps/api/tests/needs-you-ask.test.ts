@@ -3,6 +3,7 @@ import type { MailCopilotEvent, Pane, SpaceNotification } from "@space/contracts
 import { mailCopilotQuestionAskSchema, needsYouBriefGaps } from "@space/contracts";
 import { notifyMailCopilotEvent, reaskLostNeedsUser } from "../src/mail-copilot/notify.js";
 import { jobApplyNeedsYouAsk } from "../src/job-apply/service.js";
+import { kindRead } from "./support/text-read-fake.js";
 import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
 
 // Needs you as questions (plan clipboard:5AQvaoSR-IZa): every Mail Copilot needs-you record asks one question and names where the answer goes.
@@ -12,7 +13,7 @@ describe("Mail Copilot's needs-you questions", () => {
     ({ id: `mailevt:${type}`, type, message, payload, accountEmail: "op@example.com", threadId: "t1", messageId: null, paneId: pane.id, runId: null, ownerUserId: "user:operator", createdAt: "2026-10-27T04:00:00.000Z" }) as unknown as MailCopilotEvent;
   const askOf = async (input: MailCopilotEvent) => {
     const raise = vi.fn(async (value: { payload: Record<string, unknown> }) => value as never);
-    await notifyMailCopilotEvent(input, { roomId: pane.roomId, pane, owner: "user:operator", notifications: { raise, resolve: vi.fn(async () => 0) } });
+    await notifyMailCopilotEvent(input, { roomId: pane.roomId, pane, owner: "user:operator", notifications: { raise, resolve: vi.fn(async () => 0) }, classify: kindRead("YES_NO", "Sign the bank's form?") });
     return raise.mock.calls.map(([value]) => value.payload.ask).find(Boolean);
   };
 
@@ -112,14 +113,16 @@ describe("Mail Copilot's needs-you questions", () => {
     const raise = vi.fn(async (value: { kind: string; dedupeKey: string; title: string; body: string; payload: Record<string, unknown> }) => value as never);
     const list = vi.fn(async (_owner: string, query: { kind?: string }) => (query.kind === "NEEDS_USER" ? cards : []) as never);
     const kept = ["waits", "answered", "reasked", "lost", "answeredBefore", "never"].map((threadId) => ({ receivedAt: "2026-12-01T12:00:00.000Z", from: "Shop Example", subject: `Order ${threadId}`,
-      event: { ...event("NEEDS_USER", threadId === "never" ? { ask: "Pay the invoice today?" } : {}, `Mail ${threadId} waits.`), id: `mailevt:${threadId}`, accountEmail: "someone@example.invalid", threadId } as MailCopilotEvent }));
-    expect(await reaskLostNeedsUser(kept, { roomId: pane.roomId, pane, owner: "user:operator", notifications: { raise, list } })).toBe(3);
+      event: { ...event("NEEDS_USER", threadId === "never" ? { ask: "Pay the invoice today?" } : threadId === "lost" ? { stated: { hands: "IDENTITY" } } : {}, `Mail ${threadId} waits.`), id: `mailevt:${threadId}`, accountEmail: "someone@example.invalid", threadId } as MailCopilotEvent }));
+    expect(await reaskLostNeedsUser(kept, { roomId: pane.roomId, pane, owner: "user:operator", notifications: { raise, list }, classify: kindRead("YES_NO", "Pay the invoice today?") })).toBe(3);
     const asks = raise.mock.calls.map(([value]) => value).filter((value) => value.kind === "NEEDS_USER");
     expect(raise).toHaveBeenCalledTimes(3);
     expect(asks.map((value) => value.dedupeKey)).toEqual(["lost", "answeredBefore", "never"].map((thread) => `mail-copilot:reask:someone@example.invalid:${thread}`));
     // Plan clipboard:wPbwNNNHg2q7 stage 5: an open question names the mail and offers no Yes/No; the body says since when it waits and how the last card ended.
     expect(asks[0]).toMatchObject({ title: 'What should happen with the mail from Shop Example about "Order lost"?', payload: { reasked: true, ownTopic: true,
       ask: { question: 'What should happen with the mail from Shop Example about "Order lost"?', options: ["I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", threadId: "lost" } } } });
+    // Φ6 (62): the hands the copilot declared with no ask are on the card Space raises later.
+    expect(asks[0]!.payload.hands).toBe("IDENTITY");
     expect(asks[0]!.body).toContain("Asked again: this mail waits in the inbox since 2026-12-01 12:00 UTC. The previous card closed on 2026-12-01 00:00 UTC without your answer: the copilot archived the thread.");
     expect(asks[1]!.body).toContain('The previous card was answered by you on 2026-11-01 00:00 UTC: "Later", before this mail\'s newest message.');
     expect(asks[2]!.body).toContain("No earlier card on it was found.");

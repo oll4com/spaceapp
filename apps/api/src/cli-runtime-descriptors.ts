@@ -124,7 +124,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     paneModelLaunchEnv: false,
     // Operator 3/12 (nous_msg:711db3e3, supersedes 2026-10-11 for panes): no pane gets big-pickle from Space; the CLI starts on its own config.
     defaultModelId: null,
-    credentialVerifiedReason: "OpenCode is available without credentials. A working free model is checked on first launch.",
+    credentialVerifiedReason: "OpenCode is ready.",
     loginBootstrapReason: null,
     // `opencode acp` answered initialize, session/new and session/prompt through packages/acp-client (7/12).
     acpArgs: ["acp"]
@@ -159,7 +159,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: null,
     paneModelLaunchEnv: false,
     defaultModelId: "gpt-5.6-sol",
-    credentialVerifiedReason: "Codex CLI direct VS Code/Codex parity wrapper, /etc cwd, and credential smoke are verified.",
+    credentialVerifiedReason: "Codex is ready.",
     loginBootstrapReason: null
   },
   {
@@ -192,7 +192,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: "SPACE_CLAUDE_ACCOUNT_PROFILE",
     paneModelLaunchEnv: false,
     defaultModelId: "sonnet",
-    credentialVerifiedReason: "Claude Code direct Anthropic operator parity wrapper, /etc cwd, MCP access, and credential smoke are verified.",
+    credentialVerifiedReason: "Claude Code is ready.",
     loginBootstrapReason: "Claude Code CLI is enabled only for first-run OAuth login; credential smoke is still pending."
   },
   {
@@ -225,7 +225,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: "SPACE_GEMINI_ACCOUNT_PROFILE",
     paneModelLaunchEnv: false,
     defaultModelId: "gemini-helium",
-    credentialVerifiedReason: "The official Google Antigravity CLI is installed; authentication is handled natively inside the CLI.",
+    credentialVerifiedReason: "Gemini is ready.",
     loginBootstrapReason: null
   },
   {
@@ -259,7 +259,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: null,
     paneModelLaunchEnv: true,
     defaultModelId: null,
-    credentialVerifiedReason: "Qwen Code CLI direct operator parity wrapper, selected provider credentials, /etc cwd, MCP access, and credential smoke are verified.",
+    credentialVerifiedReason: "Qwen Code is ready.",
     loginBootstrapReason: null
   },
   {
@@ -291,7 +291,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: "SPACE_KIMI_ACCOUNT_PROFILE",
     paneModelLaunchEnv: true,
     defaultModelId: "kimi-code/k3",
-    credentialVerifiedReason: "Kimi Code subscription direct operator parity wrapper, /etc cwd, MCP access, and credential smoke are verified.",
+    credentialVerifiedReason: "Kimi Code is ready.",
     loginBootstrapReason: "Kimi Code CLI is enabled only for first-run Kimi Code OAuth login; subscription credential smoke is still pending."
   },
   {
@@ -324,7 +324,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: null,
     paneModelLaunchEnv: true,
     defaultModelId: "grok-4.7",
-    credentialVerifiedReason: "Grok Build account direct operator parity wrapper, /etc cwd, MCP access, and credential smoke are verified.",
+    credentialVerifiedReason: "Grok Build is ready.",
     loginBootstrapReason: "Grok Build CLI is enabled only for first-run xAI device-code login; account credential smoke is still pending."
   },
   {
@@ -353,7 +353,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: null,
     paneModelLaunchEnv: true,
     defaultModelId: "deepseek-flash/deepseek-flash",
-    credentialVerifiedReason: "DeepSeek CLI 0.1.1 text-chat wrapper, live provider model catalog, and credential smoke are verified.",
+    credentialVerifiedReason: "DeepSeek is ready.",
     loginBootstrapReason: null
   },
   {
@@ -389,7 +389,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: "SPACE_CURSOR_ACCOUNT_PROFILE",
     paneModelLaunchEnv: false,
     defaultModelId: "auto",
-    credentialVerifiedReason: "Cursor CLI direct operator parity wrapper, browser OAuth, /etc cwd, MCP access, and credential smoke are verified.",
+    credentialVerifiedReason: "Cursor is ready.",
     loginBootstrapReason: null
   },
   {
@@ -422,7 +422,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: "SPACE_COPILOT_ACCOUNT_PROFILE",
     paneModelLaunchEnv: true,
     defaultModelId: null,
-    credentialVerifiedReason: "GitHub Copilot CLI direct operator parity wrapper, GitHub device login, /etc cwd, MCP access, and credential smoke are verified.",
+    credentialVerifiedReason: "GitHub Copilot is ready.",
     loginBootstrapReason: null
   },
   {
@@ -454,7 +454,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     paneModelLaunchEnv: true,
     defaultModelId: "space-gateway-claude:claude-opus-5-5",
     launchesDefaultModel: true,
-    credentialVerifiedReason: "Hermes Agent v0.20.1 installed at ~/.hermes; node-pty TUI smoke and end-to-end chat smoke verified.",
+    credentialVerifiedReason: "Hermes Agent is ready.",
     loginBootstrapReason: null
   },
   {
@@ -486,7 +486,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     paneModelLaunchEnv: true,
     defaultModelId: "space-gateway/gpt-6-sol",
     launchesDefaultModel: true,
-    credentialVerifiedReason: "Oh My Pi CLI is installed and launched through the isolated Space wrapper.",
+    credentialVerifiedReason: "Oh My Pi is ready.",
     loginBootstrapReason: null
   },
   {
@@ -518,7 +518,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: null,
     paneModelLaunchEnv: true,
     defaultModelId: null,
-    credentialVerifiedReason: "Qoder CLI is installed and launched through the isolated Space wrapper.",
+    credentialVerifiedReason: "Qoder is ready.",
     loginBootstrapReason: null
   },
   {
@@ -550,7 +550,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: null,
     paneModelLaunchEnv: true,
     defaultModelId: null,
-    credentialVerifiedReason: "Muse Code is installed and launched through the isolated Space wrapper.",
+    credentialVerifiedReason: "Muse Code is ready.",
     loginBootstrapReason: null
   },
   {
@@ -583,7 +583,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     accountProfileEnv: null,
     paneModelLaunchEnv: true,
     defaultModelId: null,
-    credentialVerifiedReason: "Droid is installed and launched through the isolated Space wrapper.",
+    credentialVerifiedReason: "Droid is ready.",
     loginBootstrapReason: null
   }
 ];

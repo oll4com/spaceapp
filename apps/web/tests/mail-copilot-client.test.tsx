@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MailAccountSummary, MailActionLogEntry, MailLabel, MailMessage, MailThreadSummary } from "@space/contracts";
 import { Composer, MailClient, composeDraft, mailTime, replyRecipients } from "../src/features/mail-copilot-pane/MailClient.js";
+import { dispatchMailCopilotLiveEvent } from "../src/features/mail-copilot-pane/live-events.js";
 import { useMailbox } from "../src/features/mail-copilot-pane/useMailbox.js";
 
 const apiMock = vi.hoisted(() => ({
@@ -126,6 +127,25 @@ describe("MailClient", () => {
     warn.mockRestore();
   });
 
+  it("reads the mailbox once more after a slow live refresh, never several at once", async () => {
+    function Probe() { useMailbox("pane:mail00001", true); return null; }
+    render(<Probe />);
+    await waitFor(() => expect(apiMock.mailThreads).toHaveBeenCalledTimes(1));
+    vi.useFakeTimers();
+    try {
+      let answer = () => {};
+      apiMock.mailThreads.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ threads: rows, nextPageToken: null, errors: [] }); }));
+      const event = async () => { dispatchMailCopilotLiveEvent({ paneId: "pane:mail00001" } as never); await act(() => vi.advanceTimersByTimeAsync(700)); };
+      await event(); await event(); await event();
+      expect(apiMock.mailThreads).toHaveBeenCalledTimes(2);
+      answer();
+      await act(() => vi.advanceTimersByTimeAsync(700));
+      expect(apiMock.mailThreads).toHaveBeenCalledTimes(3);
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(apiMock.mailThreads).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("searches, opens a conversation (marking it read), shows the newest message expanded with attachments, and acts on it", async () => {
     render(<Harness />);
     await screen.findByRole("list", { name: "Inbox conversations" });
@@ -246,6 +266,15 @@ describe("MailClient", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save draft" })); });
     await waitFor(() => expect(apiMock.saveMailDraft).toHaveBeenCalledWith("pane:mail00001", { account: "me@gmail.com", to: ["x@y.com", "z@w.org"], cc: [], bcc: [], subject: "Hello", text: "Body" }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("says when a field has too many recipients and sends nothing (the 51st on were left out without a word)", async () => {
+    apiMock.sendMail.mockClear();
+    render(<Composer mode={{ kind: "new" }} accounts={accounts} defaultAccount="me@gmail.com" signature={null} paneId="pane:mail00001" onClose={vi.fn()} onSent={vi.fn()} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "To" }), { target: { value: Array.from({ length: 51 }, (_, index) => `someone${index}@example.invalid`).join(", ") } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+    expect((await screen.findByRole("alert")).textContent).toContain("up to 50 addresses");
+    expect(apiMock.sendMail).not.toHaveBeenCalled();
   });
 
   it("stacks on phones: list first, then the conversation with a Back button", async () => {

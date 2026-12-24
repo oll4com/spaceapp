@@ -15,6 +15,7 @@ import {
 import { nowIso } from "@space/runtime";
 import type { SpaceApiConfig } from "./config.js";
 import { cliRuntimeDescriptors, findCliRuntimeDescriptor, type CliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
+import { launcherHasCli } from "./desktop-cli-adapter.js";
 import { describeCliAdapter } from "./cli-run-lifecycle-adapters.js";
 import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import { readVerifiedFreeModel } from "./verified-free-model.js";
@@ -368,6 +369,9 @@ async function cliRuntime(
   // The public distribution runs its CLIs in the CLI container, where the API cannot run the wrapper.
   const cliMissing = adapterEnabled && credentialsNotManagedBySpace && !staticallyVerified && !config.publicDistribution &&
     await readInstalled(detectedCommandPath as string) === null;
+  // The desktop app runs the user's own CLIs: a missing one stays openable (its pane offers the install), but is not called ready.
+  const desktopMissing = Boolean(process.env.SPACE_LOCAL_AUTH_SECRET) && adapterEnabled &&
+    await readInstalled(detectedCommandPath as string) === null;
   const credentialVerified = (credentialsNotManagedBySpace && !cliMissing) || staticallyVerified ||
     (dynamicCredentialStatus !== null && !noPlan);
   const notInstalled = Boolean(config.cliEnabled && commandRoot && config.publicDistribution && commandIsDirectParity && commandNameIsSafe(commandName) && !detectedCommandPath);
@@ -392,14 +396,15 @@ async function cliRuntime(
         ? "UNAVAILABLE"
         : definition.missingAuthState;
   const quotaExhausted = authState === "READY" && dynamicCredentialStatus === "READY_QUOTA_EXHAUSTED";
+  const desktopMissingReason = desktopMissing ? `${definition.agentName} is not installed on this computer yet. Open it for the next step.` : null;
   const authReason = authState === "READY"
     ? quotaExhausted
       ? `${definition.agentName} credentials are valid, but the current billing-cycle quota is exhausted (no available tokens). The CLI remains available and usage will resume when the provider refreshes the quota.`
-      : definition.credentialVerifiedReason
+      : desktopMissingReason ?? definition.credentialVerifiedReason
     : adapterStatus === "ENABLED"
       ? noPlan
         ? `${definition.agentName} is signed in, but the ${definition.providerName} plan has no access to it. Upgrade the plan with the provider, then check it again in Setup; signing in again will not help.`
-        : definition.missingAuthReason
+        : desktopMissingReason ?? definition.missingAuthReason
       : adapterReason;
   const status: AgentRuntime["status"] = adapterStatus === "ERROR"
     ? "ERROR"
@@ -535,8 +540,11 @@ export function createCliRuntimeRegistryCache(
   const credentials = createCliCredentialStatusCache({ probe: options.probeCredentialStatus, now: options.now, generation: options.credentialGeneration });
   // Same re-probe policy as credentials; a CLI installed through CLI maintenance invalidates it at once.
   const installed = createCliCredentialStatusCache({ probe: readInstalledStatus, now: options.now });
+  // On the desktop a pane installs the CLI itself: a file check needs no cache, so the list is right at once.
+  const readInstalled: CliCredentialStatusReader = process.env.SPACE_LOCAL_AUTH_SECRET
+    ? async (commandPath) => launcherHasCli(commandPath) ? "READY" : null : installed.read;
   return createAgentRuntimeRegistryCache(
-    () => discoverAgentRuntimes(config, { readCredentialStatus: credentials.read, readInstalledStatus: installed.read }),
+    () => discoverAgentRuntimes(config, { readCredentialStatus: credentials.read, readInstalledStatus: readInstalled }),
     { ttlMs: options.ttlMs, now: options.now, onInvalidate: () => { credentials.invalidate(); installed.invalidate(); } }
   );
 }

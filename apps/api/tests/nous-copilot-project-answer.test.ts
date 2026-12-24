@@ -26,4 +26,19 @@ describe("a copilot answer that names the Engineer project (stable step log 22/1
   it("keeps a bare id of a project that waits on its worker's own path", () => {
     expect(match(items, "engproj:Wxgxv1ArZyZS")).toMatchObject({ matches: [], nonQuestion: "engproj:Wxgxv1ArZyZS" });
   });
+
+  it("never gives a project's answer to another project whose text names it (23/12: 6 answers went to the wrong project)", () => {
+    const blocked = { ...waiting("engproj:other"), kind: "BLOCKED", detail: "Its areas are held by engproj:running" };
+    const asks = { ...question("engevt:other1", "engproj:other"), title: "Wait for engproj:running to deploy, or go on?" };
+    for (const others of [[blocked], [asks], [blocked, asks]]) {
+      expect(match(others, "engproj:running")).toEqual({ matches: [], stale: [], nonQuestion: null });
+      expect(match(others, "engproj:running to deploy")).toEqual({ matches: [], stale: ["engproj:running"], nonQuestion: null });
+    }
+    expect(match([asks], "engproj:running as in engproj:other")).toMatchObject({ matches: [], stale: ["engproj:running"] });
+  });
+
+  it("lists both questions of a bare project id that has two, and no other project's", () => {
+    const two = [question("engevt:one", "engproj:two"), question("engevt:two", "engproj:two"), { ...question("engevt:other1", "engproj:other"), title: "After engproj:two?" }];
+    expect(match(two, "engproj:two")).toEqual({ matches: ["engevt:one", "engevt:two"], stale: [], nonQuestion: null });
+  });
 });

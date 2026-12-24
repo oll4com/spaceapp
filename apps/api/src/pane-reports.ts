@@ -1,13 +1,14 @@
 import { screenChrome } from "./cli-adapters/screen.js";
 import { z } from "zod";
-import { approvalWithoutFile, artifactIdsIn, cutAtBoundary, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_TITLE_MAX, needsYouStatedFields, needsYouTargetSchema, needsYouTypedFields, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
+import { artifactIdsIn, cutAtBoundary, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_TITLE_MAX, needsYouStatedFields, needsYouTargetSchema, needsYouTypedFields, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
 import { redactMemoryText, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import type { NewPaneReport, PaneReport, PaneReportStatus, PaneReportsRepository } from "@space/db";
 import type { NotificationService } from "./notifications/service.js";
 import { briefLinesNote, entryRefusal, statedBrief, statedPayload } from "./notifications/needs-you-gate.js";
 import { withCheckedBlock, type SigninRefusal } from "./nous/pane-notices.js";
 import { HANDS_LABEL, operatorHandsSchema, PAGE_HANDS, type OperatorHands } from "./nous/operator-hands.js";
-import { typedCodeItem } from "./nous/code-ask-card.js";
+import { approvalWithoutFile } from "./nous/approval-files.js";
+import type { TextClassify } from "./text-classifier.js";
 import { waitsOnOperatorClaim } from "./nous/pane-watch.js";
 import type { DashboardActivityDetail } from "./agents-dashboard.js";
 import { failedGatewayModel, gatewayBlockSummary } from "./nous/gateway-no-accounts.js";
@@ -184,6 +185,8 @@ export interface PaneReportsDeps {
   planDone?(owner: string, planId: string): Promise<boolean>;
   /** 2026-11-25 REVIEW: whether a target tab or page is currently live in a browser near the pane (createCodePageOpen). */
   pageLive?(owner: string, pane: Pane, target: string | undefined, text: string): Promise<boolean>;
+  /** Whether an ask is one to approve a document (nous/approval-files.ts). */
+  classify?: TextClassify;
   /** The transcript is written as the answer streams; the monitor can see the idle prompt a moment before its last line lands. */
   settleMs?: number;
   now?: () => number;
@@ -353,7 +356,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
         // Operator nous_msg:9e8947ef (4/12, the CV v9 card with no CV): an ask to approve a document carries it.
         // format: id-prefix
         const unread = clearsAsk || /^(?:thread|review):/.test(input.target ?? "") ? null
-          : approvalWithoutFile([input.summary, input.needs ?? "", ...(input.options ?? []), input.report ?? ""].join("\n"), input.files); // the card shows --report-file too
+          : await approvalWithoutFile([input.summary, input.needs ?? "", ...(input.options ?? []), input.report ?? ""].join("\n"), input.files, deps.classify); // the card shows --report-file too
         if (unread) throw Object.assign(new Error(`${unread.replace("artifact:<id>", "--files \"artifact:<id> | ...\"")} Nothing reported.`), { statusCode: 422 });
         // Operator 7/12 (Finn's KYC card named Stripe and Apify, no page): a hands ask goes with its page open and filled, or names its answers.
         const asked = `${input.summary}\n${input.needs ?? ""}`;
@@ -434,7 +437,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
         const options = queueOp ? ["Approve", "Decline"] : given.length ? given : hands ? [NEEDS_YOU_GO_NOW, ...(verifiedLive ? [] : [NEEDS_YOU_CHECK_AGAIN]), NEEDS_YOU_LATER_TODAY] : [NEEDS_YOU_GO_NOW, "Failed", "Need links/steps"];
         const recommended = queueOp ? "Approve" : given.length ? (input.recommended ? cleanText(input.recommended, 80) : null) : NEEDS_YOU_GO_NOW;
         // Goal 401b115b (7/12 findbusiness.gr card: the SMS code typed in its problem field stayed in the record): a code to type is a code card, typed into this pane.
-        const code = !queueOp && !given.length && !hands && typedCodeItem(`${summary}\n${needs ?? ""}`);
+        const code = !queueOp && !given.length && !hands && input.hands === "CODE";
         // The same target asked again within 24 h of its alert is the open card refreshed, not a new ask: no second alert, counted once.
         const open = target ? await deps.openCard?.(owner, agentNeedsYouKey(pane.id)).catch(() => null) : null;
         const priorAlert = typeof open?.payload.alertAt === "string" ? open.payload.alertAt : open?.createdAt;
@@ -450,7 +453,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
           link: { roomId: room.id, paneId: pane.id, ...(target ? { target } : {}) }, dedupeKey: agentNeedsYouKey(pane.id), telegram: null,
           // The question the operator answers from the card; the answer becomes this pane's next prompt.
           // `checked` structured too, like Nous's cards (payload.checked), so a check on the card reads the list, not the body text.
-          payload: { alertAt: repeat ? priorAlert : report.at, ...(checked.length ? { checked } : {}), ...(input.files ? { files: input.files } : {}), ...(report.planId ? { planId: report.planId } : {}), ...(queueOp ? { queueOp } : {}), ...(input.hands ? { hands: input.hands } : {}), ...(dropped.length ? { answeredSince: dropped } : {}), ...statedPayload("AGENT", said), ask: { question, ...(said.about ? { about: said.about } : {}), ...(code ? { code: true } : options.length ? { options } : {}),
+          payload: { asker: pane.paneName ?? pane.title, alertAt: repeat ? priorAlert : report.at, ...(checked.length ? { checked } : {}), ...(input.files ? { files: input.files } : {}), ...(report.planId ? { planId: report.planId } : {}), ...(report.step ? { step: report.step } : {}), ...(queueOp ? { queueOp } : {}), ...(input.hands ? { hands: input.hands } : {}), ...(dropped.length ? { answeredSince: dropped } : {}), ...statedPayload("AGENT", said), ask: { question, ...(said.about ? { about: said.about } : {}), ...(code ? { code: true } : options.length ? { options } : {}),
             ...(!code && recommended && options.includes(recommended) ? { recommended } : {}), ...(!code && !queueOp && input.onPage ? { onPage: input.onPage.map((option) => cleanText(option, 80)) } : {}), ...(input.deadline ? { deadline: input.deadline } : {}), answer: { kind: "PANE" } } } }, { realert: !repeat })
           .catch((error: unknown) => deps.log?.warn(error, "The needs-you notification could not be raised."));
       } else if (cleared || ((report.status === "DONE" || report.status === "FAILED") && await namesOpenAsk(owner, pane.id, report) && await seenCard(owner, pane.id))) {

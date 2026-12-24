@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({ updateRoom: vi.fn() }));
 vi.mock("../src/api.js", () => ({ api }));
 
 import { useRoomRename } from "../src/features/room-toolbar/useRoomRename.js";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 import { RoomTitleBar } from "../src/features/room-toolbar/RoomTitleBar.js";
 
 const roomA = { id: "room:a", name: "Alpha", projectPath: "/opt/spaceapp/projects/alpha" } as Room;
@@ -84,6 +85,30 @@ describe("RoomTitleBar", () => {
       />
     );
   }
+
+  it("says Files instead of the app's data folder when a public install's room has no project", () => {
+    const installRoot = "/Users/me/Library/Application Support/com.spaceapp.native";
+    noteServerModules({ publicInstall: true, installRoot });
+    const onOpenProjectFiles = vi.fn(async () => undefined);
+    try {
+      const { rerender } = render(<Bar overrides={{ room: { ...roomA, projectPath: installRoot }, onOpenProjectFiles }} />);
+      const pill = screen.getByRole("button", { name: "Open this room's files" });
+      expect(pill.textContent).toBe("Files");
+      fireEvent.click(pill);
+      expect(onOpenProjectFiles).toHaveBeenCalledTimes(1);
+      rerender(<Bar overrides={{ room: { ...roomA, projectPath: "/opt/spaceapp" } }} />);
+      expect(screen.getByRole("button", { name: "Open this room's files" })).toBeTruthy();
+      rerender(<Bar />);
+      expect(screen.getByRole("button", { name: /^Project: / }).textContent).toBe("alpha");
+    } finally {
+      noteServerModules({ publicInstall: false });
+    }
+  });
+
+  it("names a Windows project by its folder, not its whole path", () => {
+    render(<Bar overrides={{ room: { ...roomA, projectPath: "C:\\Users\\me\\alpha" } }} />);
+    expect(screen.getByRole("button", { name: /^Project: / }).textContent).toBe("alpha");
+  });
 
   it("shows the room, its project and room navigation", () => {
     const onOpenProjectFiles = vi.fn(async () => undefined);

@@ -1,10 +1,8 @@
 import type {} from "./request-context.js";
 import type { FastifyInstance, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
-import type { BrowserHostActorContext } from "@space/browser-host";
-import type { RoomAgentEvent } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
-import { SpaceConflictError, makeSpaceId, type SpaceStore } from "@space/runtime";
+import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { OperatorMessageRefs } from "./copilot-operator-order.js";
 import { defaultDeployQueueRoot, readDeployQueue, readDeployQueueTicket } from "./deploy-queue.js";
 import { sendApiError } from "./http-errors.js";
@@ -52,31 +50,6 @@ export function createRoomCoordination(deps: {
     },
     releaseTrain,
     readOverlaps: async (roomId: string) => (await roomWork.read(roomId)).overlaps,
-    /**
-     * An overlap starts a Room Agent turn as the room's owner; false (the sweep retries) over a running turn, a
-     * question the operator has not answered yet, or while the Room Agent has no tool-capable model.
-     */
-    async coordinate(event: RoomAgentEvent, room: {
-      owner(roomId: string): Promise<string | null>;
-      chat: { isRunning(roomId: string): boolean; pendingConfirmations(roomId: string): Array<{ expiresAt: number }>; toolsAvailable(): Promise<boolean> };
-      send(roomId: string, content: string, clientRequestId: string, traceId: string, actor: BrowserHostActorContext): Promise<unknown>;
-    }): Promise<boolean> {
-      const owner = await room.owner(event.roomId);
-      if (!owner) throw new Error("The room has no owner to act for.");
-      if (room.chat.isRunning(event.roomId) || room.chat.pendingConfirmations(event.roomId).some((entry) => entry.expiresAt > Date.now())) return false;
-      // A text-only tier (the tool-capable model hit its limit) cannot act on panes: wait for the tools, the sweep retries.
-      // shortcut: a gateway failure inside a started turn still counts as coordinating; its answer says what failed.
-      if (!await room.chat.toolsAvailable()) return false;
-      try {
-        // Only the title (pane names, ticket id, release): file names are pane data and stay in the untrusted room context.
-        await room.send(event.roomId, `Room monitor: ${event.title}.\nThe details are under "Overlaps to coordinate" in the room context. Coordinate these panes.`,
-          `coordinate:${event.eventId}`, makeSpaceId("trace"), { holderType: "OPERATOR", holderId: owner });
-        return true;
-      } catch (error) {
-        if (error instanceof SpaceConflictError) return false;
-        throw error;
-      }
-    },
     registerRoutes(app: FastifyInstance, routeOptions: Pick<RouteShorthandOptions, "config">) {
       app.get("/api/admin/deploy-queue", routeOptions, async (request, reply) => {
         if (request.user?.role !== "ADMIN") return sendApiError(reply, 403, "ADMIN_REQUIRED", "The deploy queue requires ADMIN.");

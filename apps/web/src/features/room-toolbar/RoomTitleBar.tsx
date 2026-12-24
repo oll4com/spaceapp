@@ -4,6 +4,7 @@ import type { SideSurfaces } from "../docks/useSideSurfaces.js";
 import { SpaceBrand } from "../../SpaceBrand.js";
 import { ChevronLeft, ChevronRight, Folder, PanelLeft, Pencil, Save, Undo2, X } from "../ui-theme/app-icons.js";
 import type { ShellMode } from "../pane-grid/pane-grid-layout.js";
+import { hasOwnProject } from "../pane-visibility/server-modules.js";
 import type { RoomRename } from "./useRoomRename.js";
 
 export interface RoomTitleBarProps {
@@ -108,16 +109,17 @@ export function RoomTitleBar({
               }}>{presentationRoom?.name ?? "No room"}</h2>
               {presentationRoom ? (() => {
                 const effectiveProj = presentationRoom.projectPath || "/opt/spaceapp";
+                const ownProject = hasOwnProject(effectiveProj);
                 return (
                   <button
                     type="button"
                     className="room-project-pill"
-                    title={`Project: ${effectiveProj} • Click to open/focus File Manager`}
-                    aria-label={`Project: ${effectiveProj}`}
+                    title={ownProject ? `Project: ${effectiveProj} • Click to open/focus File Manager` : "Open this room's files"}
+                    aria-label={ownProject ? `Project: ${effectiveProj}` : "Open this room's files"}
                     onClick={() => onOpenProjectFiles(presentationRoom, effectiveProj)}
                   >
                     <Folder aria-hidden="true" />
-                    <span>{effectiveProj.split("/").filter(Boolean).pop() || effectiveProj}</span>
+                    <span>{ownProject ? effectiveProj.split(/[\\/]/).filter(Boolean).pop() || effectiveProj : "Files"}</span>
                   </button>
                 );
               })() : null}

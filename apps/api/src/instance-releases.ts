@@ -41,7 +41,6 @@ export const defaultReleasesOptions: ReleasesOptions = {
 
 const PROMOTION_PREFIX = "Promote dev ";
 const BACKMERGE_SUMMARY = "Back-merge stable main into dev";
-const MAX_PENDING = 200;
 // The API user reads checkouts owned by the operator account.
 const gitEnv = { ...childProcessEnv(), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*" };
 
@@ -77,7 +76,7 @@ async function pendingChanges(stableRepo: string, stableCommit: string | null, d
     const queued = /^Merge queue (q-\d{8}-\d{6}-[0-9a-f]{4}): (.*)$/.exec(subject);
     return { commit: commit.slice(0, 40), ticketId: queued?.[1] ?? null, summary: (queued?.[2] ?? subject).slice(0, 240), committedAt: committedAt.slice(0, 40) };
   }).filter((change) => change.commit && change.summary !== BACKMERGE_SUMMARY);
-  return { pending: changes.slice(0, MAX_PENDING), count: changes.length };
+  return { pending: changes, count: changes.length };
 }
 
 export async function readReleases(options: ReleasesOptions = defaultReleasesOptions): Promise<ReleasesReport> {

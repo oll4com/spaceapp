@@ -38,7 +38,6 @@ const defaultEnvironmentInspectorCommand = `${SPACE_INSTALL_ROOT}/bin/codex-vsco
 const sqliteTimeoutMs = 5000;
 const historyBatchSize = 100;
 const maxRolloutBytes = 20 * 1024 * 1024;
-const maxRolloutItems = 1000;
 const environmentInspectorTimeoutMs = 5000;
 const environmentInspectorMaxBuffer = 1024 * 1024;
 const lbUsageFetchTimeoutMs = 5000;
@@ -954,7 +953,6 @@ async function readRolloutItems(path: string, presentation: CodexThreadPresentat
       );
     }
     index += 1;
-    if (items.length >= maxRolloutItems) break;
   }
   return items;
 }

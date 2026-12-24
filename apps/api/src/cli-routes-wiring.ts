@@ -23,6 +23,7 @@ import { findCodexWriterThreads } from "./codex-thread-writer.js";
 import type { SpaceApiConfig } from "./config.js";
 import { registerInstanceReleaseRoutes } from "./instance-release-routes.js";
 import { roomOpenCodeTasks } from "./opencode-room-inspection.js";
+import { registerRootSessionRoute } from "./root-session.js";
 import { registerPaneCliRoutes } from "./pane-cli-route-group.js";
 import { resolvePaneCodexThreadId } from "./pane-codex-thread.js";
 import { assertCliPaneCompatible, assertNormalCliSession, getPaneById } from "./pane-guards.js";
@@ -125,6 +126,7 @@ export function registerCliRoutes(app: FastifyInstance, deps: CliRoutesWiringDep
     return codexCliModeDefaultsService.read();
   });
 
+  registerRootSessionRoute(app, { store, terminal: cliTerminalManager, routeOptions: defaultRouteRateLimitOptions });
   registerPaneCliRoutes(app, {
     config, store, observability, cliRuntimeRegistryCache, cliTerminalManager, cliRuntimeVisibility, assertRootAdmin,
     assertPaneCliRuntimeEnabled, cliPaneReopener, routeOptions: defaultRouteRateLimitOptions,

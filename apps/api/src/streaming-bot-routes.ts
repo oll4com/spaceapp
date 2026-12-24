@@ -5,6 +5,7 @@ import type { StreamingService } from "./streaming-service.js";
 import type { AuditRecorder } from "./request-audit.js";
 import type { StreamingBotService } from "./streaming-bot-service.js";
 import type { DecisionsService } from "./decisions-service.js";
+import type { TextClassify } from "./text-classifier.js";
 import type { createMcpToolExecutor } from "./mcp-tool-executor.js";
 import { sendApiError } from "./http-errors.js";
 import { z } from "zod";
@@ -18,17 +19,23 @@ function parseBody<TSchema extends z.ZodType>(schema: TSchema, body: unknown): z
 }
 
 
+const MODERATION_QUESTION = "Classify a public live-chat message for moderation. Criticism, disagreement, capitals or one isolated swear are SAFE. Clear threats or publication of private information are SEVERE. Repeated targeted insults or harassment are ABUSE. Uncertain intent is AMBIGUOUS.";
+const MODERATION_KINDS = ["SAFE", "ABUSE", "SEVERE", "AMBIGUOUS"] as const;
+const JEV_MODERATION_MS = 3_000;
+
 /** Authentication, CSRF and internal-token gates are installed by the composition root. */
 export function registerStreamingBotRoutes(app: FastifyInstance, options: {
   streamingService: Pick<StreamingService, "overlaySnapshot">;
   recordAudit: AuditRecorder;
   streamingBotService: Pick<StreamingBotService, "getSettings" | "modelOptions" | "updateSettings" | "setPaused" | "getStatus" | "listActivity" | "test" | "clearMemory" | "searchMemory" | "listReviewedMemory" | "listModerationActions" | "sendOperatorReply" | "timeoutFromActivity" | "timeoutReviewedAction" | "undoModerationAction" | "createReviewedMemory" | "updateReviewedMemory" | "deleteReviewedMemory">;
   decisionsService: Pick<DecisionsService, "decide">;
+  /** Asked when Jev gives no answer. */
+  classifyModeration: TextClassify;
   store: Pick<SpaceStore, "listSkills">;
   executeMcpToolWithPolicy: ReturnType<typeof createMcpToolExecutor>;
   routeOptions: Pick<RouteShorthandOptions, "config">;
 }) {
-  const { streamingService, recordAudit, streamingBotService, decisionsService, store, executeMcpToolWithPolicy, routeOptions: defaultRouteRateLimitOptions } = options;
+  const { streamingService, recordAudit, streamingBotService, decisionsService, classifyModeration, store, executeMcpToolWithPolicy, routeOptions: defaultRouteRateLimitOptions } = options;
   app.get("/api/internal/streaming/bot/live-metrics", defaultRouteRateLimitOptions, async () => {
     return { metrics: formatStreamingBotLiveMetrics(await streamingService.overlaySnapshot()) };
   });
@@ -254,10 +261,15 @@ export function registerStreamingBotRoutes(app: FastifyInstance, options: {
     const { message } = parseBody(z.object({ message: z.string().trim().min(1).max(2000) }).strict(), request.body);
     const result = await decisionsService.decide({
       state: message,
-      questions: { verdict: { type: "choice", instructions: "Classify a public live-chat message for moderation. Criticism, disagreement, capitals or one isolated swear are SAFE. Clear threats or publication of private information are SEVERE. Repeated targeted insults or harassment are ABUSE. Uncertain intent is AMBIGUOUS.",
+      questions: { verdict: { type: "choice", instructions: MODERATION_QUESTION,
         criteria: { SAFE: "No action", ABUSE: "Targeted verbal abuse or harassment", SEVERE: "Clear threat or doxxing", AMBIGUOUS: "Needs human review" } } }
-    });
-    if (!result.available) return { available: false, verdict: null };
+    }, { signal: AbortSignal.timeout(JEV_MODERATION_MS), timeoutMs: JEV_MODERATION_MS });
+    if (!result.available) {
+      const read = await classifyModeration({ question: MODERATION_QUESTION, kinds: MODERATION_KINDS, text: message });
+      if (!read) return { available: false, verdict: null };
+      // An unsure reading punishes nobody by itself: a person looks at it.
+      return { available: true, verdict: read.kind === "SAFE" || read.confidence >= 0.8 ? read.kind : "AMBIGUOUS" };
+    }
     const answer = result.answers.verdict;
     const choice = answer && typeof answer === "object" && !Array.isArray(answer) ? (answer as Record<string, unknown>).choice : null;
     return { available: true, verdict: typeof choice === "string" && ["SAFE", "ABUSE", "SEVERE", "AMBIGUOUS"].includes(choice) ? choice : "AMBIGUOUS" };

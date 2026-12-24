@@ -1,8 +1,10 @@
-import type { AuditEvent, Room } from "@space/contracts";
+import type { AuditEvent, Room, TaskItem } from "@space/contracts";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import type { SpaceStore } from "@space/runtime";
 import type { NousPaneCheck, NousPaneWatchRepository } from "@space/db";
 import { changedSinceCheck } from "./pane-change-log.js";
+import { nothingLeft, type LeftReport } from "./done-left.js";
+import { armedTrigger } from "./task-waits.js";
 
 // Pane Watch step 4 (plan clipboard:JDehxybeEgwv): one pane's history (created, changes, closes, resumes, moves) from audit_events,
 // and every pane's watch row beside Nous's last check. Read only.
@@ -72,10 +74,31 @@ export async function parkedByNous(store: Pick<SpaceStore, "findLatestAuditEvent
   });
 }
 
+/** Of those, the panes whose newest own report is a done that leaves nothing are finished, not parked; an unread report keeps its pane listed. */
+export async function parkedUnfinished(parked: NousPaneCheck[], lastReport: (paneId: string) => Promise<LeftReport | null>): Promise<NousPaneCheck[]> {
+  const finished = await Promise.all(parked.map((check) => lastReport(check.paneId).then(nothingLeft).catch(() => false)));
+  return parked.filter((_, index) => !finished[index]);
+}
+
 export function parkedPastDateLine(parked: NousPaneCheck[], roomName: (roomId: string) => string): string | null {
   if (!parked.length) return null;
   return `Parked panes past their date, still closed: ${parked.map((check) => `${check.paneId} in ${roomName(check.roomId)} (waited until ${check.nextCheckAt}: ${check.note ?? "no note"})`).join("; ")}. `
     + "Reopen each whose wait still matters with its next step (space_send_to_pane reopens a closed pane); leave the rest, they drop off a day after their date.";
+}
+
+/**
+ * Operator 24/12: closed panes whose own trigger task (date-park-reopen.ts triggerParked) has not fired: named a day after Nous closed them, then once a week,
+ * so a check that misses its event does not leave the work asleep. The two hours span several pane rounds (30 min), so a late round still names them.
+ */
+export async function lateTriggers(store: Pick<SpaceStore, "findLatestAuditEvent">, rooms: Array<{ room: Room; sample: DashboardAgentsSample | null }>, tasks: readonly TaskItem[], at: number): Promise<string | null> {
+  const names = new Map(rooms.filter(({ sample }) => sample).map(({ room }) => [room.id, room.name]));
+  const open = new Set(rooms.flatMap(({ sample }) => sample?.data.filter((pane) => !pane.isClosed).map((pane) => pane.id) ?? []));
+  const late = await Promise.all(tasks.filter((task) => armedTrigger(task) && task.paneId && task.roomId && names.has(task.roomId) && !open.has(task.paneId)).map(async (task) => {
+    const close = await Promise.resolve(store.findLatestAuditEvent?.({ action: "pane.close", targetType: "pane", targetId: task.paneId! }) ?? null).catch(() => null);
+    const age = close?.metadata?.closedBy === "SPACE_CONTROL" ? at - Date.parse(close.createdAt) : 0, day = Math.floor(age / (24 * HOUR));
+    return (day === 1 || (day > 0 && day % 7 === 0)) && age % (24 * HOUR) < 2 * HOUR ? [`${task.paneTitle ?? task.paneId} (${task.paneId}) in ${names.get(task.roomId!)}: "${task.title}" [${task.id}], closed ${day} d`] : [];
+  }));
+  return late.flat().length ? `Closed panes whose trigger has not fired: ${late.flat().join("; ")}. Check each event yourself: it happened → send the pane its next step (space_send_to_pane reopens it); not yet → leave it.` : null;
 }
 
 export const PANE_WATCH_REVIEW_ACTIONS = ["pane.watch.change", "pane.close", "pane.ended", "pane.cli.resume"];

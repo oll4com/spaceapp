@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ClipboardItem, TaskMetadata, ManagedPlanExecution, PaneCliModelSettings, StageModelSelection } from "@space/contracts";
-import { planShownStatus } from "@space/contracts";
+import type { ClipboardItem, PlanStep, TaskMetadata, ManagedPlanExecution, PaneCliModelSettings, StageModelSelection } from "@space/contracts";
+import { CLI_PANE_TYPES, planShownStatus } from "@space/contracts";
 import { api } from "../../api.js";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import {
@@ -24,6 +24,7 @@ import { SPACE_CLIPBOARD_UPDATED_EVENT } from "../clipboard-dock/clipboard-event
 import { canOpenPlanPane, openPlanPane, planAssignee, planOnOpenPane, useOpenPaneNames, useRoomNames } from "../clipboard-dock/plan-assignee.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { isGenericTaskTitle } from "../task-titles/TaskTitleDetails.js";
 import { ManagedPlanProgress } from "./ManagedPlanProgress.js";
 import { PlanScheduledTasks } from "./PlanScheduledTasks.js";
 import { isSameModel, resolveStepModel } from "./plan-model-resolver.js";
@@ -66,7 +67,7 @@ interface DisplayStep {
   id: string;
   order: number;
   title: string;
-  status: "PENDING" | "IN_PROGRESS" | "COMPLETED" | "BLOCKED" | "FAILED";
+  status: PlanStep["status"];
   progress: number;
   agent?: string | null;
   notes?: string | null;
@@ -198,10 +199,7 @@ function resolvePlanDisplaySteps(plan: ClipboardItem): DisplayStep[] {
 function isGenericCliTitle(title?: string | null): boolean {
   if (!title) return true;
   const t = title.trim().toLowerCase();
-  return (
-    t.length < 4 ||
-    /^(?:gemini cli|codex|opencode|qwen|hermes|cli \d+|terminal|bash|zsh|task|untitled|new session|child session)/i.test(t)
-  );
+  return t.length < 4 || isGenericTaskTitle(t) || CLI_PANE_TYPES.some((type) => [type.typeId, type.displayName, type.shortLabel, ...type.aliases].some((name) => name.toLowerCase() === t));
 }
 
 function normalizeTitle(str?: string | null): string {
@@ -1368,7 +1366,7 @@ export function CliPlansMenu({
                           </span>
                           <span className="terminal-plan-graphic-progress-sub">
                             {activePlanSteps.length > 0
-                              ? `${activePlanCompletedSteps} of ${activePlanSteps.length} stages completed${activePlanSteps.some((step) => step.estimated) ? " (estimated from overall progress)" : ""}`
+                              ? `${activePlanCompletedSteps} of ${activePlanSteps.filter((step) => step.status !== "CANCELLED").length} stages completed${activePlanSteps.some((step) => step.estimated) ? " (estimated from overall progress)" : ""}`
                               : formatPlanDate(displayPlan.createdAt || displayPlan.lastUsedAt)}
                           </span>
                         </div>
@@ -1474,7 +1472,7 @@ export function CliPlansMenu({
                                       <span
                                         className={`terminal-plan-step-badge ${isCompleted ? "badge-completed" : isInProgress ? "badge-in-progress" : "badge-pending"}`}
                                       >
-                                        {isCompleted ? "Completed" : isInProgress ? `In Progress ${step.progress > 0 ? `${step.progress}%` : ""}` : "Pending"}
+                                        {isCompleted ? "Completed" : isInProgress ? `In Progress ${step.progress > 0 ? `${step.progress}%` : ""}` : step.status === "CANCELLED" ? "Cancelled" : "Pending"}
                                       </span>
                                     </div>
                                   </div>

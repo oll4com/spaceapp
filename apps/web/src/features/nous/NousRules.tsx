@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { NousRule, NousRuleAnswer, NousRuleFinding, NousRulesView } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockSearch, DockState } from "../dock-kit/DockKit.js";
@@ -24,12 +25,12 @@ const messageOf = (error: unknown, fallback: string) => (error instanceof Error 
 export function NousRules({ active, base }: { active: boolean; base?: string }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const [view, setView] = useState<NousRulesView | null>(null);
+  const [view, setView] = useKeptState<NousRulesView>(`rules.${base ?? "nous"}`);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const load = useCallback(async () => {
     try { setView(keepSame<NousRulesView | null>(await api.nousRules(base))); setError(null); } catch (failure) { setError(messageOf(failure, "The rules could not be loaded.")); }
-  }, [base]);
+  }, [base, setView]);
   const running = view?.review.running ?? false;
   useEffect(() => {
     if (!active) return;
@@ -59,11 +60,11 @@ export function NousRules({ active, base }: { active: boolean; base?: string }) 
         <section aria-label={t("Problems found")}>
           <h3>{t("Problems found")} · {open.length}</h3>
           {open.length === 0 ? <p className="nous-muted">{t("No open problems. The review reads the rules in batches of related rules and asks you here and in the Inbox.")}</p> : null}
-          {open.map((finding) => <Finding key={finding.id} finding={finding} rules={byId} t={t} onDone={load} base={base} />)}
+          <div className="nous-rule-grid">{open.map((finding) => <Finding key={finding.id} finding={finding} rules={byId} t={t} onDone={load} base={base} />)}</div>
           {answered.length ? (
             <details className="nous-rules-answered">
               <summary>{t("Answered")} · {answered.length}</summary>
-              {answered.map((finding) => <Finding key={finding.id} finding={finding} rules={byId} t={t} onDone={load} base={base} />)}
+              <div className="nous-rule-grid">{answered.map((finding) => <Finding key={finding.id} finding={finding} rules={byId} t={t} onDone={load} base={base} />)}</div>
             </details>
           ) : null}
         </section>
@@ -73,7 +74,7 @@ export function NousRules({ active, base }: { active: boolean; base?: string }) 
         <DockSearch value={query} onChange={setQuery} label={t("Search the rules")} placeholder={t("Search the rules")} />
         {view.rules.length === 0 ? <DockState kind="empty" icon={ListChecks} title={t("No rules yet")}
           detail={t("A rule you give Nous in the chat waits here until the review writes it narrowly, with your words and why you gave it.")} /> : null}
-        {shown.map((rule) => <Rule key={rule.id} rule={rule} flagged={flagged.has(rule.id)} t={t} />)}
+        <div className="nous-rule-grid">{shown.map((rule) => <Rule key={rule.id} rule={rule} flagged={flagged.has(rule.id)} t={t} />)}</div>
       </section>
     </div>
   );

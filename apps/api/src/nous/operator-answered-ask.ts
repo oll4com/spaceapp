@@ -23,8 +23,16 @@ export function operatorAnswerTo(item: Pick<SpaceNotification, "id" | "paneId" |
 /** How long an approval answers a new ask that names it for the same target. */
 export const APPROVED_REASK_MS = 24 * 3_600_000;
 
+/** One of the card's own options, alone or with the operator's note after it, as service.answer stores it; free text is none. */
+const pickedOption = ({ status, answer, options }: NousDecision): boolean => status === "ANSWERED" && options.some((option) => answer === option || answer?.startsWith(`${option}: `));
+
+/** The operator's own answer (never an allowance's) to a DESTRUCTIVE card with no action, not carried out yet: nothing ran on it, so one text to a pane may (24/12, nous_decision:a2eb09f2).
+ * A picked option may be a no or a later (nous_decision:7bcefbaf): only orderNamesAct tells, so never call it a yes without that. */
+export const waitingYes = (decision: NousDecision, now: number): boolean => (decision.status === "APPROVED" || pickedOption(decision)) && decision.category === "DESTRUCTIVE"
+  && decision.refs.answeredBy === "OPERATOR" && !decision.action && !decision.outcome && now - Date.parse(decision.answeredAt ?? decision.createdAt) <= APPROVED_REASK_MS;
+
 /** The thing an action acts on: the same target with other words is the same ask. */
-function sameTarget(left: NousDecisionAction, right: NousDecisionAction): boolean {
+export function sameTarget(left: NousDecisionAction, right: NousDecisionAction): boolean {
   if (left.type !== right.type) return false;
   if (left.type === "PANE_TEXT" && right.type === "PANE_TEXT") return left.paneId === right.paneId;
   if (left.type === "COPILOT" && right.type === "COPILOT") return left.copilot === right.copilot && left.itemId === right.itemId;
@@ -59,7 +67,7 @@ export function approvedReaskHold(ask: Parameters<typeof approvedReask>[0], deci
   const approved = approvedReask(ask, decisions, now, trains);
   return approved && { display: `${approved.id} already approved this`, text: `The operator approved ${approved.id} ("${clipText(approved.title, 80)}") at `
     + `${(approved.answeredAt ?? approved.createdAt).slice(11, 16)} UTC and this ask names it for the same target: that yes stands (its outcome: ${approved.outcome ?? "none recorded"}). `
-    + `Carry it out: when its action did not reach its pane or failed, fix the cause and deliver the approved work yourself (space_send_to_pane citing ${approved.id}); `
+    + `Carry it out: when its action did not reach its pane or failed, fix the cause and deliver the approved work yourself (space_send_to_pane ${waitingYes(approved, now) ? `with "effects": ["DESTRUCTIVE"], "operatorDecisionId": "${approved.id}", to one pane` : `citing ${approved.id}`}); `
     + "never ask the operator a second time. A new question on that target is asked on its own, without restating that yes. Nothing asked." };
 }
 

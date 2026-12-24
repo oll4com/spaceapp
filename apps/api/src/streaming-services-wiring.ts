@@ -22,7 +22,7 @@ type StreamingServicesDeps = {
   cliTerminalManager: Pick<CliTerminalManager, "observeRoomScreen" | "getCurrentTurnActivity" | "activeSessionPids">;
 };
 
-/** The streaming services after the system topology in app.ts (moved verbatim, ARCH-001 step 86): the streaming bot service and the streaming
+/** The streaming services after the system health in app.ts (moved verbatim, ARCH-001 step 86): the streaming bot service and the streaming
  *  service with its active-agent count, each injected one kept. Returns both: the request hooks, the platform and admin platform routes read them. */
 export function createStreamingServices(deps: StreamingServicesDeps) {
   const { options, config, store, readClaudeLiveTurns, cliTerminalManager } = deps;

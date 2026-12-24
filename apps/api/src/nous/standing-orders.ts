@@ -1,7 +1,6 @@
-import { claudeModelFamily, cliToggleRuntimeIds, needsYou, planIsParked, type ClipboardItem, type ManagedPlanExecution, type NousDecision, type NousSettings, type NotificationRaiseInput, type NousTurnFacts, type Pane, type RoomAgentEvent, type SpaceNotification, type TaskItem } from "@space/contracts";
-import type { NousLedgerRow, NousPaneCloseout, RailDecisionCount, NousPaneCloseoutsRepository, NousPaneSummaryRow, NousPlanMarksRepository, PaneReport } from "@space/db";
+import { claudeModelFamily, cliToggleRuntimeIds, needsYou, planIsParked, type ClipboardItem, type ManagedPlanExecution, type NousDecision, type NousSettings, type NotificationRaiseInput, type Pane, type TaskItem } from "@space/contracts";
+import type { NousPaneCloseout, NousPaneCloseoutsRepository, NousPaneSummaryRow, NousPlanMarksRepository, PaneReport } from "@space/db";
 import { isCliPane } from "../pane-guards.js"; import { NO_PANE, RUN_FAILED } from "../space-lines.js";
-import { execGit } from "../worktrees/worktree-service.js";
 import { lastPromptAt, OPERATOR_PANE_IDLE_MS, OPERATOR_TURN_GRACE_MS, operatorCloseHold, operatorPaneReason, operatorPromptedLast, operatorWorkHold } from "../queue-operator-grants.js";
 import { durationText, paneLabel } from "./digest.js";
 import { parkedNudge } from "./parked-plans.js";
@@ -10,18 +9,18 @@ import { isNousCard, spaceClosedNotice } from "./pane-notices.js";
 import { nousPlanActivity, openPlanStep, paneInterrupted, renderStandingPlansPrompt } from "./stalled-plans.js";
 import { HARD_HOLDS, stalledHold, type PlanMap } from "./plan-map.js";
 
-// shortcut: a plan record has no SpaceApp scope field, so its text naming SpaceApp code decides; add a scope field if plans get misrouted.
-const spaceAppPlan = (text: string | undefined) => /\bSpaceApp\b|\bapps\/(api|web)\/|\bpackages\/(contracts|db)\//i.test(text ?? "");
-
 /** Standing orders (operator 2026-10-21): each tick Space brings finished CLI panes and stalled plans to Nous in a STANDING turn until handled; close-out state lives in nous_pane_closeouts so a restart loses nothing. */
-import { nothingLeft, leftLine } from "./done-left.js"; import { undatedHold } from "./date-park-reopen.js"; import { awaitsOperator, boardWaitSettled, CLOSEOUT_NEXT, type CloseoutSkip, type PlanOpenCause, neverUsed, datePark, OPEN_STEPS, parkedForOperator, planOpenCause, parkedUntil, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SAVE_YOURSELF, SAVED_CLOSE_IT, reportSettled, savedAskOf, spaceSendsSave, staleAutoQuestion } from "./save-request.js";
+import { nothingLeft, leftLine } from "./done-left.js"; import { reopensOn, triggerEndsMark, triggerParked, type TriggerWaits, undatedHold } from "./date-park-reopen.js"; import { awaitsOperator, boardWaitSettled, CLOSEOUT_NEXT, type CloseoutSkip, type PlanOpenCause, neverUsed, datePark, OPEN_STEPS, parkedForOperator, planOpenCause, parkedUntil, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SAVE_YOURSELF, SAVED_CLOSE_IT, reportSettled, savedAskOf, spaceSendsSave, staleAutoQuestion } from "./save-request.js";
 import { ranOneOff, taskHoldsPane, taskKeepsPaneOpen } from "./tool-guards.js"; import { waitsForTrigger } from "./task-waits.js"; import { closeoutKeepsOpen, markKeepsAfterTaskRun, markKeepsForTaskOnly } from "./pane-later-holds.js";
 import { createUnansweredWaits } from "./unanswered-waits.js"; import type { NousTurnItem } from "./turn-items.js";
 import { IDLE_GUARD_HELD, idleGuardHeld, idlePaneItems, type IdleScorePane } from "./idle-pane-round.js"; import { quote, sweepSeenKey } from "./requests-waiting.js"; import { hhmm, nousRequestsSweep, requestShape, type SweepRequest, type SweepRequests } from "./requests-sweep.js";
 import { heldForOpeningTurn, NOUS_SWEEP_PANE_TITLE, WORK_PANE_MODEL, type WorkPaneType, sweepAreaTouched, sweepModel, sweepPane, sweepPaneType, workPaneType, freshPanes, FRESH_PANE_MS, utilizationUrgency } from "./utilization.js";
 
 export { NOUS_SWEEP_PANE_TITLE, sweepPane };
-import { localDayHour, NOUS_REVIEW_WINDOW_MS, renderDailyReview, requestKey, type NousDeferral } from "./daily-review.js";
+import { requestKey } from "./daily-review.js";
+import { dailyReviewTurn, type DailyReviewSources, type StandingResult } from "./daily-review-turn.js";
+import type { SweepGit } from "./sweep-git.js";
+export { NOUS_REVIEW_MAX_FAILED, type StandingResult } from "./daily-review-turn.js";
 import { nousPace, turboStandingOrders } from "./turbo.js"; import { KEEP_VERDICTS, unasked, waitingPanes } from "./waiting-panes.js"; import { quotaPool } from "./quota-handover.js"; import { changedSinceCheck, type PaneChangeLog } from "./pane-change-log.js";
 import { COPILOT_SOURCES } from "./copilot-questions.js"; import { createCopilotRound, type CopilotRoundStore } from "./copilot-round.js"; import { copilotPaneKept } from "./copilot-queue.js";
 export { NOUS_SAVE_REQUEST, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT } from "./save-request.js";
@@ -48,9 +47,6 @@ const SAVED_PASSES = new Set<CloseoutSkip>(["awaits-operator", "keep-open", "unk
 const BOARD_WAITS = new Set(["OPERATOR", "DATE", "PROMOTE", "THIRD_PARTY"]);
 const OPEN_PLAN = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
-/** R10-19: the daily review's turns that may fail in one local day before it waits for the next (the first ask and 2 retries). */
-export const NOUS_REVIEW_MAX_FAILED = 3;
-
 export type { CloseoutSkip, SweepRequest };
 /** A browser tab count above this shows on the pane's line, so Nous has the finished tabs closed (browser hygiene, operator 27/10). */
 export const NOUS_TABS_SHOWN_ABOVE = 3;
@@ -58,7 +54,7 @@ export const NOUS_TABS_SHOWN_ABOVE = 3;
 /** A pane's live browser from the census records: tab count, who holds it ("unknown" on a failed read keeps it open) and when it last moved. */
 export interface CloseoutBrowser { tabs: number; held: "control" | "handoff" | "vault" | "unknown" | null; activeAt: string | null }
 
-export interface CloseoutContext {
+export interface CloseoutContext extends TriggerWaits {
   /** When the pane's current state began (agents-dashboard `since`). */
   since(paneId: string): string | null;
   /** Live pane browsers by pane id; null when they could not be read (then no pane without a CLI is listed). */
@@ -149,7 +145,7 @@ export function closeoutSkipReason(input: BoardPaneInput, ctx: CloseoutContext):
   const operatorWaits = input.decisions.length > 0 || input.copilotItems.length > 0 || input.notifications.some((item) => !isNousCard(item));
   // Operator 28/11 nous_msg:57f3908d: a waiting, needs-decision or blocked report idle 30+ min with nothing open for the operator is finished; an AUTO QUESTION is gone once idle/done (30/11 Cody).
   const settled = !promptedLast && !operatorWaits && Boolean(input.report) && (reportSettled(input.report!, input.report, ctx.since(pane.id), ctx.now) || staleAutoQuestion(input.report, state));
-  if (savesToMemory(pane) && !settled && (operatorWaits || !parkedUntil(input, ctx.now)) && awaitsOperator(input.report, promptedLast)) return park ? "operator-park" : "awaits-operator";
+  if (savesToMemory(pane) && !settled && (operatorWaits || !reopensOn(input, ctx)) && awaitsOperator(input.report, promptedLast)) return park ? "operator-park" : "awaits-operator";
   const since = closeoutSince(input, ctx);
   if (!since) return "unknown";
   // 13/11 Eva/Andy: closed 18 s after Nous typed its plan step, the dashboard still read done. A prompt since it finished, or one to come, is work.
@@ -160,7 +156,7 @@ export function closeoutSkipReason(input: BoardPaneInput, ctx: CloseoutContext):
   if (check?.verdict && KEEP_VERDICTS.has(check.verdict) && check.nextCheckAt && Date.parse(check.nextCheckAt) > ctx.now && !markKeepsForTaskOnly(check, pane, ctx.tasks)
     && !markKeepsAfterTaskRun(check, pane, ctx.taskRunAt?.get(pane.id), ctx.promptedAt?.(pane.id) ?? -Infinity, since)
     // REVIEW 15/12 (13 panes idle past 60 min): a dated wait on a finished CLI pane already saved holds nothing; its task or follow-up reopens the work. KEEP_OPEN still holds.
-    && !(check.verdict === "WAITING_DATE" && pane.mode === "TERMINAL" && (ctx.saved?.(pane.id) || datePark(check, ctx.now)))) return paneWorkUnfinished(input) ? "plan-open" : "keep-open";
+    && !(check.verdict === "WAITING_DATE" && pane.mode === "TERMINAL" && (ctx.saved?.(pane.id) || datePark(check, ctx.now))) && !triggerEndsMark(check.verdict, pane, ctx)) return paneWorkUnfinished(input) ? "plan-open" : "keep-open";
   // Only Nous's own card waits on a finished pane: Nous re-checks it instead of keeping the pane.
   const wait = reportedFinished(input) ? 0 : ctx.finishedAfterMs;
   if (input.notifications.length) {
@@ -171,11 +167,11 @@ export function closeoutSkipReason(input: BoardPaneInput, ctx: CloseoutContext):
   if (ctx.executions.some((execution) => execution.paneId === pane.id)) return "managed";
   // 2026-11-25 REVIEW: never close or hand out a pane whose worktree still holds uncommitted changes or unmerged commits.
   if (ctx.pendingWorktrees?.has(pane.id) || (ctx.pendingWorktrees === null && isCliPane(pane))) return "pending-deliverables";
-  if (paneWorkUnfinished(input) && !parkedUntil(input, ctx.now)) return "plan-open";
+  if (paneWorkUnfinished(input) && !reopensOn(input, ctx)) return "plan-open";
   const summary = latestSummary(pane.id, ctx.summaries);
   const fresh = ctx.now - Date.parse(since) < wait;
   // The board's wait is a model's reading: once the pane is finished long enough Nous re-checks it.
-  if (summary && BOARD_WAITS.has(summary.waitsOn) && summary.generatedAt >= since) return fresh ? "board-waits" : "board-check";
+  if (summary && !ctx.triggered?.has(pane.id) && BOARD_WAITS.has(summary.waitsOn) && summary.generatedAt >= since) return fresh ? "board-waits" : "board-check";
   if (fresh) return "fresh";
   return null;
 }
@@ -243,8 +239,6 @@ export function verifyMemorySave(reports: PaneReport[], since: string, lastAnswe
   return after.some((report) => SAVED_WORDS.test(`${report.summary}\n${report.body ?? ""}`)) ? "saved" : null;
 }
 
-export type StandingResult = "STARTED" | "QUEUED" | "OFF" | "PAUSED";
-
 export interface StandingOrdersDeps {
   closeouts: NousPaneCloseoutsRepository;
   afterWatch?: import("./watched-429.js").AfterWatch;
@@ -287,7 +281,7 @@ export interface StandingOrdersDeps {
   /** Plan clipboard:CTVaL1V3kAFM step 8: whether the pane's turn runs now, read right before closePane (the tick's snapshot is older). */
   paneWorking?(pane: Pane): Promise<boolean>;
   /** The pane's newest own work report (space_close_pane's open-work guard reads the same one); null when none. */
-  lastWorkReport?(owner: string, paneId: string): Promise<{ status: string; at: string; summary: string; left?: string[] | null; needs?: string | null } | null>;
+  lastWorkReport?(owner: string, paneId: string): Promise<{ status: string; at: string; summary: string; left?: string[] | null; needs?: string | null; next?: string | null } | null>;
   /** Starts the STANDING turn (or the Away HEARTBEAT round, or the daily REVIEW) with this text (service.standing). */
   standing(owner: string, reason: "STANDING" | "HEARTBEAT" | "REVIEW", text: string, options?: { meta?: Record<string, unknown>; items?: NousTurnItem[] }): Promise<StandingResult>;
   /** R13-9: what waits for the operator (open decisions, needs-you cards, held copilot questions past their hour), their clock, the last list posted. */
@@ -298,47 +292,7 @@ export interface StandingOrdersDeps {
     lastAt(owner: string): Promise<string | null>;
   };
   /** The daily self-review's sources (operator decision 2026-10-24): the owner's turn facts and decisions, and their working time zone. */
-  review?: {
-    facts(owner: string, since: string): Promise<NousTurnFacts[]>;
-    decisions(owner: string): Promise<NousDecision[]>;
-    /** Nous's NOUS notifications (cards and focus requests), for the review's questions to the operator. */
-    cards?(owner: string): Promise<SpaceNotification[]>;
-    /** R20-asks-1: the owner's browser handoff notices. */
-    handoffs?(owner: string): Promise<SpaceNotification[]>;
-    /** 2/11 rule 6: the owner's notifications since then (every source). */
-    needsYou?(owner: string, since: string): Promise<SpaceNotification[]>;
-    /** Plan clipboard:7L5KyWp3kQsP step 5: the copilots' and the agents' cards (held copilot questions, needs-you without "Checked first"). */
-    asks?(owner: string): Promise<SpaceNotification[]>;
-    /** R65 (goal ee5a573e β): the window's cards held because Space had the answer, and the lessons of that kind. */
-    cardHolds?(owner: string, since: string): Promise<{ rule: number; memory: number; lessons: string[] }>;
-    /** The operator's answers in every copilot rail (goal 7365014c-b); absent where Space has no database. */
-    rails?(owner: string, since: string): Promise<RailDecisionCount[]>;
-    /** Goal 7365014c-e: the decision ledger's rows since then. */
-    ledger?(owner: string, since: string): Promise<NousLedgerRow[]>;
-    /** Queue item 21: the room monitor's events of the owner's rooms (the unblocking sample). */
-    waits?(owner: string, since: string): Promise<RoomAgentEvent[]>;
-    timeZone(owner: string): Promise<string>;
-    /** R11-2 (5): the failed space_db_query tool rows since then (their PostgreSQL code and guessed name). */
-    dbFailures?(owner: string, since: string): Promise<Array<{ dbCode: string; dbGuess?: string | null }>>;
-    /** R17-6: the day's failed space_mail_read calls' mailCode. */
-    mailFailures?(owner: string, since: string): Promise<string[]>;
-    /** Sentry plan step 8: the review's Sentry lines (new issues per release deployed since then). */
-    sentry?(since: string): Promise<string[]>;
-    /** RSI: the change ledger's lines for the review (rsi/review.ts). */
-    rsi?(owner: string): Promise<string[]>; paneWatch?(owner: string, since: string): Promise<string[]>; // Pane Watch step 11
-    /** R11-7: whether the turn wrote its findings: a space_files_write to nous/upgrades/queue.md or a space_note that went through. */
-    turnWrote?(owner: string, turnId: string): Promise<boolean>;
-    /** R10-19: a REVIEW turn of the owner runs or waits in the queue now (the service's own retry included). */
-    busy?(owner: string): boolean;
-    /** Load (plan clipboard:f4SH36t3fJ6c): the reviewed day's average utilization against the day before. */
-    load?(owner: string): Promise<string | null>;
-    /** Plan clipboard:ctqx7SPqkWR2 step 6: the token table (Nous per turn kind and goal, the most expensive panes, 5-hour peaks). */
-    tokens?(owner: string, since: string): Promise<string | null>;
-    /** D (plan clipboard:ZWJJdBgHm64Z): the In progress counts kept at 09:00 and 21:00, and the open requests with no act for 6 hours. */
-    requests?(owner: string, since: string): Promise<NonNullable<Parameters<typeof renderDailyReview>[0]["requests"]>>;
-    /** R22-5: the DATE waits and time follow-ups Nous set since then (its tool rows' meta.deferral). */
-    deferrals?(owner: string, since: string): Promise<NousDeferral[]>;
-  };
+  review?: DailyReviewSources;
   /** The pane round's inbox line when panes are due (pane-watch.ts), every 30 minutes. */
   paneRound?(owner: string, rooms: PaneBoardSnapshot["rooms"]): Promise<string | null>;
   /** `soon`: the line starts its turn within seconds, not after the inbox debounce (a pane that just finished). */
@@ -360,10 +314,11 @@ export interface StandingOrdersDeps {
   sweep?(owner: string): Array<{ key: string; text: string }> | Promise<Array<{ key: string; text: string }>>;
   /** Where clean sweep marks (owner + sweep key → { at, head }) and copilot-round.ts's 4 h slots outlive an API restart; in memory only without them. */
   cleanSweepStore?: { read(): Promise<Record<string, CleanSweepMark>>; write(entries: Record<string, CleanSweepMark>): Promise<void> }; copilotRoundStore?: CopilotRoundStore;
-  /** Current dev HEAD and files changed between two heads, so a clean sweep area re-opens as soon as dev touches it. */
-  sweepGit?: { head(): Promise<string | null>; changed(fromHead: string, toHead: string): Promise<string[] | null> };
+  sweepGit?: SweepGit;
   /** Engineer Copilot (plan clipboard:Gi_zzOto4H1X S7): with a lead pane, SpaceApp plans and backlog lines are submitted as projects instead of handed to panes; null without one. */
   engineer?(owner: string): Promise<{ holds(pieceKey: string): boolean; submit(piece: { key: string; title: string; text: string; planId: string | null }): Promise<void> } | null>;
+  /** Whether a plan's text is work on SpaceApp's own code (a plan record has no scope field); unread it is not, and the plan goes to a pane. */
+  spaceAppPlan?(text: string): Promise<boolean>;
   /** Opens a new CLI pane in a room with free slots on utilization.ts WORK_PANE_MODEL[type], titled NOUS_SWEEP_PANE_TITLE unless `work` (a backlog piece or plan); null when none opened. */
   openSweepPane?(owner: string, type: WorkPaneType, work: boolean): Promise<{ roomId: string; paneId: string } | null>;
   /** R35-1 (stuck-panes.ts): the owner's CLI panes frozen on a spinner, or never taking a queued text, for 30 minutes. */
@@ -390,29 +345,10 @@ export const NOUS_FINISHED_KEY = "finished:";
 export const SWEEP_CLEAN_TTL_MS = 24 * 60 * MINUTE;
 /** A clean mark; with `pane` it is instead a sweep handed to that pane at `at` and not settled yet (kept so an API restart does not lose it). */
 export interface CleanSweepMark { at: number; head: string | null; pane?: string }
-/** A sweep that stopped on its provider or names a merge-queue ticket did not prove its area clean. */
-const SWEEP_NOT_CLEAN = /\b(?:503|429|unavailable|rate[ -]?limit(?:ed)?|usage limit|quota (?:exceeded|exhausted)|resource[ _]?exhausted|overloaded|no accounts?)\b|q-\d{8}-|όριο|σταμάτησε λόγω/i;
-/** A sweep's DONE without a ticket is clean unless it names a provider error or limit. */
-export const isCleanSweepReport = (report: Pick<PaneReport, "status" | "summary" | "ticket">): boolean =>
-  report.status === "DONE" && !report.ticket && !SWEEP_NOT_CLEAN.test(report.summary);
+/** A sweep proved its area clean when it finished without a ticket and stated that nothing is left (`--left none`). */
+export const isCleanSweepReport = (report: Pick<PaneReport, "status" | "ticket" | "left">): boolean =>
+  report.status === "DONE" && !report.ticket && report.left?.length === 0;
 
-/** Git reader for clean-sweep invalidation: tracks refs/heads/dev (fallback origin/dev, HEAD) and lists files changed between two commits. */
-export function createSweepGit(root: string): NonNullable<StandingOrdersDeps["sweepGit"]> {
-  return {
-    async head() {
-      for (const ref of ["refs/heads/dev", "refs/remotes/origin/dev", "HEAD"]) {
-        const out = await execGit(root, ["rev-parse", "--verify", ref], 3_000);
-        if (out.code === 0 && out.stdout.trim()) return out.stdout.trim();
-      }
-      return null;
-    },
-    async changed(fromHead, toHead) {
-      if (fromHead === toHead) return [];
-      const out = await execGit(root, ["diff", "--name-only", `${fromHead}..${toHead}`], 5_000);
-      return out.code === 0 ? out.stdout.split("\n").map((line) => line.trim()).filter(Boolean) : null;
-    }
-  };
-}
 const where = (input: BoardPaneInput) => `${input.room.name}/${paneLabel(input.pane)}`;
 
 export function createStandingOrders(deps: StandingOrdersDeps) {
@@ -528,56 +464,6 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
   const settled = new Map<string, string>();
   const warn = (details: Record<string, unknown>, message: string) => deps.log?.warn(details, message);
 
-  /** Starts today's review turn when it is due and none ran today (the facts rows say, so a restart asks nothing twice). */
-  async function dailyReviewTurn(owner: string, hour: number, at: number): Promise<StandingResult | null> {
-    const zone = await deps.review!.timeZone(owner).catch(() => "UTC");
-    const local = localDayHour(at, zone);
-    if (local.hour < hour || settled.get(owner) === local.day) return null;
-    const since = new Date(at - NOUS_REVIEW_WINDOW_MS).toISOString();
-    const facts = await deps.review!.facts(owner, since);
-    // A FAILED or STOPPED REVIEW is no review: the next tick asks again, at most 3 such rows a day.
-    const today = facts.filter((turn) => turn.reason === "REVIEW" && localDayHour(Date.parse(turn.startedAt), zone).day === local.day);
-    // A TIMEOUT counts as the day's review only when it wrote findings; else it is retried under the same cap.
-    const wrote = async (turn: NousTurnFacts) => deps.review!.turnWrote ? await deps.review!.turnWrote(owner, turn.turnId).catch(() => true)
-      : ["space_note", "space_files_write"].some((name) => (turn.tools[name]?.calls ?? 0) > (turn.tools[name]?.failed ?? 0));
-    const bareTimeouts: NousTurnFacts[] = [];
-    for (const turn of today.filter((entry) => entry.status === "TIMEOUT")) if (!(await wrote(turn))) bareTimeouts.push(turn);
-    const failed = [...today.filter((turn) => turn.status === "FAILED" || turn.status === "STOPPED"), ...bareTimeouts].sort((a, b) => a.endedAt.localeCompare(b.endedAt));
-    if (today.length > failed.length) { settled.set(owner, local.day); reviewed.set(owner, local.day); return null; }
-    if (failed.length >= NOUS_REVIEW_MAX_FAILED || bareTimeouts.length >= 2) {
-      settled.set(owner, local.day);
-      reviewed.set(owner, local.day);
-      warn({ owner, day: local.day, failed: failed.length, timeouts: bareTimeouts.length }, "Nous daily review failed 3 times (or timed out twice without writing) today: no more retries until tomorrow.");
-      return null;
-    }
-    // Asked already: only a failure that ended after the ask, with no REVIEW running or queued (its own retry), asks again.
-    if (reviewed.get(owner) === local.day) {
-      const newest = failed.at(-1);
-      if (!newest || Date.parse(newest.endedAt) < (askedAt.get(owner) ?? 0)) return null;
-      reviewed.delete(owner);
-    }
-    if (deps.review!.busy?.(owner)) return null;
-    const load = await deps.review!.load?.(owner).catch(() => null);
-    const tokenTable = await deps.review!.tokens?.(owner, since).catch(() => null);
-    const text = [renderDailyReview({ facts, decisions: await deps.review!.decisions(owner).catch(() => []),
-      cards: await deps.review!.cards?.(owner).catch(() => []) ?? [], ...(deps.review!.rails ? { rails: await deps.review!.rails(owner, since).catch(() => null) } : {}),
-      ...(deps.review!.ledger ? { ledger: await deps.review!.ledger(owner, since).catch(() => []) } : {}),
-      ...(deps.review!.waits ? { waits: await deps.review!.waits(owner, since).catch(() => []) } : {}),
-      ...(deps.review!.dbFailures ? { dbFailures: await deps.review!.dbFailures(owner, since).catch(() => []) } : {}),
-      ...(deps.review!.mailFailures ? { mailFailures: await deps.review!.mailFailures(owner, since).catch(() => []) } : {}),
-      ...(deps.review!.sentry ? { sentry: await deps.review!.sentry(since).catch(() => ["- Not read: the Sentry reading failed."]) } : {}),
-      ...(deps.review!.rsi ? { rsi: await deps.review!.rsi(owner).catch(() => []) } : {}), ...(deps.review!.paneWatch ? { paneWatch: await deps.review!.paneWatch(owner, since).catch(() => ["- Not read: the Pane Watch reading failed."]) } : {}),
-      ...(deps.review!.handoffs ? { handoffs: await deps.review!.handoffs(owner).catch(() => []) } : {}),
-      ...(deps.review!.needsYou ? { needsYou: await deps.review!.needsYou(owner, since).catch(() => []) } : {}),
-      ...(deps.review!.asks ? { asks: await deps.review!.asks(owner).catch(() => []) } : {}),
-      ...(deps.review!.cardHolds ? { cardHolds: await deps.review!.cardHolds(owner, since).catch(() => undefined) } : {}),
-      ...(deps.review!.requests ? { requests: await deps.review!.requests(owner, since).catch(() => undefined) } : {}),
-      ...(deps.review!.deferrals ? { deferrals: await deps.review!.deferrals(owner, since).catch(() => []) } : {}), since, day: local.day, hour }), load, tokenTable].filter(Boolean).join("\n\n");
-    const result = await deps.standing(owner, "REVIEW", text);
-    if (result === "STARTED" || result === "QUEUED") { reviewed.set(owner, local.day); askedAt.set(owner, at); }
-    return result;
-  }
-
   // 17/11 REVIEW (16/11: a follow-up rewritten ×22 while it waited on the operator until 09:07 WIB): what an open dated follow-up holds is no push item.
   const heldBy = async (owner: string) => {
     const holds = deps.datedHolds ? await deps.datedHolds(owner).catch(() => new Set<string>()) : new Set<string>();
@@ -589,11 +475,11 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     for (const { sample } of snapshot?.rooms ?? []) { const detail = sample?.details[paneId]; if (detail) return detail.since ?? null; }
     return null;
   }
-  function closeoutContext(snapshot: Awaited<ReturnType<StandingOrdersDeps["collect"]>>, orders: NousSettings["standingOrders"], at: number, rows: ReadonlyMap<string, NousPaneCloseout>): CloseoutContext {
+  async function closeoutContext(owner: string, snapshot: Awaited<ReturnType<StandingOrdersDeps["collect"]>>, panes: BoardPaneInput[], orders: NousSettings["standingOrders"], at: number, rows: ReadonlyMap<string, NousPaneCloseout>): Promise<CloseoutContext> {
     const since = (paneId: string) => sampleSince(snapshot, paneId);
     // The save request's own text is typed just before its row is stamped: only a prompt after it is new work.
     const promptedAt = (paneId: string) => standing(rows.get(paneId)) ? -Infinity : lastPromptAt(paneId);
-    return { since, tasks: snapshot.tasks, executions: snapshot.executions, summaries: snapshot.summaries, now: at, finishedAfterMs: orders.finishedAfterMinutes * MINUTE, closeOperatorPanes: orders.closeOperatorPanes, plans: snapshot.plans,
+    return { since, tasks: snapshot.tasks, triggered: await triggerParked(panes, snapshot.tasks, snapshot.plans, async (paneId) => await deps.lastWorkReport?.(owner, paneId) ?? null), executions: snapshot.executions, summaries: snapshot.summaries, now: at, finishedAfterMs: orders.finishedAfterMinutes * MINUTE, closeOperatorPanes: orders.closeOperatorPanes, plans: snapshot.plans,
       // nous_msg:d88f2456: with "Close your own panes too" on, their prompt keeps an idle pane theirs only OPERATOR_PANE_IDLE_MS (operatorCloseHold).
       operatorPromptedLast: (paneId) => operatorPromptedLast(paneId) && (!orders.closeOperatorPanes || operatorWorkHold(paneId, false, since(paneId), at, snapshot.paneIdleMs ?? OPERATOR_PANE_IDLE_MS) !== null),
       operatorPane: (pane) => operatorCloseHold(pane, orders.closeOperatorPanes, false, since(pane.id), at, snapshot.paneIdleMs), promptedAt,
@@ -610,7 +496,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     const watched = await deps.watch?.observe(owner, panes, at).catch(() => null) ?? null;
     if (watched && !conserving) await deps.afterWatch?.(owner, panes, watched, snapshot);
     const rows = new Map((await deps.closeouts.list(owner)).map((row) => [row.paneId, row]));
-    const ctx = closeoutContext(snapshot, orders, at, rows);
+    const ctx = await closeoutContext(owner, snapshot, panes, orders, at, rows);
     const parked = new Set(panes.filter((input) => parkedPane(input, ctx)).map((input) => input.pane.id));
     parkedBy.set(owner, parked);
     // Load's own count (nousLiveCounts): open TERMINAL panes outside Agent Proof rooms, not working, not parked.
@@ -691,12 +577,12 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
         // Operator 15/12: a pane whose last own report is not DONE (or that has none) has open work: its line asks for the act that passes, and Space never saves or closes it.
         const readLast = savesToMemory(input.pane) && (skip !== "fresh" || inFlight) && deps.lastWorkReport, last = readLast ? await deps.lastWorkReport!(owner, input.pane.id).catch(() => null) : null;
         const undated = undatedHold(snapshot.plans, input, last, paneSince, at, inFlight?.state === "VERIFIED" ? askAt(inFlight) : undefined); if (undated) { list(input, undated.key, `- ${where(input)} · ${idle} · ${undated.line}`); continue; }
-        if (readLast && !parkedUntil(input, at) && reportUnfinished(input, last)) {
+        if (readLast && !reopensOn(input, ctx) && reportUnfinished(input, last)) {
           list(input, `open:${last?.at ?? "none"}`, `- ${where(input)} · ${idle} · ${last ? `last reported ${last.status.toLowerCase()} at ${hhmm(last.at)} ("${last.summary.replace(/\s+/g, " ")}")` : "no report of its own"}, no done report since: `
             + "its work is not finished (operator 15/12: finished = no open plan step AND its last report done), so no save or close"
             + " → send its next step or \"continue\" (space_send_to_pane), or record its wait (space_pane_checked WAITING_OPERATOR, WAITING_DATE, WAITING_OTHER or BLOCKED with nextCheckInMinutes)");
           continue;
-        } else if (readLast && !parkedUntil(input, at) && last?.status === "DONE" && !nothingLeft(last)) { list(input, `left:${last.at}`, `- ${where(input)} · ${idle} · ${leftLine(last)}`); continue; } // Φ1.5: done-left.ts
+        } else if (readLast && !reopensOn(input, ctx) && last?.status === "DONE" && !nothingLeft(last)) { list(input, `left:${last.at}`, `- ${where(input)} · ${idle} · ${leftLine(last)}`); continue; } // Φ1.5: done-left.ts
         // A finished CLI pane on a pool with no room cannot run its save; space_close_pane saves its reports to Space Memory itself.
         const pool = poolOf(input.pane.id);
         if (!skip && input.pane.mode === "TERMINAL" && pool && spend?.refused?.includes(pool) && inFlight?.state !== "VERIFIED" && (!row?.closedAt || row.closedAt < paneSince!)) {
@@ -728,7 +614,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
             : row.state === "VERIFIED" ? `worked after its save ${row.verifiedMemoryId} (${hhmm(row.updatedAt)})` : `worked after its save was asked (${hhmm(row.retriedAt ?? row.requestedAt)})`;
           if (spaceSendsSave(input.pane, last, tabs(input)) && deps.dispatch && await deps.dispatch(owner, input.room.id, input.pane.id, NOUS_SAVE_TEXT).catch(() => false) !== false) continue;
           list(input, older ? `stale:${row!.updatedAt}` : "ask", `- ${where(input)} · ${idle}${input.pane.mode === "TERMINAL" ? "" : ` · ${input.pane.mode} pane: close it only when its copilot has nothing scheduled`}`
-            + `${task ? ` · task "${task.title}": Space reopens the pane when it runs` : parkedUntil(input, at) ? ` · waits until ${dayHhmm(parkedUntil(input, at)!)}: save and close it now; space_close_pane adds the task that reopens it then` : ""} · ${older ? `${older}, not saved since` : "save not asked yet"}${nothingLeft(last) ? " · its done report leaves nothing (left [])" : ""} → send it exactly "${NOUS_SAVE_TEXT}" (space_send_to_pane, when now)`);
+            + `${task ? ` · task "${task.title}": Space reopens the pane when it runs` : parkedUntil(input, at) ? ` · waits until ${dayHhmm(parkedUntil(input, at)!)}: save and close it now; space_close_pane adds the task that reopens it then` : reopensOn(input, ctx) ? " · waits for an event its trigger task watches: save and close it now; the task goes on with the work when it fires" : ""} · ${older ? `${older}, not saved since` : "save not asked yet"}${nothingLeft(last) ? " · its done report leaves nothing (left [])" : ""} → send it exactly "${NOUS_SAVE_TEXT}" (space_send_to_pane, when now)`);
         }
       }
     }
@@ -769,7 +655,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     let turn: StandingResult | null = null;
     // The daily self-review (operator decision 2026-10-24): once per local day at or after the chosen hour, as a turn of its own.
     if (orders.dailyReview && deps.review) {
-      const review = await dailyReviewTurn(owner, orders.dailyReviewHour, at).catch((error) => { warn({ err: error, owner }, "Nous daily review failed."); return null; });
+      const review = await dailyReviewTurn({ deps, reviewed, askedAt, settled, warn }, owner, orders.dailyReviewHour, at).catch((error) => { warn({ err: error, owner }, "Nous daily review failed."); return null; });
       if (review && review !== "STARTED" && review !== "QUEUED") warn({ owner, review }, "Nous daily review left to the next tick.");
     }
     if (deps.pendings && orders.pendingsHours.length) {
@@ -972,9 +858,9 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
           }
         }
       }
-      const pieces = [...unpaned.map((item) => { const found = snapshot.plans.find((entry) => entry.id === item.plan);
+      const pieces = [...await Promise.all(unpaned.map(async (item) => { const found = snapshot.plans.find((entry) => entry.id === item.plan);
         return { key: item.key, roomId: found?.roomId ?? null, strong: codePlan(found?.minimumModel), text: `Implement the following plan. Plan ID: ${item.plan}`,
-          engineer: spaceAppPlan(found?.text), planId: item.plan!, title: `Plan ${item.plan}: ${found?.title ?? found?.text.split("\n")[0] ?? ""}` }; }),
+          engineer: Boolean(engineer && found && await deps.spaceAppPlan?.(found.text)), planId: item.plan!, title: `Plan ${item.plan}: ${found?.title ?? found?.text.split("\n")[0] ?? ""}` }; })),
         ...backlog.map((entry) => ({ ...entry, roomId: null, strong: entry.strong ?? true, engineer: entry.key.startsWith("upgrade:") || entry.key.startsWith("registry:"), planId: null, title: entry.key })),
         ...dirtySweeps.map((entry) => ({ ...entry, roomId: null, strong: true }))
           .sort((left, right) => (sweptAt.get(`${owner}\u0000${left.key}`) ?? 0) - (sweptAt.get(`${owner}\u0000${right.key}`) ?? 0))].filter((piece) => !holds(piece.key));
@@ -1095,15 +981,15 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
       const settings = await deps.settings(owner);
       const snapshot = await deps.collect(owner);
       const rows = new Map((await deps.closeouts.list(owner)).map((row) => [row.paneId, row]));
-      const ctx = closeoutContext(snapshot, turboStandingOrders(settings), at, rows);
-      return (await Promise.all(boardPanes(snapshot, { showClosed: false }).filter((input) => !roomId || input.pane.roomId === roomId).map(async (input): Promise<RoomCloseout> => {
+      const panes = boardPanes(snapshot, { showClosed: false }), ctx = await closeoutContext(owner, snapshot, panes, turboStandingOrders(settings), at, rows);
+      return (await Promise.all(panes.filter((input) => !roomId || input.pane.roomId === roomId).map(async (input): Promise<RoomCloseout> => {
         const since = closeoutSince(input, ctx);
         const found = closeoutSkipReason(input, ctx);
         // A never-used pane closes with nothing to save, past Nous's own keep-open mark too (operator 7/12 23:49).
         const unused = savesToMemory(input.pane) && (found === null || found === "fresh" || found === "board-check" || found === "keep-open") && neverUsed(input.pane, input.report, ctx.promptedAt?.(input.pane.id) ?? -Infinity, at);
         // Operator 15/12: a pane whose last own report is not DONE never saves nor closes (the close guard, the save guard and space_pane_checked read this);
         // a skip that already holds it (awaits-operator, ...) keeps its own next step, only its close goes.
-        const readLast = !unused && !parkedUntil(input, at) && (found === null || found === "fresh" || found === "board-check" || SAVED_PASSES.has(found)) && savesToMemory(input.pane) && Boolean(deps.lastWorkReport);
+        const readLast = !unused && !reopensOn(input, ctx) && (found === null || found === "fresh" || found === "board-check" || SAVED_PASSES.has(found)) && savesToMemory(input.pane) && Boolean(deps.lastWorkReport);
         const last = readLast ? await deps.lastWorkReport!(owner, input.pane.id).catch(() => null) : null;
         const unfinished = readLast && reportUnfinished(input, last);
         const skip: CloseoutSkip | null = unfinished && !closeoutKeepsOpen(found) ? "plan-open" : found;
@@ -1117,7 +1003,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
           : live ? `save asked ${hhmm(live.retriedAt ?? live.requestedAt)}${standing(live) ? ", not verified" : " predates its last work, not asked since"}` : "save not asked";
         return { pane: input.pane, state: runStopped(input) ? "idle" : input.state, since, idleMinutes: since ? Math.max(0, Math.round((at - Date.parse(since)) / MINUTE)) : null, save, savedAsk: savedAskOf(verified ? askAt(live!) : undefined, since),
           ...(live && live.state !== "VERIFIED" && standing(live) && at - askAt(live) < NOUS_SAVE_WAIT_MS ? { saveAskedAt: new Date(askAt(live)).toISOString() } : {}),
-          closable: unused || skip === "operator-park" || (!unfinished && (passes ? !savesToMemory(input.pane) || verified : SAVED_PASSES.has(skip!) && verified)), skip, ...(skip === "plan-open" ? { planOpen: planOpenCause(found === skip ? input.plan : null, last) } : {}), reopenAt: parkedUntil(input, at) };
+          closable: unused || skip === "operator-park" || (!unfinished && (passes ? !savesToMemory(input.pane) || verified : SAVED_PASSES.has(skip!) && verified)), skip, ...(skip === "plan-open" ? { planOpen: planOpenCause(found === skip ? input.plan : null, last) } : {}), reopenAt: reopensOn(input, ctx) };
       }))).sort((left, right) => (left.since ?? "\uffff").localeCompare(right.since ?? "\uffff"));
     },
     /** With no new work since, a verified save is not asked again, nor an unverified one before NOUS_SAVE_WAIT_MS or a third time; returns each pane's refusal line. */

@@ -50,11 +50,12 @@ const COPILOT_FIELDS: EntryNames = { about: "`about`", why: "`why`", effects: "`
 export const withoutBriefLines = (text: string) => text.replace(BRIEF_LINE, "").trim() || text;
 /**
  * A copilot's ask at its route, where its agent reads the error: its input with what it stated (`stated`, kept on the event's payload) in place
- * of its fields, or the 422 naming the missing one. No `question` means no card, so nothing is asked of it. Effects are not asked of copilots.
+ * of its fields, or the 422 naming the missing one. No `question` means no card now, so nothing is asked of it; its `hands` stay for the card
+ * Space may raise from it later (a re-asked mail). Effects are not asked of copilots.
  */
 export function statedAsk<T extends NeedsYouStated>(source: NotificationSource, input: T, question: string | undefined, text: string): Omit<T, "about" | "why" | "hands"> & { stated?: NeedsYouStated } {
   const { about, why, hands, ...rest } = input;
-  if (!question) return rest;
+  if (!question) return hands ? { ...rest, stated: { hands } } : rest;
   const stated = statedBrief({ about, why }, text);
   const lacks = entryRefusal(source, { question: withoutBriefLines(question) }, stated, COPILOT_FIELDS);
   if (lacks) throw Object.assign(new Error(`${lacks} Nothing asked.`), { statusCode: 422 });

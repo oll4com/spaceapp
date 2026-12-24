@@ -9,11 +9,11 @@ import {
   type TaskItem
 } from "@space/contracts";
 import { redactMemoryText, type SpaceStore } from "@space/runtime";
+import { bridgeOutput } from "./bridge-output.js";
 
 const taskActionBlockPattern = /```space-task-actions\s*([\s\S]*?)```/gi;
 const listPreviewCharacters = 800;
 const getObjectiveCharacters = 6_000;
-const bridgeOutputCharacters = 12_000;
 
 export interface ParsedTaskActionBlock {
   found: boolean;
@@ -227,7 +227,7 @@ export async function executeTaskActionBridge(input: {
 
   return {
     cleanedContent,
-    toolMessageContent: redactMemoryText(lines.join("\n")).slice(0, bridgeOutputCharacters),
+    toolMessageContent: bridgeOutput(lines),
     executedActionCount
   };
 }

@@ -67,6 +67,11 @@ describe("the mobile gate", () => {
     expect(code(await app.inject({ method: "GET", url: "/api/clipboard-items?source=COPY", headers: phone(["read"]) }))).toBe("MOBILE_SCOPE_DENIED");
     expect(code(await app.inject({ method: "GET", url: "/api/clipboard-items?source=PLAN&source=COPY", headers: phone(["read"]) }))).toBe("MOBILE_SCOPE_DENIED");
     expect(code(await app.inject({ method: "GET", url: "/api/user-settings", headers: phone(["read", "act", "decide"]) }))).toBe("MOBILE_SCOPE_DENIED");
+    // Past the gate and the person rule: this owner has no Vault. Setting, resetting and switching off the PIN stay on a computer.
+    const pin = async (path: string, scopes: string[]) => code(await app.inject({ method: "POST", url: `/api/space-vault/pin/${path}`, headers: phone(scopes), payload: {} }));
+    expect(await pin("challenge", ["read", "act"])).toBe("MOBILE_SCOPE_DENIED");
+    expect(["VAULT_NOT_ENROLLED", "VAULT_STORAGE_UNAVAILABLE"]).toContain(await pin("challenge", ["decide"]));
+    for (const path of ["set", "mode", "reset"]) expect(await pin(path, ["read", "act", "decide"]), path).toBe("MOBILE_SCOPE_DENIED");
     expect(code(await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: phone(["read", "act"]), payload: { enabled: false, mayPromote: true } }))).toBe("MOBILE_BODY");
     expect(GATE_CODES).not.toContain(code(await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: phone(["read", "act"]), payload: { dockTabs: { done: false } } })));
     expect(GATE_CODES).not.toContain(code(await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: phone(["read", "act"]), payload: { mediaPresets: [{ label: "Jazz", url: "https://youtu.be/4xDzrJKXOOY" }] } })));

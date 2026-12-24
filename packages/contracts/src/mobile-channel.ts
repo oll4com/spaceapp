@@ -125,6 +125,8 @@ const frameHeaderSchemas = {
     // x-space-client: where the operator writes from (nous-client.ts); it only describes, the device session's app claim decides.
     h: z.object({ "content-type": z.string().max(200).optional(), accept: z.string().max(200).optional(), range: z.string().max(100).optional(),
       "x-space-client": z.string().max(300).optional(),
+      // The protection PIN's one-use grant with the repeated request (VAULT_PIN_GRANT_HEADER); its sealed payload holds about 12 KB.
+      "x-space-pin-grant": z.string().max(20_000).optional(),
       // A linked SpaceApp's id for one act, audited under the same trace on both sides (Space Link Λ4); lnk: never names this side's own req: ids.
       "x-space-link-request": z.string().regex(/^lnk:[A-Za-z0-9_-]{16,64}$/).optional(),
       // A model request a linked SpaceApp lends its Gateway for (plan step 6): the Anthropic API's own headers, never a key.
@@ -235,7 +237,7 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   // The box's capability list for the Nous app's generic cards (plan clipboard:lIJvTm_bz0ck step Β1).
   "GET /api/nous/capabilities": read,
   // The phone's "I learned something" card deletes a skill (plan clipboard:lIJvTm_bz0ck step Δ6).
-  "DELETE /api/nous/skills/:name": act,
+  "GET /api/nous/memory": read, "DELETE /api/nous/skills/:name": act,
   // App parity lets paired phones edit their owner's photos and alarms with act scope.
   "GET /api/nous/media": read, "GET /api/nous/media/:id": read, "GET /api/alarms": read,
   "POST /api/nous/media": act, "POST /api/nous/media/:id/copy": act, "DELETE /api/nous/media/:id": act,
@@ -318,6 +320,9 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "DELETE /api/nous/shared-files/:shareId": act,
   "PATCH /api/nous/settings": { scope: "act", person: true, body: "settingsEnabledAndTabs", autonomySignature: true },
   "POST /api/nous/away": { scope: "act", person: true, body: "awayNoGrant" },
+  // The protection PIN's window on the phone (docs/agents/protection-pin.md): the broker's public key, a challenge and the sealed digits; no other Vault route.
+  "GET /api/space-vault/broker": { scope: "decide", person: true }, "POST /api/space-vault/pin/challenge": { scope: "decide", person: true },
+  "POST /api/space-vault/pin/verify": { scope: "decide", person: true },
   "POST /api/nous/decisions/:id/answer": { scope: "decide", person: true, body: "noAlways", decisionSignature: true },
   "DELETE /api/nous/goals/:id": { scope: "decide", person: true, goalSignature: true },
   "DELETE /api/clipboard-items/:id": { scope: "decide", person: true, planDeleteSignature: true },

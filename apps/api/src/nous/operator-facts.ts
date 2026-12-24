@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isNousRuleTag, MEMORY_TITLE } from "@space/contracts";
 import { questionWordMatch } from "@space/db";
+import { readMemoryFile } from "@space/runtime";
 import { newestOnTopicFirst } from "@space/memory-graph/recency"; // not the index: the graph stays out of startup (tests/memory-graph-startup.test.ts)
 import { fitWhole, indexWords, inSlices, NOUS_RETRIEVED_SECTION_CHARS, rankByWords, rankIndexed, warmFolds, type WordIndex } from "./retrieval.js";
 
@@ -109,7 +110,7 @@ export async function readMemoryEntries(monthlyPath: string): Promise<MemoryEntr
   // The stamp before the text: a save between the two is read again by the next call.
   const stamp = (await Promise.all(paths.map((path) => stat(path).then((file) => `${path} ${file.size} ${file.mtimeMs}`, () => path)))).join("\n");
   if (monthliesKept?.stamp !== stamp) {
-    const text = (await Promise.all(paths.map((path) => readFile(path, "utf8").catch(() => "")))).join("\n");
+    const text = (await Promise.all(paths.map((path) => readMemoryFile(path).catch(() => "")))).join("\n");
     await inSlices(splitBlocks(text), (block) => { const key = blockKey(block); return parsedBlocks.has(key) || parsedBlocks.set(key, parseBlock(block)); });
     monthliesKept = { stamp, entries: memoryEntries(text) };
   }

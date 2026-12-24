@@ -878,18 +878,8 @@ function installFetchFixture(input: {
           status: 200,
           json: async () => ({
             roomId: requestedRoomId,
-            paneId: "pane:room-agent",
-            sessionId: "agent_session:room-agent",
-            threadId: null,
-            status: "IDLE",
-            statusReason: "Room Agent is ready to supervise this room.",
-            modelId: "gpt-5.6-sol",
-            reasoningEffort: "high",
             messages: [],
-            activeMission: null,
-            queuedMissionCount: 0,
-            currentPaneId: null,
-            capabilities: { canSend: true, canStop: false }
+            monitor: { enabled: true, autopilot: true }
           })
         };
       }

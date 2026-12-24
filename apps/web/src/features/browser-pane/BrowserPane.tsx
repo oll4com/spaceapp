@@ -103,6 +103,7 @@ import {
 import type { BrowserPaneKeyboardInput } from "./events.js";
 import { BrowserLiveStatus } from "./BrowserLiveStatus.js";
 import { BookmarksTab } from "../marketing-copilot-pane/BookmarksTab.js";
+import { serverModuleOn } from "../pane-visibility/server-modules.js";
 import { BrowserRouteMenu } from "./BrowserRouteMenu.js";
 import { relativeTime } from "../job-apply-pane/QueueTab.js";
 import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
@@ -324,15 +325,17 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
   const [routeOpen, setRouteOpen] = useState(false);
   const [viewportMenuOpen, setViewportMenuOpen] = useState(false);
   const [bookmarkUrls, setBookmarkUrls] = useState<ReadonlySet<string>>(() => new Set());
+  // The bookmark routes come with the Marketing Copilot module; without it every bookmark control could only fail.
+  const bookmarksOn = serverModuleOn("marketing-copilot");
   // Reloaded when the Bookmarks list closes too: a bookmark deleted there frees the page's star.
   useEffect(() => {
-    if (observerOnly || bookmarksOpen) return;
+    if (observerOnly || bookmarksOpen || !bookmarksOn) return;
     let live = true;
     const load = () => void api.marketingBookmarks().then(({ bookmarks }) => { if (live) setBookmarkUrls(new Set(bookmarks.map((bookmark) => bookmark.url))); }).catch(() => undefined);
     load();
     window.addEventListener(MARKETING_BOOKMARKS_CHANGED_EVENT, load);
     return () => { live = false; window.removeEventListener(MARKETING_BOOKMARKS_CHANGED_EVENT, load); };
-  }, [observerOnly, bookmarksOpen]);
+  }, [observerOnly, bookmarksOpen, bookmarksOn]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useAutoDismiss(error, setError);
@@ -396,6 +399,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     return mobile || (width > 0 && width < NARROW_START_WIDTH) ? "mobile" : defaultViewport;
   };
   const viewport = session?.viewport ?? startViewport();
+  const viewBeforePhoneRef = useRef<{ viewport: BrowserSessionViewport; dimensions?: { width: number; height: number } } | null>(null);
   const activeFrame = frame ?? response?.frame ?? null;
   const statusText = session?.statusReason ?? status?.statusReason ?? t("Browser session");
   const canUseSession = Boolean(session && status?.enabled);
@@ -808,7 +812,10 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     try {
       const nextStatus = await loadSharedBrowserStatus();
       setStatus(nextStatus);
-      const homeUrl = "about:blank";
+      const startNew = () => {
+        if (mobile) viewBeforePhoneRef.current = { viewport: defaultViewport };
+        return api.startBrowserSession(pane.id, { viewport: startViewport(), targetUrl: "about:blank", ownerAgentId: `agent:${agentNumber}` });
+      };
       if (!nextStatus.enabled) {
         setResponse(null);
         setFrame(null);
@@ -819,12 +826,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         // A closed browser (its last tab, Stop, the 30-minute reaper) stays closed on reload, as the API's session route says:
         // +, an address or Start browser starts it (F6, 13/11). Its viewport waits too: the viewport route 404s on it.
         if (!observerOnly && nextResponse.session.status === "ERROR") {
-          nextResponse = await api.startBrowserSession(pane.id, {
-            viewport: startViewport(), targetUrl: homeUrl, ownerAgentId: `agent:${agentNumber}`
-          });
-        }
-        if (mobile && !observerOnly && nextResponse.session.status !== "CLOSED" && nextResponse.session.viewport !== "mobile") {
-          nextResponse = await api.setBrowserViewport(pane.id, "mobile");
+          nextResponse = await startNew();
         }
         applyResponse(nextResponse);
         recordLifecycleDebugEvent({
@@ -847,11 +849,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
           });
           return;
         }
-        const nextResponse = await api.startBrowserSession(pane.id, {
-          viewport: startViewport(),
-          targetUrl: homeUrl,
-          ownerAgentId: `agent:${agentNumber}`
-        });
+        const nextResponse = await startNew();
         applyResponse(nextResponse);
         recordLifecycleDebugEvent({
           type: "session_sync",
@@ -876,16 +874,6 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pane.id]);
 
-  useEffect(() => {
-    if (!mobile || observerOnly || !isVisible || !session || session.status === "CLOSED" || session.viewport === "mobile") return;
-    let cancelled = false;
-    void api.setBrowserViewport(pane.id, "mobile").then((next) => {
-      if (!cancelled) applyResponse(next);
-    }).catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : t("Browser viewport update failed")); });
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mobile, observerOnly, isVisible, pane.id, session?.sessionId, session?.viewport, session?.status]);
-
   // A hidden page (phone screen off, app in the background) needs no frames: the stream reconnects when it shows again.
   // Neither does a pane the operator does not see (another warm room, minimized): hidden panes decoded up to 35 frames a
   // second each (Windows 2/11). The canvas keeps its last frame. Warm change approved by the operator 2/11.
@@ -895,6 +883,30 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     document.addEventListener("visibilitychange", update);
     return () => document.removeEventListener("visibilitychange", update);
   }, []);
+
+  // A phone borrows the page's view while it shows the pane and gives it back after: the desktop kept a phone-shaped page
+  // between black bars. Warm change approved by the operator 23/12.
+  // shortcut: a phone that loses its network first leaves the mobile view, keep the borrowed view on the server if that happens often.
+  const shownOnPhone = mobile && !observerOnly && isVisible && !pageHidden && !pane.isMinimized;
+  useEffect(() => {
+    if (!shownOnPhone || !session || session.status === "CLOSED" || session.viewport === "mobile") return;
+    viewBeforePhoneRef.current = { viewport: session.viewport, dimensions: response?.viewportDimensions };
+    let cancelled = false;
+    void api.setBrowserViewport(pane.id, "mobile").then((next) => {
+      if (!cancelled) applyResponse(next);
+    }).catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : t("Browser viewport update failed")); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownOnPhone, pane.id, session?.sessionId, session?.viewport, session?.status]);
+  useEffect(() => {
+    if (!shownOnPhone) return;
+    return () => {
+      const view = viewBeforePhoneRef.current;
+      viewBeforePhoneRef.current = null;
+      if (view) void api.setBrowserViewport(pane.id, view.viewport, view.dimensions).then(applyResponse, () => undefined);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownOnPhone, pane.id]);
   // Live only for the pane in front of the operator (operator 2/11: "Live only when it is focused on me"): out of their
   // view a pane an agent drives gets Preview (1 fps), any other pane no frames at all.
   const agentDriving = Boolean(browserAgent?.active);
@@ -2029,7 +2041,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
 
   const browserToolbarActions = useMemo<IconToolbarAction[]>(
     () => [
-      {
+      ...(bookmarksOn ? [{
         id: "bookmarks",
         label: t("Browser bookmarks"),
         title: session ? t("Browser bookmarks") : t("Start a browser session before using bookmarks."),
@@ -2039,7 +2051,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         disabled: !session || pending,
         ariaExpanded: bookmarksOpen,
         className: bookmarksOpen ? "selected" : ""
-      },
+      }] : []),
       {
         id: "refresh",
         label: t("Refresh browser frame"),
@@ -2122,7 +2134,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         disabled: !session || pending
       }
     ],
-    [bookmarksOpen, debugOpen, language, observerOnly, pane.title, pending, picking, recording, recordingActionPending, recordingControlsOpen, session, status?.enabled, textInputOpen]
+    [bookmarksOn, bookmarksOpen, debugOpen, language, observerOnly, pane.title, pending, picking, recording, recordingActionPending, recordingControlsOpen, session, status?.enabled, textInputOpen]
   );
   const [browserToolbarStorageKeys] = useState(() => {
     const storageKeys = uiTheme !== "classic"
@@ -2225,7 +2237,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
             const selected = activePageId ? page.pageId === activePageId : page.isActive;
             return (
               <div key={page.pageId} data-browser-page-id={page.pageId} className={`browser-tab${selected ? " selected" : ""}`}
-                onContextMenu={!observerOnly && /^https?:\/\//i.test(page.url ?? "") ? (event) => {
+                onContextMenu={bookmarksOn && !observerOnly && /^https?:\/\//i.test(page.url ?? "") ? (event) => {
                   event.preventDefault();
                   setTabMenu({ page, x: event.clientX, y: event.clientY });
                 } : undefined}>
@@ -2292,7 +2304,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         <form onSubmit={navigate} className="browser-url-form">
           <Globe2 aria-hidden="true" />
           <input name="browser-url" value={url} onChange={(event) => { urlDraftRef.current = event.target.value; setUrl(event.target.value); }} aria-label={t("Browser URL {title}", { title: pane.title })} placeholder={t("Search or enter address")} autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={observerOnly} />
-          {!narrowToolbar ? <button type="button" className={`browser-bookmark-star${pageSaved ? " selected" : ""}`} title={bookmarkLabel} aria-label={bookmarkLabel}
+          {!narrowToolbar && bookmarksOn ? <button type="button" className={`browser-bookmark-star${pageSaved ? " selected" : ""}`} title={bookmarkLabel} aria-label={bookmarkLabel}
             aria-pressed={pageSaved} disabled={observerOnly || !activeTab?.url} onClick={bookmarkPage}><Bookmark aria-hidden="true" /></button> : null}
           <button type="submit" title={t("Navigate browser")} aria-label={t("Navigate browser {title}", { title: pane.title })} disabled={observerOnly || pending || !url.trim()}>
             <Send aria-hidden="true" />
@@ -2372,8 +2384,8 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
                 </label>
                 {narrowToolbar ? <>
                   {navigationButtons(true)}
-                  <button type="button" role="menuitem" aria-label={bookmarkLabel} aria-pressed={pageSaved} disabled={observerOnly || !activeTab?.url}
-                    onClick={bookmarkPage}><Bookmark aria-hidden="true" /><span>{pageSaved ? t("Saved in bookmarks") : t("Save page to bookmarks")}</span></button>
+                  {bookmarksOn ? <button type="button" role="menuitem" aria-label={bookmarkLabel} aria-pressed={pageSaved} disabled={observerOnly || !activeTab?.url}
+                    onClick={bookmarkPage}><Bookmark aria-hidden="true" /><span>{pageSaved ? t("Saved in bookmarks") : t("Save page to bookmarks")}</span></button> : null}
                   <button type="button" role="menuitem" aria-label={t("Network route {title}", { title: pane.title })} aria-expanded={routeOpen} disabled={!status?.enabled}
                     onClick={toggleRoute}><Route aria-hidden="true" /><span>{t("Network route")}</span></button>
                   <button type="button" role="menuitem" aria-label={t("Paste into browser {title}", { title: pane.title })} disabled={pasteDisabled}
@@ -2621,8 +2633,8 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
               {pending || (!status && !error) || (!stopped && !emptyBrowser) ? <><Loader2 className="spin" aria-hidden="true" /><span>{t("Loading browser...")}</span></> : (
                 <>
                   <Globe2 aria-hidden="true" />
-                  <span>{stopped ? t("Browser is stopped.") : t("No open tabs. Use + to open a new tab.")}</span>
-                  {stopped && !observerOnly ? <button type="button" onClick={() => void restartBrowser()} disabled={!status?.enabled}><Play aria-hidden="true" />{t("Start browser")}</button> : null}
+                  <span>{status?.enabled === false ? status.statusReason : stopped ? t("Browser is stopped.") : t("No open tabs. Use + to open a new tab.")}</span>
+                  {stopped && !observerOnly && status?.enabled !== false ? <button type="button" onClick={() => void restartBrowser()} disabled={!status}><Play aria-hidden="true" />{t("Start browser")}</button> : null}
                 </>
               )}
             </div>

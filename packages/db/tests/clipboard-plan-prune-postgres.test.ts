@@ -50,6 +50,9 @@ describe.skipIf(unavailable !== null)(`Clipboard prune on PostgreSQL${unavailabl
     for (let index = 120; index < 240; index += 1) {
       await store.upsertClipboardItem({ ownerUserId: user.id, text: `clip ${index}`, source: "COPY" });
     }
+    expect((await store.listClipboardItems(user.id, { page: 1, pageSize: 100 })).total).toBe(243);
+    await pool.query("UPDATE clipboard_items SET last_used_at = last_used_at - interval '91 days'");
+    await store.upsertClipboardItem({ ownerUserId: user.id, text: "clip new", source: "COPY" });
 
     for (const item of kept) {
       expect(await store.getClipboardItem(user.id, item.id)).toMatchObject({ source: item.source, title: item.title });
@@ -58,6 +61,18 @@ describe.skipIf(unavailable !== null)(`Clipboard prune on PostgreSQL${unavailabl
     expect((await store.listClipboardItems(user.id, { page: 1, pageSize: 100 })).total).toBe(103);
     await store.deleteClipboardItem(user.id, kept[0]!.id);
     expect(await store.getClipboardItem(user.id, kept[0]!.id)).toBeNull();
+  }, 60_000);
+
+  it("drops a clip with a credential as soon as it falls past the newest 100, never a plan or an ordinary clip", async () => {
+    const user = await store.upsertUser({ id: "user:clipsecret", email: "clipsecret@space.local", role: "USER" });
+    const plan = await store.upsertClipboardItem({ ownerUserId: user.id, text: "plan with sk-fake0000fake", source: "PLAN", title: "Plan", minimumModel: "claude-opus-5-5" });
+    const secret = await store.upsertClipboardItem({ ownerUserId: user.id, text: "key sk-fake1111fake", source: "COPY" });
+    for (let index = 0; index < 99; index += 1) await store.upsertClipboardItem({ ownerUserId: user.id, text: `clip ${index}`, source: "COPY" });
+    expect(await store.getClipboardItem(user.id, secret.id)).not.toBeNull();
+    for (let index = 99; index < 110; index += 1) await store.upsertClipboardItem({ ownerUserId: user.id, text: `clip ${index}`, source: "COPY" });
+    expect(await store.getClipboardItem(user.id, secret.id)).toBeNull();
+    expect(await store.getClipboardItem(user.id, plan.id)).not.toBeNull();
+    expect((await store.listClipboardItems(user.id, { page: 1, pageSize: 100, source: "COPY" })).total).toBe(110);
   }, 60_000);
 
   it("closing a plan parked now with an open step keeps its progress; an unparked one goes to 100 (engproj:KPoP9TbbO5Pl)", async () => {

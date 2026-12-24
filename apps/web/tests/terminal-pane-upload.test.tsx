@@ -32,6 +32,7 @@ const terminalAttachConstructionOrder = vi.hoisted(() => [] as Array<"websocket"
 const apiMock = vi.hoisted(() => ({
   cliRuntimes: vi.fn(),
   activeCliSession: vi.fn(),
+  cliLogin: vi.fn(),
   createCliSession: vi.fn(),
   recoveryCliTask: vi.fn(),
   resumeCliSession: vi.fn(),
@@ -1917,6 +1918,35 @@ describe("TerminalPane uploads and paste", () => {
 
     receive({ type: "control_granted", leaseId: "cli_control_lease:fresh", expiresAt: "2026-07-05T00:06:00.000Z" });
     await waitFor(() => expect(sent("input")).toEqual([{ type: "input", data: "hello", leaseId: "cli_control_lease:fresh" }]));
+  });
+
+  it("starts a failed login again in the same pane, never while the login still runs", async () => {
+    const failed = cliSessionResponse("terminal-ws-ticket-login-old", "RUNNING", true, { sessionId: "cli_session:login-old", purpose: "LOGIN" });
+    const retry = cliSessionResponse("terminal-ws-ticket-login-new", "RUNNING", true, { sessionId: "cli_session:login-new", purpose: "LOGIN" });
+    apiMock.cliRuntimes.mockResolvedValue({
+      data: [{ ...failed.runtime, authState: "LOGIN_REQUIRED", canStartLogin: true, status: "DISABLED", statusReason: "Login required" }],
+      checkedAt: "2026-12-23T00:00:00.000Z"
+    });
+    apiMock.activeCliSession.mockResolvedValue(failed);
+    apiMock.cliLogin.mockResolvedValue({ pane: cliPane(), session: retry, reused: true });
+
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    const receive = (status: string) => act(() => {
+      MockWebSocket.instances[0]?.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({ type: "status", status, statusReason: "CLI login did not complete. Retry login in this pane.", exitCode: null })
+      }));
+    });
+    receive("RUNNING");
+    expect(await screen.findByText("Login required")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Log in again" })).toBeNull();
+
+    receive("ERROR");
+    fireEvent.click(await screen.findByRole("button", { name: "Log in again" }));
+
+    await waitFor(() => expect(MockWebSocket.instances.at(-1)?.url).toContain("sessionId=cli_session%3Alogin-new"));
+    expect(apiMock.cliLogin).toHaveBeenCalledWith(cliPane().roomId, "cli:codex", "pane:cli-upload");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Log in again" })).toBeNull());
   });
 
   it("reconnects the same pane to the NORMAL session announced after LOGIN", async () => {
@@ -7486,17 +7516,8 @@ describe("TerminalPane uploads and paste", () => {
     expect(socket.sent.filter((frame) => frame === chord)).toHaveLength(1);
     expect(socket.sent).not.toContain(JSON.stringify({ type: "input", data: "\u001b" }));
 
-    // Operator 22/12: a finished turn whose background shells run on still reads as running; the button opens Claude's shell view.
-    show(prompt);
-    const shells = await screen.findByRole("button", { name: "Show background shells" });
-    expect(shells.getAttribute("data-state")).toBe("running");
-    expect(workingStates.at(-1)).toBe(true);
-    expect(availabilities.at(-1)?.turnRunning).toBe(false);
-    fireEvent.click(shells);
-    expect(socket.sent).toContain(JSON.stringify({ type: "input", data: "\u001b[B\r" }));
-    expect(socket.sent.filter((frame) => frame === chord)).toHaveLength(1);
-
-    show("────\n❯ \n────\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents");
+    // Operator 24/12: a finished turn with only background shells ("· 3 shells ·") is not running.
+    show(`✻ Cogitated for 22s · done 3:56 AM · 1 shell still running\n${prompt}`);
     await waitFor(() => expect(screen.getByRole("button", { name: "Send prompt" }).getAttribute("data-state")).toBe("idle"));
     expect(workingStates.at(-1)).toBe(false);
 

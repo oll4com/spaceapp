@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { InboxEvent, InboxPage, InboxTab, InboxThreadView, InboxTrack, NousDecision, NousOverview, NousPaneBoard, SpaceNotification } from "@space/contracts";
 import { inboxPlainLine, inboxRowTitle, inboxTabOf, inboxThreadCounts, NEEDS_YOU_OPTION_IDS } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { DockButton, DockChips, DockSearch, DockState, useDockConfirm } from "../dock-kit/DockKit.js";
 import { Bell } from "../ui-theme/app-icons.js";
@@ -211,7 +212,7 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate, leave }:
         {/* Operator 16/11 12:41: work in progress has no Done; it leaves when Nous records it done (Not relevant still closes it). */}
         {/* A request with a plan and unread news is marked seen and stays in progress (plan JD8EbQgQdRls §3). */}
         {!thread.closedAt && !asks.length && (group !== "working" || thread.requestNews) ? <DockButton disabled={busy} onClick={() => void act({ verb: "DONE" })}>{t(thread.requestNews || thread.news === "REPORT" ? "Seen it" : "Done")}</DockButton> : null}
-        <DockButton tone="ghost" onClick={() => setExpanded(!expanded)}>{t(expanded ? "Less" : "Details")}</DockButton>
+        <DockButton onClick={() => setExpanded(!expanded)}>{t(expanded ? "Less" : "Details")}</DockButton>
         {!thread.closedAt ? <DockButton disabled={busy} onClick={() => void dismiss()}>{t("Not relevant")}</DockButton> : null}
       </div>
       {followUp ? (
@@ -300,13 +301,13 @@ function InboxThreadHistory({ thread, own }: { thread: InboxThreadView; own?: st
 
 /** The pane board's panes, for the needs-you cards' place lines; read once while a card is shown. */
 export function useNeedsYouPanes(wanted: boolean): Map<string, NeedsYouBoardPane> | undefined {
-  const [board, setBoard] = useState<NousPaneBoard | null>(null);
+  const [board, setBoard] = useKeptState<NousPaneBoard>("paneBoard");
   useEffect(() => {
     if (!wanted) return;
     let cancelled = false;
     void api.nousPaneBoard().then((result: { board: NousPaneBoard }) => { if (!cancelled) setBoard(result.board); }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [wanted]);
+  }, [wanted, setBoard]);
   return useMemo(() => board ? new Map<string, NeedsYouBoardPane>(board.rooms.flatMap((room) => room.panes.map((pane) => [pane.paneId, { ...pane, roomName: room.name, lineLanguage: board.settings.language }] as const))) : undefined, [board]);
 }
 
@@ -328,7 +329,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
   const store = useNotificationStore();
   const [query, setQuery] = useState("");
   const [asked, setAsked] = useState("");
-  const [page, setPage] = useState<InboxPage | null>(null);
+  const [page, setPage] = useKeptState<InboxPage>(asked ? null : "inbox");
   const [older, setOlder] = useState<{ threads: InboxThreadView[]; cursor: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -352,7 +353,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
     api.inbox(asked ? { q: asked } : {}).then((next) => { if (!cancelled) { setPage(next); setError(null); setLeaving(dropSettled); } },
       (failure: unknown) => { if (!cancelled) setError(messageOf(failure, "The inbox could not be loaded. Try again.")); });
     return () => { cancelled = true; };
-  }, [active, asked, store.inbox, revision]);
+  }, [active, asked, store.inbox, revision, setPage]);
   const cursor = older ? older.cursor : page?.cursor ?? null;
   const loadOlder = async () => {
     if (!cursor) return;

@@ -125,10 +125,11 @@ async function mount() {
   await Promise.all([iconPackReady, languagePackReady]);
   if (route === "app") {
     // Uncaught errors reach the server by name and bundle location only (no messages or user content); the desktop app's local log also gets the message, redacted there.
-    const [{ installClientErrorReporter }, { api }] = await Promise.all([
+    const [{ installClientErrorReporter }, { api, setPinPrompt }] = await Promise.all([
       import("./client-error-reporter.js"),
       import("./live-api.js")
     ]);
+    setPinPrompt(async (held) => (await import("./features/vault/pin-dialog.js")).grantWithPin(held));
     installClientErrorReporter({
       // Kept locally even when the server cannot be reached.
       local: (report, message) => (window as unknown as { spaceDesktop?: { reportClientError?: (report: object) => unknown } }).spaceDesktop?.reportClientError?.({ ...report, message }),

@@ -7,13 +7,15 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { registerHeapSnapshotRoutes } from "../src/heap-snapshot-routes.js";
 import { summarizeHeapSnapshot } from "../src/heap-snapshot-summary.js";
 
+// The JIT keeps a GC root on an array its loop still fills, so the array would no longer count under its owner (public CI 23/12).
+const NO_JIT = ["--no-opt", "--no-maglev"];
 const directory = mkdtempSync(join(tmpdir(), "space-heap-test-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 describe("API heap snapshot (PROBLEMS Π12)", () => {
   it("names the object that retains a known allocation, and no string content", async () => {
     const file = join(directory, "known.heapsnapshot");
-    execFileSync(process.execPath, ["-e", `class LeakyCache { constructor() { this.items = []; } }
+    execFileSync(process.execPath, [...NO_JIT, "-e", `class LeakyCache { constructor() { this.items = []; } }
       globalThis.leaky = new LeakyCache();
       for (let i = 0; i < 20000; i++) globalThis.leaky.items.push({ id: i, secret: "sk-secret-" + "x".repeat(40) + i });
       require("node:v8").writeHeapSnapshot(${JSON.stringify(file)});`]);
@@ -37,7 +39,7 @@ describe("API heap snapshot (PROBLEMS Π12)", () => {
 globalThis.repository = makeRepository();
 require("node:v8").writeHeapSnapshot(${JSON.stringify(file)});
 `);
-    execFileSync(process.execPath, [script]);
+    execFileSync(process.execPath, [...NO_JIT, script]);
     const summary = await summarizeHeapSnapshot(file, 10);
     const closure = summary.retainers.find((retainer) => retainer.name === "list()");
     expect(closure).toMatchObject({ name: "list()", type: "closure", at: `${script}:4:18` });

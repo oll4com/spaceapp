@@ -3,7 +3,7 @@
   "apps/web/src/App.tsx": 7221,
   "apps/api/src/nous/tools.ts": 3859,
   "apps/api/src/nous/wiring.ts": 2547,
-  "apps/api/src/nous/standing-orders.ts": 1195,
+  "apps/api/src/nous/standing-orders.ts": 1081,
   "apps/web/src/features/terminal-pane/TerminalPane.tsx": 9521,
   "apps/web/src/features/live-pane/live-session.ts": 7923,
   "packages/db/src/space-store.ts": 18148,

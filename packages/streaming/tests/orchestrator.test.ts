@@ -58,6 +58,14 @@ describe("buildBotSystemPrompt", () => {
     expect(prompt).toContain("LIVE FACTS");
   });
 
+  it("tells the model to answer questions only while the streamer keeps that setting on", () => {
+    const base = context();
+    const chatty = { ...base, settings: { ...base.settings, guardrails: { ...base.settings.guardrails, replyToQuestionsOnly: false } } };
+    expect(buildBotSystemPrompt(base)).toContain("1. Reply only when a viewer asks a question, in any language");
+    expect(buildBotSystemPrompt(base)).not.toContain("occasionally welcome viewers");
+    expect(buildBotSystemPrompt(chatty)).toContain("occasionally welcome viewers");
+  });
+
   it("includes memory summary and instructions", () => {
     const prompt = buildBotSystemPrompt(context({ memorySummary: "The streamer codes in TypeScript.", recentExchange: "a: hi" }));
     expect(prompt).toContain("The streamer codes in TypeScript.");

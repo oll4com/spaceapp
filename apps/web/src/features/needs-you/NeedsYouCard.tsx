@@ -10,6 +10,7 @@ import { goToNeedsYouPane, refreshNotifications } from "../notifications/notific
 import { labelIds } from "../nous/needs-you-ids.js";
 import { useNousUiIds } from "../nous/nous-ui-state.js";
 import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
+import { STEP_LINE } from "../nous-focus/NousFocus.js";
 import { AlertTriangle, ArrowUpRight, Zap, Check, ChevronDown, ChevronUp, CircleHelp, ClipboardCheck, Clock, KeyRound, Mail, MoreHorizontal, MousePointer2, Send, Smartphone, X } from "../ui-theme/app-icons.js";
 import { useAgentLanguage, useUiLanguage, uiServerText, uiSourceLabel, uiText } from "../ui-language/ui-language.js";
 import { NeedsYouChoices, RecommendedBadge, choiceCaption, type NeedsYouChoice, type NeedsYouStudio } from "./NeedsYouChoices.js";
@@ -41,7 +42,7 @@ const [DONE_OK, PROBLEM] = NEEDS_YOU_DONE_ANSWERS;
 /** A card body as markdown, line by line: "• " rows are list items ("Step N:" ones numbered), every other line keeps its break. */
 export function needsYouMarkdown(text: string): string {
   const lines = text.split("\n").map((line) => {
-    const step = /^\s*(?:•\s*)?(?:Step|Βήμα)\s+(\d+)\s*[:.)]\s*(.*)$/i.exec(line);
+    const step = /^\s*(?:•\s*)?\p{L}+\s+(\d+)\s*[:.)]\s*(.*)$/u.exec(line);
     const item = /^\s*•\s*(.*)$/.exec(line);
     return step ? { list: true, text: `${step[1]}. ${step[2]}` } : item ? { list: true, text: `- ${item[1]}` } : { list: false, text: `${line}  ` };
   });
@@ -200,7 +201,6 @@ const linkLabel = (url: string) => { try { const parsed = new URL(url); return `
 /** Only one run of numbered lines is the steps; steps in several places (a Nous card with several items) stay with their text. */
 // format: id-prefix
 const isPageTarget = (target: string | null | undefined) => /^(?:url|tab):/.test(target ?? "");
-const STEP_LINE = /^\s*(?:•\s*)?(?:(?:Step|Βήμα)\s+)?\d+\s*[.):]\s/i;
 function splitSteps(text: string): { why: string; steps: string[] } {
   const lines = text.split("\n");
   const first = lines.findIndex((line) => STEP_LINE.test(line));

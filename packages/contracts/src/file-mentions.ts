@@ -27,7 +27,7 @@ export function findFileMentions(text: string): FileMention[] {
 
 /** The Agent Files folder a mentioned file goes to: interview preparation under Documents/Interviews, the rest under Documents/Reports. */
 export function fileMentionFolder(path: string, hint = ""): string {
-  return /interview/i.test(`${path} ${hint}`) ? "Documents/Interviews" : "Documents/Reports";
+  return hint === "INTERVIEW" || path.split("/").includes("interview-prep") ? "Documents/Interviews" : "Documents/Reports";
 }
 
 /**
@@ -47,6 +47,7 @@ const containsWord = (haystack: string, needle: string) => {
   return false;
 };
 const stemOf = (name: string) => name.replace(/\.[A-Za-z0-9]{1,10}$/, "");
+// format: file-path (the Agent Files root as Space writes a path)
 const AGENT_FILES_AT = /Agent Files\s*[›>»:/]\s*/gi;
 
 /**
@@ -83,15 +84,4 @@ export function needsYouFiles(record: { payload: Record<string, unknown> }): Age
   const files = record.payload.files;
   return Array.isArray(files) ? files.filter((file): file is AgentFileRef => typeof file === "object" && file !== null
     && typeof (file as AgentFileRef).artifactId === "string" && typeof (file as AgentFileRef).name === "string") : [];
-}
-
-// Operator nous_msg:9e8947ef (4/12 14:20 WIB, the CV v9 card with no CV): an ask to approve or review a document carries the document.
-const APPROVE = /\b(?:approve|approval|review|sign[- ]off)\b|εγκρ[ίι]ν|έγκρισ|εγκρισ/iu;
-const DOCUMENT = /\b(?:cv|resume|résumé|documents?|drafts?|pdfs?|decks?|slides|presentation|contracts?|letters?|changelog|mockups?|attachments?)\b|βιογραφικ|έγγραφ|εγγραφ|αρχεί|αρχει|προσχέδι|πρόχειρ|παρουσίασ|σύμβασ|επιστολ|συνημμέν/iu;
-
-/** Why an ask to approve or review a document is refused (it names no file and carries none), or null. */
-export function approvalWithoutFile(text: string, files: readonly unknown[] = []): string | null {
-  if (files.length || findFileMentions(text).length || !APPROVE.test(text) || !DOCUMENT.test(text)) return null;
-  return "It asks the operator to approve or review a document but carries no file, so they cannot read what they approve (operator nous_msg:9e8947ef). "
-    + "Attach each file as artifact:<id> (space_files_list artifacts; a workspace path is filed into Agent Files for you), then ask again.";
 }

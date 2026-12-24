@@ -92,7 +92,7 @@ export async function remakeNeedsYouCard(card: SpaceNotification, readers: Remak
   const kept = prior?.gaps.includes("SUBJECT_FROM_BODY") ? { ...prior, subject: "" } : prior && HANDOFF_CODE.test(prior.subject) ? { ...prior, subject: prior.subject.replace(HANDOFF_CODE, "") } : payload.brief;
   const brief = await readers.brief({ ...card, title: base, body, payload: { ...payload, brief: kept, ...(ask ? { ask } : {}) } });
   const carriedTitle = !title && card.source === "NOUS" && Array.isArray(payload.carried) && brief.subject ? brief.subject.slice(0, 200) : null;
-  const titled = carriedTitle ? { title: carriedTitle, payload: {} as Record<string, unknown> } : withBriefTitle({ title: base, payload: { brief } as Record<string, unknown> });
+  const titled = carriedTitle ? { title: carriedTitle, payload: {} as Record<string, unknown> } : withBriefTitle({ title: base, payload: { brief, ...(title === null ? { asker: payload.asker, raisedTitle: payload.raisedTitle } : {}) } as Record<string, unknown> });
   const words = titled.title !== card.title || body !== card.body || ask !== stored;
   if (!words && isDeepStrictEqual(brief, payload.brief)) return null;
   return { title: titled.title, body, payload: { brief, ...(ask !== stored ? { ask } : {}), ...(typeof titled.payload.raisedTitle === "string" ? { raisedTitle: titled.payload.raisedTitle } : {}),

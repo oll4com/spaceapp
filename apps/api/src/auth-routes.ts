@@ -15,6 +15,7 @@ import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.j
 import type { GoogleAccountBrowserCheckResult } from "./browser-sessions.js";
 import type { SpaceApiConfig } from "./config.js";
 import { completeConnectorCallback, type ConnectorOAuthStateTools, type ConnectorService } from "./dot-connectors.js";
+import { addAccountToMailPanes } from "./mail-copilot/pane-accounts.js";
 import type { GoogleBrowserStatusSummary } from "./google-browser-session-check.js";
 import { isOtherSiteBrowserRequest } from "./http-origin-guard.js";
 import { sendApiError } from "./http-errors.js";
@@ -913,7 +914,8 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     }
     // Email/calendar connections reuse this registered callback; their signed state says so.
     if (connectorStatePurpose((request.query as Record<string, string> | undefined)?.state) === "connector") {
-      return completeConnectorCallback(request, reply, connectorServiceRef.current, { authenticatedOwner: dotsAuthenticatedOwner, state: connectorStateTools });
+      return completeConnectorCallback(request, reply, connectorServiceRef.current, { authenticatedOwner: dotsAuthenticatedOwner, state: connectorStateTools,
+        onNewMailbox: (owner, email) => addAccountToMailPanes(store, owner, email) });
     }
     const query = request.query as Record<string, string> | undefined;
     const code = query?.code;

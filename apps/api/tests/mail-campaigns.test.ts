@@ -114,6 +114,10 @@ describe("Mail Campaigns routes", () => {
       const listApi = `${api}/lists/${encodeURIComponent(list.id)}`;
       expect((await app.inject({ method: "PATCH", url: listCli, headers: agent, payload: { consentBasis: "CONSENT" } })).statusCode).toBe(409);
       expect((await app.inject({ method: "PATCH", url: listApi, headers, payload: { consentBasis: "CUSTOMER" } })).json().list.consentBasis).toBe("CUSTOMER");
+      // The site whose admin window shows a list is its own field: set at creation or later, cleared with null.
+      expect(list.site).toBeNull();
+      expect((await app.inject({ method: "PATCH", url: listCli, headers: agent, payload: { site: "Shop.example" } })).json().list.site).toBe("shop.example");
+      expect((await app.inject({ method: "PATCH", url: listCli, headers: agent, payload: { site: null } })).json().list.site).toBeNull();
 
       // Suppressions apply on import; invalid and duplicate rows are counted.
       expect((await app.inject({ method: "POST", url: `${cli}/suppressions`, headers: agent, payload: { source: "kits-suppression.csv", items: [{ pattern: "@blocked.gr", reason: "DO_NOT_CONTACT" }, { pattern: "nope", reason: "MANUAL" }] } })).json())

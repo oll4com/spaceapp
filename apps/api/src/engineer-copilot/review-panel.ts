@@ -6,15 +6,23 @@ import {
 } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
 import { ProviderFailure } from "../asteroids-arena/providers.js";
+import { loadArenaModelCatalog } from "../benchmark-routes.js";
 import type { CouncilServiceDeps } from "../council/service.js";
 import { execGit, WORKTREES_ROOT } from "../worktrees/worktree-service.js";
 
 // Plan clipboard:wjbcnXYbOZBZ step 2: the worker (Opus) builds; one model of each family judges the committed diff independently and in parallel.
 // A family without a valid verdict stays missing: no substitute model, no smaller panel.
 // Gemini is Hydrogen (operator 22/12): Neon needs a paid account with room.
+/** Used only for a family the live catalog does not list. */
 export const ENGINEER_REVIEW_MODELS: Readonly<Record<EngineerReviewFamily, string>> = {
   CLAUDE: "claude/claude-opus-5-5", CODEX: "codex/gpt-6-astra", GEMINI: "antigravity/gemini-4-hydrogen-high"
 };
+/** Claude and GPT follow Space Gateway's catalog (operator 23/12): the newest Opus and the strongest GPT, which it lists first. */
+export async function engineerReviewModels(catalog: () => Promise<{ models: Array<{ id: string }> }> = loadArenaModelCatalog): Promise<typeof ENGINEER_REVIEW_MODELS> {
+  const { models } = await catalog();
+  const first = (prefix: string) => models.find((model) => model.id.startsWith(prefix))?.id;
+  return { ...ENGINEER_REVIEW_MODELS, CLAUDE: first("claude/claude-opus-") ?? ENGINEER_REVIEW_MODELS.CLAUDE, CODEX: first("codex/") ?? ENGINEER_REVIEW_MODELS.CODEX };
+}
 export type EngineerModelCaller = CouncilServiceDeps["callModel"];
 
 export const engineerReviewPrompt = (project: Pick<EngineerProject, "id" | "title" | "brief">, diff: string) => [
@@ -44,10 +52,10 @@ export function parseEngineerVerdict(answer: string): EngineerReviewVerdict | nu
 // The CLI agent-review bound: a larger diff fails as too_large, not "error".
 export const ENGINEER_REVIEW_PROMPT_MAX_BYTES = REVIEW_PROMPT_MAX_BYTES;
 
-export async function runEngineerReviewPanel(input: { project: Pick<EngineerProject, "id" | "title" | "brief">; commit: string; diff: string; call: EngineerModelCaller; signal: AbortSignal }): Promise<EngineerReview> {
+export async function runEngineerReviewPanel(input: { project: Pick<EngineerProject, "id" | "title" | "brief">; commit: string; diff: string; models: typeof ENGINEER_REVIEW_MODELS; call: EngineerModelCaller; signal: AbortSignal }): Promise<EngineerReview> {
   const prompt = engineerReviewPrompt(input.project, input.diff);
   const reviews = await Promise.all(ENGINEER_REVIEW_FAMILIES.map(async (family): Promise<EngineerReviewEntry> => {
-    const model = ENGINEER_REVIEW_MODELS[family];
+    const model = input.models[family];
     if (Buffer.byteLength(prompt) > ENGINEER_REVIEW_PROMPT_MAX_BYTES) return { family, model, verdict: null, failure: "too_large" };
     try {
       const verdict = parseEngineerVerdict(await input.call({ modelId: model, prompt, role: "member", signal: input.signal, runId: `engineer-review:${input.project.id}:${family}` }));

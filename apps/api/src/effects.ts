@@ -4,7 +4,7 @@ import { controlResourceOperations, type NousDecisionCategory } from "@space/con
  * Plan clipboard:eGnPLOrIPPAU Φ1.6: what a Nous tool or a Space Control operation does, declared by its type in one registry. The approval
  * policy (effectPolicy) reads these effects and the typed allowances, never the words of its arguments.
  */
-export const EFFECTS = ["DESTRUCTIVE", "PAYMENT", "PURCHASE", "EXTERNAL_SEND", "ACCOUNT_CHANGE"] as const;
+export const EFFECTS = ["DESTRUCTIVE", "IRREVERSIBLE", "PAYMENT", "PURCHASE", "EXTERNAL_SEND", "ACCOUNT_CHANGE"] as const;
 export type Effect = (typeof EFFECTS)[number];
 
 const NONE: readonly Effect[] = [];
@@ -47,6 +47,7 @@ export interface EffectDecision { level: "RUN" | "ASK" | "REFUSE"; category: Nou
 export function effectPolicy(effect: Effect, allow?: { neverBuy?: boolean }): EffectDecision {
   switch (effect) {
     case "DESTRUCTIVE":
+    case "IRREVERSIBLE": // The yes needs the protection PIN too (service.answer).
     case "ACCOUNT_CHANGE":
       return { level: "ASK", category: "DESTRUCTIVE" };
     case "EXTERNAL_SEND":

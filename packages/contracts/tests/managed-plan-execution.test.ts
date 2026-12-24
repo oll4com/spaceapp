@@ -53,6 +53,12 @@ describe("managed plan preparation", () => {
       "Protocol tests pass.",
     ]);
   });
+  it("reads Greek stage headings and criteria labels, and no other numbered heading", () => {
+    const result = contracts.preparePlanStages({
+      text: "## ΣΤΆΔΙΟ 1: Σχήμα [gpt-6.1-sol / high]\nΦτιάξε το.\nΟλοκλήρωση  μόνο: Περνούν τα tests.\nΣημείωση: όχι κριτήριο.\n## Phase 2: Other [gpt-6-astra / low]\nChecks: Pass.",
+    });
+    expect(result.stages.map((s) => [s.order, s.title, s.completionCriteria])).toEqual([[1, "Σχήμα", ["Περνούν τα tests."]]]);
+  });
   it("reports missing and conflicting assignments before any execution", () => {
     expect(
       contracts.preparePlanStages({ text: "### Stage 1: Build\nBuild it." })

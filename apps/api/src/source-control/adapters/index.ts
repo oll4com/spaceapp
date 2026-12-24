@@ -38,6 +38,11 @@ export function createRepositoryProvider(provider: RepositoryProviderId, serverU
     identity: () => adapter.identity(), lookup: id => adapter.lookup(id), validateCloneUrl: url => adapter.validateCloneUrl(url),
     // shortcut: GitHub only; Gitea/Forgejo's pull list has no head filter, add theirs when a Gitea project needs the badge.
     pullRequest: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, branch) => adapter.pullRequest(fullName, branch) : undefined,
+    createPullRequest: adapter instanceof ForgeAdapter || adapter instanceof GitLabAdapter ? (repository, input) => adapter.createPullRequest(repository, input) : undefined,
+    pullRequestDetail: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, number) => adapter.pullRequestDetail(fullName, number) : undefined,
+    reviewPullRequest: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, number, input) => adapter.reviewPullRequest(fullName, number, input) : undefined,
+    rerunJob: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, jobId) => adapter.rerunJob(fullName, jobId) : undefined,
+    mergePullRequest: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, number, input) => adapter.mergePullRequest(fullName, number, input) : undefined,
     issues: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, label) => adapter.issues(fullName, label) : undefined,
     pullRequestChecks: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, number) => adapter.pullRequestChecks(fullName, number) : undefined,
     openPullRequests: provider === "github" && adapter instanceof ForgeAdapter ? fullName => adapter.openPullRequests(fullName) : undefined,

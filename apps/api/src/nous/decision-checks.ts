@@ -1,50 +1,42 @@
-import { withHoldCode, type ClipboardItem, type NousDecision, type NousDecisionAction, type NousDecisionOptionId, type NousMessage, type SpaceNotification } from "@space/contracts";
+import { planStepSettled, withHoldCode, type ClipboardItem, type NousDecision, type NousDecisionAction, type NousMessage, type SpaceNotification } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
 import type { TextClassify } from "../text-classifier.js";
 import { cardStems, foldText, titleWords } from "./pane-notices.js";
+import { readsAs } from "./held-once-reads.js";
 import { CARD_ANSWER, SPACE_ANSWERED } from "../space-lines.js";
 export { resetAskHold } from "./failed-signin-reset-ask.js";
 
-/** c596bec3: a predicted approve runs the pane instruction even when the option omits its deletion step. */
-export function predictedPaneText(optionId: NousDecisionOptionId, action: NousDecision["action"] | undefined): string | undefined {
-  return action?.type === "PANE_TEXT" && optionId === "approve" ? action.text : undefined;
-}
-
 // Daily Nous errors 29/11 (nous_msg:35d48a26 «Η έκδοση 0.1.13 δεν έχει όλες τις διορθώσεις που ζήτησα!!!»): decision 18b02cd5 asked to publish
 // Nous Cloud 0.1.13 (alarm fix only) while plan clipboard:_7WsIxNDC_c2 (the a–h fixes) was open, and the card never said they were not in it.
-const PUBLISH = /\b(?:publish\w*|releas\w*|ship(?:ping)?|roll(?:ing)? ?out)\b|(?<!\p{L})(?:δημοσιευ|δημοσιοποι|κυκλοφορ)/u;
 const VERSION = /(?<![\w.])v?\d+\.\d+\.\d+(?![\w.])/;
-const LEAVES_OUT = /\b(?:not (?:yet )?(?:in|included|part of)|leaves? out|left out|next (?:version|release|build)|still open|comes? (?:in|with))\b|(?<!\p{L})(?:δεν (?:περιλαμβαν|περιεχ|εχει|μπαιν|ειναι μεσα)|μενουν|επομεν\p{L}* εκδοσ|ερχ\p{L}* (?:στην|με την))/u;
 
-/** A card asking to publish a version while an open plan on the same product has open steps, and the card names neither the plan nor what it leaves out. */
-export async function releaseLeavesOutHold(card: { title: string; text: string }, loadOpenPlans: () => Promise<ClipboardItem[]>): Promise<[string, string] | null> {
-  const text = foldText(`${card.title}\n${card.text}`);
-  if (!PUBLISH.test(text) || !VERSION.test(text) || LEAVES_OUT.test(text)) return null;
+/** A card asking to act on a version (its title names it, any category but DIRECTION) while an open plan on the same product has open steps the card does not name by id. */
+export async function releaseLeavesOutHold(card: { category: NousDecision["category"]; title: string; text: string }, loadOpenPlans: () => Promise<ClipboardItem[]>): Promise<[string, string] | null> {
+  if (card.category === "DIRECTION" || !VERSION.test(card.title)) return null;
+  const text = `${card.title}\n${card.text}`.toLowerCase();
   // A plan read that fails never blocks the ask.
   const openPlans = await Promise.resolve().then(loadOpenPlans).catch(() => [] as ClipboardItem[]);
   const subject = [...titleWords(foldText(card.title))].filter((word) => !/\d/.test(word));
   const open = openPlans.flatMap((plan) => {
     if (plan.isCompleted || text.includes(plan.id.toLowerCase())) return [];
     const words = titleWords(foldText(plan.title ?? plan.text.slice(0, 120)));
-    const steps = plan.steps.filter((step) => step.status !== "COMPLETED");
+    const steps = plan.steps.filter((step) => !planStepSettled(step));
     return subject.filter((word) => words.has(word)).length >= 2 && steps.length ? [{ plan, steps }] : [];
   });
   if (!open.length) return null;
   const lines = open.map(({ plan, steps }) => `[${plan.id}] "${plan.title ?? plan.text.slice(0, 80)}": ${steps.length} open (${steps.map((step) => step.title).join("; ").slice(0, 400)})`);
-  return ["Held once: say what this version leaves out", `This asks to publish a version while ${lines.join(" · ")}. The operator reads a publish as the version with `
-    + "what they asked for. Say in the body which of these this version has and which it leaves out and where they come (the plan id or «δεν περιλαμβάνει …»), "
+  return ["Held once: say what this version leaves out", `This asks for a yes on a version while ${lines.join(" · ")}. The operator reads that as the version with `
+    + "what they asked for. Say in the body which of these this version has and which it leaves out and where they come, naming the plan's id, "
     + "or finish them first. Then ask again (in this turn it passes). Nothing asked."];
 }
 
 // Daily Nous errors 29/11 (decision 6257f407, predicted yes 85 %, answered «θελω να βρεις τροπο να μεταφερεις τους λογαριασμους που κανω login στο apk»;
 // nous_msg:7b24263b «… που θα συνδέονται αυτόματα με το email pane»): the operator asked for automatic, the pick had them type an address and password.
-const AUTOMATIC = /\bauto(?:matic(?:ally)?|-?(?:linked|connected|connect))\b|(?<!\p{L})αυτοματ/u;
-const TYPED_LOGIN = /\b(?:imap|smtp|app[- ]passwords?|passwords?|enter (?:the |your )?(?:address|credentials)|by hand|manually)\b|(?<!\p{L})(?:κωδικ|πληκτρολογ|χειροκινητ)/u;
+const TYPED_FOR_AUTOMATIC_QUESTION = `The text is a recommendation an assistant is about to give its operator (PICK) and the card it stands on (CARD). TYPED: the card says the operator wants something to happen by itself (connected, signed in, filled or moved automatically), and the PICK would have the operator type or enter a login, address, password or code, or set it up by hand, to get it. OTHER: anything else: nobody asked for it to be automatic; the pick needs no typing from the operator; an agent or Space does the typing or fills it from the Vault; the pick says no password is needed.`;
 
 /** A pick that has the operator type a login or password for something they asked to happen automatically. */
-export function manualForAutomaticHold(card: { pick: string; context: string }): [string, string] | null {
-  const pick = foldText(card.pick), all = `${pick}\n${foldText(card.context)}`;
-  if (!AUTOMATIC.test(all) || !TYPED_LOGIN.test(pick) || /\bno (?:password|login)\b|(?<!\p{L})χωρις κωδικ/u.test(pick)) return null;
+export async function manualForAutomaticHold(card: { pick: string; context: string }, classify?: TextClassify): Promise<[string, string] | null> {
+  if (!await readsAs("TYPED", TYPED_FOR_AUTOMATIC_QUESTION, `PICK: ${card.pick}\nCARD: ${card.context}`, classify)) return null;
   return ["Held once: the operator asked for it to be automatic", "The ask says automatic, and this recommendation has the operator type an address, "
     + "password or IMAP login. Recommend the route that reuses what they already signed in to (the app's own Google sign-in, an existing connector), "
     + "or say in the body why no automatic route exists. Then ask again (in this turn it passes). Nothing asked."];
@@ -76,7 +68,7 @@ export function declinedMailReview(decision: Pick<NousDecision, "action" | "refs
 // Card answers and Space's own lines are written as OPERATOR rows but quote Nous's question, so their words are not the operator's.
 export const NOT_THEIR_WORDS = new RegExp(`^\\[[^\\]]*\\]\\s*(?:${CARD_ANSWER} to|${SPACE_ANSWERED})`);
 // Scope of the check, not a read limit: older words were acted on already (7 days to 30/11: 6 h held 25 of 69 asks, both misses among them; no window held 58).
-const SAID_WITHIN_MS = 6 * 3_600_000;
+export const SAID_WITHIN_MS = 6 * 3_600_000;
 
 /**
  * 30/11 REVIEW (29/11: the Claude-on-boxes budget and the Nous Cloud IMAP asks went against what the operator had written 21 and 42 min before):

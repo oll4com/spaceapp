@@ -91,7 +91,7 @@ describe("Council dock", () => {
   it("asks a question with the default coordinator", async () => {
     const posts = serve(null, (_url, body) => ({ ...base, status: "PLANNING", plan: null, estimate: null, question: body.question }));
     render(<CouncilDock canRun />);
-    await screen.findByText(/No questions yet/);
+    await screen.findByText(/No questions in your history period/);
     fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "How can I make 100 euros in one day?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask the council" }));
     await screen.findByText(/is preparing the plan/);

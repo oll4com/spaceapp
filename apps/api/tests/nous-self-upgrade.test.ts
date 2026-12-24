@@ -1,10 +1,13 @@
 import { noClipboardItem } from "@space/runtime";
+import { accountsRead, kindRead, unfinishedRead } from "./support/text-read-fake.js";
+import type { TextClassify, TextRead } from "../src/text-classifier.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { type ClipboardItem, type Pane, type Room, type SpaceNotification, withHoldCode } from "@space/contracts";
+import { OWN_SAVE_NOTE } from "../src/nous/work-own-save.js";
 import { InMemoryControlRepository, InMemoryNousRepository } from "@space/db";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousService, NOUS_PERSONA, operatorMessagesToAnswer, type NousRunner } from "../src/nous/service.js";
@@ -25,7 +28,7 @@ import { expectStoredHolds } from "./support/held-facts.js";
 /** Nous's self-review upgrades of 2026-10-20 (plan clipboard:bTm-5PGrt9po U1-U5). */
 
 const owner = "user:operator";
-const room = (id: string, name: string): Room => ({ id, name, kind: "WORKSPACE", ownerUserId: owner, archivedAt: null } as unknown as Room);
+const room = (id: string, name: string, extra: Partial<Room> = {}): Room => ({ id, name, kind: "WORKSPACE", ownerUserId: owner, archivedAt: null, paneCap: 16, ...extra } as unknown as Room);
 const pane = (id: string, paneName: string): Pane =>
   ({ id, roomId: "room:main0001", paneName, title: paneName, mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false } as unknown as Pane);
 const ctx = { owner, turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1" };
@@ -299,7 +302,7 @@ describe("U4: the top tool failures of 19/10", () => {
       const send = (panes: string[]) => f.tools.execute("space_send_to_pane", { room: named, panes, text: work }, ctx);
       const sent = await send([finn.id, bob.id]);
       expect(sent, named).toMatchObject({ ok: true, result: expect.stringMatching(/Cleo: [^]*Bruno: /) });
-      expect(f.roomTool.mock.calls.filter(([name]) => name === "send_to_pane").map(([, args]) => args), named).toEqual([{ panes: [finn.id], text: work }]);
+      expect(f.roomTool.mock.calls.filter(([name]) => name === "send_to_pane").map(([, args]) => args), named).toEqual([{ panes: [finn.id], text: `${work}${OWN_SAVE_NOTE}` }]);
       expect(hold, named).toHaveBeenCalledWith(owner, expect.objectContaining({ paneId: bob.id }), work, "light");
       // An id no room holds sends nothing to the others.
       f.roomTool.mockClear();
@@ -460,7 +463,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const f = tools({ ask: ask as never });
     // EXTERNAL, as a bot-check handoff is: a DIRECTION choice asks no bot check (a8ab21884d, engproj:OBHjS08TRHh0; nous-gates.test.ts pins it).
     const captcha = (checked: string[], evidence?: string[]) => f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Solve the YZi CAPTCHA now?", body: "Kate waits at the sign-up page.",
-      recommendation: "Yes", prediction: { optionId: "approve", confidence: 80 }, checked, ...(evidence ? { evidence } : {}) }, ctx);
+      recommendation: "Yes", options: ["Yes", "No"], prediction: { optionId: "o0", confidence: 80 }, checked, ...(evidence ? { evidence } : {}) }, ctx);
     expect(await captcha(["Kate's report: the page is open"])).toMatchObject({ ok: false, refused: true, display: "Fill the page first",
       result: expect.stringMatching(/^Not raised: a bot check comes last\..*Nothing asked\.$/) });
     expect(ask).not.toHaveBeenCalled();
@@ -499,7 +502,7 @@ describe("U4: the top tool failures of 19/10", () => {
       expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ mode: read }) }), expect.anything());
     }
     // A recipient written "Name <addr>" is that address.
-    expect(await f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the offer to Maria", body: "The offer.", recommendation: "Yes", prediction: { optionId: "approve", confidence: 80 },
+    expect(await f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the offer to Maria", action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, body: "The offer.", recommendation: "Yes", prediction: { optionId: "approve", confidence: 80 },
       refs: { recipients: ["Maria Papadopoulou <maria@example.com>", "ops@example.com"] }, checked: ["The thread: Maria asked"] }, ctx)).toMatchObject({ ok: true });
     expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: expect.objectContaining({ recipients: ["maria@example.com", "ops@example.com"] }) }), expect.anything());
   });
@@ -718,7 +721,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const outcome = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "reopen", target: { paneIds: ["pane:old00001"], state: "ALL" } }] }, ctx);
     // Plan ro5ukMcJnIk4 step 2: the cap is a gate on the protected pane budget, held as REFUSED (no Score tool failure).
     expect(outcome).toMatchObject({ ok: false, refused: true });
-    expect(outcome.result).toMatch(/is capped at 16 active panes\.\nMain has \d+ open panes\. Idle or exited, close one first \(a CLI pane gets "save to memory" before\): Andy \(pane:andy0001, idle\)\. No other room has a free slot\.$/);
+    expect(outcome.result).toMatch(/is capped at 16 active panes\.\nMain has \d+ open panes\. Idle or exited, close one first \(a CLI pane gets "save to memory" before\): Andy \(pane:andy0001, idle\)\. No other room has a free slot for these panes: close a finished pane first\.$/);
   });
 
   it("BZ0hO3NkNbqV: Space Control panes.open's own cap wording is the same refusal", async () => {
@@ -786,7 +789,7 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(refused.result).toContain("Not enough finished panes with a verified save to close (1 of 3). Do not repeat this open");
     expect(refused.result).toContain("Closable now (memory save verified or nothing to save): Cody (pane:cody0001, idle 90 min, save verified space_memory:aaaa), Andy (pane:andy0001, idle 40 min, nothing to save).");
     expect(refused.result).toContain("Idle or exited, close one first (a CLI pane gets \"save to memory\" before): Dana (pane:dana0001, idle 300 min, save not asked, kept: keep-open).");
-    expect(refused.result).toMatch(/Rooms with free slots: Cleo \(2 free of 2\)\.$/);
+    expect(refused.result).toMatch(/Rooms with free slots: Cleo \(16 free of 16, fits these 3\)\.$/);
   });
 
   it("plan clipboard:CTVaL1V3kAFM step 8: the cap's own close reads each pane again: a prompt since the list, a running turn, a task due or a quota wait keeps it", async () => {
@@ -819,7 +822,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const entry = (id: string, name: string, closable: boolean, save: string) => ({ pane: pane(id, name), state: "idle", since: null, idleMinutes: 50, save, closable, skip: null });
     const listed = [entry("pane:cody0001", "Cody", true, "save verified space_memory:bbbb"), entry("pane:dana0001", "Dana", false, "save not asked")];
     const open = (count: number, prefix: string) => Array.from({ length: count }, (_, index) => pane(`pane:${prefix}${index}00000`, `${prefix}${index}`));
-    const f = tools({ rooms: async () => [room("room:main0001", "Main"), room("room:cleo0001", "Cleo"), room("room:dino0001", "Dino"), room("room:eva00001", "Eva")],
+    const f = tools({ rooms: async () => [room("room:main0001", "Main"), room("room:cleo0001", "Cleo", { paneCap: 4 }), room("room:dino0001", "Dino", { paneCap: 4 }), room("room:eva00001", "Eva", { paneCap: 6 })],
       listPanes: async (roomId: string) => roomId === "room:main0001" ? open(4, "m") : roomId === "room:cleo0001" ? open(3, "c") : roomId === "room:eva00001" ? [] : open(4, "d"),
       closeouts: { saveRequested: vi.fn(), closed: vi.fn(), roomCloseouts: async () => listed as never } });
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Open panes failed", result: "Opening 2 Claude Code panes failed: Room room:main0001 is capped at 4 active panes.", holdCode: "ROOM_FULL" as const, paneCap: 4 });
@@ -828,7 +831,30 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(refused.result).toContain("Closable now (memory save verified or nothing to save): Cody (pane:cody0001, idle 50 min, save verified space_memory:bbbb).");
     expect(refused.result).toContain("close one first (a CLI pane gets \"save to memory\" before): Dana (pane:dana0001, idle 50 min, save not asked).");
     // Dino is full and left out; Eva has room for both, Cleo for one.
-    expect(refused.result).toMatch(/Rooms with free slots: Eva \(4 free of 4, fits these 2\), Cleo \(1 free of 4\)\.$/);
+    expect(refused.result).toMatch(/Rooms with free slots: Eva \(6 free of 6, fits these 2\), Cleo \(1 free of 4\)\.$/);
+  });
+
+  it("23/12 REVIEW: a cap refusal names only rooms that take these pane types, the placement rule's room first, and counts panes as the cap does", async () => {
+    // 22-23/12: all 10 ROOM_FULL refusals offered a copilots-only room; twice the next open went there and was refused again.
+    const open = (count: number, prefix: string) => Array.from({ length: count }, (_, index) => pane(`pane:${prefix}${index}00000`, `${prefix}${index}`));
+    const agentBrowser = { ...pane("pane:web00001", "Web"), mode: "BROWSER", title: "CLI Browser" } as Pane;
+    const main = room("room:main0001", "Main", { paneCap: 2 }), dino = room("room:dino0001", "Dino", { copilotsOnly: true });
+    const refuse = async (type: string, count: number, rooms: Room[], panePlacement?: "fill" | "spread") => {
+      const f = tools({ rooms: async () => rooms, panePlacement: async () => panePlacement,
+        listPanes: async (roomId: string) => roomId === main.id ? [...open(2, "m"), agentBrowser] : roomId === "room:cleo0001" ? open(3, "c") : roomId === "room:eva00001" ? open(1, "e") : [] });
+      f.roomTool.mockResolvedValueOnce({ ok: false, display: "Open panes failed", result: "Room room:main0001 is capped at 2 active panes.", holdCode: "ROOM_FULL" as const, paneCap: 2 });
+      return (await f.tools.execute("space_open_panes", { room: "Main", panes: [{ type, count }] }, ctx)).result;
+    };
+    const all = [main, dino, room("room:cleo0001", "Cleo", { paneCap: 4 }), room("room:eva00001", "Eva", { paneCap: 4 })];
+    const spread = await refuse("claude", 1, all);
+    expect(spread).toContain("Main has 2 open panes.");
+    expect(spread).toMatch(/Rooms with free slots: Eva \(3 free of 4, fits these 1\), Cleo \(1 free of 4, fits these 1\)\.$/);
+    expect(await refuse("claude", 1, all, "fill")).toMatch(/Rooms with free slots: Cleo \(1 free of 4, fits these 1\), Eva /);
+    // Fill's fullest room cannot take both, so the one that can comes first.
+    expect(await refuse("claude", 2, all, "fill")).toMatch(/Rooms with free slots: Eva \(3 free of 4, fits these 2\), Cleo \(1 free of 4\)\.$/);
+    expect(await refuse("mail", 1, all)).toMatch(/Rooms with free slots: Dino \(16 free of 16, fits these 1\), Eva /);
+    expect(await refuse("claude", 1, [main, dino])).toMatch(/No other room has a free slot for these panes: close a finished pane first\.$/);
+    expect(await refuse("claude", 1, [main, dino], "fill")).toMatch(/No other room has a free slot for these panes: create a new room \(space_create_room\)\.$/);
   });
 
   it("R49-1 (b): space_room_status on a deleted room or a pane's name reads the one room where that pane is open, and says so", async () => {
@@ -1110,7 +1136,8 @@ describe("U4: the top tool failures of 19/10", () => {
         { site: "z.ai", username: "space_mailbox_2@gmail.com", googleAccountEmail: null }] } as never, copilots: { brief: vi.fn(async () => "briefed") } as never,
       mail: { accounts: async () => ["info@example.invalid"] } as never,
       operatorRules: async () => [{ id: "space_memory:r1", title: "Hetzner replies on Reddit", body: "Every r/hetzner reply goes from u/Careful_Violin1234." },
-        { id: "space_memory:r2", title: "Unrelated", body: "Mail goes from info@example.invalid." }]
+        { id: "space_memory:r2", title: "Unrelated", body: "Mail goes from info@example.invalid." }],
+      readKept: accountsRead({ "u/Careful_Violin1234": ["Reddit"] })
     });
     const send = (text: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
     const held = await send("Reply on r/hetzner as u/quietharbor.");
@@ -1159,7 +1186,7 @@ describe("U4: the top tool failures of 19/10", () => {
         "Sign in with ops@example.com. Proof sent to accounts@example.com and reply@example.com." },
       { id: "space_memory:bare", title: "example.org account", body: "Use company@example.org." },
       { id: "space_memory:use", title: "example.net", body: "Always use company@example.net for example.net." }
-    ] });
+    ], readKept: accountsRead({ "lab@example.invalid": ["oll4.com"], "ops@example.com": ["login.example.net", "azure.com"], "company@example.org": ["example.org"], "company@example.net": ["example.net"] }) });
     const send = (text: string, scope?: Record<string, unknown>) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text, ...(scope ? { scope } : {}) }, ctx);
     expect((await send("Register examplestore.example in the partner program using browser profile 3.")).ok).toBe(true);
     expect((await send("Enroll nouscloud.example using founders@nouscloud.example.")).ok).toBe(true);
@@ -1181,7 +1208,8 @@ describe("U4: the top tool failures of 19/10", () => {
     // Two Civo briefs naming space_owner@ were held: only the crew@ ("accounts") and space_mailbox_1@ ("applications") lines counted, through the word SpaceApp.
     const f = tools({ operatorRules: async () => [{ id: "space_memory:catalog", title: "From address = the one each counterpart knows us by; catalog of our addresses",
       body: "- Main uses: partners@unbox.example = affiliates; space_owner@spaceapp.example = SpaceApp VCs/cloud credits (NVIDIA, AWS, Civo, Backblaze); "
-        + "crew@spaceapp.example = SpaceApp tool/cloud accounts (Pulumi, Turso); space_mailbox_1@gmail.com = 9 SpaceApp applications incl. Anthropic." }] });
+        + "crew@spaceapp.example = SpaceApp tool/cloud accounts (Pulumi, Turso); space_mailbox_1@gmail.com = 9 SpaceApp applications incl. Anthropic." }],
+      readKept: accountsRead({ "space_owner@spaceapp.example": ["NVIDIA", "AWS", "Civo", "Backblaze"], "crew@spaceapp.example": ["Pulumi", "Turso"] }) });
     const send = (text: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
     expect((await send("civo.com thread: reply to Peter with the https://spaceapp.example/supporters/ link from space_owner@spaceapp.example.")).ok).toBe(true);
     expect(await send("Reply on the civo.com thread from lab@spaceapp.example.")).toMatchObject({ ok: false, refused: true,
@@ -1194,7 +1222,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const conversation = [...Array.from({ length: 60 }, (_, i) => row(`nous_msg:fill${String(i).padStart(4, "0")}aaaaaaaaaaaaaaaa`, "INBOX", `Pane Cody reported code check ${i}`, at(0))),
       row("nous_msg:50ef21afd9674afa90778bb5", "OPERATOR", "νεο claude account για το nouscloud.example", at(1)),
       row("nous_msg:41de12d2f798463ca36117e1", "OPERATOR", "Finn (νέος λογαριασμός Claude για το nouscloud): το pane αρνείται ---' μην κάνεις τίποτα!!", at(50))];
-    const f = tools({ listConversation: async () => conversation as never });
+    const f = tools({ listConversation: async () => conversation as never, classify: kindRead("STOP", "μην κάνεις τίποτα") });
     const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Task (operator order, nous_msg:50ef21af): sign up a new Claude account for nouscloud from your pane." }, ctx);
     expect(sent).toMatchObject({ ok: false, refused: true, display: "The text to send breaks an operator rule", result: expect.stringContaining("nous_msg:41de12d2f798463ca36117e1") });
     expect(f.roomTool).not.toHaveBeenCalled();
@@ -1207,7 +1235,10 @@ describe("U4: the top tool failures of 19/10", () => {
         + "spaceapp.dev names me as founder and links to my LinkedIn (linkedin.com/in/space_owner).\n\n---- SOURCES (not for sending) ----\nhttps://spaceapp.dev/about",
       "~/agent-workspace/nous/drafts/clean.md": "Notes: https://oll4.com/founder\n---- TEXT TO SEND ----\nHi Michael,\nThe two images are attached.\n---- SOURCES ----\noll4.com"
     };
-    const f = tools({ files: { decisionFiles: async (_owner: string, refs: string[]) => refs.map((ref) => ({ ref, text: drafts[ref] ?? null, total: null, truncated: false })) } as never,
+    const kinds: Record<string, string> = { "Rewrite ": "OTHER", "Fill ": "FILLS_FIRST" };
+    let read: TextRead | undefined = unfinishedRead("I have built it since [CONFIRM month/year].");
+    const f = tools({ classify: (async ({ text }: { text: string }) => ({ kind: Object.entries(kinds).find(([start]) => text.startsWith(start))?.[1] ?? "SENDS", confidence: 0.95 })) as TextClassify, read: async (input) => await read?.(input) ?? null,
+      files: { decisionFiles: async (_owner: string, refs: string[]) => refs.map((ref) => ({ ref, text: drafts[ref] ?? null, total: null, truncated: false })) } as never,
       paneNotices: { notify: vi.fn(async () => ({ ok: true, display: "Sent", result: "ok" })) } as never });
     const send = (text: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
     expect(await send("Send in the Upwork thread WORD FOR WORD from /home/u/agent-workspace/nous/drafts/v2.md.")).toMatchObject({ ok: false, refused: true,
@@ -1229,6 +1260,13 @@ describe("U4: the top tool failures of 19/10", () => {
     for (const name of ["freelancer.com", "gun.io", "FREELANCER", "GUNIO"]) {
       expect(await send(`Send ~/agent-workspace/nous/drafts/final.md on ${name}.`), name).toMatchObject({ ok: false, display: "The text to send breaks an operator rule" });
     }
+    // Payment outside the platform is held; a draft nobody read is held for its brackets, and goes without any.
+    const clean = "Send ~/agent-workspace/nous/drafts/clean.md on Upwork.", bracketed = "Send /home/u/agent-workspace/nous/drafts/v2.md on Upwork.";
+    read = async ({ parse, name }) => parse.parse(name === "unfinished_line" ? { line: null } : { found: ["off-platform-payment"] });
+    expect(await send(clean)).toMatchObject({ ok: false, result: expect.stringContaining("found: off-platform-payment") });
+    read = undefined;
+    expect(await send(bracketed)).toMatchObject({ ok: false, result: expect.stringContaining("still has an unfilled placeholder") });
+    expect((await send(clean)).ok).toBe(true);
     // The card whose Approve sends it is held the same way.
     const asked = await f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Upwork reply to Michael", body: "Send the final reply.",
       recommendation: "Approve.", prediction: { optionId: "approve", confidence: 80 }, checked: ["Space Memory: the operator approves each Upwork message"], action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "Main", paneId: "Andy", text: "Send on Upwork WORD FOR WORD from ~/agent-workspace/nous/drafts/final.md." } }, ctx);
@@ -1240,8 +1278,10 @@ describe("U4: the top tool failures of 19/10", () => {
     const parkedPlan = { ...donePlan, id: "clipboard:PARK1234", parked: { reason: "Waits", since: "2026-11-20T00:00:00.000Z", resumedAt: null,
       conditions: [{ id: "c1", who: "OPERATOR", what: "Approve", check: { kind: "MANUAL" }, state: "OPEN", checkedAt: null, metAt: null, evidence: null }] } };
     const planMap = new Map([[donePlan.id, donePlan], [parkedPlan.id, parkedPlan]]);
+    let reads = false;
     const f = tools({
       operatorRules: async () => [{ id: "space_memory:91f06282", title: "oll4.com company accounts", body: "Applications and Google Partners for oll4.com use lab@example.invalid." }],
+      readKept: async (input) => reads ? accountsRead({ "lab@example.invalid": ["Google Partners", "oll4.com"] })(input) : null,
       plans: { get: async (_owner: string, id: string) => planMap.get(id) ?? null, list: async () => [...planMap.values()] } as never,
       paneNotices: { notify: vi.fn(async () => ({ ok: true, display: "Sent", result: "ok" })) } as never
     });
@@ -1249,6 +1289,10 @@ describe("U4: the top tool failures of 19/10", () => {
     // Before the first hold (held once an hour). engproj:oV-NBladTTCP: using an existing account's Partner API is not an enrolment.
     expect((await send("Update the Battery field of 149 oll4.com products through the Temu EU Partner API application.")).ok).toBe(true);
     f.roomTool.mockClear();
+    // A rule the model could not read names no account, so nothing is held.
+    expect((await send("Enroll oll4.com in Google Partners using browser profile 3.", { limits: [], createsAccount: true })).ok).toBe(true);
+    f.roomTool.mockClear();
+    reads = true;
     // Missing company email on a sign-up/enrolment brief for oll4.com -> held once naming lab@example.invalid.
     const missing = await send("Enroll oll4.com in Google Partners using browser profile 3.", { limits: [], createsAccount: true });
     expect(missing).toMatchObject({ ok: false, refused: true, heldOnce: true, display: "Check the account first",
@@ -1402,22 +1446,17 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(last()).toMatchObject([{ operation: "rename", text: "Claude Re-login", when: "NOW" }]);
   });
 
-  it("R53 (goal 7365014c, lesson lessons-1103-predict-from-known-rules): an operator rule that names one of the options answers the decision", async () => {
+  it("R53, Φ6 (61): a saved rule whose words match an option holds no decision; ruleDiffers still goes on the card", async () => {
     const ask = vi.fn(async (question: { title: string; body: string }) => ({ id: "nous_decision:new0053", status: "OPEN", title: question.title }));
     const rules = [{ id: "space_memory:rule0001", title: "Landing pages live under the oll4.com domain", body: "Every landing page lives under oll4.com/nous, never on a subdomain." }];
     const f = tools({ ask: ask as never, operatorRules: async () => rules });
     const decide = (extra: Record<string, unknown> = {}) => f.tools.execute("space_ask_operator", { category: "DIRECTION", title: "Which domain for the Nous landing page?",
       body: "Both are free.", options: ["oll4.com/nous", "example.invalid"], recommendation: "oll4.com/nous", prediction: { optionId: "o0", confidence: 80 },
       checked: ["DNS: both free"], ...extra }, ctx);
-    const refused = await decide();
-    expect(refused).toMatchObject({ ok: false, refused: true, display: "Your rule already answers this" });
-    expect(refused.result).toContain('The operator\'s rule [space_memory:rule0001] "Landing pages live under the oll4.com domain" answers "Which domain for the Nous landing page?": "oll4.com/nous".');
-    expect(ask).not.toHaveBeenCalled();
-    // A case the rule does not decide is asked, with how it differs on the card; so is a decision no rule names an option of.
+    expect(await decide()).toMatchObject({ ok: true });
+    expect(ask).toHaveBeenCalledOnce();
     expect(await decide({ ruleDiffers: "the operator asked for a separate brand domain on 3/11" })).toMatchObject({ ok: true });
     expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ body: "Both are free.\n\nDiffers from your rule: the operator asked for a separate brand domain on 3/11" }), expect.anything());
-    expect(await decide({ title: "Which domain for the Nous landing page?", options: ["example.invalid", "nous.ai"], recommendation: "nous.ai", prediction: { optionId: "o1", confidence: 60 } }))
-      .toMatchObject({ ok: true });
   });
 
   describe("R25-3 execute: space_execute's failures of 29/10-1/11 answer or run the right call", () => {
@@ -1828,7 +1867,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const f = tools({}, { "pane:andy0001": "RUNNING" });
     // Busy-pane guard (operator 28/11): only the pane's own task goes after its turn; a bare "continue" is its own.
     const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Continue.", when: "now" }, ctx);
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001", "pane:bob00001"], text: "Continue.", when: "after_turn" }, expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001", "pane:bob00001"], text: `Continue.${OWN_SAVE_NOTE}`, when: "after_turn" }, expect.anything());
     expect(sent).toMatchObject({ ok: true, result: expect.stringContaining("Andy was busy: the text goes after the current turn") });
     expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "New task: draft the Q4 newsletter.", when: "now" }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Busy-pane guard: not sent to Andy (its turn is running)") });

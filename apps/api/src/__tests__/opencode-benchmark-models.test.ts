@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadOpenCodeBenchmarkModels, openCodeModelsForProvider } from "../opencode-benchmark-models.js";
+import { loadOpenCodeBenchmarkModels, openCodeModelsForProvider, parseOpenCodeModelLines } from "../opencode-benchmark-models.js";
 import { CHESS_CLI_PROVIDERS } from "../chess/chess-cli.js";
 import { cliContestants, cliModelArgument, isOpencodeProvider } from "../chess/chess-players.js";
 import { loadArenaModelCatalog } from "../benchmark-routes.js";
@@ -14,12 +14,18 @@ describe("OpenCode & Space Gateway Benchmark Models", () => {
     expect(catalog.has("space-gateway-gemini")).toBe(true);
 
     const opencodeModels = catalog.get("opencode")!;
-    expect(opencodeModels.length).toBeGreaterThanOrEqual(12);
     expect(opencodeModels.some((m) => m.id === "opencode/big-pickle")).toBe(true);
 
     const nvidiaModels = catalog.get("space-gateway-nvidia")!;
     expect(nvidiaModels.length).toBeGreaterThanOrEqual(5);
     expect(nvidiaModels.some((m) => m.id.includes("nemotron"))).toBe(true);
+  });
+
+  it("lists only the free models OpenCode still serves, new ones included (24/12: GLM-5.3-Flash was offered to the Council after it was gone)", () => {
+    expect(parseOpenCodeModelLines("opencode/big-pickle\nopencode/flint-v1.1-free\nspace-gateway-zai/glm-5\n")).toEqual([
+      { id: "opencode/big-pickle", name: "Big Pickle", efforts: ["default"] },
+      { id: "opencode/flint-v1.1-free", name: "flint-v1.1-free", efforts: ["default"] },
+    ]);
   });
 
   it("retrieves models for a specific provider via openCodeModelsForProvider", async () => {

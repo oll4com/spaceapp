@@ -77,7 +77,7 @@ import type { CopilotsSettingsCard } from "../copilot-kit/CopilotsSettingsCard.j
 import { NotificationSettingsCard } from "../notifications/NotificationSettingsCard.js";
 import { NousSettingsCard } from "../nous/NousSettingsCard.js";
 import { useSettingsSectionRequest } from "./settings-section-request.js";
-import { publicInstall, serverModuleOn } from "../pane-visibility/server-modules.js";
+import { localOwner, publicInstall, serverModuleOn } from "../pane-visibility/server-modules.js";
 
 // The Settings dock (and the Workspace "Advanced settings" page): a search field and the categories; a
 // category opens its sections, each with plain-language help.
@@ -111,7 +111,7 @@ const settingsGroups = [
   { key: "workspace", title: "Workspace", description: "Docks, panes, widgets and limits.", icon: PanelsTopLeft },
   { key: "personal", title: "Personal", description: "Appearance, language, notifications and voice.", icon: Palette },
   { key: "assistants", title: "Assistants & AI", description: "Your assistants, copilots and the services they use.", icon: Bot },
-  { key: "connections", title: "Accounts & connections", description: "Sign-in, password and outside services.", icon: KeyRound },
+  { key: "connections", title: "Accounts & connections", description: "Your accounts and outside services.", icon: KeyRound },
   { key: "maintenance", title: "Maintenance", description: "Backup, updates and options for everyone on this Space.", icon: Wrench }
 ] as const;
 type SettingsGroupKey = typeof settingsGroups[number]["key"];
@@ -338,7 +338,7 @@ export function AgentSettingsDock({
 
         <SettingsDisclosure title="Panes" description="Tools you can add to a room." scope="Your account" icon={PanelsTopLeft}
           help="Panes are the windows inside a room, such as Browser, Notes or YouTube (AI coding tools are managed in the CLI dock). Turn off the ones you don't need and they leave the Add menu."
-          keywords="add menu window browser notes youtube room">
+          keywords="add menu window browser notes youtube room cli ai coding agents tools claude codex opencode gemini">
           <RecoverableSurface fallback={settingsCardLoadingFallback}>
             <LazyPanesSettingsCard
               isHarnessEnabled={isHarnessEnabled}
@@ -476,11 +476,11 @@ export function AgentSettingsDock({
           </RecoverableSurface>
         </SettingsDisclosure>
 
-        <SettingsDisclosure sectionKey="password" title="Login password" description="Change the password you sign in with." scope="Your account" icon={KeyRound}
+        {localOwner() ? null : <SettingsDisclosure sectionKey="password" title="Login password" description="Change the password you sign in with." scope="Your account" icon={KeyRound}
           help="Confirm it is you with Google or a link mailed to you, then type the new password twice. No current password needed. Your other sessions are signed out; this one stays."
           keywords="password reset change login sign in forgot credentials κωδικός">
           <LoginPasswordSettingsCard googleAuthEnabled={auth ? Boolean(auth.googleAuthEnabled) : true} />
-        </SettingsDisclosure>
+        </SettingsDisclosure>}
 
         {wireGuardBridge ? <SettingsDisclosure sectionKey="wireguard" title="WireGuard file" description="How this SpaceApp desktop app reaches your Space." scope="This browser" icon={Network}
           help="Choose the WireGuard .conf file your Space's admin gave you. SpaceApp keeps its own copy, reconnects through it, and tries your Space directly first. Remove it to connect directly again."
@@ -528,7 +528,7 @@ export function AgentSettingsDock({
 
         {isAdmin ? <SettingsDisclosure sectionKey="modules" title="Modules" description="Turn copilots, games and other parts of Space on or off." scope="Installation" icon={Plug}
           help="Each module adds panes, routes and background work. Turning one on or off restarts Space, usually in under a minute; your CLI panes keep running and your data stays. Where the switches are locked, SPACE_OPTIONAL_MODULES sets them."
-          keywords="modules copilots games design video channels telegram optional features turn on off enable disable">
+          keywords="modules copilots job mail marketing freelance security monitoring engineer app studio campaigns browser games design video channels telegram optional features turn on off enable disable">
           <ModulesSettingsCard />
         </SettingsDisclosure> : null}
 
@@ -582,6 +582,12 @@ export function AgentSettingsDock({
           help="Turn this on only while you track down a problem. Space then keeps technical details, and a video of this tab if you choose, for 24 hours."
           keywords="debug recording problem bug support logs">
           <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyAppDiagnosticsSettingsCard canManage={canManageDiagnostics} /></RecoverableSurface>
+        </SettingsDisclosure> : null}
+
+        {localOwner() ? <SettingsDisclosure title="Updates" description="SpaceApp updates itself." scope="Installation" icon={Rocket}
+          help="SpaceApp looks for a new version when it starts and every 6 hours, and downloads it in the background. Running agents are never cut off."
+          keywords="update updates upgrade version new release restart install">
+          <p className="settings-flat-card">{t("A downloaded update is installed when you quit SpaceApp. To install it now, choose Restart to update in the SpaceApp icon's menu, in the tray or menu bar.")}</p>
         </SettingsDisclosure> : null}
 
         {canManageDiagnostics && !publicInstall() ? <SettingsDisclosure title="Releases" description="Publish tested changes to your Space." scope="Installation" icon={Rocket}

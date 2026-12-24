@@ -90,6 +90,7 @@ describe("PostgresSpaceStore task history", () => {
     expect(insert?.values).toContain("MANUAL");
     const prune = pool.calls.find((call) => call.sql.includes("NOT IN"))?.sql;
     expect(prune).toContain("LIMIT 100");
+    expect(prune).toContain("last_used_at < now() - make_interval(days => 90)");
     // Only finished, unscheduled tasks are pruned.
     expect(prune).toContain("status IN ('DONE', 'ARCHIVED')");
     expect(prune).toContain("recurrence IS NULL");

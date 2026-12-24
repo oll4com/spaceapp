@@ -14,6 +14,8 @@ const copilotWords = (text: string) => [...new Set(copilotPlain(text).match(/[\p
 
 /** Each copilot's question id type, where one id generator makes them all (EngineerRepository: newId("engevt")); others are read off the open questions. */
 const COPILOT_QUESTION_ID_PREFIX: Partial<Record<string, string>> = { ENGINEER: "engevt:" };
+/** 23/12 (6 answers on the wrong project): a project id is judged only as an id, never by the items whose text names it. */
+const COPILOT_PROJECT_ID_PREFIX: Partial<Record<string, string>> = { ENGINEER: "engproj:" };
 
 /** Match a copilot answer target against open QUESTION items (exact id, an open id inside text, substring, or every 3+ char word of a 3+ word summary) or a non-QUESTION item of the same copilot.
  * `stale`: ids the text names that are no open question (closed or stale, or a non-question item named beside words); the caller refuses them before answering. */
@@ -37,11 +39,11 @@ export function matchCopilotQuestion<T extends { copilot: string; kind: string; 
   const questionPrefixes = new Set([...open.map((item) => prefix(item.id)), ...canonical ? [canonical] : []]);
   const known = new Set(ofCopilot.filter((item) => item.kind !== "QUESTION").map((item) => item.id));
   const direct = open.filter((item) => named.includes(item.id));
-  // 22/12 (12 refusals that day): Nous names the project beside words; its one open question is meant. A bare project id keeps its own path below.
+  // 22/12 (12 refusals that day): Nous names the project beside words; its one open question is meant. A bare project id gives all its open questions, or keeps its own path below.
   const byId = direct.length || (bare && known.has(named[0]!)) ? direct
-    : open.filter((item) => item.projectId && named.includes(item.projectId) && open.filter((other) => other.projectId === item.projectId).length === 1);
+    : open.filter((item) => item.projectId && named.includes(item.projectId) && (bare || open.filter((other) => other.projectId === item.projectId).length === 1));
   // A closed or stale question id is refused even beside an open one; a non-question item named with words is refused, never acted on (only its bare id or title reaches it).
-  const stale = named.filter((id) => !isOpen(id) && (questionPrefixes.has(prefix(id)) || (!direct.length && known.has(id) && !byId.some((item) => item.projectId === id))));
+  const stale = named.filter((id) => !isOpen(id) && (questionPrefixes.has(prefix(id)) || (!direct.length && (known.has(id) || prefix(id) === COPILOT_PROJECT_ID_PREFIX[copilot]) && !byId.some((item) => item.projectId === id))));
   if (stale.length && !bare) return { open, matches: [], nonQuestion: null, stale };
   if (byId.length) return { open, matches: byId, nonQuestion: null, stale: [] };
   // A bare closed id of a canonical question type is refused here; another bare id goes on to the copilot as is, which names why it closed (notification cards).

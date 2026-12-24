@@ -11,6 +11,7 @@ import { FilePermissionsModal } from "./FilePermissionsModal.js";
 import { CreateModal, RenameModal, DeleteModal } from "./FileOperationsModals.js";
 import "./files-pane.css";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { hasOwnProject } from "../pane-visibility/server-modules.js";
 
 export interface FilesPaneProps {
   pane?: Pane;
@@ -190,7 +191,8 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
     function handleExternalNavigate(event: Event) {
       const customEvent = event as CustomEvent<{ path: string }>;
       if (customEvent.detail?.path) {
-        const target = customEvent.detail.path.trim();
+        const path = customEvent.detail.path.trim();
+        const target = hasOwnProject(path) ? path : effectiveProjectPath ?? path;
         const needsAdmin = canAdmin && !target.startsWith(DEFAULT_WORKSPACE);
         if (needsAdmin && mode !== "admin") {
           setMode("admin");
@@ -200,7 +202,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
     }
     window.addEventListener("space:files:navigate", handleExternalNavigate);
     return () => window.removeEventListener("space:files:navigate", handleExternalNavigate);
-  }, [mode, showHidden, canAdmin]);
+  }, [mode, showHidden, canAdmin, effectiveProjectPath]);
 
   function handleNavigate(newPath: string) {
     void loadDirectory(newPath, mode, showHidden);
@@ -260,8 +262,8 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
 
   async function handleRename(newName: string) {
     if (mode !== "admin" || !renameTarget) return;
-    const parent = renameTarget.path.substring(0, renameTarget.path.lastIndexOf("/"));
-    const newPath = `${parent}/${newName}`.replace(/\/+/g, "/");
+    // Its folder as the server gave it: Windows paths carry backslashes.
+    const newPath = renameTarget.path.slice(0, -renameTarget.name.length) + newName;
     try {
       await api.filesRename({ oldPath: renameTarget.path, newPath, mode });
       void loadDirectory(currentPath);
@@ -381,6 +383,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
           mode={mode}
           onNavigate={handleNavigate}
           collapsed={!sidebarVisible}
+          entries={entries}
         />
 
         {/* File List / Grid View */}

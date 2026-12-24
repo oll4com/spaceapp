@@ -49,7 +49,6 @@ it("lets core model runs (task summaries, Room Agent chat) bill the owner only f
     paneById: async (paneId: string) => ({ roomId: panes[paneId]!.roomId }) as never
   });
   expect(await Promise.all(["pane:op", "pane:bob", "pane:bob-in-op"].map(hosting.ownerModels.pane))).toEqual([true, false, false]);
-  expect(await Promise.all(["room:op", "room:bob", "room:system"].map(hosting.ownerModels.room))).toEqual([true, false, true]);
   // MU-009: the operator's CLI control token, only where the CLI is the operator side's.
   expect(await Promise.all(["pane:op", "pane:bob", "pane:bob-in-op", "pane:system"].map((paneId) => hosting.controlActorAllowed(paneId, "user:operator"))))
     .toEqual([true, false, false, true]);

@@ -1,4 +1,5 @@
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { personalRead } from "./support/text-read-fake.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -53,7 +54,7 @@ async function fixture() {
   const roomEvents: Event[] = [];
   eventBus.subscribe((event) => { if (event.type === "JOB_APPLY_UPDATED") roomEvents.push(event); });
   const kickoffs: Array<{ paneId: string; runId: string; discover: boolean }> = [];
-  const app = statedByDefault(await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, telegramIntegrationManager, eventBus,
+  const app = statedByDefault(await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, jobApplyMailRead: personalRead("Full name"), telegramIntegrationManager, eventBus,
     jobApplyKickoff: async (pane: Pane, run: JobApplyRun, discover: boolean) => { kickoffs.push({ paneId: pane.id, runId: run.id, discover }); },
     auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } }));
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });

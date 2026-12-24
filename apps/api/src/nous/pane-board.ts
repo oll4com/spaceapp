@@ -160,8 +160,6 @@ export function panePrompt(input: Pick<BoardPaneInput, "pane" | "state" | "repor
   return { question: clip(match?.[1] || input.report.summary, 300), options };
 }
 
-const PROMOTE = /\bpromote\b|release train|live:verify|space-queue/i;
-
 /** The scheduled task bound to a finished pane, as the board shows it (the scheduler reopens the pane when it runs). */
 function keptOpenBy(input: Pick<BoardPaneInput, "pane" | "state">, tasks: TaskItem[]): NousPaneBoardPane["keptOpenForTask"] {
   if (input.state !== "done" && input.state !== "idle") return null;
@@ -206,7 +204,7 @@ function plainFallback(input: BoardPaneInput, now: number): NousPaneSummary {
   if (operatorItems || input.report?.status === "NEEDS_YOU") waitsOn = "OPERATOR";
   else if (input.check?.verdict === "WAITING_DATE" || input.check?.verdict === "KEEP_OPEN") waitsOn = "DATE";
   else if (input.check?.verdict === "WAITING_OTHER") waitsOn = "THIRD_PARTY";
-  else if (input.state !== "working" && PROMOTE.test(`${input.report?.summary ?? ""} ${input.report?.needs ?? ""}`)) waitsOn = "PROMOTE";
+  else if (input.state !== "working" && input.report?.status === "WAITING" && input.report.ticket) waitsOn = "PROMOTE";
   else if (input.state === "waiting" || input.report?.status === "BLOCKED" || input.report?.status === "NEEDS_DECISION") waitsOn = "NOUS";
   return { line, waitsOn, needsOperator: waitsOn === "OPERATOR", until: waitsOn === "DATE" ? input.check?.nextCheckAt ?? null : null,
     detail: input.report?.needs ? clean(input.report.needs, NOUS_PANE_BOARD_DETAIL_MAX) : null, source: "FALLBACK", model: null, generatedAt: new Date(now).toISOString() };

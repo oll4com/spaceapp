@@ -2,6 +2,7 @@ import { api } from "../../api.js";
 import { isRecord } from "../../app-shell-utils.js";
 import { dispatchArtifactsUpdated } from "../../artifact-events.js";
 import { cliRuntimeLabel, cliRuntimePresentation } from "../../cli-runtime-presentation.js";
+import { cliPaneTitle } from "../../cli-adapters/terminal-screen.js";
 import { cliModeShortcutAvailable } from "../osk-keyboard/cli-shortcuts.js";
 import { CLI_VPN_ROUTING_STATUS_EVENT, harnessPaneVpnRoutingPresentation, loadCliVpnRoutingStatus, paneVpnRoutingPresentation } from "../../cli-vpn-routing.js";
 import { type IconToolbarAction, useDismissibleToolbarLayer, usePersistentIconToolbar } from "../../icon-toolbar.js";
@@ -211,7 +212,7 @@ export type AgentPaneDetailAction =
 export function displayPaneTitle(pane: Pick<Pane, "mode" | "title"> & { paneName?: string | null }): string {
   if (pane.paneName) return pane.paneName;
   if (pane.mode !== "TERMINAL") return pane.title;
-  return pane.title.replace(/^Terminal\b/i, "CLI");
+  return cliPaneTitle(pane.title);
 }
 
 export function appendUniqueTaskHistoryItems(current: TaskHistoryDialogItem[], incoming: TaskHistoryDialogItem[]): TaskHistoryDialogItem[] {
@@ -450,7 +451,7 @@ export const PaneCard = memo(function PaneCard({
   onMove: (pane: Pane) => void;
   onPaneUpdated: (pane: Pane) => void;
   onOpenExistingPane: (pane: Pane) => Promise<void>;
-  onClose: (paneId: string) => void;
+  onClose: (paneId: string, isWorking?: boolean) => void;
   onMaximize: (pane: Pane) => void;
   onMinimize: (pane: Pane) => void;
   onGrowColumnSpan: (pane: Pane) => Promise<void>;
@@ -2667,7 +2668,7 @@ export const PaneCard = memo(function PaneCard({
             className="pane-close-button"
             title="Close pane"
             aria-label="Close pane"
-            onClick={() => onClose(pane.id)}
+            onClick={() => onClose(pane.id, effectiveIsWorking)}
           >
             <X aria-hidden="true" />
           </button>

@@ -339,7 +339,7 @@ export const monitoringActionSchema = z.object({
   ownerUserId: z.string().min(1).max(200),
   paneId: idOf("pane"),
   target: monitoringTargetSchema,
-  alertIds: z.array(monitoringAlertIdSchema).max(20),
+  alertIds: z.array(monitoringAlertIdSchema),
   kind: monitoringActionKindSchema,
   summary: z.string().min(1).max(500),
   commands: z.string().min(1).max(MONITORING_TEXT_MAX),
@@ -357,7 +357,7 @@ export const monitoringActionSchema = z.object({
 export type MonitoringAction = z.infer<typeof monitoringActionSchema>;
 export const monitoringActionBeginSchema = z.object({
   target: monitoringTargetSchema,
-  alertIds: z.array(monitoringAlertIdSchema).max(20).default([]),
+  alertIds: z.array(monitoringAlertIdSchema).default([]),
   kind: monitoringActionKindSchema,
   summary: text(500),
   commands: text(),

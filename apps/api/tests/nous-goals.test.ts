@@ -449,12 +449,12 @@ describe("Nous goals: /goal and the goal turn", () => {
     expect((await goals.pick(owner, longest, settings))?.id).toBe(scoreGoal.id);
   });
 
-  it("13/11: the goal on the Score itself carries the whole negative Score while it is below 0", async () => {
+  it("each plan and goal carries its own points of the newest Score, whatever its words say (Φ6 (39))", async () => {
     const { goalScorePoints } = await import("../src/nous/goals.js");
     const tile = (key: string, items: { id: string; label: string; points: number }[]) => ({ key, items });
     const score = { score: -493, tiles: [tile("plans", [{ id: "clipboard:p", label: "P", points: -40 }]),
       tile("goals", [{ id: "nous_goal:s", label: "θελω να τρεχεις στο 80% load και να εχεις παντα θετικο προσιμο στο score", points: -6 }, { id: "nous_goal:o", label: "Ship", points: -9 }])] };
-    expect([...goalScorePoints(score as never)]).toEqual([["clipboard:p", -40], ["nous_goal:s", -493], ["nous_goal:o", -9]]);
+    expect([...goalScorePoints(score as never)]).toEqual([["clipboard:p", -40], ["nous_goal:s", -6], ["nous_goal:o", -9]]);
     expect(goalScorePoints({ ...score, score: 5 } as never).get("nous_goal:s")).toBe(-6);
   });
 

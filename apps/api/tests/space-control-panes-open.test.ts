@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 
 // The room-full refusal keeps an incident line in the live voice logs: never write the real file from a test.
 const incidents = vi.hoisted(() => [] as string[]);
+const incidentPaths = vi.hoisted(() => new Set<string>());
 vi.mock("node:fs/promises", async (original) => ({ ...(await original<typeof import("node:fs/promises")>()),
-  mkdir: async () => undefined, appendFile: async (_path: string, line: string) => { incidents.push(line); } }));
+  mkdir: async () => undefined, appendFile: async (path: string, line: string) => { incidentPaths.add(path); incidents.push(line); } }));
 
 const { createSpaceControlPanesOpen, paneCountsByName } = await import("../src/space-control-panes-open.js");
 
@@ -13,6 +14,7 @@ function fixture(options: { open?: number; paneCap?: number; enabled?: string[];
   const controlSend = vi.fn(async () => ({ submitted: true }));
   const ensurePaneControlReady = vi.fn(async () => ({ sessionId: "session:one" }));
   const { openControlPanes } = createSpaceControlPanesOpen({
+    installRoot: "/instance",
     store: {
       getRoom: async () => ({ id: "room:one", paneCap: options.paneCap ?? 4 }),
       listPanes: async () => Array.from({ length: options.open ?? 0 }, (_, i) => ({ id: `pane:open-${i}`, isClosed: false }))
@@ -65,6 +67,7 @@ describe("Space Control panes.open", () => {
     const debug = await fixture({ open: 4 }).open({ browser: 1 }, { debug: true }) as Record<string, unknown>;
     expect(debug).toMatchObject({ status: "FAILED", isError: true, debugDiagnosis: { operation: "panes.open", roomCapacity: { currentOpen: 4, maxAllowed: 4, requested: 1, freeSlots: 0 } } });
     await vi.waitFor(() => expect(incidents).toHaveLength(2));
+    expect([...incidentPaths]).toEqual(["/instance/var/live-voice-logs/debug-incidents.jsonl"]);
   });
 
   it("reads a guessed pane type key as its catalog type (R84 12/11: job-copilot, jobcopilot, job, mail_copilot failed)", async () => {

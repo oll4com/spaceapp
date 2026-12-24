@@ -1,6 +1,6 @@
 import { request } from "node:http";
 import {
-  VAULT_BROKER_API_MAX_BYTES, vaultBase64url, vaultDelegationCertificateSchema, vaultSignupGrantCertificateSchema, vaultSymmetricEnvelopeSchema, vaultTransportEnvelopeSchema, vaultUseCapabilitySchema,
+  VAULT_BROKER_API_MAX_BYTES, vaultBase64url, vaultDelegationCertificateSchema, vaultPinGrantSchema, vaultPinModeSchema, vaultSignupGrantCertificateSchema, vaultSymmetricEnvelopeSchema, vaultTransportEnvelopeSchema, vaultUseCapabilitySchema,
   verifyVaultCertificate, type VaultLinkSync, type VaultSymmetricEnvelope, type VaultTransportEnvelope
 } from "@space/contracts";
 import type { SealedFillBroker } from "./sealed-fill.js";
@@ -17,7 +17,8 @@ export const VAULT_BROKER_HOST_SOCKET_PATH = "/run/space-vault-broker/host.sock"
 
 // GitControlError is the API's generic coded error (the error handler answers its code and status).
 export class VaultBrokerUnavailableError extends GitControlError {
-  constructor() { super("VAULT_BROKER_UNAVAILABLE", "The Vault broker is not installed or not running; the operator's install step enables it.", 503); }
+  /** predates: it runs, but has no such call yet (a reinstall adds it). */
+  constructor(readonly predates = false) { super("VAULT_BROKER_UNAVAILABLE", "The Vault broker is not installed or not running; the operator's install step enables it.", 503); }
 }
 
 export class VaultBrokerRefusedError extends GitControlError {
@@ -25,10 +26,21 @@ export class VaultBrokerRefusedError extends GitControlError {
   constructor(readonly reason = "REFUSED") { super("VAULT_BROKER_REFUSED", "The Vault broker refused the request.", 409); }
 }
 
+const pinAnswers = {
+  challenge: z.object({ challenge: z.string().length(43), mode: vaultPinModeSchema, state: z.enum(["NOT_SET", "SET", "LOST"]), wrongTries: z.number().int(), lockedUntil: z.string().nullable(), resetAt: z.string().nullable() }).strict(),
+  set: z.object({ set: z.literal(true) }).strict(),
+  reset: z.object({ resetAt: z.string().nullable(), started: z.boolean() }).strict(),
+  mode: z.object({ mode: vaultPinModeSchema }).strict(),
+  verify: z.object({ grant: vaultPinGrantSchema }).strict(),
+  use: z.object({ used: z.literal(true) }).strict()
+};
+
 export interface VaultBroker {
   transportKey(): Promise<{ publicKey: string; keyVersion: number }>;
   /** The broker's audit chain, read only: times, ops, results and hashes of its newest entries (no ids, no values). */
   audit?(): Promise<{ head: string; total: number; entries: Array<{ at: string; op: string; result: string; hash: string }> }>;
+  /** The protection PIN (broker-pin.ts): sealed and signed values pass through as they are; absent where no broker runs. */
+  pin?<K extends keyof typeof pinAnswers>(op: K, input: { ownerUserId: string; vaultId: string } & Record<string, unknown>): Promise<z.infer<(typeof pinAnswers)[K]>>;
   /** Broker opens the share sealed to its transport key and seals it under the ARK for this owner and vault. */
   sealServerShare(input: { ownerUserId: string; vaultId: string; keyVersion: number; sealedServerShare: VaultTransportEnvelope; unlockPublicKey: string }): Promise<VaultSymmetricEnvelope>;
   /**
@@ -117,7 +129,7 @@ function call<T>(socketPath: string, method: "GET" | "POST", path: string, body:
           try { reason = (JSON.parse(text) as { error?: unknown }).error; } catch { /* no reason */ }
           return reject(new VaultBrokerRefusedError(typeof reason === "string" && /^[A-Z][A-Z0-9_]{0,39}$/.test(reason) ? reason : undefined));
         }
-        if (response.statusCode !== 200) return reject(new VaultBrokerUnavailableError());
+        if (response.statusCode !== 200) return reject(new VaultBrokerUnavailableError(response.statusCode === 404));
         try { resolve(schema.parse(JSON.parse(text))); } catch { reject(new VaultBrokerUnavailableError()); }
       });
     });
@@ -140,6 +152,7 @@ export function createSocketVaultBroker(socketPath = VAULT_BROKER_SOCKET_PATH): 
       inboxKeyEnvelope: vaultSymmetricEnvelopeSchema.optional() }).strict()),
     delegatePending: (input) => call(socketPath, "POST", "/v1/delegate-pending", input, z.object({ certificate: vaultDelegationCertificateSchema,
       fieldEnvelopes: z.object({ USERNAME: vaultSymmetricEnvelopeSchema.optional(), PASSWORD: vaultSymmetricEnvelopeSchema.optional(), OTP: vaultSymmetricEnvelopeSchema.optional() }).strict() }).strict()),
+    pin: (op, input) => call(socketPath, "POST", `/v1/pin-${op}`, input, pinAnswers[op] as unknown as z.ZodType<z.infer<(typeof pinAnswers)[typeof op]>>),
     sealServerShare: (input) => call(socketPath, "POST", "/v1/server-share", input, z.object({ serverShareEnvelope: vaultSymmetricEnvelopeSchema }).strict())
       .then((answer) => answer.serverShareEnvelope),
     unlock: (input) => call(socketPath, "POST", "/v1/unlock", input, z.object({ sealedServerShare: vaultTransportEnvelopeSchema }).strict())

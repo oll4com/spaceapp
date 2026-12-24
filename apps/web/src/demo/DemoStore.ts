@@ -117,7 +117,6 @@ function initialStreamingBotSettings(): StreamingBotSettings {
     fallbackModelSelection: null,
     memoryEnabled: true,
     moderationEnabled: false,
-    jevEnabled: false,
     overlayTickerEnabled: false,
     updatedAt: DEMO_FIXED_AT,
     updatedBy: "user:demo-admin"
@@ -506,23 +505,7 @@ export class DemoStore {
   }
 
   private roomAgent(roomId: string): RoomAgentSession {
-    return {
-      roomId,
-      paneId: null,
-      sessionId: `room_agent:demo:${roomId}`,
-      threadId: `thread:demo:${roomId}`,
-      status: "IDLE",
-      statusReason: "Demo Room Agent is ready and local-only.",
-      modelId: "gpt-5.6-sol",
-      reasoningEffort: "high",
-      messages: [{ id: `room_agent_message:${roomId}`, role: "assistant", kind: "CHAT", content: DEMO_LOCAL_REPLY, status: "COMPLETED", createdAt: DEMO_FIXED_AT }],
-      activeMission: null,
-      queuedMissionCount: 0,
-      currentPaneId: null,
-      activePaneIds: [],
-      progress: { totalSteps: 0, completedSteps: 0, runningSteps: 0, queuedSteps: 0, blockedSteps: 0, peakConcurrency: 0, elapsedMs: 0 },
-      capabilities: { canSend: true, canPause: false, canResume: false, canStop: false, canClear: true }
-    };
+    return { roomId, messages: [], monitor: { enabled: true, autopilot: true } };
   }
 
   private cliSession(paneId: string) {
@@ -762,7 +745,6 @@ export class DemoStore {
           fallbackModelSelection: input.fallbackModelSelection,
           memoryEnabled: input.memoryEnabled,
           moderationEnabled: input.moderationEnabled,
-          jevEnabled: input.jevEnabled,
           overlayTickerEnabled: input.overlayTickerEnabled,
           updatedAt: DEMO_FIXED_AT,
           updatedBy: "user:demo-admin"
@@ -1184,10 +1166,6 @@ export class DemoStore {
       }
       case "toolbarCliSessions": return Promise.resolve(structuredClone({ ...this.fixture.cliSessionStats, sampledAt: new Date().toISOString() }));
       case "toolbarModelStats": return Promise.resolve(structuredClone(this.fixture.modelStats));
-      case "systemAnalyticsOverview": return Promise.resolve(structuredClone({
-        ...this.fixture.systemAnalyticsOverview,
-        range: args[0] ?? "10m"
-      }));
       case "systemAnalyticsModels": return Promise.resolve(structuredClone({
         ...this.fixture.systemAnalyticsModels,
         sampledAt: new Date().toISOString(),
@@ -1202,8 +1180,7 @@ export class DemoStore {
         ...this.fixture.systemAnalyticsCliSessions,
         range: args[0] ?? "10m"
       }));
-      // The demo has no install pings: the Installs tab stays hidden and nothing is reported.
-      case "systemAnalyticsInstalls": return Promise.resolve({ available: false, updatedAt: null, summary: { installs: 0, completed: 0, failed: 0, setupCompleted: 0, firstCli: 0, firstAnswer: 0, active7d: 0, internal: 0 }, installs: [] });
+      // The demo has no install pings: the installs panel stays hidden and nothing is reported.
       case "reportInstallActivity": return Promise.resolve(null);
       case "reapToolbarCliSessions": return Promise.resolve(structuredClone(this.fixture.cliSessionReap));
       case "toolbarHostMemory": return Promise.resolve(structuredClone(this.fixture.hostMemoryDetails));
@@ -1217,7 +1194,6 @@ export class DemoStore {
       case "saveGatewayAnthropicAdminKey": return Promise.resolve({ configured: false, keyHint: null, savedAt: null, lastSyncAt: null, lastError: null, upstream: [] });
       case "removeGatewayAnthropicAdminKey": return Promise.resolve({ removed: false });
       case "gatewayAnthropicBilling": return Promise.resolve({ status: { configured: false, keyHint: null, savedAt: null, lastSyncAt: null, lastError: null, upstream: [] }, days: [] });
-      case "nousCloud": return Promise.resolve({ at: DEMO_FIXED_AT, days: args[0], installs: [], rollout: null });
       case "gatewaySettings": return Promise.resolve(structuredClone(this.demoGatewaySettings));
       case "updateGatewaySettings":
         this.demoGatewaySettings = { ...this.demoGatewaySettings, ...(args[0] as object), updatedAt: DEMO_FIXED_AT };
@@ -1800,10 +1776,6 @@ export class DemoStore {
         return Promise.resolve(response);
       }
       case "roomAgent":
-      case "acknowledgeRoomAgentCommand":
-      case "sendRoomAgentMessage":
-      case "stopRoomAgent":
-      case "controlRoomAgent":
       case "clearRoomAgentTranscript": return Promise.resolve(this.roomAgent(roomId ?? this.fixture.rooms[0]!.id));
       case "cliRuntimes": return Promise.resolve(this.cliRuntimeRegistry());
       case "cliRuntimesSnapshot": return this.cliRuntimeRegistry();

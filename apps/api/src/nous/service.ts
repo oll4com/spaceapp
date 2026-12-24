@@ -1,7 +1,7 @@
 import type { Effect } from "../effects.js";
+import type { NousToolDeps } from "./tool-deps.js";
 import { explicitNpmApproval, fastChannelOnly, npmRequestAnswer, operatorNpmRequest, releaseChannelIssue } from "./release-channel.js";
 import { OPERATOR_ORDERS_RULE, SITE_SIGNIN_RULE, operatorLanguageRule } from "../agent-bootstrap.js";
-import { operatorAsksLine } from "./operator-asks.js";
 import { declinedMailReview, refusalHoldMs } from "./decision-checks.js";
 import { callKey, sameReadAnswer } from "./repeat-read.js";
 import { expectedReplyLanguage, replyLanguageRefusal } from "./reply-language.js";
@@ -36,6 +36,7 @@ import { withCheckedBlock } from "./pane-notices.js";
 import { unknownRefsLine } from "./named-refs.js";
 import { renderLessons, type NousLessons } from "./lessons.js";
 import { LAB_TEST_RULE, phoneTestWaitClaim } from "./pane-watch.js";
+import type { OperatorPress } from "./irreversible-yes.js";
 import { NOUS_HOLD_CLEARS, type NousCard } from "@space/contracts";
 import { nousTurnCard } from "./capabilities.js";
 import { nousAutonomyAllowances, nousAutonomyRefusal } from "./autonomy.js";
@@ -61,7 +62,8 @@ import { nousPace, turboGoals } from "./turbo.js";
 import { actionOutcome, outcomeFailed, type DecisionOutcome, type NousActionResult } from "./decision-outcome.js";
 import { heldCardLine, heldQuestionItem, renderHeldQuestions, type HeldCopilotQuestion } from "./copilot-questions.js";
 import { MAY_DELETE_OWN_ANSWER, MAY_PUBLISH_ANSWER, MAY_RESTART_HOLD_LINE, MAY_RESTART_HOSTS_ANSWER, mayRestartHostsCovers, restartHostOf, type RestartFacts, type RestartHost, MAY_SEND_ANSWER, MAY_SEND_HOLD_LINE, deleteOwnTargets, mayDeleteOwnCovers, mayDeleteTestCovers, testDeleteTargets, type TestResourceRecord, mayPublishCovers, mayPublishProduct,
-  MAY_SEND_NOT_COVERED, maySendKind, blockedStepOf, RULE_DIFFERS_LINE, OPERATOR_READS_FIRST, operatorReadsFirst, REVIEW_SENDS, operatorReadsAccount, OPERATOR_READS_ACCOUNT_REASON, NEVER_BUY_ANSWER, neutralizePricesLine, asksPurchase, MAY_CLEAN_SYSTEM_ANSWER, mayCleanSystemCovers, cleanupTargets, priceTokens, pricesLine, sendActionText, type OwnArtifact, type PublishFacts } from "./allowances.js";
+  MAY_SEND_NOT_COVERED, maySendKind, blockedStepOf, RULE_DIFFERS_LINE, OPERATOR_READS_FIRST, operatorReadsFirst, REVIEW_SENDS, operatorReadsAccount, OPERATOR_READS_ACCOUNT_REASON, NEVER_BUY_ANSWER, neutralizePricesLine, MAY_CLEAN_SYSTEM_ANSWER, mayCleanSystemCovers, cleanupTargets, priceTokens, pricesLine, sendActionText, type OwnArtifact, type PublishFacts } from "./allowances.js";
+import type { TextClassify } from "../text-classifier.js";
 
 /**
  * Nous's turns, one at a time per owner. A turn starts from the operator's message, from what the room monitor and the
@@ -107,6 +109,10 @@ const NOUS_PERSONA_LINES = [
     + "You can also edit attached or previously edited photos and generate images directly with space_nous_image_edit (the result attaches directly to your reply; never refuse photo edits). "
     + "Before telling the operator a feature is in an app build, open its App Studio previews with space_look {artifactId}.",
   SENT_RULE,
+  // Operator 23/12 («θέλω ο Nous να χρησιμοποιεί από μόνος του το council»).
+  "Research Council: when an answer, solution or plan is hard (several defensible options, disputed facts, high stakes or costly to undo, architecture, security, strategy, money), use it on your own before you decide, without asking the operator: space_council_start with the full question and its facts, answer the coordinator's questions yourself, "
+    + "space_council_approve without personal text, go on with other work (its inbox line tells you when it needs you or finished, about 10 minutes), then read space_council_run, decide, and for a plan call space_council_clipboard_plan. It advises; the decision and the operator's gates stay as they are. Not for simple, urgent or already decided matters, nor in Low-spend mode. "
+    + "Finish every run you start, and leave a run you did not start to the operator.",
   "Save what was decided to Space Memory (space_memory_save) and recall before deciding again. When the operator answers one of your open decisions or an open Needs you card in their words (the chat, or \"Answer to decision …\" from its card), record the answer they gave with space_record_operator_answer (its option id and their message id): Space checks the message is theirs and runs that option (approve runs the action; a card's option goes where its button sends it). Words that pick none of its answers: withdraw it (space_withdraw_decision with answeredInChat: true) and act on them.",
   NOUS_MEMORY_AUTHORITY_RULE,
   "The operator talks only to you. Your goals: bring every open plan to 100%, finish the small tasks given to agents, keep every pane unblocked, coordinate work that collides, and ship one release per product when all its work is done.",
@@ -118,7 +124,7 @@ const NOUS_PERSONA_LINES = [
   "Where the operator is: each operator message names its client and \"# Where the operator is\" the latest. Fit answers, cards and needs-you items to it: on a phone short text, tappable links, phone steps, and mark computer-only steps \"From a computer: …\"; on a computer full steps are fine. Never guess the device from server logs.",
   "Answer the small questions yourself: a pane waiting for a choice, a copilot asking a fact, which pane takes which step, which model a step needs. Read the pane first; decide like a senior engineer who knows the plans. Never ask the operator a small question.",
   // Operator corrections 2026-10-20 (plan clipboard:bTm-5PGrt9po U1, U3).
-  "Answer the operator first: when the turn context lists \"Operator messages to answer\", your final message answers every one of them, oldest first. When the work will take more than a few tool calls, call space_reply_now first with the short answer (what you will do), then do the work; the final message says how it ended.",
+  "Answer the operator first: when the turn context lists \"Operator messages to answer\", your final message answers every one of them, oldest first; a message that asks several things gets an answer to each, numbered in its order. When the work will take more than a few tool calls, call space_reply_now first with the short answer (what you will do), then do the work; the final message says how it ended.",
   "The world's \"Operator facts and rules\" are the operator's own words and win over a pane's conclusion, a note or your own reading. Before you relay a pane's \"this cannot be done\" or \"we do not qualify\", check it against them and Space Memory, and correct the pane first.",
   "Never leave a third-party contact (a question to a vendor, a program, support) to the operator: have the Mail Copilot (or, without one, a pane) draft it at once, then bring one EXTERNAL decision with the send action, or put the ready text on the pane's card when only their own sign-in can send it. Text to third parties never questions our own eligibility, never shares internal doubts and never offers to change the company setup.",
   "When a premise changes (a fact, a rule, a decision), sweep everything it touches in the same turn: every open plan, every pane working on it, the files they wrote and the memories that state the old premise (save the new one superseding them). Never present the obvious consequence as an extra step for later.",
@@ -321,7 +327,7 @@ export interface NousServiceDeps {
   /** list: the open needs-you cards a "waits for you" answer must have behind it (without it that check is off). */
   notifications: Pick<NotificationService, "raise" | "resolve"> & Partial<Pick<NotificationService, "list">>;
   /** Runs a decision's action on the operator's yes; returns what happened in one line. */
-  executeAction(decision: NousDecision): Promise<NousActionResult>;
+  executeAction(decision: NousDecision, retry?: boolean, railBy?: undefined, press?: OperatorPress): Promise<NousActionResult>;
   /** Rule review (rule-review.ts): the answer to a batch's decision applies or keeps its findings; returns what happened. */
   ruleReview?: { answerDecision(owner: string, findingIds: string[], status: string, text: string | null): Promise<string> };
   /** The instance runs Nous on its own (job "nous"): turning it on starts a first review at once. */
@@ -343,7 +349,7 @@ export interface NousServiceDeps {
   mayRestartHosts?: { facts(owner: string, host: RestartHost): Promise<RestartFacts>; audit?(owner: string, decisionId: string, host: RestartHost, commit: string | null): Promise<void> };
   mayPublish?: { facts(owner: string, product: string): Promise<PublishFacts>; approve(product: string, sourceSha: string): Promise<void>;
     /** R13-15b: one audit row for a candidate approved on the operator's earlier release OK. */
-    audit?(owner: string, decisionId: string, product: string, sourceSha: string, earlierId: string | null): Promise<void> };
+    audit?(owner: string, decisionId: string, product: string, sourceSha: string, earlierId: string | null): Promise<void>; npmCard?: NousToolDeps["npmCard"] };
   /** R11-1: whether Space Gateway answers its health check now (the minute probe of a gateway hold). */
   gatewayUp?(): Promise<boolean>;
   /** R10-18: the files' SHA-256 and size now, to compare with what the decision recorded when it was asked. */
@@ -356,7 +362,9 @@ export interface NousServiceDeps {
   reviewSenders?(owner: string, action: Extract<NousDecisionAction, { type: "COPILOT" }>): Promise<string[]>;
   /** Queue.md 1219: why approving this Mail review or MAIL_SEND would fail at the send (no "Send mail as" route for its thread's address), or null. */
   reviewUnsendable?(owner: string, action: Extract<NousDecisionAction, { type: "COPILOT" | "MAIL_SEND" }>): Promise<{ why: string; replacedBy?: string } | null>;
-  /** A plan's title (refs.planId), so a send of a funding or credits plan stays the operator's (OPERATOR_READS_FIRST). */
+  /** Reads what a covered send is about (operatorReadsFirst); without it the operator reads every one. */
+  classify?: TextClassify;
+  /** A plan's title (refs.planId), background for what its send is about (operatorReadsFirst). */
   planTitle?(owner: string, planId: string): Promise<string | null>;
   /** A plan's BLOCKED steps (refs.planId), so maySend never sends what a BLOCKED step of that plan holds (blockedStepOf). */
   planBlockedSteps?(owner: string, planId: string): Promise<Array<{ order: number; title: string }>>;
@@ -384,6 +392,8 @@ export interface NousServiceDeps {
   onOperatorMessage?(owner: string, at: string): void;
   /** Every answer of Nous's as it is stored (interim ones too): a follow-up's lands in its request's Inbox Thread (request-follow-up.ts). */
   onAnswer?(owner: string, message: NousMessage): void;
+  /** The operator's words on an open decision went to Nous as `messageId`: its Inbox card waits on Nous until they are answered. */
+  onDecisionWords?(owner: string, id: string, messageId: string): Promise<void>;
   /** The conversation or the status changed: a turn started or ended, its draft began, or a message other than a tool step or a news line was stored. */
   onChanged?(owner: string): void;
   log?: { warn(details: Record<string, unknown>, message: string): void };
@@ -725,7 +735,7 @@ export function renderOperatorMessages(messages: NousMessage[], timeZone: string
   if (!messages.length) return "";
   return [head,
     // The id first: Nous names it in space_request_done and space_nous_outcome, so the Requests tab links each message exactly (31/10).
-    ...messages.flatMap((message, index) => [`${index + 1}. [${message.id}] ${localTime(message.createdAt, messageClient(message)?.timeZone ?? timeZone)}${clientNote(message)}${quoteNote(message)}${followUpNote(message)}: ${clip(message.content, 2_000)}`, operatorAsksLine(message.content)].filter(Boolean))].join("\n");
+    ...messages.map((message, index) => `${index + 1}. [${message.id}] ${localTime(message.createdAt, messageClient(message)?.timeZone ?? timeZone)}${clientNote(message)}${quoteNote(message)}${followUpNote(message)}: ${clip(message.content, 2_000)}`)].join("\n");
 }
 
 /** The stored client of an operator message (plan clipboard:4TXfIZzj8ITW); older messages and Space's own answers have none. */
@@ -1712,7 +1722,7 @@ export function createNousService(deps: NousServiceDeps) {
   }
   /**
    * Nous Lanes (plan clipboard:CHtRG1NBudx_ 1.3): a lane's next turn in its own slot with the lines waiting for it, one at a time per lane.
-   * Its lines wait while Nous's background turns would (pause, gateway or quota hold, CRITICAL spend) and while the server is OVERLOADED;
+   * Its lines wait while Nous's background turns would (pause, gateway or quota hold, CRITICAL spend) and while the server is OVERLOADED (not a lane with overloadRefusal);
    * a lane turned off hands its waiting lines back to Nous's inbox, so none is lost.
    */
   /** Whether a lane is on, and why it waits now (null: it may run). */
@@ -1722,7 +1732,7 @@ export function createNousService(deps: NousServiceDeps) {
     const enabled = Boolean((await deps.lanes?.on(owner).catch(() => null))?.has(id));
     const wait = entry.laneWaits.get(id);
     return { enabled, why: laneHeld({ enabled, nousOn: settings.enabled && !await deps.unavailable?.() && !deps.managed?.(owner), paused: entry.pausedUntil > now(),
-      hold: entry.hold ? `${entry.hold.kind} hold` : wait && wait.until > now() ? `${wait.catalog ? "checking model routes again at" : "its model has no quota until"} ${new Date(wait.until).toISOString().slice(11, 16)} UTC` : null, tokenMode: await deps.tokenMode?.(owner) ?? "NORMAL", load: await deps.lanes?.load?.().catch(() => null) ?? null }) };
+      hold: entry.hold ? `${entry.hold.kind} hold` : wait && wait.until > now() ? `${wait.catalog ? "checking model routes again at" : "its model has no quota until"} ${new Date(wait.until).toISOString().slice(11, 16)} UTC` : null, tokenMode: await deps.tokenMode?.(owner) ?? "NORMAL", load: nousLane(id)?.overloadRefusal ? null : await deps.lanes?.load?.().catch(() => null) ?? null }) };
   }
 
   function clearLaneTimer(entry: OwnerRuntime, id: NousLaneId): void {
@@ -1864,7 +1874,7 @@ export function createNousService(deps: NousServiceDeps) {
   };
   const readsFirst = async (owner: string, decision: Pick<NousDecision, "category" | "title" | "body" | "action" | "refs">, known?: string[] | null) => {
     const senders = known === undefined ? await sendersOf(owner, decision) : known;
-    return senders === null || operatorReadsFirst(decision,
+    return senders === null || operatorReadsFirst(decision, deps.classify,
       decision.refs.planId && deps.planTitle ? await deps.planTitle(owner, decision.refs.planId).catch(() => null) : null, senders);
   };
   /** Ledger source ALLOWANCE: kept with the operator's answers, never scored as one (match null). */
@@ -2239,8 +2249,10 @@ export function createNousService(deps: NousServiceDeps) {
       // Nous Lanes 1.6: a lane's turn calls only its own tools (the shared guards still apply to those).
       // 2.2: its helpers read only, and space_world reads only the lane's sections.
       const offLane = running?.laneId ? laneRefusal(nousLane(running.laneId)!, name, args, Boolean(helper)) : null;
+      const overload = !offLane && running?.laneId ? nousLane(running.laneId)!.overloadRefusal?.(name, args) : null;
+      const overloaded = overload && await deps.lanes?.load?.().catch(() => null) === "OVERLOADED" ? overload : null;
       if (running && late) running.replyHeld = true;
-      const outcome: NousToolOutcome = offLane ? { ok: false, refused: true, holdCode: "NOT_LANE_TOOL", display: "Held: not a tool of this lane", result: offLane } : open.length ? { ok: false, refused: true, display: `Held: ${open.length} copilot question${open.length === 1 ? "" : "s"} held for you without an act`,
+      const outcome: NousToolOutcome = offLane ? { ok: false, refused: true, holdCode: "NOT_LANE_TOOL", display: "Held: not a tool of this lane", result: offLane } : overloaded ? { ok: false, refused: true, display: "Held: the server is OVERLOADED", result: overloaded } : open.length ? { ok: false, refused: true, display: `Held: ${open.length} copilot question${open.length === 1 ? "" : "s"} held for you without an act`,
         result: `Not recorded yet: ${open.length === 1 ? "this copilot question waits" : "these copilot questions wait"} for you, not the operator. For questions: ${QUESTION_ACT_LINE}. For reviews: ${REVIEW_ACT_LINE}. `
           + `Then report the outcomes again (one naming a question's id is its held reason).\n${open.map((item) => `- ${item.line}`).join("\n")}` }
         : saved.length ? { ok: false, refused: true, display: "Held: a saved note is not the work done",
@@ -2565,11 +2577,15 @@ export function createNousService(deps: NousServiceDeps) {
 
     /** From the space_ask_operator tool: an open decision with the same title is reused, never asked twice, except the one it replaces. */
     async ask(input: NewNousDecision, options: { effects?: readonly Effect[]; urgent?: boolean; checked?: string[]; sites?: string[]; phone?: boolean; replaces?: string; operatorMessageId?: string; once?: boolean } = {}): Promise<NousDecision> {
+      if (options.effects?.includes("IRREVERSIBLE") || input.action?.type === "ROOT_COMMAND") input = { ...input, refs: { ...input.refs, irreversible: true } };
       const channelProduct = mayPublishProduct(input);
       const channelTrain = channelProduct && deps.mayPublish ? (await deps.mayPublish.facts(input.ownerUserId, channelProduct).catch(() => ({ train: null }))).train : null;
       const message = channelTrain && fastChannelOnly(channelTrain) && options.operatorMessageId ? await deps.repository.getMessage(input.ownerUserId, options.operatorMessageId) : null;
-      const npmRequest = channelTrain && message?.kind === "OPERATOR" && operatorNpmRequest({ id: message.id, content: message.content, person: message.meta.person === true }, channelTrain)
-        ? { by: "NPM_REQUEST" as const, answer: npmRequestAnswer(message.id, channelTrain), npmRequest: { messageId: message.id, product: channelTrain.product, version: channelTrain.version ?? "" } } : null;
+      const npmMessageId = !channelTrain || !fastChannelOnly(channelTrain) ? null
+        : message?.kind === "OPERATOR" && operatorNpmRequest({ id: message.id, content: message.content, person: message.meta.person === true }, channelTrain) ? message.id
+          : await deps.mayPublish?.npmCard?.(input.ownerUserId, channelTrain) ?? null;
+      const npmRequest = channelTrain && npmMessageId
+        ? { by: "NPM_REQUEST" as const, answer: npmRequestAnswer(npmMessageId, channelTrain), npmRequest: { messageId: npmMessageId, product: channelTrain.product, version: channelTrain.version ?? "" } } : null;
       // Φ1.3 (6): a card asking the operator for npm of exactly this version may be asked; only their own tap approves it (operatorCard below).
       const npmAsk = !!channelTrain && input.action?.type === "RELEASE_APPROVE" && input.action.channel === "NPM" && input.action.version === channelTrain.version;
       if (channelTrain && fastChannelOnly(channelTrain) && !npmRequest && !npmAsk && !explicitNpmApproval(await deps.repository.listDecisions(input.ownerUserId, { statuses: ["APPROVED", "ANSWERED"] }), channelTrain))
@@ -2607,7 +2623,7 @@ export function createNousService(deps: NousServiceDeps) {
       // The release OK stays: it is his own yes for that version (operator 29/10 14:11 WIB).
       // Operator 3/12 (nous_msg:d2349e51): refs.operatorReadsFirst or an example.invalid customer reply is held the same way, whatever the allowance.
       const senders = await sendersOf(input.ownerUserId, input);
-      const operatorCard = input.refs.operatorReadsFirst === true || npmAsk || senders === null || operatorReadsAccount(senders ?? []);
+      const operatorCard = input.refs.operatorReadsFirst === true || input.refs.irreversible === true || npmAsk || senders === null || operatorReadsAccount(senders ?? []);
       const holdAll = options.phone || operatorCard;
       const settings = holdAll ? { ...stored, alwaysApprove: [], maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, mayCleanSystem: false } : stored;
       const standing = kind ? settings.alwaysApprove?.find((rule) => rule.key === kind.key) : undefined;
@@ -2683,7 +2699,7 @@ export function createNousService(deps: NousServiceDeps) {
       if (readFirst) await deps.repository.setDecisionOutcome(input.ownerUserId, created.id, OPERATOR_READS_FIRST, null);
       const decision = readFirst ? { ...created, outcome: OPERATOR_READS_FIRST } : created;
       // Audit §4 item 4 "Never buy": a purchase question is declined at once, before any allowance could approve it; Nous takes the free route.
-      if (settings.neverBuy && input.action?.type !== "COPILOT" && asksPurchase(options.effects, `${input.title}\n${input.recommendation ?? ""}`, input.refs.sendKind)) {
+      if (settings.neverBuy && input.action?.type !== "COPILOT" && options.effects?.includes("PURCHASE")) {
         const declined = await deps.repository.answerDecision(input.ownerUserId, decision.id, { status: "DECLINED", answer: NEVER_BUY_ANSWER });
         if (declined) {
           await allowanceLedger(input.ownerUserId, "never-buy", declined);
@@ -2798,19 +2814,20 @@ export function createNousService(deps: NousServiceDeps) {
     /**
      * 31/10 02:10 WIB (decision 6451adae waited 24 hours with no word): the minute tick re-checks every OPEN guarded host restart while
      * "May run guarded host restarts" is on, and runs it once its preconditions clear (the queues went idle, a browser was released).
-     * With the switch off, a restart held with no card becomes the operator's card.
+     * With the switch off, or with no guarded command in its text, a restart held with no card becomes the operator's card.
      */
     async recheckRestarts(owner: string): Promise<number> {
       if (!deps.mayRestartHosts) return 0;
-      const open = (await deps.repository.listDecisions(owner, { statuses: ["OPEN"] })).filter((entry) => restartHostOf(entry));
-      if (!(await deps.settings(owner)).mayRestartHosts) {
-        for (const decision of open.filter((entry) => entry.body.startsWith(MAY_RESTART_HOLD_LINE) && !entry.outcome)) {
-          const held = 'Held for you: "May run guarded host restarts" is off.';
-          await deps.repository.setDecisionOutcome(owner, decision.id, held, null);
-          await raiseDecision(decision, [held, ...decision.body.split("\n\n").slice(1)].join("\n\n"), {});
-        }
-        return 0;
+      const all = await deps.repository.listDecisions(owner, { statuses: ["OPEN"] });
+      const open = all.filter((entry) => restartHostOf(entry));
+      const on = (await deps.settings(owner)).mayRestartHosts;
+      // One held before 23/12 may name its host in prose only: nothing would run it, so it is the operator's card too.
+      for (const decision of all.filter((entry) => entry.body.startsWith(MAY_RESTART_HOLD_LINE) && !entry.outcome && !(on && restartHostOf(entry)))) {
+        const held = on ? "Held for you: its text has no guarded restart command of one host." : 'Held for you: "May run guarded host restarts" is off.';
+        await deps.repository.setDecisionOutcome(owner, decision.id, held, null);
+        await raiseDecision(decision, [held, ...decision.body.split("\n\n").slice(1)].join("\n\n"), {});
       }
+      if (!on) return 0;
       let ran = 0;
       for (const decision of open) {
         const host = restartHostOf(decision)!;
@@ -2831,7 +2848,7 @@ export function createNousService(deps: NousServiceDeps) {
       // R19-3 (7 days to 30/10: 9 of the 18 "stale" decisions were ones the operator answered in the chat or a pane, not on the card): an
       // answer in the chat is not a stale ask. Space checks the operator wrote after it was asked; otherwise it is an ordinary withdrawal.
       const asked = answeredInChat ? await deps.repository.getDecision(owner, id) : null;
-      const reply = asked ? (await deps.repository.listMessages(owner, 150, 0)).find((message) => message.kind === "OPERATOR" && message.createdAt > asked.createdAt) : undefined;
+      const reply = asked ? (await deps.repository.listOperatorMessages(owner, { since: asked.createdAt, limit: 1 })).find((message) => message.createdAt > asked.createdAt) : undefined;
       // R37: an ask Nous corrected with a new one (space_ask_operator replaces) is replaced, not a stale ask: the new card carries it on.
       const answer = replacedBy ? `Replaced by ${replacedBy} (Nous): ${reason}`
         : reply ? `Answered in the chat (${reply.createdAt.slice(11, 16)} UTC), withdrawn by Nous: ${reason}` : `Withdrawn by Nous: ${reason}`;
@@ -2906,17 +2923,18 @@ export function createNousService(deps: NousServiceDeps) {
     /** A person's "Always approve" (a decision) or "Always answer like this" (a needs-you card): the kind joins the list Settings shows. */
     rememberAlways: (owner: string, kind: { key: string; label: string }) => rememberAlways(owner, kind),
 
-    async answer(owner: string, id: string, input: NousDecisionAnswerInput, options: { via?: "TELEGRAM"; superior?: string } = {}): Promise<NousDecision> {
+    async answer(owner: string, id: string, input: NousDecisionAnswerInput, options: { via?: "TELEGRAM"; superior?: string; pin?: (decision: NousDecision) => Promise<OperatorPress> } = {}): Promise<NousDecision> {
       const current = await deps.repository.getDecision(owner, id);
       if (!current) throw new SpaceNotFoundError("This decision does not exist.");
-      const kind = input.always ? standingKind(current) : null;
+      const kind = input.always && !current.refs.irreversible ? standingKind(current) : null;
       if (input.always && !kind) throw new SpaceConflictError("This kind of decision stays yours every time: approve it once.");
       const chosen = input.optionId ? nousDecisionOptions(current).find((candidate) => candidate.id === input.optionId) : undefined;
       if (input.optionId && !chosen) throw new SpaceConflictError(`${input.optionId} is not one of this decision's answers.`);
       // Words never decide (plan eGnPLOrIPPAU Φ1.3): on an open decision with an action they reach Nous as the operator's message, and Nous
       // records the answer they give with space_record_operator_answer, whose code checks the message and runs the option's effect.
-      if (input.answer === "ANSWER" && !chosen && input.text && current.action && current.status === "OPEN" && !options.superior) {
-        await this.send(owner, `Answer to decision ${id} "${clip(current.title, 120)}":\n${input.text}`, { person: true, ...(options.via ? { via: options.via } : {}) });
+      if (input.answer === "ANSWER" && !chosen && input.text && (current.action || current.refs.irreversible) && current.status === "OPEN" && !options.superior) {
+        const sent = await this.send(owner, `Answer to decision ${id} "${clip(current.title, 120)}":\n${input.text}`, { person: true, ...(options.via ? { via: options.via } : {}) });
+        await deps.onDecisionWords?.(owner, id, sent.id).catch((error) => warn({ err: error, owner, id }, "Inbox decision sync failed."));
         return current;
       }
       const status = input.answer === "APPROVE" || chosen?.effect === "APPROVE" ? "APPROVED" : input.answer === "DECLINE" || chosen?.effect === "DECLINE" ? "DECLINED" : "ANSWERED";
@@ -2933,6 +2951,12 @@ export function createNousService(deps: NousServiceDeps) {
         await this.notice(owner, `decision-files:${id}`, `The operator approved "${current.title}", but ${changed} Nothing ran; the card waits for yours. `
           + `Ask again now with the files as they are now and "replaces": "${id}" (Space closes this one as replaced).`, undefined, { soonMs: 5_000 });
         throw new SpaceConflictError(`${changed} Nothing ran. A new card with the current text comes shortly.`);
+      }
+      // Protection PIN (docs/agents/protection-pin.md): a yes to what nothing brings back is a press in SpaceApp; a caller without `pin` cannot give it.
+      let press: OperatorPress | undefined;
+      if (current.refs.irreversible && current.status === "OPEN" && status !== "DECLINED") {
+        if (!options.pin) throw new SpaceConflictError("This one's yes counts only as the operator's own press on its card in SpaceApp. It stays open.");
+        press = await options.pin(current);
       }
       const answered = await deps.repository.answerDecision(owner, id, { status, by: "OPERATOR", ...(input.scope ? { refusal: input.scope } : {}), answer: text ?? (options.via ? `${status.toLowerCase()} via Telegram` : options.superior ? `${status.toLowerCase()} by the superior SpaceApp's person (${options.superior})` : null) });
       if (!answered) throw new SpaceConflictError("This decision was already answered.");
@@ -2969,7 +2993,7 @@ export function createNousService(deps: NousServiceDeps) {
         ran = await settle(actionOutcome(deps.ruleReview.answerDecision(owner, ruleFindings, status, text ?? null)));
       }
       if (status === "APPROVED" && answered.action) {
-        ran = await settle(actionOutcome(deps.executeAction(answered)));
+        ran = await settle(actionOutcome(deps.executeAction(answered, false, undefined, press)));
         // R20-fail-1 (b) (c1825440 failed unread for 10 h: a DECISION turn queued behind a running one became an operator turn): one inbox line now.
         if (outcomeFailed(ran)) await api.notice(owner, `decision-failed:${id}`, `Approved decision ${id} "${clip(answered.title, 120)}" FAILED: ${clip(ran.outcome.slice("Failed: ".length), 200)}; act now (a working action, or tell the operator what to do by hand).`, undefined, { soonMs: 5_000 });
       }

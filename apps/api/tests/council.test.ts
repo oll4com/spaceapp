@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CouncilAnswer, CouncilModel, CouncilPlan, CouncilPosition, CouncilReview } from "@space/contracts";
 import { InMemoryCouncilRepository } from "@space/db";
 import { COUNCIL_PROMPT_LIMIT, buildClipboardPlanPrompt, buildFinalPrompt, buildMergePrompt, buildPlanPrompt, buildReviewPrompt } from "../src/council/prompts.js";
 import { anonymizeModelText, consensusLine, councilAgreementReached, councilTopEntries, rankCouncilPositions, scrubContactDetails } from "../src/council/ranking.js";
-import { createCouncilService, jsonReply, normalizeCouncilPlan, parseCouncilAnswer, parseCouncilReview } from "../src/council/service.js";
+import { createCouncilService, jsonReply, normalizeCouncilPlan, parseCouncilAnswer, parseCouncilMerge, parseCouncilReview } from "../src/council/service.js";
 import { finalMessageFromResponsesStream, finalTextFromResponsesStream, parseSearchFindings } from "../src/council/web-search.js";
 import { notifyCouncilStatus } from "../src/council/wiring.js";
 
@@ -45,6 +45,10 @@ describe("council ranking", () => {
       .toBe("Mail [email removed] or call [phone removed] by 2026-10-14 for 100 euros");
   });
 
+  it("keeps links and site names whole while it removes model names", () => {
+    expect(anonymizeModelText("Claude says see https://docs.claude.com/codex and openai.com.")).toBe("a model says see https://docs.claude.com/codex and openai.com.");
+  });
+
   it("drops unknown or repeated positions from a review and bounds the scores", () => {
     expect(parseCouncilReview('{"scores":[{"positionId":"P1","score":12,"verdict":"AGREE"},{"positionId":"P1","score":2},{"positionId":"P9","score":5}]}', [position("P1")]))
       .toEqual({ scores: [{ positionId: "P1", score: 10, verdict: "agree", issue: "" }], corrections: [], missing: [] });
@@ -60,6 +64,29 @@ describe("council ranking", () => {
       reviewRounds: 9, criteria: [{ id: "1 Bad Id", label: "Cost" }], searchQueries: ["a b c"] }, models, false);
     expect(normalized.members.map((member) => member.modelId)).toEqual(["codex/gpt-6-astra", "opencode/free"]);
     expect(normalized).toMatchObject({ personalContext: "Call [phone removed]", reviewRounds: 3, searchQueries: [], criteria: [{ id: "badid", label: "Cost" }] });
+  });
+});
+
+describe("council models", () => {
+  const model = (id: string, available = true): CouncilModel => ({ id, displayName: id, providerId: id.split("/")[0]!, available, note: null });
+  const catalog = [model("codex/gpt-9-astra"), model("codex/gpt-8-sol"), model("claude/claude-sonnet-9"), model("claude/claude-opus-9"), model("antigravity/claude-opus-8-low"), model("antigravity/gemini-9-pro")];
+
+  it("follows the catalog's newest Opus as coordinator and the strongest of each provider as members", async () => {
+    const { service } = fakeCouncil({ models: catalog });
+    expect((await service.models()).coordinatorDefault).toBe("claude/claude-opus-9");
+    expect(normalizeCouncilPlan({}, catalog, false).members.map((member) => member.modelId)).toEqual(["claude/claude-opus-9", "codex/gpt-9-astra", "antigravity/gemini-9-pro"]);
+  });
+
+  it("gives one model one vote, whatever provider, effort level or free tier it is named with", () => {
+    const twice = [...catalog, model("antigravity/claude-opus-9-high"), model("openrouter/x/nemotron-3.5:free"), model("opencode/nemotron-3.5-free")];
+    const members = ["antigravity/claude-opus-9-high", "claude/claude-opus-9", "opencode/nemotron-3.5-free", "openrouter/x/nemotron-3.5:free", "codex/gpt-9-astra", "codex/gpt-8-sol"].map((modelId) => ({ modelId }));
+    expect(normalizeCouncilPlan({ members }, twice, false).members.map((member) => member.modelId))
+      .toEqual(["antigravity/claude-opus-9-high", "opencode/nemotron-3.5-free", "codex/gpt-9-astra", "codex/gpt-8-sol"]);
+  });
+
+  it("refuses a coordinator that is not available instead of using another one", async () => {
+    const { service } = fakeCouncil();
+    await expect(service.create("user:operator", { question: "Which one?", coordinatorModelId: "claude/claude-opus-5-5" })).rejects.toThrow("Not available on this instance: claude/claude-opus-5-5.");
   });
 });
 
@@ -87,6 +114,34 @@ describe("council prompts", () => {
       buildClipboardPlanPrompt({ question: "q".repeat(2_000), personalContext: "p".repeat(2_500), final: "f".repeat(12_000) })
     ];
     for (const prompt of prompts) expect(prompt.length).toBeLessThanOrEqual(COUNCIL_PROMPT_LIMIT);
+  });
+});
+
+describe("the final answer's form", () => {
+  it("translates the headings and lets an asked length win over the sections", () => {
+    const prompt = buildFinalPrompt({ question: "Έως 100 λέξεις;", plan, evidence: [], merged: "m", positions: [position("P1")], ranking: [], reviews: [], top: 3 });
+    expect(prompt).toContain("every heading and label translated into the question's language");
+    expect(prompt).toContain("If the question asks for a length");
+  });
+});
+
+describe("a question about AI models", () => {
+  const merged = '{"merged":"Use Claude Opus.","positions":[{"id":"P1","title":"Claude Opus","summary":"Better than GPT-6."}]}';
+  const answers: CouncilAnswer[] = [{ modelId: "codex/gpt-6-astra", status: "DONE", text: "Claude Opus reviews code best.", claims: ["Claude Opus wins."], error: null, ms: 1 }];
+
+  it("keeps the names the answers discuss and still hides the authors", () => {
+    const about = normalizeCouncilPlan({ aboutModels: true, members: plan.members }, plan.members.map(({ modelId }) => ({ id: modelId, displayName: modelId, providerId: "codex", available: true, note: null })), false);
+    expect(about.aboutModels).toBe(true);
+    const merge = buildMergePrompt({ question: "Which model?", plan: about, answers, previous: null });
+    expect(merge).toContain("Claude Opus wins.");
+    expect(merge).toContain("Never mention answer letters");
+    expect(merge).not.toContain("codex/gpt-6-astra");
+    expect(parseCouncilMerge(merged, true)?.positions[0]).toMatchObject({ title: "Claude Opus", summary: "Better than GPT-6." });
+  });
+
+  it("removes them for every other question", () => {
+    expect(buildMergePrompt({ question: "How?", plan, answers, previous: null })).not.toContain("Claude");
+    expect(parseCouncilMerge(merged)?.merged).toBe("Use a model a model.");
   });
 });
 
@@ -118,12 +173,12 @@ describe("council web search parsing", () => {
   });
 });
 
-function fakeCouncil(options: { failOnce?: string; holdModel?: string; hold?: Promise<void>; onStatus?: Parameters<typeof createCouncilService>[0]["onStatus"]; planReply?: string } = {}) {
+function fakeCouncil(options: { failOnce?: string; holdModel?: string; hold?: Promise<void>; holdReview?: string; onStatus?: Parameters<typeof createCouncilService>[0]["onStatus"]; planReply?: string; models?: CouncilModel[] } = {}) {
   const repository = new InMemoryCouncilRepository();
   const calls: Array<{ modelId: string; prompt: string; runId: string }> = [];
   const searches: Array<{ query: string; runId: string | undefined }> = [];
   const savedPlans: Array<Parameters<Parameters<typeof createCouncilService>[0]["savePlan"]>[1]> = [];
-  const models: CouncilModel[] = [
+  const models: CouncilModel[] = options.models ?? [
     { id: "codex/gpt-6-astra", displayName: "GPT-6 Astra", providerId: "codex", available: true, note: null },
     { id: "codex/gpt-5.6-sol", displayName: "GPT-5.6 Sol", providerId: "codex", available: true, note: null },
     { id: "opencode/free", displayName: "Free", providerId: "opencode", available: true, note: null },
@@ -133,7 +188,6 @@ function fakeCouncil(options: { failOnce?: string; holdModel?: string; hold?: Pr
   let held = false;
   const service = createCouncilService({
     repository,
-    coordinatorDefault: "claude/claude-opus-5-5",
     webSearchAvailable: true,
     random: () => 0.5,
     onStatus: options.onStatus,
@@ -170,6 +224,7 @@ function fakeCouncil(options: { failOnce?: string; holdModel?: string; hold?: Pr
           { id: "P4", title: "Lottery", summary: "Buy tickets.", support: 1 }] });
       }
       if (prompt.startsWith("You are a reviewer")) {
+        if (modelId === options.holdReview) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
         return JSON.stringify({ scores: [{ positionId: "P1", score: 9, verdict: "agree" }, { positionId: "P2", score: 8, verdict: "agree" },
           { positionId: "P3", score: modelId === "opencode/free" ? 5 : 8, verdict: "partly" }, { positionId: "P4", score: 1, verdict: "disagree", issue: "Not a plan." }],
         corrections: ["Wolt needs a few days to onboard."], missing: [] });
@@ -209,7 +264,12 @@ describe("council run", () => {
     expect(planned.estimate).toEqual({ calls: 1 + 3 + 4 + 0 + 1, minutes: 6 });
     expect(calls.filter((call) => call.prompt.includes("Prepare the plan now")).at(-1)?.prompt).toContain("SPACE MEMORY: found");
 
-    await expect(service.create(owner, { question: "Another question?" })).rejects.toThrow(/still open/);
+    // A second run opens and moves on by itself while this one waits (operator 23/12).
+    const second = await service.create(owner, { question: "Another question?" });
+    await service.settled(second.id);
+    expect((await service.get(owner, second.id)).status).toBe("NEEDS_INPUT");
+    expect((await service.get(owner, created.id)).status).toBe("AWAITING_APPROVAL");
+    await service.cancel(owner, second.id);
 
     await service.approve(owner, created.id, { personalContext: "Alex, developer in Athens." });
     await service.settled(created.id);
@@ -269,6 +329,29 @@ describe("council run", () => {
     expect(calls.filter((call) => call.modelId === "opencode/free" && call.prompt.startsWith("You are one member"))).toHaveLength(2);
   });
 
+  it("leaves a slow free model behind after a minute, but waits for the others", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const [holdReview, status] of [["opencode/free", "COMPLETED"], ["codex/gpt-5.6-sol", "RUNNING"]] as const) {
+        const { service } = fakeCouncil({ holdReview });
+        const run = await service.create(owner, { question: "How can I earn 100 euros today?" });
+        await service.settled(run.id);
+        await service.answer(owner, run.id, { q1: "Athens" });
+        await service.settled(run.id);
+        await service.approve(owner, run.id, {});
+        await vi.advanceTimersByTimeAsync(59_000);
+        expect((await service.get(owner, run.id)).stage).toBe("REVIEW");
+        await vi.advanceTimersByTimeAsync(2_000);
+        const after = await service.get(owner, run.id);
+        expect(after.status).toBe(status);
+        expect(after.rounds[0]!.reviews.find((entry) => entry.modelId === holdReview)?.status).toBe(status === "COMPLETED" ? "FAILED" : "PENDING");
+        if (status === "RUNNING") await service.stop(owner, run.id);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("has the coordinator write a plan into the clipboard, and reports a plan it could not write", async () => {
     const finished = async (council: ReturnType<typeof fakeCouncil>) => {
       const run = await council.service.create(owner, { question: "How can I earn 100 euros today?" });
@@ -293,6 +376,13 @@ describe("council run", () => {
     expect(saved).toMatchObject({ minimumModel: "GPT-6 Astra", minimumReasoning: "low", steps: [{ title: "Sign up with Wolt", completionCriteria: ["Account approved"] }, { title: "Do the shift", instructions: "" }] });
     expect(saved.text).toBe(["# Courier shift today", "Work one Wolt shift.", `Source: Research Council run ${id}, coordinated by GPT-6 Astra.\nQuestion: How can I earn 100 euros today?`,
       "## Steps\n1. **Sign up with Wolt**\n   Register.\n   Upload documents.\n   Done when: Account approved\n2. **Do the shift**"].join("\n\n"));
+
+    // Every step the coordinator wrote is in the plan: the 13th was dropped without a word.
+    const long = fakeCouncil({ planReply: JSON.stringify({ title: "Long plan", steps: Array.from({ length: 13 }, (_, index) => ({ title: `Step ${index + 1}` })) }) });
+    const longId = await finished(long);
+    await long.service.createClipboardPlan(owner, longId);
+    await long.service.settled(longId);
+    expect(long.savedPlans[0]!.steps).toHaveLength(13);
 
     const failing = fakeCouncil({ planReply: "I cannot help with that." });
     const failedId = await finished(failing);

@@ -18,6 +18,11 @@ const OPERATOR_ONLY = new Set(["FREELANCE ACCOUNT", "MAIL CAMPAIGN", "DESIGN APP
 /** A paused Mail campaign moves by its own CAMPAIGN_PAUSED card (hourly while open; resolved = left paused): 11-14/12 mcamp:S03YMG0vEEjH, card resolved 11/12 12:08Z, re-listed every 4 h for 68 h (queue.md RSI copilot-round:MAIL). */
 const OWN_CARD = new Set(["MAIL CAMPAIGN_PAUSED"]);
 export const nousMovesItem = (copilot: string, kind: string) => !OPERATOR_ONLY.has(`${copilot} ${kind}`) && !OWN_CARD.has(`${copilot} ${kind}`);
+/** The items that are Nous's to move now. Step log 20/12 (mailrev:mSeT9rVqEf-B, open nous_decision:60f234c5): a review already waiting on an open operator decision moves only by the operator. */
+export function nousOpenItems<T extends Pick<NousCopilotItem, "copilot" | "kind" | "id">>(items: readonly T[], openDecisions: readonly Pick<NousDecision, "action">[]): T[] {
+  const asked = new Set(openDecisions.flatMap((decision) => decision.action?.type === "COPILOT" ? [`${decision.action.copilot}:${decision.action.itemId}`] : []));
+  return items.filter((item) => nousMovesItem(item.copilot, item.kind) && !asked.has(`${item.copilot}:${item.id}`));
+}
 /** Where the round's slots (owner/copilot → the oldest item's age in whole hours when last seen) outlive an API restart (wiring: nous/upgrades/copilot-round.json). */
 export interface CopilotRoundStore { read(): Promise<Record<string, number>>; write(slots: Record<string, number>): Promise<void> }
 export const copilotRoundFileStore = (dir: string): CopilotRoundStore => ({
@@ -30,9 +35,7 @@ export function createCopilotRound(store?: CopilotRoundStore) {
   return async (owner: string, items: readonly NousCopilotItem[], now: number, openDecisions: readonly Pick<NousDecision, "action">[] = [], quietHours = nousPace(false).copilotQuietHours): Promise<Array<[key: string, line: string, items: NousTurnItem[]]>> => {
     const slots = await (loading ??= (store?.read() ?? Promise.resolve({})).catch(() => ({})).then((saved) => new Map(Object.entries(saved))));
     let changed = false;
-    // Step log 20/12 (mailrev:mSeT9rVqEf-B, open nous_decision:60f234c5): a review already waiting on an open operator decision moves only by the operator.
-    const asked = new Set(openDecisions.flatMap((decision) => decision.action?.type === "COPILOT" ? [`${decision.action.copilot}:${decision.action.itemId}`] : []));
-    const by = items.filter((item) => nousMovesItem(item.copilot, item.kind) && !asked.has(`${item.copilot}:${item.id}`)).reduce((map, item) => map.set(item.copilot, [...(map.get(item.copilot) ?? []), item]), new Map<string, NousCopilotItem[]>());
+    const by = nousOpenItems(items, openDecisions).reduce((map, item) => map.set(item.copilot, [...(map.get(item.copilot) ?? []), item]), new Map<string, NousCopilotItem[]>());
     const lines = [...by].flatMap(([copilot, open]): Array<[string, string, NousTurnItem[]]> => {
       const oldest = Math.min(...open.map((item) => Date.parse(item.createdAt ?? "") || now)), key = `${owner}/${copilot}`;
       const age = now - oldest, hours = Math.floor(age / HOUR), slot = Math.floor(hours / quietHours), seen = slots.get(key);
