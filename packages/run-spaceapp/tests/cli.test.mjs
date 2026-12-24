@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { Readable, Writable } from "node:stream";
 import test, { mock } from "node:test";
-import { executeCommand, RESTORE_UNCHANGED_EXIT, run } from "../src/cli.mjs";
+import { executeCommand, RESTORE_UNCHANGED_EXIT, run as launch } from "../src/cli.mjs";
 import { ensureDockerAvailable } from "../src/prerequisites.mjs";
 import {
   addWorkspace,
@@ -18,6 +18,9 @@ import {
   writeCredential,
   writeRuntimeFiles
 } from "../src/index.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 const launcherManifest = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf8")
