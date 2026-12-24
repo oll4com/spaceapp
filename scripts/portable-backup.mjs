@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import {
   chmod,
   chown,
@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import process from "node:process";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 
 const backupNamePattern = /^spaceapp-backup-\d{8}T\d{9}Z$/;
@@ -100,6 +101,17 @@ export async function runCommand(command, args, {
   });
 }
 
+// pg_dump writes 4 KB at a time, and each write to a Windows folder in Docker Desktop is a slow round trip (measured
+// 1.7 MB/s against 29 MB/s in 1 MB writes) while the writers are paused. The stream joins the waiting pieces.
+export async function runCommandToFile(command, args, path, { env = process.env } = {}) {
+  const child = spawn(command, args, { env, shell: false, stdio: ["ignore", "pipe", "inherit"] });
+  const exited = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => code === 0 ? resolve() : reject(new Error(`${command} failed (${code ?? signal}).`)));
+  });
+  await Promise.all([exited, pipeline(child.stdout, createWriteStream(path, { highWaterMark: 8 * 1024 * 1024 }))]);
+}
+
 // Integration secrets kept in the data root stay on their host: backups leave them out and a
 // restore keeps the current ones, so a backup never carries the Google OAuth client or bot tokens.
 export const hostSecretEntries = ["google-oauth.json", "telegram"];
@@ -136,33 +148,31 @@ export async function createPortableBackup({
     const memoryArchive = join(target, "memory.tar.gz");
     const postgresEnv = { ...env, ...database.env };
 
-    await runCommand("pg_dump", [
+    await runCommandToFile("pg_dump", [
       "--format=custom",
       "--no-owner",
       "--no-acl",
       dumpLockWait,
-      `--file=${databaseDump}`,
       ...database.args
-    ], { env: postgresEnv });
+    ], databaseDump, { env: postgresEnv });
     const present = (await runCommand("psql", [
       "--no-psqlrc", "--tuples-only", "--no-align",
       `--command=SELECT datname FROM pg_database WHERE datname IN (${temporalDatabases.map((name) => `'${name}'`).join(", ")}) ORDER BY datname`,
       ...database.args
     ], { env: postgresEnv, capture: true })).split(/\r?\n/).filter((name) => temporalDatabases.includes(name));
     for (const name of present) {
-      await runCommand("pg_dump", [
+      await runCommandToFile("pg_dump", [
         "--format=custom",
         "--no-owner",
         "--no-acl",
         dumpLockWait,
-        `--file=${join(target, `${name}.dump`)}`,
         `--dbname=${name}`
-      ], { env: { ...postgresEnv, PGDATABASE: name } });
+      ], join(target, `${name}.dump`), { env: { ...postgresEnv, PGDATABASE: name } });
     }
-    await runCommand("tar", [
+    await runCommandToFile("tar", [
       "--create",
       "--gzip",
-      `--file=${dataArchive}`,
+      "--file=-",
       `--directory=${dataRoot}`,
       "--exclude=./memory",
       "--exclude=./.spaceapp-restore-staging",
@@ -173,16 +183,16 @@ export async function createPortableBackup({
       "--exclude=./browser-profiles",
       ...hostSecretEntries.map((name) => `--exclude=./${name}`),
       "."
-    ]);
-    await runCommand("tar", [
+    ], dataArchive);
+    await runCommandToFile("tar", [
       "--create",
       "--gzip",
-      `--file=${memoryArchive}`,
+      "--file=-",
       `--directory=${memoryRoot}`,
       "--exclude=./.spaceapp-restore-staging",
       "--exclude=./.spaceapp-restore-previous",
       "."
-    ]);
+    ], memoryArchive);
 
     const files = Object.fromEntries(await Promise.all(
       [...requiredBackupFiles, ...present.map((name) => `${name}.dump`)].map(async (name) => [
