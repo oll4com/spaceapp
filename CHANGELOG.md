@@ -14,7 +14,7 @@ Semantic Versioning.
 - A browser pane on a Google account opens in Docker installs; its browser runs without a visible window there.
 - `init`, `rollback`, `uninstall` and `reinstall` exit 1 instead of 0 when they refuse a change because there is no terminal.
 - Opening the memory graph on a large database no longer stops the whole app; the graph is built in its own process.
-- A backup on Docker Desktop for Windows writes its database dump several times faster and no longer reads its files back for their checksums, so SpaceApp stays paused for less time.
+- A backup on Docker Desktop for Windows writes its database dump in large writes and no longer reads its files back for their checksums.
 - A new Windows installation uses `%APPDATA%\SpaceApp-Server`, apart from the desktop client's data. An installation already in `%APPDATA%\SpaceApp` stays there.
 - On Windows, `install`, `update` and `repair` exit 3010 instead of 0 when Windows must restart first, and name the real reason for the restart.
 - Setup that continues after the Windows restart no longer depends on npm's cache.
