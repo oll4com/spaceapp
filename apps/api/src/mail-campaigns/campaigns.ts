@@ -5,6 +5,7 @@ import { consentDailyCap, mailAttachmentInfo, healthSendable, mailAddressDomain,
 import type { MailCampaignsRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { errorCauseCode } from "../error-cause.js";
+import type { TextClassify } from "../text-classifier.js";
 import { SmtpError } from "./smtp.js";
 import { buildCampaignMime, campaignOpenToken, htmlWithFooter, openPixel, readUnsubscribeToken, sitePath, textWithFooter, trackLinks, unsubscribeToken } from "./mime.js";
 import type { MailTransports } from "./transports.js";
@@ -42,7 +43,10 @@ export interface CampaignEngineDeps {
   seedMessage?(owner: string, account: string, messageId: string): Promise<{ labels: string[]; headers: Array<{ name: string; value: string }> } | null>;
   /** Nous on with "May send to third parties" (nous/wiring.ts `coversApproval`): resumes are no person's alone, the server's after an outage too. */
   coversApproval?(owner: string): Promise<boolean>;
+  /** What a mail server's refusal or a template's wording means. */
+  classify?: TextClassify;
 }
+const REFUSAL_QUESTION = `The text is a mail server's answer that refused one message. SENDER_LIMIT: it refuses because the sending account, domain or server has sent too much mail for now (a rate, hourly or daily limit or a sending quota). OTHER: everything else, such as an unknown, full or busy recipient mailbox, blocked content, or a server fault.`;
 
 /** The receiving side's verdict on a seed copy: authentication, ARC and spam headers, nothing about the mail's content or route. */
 const SEED_VERDICT_HEADER = /^(authentication-results|arc-authentication-results|received-spf|x-spam[\w-]*|x-gm-spam|x-gm-phishy)$/i;
@@ -301,14 +305,16 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     } catch (error) {
       const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
       const status = error instanceof SmtpError ? error.code : Number((error as { status?: number }).status ?? 0);
-      // The route itself (sign-in, revoked grant, missing key) stops the campaign; nothing about this recipient is known.
-      if (error instanceof SpaceConflictError || status === 535 || status === 401 || status === 403 || (error instanceof SmtpError && ["AUTH", "GREETING", "EHLO", "STARTTLS"].includes(error.stage))
-        // Our own host's per-account cap answers 550 at RCPT TO (stable 4/12: Exim "sending too many emails - rate overlimit" made 80 day-6 UnboxExpert contacts INVALID).
-        || /sending too many|rate ?over ?limit|ratelimit|sending (quota|limit)/i.test(message)) {
+      const routeFailed = error instanceof SpaceConflictError || status === 535 || status === 401 || status === 403 || status === 429 || (error instanceof SmtpError && ["AUTH", "GREETING", "EHLO", "STARTTLS"].includes(error.stage));
+      // Our own host's per-account cap answers 550 at RCPT TO (stable 4/12: Exim "sending too many emails - rate overlimit" made 80 day-6 UnboxExpert contacts INVALID).
+      const refusal = error instanceof SmtpError && !routeFailed ? await deps.classify?.({ question: REFUSAL_QUESTION, kinds: ["SENDER_LIMIT", "OTHER"], text: message }).catch(() => null) : null;
+      // The route itself (sign-in, revoked grant, missing key, its own limit) stops the campaign; nothing about this recipient is known.
+      if (routeFailed || refusal?.kind === "SENDER_LIMIT") {
         await repository.updateSend(owner, row.id, contact.id, { status: "PENDING", error: message }, ["SENDING"]);
         return "ROUTE";
       }
-      if (error instanceof SmtpError && error.permanent && error.stage === "RCPT TO") {
+      // An unread or unsure refusal is tried again below: it never makes the contact INVALID.
+      if (refusal && refusal.confidence >= 0.8 && error instanceof SmtpError && error.permanent && error.stage === "RCPT TO") {
         await repository.updateSend(owner, row.id, contact.id, { status: "FAILED", error: message, attempts: send.attempts + 1 }, ["SENDING"]);
         await repository.updateContactHealth(owner, contact.id, { health: "INVALID", reasons: [message.slice(0, 200)] });
         return "FAILED";
@@ -390,6 +396,9 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
         link: {}, dedupeKey: `mail-copilot:route-paused:${route.id}`, payload: { routeId: route.id }, telegram: null } as NotificationRaiseInput);
     }
   }
+  let stopping = false;
+  /** The mail being sent, from taking its row to storing its outcome. */
+  let inFlight: Promise<void> | null = null;
   /** One pass of the sender job for one campaign: at most the minute's pacing. */
   async function work(owner: string, row: MailCampaign) {
     const at = new Date(deps.now());
@@ -427,23 +436,28 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       const route = await pickRoute(owner, sender, at);
       if (route === "WAIT") break;
       if (route === "PAUSED") { await pause(owner, current, "every campaign IP route is paused; resume one (space_mail_egress_routes)", true); break; }
-      const next = await repository.takeNextSend(owner, row.id, at.toISOString());
-      if (!next) break;
-      const provider = receivingProvider(next.address);
-      const key = `${sender.id}|${provider}`;
-      const recent = provider ? (providerMinute.get(key) ?? []).filter((time) => at.getTime() - time < 60_000) : [];
-      const held = providerHold.get(key) ?? 0;
-      if (provider && (held > at.getTime() || recent.length >= (sender.caps.providerPerMinute?.[provider] ?? PROVIDER_PER_MINUTE[provider]))) {
-        await repository.updateSend(owner, row.id, next.contactId, { status: "PENDING", nextAttemptAt: new Date(Math.max(held, at.getTime() + 60_000)).toISOString() }, ["SENDING"]);
-        if (putBack-- > 0) budget++;
-        continue;
-      }
-      const outcome = await sendOne(owner, current, sender, next, version, template.language, route);
-      if (outcome === "SENT" || outcome === "FAILED" || outcome === "RETRY") minute.push(at.getTime());
-      if (provider && outcome !== "SKIPPED" && outcome !== "CHANGED") providerMinute.set(key, [...recent, at.getTime()]);
-      if (provider && outcome === "RETRY") providerHold.set(key, at.getTime() + PROVIDER_HOLD_MS);
-      if (outcome === "ROUTE") { await pause(owner, current, `the route of ${sender.address} failed; check the sender (space_mail_sender_check)`, true, "ROUTE"); break; }
-      if (outcome === "CHANGED") { await backToReview(owner, current, `the mail for ${next.address} changed since the approval (its contact data or the template)`); return; }
+      if (stopping) break;
+      let settled = () => {};
+      inFlight = new Promise<void>((resolve) => { settled = resolve; });
+      try {
+        const next = await repository.takeNextSend(owner, row.id, at.toISOString());
+        if (!next) break;
+        const provider = receivingProvider(next.address);
+        const key = `${sender.id}|${provider}`;
+        const recent = provider ? (providerMinute.get(key) ?? []).filter((time) => at.getTime() - time < 60_000) : [];
+        const held = providerHold.get(key) ?? 0;
+        if (provider && (held > at.getTime() || recent.length >= (sender.caps.providerPerMinute?.[provider] ?? PROVIDER_PER_MINUTE[provider]))) {
+          await repository.updateSend(owner, row.id, next.contactId, { status: "PENDING", nextAttemptAt: new Date(Math.max(held, at.getTime() + 60_000)).toISOString() }, ["SENDING"]);
+          if (putBack-- > 0) budget++;
+          continue;
+        }
+        const outcome = await sendOne(owner, current, sender, next, version, template.language, route);
+        if (outcome === "SENT" || outcome === "FAILED" || outcome === "RETRY") minute.push(at.getTime());
+        if (provider && outcome !== "SKIPPED" && outcome !== "CHANGED") providerMinute.set(key, [...recent, at.getTime()]);
+        if (provider && outcome === "RETRY") providerHold.set(key, at.getTime() + PROVIDER_HOLD_MS);
+        if (outcome === "ROUTE") { await pause(owner, current, `the route of ${sender.address} failed; check the sender (space_mail_sender_check)`, true, "ROUTE"); break; }
+        if (outcome === "CHANGED") { await backToReview(owner, current, `the mail for ${next.address} changed since the approval (its contact data or the template)`); return; }
+      } finally { inFlight = null; settled(); }
     }
     perMinute.set(sender.id, minute);
     const left = await repository.listSends(owner, row.id, { status: ["PENDING", "SENDING"], limit: 1 });
@@ -509,7 +523,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     const foreignHosts = own ? [...new Set([deps.unsubscribeBase, deps.trackingRelay].flatMap((url) => url ? [new URL(url).hostname] : []))]
       .filter((host) => host !== sender.domain && !host.endsWith(`.${sender.domain}`)) : [];
     const sent = { text: `${mimeText((await sampleMime(owner, row)).raw)}\r\n${row.track ? relayFor(sender) ?? "" : ""}`, foreignHosts };
-    const checks = [await dnsCheck(dns, sender), await dnsblCheck(dns, sender, linkDomains(`${version.html}\n${version.text}`)), lintCheck(version, sender.domain, sent)];
+    const checks = [await dnsCheck(dns, sender), await dnsblCheck(dns, sender, linkDomains(`${version.html}\n${version.text}`)), await lintCheck(version, sender.domain, sent, deps.classify)];
     for (const check of checks) await record(owner, row, sender, fingerprint, check);
     const score = Math.min(...checks.map((check) => check.score));
     await deps.event(owner, "LAB", `Checks of "${row.name}": ${checks.map((check) => `${check.kind} ${check.status}`).join(", ")} (score ${score}).`, { fingerprint, score }, row.id);
@@ -833,6 +847,8 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       const row = await campaign(owner, id);
       return { campaign: row, stats: await repository.campaignStats(owner, id), recent: await repository.listSends(owner, id, {}) }; // every send (until 1/11 the newest 50)
     },
+    /** The process is ending: no new mail starts; the answer settles when the current one is stored (null: none). */
+    stopSending() { stopping = true; return inFlight; },
     /** The sender job's pass (instance job mail-campaign-sender): stale journals, every approved or sending campaign, warm-up. */
     async tick() {
       await repository.markStaleSending(new Date(Date.parse(deps.now()) - STALE_SENDING_MS).toISOString());

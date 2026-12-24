@@ -4,7 +4,6 @@ import type { LiveRoomContext, Pane, Room } from "@space/contracts";
 export async function buildLiveRoomContext(input: {
   room: Room;
   panes: Pane[];
-  objective?: string | null;
   /** Agents Dashboard status per pane id; it sees work the task list misses (Claude Code's own busy state, sub-agents). */
   dashboard?: Record<string, string>;
   inspect: (pane: Pane) => Promise<{
@@ -44,6 +43,6 @@ export async function buildLiveRoomContext(input: {
   const count = (activity: typeof panes[number]["activity"]) => panes.filter(p => p.activity === activity).length;
   const activitySummary = { totalAgentPanes: panes.filter(p => p.activity !== "NOT_APPLICABLE").length,
     running: count("RUNNING"), idle: count("IDLE"), waitingForInput: count("WAITING_FOR_INPUT"), stopped: count("STOPPED"), unknown: count("UNKNOWN") };
-  const data = { roomId: input.room.id, name: input.room.name, description: input.room.description, objective: input.objective ?? null, panes, activitySummary };
+  const data = { roomId: input.room.id, name: input.room.name, description: input.room.description, panes, activitySummary };
   return { ...data, revision: createHash("sha256").update(JSON.stringify(data)).digest("hex"), checkedAt: new Date().toISOString() };
 }

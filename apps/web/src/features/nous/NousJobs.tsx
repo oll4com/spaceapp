@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JobApplyEvent, NousJobApplicationRow, NousJobCompany, NousJobMail, NousJobReport } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatAppDate, formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
@@ -24,7 +25,7 @@ const percent = (part: number, whole: number) => (whole ? `${(Math.round((part /
 export function NousJobs({ active }: { active: boolean }) {
   const language = useUiLanguage();
   const t: T = (text, vars) => uiText(language, text, vars);
-  const [report, setReport] = useState<NousJobReport | null>(null);
+  const [report, setReport] = useKeptState<NousJobReport>("jobs");
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("sent");
   const [query, setQuery] = useState("");
@@ -32,7 +33,7 @@ export function NousJobs({ active }: { active: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const load = useCallback(async () => {
     try { setReport((await api.nousJobReport()).report); setError(null); } catch (failure) { setError(failure instanceof Error && failure.message ? failure.message : "The applications could not be loaded."); }
-  }, []);
+  }, [setReport]);
   useEffect(() => {
     if (!active) return;
     void load();

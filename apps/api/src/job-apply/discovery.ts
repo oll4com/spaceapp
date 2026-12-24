@@ -1,5 +1,8 @@
 import { jobApplyDiscoverRequestSchema, type JobApplyDiscoverRequest, type JobApplyDiscoveredPosting, type JobApplyDiscoverResult, type JobApplyDiscoverySite } from "@space/contracts";
+import { z } from "zod";
 import { decodeHtmlEntities } from "../mail-html-text.js";
+import { mapLimited } from "../map-limited.js";
+import type { TextRead } from "../text-classifier.js";
 
 /**
  * Public ATS job-board APIs (JSON, no auth), scanned by board token. The API does the fetching so
@@ -10,6 +13,8 @@ export interface DiscoveryOptions {
   timeoutMs?: number;
   concurrency?: number;
   userAgent?: string;
+  /** Reads what a posting's title and location say about the workplace; without it only the boards' own typed fields count. */
+  read?: TextRead;
 }
 
 type BoardSite = Exclude<JobApplyDiscoverySite, SearchSite>;
@@ -48,7 +53,7 @@ function nextPage(site: SearchSite, payload: unknown, parsed: number): { more: b
   return { more: site === "linkedin" && parsed >= 10, cursor: null };
 }
 
-/** A remote board's own location text as the residency the role asks for ("Remote (USA)"); geofenced() reads it. */
+/** A remote board's own location text as the residency the role asks for ("Remote (USA)"); readWorkplaces() reads it. */
 const remoteAt = (place: string | null) => place && !["anywhere", "worldwide", "remote"].includes(place.toLowerCase()) ? `Remote (${place})` : "Remote";
 
 function titleCase(token: string): string {
@@ -62,15 +67,9 @@ function iso(value: unknown): string | null {
   if (typeof value === "string" && !Number.isNaN(Date.parse(value))) return new Date(value).toISOString();
   return null;
 }
-/** The first value that says something decides; hybrid or on-site wording is not remote even beside "remote" ("Remote or Hybrid"). */
-function looksRemote(...values: Array<string | null | boolean | undefined>): boolean | null {
-  for (const value of values) {
-    if (typeof value === "boolean") return value;
-    if (typeof value === "string" && /\bhybrid\b|\bon-?site\b|\bin[- ]office\b/i.test(value)) return false;
-    if (typeof value === "string" && /\bremote\b/i.test(value)) return true;
-  }
-  return null;
-}
+/** Lever's and Ashby's own workplace field; "unspecified" says nothing. */
+const WORKPLACE_REMOTE = new Map([["remote", true], ["hybrid", false], ["onsite", false], ["on-site", false]]);
+const typedRemote = (workplace: unknown) => typeof workplace === "string" ? WORKPLACE_REMOTE.get(workplace.toLowerCase()) ?? null : null;
 
 type RawPosting = Omit<JobApplyDiscoveredPosting, "tracked">;
 
@@ -160,7 +159,7 @@ export function parseBoardPayload(ats: JobApplyDiscoverySite, board: string, pay
       const url = text(entry.absolute_url); const role = text(entry.title);
       if (!url || !role) return [];
       const location = text(entry.location?.name);
-      return [{ url, ats, board, company, role: role.slice(0, 300), location, remote: looksRemote(location, role), postedAt: iso(entry.first_published ?? entry.updated_at) }];
+      return [{ url, ats, board, company, role: role.slice(0, 300), location, remote: null, postedAt: iso(entry.first_published ?? entry.updated_at) }];
     });
   }
   if (ats === "lever") {
@@ -170,7 +169,7 @@ export function parseBoardPayload(ats: JobApplyDiscoverySite, board: string, pay
       const url = text(entry.hostedUrl); const role = text(entry.text);
       if (!url || !role) return [];
       const location = text(entry.categories?.location);
-      return [{ url, ats, board, company, role: role.slice(0, 300), location, remote: looksRemote(text(entry.workplaceType), location, role), postedAt: iso(entry.createdAt) }];
+      return [{ url, ats, board, company, role: role.slice(0, 300), location, remote: typedRemote(entry.workplaceType), postedAt: iso(entry.createdAt) }];
     });
   }
   const jobs = payload && typeof payload === "object" && Array.isArray((payload as { jobs?: unknown }).jobs) ? (payload as { jobs: unknown[] }).jobs : [];
@@ -179,7 +178,7 @@ export function parseBoardPayload(ats: JobApplyDiscoverySite, board: string, pay
     const url = text(entry.jobUrl); const role = text(entry.title);
     if (!url || !role) return [];
     const location = text(entry.location);
-    return [{ url, ats, board, company, role: role.slice(0, 300), location, remote: looksRemote(text(entry.workplaceType), typeof entry.isRemote === "boolean" ? entry.isRemote : null, location, role), postedAt: iso(entry.publishedAt) }];
+    return [{ url, ats, board, company, role: role.slice(0, 300), location, remote: typedRemote(entry.workplaceType) ?? (typeof entry.isRemote === "boolean" ? entry.isRemote : null), postedAt: iso(entry.publishedAt) }];
   });
 }
 
@@ -197,41 +196,49 @@ function hasWord(haystack: string, word: string): boolean {
 const MAX_POSTING_AGE_MS = 30 * 86_400_000;
 // shortcut: Greece/EU is the operator's work authorization, hardcoded; read the candidate profile's country when another candidate uses discovery.
 // Operator 8/12 (relocation): an EU citizen may live in any EU/EEA country or Switzerland, so a remote role open to residents of one is kept.
-const ELIGIBLE_PLACE = new RegExp(`\\b(?:greece|athens|eu|eea|europe|european union|emea|worldwide|anywhere|global(?:ly)?|${["austria", "belgium", "bulgaria",
-  "croatia", "cyprus", "czechia", "czech republic", "denmark", "estonia", "finland", "france", "germany", "hungary", "ireland", "italy", "latvia", "lithuania",
-  "luxembourg", "malta", "netherlands", "poland", "portugal", "romania", "slovakia", "slovenia", "spain", "sweden", "iceland", "liechtenstein", "norway",
-  "switzerland"].join("|")})\\b`);
-/** Words a "remote" location qualifier may carry that name no place ("Remote, fully distributed", "Remote (UTC+2)"). */
-const NOT_A_PLACE = new Set(["remote", "remotely", "fully", "full", "time", "first", "from", "home", "work", "wfh", "distributed", "flexible", "or", "and", "in", "the", "any", "timezone", "timezones", "zone", "zones", "utc", "gmt", "cet", "cest", "eet", "eest"]);
+const WORKPLACE_QUESTION = "The text lists job postings, one per line: a number, the job title, \"|\" and the location the employer gave. Answer with three lists of those numbers. "
+  + "remote: the title or location says the work is remote, distributed, from home or from anywhere. office: it says hybrid, on-site or in-office, also when it says remote too. "
+  + "closed: its words limit the job to people who live in, are based in or are citizens of places that all lie outside the EU, the EEA and Switzerland (Remote (USA), US only, Remote - Colorado, UK remote, based in Brisbane, APAC Remote); "
+  + "a time zone, a language, or a region or list with a European country in it does not close it. A line that only names a city, state or country, with no word about remote work or residence, is in none of the lists.";
+const numbers = { type: "array", items: { type: "integer" } };
+const workplaceLists = z.object({ remote: z.array(z.number().int()), office: z.array(z.number().int()), closed: z.array(z.number().int()) });
+type Workplace = { remote: boolean | null; closed: boolean };
+/** Postings per question: measured on 200 real ones (23/12), 100 at a time. */
+const LINES_PER_READ = 100;
 
-/** A remote posting closed to Greece by its own words: "<place> only", residency wording, or a remote qualifier naming another place ("Remote (Brazil)"). */
-function geofenced(posting: RawPosting, wanted: string | undefined): boolean {
-  const location = (posting.location ?? "").toLowerCase();
-  const allows = (value: string) => ELIGIBLE_PLACE.test(value) || (wanted !== undefined && value.includes(wanted));
-  const restricts = (value: string) => /\bonly\b|\bresidents?\b|\bcitizens?\b|\bbased in\b|\bmust (?:live|reside)\b/.test(value) && !allows(value);
-  if (restricts(posting.role.toLowerCase()) || restricts(location)) return true;
-  if (!/\bremote\b/.test(location) || allows(location)) return false;
-  return (location.match(/\p{L}+/gu) ?? []).some((word) => !NOT_A_PLACE.has(word));
+/** The postings with `remote` filled in where the board has no typed field, without those the request rules out by their workplace. An unread
+ *  posting is kept with `remote: null`: the run still checks residency at the form. `known` keeps each line's answer. */
+export async function readWorkplaces(postings: RawPosting[], input: Pick<JobApplyDiscoverRequest, "location" | "remote">, read: TextRead | undefined, known = new Map<string, Workplace>()): Promise<RawPosting[]> {
+  const lineOf = (posting: RawPosting) => `${posting.role} | ${posting.location ?? ""}`.replace(/\s+/g, " ");
+  const asked = read ? [...new Set(postings.filter((posting) => posting.remote !== false).map(lineOf))].filter((line) => !known.has(line)) : [];
+  const batches = Array.from({ length: Math.ceil(asked.length / LINES_PER_READ) }, (_, index) => asked.slice(index * LINES_PER_READ, (index + 1) * LINES_PER_READ));
+  await mapLimited(batches, 6, async (lines) => {
+    const answer = await read!({ question: WORKPLACE_QUESTION, name: "posting_workplaces", parse: workplaceLists, text: lines.map((line, index) => `${index + 1}. ${line}`).join("\n"),
+      schema: { type: "object", additionalProperties: false, required: ["remote", "office", "closed"], properties: { remote: numbers, office: numbers, closed: numbers } } });
+    if (answer) lines.forEach((line, index) => known.set(line, { remote: answer.office.includes(index + 1) ? false : answer.remote.includes(index + 1) ? true : null, closed: answer.closed.includes(index + 1) }));
+  });
+  return postings.flatMap((posting) => {
+    const said = known.get(lineOf(posting));
+    const remote = posting.remote ?? said?.remote ?? null;
+    const named = namesPlace(posting, input.location);
+    if (input.remote === true && remote !== true && (said || remote === false)) return [];
+    if (input.location && !named && !(remote === true && input.remote !== false)) return [];
+    if (remote === true && said?.closed && !(input.location && named)) return [];
+    return [{ ...posting, remote }];
+  });
 }
+const namesPlace = (posting: RawPosting, wanted: string | undefined) => !wanted || `${posting.location ?? ""} ${posting.role}`.toLowerCase().includes(wanted.toLowerCase());
 
-export function matchesQuery(posting: RawPosting, input: Pick<JobApplyDiscoverRequest, "query" | "location" | "remote" | "exclude">, now = Date.now()): boolean {
+/** The part of the request the posting's own fields answer; readWorkplaces() does the rest. */
+export function matchesQuery(posting: RawPosting, input: Pick<JobApplyDiscoverRequest, "query" | "exclude">, now = Date.now()): boolean {
   const words = (input.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const title = posting.role.toLowerCase();
   if (!words.every((word) => title.includes(word))) return false;
   // Goal 91e45be1 (jobrun:FxwhONTgsfU2): stacks off the CV and geofenced "remote" roles were queued, then failed as not eligible.
   const place = `${title} ${posting.location ?? ""}`.toLowerCase();
   if (input.exclude?.some((word) => hasWord(place, word.toLowerCase()))) return false;
-  // Operator 27/11: every workplace (remote, hybrid, on-site, relocation); remote ranks first in search, remote: true asks for remote only.
-  if (input.remote === true && posting.remote !== true) return false;
   const posted = posting.postedAt ? Date.parse(posting.postedAt) : Number.NaN;
-  if (now - posted > MAX_POSTING_AGE_MS) return false;
-  if (posting.remote === true && geofenced(posting, input.location?.toLowerCase())) return false;
-  if (input.location) {
-    const wanted = input.location.toLowerCase();
-    const haystack = `${posting.location ?? ""} ${posting.role}`.toLowerCase();
-    if (!haystack.includes(wanted) && !(posting.remote === true && input.remote !== false)) return false;
-  }
-  return true;
+  return !(now - posted > MAX_POSTING_AGE_MS);
 }
 
 /** Two scans of ~1,150 boards in a row met 147 HTTP 429 (22/12): a board read for one query answers the discovery's next queries too. */
@@ -240,6 +247,9 @@ const NO_BOARD = "no board";
 
 export function createDiscovery(options: DiscoveryOptions = {}) {
   const boards = new Map<string, { at: number; postings: RawPosting[]; error: string | null }>();
+  const workplaces = new Map<string, Workplace>();
+  // Operator 27/11: every workplace (remote, hybrid, on-site, relocation); remote ranks first in search, remote: true asks for remote only.
+  const open = (postings: RawPosting[], input: Pick<JobApplyDiscoverRequest, "location" | "remote">) => readWorkplaces(postings, input, options.read, workplaces);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 12_000;
   const concurrency = Math.max(1, Math.min(options.concurrency ?? 8, 8));
@@ -256,8 +266,8 @@ export function createDiscovery(options: DiscoveryOptions = {}) {
     }
   }
 
-  /** The matching postings of one board, or of a search paged until its last page, or until one more match than `limit` shows the result
-   *  is truncated. A failed page keeps what the earlier pages found (LinkedIn answers 429 after about 3 pages). */
+  /** The postings of one board that `keep` holds, not yet read, or the open ones of a search paged until its last page, or until one more
+   *  than `limit` shows the result is truncated. A failed page keeps what the earlier pages found (LinkedIn answers 429 after about 3 pages). */
   async function board(ats: JobApplyDiscoverySite, token: string, input: SearchInput, keep: (posting: RawPosting) => boolean, limit: number): Promise<{ postings: RawPosting[]; error: string | null }> {
     if (!SEARCH_SITES.includes(ats)) {
       const key = `${ats}:${token}`;
@@ -276,7 +286,7 @@ export function createDiscovery(options: DiscoveryOptions = {}) {
       const { payload, error } = await fetchBody(SEARCH_URL[site](input, page, cursor), site === "linkedin");
       if (error) return { postings, error };
       const parsed = parseBoardPayload(ats, token, payload, Date.now(), input.remote === true);
-      postings.push(...parsed.filter(keep));
+      postings.push(...await open(parsed.filter(keep), input));
       const next = nextPage(site, payload, parsed.length);
       cursor = next.cursor;
       if (!next.more || postings.length > limit) return { postings, error: null };
@@ -301,7 +311,7 @@ export function createDiscovery(options: DiscoveryOptions = {}) {
         else scanned.push({ ats, board: "search", count: 0, error: "needs a query" });
       }
       const queue = [...targets.values()];
-      const found: RawPosting[] = [];
+      const found: RawPosting[] = [], boardFound: RawPosting[] = [];
       let index = 0;
       await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
         for (;;) {
@@ -309,9 +319,11 @@ export function createDiscovery(options: DiscoveryOptions = {}) {
           if (!target) return;
           const result = await board(target.ats, target.token, { query: target.token, location: input.location, remote: input.remote }, (posting) => matchesQuery(posting, input), input.limit);
           if (!target.known || result.postings.length || (result.error && result.error !== NO_BOARD)) scanned.push({ ats: target.ats, board: target.token, count: result.postings.length, error: result.error });
-          found.push(...result.postings);
+          (SEARCH_SITES.includes(target.ats) ? found : boardFound).push(...result.postings);
         }
       }));
+      // The boards' postings are read together: a scan matches a few in each of ~1,150 boards.
+      found.push(...await open(boardFound, input));
       const seen = new Set<string>();
       const unique = found.filter((posting) => { if (seen.has(posting.url)) return false; seen.add(posting.url); return true; })
         .sort((left, right) => Number(right.remote === true) - Number(left.remote === true) || (right.postedAt ?? "").localeCompare(left.postedAt ?? "") || left.company.localeCompare(right.company) || left.role.localeCompare(right.role));

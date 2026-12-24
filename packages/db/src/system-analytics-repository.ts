@@ -183,7 +183,7 @@ export interface SystemAnalyticsResourceBucket extends Omit<SystemAnalyticsResou
 export interface SystemAnalyticsRepository {
   upsertModelEvents(events: SystemAnalyticsModelEventRecord[]): Promise<void>;
   /** Model events are token usage and are never deleted (operator rule 2026-10-18); a RUNNING turn not updated for 31 days is an orphan and only leaves the lists. */
-  listModelEvents(since: string, providerIds?: readonly string[]): Promise<SystemAnalyticsModelEventRecord[]>;
+  listModelEvents(since: string): Promise<SystemAnalyticsModelEventRecord[]>;
   summarizeModelEvents(input: SystemAnalyticsModelEventSummaryInput): Promise<SystemAnalyticsModelEventGroup[]>;
   insertResourceSamples(samples: SystemAnalyticsResourceSample[]): Promise<void>;
   listResourceBuckets(input: { since: string; resolutionSeconds: 10 | 60 | 900 }): Promise<SystemAnalyticsResourceBucket[]>;
@@ -293,10 +293,9 @@ export class InMemorySystemAnalyticsRepository implements SystemAnalyticsReposit
     }
   }
 
-  async listModelEvents(since: string, providerIds?: readonly string[]): Promise<SystemAnalyticsModelEventRecord[]> {
+  async listModelEvents(since: string): Promise<SystemAnalyticsModelEventRecord[]> {
     const sinceMs = Date.parse(since);
     return [...this.modelEvents.values()]
-      .filter((event) => !providerIds || providerIds.includes(event.providerId))
       .filter((event) => Date.parse(event.endedAt ?? event.startedAt) >= sinceMs
         || (event.status === "RUNNING" && Date.parse(event.updatedAt) >= Date.now() - 31 * 24 * 60 * 60 * 1000))
       .sort((left, right) => left.startedAt.localeCompare(right.startedAt))
@@ -507,7 +506,7 @@ export class PostgresSystemAnalyticsRepository implements SystemAnalyticsReposit
     }
   }
 
-  async listModelEvents(since: string, providerIds?: readonly string[]): Promise<SystemAnalyticsModelEventRecord[]> {
+  async listModelEvents(since: string): Promise<SystemAnalyticsModelEventRecord[]> {
     const result = await this.pool.query<Record<string, unknown>>(
       `
         SELECT
@@ -519,10 +518,9 @@ export class PostgresSystemAnalyticsRepository implements SystemAnalyticsReposit
           cost_usd AS "costUsd", tokens_cache_read AS "tokensCacheRead", tokens_cache_write AS "tokensCacheWrite"
         FROM system_analytics_model_events
         WHERE (COALESCE(ended_at, started_at) >= $1 OR (status = 'RUNNING' AND updated_at >= now() - interval '31 days'))
-          AND ($2::text[] IS NULL OR provider_id = ANY($2::text[]))
         ORDER BY started_at ASC, event_key ASC
       `,
-      [since, providerIds ? [...providerIds] : null]
+      [since]
     );
     return result.rows.map((row) => ({
       eventKey: String(row.eventKey),

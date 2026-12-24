@@ -242,23 +242,17 @@ describe("Room Agent autopilot", () => {
     expect(c.answer).toHaveBeenCalledTimes(1);
   });
 
-  it("coordinates an overlap with a Room Agent turn, retries while the Room Agent is busy and asks the operator when auto-answer is off", async () => {
+  it("sends an overlap to the operator without a model, and leaves it open while Nous takes it (operator decision 2026-12-23)", async () => {
     const repository = new InMemoryRoomAgentMonitorRepository();
-    let busy = true;
-    const coordinate = vi.fn(async () => !busy);
-    const autopilot = createRoomAgentAutopilot({ repository, getPane: async () => pane, inspect: vi.fn(), answer: vi.fn(), complete: vi.fn(), coordinate });
-    const overlap = () => repository.addEvent({ roomId: pane.roomId, paneId: null, paneName: null, kind: "OVERLAP", severity: "ATTENTION",
+    const complete = vi.fn();
+    let nous = true;
+    const autopilot = createRoomAgentAutopilot({ repository, getPane: async () => pane, inspect: vi.fn(), answer: vi.fn(), complete, deferTo: async () => nous });
+    const event = await repository.addEvent({ roomId: pane.roomId, paneId: null, paneName: null, kind: "OVERLAP", severity: "ATTENTION",
       title: "Bob and Dana change the same files", detail: "Shared files: a.ts." });
-    const event = await overlap();
     expect(await autopilot.handle(event)).toBeNull();
-    expect((await repository.getEvent(event.eventId))?.status).toBe("OPEN");
-    busy = false;
+    nous = false;
     await autopilot.sweep([pane.roomId]);
-    expect(await repository.getEvent(event.eventId)).toMatchObject({ status: "HANDLED", decision: "The Room Agent is coordinating these panes." });
-    expect(coordinate).toHaveBeenCalledWith(expect.objectContaining({ eventId: event.eventId }));
-
-    await repository.setAutopilotEnabled(pane.roomId, false);
-    expect(await autopilot.handle(await overlap())).toMatchObject({ status: "ESCALATED", decision: expect.stringContaining("Needs you: coordinate these panes") });
-    expect(coordinate).toHaveBeenCalledTimes(2);
+    expect(await repository.getEvent(event.eventId)).toMatchObject({ status: "ESCALATED", decision: "Needs you: coordinate these panes." });
+    expect(complete).not.toHaveBeenCalled();
   });
 });

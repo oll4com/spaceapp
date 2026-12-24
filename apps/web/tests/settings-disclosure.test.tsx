@@ -61,4 +61,6 @@ it("keeps the search over the dock's top padding and aligns switches and ⓘ", a
   expect(css).toMatch(/\.space-toggle-label, \.settings-flat-row-copy > strong\) \{\s*display: flex;/);
   expect(css).toMatch(/> \.info-tip \{\s*flex: none;/);
   expect(css).toMatch(/\.settings-dock \.space-toggle-state \{ display: none; \}/);
+  // A title match gets order -1: its group's heading must stay above it.
+  expect(css).toMatch(/\.settings-group-header \{ order: -1;/);
 });

@@ -228,8 +228,8 @@ export interface JobApplyRepository {
   upsertProfile(owner: string, patch: JobApplyProfilePatch): Promise<JobApplyProfileRecord>;
   /** Adds a JobApplyTargetMiss code to the day's list (once). */
   addTargetMiss(owner: string, day: string, code: string): Promise<void>;
-  listApplications(owner: string, filter: { status?: string; /** No limit: every application. */ limit?: number }): Promise<JobApplicationRecord[]>;
-  /** Moves whenever an application of the owner is added, removed or written (every write sets updated_at): a poll compares it instead of reading them all. */
+  listApplications(owner: string, filter: { status?: string; /** No limit: every application. */ limit?: number; /** Only those written since. */ since?: string }): Promise<JobApplicationRecord[]>;
+  /** `count:sum`; moves whenever an application of the owner is added, removed or written (every write sets updated_at): a poll compares it instead of reading them all. */
   applicationsVersion(owner: string): Promise<string>;
   getApplication(owner: string, id: string): Promise<JobApplicationRecord | null>;
   getApplicationByUrl(owner: string, url: string): Promise<JobApplicationRecord | null>;
@@ -390,10 +390,10 @@ export class PostgresJobApplyRepository implements JobApplyRepository {
     await this.pool.query(`UPDATE job_apply_profiles SET target_misses = jsonb_set(target_misses, ARRAY[$2], COALESCE(target_misses->$2, '[]'::jsonb) || to_jsonb($3::text))
       WHERE owner_user_id=$1 AND NOT COALESCE(target_misses->$2, '[]'::jsonb) ? $3`, [owner, day, code]);
   }
-  async listApplications(owner: string, filter: { status?: string; /** No limit: every application. */ limit?: number }) {
+  async listApplications(owner: string, filter: { status?: string; /** No limit: every application. */ limit?: number; since?: string }) {
     const rows = filter.status
-      ? (await this.pool.query<Record<string, unknown>>(`SELECT ${applicationColumns} FROM job_applications WHERE owner_user_id=$1 AND status=$2 ORDER BY updated_at DESC LIMIT $3`, [owner, filter.status, filter.limit ?? null])).rows
-      : (await this.pool.query<Record<string, unknown>>(`SELECT ${applicationColumns} FROM job_applications WHERE owner_user_id=$1 ORDER BY updated_at DESC LIMIT $2`, [owner, filter.limit ?? null])).rows;
+      ? (await this.pool.query<Record<string, unknown>>(`SELECT ${applicationColumns} FROM job_applications WHERE owner_user_id=$1 AND status=$2 AND updated_at >= COALESCE($4::timestamptz, '-infinity') ORDER BY updated_at DESC LIMIT $3`, [owner, filter.status, filter.limit ?? null, filter.since ?? null])).rows
+      : (await this.pool.query<Record<string, unknown>>(`SELECT ${applicationColumns} FROM job_applications WHERE owner_user_id=$1 AND updated_at >= COALESCE($3::timestamptz, '-infinity') ORDER BY updated_at DESC LIMIT $2`, [owner, filter.limit ?? null, filter.since ?? null])).rows;
     return rows.map(applicationRecord);
   }
   async applicationsVersion(owner: string) {

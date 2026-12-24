@@ -31,6 +31,7 @@ export function withOperatorWords(text: string, messages: Array<{ id: string; ki
 }
 
 /** space_send_to_pane's brief, added after its holds so the operator's words never trip them; the conversation is read only when the brief cites a message. shortcut: the calm and reopened-pane holds send the brief as written; add the words there if their briefs drift too. */
-export async function operatorWordsBrief(text: string, conversation?: () => Promise<Array<{ id: string; kind: string; content: string }>>): Promise<string> {
-  return conversation && /nous_msg:[0-9a-f]{8}/.test(text) ? withOperatorWords(text, await conversation().catch(() => [])) : text;
+export async function operatorWordsBrief(text: string, conversation?: (ids: string[]) => Promise<Array<{ id: string; kind: string; content: string }>>): Promise<string> {
+  const cited = [...text.matchAll(CITED)].map((match) => match[0]);
+  return conversation && cited.length ? withOperatorWords(text, await conversation(cited).catch(() => [])) : text;
 }

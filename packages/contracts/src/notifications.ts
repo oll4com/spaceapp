@@ -57,8 +57,6 @@ export const NEEDS_YOU_COMPLETION_OPTION = /^\s*(?:all )?(?:done|finished|comple
  * Mail Copilot flag that asks yes or no is answered Yes / No, sent to the copilot as a fix with the question; an open or either/or question keeps words.
  */
 export const MAIL_FLAG_YES_NO = ["Yes", "No"] as const;
-const OPEN_QUESTION = /^(?:what|which|who|whom|when|where|why|how)\b|^(?:τι|πότε|πού|πώς|γιατί)(?!\p{L})|^(?:ποι|πόσ)|(?:,\s*or|\sor)\s|\sή\s/iu;
-export const mailFlagAsksYesNo = (question: string): boolean => /[?;\u037e]/.test(question) && !OPEN_QUESTION.test(question.trim());
 /** The copilot's note for a Yes / No on its flag, with the operator's own words when given. */
 export const mailFlagFixNote = (question: string, option: string, text?: string): string => `${question} → ${option}${text?.trim() ? `. ${text.trim()}` : ""}`;
 
@@ -359,7 +357,7 @@ export function needsYouAskRisk(notification: Pick<SpaceNotification, "source" |
 
 // Operator 7/12 (needs-you audit): a dismissal is never the predicted answer (Mail flags about refunds recommended "Ignore it"), and "Do it yourself"
 // is not offered where only the operator can act: an approval, or their own identity, voice or sign-in (KYC, AI-twin voice, passkey cards).
-const DISMISSAL = /^(?:ignore it|not relevant)$/i;
+export const NEEDS_YOU_IGNORE = "Ignore it";
 const OPERATOR_ONLY = /\b(?:kyc|identity|passkey|voice|interview|selfie|sms)\b|(?<!\p{L})(?:ταυτότητ|φων[ήη]|συνέντευξ)/iu;
 export const NEEDS_YOU_DO_IT_YOURSELF = "Do it yourself";
 export function honestNeedsYouAsk(ask: NeedsYouAsk, text: string): NeedsYouAsk {
@@ -367,7 +365,7 @@ export function honestNeedsYouAsk(ask: NeedsYouAsk, text: string): NeedsYouAsk {
   const options = ownOnly ? ask.options?.filter((option) => option !== NEEDS_YOU_DO_IT_YOURSELF) : ask.options;
   const { recommended: _recommended, options: _options, ...rest } = ask;
   return { ...rest, ...(options?.length ? { options } : {}),
-    ...(ask.recommended && !DISMISSAL.test(ask.recommended) && options?.includes(ask.recommended) ? { recommended: ask.recommended } : {}) };
+    ...(ask.recommended && ask.recommended !== NEEDS_YOU_IGNORE && options?.includes(ask.recommended) ? { recommended: ask.recommended } : {}) };
 }
 
 /** A record's ask: its payload.ask, or (older records and producers without one) the body's first line, answered through Nous. */
@@ -443,8 +441,6 @@ export function needsYouHandoffOf(question: string): { kind: NeedsYouHandoffKind
   }
   return null;
 }
-/** A title that names only who asks («Andy needs you», «Mail Copilot needs you (Mail 1)», «Cody has a question for you»): raise stores the subject instead. */
-export const NEEDS_YOU_GENERIC_TITLE = /\b(?:needs you|has a question(?: for you)?)(?:\s*\([^()]*\))?\s*$/i;
 const briefLine = (value: unknown, max = NEEDS_YOU_BRIEF_LINE_MAX) => {
   const line = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -492,6 +488,8 @@ export const needsYouStatedFields = {
 export const OPERATOR_HANDS = ["SIGN_IN", "CODE", "CAPTCHA", "PAIRING", "VAULT", "PAYMENT", "IDENTITY", "DEVICE_APPROVAL", "SIGNATURE", "CALL_PRINT", "HARDWARE", "ROOT_HOST", "PERSONAL_DATA", "OPERATOR_ORDER"] as const;
 export type OperatorHands = typeof OPERATOR_HANDS[number];
 export const operatorHandsSchema = z.enum(OPERATOR_HANDS);
+/** A copilot's ask that needs no hands (a question, a decision) says NONE, so a forgotten field is not read as one. */
+export const askHandsSchema = z.enum([...OPERATOR_HANDS, "NONE"]);
 /** Φ6 (24): what a card asks and what its `checked` lines prove, declared by the asker, so no check reads its words (the MCP tools' copy: scripts/lib/stated-ask.mjs). */
 export const NEEDS_YOU_ASKS = ["ACT", "QUESTION", "SEND_DRAFT", "APP_VERSION", "FORM_CLICKS", "STEPS", "SCHEDULE", "READINESS", "DONE_CHECK", "NEWS"] as const;
 export type NeedsYouAsks = typeof NEEDS_YOU_ASKS[number];
@@ -506,8 +504,8 @@ export const needsYouTypedFields = {
     + "AT_COMPUTER (the operator is at a computer now), CHANGED (what is different since their last answer), FLOW_PASSES (the flow that failed passes now).")
 };
 /** A copilot's ask says what it is about and why it needs the operator (stage 6, task 3), required at its route when a card comes of it, and the hands it needs, if any. */
-export const needsYouAboutWhy = { about: needsYouStatedFields.about, why: needsYouStatedFields.why, hands: operatorHandsSchema.optional() };
-export interface NeedsYouStated { about?: string | undefined; why?: string | undefined; effects?: readonly string[] | undefined; hands?: OperatorHands | undefined }
+export const needsYouAboutWhy = { about: needsYouStatedFields.about, why: needsYouStatedFields.why, hands: askHandsSchema.optional() };
+export interface NeedsYouStated { about?: string | undefined; why?: string | undefined; effects?: readonly string[] | undefined; hands?: z.infer<typeof askHandsSchema> | undefined }
 /** The same check before a card exists: what an author's ask lacks, of the blocking gaps and one effect per option it gives. */
 export function needsYouEntryGaps(source: NotificationSource, ask: { question: string; options?: readonly string[] | undefined }, stated: NeedsYouStated): string[] {
   const brief: NeedsYouBrief = { subject: briefLine(stated.about), origin: { source, triggers: [] }, why: briefLine(stated.why), ...(stated.effects ? { effects: [...stated.effects] } : {}), gaps: [] };
@@ -712,16 +710,6 @@ export function cutAtBoundary(text: string, max: number, more = "…"): string {
 
 /** R23-3 (operator «Θέλω να τα δω όλα αυτά»: icon and video options asked by id): the artifact ids a needs-you text names, each once, in order. */
 export const artifactIdsIn = (text: string): string[] => [...new Set(text.match(/\bartifact:[A-Za-z0-9_-]{6,120}/g) ?? [])];
-
-/**
- * R16-3 (operator rule 29/10 16:25 BKK, three «Now, one by one» answers in a day): an ask whose options are about WHEN to hand something
- * over (now against later, tomorrow, a batch); its «now» option, which Space answers with by day.
- */
-export function needsYouTimingNow(record: Pick<SpaceNotification, "title" | "body" | "payload">): string | null {
-  const options = needsYouAsk(record).options ?? [];
-  const now = options.find((option) => /^\s*(?:right )?(?:now|τώρα)(?![a-z])/i.test(option));
-  return now && options.some((option) => option !== now && /\b(?:later|tomorrow|batch|together)\b|all at once|αύριο|αργότερα|μετά|μαζί/i.test(option)) ? now : null;
-}
 
 /** Φ1.3: a card's option by id, `o<n>` the ask's n-th option (an ask lists up to 6); the label is only shown. */
 export const NEEDS_YOU_OPTION_IDS = ["o0", "o1", "o2", "o3", "o4", "o5"] as const;

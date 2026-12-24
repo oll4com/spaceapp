@@ -53,7 +53,7 @@ describe("Campaigns tab", () => {
   });
 
   it("marks an opened list CONSENT with one button and hides the button after (operator 29/11)", async () => {
-    const list = { id: "mlist:abcdefgh", ownerUserId: "user:o", name: "UnboxExpert", description: "", source: "CS_CART", consentBasis: "NO_CONSENT", archivedAt: null,
+    const list = { id: "mlist:abcdefgh", ownerUserId: "user:o", name: "UnboxExpert", description: "", source: "CS_CART", consentBasis: "NO_CONSENT", site: null, archivedAt: null,
       createdAt: "2026-11-29T03:20:43.565Z", updatedAt: "2026-11-29T03:20:43.565Z", health: { listId: "mlist:abcdefgh", members: 2, byHealth: { VALID: 2 }, suppressed: 0, sendable: 2 } };
     apiMock.mailCampaignLists.mockResolvedValue({ lists: [list] });
     apiMock.mailCampaignListContacts.mockResolvedValue({ contacts: [] });

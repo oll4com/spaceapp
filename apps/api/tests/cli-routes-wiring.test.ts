@@ -10,6 +10,7 @@ const captured = vi.hoisted(() => ({
 const capture = (name: string) => (_app: unknown, deps: Record<string, unknown>) => { captured.routes[name] = deps; };
 vi.mock("../src/plan-execution-routes.js", async (orig) => ({ ...await orig<object>(), registerPlanExecutionRoutes: (_app: unknown, deps: Record<string, Fn>) => { captured.plan = deps; } }));
 vi.mock("../src/pane-cli-route-group.js", async (orig) => ({ ...await orig<object>(), registerPaneCliRoutes: capture("paneCli") }));
+vi.mock("../src/root-session.js", async (orig) => ({ ...await orig<object>(), registerRootSessionRoute: capture("rootSession") }));
 vi.mock("../src/cli-account-routes.js", async (orig) => ({ ...await orig<object>(), registerCliAccountRoutes: capture("accounts") }));
 vi.mock("../src/cli-runtime-routes.js", async (orig) => ({ ...await orig<object>(), registerCliRuntimeRoutes: capture("runtimes"), registerCliRuntimeSettingsRoutes: capture("runtimeSettings") }));
 vi.mock("../src/cli-egress-routes.js", async (orig) => ({ ...await orig<object>(), registerCliEgressRoutes: capture("egress") }));
@@ -96,7 +97,7 @@ describe("CLI routes wiring", () => {
     await expect(result.readDeepSeekHarnessMaintenanceStatus()).resolves.toBe("harness");
     await expect(result.readCliVpnApplications({} as never)).resolves.toBe("apps");
     await expect(result.openCliLogin({} as never)).resolves.toBe("login");
-    expect(Object.keys(captured.routes).sort()).toEqual(["accounts", "egress", "invalidate", "paneCli", "releases", "runtimeSettings", "runtimes", "toolRouting", "toolsLaunch"]);
+    expect(Object.keys(captured.routes).sort()).toEqual(["accounts", "egress", "invalidate", "paneCli", "releases", "rootSession", "runtimeSettings", "runtimes", "toolRouting", "toolsLaunch"]);
     expect(captured.routes.runtimes).toMatchObject({ userRegistry: "registry", readCliVpnApplications: expect.any(Function) });
     expect(captured.routes.paneCli).toMatchObject({ observeOnly: "observe" });
     expect(captured.routes.accounts).toMatchObject({ openCliLogin: result.openCliLogin });

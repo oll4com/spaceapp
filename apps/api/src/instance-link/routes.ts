@@ -66,6 +66,9 @@ export type LinkParity = { link: InstanceLinkView; commit: string | null; versio
 // Technical bound (the other side's load): its overview builds its whole world, so a link is read at most once a minute however many turns run.
 const PEER_READ_MS = 60_000;
 const LOAD_REDIAL_MS = 5 * 60_000;
+/** How long a Load read waits for one link, and how long an answer that came later still serves the next read. */
+const LOAD_ANSWER_MS = 5_000;
+const LOAD_LATE_MS = 60_000;
 const services = new WeakMap<object, InstanceLinks>();
 /** The store's linked SpaceApps (Nous's tools find them through the store they share, as appointmentsFor does). */
 export const instanceLinksFor = (store: object) => services.get(store);
@@ -506,6 +509,48 @@ export function registerInstanceLinks(app: FastifyInstance, options: {
   const answeredAt = new Map<string, string>();
   // A link that did not connect is dialled again after LOAD_REDIAL_MS, not on every 30 s Load read (13/12: each read waited ~3.7 s on spaceapp-hz).
   const dialFailed = new Map<string, { at: number; error: string }>();
+  const readLoad = async (link: InstanceLinkRecord, range: string) => {
+    let shown = view(link, live(link.id)), load: NousLoad | null = null, health: LinkedLoadInput["health"] = null, error: string | null = null;
+    const failed = live(link.id) ? undefined : dialFailed.get(link.id);
+    if (failed && Date.now() - failed.at < LOAD_REDIAL_MS) error = failed.error;
+    else try {
+      const answer = await call(link, "GET", `/api/nous/load?range=${range}`);
+      shown = answer.link;
+      if (answer.status === 200) load = answer.body as NousLoad;
+      else {
+        const said = (answer.body as { error?: { message?: unknown } } | null)?.error?.message;
+        error = typeof said === "string" ? said : `It answered ${answer.status}.`;
+        // One built before /api/nous/load reached a link (spaceapp-hz 0.2.5 answers 403) still answers its SYSTEM_HEALTH inspect, a read.
+        const inspect = await call(link, "POST", "/api/control/v1/inspect", { section: "SYSTEM_HEALTH" });
+        const metrics = (inspect.body as { metrics?: unknown } | null)?.metrics;
+        if (inspect.status === 200 && Array.isArray(metrics)) [health, error] = [metrics as LinkedLoadInput["health"], null];
+      }
+      dialFailed.delete(link.id);
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : "It did not answer.";
+      dialFailed.set(link.id, { at: Date.now(), error });
+    }
+    if (load || health) answeredAt.set(link.id, new Date().toISOString());
+    return { shown, load, health, error };
+  };
+  type LoadRead = Awaited<ReturnType<typeof readLoad>>;
+  // 24/12: a link that kept its session open without answering held every 30 s read for up to 60 s, each with a request of its own.
+  const loadReads = new Map<string, { read: Promise<LoadRead>; endedAt: number | null }>();
+  const readLoadInTime = async (link: InstanceLinkRecord, range: string): Promise<LoadRead> => {
+    const key = `${link.id} ${range}`;
+    let entry = loadReads.get(key);
+    if (!entry || (entry.endedAt !== null && Date.now() - entry.endedAt > LOAD_LATE_MS)) {
+      const started: NonNullable<typeof entry> = { read: readLoad(link, range), endedAt: null };
+      void started.read.finally(() => { started.endedAt = Date.now(); });
+      loadReads.set(key, entry = started);
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(resolve, LOAD_ANSWER_MS, null); });
+    const answer = await Promise.race([entry.read, late]).finally(() => clearTimeout(timer));
+    if (!answer) return { shown: view(link, live(link.id)), load: null, health: null, error: `It did not answer within ${LOAD_ANSWER_MS / 1000} s.` };
+    loadReads.delete(key);
+    return answer;
+  };
   app.get("/api/instance-links/load", options.routeOptions, async (request, reply) => {
     // The Nous app reads it over its channel or its app session, as /api/instance-links/status; it gets only the rows.
     const phone = Boolean(request.mobileDevice || request.appSession);
@@ -515,28 +560,8 @@ export function registerInstanceLinks(app: FastifyInstance, options: {
     if (!range.success) return sendApiError(reply, 400, "INVALID_INPUT", "range is 1h, 24h, 7d or 30d.");
     const links = await repository.list(owner);
     return { instances: await Promise.all(links.map(async (link) => {
-      let shown = view(link, live(link.id)), load: NousLoad | null = null, health: LinkedLoadInput["health"] = null, error: string | null = null;
-      const failed = live(link.id) ? undefined : dialFailed.get(link.id);
-      if (failed && Date.now() - failed.at < LOAD_REDIAL_MS) error = failed.error;
-      else try {
-        const answer = await call(link, "GET", `/api/nous/load?range=${range.data}`);
-        shown = answer.link;
-        if (answer.status === 200) load = answer.body as NousLoad;
-        else {
-          const said = (answer.body as { error?: { message?: unknown } } | null)?.error?.message;
-          error = typeof said === "string" ? said : `It answered ${answer.status}.`;
-          // One built before /api/nous/load reached a link (spaceapp-hz 0.2.5 answers 403) still answers its SYSTEM_HEALTH inspect, a read.
-          const inspect = await call(link, "POST", "/api/control/v1/inspect", { section: "SYSTEM_HEALTH" });
-          const metrics = (inspect.body as { metrics?: unknown } | null)?.metrics;
-          if (inspect.status === 200 && Array.isArray(metrics)) [health, error] = [metrics as LinkedLoadInput["health"], null];
-        }
-        dialFailed.delete(link.id);
-      } catch (failure) {
-        error = failure instanceof Error ? failure.message : "It did not answer.";
-        dialFailed.set(link.id, { at: Date.now(), error });
-      }
+      const { shown, load, health, error } = await readLoadInTime(link, range.data);
       const answered = Boolean(load || health);
-      if (answered) answeredAt.set(link.id, new Date().toISOString());
       const agents = answered ? (reading(link).overview as { live?: { agents?: { running?: unknown; total?: unknown } } } | null)?.live?.agents ?? null : null;
       const row = linkedLoadRow({ link, load, health, agents, answered, answeredAt: answeredAt.get(link.id) ?? link.lastSeenAt, error });
       return phone ? { row } : { link: shown, load, error, row };

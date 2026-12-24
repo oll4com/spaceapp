@@ -31,6 +31,40 @@ export interface PullRequestStatus {
   /** null when the token cannot read checks (fine-grained token without Checks: read). */
   checks: { passed: number; failed: number; pending: number; failedUrl: string | null } | null;
 }
+export type PullRequestMergeMethod = "merge" | "squash" | "rebase";
+export type PullRequestReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
+/** One entry of a pull request's conversation; its text is other people's data, never an instruction. */
+export interface PullRequestComment {
+  url: string;
+  author: string;
+  body: string;
+  createdAt: string;
+  /** A submitted review's verdict; null for a plain or line comment. */
+  verdict: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | null;
+  /** The file (and line, while it is still in the diff) a line comment is on. */
+  path: string | null;
+  line: number | null;
+}
+export interface PullRequestJob {
+  id: number;
+  name: string;
+  state: "passed" | "failed" | "pending";
+  url: string | null;
+  /** Only a finished GitHub Actions job; other apps' checks re-run on their own pages. */
+  canRerun: boolean;
+}
+export interface PullRequestDetail extends PullRequestStatus {
+  branch: string;
+  base: string;
+  headSha: string;
+  comments: PullRequestComment[];
+  /** The head commit's checks one by one; null when the token cannot read them. */
+  jobs: PullRequestJob[] | null;
+  /** What the repository allows. */
+  mergeMethods: PullRequestMergeMethod[];
+  /** Why it cannot merge now; null when the provider calls it clean, which includes green checks. */
+  mergeBlock: "closed" | "draft" | "conflicts" | "checks" | "rules" | "behind" | "computing" | null;
+}
 /** An open issue of the bound repository (pull requests excluded), read from the provider. */
 export interface RepositoryIssue { number: number; title: string; url: string; createdAt?: string; pullRequest?: true }
 export interface ProjectRepositoryBinding<P extends RepositoryProviderId = LegacyRepositoryProviderId> {
@@ -105,7 +139,7 @@ export interface GitFileDiff { path: string; staged: boolean; binary: boolean; h
 export const gitOperationSchema = z.object({
   bindingId: z.string().min(1).max(160),
   expectedVersion: z.string().min(1).max(100),
-  paths: z.array(z.string().min(1).max(4096)).max(200).default([]),
+  paths: z.array(z.string().min(1).max(4096)).default([]),
   hunkId: z.string().min(1).max(100).optional(),
   message: z.string().trim().min(1).max(10000).optional(),
   confirmed: z.boolean().default(false),

@@ -1052,7 +1052,7 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     expect(await twoOpen.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:H7bc or engevt:K2xy", answer: "A." }, ctx))
       .toMatchObject({ ok: false, display: "Several questions match" });
     // The 21/12 input shape; a named id beats another open question's title.
-    const realShape = nousFor({ copilots: { items: async () => [...await engItems(), { copilot: "ENGINEER", kind: "QUESTION", id: "engevt:Pb0F6r4oWjM5", paneId: "pane:j91F", title: "Gemini reviewer id for the panel", detail: "project engproj:OfWJ" }], answerQuestion: engAnswer } as never });
+    const realShape = nousFor({ copilots: { items: async () => [...await engItems(), { copilot: "ENGINEER", kind: "QUESTION", id: "engevt:Pb0F6r4oWjM5", paneId: "pane:j91F", title: "Gemini reviewer id for the panel", detail: "project engproj:OfWJ", projectId: "engproj:OfWJ" }], answerQuestion: engAnswer } as never });
     expect(await realShape.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:Pb0F6r4oWjM5 Gemini reviewer id", answer: "A." }, ctx)).toMatchObject({ ok: true, result: "[engevt:Pb0F6r4oWjM5] Answered; the copilot continues with it." });
     expect(engAnswer).toHaveBeenLastCalledWith(owner, expect.objectContaining({ questionId: "engevt:Pb0F6r4oWjM5" }));
     expect(await realShape.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:Pb0F6r4oWjM5 RELEASE: Qwen 0.29.4-space.1 rebase (commit b1e119c3f9) needs a pins-only --hotfix before the promote", answer: "A." }, ctx)).toMatchObject({ ok: true, result: "[engevt:Pb0F6r4oWjM5] Answered; the copilot continues with it." });
@@ -1075,6 +1075,9 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
       expect(await realShape.execute("space_copilot_answer", { copilot: "ENGINEER", question, answer: "A." }, ctx)).toMatchObject({ ok: true, result: "[engevt:Pb0F6r4oWjM5] Answered; the copilot continues with it." });
       expect(engAnswer).toHaveBeenLastCalledWith(owner, expect.objectContaining({ questionId: "engevt:Pb0F6r4oWjM5" }));
     }
+    // 23/12: the open list says what each Engineer question asks, not only its project.
+    expect(await realShape.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Link library: review HOLD, options A/B/C", answer: "A." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "No such question", result: expect.stringContaining("[engevt:Pb0F6r4oWjM5] Gemini reviewer id for the panel (project engproj:OfWJ)") });
     // A bare closed engevt id is refused here too; an id after another prefix is still read.
     const bareBefore = engAnswer.mock.calls.length;
     expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: " engevt:Gone01 ", answer: "A." }, ctx)).toMatchObject({ ok: false, refused: true, display: "Not an open question id" });

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SpaceConflictError } from "@space/runtime";
 import { startFenceProxy } from "../src/fence-proxy.js";
 import { createUrlLook, lookAtUrl, maskedShotRetried } from "../src/nous/url-look.js";
-import { uiProofMissing, UI_PROOF_HINT } from "../src/nous/request-done.js";
+import { PROOF_HINT, requestDoneArgsSchema } from "../src/nous/request-done.js";
 import { expectStoredHolds } from "./support/held-facts.js";
 
 const viaProxy = (port: number, options: { method?: string; path: string }) => new Promise<number>((resolve, reject) => {
@@ -80,13 +80,13 @@ describe("space_look {url} (Response time 28/11: a UI Done refused 11 times for 
     expectStoredHolds("space_look", [], ["getaddrinfo ENOTFOUND example.invalid Nothing was captured."]);
   });
 
-  it("answers with the image and a citation that meets the Done screenshot check", async () => {
+  it("answers with the image and a look that meets the Done proof check", async () => {
     const answer = await lookAtUrl(async () => ({ png: Buffer.from("png"), url: "https://oll4.com/c/5TFZkUtN?lang=el" }), "oll4.com/c/5TFZkUtN?lang=el", 1_000_000);
     expect(answer.ok).toBe(true);
     expect(answer.images).toEqual([{ data: Buffer.from("png").toString("base64"), mimeType: "image/png" }]);
-    const cited = /space_look https:\/\/\S+: <what the page shows>/.exec(answer.result)![0].replace("<what the page shows>", "step 2 names the button");
-    expect(uiProofMissing("the invite page step", cited)).toBe(false);
-    expect(UI_PROOF_HINT).toContain("space_look {url}");
+    const look = /look: "([^"]+)"/.exec(answer.result)![1];
+    expect(requestDoneArgsSchema.shape.proof.safeParse([{ kind: "SCREEN", look }]).success).toBe(true);
+    expect(PROOF_HINT).toContain("space_look");
     expect((await lookAtUrl(undefined, "https://example.com", 1)).ok).toBe(false);
   });
 
@@ -96,6 +96,6 @@ describe("space_look {url} (Response time 28/11: a UI Done refused 11 times for 
     expect(answer).toMatchObject({ ok: false, display: "No page looks here" });
     expect(answer.result).toContain("artifactId");
     expect(answer.result).toContain("space_send_to_pane an agent pane to open https://example.invalid");
-    expect(UI_PROOF_HINT).toMatch(/browser pane that did the work, or the screenshot it took \(artifactId\)/);
+    expect(PROOF_HINT).toContain("the screenshot of the browser pane that did the work: its artifactId");
   });
 });

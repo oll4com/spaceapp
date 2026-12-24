@@ -1,10 +1,13 @@
 import type {} from "./request-context.js";
+import { createHash } from "node:crypto";
 import type { FastifyInstance, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import { idSchema, listClipboardItemsQuerySchema, clipboardItemListResponseSchema, createClipboardItemRequestSchema, setClipboardItemCompletedRequestSchema, updatePlanProgressRequestSchema, updateClipboardNoteTextRequestSchema } from "@space/contracts";
 import { type SpaceStore } from "@space/runtime";
 
 const idParamSchema = z.object({ id: idSchema });
+/** `have`: the hashes of the rows the caller holds, joined with "."; empty on its first read. */
+const listQuerySchema = listClipboardItemsQuerySchema.extend({ have: z.string().optional() });
 
 /** Owner-scoped domain. Authentication, CSRF, rate limiting and errors are installed by the composition root. */
 export function registerClipboardRoutes(app: FastifyInstance, options: {
@@ -15,10 +18,10 @@ export function registerClipboardRoutes(app: FastifyInstance, options: {
 }) {
   const { store, routeOptions, onDeleted } = options;
   app.get("/api/clipboard-items", routeOptions, async (request) => {
-    const query = listClipboardItemsQuerySchema.parse(request.query);
+    const { have, ...query } = listQuerySchema.parse(request.query);
     const owner = await store.upsertUser(request.user!);
     const result = await store.listClipboardItems(owner.id, query);
-    return clipboardItemListResponseSchema.parse({
+    const page = clipboardItemListResponseSchema.parse({
       data: result.items,
       pagination: {
         page: query.page,
@@ -27,6 +30,13 @@ export function registerClipboardRoutes(app: FastifyInstance, options: {
         totalPages: Math.ceil(result.total / query.pageSize)
       }
     });
+    if (have === undefined) return page;
+    // A page of plans is over 1 MB: a row the caller holds comes without its content (source and lastUsedAt are what the history period reads).
+    const held = new Set(have.split("."));
+    return { ...page, data: page.data.map((item) => {
+      const hash = createHash("sha256").update(JSON.stringify(item)).digest("base64url").slice(0, 16);
+      return held.has(hash) ? { hash, source: item.source, lastUsedAt: item.lastUsedAt } : { hash, source: item.source, lastUsedAt: item.lastUsedAt, item };
+    }) };
   });
 
   app.post("/api/clipboard-items", routeOptions, async (request, reply) => {

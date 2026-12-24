@@ -203,14 +203,19 @@ describe("nousScore", () => {
     expect(NOUS_PERSONA).toContain("Low-spend holds back only a pool where no account has room");
   });
 
-  it("scores no utilization while no CLI pane may take work (a fresh public install), and today's average once one may", () => {
+  it("scores no utilization while Nous is Off or no CLI pane may take work (a fresh public install), and today's average once one may", () => {
     const summary = (panes: number | null, today: number | null) => ({ overall: 0, level: "CALM" as const, limit: null, host: null, at: NOW, target: 90, underForMs: 0,
       parts: [{ key: "panes" as const, label: "CLI panes", percent: panes, detail: "" }],
       averages: { hour: { value: 10, previous: null }, today: { value: today, previous: null }, week: { value: null, previous: null }, month: { value: null, previous: null }, bestDay: null } });
-    expect(scoreUtilization(null)).toBeNull();
-    expect(scoreUtilization(summary(null, 0))).toBeNull();
-    expect(scoreUtilization(summary(50, 40))).toEqual({ value: 40, target: 90, what: "Today's average" });
-    expect(scoreUtilization(summary(50, null))).toEqual({ value: 10, target: 90, what: "Now" });
+    expect(scoreUtilization(null, true)).toBeNull();
+    expect(scoreUtilization(summary(null, 0), true)).toBeNull();
+    expect(scoreUtilization(summary(50, 40), true)).toEqual({ value: 40, target: 90, what: "Today's average" });
+    expect(scoreUtilization(summary(50, null), true)).toEqual({ value: 10, target: 90, what: "Now" });
+    expect(scoreUtilization(summary(50, 40), false)).toBeNull();
+    // Off after a reset that had taken −45 off: 0, not +45.
+    const off = nousScore(input({ reset: { at: at(HOUR), offset: -45, tiles: { utilization: -45 } } }));
+    expect(off.tiles.find((tile) => tile.key === "utilization")).toMatchObject({ points: 0, items: [] });
+    expect(off.score).toBe(0);
   });
 
   it("gives points for work finished in the 7-day window only, and for utilization and the scorecard against their marks", () => {

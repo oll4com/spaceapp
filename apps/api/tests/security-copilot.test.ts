@@ -123,6 +123,9 @@ describe("Security Copilot matching", () => {
     expect(covered(["php8.2-fpm", "plesk-php82", "php-common"], "PHP")).toEqual([true, true, true]);
     expect(covered(["proxmox-kernel-6.8.12-4-pve", "linux-image-amd64"], "linux")).toEqual([true, true]);
     expect(covered(["postgresql-17", "postgresql-common", "libssl3t64", "phpmyadmin"], "PostgreSQL")).toEqual([true, null, false, null]);
+    // Φ6 (44): the product names real records give (cveawg.mitre.org), compared whole: Docker Desktop is not the host's engine.
+    expect([covered(["node", "nodejs"], "Node"), covered(["linux-image-amd64"], "Kernel"), covered(["docker-ce"], "moby"), covered(["libc6"], "glibc")]).toEqual([[true, true], [true], [true], [true]]);
+    expect([covered(["docker-ce"], "Docker Desktop"), covered(["nodejs"], "Node.js modules"), covered(["apache2"], "IBM HTTP Server")]).toEqual([[false], [false], [false]]);
     // Not fetched yet: no match until the record is read.
     expect(newsFindings(host, [item("CVE-2024-38476")], new Map(), new Map())).toEqual([]);
   });

@@ -39,6 +39,8 @@ export interface RoomAgentMonitorRepository {
   addEvent(input: AddRoomAgentEventInput): Promise<RoomAgentEvent>;
   /** Moves an event only from one of `from` (when given), so concurrent writers never overwrite a decision. */
   updateEvent(eventId: string, patch: RoomAgentEventPatch, from?: RoomAgentEventStatus[]): Promise<RoomAgentEvent | null>;
+  /** Acknowledges the "finished" events up to this one: its pane's, or with `everyPane` the whole room's. */
+  ackFinished(event: RoomAgentEvent, everyPane: boolean): Promise<void>;
   getEvent(eventId: string): Promise<RoomAgentEvent | null>;
   /** Newest first. */
   /** No limit: every matching event (kept 30 days). */
@@ -106,6 +108,12 @@ export class InMemoryRoomAgentMonitorRepository implements RoomAgentMonitorRepos
       ...(patch.detail !== undefined ? { detail: clip(patch.detail, 2000) } : {}), updatedAt: this.now() };
     this.events.set(eventId, next);
     return { ...next };
+  }
+  async ackFinished(through: RoomAgentEvent, everyPane: boolean) {
+    for (const event of this.events.values()) {
+      if (event.roomId !== through.roomId || event.kind !== "FINISHED" || event.status === "ACKED" || event.createdAt > through.createdAt) continue;
+      if (everyPane || (event.paneId === through.paneId && event.paneName === through.paneName)) await this.updateEvent(event.eventId, { status: "ACKED" });
+    }
   }
   async getEvent(eventId: string) { const event = this.events.get(eventId); return event ? { ...event } : null; }
   async listEvents(roomId: string, options: { limit?: number; statuses?: RoomAgentEventStatus[]; paneId?: string } = {}) {
@@ -211,6 +219,12 @@ export class PostgresRoomAgentMonitorRepository implements RoomAgentMonitorRepos
     [eventId, patch.status ?? null, patch.decision !== undefined, patch.decision === undefined ? null : clip(patch.decision, 2000), from ?? null,
       patch.detail !== undefined, patch.detail === undefined ? null : clip(patch.detail, 2000), patch.outcome ?? null]);
     return result.rows[0] ? eventFromRow(result.rows[0]) : null;
+  }
+  async ackFinished(event: RoomAgentEvent, everyPane: boolean) {
+    // The stored time, not the event's: PostgreSQL keeps microseconds that its ISO text drops.
+    await this.pool.query(`UPDATE room_agent_events e SET status = 'ACKED', updated_at = now() FROM room_agent_events t
+      WHERE t.event_id = $1 AND e.room_id = t.room_id AND e.kind = 'FINISHED' AND e.status <> 'ACKED' AND e.created_at <= t.created_at
+        AND ($2::boolean OR (e.pane_id IS NOT DISTINCT FROM t.pane_id AND e.pane_name IS NOT DISTINCT FROM t.pane_name))`, [event.eventId, everyPane]);
   }
   async getEvent(eventId: string) {
     const result = await this.pool.query<EventRow>(`SELECT ${eventColumns} FROM room_agent_events WHERE event_id = $1`, [eventId]);

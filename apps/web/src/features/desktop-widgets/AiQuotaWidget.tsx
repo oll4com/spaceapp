@@ -172,7 +172,7 @@ export function ProviderSummary({ overview, clock, settings, onOpen, perProvider
       : [
           counts.soon ? `${counts.soon} back soon` : null,
           counts.exhausted ? `${counts.exhausted} exhausted` : null,
-          offline ? `${offline} not connected` : null,
+          offline ? `${offline} without a quota` : null,
         ].filter(Boolean).join(" · ");
   const resets = (at: string | null) => (perProvider && at ? formatUntil(at, clock, settings) : null);
   const body = (
@@ -470,7 +470,7 @@ export function AiQuotaWidget({
   const [sample, setSample] = useState<SharedQuotaCache | null>(() => peekSharedQuotaMetrics());
   const [loading, setLoading] = useState(false);
   const [showAlarmLog, setShowAlarmLog] = useState(false);
-  const clock = useClock(state.minimized ? 15_000 : 5_000);
+  const clock = useClock(15_000);
   const { settings } = useDateTimeSettings();
 
   const updateConfig = useCallback((patch: Partial<AiQuotaWidgetConfig>) => {

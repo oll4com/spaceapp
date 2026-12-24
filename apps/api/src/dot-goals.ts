@@ -162,7 +162,7 @@ export function createDotGoalService(deps: DotGoalServiceDeps) {
     const goal = await deps.goals.getOwned(owner, dotId, goalId);
     if (!goal) throw new DotGoalError(404, "DOT_GOAL_NOT_FOUND", "Goal was not found.");
     const next = await deps.goals.addSteering(goalId, text);
-    if (!next) throw new DotGoalError(409, "DOT_GOAL_STATE", "Guidance can be added only to an open Goal, up to 50 notes.");
+    if (!next) throw new DotGoalError(409, "DOT_GOAL_STATE", "Guidance can be added only to an open Goal.");
     await deps.workflow?.wake(goalId).catch(() => undefined);
     await deps.audit(request, "dot.goal.steer", goal.roomId, { dotId, goalId });
     return next;

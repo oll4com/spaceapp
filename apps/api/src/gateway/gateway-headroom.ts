@@ -50,7 +50,7 @@ function priceOf(model: string, provider: string) {
  * Reads request logs newest first, page by page. Technical: whole rows sit in the API's memory for the Session view's percentiles (~90,000 a day, 12/2026),
  * so past the limit `sampled` says so in the view; the Lifetime view counts every request and the Gateway logs view pages them.
  */
-async function logsSince(repository: GatewayRepository, since: string, limit = 20_000): Promise<{ rows: GatewayRequestLog[]; sampled: boolean }> {
+export async function logsSince(repository: GatewayRepository, since: string, limit = 20_000): Promise<{ rows: GatewayRequestLog[]; sampled: boolean }> {
   const rows: GatewayRequestLog[] = [];
   let beforeId: number | null = null;
   while (rows.length < limit) {

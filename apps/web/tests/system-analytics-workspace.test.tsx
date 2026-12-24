@@ -4,45 +4,29 @@ import { createDemoFixture } from "../src/demo/demo-fixture.js";
 import { SystemAnalyticsWorkspace } from "../src/features/system-analytics/SystemAnalyticsWorkspace.js";
 
 const mocks = vi.hoisted(() => ({
-  overview: vi.fn(),
   models: vi.fn(),
-  resources: vi.fn(),
-  processes: vi.fn(),
-  sessions: vi.fn(),
-  installs: vi.fn(),
   anthropicBilling: vi.fn()
 }));
 
 vi.mock("../src/api.js", () => ({
   api: {
-    systemAnalyticsOverview: mocks.overview,
     systemAnalyticsModels: mocks.models,
-    systemAnalyticsResources: mocks.resources,
-    systemAnalyticsProcesses: mocks.processes,
-    systemAnalyticsCliSessions: mocks.sessions,
-    systemAnalyticsInstalls: mocks.installs,
     gatewayAnthropicBilling: mocks.anthropicBilling
   }
 }));
 
-const noInstalls = {
-  available: false, updatedAt: null, installs: [],
-  summary: { installs: 0, completed: 0, failed: 0, setupCompleted: 0, firstCli: 0, firstAnswer: 0, active7d: 0, internal: 0 }
-};
-
 describe("SystemAnalyticsWorkspace", () => {
   it("loads daily, weekly and monthly token totals in the Health usage view", async () => {
-    render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="models" modelsOnly onClose={() => undefined} />);
+    render(<SystemAnalyticsWorkspace />);
     expect(await screen.findAllByText("gpt-5.6-sol")).toBeTruthy();
-    expect(mocks.models).toHaveBeenCalledWith("24h", "all");
+    expect(mocks.models).toHaveBeenCalledWith("24h", "all", false);
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.getByText("Tokens in / out / reasoning")).toBeTruthy();
     for (const [label, range] of [["7 days", "7d"], ["30 days", "30d"], ["1 day", "24h"]]) {
       fireEvent.click(screen.getByRole("button", { name: label }));
-      await waitFor(() => expect(mocks.models).toHaveBeenLastCalledWith(range, "all"));
+      await waitFor(() => expect(mocks.models).toHaveBeenCalledWith(range, "all", true));
       expect(await screen.findAllByText("gpt-5.6-sol")).toBeTruthy();
     }
-    expect(mocks.resources).not.toHaveBeenCalled();
   });
 
   it("splits Space Gateway and direct usage, shows the API value and each account's models", async () => {
@@ -71,7 +55,7 @@ describe("SystemAnalyticsWorkspace", () => {
         models: [{ providerId: "opencode", modelId: "big-pickle", tokensIn: 50, tokensOut: 5, costUsd: 0 }]
       }]
     }));
-    render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="models" modelsOnly onClose={() => undefined} />);
+    render(<SystemAnalyticsWorkspace />);
     const summary = await screen.findByRole("region", { name: "Period token totals" });
     expect(within(summary).getByText("$1.50")).toBeTruthy();
     expect(within(summary).getByText("3 turns have no price")).toBeTruthy();
@@ -105,7 +89,7 @@ describe("SystemAnalyticsWorkspace", () => {
     expect(within(accounts).getByRole("table", { name: "Models of lab" }).textContent).toContain("$1.25");
 
     fireEvent.click(screen.getByRole("button", { name: "Direct" }));
-    await waitFor(() => expect(mocks.models).toHaveBeenLastCalledWith("24h", "direct"));
+    await waitFor(() => expect(mocks.models).toHaveBeenCalledWith("24h", "direct", false));
     expect((await screen.findAllByText("100 in / 10 out", { exact: false })).length).toBeGreaterThan(0);
   });
 
@@ -115,7 +99,7 @@ describe("SystemAnalyticsWorkspace", () => {
     mocks.anthropicBilling.mockResolvedValue({ status, days: [{ day: "2027-01-16", reported: false, organizationUsd: 0, workspaceUsd: 0, gatewayEstimateUsd: 0, gatewayBilledUsd: 0, models: [] },
       { day: "2027-01-15", reported: true, organizationUsd: 20, workspaceUsd: 13, gatewayEstimateUsd: 10, gatewayBilledUsd: 12,
       models: [{ model: "claude-opus-5-5", billedUsd: 12, listUsd: 10, factor: 1.2, gatewayEstimateUsd: 10, gatewayBilledUsd: 12 }] }] });
-    const view = render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="models" modelsOnly onClose={() => undefined} />);
+    const view = render(<SystemAnalyticsWorkspace />);
     const panel = await screen.findByRole("region", { name: "Anthropic bill" });
     expect(mocks.anthropicBilling).toHaveBeenLastCalledWith(1);
     expect(within(panel).getByText("Space Gateway real charge").parentElement?.textContent).toContain("$12.00");
@@ -127,12 +111,12 @@ describe("SystemAnalyticsWorkspace", () => {
     view.unmount();
 
     mocks.anthropicBilling.mockResolvedValue({ status: { ...status, configured: false, keyHint: null, upstream: [] }, days: [] });
-    const empty = render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="models" modelsOnly onClose={() => undefined} />);
+    const empty = render(<SystemAnalyticsWorkspace />);
     expect(await screen.findByText(/Save an Anthropic Admin API key in Space Gateway/)).toBeTruthy();
     empty.unmount();
 
     mocks.anthropicBilling.mockRejectedValue(new Error("Administrator permissions are required."));
-    render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="models" modelsOnly onClose={() => undefined} />);
+    render(<SystemAnalyticsWorkspace />);
     expect(await screen.findAllByText("gpt-5.6-sol")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Anthropic bill" })).toBeNull();
   });
@@ -149,7 +133,7 @@ describe("SystemAnalyticsWorkspace", () => {
         { ...row, modelId: "unknown-model", providerId: "provider-a", tokensIn: null, tokensOut: null, tokensReasoning: null }
       ] };
     });
-    render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="models" modelsOnly onClose={() => undefined} />);
+    render(<SystemAnalyticsWorkspace />);
     const totals = await screen.findByRole("region", { name: "Period token totals" });
     expect(within(totals).getByText("360")).toBeTruthy();
     const shared = screen.getByRole("button", { name: "View token usage for shared-model" });
@@ -166,8 +150,9 @@ describe("SystemAnalyticsWorkspace", () => {
   });
 
   it("refreshes only on explicit action and sorts every model column", async () => {
-    render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="models" modelsOnly onClose={() => undefined} />);
+    render(<SystemAnalyticsWorkspace />);
     await screen.findByRole("button", { name: "Total tokens" });
+    await waitFor(() => expect(new Set(mocks.models.mock.calls.map(([range]) => range)).size).toBe(5));
     const calls = mocks.models.mock.calls.length;
     vi.useFakeTimers();
     try {
@@ -185,6 +170,17 @@ describe("SystemAnalyticsWorkspace", () => {
     }
   });
 
+  it("shows a period already read at once, while its fresh figures load", async () => {
+    render(<SystemAnalyticsWorkspace />);
+    // After the first period the others are read from the server's cache.
+    await waitFor(() => expect(mocks.models).toHaveBeenCalledWith("30d", "all", false));
+    await screen.findByText(/^Updated /);
+    mocks.models.mockImplementation(() => new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+    expect(screen.getByText("All models · Last 7 days")).toBeTruthy();
+    expect(screen.getByText("Updating…")).toBeTruthy();
+  });
+
   it("hides zero-token models and providers without changing period totals", async () => {
     const fixture = createDemoFixture().systemAnalyticsModels;
     const model = fixture.models[0]!;
@@ -199,7 +195,7 @@ describe("SystemAnalyticsWorkspace", () => {
         { ...provider, providerId: "zero-provider", tokensIn: 0, tokensOut: 0 }
       ]
     }));
-    render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="models" modelsOnly onClose={() => undefined} />);
+    render(<SystemAnalyticsWorkspace />);
     await screen.findByRole("button", { name: "View token usage for used-model" });
     expect(screen.queryByText("zero-model")).toBeNull();
     expect(screen.queryByText("zero-provider")).toBeNull();
@@ -210,91 +206,7 @@ describe("SystemAnalyticsWorkspace", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     const fixture = createDemoFixture();
-    mocks.overview.mockImplementation(async (range) => ({ ...fixture.systemAnalyticsOverview, range }));
     mocks.models.mockImplementation(async (range) => ({ ...fixture.systemAnalyticsModels, range }));
-    mocks.resources.mockImplementation(async (range) => ({ ...fixture.systemAnalyticsResources, range }));
-    mocks.processes.mockResolvedValue(fixture.systemAnalyticsProcesses);
-    mocks.sessions.mockImplementation(async (range) => ({ ...fixture.systemAnalyticsCliSessions, range }));
-    mocks.installs.mockResolvedValue(noInstalls);
     mocks.anthropicBilling.mockRejectedValue(new Error("Administrator permissions are required."));
-  });
-
-  it("opens the detailed CPU/RAM process view without selecting a room", async () => {
-    const onClose = vi.fn();
-    render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="resources" onClose={onClose} />);
-
-    expect(await screen.findByText("All live OS processes")).toBeTruthy();
-    expect(screen.getAllByText("OpenCode Diagnostics").length).toBeGreaterThan(0);
-    expect(screen.getByText("postgres")).toBeTruthy();
-    expect(mocks.resources).toHaveBeenCalledWith("10m");
-    expect(mocks.processes).toHaveBeenCalledWith(expect.objectContaining({ page: 1, pageSize: 100, sort: "rss" }));
-
-    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
-    await waitFor(() => expect(mocks.resources).toHaveBeenCalledWith("7d"));
-    fireEvent.click(screen.getByRole("button", { name: "Close system analytics" }));
-    expect(onClose).toHaveBeenCalledOnce();
-  });
-
-  it("renders retained one-point CPU and RAM series as visible markers", async () => {
-    const fixture = createDemoFixture();
-    mocks.resources.mockResolvedValue({
-      ...fixture.systemAnalyticsResources,
-      range: "30d",
-      series: fixture.systemAnalyticsResources.series.map((series) => ({
-        ...series,
-        points: series.points.slice(0, 1)
-      }))
-    });
-
-    const { container } = render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="resources" onClose={() => undefined} />);
-
-    expect(await screen.findByText("All live OS processes")).toBeTruthy();
-    expect(container.querySelectorAll(".system-analytics-chart svg circle")).toHaveLength(3);
-  });
-
-  it("switches among global model and named CLI-session detail tabs", async () => {
-    render(<SystemAnalyticsWorkspace shellMode="tablet" initialTab="models" onClose={() => undefined} />);
-
-    const modelsTab = screen.getByRole("tab", { name: "Models" });
-    expect(modelsTab.getAttribute("aria-selected")).toBe("true");
-    expect(await screen.findAllByText("gpt-5.6-sol")).toBeTruthy();
-    expect(screen.getAllByText("NATIVE").length).toBeGreaterThan(0);
-
-    fireEvent.click(screen.getByRole("tab", { name: "CLI Sessions" }));
-    const sessionTable = await screen.findByText("Space CLI sessions");
-    expect(within(sessionTable.closest("article")!).getAllByText("Codex CLI").length).toBeGreaterThan(0);
-    expect(within(sessionTable.closest("article")!).getByText("OpenCode Diagnostics")).toBeTruthy();
-    // Opened on Models (Resources › Token usage & analytics), the range starts at 24 h as the former Token usage page did.
-    expect(mocks.sessions).toHaveBeenCalledWith("24h");
-  });
-
-  it("shows the Installs tab only where install pings exist, one row per installation", async () => {
-    const { unmount } = render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="overview" onClose={() => undefined} />);
-    await waitFor(() => expect(mocks.installs).toHaveBeenCalled());
-    expect(screen.queryByRole("tab", { name: "Installs" })).toBeNull();
-    unmount();
-
-    mocks.installs.mockResolvedValue({
-      ...noInstalls, available: true, updatedAt: "2026-10-20T10:10:00Z",
-      summary: { ...noInstalls.summary, installs: 1, completed: 1, setupCompleted: 1, firstCli: 1, active7d: 1 },
-      installs: [{
-        installId: "a1b2c3d4-0000-4000-8000-000000000001", linked: true, internal: false, firstSeenAt: "2026-10-20T10:00:00Z", lastSeenAt: "2026-10-20T10:09:00Z",
-        status: "COMPLETED", failedStage: null, durationSeconds: 240, country: "GR", os: "windows", osVersion: "10.0.26100", arch: "x64",
-        cpus: 8, ramGb: 16, profile: "light", access: "isolated", version: "1.1.5", screen: "1920x1080", dpr: "1.5", browser: "chrome 141",
-        lang: "el-GR", firstCli: "opencode", ref: null, setupCompletedAt: "2026-10-20T10:06:00Z", firstAnswerAt: null, lastActiveAt: "2026-10-20T10:07:00Z", activeDays: 1
-      }, {
-        installId: "lab-ping-0001", linked: false, internal: true, firstSeenAt: "2026-10-19T10:00:00Z", lastSeenAt: "2026-10-19T10:00:00Z",
-        status: "COMPLETED", failedStage: null, durationSeconds: null, country: null, os: "macos", osVersion: null, arch: "x64",
-        cpus: null, ramGb: null, profile: null, access: null, version: "1.1.4", screen: null, dpr: null, browser: null,
-        lang: null, firstCli: null, ref: null, setupCompletedAt: null, firstAnswerAt: null, lastActiveAt: null, activeDays: 0
-      }]
-    });
-    render(<SystemAnalyticsWorkspace shellMode="desktop" initialTab="overview" onClose={() => undefined} />);
-    fireEvent.click(await screen.findByRole("tab", { name: "Installs" }));
-    const table = (await screen.findByText("Installations with telemetry on")).closest("article")!;
-    for (const text of ["GR", "windows", "1920x1080", "COMPLETED", "Owner → CLI opencode", "1 day"]) expect(within(table).getByText(text)).toBeTruthy();
-    expect(within(table).queryByText("macos")).toBeNull();
-    fireEvent.click(within(table).getByRole("switch", { name: "Show test installs" }));
-    expect(within(table).getByText("macos")).toBeTruthy();
   });
 });

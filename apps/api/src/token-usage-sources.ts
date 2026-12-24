@@ -124,7 +124,7 @@ const claudeUsageSchema = z.object({
   schema: z.literal(2),
   generatedAt: z.string().datetime(),
   profiles: z.array(z.object({ profileId: z.string().max(80), email: z.string().max(200).nullable(),
-    lastSessionIds: z.array(z.string().max(120)).max(500).optional() })).max(200),
+    lastSessionIds: z.array(z.string().max(120)).optional() })).max(200),
   messages: z.array(z.object({
     id: z.string().max(120), at: z.string().datetime(), sessionId: z.string().max(120).nullable(), model: z.string().max(160),
     requestId: z.string().max(120).nullable(), inputTokens: count, cacheReadInputTokens: count, cacheCreationInputTokens: count,

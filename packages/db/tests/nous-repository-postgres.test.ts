@@ -183,6 +183,9 @@ async function expectTurnTools(store: NousRepository, user: string) {
   expect(rows.map((row) => [row.content, row.meta.text])).toEqual([["sent", "sent"], ["plan", "plan"]]);
   expect(await store.listTurnTools(user, ["nous_turn:goal1"], ["space_send_to_pane"], new Date(Date.now() + 60_000).toISOString())).toEqual([]);
   expect(await store.listTurnTools(user, [], ["space_send_to_pane"], since)).toEqual([]);
+  // The daily review's failed reads: every turn's rows with that status.
+  await tool("nous_turn:other", "space_send_to_pane", "FAILED", "another failed send");
+  expect((await store.listTurnTools(user, null, ["space_send_to_pane"], since, "FAILED")).map((row) => row.content)).toEqual(["failed send", "another failed send"]);
 }
 
 it("reads a goal turn's work tool rows (in memory)", () => expectTurnTools(new InMemoryNousRepository(), owner));

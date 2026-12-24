@@ -201,10 +201,14 @@ export const toneLabels: Record<HealthTone, string> = {
 };
 
 export type HealthSection =
-  "overview" | "performance" | "processes" | "services" | "topology" | "ai" | "alerts" | "usage" | "sessions" | "connection" | "analytics" | "provider" | "models" | "nouscloud";
+  "overview" | "performance" | "processes" | "services" | "ai" | "alerts" | "usage" | "connection" | "analytics" | "provider" | "models";
 // Views merged by the 5/11 redesign (plan clipboard:sJpyQIBFGszW): an old id still opens its new home.
 export function resourceView(section: HealthSection): HealthSection {
-  return section === "usage" || section === "models" ? "analytics" : section === "provider" ? "ai" : section === "connection" ? "performance" : section;
+  return section === "usage" || section === "models" ? "analytics" : section === "provider" ? "ai" : section === "connection" || section === "alerts" ? "performance" : section;
+}
+/** The view that shows a rail tile's or an alert's metric. */
+export function metricView(id: string): HealthSection {
+  return id === "accounts" || id === "codex-reset" ? "ai" : id === "cli" ? "processes" : "performance";
 }
 export function openSystemHealth(
   section: HealthSection = "overview",

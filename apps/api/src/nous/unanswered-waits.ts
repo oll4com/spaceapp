@@ -97,7 +97,7 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
           // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): the card says what the pane works on and keeps the whole question, not only Space's sentence.
           const raised = await deps.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: cutAtBoundary(`${label} needs you`, NEEDS_YOU_TITLE_MAX),
             body: spaceWaitBody(pane, whole, report.summary, report.at),
-            link: { roomId: room.id, paneId: pane.id }, dedupeKey: agentNeedsYouKey(pane.id), telegram: null, payload: { releasedFromNous: true, spaceRaisedWait: report.at, ask: { question: ask, answer: { kind: "PANE" } } } }).then((made) => made === false ? "before" : "now", () => null);
+            link: { roomId: room.id, paneId: pane.id }, dedupeKey: agentNeedsYouKey(pane.id), telegram: null, payload: { asker: label, releasedFromNous: true, spaceRaisedWait: report.at, ask: { question: ask, answer: { kind: "PANE" } } } }).then((made) => made === false ? "before" : "now", () => null);
           if (raised) listed.set(key, { at: report.at, listedAt: last?.listedAt ?? now, raised: true });
           if (raised === "now") {
             items.push({ key: `wait-raised:${pane.id}:${report.at}`, kind: "WAIT", pane: pane.id, paneName: label, line: `${label} (${pane.id}) · Space raised the operator's Needs you card "${ask}": `

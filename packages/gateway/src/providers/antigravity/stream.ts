@@ -94,7 +94,8 @@ export class CodeAssistStreamInspector {
 
 /** "Individual quota reached ... Resets in 4h3m17s." -> seconds until the quota resets. */
 export function parseResetsIn(message: string | null | undefined): number | null {
-  const match = /resets? in ((?:\d+\s*[hms]\s*)+)/i.exec(message ?? "");
+  // Read only under Google's RESOURCE_EXHAUSTED, whose message holds one duration.
+  const match = /\b((?:\d+\s*[hms]\s*)+)\b/i.exec(message ?? "");
   if (!match) return null;
   let seconds = 0;
   for (const part of match[1]!.matchAll(/(\d+)\s*([hms])/gi)) {

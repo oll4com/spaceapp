@@ -1,42 +1,7 @@
 {
-  "apps/api/src/appointment-prep.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/asteroids-arena/providers.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "apps/api/src/browser-cdp-conflict.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/browser-control-activity.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/browser-page-readout.ts": {
-    "space/no-text-heuristics": {
-      "count": 8
-    }
-  },
   "apps/api/src/browser-reaper.ts": {
     "space/no-text-heuristics": {
       "count": 1
-    }
-  },
-  "apps/api/src/browser-solver-first.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
-    }
-  },
-  "apps/api/src/browser-unresponsive.ts": {
-    "space/no-text-heuristics": {
-      "count": 3
     }
   },
   "apps/api/src/council/ranking.ts": {
@@ -49,162 +14,12 @@
       "count": 3
     }
   },
-  "apps/api/src/decisions-service.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "apps/api/src/files-service.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/inbox/service.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/job-apply/discovery.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
-    }
-  },
-  "apps/api/src/job-apply/gmail-mailbox.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "apps/api/src/job-apply/report.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
-    }
-  },
-  "apps/api/src/job-apply/salary.ts": {
-    "space/no-text-heuristics": {
-      "count": 7
-    }
-  },
-  "apps/api/src/job-apply/service.ts": {
-    "space/no-text-heuristics": {
-      "count": 3
-    }
-  },
-  "apps/api/src/mail-campaigns/campaigns.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/mail-campaigns/lab.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/mail-campaigns/site-feed.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/mail-copilot/notify.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/mail-copilot/operator-line-order.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
-    }
-  },
-  "apps/api/src/mail-copilot/reply-word-rule.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/mail-copilot/service.ts": {
-    "space/no-text-heuristics": {
-      "count": 6
-    }
-  },
-  "apps/api/src/marketing-copilot/metrics.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/marketing-copilot/service.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/needs-you-browser-page.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/notifications/browser-handoff.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "apps/api/src/notifications/needs-you-brief.ts": {
-    "space/no-text-heuristics": {
-      "count": 3
-    }
-  },
-  "apps/api/src/notifications/service.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/nous/account-rule.ts": {
-    "space/no-text-heuristics": {
-      "count": 3
-    }
-  },
-  "apps/api/src/nous/allowances.ts": {
-    "space/no-text-heuristics": {
-      "count": 20
-    }
-  },
-  "apps/api/src/nous/approval-files.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/nous/approvals.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
-    }
-  },
   "apps/api/src/nous/busy-pane-guard.ts": {
     "space/no-text-heuristics": {
       "count": 11
     }
   },
-  "apps/api/src/nous/card-claims.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/nous/code-ask-card.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "apps/api/src/nous/decision-checks.ts": {
-    "space/no-text-heuristics": {
-      "count": 5
-    }
-  },
-  "apps/api/src/nous/focus-need.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
   "apps/api/src/nous/free-zen-guard.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/nous/goals.ts": {
     "space/no-text-heuristics": {
       "count": 1
     }
@@ -224,36 +39,6 @@
       "count": 1
     }
   },
-  "apps/api/src/nous/memory-authority.ts": {
-    "space/no-text-heuristics": {
-      "count": 5
-    }
-  },
-  "apps/api/src/nous/nous-cloud-turn.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/nous/operator-asks.ts": {
-    "space/no-text-heuristics": {
-      "count": 3
-    }
-  },
-  "apps/api/src/nous/overtaken.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "apps/api/src/nous/page-triggers.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "apps/api/src/nous/pane-board.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
   "apps/api/src/nous/pane-later-holds.ts": {
     "space/no-text-heuristics": {
       "count": 1
@@ -261,17 +46,12 @@
   },
   "apps/api/src/nous/pane-notices.ts": {
     "space/no-text-heuristics": {
-      "count": 60
+      "count": 1
     }
   },
   "apps/api/src/nous/pane-watch.ts": {
     "space/no-text-heuristics": {
       "count": 7
-    }
-  },
-  "apps/api/src/nous/phone-number-question.ts": {
-    "space/no-text-heuristics": {
-      "count": 6
     }
   },
   "apps/api/src/nous/plan-needs-you.ts": {
@@ -280,11 +60,6 @@
     }
   },
   "apps/api/src/nous/predictions.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/nous/preview-first.ts": {
     "space/no-text-heuristics": {
       "count": 1
     }
@@ -299,11 +74,6 @@
       "count": 6
     }
   },
-  "apps/api/src/nous/request-done.ts": {
-    "space/no-text-heuristics": {
-      "count": 12
-    }
-  },
   "apps/api/src/nous/rsi/eval-cases.ts": {
     "space/no-text-heuristics": {
       "count": 1
@@ -314,69 +84,24 @@
       "count": 2
     }
   },
-  "apps/api/src/nous/send-order.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
-    }
-  },
-  "apps/api/src/nous/space-provider.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
-    }
-  },
   "apps/api/src/nous/standing-orders.ts": {
-    "space/no-text-heuristics": {
-      "count": 3
-    }
-  },
-  "apps/api/src/nous/stop-order.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "apps/api/src/nous/taken-over-ask.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/nous/tool-definitions.ts": {
     "space/no-text-heuristics": {
       "count": 1
     }
   },
   "apps/api/src/nous/tool-guards.ts": {
     "space/no-text-heuristics": {
-      "count": 43
-    }
-  },
-  "apps/api/src/nous/tool-holds.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
+      "count": 41
     }
   },
   "apps/api/src/nous/tool-kit.ts": {
     "space/no-text-heuristics": {
-      "count": 8
+      "count": 5
     }
   },
   "apps/api/src/nous/tools.ts": {
     "space/no-text-heuristics": {
-      "count": 10
-    }
-  },
-  "apps/api/src/nous/turn-trace.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/nous/utilization.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/nous/wiring.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
+      "count": 2
     }
   },
   "apps/api/src/olla-shop.ts": {
@@ -384,24 +109,9 @@
       "count": 12
     }
   },
-  "apps/api/src/phone-ask-guard.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/process-guards.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
   "apps/api/src/queue-operator-grants.ts": {
     "space/no-text-heuristics": {
       "count": 2
-    }
-  },
-  "apps/api/src/security-copilot/matcher.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
     }
   },
   "apps/api/src/signin-readback.ts": {
@@ -412,36 +122,6 @@
   "apps/api/src/site-signin-account.ts": {
     "space/no-text-heuristics": {
       "count": 2
-    }
-  },
-  "apps/api/src/source-control/git-engine.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/space-control.ts": {
-    "space/no-text-heuristics": {
-      "count": 5
-    }
-  },
-  "apps/api/src/system-analytics-service.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/task-title-opencode.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/task-title-service.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/api/src/vault/sealed-fill.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
     }
   },
   "apps/api/src/voice-ws-proxy.ts": {
@@ -459,52 +139,7 @@
       "count": 1
     }
   },
-  "apps/web/src/client-error-reporter.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
-    }
-  },
-  "apps/web/src/features/cli-accounts/cli-account-availability.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
   "apps/web/src/features/codex-model-picker/CodexModelPicker.tsx": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/web/src/features/harness-pane/HarnessPane.tsx": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/web/src/features/needs-you/NeedsYouCard.tsx": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "apps/web/src/features/nous-focus/NousFocus.tsx": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/web/src/features/pane-card/PaneCard.tsx": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/web/src/features/pane-grid/pane-grid-layout.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/web/src/features/task-titles/TaskTitleDetails.tsx": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/web/src/features/terminal-pane/CliPlansMenu.tsx": {
     "space/no-text-heuristics": {
       "count": 1
     }
@@ -514,64 +149,14 @@
       "count": 2
     }
   },
-  "apps/worker/src/chess-cli-move.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "apps/worker/src/turn-runtime-policy.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
   "packages/codex-app-server/src/index.ts": {
     "space/no-text-heuristics": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/codex-app-server/src/managed-turn-errors.ts": {
     "space/no-text-heuristics": {
       "count": 1
-    }
-  },
-  "packages/contracts/src/appointment-content.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "packages/contracts/src/dot-channels.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "packages/contracts/src/file-mentions.ts": {
-    "space/no-text-heuristics": {
-      "count": 4
-    }
-  },
-  "packages/contracts/src/freelance-copilot.ts": {
-    "space/no-text-heuristics": {
-      "count": 5
-    }
-  },
-  "packages/contracts/src/job-apply.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "packages/contracts/src/mail-copilot.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "packages/contracts/src/managed-plan-execution.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "packages/contracts/src/marketing-copilot.ts": {
-    "space/no-text-heuristics": {
-      "count": 16
     }
   },
   "packages/contracts/src/monitoring-copilot.ts": {
@@ -581,22 +166,7 @@
   },
   "packages/contracts/src/notifications.ts": {
     "space/no-text-heuristics": {
-      "count": 9
-    }
-  },
-  "packages/contracts/src/nous-contacts.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "packages/contracts/src/nous-shared-memory.ts": {
-    "space/no-text-heuristics": {
-      "count": 7
-    }
-  },
-  "packages/contracts/src/nous-turn-stream.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
+      "count": 4
     }
   },
   "packages/contracts/src/nous.ts": {
@@ -604,62 +174,12 @@
       "count": 2
     }
   },
-  "packages/contracts/src/task-titles.ts": {
-    "space/no-text-heuristics": {
-      "count": 6
-    }
-  },
-  "packages/db/src/copilot-memory-search.ts": {
-    "space/no-text-heuristics": {
-      "count": 9
-    }
-  },
-  "packages/gateway/src/compression/content-detector.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "packages/gateway/src/providers/antigravity/stream.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
   "packages/gateway/src/providers/claude/api-key.ts": {
     "space/no-text-heuristics": {
       "count": 2
     }
   },
-  "packages/gateway/src/providers/claude/claude-proxy.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "packages/gateway/src/providers/google-ai/embeddings.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
   "packages/gateway/src/providers/key-pools/azure-codex-catalog.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "packages/gateway/src/providers/key-pools/azure-codex-refusal.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "packages/gateway/src/providers/key-pools/key-pools.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "packages/gateway/src/providers/space/space-pool.ts": {
-    "space/no-text-heuristics": {
-      "count": 2
-    }
-  },
-  "packages/memory-graph/src/query-normalization.ts": {
     "space/no-text-heuristics": {
       "count": 1
     }
@@ -682,21 +202,6 @@
   "packages/run-spaceapp/src/storage.mjs": {
     "space/no-text-heuristics": {
       "count": 2
-    }
-  },
-  "packages/runtime/src/space-memory-seed.ts": {
-    "space/no-text-heuristics": {
-      "count": 1
-    }
-  },
-  "packages/streaming/src/guardrails.ts": {
-    "space/no-text-heuristics": {
-      "count": 3
-    }
-  },
-  "packages/streaming/src/moderation.ts": {
-    "space/no-text-heuristics": {
-      "count": 5
     }
   },
   "packages/streaming/src/privacy.ts": {

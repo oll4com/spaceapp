@@ -1,4 +1,4 @@
-import type { AnyProjectBinding, GitFileDiff, GitOperation, GitOperationInput, GitOperationResult, GitRemoteRepository, GitStatusSnapshot, OpenProjectInput, OpenProjectResult, PersonalGitConnection, PluginConnectionState, ProjectDefaultRepositories, ProjectRepositoryBinding, PullRequestStatus, RepositoryIssue, RepositoryPage, RepositoryProviderId, RepositoryProviderState, RepositoryTarget, SourceControlProvider } from "@space/contracts";
+import type { AnyProjectBinding, GitFileDiff, GitOperation, GitOperationInput, GitOperationResult, GitRemoteRepository, GitStatusSnapshot, OpenProjectInput, OpenProjectResult, PersonalGitConnection, PluginConnectionState, ProjectDefaultRepositories, ProjectRepositoryBinding, PullRequestDetail, PullRequestMergeMethod, PullRequestReviewEvent, PullRequestStatus, RepositoryIssue, RepositoryPage, RepositoryProviderId, RepositoryProviderState, RepositoryTarget, SourceControlProvider } from "@space/contracts";
 export const SOURCE_CONTROL_CONNECTION_EVENT = "space:source-control-connection";
 export interface RepositoryListRequest { provider: RepositoryProviderId; query?: string; targetId?: string; cursor?: string; page?: number }
 export interface PublishPreview {
@@ -15,6 +15,12 @@ export interface SourceControlClient {
   setDefault(projectPath: string, provider: SourceControlProvider, repositoryFullName?: string | null, signal?: AbortSignal): Promise<{ ok: boolean; isDefault: boolean; repository: GitRemoteRepository | null }>;
   status(bindingId: string, signal?: AbortSignal): Promise<GitStatusSnapshot>;
   pullRequest(bindingId: string, branch: string, signal?: AbortSignal): Promise<{ pullRequest: PullRequestStatus | null }>;
+  createPullRequest(bindingId: string, input: { branch: string; title: string; body: string }): Promise<{ pullRequest: PullRequestStatus }>;
+  pullRequests(bindingId: string, signal?: AbortSignal): Promise<{ pullRequests: RepositoryIssue[] }>;
+  pullRequestDetail(bindingId: string, number: number, signal?: AbortSignal): Promise<{ pullRequest: PullRequestDetail }>;
+  reviewPullRequest(bindingId: string, input: { number: number; sha: string; event: PullRequestReviewEvent; body: string }): Promise<{ pullRequest: PullRequestDetail }>;
+  rerunJob(bindingId: string, jobId: number): Promise<{ ok: boolean }>;
+  mergePullRequest(bindingId: string, input: { number: number; sha: string; method: PullRequestMergeMethod }): Promise<{ pullRequest: PullRequestDetail }>;
   pullRequestCommits(bindingId: string, signal?: AbortSignal): Promise<{ commits: { subject: string; body: string }[] }>;
   issues(bindingId: string, signal?: AbortSignal): Promise<{ issues: RepositoryIssue[] | null }>;
   diff(bindingId: string, path: string, staged: boolean, signal?: AbortSignal, remoteComparison?: boolean): Promise<GitFileDiff>;
@@ -65,6 +71,12 @@ export const sourceControlClient: SourceControlClient = {
   setDefault: (projectPath, provider, repositoryFullName, signal) => request("defaults", { projectPath, provider, repositoryFullName }, signal),
   status: (bindingId, signal) => request(`status?${new URLSearchParams({ bindingId })}`, undefined, signal),
   pullRequest: (bindingId, branch, signal) => request(`pull-request?${new URLSearchParams({ bindingId, branch })}`, undefined, signal),
+  createPullRequest: (bindingId, input) => request("pull-request", { bindingId, ...input }),
+  pullRequests: (bindingId, signal) => request(`pull-requests?${new URLSearchParams({ bindingId })}`, undefined, signal),
+  pullRequestDetail: (bindingId, number, signal) => request(`pull-request-detail?${new URLSearchParams({ bindingId, number: String(number) })}`, undefined, signal),
+  reviewPullRequest: (bindingId, input) => request("pull-request-review", { bindingId, ...input }),
+  rerunJob: (bindingId, jobId) => request("pull-request-rerun", { bindingId, jobId }),
+  mergePullRequest: (bindingId, input) => request("pull-request-merge", { bindingId, ...input }),
   pullRequestCommits: (bindingId, signal) => request(`pull-request-commits?${new URLSearchParams({ bindingId })}`, undefined, signal),
   issues: (bindingId, signal) => request(`issues?${new URLSearchParams({ bindingId })}`, undefined, signal),
   diff: (bindingId, path, staged, signal, remoteComparison = false) => request(`diff?${new URLSearchParams({ bindingId, path, staged: String(staged), comparison: remoteComparison ? "remote" : "local" })}`, undefined, signal),

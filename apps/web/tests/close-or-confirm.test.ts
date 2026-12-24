@@ -29,12 +29,12 @@ describe("closeOrConfirm", () => {
 });
 
 describe("confirmCloseRunningCli", () => {
-  it("asks only for a running terminal pane", async () => {
+  it("asks only for a terminal pane whose CLI works", async () => {
     const confirm = vi.fn<CloseConfirm>(async () => false);
-    expect(await confirmCloseRunningCli({ mode: "TERMINAL", status: "IDLE", title: "A" }, confirm)).toBe(true);
-    expect(await confirmCloseRunningCli({ mode: "BROWSER", status: "RUNNING", title: "A" }, confirm)).toBe(true);
+    expect(await confirmCloseRunningCli({ mode: "TERMINAL", title: "A" }, false, confirm)).toBe(true);
+    expect(await confirmCloseRunningCli({ mode: "BROWSER", title: "A" }, true, confirm)).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
-    expect(await confirmCloseRunningCli({ mode: "TERMINAL", status: "RUNNING", title: "Codex" }, confirm)).toBe(false);
+    expect(await confirmCloseRunningCli({ mode: "TERMINAL", title: "Codex" }, true, confirm)).toBe(false);
     expect(confirm.mock.calls[0]?.[0].message).toContain("\"Codex\" is running");
   });
 });

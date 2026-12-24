@@ -14,13 +14,6 @@ export function claudeFooterLines(screen: string): string[] {
   return linesAboveClaudeAgentPanel(screen.split(/\r?\n/)).map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
 }
 
-// Claude counts its running background work right after the mode: "⏵⏵ bypass permissions on · 1 shell · ↓ to manage".
-const FOOTER_WORK_COUNT = /^(?:⏵⏵|⏸)[^·]*· \d+ \S/;
-
-export function claudeFooterCountsBackgroundWork(screen: string): boolean {
-  return claudeFooterLines(screen).slice(-4).some(line => FOOTER_WORK_COUNT.test(line));
-}
-
 const PLAN_MODE_HINT = /Plan mode \(shift ?\+ ?tab to (?:cycle|switch)\)/i;
 
 // Read the current native control rail, never a historical assistant response.

@@ -1,17 +1,18 @@
 import type { GatewayAccount, GatewayProvider, Room } from "@space/contracts";
 import type { ControlRepository, GatewayRepository } from "@space/db";
 import { createHash } from "node:crypto";
+import { nousWindowUsed } from "../nous/tokens.js";
 
 type Accounts = Pick<GatewayAccount, "id" | "provider" | "planType" | "status" | "primaryWindow" | "secondaryWindow" | "quotaGroups">[];
-const quotaHeld = (a: Accounts[number]) => a.status === "QUOTA_EXCEEDED" || [a.primaryWindow, a.secondaryWindow].some(w => w.usedPercent === 100);
-const held = (a: Accounts[number]) => a.status === "RATE_LIMITED" || quotaHeld(a);
+const quotaHeld = (a: Accounts[number], at: number) => a.status === "QUOTA_EXCEEDED" || [a.primaryWindow, a.secondaryWindow].some(w => nousWindowUsed(w, at) === 100);
+const held = (a: Accounts[number], at: number) => a.status === "RATE_LIMITED" || quotaHeld(a, at);
 /** A key pool's 429 cools its key 30-60 s (key-pools.ts): a shorter hold with no quota used up is no outage (22/12: 101 of 121 recovery lines were Adaption's). */
 const RATE_LIMIT_HOLD_MS = 3 * 60_000;
 /** A rolling daily limit frees one request at a time (groq: 100 a day, one per 14.4 min), so a key pool is back once it has served this long without a new hold. */
 const KEY_POOL_SETTLE_MS = 15 * 60_000;
 /** These publish quota windows and wake at once; every other provider is a metered or key pool. */
 const WINDOWED: ReadonlySet<GatewayProvider> = new Set<GatewayProvider>(["CLAUDE", "CODEX", "ANTIGRAVITY"]);
-const serving = (a: Accounts[number]) => a.status === "ACTIVE" && !held(a);
+const serving = (a: Accounts[number], at: number) => a.status === "ACTIVE" && !held(a, at);
 const poolOf = (a: Accounts[number]) => a.provider === "CLAUDE" && a.planType === "api" ? "claude_api_key" : a.provider.toLowerCase();
 
 /** A pool's first measured return wakes Nous even if no native pane hold has been discovered. It never dispatches pane input. */
@@ -34,7 +35,7 @@ export function createProviderRecoveryWatch(d: { accounts(): Promise<Accounts>; 
       }
       const at = d.now?.() ?? Date.now();
       for (const [pool, accounts] of pools) {
-        if (!accounts.every(held)) { heldSince.delete(pool); continue; }
+        if (!accounts.every(a => held(a, at))) { heldSince.delete(pool); continue; }
         if (!heldSince.has(pool)) heldSince.set(pool, at);
         lastHeld.set(pool, at); servedSince.delete(pool);
       }
@@ -45,13 +46,13 @@ export function createProviderRecoveryWatch(d: { accounts(): Promise<Accounts>; 
         const waits: Record<string, string> = { ...(row?.value as Record<string, string> | undefined) };
         let dirty = false;
         for (const [pool, accounts] of pools) {
-          if (accounts.every(held)) {
-            if (!waits[pool] && (accounts.some(quotaHeld) || at - heldSince.get(pool)! >= RATE_LIMIT_HOLD_MS)) { waits[pool] = new Date(at).toISOString(); dirty = true; }
+          if (accounts.every(a => held(a, at))) {
+            if (!waits[pool] && (accounts.some(a => quotaHeld(a, at)) || at - heldSince.get(pool)! >= RATE_LIMIT_HOLD_MS)) { waits[pool] = new Date(at).toISOString(); dirty = true; }
             continue;
           }
           const since = waits[pool]; if (!since) continue;
           const keyPool = !WINDOWED.has(accounts[0]!.provider), from = keyPool ? new Date(Math.max(Date.parse(since), lastHeld.get(pool) ?? 0)).toISOString() : since;
-          for (const a of accounts.filter(serving)) if (await d.confirmed(a.id, a.provider, from, pool.startsWith("antigravity-") ? pool.slice("antigravity-".length) : null)) {
+          for (const a of accounts.filter(a => serving(a, at))) if (await d.confirmed(a.id, a.provider, from, pool.startsWith("antigravity-") ? pool.slice("antigravity-".length) : null)) {
             if (keyPool) {
               if (!servedSince.has(pool)) servedSince.set(pool, at);
               if (at - servedSince.get(pool)! < KEY_POOL_SETTLE_MS) break;
@@ -75,8 +76,10 @@ export function recoveryEvidence(repo: Pick<GatewayRepository, "usageHistory" | 
     // Two maximum configured Gateway usage-poll intervals: older measurements cannot confirm current capacity.
     const from = new Date(Math.max(Date.parse(since), now() - 2 * 3_600_000)).toISOString();
     const samples = await repo.usageHistory(accountId, from);
-    const newest = new Map<string, number>();
-    for (const s of samples) if (s.quotaKey === (group ?? "") && Date.parse(s.recordedAt) > Date.parse(since)) newest.set(`${s.quotaKey}:${s.window}`, s.usedPercent);
-    return newest.size > 0 && [...newest.values()].every(used => used < 100);
+    const newest = new Map<string, (typeof samples)[number]>();
+    for (const s of samples) if (s.quotaKey === (group ?? "") && Date.parse(s.recordedAt) > Date.parse(since)) newest.set(`${s.quotaKey}:${s.window}`, s);
+    const last = [...newest.values()];
+    // A provider may stop publishing a full window after its reset (Antigravity's 5-hour one): any window measured after that reset shows the account is back.
+    return last.length > 0 && last.every(s => s.usedPercent < 100 || last.some(other => Date.parse(other.recordedAt) > Date.parse(s.resetAt ?? "")));
   };
 }

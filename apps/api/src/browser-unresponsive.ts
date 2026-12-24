@@ -39,24 +39,15 @@ export async function relaunchIfUnresponsive(manager: { getActive(pane: Pane): P
   }
 }
 
-/** A report asking for its Chrome to be relaunched, or saying it hangs ("needs decision: relaunch Chrome", "the browser is unresponsive"). */
-export const ASKS_BROWSER_RELAUNCH = /\b(?:re-?launch|restart|reopen)\w*\s+(?:(?:the|its|my|pane|copilot)\s+){0,2}(?:chrome|browser)\b|\b(?:chrome|browser)\b[^.;\n]{0,60}?(?<!(?:\bnot|n't|\bnever|\bno longer)\s+(?:\w+\s+)?)\b(?:hung|hangs|hanging|frozen|freezes|stuck|unresponsive|not (?:answering|responding)|times? out|timed out)\b/i;
-/** DEV3D-026: "do not restart the browser" is no ask, even beside a hang ("Chrome hung on the form, don't relaunch the browser"). */
-const CANNOT = /\b(?:can(?:no|')t|can not|could(?:n't| not)|(?:was|were|am|is|are)(?:n't| not) able to)\s+/gi;
-const REFUSES_BROWSER_RELAUNCH = /(?:\bnot|n't|\bnever|\bno need to)\s+(?:\w+\s+){0,2}(?:re-?launch|restart|reopen)\w*\s+(?:(?:the|its|my|pane|copilot)\s+){0,2}(?:chrome|browser)\b/i;
-
 /**
  * Operator 21/11 18:05 BKK (Job Copilot Andy reported "needs decision: relaunch Chrome" at 13:51 and 17:44 and nobody acted for 4 h): a
- * copilot's own needs-decision or blocked report asking for that relaunches the pane's Chrome at once, unless a handoff or a Vault fill
- * is open on it; Space's own reports (source AUTO) have their probe-timed relaunch (`withUnresponsiveReport`). True when relaunched.
- * shortcut: unsaved form data on a hung Chrome cannot be read, so it is not checked; a copilot asks for the relaunch only when its page is stuck.
+ * copilot's own needs-decision or blocked report has the host probe the pane's Chrome, and one that does not answer is relaunched at once with
+ * every pane on it, unless a handoff or a Vault fill is open there; Space's own reports (source AUTO) have their probe-timed relaunch
+ * (`withUnresponsiveReport`). The report's words are not read: "restart Browser Host" relaunched the pane's own Chrome. True when relaunched.
  */
-export async function relaunchOnReport(deps: { store: Pick<SpaceStore, "getActivePaneBrowserSession" | "getActiveBrowserHandoffRequest" | "listActivePaneBrowserSessions">; relaunch: Relaunch },
-  report: { source: string; status: string; paneId: string; summary: string; needs?: string | null }): Promise<boolean> {
+export async function relaunchOnReport(deps: { store: Pick<SpaceStore, "getPane" | "getActivePaneBrowserSession" | "getActiveBrowserHandoffRequest" | "listActivePaneBrowserSessions">;
+  browser: { getActive(pane: Pane): Promise<unknown> }; relaunch: Relaunch }, report: { source: string; status: string; paneId: string }): Promise<boolean> {
   if (report.source !== "AGENT" || (report.status !== "NEEDS_DECISION" && report.status !== "BLOCKED")) return false;
-  const text = [report.summary, report.needs].filter(Boolean).join("\n");
-  // DEV3D-043: "I can't restart Chrome" is why it asks, not a refusal.
-  if (!ASKS_BROWSER_RELAUNCH.test(text) || REFUSES_BROWSER_RELAUNCH.test(text.replace(CANNOT, ""))) return false;
   const session = await deps.store.getActivePaneBrowserSession(report.paneId);
   if (!session) return false;
   // DEV3D-004: a shared Chrome closes only when its last pane leaves (browser-sessions.ts closeProfile), so every pane on its profile is relaunched.
@@ -64,8 +55,7 @@ export async function relaunchOnReport(deps: { store: Pick<SpaceStore, "getActiv
   for (const each of sessions) {
     if (await deps.store.getActiveBrowserHandoffRequest(each.sessionId) || (await vaultFencedTargets(deps.store, each.paneId)).length > 0) return false;
   }
-  await deps.relaunch(sessions.map((each) => each.paneId));
-  return true;
+  return relaunchIfUnresponsive(deps.browser, await deps.store.getPane(report.paneId), () => deps.relaunch(sessions.map((each) => each.paneId)));
 }
 
 /**

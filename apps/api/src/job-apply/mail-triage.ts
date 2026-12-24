@@ -99,14 +99,15 @@ export function isApplicationMail(message: { from: string; subject: string }, co
     || LINKEDIN_APPLICATION_SENDERS.includes(senderAddress(message.from)) || matchApplicationCompany(message, companies) !== null;
 }
 
-export const APPLICATION_MAIL_KINDS = ["REJECTION", "ACTION_NEEDED", "RECEIPT", "TEST_DONE", "SECURITY_CODE", "JOB_ALERT", "OTHER"] as const;
+export const APPLICATION_MAIL_KINDS = ["REJECTION", "ACTION_NEEDED", "RECEIPT", "TEST_DONE", "SECURITY_CODE", "JOB_ALERT", "OFFER", "OTHER"] as const;
 export type ApplicationMailKind = (typeof APPLICATION_MAIL_KINDS)[number];
 const APPLICATION_MAIL_QUESTION = "What is this mail to a job applicant? REJECTION: it turns the application down and offers no call or meeting. "
   + "ACTION_NEEDED: it invites or asks the applicant to take a test, assessment, challenge or interview, or to book a time for one, or it turns them down and offers a call. "
   + "RECEIPT: it only confirms that a job application or a contest sign-up was received, and asks nothing. "
   + "TEST_DONE: it confirms that the applicant finished or submitted a test, assessment, challenge or exercise, and asks nothing. SECURITY_CODE: a verification or sign-in code. "
   + "JOB_ALERT: a job board's alert or digest of openings, whatever tests its roles name (it asks nothing of this applicant). "
-  + "OTHER: anything else (an application that is not for a job, such as a bank's or a visa's, newsletters, questions, offers, surveys, an ask to reply or write).";
+  + "OFFER: it offers the applicant the job they applied for (an offer letter, employment terms to accept), not a job opening to apply to. "
+  + "OTHER: anything else (an application that is not for a job, such as a bank's or a visa's, newsletters, questions, surveys, an ask to reply or write).";
 
 /**
  * What an application email asks for. NONE: no Job Applications label, it stays in the inbox for the operator (job alerts, questions,
@@ -123,6 +124,8 @@ export async function classifyApplicationMail(message: { from: string; subject: 
 export function applicationMailCategory(message: { from: string; receivedAt: string | null }, kind: ApplicationMailKind, nowMs: number): JobApplyMailCategory | "NONE" | null {
   // "Thank you for completing the assessment" (HackerRank too) is a receipt; any other mail of an assessment service is a request.
   if (kind === "RECEIPT" || kind === "TEST_DONE") return "CONFIRMATION";
+  // An offer stays in the inbox with no label (operator 27/10: Action needed holds tests and interviews only); the report counts it.
+  if (kind === "OFFER") return "NONE";
   if (domainIn(senderDomain(message.from), ASSESSMENT_SENDER_DOMAINS)) return "ACTION_NEEDED";
   if (kind === "SECURITY_CODE") {
     const received = message.receivedAt ? Date.parse(message.receivedAt) : Number.NaN;

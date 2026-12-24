@@ -201,3 +201,19 @@ it("computes warm grid columns without root style reads and follows observed rem
   act(() => observer.callback([{ target: probe, contentRect: { width: 32 } }] as unknown as ResizeObserverEntry[], observer as unknown as ResizeObserver));
   expect(grid.getAttribute("data-column-count")).toBe("2");
 });
+
+it("asks before the X closes a pane whose CLI works", async () => {
+  setViewport(1440, 900);
+  const [first] = reviewPanes("room:alpha", 1);
+  installFetchFixture({
+    rooms: [{ id: "room:alpha", name: "Alpha" }],
+    // RUNNING is one of the pane card's working signals; the others come from its terminal.
+    panesByRoom: { "room:alpha": [{ ...first!, mode: "TERMINAL", status: "RUNNING" }] }
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Close pane" }));
+  expect(await screen.findByText("Close anyway?")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByText("Close anyway?")).toBeNull());
+  expect(screen.getByRole("button", { name: "Close pane" })).toBeTruthy();
+});

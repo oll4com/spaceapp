@@ -34,12 +34,23 @@ async function exercise(repo: SiteSigninsRepository) {
   const fresh=await repo.record(owner,{site:"example.com",accountLabel:"main",outcome:"SUCCESS"},"JOB:pane:two");
   expect(fresh.history.length).toBe(1); // recipe survives; obsolete change log expires
   expect(fresh.method).toBe("GOOGLE");
+  // A shared host: main's concurrent results land on the record that holds the login, and main keeps its own.
+  const shared="user:shared",site="successfactors.eu";
+  await repo.record(shared,{site,accountLabel:"main",outcome:"SUCCESS",vaultHandle:"vault_item:allianz"},"JOB:pane:two");
+  await Promise.all([repo.record(shared,{site,accountLabel:"CSOB",outcome:"CHANGED",vaultHandle:"vault_item:csob"},"JOB:pane:two"),
+    ...Array.from({length:4},()=>repo.record(shared,{site,accountLabel:"CSOB",outcome:"SUCCESS"},"JOB:pane:two"))]);
+  await Promise.all(Array.from({length:4},()=>repo.record(shared,{site,accountLabel:"main",outcome:"SUCCESS",vaultHandle:"vault_item:csob"},"JOB:pane:two")));
+  expect(await repo.get(shared,site)).toMatchObject({vaultHandle:"vault_item:allianz",successCount:1});
+  expect(await repo.get(shared,site,"CSOB")).toMatchObject({vaultHandle:"vault_item:csob",successCount:8});
+  expect(await repo.record(shared,{site,accountLabel:"csob",outcome:"SUCCESS"},"JOB:pane:two")).toMatchObject({accountLabel:"CSOB",successCount:9});
+  expect(await repo.get(shared,`https://career5.${site}/career?company=csob`)).toMatchObject({accountLabel:"CSOB"});
+  expect(await repo.get(shared,`https://career5.${site}/career?company=OTHER`)).toMatchObject({accountLabel:"main"});
 }
 describe("site sign-ins in memory",()=>{it("preserves recipes and owners across changes, failures and concurrent successes",async()=>exercise(new InMemorySiteSigninsRepository()));});
 const unavailable=disposablePostgresUnavailableReason();
 describe.skipIf(unavailable!==null)(`site sign-ins on PostgreSQL${unavailable ? ` (${unavailable})`:""}`,()=>{
  let server:DisposablePostgres,pool:pg.Pool,repo:PostgresSiteSigninsRepository;
- beforeAll(async()=>{server=await startDisposablePostgres("site-signins");await server.createDatabase("space_signins");pool=server.pool("space_signins",4);const client=await pool.connect();try{await applyPendingMigrations(client,await loadMigrations());}finally{client.release();}await pool.query("INSERT INTO users(id,email,role) VALUES($1,'signin@space.local','OPERATOR')",[owner]);repo=new PostgresSiteSigninsRepository(pool);},120000);
+ beforeAll(async()=>{server=await startDisposablePostgres("site-signins");await server.createDatabase("space_signins");pool=server.pool("space_signins",4);const client=await pool.connect();try{await applyPendingMigrations(client,await loadMigrations());}finally{client.release();}await pool.query("INSERT INTO users(id,email,role) VALUES($1,'signin@space.local','OPERATOR'),('user:shared','shared@space.local','OPERATOR')",[owner]);repo=new PostgresSiteSigninsRepository(pool);},120000);
  afterAll(async()=>{await pool?.end();await server?.stop();});
  it("atomically preserves recipes, isolates owners and exposes sign-in facts through recall",async()=>{
    await exercise(repo);

@@ -284,6 +284,16 @@ it("lays the daily usage report on the stored benefit lines, and a data file wri
     ["API credits", "$499.60", "2027-10-17T00:00:00.000Z"], ["DLI codes", "14 codes", null]]);
 });
 
+it("a meter's reading makes a PENDING or NOT_VERIFIED credit ACTIVE and keeps its planned split; a line with no use, or USED_UP, keeps its status", async () => {
+  const programs = createNousPrograms({ repository: new InMemoryNousProgramsRepository() });
+  const usd = (value: number) => ({ text: `$${value}`, value, currency: "USD" });
+  const line = (what: string, status: string) => ({ what, total: usd(4000), status, allocations: [{ project: "oll4.com", percent: 40 }] });
+  await programs.upsert(owner, { ...inception, benefits: [line("B2 credits", "PENDING"), line("New credits", "NOT_VERIFIED"), line("Old credits", "USED_UP"), line("Unread credits", "PENDING")] });
+  const read = (what: string) => ({ what, total: usd(4000), used: usd(47), usageAt: "2026-12-23T12:00:00Z", status: "ACTIVE" });
+  await programs.importUsage(owner, { generatedAt: "2026-12-23T12:00:00Z", entries: [{ id: inception.id, benefits: [read("B2 credits"), read("New credits"), read("Old credits"), { ...read("Unread credits"), used: null, status: "NOT_VERIFIED" }] }] });
+  expect((await programs.get(owner, inception.id))!.benefits.map((item) => [item.status, item.used?.value, item.allocations.length])).toEqual([["ACTIVE", 47, 1], ["ACTIVE", 47, 1], ["USED_UP", 47, 1], ["PENDING", undefined, 1]]);
+});
+
 it("warns a file's problems once, again only when they change (4/12: the usage report re-read on every programs-file change, 185 warnings in 72 h)", async () => {
   const warnings: string[] = [];
   const programs = createNousPrograms({ repository: new InMemoryNousProgramsRepository(), warn: (_error, message) => warnings.push(message) });

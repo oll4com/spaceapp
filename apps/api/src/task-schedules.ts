@@ -6,7 +6,7 @@ import { taskLanguageLine } from "./agent-bootstrap.js";
 import { makeSpaceId, redactSecretText, SpaceNotFoundError, type TaskScheduleClaim } from "@space/runtime";
 import { isCliPane } from "./pane-guards.js";
 import { atEmptyPrompt } from "./room-agent-autopilot.js";
-import { lastPromptAt, operatorPromptedRecently, operatorWorkHold } from "./queue-operator-grants.js";
+import { lastPromptAt, operatorPromptedLast, operatorPromptedRecently, operatorWorkHold } from "./queue-operator-grants.js";
 import { spaceTypedDraft } from "./cli-prompt-submit.js";
 import { roomComposerEmpty, roomComposerHolds } from "./cli-adapters/screen.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -53,6 +53,9 @@ export function scheduledTaskPrompt(task: TaskItem, language: AgentLanguage | nu
 
 /** A scheduled task is new work: an idle Claude pane re-reading this much of an older task gets /clear first (plan clipboard:ctqx7SPqkWR2 step 1). */
 export const TASK_CLEAR_CONTEXT_TOKENS = 150_000;
+/** Past Claude's 1 h cache life the next request writes the whole old context again (23/12: 43 task runs, $32), so a cold pane is cleared from here on. */
+const TASK_COLD_CLEAR_CONTEXT_TOKENS = 60_000;
+const CLAUDE_CACHE_TTL_MS = 3_600_000;
 /** Tasks due together (the 09:00 burst) are typed this far apart, so each new conversation lands where Space Gateway sees room (plan clipboard:ctqx7SPqkWR2 step 4). */
 export const TASK_STAGGER_MS = 60_000;
 /** Goal 35813e48 ("never leave for tomorrow what can be done now"): each 10 minutes a task stays untyped past due on an idle pane is a miss; Nous hears the second. */
@@ -144,6 +147,13 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
     const runtimeArg: [] | [string] = runtimeType ? [runtimeType] : []; // a new pane opens the task's CLI
     let pane: Pane | null;
     try { pane = task.paneId ? await read(() => deps.store.getPane(task.paneId!)) : null; } catch (error) { return unread("pane", error); }
+    // Operator 23/12 (Alex/Nik, task:4l8WPjF1ev5_): an agent's task never runs in a "Keep Nous out" room, its own CLI pane included; it moves as a lost pane's does.
+    // A copilot's task stays: its tools refuse in a plain CLI pane.
+    let keptOutRoomId: string | null = null;
+    if (pane?.mode === "TERMINAL" && task.source === "AGENT") {
+      const ownRoomId = pane.roomId;
+      try { if ((await read(() => deps.store.getRoom(ownRoomId)))?.nousExcluded) { keptOutRoomId = ownRoomId; pane = null; } } catch (error) { return unread("room", error); }
+    }
     // The phone person has only Nous, and a CLI pane per routine is too heavy for a light box.
     if (!pane && !task.paneId && deps.routines && deps.notice) {
       if (!await advance(`Given to Nous at ${dueAt}.`, "REMINDER")) return "LOST";
@@ -158,7 +168,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
     // Operator 20/12: a task linked to a plan (any source, once too) belongs to no pane; with none it opens the plan in a new CLI pane.
     // Operator 22/12: 12 one-time reopens fell to a silent reminder when their room was deleted; a kept pane title with no pane id means the pane was deleted.
     const lostPane = !task.paneId && Boolean(task.paneTitle);
-    if (!pane && (task.planId || lostPane || task.source === "AGENT" && recurrence.kind !== "ONCE") && deps.openPane && deps.store.bindTaskItem) {
+    if (!pane && (task.planId || lostPane || keptOutRoomId || task.source === "AGENT" && recurrence.kind !== "ONCE") && deps.openPane && deps.store.bindTaskItem) {
       // 15/11 Temu (XCTF): a lookup that failed read as "no room", and the day's run was spent as a silent reminder; it waits like any failed read.
       let lastRun: Awaited<ReturnType<NonNullable<typeof deps.store.listTaskRuns>>>["runs"][number] | null = null;
       // 17-18/11 (Mail rounds 1/3 and 3/3): the newest run was itself a reminder with no room, so every later run stayed one; the newest run that had a room counts.
@@ -174,7 +184,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
       let planRoomId: string | null;
       try { planRoomId = !task.roomId && !lastRun && task.planId ? (await read(() => deps.store.getClipboardItem?.(task.ownerUserId, task.planId!)))?.roomId ?? null : null; }
       catch (error) { return unread("plan", error); }
-      const roomId = task.roomId ?? lastRun?.roomId ?? planRoomId;
+      const roomId = keptOutRoomId ?? task.roomId ?? lastRun?.roomId ?? planRoomId;
       let room: Awaited<ReturnType<typeof deps.store.getRoom>> | null;
       try { room = roomId ? await read(() => deps.store.getRoom(roomId)) : null; } catch (error) { return unread("room", error); }
       // 15-18/11 (Mail rounds 1/3, 3/3): a deleted room clears its tasks' room and pane (ON DELETE SET NULL) and the room their runs name is gone
@@ -360,7 +370,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
     // conversation, as Nous's lanes read it (decision A 28/11). The task moves for good to an idle CLI pane of its room they did not prompt last, else to a
     // new pane there, and Nous hears it; with neither it waits and fails at its window's end, never typed into their pane.
     // Operator 22/12 (Alex/Andy, task:U7pOOkd0dnP9): a task written after their newest line there is that conversation's own work, so it runs in it once
-    // it is quiet; in a "Keep Nous out" room a task never leaves its pane.
+    // it is quiet; in a "Keep Nous out" room the operator's own task never leaves its pane (an agent's left the room above).
     const ownWork = Date.parse(task.createdAt) >= lastPromptAt(pane.id);
     if (!handedOver && pane.mode === "TERMINAL" && !pane.isClosed && operatorPromptedRecently(pane.id) && deps.store.bindTaskItem
       && !(ownWork && !operatorWorkHold(pane.id, false, task.createdAt, now()))) {
@@ -515,8 +525,10 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
       return notTyped(observed?.state === "IDLE" ? "its prompt reads as holding a draft Space did not type (the operator's, or typed before an API restart)"
         : "the CLI was busy or had a draft at its prompt", "SKIPPED", true);
     }
+    // The operator's own conversation keeps its context below the 150k rule.
+    const cold = now() - Date.parse(observed.tasks?.at(-1)?.timing.completedAt ?? "") > CLAUDE_CACHE_TTL_MS && !operatorPromptedLast(pane.id);
     if (!cleared.has(occurrence) && Math.max(claudeClearHintTokens(observed.text ?? "") ?? 0,
-      (await deps.contextTokens?.(pane).catch(() => null)) ?? 0) >= TASK_CLEAR_CONTEXT_TOKENS) {
+      (await deps.contextTokens?.(pane).catch(() => null)) ?? 0) >= (cold ? TASK_COLD_CLEAR_CONTEXT_TOKENS : TASK_CLEAR_CONTEXT_TOKENS)) {
       if (cleared.size > 1_000) cleared.clear();
       cleared.add(occurrence);
       // The task is typed on the next tick, at the cleared prompt; a /clear that could not be typed leaves the task to go now.

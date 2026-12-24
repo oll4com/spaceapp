@@ -1,6 +1,6 @@
 // «Εισερχόμενα» v2 step 1 (plan clipboard:aE7U1J_gU9OV): the one state (§3), the badge (§4), the grouping (§2.2) and the idempotent backfill.
 import { describe, expect, it } from "vitest";
-import { inboxBadge, inboxPlainLine, inboxThreadState, type InboxEvent, type NousDecision, type NousOperatorRequest, type SpaceNotification } from "@space/contracts";
+import { inboxBadge, inboxPlainLine, inboxThreadState, type InboxEvent, type NousDecision, type NousMessage, type NousOperatorRequest, type SpaceNotification } from "@space/contracts";
 import { InMemoryInboxRepository } from "@space/db";
 import { askTitle, createInboxService, mirrorChanges } from "../src/inbox/service.js";
 
@@ -55,7 +55,7 @@ function decision(id: string, extra: Partial<NousDecision> = {}): NousDecision {
     action: null, status: "OPEN", answer: null, outcome: null, createdAt: at(2), answeredAt: null, ...extra };
 }
 
-function setup() {
+function setup(now = () => Date.parse(at(30))) {
   const repository = new InMemoryInboxRepository();
   const notes = new Map<string, SpaceNotification>();
   const decisions = new Map<string, NousDecision>();
@@ -73,7 +73,7 @@ function setup() {
     requests: { page: async () => ({ requests: [...requests].reverse(), hasMore: false }) },
     paneKept: async (id) => open.has(id),
     panePlans: async () => plans,
-    now: () => Date.parse(at(30))
+    now
   });
   const put = (record: SpaceNotification) => notes.set(record.id, record);
   const threads = () => repository.threads(OWNER);
@@ -215,13 +215,16 @@ describe("inbox service", () => {
 
   it("plan LkwKdOOh2mXK step 8: a copilot's «needs you» question or review is named after what it is and who asks; hands keep their title", async () => {
     const review = notification("r", { source: "MARKETING_COPILOT", kind: "REVIEW_REQUESTED", title: "Marketing Copilot needs you (Marketing Copilot 13)",
-      body: "Review: Cold outreach LinkedIn", payload: { review: { id: "marketing_post:1", channel: "LINKEDIN", text: "Hi" }, heldForNous: { until: at(59) } } });
+      body: "Review: Cold outreach LinkedIn", payload: { asker: "Marketing Copilot 13", review: { id: "marketing_post:1", channel: "LINKEDIN", text: "Hi" }, heldForNous: { until: at(59) } } });
     expect(askTitle(review)).toBe("LinkedIn review from Marketing Copilot 13");
-    expect(askTitle(notification("q", { source: "MAIL_COPILOT", kind: "QUESTION", title: "Mail Copilot needs you (Inbox)" }))).toBe("Question from Inbox");
-    expect(askTitle(notification("j", { source: "JOB_COPILOT", kind: "NEEDS_USER", title: "Jobs needs you" }))).toBe("Question from Jobs");
-    expect(askTitle(notification("a", { title: "Andy needs you" }))).toBe("Andy needs you"); // an agent's go-to-the-pane ask is hands
-    expect(askTitle(notification("h", { source: "BROWSER_HANDOFF", kind: "CAPTCHA", title: "Andy needs you" }))).toBe("Andy needs you");
+    expect(askTitle(notification("q", { source: "MAIL_COPILOT", kind: "QUESTION", title: "An unread invoice", payload: { asker: "Inbox" } }))).toBe("Question from Inbox");
+    expect(askTitle(notification("j", { source: "JOB_COPILOT", kind: "NEEDS_USER", title: "Jobs needs you", payload: { asker: "Jobs" } }))).toBe("Question from Jobs");
+    expect(askTitle(notification("a", { title: "Andy needs you", payload: { asker: "Andy" } }))).toBe("Andy needs you"); // an agent's go-to-the-pane ask is hands
+    expect(askTitle(notification("h", { source: "BROWSER_HANDOFF", kind: "CAPTCHA", title: "Andy needs you", payload: { asker: "Andy" } }))).toBe("Andy needs you");
     expect(askTitle(notification("k", { title: "Pick the font" }))).toBe("Pick the font");
+    // Φ6 (44): who asks is the producer's field, never the title's words; null keeps the subject.
+    expect(askTitle(notification("s", { source: "SECURITY_COPILOT", kind: "SECURITY_QUESTION", title: "Port 8080 needs you", payload: { asker: null } }))).toBe("Port 8080 needs you");
+    expect(askTitle(notification("w", { source: "MAIL_COPILOT", kind: "QUESTION", title: "The landlord needs you (Friday)" }))).toBe("The landlord needs you (Friday)");
     const { service, put, threads } = setup();
     put(review);
     await service.syncNotification(OWNER, review.id);
@@ -247,6 +250,31 @@ describe("inbox service", () => {
     await service.syncNotification(OWNER, "notification:card");
     const list = await threads();
     expect(list.map((thread) => [thread.key, thread.waitingFor])).toEqual([["nous_decision:d2", "NOUS"]]);
+  });
+
+  it("a decision answered in words waits on Nous until its final answer, or 30 minutes (operator 23/12)", async () => {
+    let clock = Date.parse(at(30));
+    const { service, decisions, threads } = setup(() => clock);
+    const id = "nous_decision:d4";
+    const answer = (meta: Record<string, unknown>) => service.wordsAnswered(OWNER, { meta } as unknown as NousMessage);
+    const waitingFor = async () => (await threads())[0]!.waitingFor;
+    decisions.set(id, decision("d4"));
+    await service.syncDecision(OWNER, id);
+    expect(await waitingFor()).toBe("OPERATOR");
+    await service.decisionWords(OWNER, id, "nous_msg:w1");
+    await service.decisionWords(OWNER, id, "nous_msg:w2");
+    expect(await waitingFor()).toBe("NOUS");
+    expect(await service.check(OWNER)).toMatchObject({ missing: [], stale: [] });
+    // An interim reply, or the answer to earlier words, leaves it with Nous.
+    await answer({ interim: true, replyTo: ["nous_msg:w2"] });
+    await answer({ replyTo: ["nous_msg:w1"] });
+    expect(await waitingFor()).toBe("NOUS");
+    await answer({ replyTo: ["nous_msg:w2"] });
+    expect(await waitingFor()).toBe("OPERATOR");
+    await service.decisionWords(OWNER, id, "nous_msg:w3");
+    clock += 30 * 60_000;
+    await service.tick(OWNER);
+    expect(await waitingFor()).toBe("OPERATOR");
   });
 
   it("a one-record Thread's now is its body, and backfill repairs rows stored with the title repeated", async () => {

@@ -55,7 +55,7 @@ describe("needs-you: a question back or a problem report keeps the card open", (
       board: { board: vi.fn(), tick: vi.fn() } as never, notifications, nousOn: async () => state.nousOn,
       pane: async (_owner, paneId) => state.paneOpen && paneId === pane.id ? { room, pane } : null, ...deps });
     const card = (extra: Partial<NotificationRaiseInput> = {}): NotificationRaiseInput => ({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
-      title: "Andy needs you", body: "Pick the colour of the invoice header", link: {}, dedupeKey: `agent:needs-you:${pane.id}`, telegram: null, payload: { ask }, ...extra });
+      title: "Andy needs you", body: "Pick the colour of the invoice header", link: {}, dedupeKey: `agent:needs-you:${pane.id}`, telegram: null, payload: { asker: "Andy", ask }, ...extra });
     const raise = async (extra: Partial<NotificationRaiseInput> = {}) => (await notifications.raise(card(extra))).id;
     /** A card of its own key, so one test can answer several. */
     const fresh = (payload: Record<string, unknown> = { ask }, extra: Partial<NotificationRaiseInput> = {}) => raise({ dedupeKey: `test:${makeSpaceId("k")}`, payload, ...extra });

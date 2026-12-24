@@ -1,4 +1,4 @@
-import Fastify from "fastify";
+import Fastify, { type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import { createCipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -510,7 +510,7 @@ describe("connector routes and callback", () => {
   });
   it("a mailbox the app connects for the first time joins the Mail panes with chosen accounts, never on a reconnect; a failure keeps the connection (nous_msg:7b24263b)", async () => {
     const { accounts } = repository();
-    const google = { exchange: vi.fn(async ({ code }: { code: string }) => ({ accessToken: "a", refreshToken: "r", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), scopes: [], email: `${code.split("-")[0]}@example.com` })) };
+    const google = { authorizeUrl: ({ state }: { state: string }) => `https://google.test/?state=${state}`, exchange: vi.fn(async ({ code }: { code: string }) => ({ accessToken: "a", refreshToken: "r", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), scopes: [], email: `${code.split("-")[0]}@example.com` })) };
     const service = createConnectorService({ accounts, crypto, google: google as never, audit: vi.fn(async () => undefined) });
     const mailPane = (id: string, chosen: string[]) => ({ id, mode: "MAIL_COPILOT", mailCopilotMetadata: mailCopilotPaneMetadataSchema.parse({ version: 1, settings: { accounts: chosen, dailyRunHour: 7 } }) });
     const panes = [mailPane("pane:chosen", ["alice@example.com"]), mailPane("pane:all", []), { id: "pane:cli", mode: "TERMINAL" }] as Array<ReturnType<typeof mailPane>>;
@@ -521,8 +521,10 @@ describe("connector routes and callback", () => {
     const app = Fastify(); apps.push(app);
     await app.register(cookie);
     app.addHook("preHandler", async (request) => { request.user = { id: "user:1", role: "ADMIN" } as never; });
-    registerConnectorRoutes(app, service, { routeOptions: {}, authenticatedOwner: async (request) => request.user!.id, state: stateTools as never,
-      onNewAppAccount: (owner, email) => addAccountToMailPanes(store as never, owner, email) });
+    const options = { authenticatedOwner: async (request: FastifyRequest) => request.user!.id, state: stateTools as never,
+      onNewMailbox: (owner: string, email: string) => addAccountToMailPanes(store as never, owner, email) };
+    registerConnectorRoutes(app, service, { routeOptions: {}, ...options });
+    app.get("/api/auth/google/callback", async (request, reply) => completeConnectorCallback(request, reply, service, options));
     const connect = (code: string) => app.inject({ method: "POST", url: "/api/connectors/google/server-code", payload: { code } });
     const chosen = () => panes[0]!.mailCopilotMetadata.settings.accounts;
 
@@ -536,6 +538,20 @@ describe("connector routes and callback", () => {
     panes[0]!.mailCopilotMetadata.settings.accounts = ["alice@example.com"];
     expect((await connect("bob-code-again-012345")).statusCode).toBe(200);
     expect(chosen()).toEqual(["alice@example.com"]);
+
+    // On the web only the Mail pane's own consent joins; Job Copilot's does not.
+    const consent = async (source: string, code: string) => {
+      const start = await app.inject({ url: `/api/connectors/google/start?source=${source}`, cookies: { space_session: "s1" } });
+      const cookies = Object.fromEntries(start.cookies.map((item) => [item.name, item.value]));
+      const done = await app.inject({ url: `/api/auth/google/callback?state=${encodeURIComponent(cookies.space_oauth_state!)}&code=${code}`, cookies: { ...cookies, space_session: "s1" } });
+      expect(done.headers.location).toBe(`/?connector=connected&connectorFor=${source}`);
+    };
+    await consent("job-copilot", "erin-code");
+    expect(chosen()).toEqual(["alice@example.com"]);
+    await consent("mail-copilot", "frank-code");
+    expect(chosen()).toEqual(["alice@example.com", "frank@example.com"]);
+    await consent("mail-copilot", "erin-code");
+    expect(chosen()).toEqual(["alice@example.com", "frank@example.com"]);
 
     store.updateMailCopilotMetadata.mockRejectedValueOnce(new Error("database is away"));
     expect((await connect("dave-code-0123456789")).json()).toMatchObject({ email: "dave@example.com" });

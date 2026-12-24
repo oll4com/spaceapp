@@ -5,6 +5,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-24
+
+- ship latest sanitized Space app source @ bf4d226b87 (7495 files, sanitized);
+- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
+
+
 ### Fixed
 
 - A backup with more than about 40,000 files restores; its file list has no size limit.
@@ -21,7 +27,7 @@ Semantic Versioning.
 - `install` over an old configuration warns when its Docker volumes are missing, and says why `auto` keeps the old profile.
 - `install` names the argument it does not accept.
 - `doctor` on Windows reports a pending restart and a setup scheduled to continue at sign-in.
-- `update` and `backup` work when the database dump is larger than 2 GiB.
+- `update` works when the database dump is larger than 2 GiB.
 - `restore` no longer stops on a link whose target is missing, such as the lock file a browser profile leaves behind.
 - A backup stopped with Ctrl+C, or one whose pause fails halfway, starts the paused containers again.
 - Renaming a file to a name that exists is refused instead of replacing the other file.

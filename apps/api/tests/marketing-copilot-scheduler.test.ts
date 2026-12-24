@@ -4,6 +4,7 @@ import { InMemoryMarketingCopilotRepository } from "@space/db";
 import { createCopilotRunKick } from "../src/copilot-run-kick.js";
 import { createMarketingCopilotScheduler } from "../src/marketing-copilot/scheduler.js";
 import { createMarketingCopilotService } from "../src/marketing-copilot/service.js";
+import { findingRead } from "./support/text-read-fake.js";
 import { marketingNotificationFor } from "../src/marketing-copilot/wiring.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
 
@@ -319,7 +320,7 @@ describe("a brief waiting after the agent ended its run (31/10, operator: idle p
 describe("a published post due its 1-day or 7-day reading (13/11: 7 posts never measured)", () => {
   it("starts one run per owner across its panes, none while another pane's run is going, and raises no posts-due card without an agent", async () => {
     let at = Date.parse("2026-11-12T10:00:00.000Z");
-    const service = createMarketingCopilotService({ repository: new InMemoryMarketingCopilotRepository(), now: () => new Date(at).toISOString() });
+    const service = createMarketingCopilotService({ repository: new InMemoryMarketingCopilotRepository(), read: findingRead(), now: () => new Date(at).toISOString() });
     const metadata = defaultMarketingCopilotPaneMetadata();
     const full = { ...pane("pane:mktmeas1"), marketingCopilotMetadata: { ...metadata, settings: { ...metadata.settings, autonomy: "FULL" as const } } };
     const other = pane("pane:mktmeas2");

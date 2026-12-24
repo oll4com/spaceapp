@@ -78,7 +78,7 @@ export function registerApiErrorHandler(app: FastifyInstance) {
     if (error instanceof FilesystemError) {
       return sendApiError(reply, error.statusCode, error.code, error.message);
     }
-    if (error instanceof GitControlError) return sendApiError(reply, error.statusCode, error.code, error.message);
+    if (error instanceof GitControlError) return sendApiError(reply, error.statusCode, error.code, error.message, error.details);
     if (error instanceof StreamingSettingsVersionConflictError) {
       request.log.info({ requestId: request.requestIdForSpace, currentVersion: error.currentVersion }, "streaming overlay settings conflicted");
       return sendApiError(reply, 409, "STREAMING_SETTINGS_CONFLICT", error.message, { currentVersion: error.currentVersion });

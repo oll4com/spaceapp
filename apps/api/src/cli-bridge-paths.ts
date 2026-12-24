@@ -15,6 +15,7 @@ import { cliVaultPathPrefix } from "./vault/routes.js";
 import { cliProgressPath, cliTestResourcePath } from "./pane-report-routes.js";
 import { queueOperatorGrantPath } from "./queue-operator-grants.js";
 import { cliMcpAppGrantsPath } from "./mcp-app-grants.js";
+import { cliUserMcpPathPrefix } from "./user-mcp-servers.js";
 import { cliPublicSitesPath } from "./public-sites-routes.js";
 
 // Routes the pane CLIs reach with their pane bridge token instead of a session. The API skips session
@@ -37,7 +38,7 @@ const cliBrowserBridgePaths = new Set([
   "/api/cli/browser/cdp/challenge"
 ]);
 // Nous's MCP route checks its own turn token (nous/mcp.ts).
-const cliBridgePathPrefixes = [cliJobApplyPathPrefix, cliMailCopilotPathPrefix, cliMarketingCopilotPathPrefix, cliFreelanceCopilotPathPrefix, cliDesignPathPrefix, cliVideoPathPrefix, cliAppStudioPathPrefix, cliSecurityCopilotPathPrefix, cliMonitoringCopilotPathPrefix, cliEngineerCopilotPathPrefix, cliMailCampaignsPathPrefix, cliTaskItemsPathPrefix, cliNousPathPrefix, cliVaultPathPrefix, cliProgressPath, cliTestResourcePath, queueOperatorGrantPath];
+const cliBridgePathPrefixes = [cliJobApplyPathPrefix, cliMailCopilotPathPrefix, cliMarketingCopilotPathPrefix, cliFreelanceCopilotPathPrefix, cliDesignPathPrefix, cliVideoPathPrefix, cliAppStudioPathPrefix, cliSecurityCopilotPathPrefix, cliMonitoringCopilotPathPrefix, cliEngineerCopilotPathPrefix, cliMailCampaignsPathPrefix, cliTaskItemsPathPrefix, cliNousPathPrefix, cliVaultPathPrefix, cliProgressPath, cliTestResourcePath, queueOperatorGrantPath, cliUserMcpPathPrefix];
 
 /** Whether the matched route path is a CLI bridge route (decide on the router's matched path, never the raw URL). */
 export function isCliBridgeRoutePath(routePath: string): boolean {

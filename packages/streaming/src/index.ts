@@ -18,7 +18,6 @@ export {
   ReplyRateLimiter,
   canReply,
   isSpam,
-  isViewerQuestion,
   messageLengthCap,
   truncateReply,
   youtubeReplyBudget
@@ -30,7 +29,7 @@ export { formatStreamingBotLiveMetrics } from "./live-metrics.js";
 export { PUBLIC_SPACEAPP_KNOWLEDGE, publicSpaceappContext, searchPublicSpaceappKnowledge } from "./public-knowledge.js";
 export type { PublicSpaceappFact } from "./public-knowledge.js";
 export { asksForOperatorPrivateData, containsSensitiveDisclosure, PRIVATE_DATA_REFUSAL } from "./privacy.js";
-export { decideStreamingModeration, isModerationCandidate, normalizeChatText } from "./moderation.js";
+export { decideStreamingModeration, type ModerationVerdict } from "./moderation.js";
 export type { ModerationDecision, ModerationInput, ModerationResult } from "./moderation.js";
 export { dedicatedCredentialReady, resolveStreamingBotModel, streamingBotModelOptions } from "./model-selection.js";
 export type { StreamingBotModelOption, StreamingBotRoute } from "./model-selection.js";

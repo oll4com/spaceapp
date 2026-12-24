@@ -97,6 +97,8 @@ export interface MonitoringCopilotServiceOptions {
   memoryHealth?(): Promise<MemoryProblem[]>;
   /** Operator 8/12: Nous's own step-log problems (nous-log-health.ts: failed turns and tool calls, a stalled tick), carded and briefed like memory's. */
   nousHealth?(owner: string): Promise<MemoryProblem[]>;
+  /** Operator 23/12: accounts and APIs of the Quotas page that give no data (quota-health.ts); null: not known yet, so no card changes. */
+  quotaHealth?(owner: string): Promise<MemoryProblem[] | null>;
   /** Every ADMIN's id: told (log error and a card) when the installation's collector has no Monitoring Copilot pane to watch it. */
   admins?(): Promise<string[]>;
   log?: { error(details: unknown, message: string): void };
@@ -363,7 +365,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     if (!issues) return 0;
     const open = new Map((await options.notifications?.unresolvedBySource?.("MONITORING_COPILOT").catch(() => []) ?? [])
       .filter((card) => card.ownerUserId === owner && card.kind === "MONITORING_SENTRY" && card.dedupeKey).map((card) => [card.dedupeKey!, card]));
-    // A closed card keeps its issue's substatus while the issue still alerts: an ACKED one was raised again at every read (23/12).
+    // A closed card keeps its issue's substatus while the issue still alerts: an ACKED or RESOLVED one was raised again at every read (23/12).
     const list = options.notifications?.list;
     const seen = list ? await allNotifications(list, owner, { status: "ALL", source: "MONITORING_COPILOT", kind: "MONITORING_SENTRY", payloadHas: "substatus" }) : [];
     const alerting = new Set<string>();
@@ -372,7 +374,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
       const key = `monitoring:sentry:${issue.id}`;
       alerting.add(key);
       if (open.has(key) || !settingsOf(pane).notifications.critical) continue;
-      if (seen.some((card) => card.dedupeKey === key && card.status === "ACKED" && card.payload.substatus === issue.substatus)) continue;
+      if (seen.some((card) => card.dedupeKey === key && card.payload.substatus === issue.substatus)) continue;
       const title = `Sentry ${issue.substatus}: ${issue.title} (${issue.project})`;
       const body = `${issue.shortId}, ${issue.level}: ${issue.count} event${issue.count === 1 ? "" : "s"} since ${issue.firstSeen.slice(0, 16).replace("T", " ")} UTC, last ${issue.lastSeen.slice(0, 16).replace("T", " ")} UTC${issue.culprit ? ` in ${issue.culprit}` : ""}. ${issue.permalink}`;
       const event = await record(owner, pane, { type: "ALERT", message: clean(title, 300), payload: { sentryIssue: issue.id, substatus: issue.substatus, project: issue.project, state: "FIRING" } });
@@ -381,14 +383,15 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
       raised += 1;
     }
     for (const key of open.keys()) if (!alerting.has(key)) await resolveNotice(owner, key);
-    // The issue went quiet: its next regression raises a card again. payloadHas skips null, so each card is cleared once and `seen` holds only alerting issues.
+    // The issue went quiet: its next regression raises a card again. payloadHas skips null, so each card is cleared once (a failed clear is tried again next read) and `seen` holds only alerting issues.
     for (const card of seen) if (!alerting.has(card.dedupeKey!)) await options.notifications?.addPayload?.(owner, card.id, { substatus: null }, true);
     return raised;
   }
   /** A memory or Nous problem raises its card and briefs the agent once while it lasts (also with cards off); the card closes when it clears. */
   const PROBLEM_SOURCES = {
     memory: { kind: "MONITORING_MEMORY", payload: "memoryCheck", brief: (problem: MemoryProblem) => `Space Memory check failed: ${problem.title}. ${problem.body} Find the cause and fix it (a host change through space_monitoring_action_begin), then close this brief with what you found.` },
-    nous: { kind: "MONITORING_NOUS", payload: "nousCheck", brief: (problem: MemoryProblem) => `Nous problem: ${problem.title}. ${problem.body} Find the cause: fix a host or service cause (through space_monitoring_action_begin), report a code bug to Nous with what you found, then close this brief.` }
+    nous: { kind: "MONITORING_NOUS", payload: "nousCheck", brief: (problem: MemoryProblem) => `Nous problem: ${problem.title}. ${problem.body} Find the cause: fix a host or service cause (through space_monitoring_action_begin), report a code bug to Nous with what you found, then close this brief.` },
+    quota: { kind: "MONITORING_QUOTA", payload: "quotaCheck", brief: (problem: MemoryProblem) => `${problem.title}. ${problem.body} Find the cause: fix a host or service cause (through space_monitoring_action_begin), report a code bug or a key or sign-in that must be replaced to Nous with what you found, then close this brief.` }
   } as const;
   async function ingestProblems(owner: string, pane: Pane, source: keyof typeof PROBLEM_SOURCES, problems: MemoryProblem[]): Promise<number> {
     const spec = PROBLEM_SOURCES[source];
@@ -424,6 +427,10 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
   }
   const ingestMemory = async (owner: string, pane: Pane) => options.memoryHealth ? ingestProblems(owner, pane, "memory", await options.memoryHealth()) : 0;
   const ingestNous = async (owner: string, pane: Pane) => options.nousHealth ? ingestProblems(owner, pane, "nous", await options.nousHealth(owner)) : 0;
+  const ingestQuota = async (owner: string, pane: Pane) => {
+    const problems = await options.quotaHealth?.(owner);
+    return problems ? ingestProblems(owner, pane, "quota", problems) : 0;
+  };
   /**
    * Nous 15/11 (decision 38331): the rooms deleted on 14/11 took the last Monitoring Copilot pane, and hz's pool alerts reached no
    * one for a day. A configured collector that no pane watches is an error in the log and one card for each ADMIN (Nous's inbox),
@@ -459,7 +466,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     const pane = panes[0]!;
     const { collector: urls } = settingsOf(pane);
     // A collector nobody set yet (a fresh public install) is read by no one and raises no card.
-    if (!urls.alertmanagerUrl) return { fired: await ingestSentry(owner, pane).catch(() => 0) + await ingestMemory(owner, pane).catch(() => 0) + await ingestNous(owner, pane).catch(() => 0), resolved: 0, guardian: 0 };
+    if (!urls.alertmanagerUrl) return { fired: await ingestSentry(owner, pane).catch(() => 0) + await ingestMemory(owner, pane).catch(() => 0) + await ingestNous(owner, pane).catch(() => 0) + await ingestQuota(owner, pane).catch(() => 0), resolved: 0, guardian: 0 };
     const state = collectorState.get(owner) ?? { reachable: null, lastOkAt: null, lastError: null, downSince: null, alerted: false };
     let result = { fired: 0, resolved: 0, guardian: 0 };
     try {
@@ -484,6 +491,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     result.fired += await ingestSentry(owner, pane).catch(() => 0);
     result.fired += await ingestMemory(owner, pane).catch(() => 0);
     result.fired += await ingestNous(owner, pane).catch(() => 0);
+    result.fired += await ingestQuota(owner, pane).catch(() => 0);
     return result;
   }
 
@@ -697,7 +705,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
       const question = await record(owner, pane, { type: "QUESTION", status: "OPEN", message: input.question, payload: { options: input.options ?? [], ...(input.stated ? { stated: input.stated } : {}) } });
       await notice(owner, pane, { kind: "MONITORING_QUESTION", severity: "ATTENTION", title: "Monitoring Copilot has a question", body: input.question,
         dedupeKey: `monitoring:question:${question.id}`, target: `question:${question.id}`,
-        ask: makeNeedsYouAsk(input.question, { kind: "COPILOT_QUESTION", copilot: "MONITORING", questionId: question.id }, input.options), stated: input.stated });
+        ask: makeNeedsYouAsk(input.question, { kind: "COPILOT_QUESTION", copilot: "MONITORING", questionId: question.id }, input.options), payload: { asker: null }, stated: input.stated });
       return question;
     },
     async answer(owner: string, pane: Pane, questionId: string, answer: string, answeredBy: MonitoringRequester) {

@@ -18,6 +18,7 @@ import {
   resolveFreelanceCopilotPaneMetadata,
   browserRecordingFrameSummarySchema,
   browserTimelineEventSummarySchema,
+  browserActionTextMaxChars,
   browserToolActionResultSchema,
   paneBrowserSessionResponseSchema,
   type AcquireBrowserControlInput,
@@ -831,7 +832,7 @@ const selectExpression = (choose: number | null) => `(() => {
   return { selectedIndex: select.selectedIndex, box: { x: box.x, y: box.y, width: box.width, height: box.height },
     labels: options.map((option) => (option.label || option.text).slice(0, 80)),
     disabled: options.flatMap((option, index) => option.disabled || option.parentElement?.disabled === true ? [index] : []),
-    truncated: select.options.length > 500 };
+    omitted: select.options.length - options.length, truncated: select.options.length > 500 };
 })()`;
 
 /** The open native dropdown the live view must draw itself (option D, plan clipboard:gHaiX_8yanVA), or null. */
@@ -859,7 +860,9 @@ export async function readOpenBrowserSelect(
         const state = parsed.data;
         state.box.x += x; state.box.y += y;
         // The action's text holds 20,000 characters: leave the last labels out and say so.
-        while (state.labels.length > 0 && JSON.stringify(state).length > 19_000) { state.labels.pop(); state.truncated = true; }
+        while (state.labels.length > 0 && JSON.stringify(state).length > 19_000) {
+          state.labels.pop(); state.truncated = true; state.omitted = (state.omitted ?? 0) + 1;
+        }
         state.disabled = state.disabled.filter((index) => index < state.labels.length);
         return state;
       }
@@ -958,12 +961,48 @@ export async function scrollBrowserPage(client: BrowserCdpClient, sessionId: str
   await client.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: input.x, y: input.y, deltaX: input.deltaX, deltaY: input.deltaY }, sessionId);
 }
 
+/**
+ * action()'s final text, cut to the contract's limit: a longer one failed the whole action with too_big (23/12). action() is the only
+ * caller of sanitizePageText, so it does not cut. JSON should not get here too long: jsonReport leaves entries out of diagnostics and
+ * recordings, readOpenBrowserSelect leaves labels out at 19,000 characters. For JSON this cut is only the last net.
+ */
+function clipActionText(text: string | null): string | null {
+  if (text === null || text.length <= browserActionTextMaxChars) return text;
+  const kept = text.slice(0, browserActionTextMaxChars - 100).replace(/[\uD800-\uDBFF]$/, ""); // room for the next line, no half character
+  return `${kept}\n\n[Space: text cut here, ${text.length - kept.length} more characters not shown]`;
+}
+
+/**
+ * A report whose JSON stays whole within `room` characters: the longest list loses its oldest entries first, and `omittedForLength`
+ * counts them. Each entry is measured once, not the whole report after each drop: 1,000 entries can be many megabytes.
+ */
+function jsonReport(report: Record<string, unknown>, lists: Record<string, unknown[]>): (room: number) => string {
+  return (room) => {
+    const length = (value: unknown) => JSON.stringify(value, null, 2).length;
+    const parts = Object.entries(lists).map(([key, entries]) => {
+      const sizes = entries.map((entry) => length({ list: [0, entry] }) - length({ list: [0] }));
+      return { key, entries, sizes, total: sizes.reduce((sum, size) => sum + size, 0), omitted: 0 };
+    });
+    const fields = <T>(value: (part: (typeof parts)[number]) => T) => Object.fromEntries(parts.map((part) => [part.key, value(part)]));
+    let total = length({ ...report, ...fields(() => [0]), omittedForLength: fields((part) => part.entries.length) })
+      + parts.reduce((sum, part) => sum + part.total, 0);
+    while (total > room) {
+      const longest = parts.reduce((left, right) => right.total > left.total ? right : left);
+      if (longest.total === 0) break;
+      const size = longest.sizes[longest.omitted++]!;
+      longest.total -= size;
+      total -= size;
+    }
+    return JSON.stringify({ ...report, ...fields((part) => part.entries.slice(part.omitted)), omittedForLength: fields((part) => part.omitted) }, null, 2);
+  };
+}
+
 function sanitizeSegment(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 120);
 }
 
 function sanitizePageText(value: string): string {
-  return redactMemoryText(value).replace(/\s+\n/g, "\n").slice(0, 20_000);
+  return redactMemoryText(value).replace(/\s+\n/g, "\n");
 }
 
 const sensitiveHeaderPattern = new RegExp(
@@ -3536,6 +3575,8 @@ FindProxyForURL = function (url, host) {
     let origin = pending.get(key)?.origin;
     if (report.state !== "start") pending.delete(key);
     else {
+      // Any CDP session that leaves the page (Playwright, a readout) turns this off for all; Chrome's unseen dialog then takes every click and key (23/12, Facebook).
+      await client.send("WebAuthn.enable", { enableUI: false }, event.sessionId).catch(() => undefined);
       // window, top and location are unforgeable, so the page cannot pose as its top frame or another origin.
       const [read, top] = await client.send<{ result?: { value?: unknown } }>("Runtime.evaluate", { expression: "[location.origin, window === top]", contextId, returnByValue: true }, event.sessionId)
         .then((answer) => Array.isArray(answer.result?.value) ? answer.result.value as unknown[] : [], () => []);
@@ -4163,20 +4204,20 @@ FindProxyForURL = function (url, host) {
     return responseFor(updated, !boundedDimensions);
   }
 
-  function browserDiagnosticsText(runtime: BrowserRuntime, input: Extract<BrowserToolActionInput, { type: "diagnostics" }>): string {
+  function browserDiagnosticsReport(runtime: BrowserRuntime, input: Extract<BrowserToolActionInput, { type: "diagnostics" }>) {
     const limit = input.limit;
-    return JSON.stringify(
+    return jsonReport(
       {
         type: "browser_diagnostics",
         capturedAt: nowIso(),
         consoleEntryCount: runtime.consoleEntries.length,
-        networkEntryCount: runtime.networkEntries.length,
+        networkEntryCount: runtime.networkEntries.length
+      },
+      {
         consoleEntries: runtime.consoleEntries.slice(-limit),
         networkEntries: input.includeNetwork ? runtime.networkEntries.slice(-limit) : []
-      },
-      null,
-      2
-    ).slice(0, 20_000);
+      }
+    );
   }
 
   async function registerCaptureArtifact(input: {
@@ -4413,7 +4454,7 @@ FindProxyForURL = function (url, host) {
     runtime: BrowserRuntime,
     input: Extract<BrowserToolActionInput, { type: "record" }>,
     context?: BrowserHostActorContext
-  ): Promise<string> {
+  ): Promise<(room: number) => string> {
     const job = await store.createBrowserCaptureJob({
       sessionId: session.sessionId,
       paneId: session.paneId,
@@ -4460,13 +4501,10 @@ FindProxyForURL = function (url, host) {
         warnings.push(`gif:${gifResult.stderr || "ffmpeg failed"}`);
       }
     }
-    return JSON.stringify({
-      type: "browser_recording",
-      requestedFormat: input.format,
-      job: completed,
-      segments: await store.listBrowserCaptureSegments(job.jobId),
-      warnings
-    }, null, 2).slice(0, 20_000);
+    return jsonReport(
+      { type: "browser_recording", requestedFormat: input.format, job: completed, warnings },
+      { segments: await store.listBrowserCaptureSegments(job.jobId) }
+    );
   }
 
   async function controlCapture(
@@ -4952,6 +4990,7 @@ FindProxyForURL = function (url, host) {
         await runtime.client.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: input.x, y: input.y, button: "left", clickCount: 1 }, runtime.cdpSessionId);
       }
       let text: string | null = null;
+      let report: ((room: number) => string) | null = null; // JSON, written once the passkey note's length is known
       if (input.type === "type") {
         text = await typeIntoBrowserPage(runtime.client, runtime.cdpSessionId, input.text);
       }
@@ -4967,7 +5006,7 @@ FindProxyForURL = function (url, host) {
         text = sanitizePageText(readRuntimeValue(result) ?? "");
       }
       if (input.type === "diagnostics") {
-        text = browserDiagnosticsText(runtime, input);
+        report = browserDiagnosticsReport(runtime, input);
       }
       if (input.type === "press") {
         await pressBrowserKey(runtime.client, runtime.cdpSessionId, input.key);
@@ -4983,14 +5022,15 @@ FindProxyForURL = function (url, host) {
         text = await chooseOpenBrowserSelectOption(runtime.client, runtime.cdpSessionId, input.index);
       }
       if (input.type === "record") {
-        text = await executeActionRecording(session, runtime, input, context);
+        report = await executeActionRecording(session, runtime, input, context);
       }
       // A masked screenshot returns no unmasked live frame next to it; a dropdown read after every press needs none.
       const frame = input.type === "masked_screenshot" || input.type === "select_state" ? null : await captureFrame(session.sessionId);
       const fresh = await store.getPaneBrowserSession(session.sessionId);
       const pages = new Set(runtime.pageSessions.values());
       const passkey = [...runtime.webAuthnPending ?? []].find(([key]) => pages.has(key.split(":")[0]!))?.[1];
-      text = withWebAuthnNote(input.type, text, passkey);
+      if (report) text = report(browserActionTextMaxChars - (withWebAuthnNote(input.type, "-", passkey)!.length - 1));
+      text = clipActionText(withWebAuthnNote(input.type, text, passkey));
       return browserToolActionResultSchema.parse({ session: fresh ?? session, frame, text });
     },
     captureFrame,

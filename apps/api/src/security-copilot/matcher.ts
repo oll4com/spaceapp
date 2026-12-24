@@ -25,26 +25,32 @@ export const PRODUCT_CPE: Partial<Record<SecurityProduct, string>> = {
 };
 /**
  * Words a news headline names a product by, mapped to what the inventory calls it (products, then distro package names) and to the
- * names a CVE 5 record's affected entries give it (`record`, default the keyword itself): a vendor word alone is not the product.
+ * exact product names a CVE 5 record's affected entries give it (`record`, lowercase; default the keyword as a word): a vendor word alone is not the product.
  * `packages` are exact names; a family whose names carry a version has `family` too.
  */
-export const NEWS_KEYWORDS: Record<string, { products?: SecurityProduct[]; packages?: string[]; family?: RegExp; record?: RegExp }> = {
+export const NEWS_KEYWORDS: Record<string, { products?: SecurityProduct[]; packages?: string[]; family?: RegExp; record?: string[] }> = {
   // format: id-prefix
   php: { products: ["php"], family: /^(php[0-9.]*|plesk-php\d+)(-|$)/ },
-  "node.js": { products: ["node"], packages: ["nodejs"], record: /\bnode\.?js\b/i },
-  nodejs: { products: ["node"], packages: ["nodejs"], record: /\bnode\.?js\b/i },
+  "node.js": { products: ["node"], packages: ["nodejs"], record: ["node", "node.js", "nodejs"] },
+  nodejs: { products: ["node"], packages: ["nodejs"], record: ["node", "node.js", "nodejs"] },
   chrome: { products: ["chrome"] }, proxmox: { products: ["proxmox_ve"] }, openssh: { packages: ["openssh", "openssh-server"] }, openssl: { packages: ["openssl", "libssl3", "libssl3t64"] },
   nginx: { packages: ["nginx", "nginx-common"] }, exim: { packages: ["exim", "exim4", "exim4-base", "exim4-daemon-light"] }, postfix: { packages: ["postfix"] }, dovecot: { packages: ["dovecot", "dovecot-core"] },
   // A pattern, since host-paths.test.mjs counts the quoted name as a sudo call.
   // format: id-prefix
   sudo: { family: /^sudo$/ },
-  glibc: { packages: ["glibc", "libc6"], record: /\bglibc\b|gnu c library/i },
-  "linux kernel": { packages: ["kernel", "linux-image-amd64"], family: /^proxmox-kernel/, record: /^linux$|linux[ _]kernel/i }, docker: { packages: ["docker.io", "docker-ce"], record: /\b(docker|moby)\b/i },
+  glibc: { packages: ["glibc", "libc6"], record: ["glibc", "gnu c library", "the gnu c library"] },
+  "linux kernel": { packages: ["kernel", "linux-image-amd64"], family: /^proxmox-kernel/, record: ["linux", "linux kernel", "linux_kernel", "kernel"] },
+  // Docker Desktop is another product, not the host's engine.
+  docker: { packages: ["docker.io", "docker-ce"], record: ["docker", "moby", "docker engine", "docker_engine", "docker-ce", "docker.io"] },
   // Apache is a vendor of hundreds of products (CVE-2026-128841 is Apache Griffin, pkg:maven/org.apache.griffin/service): only its HTTP Server is apache2/httpd.
-  postgresql: { packages: ["postgresql"], family: /^postgresql-\d+$/ }, apache: { packages: ["apache2", "httpd"], record: /http[ _]server|\b(httpd|apache2)\b/i }, plesk: { packages: ["plesk-core"] }
+  postgresql: { packages: ["postgresql"], family: /^postgresql-\d+$/ }, apache: { packages: ["apache2", "httpd"], record: ["apache http server", "http server", "http_server", "httpd", "apache2"] }, plesk: { packages: ["plesk-core"] }
 };
 const coversPackage = (keyword: string, name: string) => NEWS_KEYWORDS[keyword]!.packages?.includes(name) || NEWS_KEYWORDS[keyword]!.family?.test(name) || false;
-const recordPattern = (keyword: string) => NEWS_KEYWORDS[keyword]!.record ?? new RegExp(`\\b${keyword.replace(/[.]/g, "\\.")}\\b`, "i");
+const keywordPattern = (keyword: string) => new RegExp(`\\b${keyword.replace(/[.]/g, "\\.")}\\b`, "i");
+const recordNames = (keyword: string, names: string[]) => {
+  const exact = NEWS_KEYWORDS[keyword]!.record, pattern = keywordPattern(keyword);
+  return names.some((name) => exact ? exact.includes(name.trim().toLowerCase()) : pattern.test(name));
+};
 /**
  * Whether a CVE 5 record's affected names (parseCveRecord) name an inventory product or package the way NEWS_KEYWORDS does; null when
  * no keyword covers that package or the record names nothing (an "n/a" record), so nothing can be concluded.
@@ -52,7 +58,7 @@ const recordPattern = (keyword: string) => NEWS_KEYWORDS[keyword]!.record ?? new
 export function cveRecordNamesPackage(pkg: string, names: string[]): boolean | null {
   const keywords = Object.keys(NEWS_KEYWORDS).filter((keyword) => NEWS_KEYWORDS[keyword]!.products?.includes(pkg as SecurityProduct) || coversPackage(keyword, pkg));
   if (!keywords.length || !names.length) return null;
-  return keywords.some((keyword) => names.some((name) => recordPattern(keyword).test(name)));
+  return keywords.some((keyword) => recordNames(keyword, names));
 }
 const CVE = /CVE-\d{4}-\d{4,8}/g;
 
@@ -261,12 +267,11 @@ export function newsFindings(inventory: SecurityInventory, items: NewsItem[], ke
   for (const item of items) {
     const text = item.title.toLowerCase();
     for (const [keyword, match] of Object.entries(NEWS_KEYWORDS)) {
-      if (!new RegExp(`\\b${keyword.replace(/[.]/g, "\\.")}\\b`, "i").test(text)) continue;
+      if (!keywordPattern(keyword).test(text)) continue;
       const product = inventory.products.find((entry) => match.products?.includes(entry.product));
       const pkg = product ? null : inventory.packages.find((entry) => coversPackage(keyword, entry.name));
       if (!product && !pkg) continue;
-      const named = recordPattern(keyword);
-      const cve = item.cves.find((entry) => records.get(entry)?.names.some((name) => named.test(name)));
+      const cve = item.cves.find((entry) => recordNames(keyword, records.get(entry)?.names ?? []));
       if (item.cves.length && !cve) continue;
       const id = cve ?? `NEWS-${Buffer.from(item.link).toString("base64url").slice(-16)}`;
       const record = cve ? records.get(cve)! : null, kind = headlines.get(item.link);

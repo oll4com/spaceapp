@@ -312,7 +312,7 @@ export function createHttpObservability(input: { serviceName: "space-api"; spanE
         p95Ms: roundMs(percentile(allSamples, 95)),
         p99Ms: roundMs(percentile(allSamples, 99))
       },
-      endpoints: endpointMetrics.slice(0, 50)
+      endpoints: endpointMetrics
     };
   }
 

@@ -51,7 +51,7 @@ export function registerSecurityCopilotRoutes(app: FastifyInstance, service: Sec
     const { owner, pane } = await paneOf(request);
     const data = service.overviewData(owner);
     const [run, summary, hosts, findings, actions, events] = await Promise.all([service.runView(owner, pane), service.summary(owner, data), service.hostList(owner, data),
-      service.findings(owner, { limit: 300 }), service.actions(owner, { limit: 50 }), service.events(owner, pane, 100)]);
+      service.findings(owner, {}), service.actions(owner, { limit: 50 }), service.events(owner, pane, 100)]);
     return { metadata: await service.metadata(owner, pane), run, summary, hosts, findings, actions, events };
   });
   app.post(`${base}/briefs`, routeOptions, async (request) => {

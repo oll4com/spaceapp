@@ -61,7 +61,7 @@ export const DOCK_DEFINITIONS: DockItemConfig[] = [
   {
     id: "room-agent",
     label: "Room Agent",
-    description: "Ask an assistant to coordinate this room.",
+    description: "See what this room's panes finished or need.",
     icon: Bot
   },
   {

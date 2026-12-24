@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { BrowserSelectList, parseBrowserSelectState } from "../src/features/browser-pane/BrowserSelectOverlay.js";
+import { announceUiLanguage } from "../src/features/ui-language/ui-language.js";
 
 // Option D (plan clipboard:gHaiX_8yanVA): the live view draws the open native dropdown Chrome keeps in a popup no frame shows.
 const state = { selectedIndex: 0, box: { x: 100, y: 50, width: 200, height: 30 }, labels: ["Choose a country", "Greece", "Oman", "Thailand"], disabled: [0, 2], truncated: false };
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); announceUiLanguage("en"); });
 
 describe("the live view's dropdown list", () => {
   it("reads the host's answer and ignores anything else", () => {
@@ -38,5 +39,13 @@ describe("the live view's dropdown list", () => {
     fireEvent.click(screen.getByRole("option", { name: "Greece" }));
     expect(onChoose).toHaveBeenCalledWith(1);
     expect(screen.getByText("More options not shown: close this list and use the arrow keys.")).toBeTruthy();
+  });
+
+  it("says how many options were left out when the host counts them", () => {
+    render(<BrowserSelectList state={{ ...state, truncated: true, omitted: 120 }} viewport={{ width: 1440, height: 900 }} onChoose={vi.fn()} onDismiss={vi.fn()} />);
+    expect(screen.getByText("Options not shown: 120. Close this list and use the arrow keys.")).toBeTruthy();
+    expect(screen.queryByText(/^More options not shown/)).toBeNull();
+    act(() => announceUiLanguage("el"));
+    expect(screen.getByText("Επιλογές που δεν φαίνονται: 120. Κλείσε αυτή τη λίστα και χρησιμοποίησε τα βελάκια.")).toBeTruthy();
   });
 });

@@ -57,6 +57,8 @@ it.skipIf(postgresUnavailable)("keeps one open Goal per conversation, guards tra
     const steerId = steered!.steering[0]!.id;
     await repo.markSteeringDelivered(goal.goalId, [steerId]);
     expect((await repo.get(goal.goalId))!.steering[0]!.deliveredAt).not.toBeNull();
+    for (let index = 0; index < 50; index += 1) await repo.addSteering(goal.goalId, `Note ${index}`);
+    expect((await repo.get(goal.goalId))!.steering).toHaveLength(51);
     expect((await repo.updateMilestone(goal.goalId, "m1", "DONE", "Drafted"))!.milestones[0]).toMatchObject({ status: "DONE", note: "Drafted" });
     expect(await repo.updateMilestone(goal.goalId, "m9", "DONE", null)).toBeNull();
 
@@ -269,7 +271,7 @@ it.skipIf(postgresUnavailable)("keeps one open Goal per conversation, guards tra
              ('goals:auto3','goals:s1','goals:pane','goals:room','wf:auto3','COMPLETED','m:5','m:6',$2::jsonb)`,
       [JSON.stringify({ traceId: "t", autoRoute }), JSON.stringify({ traceId: "t", autoRoute: { ...autoRoute, mode: "ACTIVE" } })]);
     const { PostgresAutoRouteShadowRepository } = await import("../src/auto-route-shadow-repository.js");
-    const shadow = await new PostgresAutoRouteShadowRepository(pool).recent(new Date(Date.now() - 86_400_000).toISOString(), 10);
+    const shadow = await new PostgresAutoRouteShadowRepository(pool).recent(new Date(Date.now() - 86_400_000).toISOString());
     expect(shadow).toEqual([{ autoRoute, status: "COMPLETED", runtimeModelAtStart: null, ledger: null }]);
 
     // Stage 7: evaluation cases and the receipts rebuilt from their conversations.

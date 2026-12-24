@@ -254,7 +254,7 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
     }
     return outcome;
   }
-  const engine = createCampaignEngine({ repository, transports: options.transports, now, event: (...args) => event(...args), unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, ...options.campaigns });
+  const engine = createCampaignEngine({ repository, transports: options.transports, now, event: (...args) => event(...args), unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, classify: options.classify, ...options.campaigns });
 
   async function event(owner: string, type: MailCampaignEventType, message: string, payload: Record<string, unknown> = {}, campaignId: string | null = null) {
     const row = await repository.addEvent({ ownerUserId: owner, campaignId, type, message: message.slice(0, 2000), payload });

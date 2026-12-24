@@ -530,6 +530,18 @@ describe("Space control",()=>{
   }
   expect(c.controller.resume).not.toHaveBeenCalled();expect(c.controller.start).toHaveBeenCalledTimes(2);
  });
+ it("a pane the operator opened stops showing them as its opener once a Task or Nous reopens it (operator 23/12, Jack)",async()=>{
+  const c=fixture(),id=c.panes[0]!.id;
+  for(const [before,requestId,after] of [["yellow","task_reopen:one","purple"],["yellow","nous:turn:call","blue"],["blue","task_reopen:two","blue"],["red","task_reopen:three","red"]] as const){
+   c.store.updatePane(id,{isClosed:true,status:"CLOSED",categoryColor:before});
+   await c.execute([{kind:"pane",operation:"reopen",target:{paneIds:[id],state:"ALL"}}],requestId);
+   expect(c.store.getPane(id)).toMatchObject({isClosed:false,categoryColor:after});
+  }
+  // A restart of an open pane opens nothing, so its color stays.
+  c.store.updatePane(id,{categoryColor:"yellow"});
+  await c.execute([{kind:"pane",operation:"restart",target:{paneIds:[id]}}],"task_reopen:four");
+  expect(c.store.getPane(id).categoryColor).toBe("yellow");
+ });
  it("a pane restart relaunches the pane's Chrome when it stopped answering (operator order 20/11, Job Copilot hung 1 h 40)",async()=>{
   const c=fixture(),pane=c.store.createPane({roomId:c.room.id,title:"Job",mode:"JOB_APPLY"});
   const relaunchHungBrowser=vi.fn(async()=>true);

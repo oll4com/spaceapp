@@ -243,6 +243,23 @@ describe("CLI login endpoint", () => {
     await app.close();
   });
 
+  it("starts the desktop app's login in its workspace folder: Windows has no /etc", async () => {
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Desktop login", initialPaneCount: 0 });
+    const { app, cookie, csrfToken } = await authedApp(store);
+    const login = async () => cliLoginResponseSchema.parse((await app.inject({ method: "POST", url: `/api/rooms/${encodeURIComponent(room.id)}/cli-login`,
+      headers: { cookie, [csrfHeaderName]: csrfToken }, payload: { runtimeId: "cli:grok" } })).json()).session.session;
+    const server = await login();
+    expect(server.cwd).toBe("/etc");
+    store.updatePaneCliSession(server.sessionId, { status: "ERROR", statusReason: "ended", isActive: false, endedAt: new Date().toISOString() });
+    vi.stubEnv("SPACE_LOCAL_AUTH_SECRET", "x".repeat(32));
+    try {
+      const { cwd } = await login();
+      expect(cwd).not.toBe("/etc");
+      expect((await stat(cwd!)).isDirectory()).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("does not reuse a historical login pane that now owns an active normal CLI session", async () => {
     const store = new InMemorySpaceStore();
     const room = store.createRoom({ name: "Login reuse boundary", initialPaneCount: 0 });
@@ -286,6 +303,35 @@ describe("CLI login endpoint", () => {
     expect(next.pane.id).not.toBe(first.pane.id);
     expect(store.listPanes(room.id)).toHaveLength(2);
     expect(store.getActivePaneCliSession(first.pane.id)).toMatchObject({ purpose: "NORMAL", isActive: true });
+    await app.close();
+  });
+
+  it("starts a login in the named pane only, and never over its active normal session", async () => {
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Login in pane", initialPaneCount: 0 });
+    const { app, cookie, csrfToken } = await authedApp(store);
+    const addPane = () => store.createPane({ roomId: room.id, title: "Grok", mode: "TERMINAL", terminalRuntimeId: "cli:grok", cwd: "/srv" });
+    addPane();
+    const pane = addPane();
+    const request = () => app.inject({
+      method: "POST",
+      url: `/api/rooms/${encodeURIComponent(room.id)}/cli-login`,
+      headers: { cookie, [csrfHeaderName]: csrfToken },
+      payload: { runtimeId: "cli:grok", paneId: pane.id }
+    });
+
+    const opened = cliLoginResponseSchema.parse((await request()).json());
+    expect(opened.pane.id).toBe(pane.id);
+    expect(opened.session.session).toMatchObject({ paneId: pane.id, purpose: "LOGIN" });
+
+    store.updatePaneCliSession(opened.session.session.sessionId, { status: "EXITED", isActive: false, endedAt: new Date().toISOString() });
+    store.createPaneCliSession({
+      paneId: pane.id, roomId: room.id, runtimeId: "cli:grok", providerId: "xai", agentId: "grok", modelId: null,
+      reasoningEffort: "medium", purpose: "NORMAL", cwd: "/srv", status: "RUNNING", statusReason: "Running.", isActive: true
+    });
+    expect((await request()).statusCode).toBe(409);
+    expect(store.getActivePaneCliSession(pane.id)).toMatchObject({ purpose: "NORMAL", isActive: true });
+    expect(store.listPanes(room.id)).toHaveLength(2);
     await app.close();
   });
 

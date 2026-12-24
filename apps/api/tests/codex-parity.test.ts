@@ -1248,6 +1248,20 @@ describe("Codex VS Code parity API", () => {
     expect(response.json().items.map((item: { content: string }) => item.content)).toEqual([operatorLookalike, expectedAlteredClipboard]);
   });
 
+  it("shows a long thread to its newest message", async () => {
+    const fixture = await createCodexHomeFixture();
+    cleanup.push(fixture.root);
+    await writeFile(fixture.rolloutPath, Array.from({ length: 1_200 }, (_, index) => JSON.stringify({
+      type: "event_msg", timestamp: "2026-07-16T12:02:00.000Z", payload: { type: "user_message", message: `prompt ${index}` }
+    })).join("\n"));
+    const service = createCodexParityService({ codexHome: fixture.root, stateDbPath: join(fixture.root, "state_5.sqlite") });
+
+    const { items } = await service.getThread("019f-test-thread", { presentation: "chat" });
+
+    expect(items).toHaveLength(1_200);
+    expect(items.at(-1)?.content).toBe("prompt 1199");
+  });
+
   it("rejects unsupported Codex thread presentations", async () => {
     const fixture = await createCodexHomeFixture();
     cleanup.push(fixture.root);

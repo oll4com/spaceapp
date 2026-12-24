@@ -4,6 +4,7 @@ import { api } from "../../api.js";
 import { BROWSER_PANE_ACCOUNT_SELECTED_EVENT, dispatchBrowserPaneActionEvent } from "../browser-pane/events.js";
 import { GoogleAccountMenuItems } from "../browser-pane/GoogleAccountMenuItems.js";
 import type { YouTubeAccounts } from "../browser-pane/youtube-accounts.js";
+import { CopilotStarters } from "../copilot-kit/CopilotCommandBar.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { Check, Plus, Trash2 } from "../ui-theme/app-icons.js";
@@ -61,7 +62,7 @@ function listText(values: string[]): string {
   return values.join(", ");
 }
 function parseList(text: string): string[] {
-  return text.split(",").map((value) => value.trim()).filter(Boolean).slice(0, 100);
+  return text.split(",").map((value) => value.trim()).filter(Boolean);
 }
 
 export function SetupWizard({ pane, profile, settings, runtimeOptions, switching = false, accountRevision = 0, footer = null, onProfileChange, onSettingsChange, onSwitchAgent, onSetDefault }: {
@@ -464,6 +465,7 @@ export function SetupWizard({ pane, profile, settings, runtimeOptions, switching
             <label className="jc-field"><span>{t("Maximum spacing (seconds)")}</span><input type="number" min={0} max={3600} value={Math.round(draft.settings.maxDelayMs / 1000)} onChange={(event) => setDraft({ ...draft, settings: { ...draft.settings, maxDelayMs: Math.max(0, (Number.parseInt(event.target.value, 10) || 0) * 1000) } })} /></label>
           </div>
           <SpaceToggle label={t("Paused")} detail={t("The copilot does not start new applications while paused.")} checked={draft.settings.paused} onChange={(checked) => setDraft({ ...draft, settings: { ...draft.settings, paused: checked } })} />
+          <CopilotStarters copilot="JOB" />
           <div className="jc-actions"><button type="submit" className="jc-button primary" disabled={busy}>{t("Save limits")}</button></div>
         </form>
       ) : null}

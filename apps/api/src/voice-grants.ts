@@ -9,8 +9,8 @@ import { getLiveAudioProvider, SPACE_AGENT_HOME, SPACE_INSTALL_ROOT, type LiveAu
  */
 export type LiveKitKeys = { url: string; apiKey: string; apiSecret: string };
 export type GrantKeys = { livekit?: LiveKitKeys; cartesia?: string; cartesiaAdmin?: string; murf?: string; assemblyai?: string; civo?: string;
-  upcloud?: string; fishAudio?: string; adaption?: string; make?: string; deepgram?: string };
-export type GrantSttEngine = "assemblyai" | "cartesia" | "livekit";
+  upcloud?: string; fishAudio?: string; adaption?: string; make?: string; deepgram?: string; deepgramVoice?: string; backblaze?: string; datadog?: string; futureAgi?: string; neon?: string };
+export type GrantSttEngine = "assemblyai" | "cartesia" | "livekit" | "deepgram";
 export type GrantTtsEngine = "murf" | "cartesia" | "livekit";
 export type GrantVoicePlan = {
   stt: { engine: GrantSttEngine; model?: string };
@@ -18,7 +18,7 @@ export type GrantVoicePlan = {
   language?: string;
   keys: GrantKeys;
 };
-export const GRANT_LIVE_PROVIDERS = ["livekit", "cartesia", "murf", "assemblyai"] as const;
+export const GRANT_LIVE_PROVIDERS = ["livekit", "cartesia", "murf", "assemblyai", "deepgram"] as const;
 export const isGrantLiveProvider = (id: string): id is (typeof GRANT_LIVE_PROVIDERS)[number] => (GRANT_LIVE_PROVIDERS as readonly string[]).includes(id);
 
 const SOURCES = {
@@ -35,6 +35,14 @@ const SOURCES = {
   adaption: { fileEnv: "SPACE_ADAPTION_KEY_FILE", keyEnv: "ADAPTION_API_KEY", file: "space-adaption.key", home: "adaption.key", label: "Adaption" },
   make: { fileEnv: "SPACE_MAKE_KEY_FILE", keyEnv: "MAKE_API_KEY", file: "space-make.key", home: "make-api.key", label: "Make" },
   deepgram: { fileEnv: "SPACE_DEEPGRAM_BILLING_KEY_FILE", keyEnv: "DEEPGRAM_BILLING_API_KEY", file: "space-deepgram-billing.key", home: "deepgram-billing.key", label: "Deepgram billing" },
+  deepgramVoice: { fileEnv: "SPACE_DEEPGRAM_KEY_FILE", keyEnv: "DEEPGRAM_API_KEY", file: "space-deepgram.key", home: "deepgram.key", label: "Deepgram" },
+  // `keyID:applicationKey`, read only.
+  backblaze: { fileEnv: "SPACE_BACKBLAZE_METER_KEY_FILE", keyEnv: "BACKBLAZE_METER_KEY", file: "space-backblaze-meter.key", home: "backblaze-meter.key", label: "Backblaze" },
+  datadog: { fileEnv: "SPACE_DATADOG_USAGE_KEY_FILE", keyEnv: "DATADOG_USAGE_TOKEN", file: "space-datadog-usage.key", home: "datadog-usage.key", label: "Datadog usage" },
+  // `apiKey:secretKey`.
+  futureAgi: { fileEnv: "SPACE_FUTURE_AGI_KEY_FILE", keyEnv: "FUTURE_AGI_KEY", file: "space-future-agi.key", home: "future-agi.key", label: "Future AGI" },
+  // A personal key: Neon refuses its credit balance to organization keys.
+  neon: { fileEnv: "SPACE_NEON_KEY_FILE", keyEnv: "NEON_API_KEY", file: "space-neon.key", home: "neon.key", label: "Neon" },
   assemblyai: { fileEnv: "SPACE_ASSEMBLYAI_KEY_FILE", keyEnv: "ASSEMBLYAI_API_KEY", file: "space-assemblyai.key", home: "assemblyai.key", label: "AssemblyAI" }
 } as const;
 const grantFiles = (grant: keyof typeof SOURCES, env: NodeJS.ProcessEnv) =>
@@ -58,7 +66,7 @@ export async function readGrantKeys(env: NodeJS.ProcessEnv = process.env): Promi
   keys.livekit = env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET && env.LIVEKIT_URL
     ? { url: env.LIVEKIT_URL, apiKey: env.LIVEKIT_API_KEY, apiSecret: env.LIVEKIT_API_SECRET }
     : parseLiveKitEnv((await firstFile(grantFiles("livekit", env))) ?? "");
-  for (const grant of ["cartesia", "cartesiaAdmin", "murf", "assemblyai", "civo", "upcloud", "fishAudio", "adaption", "make", "deepgram"] as const) keys[grant] = env[SOURCES[grant].keyEnv]?.trim() || await firstFile(grantFiles(grant, env));
+  for (const grant of ["cartesia", "cartesiaAdmin", "murf", "assemblyai", "civo", "upcloud", "fishAudio", "adaption", "make", "deepgram", "deepgramVoice", "backblaze", "datadog", "futureAgi", "neon"] as const) keys[grant] = env[SOURCES[grant].keyEnv]?.trim() || await firstFile(grantFiles(grant, env));
   if (!keys.livekit) delete keys.livekit;
   return keys;
 }
@@ -93,6 +101,10 @@ export function grantVoicePlan(provider: LiveAudioProviderId, model: string | un
     if (!keys.assemblyai) return { missing: need("AssemblyAI") };
     if (entry.id.endsWith("-murf")) return keys.murf ? plan({ engine: "assemblyai" }, { engine: "murf" }) : { missing: need("Murf AI") };
     return keys.cartesia || keys.livekit ? plan({ engine: "assemblyai" }, sonic) : { missing: need("Cartesia", "LiveKit") };
+  }
+  if (provider === "deepgram") {
+    if (!keys.deepgramVoice) return { missing: need("Deepgram") };
+    return keys.cartesia || keys.livekit ? plan({ engine: "deepgram" }, sonic) : { missing: need("Cartesia", "LiveKit") };
   }
   return { missing: `Unknown voice grant provider: ${provider}` };
 }

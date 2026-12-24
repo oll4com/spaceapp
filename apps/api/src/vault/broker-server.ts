@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { VAULT_BROKER_HOST_SOCKET_PATH } from "./broker-client.js";
+import { createVaultPinHandlers } from "./broker-pin.js";
 import { z } from "zod";
 import {
   deriveDelegationKey, deriveVaultKey, newVaultHandle, openVaultEnvelope, openWithVaultPrivateKey, sealToVaultPublicKey, sealVaultEnvelope,
@@ -12,13 +13,13 @@ import {
   vaultSignupSite, vaultUnlockChallengeMessage, vaultUseCapabilitySchema, verifyVaultCertificate, verifyVaultMessage, wipeVaultBytes, VAULT_FIELD_ROLES,
   VAULT_BROKER_API_MAX_BYTES, VAULT_CARD_ROLES, VAULT_DELEGATION_TECHNICAL_MAX_ITEMS, isVaultCardRole, vaultDelegationClaimsSchema,
   VaultCryptoError, canonicalVaultOrigin, vaultOriginCovers, vaultLinkSyncSchema, vaultOperatorRequestMessage, type VaultLinkSync, type VaultUseClaims,
-  VAULT_ADB_FRAME, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, VAULT_ADB_PANE
+  vaultPinGrantSchema, VAULT_ADB_FRAME, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, VAULT_ADB_PANE
 } from "@space/contracts";
 
 // The Vault fill broker (ADR-012), the only process that holds the ARK. It runs as the space-vault user from a root-owned
 // copy, behind the space-vault-client socket. Its keys derive from the ARK (no key files); a use capability lives only in
-// this process's memory, so a restart voids every outstanding one; the lowest valid delegation generation per vault and a
-// hash-chained audit of ids and results are its only state. It never returns a value except sealed to a key the request
+// this process's memory, so a restart voids every outstanding one; the lowest valid delegation generation per vault, the
+// protection PIN's HMAC and tries (broker-pin.ts) and a hash-chained audit of ids and results are its only state. It never returns a value except sealed to a key the request
 // proves: the operator browser's signed reply key, the Browser Host's reply key behind a one-time capability it signed, or
 // the other broker of a server move that root pinned (VAULT_MOVE_PEER_PATH).
 
@@ -32,6 +33,8 @@ const USE_TTL_MS = 60_000;
 export const VAULT_MOVE_PEER_PATH = "/etc/space-vault-broker/move-peer.json";
 /** Space Link Vault sync without an unlock: root's pin per link, `<linkId>.json` (space-transfer.mjs vault-link-pin). */
 export const VAULT_LINK_PEER_DIR = "/etc/space-vault-broker/link-peers";
+/** Everything lost (PIN, master password, recovery key): root names the vault here and the dock starts a 72 hour reset within the hour. */
+export const VAULT_PIN_RESET_PATH = "/etc/space-vault-broker/pin-reset.json";
 
 export const VAULT_BROKER_SOCKET = "/run/space-vault-broker/broker.sock";
 export const VAULT_CLIENT_GROUP = "space-vault-client";
@@ -111,6 +114,7 @@ const schemas = {
       sealedOtp: vaultTransportEnvelopeSchema.optional() }).strict()
   }).strict(),
   movePeer: z.object({ transportKey: key, signingKey: key }).strict(),
+  pinReset: z.object({ ownerUserId: owner, vaultId }).strict(),
   /** deviceId: the receiving side's pin (the linked device that may push); its keys are the sender's. Without it, the sending side's. */
   linkPeer: z.object({ linkId: z.string().regex(/^link:[A-Za-z0-9_-]{8,64}$/), ownerUserId: owner, transportKey: key, signingKey: key,
     deviceId: z.string().regex(/^appdev:[A-Za-z0-9_-]{8,64}$/).optional() }).strict(),
@@ -130,7 +134,7 @@ export const VAULT_AUTO_GRANT = { ttlMs: 10 * 60_000 } as const;
 
 // The operator-signed delegation (and sign-up grant) is the whole authorization for a fill (operator decision 2026-10-18,
 // plan clipboard:Ml8zElMcc4Ac): no custody report is consulted any more.
-export async function createVaultBroker(options: { ark: Uint8Array; stateDir: string; now?: () => Date; movePeerPath?: string; movePeerOwnerUid?: number; linkPeerDir?: string }) {
+export async function createVaultBroker(options: { ark: Uint8Array; stateDir: string; now?: () => Date; movePeerPath?: string; movePeerOwnerUid?: number; linkPeerDir?: string; pinResetPath?: string }) {
   const { ark, stateDir } = options;
   const now = options.now ?? (() => new Date());
   if (ark.length !== 32) throw new Error("The ARK must be 32 bytes.");
@@ -214,7 +218,36 @@ export async function createVaultBroker(options: { ark: Uint8Array; stateDir: st
     try { return await verifyVaultCertificate(signing.publicKey, capability, vaultUseCapabilitySchema, now()); } catch { throw new VaultBrokerRefusal("CAPABILITY_REFUSED"); }
   };
 
+  const pinnedVaults = () => {
+    let lines: string[] = [];
+    try { lines = readFileSync(auditPath, "utf8").split("\n"); } catch { /* first start */ }
+    return new Set(lines.flatMap((line) => {
+      // Line by line: one a crash cut short must not hide the rest, or a lost PIN reads as never set.
+      try {
+        const entry = JSON.parse(line) as { op: string; ownerUserId: string; vaultId: string; result: string };
+        return entry.op === "pin-set" && entry.result === "OK" ? [floorKey(entry)] : [];
+      } catch { return []; }
+    }));
+  };
   const handlers: Record<string, (body: unknown) => Promise<unknown>> = {
+    ...createVaultPinHandlers({
+      ark, stateDir, now, everSet: pinnedVaults(), refusal: (reason) => new VaultBrokerRefusal(reason),
+      open: (input, sealed) => openWithVaultPrivateKey(transport.privateKey, transport.publicKey, sealed, scope(input)).catch(() => { throw new VaultBrokerRefusal("SEALED_PIN_REFUSED"); }),
+      requireOperator: async (kind, request, { operatorSignature, unlockPublicKey, serverShareEnvelope }) => {
+        await openShare({ ...request, unlockPublicKey, serverShareEnvelope }).then((share) => wipeVaultBytes(share));
+        if (!await verifyVaultMessage(b64.decode(unlockPublicKey), vaultOperatorRequestMessage(kind, request), operatorSignature)) throw new VaultBrokerRefusal("OPERATOR_SIGNATURE_REFUSED");
+      },
+      requireRoot: (input) => {
+        const path = options.pinResetPath ?? VAULT_PIN_RESET_PATH;
+        const named = rootFile(path, schemas.pinReset, "OPERATOR_SIGNATURE_REFUSED");
+        // ctime, not mtime: a file left behind never starts a second reset, and touch cannot backdate it.
+        if (floorKey(named) !== floorKey(input) || lstatSync(path).ctimeMs < now().getTime() - 3_600_000) throw new VaultBrokerRefusal("OPERATOR_SIGNATURE_REFUSED");
+      },
+      sign: (claims) => signVaultCertificate(signing.privateKey, claims, KEY_VERSION),
+      verify: (grant) => verifyVaultCertificate(signing.publicKey, grant, vaultPinGrantSchema, now()).catch((error: unknown) => {
+        throw new VaultBrokerRefusal(error instanceof VaultCryptoError && error.code === "EXPIRED" ? "EXPIRED" : "CERTIFICATE_REFUSED");
+      })
+    }),
     async "GET /v1/transport-key"() { return { publicKey: b64.encode(transport.publicKey), keyVersion: KEY_VERSION }; },
     async "GET /v1/delegation-key"() { return { publicKey: b64.encode(signing.publicKey), keyVersion: KEY_VERSION }; },
     // Public keys only: what root pinned for a link, so the API can build the unsigned consent and check who may push.

@@ -12,6 +12,7 @@ import type {
   SystemHealthSnapshot,
 } from "@space/contracts";
 import { api } from "../../api.js";
+import { accountRemaining } from "./quota-pools.js";
 import { measureHealthRtt } from "./measure-health-rtt.js";
 import {
   advanceHealthTone,
@@ -220,33 +221,21 @@ export function useHealthTelemetry(
       sampledAt: rtt.at,
       detail: "Browser to Space round trip: /healthz request sent to first response byte",
     });
-  const remaining =
-    environment?.lbUsage?.activeAccountsRemainingPercent ??
-    environment?.lbUsage?.allAccountsRemainingPercent ??
-    null;
-  if (environment)
+  const remaining = accountRemaining({ accounts, antigravityAccounts, claudeAccounts, environment, clock });
+  if (remaining)
     metrics.push({
       id: "accounts",
       label: "Account remaining",
       group: "requests",
       unit: "PERCENT",
-      value: remaining,
-      sampledAt: environment.lbUsage?.checkedAt ?? environment.checkedAt,
-      detail: "Remaining account capacity; low values trigger alerts",
+      ...remaining,
       total: 100,
     });
   const stateFor = (metric: SystemHealthMetric): ToneState => {
     // An ADMIN sample is up to TOOLBAR_STATUS_POLL_MS (RTT ADMIN_RTT_POLL_MS) old before the next read.
     const ttl = metric.id === "accounts" ? 180_000 : readOnly ? 30_000 : 75_000;
-    const isStale =
-      clock - Date.parse(metric.sampledAt) > ttl ||
-      (metric.id === "accounts" && Boolean(environment?.lbUsage?.error));
-    const next =
-      metric.id === "accounts" && environment?.isCodexEnabled === false
-        ? "disabled"
-        : isStale
-          ? "stale"
-          : numericHealthTone(metric.id, metric.value, thresholds);
+    const isStale = clock - Date.parse(metric.sampledAt) > ttl;
+    const next = isStale ? "stale" : numericHealthTone(metric.id, metric.value, thresholds);
     const state = advanceHealthTone(
       tones.current.get(metric.id),
       next,

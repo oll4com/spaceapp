@@ -5,7 +5,7 @@ import { CliTerminalManager } from "../src/cli-terminal.js";
 
 // Guard for operator nous_msg:8cc047a3abc64287982d92d5 («γενικό για όλα τα CLI»): a replay restores the DEC modes a CLI opened
 // in output that is no longer in the replayed tail (OpenCode's mouse ?1003h and alt screen ?1049h, sent once at start).
-async function replayAfter(startOutput: string): Promise<string> {
+async function replayAfter(startOutput: string, frame = (sequence: number) => `frame ${sequence}\r\n`, lastSequence = PANE_CLI_TRANSCRIPT_CHUNK_CAP + 5): Promise<string> {
   const store = new InMemorySpaceStore();
   const room = store.createRoom({ name: "modes room", initialPaneCount: 0 });
   const pane = store.createPane({ roomId: room.id, title: "CLI", mode: "TERMINAL", terminalRuntimeId: "cli:opencode", cwd: "/etc" });
@@ -16,8 +16,8 @@ async function replayAfter(startOutput: string): Promise<string> {
   const append = (sequence: number, content: string) =>
     store.appendPaneCliTranscriptChunk({ sessionId: session.sessionId, paneId: pane.id, roomId: room.id, sequence, stream: "stdout", content });
   append(0, startOutput);
-  for (let sequence = 1; sequence <= PANE_CLI_TRANSCRIPT_CHUNK_CAP + 5; sequence += 1) append(sequence, `frame ${sequence}\r\n`);
-  expect(store.listPaneCliTranscriptChunks(session.sessionId)[0]?.sequence).toBeGreaterThan(0);
+  for (let sequence = 1; sequence <= lastSequence; sequence += 1) append(sequence, frame(sequence));
+  expect((store.listPaneCliTranscriptChunks(session.sessionId)[0]?.sequence ?? 0) > 0).toBe(lastSequence >= PANE_CLI_TRANSCRIPT_CHUNK_CAP);
 
   const manager = new CliTerminalManager({
     store: store as never,
@@ -47,6 +47,15 @@ describe("CLI transcript replay restores open DEC private modes", () => {
     // eslint-disable-next-line no-control-regex -- the escape is the assertion
     expect(replayed).not.toMatch(/\x1b\[\?(1003|1049|25)[hl]/);
     expect(replayed.startsWith("frame")).toBe(true);
+  });
+
+  it("starts a trimmed tail at its first escape, so a cut sequence never shows as text, and cuts only the first chunk", async () => {
+    const replayed = await replayAfter("start", (sequence) => `;255;255m${sequence}\x1b[0m`);
+    expect(replayed.startsWith("\x1b[0m;255;255m7\x1b[0m")).toBe(true);
+  });
+
+  it("replays a complete transcript unchanged", async () => {
+    expect(await replayAfter("start\x1b[0m", (sequence) => `;1m${sequence}\x1b[0m`, 2)).toBe("start\x1b[0m;1m1\x1b[0m;1m2\x1b[0m");
   });
 
   it("folds from its own prefix, ignores unrelated modes and resets on RIS", () => {

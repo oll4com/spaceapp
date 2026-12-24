@@ -42,7 +42,7 @@ const aliases: Record<string, string> = {
 };
 
 export function normalizeMemoryQuery(text: string): string {
-  return fold(normalizeMemoryDates(text)).replace(/αντιγραφ(?:α|ο) ασφαλειασ/g, "backup")
+  return fold(normalizeMemoryDates(text)).replaceAll("αντιγραφα ασφαλειασ", "backup").replaceAll("αντιγραφο ασφαλειασ", "backup")
     .replace(/[\p{L}]+/gu, word => aliases[word] ?? word);
 }
 

@@ -244,12 +244,29 @@ describe("RoomsDockPanel", () => {
     const order = () => [...container.querySelectorAll(".room-item")].map((item) => item.getAttribute("data-room-id"));
     expect(countMatchingPanes).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Only rooms with a stopped human pane" }));
-    expect(order()).toEqual(["a", "b"]);
+    expect(order()).toEqual([]);
+    expect(screen.getByText("Checking…")).toBeTruthy();
     await waitFor(() => expect(order()).toEqual(["b"]));
     expect(countMatchingPanes.mock.calls).toEqual([["a", ["stopped", "operator"]], ["b", ["stopped", "operator"]]]);
     expect(window.localStorage.getItem("space.roomsDock.stoppedOnly")).toBe("1");
     fireEvent.click(screen.getByRole("button", { name: "Only rooms with a stopped human pane" }));
     expect(order()).toEqual(["a", "b"]);
+    window.localStorage.removeItem("space.roomsDock.stoppedOnly");
+  });
+
+  it("reopens on the last stopped-only list at once and lists a room whose first read failed", async () => {
+    window.localStorage.setItem("space.roomsDock.stoppedOnly", "1");
+    countMatchingPanes.mockReset().mockImplementation(async (id?: string) => { if (id === "y") throw new Error("offline"); return "0/2"; });
+    const initialRooms = [room("x", 0), room("y", 1)];
+    const first = render(<Panel listsEveryRoom initialRooms={initialRooms} />);
+    const order = (container: HTMLElement) => [...container.querySelectorAll(".room-item")].map((item) => item.getAttribute("data-room-id"));
+    await waitFor(() => expect(order(first.container)).toEqual(["y"]));
+    first.unmount();
+    countMatchingPanes.mockReset().mockResolvedValue("1/0");
+    await act(async () => { render(<Panel listsEveryRoom initialRooms={initialRooms} />); });
+    cleanup();
+    countMatchingPanes.mockReset().mockReturnValue(new Promise<string>(() => undefined));
+    expect(order(render(<Panel listsEveryRoom initialRooms={initialRooms} />).container)).toEqual(["x", "y"]);
     window.localStorage.removeItem("space.roomsDock.stoppedOnly");
   });
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { GatewayAccount } from "@space/contracts";
 import { ProviderFailure } from "../src/asteroids-arena/providers.js";
+import { cliExitOutcome } from "../src/cli-adapters/notices.js";
 import { createWorkerCliMoveRunner } from "../src/chess/chess-cli.js";
 import { councilModelNote, createCouncilModelCaller } from "../src/council/wiring.js";
 import { ENGINEER_REVIEW_MODELS, runEngineerReviewPanel } from "../src/engineer-copilot/review-panel.js";
@@ -14,6 +15,16 @@ const account = (planType: string, used: number) => ({ provider: "ANTIGRAVITY", 
   quotaGroups: [{ key: "gemini", primaryWindow: { usedPercent: 0, resetAt: null }, secondaryWindow: { usedPercent: used, resetAt: reset } }] }) as unknown as GatewayAccount;
 
 describe("council CLI model failures", () => {
+  it("reads what a CLI printed before a non-zero exit: an answer, a spent quota or a plain failure", () => {
+    expect(cliExitOutcome("e2e4", "")).toBe("ANSWER");
+    expect(cliExitOutcome("", "Claude Code has no available tokens/quota right now: the account quota is exhausted.\n")).toBe("QUOTA");
+    expect(cliExitOutcome("RESOURCE_EXHAUSTED: 429", "")).toBe("QUOTA");
+    expect(cliExitOutcome("", "authentication failed: account quota is exhausted")).toBe("QUOTA");
+    expect(cliExitOutcome("", "Error: 401 Unauthorized\n")).toBe("FAILED");
+    expect(cliExitOutcome("Error: 401 Unauthorized\n", "")).toBe("FAILED");
+    expect(cliExitOutcome("", "")).toBe("FAILED");
+  });
+
   it("offers a public install no Claude default, and gateway models only while a gateway answers", () => {
     const fresh = { instance: "stable", publicDistribution: true };
     expect(councilModelNote(fresh, "claude", true)).not.toBeNull();
@@ -23,13 +34,20 @@ describe("council CLI model failures", () => {
     expect(councilModelNote({ instance: "dev" }, "antigravity", true)).toBe("Runs only on the stable instance.");
   });
 
-  it("turns the worker's typed QUOTA and TIMEOUT codes into ProviderFailure kinds", async () => {
+  it("does not offer codex models while the Codex pool is spent (23/12)", () => {
+    const spent = "Codex has no tokens until 2026-12-26 21:59 UTC.";
+    expect(councilModelNote({ instance: "stable" }, "codex", true, spent)).toBe(spent);
+    expect(councilModelNote({ instance: "stable" }, "claude", true, spent)).toBeNull();
+    expect(councilModelNote({ instance: "stable" }, "openrouter", true, spent)).toBeNull();
+  });
+
+  it("turns the worker's EXIT output and TIMEOUT code into ProviderFailure kinds", async () => {
     const dir = await mkdtemp(join(tmpdir(), "council-cli-"));
     const socketPath = join(dir, "worker.sock");
     const answers: Record<string, unknown> = {
-      quota: { error: "Claude Code has no available tokens/quota right now.", code: "QUOTA" },
+      quota: { error: "Claude Code has no available tokens/quota right now.", code: "EXIT", stdout: "", stderr: "Claude Code has no available tokens/quota right now." },
       timeout: { error: "No answer within 180 s.", code: "TIMEOUT" },
-      plain: { error: "cli:claude exited with code 1." }
+      plain: { error: "cli:claude exited with code 1.", code: "EXIT", stdout: "", stderr: "" }
     };
     const server = createServer((request, response) => {
       let body = "";
@@ -103,7 +121,7 @@ describe("council CLI model failures", () => {
         return JSON.stringify({ win: "HIGH", shippingRisk: "LOW", complexityWorthIt: true, findings: [] });
       }
     });
-    const review = await runEngineerReviewPanel({ project: { id: "engproj:abcdef12", title: "t", brief: "b" }, commit: "a".repeat(40), diff: "d", signal: new AbortController().signal,
+    const review = await runEngineerReviewPanel({ models: ENGINEER_REVIEW_MODELS, project: { id: "engproj:abcdef12", title: "t", brief: "b" }, commit: "a".repeat(40), diff: "d", signal: new AbortController().signal,
       // Codex goes over the network, so only Claude and Gemini take the real caller.
       call: async (input) => { if (input.modelId === ENGINEER_REVIEW_MODELS.CODEX) throw new ProviderFailure("quota", "limit"); return callModel(input); } });
     expect(review.reviews.find((item) => item.family === "GEMINI")).toMatchObject({ verdict: null,

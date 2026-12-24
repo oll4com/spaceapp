@@ -2,6 +2,7 @@
 # Written by the private export sync: reviewed synthetic or public addresses this tree carries. New fixtures use someone@example.invalid.
 %-@ax.io
 a@-b.gr
+a@acme.com
 a@acme.io
 a@alpha.vc
 a@b.co
@@ -72,6 +73,7 @@ carol@shop.gr
 cc@oss.capital
 cfo@company.com
 check-auth@verifier.port25.com
+claude@space-oll4-test.iam.gserviceaccount.com
 claudestartups@mail.anthropic.com
 cleo@acme.com
 codex@gmail.com
@@ -84,11 +86,14 @@ d1@mx.google.com
 d@acme.io
 d@x.com
 dan@shop.gr
+dave@blocked.gr
 dave@shop.gr
 deals@a16z.com
+deleted@space-oll4-test.iam.gserviceaccount.com
 demo-7@gmail.com
 demo-in1@gmail.com
 dev@gmail.com
+dora@shop.gr
 erin@shop.gr
 exhausted@gmail.com
 fails@gmail.com
@@ -167,6 +172,7 @@ paused@gmail.com
 pending@team.com
 piotr@acme.com
 product-updates@send.speechmatics.com
+race@shop.gr
 reader@shop.gr
 receipts@gmail.com
 recruiter@acme.io

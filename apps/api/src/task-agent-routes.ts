@@ -69,7 +69,10 @@ export function registerTaskAgentRoutes(app: FastifyInstance, deps: TaskAgentRou
       ...(input.planId ? { paneId: null, paneTitle: null } : { paneId: pane.id, paneTitle: pane.title.slice(0, 160) || null }) });
     await openPlanOfTask(store, bridge.owner, item);
     await deps.audit(request, "task.agent.create", item.id, { paneId: pane.id, scheduled: Boolean(item.schedule) });
-    return reply.code(201).send(item);
+    // Operator 23/12 (Alex/Nik): the agent had told them "you will see it in this pane", in a room where its tasks no longer run (task-schedules.ts).
+    const room = await store.getRoom(bridge.claims.roomId);
+    return reply.code(201).send(room.nousExcluded && pane.mode === "TERMINAL"
+      ? { ...item, runsElsewhere: `Room ${room.name} has "Keep Nous out" on, so this task will not run in this pane: when due, Space runs it in a new CLI pane of another room. Its prompt must stand on its own; tell the operator the result will not appear here.` } : item);
   });
 
   app.get(`${cliTaskItemsPathPrefix}/:id`, routeOptions, async (request, reply) => {

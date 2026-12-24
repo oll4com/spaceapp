@@ -62,9 +62,9 @@ export function ServerActionsMenu({ actions, onClose, triggerRef, renderAction, 
     const trigger = triggerRef.current;
     return () => trigger?.focus();
   }, [triggerRef]);
-  const filtered = actions.filter(a => a.id !== "system-analytics" && (query
+  const filtered = actions.filter(a => query
     ? `${a.label} ${a.description} ${a.categoryHeader ?? ""}`.toLowerCase().includes(query.toLowerCase())
-    : managementGroup(a.id) === group));
+    : managementGroup(a.id) === group);
   function activate(action: ServerActionCommand) {
     if (action.disabled) return;
     if (renderAction?.(action.id, back, setSelected)) setSelected(action.id);

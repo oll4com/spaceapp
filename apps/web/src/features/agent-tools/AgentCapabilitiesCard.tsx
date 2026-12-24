@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AgentToolsCatalogResponse, AgentToolScope, ApplyAgentToolsInput } from "@space/contracts";
 import { api } from "../../api.js";
+import { publicInstall } from "../pane-visibility/server-modules.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { UserMcpServers } from "./UserMcpServers.js";
 import { ToolRoutingSettings } from "./ToolRoutingSettings.js";
 import type { AgentToolsUsage } from "./agent-tools-usage.js";
 import { useUiText } from "../ui-language/ui-language.js";
@@ -174,6 +176,8 @@ export function AgentCapabilitiesCard() {
 
       {tab === "backends" ? (
         <section aria-label="Tool servers">
+          {/* A public install's panes have no tool dispatcher yet, so nothing there would use a server added here. */}
+          {publicInstall() ? null : <UserMcpServers />}
           <ul className="agent-capabilities-list">
             {backends.map((backend) => (
               <li key={backend.id} data-backend={backend.id}>

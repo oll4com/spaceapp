@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { claudePoolWaitMs } from "../cli-adapters/claude/transcript.js";
 import { turnFailureCode, type TurnFailureCode } from "../error-cause.js";
 import { refusalCodeOf, refusalKind, type SpaceFailureKind } from "./gateway-refusal.js";
 import { NOUS_EFFORTS, NOUS_FREE_POOLS, NOUS_SPACE_ROUTES, nousAutoEffort, nousModelLabel, nousRouteModel, nousSpaceModel,
@@ -101,15 +102,16 @@ export function spaceAttempts(choice: SpaceChoice, routes: SpaceRoute[]): { expl
   return { explicit: false, attempts: attempts.sort((left, right) => held(left) - held(right)), skipped };
 }
 
-/** When a refusal says the route is back, if it says: "back in 2h 13m", "after 00:00 UTC", "next month", "try again in 30s" or a timestamp. */
-export function refusalResetAt(message: string, now: number): number | null {
-  const back = /back in (?:(\d+)h)? ?(?:(\d+)m)?/i.exec(message);
-  if (back && (back[1] || back[2])) return now + (Number(back[1] ?? 0) * 60 + Number(back[2] ?? 0)) * 60_000;
-  const again = /try again in (\d+) ?(s|sec|seconds?|m|min|minutes?|h|hours?)\b/i.exec(message);
-  if (again) return now + Number(again[1]) * (/^h/i.test(again[2]!) ? 3_600_000 : /^m/i.test(again[2]!) ? 60_000 : 1_000);
+/** When a refused route is back: a spent API budget by its code, else what the refusal says ("back in 2h 13m", "try again in 30s" or a timestamp). */
+export function refusalResetAt(message: string, now: number, code: string | null = null): number | null {
   const date = new Date(now);
-  if (/after 00:00 UTC/i.test(message)) return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1);
-  if (/next month/i.test(message)) return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  if (code === "DAILY_ALLOWANCE_REACHED") return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1);
+  if (code === "MONTHLY_BUDGET_REACHED") return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  const back = claudePoolWaitMs(message);
+  if (back !== null) return now + back;
+  // The wait as a number and its unit ("in 30s", "in 5 minutes"), never milliseconds.
+  const again = /\bin (\d+) ?([smh])(?!s)/i.exec(message);
+  if (again) return now + Number(again[1]) * { h: 3_600_000, m: 60_000, s: 1_000 }[again[2]!.toLowerCase() as "s" | "m" | "h"];
   // OpenCode's API limit (6/12): "You will regain access on 2027-01-01 at 00:00 UTC."
   // format: iso-date
   const regain = /regain access on (\d{4}-\d\d-\d\d) at (\d\d:\d\d) UTC/i.exec(message);
@@ -204,7 +206,7 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; refus
   const codeOf = (turnId: string | undefined, provider: NousRunProvider, code: string | undefined, since: number) =>
     refusalCodeOf(code, provider, async () => turnId ? deps.refusalCode?.(turnId, since) : null);
   function failed(attempt: SpaceAttempt, text: string, gatewayCode: string | null, route?: SpaceRoute, code?: TurnFailureCode): SpaceRouteFailure {
-    const reset = refusalResetAt(text, now());
+    const reset = refusalResetAt(text, now(), gatewayCode);
     const said = refusalKind(gatewayCode, attempt.provider) ?? "other";
     // A refusal that names a far reset is a spent limit whatever its status (6/12: Claude's API limit answers 400, "regain access on 2027-01-01").
     const kind = (said === "unavailable" || said === "throttle") && reset !== null && reset > now() + QUOTA_PROBE_MS ? "quota" : said;

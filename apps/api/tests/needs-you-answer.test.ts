@@ -28,13 +28,15 @@ describe("answering a needs-you record from its card", () => {
     const rows: Array<{ source: string; kind: string; answer: string }> = [];
     const late: { answers?: ReturnType<typeof registerNousPaneBoardRoutes> } = {};
     const always: Array<{ key: string; label: string }> = [];
-    const clock = { quiet: false, neverBuy: false };
+    const clock = { neverBuy: false };
+    const classify = vi.fn(async ({ text }: { text: string }) => ({ kind: text.includes("Connects") ? "PURCHASE" : "OTHER", confidence: 0.95 }));
     const warn = vi.fn<(meta: Record<string, unknown>, message: string) => void>();
     const notifications = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never, log: { warn },
       recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }),
       nous: { held: async () => false, raised: () => {}, ...(recommend ? { recommend } : {}), autoAnswer: async (record) => (await late.answers!.autoAnswer(record))?.notification ?? null,
         ...(learn ? { approvalRate: (card: SpaceNotification) => late.answers!.approvalRate(card) } : {}) } });
     const deps = {
+      pane: vi.fn<PaneBoardRouteDeps["pane"]>(async (_owner, paneId) => paneId === pane.id ? { room, pane } : null),
       answerPrompt: vi.fn<PaneBoardRouteDeps["answerPrompt"]>(),
       roomEventOpen: vi.fn<NonNullable<PaneBoardRouteDeps["roomEventOpen"]>>(async () => false),
       answerCopilot: vi.fn<PaneBoardRouteDeps["answerCopilot"]>(async () => "Answered; the copilot continues with it."),
@@ -58,14 +60,14 @@ describe("answering a needs-you record from its card", () => {
     app.setErrorHandler((error, _request, reply) => reply.code(error instanceof SpaceNotFoundError ? 404 : error instanceof SpaceConflictError ? 409 : error instanceof ZodError ? 422
       : (error as { statusCode?: number }).statusCode ?? 500).send({ error: error.message }));
     late.answers = registerNousPaneBoardRoutes(app, { routeOptions: {}, owner: async () => owner, parseBody, parseQuery,
-      rememberAlways: async (_owner, kind) => { always.push(kind); }, alwaysKinds: async () => always.map((kind) => kind.key), quiet: async () => clock.quiet, neverBuy: async () => clock.neverBuy,
+      rememberAlways: async (_owner, kind) => { always.push(kind); }, alwaysKinds: async () => always.map((kind) => kind.key), neverBuy: async () => clock.neverBuy, classify: classify as never,
       assertPerson: () => { if (!person) throw Object.assign(new Error("Only the operator answers."), { statusCode: 403 }); },
       board: { board: vi.fn(), tick: vi.fn() } as never, notifications,
-      pane: async (_owner, paneId) => paneId === pane.id ? { room, pane } : null, ...deps });
+      ...deps });
     const raise = async (ask: NeedsYouAsk | null, kind = "NEEDS_YOU", source: "AGENT" | "MAIL_COPILOT" | "FREELANCE_COPILOT" | "NOUS" = "AGENT", link: Record<string, string> = {}) => (await notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source, kind,
       severity: "ATTENTION", title: "Andy needs you", body: "Pick the colour\nNeeds: red or blue", link, dedupeKey: `test:${makeSpaceId("k")}`, payload: ask ? { ask } : {} })).id;
     const answer = (id: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) => app.inject({ method: "POST", url: `/api/notifications/${id}/answer`, payload, headers });
-    return { app, notifications, deps, raise, answer, always, clock, warn, late };
+    return { app, notifications, deps, raise, answer, always, clock, classify, warn, late };
   }
 
   it("operator 14/12: each answer moves a review kind's acceptance rate on its waiting cards, and at the threshold Space approves them", async () => {
@@ -416,6 +418,20 @@ describe("answering a needs-you record from its card", () => {
     expect(f.deps.typeCode).toHaveBeenCalledWith(owner, room, pane, "Operator's one-time code for your needs-you (Enter the sign-in code on paypal.com): 123456");
   });
 
+  it("Done on a browser handoff's card goes to the CLI that asked, not the browser pane (operator 23/12)", async () => {
+    const f = await fixture();
+    const browser = { ...pane, id: "pane:browser01", mode: "BROWSER" } as typeof pane;
+    f.deps.pane.mockImplementation(async (_owner, paneId) => paneId === pane.id ? { room, pane } : paneId === browser.id ? { room, pane: browser } : null);
+    const card = async (codePane: string) => (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: browser.id, source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", severity: "ATTENTION",
+      title: "Sign in", body: "", link: { roomId: room.id, paneId: browser.id }, dedupeKey: `browser-handoff:${codePane}`,
+      payload: { codePane, ask: { question: "Sign in to shop.test", options: ["Go now", "Done", "Failed"], answer: { kind: "PANE" } } } })).id;
+    expect((await f.answer(await card(pane.id), { option: "Done" })).json()).toMatchObject({ routed: "PANE" });
+    expect(f.deps.sendToPane).toHaveBeenLastCalledWith(owner, room, pane, expect.stringContaining("Done"));
+    // The asking pane is closed: the card's own pane, whose refusal sends the answer to Nous.
+    await f.answer(await card("pane:closed01"), { option: "Done" });
+    expect(f.deps.sendToPane).toHaveBeenLastCalledWith(owner, room, browser, expect.stringContaining("Done"));
+  });
+
   it("keeps the card waiting with the reason when its route fails, answers 409 with the copilot's words and tells Nous once (R13-6)", async () => {
     // 29/10 11:22 BKK: Approve answered INTERNAL_ERROR and the card looked answered.
     const f = await fixture();
@@ -500,20 +516,11 @@ describe("answering a needs-you record from its card", () => {
     expect(f.deps.decideCopilot).toHaveBeenCalledTimes(2);
   });
 
-  it("answers an ask about WHEN to hand over with «now» by day, and leaves it to the morning in quiet hours (R16-3)", async () => {
-    // 29/10: three «Now, one by one» answers in a day (e89c27d5, b7ae7844, 82c28247); Space Memory operator rule 16:25 BKK.
+  it("leaves an ask about when to hand over to the operator (Φ6 (59))", async () => {
     const f = await fixture();
-    const when = (question: string): NeedsYouAsk => ({ question, options: ["Now, one by one", "Later today", "Tomorrow as a batch"], answer: { kind: "PANE" } });
-    const record = await f.notifications.get(owner, await f.raise(when("When should I hand over the 3 sign-ups?")));
-    expect(record).toMatchObject({ status: "ACKED", payload: { answer: { text: "Now, one by one", routed: "PANE", by: "TIMING" } } });
-    expect(f.deps.sendToPane).toHaveBeenCalledWith(owner, room, pane, "Operator's standing answer to your needs-you (When should I hand over the 3 sign-ups?): now, one by one; request the handoff.");
-    expect(f.deps.ledger).not.toHaveBeenCalled();
-    // Quiet hours: the card waits for the morning; options not about timing wait for the operator.
-    f.clock.quiet = true;
-    expect((await f.notifications.get(owner, await f.raise(when("When should I hand over the CAPTCHA?"))))?.status).toBe("OPEN");
-    f.clock.quiet = false;
-    expect((await f.notifications.get(owner, await f.raise({ question: "Which colour?", options: ["Now red", "Blue"], answer: { kind: "PANE" } })))?.status).toBe("OPEN");
-    expect(f.deps.sendToPane).toHaveBeenCalledTimes(1);
+    const record = await f.notifications.get(owner, await f.raise({ question: "When should I hand over the 3 sign-ups?", options: ["Now, one by one", "Later today"], answer: { kind: "PANE" } }));
+    expect(record?.status).toBe("OPEN");
+    expect(f.deps.sendToPane).not.toHaveBeenCalled();
   });
 
   it("audit §4 item 4: with \"Never buy\" on, a purchase question is answered no purchase at once; off, or a review, it is the operator's", async () => {
@@ -536,6 +543,14 @@ describe("answering a needs-you record from its card", () => {
     expect((await f.notifications.get(owner, review))?.status).toBe("OPEN");
     expect((await f.notifications.get(owner, await f.raise({ question: "Renew the TLS certificate now?", options: ["Yes", "No"], answer: { kind: "PANE" } })))?.status).toBe("OPEN");
     expect(f.deps.ledger).toHaveBeenCalledTimes(1); // the operator's own answer only
+    // 23/12: a bill, a dispute or a filled form is read as no purchase, and a question nobody could read is the operator's too.
+    f.classify.mockResolvedValueOnce(null as never);
+    expect((await f.notifications.get(owner, await f.raise({ question: "Buy 30 Upwork Connects?", options: ["Yes", "No"], answer: { kind: "PANE" } })))?.status).toBe("OPEN");
+    // Off, no card is read.
+    f.clock.neverBuy = false;
+    f.classify.mockClear();
+    await f.raise({ question: "Buy 40 Upwork Connects?", options: ["Yes", "No"], answer: { kind: "PANE" } });
+    expect(f.classify).not.toHaveBeenCalled();
   });
 
   it("Φ1.6: with \"Never buy\" on, a card with buy words whose declared hands are not PAYMENT stays the operator's; PAYMENT is declined", async () => {

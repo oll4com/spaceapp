@@ -187,7 +187,7 @@ export function registerDotServices(app: FastifyInstance, deps: DotServicesWirin
     routeOptions: defaultRouteRateLimitOptions,
     authenticatedOwner: dotsAuthenticatedOwner,
     state: connectorStateTools,
-    onNewAppAccount: (owner, email) => addAccountToMailPanes(store, owner, email)
+    onNewMailbox: (owner, email) => addAccountToMailPanes(store, owner, email)
   });
   registerDotDeliverableRoutes(app, dotDeliverablesService, {
     routeOptions: defaultRouteRateLimitOptions,

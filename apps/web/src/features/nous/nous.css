@@ -4,6 +4,9 @@
   /* The dock itself never scrolls, so it has no scrollbar space to subtract. */
   --dock-pad-end: var(--dock-pad, 0.75rem);
   --nous-fullscreen-size: 2.5rem;
+  /* The chat's Markdown (code blocks, tables) draws its frames with these. */
+  --codex-surface: var(--dock-soft); --codex-raised: var(--dock-soft); --codex-border: var(--dock-border); --codex-border-soft: var(--dock-border);
+  --codex-text: var(--dock-text); --codex-muted: var(--dock-muted); --codex-caption-size: var(--dock-font-sm);
   height: 100%;
   min-height: 0;
   display: flex;
@@ -12,6 +15,8 @@
   /* clip, not hidden: a hidden box can still be scrolled by a child's scroll, which slid the dock and left a gap (nous_msg:556e6cfd). */
   overflow: clip;
 }
+/* The code block's title, Copy and code keep one 14px inset (Copy brings 6px of its own). */
+.nous-dock .chat-code-toolbar { padding-inline: 14px 8px; }
 
 .nous-dock > * { flex: 0 0 auto; }
 
@@ -171,6 +176,7 @@
 .nous-muted { margin: 0; color: var(--dock-muted); font-size: var(--dock-font-sm); line-height: 1.4; overflow-wrap: anywhere; }
 .nous-dock > .nous-last-error { padding: 0 0.5rem; }
 
+.nous-load,
 .nous-messages,
 .nous-decisions,
 .nous-overview,
@@ -191,14 +197,14 @@
 :is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view) .nous-decisions { flex: none; min-height: auto; overflow: visible; padding: 0; }
 
 /* Dock template (operator 19/12): in the side dock the outer list keeps the dock's inset and scrolls to its right edge, like every dock. */
-.dock-panel.nous-dock:not(.is-fullscreen, .nous-workspace) :is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view):not(:is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view) *) {
+.dock-panel.nous-dock:not(.is-fullscreen, .nous-workspace) :is(.nous-load, .nous-messages, .nous-decisions, .nous-overview, .nous-plan-view):not(:is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view) *) {
   margin-inline-end: calc(-1 * var(--dock-pad, 0.75rem));
   padding-inline: 0 calc(var(--dock-pad, 0.75rem) - var(--dock-scrollbar, 0px));
   scrollbar-gutter: stable;
 }
 
-/* A short Quotas view kept its rows stretched over the whole height. */
-.nous-quotas { align-content: start; }
+/* A short view kept its rows stretched over the whole height (`.dock-panel section` is a grid): Token costs' chips while it read, operator 23/12. */
+:is(.nous-quotas, .nous-load) { align-content: start; }
 
 .nous-load-earlier { align-self: center; flex: none; }
 
@@ -317,7 +323,9 @@
 /* A long option wraps instead of widening the card past a narrow dock (it scrolled the conversation sideways). */
 .nous-decision > .nous-decision-everything { justify-self: start; }
 .nous-decision-actions .dock-kit-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; padding-block: 0.3rem; }
-.nous-decision-answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem; width: 100%; }
+.nous-decision-answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.4rem; width: 100%; }
+/* Send is framed and as tall as its field, so the row ends where the card's text does. */
+.nous-decision-answer > .dock-kit-icon-button { width: 2.75rem; height: auto; border-color: var(--dock-border); }
 .nous-needs-checked, .nous-needs-checked .chat-markdown { color: var(--dock-muted); font-size: var(--dock-font-sm, var(--space-font-size-xs)); }
 /* What a needs-you card is about (plan clipboard:32etNsBgtbI- step 2): label and value rows; empty, it takes no room. */
 .nous-needs-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.15rem 0.5rem; margin: 0; font-size: var(--dock-font-sm); }
@@ -367,19 +375,22 @@
   padding: 1rem;
   background: var(--dock-surface);
 }
-/* It stops before the right rail (operator request 2026-10-21): the same reserve the shell's padding keeps for it (workspace-chrome.css). */
-.space-shell[data-workspace-rail="true"] .dock-panel.nous-dock.is-fullscreen { right: calc(64px + env(safe-area-inset-right)); }
-.space-shell:is([data-shell-mode="desktop"], [data-shell-mode="tablet"], [data-shell-mode="mobile"])[data-workspace-rail="true"] .dock-panel.nous-dock.is-fullscreen { right: calc(52px + env(safe-area-inset-right)); }
-.space-shell[data-rail-downscaled="true"][data-workspace-rail="true"] .dock-panel.nous-dock.is-fullscreen { right: calc(var(--rail-padding-right, 46px) + env(safe-area-inset-right)); }
-/* A readable column on wide screens: the scroll areas keep the full width (scrollbar at the edge), the text stays about 76ch. */
-.dock-panel.nous-dock.is-fullscreen :is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view, .nous-composer, .nous-files.is-pending) {
-  padding-inline: max(0.5rem, calc((100% - 76ch) / 2));
+/* It stops at the right rail's own edge (operator 21/10; 24/12: the shell's reserve left a 12px strip there, so the right side looked wider). */
+.space-shell[data-workspace-rail="true"] .dock-panel.nous-dock.is-fullscreen { right: calc(var(--rail-width, 50px) + 2px + env(safe-area-inset-right)); }
+/* Every view takes the stage's width with the heading's gutter (operator 24/12); the stage itself has none, so Load's labels, values
+   and averages touched both borders (operator 3/11 22:01 BKK, nous_msg:e39eba86). The docked view keeps its own spacing. */
+.dock-panel.nous-dock.is-fullscreen :is(.nous-composer, .nous-files.is-pending) { padding-inline: var(--nous-edge); }
+/* One edge on every side (operator 24/12): the scrollbar takes its width out of the right gutter, and a view runs to the window's bottom. */
+.dock-panel.nous-dock.is-fullscreen { --nous-edge: 1.25rem; --nous-edge-end: calc(var(--nous-edge) - var(--dock-scrollbar, 0px)); }
+.dock-panel.nous-dock.is-fullscreen :is(.nous-messages, .nous-decisions, .nous-overview, .nous-load, .nous-pane-board) { padding-inline: var(--nous-edge) var(--nous-edge-end); scrollbar-gutter: stable; }
+.dock-panel.nous-dock.is-fullscreen :is(.nous-decisions, .nous-overview, .nous-plan-view, .nous-load, .nous-pane-board, .nous-composer) { padding-bottom: var(--nous-edge); }
+/* A list inside a view already has that view's gutter. */
+.dock-panel.nous-dock.is-fullscreen :is(.nous-messages, .nous-decisions, .nous-overview) .nous-decisions { padding: 0; }
+/* An open plan is one long text: it keeps a readable column, the scrollbar at the edge. */
+.dock-panel.nous-dock.is-fullscreen .nous-plan-view {
+  --nous-column: max(var(--nous-edge), calc((100% - var(--nous-measure, 76ch)) / 2));
+  padding-inline: var(--nous-column) calc(var(--nous-column) - var(--dock-scrollbar, 0px)); scrollbar-gutter: stable;
 }
-/* Wide views keep the stage's width with the heading's 1.25rem gutter; the stage itself has none, so Load's labels, values and
-   averages touched both borders (operator 3/11 22:01 BKK, nous_msg:e39eba86). The docked view keeps its own spacing. */
-.dock-panel.nous-dock.is-fullscreen :is(.nous-load, .nous-pane-board) { padding-inline: 1.25rem; }
-/* Data views are wide like Load (operator 19/12), the Inbox too (operator 21/12); text views (conversation, shared, rules, overview, plans) keep the column. */
-.dock-panel.nous-dock.is-fullscreen :is(.nous-decisions, .nous-overview):is(.nous-lanes, .nous-inbox, .nous-programs, .nous-goals, .nous-task-runs, .nous-quotas, .nous-turn-trace) { padding-inline: 1.25rem; }
 
 /* Files sent to Nous (plan clipboard:hQg9iKGYDqx7): the conversation takes drops; the composer shows pending chips. */
 /* In the dock and in the maximized view's stage alike: the messages scroll, the files and the composer keep their height. */
@@ -574,7 +585,8 @@
   display: flex;
   flex-direction: column;
   gap: 0.7rem;
-  padding: 1rem 0.85rem;
+  padding: var(--nous-edge) var(--nous-edge-end) var(--nous-edge) var(--nous-edge);
+  scrollbar-gutter: stable;
   min-width: 0;
   border-right: 1px solid var(--dock-border);
   background:
@@ -680,21 +692,23 @@
 .nous-workspace .nous-gauges > .is-attention { border-color: color-mix(in srgb, var(--dock-warning) 55%, transparent); background: var(--dock-warning-soft); }
 .nous-gauges > .is-attention .nous-gauge-value { color: var(--dock-warning); }
 
-/* The work: one readable column (the fullscreen rule above) at a larger size. */
-.nous-stage { grid-area: stage; grid-row: 1 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem 0 1.25rem; }
+/* The work, at a larger size; each page's own layout is in nous-pages.css. */
+.nous-stage { grid-area: stage; grid-row: 1 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 0.75rem; padding: var(--nous-edge) 0 0; }
 .nous-stage > :is(.nous-stage-head, .dock-kit-notice, .nous-composer) { flex: none; }
-/* The heading lines up with the readable column below it (same font size, same measure). */
-.nous-stage-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-inline: max(1.25rem, calc((100% - 76ch) / 2)); font-size: var(--space-font-size-lg); }
-/* Over a wide view the heading starts where the view does. */
-.nous-stage-head:has(~ :is(.nous-load, .nous-pane-board, .nous-lanes, .nous-inbox, .nous-programs, .nous-goals, .nous-task-runs, .nous-quotas, .nous-turn-trace), ~ * .nous-inbox) { padding-inline: 1.25rem; }
-.nous-stage-head h3 { margin: 0; font-size: var(--space-font-size-lg); font-weight: 600; color: var(--dock-text); }
+/* The heading starts where the view does; over an open plan it lines up with its column (same font size, same measure). */
+.nous-stage-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: var(--nous-fullscreen-size); padding-inline: var(--nous-edge); font-size: var(--space-font-size-lg); }
+.has-plan .nous-stage-head { padding-inline: max(var(--nous-edge), calc((100% - var(--nous-measure, 76ch)) / 2)); }
+.nous-stage-head h3 { display: flex; align-items: center; gap: 0.6rem; margin: 0; font-size: var(--space-font-size-xl); font-weight: 650; color: var(--dock-text); }
+.nous-stage-head h3 svg { flex: none; width: 1.35rem; height: 1.35rem; color: var(--dock-accent); }
 .nous-stage-actions { display: flex; gap: 0.35rem; }
-.nous-stage > .dock-kit-notice { margin-inline: 1.25rem; }
+.nous-stage > :is(.dock-kit-notice, .dock-kit-state) { margin-inline: var(--nous-edge); }
 .nous-stage :is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view, .nous-load, .nous-pane-board) { --dock-font: var(--space-font-size-lg); --dock-font-sm: var(--space-font-size-sm); gap: 0.9rem; font-size: var(--dock-font); }
 .nous-stage .nous-message.is-answer { line-height: 1.65; }
 .nous-stage .nous-message.is-operator { padding: 0.6rem 0.9rem; border-radius: var(--space-radius-md) var(--space-radius-md) var(--space-radius-sm) var(--space-radius-md); }
 .nous-stage .nous-decision { padding: 0.9rem 1rem; border-radius: var(--space-radius-md); }
 .nous-stage .nous-composer { font-size: var(--space-font-size-lg); }
+/* Send stays as tall as the field. */
+.nous-stage .nous-composer > .dock-kit-icon-button { --dock-control: 3.4rem; }
 .nous-stage .nous-composer textarea {
   min-height: 3.4rem;
   padding: 0.8rem 1rem;
@@ -731,7 +745,7 @@
 .nous-steps ol { display: grid; gap: 0.3rem; margin: 0.4rem 0 0.2rem 0.9rem; padding: 0 0 0 0.75rem; border-left: 1px solid var(--dock-border); list-style: none; }
 .nous-steps .nous-tool { padding-left: 0; border-left: 0; }
 
-/* What waits for the operator, always in sight. */
+/* The right column: appointments, live stats, plans. */
 .nous-board {
   grid-area: board;
   min-height: 0;
@@ -740,13 +754,16 @@
   overscroll-behavior-x: contain;
   display: flex;
   flex-direction: column;
-  gap: 1.6rem;
-  padding: 1.25rem;
+  gap: 1rem;
+  padding: var(--nous-edge) var(--nous-edge-end) var(--nous-edge) var(--nous-edge);
+  scrollbar-gutter: stable;
   border-left: 1px solid var(--dock-border);
   background: color-mix(in srgb, var(--dock-raised) 55%, var(--dock-surface));
 }
+.nous-board > section + section { padding-top: 1rem; border-top: 1px solid var(--dock-border); }
 .nous-board section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
 .nous-board h3 { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: var(--space-font-size-md); font-weight: 600; color: var(--dock-text); }
+.nous-board .nous-load-linked li { padding: 0.5rem 0.6rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-surface); }
 .nous-board h4.nous-board-subhead { display: flex; align-items: center; gap: 0.5rem; margin: 0.4rem 0 0; font-size: var(--dock-font-sm); font-weight: 600; color: var(--dock-muted); }
 .nous-board-count {
   min-width: 1.3rem;
@@ -760,7 +777,6 @@
   font-variant-numeric: tabular-nums;
 }
 .nous-board-count.is-attention { background: var(--dock-warning-soft); color: var(--dock-warning); }
-.nous-board ul { display: grid; gap: 0.35rem; margin: 0; padding-left: 1rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
 .nous-board-plan {
   display: grid;
   gap: 0.35rem;
@@ -780,13 +796,7 @@
 .nous-board-plan .nous-plan-head span { font-variant-numeric: tabular-nums; color: var(--dock-muted); }
 .nous-board-plan:is(.is-blocked, .is-failed) .nous-progress span { background: var(--dock-warning); }
 
-/* Smaller windows narrow the three columns and keep the board (operator 14/11, nous_msg:b44f379a: at ~1120 px the right bar was gone);
-   on a phone Nous becomes a header and the board opens over the stage. */
-@media (max-width: 1279px) {
-  .dock-panel.nous-dock.nous-workspace { grid-template-columns: clamp(13rem, 20vw, 17rem) minmax(0, 1fr) clamp(17rem, 30vw, 23rem); }
-  .nous-board { padding-inline: 0.85rem; }
-}
-/* A narrow board (a 900-1120 px window): the Appointments heading keeps its words and its icons wrap under it and "Plans completed" takes
+/* A narrow board: the Appointments heading keeps its words and its icons wrap under it and "Plans completed" takes
    its own line (scoped to the board: the base rules come later in this file). The Live tiles' 3 by 2 follows .nous-live's own width. */
 .nous-board { container-type: inline-size; }
 .nous-board .nous-appointments-head { flex-wrap: wrap; }
@@ -797,7 +807,7 @@
 }
 @media (max-width: 760px) {
   .dock-panel.nous-dock.nous-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "rail" "stage"; }
-  .nous-rail { gap: 0.6rem; padding: 0.75rem 12px; border-right: 0; border-bottom: 1px solid var(--dock-border); }
+  .nous-rail { gap: 0.6rem; border-right: 0; border-bottom: 1px solid var(--dock-border); }
   .nous-gauges { display: none; }
   .nous-rail-brain :is(.nous-brain, .nous-brain > canvas) { width: 2.75rem !important; height: 2.75rem !important; }
   /* On a phone the views are one bar of icons, as the narrow dock and the Nous app: the chosen one shows its name, a count rides on its icon. */
@@ -824,7 +834,7 @@
   display: flex;
   justify-content: flex-end;
   gap: 0.35rem;
-  padding: 0.6rem 0.75rem 0;
+  padding: var(--nous-edge) var(--nous-edge) 0;
   border-left: 1px solid var(--dock-border);
   background: color-mix(in srgb, var(--dock-raised) 55%, var(--dock-surface));
 }
@@ -833,9 +843,8 @@
 @media (min-width: 761px) {
   .dock-panel.nous-dock.nous-workspace:not(.is-pane-board) { grid-template-areas: "rail stage board" "rail stage board"; }
   .nous-workspace:not(.is-pane-board) > .nous-workspace-tools { grid-area: auto; position: absolute; top: 0; right: 0; z-index: 2; border-left: 0; background: none; }
-  .nous-workspace:not(.is-pane-board) > .nous-board { padding-top: 0.6rem; }
   .nous-workspace:not(.is-pane-board) .nous-board > .nous-appointments:first-child .nous-appointments-head {
-    padding-right: calc(var(--nous-fullscreen-size) + 0.5rem);
+    padding-right: calc(2 * var(--nous-fullscreen-size) + 0.85rem);
     min-height: var(--nous-fullscreen-size);
   }
 }
@@ -926,7 +935,7 @@
 .nous-live { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; container-type: inline-size; }
 .nous-live h3 { margin: 0; font-size: var(--space-font-size-md); font-weight: 600; color: var(--dock-text); }
 .nous-live-counts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.35rem; margin: 0; }
-.nous-live-counts > div { display: grid; gap: 0.1rem; padding: 0.35rem 0.4rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); text-align: center; }
+.nous-live-counts > div { display: grid; align-content: start; gap: 0.1rem; padding: 0.5rem 0.6rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-surface); }
 .nous-live-counts dt { font-size: var(--dock-font-sm); color: var(--dock-muted); }
 .nous-live-counts dd { margin: 0; font-size: var(--space-font-size-lg); font-weight: 650; color: var(--dock-text); font-variant-numeric: tabular-nums; }
 .nous-live-counts > .is-attention dd { color: var(--dock-warning); }
@@ -959,16 +968,49 @@
 .nous-live-collapsible { padding-bottom: 0.4rem; border-bottom: 1px solid var(--dock-border); }
 /* The fold names the section; beside the board, which shows the same live stats, it is not repeated. */
 .nous-live-collapsible > .nous-live > h3 { display: none; }
-@media (min-width: 761px) { .nous-stage .nous-live-collapsible { display: none; } }
+@media (min-width: 761px) { .is-board-open .nous-stage .nous-live-collapsible { display: none; } }
 .nous-live-collapsible > summary { cursor: pointer; font-size: var(--space-font-size-sm); font-weight: 600; color: var(--dock-text); padding-block: 0.2rem; }
-@media (min-width: 761px) { .nous-workspace-tools > .nous-board-toggle { display: none; } }
+/* One click opens or closes the board (operator 24/12): closed, the stage takes its column; under 1280 px (NousDock.tsx) it opens over the stage. Both
+   backgrounds stay opaque in a theme with see-through surfaces. */
+.nous-dock .nous-board-toggle { --dock-control: var(--nous-fullscreen-size); }
+.nous-dock .nous-board-toggle[aria-expanded="true"] { color: var(--dock-accent); background: linear-gradient(var(--dock-accent-soft), var(--dock-accent-soft)), var(--modern-bg, var(--dock-surface)); }
+@media (min-width: 761px) {
+  .dock-panel.nous-dock.nous-workspace:not(.is-board-open, .is-pane-board) { grid-template-columns: 18rem minmax(0, 1fr); grid-template-areas: "rail stage" "rail stage"; }
+  .nous-workspace:not(.is-board-open, .is-pane-board) .nous-stage-head { padding-right: calc(2 * var(--nous-fullscreen-size) + 0.85rem + var(--nous-edge)); }
+}
+@media (min-width: 761px) and (max-width: 1279px) {
+  .dock-panel.nous-dock.nous-workspace.nous-workspace { grid-template-columns: clamp(14.5rem, 20vw, 17rem) minmax(0, 1fr); grid-template-areas: "rail stage" "rail stage"; }
+  .nous-workspace.is-pane-board > .nous-workspace-tools { grid-area: auto; position: absolute; top: 0; right: 0; border-left: 0; background: none; }
+  /* A small window gives its room to the work (operator 24/12): one row of controls, one line of state and counts, smaller gutters and buttons. */
+  /* rem, not ch: the text is smaller than the heading here and they share the edge. */
+  .dock-panel.nous-dock.nous-workspace { --nous-edge: 1rem; --nous-fullscreen-size: 2rem; --nous-measure: 49rem; }
+  .nous-dock .nous-workspace-tools > .dock-fullscreen-toggle { --dock-icon: 1.1rem; }
+  .nous-dock .nous-workspace-tools > .nous-board-toggle { border: 1px solid var(--dock-border); }
+  .nous-rail { gap: 0.55rem; }
+  .nous-rail-brain :is(.nous-brain, .nous-brain > canvas) { width: 3.25rem !important; height: 3.25rem !important; }
+  .nous-rail-identity > .nous-controls { flex-wrap: nowrap; gap: 0.3rem; }
+  .nous-dock .nous-rail .nous-controls .dock-kit-icon-button { flex: 0 1 2.1rem; min-width: 0; height: 1.9rem; min-height: 1.9rem; }
+  .nous-rail-state { padding: 0.35rem 0.5rem; }
+  .nous-gauges { grid-template-columns: minmax(0, 1fr); gap: 0.3rem; }
+  .nous-workspace .nous-gauges > * { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; padding: 0.25rem 0.55rem; }
+  .nous-gauge-value { font-size: var(--space-font-size-md); }
+  .nous-stage { gap: 0.5rem; }
+  .nous-stage :is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view) { --dock-font: 0.9375rem; }
+  .nous-stage .nous-message.is-answer { line-height: 1.55; }
+  .nous-stage .nous-composer textarea { min-height: 2.75rem; padding: 0.6rem 0.85rem; }
+  .nous-stage .nous-composer > .dock-kit-icon-button { --dock-control: 2.75rem; }
+  .nous-stage .nous-composer-tools .voice-input-control { width: 2rem; min-width: 0; height: 2rem; min-height: 0; }
+  .nous-read-band { width: 2px; opacity: 0.45; }
+}
+@media (max-width: 1279px) {
+  .nous-workspace > .nous-workspace-tools.nous-workspace-tools { z-index: 4; }
+  .nous-workspace.is-board-open > .nous-board { grid-area: auto; position: absolute; inset: 0 0 0 auto; z-index: 3; width: min(23rem, 100%); background: linear-gradient(var(--dock-raised), var(--dock-raised)), var(--modern-bg, var(--dock-surface)); box-shadow: -8px 0 24px rgb(0 0 0 / 0.35); }
+}
 @media (max-width: 760px) {
-  .dock-panel.nous-dock.nous-workspace { position: relative; grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "tools" "rail" "stage"; }
+  .dock-panel.nous-dock.nous-workspace { --nous-edge: 0.75rem; position: relative; grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "tools" "rail" "stage"; }
   .nous-stage { grid-row: auto; padding-top: 0; }
-  .nous-workspace-tools { position: relative; z-index: 4; border-left: 0; background: none; }
-  .nous-workspace:not(.is-board-open) > .nous-board { display: none; }
-  .nous-workspace.is-board-open > .nous-board { grid-area: auto; position: absolute; inset: 0 0 0 auto; z-index: 3; width: min(23rem, 100%); padding-top: 3.25rem; box-shadow: -8px 0 24px rgb(0 0 0 / 0.35); }
-  .nous-board-toggle[aria-expanded="true"] { color: var(--dock-accent); background: var(--dock-accent-soft); }
+  .nous-workspace-tools { position: relative; border-left: 0; background: none; }
+  .nous-workspace.is-board-open > .nous-board { padding-top: 3.25rem; }
   /* An open plan takes the whole phone screen (operator 31/10 16:15 BKK: the rail left it the bottom third); Back returns to the views. */
   .nous-workspace.has-plan .nous-rail { display: none; }
 }
@@ -1045,8 +1087,8 @@
 /* Full screen on the Panes view: the board takes the stage and the right column. */
 @media (min-width: 1280px) {
   .dock-panel.nous-dock.nous-workspace.is-pane-board { grid-template-columns: 18rem minmax(0, 1fr) auto; grid-template-areas: "rail stage tools" "rail stage tools"; }
-  .nous-workspace.is-pane-board .nous-board { display: none; }
 }
+@media (min-width: 761px) { .nous-workspace.is-pane-board :is(.nous-board, .nous-board-toggle) { display: none; } }
 
 /* The Plans tab (plan clipboard:7PiQv4Cnq0C2): Live's rows as buttons that open the plan, a finger's height each. */
 .nous-live-plan-open { width: 100%; min-height: 2.5rem; padding: 0.3rem 0.35rem; border: 0; border-radius: var(--space-radius-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -1133,7 +1175,7 @@
 
 /* Dates: one timeline of due dates and resume times. */
 .nous-plans .nous-plan-dates { display: grid; margin: 0; padding: 0; list-style: none; }
-.nous-plan-dates li { display: grid; grid-template-columns: 9.5rem 4.25rem minmax(0, 1fr) auto; align-items: baseline; gap: 0.75rem; padding: 0.45rem 0; border-bottom: 1px solid color-mix(in srgb, var(--dock-border) 60%, transparent); font-size: var(--dock-font-sm); }
+.nous-plan-dates li { display: grid; grid-template-columns: 10.5rem 4.25rem minmax(0, 1fr) auto; align-items: baseline; gap: 0.75rem; padding: 0.45rem 0; border-bottom: 1px solid color-mix(in srgb, var(--dock-border) 60%, transparent); font-size: var(--dock-font-sm); }
 .nous-plan-dates time { color: var(--dock-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nous-plan-date-kind { color: var(--dock-muted); }
 .nous-plans .nous-plan-date-title.nous-plans-btn { overflow: hidden; color: var(--dock-text); text-overflow: ellipsis; white-space: nowrap; }
@@ -1164,7 +1206,6 @@
 .nous-plan-closed li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 0.4rem; overflow-wrap: anywhere; }
 .nous-plan-condition-state { padding: 0 0.35rem; border-radius: var(--space-radius-full); font-size: var(--dock-font-sm); font-weight: 600; background: var(--dock-warning-soft); color: var(--dock-warning); }
 .nous-plan-closed li.is-met .nous-plan-condition-state { background: var(--dock-soft); color: var(--dock-muted); }
-.nous-board-closed { display: grid; gap: 0.35rem; }
 
 /* Diagram: fixed-size boxes over an SVG of the arrows; it scrolls instead of shrinking. Desktop widths only. */
 .nous-plan-diagram-wrap { display: grid; gap: 0.75rem; min-width: 0; }
@@ -1177,7 +1218,7 @@
 .nous-plan-edges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 .nous-plan-edge { fill: none; stroke: color-mix(in srgb, var(--dock-muted) 65%, transparent); stroke-width: 1.5; }
 .nous-plan-edges marker path { fill: color-mix(in srgb, var(--dock-muted) 65%, transparent); }
-.nous-diagram-node { position: absolute; box-sizing: border-box; width: 248px; height: 88px; display: grid; align-content: start; gap: 0.3rem; padding: 0.55rem 0.7rem; overflow: hidden; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-raised); }
+.nous-diagram-node { position: absolute; box-sizing: border-box; width: var(--node-w); height: 88px; display: grid; align-content: start; gap: 0.3rem; padding: 0.55rem 0.7rem; overflow: hidden; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-raised); }
 .nous-diagram-node.is-blocker.is-operator { border-color: color-mix(in srgb, var(--dock-warning) 50%, transparent); }
 .nous-plans .nous-diagram-node.nous-plans-btn { padding: 0.55rem 0.7rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-surface); transition: border-color 150ms ease-out, background-color 150ms ease-out; }
 .nous-plans .nous-diagram-node.nous-plans-btn:hover { border-color: var(--dock-border-strong); background: var(--dock-raised); }
@@ -1192,8 +1233,6 @@
   .nous-plan-map-toggle, .nous-plans > .nous-plan-diagram-wrap, .nous-plans > .nous-plan-graph { display: none; }
   .nous-plans[data-view="diagram"] > .nous-plans-list, .nous-plans[data-view="graph"] > .nous-plans-list { display: grid; }
 }
-/* Maximized, the diagram leaves the 76ch reading column and takes the stage's width; the list keeps the column. */
-.dock-panel.nous-dock.is-fullscreen .nous-overview:has(> .nous-plans[data-view="diagram"]), .dock-panel.nous-dock.is-fullscreen .nous-overview:has(> .nous-plans[data-view="graph"]) { padding-inline: 1.25rem; }
 /* A narrow dock: the tag sits above its blocker, a date's title under its time. */
 @container (max-width: 30rem) {
   .nous-unblock-item { grid-template-columns: minmax(0, 1fr) auto; }
@@ -1285,11 +1324,14 @@
 /* Three classes: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
 .nous-shared .nous-shared-open.nous-shared-open {
   display: flex; align-items: center; gap: 0.45rem; min-width: 0; min-height: 44px; margin: 0; padding: 0; border: 0; border-radius: 0;
-  background: none; box-shadow: none; color: var(--dock-accent); font: inherit; text-align: left; cursor: pointer;
+  background: none; box-shadow: none; color: var(--dock-text); font: inherit; text-align: left; cursor: pointer;
 }
 .nous-shared .nous-shared-open.nous-shared-open:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; border-radius: var(--space-radius-sm); }
-.nous-shared-icon { display: inline-flex; flex: none; }
+.nous-shared-icon { display: grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem; overflow: hidden; border-radius: var(--space-radius-sm); background: var(--dock-soft); color: var(--dock-accent); }
+/* The picture lies over the icon, so one that cannot be read shows the icon. */
+.nous-shared-icon > * { grid-area: 1 / 1; }
 .nous-shared-icon svg { width: 1.1rem; height: 1.1rem; }
+.nous-shared-icon img { width: 100%; height: 100%; object-fit: cover; }
 .nous-shared-name { min-width: 0; overflow: hidden; font-size: var(--space-font-size-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .nous-shared-note { color: var(--dock-text); font-size: var(--space-font-size-sm); line-height: 1.45; overflow-wrap: anywhere; }
 .nous-shared-meta { color: var(--dock-muted); font-size: var(--dock-font-sm); }
@@ -1379,11 +1421,7 @@ div.nous-programs-total { display: flex; flex-wrap: wrap; gap: 2px 1.1rem; }
 .nous-contacts-sync-error { display: block; color: var(--dock-warning); overflow-wrap: anywhere; }
 .nous-contacts-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; }
 .nous-contacts-list .nous-program-head.nous-program-head { min-height: 2.75rem; }
-@media (min-width: 1200px) {
-  .nous-stage .nous-contacts-list .nous-program-head.nous-program-head { display: grid; grid-template-columns: minmax(0, 1fr) 8rem 15rem 9.5rem 1rem; }
-  .nous-stage .nous-contacts-list .nous-program-tag { justify-self: start; }
-  .nous-stage .nous-contacts-list .nous-program-chevron { grid-column: -2; }
-}
+.nous-contacts-avatar { display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; border-radius: var(--space-radius-md); background: var(--dock-accent-soft); color: var(--dock-accent); font-weight: 650; }
 .nous-contacts-pin { width: 0.8rem; height: 0.8rem; margin-right: 0.3rem; color: var(--dock-accent); vertical-align: -0.1rem; }
 .nous-contacts-counts { color: var(--dock-muted); font-size: var(--dock-font-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nous-contacts-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
@@ -1480,12 +1518,9 @@ div.nous-programs-total { display: flex; flex-wrap: wrap; gap: 2px 1.1rem; }
 .nous-appointments-detail .appointments-join { justify-self: start; color: var(--modern-on-accent, #0b1412); }
 /* Resources' accounts panel inside Nous → Quotas: full-height cards, no list indent (operator 14/11, nous_msg:b25f1b9e). */
 .nous-overview .toolbar-metric-list { max-height: none; overflow: visible; padding: 0; }
-.nous-overview .toolbar-metric-provider-tabs { display: flex; flex-wrap: wrap; }
-.nous-overview .toolbar-metric-tab-btn { flex: 1 1 auto; padding-inline: 0.4rem; white-space: nowrap; }
-/* The docked column is narrow (about 18rem): reset times wrap instead of being cut, the four counts go two by two (nous_msg:b25f1b9e). */
+/* The docked column is narrow (about 18rem): reset times wrap instead of being cut (nous_msg:b25f1b9e); the rest is nous-quotas.css. */
 .nous-overview .resources-embedded-metric { container-type: inline-size; }
 .nous-overview :is(.account-quota-cell small, .aiq-provider-body small) { white-space: normal; }
-@container (max-width: 22rem) { .nous-overview .account-availability-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Operator 7/12: a copilot decision's draft on the card itself, scrolled when long. */
 .nous-decision-draft { display: grid; gap: 0.35rem; }
 .nous-decision-draft h4 { margin: 0; font-size: var(--dock-font-sm); font-weight: 600; color: var(--dock-muted); }
@@ -1493,6 +1528,8 @@ div.nous-programs-total { display: flex; flex-wrap: wrap; gap: 2px 1.1rem; }
 
 /* Nous › Rules (operator 17/12, NousRules.tsx) */
 .nous-rules { gap: 0.6rem; }
+.nous-rule-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: 0.6rem; }
+.nous-rule-grid > .nous-rule[open] { grid-column: 1 / -1; }
 .nous-rules .nous-rules-status.nous-rules-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .nous-rule-finding { display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; gap: 0.35rem; padding: 0.6rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised); line-height: 1.5; }
 .nous-rule-finding p { margin: 0; }

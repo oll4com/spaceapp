@@ -59,7 +59,7 @@ export function registerMonitoringCopilotRoutes(app: FastifyInstance, service: M
   // Everything the pane shows in one read (targets are a separate, bounded collector read).
   app.get(`${base}/state`, routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);
-    const [run, summary, alerts, actions, events] = await Promise.all([service.runView(owner, pane), service.summary(owner), service.alerts(owner, { firing: false, limit: 300 }),
+    const [run, summary, alerts, actions, events] = await Promise.all([service.runView(owner, pane), service.summary(owner), service.alerts(owner, { firing: false }),
       service.actions(owner, { limit: 50 }), service.events(owner, pane, 150)]);
     return { metadata: service.metadata(pane), collectorConfig: service.collectorConfig(), run, summary, alerts, actions, events };
   });

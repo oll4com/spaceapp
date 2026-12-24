@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { noteChatPaneReady, noteServerModules, nousTabOnThisInstall, publicInstall, serverModuleOn } from "../src/features/pane-visibility/server-modules.js";
+import { chatPaneOn, noteChatPaneReady, noteServerModules, nousTabOnThisInstall, publicInstall, serverModuleOn } from "../src/features/pane-visibility/server-modules.js";
 import { usePanesVisibility } from "../src/features/pane-visibility/use-panes-visibility.js";
 import { OSK_CLI_COMMANDS, orderVisibleCliShortcuts } from "../src/features/osk-keyboard/cli-shortcuts.js";
 import { canPlayAsteroids } from "../src/features/asteroids/eligibility.js";
@@ -21,6 +21,13 @@ describe("server optional modules", () => {
     // A payload without the list (older server) changes nothing.
     act(() => { noteServerModules({ isAuthenticated: true }); });
     expect(result.current.isPaneHidden("add-mail")).toBe(false);
+  });
+
+  it("offers no chat pane on a public install before the server has said", () => {
+    noteServerModules({ publicInstall: true });
+    expect(chatPaneOn()).toBe(false);
+    noteServerModules({ publicInstall: false });
+    expect(chatPaneOn()).toBe(true);
   });
 
   // Plan RSGA3 step 5: pane agents off on a public install, so Create hides the chat pane instead of a raw env flag.

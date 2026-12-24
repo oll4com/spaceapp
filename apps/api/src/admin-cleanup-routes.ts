@@ -99,7 +99,7 @@ export function registerAdminCleanupRoutes(app: FastifyInstance, options: {
     invalidateToolbarProvider(toolbarHostMemoryProvider);
     return {
       status: failedCount > 0 ? "PARTIAL" as const : killedSessionIds.length > 0 ? "COMPLETED" as const : "NOOP" as const,
-      killedSessionIds: killedSessionIds.slice(0, 500),
+      killedSessionIds,
       protectedSessionCount,
       estimatedReclaimedBytes
     };

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { GATEWAY_PROGRAM_PROVIDERS, NOUS_INVESTOR_CONTACTS, NOUS_INVESTOR_STAGES, NOUS_INVESTOR_TICKETS, NOUS_PROGRAM_TAGS, nousInvestorContact, nousInvestorStages, nousInvestorTicket,
   type NousInvestorContact, type NousInvestorStage, type NousInvestorTicket, nousProgramCategories, nousProgramGmailUrl, type GatewayPoolModels, type NousProgram, type NousProgramAffiliate, type NousProgramInvestor, type NousProgramBenefit, type NousProgramPage, type NousProgramStatus, type NousProgramTag,
   type NousProgramTier } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatAppDate, formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
@@ -153,7 +154,7 @@ export function NousPrograms({ page, active, focus = null, onOpenLinked }: { pag
   onOpenLinked?(page: NousProgramPage, id: string): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const [programs, setPrograms] = useState<NousProgram[] | null>(null);
+  const [programs, setPrograms] = useKeptState<NousProgram[]>(`programs.${page}`);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [tag, setTag] = useState<NousProgramTag | null>(null);
@@ -174,7 +175,7 @@ export function NousPrograms({ page, active, focus = null, onOpenLinked }: { pag
     if (page === "startup") void api.gatewayPoolModels().then(setPools).catch(() => undefined);
     if (page !== "affiliate") void api.nousPrograms(page === "startup" ? "investors" : "startup").then((answer) => setLinked(answer.programs)).catch(() => undefined);
     try { setPrograms((await api.nousPrograms(page)).programs); setError(null); } catch (failure) { setError(messageOf(failure, "The programs could not be loaded.")); }
-  }, [page]);
+  }, [page, setPrograms]);
   useEffect(() => {
     if (!active) return;
     void load();

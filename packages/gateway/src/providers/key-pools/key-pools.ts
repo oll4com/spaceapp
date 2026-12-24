@@ -286,9 +286,12 @@ export async function catalogIds(entry: KeyPoolProvider, apiKey: string, fetchIm
   const free = GATEWAY_POOL_FREE_MODELS[entry.provider] ?? [];
   return ids ? { ids: [...new Set([...free, ...ids])] } : { status: 502 };
 }
-const DAILY_CAP = /per day|daily|\bRPD\b|\bTPD\b|86400|neurons/i;
+/** A daily quota by the provider's own id of it: OpenRouter's, Groq's RPD and TPD, 86400 seconds. */
+const DAILY_CAP = /free-models-per-day|\bRPD\b|\bTPD\b|86400/;
+/** Workers AI: the day's free neurons are spent. */
+const CLOUDFLARE_DAILY_SPENT = "4006";
 /** Seconds of a key's 429 cooldown (see the registry's note); undefined leaves it to the balancer (the message's "try again in", else its backoff). */
-export function poolCooldownSeconds(entry: KeyPoolProvider, retryAfter: string | null, message: string, nowMs: number, retryAfterMs?: string | null): number | undefined {
+export function poolCooldownSeconds(entry: KeyPoolProvider, retryAfter: string | null, message: string, nowMs: number, retryAfterMs?: string | null, code?: unknown): number | undefined {
   const header = Number(retryAfter);
   if (retryAfter && Number.isFinite(header) && header > 0) return header;
   const date = retryAfter && Number.isNaN(header) ? Date.parse(retryAfter) : NaN;
@@ -296,7 +299,7 @@ export function poolCooldownSeconds(entry: KeyPoolProvider, retryAfter: string |
   const milliseconds = Number(retryAfterMs);
   if (Number.isFinite(milliseconds) && milliseconds > 0) return milliseconds / 1000;
   if (parseRetryAfter(message) !== null) return undefined;
-  if (DAILY_CAP.test(message)) return Math.ceil((Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate() + 1) - nowMs) / 1000);
+  if (DAILY_CAP.test(message) || String(code) === CLOUDFLARE_DAILY_SPENT) return Math.ceil((Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate() + 1) - nowMs) / 1000);
   return entry.cooldownSeconds;
 }
 
@@ -656,7 +659,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     // Z.AI's 1305 "temporarily overloaded" is that model's load, not the key's limit (8/12: glm-4.7-flash's took glm-5.4 out with the key).
     if (status === 429 && entry.provider === "ZAI" && String(error.code) === "1305") return false;
     if (status === 429) {
-      await pool.markRateLimited(account, { message, resetsInSeconds: poolCooldownSeconds(entry, headers?.get("retry-after") ?? null, message, now(), headers?.get("retry-after-ms")) });
+      await pool.markRateLimited(account, { message, resetsInSeconds: poolCooldownSeconds(entry, headers?.get("retry-after") ?? null, message, now(), headers?.get("retry-after-ms"), error.code) });
       return true;
     }
     if (status >= 500) { pool.markTransientError(account.id); return true; }

@@ -9,16 +9,16 @@ import type { FastifyBaseLogger } from "fastify";
  * a graceful shutdown, except for the known background faults listed here,
  * which belong to work that already finished and cannot corrupt state.
  */
-const recoverableBackgroundErrorPatterns: ReadonlyArray<RegExp> = [
+const recoverableBackgroundErrors: ReadonlySet<string> = new Set([
   // @temporalio/client's retry interceptor re-issues a call from a timer after
   // the connection it belongs to was closed (seen as an API crash loop while
   // Temporal was restarting).
-  /^Channel has been shut down$/
-];
+  "Channel has been shut down"
+]);
 
 export function isRecoverableBackgroundError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return recoverableBackgroundErrorPatterns.some((pattern) => pattern.test(message));
+  return recoverableBackgroundErrors.has(message);
 }
 
 export interface ProcessGuardOptions {

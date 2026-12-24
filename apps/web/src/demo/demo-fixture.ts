@@ -42,7 +42,6 @@ import type {
   StorageReadiness,
   SystemAnalyticsCliSessionsResponse,
   SystemAnalyticsModelsResponse,
-  SystemAnalyticsOverviewResponse,
   SystemAnalyticsProcessesResponse,
   SystemAnalyticsResourcesResponse,
   TelegramIntegrationStatus,
@@ -80,7 +79,6 @@ export type DemoFixture = {
   codexResetCredits: CodexResetCreditAvailability;
   cliSessionStats: CliSessionStats;
   modelStats: ToolbarModelStats;
-  systemAnalyticsOverview: SystemAnalyticsOverviewResponse;
   systemAnalyticsModels: SystemAnalyticsModelsResponse;
   systemAnalyticsResources: SystemAnalyticsResourcesResponse;
   systemAnalyticsProcesses: SystemAnalyticsProcessesResponse;
@@ -139,7 +137,6 @@ function pane(input: Pick<Pane, "id" | "roomId" | "title" | "mode" | "order"> & 
 }
 
 function createDemoSystemAnalytics(): Pick<DemoFixture,
-  "systemAnalyticsOverview" |
   "systemAnalyticsModels" |
   "systemAnalyticsResources" |
   "systemAnalyticsProcesses" |
@@ -281,7 +278,6 @@ function createDemoSystemAnalytics(): Pick<DemoFixture,
     backfill
   };
   return {
-    systemAnalyticsOverview: { range: "10m", sampledAt: DEMO_FIXED_AT, modelCount: 2, providerCount: 2, runningCliSessions: 2, cpuUsagePercent: 18, memoryUsagePercent: 37.5, swapUsagePercent: 3.1, topEntities: entities, backfill },
     systemAnalyticsModels: models,
     systemAnalyticsResources: resources,
     systemAnalyticsProcesses: processes,

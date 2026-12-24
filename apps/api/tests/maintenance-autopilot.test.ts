@@ -13,10 +13,10 @@ import {
   createCliMaintenanceAutopilotSteps,
   createMemoryReliefStep,
   createStorageCleanupStep,
-  nextScheduledRun,
   summarizeUpdateAll,
   type MaintenanceAutopilotSteps
 } from "../src/maintenance-autopilot.js";
+import { nextScheduledRun } from "../src/next-scheduled-run.js";
 
 const directories: string[] = [];
 afterEach(async () => {

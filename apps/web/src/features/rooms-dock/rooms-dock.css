@@ -102,7 +102,7 @@
 }
 
 .side-surface-room-panel .room-item.selected {
-  background: var(--dock-accent-soft);
+  background: var(--room-selected-soft, var(--dock-accent-soft));
 }
 
 .side-surface-room-panel .room-item.is-expanded {
@@ -193,7 +193,7 @@
   left: 0;
   width: 3px;
   border-radius: var(--space-radius-sm);
-  background: var(--dock-accent);
+  background: var(--room-selected, var(--dock-accent));
 }
 
 /* The dot sits before the room button: a room that needs attention makes it a button to its pane. */
@@ -255,7 +255,7 @@
 
 .side-surface-room-panel .room-item.selected .room-status-dot {
   border-color: transparent;
-  background: var(--dock-accent);
+  background: var(--room-selected, var(--dock-accent));
 }
 
 .side-surface-room-panel .room-item.has-attention .room-status-dot {

@@ -147,8 +147,8 @@ export async function needsYouDossier(readers: DossierReaders, owner: string, id
       const plan = readers.plan ? await readers.plan(owner, planId) : null;
       if (!plan) return { entries: [], empty: readers.plan ? "The plan could not be found: it may have been deleted." : "Plans cannot be read here." };
       const steps = plan.steps ?? [];
-      return { empty: "", entries: [{ label: "Plan", text: `${plan.title ?? plan.text.split("\n")[0]} (${planId})` }, { label: "Active step", text: planStep(plan, text(payload.what) || ask.question) },
-        { label: "Steps", text: steps.map((step) => `${step.order}. ${step.title}${step.completedAt || step.status === "COMPLETED" ? " ✓" : ""}`).join("\n") }] };
+      return { empty: "", entries: [{ label: "Plan", text: `${plan.title ?? plan.text.split("\n")[0]} (${planId})` }, { label: "Active step", text: planStep(plan, payload.step) },
+        { label: "Steps", text: steps.map((step) => `${step.order}. ${step.title}${step.status === "CANCELLED" ? " (cancelled)" : step.completedAt || step.status === "COMPLETED" ? " ✓" : ""}`).join("\n") }] };
     }),
     section("MAIL", async () => {
       if (!named) return { entries: [], empty: "This card names no mail." };

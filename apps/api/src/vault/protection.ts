@@ -61,7 +61,7 @@ export const VAULT_FLOW_IDLE_MS = 5 * 60_000;
 export const VAULT_FLOW_HELD = `This browser is held by another agent's Vault sign-in or authenticator step: wait and retry. The hold ends when that agent closes the flow's tab or after ${VAULT_FLOW_IDLE_MS / 60_000} idle minutes.`;
 type FlowHold = { holder: string; tab: string; at: number };
 export type VaultFlowBrowser = {
-  listPages?(pane: Pane): Promise<{ activePageId: string | null; pages: Array<{ pageId: string; openerPageId?: string | null }> }>;
+  listPages?(pane: Pane): Promise<{ activePageId: string | null; pages: Array<{ pageId: string; url?: string | null; openerPageId?: string | null }> }>;
   activatePage?(pane: Pane, pageId: string, traceId: string, context?: { holderType: "AGENT"; holderId: string }): Promise<unknown>;
 };
 

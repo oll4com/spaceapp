@@ -1,6 +1,9 @@
-import type { CreateRemoteRepositoryInput, GitRemoteRepository, PullRequestStatus, RepositoryIssue, RepositoryListInput, RepositoryProviderAdapter, RepositoryTarget, RepositoryTargetListInput } from "@space/contracts";
+import type { CreateRemoteRepositoryInput, GitRemoteRepository, PullRequestComment, PullRequestDetail, PullRequestJob, PullRequestMergeMethod, PullRequestReviewEvent, PullRequestStatus, RepositoryIssue, RepositoryListInput, RepositoryProviderAdapter, RepositoryTarget, RepositoryTargetListInput } from "@space/contracts";
 import { AdapterBase, array, invalid, numericId, object, permission, repositoryName, requiredTarget, segment, text } from "./base.js";
 import { GitControlError } from "../errors.js";
+
+// GitHub's mergeable_state; "unstable" is a failing or running check. A state it adds later counts as "rules", so it never merges.
+const MERGE_BLOCKS: Record<string, PullRequestDetail["mergeBlock"]> = { clean: null, has_hooks: null, dirty: "conflicts", unstable: "checks", behind: "behind", draft: "draft", unknown: "computing" };
 
 /** GitHub and the compatible Gitea/Forgejo APIs share mapping, never provider identity. */
 export class ForgeAdapter extends AdapterBase implements RepositoryProviderAdapter {
@@ -96,6 +99,59 @@ export class ForgeAdapter extends AdapterBase implements RepositoryProviderAdapt
     return { number: Number(numericId(String(pr.number))), title: typeof pr.title === "string" ? pr.title : "", state: pr.merged_at ? "merged" : pr.state === "open" ? "open" : "closed",
       draft: pr.draft === true, url: this.clone(text(pr.html_url)), checks };
   }
+  async createPullRequest(repository: Pick<GitRemoteRepository, "fullName" | "defaultBranch">, input: { branch: string; title: string; body: string }): Promise<PullRequestStatus> {
+    const parts = repository.fullName.split("/"); if (parts.length !== 2) throw new GitControlError("INVALID_REPOSITORY", "Invalid repository name.");
+    const pr = object(await this.data(`/repos/${parts.map(segment).join("/")}/pulls`, "POST", { title: input.title, body: input.body, head: input.branch, base: repository.defaultBranch }));
+    return { number: Number(numericId(String(pr.number))), title: input.title, state: "open", draft: pr.draft === true, url: this.clone(text(pr.html_url)), checks: null };
+  }
+  private pull(fullName: string, number: number) {
+    const parts = fullName.split("/"); if (parts.length !== 2) throw new GitControlError("INVALID_REPOSITORY", "Invalid repository name.");
+    const repo = `/repos/${parts.map(segment).join("/")}`;
+    return { repo, path: `${repo}/pulls/${numericId(String(number))}` };
+  }
+  private async everyPage(path: string) {
+    const all: ReturnType<typeof object>[] = [];
+    for (let page = 1; ; page++) {
+      const values = array(await this.data(path, "GET", undefined, { per_page: 100, page })).map(object);
+      all.push(...values);
+      if (values.length < 100) return all;
+    }
+  }
+  /** GitHub only: a pull request with its whole conversation, oldest first, and whether it can merge now. */
+  async pullRequestDetail(fullName: string, number: number): Promise<PullRequestDetail> {
+    const { repo, path } = this.pull(fullName, number);
+    const pr = object(await this.data(path)), head = object(pr.head), base = object(pr.base), headSha = text(head.sha), url = this.clone(text(pr.html_url));
+    // The repository inside a pull request answer leaves out its merge settings.
+    const [repository, jobs, general, reviews, lines] = await Promise.all([this.data(repo).then(object), this.jobs(repo, headSha), this.everyPage(`${repo}/issues/${number}/comments`), this.everyPage(`${path}/reviews`), this.everyPage(`${path}/comments`)]);
+    const entry = (value: ReturnType<typeof object>, anchor: string, rest: Partial<PullRequestComment> = {}): PullRequestComment => ({
+      url: `${url}#${anchor}${numericId(String(value.id))}`, author: typeof value.user?.login === "string" ? value.user.login : "ghost", body: typeof value.body === "string" ? value.body : "",
+      createdAt: text(value.created_at ?? value.submitted_at), verdict: null, path: null, line: null, ...rest });
+    const comments = [
+      ...general.map(c => entry(c, "issuecomment-")),
+      // A review without text or verdict only groups line comments, which are listed themselves; PENDING is the user's own unsent draft.
+      ...reviews.filter(r => r.state !== "PENDING" && (r.body || r.state !== "COMMENTED")).map(r => entry(r, "pullrequestreview-", { verdict: r.state })),
+      ...lines.map(c => entry(c, "discussion_r", { path: text(c.path), line: typeof c.line === "number" ? c.line : null }))
+    ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const state = pr.merged_at ? "merged" : pr.state === "open" ? "open" : "closed";
+    const checks = jobs && this.summary(jobs);
+    const block = MERGE_BLOCKS[String(pr.mergeable_state)];
+    return { number, title: typeof pr.title === "string" ? pr.title : "", state, draft: pr.draft === true, url, checks, branch: text(head.ref), base: text(base.ref), headSha, comments, jobs,
+      mergeMethods: ([["squash", repository.allow_squash_merge], ["merge", repository.allow_merge_commit], ["rebase", repository.allow_rebase_merge]] as const).filter(([, allowed]) => allowed === true).map(([method]) => method),
+      mergeBlock: state !== "open" ? "closed" : pr.draft === true ? "draft" : checks?.failed || checks?.pending ? "checks" : block === undefined ? "rules" : block };
+  }
+  async reviewPullRequest(fullName: string, number: number, input: { sha: string; event: PullRequestReviewEvent; body: string }): Promise<void> {
+    await this.data(`${this.pull(fullName, number).path}/reviews`, "POST", { commit_id: input.sha, event: input.event, body: input.body });
+  }
+  async rerunJob(fullName: string, jobId: number): Promise<void> {
+    const parts = fullName.split("/"); if (parts.length !== 2) throw new GitControlError("INVALID_REPOSITORY", "Invalid repository name.");
+    await this.data(`/repos/${parts.map(segment).join("/")}/actions/jobs/${numericId(String(jobId))}/rerun`, "POST", {});
+  }
+  async mergePullRequest(fullName: string, number: number, input: { sha: string; method: PullRequestMergeMethod }): Promise<void> {
+    const detail = await this.pullRequestDetail(fullName, number);
+    if (detail.mergeBlock) throw new GitControlError("PULL_REQUEST_NOT_READY", "The pull request cannot merge now. Reload it to see why.", 409);
+    // GitHub refuses with 409 when the branch moved past `sha`.
+    await this.data(`${this.pull(fullName, number).path}/merge`, "PUT", { sha: input.sha, merge_method: input.method });
+  }
   /** GitHub only: pull request `number`'s head commit and its check runs (Nous's failing-CI trigger). */
   async pullRequestChecks(fullName: string, number: number): Promise<{ sha: string; checks: PullRequestStatus["checks"] }> {
     const parts = fullName.split("/"); if (parts.length !== 2) throw new GitControlError("INVALID_REPOSITORY", "Invalid repository name.");
@@ -110,18 +166,21 @@ export class ForgeAdapter extends AdapterBase implements RepositoryProviderAdapt
       .filter(pr => object(object(pr.head).repo).full_name === fullName)
       .map(pr => ({ number: Number(numericId(String(pr.number))), title: typeof pr.title === "string" ? pr.title : "", url: this.clone(text(pr.html_url)), pullRequest: true as const, branch: text(object(pr.head).ref) }));
   }
-  /** Check-run counts of commit `sha`; null when the token may not read them. */
-  private async checks(repo: string, sha: string): Promise<PullRequestStatus["checks"]> {
+  private async checks(repo: string, sha: string): Promise<PullRequestStatus["checks"]> { const jobs = await this.jobs(repo, sha); return jobs && this.summary(jobs); }
+  private summary(jobs: PullRequestJob[]): NonNullable<PullRequestStatus["checks"]> {
+    const count = (state: PullRequestJob["state"]) => jobs.filter(job => job.state === state).length;
+    return { passed: count("passed"), failed: count("failed"), pending: count("pending"), failedUrl: jobs.find(job => job.state === "failed")?.url ?? null };
+  }
+  /** Check runs of commit `sha`; null when the token may not read them. */
+  private async jobs(repo: string, sha: string): Promise<PullRequestJob[] | null> {
     try {
-      // shortcut: counts cover the first 100 check runs, the pull request page lists the rest; page if a repo runs more.
+      // shortcut: the first 100 check runs, the pull request page lists the rest; page if a repo runs more.
       const runs = array(object(await this.data(`${repo}/commits/${segment(sha)}/check-runs`, "GET", undefined, { per_page: 100 })).check_runs).map(object);
-      const checks = { passed: 0, failed: 0, pending: 0, failedUrl: null as string | null };
-      for (const run of runs) {
-        if (run.status !== "completed") checks.pending++;
-        else if (["success", "neutral", "skipped"].includes(run.conclusion)) checks.passed++;
-        else { checks.failed++; checks.failedUrl ??= typeof run.html_url === "string" ? this.clone(run.html_url) : null; }
-      }
-      return checks;
+      return runs.map(run => ({
+        id: Number(run.id), name: typeof run.name === "string" ? run.name : "",
+        state: run.status !== "completed" ? "pending" : ["success", "neutral", "skipped"].includes(run.conclusion) ? "passed" : "failed",
+        url: typeof run.html_url === "string" ? this.clone(run.html_url) : null, canRerun: run.status === "completed" && run.app?.slug === "github-actions"
+      }));
     } catch (error) { if (!(error instanceof GitControlError) || ![403, 404].includes(error.statusCode)) throw error; return null; }
   }
   /** GitHub only: open issues, newest first; the issues API also returns pull requests, kept (marked) only for a label read (Nous's trigger). */

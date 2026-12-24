@@ -2,7 +2,7 @@
 // Builds the all-months memory archive snapshot out of process so a long build never blocks the
 // Space API event loop. Usage:
 //   node archive-build-cli.js --memory-dir <docs root> --index <docs root>/space_memory.md \
-//     --root <install root>/var/memory-graph [--filename snapshot-all-months.json] [--generated-at <iso>]
+//     --root <install root>/var/memory-graph [--monthly <one month's file>] [--filename snapshot-all-months.json] [--generated-at <iso>]
 // (the docs and install roots are SPACE_DOCS_ROOT and SPACE_INSTALL_ROOT in @space/contracts)
 import { ALL_MONTHS_SNAPSHOT_FILENAME, buildMemoryGraphArchiveSnapshot } from "./archive-build.js";
 
@@ -25,6 +25,7 @@ async function main(): Promise<void> {
   const snapshot = await buildMemoryGraphArchiveSnapshot({
     memoryDir,
     indexPath,
+    monthlyPath: argumentValue("monthly") ?? undefined,
     rootDir,
     generatedAt,
     filename: argumentValue("filename") ?? ALL_MONTHS_SNAPSHOT_FILENAME

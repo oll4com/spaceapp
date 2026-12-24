@@ -52,7 +52,7 @@ export const dotGoalSchema = z.object({
   usage: dotGoalUsageSchema,
   status: dotGoalStatusSchema,
   statusReason: z.string().max(1000).nullable(),
-  steering: z.array(dotGoalSteeringSchema).max(50),
+  steering: z.array(dotGoalSteeringSchema),
   evidence: z.array(dotGoalEvidenceSchema).max(10).nullable(),
   workflowId: z.string().min(1).max(300),
   createdAt: z.iso.datetime(),

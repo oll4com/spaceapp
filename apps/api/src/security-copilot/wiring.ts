@@ -5,6 +5,7 @@ import { InMemorySecurityCopilotRepository, PostgresSecurityCopilotRepository, t
 import { makeSpaceId, SpaceConflictError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { clearIdleClaudeSession, submitCliPrompt } from "../cli-prompt-submit.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
+import { startPaneWorkTrigger } from "../pane-work-trigger.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { NotificationService } from "../notifications/service.js";
@@ -112,12 +113,11 @@ export function registerSecurityCopilot(app: FastifyInstance, deps: SecurityCopi
     };
     const first = setTimeout(pass, FIRST_WATCH_MS);
     const timer = setInterval(pass, WATCH_EVERY_MS);
-    // Queue item 33: a waiting brief is typed within a minute, not at the next 30-minute pass.
-    const briefs = setInterval(() => void service.kickBriefs().catch((error: unknown) => deps.log.warn({ err: error }, "Security Copilot brief kick failed")), 60_000);
+    // Queue item 33: a waiting brief is typed when the pane frees, not at the next 30-minute pass.
+    startPaneWorkTrigger(app, { eventBus, store, mode: "SECURITY_COPILOT", updated: "SECURITY_COPILOT_UPDATED", run: service.kickBriefs, warn: (error) => deps.log.warn({ err: error }, "Security Copilot brief kick failed") });
     first.unref();
     timer.unref();
-    briefs.unref();
-    app.addHook("onClose", async () => { clearTimeout(first); clearInterval(timer); clearInterval(briefs); });
+    app.addHook("onClose", async () => { clearTimeout(first); clearInterval(timer); });
   }
   return service;
 }

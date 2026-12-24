@@ -5,7 +5,7 @@ import {
   codexAppServerTurnSmokeInputSchema, type LaunchReadinessRequirement, launchReadinessSchema,
   observabilitySnapshotSchema, paginationRequestSchema, serviceRestartRequestSchema, serviceRestartResponseSchema,
   spaceCapabilitySnapshotSchema, type StorageReadiness, storageReadinessSchema, systemHealthHistorySchema,
-  systemHealthRangeSchema, systemHealthSnapshotSchema, systemTopologySnapshotSchema, workerReadinessSchema
+  systemHealthRangeSchema, systemHealthSnapshotSchema, workerReadinessSchema
 } from "@space/contracts";
 import { makeSpaceId, nowIso, type SpaceStore } from "@space/runtime";
 import type { AuthConfig } from "./auth.js";
@@ -24,7 +24,6 @@ import {
 } from "./service-restarts.js";
 import type { SpaceCapabilityInventoryCollector } from "./space-capability-inventory.js";
 import type { SystemHealthMonitor } from "./system-health-service.js";
-import type { SystemTopologyService } from "./system-topology-service.js";
 import type { WorkerReadinessChecker } from "./worker-readiness.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -419,7 +418,7 @@ export function registerAdminIntegrationRoutes(app: FastifyInstance, options: {
 }
 
 /**
- * ADMIN smoke checks (memory embedding, Codex App Server), service restarts, health, topology, storage,
+ * ADMIN smoke checks (memory embedding, Codex App Server), service restarts, health, storage,
  * observability, worker and launch readiness; the parent retains authentication, CSRF, errors and rate limits.
  */
 export function registerAdminOperationsRoutes(app: FastifyInstance, options: {
@@ -432,13 +431,12 @@ export function registerAdminOperationsRoutes(app: FastifyInstance, options: {
   storageReadinessChecker: () => Promise<StorageReadiness>;
   cliRuntimeVisibility: CliRuntimeVisibilityPolicy;
   healthMonitor: SystemHealthMonitor;
-  systemTopologyService: SystemTopologyService;
   serviceRestarter: CoreServiceRestarter;
   serviceRestartCooldownPath: string;
   routeOptions: Pick<RouteShorthandOptions, "config">;
 }) {
   const { apiStartedAt, config, auth, store, observability, workerReadinessChecker, storageReadinessChecker,
-    cliRuntimeVisibility, healthMonitor, systemTopologyService, serviceRestarter, serviceRestartCooldownPath,
+    cliRuntimeVisibility, healthMonitor, serviceRestarter, serviceRestartCooldownPath,
     routeOptions: defaultRouteRateLimitOptions } = options;
   let serviceRestartInFlight = false;
   app.post("/api/admin/memory/embedding-smoke", defaultRouteRateLimitOptions, async (request) => {
@@ -616,16 +614,6 @@ export function registerAdminOperationsRoutes(app: FastifyInstance, options: {
     const { range } = z.object({ range: systemHealthRangeSchema.default("10m") }).strict().parse(request.query);
     reply.header("Cache-Control", "no-store");
     return systemHealthHistorySchema.parse(await healthMonitor.history(range));
-  });
-  app.get("/api/admin/system-analytics/topology", { config: { rateLimit: { max: 180, timeWindow: "1 minute" } } }, async (request, reply) => {
-    if (request.user?.role !== "ADMIN") return sendApiError(reply, 403, "ADMIN_REQUIRED", "System topology requires the ADMIN role.");
-    reply.header("Cache-Control", "no-store");
-    return systemTopologySnapshotSchema.parse(await systemTopologyService.snapshot());
-  });
-  app.get("/api/admin/topology", { config: { rateLimit: { max: 180, timeWindow: "1 minute" } } }, async (request, reply) => {
-    if (request.user?.role !== "ADMIN") return sendApiError(reply, 403, "ADMIN_REQUIRED", "System topology requires the ADMIN role.");
-    reply.header("Cache-Control", "no-store");
-    return systemTopologySnapshotSchema.parse(await systemTopologyService.snapshot());
   });
   app.get("/api/admin/storage", defaultRouteRateLimitOptions, async () => storageReadinessSchema.parse(await storageReadinessChecker()));
   app.get("/api/admin/observability", defaultRouteRateLimitOptions, async () => observabilitySnapshotSchema.parse(observability.snapshot()));

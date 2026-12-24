@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { copilotRunStartSchema } from "./copilot.js";
+import { copilotNextStartSchema, copilotRunStartSchema } from "./copilot.js";
 import { needsYouAboutWhy } from "./notifications.js";
-import { marketingWordingIssues } from "./marketing-copilot.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
 import { revisionHasNote } from "./copilot-rules.js";
 import { cliEgressRouteIds, cliEgressRouteNames } from "./cli-egress-catalog.js";
@@ -485,7 +484,8 @@ export const freelanceRunViewSchema = z.object({
   /** Operator 19/12: every run of this pane active in the last 24 hours, summed, so the header does not drop to 0 on each new run. */
   last24h: freelanceRunCountersSchema.optional(),
   /** The latest start or resume of the active run; null when it predates 19/12 or no run is active. */
-  started: copilotRunStartSchema.nullable().optional()
+  started: copilotRunStartSchema.nullable().optional(),
+  next: copilotNextStartSchema.nullable().optional()
 }).strict();
 export type FreelanceRunView = z.infer<typeof freelanceRunViewSchema>;
 
@@ -550,8 +550,7 @@ const OFF_PLATFORM_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
   // "Telegram bot" or "WhatsApp API" is product wording (operator 14/11: such jobs get proposals); "on Telegram", a handle or a t.me link is contact.
   { id: "messenger", pattern: new RegExp(`\\b(?:telegram|whats\\s?app|skype|discord|wechat|viber)\\b${MESSENGER_PRODUCT}`, "i") },
   { id: "messenger-handle", pattern: /(?:^|[\s(,:;])@[A-Za-z][A-Za-z0-9_]{4,31}\b(?![/.@-])/ },
-  { id: "messenger-link", pattern: /\b(?:t\.me|telegram\.me|telegram\.dog)\/\S/i },
-  { id: "off-platform-payment", pattern: /\b(?:pay(?:ment)?\s+(?:me\s+)?(?:directly|outside|off[- ]platform)|paypal|western union|wire (?:me|it) directly)\b/i }
+  { id: "messenger-link", pattern: /\b(?:t\.me|telegram\.me|telegram\.dog)\/\S/i }
 ];
 // A link with a scheme or www, or a bare domain on a common TLD (lowercase TLD, so "ASP.NET" is not one; "Node.js" is no TLD here).
 // Labels bounded at DNS's 63 chars and 127 labels: unbounded, a long dotted or hyphenated run took seconds (CodeQL polynomial-redos).
@@ -570,26 +569,17 @@ export function freelanceOffPlatformIssues(text: string, channel: FreelanceChann
   return [...issues];
 }
 /**
- * What keeps a message from going out on its own: unqualified absolute claims (the Marketing Copilot rules), contact, payment
- * or links outside the platform (freelanceOffPlatformIssues), and a proposal's hourly bid under the floor.
+ * What keeps a message from going out on its own, besides its claims and off-platform payment (copilot-wording.ts): contact or links outside
+ * the platform (freelanceOffPlatformIssues), and a proposal's hourly bid under the floor.
  */
 export function freelanceWordingIssues(text: string, input: { channel: FreelanceChannel; bid?: FreelanceBid | null; rateFloorHourly?: number }): string[] {
-  const issues = new Set([...marketingWordingIssues(text), ...freelanceOffPlatformIssues(text, input.channel)]);
-  if (input.bid?.type === "HOURLY" && input.bid.amount < (input.rateFloorHourly ?? 20)) issues.add("below-rate-floor");
-  return [...issues];
+  const issues = freelanceOffPlatformIssues(text, input.channel);
+  if (input.bid?.type === "HOURLY" && input.bid.amount < (input.rateFloorHourly ?? 20)) issues.push("below-rate-floor");
+  return issues;
 }
 
 /** Signs of a scam in a job post or a client's message (Research Council 2026-10-14): such leads need the operator. */
-export const FREELANCE_SCAM_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
-  { id: "move-to-messenger", pattern: new RegExp(`\\b(?:telegram|whats\\s?app|wechat|skype)\\b${MESSENGER_PRODUCT}`, "i") },
-  { id: "unpaid-test", pattern: /\b(?:unpaid|free)\s+(?:test|trial|sample)\b|\btest task\b[^.]{0,60}\b(?:unpaid|free|no pay)/i },
-  { id: "cheque-or-equipment", pattern: /\b(?:cheque|check deposit|buy (?:the )?equipment|purchase (?:the )?equipment|gift cards?)\b/i },
-  { id: "crypto-only", pattern: /\b(?:paid|pay(?:ment)?) (?:only )?in (?:crypto|usdt|bitcoin|btc|eth)\b|\bcrypto only\b/i },
-  { id: "account-use", pattern: /\b(?:use|rent|borrow) (?:your|ur) (?:upwork |fiverr )?account\b|\baccount (?:rental|sharing)\b/i }
-];
-export function freelanceScamSignals(text: string): string[] {
-  return FREELANCE_SCAM_RULES.filter((rule) => rule.pattern.test(text)).map((rule) => rule.id);
-}
+export const FREELANCE_SCAM_SIGNALS = ["move-to-messenger", "unpaid-test", "cheque-or-equipment", "crypto-only", "account-use"] as const;
 
 // ---- mailbox --------------------------------------------------------------------------------------
 /** The IMAP work mailbox the copilot reads codes, job alerts and client notifications from. */

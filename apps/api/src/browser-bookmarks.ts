@@ -27,9 +27,6 @@ export interface BrowserBookmarkImportCandidate {
   url: string;
 }
 
-const maxImportCandidates = 500;
-const maxImportTraversalNodes = 10000;
-
 function defaultBookmarksFile(): ChromeBookmarksFile {
   return {
     roots: {
@@ -133,13 +130,8 @@ function normalizeBookmarkTitle(value: unknown, fallback: string): string {
   return (title || fallback).slice(0, 300);
 }
 
-function collectImportCandidates(node: ChromeBookmarkNode | undefined, output: BrowserBookmarkImportCandidate[], state: { visited: number; skipped: number }) {
-  if (!node || output.length >= maxImportCandidates) return;
-  state.visited += 1;
-  if (state.visited > maxImportTraversalNodes) {
-    state.skipped += 1;
-    return;
-  }
+function collectImportCandidates(node: ChromeBookmarkNode | undefined, output: BrowserBookmarkImportCandidate[], state: { skipped: number }) {
+  if (!node) return;
   if (node.type === "url") {
     if (typeof node.url === "string" && node.url.trim()) {
       output.push({
@@ -161,7 +153,7 @@ export function parseChromeBookmarksImport(buffer: Buffer): { bookmarks: Browser
   }
   const file = parsed as ChromeBookmarksFile;
   const bookmarks: BrowserBookmarkImportCandidate[] = [];
-  const state = { visited: 0, skipped: 0 };
+  const state = { skipped: 0 };
   for (const root of Object.values(file.roots ?? {})) collectImportCandidates(root, bookmarks, state);
   return { bookmarks, skippedCount: state.skipped };
 }
@@ -211,7 +203,7 @@ export async function importManagedBrowserBookmarks(
   let nextId = maxBookmarkId(data) + 1;
   let importedCount = 0;
   let skippedCount = input.skippedCount ?? 0;
-  for (const candidate of input.bookmarks.slice(0, maxImportCandidates)) {
+  for (const candidate of input.bookmarks) {
     if (existingUrls.has(candidate.url)) {
       skippedCount += 1;
       continue;
@@ -226,9 +218,6 @@ export async function importManagedBrowserBookmarks(
     folder.children!.push(bookmark);
     existingUrls.add(candidate.url);
     importedCount += 1;
-  }
-  if (input.bookmarks.length > maxImportCandidates) {
-    skippedCount += input.bookmarks.length - maxImportCandidates;
   }
   await writeBookmarksFile(session.profilePath, data);
   const list = await listManagedBrowserBookmarks(session);

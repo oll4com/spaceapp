@@ -28,7 +28,7 @@ export async function nousSigninCard({ options, repository, mailContext, withBro
   // A sign-in, bot-check or handoff card waits until something shows the site's account; null means no list (no Vault or agent access off), which cannot be told apart (plan clipboard:1NF6u6gcCwtj).
   const vaultItems = async (owner: string, site: string) => {
     if (!options.vault) return null;
-    const listed = await options.vault.agent.call({ owner, paneId: "nous", roomId: "", path: "list", body: { site }, traceId: "account-hold" }) as { items?: Array<{ fields?: string[]; card?: string }> };
+    const listed = await options.vault.agent.call({ owner, paneId: "nous", roomId: "", path: "list", body: { site }, traceId: "account-hold" }) as { items?: Array<{ handle: string; fields?: string[]; card?: string }> };
     return Array.isArray(listed.items) ? listed.items : null;
   };
   // A card is listed for every site: it is no login there.
@@ -59,7 +59,12 @@ export async function nousSigninCard({ options, repository, mailContext, withBro
       return event ? { ...event.metadata as Omit<ChallengeAttempt, "at">, at: event.createdAt } : null;
     },
     agentCards: (owner, paneId) => allNotifications(options.notifications.list, owner, { status: "ALL", source: "AGENT", kind: "NEEDS_YOU", paneId }), captchaHandoff: async (paneId) => openCaptchaHandoff(await store.listBrowserHandoffRequests(input.roomId ?? undefined), paneId),
-    vaultCards: async (owner) => (await vaultItems(owner, ""))?.filter((item) => item.card).length ?? null }, input);
+    vaultCards: async (owner) => (await vaultItems(owner, ""))?.filter((item) => item.card).length ?? null,
+    vaultCardTried: async (owner, paneId, since) => {
+      const cards = new Set((await vaultItems(owner, ""))?.filter((item) => item.card).map((item) => item.handle));
+      const { entries } = await options.vault!.agent.call({ owner, paneId, roomId: "", path: "audit", body: { limit: 50 }, traceId: "account-hold" }).catch(() => ({})) as { entries?: Array<{ at: string; action: string; itemId: string | null }> };
+      return Boolean(entries?.some((entry) => entry.action === "FILL" && entry.itemId && cards.has(entry.itemId) && Date.parse(entry.at) >= since));
+    } }, input);
   if (notNeeded) return { text: notNeeded, label: "Not needed: focus only when needed" };
   // A sign-in the Vault holds waits for the agent's fill and masked readout; no reset or recovery card while the stored sign-in works, unless the operator's order in `checked` overrides (nous_msg:fe72e061).
   const working = await workingSigninHold(siteSigninsFor(store), input.ownerUserId, card,

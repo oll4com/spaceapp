@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { changeReleaseTrain, releaseTrainInputSchema, type ReleaseTrainActor } from "../src/release-trains.js";
+import { kindRead } from "./support/text-read-fake.js";
 
 /**
  * Nous's gates, pinned in one place (plan clipboard:L7RgHsveHbcR step 3): Nous upgrades itself, but never widens these by
@@ -134,6 +135,7 @@ describe("Nous's gates", () => {
   it("reads a bare yes or no in words as the operator's decision, and leaves conditions as words (operator gap 2026-10-24)", async () => {
     // Φ1.3: no word list reads a yes or a no; words go to Nous and only an answer id (button or space_record_operator_answer) runs the action.
 
+    const onDecisionWords = vi.fn(async () => undefined);
     const executeAction = vi.fn(async () => "ran");
     const repository = new InMemoryNousRepository();
     const service = createNousService({
@@ -142,7 +144,8 @@ describe("Nous's gates", () => {
       world: async () => ({ text: "world", overview: {} }),
       settings: async () => ({ enabled: false, maxTurnsPerHour: 20 }),
       notifications: { raise: vi.fn(async () => null), resolve: vi.fn(async () => 0) },
-      executeAction
+      executeAction,
+      onDecisionWords
     } as unknown as NousServiceDeps);
     const owner = "user:operator";
     const ask = (title: string, action = true) => service.ask({ ownerUserId: owner, category: "EXTERNAL", title, body: "", options: ["Send", "Hold"], recommendation: "send", refs: {},
@@ -153,6 +156,7 @@ describe("Nous's gates", () => {
     expect(words).toMatchObject({ status: "OPEN", answer: null, outcome: null });
     const forwarded = (await repository.listMessages(owner, 50)).find((message) => message.kind === "OPERATOR");
     expect(forwarded).toMatchObject({ content: `Answer to decision ${words.id} "Send the proposal to Delta?":\nναι, και πες μου πότε`, meta: { person: true } });
+    expect(onDecisionWords.mock.calls).toEqual([[owner, words.id, forwarded!.id]]);
     // The chosen answer's id decides: approve runs the action, decline closes it unrun, an option of its own answers with its label.
     const yes = await service.answer(owner, (await ask("Send the proposal to Acme?")).id, { answer: "ANSWER", optionId: "approve", text: "και πες μου πότε" });
     expect(yes).toMatchObject({ status: "APPROVED", answer: "και πες μου πότε", outcome: "ran" });
@@ -173,7 +177,7 @@ describe("Nous's gates", () => {
 
   it("2026-11-28 REVIEW (Loom, server order): a decision with no body or naming files in Agent Files without refs.files is held, nothing asked", async () => {
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:w", status: "OPEN", title: input.title }));
-    const tools = createNousTools({ ask, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
+    const tools = createNousTools({ ask, classify: kindRead("SAYS_ATTACHED", "Agent Files"), rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:w1", callId: "toolu_w", traceId: "trace:w" };
     const decide = (body: string) => tools.execute("space_ask_operator", { category: "DIRECTION", title: "Order the KVM server?", body, recommendation: "Yes.", prediction: { optionId: "approve", confidence: 70 },
       checked: ["Dana's report: the order is an operator step"] }, ctx);
@@ -185,7 +189,8 @@ describe("Nous's gates", () => {
 
   it("operator nous_msg:9e8947ef (4/12, the CV v9 card with no CV): a decision to approve a document carries it; the files its words name go in refs.files", async () => {
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:cv", status: "OPEN", title: input.title }));
-    const tools = createNousTools({ ask, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
+    let reads = kindRead("APPROVE_DOCUMENT", "βιογραφικό");
+    const tools = createNousTools({ ask, classify: (input) => reads(input), rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:cv", callId: "toolu_cv", traceId: "trace:cv" };
     const decide = (body: string) => tools.execute("space_ask_operator", { category: "DIRECTION", title: "Εγκρίνεις το βιογραφικό v9;", body, recommendation: "Ναι.", prediction: { optionId: "approve", confidence: 70 },
       checked: ["Eva/Cody report 07:14: v9 draft ready"] }, ctx);
@@ -193,11 +198,16 @@ describe("Nous's gates", () => {
     expect(ask).not.toHaveBeenCalled();
     expect((await decide("Το νέο βιογραφικό: artifact:6jFUdN6Whaxw, αλλαγές στο artifact:2fHYRm6kRBCf.")).ok).toBe(true);
     expect(ask.mock.calls[0]![0]).toMatchObject({ refs: { files: ["artifact:6jFUdN6Whaxw", "artifact:2fHYRm6kRBCf"] } });
+    // No answer from the model, or an unsure one, holds nothing (Φ6 (55)).
+    for (const answer of [null, { kind: "APPROVE_DOCUMENT", confidence: 0.6 }]) {
+      reads = (async () => answer) as typeof reads;
+      expect((await decide("Το νέο βιογραφικό για το Job Copilot.")).ok).toBe(true);
+    }
   });
 
   it("Nous turn 1/12 04:10 BKK: a pane answer whose body names Agent Files in passing sends no file and is not held for one", async () => {
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:pa", status: "OPEN", title: input.title }));
-    const tools = createNousTools({ ask, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
+    const tools = createNousTools({ ask, classify: kindRead("SAYS_ATTACHED", "Agent Files"), rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
     const result = await tools.execute("space_ask_operator", { category: "DESTRUCTIVE", title: "Answer Andy's tab menu with 1?",
       body: "Andy's menu mentions Agent Files; option 1 (no change, report only) publishes nothing.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 },
       action: { type: "PANE_TEXT", mode: "ANSWER", roomId: "room:gates1", paneId: "pane:andy", text: "1" }, checked: ["Andy's screen: the Tab fix menu"] },
@@ -216,7 +226,7 @@ describe("Nous's gates", () => {
       const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:f", status: "OPEN", title: input.title }));
       const tools = createNousTools({ ask, files, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
       const ctx = { owner: "user:operator", turnId: "nous_turn:f1", callId: "toolu_f", traceId: "trace:f" };
-      const send = (paths: string[]) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the Example mail", body: "The mail below.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 },
+      const send = (paths: string[]) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the Example mail", action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, body: "The mail below.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 },
         refs: { files: paths }, checked: ["The thread in Gmail: the client asked for the price list."] }, ctx);
       const refused = await send(["mail-ok.md", "mail-private.md"]);
       // Daily errors 13/11: a private file is a refusal, and a missing one (Daily Nous errors 13/11 evening) too, with the nearest names.
@@ -252,7 +262,7 @@ describe("Nous's gates", () => {
       const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:r28", status: "OPEN", title: input.title }));
       const tools = createNousTools({ ask, files, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
       const ctx = { owner: "user:operator", turnId: "nous_turn:r28", callId: "toolu_r28", traceId: "trace:r28" };
-      const send = (paths: string[]) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Post the demo video", body: "The video below.",
+      const send = (paths: string[]) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Post the demo video", action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, body: "The video below.",
         recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 }, refs: { files: paths }, checked: ["Agent Files: the 1-minute cut the operator asked for."] }, ctx);
       const byPath = await send(["signed.pdf"]);
       // Daily Nous errors 14/11 (19:52 a png by path): the answer is the call, so it is a refusal.
@@ -298,7 +308,7 @@ describe("Nous's gates", () => {
         await writeFile(join(dir, "signed.pdf"), bytes);
         expect(await files.decisionFiles("user:operator", [pdf.id])).toEqual([expect.objectContaining({ binary: true, truncated: false, total: null,
           text: expect.stringContaining("opens it in Agent Files"), file: { name: "signed.pdf", mimeType: "application/pdf", size: bytes.length, preview: "PDF" } })]);
-        const result = await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the signed PDF", body: "The signed document.",
+        const result = await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the signed PDF", action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, body: "The signed document.",
           recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 }, refs: { files: [pdf.id] }, checked: ["Agent Files: the signed document is ready."] },
         { owner: "user:operator", turnId: "nous_turn:r65", callId: "toolu_r65", traceId: "trace:r65" });
         expect(result.ok, result.result).toBe(true);
@@ -325,7 +335,7 @@ describe("Nous's gates", () => {
       const files = createNousFiles({ root, artifactRoot: root, rooms: async () => [], listArtifacts: async () => [], getArtifact: async () => { throw new Error("none"); } });
       const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:h18", status: "OPEN", title: input.title }));
       const tools = createNousTools({ ask, files, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
-      await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the fix mail", body: "The mail.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 }, checked: ["Gmail: Maria asked 27/10"],
+      await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the fix mail", action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, body: "The mail.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 }, checked: ["Gmail: Maria asked 27/10"],
         refs: { files: ["mail.md"], fileHashes: [{ ref: "mail.md", sha256: "0".repeat(64), size: 1 }] } }, { owner: "user:operator", turnId: "nous_turn:h", callId: "toolu_h", traceId: "trace:h" });
       const asked = (ask.mock.calls[0] as unknown as [{ refs: { fileHashes: Array<{ ref: string; sha256: string; size: number }> } }])[0].refs.fileHashes;
       expect(asked).toEqual([{ ref: "mail.md", sha256: createHash("sha256").update("Dear Maria, the feed is fixed.").digest("hex"), size: 30 }]);
@@ -607,7 +617,7 @@ describe("Nous's gates", () => {
     const tools = createNousTools({ ask, withdraw, decisions: async () => decisions, rooms: async () => [], listPanes: async () => [] } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:r37", callId: "toolu_r37", traceId: "trace:r37" };
     const question = (replaces?: string) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the free-server applications, all 47 texts",
-      body: "All in one.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 85 }, checked: ["The report: 47 texts ready"], ...(replaces ? { replaces } : {}) }, ctx);
+      action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, body: "All in one.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 85 }, checked: ["The report: 47 texts ready"], ...(replaces ? { replaces } : {}) }, ctx);
     expect(await question()).toMatchObject({ ok: false, refused: true, display: "nous_decision:f308fe72 already asks this" });
     // Daily Nous errors 14/11: a replaces naming no open decision is dropped and the ask goes on (here the twin of f308fe72 still holds it).
     expect(await question("nous_decision:unknown1")).toMatchObject({ ok: false, refused: true, display: "nous_decision:f308fe72 already asks this" });
@@ -635,7 +645,7 @@ describe("Nous's gates", () => {
     const declined = { id: "nous_decision:declined1", ownerUserId: "user:operator", category: "EXTERNAL", title: "Restart the build VM", body: "", options: [],
       recommendation: null, refs: {}, action: null, status: "DECLINED", answer: "No: not before 18:00", outcome: null, createdAt: new Date(Date.now() - 60_000).toISOString(), answeredAt: null };
     const tools = createNousTools({ ask, withdraw, decisions: async () => [declined], rooms: async () => [], listPanes: async () => [] } as unknown as NousToolDeps);
-    const asked = await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Restart the build VM at 18:00", body: "At 18:00.",
+    const asked = await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Restart the build VM at 18:00", action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, body: "At 18:00.",
       recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 }, checked: ["The VM: idle"], replaces: "nous_decision:declined1" },
     { owner: "user:operator", turnId: "nous_turn:r37b", callId: "toolu_r37b", traceId: "trace:r37b" });
     expect(asked).toMatchObject({ ok: true, result: expect.stringContaining('nous_decision:declined1 was already DECLINED ("No: not before 18:00"): nothing replaced.') });
@@ -704,11 +714,11 @@ describe("Nous's gates", () => {
     expect(ask).not.toHaveBeenCalled();
     expect((await question("Send the Upwork proposal to Acme", { action: send })).ok).toBe(true);
     // Words with no scope hold nothing past the hour, whatever they say.
-    expect((await question("Renew the Hetzner storage box today")).ok).toBe(true);
+    expect((await question("Renew the Hetzner storage box today", { action: send })).ok).toBe(true);
     // The operator raising it in their own turn asks; another subject asks.
     expect((await question("Temu/Will Zhu: αποστολή απάντησης για WhatsApp συντονισμό", { action: send },
       { reason: "OPERATOR", operatorMessage: { id: "nous_msg:temu0001", content: "στείλε τελικά στον Will", person: true } })).ok).toBe(true);
-    expect((await question("Pick the Upwork niche")).ok).toBe(true);
+    expect((await question("Pick the Upwork niche", { category: "DIRECTION" })).ok).toBe(true);
     expect(ask).toHaveBeenCalledTimes(4);
   });
 
@@ -809,13 +819,14 @@ describe("Nous's gates", () => {
     // 12d23d83, f203a999, 78c1fa7b: a send with a kind and no action reached the operator with maySend ON.
     const send = { category: "EXTERNAL", title: "Send the reply to Anna", body: "The reply.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 90 }, checked: ["Gmail: Anna asked"], refs: { sendKind: "mail-reply" } };
     expect(await tools.execute("space_ask_operator", send, ctx)).toMatchObject({ ok: false, refused: true, display: "maySend covers this send" });
+    const withAction = { ...send, action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } } };
     expect(ask).not.toHaveBeenCalled();
     // 3/12 REVIEW (ElevenLabs, HeyGen): a draft the operator asked to preview first is his card (operatorReadsFirst), never a send maySend runs.
     for (const body of ["Preview only: the operator asked to see the draft before it is sent.", "Δείξε μου πρώτα το πρόχειρο, μην το στείλεις.", "Θέλω να το δω πρώτα.", "Πριν φύγει θα το διαβάσω."]) {
-      expect(await tools.execute("space_ask_operator", { ...send, body }, ctx)).toMatchObject({ ok: true });
+      expect(await tools.execute("space_ask_operator", { ...withAction, body }, ctx)).toMatchObject({ ok: true });
       expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: expect.objectContaining({ sendKind: "mail-reply", operatorReadsFirst: true }) }), expect.anything());
     }
-    expect(await tools.execute("space_ask_operator", { ...send, refs: { sendKind: "mail-reply", operatorReadsFirst: true } }, ctx)).toMatchObject({ ok: true });
+    expect(await tools.execute("space_ask_operator", { ...withAction, refs: { sendKind: "mail-reply", operatorReadsFirst: true } }, ctx)).toMatchObject({ ok: true });
     ask.mockClear();
     // The preview asked for in the dialogue (ElevenLabs 2/12 17:20Z) holds the later ask that does not say it; an unreadable dialogue holds too.
     const said = { message: { id: "nous_msg:preview", content: "Να δω το κείμενο της Anna πριν σταλεί", createdAt: "2026-12-02T17:20:00.000Z" }, replies: [] };
@@ -823,7 +834,7 @@ describe("Nous's gates", () => {
     for (const load of [async () => ({ requests: [said], orders: [], approved: [] }), async () => { throw new Error("down"); }]) {
       const held = createNousTools({ ask, rooms: async () => [], listPanes: async () => [], coversApproval: async () => true,
         previewHold: (_owner: string, input: Parameters<typeof previewHold>[1]) => previewHold(load as never, input) } as unknown as NousToolDeps);
-      expect(await held.execute("space_ask_operator", toAnna, ctx)).toMatchObject({ ok: true });
+      expect(await held.execute("space_ask_operator", { ...withAction, ...toAnna }, ctx)).toMatchObject({ ok: true });
       expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: expect.objectContaining({ operatorReadsFirst: true }) }), expect.anything());
     }
     const free = createNousTools({ ask, rooms: async () => [], listPanes: async () => [], coversApproval: async () => true,
@@ -832,7 +843,7 @@ describe("Nous's gates", () => {
       .toMatchObject({ ok: false, display: "maySend covers this send" });
     ask.mockClear();
     covers = false;
-    expect(await tools.execute("space_ask_operator", send, ctx)).toMatchObject({ ok: true });
+    expect(await tools.execute("space_ask_operator", withAction, ctx)).toMatchObject({ ok: true });
     expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: expect.not.objectContaining({ operatorReadsFirst: true }) }), expect.anything());
   });
 
@@ -1322,7 +1333,7 @@ describe("Nous's gates", () => {
       const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
       const { open, closedSince, ...rest } = deps;
       const tools = createNousTools({ rooms: async () => [{ id: "room:alex0001", name: "Alex" }], listPanes: async () => [dana, max], paneNotices: { notify, ...(open ? { open } : {}), ...(closedSince ? { closedSince } : {}) },
-        ...rest } as unknown as NousToolDeps);
+        classify: kindRead("PHONE_NUMBER", "Ποιο τηλέφωνο γράφω", "What is your phone number?", "Which phone should I enter", "ο αριθμός του κινητού σου"), ...rest } as unknown as NousToolDeps);
       const card = (pane: string, item: Record<string, unknown>, checked = ["Space Memory: looked"]) => tools.execute("space_notify_operator", { room: "Alex", pane, title: `${pane} needs you`, items: [{ hands: "SIGN_IN", ...item }],
         checked }, ctx);
       return { tools, notify, card };
@@ -1412,8 +1423,8 @@ describe("Nous's gates", () => {
       expect(await card("Dana", { hands: undefined, text: "Άνοιξε τον σύνδεσμο του X για το post", steps: ["Open the post's link in the Main room", "Read the post"] })).toMatchObject({ ok: false, result: expect.stringContaining("hands") });
       expect((await card("Dana", { text: "Sign in to skroutz.gr for the return", steps: ["Open https://www.skroutz.gr/login", "Sign in"] })).ok).toBe(true);
       expect((await card("Dana", { text: x.text, ruleDiffers: "This is the second X account, not the Vault's", steps: ["Open the X app", "Sign in as @oll4news"] })).ok).toBe(true);
-      // 13/11: an account's name («login Mach 301») in an office ERP card for example.org's orders asks no sign-in; asking to enter the password does.
-      expect((await card("Dana", { text: "Το γραφείο (login Mach 301) κόβει στο ERP τα τιμολόγια των δεμάτων του example.org", question: "Το έδωσες στο γραφείο;",
+      // 13/11: an account's name («login Mach 301») in an office ERP card for example.org's orders is no sign-in: its hands say so.
+      expect((await card("Dana", { hands: "HARDWARE", text: "Το γραφείο (login Mach 301) κόβει στο ERP τα τιμολόγια των δεμάτων του example.org", question: "Το έδωσες στο γραφείο;",
         steps: ["Open the ERP on the office PC", "Cut the invoices"] })).ok).toBe(true);
       expect(await card("Dana", { text: "example.org admin: enter your password on the orders page", steps: ["Open https://example.org/admin", "Enter the password"] }))
         .toMatchObject({ refused: true, display: "Space holds a sign-in for this site", result: expect.stringContaining("site sign-in record example.org") });
@@ -1490,19 +1501,21 @@ describe("Nous's gates", () => {
       expect(notify).toHaveBeenCalledOnce();
     });
 
-    it("(4d) 1056: a card or decision recommending against a saved principle rule brings the rule on its result once (keep over delete)", async () => {
+    it("(4d) Φ6 (61): the words of a saved rule neither hold a card or decision nor add a note to it", async () => {
       const operatorRules = async () => [{ id: "space_memory:keep0001", title: "Records", body: "Keep old entries over deleting them." }];
       const { card, notify, tools } = setup({ operatorRules, ask: async (input: { title: string }) => ({ id: "nous_decision:keep", status: "OPEN", title: input.title }) } as unknown as Partial<NousToolDeps>);
       const item = { text: "Old Vault login for the closed Toggl account", question: "What should happen to it?", options: ["Keep", "Delete it"], recommended: "Delete it" };
-      expect(await card("Dana", item)).toMatchObject({ ok: true, result: expect.stringContaining("From your memory: \"Delete it\" goes against \"keep over delete\" (operator rule [space_memory:keep0001]") });
-      expect(await card("Dana", item)).not.toMatchObject({ result: expect.stringContaining("keep over delete") });
-      expect((await card("Max", { ...item, ruleDiffers: "The login leaks a shared password" })).ok).toBe(true);
-      expect(notify).toHaveBeenCalledTimes(3);
-      expect(await tools.execute("space_ask_operator", { category: "DESTRUCTIVE", title: "Delete the old Toggl backups?", body: "They take 2 GB.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 70 },
-        checked: ["Disk: 2 GB of Toggl backups"] }, ctx)).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*keep over delete/) });
+      const sent = await card("Dana", item);
+      expect(sent.ok).toBe(true);
+      expect(sent.result).not.toContain("From your memory:");
+      expect(notify).toHaveBeenCalledOnce();
+      const asked = await tools.execute("space_ask_operator", { category: "DESTRUCTIVE", title: "Delete the old Toggl backups?", body: "They take 2 GB.", recommendation: "Yes.", options: ["Yes", "No"], prediction: { optionId: "o0", confidence: 70 },
+        checked: ["Disk: 2 GB of Toggl backups"] }, ctx);
+      expect(asked.ok).toBe(true);
+      expect(asked.result).not.toContain("From your memory:");
     });
 
-    it("1/12 c596bec3: checks the executable deletion hidden behind an affirmative option before asking", async () => {
+    it("1/12 c596bec3: a decision whose pane text deletes a disposable VM is asked without a rule note", async () => {
       const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:lab", status: "OPEN", title: input.title }));
       const operatorRules = async () => [{ id: "space_memory:1734fb8c", title: "Operator: keep files", body: "Δεν σβήνεται τίποτα." }];
       const deps = { ask, operatorRules, inspectPane: async () => ({ state: "WAITING_INPUT", sessionId: "cli_session:dana" }), listPanes: async () => [{ ...dana, terminalRuntimeId: "cli:codex" }] } as unknown as Partial<NousToolDeps>;
@@ -1513,21 +1526,13 @@ describe("Nous's gates", () => {
       const input = { category: "EXTERNAL", title: "Run a temporary Azure Win11 lab for the sandbox?", body: "Test 1.2.5 on credits, then destroy the lab.",
         recommendation: "Yes: test on credits.", options: [yes, no], prediction: { optionId: "approve", confidence: 55 }, action, checked: ["Finn: the old lab is gone"] };
       const { tools } = setup(deps);
-      expect(await tools.execute("space_ask_operator", input, ctx)).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*keep over delete/) });
+      const asked = await tools.execute("space_ask_operator", input, ctx);
+      expect(asked.ok).toBe(true);
+      expect(asked.result).not.toContain("From your memory:");
       expect(ask).toHaveBeenCalledOnce();
-      for (const change of [
-        { recommendation: "No: leave it partial.", prediction: { optionId: "decline", confidence: 55 } },
-        { action: { ...action, text: "Run the tests, shut down the VM; do not destroy it. Keep all disks." } },
-        { action: { ...action, text: "Report only. The alternative is described in the card body." } },
-        { action: { ...action, text: "Send the email, then delete any temporary secret right after." } },
-        { action: { ...action, text: "Delete nothing else. Keep the VM." } },
-        { ruleDiffers: "These are newly created disposable guests, explicitly approved for deletion." }
-      ]) {
-        expect((await setup(deps).tools.execute("space_ask_operator", { ...input, ...change }, ctx)).ok).toBe(true);
-      }
     });
 
-    it("(4d') Daily Nous errors 30/11: a lesson and a principle rule on the same card or ask are one note, and the retry brings neither again", async () => {
+    it("(4d') Daily Nous errors 30/11: a lesson on a card or ask is one note, and the retry does not bring it again", async () => {
       const operatorRules = async () => [{ id: "space_memory:keep0001", title: "Records", body: "Keep old entries over deleting them." }];
       const recall = vi.fn(async () => [{ key: "lessons-vault-keep", text: "Check the Vault entry is unused first.", updatedAt: "", similarity: 0.8, shared: [] }]);
       const { card, notify, tools } = setup({ operatorRules, lessons: { recall }, ask: async (input: { title: string }) => ({ id: "nous_decision:keep", status: "OPEN", title: input.title }) } as unknown as Partial<NousToolDeps>);
@@ -1535,25 +1540,22 @@ describe("Nous's gates", () => {
       const held = await card("Dana", item);
       expect(held).toMatchObject({ ok: true, result: expect.stringContaining("Check the Vault entry is unused first.") });
       expect(held.result).toContain("From your memory:");
-      expect(held.result).toContain("goes against \"keep over delete\"");
-      expect(await card("Dana", item)).not.toMatchObject({ result: expect.stringContaining("keep over delete") });
+      expect((await card("Dana", item)).result).not.toContain("Check the Vault entry is unused first.");
       expect(notify).toHaveBeenCalledTimes(2);
-      const ask = { category: "DESTRUCTIVE", title: "Delete the old Toggl backups?", body: "They take 2 GB.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 70 }, checked: ["Disk: 2 GB of Toggl backups"] };
+      const ask = { category: "DESTRUCTIVE", title: "Delete the old Toggl backups?", body: "They take 2 GB.", recommendation: "Yes.", options: ["Yes", "No"], prediction: { optionId: "o0", confidence: 70 }, checked: ["Disk: 2 GB of Toggl backups"] };
       const next = { ...ctx, turnId: "nous_turn:next" };
       const askHeld = await tools.execute("space_ask_operator", ask, next);
       expect(askHeld.result).toContain("Check the Vault entry is unused first.");
-      expect(askHeld.result).toContain("keep over delete");
-      expect(await tools.execute("space_ask_operator", ask, next)).not.toMatchObject({ result: expect.stringContaining("keep over delete") });
+      expect((await tools.execute("space_ask_operator", ask, next)).result).not.toContain("Check the Vault entry is unused first.");
     });
 
-    it("(4e) 1155: a card asking a step the operator already said cannot work brings the rule on its result once (18/11 REVIEW: Azure account cards)", async () => {
+    it("(4e) Φ6 (61): a rule saying something does not work adds no note to a card that shares its words", async () => {
       const operatorRules = async () => [{ id: "space_memory:az01", title: "Operator: Azure account", body: "Το Azure account δεν γίνεται με την κάρτα." }];
       const { card, notify } = setup({ operatorRules } as Partial<NousToolDeps>);
-      const item = { text: "Open an Azure account with the saved card", question: "Go ahead?", options: ["Yes", "No"], recommended: "Yes" };
-      expect(await card("Dana", item)).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*the operator already said this cannot work: operator rule \[space_memory:az01\]/) });
-      expect((await card("Dana", item)).ok).toBe(true);
-      expect((await card("Max", { ...item, ruleDiffers: "A new card was added on 20/11" })).ok).toBe(true);
-      expect(notify).toHaveBeenCalledTimes(3);
+      const sent = await card("Dana", { text: "Open an Azure account with the saved card", question: "Go ahead?", options: ["Yes", "No"], recommended: "Yes" });
+      expect(sent.ok).toBe(true);
+      expect(sent.result).not.toContain("From your memory:");
+      expect(notify).toHaveBeenCalledOnce();
     });
 
     it("(4b) refuses an item a card closed in the last 2 hours already asked, on any pane (13/11 REVIEW: one npm 2FA link on 3 cards)", async () => {
@@ -1784,7 +1786,7 @@ describe("Nous's gates", () => {
     const ask = vi.fn<(input: { title: string }, options?: object) => Promise<{ id: string; status: string; title: string }>>(async (input) => ({ id: "nous_decision:acc0001", status: "OPEN", title: input.title }));
     const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
     const andy = { id: "pane:andy0001", roomId: "room:gates1", paneName: "Andy", title: "Andy", mode: "TERMINAL", isClosed: false };
-    const tools = createNousTools({ ask, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [andy], siteSignins, vault: { agent: { call } },
+    const tools = createNousTools({ ask, classify: kindRead("NEW_GOOGLE_ACCOUNT", "Google Workspace account"), rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [andy], siteSignins, vault: { agent: { call } },
       mail: { accounts: async () => ["space_mailbox_1@gmail.com"] }, paneNotices: { notify } } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:acc", callId: "toolu_acc", traceId: "trace:acc" };
     const card = (text: string, checked = ["Space Memory: nothing on it"]) => tools.execute("space_notify_operator", { room: "Main", pane: "Andy", title: "Andy needs you", items: [{ hands: "SIGN_IN", text }], checked }, ctx);
@@ -1849,7 +1851,7 @@ describe("Nous's gates", () => {
     // A hands ask still meets the gate by refs.site; a site named only in its body does not.
     expect(await tools.execute("space_ask_operator", { ...base, title: "Sign in to X", body: "Please sign in.", refs: { site: "x.com" } }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("the Vault has a login for x.com: fill it yourself") });
-    expect((await tools.execute("space_ask_operator", { ...base, title: "Sign in to dev.to", body: "Please sign in at dev.to." }, ctx)).ok).toBe(true);
+    expect((await tools.execute("space_ask_operator", { ...base, title: "Sign in to dev.to", body: "Please sign in at dev.to.", options: ["Signed in", "Later"], prediction: { optionId: "o0", confidence: 85 } }, ctx)).ok).toBe(true);
   });
 
   it("names a site's Vault logins and mail on an EXTERNAL ask, and refuses a support message once until the sign-in and the mailbox were tried (R13-12)", async () => {
@@ -1860,18 +1862,18 @@ describe("Nous's gates", () => {
     const mailContext = vi.fn(async () => ['Mail from upwork.com in 30 days: space_mailbox_1@gmail.com: 4 threads, newest 2026-10-28 "Your account"']);
     const tools = createNousTools({ ask, rooms: async () => [], listPanes: async () => [], vault: { agent: { call } }, mailContext } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:s1", callId: "toolu_s", traceId: "trace:s" };
-    const support = (checked: string[]) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the Upwork support message", body: "Ask upwork.com support to reset the locked account.",
-      recommendation: "Send it.", prediction: { optionId: "approve", confidence: 85 }, checked }, ctx);
-    const refused = await support(["Upwork: the sign-in page asks for a code"]);
+    const support = (checked: string[], evidence?: string[]) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the Upwork support message", body: "Ask upwork.com support to reset the locked account.",
+      action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, recommendation: "Send it.", prediction: { optionId: "approve", confidence: 85 }, checked, ...(evidence ? { evidence } : {}) }, ctx);
+    const refused = await support(["Upwork: the sign-in page asks for a code; the vault was not read"]);
     expect(refused).toMatchObject({ ok: false, refused: true, display: "Try the stored sign-in and the mailbox for upwork.com first",
       result: expect.stringMatching(/Vault: 1 login for upwork\.com: Upwork \(space_mailbox_1@gmail\.com\).* Mail from upwork\.com in 30 days: space_mailbox_1@gmail\.com: 4 threads/) });
     expect(ask).not.toHaveBeenCalled();
     // Asked again with the mailbox named: asked with the site passed for the mail lines; the Vault line stays Nous's (operator 2/11 09:49 BKK).
-    expect((await support(["Vault: Upwork signs in with Google space_mailbox_1@gmail.com", "space_mailbox_1@gmail.com: Upwork's mail of 28/10 asks for a code"])).ok).toBe(true);
+    expect((await support(["Vault: Upwork signs in with Google space_mailbox_1@gmail.com", "space_mailbox_1@gmail.com: Upwork's mail of 28/10 asks for a code"], ["VAULT", "MAIL"])).ok).toBe(true);
     expect(ask.mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ sites: ["upwork.com"] }));
     expect(ask.mock.calls.at(-1)?.[1]).not.toHaveProperty("vaultLines");
     // Not a support message: no refusal, the lines still go.
-    expect((await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the proposal", body: "Proposal for the upwork.com client.", recommendation: "Send.", prediction: { optionId: "approve", confidence: 80 },
+    expect((await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the proposal", body: "Proposal for the upwork.com client.", action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, recommendation: "Send.", prediction: { optionId: "approve", confidence: 80 },
       checked: ["The lead: budget fits"] }, ctx)).ok).toBe(true);
   });
 

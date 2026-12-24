@@ -44,7 +44,6 @@ import {
   storageReadinessSchema,
   systemAnalyticsCliSessionsResponseSchema,
   systemAnalyticsModelsResponseSchema,
-  systemAnalyticsOverviewResponseSchema,
   systemAnalyticsProcessesResponseSchema,
   systemAnalyticsResourcesResponseSchema,
   telegramIntegrationStatusSchema,
@@ -213,13 +212,11 @@ describe("Space deterministic demo store", () => {
 
   it("returns contract-valid global system analytics fixtures", async () => {
     const store = new DemoStore();
-    const overview = await store.api.systemAnalyticsOverview("1h");
     const models = await store.api.systemAnalyticsModels("7d");
     const resources = await store.api.systemAnalyticsResources("30d");
     const processes = await store.api.systemAnalyticsProcesses({ sort: "cpu" });
     const sessions = await store.api.systemAnalyticsCliSessions("10m");
 
-    expect(systemAnalyticsOverviewResponseSchema.parse(overview)).toEqual(overview);
     expect(systemAnalyticsModelsResponseSchema.parse(models)).toEqual(models);
     expect(systemAnalyticsResourcesResponseSchema.parse(resources)).toEqual(resources);
     expect(systemAnalyticsProcessesResponseSchema.parse(processes)).toEqual(processes);

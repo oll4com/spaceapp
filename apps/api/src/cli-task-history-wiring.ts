@@ -6,6 +6,7 @@ import { createCodexParityService, type CodexParityService } from "./codex-parit
 import type { SpaceApiConfig } from "./config.js";
 import { geminiNativeConversationIdPattern, readGeminiNativeConversationIdFromProcessTree, readGeminiPaneConversation } from "./gemini-native-session.js";
 import { readOpenCodeNativeSessionId } from "./opencode-native-session.js";
+import { opencodeNativeSessionId } from "./qoder-native-session.js";
 import { UnifiedCliTaskRegistry } from "./unified-cli-task-registry.js";
 
 type CliTaskHistoryDeps = {
@@ -39,6 +40,7 @@ export function createCliTaskHistory(deps: CliTaskHistoryDeps) {
         });
       }
       if (session.runtimeId === "cli:opencode") {
+        if (process.env.SPACE_LOCAL_AUTH_SECRET) return opencodeNativeSessionId(session.sessionId);
         return readOpenCodeNativeSessionId(session.sessionId, options.opencodeStateRoot);
       }
       if (session.runtimeId === "cli:gemini") {

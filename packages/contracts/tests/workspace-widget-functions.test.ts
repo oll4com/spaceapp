@@ -20,5 +20,6 @@ describe("local workspace widget functions", () => {
     expect(widgets.advanceWorkspaceCountdown({ remainingSeconds: 2, isRunning: false })).toEqual({ remainingSeconds: 2, isRunning: false, isCompleted: false });
     expect(widgets.advanceWorkspaceCountdown({ remainingSeconds: 2, isRunning: true })).toEqual({ remainingSeconds: 1, isRunning: true, isCompleted: false });
     expect(widgets.advanceWorkspaceCountdown({ remainingSeconds: 1, isRunning: true })).toEqual({ remainingSeconds: 0, isRunning: false, isCompleted: true });
+    expect(widgets.advanceWorkspaceCountdown({ remainingSeconds: 90, isRunning: true }, 60)).toEqual({ remainingSeconds: 30, isRunning: true, isCompleted: false });
   });
 });

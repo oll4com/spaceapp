@@ -480,7 +480,7 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
   );
 }
 
-const STEP_LINE = /^\s*(?:•\s*)?(?:(?:Step|Βήμα)\s+)?\d+\s*[.):]\s/i;
+export const STEP_LINE = /^\s*(?:•\s*)?(?:\p{L}+\s+)?\d+\s*[.):]\s/u;
 const STEPS_SHOWN = 3;
 
 type BarLogEvent = "SHOWN" | "CLICK" | "ANSWERED" | "BACK" | "ENDED" | "GO" | "ERROR";

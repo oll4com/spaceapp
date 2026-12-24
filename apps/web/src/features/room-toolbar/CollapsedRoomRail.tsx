@@ -18,7 +18,7 @@ import {
   type useRailVisibility
 } from "../ui-theme/use-rail-visibility.js";
 import type { useTouchContextMenu } from "../ui-theme/use-touch-context-menu.js";
-import { Bell, ChevronLeft, ChevronRight, Crop, Keyboard, ListFilter, Maximize2, Minimize2, Music2, Nous, PanelLeft, PanelTopOpen, PanelsTopLeft, Star, StickyNote } from "../ui-theme/app-icons.js";
+import { Bell, ChevronLeft, ChevronRight, Crop, Keyboard, ListFilter, Maximize2, Minimize2, Music2, Nous, PanelLeft, PanelsTopLeft, Star, StickyNote } from "../ui-theme/app-icons.js";
 import { PaneFiltersMenu, type PaneFiltersMenuState } from "../pane-filters/PaneFiltersMenu.js";
 import { VIBE_MUSIC_PANEL_ID } from "../vibe-music/vibe-music-session.js";
 import { OSK_PANEL_ID } from "./room-toolbar-actions.js";
@@ -72,7 +72,6 @@ export interface CollapsedRoomRailProps {
     expanded: boolean;
     onToggle: () => void;
   };
-  onShowToolbar: () => void;
   /** The rail's pane layout, "span all panes" and text size popovers. */
   paneMenus: ReactNode;
 }
@@ -80,7 +79,7 @@ export interface CollapsedRoomRailProps {
 /** The floating lower rail shown while the room toolbar is hidden. */
 export function CollapsedRoomRail({
   popovers, railVisibility, touchContext, navigation, roomNavigation, docks, paneFilters, liveRail, onActivateLive, liveDisabled, hasActiveRoom,
-  paneLayoutPending, stickyWindowCount, openStickyNote, snip, isBrowserFullscreen, minimized, onShowToolbar, paneMenus
+  paneLayoutPending, stickyWindowCount, openStickyNote, snip, isBrowserFullscreen, minimized, paneMenus
 }: CollapsedRoomRailProps) {
   const {
     collapsedToolbarRef, setIsCollapsedPaneLayoutMenuOpen, setIsPaneSpanAllMenuOpen, setIsWorkspaceTextSizePickerOpen, setIsVibeMusicOpen,
@@ -452,16 +451,6 @@ export function CollapsedRoomRail({
           onToggle={minimized.onToggle}
         />
       ) : null}
-      <button
-        type="button"
-        className="room-toolbar-visibility-button"
-        title="Show room toolbar"
-        data-rail-id="expand"
-        aria-label="Show room toolbar"
-        onClick={() => onShowToolbar()}
-      >
-        <PanelTopOpen aria-hidden="true" />
-      </button>
       {railVisibility.isVisible("more") ? (
         <div className="room-rail-more">
           <DesktopNavigation workspaceOnly actions={workspaceNavigationActions}
@@ -479,10 +468,10 @@ export function CollapsedRoomRail({
           items={
             minimized.showInRail
               ? [
-                  ...DEFAULT_LOWER_RAIL_ITEMS.filter((item) => item.id !== "expand" && item.id !== "more"),
+                  ...DEFAULT_LOWER_RAIL_ITEMS.filter((item) => item.id !== "more"),
                   ...railVisibilityItems(["minimized-bar"], LOWER_RAIL_LABELS, LOWER_RAIL_NON_HIDEABLE),
                 ]
-              : DEFAULT_LOWER_RAIL_ITEMS.filter((item) => item.id !== "expand" && item.id !== "more")
+              : DEFAULT_LOWER_RAIL_ITEMS.filter((item) => item.id !== "more")
           }
           hiddenIds={railVisibility.hiddenIds}
           label="Rail icons"

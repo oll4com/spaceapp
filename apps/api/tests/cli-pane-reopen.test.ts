@@ -117,7 +117,9 @@ describe("reopening a CLI pane", () => {
     });
 
     expect(reopened.statusCode).toBe(200);
-    expect(store.getPane(pane.id).isClosed).toBe(false);
+    // The operator reopened a pane an agent had opened (purple): now it is theirs.
+    expect(pane.categoryColor).toBe("purple");
+    expect(store.getPane(pane.id)).toMatchObject({ isClosed: false, categoryColor: "yellow" });
     expect(store.getActivePaneCliSession(pane.id)).toBeNull();
   });
 

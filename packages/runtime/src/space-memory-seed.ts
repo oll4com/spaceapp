@@ -39,7 +39,7 @@ const SCREENS: Array<[string, RegExp]> = [
   // format: secret-redaction
   ["a secret value", /\b(?:api[ _-]?key|password|passphrase|secret|token|cookie)\s*[:=]/i],
   ["a phone number", /\+?\d[\d\s().-]{6,}\d/],
-  ["money or prices", /[$€£¥₹₽₿฿]|\b(?:usd|eur|gbp|euros?|dollars?|baht|thb|btc|usdt|price[sd]?|salary|invoice|revenue)\b/i],
+  ["money or prices", /[$€£¥₹₽₿฿]/],
   // format: id-prefix
   ["an internal id", /\b(?:clipboard|space_memory|room|pane|nous_msg|plan|goal|ticket):[A-Za-z0-9_-]{4,}|\bq-\d{8}|\bvm\s?\d{2,}\b/i]
 ];

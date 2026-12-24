@@ -226,9 +226,11 @@
   background: var(--lg-control);
 }
 
-:root[data-interface-theme="liquid-glass"] :is(.space-shell .board-toolbar, .space-shell .pane-card > header) button:not(.mobile-action-sheet *):hover:not(:disabled) {
-  border-color: transparent;
-  background: var(--lg-control-hover);
+@media (hover: hover) {
+  :root[data-interface-theme="liquid-glass"] :is(.space-shell .board-toolbar, .space-shell .pane-card > header) button:not(.mobile-action-sheet *):hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--lg-control-hover);
+  }
 }
 
 :root[data-interface-theme="liquid-glass"] .space-shell :is(button.primary, .primary-action, .codex-send):not(:disabled) {

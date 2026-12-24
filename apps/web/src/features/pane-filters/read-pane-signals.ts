@@ -1,6 +1,6 @@
 import type { Pane } from "@space/contracts";
-import { api } from "../../api.js";
 import { dashboardStatus } from "../agents-dashboard/dashboard-model.js";
+import { readRoomAgents } from "../agents-dashboard/room-agents.js";
 import { requestOpenPlans, resolveActivePlan } from "../terminal-pane/CliPlansMenu.js";
 import { paneMatchCount, type PaneFilterId, type PaneSignals } from "./pane-filters.js";
 
@@ -16,10 +16,9 @@ export async function countMatchingPanes(roomId: string, filters: readonly PaneF
 }
 
 async function readRoomPanes(roomId: string, withPlans: boolean): Promise<{ panes: Pane[]; signals: PaneSignals }> {
-  const [{ data, activity, details }, plans] = await Promise.all([api.dashboardAgents(roomId), withPlans ? requestOpenPlans(false) : null]);
+  const [{ data, activity }, plans] = await Promise.all([readRoomAgents(roomId), withPlans ? requestOpenPlans(false) : null]);
   return { panes: data, signals: {
-    // A finished turn whose background shell runs on counts as running, as in the pane header (operator 22/12); BACKGROUND_SHELL_REASON in the API.
-    running: data.filter((pane) => (activity?.[pane.id] ?? dashboardStatus(pane)) === "working" || details?.[pane.id]?.reason === "Background shell").map((pane) => pane.id),
+    running: data.filter((pane) => (activity?.[pane.id] ?? dashboardStatus(pane)) === "working").map((pane) => pane.id),
     planned: plans && data.filter((pane) => resolveActivePlan(plans, pane)).map((pane) => pane.id)
   } };
 }

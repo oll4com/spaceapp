@@ -32,6 +32,7 @@ export function runGit(root: string, args: string[], options: CommandOptions = {
       if (ownProcessGroup && code === GIT_NOT_FOUND_EXIT_CODE) return reject(new GitControlError("GIT_UNAVAILABLE", "Git could not start.", 503));
       if (!(options.accepted ?? [0]).includes(code ?? -1)) {
         // Credentials and hook output never enter an API response.
+        // format: git
         const authentication = /Authentication failed|could not read Username|returned error: 40[13]\b/i.test(error);
         const command = args.find((arg, index) => !arg.startsWith("-") && args[index - 1] !== "-c");
         // `push --porcelain` marks each refused ref with "!"; a fast-forward that is not possible exits 128, a failed pull download 1.

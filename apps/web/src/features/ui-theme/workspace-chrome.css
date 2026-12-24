@@ -52,7 +52,6 @@
 }
 /* All rail action buttons in the collapsed floating rail and upper health rail share a consistent 3D elevated card style */
 .space-shell :is(
-  .health-indicator-rail .health-rail-expander,
   .room-toolbar-collapsed :is(
     > button:not(.room-live-rail-button),
     .desktop-create-rail > button,
@@ -122,7 +121,7 @@
 
 .space-shell :is(
   .health-indicator-rail .health-rail-expander,
-  .health-indicator-rail .minimized-pane-bar-toggle,
+  .health-indicator-rail .room-toolbar-visibility-button,
   .health-indicator-rail .health-indicator,
   .room-toolbar-collapsed :is(
     > button:not(.room-live-rail-button),
@@ -137,34 +136,46 @@
   box-shadow: none;
   backdrop-filter: none;
   color: var(--room-text, #e8eef5);
-  transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), color 160ms cubic-bezier(0.16, 1, 0.3, 1), transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), color 160ms cubic-bezier(0.16, 1, 0.3, 1), scale 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.space-shell :is(
-  .health-indicator-rail .health-rail-expander,
-  .health-indicator-rail .minimized-pane-bar-toggle,
-  .health-indicator-rail .health-indicator,
-  .room-toolbar-collapsed :is(
-    > button:not(.room-live-rail-button),
-    .desktop-create-rail > button,
-    .room-toolbar-visibility-button:not(.room-live-rail-button)
-  )
-):hover:not(:disabled) {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--room-text, #e8eef5) 9%, transparent);
+@media (hover: hover) {
+  .space-shell :is(
+    .health-indicator-rail .health-rail-expander,
+    .health-indicator-rail .room-toolbar-visibility-button,
+    .health-indicator-rail .health-indicator,
+    .room-toolbar-collapsed :is(
+      > button:not(.room-live-rail-button),
+      .desktop-create-rail > button,
+      .room-toolbar-visibility-button:not(.room-live-rail-button)
+    )
+  ):hover:not(:disabled) {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--room-text, #e8eef5) 9%, transparent);
+  }
 }
 
-.space-shell :is(
-  .health-indicator-rail .health-rail-expander,
-  .health-indicator-rail .minimized-pane-bar-toggle,
-  .health-indicator-rail .health-indicator,
-  .room-toolbar-collapsed :is(
-    > button:not(.room-live-rail-button),
-    .desktop-create-rail > button,
-    .room-toolbar-visibility-button:not(.room-live-rail-button)
-  )
-):active:not(:disabled) {
-  transform: scale(0.94);
+/* Touch on both bars: no double-tap zoom delay or grey flash, an instant accent press, a springy release. */
+.space-shell :is(.health-indicator-rail, .room-toolbar-collapsed, .board-toolbar) button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+.space-shell .board-toolbar button {
+  transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms cubic-bezier(0.16, 1, 0.3, 1), scale 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.space-shell :is(.health-indicator-rail, .room-toolbar-collapsed, .board-toolbar) button:active:not(:disabled) {
+  scale: 0.94;
+  filter: brightness(1.2);
+  transition-duration: 0s;
+}
+.space-shell :is(.health-indicator-rail, .room-toolbar-collapsed, .board-toolbar) button:active:not(:disabled, .room-live-rail-button) {
+  border-color: var(--active-icon-border) !important;
+  background-color: color-mix(in srgb, var(--active-icon-border) 30%, transparent) !important;
+}
+@media (hover: none) {
+  /* A tapped toggle keeps :hover: its open look stays the one without a pointer. */
+  .space-shell { --active-icon-background-hover: var(--active-icon-background); }
 }
 
 /* The capsule scrolls (overflow: auto), so focus rings are drawn inside the cell. */
@@ -191,11 +202,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .space-shell :is(.health-indicator-rail, .room-toolbar-collapsed) button {
+  .space-shell :is(.health-indicator-rail, .room-toolbar-collapsed, .board-toolbar) button {
     transition: none;
   }
-  .space-shell :is(.health-indicator-rail, .room-toolbar-collapsed) button:active {
-    transform: none;
+  .space-shell :is(.health-indicator-rail, .room-toolbar-collapsed, .board-toolbar) button:active:not(:disabled) {
+    scale: none;
   }
 }
 
@@ -1180,6 +1191,8 @@
   max-height: var(--toolbar-control-size, 44px);
   box-sizing: border-box;
   margin: 0;
+  padding: 0;
+  cursor: pointer;
 }
 .space-shell .health-rail-expander svg {
   width: var(--toolbar-icon-size, 20px);
@@ -1861,5 +1874,26 @@ html.space-osk-open .space-shell[data-shell-mode="mobile"] .workspace .board { p
   .space-shell:not([data-shell-mode="mobile"]) .dock-nav-controls .icon-button svg {
     width: var(--pane-header-icon-size);
     height: var(--pane-header-icon-size);
+  }
+}
+
+/* Room toolbar height (operator 24/12): lower everywhere, and lower still in a short window, like the right rail. Touch keeps its 44px rule. */
+@media (pointer: fine) {
+  .space-shell[data-shell-mode] .workspace .board > .board-toolbar {
+    --toolbar-control-size: clamp(26px, 4dvh, 34px);
+    --toolbar-icon-size: 16px;
+    padding-block: 2px;
+  }
+  .space-shell[data-shell-mode] .board > .board-toolbar :is(.desktop-rooms-toggle, .space-brand-control, .desktop-navigation > button, .toolbar-actions-fixed > button, .room-title-edit, .room-title-nav button, .room-title-form button, .room-project-pill) {
+    height: var(--toolbar-control-size);
+    min-height: 0;
+    padding-block: 0;
+  }
+  .space-shell[data-shell-mode] .board > .board-toolbar :is(.desktop-rooms-toggle, .space-brand-control, .toolbar-actions-fixed > button, .room-title-edit, .room-title-nav button, .room-title-form button),
+  .space-shell[data-shell-mode="mobile"] .board > .board-toolbar .desktop-navigation > button {
+    width: var(--toolbar-control-size);
+    min-width: 0;
+    flex: 0 0 var(--toolbar-control-size);
+    padding: 0;
   }
 }

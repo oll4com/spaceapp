@@ -5,6 +5,7 @@ import { createNousTools, ignoredArgsNote, type NousToolDeps } from "../src/nous
 import { NOUS_DB_COLUMN_SYNONYMS } from "../src/nous/db.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
 import { expectStoredHolds } from "./support/held-facts.js";
+import { kindRead } from "./support/text-read-fake.js";
 import { nousNetCheckArgsSchema } from "../src/nous/web.js";
 import { z } from "zod";
 
@@ -97,7 +98,7 @@ describe("Daily Nous errors 13/11: residual tool failures", () => {
     const call = vi.fn(async ({ path, body }: { path: string; body: { q?: string } }) => path === "key-list"
       ? { status: "LISTED", auditId: null, keys: body.q === "mFuf" ? [{ id: "vault_key:exampleVaultKey0000006", label: "Stripe sk_live example.invalid 1006 mFuf 13/11", savedBy: "pane:sW4WhTxOJJwG" }] : [] } // opaque Vault key handle, not a secret; gitleaks:allow
       : { status: "LISTED", auditId: null, items: [] });
-    const f = tools({ vault: { agent: { call } } as never });
+    const f = tools({ vault: { agent: { call } } as never, classify: kindRead("NEEDS_KEY", "Copy the new Stripe key") });
     const card = (checked: string[]) => ({ room: "Felix", pane: "Andy", title: "New Stripe key in the Vault by 20:49",
       items: [{ hands: "SIGN_IN", text: "Copy the new Stripe key ...mFuf (copy icon on the page) into Vault > Passwords & keys, label «Stripe sk_live 1006 mFuf»." }], checked });
     const held = await f.execute("space_notify_operator", card(["Bob: the old Vault copy gets 401"]) as never, ctx);
@@ -122,15 +123,13 @@ describe("Daily Nous errors 13/11 evening: failures after the 17:30/17:47 promot
     expect((await f.execute("space_plan_update", { plan: plan.id, dueAt: "Nov 20" }, ctx)).ok).toBe(false);
   });
 
-  it("refuses a plan's OPERATOR wait for a site or a sign-in with no link: it becomes the plan's Needs you card (14/11 correction 824bd787)", async () => {
+  it("takes a plan's OPERATOR wait by its typed ask: DONE needs the page's url, the words of `what` hold nothing (14/11 correction 824bd787, Φ6 61)", async () => {
     const update = vi.fn(async () => plan);
     const f = tools({ plans: { list: async () => [plan], get: async () => plan, update } as never });
-    const wait = (what: string) => f.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "OPERATOR", what, ask: { question: "Do it", answer: "DONE", url: "https://example.com/", steps: ["Do it"] } } }, ctx);
-    expect(await wait("npm login για το latest του run-spaceapp 1.2.2")).toMatchObject({ ok: false, display: "The wait needs its link", result: expect.stringContaining("https link") });
-    expect(await wait("Open the product page and accept the new layout")).toMatchObject({ ok: false, display: "The wait needs its link", result: expect.stringContaining("url:https://") });
+    const wait = (url?: string) => f.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "OPERATOR", what: "npm login for run-spaceapp 1.2.2", ask: { question: "Do it", answer: "DONE", url, steps: ["Do it"] } } }, ctx);
+    expect(await wait()).toMatchObject({ ok: false, result: expect.stringContaining("ask.url") });
     expect(update).not.toHaveBeenCalled();
-    expect((await wait("npm login για το latest του run-spaceapp 1.2.2: https://www.npmjs.com/login")).ok).toBe(true);
-    expect((await wait("the go-ahead for the promote")).ok).toBe(true);
+    expect((await wait("https://www.npmjs.com/login")).ok).toBe(true);
   });
 
   it("checks http when space_net_check names no check (17:48, asked again with http at once)", () => {
@@ -141,7 +140,7 @@ describe("Daily Nous errors 13/11 evening: failures after the 17:30/17:47 promot
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new00001", status: "OPEN", title: input.title }));
     const decisionFiles = vi.fn(async (_owner: string, refs: string[]) => refs.map((ref) => ({ ref, text: "To: maria@example.com\n\nHello Maria", total: 30, truncated: false })));
     const f = tools({ ask: ask as never, decisions: async () => [], files: { decisionFiles, fileHashes: async () => [] } as never });
-    const asked = await f.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the reply to Maria", body: "The reply waits in Mail.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 },
+    const asked = await f.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the reply to Maria", body: "The reply waits in Mail.", action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 },
       refs: { files: ["mailrev:exampleRev34", "nous_decision:old00001"] }, checked: ["Mail Copilot: the review is open"] } as never, ctx);
     expect(asked).toMatchObject({ ok: true, result: expect.stringContaining("nous_decision:old00001: the id of a Space record, not files, so left out of refs.files.") });
     expect(decisionFiles).toHaveBeenCalledWith(owner, ["mailrev:exampleRev34"]);
@@ -297,7 +296,7 @@ describe("Daily Nous errors 14/11: the tool round after the 13/11 promotes", () 
   it("asks without a replaces that names no open decision, and says so", async () => {
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new00002", status: "OPEN", title: input.title }));
     const asked = await tools({ ask: ask as never, decisions: async () => [] }).execute("space_ask_operator", { category: "EXTERNAL", title: "Renew the domain",
-      body: "It expires on 20/11.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 }, replaces: "nous_decision:gone0001", checked: ["Registrar: renewal open"] } as never, ctx);
+      action: { type: "MAIL_SEND", mail: { account: "info@example.invalid", to: ["someone@example.invalid"], cc: [], bcc: [], subject: "Hello", text: "Hello" } }, body: "It expires on 20/11.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 }, replaces: "nous_decision:gone0001", checked: ["Registrar: renewal open"] } as never, ctx);
     expect(asked).toMatchObject({ ok: true, result: expect.stringContaining("replaces named nous_decision:gone0001, which is no open decision of yours: nothing replaced") });
     expect(JSON.stringify(ask.mock.calls[0])).not.toContain("gone0001");
   });
@@ -335,7 +334,7 @@ describe("Daily Nous errors 14/11: the tool round after the 13/11 promotes", () 
 
   // Daily Nous errors 14/11 slice 3: a card the gates did not raise, or one about no plan, is a refusal.
   it("refuses a card whose answer says Nothing raised (notify_operator ×1, options with no recommended one)", async () => {
-    const notify = vi.fn(async () => ({ ok: false, display: "Asked without a recommended option", result: "\"Paired?\" has options and no recommended one: give one. Nothing raised." }));
+    const notify = vi.fn(async () => ({ ok: false, refused: true, display: "Asked without a recommended option", result: "\"Paired?\" has options and no recommended one: give one. Nothing raised." }));
     expect(await tools({ paneNotices: { notify } as never }).execute("space_notify_operator", { room: "Felix", pane: "Andy", title: "Pairing",
       items: [{ hands: "SIGN_IN", text: "Paired?", options: ["Yes", "No"] }], checked: ["Andy's screen: the pairing prompt"] } as never, ctx)).toMatchObject({ ok: false, refused: true });
   });

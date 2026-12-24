@@ -1,5 +1,6 @@
 import { Resolver } from "node:dns/promises";
 import type { MailCheckStatus, MailSender, MailTemplateContent } from "@space/contracts";
+import type { TextClassify } from "../text-classifier.js";
 import { mailSite } from "./site.js";
 
 // The deliverability lab (plan clipboard:IJ2ovfLg1Lbw step 6), the server's own checks: DNS authentication of the sender's domain for its
@@ -98,9 +99,7 @@ export async function dnsblCheck(dns: LabDns, sender: Pick<MailSender, "domain" 
 }
 
 const SHORTENERS = /^(bit\.ly|t\.co|tinyurl\.com|goo\.gl|ow\.ly|is\.gd|buff\.ly|rebrand\.ly|cutt\.ly|shorturl\.at|tiny\.cc)$/i;
-// Word edges by letters, not \b (which knows only ASCII), on accent-folded text so «ΔΩΡΕΑΝ» and «δωρεάν» both match.
-const SPAM_WORDS = /(?<!\p{L})(free|δωρεαν|act now|click here|πατηστε εδω|winner|κερδισατε|guarantee|εγγυημενο|risk[- ]free|no obligation|cash|μετρητα|urgent|επειγον|limited time|viagra|crypto|bitcoin)(?!\p{L})/iu;
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "");
+const WORDING_QUESTION = `The text is the subject and the visible text of one marketing mail, in any language. BAIT: a spam filter or a wary reader would take its wording for spam: pressure to act at once, exaggerated or unbelievable promises, prizes, easy money, "free" as the lure, or miracle, gambling or crypto pitches. OTHER: it says plainly what is offered, also when it names a price, a discount, free shipping or an end date once.`;
 /** The domains every https link points at (in HTML links or plain text). */
 export function linkDomains(content: string): string[] {
   return [...new Set([...content.matchAll(/https:\/\/([^/"'?#:\s<>]+)/gi)].map((match) => match[1]!.toLowerCase().replace(/[.,;)]+$/, "")))];
@@ -115,7 +114,7 @@ export function mimeText(raw: Buffer): string {
 /** The template version's content and, with `sent` (plan vxtgxdSGE586 step 7b), the built message: one-click unsubscribe and no host of the
  * shared endpoints in mail from a domain with its own (operator 23/11: unboxexpert.example mail never names oll4.com). Authentication and ARC are
  * the DNS check and the seed verdict. */
-export function lintCheck(content: Pick<MailTemplateContent, "subject" | "preheader" | "html" | "text">, senderDomain: string, sent?: { text: string; foreignHosts: string[] }): LabCheck {
+export async function lintCheck(content: Pick<MailTemplateContent, "subject" | "preheader" | "html" | "text">, senderDomain: string, sent?: { text: string; foreignHosts: string[] }, classify?: TextClassify): Promise<LabCheck> {
   const findings: string[] = []; const fixes: string[] = []; let fails = 0; let warns = 0;
   const htmlBytes = Buffer.byteLength(content.html, "utf8");
   if (htmlBytes > 90_000) { fails++; findings.push(`HTML is ${Math.round(htmlBytes / 1024)} KB`); fixes.push("cut the HTML under 90 KB (Gmail clips at 102 KB and hides the unsubscribe line)"); }
@@ -134,8 +133,9 @@ export function lintCheck(content: Pick<MailTemplateContent, "subject" | "prehea
   const letters = content.subject.replace(/[^\p{L}]/gu, "");
   if (letters.length >= 8 && letters === letters.toUpperCase()) { warns++; findings.push("the subject is in capitals"); fixes.push("write the subject in sentence case"); }
   if (/[!?]{2,}|€€|\$\$/.test(content.subject)) { warns++; findings.push("repeated punctuation or currency signs in the subject"); fixes.push("one exclamation mark at most, no repeated symbols"); }
-  const trigger = SPAM_WORDS.exec(fold(`${content.subject} ${visible}`));
-  if (trigger) { warns++; findings.push(`spam-trigger wording ("${trigger[0]}")`); fixes.push("say the offer plainly without trigger words"); }
+  const wording = await classify?.({ question: WORDING_QUESTION, kinds: ["BAIT", "OTHER"], text: `${content.subject}\n${visible}` }).catch(() => null);
+  if (!wording) findings.push("the wording was not checked for spam bait (no answer from the model)");
+  else if (wording.kind === "BAIT" && wording.confidence >= 0.8) { warns++; findings.push("the wording reads as spam bait"); fixes.push("say the offer plainly, without pressure or big promises"); }
   if (!content.preheader) { warns++; findings.push("no preheader"); fixes.push("add a preheader: the line inboxes show after the subject"); }
   if (sent) {
     if (!/^List-Unsubscribe: <https:/m.test(sent.text) || !/^List-Unsubscribe-Post: List-Unsubscribe=One-Click\r?$/m.test(sent.text)) { warns++; findings.push("no one-click unsubscribe (mailto only)"); fixes.push("give the instance an https unsubscribe endpoint (SPACE_MAIL_UNSUBSCRIBE_BASE_URL or _URLS)"); }

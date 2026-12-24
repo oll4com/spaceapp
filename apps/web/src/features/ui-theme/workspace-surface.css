@@ -114,7 +114,9 @@
   .workspace-browser.has-detail > .workspace-category-tabs { display: none; }
 }
 .workspace-detail-content .help-page { height: auto; min-height: 0; overflow: visible; }
-.workspace-detail-content .help-header { position: static; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "back title" "search search" "results results"; }
+.workspace-detail-content .help-header { position: static; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "search" "results"; }
+/* The menu has its own Back. */
+.workspace-detail-content .help-back { display: none; }
 .workspace-detail-content .help-layout { grid-template-columns: minmax(10rem, 12rem) minmax(0, 1fr); }
 .workspace-detail-content .help-navigation { top: 0.5rem; max-height: calc(100dvh - 12rem); }
 .workspace-detail-content .help-section { scroll-margin-top: 0.5rem; }

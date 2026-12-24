@@ -55,9 +55,12 @@ describe("Daily Nous errors 17/12 slice 24", () => {
   });
 
   it("holds a set-returning function in CASE: PostgreSQL's hint names the LATERAL fix", async () => {
-    const query = vi.fn(async () => { throw Object.assign(new Error("Postgres: set-returning functions are not allowed in CASE (code 0A000)\nHint: You might be able to move the set-returning function into a LATERAL FROM item."), { dbCode: "0A000" }); });
+    const query = vi.fn(async () => { throw Object.assign(new Error("Postgres: set-returning functions are not allowed in CASE (code 0A000)\nHint: You might be able to move the set-returning function into a LATERAL FROM item."), { dbCode: "0A000", dbHint: true }); });
     expect(await tools({ db: { query } as never }).execute("space_db_query", { sql: "SELECT CASE WHEN true THEN jsonb_object_keys('{}') END" }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("LATERAL") });
+    // The same code with no hint is Space's own error and keeps counting.
+    query.mockRejectedValue(Object.assign(new Error("Postgres: cached plan must not change result type (code 0A000)"), { dbCode: "0A000" }));
+    expect(await tools({ db: { query } as never }).execute("space_db_query", { sql: "SELECT 1" }, ctx)).not.toHaveProperty("refused");
   });
 
   it("holds a step of a plan that has no steps, naming addSteps", async () => {

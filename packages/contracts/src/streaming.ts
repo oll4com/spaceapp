@@ -174,8 +174,8 @@ export const streamingPlatformAccountSchema = z.object({
 export const streamingCatalogResponseSchema = z.object({
   providers: z.array(streamingProviderReadinessSchema).length(5),
   metrics: z.array(streamingMetricDefinitionSchema).min(1).max(40),
-  authorizations: z.array(streamingAuthorizationSchema).max(100),
-  accounts: z.array(streamingPlatformAccountSchema).max(200),
+  authorizations: z.array(streamingAuthorizationSchema),
+  accounts: z.array(streamingPlatformAccountSchema),
   settings: streamingOverlaySettingsSchema
 }).strict();
 
@@ -289,15 +289,14 @@ export const streamingBotSettingsSchema = z.object({
     YOUTUBE: streamingBotPlatformSettingsSchema,
     TWITCH: streamingBotPlatformSettingsSchema
   }).strict(),
-  facts: z.array(streamingBotFactSchema).max(50),
-  faq: z.array(streamingBotFaqSchema).max(30),
+  facts: z.array(streamingBotFactSchema),
+  faq: z.array(streamingBotFaqSchema),
   instructions: z.string().max(4000),
   guardrails: streamingBotGuardrailsSchema,
   modelSelection: streamingBotModelSelectionSchema.nullable().default(null),
   fallbackModelSelection: streamingBotModelSelectionSchema.nullable().default(null),
   memoryEnabled: z.boolean(),
   moderationEnabled: z.boolean().default(false),
-  jevEnabled: z.boolean().default(false),
   overlayTickerEnabled: z.boolean(),
   updatedAt: z.string().datetime(),
   updatedBy: z.string().min(1).max(200).nullable()
@@ -311,15 +310,14 @@ export const updateStreamingBotSettingsInputSchema = z.object({
     YOUTUBE: streamingBotPlatformSettingsSchema,
     TWITCH: streamingBotPlatformSettingsSchema
   }).strict(),
-  facts: z.array(streamingBotFactSchema).max(50),
-  faq: z.array(streamingBotFaqSchema).max(30),
+  facts: z.array(streamingBotFactSchema),
+  faq: z.array(streamingBotFaqSchema),
   instructions: z.string().max(4000),
   guardrails: streamingBotGuardrailsSchema,
   modelSelection: streamingBotModelSelectionSchema.nullable().default(null),
   fallbackModelSelection: streamingBotModelSelectionSchema.nullable().default(null),
   memoryEnabled: z.boolean(),
   moderationEnabled: z.boolean().default(false),
-  jevEnabled: z.boolean().default(false),
   overlayTickerEnabled: z.boolean()
 }).strict();
 
@@ -346,7 +344,6 @@ export const defaultStreamingBotSettings = {
   fallbackModelSelection: null,
   memoryEnabled: true,
   moderationEnabled: false,
-  jevEnabled: false,
   overlayTickerEnabled: false,
   updatedAt: "",
   updatedBy: null

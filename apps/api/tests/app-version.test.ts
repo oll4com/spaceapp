@@ -10,7 +10,8 @@ import {
   createAppVersionReader,
   managedBox,
   parseSemver,
-  semverOffsetRecent
+  semverOffsetRecent,
+  updatesItself
 } from "../src/app-version.js";
 
 describe("parseSemver", () => {
@@ -105,6 +106,11 @@ describe("createAppVersionReader", () => {
     expect(managedBox({ nousCloudGatewayUrl: "https://box/api/nous-cloud/gateway/v1", nousCloudGatewayKeyFile: "/opt/spaceapp/secrets/nous-cloud-gateway.key" })).toBe(true);
     expect(managedBox({ nousCloudGatewayUrl: "https://box/api/nous-cloud/gateway/v1", nousCloudGatewayKeyFile: null })).toBe(false);
     expect(managedBox({})).toBe(false);
+  });
+
+  it("shows the desktop app no Docker release: its shell updates it", () => {
+    expect(updatesItself({}, { SPACE_LOCAL_AUTH_SECRET: "x" })).toBe(true);
+    expect(updatesItself({}, {})).toBe(false);
   });
 
   it("keeps updateAvailable false when no GitHub latest is reachable", async () => {

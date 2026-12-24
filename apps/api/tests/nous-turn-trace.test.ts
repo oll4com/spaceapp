@@ -27,6 +27,7 @@ describe("Nous turn trace", () => {
     log(owner, "turn.prompt", { turnId: "t1", chars: 10, answers: ["msg:1"] });
     at("2026-12-08T00:00:30Z");
     log(owner, "tool", { turnId: "t1", name: "space_mail_review_request", status: "DONE", ms: 900, args: { apiKey: "sk-live-abc" } });
+    log(owner, "tool", { turnId: "t1", name: "space_mail_search", status: "DONE", ms: 40 }); // reads mail, sends nothing: not external
     log(owner, "tool", { turnId: "t1", name: "space_list_rooms", status: "FAILED", ms: 50 });
     log(owner, "turn.end", { turnId: "t1", status: "DONE", ms: 90_000, costUsd: 0.42 });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -41,10 +42,10 @@ describe("Nous turn trace", () => {
       const res = await app.inject({ url: "/api/nous/turns/t1/trace" });
       expect(res.statusCode).toBe(200);
       const trace = res.json();
-      expect(trace.steps.map((row: { step: string }) => row.step)).toEqual(["turn.start", "turn.prompt", "tool", "tool", "turn.end"]);
+      expect(trace.steps.map((row: { step: string }) => row.step)).toEqual(["turn.start", "turn.prompt", "tool", "tool", "tool", "turn.end"]);
       expect(trace.text).toBe("Mail Dana the report");
       expect(trace.external).toEqual(["space_mail_review_request"]);
-      expect(trace.totals).toEqual({ tools: 2, failed: 1, ms: 90_000, costUsd: 0.42, llmCostUsd: null });
+      expect(trace.totals).toEqual({ tools: 3, failed: 1, ms: 90_000, costUsd: 0.42, llmCostUsd: null });
       expect(JSON.stringify(trace)).not.toContain("sk-live-abc");
 
       expect((await app.inject({ url: "/api/nous/turns/t1/trace", headers: { "x-role": "OPERATOR" } })).statusCode).toBe(403);
@@ -54,7 +55,7 @@ describe("Nous turn trace", () => {
 
       // The History period floors the steps (views delete nothing: the log keeps them); periodDays itself is history-period-routes' own test.
       const floored = withinHistory(trace, HISTORY_ROUTES["/api/nous/turns/:turnId/trace"]!, "2026-12-08T00:00:00.000Z").payload as { steps: unknown[] };
-      expect(floored.steps).toHaveLength(3);
+      expect(floored.steps).toHaveLength(4);
     } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
   });
 

@@ -84,9 +84,11 @@ describe("fetchModelTactics with Jev AI", () => {
     const { registerBenchmarkRoutes, CODEX_LB_BASE_URL } = await import("../benchmark-routes.js");
     // A fixed Codex catalog: the host's live gateway and ~/.codex/models_cache.json differ by machine (hz lists only gpt-6.1-sol, 15/11).
     const realFetch = globalThis.fetch;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => String(input) === `${CODEX_LB_BASE_URL}/v1/models`
-      ? Promise.resolve(Response.json({ data: [{ id: "gpt-5.6-sol" }, { id: "gpt-6-astra" }] }))
-      : realFetch(input, init));
+    const claude = (id: string, line: string, created_at: string, lifecycle = "active") => ({ id, display_name: id, line, lifecycle, created_at });
+    let claudeRows = [claude("claude-opus-8", "opus", "2027-01-01"), claude("claude-opus-9", "opus", "2027-02-01"), claude("claude-opus-10", "opus", "2027-03-01", "deprecated"), claude("claude-novel-1", "novel", "2027-01-15")];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => String(input) === `${CODEX_LB_BASE_URL}/backend-api/codex/models`
+      ? Promise.resolve(Response.json({ models: [{ slug: "gpt-5.6-sol" }, { slug: "gpt-6-astra" }, { slug: "codex-auto-review", visibility: "hide" }] }))
+      : String(input) === `${CODEX_LB_BASE_URL}/v1/models?limit=100` ? Promise.resolve(Response.json({ data: claudeRows })) : realFetch(input, init));
     registerBenchmarkRoutes(fastify, {});
     const res = await fastify.inject({ method: "GET", url: "/api/asteroids/benchmark/models" });
     expect(res.statusCode).toBe(200);
@@ -96,7 +98,12 @@ describe("fetchModelTactics with Jev AI", () => {
     expect(codexModels.length).toBeGreaterThan(0);
     expect(codexModels.map((m) => m.id)).toContain("codex/gpt-5.6-sol");
     const claudeModels = json.models.filter((m) => m.providerId === "claude").map((m) => m.id);
-    expect(claudeModels).toEqual(["claude/claude-opus-5-5", "claude/claude-sonnet-5-5", "claude/claude-haiku-5-5", "claude/claude-fable-5-1"]);
+    // The newest active model of each family, a new family included; the fixed list only when the gateway has none.
+    expect(claudeModels).toEqual(["claude/claude-opus-9", "claude/claude-novel-1"]);
+    expect(codexModels.map((m) => m.id)).not.toContain("codex/codex-auto-review");
+    claudeRows = [];
+    const fallback = JSON.parse((await fastify.inject({ method: "GET", url: "/api/asteroids/benchmark/models" })).payload) as typeof json;
+    expect(fallback.models.filter((m) => m.providerId === "claude").map((m) => m.id)).toEqual(["claude/claude-opus-5-6", "claude/claude-sonnet-5-6", "claude/claude-haiku-5-5", "claude/claude-fable-5-2"]);
     expect(json.models.find((m) => m.id === "baseline/scripted-pilot")).toMatchObject({ providerId: "baseline" });
     expect(json.providers.map((provider) => provider.id)).toContain("claude");
     fetchSpy.mockRestore();

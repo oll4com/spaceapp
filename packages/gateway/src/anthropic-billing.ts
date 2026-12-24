@@ -231,7 +231,7 @@ export async function anthropicBillingReport(repository: GatewayRepository, days
       const estimate = estimates.get(model) ?? 0;
       return { model, billedUsd: Math.max(0, day?.billedUsd ?? 0), listUsd: day?.listUsd ?? 0, factor: factor === null ? null : Math.max(0, factor),
         gatewayEstimateUsd: estimate, gatewayBilledUsd: estimate * (factor ?? 1) };
-    }).sort((left, right) => right.billedUsd + right.gatewayEstimateUsd - left.billedUsd - left.gatewayEstimateUsd).slice(0, 50);
+    }).sort((left, right) => right.billedUsd + right.gatewayEstimateUsd - left.billedUsd - left.gatewayEstimateUsd);
     if (!costRows.length && !models.length) continue;
     const usd = (items: GatewayAnthropicUsageRow[]) => Math.max(0, items.reduce((sum, row) => sum + row.value, 0) / 100);
     report.push({ day, reported: costRows.length > 0, organizationUsd: usd(costRows), workspaceUsd: usd(costRows.filter((row) => workspaces.has(row.workspaceId))),
