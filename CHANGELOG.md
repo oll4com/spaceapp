@@ -21,6 +21,14 @@ Semantic Versioning.
 - `install` over an old configuration warns when its Docker volumes are missing, and says why `auto` keeps the old profile.
 - `install` names the argument it does not accept.
 - `doctor` on Windows reports a pending restart and a setup scheduled to continue at sign-in.
+- `update` and `backup` work when the database dump is larger than 2 GiB.
+- `restore` no longer stops on a link whose target is missing, such as the lock file a browser profile leaves behind.
+- A backup stopped with Ctrl+C, or one whose pause fails halfway, starts the paused containers again.
+- Renaming a file to a name that exists is refused instead of replacing the other file.
+
+### Security
+
+- The app no longer follows links placed in the shared memory folder, so an agent cannot use one to read the core's secrets.
 
 ## [1.3.1] - 2026-12-23
 
