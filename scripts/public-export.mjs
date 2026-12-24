@@ -1130,6 +1130,11 @@ export async function runCli(argv) {
   }
   const sourceCommit = git(["rev-parse", "HEAD"], sourceRoot);
   const tree = trackedTree(sourceCommit, sourceRoot);
+  // Without this a fixed or renamed test leaves its entry behind and the list only grows (review 1.2.1: 60 entries, then 74).
+  const staleExclusions = resolve(sourceRoot) === repoRoot ? [] : [...privateOnlyTests.keys()].filter((path) => !tree.paths.includes(path));
+  if (staleExclusions.length) {
+    throw new Error(`scripts/public-test-exclusions.json names tests the source does not have: ${staleExclusions.join(", ")}`);
+  }
   let temporaryRoot = null;
   const outputRoot = options.verify
     ? join(temporaryRoot = await mkdtemp(join(tmpdir(), "spaceapp-public-export-")), "tree")
