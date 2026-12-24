@@ -212,7 +212,7 @@ test("release is manual-only on main and publishes only approved sanitized artif
   assert.match(release, /packages: write/g);
   assert.match(release, /id-token: write/g);
   for (const [job, nextJob] of [
-    ["publish-preflight", "publish-containers"],
+    ["publish-preflight", "publish-platform-images"],
     ["verify-containers", "publish-npm"]
   ]) {
     const block = release.match(
@@ -223,7 +223,6 @@ test("release is manual-only on main and publishes only approved sanitized artif
   }
   assert.doesNotMatch(release, /contents: write/);
   assert.match(release, /docker\/login-action/);
-  assert.match(release, /platforms: linux\/amd64,linux\/arm64/);
   assert.match(release, /ghcr\.io\/oll4com\/spaceapp-\$\{\{ matrix\.target \}\}:\$\{\{ inputs\.version \}\}/);
   assert.match(release, /push: true/);
   assert.match(release, /sbom: true/);
@@ -268,13 +267,17 @@ test("workflow actions use full commit SHA pins with version comments", async ()
 test("published images get a signed build provenance attestation the release verifies against its own commit", async () => {
   const release = await workflow("release.yml");
   const job = (name) => release.match(new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|$)`))?.[1] || "";
+  const pushStep = {
+    "publish-containers": /- name: Join the platform images [^\n]*\n\s+id: push\n[\s\S]*imagetools create --tag "\$TAG" "\$IMAGE@\$amd64" "\$IMAGE@\$arm64"\n[\s\S]*echo "digest=\$digest" >> "\$GITHUB_OUTPUT"/,
+    "publish-amd64-containers": /uses: docker\/build-push-action@[0-9a-f]{40}[^\n]*\n\s+id: push\n/
+  };
   for (const name of ["publish-containers", "publish-amd64-containers"]) {
     const block = job(name);
     assert.match(block, /permissions:[\s\S]*packages: write[\s\S]*id-token: write[\s\S]*attestations: write/, name);
     assert.match(
       block,
-      /uses: docker\/build-push-action@[0-9a-f]{40}[^\n]*\n\s+id: push\n/,
-      `${name}: the build step must expose its digest`
+      pushStep[name],
+      `${name}: the push step must expose its digest`
     );
     assert.match(
       block,
@@ -294,4 +297,28 @@ test("published images get a signed build provenance attestation the release ver
   // The amd64 mode copies an earlier release's browser manifest: only the images this run built carry its commit.
   verify(job("verify-amd64-containers"), "core cli");
   assert.equal([...release.matchAll(/attestations: write/g)].length, 2, "only the two publish jobs sign");
+});
+
+// 1.3.1 (24/12): core and browser arm64 builds died under QEMU with an illegal instruction, and the publish job repeated that build.
+test("arm64 images build on native runners, and a release tag joins both only after every platform image is pushed", async () => {
+  const release = await workflow("release.yml");
+  const containers = await workflow("containers.yml");
+  const job = (text, name) => text.match(new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|$)`))?.[1] || "";
+  const platformJobs = [job(containers, "build"), job(release, "container-candidate"), job(release, "publish-platform-images")];
+  for (const block of platformJobs) {
+    assert.match(block, /target:\n\s+- core\n\s+- browser\n\s+- cli\n\s+arch:\n\s+- amd64\n\s+- arm64\n/);
+    assert.match(block, /runs-on: \$\{\{ matrix\.arch == 'arm64' && 'ubuntu-26\.04-arm' \|\| 'ubuntu-latest' \}\}/);
+    assert.match(block, /platforms: linux\/\$\{\{ matrix\.arch \}\}\n/);
+  }
+  assert.doesNotMatch(release + containers, /setup-qemu-action/);
+
+  const push = platformJobs[2];
+  assert.match(push, /needs: publish-preflight\n[\s\S]*needs\.publish-preflight\.result == 'success' &&\s+inputs\.release_mode == 'full'/);
+  assert.match(push, /environment: npm\n/);
+  assert.match(push, /push-by-digest=true,name-canonical=true,push=true\n\s+sbom: true\n\s+provenance: mode=max,version=v1\n/);
+  assert.doesNotMatch(push, /\n\s+tags:|id-token: write/);
+
+  const join = job(release, "publish-containers");
+  assert.match(join, /needs: publish-platform-images\n[\s\S]*needs\.publish-platform-images\.result == 'success' &&\s+inputs\.release_mode == 'full'/);
+  assert.match(join, /environment: npm\n/);
 });
