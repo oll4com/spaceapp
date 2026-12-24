@@ -313,6 +313,7 @@ test("install waits for readiness, rotates an unclaimed token, and prints exact 
     sleep: async () => {},
     execute: async (spec, io) => {
       if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+      if (spec.args?.[0] === "volume") io.stdout.write("spaceapp_postgres\n");
       const action = spec.args.at(-1) === "pull"
         ? "pull"
         : spec.args.includes("--remove-orphans")
@@ -1937,13 +1938,13 @@ test("doctor probes Docker CLI, Compose, and Engine once and distinguishes a sto
     execute: async (spec, io) => {
       if(spec.args?.includes("pg_dump")) { io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
       calls.push(spec);
-      return spec.args[0] === "info" ? 1 : 0;
+      return spec.args?.[0] === "info" ? 1 : 0;
     }
   };
   await run(["init"], { ...options, execute: async (spec, io) => { if(spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; } });
 
   assert.equal(await run(["doctor"], options), 1);
-  assert.deepEqual(calls.map((spec) => spec.args), [
+  assert.deepEqual(calls.filter((spec) => spec.command === "docker").map((spec) => spec.args), [
     ["--version"],
     ["compose", "version"],
     ["info"]
@@ -1952,6 +1953,8 @@ test("doctor probes Docker CLI, Compose, and Engine once and distinguishes a sto
   assert.match(stdout.value(), /PASS Docker Compose: available/);
   assert.match(stderr.value(), /FAIL Docker Engine: installed but not running or inaccessible/);
   assert.doesNotMatch(stderr.value(), /Docker Engine: missing/);
+  assert.match(stderr.value(), /WARN Windows: a restart is pending/);
+  assert.match(stderr.value(), /WARN Setup: SpaceApp setup is scheduled to continue/);
 });
 
 test("uninstall reports progress, retained state, global CLI removal, and idempotent success", async () => {

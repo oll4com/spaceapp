@@ -387,8 +387,8 @@ test("install names the invalid profile or access value instead of printing usag
   );
   // An unknown flag still gets the usage error, not a value message.
   await assert.rejects(
-    () => run(["install", "--unknown"], options),
-    /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest install/
+    () => run(["install", "npx", "--yes"], options),
+    /Unexpected or repeated argument "npx"\. Usage: npx(?:\.cmd)? --yes run-spaceapp@latest install/
   );
 });
 

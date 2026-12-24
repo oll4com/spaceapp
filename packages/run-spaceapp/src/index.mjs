@@ -168,7 +168,10 @@ export function resolveSpaceAppHome({
     return resolve(env.SPACEAPP_HOME);
   }
   if (platform === "win32") {
-    return resolve(env.APPDATA || join(home, "AppData", "Roaming"), "SpaceApp");
+    const roaming = env.APPDATA || join(home, "AppData", "Roaming");
+    // The desktop client keeps its own data in this folder; an installation already there stays, because its Compose project and volumes are named after the path.
+    const shared = resolve(roaming, "SpaceApp");
+    return ["config.json", "secrets"].some((name) => existsSync(join(shared, name))) ? shared : resolve(roaming, "SpaceApp-Server");
   }
   if (platform === "darwin") {
     return resolve(home, "Library", "Application Support", "SpaceApp");

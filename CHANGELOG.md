@@ -15,6 +15,12 @@ Semantic Versioning.
 - `init`, `rollback`, `uninstall` and `reinstall` exit 1 instead of 0 when they refuse a change because there is no terminal.
 - Opening the memory graph on a large database no longer stops the whole app; the graph is built in its own process.
 - A backup on Docker Desktop for Windows writes its database dump several times faster and no longer reads its files back for their checksums, so SpaceApp stays paused for less time.
+- A new Windows installation uses `%APPDATA%\SpaceApp-Server`, apart from the desktop client's data. An installation already in `%APPDATA%\SpaceApp` stays there.
+- On Windows, `install`, `update` and `repair` exit 3010 instead of 0 when Windows must restart first, and name the real reason for the restart.
+- Setup that continues after the Windows restart no longer depends on npm's cache.
+- `install` over an old configuration warns when its Docker volumes are missing, and says why `auto` keeps the old profile.
+- `install` names the argument it does not accept.
+- `doctor` on Windows reports a pending restart and a setup scheduled to continue at sign-in.
 
 ## [1.3.1] - 2026-12-23
 
