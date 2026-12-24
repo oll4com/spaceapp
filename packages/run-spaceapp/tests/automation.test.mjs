@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -132,6 +132,17 @@ test('an empty database checkpoint prevents upgrade even when pg_dump exits zero
   assert.equal(await readFile(join(f.root,'config.json'),'utf8'),before);
   assert.ok(f.calls.some(x=>x.args.includes('stop')));
   assert.ok(f.calls.some(x=>x.args.includes('up'))); // Resume the old version after checkpoint failure.
+});
+
+test('an upgrade checkpoints a database dump over 2 GiB (review 2026-12-24)',async(t)=>{
+  const f=await fixture(t);await initializeInstallation(f.root,{version:'0.1.29'});
+  f.options.execute=async(spec,io)=>{
+    // Sparse: no disk is used; readFile refuses this size.
+    if(spec.args?.includes('pg_dump'))await truncate(io.stdout.path,2**31+10);
+    return 0;
+  };
+  assert.equal(await run(['install','--non-interactive','--answers','{"confirm":true,"open":false}'],f.options),0);
+  assert.notEqual(JSON.parse(await readFile(join(f.root,'config.json'),'utf8')).version,'0.1.29');
 });
 
 test('local image mode never downloads registry images and requires preloaded images at startup',async(t)=>{
