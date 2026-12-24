@@ -25,10 +25,10 @@ test("CI creates and validates only the sanitized public candidate", async () =>
   assert.doesNotMatch(ci, /public-deployment-config\.test\.ts/);
 });
 
-test("CI and the release run the *-postgres tests on the compose file's pinned PostgreSQL image", async () => {
+test("CI, the release and Security run the *-postgres tests on the compose file's pinned PostgreSQL image", async () => {
   const compose = await readFile(join(root, "packages", "run-spaceapp", "templates", "compose.yml"), "utf8");
   assert.match(compose, /image: pgvector\/pgvector:[^@\s]+@sha256:[0-9a-f]{64}\n/);
-  for (const name of ["ci.yml", "release.yml"]) {
+  for (const name of ["ci.yml", "release.yml", "security.yml"]) {
     const text = await workflow(name);
     const pull = text.indexOf("docker pull \"$pinned\" && docker tag \"$pinned\" \"${pinned%@*}\"");
     assert.ok(pull > 0, name);
