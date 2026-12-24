@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { run } from "../src/cli.mjs";
+import { run as launch } from "../src/cli.mjs";
 import { evaluateImageAttestations, loadImageAttestations, verifyLockedImages } from "../src/image-attestations.mjs";
 import { createDefaultConfig, readRecordedDigests, writeRuntimeFiles } from "../src/index.mjs";
 import { RegistryUnreachableError } from "../src/registry-https.mjs";
 import { attestedImage, fakeRegistry } from "./fixtures/attested-image.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 const images = () => ["core", "cli", "browser"].map((target) => attestedImage({ repository: `oll4com/spaceapp-${target}` }));
 const lockOf = (built) => ({ schemaVersion: 1, runtimeVersion: "1.1.8", images: Object.fromEntries(built.map((image) => [image.repository.split("-").pop(), image.digest])) });

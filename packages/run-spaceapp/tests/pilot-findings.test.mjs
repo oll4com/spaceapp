@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
-import { run } from "../src/cli.mjs";
+import { run as launch } from "../src/cli.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 // Findings of the 2026-10-16 pilot rehearsal: workspace changes reach the running services (F1), Linux shows how
 // the CLIs get write access (F3), backups carry the workspace list and CLI settings (F8), purge runs unattended (F9).
